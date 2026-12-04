@@ -714,7 +714,7 @@ def control_script(action, args, main, today, record=None, user=None):
     if action == 'unlabel':
         # CONVEYOR_UNLABELED: the release dates the owner's release though only the label held the issue (control release).
         labels = ' '.join(f'--remove-label {q(x)}' for x in args[1:])
-        return f'cd {q(record or main)} || exit 1; {conv} gh-write issue edit {q(args[0])} {labels} >/dev/null && CONVEYOR_UNLABELED=1 {conv} control release {q(args[0])}'
+        return f'cd {q(record or main)} || exit 1; {conv} gh-write issue edit {q(args[0])} {labels} >/dev/null && CONVEYOR_UNLABELED=1 {conv} control release {q(args[0])} && {conv} control'
     if action in ('approve', 'decline'):
         # The line names the record's pack owner, whose yes it is.
         owner = 'o=$(bash %s get owner.name %s)' % (q(main + '/conveyor/lib/pack.sh'), q((record or main) + '/.conveyor/project.json'))
@@ -741,8 +741,8 @@ def control_script(action, args, main, today, record=None, user=None):
                 ' && printf \'%%s\\n\\nVisible change approved: %%s%%s\\n\' "$b" "$o" %s'
                 ' | %s gh-write issue edit %s --body-file - >/dev/null && %s' % (
                     q(main), gate, owner, n, q(rest), conv, n, then('conveyor: issue #%s is approved before its build; it is picked in its turn' % args[0])))
-    # A card's button on the belt runs the base part's card_act_script; every other action is a control command.
-    return globals()['card_act_script'](conv, action, args[0]) if action in globals()['CARD_ACTS'] else f'{conv} control {" ".join(q(x) for x in [action] + args)}'
+    # A card's button on the belt runs the base part's card_act_script; every other action is a control command. An action prints one line, so `control` after it prints the record the page reads (rules-moves.js post); depends and Pick for me (card <issue> pick) print their own answer.
+    return globals()['card_act_script'](conv, action, args[0]) if action in globals()['CARD_ACTS'] else f'{conv} control {" ".join(q(x) for x in [action] + args)}' + ('' if action == 'depends' or action == 'card' and args[1:2] == ['pick'] else f' && {conv} control')
 
 
 def answer_ok(body):

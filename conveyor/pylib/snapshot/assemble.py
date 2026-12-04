@@ -350,6 +350,9 @@ def inputs(f, err):
             "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,
             "shuts": [f.shut, f.ownshut, f.engshut], "bwhy": f.bwhy, "fu": fu, "builtl": builtl, "yes": yes, "lintyes": lintyes,
             "prio": parts.pk(f, "labels.priorities", []), "next": nx, "ua": ua, "cf": cf, "cp": cp, "q": q,
+            # The issues still filing follow-ups as the open issues were read (filingnow(), DEPS), from the card lines
+            # health read (health_() read them above): the queue's cards with no GitHub issue wait on them.
+            "fn": cards.filingnow(healthrun.recs(f, k)[0], cards.readat(iss)),
             "rb": release.relbodies(f, c), "rq": release.redqueued(f, k.cards, k.ended, pushedto(f, c)), "rw": rw,
             "mt": parts.maintest(f, iss), "ft": parts.fulltest(f), "su": alt(release.suites(f), []), "rl": release.releasemain(f),
             "dr": release.driftof(f, k.cards, k.retried), "fl": parts.flaky(f, ht, iss, defs, refs), "eng": parts.engrefused(f),

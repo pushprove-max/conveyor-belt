@@ -522,6 +522,7 @@ class CardRecord(Shape):
     started: AStr = ABSENT
     # The card's process runs outside the machine's service (pidfields(), lib/records.sh).
     offService: Literal[True] = ABSENT
+    filing: Literal[True] = ABSENT  # landed: follow-ups filed next; blocked: that filing failed after it (landfile())
     tail: AStr = ABSENT
     firstTry: ADict = ABSENT
     doneWhen: Annotated[DoneWhen, ALT] = ABSENT

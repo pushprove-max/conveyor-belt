@@ -64,17 +64,17 @@ t_rebasebig() {
   grep -qx 'One review of this port alone follows: change nothing else.' "$T/$CASE/port" && ! grep -q 'One review of this port' "$T/$CASE/rebuild" \
     || fail "only the port's session is told that one review of the port alone follows: $(tail -n 8 "$T/$CASE/port")"
   [ "$(tr '\n' , < "$T/$CASE/after")" = "last rebased,fix ," ] || fail "a NO-GO on the review after the rebuild is not a last review that lands with its finding filed: $(tr '\n' , < "$T/$CASE/after")"
-  # A last review's NO-GO, its three follow-ups filed, whose landing conflicts: landconflict() ports it (no rebuild)
-  # and withdraws them; the port's own last NO-GO files three more, its landing conflicts again, and the card blocks
-  # with those withdrawn too.
+  # A last review's NO-GO, its three follow-ups still to file (they are filed once it lands: landfile(),
+  # lib/cardland.sh), whose landing conflicts: landconflict() ports it (no rebuild); the port's own last NO-GO conflicts
+  # again, and the card blocks. Neither conflict files or withdraws a follow-up.
   # last=1 as afterreview() (lib/card.sh) sets it on a last NO-GO: landconflict() rebuilds a card without it.
   conflicted 11 'printf "%s\n" "$PORTNOGO2" > "$wt.review"; res=NO-GO last=1
-    for u in "[100101,100102,100103]" "[100104,100105,100106]"; do ups=$u; land1; go=end; landconflict; outcome; done'
+    for u in 1 2; do fileup=1; land1; go=end; landconflict; outcome; done'
   [ "$OUTCOME" = '{"go":"next","rebased":"","ported":"1","parsecheck":"1","kept":"","pass":0}
 {"go":"end","rebased":"","ported":"1","parsecheck":"1","kept":"","pass":0}' ] \
     || fail "a finished loop whose landing conflicted was not ported, then blocked when the port conflicted: $OUTCOME"
-  [ "$(tr '\n' ' ' < "$STUB/closed")" = "100101 100102 100103 100104 100105 100106 " ] && st 'select(.issue == 11 and .step == "blocked") | .reason' | grep -q '^rebase onto main conflicts: ' \
-    || fail "the follow-ups of a conflicting landing were not withdrawn at the port and at the block after it: $(cat "$STUB/closed" 2>&1) $(st 'select(.issue == 11 and .step == "blocked")')"
+  [ ! -e "$STUB/closed" ] && [ ! -e "$STUB/filed" ] && st 'select(.issue == 11 and .step == "blocked") | .reason' | grep -q '^rebase onto main conflicts: ' \
+    || fail "a conflicting landing filed or withdrew follow-ups at the port or at the block after it: filed $(cat "$STUB/filed" 2>&1); closed $(cat "$STUB/closed" 2>&1); $(st 'select(.issue == 11 and .step == "blocked")')"
 }
 
 # Bug: a NO-GO on the one review of a port (its earlier loop ended on a last NO-GO of P2s, whose follow-ups the

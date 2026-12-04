@@ -10,6 +10,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -272,7 +273,7 @@ t_pushcheckoff() {
 t_pushcheckctl() {
   local l1 l2 base
   pushfix true
-  [ "$(loop control push-check off 2>&1 | jq .pushCheck)" = false ] || fail "control push-check off did not set the record's pushCheck: $(cat "$ST/control.json")"
+  [ "$(ctlrec push-check off 2>&1 | jq .pushCheck)" = false ] || fail "control push-check off did not set the record's pushCheck: $(cat "$ST/control.json")"
   pushnow; pushedunchecked
 }
 
@@ -281,8 +282,8 @@ t_pushcheckctl() {
 # puts the record back to no value, so the pack's push.check holds again.
 t_pushcheckdefault() {
   setup '[]'
-  [ "$(loop control push-check on 2>&1 | jq .pushCheck)" = true ] || fail "control push-check on did not set the record's pushCheck: $(cat "$ST/control.json")"
-  [ "$(loop control push-check default 2>&1 | jq .pushCheck)" = null ] || fail "control push-check default left a value in the record: $(cat "$ST/control.json")"
+  [ "$(ctlrec push-check on 2>&1 | jq .pushCheck)" = true ] || fail "control push-check on did not set the record's pushCheck: $(cat "$ST/control.json")"
+  [ "$(ctlrec push-check default 2>&1 | jq .pushCheck)" = null ] || fail "control push-check default left a value in the record: $(cat "$ST/control.json")"
   [ "$(jq -c .pushCheck "$ST/control.json")" = null ] || fail "the stored record keeps a pushCheck after default: $(cat "$ST/control.json")"
 }
 

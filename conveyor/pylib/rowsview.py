@@ -24,7 +24,18 @@ NOTL = ("landed", "closed", "blocked", "judge", "warm", "land", "fit")
 CALLS = ("judge", "warm")
 FIRST = ("card", "issue", "mainRed", "testFile", "noIssue", "title", "time", "branch", "base", "beyond", "lane", "cardKind", "origin", "entry")
 ENDLINE = ("step", "result", "sha", "reason", "retriedWhy", "tail", "kept", "time", "retriedAt", "followups", "rollout",
-           "diff", "paths", "batch", "limit", "waitsOn")
+           "diff", "paths", "batch", "limit", "waitsOn", "filing")
+# How each block of a failed filing's reason starts, and the sentence each has (landfile(), lib/cardland.sh; FILINGGONE).
+FILINGWHY, FILINGKEPT = "the card landed, but ", "The findings are in the kept review"
+
+
+def filingfail(x):
+    """rows.jq filingfail: a blocked line of a filing that failed after the card landed (landfile(), lib/cardland.sh;
+    revivefiling(), lib/gonewt.sh). Its filing, or, on a line written before blocked lines had filing, none and the
+    reason each such block gives."""
+    r = g(x, "reason")
+    return g(x, "step") == "blocked" and (g(x, "filing") is True or (g(x, "filing") is None and isinstance(r, str)
+                                                                      and r.startswith(FILINGWHY) and FILINGKEPT in r))
 STAGES = {"picked": 0, "build": 1, "decision": 1, "fix": 3, "landing": 5}
 KINDS = ("harm", "self-heals", "cleanup", "already guarded", "docs drift")
 OUTSIDE = re.compile(r"(^|\n)(OUTSIDE|SELFHEALS): ", re.MULTILINE)
@@ -438,10 +449,15 @@ def fold(s, x, consts):
     else:
         s["log"] = jadd(s.get("log"), [logline(x, i, pt, consts)])
     s["an"], s["at"] = jadd(i, 1), pt if step in CALLS else x.get("time")
-    if _is(*ENDS)(x):
+    # A pushed line does not follow a blocked line of a failed filing (rows.jq endline): the card landed, then its filing failed.
+    if _is(*ENDS)(x) and not (step == "pushed" and filingfail(s.get("le"))):
         s["le"] = {k: x.get(k) for k in ENDLINE}
     if _is("landed", "closed")(x):
         s["lc"] = {k: x.get(k) for k in ENDLINE}
+    # A card files its follow-ups after it lands (cardland(), lib/cardland.sh): a filed line after its landed line
+    # gives that landed line its follow-ups. A landed line that names its own (written before that order) keeps them.
+    if step == "filed" and isinstance(s.get("lc"), dict) and s["lc"].get("step") == "landed" and s["lc"].get("followups") is None:
+        s["lc"] = {**s["lc"], "followups": x.get("followups")}
     if step == "blocked":
         s["lb"] = x.get("time")
     if not _is(*MARKS)(x):

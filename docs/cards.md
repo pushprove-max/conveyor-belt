@@ -39,8 +39,9 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   parent. The Board shows it as "Review follow-up of #<parent>". If the parent card has no GitHub issue, the Board
   shows the branch of the parent card or its card ID in place of "#<parent>". A split part with no GitHub issue
   is the exception: its follow-up shows the number of the umbrella issue, as "Review follow-up of #7". The card waits until its parent card
-  has landed. A finding that names a file of the pipeline gets no follow-up: it goes on the self-heals list. If its parent card does not land, the
-  follow-up is taken back, and the finding goes in the brief of the next card of the parent. A follow-up inherits the
+  has landed. A finding that names a file of the pipeline gets no follow-up: it goes on the self-heals list. Conveyor
+  files the follow-up only after its parent card lands. While Conveyor files the follow-ups of a card, the Board
+  shows each follow-up card as held. When all of them are filed, Conveyor releases each one that does not wait for your yes. A follow-up inherits the
   yes that the owner gave to its parent for a visible change.
 - **Release fix cards**: the fix card for a red test file of a release suite. Its text has the line
   `Release fix: <version>`, which Conveyor reads as it reads the line of an issue. Once each fix card has landed
@@ -1016,7 +1017,7 @@ a follow-up, and so on. Follow-ups go as deep as the rule Follow-up depth, 3 at 
 first issue still waits for each follow-up in the chain that is open and has not landed. A card whose issue is a follow-up (depth 1 or more) files a follow-up only
 for a `harm` P0 or P1. Its `harm` P2 and P3 findings go on the self-heals list, under the area of its issue, and the
 reason says that its issue is a follow-up. Below the cap, a P2 or P3 that names one of the pack's `pipelineFiles` also
-goes on the self-heals list, with the pipeline reason below. If a finding cannot be written to the list, the card does not land. If the depth of the
+goes on the self-heals list, with the pipeline reason below. If a finding cannot be written to the list, the card lands and then stops, as below. If the depth of the
 issue cannot be read, the card counts as at the cap. A card whose issue is at the cap (depth 3 at first) files no
 follow-ups. Each `harm` P0 or P1 that is left gets a card of its own, at once: it has the follow-up label, the type
 label and its priority, and it goes in the queue. It is not on the self-heals list, and the card's filed line does not name it. A finding that names one of the pack's `pipelineFiles` is filed held,
@@ -1030,7 +1031,7 @@ or you click **Move up to harm** to file it as a held card of its own
 ([Self-heals tab](board.md#self-heals-tab)). When the standing kind `review-followup` is on, a finding that names only
 files of its parent card's change, and no word of `auto.reserved`, gets a follow-up that is not held
 ([Standing yes](foreman.md#standing-yes)). A finding of that kind that holds a word of `auto.reserved` goes on the
-self-heals list, and the reason names `auto.reserved`. If the finding cannot be written to the list, the card does not land.
+self-heals list, and the reason names `auto.reserved`. If the finding cannot be written to the list, the card lands and then stops, as below.
 Two findings on a pipeline file still get a follow-up, as before: a finding of a release fix card, and the finding that
 review-land files for a card it gives back ([Standing yes](foreman.md#standing-yes)). Each of them is filed held,
 unless the standing order lets it through. A held follow-up builds only once you release it.
@@ -1045,8 +1046,23 @@ card's change. The `Follow-up depth:` line comes once, after the section. A foll
 finding as its title. The Board shows such a title as the finding's level (P0 to P3) as a chip, its sentence, and its
 file and line as code ([The Board](board.md#needs-you)). A follow-up with more is titled "Review follow-ups of #<parent>: <N> findings". It gets the
 level label of its highest finding, and the area label of the parent, or else the area of the file that its first
-finding names. When the card does not land, each of its follow-ups is withdrawn once, and each of their findings goes
-in the brief of the next card of the parent.
+finding names.
+
+The land step lands the card first. Then it files the follow-ups of the card. A card that does not land files no
+follow-up. If Conveyor cannot file all of the follow-ups, it withdraws each follow-up that it filed. The change stays
+on `main`, and the card stops with the reason "the card landed, but the engine could not file its follow-ups". The
+review of the card is kept, with its findings. A later push of the change does not clear this stop: the Board and the
+Foreman's blocked list keep the card blocked, with its reason.
+
+An issue with a `Depends on:` line that names the issue of the card waits while the card files its follow-ups, also
+when a push has closed that issue. It also waits until the next read of the open issues after the filing ends, as a
+read that began before then can show no new follow-up. A read that finds no open issues has no time, so after it the
+issue waits until each follow-up has landed or a later read finds open issues. When the filing fails, the issue waits
+while the issue of the card is open.
+
+If the machine or the loop stops while a card files its follow-ups, the loop stops that card when it starts again,
+with the reason "the card landed, but its process was gone before it filed its follow-ups". The review of the card is
+kept, and the issue is not picked again.
 
 A finding whose fix changes no behaviour, such as a comment, dead code or a redundant check, has the mark `[cleanup]`
 after its level, as `[P3][cleanup] file:line what`. A follow-up of `[cleanup]` findings alone is a cleanup, not a
@@ -1217,6 +1233,16 @@ Each time a landing is refused, the card's records get a `land` line with the re
 seconds from the start of the land step. When a batch is refused, each of its cards gets the line for `stale`,
 `release` and `turn`. Only the card the refusal names gets it for `passed` and `contract`. A card that lands on its
 first try has no `refused` line.
+
+When main moved after a card's tests passed, and the change that passed still applies to main, the card lands in one
+landing turn. It takes the landing turn, and its change goes onto main (a `fit` line). Its lint, its product checks and
+the project's checks (`test.checkCommand`) run there while it holds the turn. Then it lands in that turn, with no
+`refused` line and no second test run. Other cards wait for the turn. When those checks run for more than 120 seconds,
+the card gives the turn back. It gets a `refused` line with the reason `stale` and runs its checks again outside the
+turn. When a check fails there, the card goes back to its landing gate, as for any failed check, with no `refused`
+line. A card whose change is not the one that passed its tests gets the `stale` line, and its tests run again. When its
+change on main would be another change (main holds some of its lines already), the card goes to the path for a
+conflict, and its tests run again. A batch gets the `stale` line too, and lands as before.
 
 Each time a card's change is put on a main that moved, the card's records get a `fit` line with the result `ok` or
 `failed`. Its `fitKind` is `clean` (the change applied as it is), `threeway` (a three-way merge with no conflict),

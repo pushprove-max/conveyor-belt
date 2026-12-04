@@ -15,3 +15,4 @@
 14. Lead each message to the owner with the outcome.
 15. A turn's last message stands alone: the outcome, its effect, any decision asked. 14-15 skip a wake's "Idle".
 16. Copy a link (issue, PR, commit) from a command's output, never build it.
+17. Read little: every read stays in your context. Never read state.md whole (the start has it): find a line with grep -n, change it with Edit. Read one procedures section (procedures "<section>"). A sed, git diff or git show read is 40 lines at most: find the range with grep -n or --stat first. Start a mockup from a copy of the nearest page and change it with Edit.

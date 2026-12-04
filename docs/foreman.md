@@ -65,7 +65,16 @@ and the live summary. The live summary gets only the room that the text before i
 at a whole line. A note that a project's snapshot gave as it was read shows as `<project>: <note>` and is never cut. Run `conveyor.sh foreman status` for the full status of the cards. The Board's Needs you panel shows
 all open decisions. The start does not hold the Foreman's steps for a release's suite, a pack that is not committed
 and a card that waits for main. It names a command that prints them, and the Foreman runs it when one of them comes
-up. When the rules of auto mode and the standing kinds leave no room for the live summary, the start
+up. The start's Procedures line tells the Foreman to run `foreman.sh procedures "<section>"`, with the section for that
+step. The command prints only that section: its `## ` heading line and the lines up to the next heading. Case does not
+matter, but the name must be the whole heading text. For a name that is not a heading, the command prints nothing and
+exits with code 2. On stderr it prints `no section "<name>"; sections:` and then each heading on its own line.
+`foreman.sh procedures` with no name prints the whole file.
+The owner rules include rule 17, on reading little, as each read stays in the Foreman's context. The Foreman reads
+one procedures section and not the whole file. It does not read `state.md` whole, as the start has it: it finds a
+line with `grep -n` and changes it with Edit. A `sed`, `git diff` or `git show` read is 40 lines at most. It starts a
+mockup from a copy of the nearest page.
+When the rules of auto mode and the standing kinds leave no room for the live summary, the start
 puts them in `start-rest.md` in the Foreman's folder. A start or claim that also holds the rules does the same when
 the move lets a larger set of the saved state and the rules fit. The sets, largest first: the saved state, the owner
 rules and `rules.md`; the saved state and the owner rules; the owner rules only. When the move gives more room but the
@@ -481,7 +490,7 @@ A card that moves from one step to the next, as from build to review, gives no w
 
 When the Foreman takes a blocked card (it runs the card by hand, files a fix card, or asks you with a picker), it
 writes one line about it with `foreman.sh note <card> <what it does>`, as its start text tells it to (by
-`foreman.sh procedures`, which the start names). /units then
+`foreman.sh procedures "A blocked card you take"`, which the start names). /units then
 shows the card under `FOREMAN HAS IT`, with the note and its age, in place of the block reason, and not under
 `NEEDS YOU`. On the Board, the card shows the note and its age, marked `Foreman has it`, after the cards that wait
 for you, in Overview's Needs you panel. A card that waits for your answer to the

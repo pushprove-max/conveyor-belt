@@ -438,9 +438,10 @@ grep -qx 'beta control adopt 12 15' "$T/calls" && grep -qx 'alpha control adopt 
 [ "$(sed -n '$p' "$T/calls" | cut -d' ' -f2-)" = 'control start queue filed' ] || fail "the queue was set back before every issue was held: $(cat "$T/calls")"
 jq -e '.hookSpecificOutput.additionalContext | test("#?12") and test("15") and test("30")' <<<"$out" >/dev/null || fail "the Foreman is not told what was held: $out"
 # Issue 330: the Foreman is told as held only the issues the record holds after the adopt: one released already
-# (#15) is named apart, not as held with a word to release it again.
+# (#15) is named apart, not as held with a word to release it again. The adopt prints its one line: the record is
+# `control`'s, read after it. Bug it catches too: the Foreman read the adopt's line as the record and told #15 as held.
 in=$(jq -cn --arg c "$cmd" '{hook_event_name: "PostToolUse", tool_input: {command: $c}, tool_response: {stdout: "https://github.com/example/beta/issues/12\nhttps://github.com/example/beta/issues/15\n"}}')
-out=$(CONVEYOR_FOREMAN_ASK="[ \"\$CONVEYOR_CMD\" != 'control adopt 12 15' ] || echo '{\"held\":[3,12],\"startSeen\":[3,12,15]}'" bash "$SRC/foreman.sh" filed <<<"$in")
+out=$(CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in 'control adopt 12 15') echo 'conveyor: control adopt 12 15: saved' ;; control) echo '{\"held\":[3,12],\"startSeen\":[3,12,15]}' ;; esac" bash "$SRC/foreman.sh" filed <<<"$in")
 jq -e '.hookSpecificOutput.additionalContext | test("Held in Conveyor \\(beta: 12\\)") and test("released already \\(beta: 15\\)")' <<<"$out" >/dev/null \
   || fail "a released issue was told to the Foreman as held: $out"
 # Issue 330: a record whose engine has no `control adopt` (it pins an older one) refuses it as a usage error: the
@@ -625,7 +626,7 @@ out=$(sess s1 resume | bash "$SRC/foreman.sh" start | ctx); grep -qF 'Foreman mo
 # texts, steered only by the rules its start and `foreman.sh procedures` give it, so no command makes them: the check is
 # that the start sends the Foreman to the procedures before it files an issue and on that hold, and they give both rules.
 # (The start's room is full: the size cases in foreman-size.test.sh fail when the rules themselves go in it.)
-grep -qE 'run [^ ]*foreman\.sh procedures and follow what it prints .*, before you file an issue, and on a "no live benefit" hold\.' <<<"$out" \
+grep -qE 'run [^ ]*foreman\.sh procedures "<section>" \(the section for that step\) and follow what it prints .*, before you file an issue, and on a "no live benefit" hold\.' <<<"$out" \
   || fail "the start of the resumed Foreman (session s1, source resume) does not send it to the procedures before it files an issue and on a \"no live benefit\" hold: $(grep -F 'Procedures:' <<<"$out")"
 p=$(bash "$SRC/foreman.sh" procedures)
 for r in 'Each issue you file has a line `Benefit: <the live case it fixes, or the gain as measured>`, or `Guards: <the risk>`' \

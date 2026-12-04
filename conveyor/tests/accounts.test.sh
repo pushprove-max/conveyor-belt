@@ -6,6 +6,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/accounts.sh"
 
 # Bugs: a project set to an account runs its sessions on another account's folder (the default login, or the one
@@ -21,9 +22,9 @@ t_accounts() {
   # clears it.
   out=$(ctl account nosuch); [ $? = 2 ] && grep -q 'nosuch is not one of the accounts' <<<"$out" && [ "$(jq -r '.account // "none"' "$ST/control.json")" = none ] \
     || fail "an account the host file does not list was taken: $out"
-  [ "$(ctl account second | jq -r .account)" = second ] && { ctl account default >/dev/null; [ $? = 2 ]; } && [ "$(jq -r .account "$ST/control.json")" = second ] \
-    && [ "$(ctl account | jq .account)" = null ] && [ "$(ctl account second | jq -r .account)" = second ] \
-    && [ "$(ctl review-account first | jq -r .reviewAccount)" = first ] || fail "the account was not set: $(cat "$ST/control.json")"
+  [ "$(ctlrec account second | jq -r .account)" = second ] && { ctl account default >/dev/null; [ $? = 2 ]; } && [ "$(jq -r .account "$ST/control.json")" = second ] \
+    && [ "$(ctlrec account | jq .account)" = null ] && [ "$(ctlrec account second | jq -r .account)" = second ] \
+    && [ "$(ctlrec review-account first | jq -r .reviewAccount)" = first ] || fail "the account was not set: $(cat "$ST/control.json")"
   [ "$(loop snapshot --fresh | jq -c '[.accounts, .control.account]')" = '[["first","second"],"second"]' ] || fail "the snapshot does not name the accounts: $(loop snapshot --fresh | jq -c .accounts)"
   # A guards at 90 and its account is at 95: A picks nothing (t_accountsother: B's card starts all the same).
   # A Claude reviewer, so the review runs on the first account and the guard reads it too.

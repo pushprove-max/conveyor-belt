@@ -57,10 +57,10 @@ EOS
   # A whole card: that its test step, after the last review's NO-GO and two test fixes, goes on to file and land is
   # card()'s own order of steps, which no function of it makes alone.
   rulecard 7
-  [ "$(st '.step' | tr '\n' ' ')" = "picked worktree deps brief start build start review start fix start review start fix start review start test start fix start review start test start fix start review start test start filed start landed " ] \
+  [ "$(st '.step' | tr '\n' ' ')" = "picked worktree deps brief start build start review start fix start review start fix start review start test start fix start review start test start fix start review start test start landed filed " ] \
     || fail "steps of a card landing on a last NO-GO after its second test fix: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
   [ "$(st 'select(.step == "test") | .result' | tr '\n' ' ')" = "fail fail pass " ] && [ -e "$STUB/tested-first" ] && [ -z "$(st 'select(.step == "blocked")')" ] \
-    && [ "$(st 'select(.step == "landed") | [.sha, (.followups | length)] | tojson')" = "[\"$(git -C "$R" rev-parse main)\",1]" ] \
+    && [ "$(st 'select(.step == "landed") | .sha')" = "$(git -C "$R" rev-parse main)" ] && [ "$(st 'select(.step == "filed") | .followups | length')" = 1 ] \
     || fail "the card did not land with its follow-up after its tests passed, or filed it first: $(st 'select(.step == "test" or .step == "landed")')"
   [ "$(st 'select(.step == "test" and .result == "fail") | .failures.files | map(.file) | join(" ")' | paste -sd,)" = a.test.sh,a.test.sh ] \
     || fail "the failed test steps do not each name a.test.sh alone: $(st 'select(.step == "test" and .result == "fail") | .failures | tojson')"

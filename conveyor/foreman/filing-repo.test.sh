@@ -80,8 +80,8 @@ held_ otherworktree worktree & d=$!
       tool_response: {stdout: "\($l)\n", stderr: ""}}' \
     | (cd "$T/first" && CONVEYOR_MAIN=$T/first CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$T/fd \
         CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_MAIN \$CONVEYOR_CMD\" >> $T/calls; echo '{\"held\":[5]}'" bash "$SRC/foreman.sh" filed) 2>&1)
-  [ "$(cat "$T/calls" 2>/dev/null)" = "second $T/second control adopt 5" ] \
-    || { echo "FAIL [owners]: for the output $l, the record calls were not one adopt of 5 in second: $(cat "$T/calls" 2>/dev/null) $out" >&2; exit 1; } ) & f=$!
+  [ "$(cat "$T/calls" 2>/dev/null)" = "second $T/second control adopt 5"$'\n'"second $T/second control" ] \
+    || { echo "FAIL [owners]: for the output $l, the record calls were not one adopt of 5 in second and its record read: $(cat "$T/calls" 2>/dev/null) $out" >&2; exit 1; } ) & f=$!
 # The same two repositories with both mains on the host file's ssh host, the record of example/other-name named
 # other-name; the first main's path is no folder on this machine, the second's an empty folder. Bugs caught: a main not
 # on this machine was passed over, and then a main whose path was a folder here with no checkout in it, so the record
@@ -97,8 +97,8 @@ held_ otherworktree worktree & d=$!
       tool_response: {stdout: "\($l)\n", stderr: ""}}' \
     | (cd "$T/real/first" && PATH=$T/bin:$PATH CONVEYOR_MAIN=$T/real/first CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$T/fd \
         CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_MAIN \$CONVEYOR_CMD\" >> $T/calls; echo '{\"held\":[5]}'" bash "$SRC/foreman.sh" filed) 2>&1)
-  [ "$(cat "$T/calls" 2>/dev/null)" = "second $T/host/second control adopt 5" ] \
-    || { echo "FAIL [sshowners]: for the output $l, with both mains on the ssh host (the second's path an empty folder here), the record calls were not one adopt of 5 in second: $(cat "$T/calls" 2>/dev/null) $out" >&2; exit 1; } ) & g=$!
+  [ "$(cat "$T/calls" 2>/dev/null)" = "second $T/host/second control adopt 5"$'\n'"second $T/host/second control" ] \
+    || { echo "FAIL [sshowners]: for the output $l, with both mains on the ssh host (the second's path an empty folder here), the record calls were not one adopt of 5 in second and its record read: $(cat "$T/calls" 2>/dev/null) $out" >&2; exit 1; } ) & g=$!
 # A record named other-name whose main's remote is example/first-project, and no record of another-owner/other-name.
 # Bug caught: the record was taken by its name, as only a remote of that name under another owner was passed over, so
 # an issue of another-owner/other-name was held in example/first-project's record.

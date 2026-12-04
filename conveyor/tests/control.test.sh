@@ -8,7 +8,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 # Bugs: a control action changes the record when it should not (a bad argument, a seat with no CLI, a model a
 # CLI would read as an option, an effort the CLI does not take), or does not change it; a record with no file, or one that names no
 # cap, seat or effort, or a default, is not the seed; a paused, stopped or guarded loop picks; a
@@ -62,9 +62,9 @@ t_control() {
   # or an effort its CLI does not take is refused. Bug (the rule Mutation checks): a mutwhen other than off, test, build
   # or both, or a mutmin that is not a whole number from 1 to 100, was set; or build or both was refused.
   local bad=('cap 101' 'cap 0' 'cap 08' 'guard 101' 'hold' 'hold x' 'unpin' 'unpin x' 'rules P4=off' 'rules P1=maybe' 'rules push=maybe' 'rules visible=maybe' 'rules lint=maybe' 'rules wholeSuite=on' 'rules split=maybe' 'rules visible=shadow' 'rules pushbatchwhen=0' 'rules pushbatchwhen=101' 'rules pushbatchwhen=24:00' 'rules pushbatchwhen=2:30' 'rules pushbatchtests=whole' 'rules blockrun=101' 'rules blockrun=-1' 'rules blockrun=03' 'rules mutwhen=all' 'rules mutwhen=Build' 'rules mutwhen=on' 'rules mutwhen=' 'rules mutmin=0' 'rules mutmin=101' 'rules mutmin=07' 'rules mutmin=70.5' 'rules mutmin=off' 'rules cardusd=-1' 'rules cardusd=0' 'rules cardusd=1.5' 'rules cardusd=' 'rules issueusd=100001' 'pause now' 'frob' 'model claude m bogus' 'model m' 'model nosuch m' 'reviewer m' 'model claude --help' 'reviewer codex x max' 'model default high')
-  # Each action ('' reads the record), a jq filter of the record it prints and what that must be, in order: a clear (a
+  # Each action ('' reads the record), a jq filter of the record read after it and what that must be, in order: a clear (a
   # default clears the setting, so the seed is in force again), then the changes, each on the record the one before left.
-  local clear=('cap 9' .cap 9 'cap off' .cap null 'model claude m2 high' .model '{"cli":"claude","model":"m2","effort":"high"}' 'model default' .model null 'reviewer codex x2 low' .reviewer '{"cli":"codex","model":"x2","effort":"low"}' 'reviewer default' .reviewer null)
+  local clear=('cap 9' .cap 9 'cap off' .cap null 'model claude m2 high' .model '{"model":"m2","effort":"high","cli":"claude"}' 'model default' .model null 'reviewer codex x2 low' .reviewer '{"model":"x2","effort":"low","cli":"codex"}' 'reviewer default' .reviewer null)
   local mut=('cap 9' .cap 9 'cap 100' .cap 100 '' .cap 100 'cap 1' .cap 1 'guard 50' .guard 50 'hold 8 6' .held '[6,8]' 'release 6' .held '[8]' 'order 9 5 9' .order '[9,5]' 'order 9 5 8' .order '[9,5,8]' 'unpin 5 6' .order '[9,8]' 'order 9 5' .order '[9,5]'
     'rules P1=off area:billing=off followups=off' .rules '{"P0":true,"P1":false,"P2":true,"P3":true,"followups":false,"push":false,"visible":false,"split":"on","pick":"off","lint":true,"testissues":true,"foremanissues":true,"followupissues":true,"releaseissues":true,"splitissues":true,"healsdays":30,"followupdepth":3,"blockrun":3,"cardusd":10,"issueusd":25,"dayusd":0,"failfast":true,"teststeponly":false,"testskip":false,"teststep":"on","pushbatch":false,"pushbatchwhen":2,"pushbatchtests":"linked","flakyheld":false,"docsweeps":false,"harmbatch":false,"p2followups":"queue","mutwhen":"off","mutmin":70,"serena":[],"never":["area:billing"]}'
     'rules area:billing=on followups=on' '[.rules.never, .rules.followups]' '[[],true]' 'rules pushbatchwhen=02:30 pushbatchtests=all' '[.rules.pushbatchwhen, .rules.pushbatchtests]' '["02:30","all"]' 'rules pushbatchwhen=5' .rules.pushbatchwhen 5 'rules blockrun=0' .rules.blockrun 0 'rules blockrun=100' .rules.blockrun 100
@@ -74,21 +74,21 @@ t_control() {
     'flakyheld on' '[.rules.flakyheld, .rules.never]' '[true,[]]' 'flakyheld off' .rules.flakyheld false 'rules flakyheld=on' .rules.flakyheld true 'rules flakyheld=off' .rules.flakyheld false
     'rules docsweeps=on' '[.rules.docsweeps, .rules.never]' '[true,[]]' 'rules docsweeps=off' .rules.docsweeps false 'rules harmbatch=on' '[.rules.harmbatch, .rules.never]' '[true,[]]' 'rules harmbatch=off' .rules.harmbatch false 'rules lint=off' '[.rules.lint, .rules.never]' '[false,[]]' 'rules lint=on' .rules.lint true
     'rules visible=off' '[.rules.visible, .rules.never]' '[false,[]]' '' .rules.visible false 'rules visible=on' .rules.visible true 'rules split=on' '[.rules.split, .rules.never]' '["on",[]]' '' .rules.split '"on"' 'rules split=off' .rules.split '"off"' 'rules split=shadow' .rules.split '"shadow"'
-    'model claude m2 high' .model '{"cli":"claude","model":"m2","effort":"high"}' 'reviewer codex x2 low' .reviewer '{"cli":"codex","model":"x2","effort":"low"}' 'reviewer codex x2 medium' .reviewer '{"cli":"codex","model":"x2","effort":"medium"}' 'model claude m' .model '{"cli":"claude","model":"m","effort":null}'
-    'model claude m2' .model '{"cli":"claude","model":"m2","effort":null}' 'model claude m2 high' .model '{"cli":"claude","model":"m2","effort":"high"}' pause .mode '"pause"' stop .mode '"stop"' resume .mode '"run"')
+    'model claude m2 high' .model '{"model":"m2","effort":"high","cli":"claude"}' 'reviewer codex x2 low' .reviewer '{"model":"x2","effort":"low","cli":"codex"}' 'reviewer codex x2 medium' .reviewer '{"model":"x2","effort":"medium","cli":"codex"}' 'model claude m' .model '{"model":"m","effort":null,"cli":"claude"}'
+    'model claude m2' .model '{"model":"m2","effort":null,"cli":"claude"}' 'model claude m2 high' .model '{"model":"m2","effort":"high","cli":"claude"}' pause .mode '"pause"' stop .mode '"stop"' resume .mode '"run"')
   declare -p bad clear mut > "$T/$CASE/actions.sh"
   # Each line it prints names the action that did not do as asked; its last line, the count of actions run, says the batch ran whole.
   fx_in '. "$T/$CASE/actions.sh" || exit 9; n=0
     for a in "${bad[@]}"; do out=$(locked control $a 2>&1); rc=$?; n=$((n + 1))
       [ "$rc" = 2 ] && [ ! -e "$CONTROL" ] || echo "bad: control $a, exit $rc, record $(cat "$CONTROL" 2>&1): $out"; done
     for g in clear mut; do declare -n l=$g; set -- "${l[@]}"; unset -n l
-      while [ $# -ge 3 ]; do got=$(locked control $1 | jq -c "$2"); n=$((n + 1)); [ "$got" = "$3" ] || echo "$g: control $1 | jq $2: $got, not $3"; shift 3; done; done
+      while [ $# -ge 3 ]; do got=$(locked control $1 >/dev/null && control | jq -c "$2"); n=$((n + 1)); [ "$got" = "$3" ] || echo "$g: control $1 | jq $2: $got, not $3"; shift 3; done; done
     echo "ran $n"'
   [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "ran $(( ${#bad[@]} + (${#clear[@]} + ${#mut[@]}) / 3 ))" ] || fail "the batch of control actions did not run whole (exit $RC): $(cat "$T/$CASE/run.out")"
   for g in 'bad:an action was not refused with nothing changed' 'clear:a default does not clear the setting' 'mut:an action did not change the record as asked'; do
     ! grep -q "^${g%%:*}:" "$T/$CASE/run.out" || fail "${g#*:}: $(grep "^${g%%:*}:" "$T/$CASE/run.out")"; done
-  # The CLI: an action with its arguments, its exit and the record it prints, as the Board and the Foreman call it.
-  [ "$(ctl guard off | jq .guard)" = null ] && [ "$(ctl cap 5 | jq .cap)" = 5 ] || fail "an action did not change the record as asked: $(cat "$C")"
+  # The CLI: an action with its arguments, its exit and the record read after it, as the Board and the Foreman call it.
+  [ "$(ctlrec guard off | jq .guard)" = null ] && [ "$(ctlrec cap 5 | jq .cap)" = 5 ] || fail "an action did not change the record as asked: $(cat "$C")"
   h=$(loop health)
   [ "$(jq -c '[.models, .efforts, .builderCap]' <<<"$h")" = '[{"claude":"m2","codex":"x2"},{"claude":"high","codex":"medium"},5]' ] || fail "health does not name the models in force: $h"
   # Each value in force and its home (plan section 6).
@@ -170,7 +170,7 @@ t_controlorderempty() {
   ctl order 5 6 >/dev/null
   local out rc; out=$(ctl order); rc=$?
   [ "$rc" != 0 ] && [ "$(jq -c .order "$C")" = '[5,6]' ] || fail "control order (no numbers), with order [5,6]: exit $rc, order $(jq -c .order "$C"), said: $out"
-  [ "$(ctl order 7 | jq -c .order)" = '[7]' ] && [ "$(jq -c .order "$C")" = '[7]' ] || fail "control order 7, with order [5,6], did not set the order to [7]: $(jq -c .order "$C")"
+  [ "$(ctlrec order 7 | jq -c .order)" = '[7]' ] && [ "$(jq -c .order "$C")" = '[7]' ] || fail "control order 7, with order [5,6], did not set the order to [7]: $(jq -c .order "$C")"
 }
 # The record is read at every use, but checked only when its text is not the one last checked (ctlread). Bugs: it is
 # checked again at every use, one jq run each, though it has not changed (about 37 in one card's run); or the check
@@ -359,7 +359,7 @@ t_controlonboarded() {
   setup '[]'
   # The key must be there, null: the Board asks only a record that has it (a missing key also reads null in jq).
   [ "$(loop control | jq -c 'has("onboarded") and .onboarded == null')" = true ] || fail "a new record does not read as not onboarded: $(loop control)"
-  local out; out=$(loop control onboarded build cap build 2>&1)
+  local out; out=$(ctlrec onboarded build cap build 2>&1)
   [ "$(jq -c '.onboarded.rules' <<<"$out")" = '["build","cap"]' ] && jq -e '.onboarded.at | test("^20[0-9]{2}-[0-9]{2}-[0-9]{2}T")' <<<"$out" >/dev/null \
     && [ "$(jq -c .onboarded.rules "$ST/control.json")" = '["build","cap"]' ] || fail "control onboarded did not write when and the rules: $out"
   for bad in 'onboarded' 'onboarded Build' 'onboarded -x' 'onboarded a=b' "onboarded $(seq -f r%g -s ' ' 101)"; do
@@ -420,7 +420,7 @@ t_controlusd() {
 t_controlatoncerule() {
   local v out
   controlsetup '[]'
-  [ "$(ctl atonce 3 | jq .suiteAtOnce)" = 3 ] && [ "$(jq .suiteAtOnce "$C")" = 3 ] && [ "$(loop control | jq .suiteAtOnce)" = 3 ] \
+  [ "$(ctlrec atonce 3 | jq .suiteAtOnce)" = 3 ] && [ "$(jq .suiteAtOnce "$C")" = 3 ] && [ "$(loop control | jq .suiteAtOnce)" = 3 ] \
     || fail "control atonce 3 did not write suiteAtOnce 3: $(jq -c . "$C")"
   for v in 0 -1 1.5 two 1000 ''; do
     out=$(loop control atonce "$v" 2>&1); [ $? = 2 ] && [[ $out == *"is not a whole number from 1"* ]] && [ "$(jq .suiteAtOnce "$C")" = 3 ] \
@@ -439,14 +439,14 @@ t_controlsuitemode() {
     ! ctlcheck <<<"{\"suiteMode\":$v}" >/dev/null || fail "the record {\"suiteMode\":$v} was read, though $v is no mode"
   done
   controlsetup '[]'
-  [ "$(ctl suite-mode parallel | jq -r .suiteMode)" = parallel ] && [ "$(jq -r .suiteMode "$C")" = parallel ] && [ "$(loop control | jq -r .suiteMode)" = parallel ] \
+  [ "$(ctlrec suite-mode parallel | jq -r .suiteMode)" = parallel ] && [ "$(jq -r .suiteMode "$C")" = parallel ] && [ "$(loop control | jq -r .suiteMode)" = parallel ] \
     || fail "control suite-mode parallel did not write suiteMode parallel: $(jq -c . "$C")"
   for v in mixed Parallel '' 'serial parallel'; do
     out=$(loop control suite-mode "$v" 2>&1); [ $? = 2 ] && [ "$(jq -r .suiteMode "$C")" = parallel ] \
       || fail "control suite-mode '$v' was not refused with exit 2 and nothing changed: $out"
   done
   out=$(loop control suite-mode 2>&1); [ $? = 2 ] || fail "control suite-mode with no mode was not refused with exit 2: $out"
-  [ "$(ctl suite-mode serial | jq -r .suiteMode)" = serial ] || fail "control suite-mode serial did not set the rule back: $(jq -c . "$C")"
+  [ "$(ctlrec suite-mode serial | jq -r .suiteMode)" = serial ] || fail "control suite-mode serial did not set the rule back: $(jq -c . "$C")"
 }
 # Where a release's whole suite runs, the stored rule suiteMachine (lib/suitehost.sh), which `control suite-machine`
 # writes. Bugs: a record that leaves it out reads no rule, or one other than this machine, so a suite reaches for a box;
@@ -460,9 +460,9 @@ t_controlsuitemachine() {
     ! ctlcheck <<<"{\"suiteMachine\":$a}" >/dev/null || fail "the record {\"suiteMachine\":$a} was read"
   done
   controlsetup '[]'
-  [ "$(ctl suite-machine ssh tester@box.example.com | jq -c .suiteMachine)" = '{"kind":"ssh","target":"tester@box.example.com","dir":"~/conveyor-suite"}' ] \
+  [ "$(ctlrec suite-machine ssh tester@box.example.com | jq -c .suiteMachine)" = '{"kind":"ssh","target":"tester@box.example.com","dir":"~/conveyor-suite"}' ] \
     || fail "control suite-machine ssh tester@box.example.com did not write the rule with the folder ~/conveyor-suite: $(jq -c .suiteMachine "$C")"
-  [ "$(ctl suite-machine ssh box --dir /srv/suite | jq -c .suiteMachine)" = '{"kind":"ssh","target":"box","dir":"/srv/suite"}' ] && [ "$(loop control | jq -r .suiteMachine.dir)" = /srv/suite ] \
+  [ "$(ctlrec suite-machine ssh box --dir /srv/suite | jq -c .suiteMachine)" = '{"kind":"ssh","target":"box","dir":"/srv/suite"}' ] && [ "$(loop control | jq -r .suiteMachine.dir)" = /srv/suite ] \
     || fail "control suite-machine ssh box --dir /srv/suite did not write that folder: $(jq -c .suiteMachine "$C")"
   for a in 'ssh -oProxyCommand=x' 'ssh box --dir rel/path' 'ssh' 'ssh box --dir' 'box' 'local x'; do
     # shellcheck disable=SC2086 # each word an argument
@@ -472,17 +472,17 @@ t_controlsuitemachine() {
   # The devbox rule (#1274). Bugs: the rule had no size or the idle stop, or a tag that is not the project's, so two
   # projects share a devbox; a size that jq or the devbox command would read as an option was written; a record whose
   # devbox rule lacks a key, or has a bad tag, size or idle stop, was read; a refusal changed the record.
-  [ "$(ctl suite-machine devbox | jq -c .suiteMachine)" = '{"kind":"devbox","size":"4x8","tag":"conveyor-suite-main","idleStop":"15m"}' ] \
+  [ "$(ctlrec suite-machine devbox | jq -c .suiteMachine)" = '{"kind":"devbox","size":"4x8","tag":"conveyor-suite-main","idleStop":"15m"}' ] \
     || fail "control suite-machine devbox did not write the rule with the size 4x8, the project's tag and 15m: $(jq -c .suiteMachine "$C")"
-  [ "$(ctl suite-machine devbox --size 8x16 | jq -c .suiteMachine)" = '{"kind":"devbox","size":"8x16","tag":"conveyor-suite-main","idleStop":"15m"}' ] \
+  [ "$(ctlrec suite-machine devbox --size 8x16 | jq -c .suiteMachine)" = '{"kind":"devbox","size":"8x16","tag":"conveyor-suite-main","idleStop":"15m"}' ] \
     || fail "control suite-machine devbox --size 8x16 did not write that size: $(jq -c .suiteMachine "$C")"
   # Bug: saving the same devbox rule again (`suite-machine devbox --size 8x16`) dropped the setupAt the runs kept, so the Board said "set-up time not kept" for a box a run had set up; a new size is a new box, and has none.
   jq -c '.suiteMachine.setupAt = "2026-11-20T15:04:00Z"' "$C" > "$C.new" && mv "$C.new" "$C" || fail "the fixture could not be made"
-  [ "$(ctl suite-machine devbox --size 8x16 | jq -r .suiteMachine.setupAt)" = 2026-11-20T15:04:00Z ] || fail "control suite-machine devbox --size 8x16 again dropped the box's setupAt: $(jq -c .suiteMachine "$C")"
-  [ "$(ctl suite-machine devbox --size 4x8 | jq -c '.suiteMachine | has("setupAt")')" = false ] || fail "control suite-machine devbox --size 4x8 kept the setupAt of the 8x16 box: $(jq -c .suiteMachine "$C")"
+  [ "$(ctlrec suite-machine devbox --size 8x16 | jq -r .suiteMachine.setupAt)" = 2026-11-20T15:04:00Z ] || fail "control suite-machine devbox --size 8x16 again dropped the box's setupAt: $(jq -c .suiteMachine "$C")"
+  [ "$(ctlrec suite-machine devbox --size 4x8 | jq -c '.suiteMachine | has("setupAt")')" = false ] || fail "control suite-machine devbox --size 4x8 kept the setupAt of the 8x16 box: $(jq -c .suiteMachine "$C")"
   # Bug: the Board's Undo of "Use this machine" put the devbox back with no setupAt (a local rule keeps none), so the Box row said "set-up time not kept"; --setup-at gives it back, and a bad time is refused.
   ctl suite-machine local > /dev/null
-  [ "$(ctl suite-machine devbox --size 8x16 --setup-at 2026-11-20T15:04:00Z | jq -c '.suiteMachine | [.size, .setupAt]')" = '["8x16","2026-11-20T15:04:00Z"]' ] || fail "control suite-machine devbox --size 8x16 --setup-at <time> from a local rule did not keep the time: $(jq -c .suiteMachine "$C")"
+  [ "$(ctlrec suite-machine devbox --size 8x16 --setup-at 2026-11-20T15:04:00Z | jq -c '.suiteMachine | [.size, .setupAt]')" = '["8x16","2026-11-20T15:04:00Z"]' ] || fail "control suite-machine devbox --size 8x16 --setup-at <time> from a local rule did not keep the time: $(jq -c .suiteMachine "$C")"
   out=$(loop control suite-machine devbox --size 8x16 --setup-at yesterday 2>&1); [ $? = 2 ] && [ "$(jq -r .suiteMachine.setupAt "$C")" = 2026-11-20T15:04:00Z ] || fail "control suite-machine devbox --setup-at yesterday was not refused with the record left as it was: $out"
   ctl suite-machine local > /dev/null  # a local rule keeps no setupAt: the next rule has none
   ctl suite-machine devbox --size 8x16 > /dev/null || fail "control suite-machine devbox --size 8x16 did not set the rule back"
@@ -504,16 +504,16 @@ t_controlsuitemachine() {
   # Bug (an account's own devbox could not be used): the rule had no way to name a devbox that exists, so a box with no tag was never
   # found and a new one was refused at the account's limit. --box keeps the name in the rule, the set-up time stays only for the same box,
   # and a record with a bad box name is not read.
-  [ "$(ctl suite-machine devbox --box hand-made | jq -c .suiteMachine)" = '{"kind":"devbox","size":"4x8","tag":"conveyor-suite-main","idleStop":"15m","box":"hand-made"}' ] \
+  [ "$(ctlrec suite-machine devbox --box hand-made | jq -c .suiteMachine)" = '{"kind":"devbox","size":"4x8","tag":"conveyor-suite-main","idleStop":"15m","box":"hand-made"}' ] \
     || fail "control suite-machine devbox --box hand-made did not write the box: $(jq -c .suiteMachine "$C")"
   ctl suite-machine devbox --size 4x8 --box hand-made --setup-at 2026-11-20T15:04:00Z > /dev/null || fail "control suite-machine devbox --size 4x8 --box hand-made --setup-at <time> did not set the rule"
-  [ "$(ctl suite-machine devbox --box hand-made | jq -r .suiteMachine.setupAt)" = 2026-11-20T15:04:00Z ] || fail "saving the same named box again dropped its setupAt: $(jq -c .suiteMachine "$C")"
+  [ "$(ctlrec suite-machine devbox --box hand-made | jq -r .suiteMachine.setupAt)" = 2026-11-20T15:04:00Z ] || fail "saving the same named box again dropped its setupAt: $(jq -c .suiteMachine "$C")"
   # Bug: the Size choice sends --size with the same --box, and the save dropped the set-up time of a box whose size the rule does not use.
-  [ "$(ctl suite-machine devbox --size 8x16 --box hand-made | jq -r .suiteMachine.setupAt)" = 2026-11-20T15:04:00Z ] || fail "a new size with the same named box dropped its setupAt: $(jq -c .suiteMachine "$C")"
-  [ "$(ctl suite-machine devbox --box other | jq -c '.suiteMachine | has("setupAt")')" = false ] || fail "another box kept the setupAt of hand-made: $(jq -c .suiteMachine "$C")"
-  [ "$(ctl suite-machine devbox | jq -c '.suiteMachine | has("box")')" = false ] || fail "control suite-machine devbox kept the box named before: $(jq -c .suiteMachine "$C")"
+  [ "$(ctlrec suite-machine devbox --size 8x16 --box hand-made | jq -r .suiteMachine.setupAt)" = 2026-11-20T15:04:00Z ] || fail "a new size with the same named box dropped its setupAt: $(jq -c .suiteMachine "$C")"
+  [ "$(ctlrec suite-machine devbox --box other | jq -c '.suiteMachine | has("setupAt")')" = false ] || fail "another box kept the setupAt of hand-made: $(jq -c .suiteMachine "$C")"
+  [ "$(ctlrec suite-machine devbox | jq -c '.suiteMachine | has("box")')" = false ] || fail "control suite-machine devbox kept the box named before: $(jq -c .suiteMachine "$C")"
   ! ctlcheck <<<'{"suiteMachine":{"kind":"devbox","size":"4x8","tag":"conveyor-suite-x","idleStop":"15m","box":"-x"}}' > /dev/null || fail "a devbox rule with the box name -x was read"
-  [ "$(ctl suite-machine local | jq -c .suiteMachine)" = '{"kind":"local"}' ] || fail "control suite-machine local did not write this machine: $(jq -c .suiteMachine "$C")"
+  [ "$(ctlrec suite-machine local | jq -c .suiteMachine)" = '{"kind":"local"}' ] || fail "control suite-machine local did not write this machine: $(jq -c .suiteMachine "$C")"
 }
 # Bug (issue 1333): a hold sent the running loop nothing, so the loop took the new record only once its turn's timer
 # ended. A hold wakes (URG) the process loop.json names, and only while loop.json's start time is that process's: a

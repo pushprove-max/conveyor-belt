@@ -782,7 +782,7 @@ healssort() {
   { exec {fd}>>"$HEALSSORT.lock"; } 2>/dev/null && flock -n "$fd" || { echo "conveyor: a sort runs already; none started" >&2; return 1; }
   w=$(mktemp -d) || { exec {fd}>&-; return 1; }
   t=$(clock)
-  if ! { iss=$(openissues number,title,body,labels,authorAssociation) && jq -e 'type == "array"' <<<"$iss" >/dev/null 2>&1; }; then
+  if ! { iss=$(openissues number,title,body,labels,authorAssociation,stateReason) && jq -e 'type == "array"' <<<"$iss" >/dev/null 2>&1; }; then
     rm -r -f -- "$w"; exec {fd}>&-; echo "conveyor: the open issues could not be read, so nothing was sorted" >&2; return 1
   fi
   printf '%s\n' "$iss" > "$w/issues"; : > "$w/rulings"

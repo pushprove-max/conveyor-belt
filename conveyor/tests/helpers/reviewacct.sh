@@ -2,6 +2,7 @@
 # Case helpers from reviewacct.test.sh that other case files use too: each file that uses one sources this file.
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/ctlrec.sh"
 
 reviewacctsetup() { # <issues json>
   unset CLAUDE_CONFIG_DIR
@@ -11,7 +12,7 @@ reviewacctsetup() { # <issues json>
   setup "$1"
   tune --slurpfile real "$SRC/lib/test-pack.json" '.models.allowed = $real[0].models.allowed | .models.allowed.claude += ["m"] | .tunables += {limitTtl: 0, poll: 1}'
   ctl() { loop control "$@" 2>&1; }
-  [ "$(ctl reviewer claude claude-opus-5-5 | jq -r .reviewer.model)" = claude-opus-5-5 ] || fail "a Claude reviewer was not set"
+  [ "$(ctlrec reviewer claude claude-opus-5-5 | jq -r .reviewer.model)" = claude-opus-5-5 ] || fail "a Claude reviewer was not set"
   # Each session, build or review (the one given --tools), says the config folder it ran with.
   # stub: the shared claude does not say the config folder a session ran with
   cat > "$STUB/claude" <<'EOF'

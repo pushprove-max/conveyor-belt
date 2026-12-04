@@ -364,13 +364,14 @@ setup() { # as SETUP_USAGE
 # host file names the project (hostadd), and doctor names a project with no record as missing, so the service is not
 # offered before it is there. A record already there, with the owner's later `start queue` and releases, is never
 # changed. No lock: no loop serves the project yet, and the record is written whole beside its place and moved in.
+# A hold time left beside it (CONTROL.heldat, ctlstamp()) goes first: the record's own file time then dates its lists.
 heldstart() {
   local top open new
   [ ! -s "$CONTROL" ] || return 0
   top=$(timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null | jq -e '.[0].number // 0 | numbers') \
     && open=$(timeout 60 gh issue list --state open --limit 100000 --json number 2>/dev/null | jq -ce 'map(.number | numbers) | unique') \
     && new=$(jq -c --argjson top "$top" --argjson open "$open" '.start = "held" | .startHeld = [{from: $top, to: null}] | .held = $open' <<<"$CTL0") \
-    && [ -n "$new" ] && mkdir -p "${CONTROL%/*}" && printf '%s\n' "$new" > "$CONTROL.new" && mv -f "$CONTROL.new" "$CONTROL" \
+    && [ -n "$new" ] && mkdir -p "${CONTROL%/*}" && rm -f "$CONTROL.heldat" && printf '%s\n' "$new" > "$CONTROL.new" && mv -f "$CONTROL.new" "$CONTROL" \
     || { rm -f "$CONTROL.new"; echo "conveyor: the control record $CONTROL could not be written with the open issues held (gh issue list, or the folder); run setup again" >&2; return 1; }
   echo "conveyor: wrote the control record $CONTROL: new issues start held; $(heldline "$(jq length <<<"$open")")"
 }

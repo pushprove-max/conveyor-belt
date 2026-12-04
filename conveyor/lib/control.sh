@@ -1513,12 +1513,15 @@ setupkept() { # <c>
   [ -z "$k" ] || { echo "$k is already set; the setup does not change it" >&2; return 1; }
 }
 # Under the lock: one change to the control record, written whole beside it and moved into place, so a reader finds
-# the old record or the new one. Prints the record as it now stands. A bad action or argument changes nothing: exit 2.
+# the old record or the new one. With no action, prints the record as it now stands; an action prints one line,
+# `conveyor: control <action> <arguments>: saved`. A bad action or argument changes nothing: exit 2.
 control() { # [action [arguments]]
-  local c a=${1:-} f=. new x o ag es bx sz by top=0 p='' open='' hc='' ma='' lw=() rl=()
+  local c a=${1:-} f=. new x o ag es bx sz by said top=0 p='' open='' hc='' ma='' lw=() rl=()
   c=$(ctl) || return 1
   setupkept "$c" || return 1
   [ $# = 0 ] || shift
+  # An action's one line on success, its arguments as given (some branches below change $@).
+  said="conveyor: control $a${*:+ $*}: saved"
   bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
@@ -1626,7 +1629,7 @@ control() { # [action [arguments]]
     hold) [ $# != 0 ] && nums "$@" || { bad; return; }
       if [ "${CONVEYOR_HOLDBY:-}" != split ]; then x=$(splitholds "$c" "$@") || return 1
         [ -z "$x" ] || { x=" $(cut -f1 <<<"$x" | tr '\n' ' ')"; for o in "$@"; do [[ $x == *" $o "* ]] || rl+=("$o"); done
-          [ ${#rl[@]} != 0 ] || { printf '%s\n' "$c"; return 0; }; set -- "${rl[@]}"; }
+          [ ${#rl[@]} != 0 ] || { printf '%s\n' "$said"; return 0; }; set -- "${rl[@]}"; }
       fi; f='.held = (.held + ($v | map(tonumber)) | unique)'
       [[ ${CONVEYOR_HOLDBY:-} =~ ^(split|ask)$ ]] || f+=' | .released |= with_entries(select(.key | IN($v[]) | not))' ;;
     # adopt: the filing hooks' hold (foreman/foreman.sh filed) of the issues named: each one opened in a span of
@@ -1667,7 +1670,8 @@ control() { # [action [arguments]]
         names && open=$(openissues number 2>/dev/null | jq -ce 'arrays') || { echo "conveyor: cannot read the open issues; nothing changed" >&2; return 1; }
       fi
       f='if $v[0] == "off" then .filing = null else .filing //= $n end' ;;
-    # release: one released is never held again by adopted(), whatever the setting or who opened it. The owner's
+    # release: one released is not held again by adopted(), whatever the setting or who opened it, unless a turn saw
+    # it closed (startSeen then drops it) and it is reopened. The owner's
     # release (the command line, the Board's Queue) dates each issue the record held in released (foreman status: "you
     # released it <time>"), and each issue named when CONVEYOR_UNLABELED is set: the Board's "Remove the label and
     # queue it" took the label that held it off first, so the record need not have held it. The engine's own
@@ -1677,7 +1681,7 @@ control() { # [action [arguments]]
     # release --plain (the Board's Order first: bulk(), parts/rules-produce.js): of the issues named, only those the
     # record read here, under the lock, holds with no changed in released (held again after an edit, edited() in
     # lib/pick.sh) are released; the others stay as they are, with no line. The Board picks them from a record it read
-    # before, and a hold set again after an edit since then must stay. With none left, the record is printed unchanged.
+    # before, and a hold set again after an edit since then must stay. With none left, the record is not changed.
     # now <issue> (the owner's): the issue goes in the record's now list, which the loop's next pick takes first, beyond
     # the cap when no slot is free (turnpick(), lib/run.sh), and it is released as release releases it (below, with its
     # date and its log line), and the loop is woken. A refusal (nowrefuse()) changes nothing.
@@ -1697,7 +1701,7 @@ control() { # [action [arguments]]
       [ "${1:-}" != --plain ] || { shift; [ $# != 0 ] && nums "$@" || { bad; return; }
         x=$(jq -r '.held as $h | (.released // {}) as $r | [$ARGS.positional[] | select((tonumber | IN($h[]))
           and (($r[.] | type) != "object" or $r[.].changed == null))] | join(" ")' --args "$@" <<<"$c") || return 1
-        read -r -a rl <<<"$x"; [ ${#rl[@]} != 0 ] || { printf '%s\n' "$c"; return 0; }; set -- "${rl[@]}"; }
+        read -r -a rl <<<"$x"; [ ${#rl[@]} != 0 ] || { printf '%s\n' "$said"; return 0; }; set -- "${rl[@]}"; }
       [ $# != 0 ] && nums "$@" || { bad; return; }
       # The owner's release (no CONVEYOR_RELEASEBY) of an umbrella a split holds is refused (splitrefuse()), whatever
       # the Board showed when Queue was pressed: the umbrella is never queued; its slices are.
@@ -1941,7 +1945,9 @@ control() { # [action [arguments]]
   case $a in hold | release | now | order | resume | adopt | start) wakeloop ;; esac
   # A resume puts back the cards a sign-in failure blocked, once each (signinback()).
   [ "$a" != resume ] || signinback
-  printf '%s\n' "$new"
+  # With no action, the record as it now stands; an action prints its one line: a caller that needs the record reads
+  # it with `control` after the action (a whole record of hundreds of held issues filled the Foreman's context).
+  if [ -z "$a" ]; then printf '%s\n' "$new"; else printf '%s\n' "$said"; fi
 }
 # control()'s write of an action it makes with jq (not CTLPY): the change f of the record c as read, checked for its
 # test rules, the span and issues of open added, and written (ctlput(), its dropped holds logged as <by>'s). Prints the
@@ -2169,15 +2175,37 @@ depends() ( # <issue> <add|remove> <issue>...
 # that cannot be synced fails (1). Bug: the split line was on disk and the hold not, so a power cut could lose the hold,
 # and the pick built the umbrella whole beside its slices. control() syncs a CTLPY action's write (that hold's too) the
 # same way, after pylib.control writes it.
+# A new record whose held, startSeen or released differ from the record on disk (else <the record as read>; with
+# neither read, they count as changed), each side with the defaults (CTL0) as ctlcheck() reads it, is stamped first
+# (ctlstamp()). Bug: an older record with no released key counted as changed against the default {}. One with the same lists and no stamp yet (a record
+# from before stamps) is stamped at the record file's own time, which its lists are no newer than. Bug: `control cap`
+# after an upgrade left no stamp and made the file newer than a list read before it, so the snapshot kept a closed
+# issue in startSeen.
 ctlput() { # <the record as read> <the new record> [<who or what drops a hold>]: written only when it changed
-  local d
+  local d ch t f='[($o.held // []) - ($n.held // []) | .[] | numbers] | tojson, ([$d * $o | .held, .startSeen, .released] != [$d * $n | .held, .startSeen, .released])'
   [ "$2" != "$1" ] || { [ -z "${CTLSYNC:-}" ] || ctlsync; return; }
-  d=$(jq -cn --slurpfile o "$CONTROL" --argjson n "$2" '[($o[0].held // []) - ($n.held // []) | .[] | numbers]' 2>/dev/null) \
-    || d=$(jq -cn --argjson o "$1" --argjson n "$2" '[($o.held // []) - ($n.held // []) | .[] | numbers]' 2>/dev/null) || d='[]'
+  d=$(jq -rn --slurpfile o "$CONTROL" --argjson n "$2" --argjson d "$CTL0" "\$o[0] as \$o | $f" 2>/dev/null) \
+    || d=$(jq -rn --argjson o "$1" --argjson n "$2" --argjson d "$CTL0" "$f" 2>/dev/null) || d=$'[]\ntrue'
+  ch=${d#*$'\n'} d=${d%%$'\n'*}
+  if [ "$ch" != false ]; then ctlstamp || return 1
+  elif [ ! -e "$CONTROL.heldat" ]; then
+    t=$(p_stat "$CONTROL") || t="- ${CONVEYOR_NOW:-}"
+    CONVEYOR_NOW=${t#* } ctlstamp || return 1
+  fi
   { printf '%s\n' "$2" > "$CONTROL.new" && mv -f "$CONTROL.new" "$CONTROL"; } \
     || { echo "conveyor: cannot write $CONTROL; the control record is unchanged" >&2; return 1; }
   [ "$d" = '[]' ] || holdlog "$d" "${3:-${FUNCNAME[1]:-the engine}}"
   [ -z "${CTLSYNC:-}" ] || ctlsync
+}
+# The time (clock()) of a write that changes held, startSeen or released (or, with none yet, of the record's last
+# write: ctlput()), in CONTROL.heldat, on disk before the record
+# is written (pylib/control/core.py stamp() writes it the same way). The Board's snapshot reads it after the record: a
+# time before its list of open issues was read means no hold or release since that read, so a closed issue leaves
+# held and startSeen though another write (`control cap`) came after the read (listsseen(), pylib/snapshot/records.py).
+# Fails (1), the record unchanged, when it cannot be written or synced.
+ctlstamp() {
+  { clock > "$CONTROL.heldat.new" && mv -f "$CONTROL.heldat.new" "$CONTROL.heldat" && stdb sync "$CONTROL.heldat"; } 2>/dev/null \
+    || { rm -f "$CONTROL.heldat.new"; echo "conveyor: cannot write $CONTROL.heldat; the control record is unchanged" >&2; return 1; }
 }
 ctlsync() { stdb sync "$CONTROL" || { echo "conveyor: $CONTROL could not be synced to disk, so a power cut may lose its change" >&2; return 1; }; }
 # Appends a line to HOLDLOG for each issue in <issues> (a JSON list): {at, issue, by}. One it cannot write is said on
@@ -2287,7 +2315,8 @@ movedundo() { # <issue> <entry>
 # yes), a collaborator's (startCollaborator says where it starts: ownstart, lib/paths.sh) or startSeen already has
 # it (held once, or released), which it then joins. So an issue opened while the
 # setting is Held is held from its first sight, even when the setting is Queue again by then; one released, before
-# its first sight or after, is never held again; and one opened before the switch keeps its place. Whatever the
+# its first sight or after, is not held again while it stays open (a turn that sees it closed drops it from startSeen,
+# and a reopened one is held again: adopted()); and one opened before the switch keeps its place. Whatever the
 # setting, an open issue opened while the filing hooks' mark is set (filing, `control filing`), a follow-up too, one
 # opened by someone outside the project (its authorAssociation known, and openedby's role outside), and, while
 # startCollaborator is held, one opened by a collaborator (role collaborator) join held and startSeen the same way,
@@ -2311,7 +2340,12 @@ adopt() { # <open issues json> [<seen: the control record read before the list w
 # <card id>`) leaves it when no entry of TACARDS names it (its id, card or a card given back, was): the card was shut,
 # or its entry left the queue; one picked left it then (nowpicked()). With TACARDS unknown or unreadable, each stays. The landed issues
 # are read only while forced or order lists one (landedissues). When they cannot be read, forced and order keep every
-# issue they list, and stderr says so.
+# issue they list, and stderr says so. A number of held or startSeen that is not an open issue leaves both: its issue
+# is closed. One above every open issue stays (an issue filed after the list was read), so an empty list drops none.
+# None leaves while held, startSeen or released differ from <seen>'s, or with no <seen>: a hold or release made after
+# the list was read may be of an issue reopened since, and the next list read after it drops the closed ones.
+# An open issue that startSeen does not have and whose stateReason is REOPENED (asked() reads it) joins held and
+# startSeen: a closed issue opened again is held again, and a release of it after that sticks.
 adopted() { # <control record> <open issues json> [<seen: the control record read before the list was asked for>]
   local l='' ok=true tc
   [[ $1 == *'"forced":[]'* && $1 == *'"order":[]'* ]] || l=$(landedissues 2>/dev/null) \
@@ -2320,12 +2354,14 @@ adopted() { # <control record> <open issues json> [<seen: the control record rea
   jq -c --argjson c "$1" --arg seen "${3:-}" --arg fu "$FOLLOWUP" --argjson ok "$ok" --argjson tc "$tc" --argjson ow "${PACKOWNERS:-[]}" --slurpfile landed <(printf '%s' "$l") "$OPENEDBY"'[.[] | select((.number | IN($c.startSeen[]) | not)
       and (((.labels // [] | any(.name == $fu) | not) and ownstart($ow) and (.number as $i | $c.startHeld | any($i > .from and (.to == null or $i <= .to))))
         or ($c.filing != null and .number > $c.filing)
-        or (.authorAssociation | type == "string") and heldnew($ow; $c))) | .number] as $n
-    | map(.number) as $open | ($open | max // 0) as $top
+        or (.authorAssociation | type == "string") and heldnew($ow; $c)
+        or .stateReason == "REOPENED")) | .number] as $n
+    | map(.number) as $open | ($open | max // 0) as $top | ((try ($seen | fromjson) catch null) | objects // null) as $s
     | if $n == [] then $c else $c | .held = (.held + $n | unique) | .startSeen = (.startSeen + $n | unique) end
+    | if $s != null and [$s.held, $s.startSeen, $s.released] == [$c.held, $c.startSeen, $c.released]
+      then (.held, .startSeen) |= map(select(IN($open[]) or . > $top)) else . end
     | if $ok then .forced |= map(select(IN($open[]) and (IN($landed[]) | not)))
         | .order |= map(select(type == "string" or ((IN($open[]) or . > $top) and (IN($landed[]) | not)))) else . end
-    | ((try ($seen | fromjson) catch null) | objects // null) as $s
     | if $s == null then . else ($s.nowAsked // 0) as $cut | (.nowAt // {}) as $at | .now |= map(select(type == "string" or IN($open[]) or ($at[tostring] // 0) > $cut))
         | .now as $n | if .nowAt == null then . else .nowAt |= with_entries(select(.key | tonumber | IN($n[]))) end end
     | if $tc == null then . else .now |= map(select(type != "string" or IN($tc[]))) end' <<<"$2"

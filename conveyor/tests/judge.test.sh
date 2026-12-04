@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -77,8 +78,8 @@ t_judgeoutsidefiled() {
     && jq -rs '.[0].body' "$STUB/filed" | grep -qxF "Finding: $f" \
     || fail "not one follow-up filed with the finding, its level and the card's issue as parent: $(cat "$STUB/filed" 2>&1)"
   [ "$(st 'select(.issue == 7 and .step == "filed") | [.followups, .outside] | tojson')" = "$(jq -cn --arg f "$f" '[[100101], [{finding: $f, issue: 100101}]]')" ] \
-    && [ "$(st 'select(.issue == 7 and .step == "landed") | [.leftover, .followups] | tojson')" = '[null,[100101]]' ] \
-    || fail "the filed line does not name the follow-up of the outside finding, or the landed line says it landed on a NO-GO: $(st 'select(.issue == 7 and (.step == "filed" or .step == "landed")) | tojson')"
+    && [ "$(st 'select(.issue == 7 and .step == "landed") | [.leftover, .followups] | tojson')" = '[null,null]' ] \
+    || fail "the filed line does not name the follow-up of the outside finding, or the landed line says it landed on a NO-GO or names the follow-ups the filed line after it names:$(st 'select(.issue == 7 and (.step == "filed" or .step == "landed")) | tojson')"
   out=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
   [ "$(jq -c --arg f "$f" '.landed[] | select(.issue == 7) | .track.records | [(.[] | select(.name | startswith("review")) | .output | split("\n") | map(select(startswith("OUTSIDE: ")))), (.[] | select(.name == "follow-ups filed") | .outside[0].issue)]' <<<"$out")" \
     = "$(jq -cn --arg f "$f" --arg w "$why" '[["OUTSIDE: \($f) (judge: \($w))"], 100101]')" ] \
@@ -165,7 +166,7 @@ t_judgerarelevels() {
   local none='project really runs, or its defect is already fixed on main. The reason says which of the three, and why. "Rare case" is no reason to decline at any level: an'
   judging "[$(issue 7 2026-01-01)]"
   [ "$(loop control | jq -c .judgeRare)" = '[]' ] || fail "a new record does not read as no rare-case level: $(loop control | jq -c .judgeRare)"
-  [ "$(loop control judge rare P3 P2 P3 | jq -c .judgeRare)" = '["P2","P3"]' ] || fail "control judge rare P3 P2 P3 did not write P2 and P3, each once, in order"
+  [ "$(ctlrec judge rare P3 P2 P3 | jq -c .judgeRare)" = '["P2","P3"]' ] || fail "control judge rare P3 P2 P3 did not write P2 and P3, each once, in order"
   local was; was=$(cat "$ST/control.json")
   for p in 'P4' 'p3' 'P3 none' 'none P3' ''; do
     # shellcheck disable=SC2086 # each word of $p is one argument, and '' gives none
@@ -177,7 +178,7 @@ t_judgerarelevels() {
   judgeone 7 "$STUB/review"
   grep -qF 'already fixed on main, or, at P2 and P3 only, it is a rare case' "$STUB/judge-asked" \
     || fail "with judgeRare [P2, P3], the judge's prompt does not allow a rare-case decline at P2 and P3: $(grep -n -i 'rare case' "$STUB/judge-asked")"
-  [ "$(loop control judge rare none | jq -c .judgeRare)" = '[]' ] || fail "control judge rare none did not clear the levels"
+  [ "$(ctlrec judge rare none | jq -c .judgeRare)" = '[]' ] || fail "control judge rare none did not clear the levels"
   jq -c 'del(.judgeRare)' "$ST/control.json" > "$ST/c.new" && mv "$ST/c.new" "$ST/control.json" \
     && [ "$(loop control | jq -c .judgeRare)" = '[]' ] || fail "a record with no judgeRare does not pass its check as no level: $(loop control 2>&1)"
   # The prompt the judge is given, with P3 and then with none.
@@ -372,11 +373,11 @@ t_judgeswitch() {
   echo 'F1 DECLINE: a matter of taste' > "$STUB/judge.1"
   # Off: no judge is asked (a card's review with the judge off is t_judgeoff's).
   [ "$(loop control | jq -c .judgeOn)" = false ] || fail "the control record does not say the judge is off: $(loop control)"
-  [ "$(loop control judge on | jq -c .judgeOn)" = true ] || fail "control judge on did not switch the judge on in the control record"
+  [ "$(ctlrec judge on | jq -c .judgeOn)" = true ] || fail "control judge on did not switch the judge on in the control record"
   judgeone 8 "$STUB/review"
   [ "$(jf 8 '[.verdict, (.judge.declined | length)] | join(" ")')" = "GO 1" ] && [ "$(wc -l < "$STUB/judges")" = 1 ] \
     || fail "control judge on did not have the next review judged: $(jf 8 .)"
-  [ "$(loop control judge off | jq -c .judgeOn)" = false ] || fail "control judge off did not switch the judge off in the control record"
+  [ "$(ctlrec judge off | jq -c .judgeOn)" = false ] || fail "control judge off did not switch the judge off in the control record"
   judgeone 9 "$STUB/review"
   [ "$(jf 9 '[.verdict, has("judge")] | join(" ")')" = "NO-GO false" ] && [ "$(wc -l < "$STUB/judges")" = 1 ] && cmp -s "$STUB/review" "$T/$CASE/cards/c9.review" \
     || fail "control judge off did not leave the next review unjudged: $(jf 9 .)"
@@ -389,7 +390,7 @@ t_judgeswitch() {
 t_judgekinds() {
   local out
   judging "[$(issue 7 2026-01-01),$(issue 8 2026-01-02)]"
-  [ "$(loop control judge always security data security | jq -c .judgeAlways)" = '["security","data"]' ] || fail "control judge always did not write the kinds, each once, to the control record"
+  [ "$(ctlrec judge always security data security | jq -c .judgeAlways)" = '["security","data"]' ] || fail "control judge always did not write the kinds, each once, to the control record"
   printf '%s\n' '[P1][security] a.txt:2 the token is logged' '[P1][data] a.txt:2 the rows are dropped' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' 'F1 DECLINE: cannot happen. Cost to every card: none' 'F2 DECLINE: cannot happen. Cost to every card: none' > "$STUB/judge.1"
   printf '%s\n' 'F1 DECLINE: cannot happen' 'F2 DECLINE: cannot happen' > "$STUB/judge.2"
@@ -400,7 +401,7 @@ t_judgekinds() {
     || fail "a finding of a kind control judge always names was not accepted against the judge's decline, or not told to the fix: $(jf 7 '[.verdict, .judge] | tojson')"
   # No kind clears them: the same findings are the judge's to decline, and the reviewer is asked for no tag while
   # the judge stays on.
-  [ "$(loop control judge always | jq -c .judgeAlways)" = '[]' ] || fail "control judge always with no kind did not clear the kinds"
+  [ "$(ctlrec judge always | jq -c .judgeAlways)" = '[]' ] || fail "control judge always with no kind did not clear the kinds"
   out=$(kindsbrief) && [ -z "$out" ] || fail "with the kinds cleared, the reviewer was asked to tag: $out"
   judgeone 8 "$STUB/review"
   [ "$(jf 8 '[.verdict, (.judge.declined | length)] | join(" ")')" = "GO 2" ] \
@@ -506,7 +507,7 @@ t_judgemodel() {
   printf '%s\n' '[P1] a.txt:2 wrong word' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   echo 'F1 DECLINE: no' > "$STUB/judge.1"
   # j is in none of the pack's lists: Claude Code lists no models, so any name it is given is its own.
-  [ "$(loop control judge claude j high | jq -c .judge)" = '{"cli":"claude","model":"j","effort":"high"}' ] || fail "control judge did not set the judge's CLI, model and effort"
+  [ "$(ctlrec judge claude j high | jq -cS .judge)" = '{"cli":"claude","effort":"high","model":"j"}' ] || fail "control judge did not set the judge's CLI, model and effort"
   loop control judge j >/dev/null 2>&1 && fail "control judge took a model with no CLI"
   # What the Board is given: the judge's model and effort, the model it runs on at default (the first of another
   # family than the reviewer's), and for its choices every model the pack allows the review, the reviewer's too.
@@ -529,7 +530,7 @@ t_judgemodel() {
     || fail "the Codex judge's cache share, turns, tool calls and model are not in its stats: $(jf 8 '.judge | tojson')"
   [ "$(jf 8 '[.verdict, .judge.model] | join(" ")')" = "GO x" ] && [ "$(wc -l < "$STUB/judges")" = 1 ] && grep -qxF 'F1 [inside the diff; proof line: none] [P1] a.txt:2 wrong word' "$STUB/asked" \
     || fail "the judge on the reviewer's CLI did not read the review, or another judge ran: $(jf 8 '.judge | tojson') $(wc -l < "$STUB/judges")"
-  [ "$(loop control judge default | jq -c .judge)" = null ] || fail "control judge default did not clear the setting"
+  [ "$(ctlrec judge default | jq -c .judge)" = null ] || fail "control judge default did not clear the setting"
 }
 
 # Bugs: the judge set to an OpenCode model runs on Claude, or OpenCode outside the worktree or with tools that write
@@ -551,7 +552,7 @@ echo '{"type":"tool_use","timestamp":1,"sessionID":"s","part":{"type":"tool","to
 echo '{"type":"step_finish","timestamp":1,"sessionID":"s","part":{"type":"step-finish","reason":"stop","cost":0.5,"tokens":{"input":30,"output":4,"reasoning":1,"cache":{"read":9,"write":2}}}}'
 EOF
   chmod +x "$STUB/opencode"
-  [ "$(loop control judge opencode prov/m-2 | jq -c .judge)" = '{"cli":"opencode","model":"prov/m-2","effort":null}' ] || fail "control judge did not take an OpenCode model"
+  [ "$(ctlrec judge opencode prov/m-2 | jq -cS .judge)" = '{"cli":"opencode","effort":null,"model":"prov/m-2"}' ] || fail "control judge did not take an OpenCode model"
   judgeone 7 "$STUB/review"
   [ ! -e "$STUB/judges" ] && [ "$(cat "$STUB/oc-runs")" = 'run --pure --format json --agent conveyor-readonly -m prov/m-2 --variant medium' ] \
     && [ "$(sed -n 1p "$STUB/oc-env")" = "$T/$CASE/cards/c7" ] && sed -n 2p "$STUB/oc-env" | jq -e '.permission["*"] == "deny" and .agent["conveyor-readonly"].permission == .permission' >/dev/null \

@@ -478,7 +478,7 @@ GITHUB=${CONVEYOR_GITHUB:-}
 # on that lock), and keeps the answer here; the minute's sample takes it while it is younger than SAMPLE.
 ISSUES=${STATE%/*}/issues.json
 # shellcheck disable=SC2034 # read by lib/issues.sh, lib/run.sh, lib/records.sh and lib/snapshot.sh, sourced beside this file
-FIELDS=number,title,body,labels,milestone,createdAt,authorAssociation # what a pick, the sample and the snapshot read of an open issue
+FIELDS=number,title,body,labels,milestone,createdAt,authorAssociation,stateReason # what a pick, the sample and the snapshot read of an open issue (stateReason: adopted() holds a REOPENED one)
 # Who opened an issue, openedby($owners) (GitHub's authorAssociation and author login, which openissues() adds;
 # $owners: the pack's owners list, PACKOWNERS): {login, role, pastContributor}. role is you (the repository's owner, or a
 # login the owners list names: the issues the Foreman and the engine file are the owner's), collaborator (a

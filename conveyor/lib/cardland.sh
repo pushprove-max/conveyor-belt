@@ -592,7 +592,7 @@ capfree() { # <the loop's own cards in progress, "<pid> <card>" one a line> <the
   done
   for c in "${held[@]}"; do [ "$n" -lt "$2" ] || break; rm -f "$CARDS/$c.capheld" "$CARDS/$c.idle"; n=$((n + 1)); done
 }
-# The land step, its tests passed: files the follow-ups of a last review and lands, run again while a release run,
+# The land step, its tests passed: lands, then files the follow-ups of a last review (landfile()), run again while a release run,
 # an ordered or ready card or main moving holds it. go: landed, again (cardlanding() again), next or out.
 cardland() {
   local capdue='' cb lst # capdue: a landing of this call did not land: the card counts against the cap again and waits for room before it works (caphold()); cb: the BLOCKED line of a contract refusal; lst: SECONDS at its land step's start
@@ -621,7 +621,7 @@ cardland() {
       [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$old" ] && [ "$t" = 0 ] || { go=again; return; }
     fi
     # A last NO-GO's findings, and the findings the judge found outside the card's change (<worktree>.outside,
-    # judged()) after a GO too, are filed here as follow-ups (followups()).
+    # judged()) after a GO too, are filed as follow-ups (followups()) once the card has landed (landfile()): fileup.
     if [ -n "$last" ] || [ -s "$wt.outside" ]; then
       # The earlier loop's last NO-GO is filed here, after the checks above read this card's own review: alone after a
       # GO, its findings before this review's after a NO-GO.
@@ -630,27 +630,20 @@ cardland() {
       [ -z "$last" ] || merged=1
       # After a GO, the depth cap is read here: a follow-up at the cap files none of them, as after a last NO-GO.
       [ -n "$last" ] || { isfu=1; [ "$(fudepth "$issue")" -lt "$MAX_DEPTH" ] 2>/dev/null && isfu=''; }
-      if [ -n "$isfu" ]; then
-        dec=$(tofile "$wt.review"); left='{"leftover":true,"followups":[]}'; [ -n "$last" ] || left='{"followups":[]}'
-        [ -n "$dec" ] || { block "$c" "$n" "$wt" "$(nofiling "$wt.review")"; return; }
-      else
-        began "$c" "$n" file
-        ups=$(followups "$c" "$issue" "$wt.review") || { block "$c" "$n" "$wt" "$ups"; return; }
-        # Its filed line says why the loop whose findings it files ended: after a GO on a port, the earlier loop's.
-        fe=$ended; [ "$res" != GO ] || [ -z "$earlyend" ] || fe=$earlyend
-        # The landed line's leftover says it landed on a NO-GO; outside: the outside findings filed, {finding, issue}.
-        left="{\"leftover\":true,\"followups\":$ups}"; [ -n "$last" ] || left="{\"followups\":$ups}"
-        record "$c" "$n" filed ok "$(jq -c --argjson u "$ups" --slurpfile o <(cat "$wt.outfiled" 2>/dev/null) '. + {followups: $u} + (if $o == [] then {} else {outside: $o} end)' <<<"${fe:-"{}"}")"
-      fi
+      # The landed line's leftover says it landed on a NO-GO; its filing, that the follow-ups are on a filed line after it (DEPS landed()).
+      left=''; [ -z "$last" ] || left='{"leftover":true}'; dec=''; fileup=1
+      # A review with nothing to file blocks here, before it lands, at the depth cap or below it: the filing comes after
+      # the landing, so a refusal then would leave on main a NO-GO that files nothing.
+      if [ -n "$isfu" ]; then fileup=''; dec=$(tofile "$wt.review"); [ -n "$dec" ]; else fileable "$wt.review"; fi \
+        || { block "$c" "$n" "$wt" "$(nofiling "$wt.review")"; return; }
     fi
     # A case that joined during its last test run stages its links before it lands (redbrief()).
     began "$c" "$n" land; lst=$SECONDS; redbrief "$c" "$n" "$br"
     reading fresh >/dev/null 2>&1 # the after reading of the landed line, asked for outside the lock
-    extra=$(landextra "$left" "$yesfrom" "$ro"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
+    [ -z "$fileup" ] || left=$(jq -c '. + {filing: true}' <<<"${left:-"{}"}") || { block "$c" "$n" "$wt" "the engine could not write filing on the landed line"; return; }; extra=$(landextra "$left" "$yesfrom" "$ro"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
     if [ ${#mates[@]} != 0 ]; then mapfile -d '' t5 < <(fives "$c" "$n" "$wt" "$cmsg" "$extra"); else t5=("$c" "$n" "$wt" "$cmsg" "$extra"); fi
-    # Landed: its P2 and P3 findings at the depth cap go on the self-heals list, each P0 or P1 its own card (capheals()); when one cannot, the card ends blocked, its review kept.
-    t=$(locked land "${t5[@]}") && { [ -z "$dec" ] || capheals "$c" "$n" "$issue" <<<"$dec" \
-      || { block "$c" "$n" "$wt" "the card landed, but the engine could not write its leftover findings to the self-heals list, or file a P0 or P1 of them as its own card. The findings are in the kept review"; return; }; go=landed; return; }
+    # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()). A card alone that finds main moved lands in one landing turn when it can (landturn(), lib/claim.sh).
+    if [ ${#mates[@]} = 0 ]; then landturn "${me:-}" "${t5[@]}"; else t=$(locked land "${t5[@]}"); fi; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || { landfile || return; go=landed; return; }
     # Not landed (main moved, a release run or a landing turn, a conflict): it lands no more now, so the loop counts it against
     # the cap again (capmark(), lib/run.sh) while it waits, rebuilds or runs its lint and checks again, until its next step begins.
     # Cards the loop started while it landed stay; before it works again (its lint, checks, tests or a session) it
@@ -662,9 +655,7 @@ cardland() {
     if [ ${#mates[@]} != 0 ] && [ "$t" != "$STALE" ] && [ "$t" != "$RELHELD" ] && [ "$t" != "$TURNHELD" ]; then
       unmate
       [[ $t == "landed as "* ]] || { echo "conveyor: card $c: its batch did not land, so it is tested alone: $t"; rm -f "$wt.ready"
-        # Its follow-ups are withdrawn first, as below: stop ends a card that waits for room (caphold()).
-        # shellcheck disable=SC2046 # the filed follow-ups' issue numbers, one word each
-        [ -z "$ups" ] || unfile "$n" "$wt.review" $(jq -r '.[]' <<<"$ups"); ups=''; left=''; dec=''
+        left=''; dec=''; fileup=''
         caphold "$c" "$n" "$wt" land; go=again; return; }
     fi
     # Refused by the persisted-contract check on the commit it would land on (landone(), lib/claim.sh: its reason starts
@@ -676,21 +667,36 @@ cardland() {
       ! grep -qxF -e "$cb" <<<"$cland" || { go=out; return; }
       cland+=$cb$'\n'
     else
-      [ "$t" = "$PASSED" ] || [ "$t" = "$STALE" ] || [ "$t" = "$RELHELD" ] || [ "$t" = "$TURNHELD" ] || { go=out; return; }
+      [ "$t" = "$PASSED" ] || [ "$t" = "$STALE" ] || [ "$t" = "$REFITNO" ] || [ "$t" = "$RELHELD" ] || [ "$t" = "$TURNHELD" ] || { go=out; return; }
     fi
-    # Passed, or main moved, or a release run began, or another card took the landing turn, while it went to land: its
-    # follow-ups are withdrawn (filed again when it comes back to land). A release run or a landing turn: it waits for
+    # Passed, or main moved, or a release run began, or another card took the landing turn, while it went to land: it
+    # filed no follow-up yet (landfile() files them once it lands). A release run or a landing turn: it waits for
     # its end above, a batch kept. Main moved: it is fitted
-    # onto main as it is now and its checks run again there, its tests only when the fitted change is not the one that passed.
-    # shellcheck disable=SC2046 # the filed follow-ups' issue numbers, one word each
-    [ -z "$ups" ] || unfile "$n" "$wt.review" $(jq -r '.[]' <<<"$ups"); ups=''; left=''; dec=''
-    # Main moved, or the contract check refused it: it is fitted again and runs its checks, or goes to a fix session,
+    # onto main as it is now and its checks run again there, its tests only when the fitted change is not the one that passed. A check that failed in its landing turn (REFITNO, landturn()): its landing gate and checks run again and deal with it.
+    left=''; dec=''; fileup=''
+    # Main moved, a check failed in its landing turn, or the contract check refused it: it is fitted again and runs its checks, or goes to a fix session,
     # so it waits for room first. Else (a card went past it, a
     # release run or another card's landing turn) it waits for room once it is found passed (above), which it may be
     # only after its wait for the run or the turn.
-    [ "$t" != "$STALE" ] && [[ $t != "contract: "* ]] || { caphold "$c" "$n" "$wt" land; go=again; return; }
+    [ "$t" != "$STALE" ] && [ "$t" != "$REFITNO" ] && [[ $t != "contract: "* ]] || { caphold "$c" "$n" "$wt" land; go=again; return; }
     capdue=1
   done
+}
+# Once cardland()'s card has landed: the follow-ups of its last review (fileup) are filed (followups()) and its filed
+# line written after its landed line; or its P2 and P3 findings at the depth cap go on the self-heals list, each P0 or
+# P1 its own card (capheals(), dec). Bug: filed before land(), a landing by another card meanwhile refused it as STALE,
+# so it withdrew them and filed them again. A failed step leaves the landing: the card ends blocked, its review kept; 1.
+landfile() {
+  if [ -n "$fileup" ]; then
+    fileup=''; ups=$(followups "$c" "$issue" "$wt.review") \
+      || { BLOCKFILING=1 block "$c" "$n" "$wt" "the card landed, but the engine could not file its follow-ups. The findings are in the kept review: $ups"; return 1; }
+    # Its filed line says why the loop whose findings it files ended: after a GO on a port, the earlier loop's;
+    # outside: the outside findings filed, {finding, issue}.
+    fe=$ended; [ "$res" != GO ] || [ -z "$earlyend" ] || fe=$earlyend
+    record "$c" "$n" filed ok "$(jq -c --argjson u "$ups" --slurpfile o <(cat "$wt.outfiled" 2>/dev/null) '. + {followups: $u} + (if $o == [] then {} else {outside: $o} end)' <<<"${fe:-"{}"}")"
+  fi
+  [ -z "$dec" ] || capheals "$c" "$n" "$issue" <<<"$dec" \
+    || { BLOCKFILING=1 block "$c" "$n" "$wt" "the card landed, but the engine could not write its leftover findings to the self-heals list, or file a P0 or P1 of them as its own card. The findings are in the kept review"; return 1; }
 }
 # Keep the issue body the card's last review read, in <worktree>.body, for the card that block() stops (keptway(): a
 # retry takes up its kept patch with no build and no review only on that body). None when the issue is not known.
@@ -722,10 +728,9 @@ yesbase() { # <issue>
 # or else the one port of a finished loop; else the card blocks. go: next (review the rebuilt or ported change).
 landconflict() {
   # The one rebuild: a card that got a GO (no last NO-GO), whose reviewed change does not apply to main as it is now.
-  # The follow-ups it filed for the judge's outside findings are withdrawn: filed again when it comes back to land.
+  # The follow-ups of the judge's outside findings are filed when it comes back to land.
   if [ -z "$rebased" ] && [ -z "${last:-}" ] && [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]]; then
-    # shellcheck disable=SC2046 # the filed follow-ups' issue numbers, one word each
-    [ -z "$ups" ] || unfile "$n" "$wt.review" $(jq -r '.[]' <<<"$ups"); ups=''; left=''; dec=''
+    left=''; dec=''; fileup=''
     # Its change outside documentation (*.md) as reviewed (docs), and as tested when its tests passed on it (docpass),
     # when the clash is in documentation alone (docsonly()).
     docs=$(cardpatch "$wt" ':(exclude)*.md'); docsonly "$wt.patch" "$docs" || docs=''; docpass=''; ! testedhere "$wt" || docpass=$docs
@@ -748,16 +753,15 @@ landconflict() {
     go=next; return
   fi
   # The port `retry` would start, with no owner action: a card whose review loop finished (its one rebuild done, or a
-  # last review's follow-ups filed) and whose landing still conflicts. Its follow-ups are withdrawn; one session
+  # last review's follow-ups to file) and whose landing still conflicts. It filed no follow-up yet; one session
   # brings the reviewed change (the patch land() wrote) onto main, a rebase step; one review of that port alone
-  # follows, its own loop as on a retried card, then the tests and the landing, which files the loop's last NO-GO
-  # again after a GO. Once a card, and never on a card that is itself the port of an earlier card's conflict: a
+  # follows, its own loop as on a retried card, then the tests and the landing, after which the loop's last NO-GO is
+  # filed, after a GO too. Once a card, and never on a card that is itself the port of an earlier card's conflict: a
   # conflict after the port blocks for the owner.
   if [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]] && [[ $was != "rebase onto main conflicts: "* ]] && [ -s "$wt.patch" ]; then
     ported=1; caught=1; pass=0; rounds=0; rm -rf "$wt.rounds"; rebased=''; tfix=''; pretfix=''; locked giveway "$c" "$wt"; why=$t; fin=$res; kp=$wt.patch; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); printf '%s\n' "$old" > "$wt.base"
     finend=$ended
-    # shellcheck disable=SC2046 # the filed follow-ups' issue numbers, one word each
-    [ -z "$ups" ] || unfile "$n" "$wt.review" $(jq -r '.[]' <<<"$ups"); ups=''; left=''; dec=''
+    left=''; dec=''; fileup=''
     caphold "$c" "$n" "$wt" rebase # before the reset, as for the rebuild above
     err=$(git -C "$wt" reset -q --hard "refs/heads/$BRANCH" 2>&1) \
       || { block "$c" "$n" "$wt" "$why [the engine could not reset the worktree to main for the port:${err:0:300}]"; return; }
@@ -770,9 +774,9 @@ landconflict() {
     checked "$c" "$n" "$wt" "$issue" "$sprompt" rebase "$(jq -c --arg r "$why" '. + {reason:$r, port:true}' <<<"$t")" || return
     parsecheck=1; go=next; return
   fi
-  # A landing that fails after the follow-ups were filed withdraws them, unless main did get the commit.
-  # shellcheck disable=SC2046 # the filed follow-ups' issue numbers, one word each
-  case $t in "landed as "*) [ -z "$dec" ] || capheals "$c" "$n" "$issue" <<<"$dec" ;; *) [ -z "$ups" ] || unfile "$n" "$wt.review" $(jq -r '.[]' <<<"$ups") ;; esac
+  # A landing that failed after main did get the commit (its landed line could not be written) still files its
+  # follow-ups (landfile()), then blocks with its own reason.
+  [[ $t != "landed as "* ]] || landfile || return
   # A landing conflict keeps the issue body its review read (.body), so that the port of its kept patch is built from
   # nothing when the issue's section of what customers or staff will see changes later (resumeplan(), keptway()).
   # Bug: it kept none, and a port of the old change ran on a rewritten issue.

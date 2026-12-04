@@ -237,7 +237,7 @@ def rows(lines, maxr, nodeps, yes, lintyes, shut, ownshut, engshut, kept=None):
     return rowsview.rows(lines, consts, None if kept is None else states(kept))
 
 
-HEALTHBY = {"worktree": ("pid", "started"), "blocked": ("reason", "retriedAt", "retriedBy"), "landed": ("sha",),
+HEALTHBY = {"worktree": ("pid", "started"), "blocked": ("reason", "retriedAt", "retriedBy", "filing"), "landed": ("sha", "filing"),
             "push": ("sha", "reason", "kind", "check", "log", "excerpt"), "pushed": ("pr", "flaky"), "picked": ("mainRed", "testFile", "noIssue", "entry"),
             "test": ("refused", "reused", "ended", "selected")}
 

@@ -231,6 +231,9 @@ class F:
     def __init__(self, github="", main=""):
         self.github, self.main = github, main
 
+    def path(self, name):
+        return os.path.join(os.sep, "nonexistent", name)  # no control record: no hold stamp for readstart() to wait past
+
     def clock(self):
         return NOW
 

@@ -34,7 +34,11 @@ for args in (['12'], ['0', 'clear'], ['x', 'pick'], ['12', 'tests', 'm'], ['12',
              ['12', 'builder', 'm', 'low', 'x'], ['12', 'pick', 'now'], ['12', 'builder', 'clear', 'low'], ['12', 'builder', 'm;id']):
     check('refuses_%s' % '_'.join(args), not ok(args), args)
 cmd = ds.control_script('card', ['12', 'reviewer', 'gpt-6.1-sol', 'low'], '/m', '2026-11-18', '/r', 'u')
-check('runs_control_card', cmd.endswith(' control card 12 reviewer gpt-6.1-sol low'), cmd)
+# The action prints one line: the record the page reads is `control`'s, read after it.
+check('runs_control_card', ' control card 12 reviewer gpt-6.1-sol low && ' in cmd and cmd.endswith('/conveyor.sh control'), cmd)
+# Bug it catches: a record read after Pick for me took the place of the judge's answer, the last line the page reads.
+cmd = ds.control_script('card', ['12', 'pick'], '/m', '2026-11-18', '/r', 'u')
+check('pick_answer_is_last', cmd.endswith(' control card 12 pick'), cmd)
 check('pick_outlasts_the_judge', ds.CONTROL_TIMEOUT.get('card', 30) > 300, ds.CONTROL_TIMEOUT.get('card'))
 print('dashboard-server-card: %d passed' % passed)
 EOF

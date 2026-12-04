@@ -25,7 +25,9 @@ t_port() {
   [ "$(st 'select(.issue == 8 and '"$NOMARK"') | "\(.step) \(.result)"' | tr '\n' ,)" = "picked ok,worktree ok,brief ok,build ok,review NO-GO,fix ok,review NO-GO,fix ok,review NO-GO,test pass,rebase ok,review GO,test pass,blocked blocked," ] \
     && st 'select(.issue == 8 and .step == "blocked") | .reason' | grep -q '^rebase onto main conflicts: ' && [ "$(wc -l < "$STUB/sessions")" = 4 ] \
     && [ "$(git -C "$R" log -1 --format=%s)" = again ] || fail "a conflict after the port did not block for the owner: $(steps 8)"
-  echo "$NOGO" > "$STUB/review.5"; echo "$GO" > "$STUB/review.6"; f=$(wc -l < "$STUB/filed")
+  # Its follow-ups are filed only once it lands (landfile(), lib/cardland.sh): a card whose landings conflicted filed none.
+  [ ! -e "$STUB/filed" ] || fail "a card whose landing conflicted filed follow-ups: $(cat "$STUB/filed")"
+  echo "$NOGO" > "$STUB/review.5"; echo "$GO" > "$STUB/review.6"; f=0
   # resumeplan only gives the port its finished loop's GO (fin); what is proved is card()'s handling of a NO-GO on that
   # one review: fixed and reviewed again, and the earlier loop's last NO-GO (3 findings) filed again as it lands (afterreview()).
   # The three findings share one follow-up (#1893), whose Finding: lines name review 3's findings (at a.txt:1, b.txt:22,

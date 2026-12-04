@@ -163,7 +163,10 @@ class Control(unittest.TestCase):
     def test_control_action_reaches_its_command(self):
         for a in ACTIONS:
             with self.subTest(action=a):
-                self.runs(f'CONVEYOR_MAIN={HM} control {a}', act(*a.split()), 'control_action_reaches_its_command')
+                # An action prints one line, so the page's record comes from `control` after it (bug: the Board read
+                # the action's one line as the record); depends prints its own answer and is not followed.
+                then = '' if a.startswith('depends ') else f'\nCONVEYOR_MAIN={HM} control'
+                self.runs(f'CONVEYOR_MAIN={HM} control {a}{then}', act(*a.split()), 'control_action_reaches_its_command')
                 self.assertTrue(self.f('ssh-calls').startswith('-o BatchMode=yes -o ConnectTimeout=5 user@buildhost bash -c '),
                                 f"control_action_reaches_its_command: {a} over {self.f('ssh-calls')}")
         self.assertIn('dashboard: control model default by max from 127.0.0.1', dh.LOG.getvalue(), 'control_is_logged')
@@ -233,7 +236,8 @@ class Control(unittest.TestCase):
         fresh_control()
         with mock.patch.object(ds, 'run_script', timed):
             self.assertEqual(self.ctl(act('start', 'held')), 200, f'control_start_outwaits_its_lookup: {self.out!r}')
-        self.assertEqual(calls(), f'CONVEYOR_MAIN={HM} control start held', 'control_start_outwaits_its_lookup: the start did not reach the host')
+        self.assertEqual(calls(), f'CONVEYOR_MAIN={HM} control start held\nCONVEYOR_MAIN={HM} control',
+                         'control_start_outwaits_its_lookup: the start, then the read of the record, did not reach the host')
         # The wait less the card records lock's allowance (LOCK_WAIT, spent before the start runs) must still outlast the
         # lookup: the whole wait outlasted it with no start entry at all (30 s + 70 s).
         self.assertTrue(waits and min(waits) - ds.LOCK_WAIT > lookup,
@@ -388,7 +392,7 @@ class Control(unittest.TestCase):
                   act('flaky-off', 'conveyor/tests/merge.test.sh: two cards', 'fails one run in ten')):
             self.assertEqual(self.ctl(b), 200, f'test_actions_reach_conveyor: {b} answered {self.out!r}')
         self.assertEqual(calls(), '\n'.join(f'CONVEYOR_MAIN={HM} {c}' for c in (
-            'testaction judge conveyor/tests/merge.test.sh', 'testaction stop 0123456789ab', 'control tests codex gpt-6.1-sol high',
+            'testaction judge conveyor/tests/merge.test.sh', 'testaction stop 0123456789ab', 'control tests codex gpt-6.1-sol high', 'control',
             'testrules set over budget limit 1.5', 'flaky off conveyor/tests/merge.test.sh: two cards Board user max fails one run in ten')))
         self.assertEqual(self.f('flaky-pwd'), HM, 'test_actions_reach_conveyor: flaky off ran outside the checkout')
         bad = ('testaction judge', 'testaction stop 12', 'testaction judge -x.test.sh', 'testaction delete a.test.sh',
@@ -526,13 +530,16 @@ class Control(unittest.TestCase):
             if body['action'] == 'approve':  # the line names the owner of that record's pack
                 self.assertTrue(self.f('gh-body').split('\n')[-1].startswith('Visible change approved: Sam, '), f"{case}: {self.f('gh-body')}")
         self.yes('waiting', '12', {'action': 'approve', 'args': ['12'], 'repo': 'sample'}, ['health', 'retry 12'], 'approve_acts_on_mains_repo_when_named')
-        self.runs(f'CONVEYOR_MAIN={OM} control hold 12 13', {'action': 'hold', 'args': ['12', '13'], 'repo': 'widgetshop'}, 'control_acts_on_the_named_record')
-        # A pause or a resume of one project is that project's alone: one command, on the named record's checkout.
+        # Each action, then the read of the record it changed (the action prints one line), on the named record's checkout.
+        self.runs(f'CONVEYOR_MAIN={OM} control hold 12 13\nCONVEYOR_MAIN={OM} control', {'action': 'hold', 'args': ['12', '13'], 'repo': 'widgetshop'},
+                  'control_acts_on_the_named_record')
+        # A pause or a resume of one project is that project's alone: its command, on the named record's checkout.
         for a in ('pause', 'resume'):
-            self.runs(f'CONVEYOR_MAIN={OM} control {a}', {'action': a, 'args': [], 'repo': 'widgetshop'}, f'{a}_of_one_project_leaves_the_other')
+            self.runs(f'CONVEYOR_MAIN={OM} control {a}\nCONVEYOR_MAIN={OM} control', {'action': a, 'args': [], 'repo': 'widgetshop'},
+                      f'{a}_of_one_project_leaves_the_other')
             self.assertEqual(len(self.f('ssh-calls').split('\n')), 1, f"{a}_of_one_project_leaves_the_other: {self.f('ssh-calls')}")
         self.runs(f'CONVEYOR_MAIN={OM} retry 12', {'action': 'retry', 'args': ['12'], 'repo': 'widgetshop'}, 'retry_acts_on_the_named_record')
-        self.runs(f'CONVEYOR_MAIN={OM} control release 12', {'action': 'unlabel', 'args': ['12', 'backlog'], 'repo': 'widgetshop'},
+        self.runs(f'CONVEYOR_MAIN={OM} control release 12\nCONVEYOR_MAIN={OM} control', {'action': 'unlabel', 'args': ['12', 'backlog'], 'repo': 'widgetshop'},
                   'unlabel_acts_in_the_named_records_repo')
         self.assertEqual(set(self.f('gh-pwd').split('\n')), {OM}, 'unlabel_acts_in_the_named_records_repo')
         # A record the host file does not list is refused, and nothing runs; so is a request with no repo, or a bad one.
@@ -546,7 +553,9 @@ class Control(unittest.TestCase):
     def test_unlabel(self):
         # "Remove the label and queue it": the label comes off on GitHub, then the issue is released, with
         # CONVEYOR_UNLABELED (bug #1627: control release dated no owner's release of an issue only the label held).
-        self.runs(f'CONVEYOR_MAIN={HM} control release 12', act('unlabel', '12', 'ux-change'), 'unlabel_removes_the_label_and_releases')
+        # Then `control` reads the record back: the release prints one line, not the record the page shows.
+        self.runs(f'CONVEYOR_MAIN={HM} control release 12\nCONVEYOR_MAIN={HM} control', act('unlabel', '12', 'ux-change'),
+                  'unlabel_removes_the_label_and_releases')
         self.assertEqual((self.f('unlabeled-calls'), self.f('gh-calls'), self.f('gh-writes')),
                          ('control release 12',) + ('issue edit 12 --remove-label ux-change',) * 2, 'unlabel_removes_the_label_and_releases')
         self.assertIn('"mode":"run"', self.out.text)

@@ -20,7 +20,7 @@ import re
 
 from ..control.core import clock
 from ..control.jq import canon
-from ..rowsview import JqError, alt, each, fromdate, g, jcmp, truth
+from ..rowsview import JqError, alt, each, filingfail, fromdate, g, jcmp, truth
 
 ISSUE = re.compile(r"-([0-9]+)$")
 DAY = 86400
@@ -42,10 +42,12 @@ def bycard(rec):
 
 def ending(ls):
     """A card's closing line as rows.jq names it: a blocked line that a later landed, closed or pushed line follows does
-    not count, nor a pushed line."""
+    not count, nor a pushed line. A pushed line does not follow a blocked line of a failed filing (rowsview.filingfail):
+    its filing failed after it landed (landfile(), lib/cardland.sh)."""
     e = [x for x in ls if x.get("step") in ("landed", "closed", "blocked", "pushed")]
     ok = [x for i, x in enumerate(e) if x.get("step") != "pushed"
-          and (x.get("step") != "blocked" or all(y.get("step") == "blocked" for y in e[i + 1:]))]
+          and (x.get("step") != "blocked" or all(y.get("step") == "blocked" or (filingfail(x) and y.get("step") == "pushed")
+                                                 for y in e[i + 1:]))]
     return ok[-1] if ok else None
 
 

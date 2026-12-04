@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 
 # Bugs it catches: testpick() took the cards with no issue oldest first and never read `order`, so a card the owner put
 # first waited behind every older one; or an ordered card went past a hold; or the pinned cards went first but in record
@@ -163,7 +164,7 @@ t_cardorderif() {
   out=$(loop control order --was "[\"22\",\"$b\"]" 22 "$a" "$b" 2>&1) || rc=$?
   [ "$rc" = 2 ] && [[ $out == *'the pins changed since this order was worked out; nothing changed'* ]] && [ "$(cat "$ST/control.json")" = "$before" ] \
     || fail "control order --was [22, B] 22 A B, with pins [22, B, 23]: exit $rc, said: $out; record $(jq -c .order "$ST/control.json")"
-  [ "$(loop control order --was "[\"22\",\"$b\",\"23\"]" 22 "$a" "$b" 23 | jq -c .order)" = "[22,\"$a\",\"$b\",23]" ] \
+  [ "$(ctlrec order --was "[\"22\",\"$b\",\"23\"]" 22 "$a" "$b" 23 | jq -c .order)" = "[22,\"$a\",\"$b\",23]" ] \
     || fail "control order --was [22, B, 23] 22 A B 23, with those pins, did not set them: $(jq -c .order "$ST/control.json")"
   before=$(cat "$ST/control.json"); rc=0
   out=$(loop control unpin --was "[\"22\",\"$a\",\"$b\",\"23\"]" 22 2>&1) || rc=$?

@@ -718,17 +718,17 @@ labelled() {
 # issue that is a part gets umbrella (its parent's number, when the parent is an issue of this repository), and a
 # parent gets parts ([{ref: "#N", or "owner/repo#N" for another repository's, number: N, null for another
 # repository's, open}]; GitHub allows 100 a parent). A pick never takes a parent (jq/upnext.jq), and umbrellas()
-# (lib/slices.sh) closes one whose parts are each closed or landed. The same issues with a benefit claim then get benefitYes (lib/benefit.sh). Each gets readAt, when the read began (this host's clock, as a record line's time; CONVEYOR_NOW as clock(), lib/control.sh): splitwait (jq/upnext.jq) tells a read begun after a split line from an older one.
+# (lib/slices.sh) closes one whose parts are each closed or landed. The same issues with a benefit claim then get benefitYes (lib/benefit.sh). Each gets readAt, when the read began (this host's clock, as a record line's time; CONVEYOR_NOW as clock(), lib/control.sh): splitwait (jq/upnext.jq) tells a read begun after a split line from an older one. readAt is past the second of the last hold or release ($CONTROL.heldat, ctlstamp()), as readstart() (pylib/snapshot/issues.py) makes it: the Board's listsseen() (pylib/snapshot/records.py) takes a stamp of the list's own second as after the read, so a release stamped in that second before it kept a closed issue in startSeen. Such a read waits for the next second, and a list read while the stamp changed is read again (a release before GitHub's answer ties with readAt); a fixed clock (CONVEYOR_NOW) does neither.
 . "$HERE/lib/benefit.sh" || exit 1
 openissues() { # <json fields> [gh issue list arguments]
-  local out f=$1 lim=1000 a t; shift
+  local out f=$1 lim a t h; shift
   [ -z "$GITHUB" ] || { [ -s "$GITHUB/issues" ] && cat "$GITHUB/issues"; return; }  # the snapshot's fields, as `github` kept them
   # The field is cut out of the list in the shell (no tr, grep and paste start for it).
   [[ ,$f, != *,authorAssociation,* ]] || { a=1; f=,$f,; while [[ $f == *,authorAssociation,* ]]; do f=${f/,authorAssociation,/,}; done; f=${f#,}; f=${f%,}; }
-  t=$(jq -rn '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate') || return 1; while :; do # a full page means there may be more: ask again for ten times as many until the answer is short; t: when the read began
+  while :; do t=$(jq -rn '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate') || return 1; h=$(head -c 64 "$CONTROL.heldat" 2>/dev/null); if [ -z "${CONVEYOR_NOW:-}" ] && [ "$h" = "$t" ]; then sleep "$(jq -rn 'now as $n | ($n | floor) + 1 - $n')" || return 1; continue; fi; lim=1000; while :; do # a full page means there may be more: ask again for ten times as many until the answer is short; t: when the read began, h: the hold stamp then
     out=$(gh issue list --state open --limit "$lim" --json "$f" "$@") || { echo "conveyor: gh issue list failed" >&2; return 1; }
     [ "$(jq length <<<"$out")" -ge "$lim" ] || break; lim=$((lim * 10))
-  done
+  done; [ -n "${CONVEYOR_NOW:-}" ] || [ "$(head -c 64 "$CONTROL.heldat" 2>/dev/null)" = "$h" ] && break; done # a stamp new since the read began: read again
   if [ -n "${a:-}" ]; then
     a=$(gh api graphql --paginate -F owner='{owner}' -F repo='{repo}' -f query='query($owner: String!, $repo: String!, $endCursor: String) {
       repository(owner: $owner, name: $repo) { nameWithOwner issues(states: OPEN, first: 100, after: $endCursor) { nodes { number authorAssociation author { login } editor { login }

@@ -191,8 +191,9 @@ t_leftover() {
   [ ! -e "$ST/declined.jsonl" ] || fail "a follow-up's card declined a finding: $(cat "$ST/declined.jsonl")"
 }
 # Bugs: with one card in flight and nothing else to pick, the run stops picking, and the follow-ups that
-# card files wait for another run; a follow-up is picked before its parent has landed (here #8's card ends while
-# #7's second follow-up is still being filed, so the loop picks again with #100101 open and #7 not landed).
+# card files wait for another run; a follow-up is picked before its parent has filed it (here #8's card ends while
+# #7's second follow-up is still being filed, after #7 landed, so the loop picks again with #100101 open and #7's
+# filed line not written).
 t_chain() {
   setup "$(jq -cs . <(issue 7 2026-01-01 P1) <(issue 8 2026-01-02 P2))"; : > "$STUB/list-filed"
   # The filing of the second follow-up goes on until #8's card has ended and the loop has taken a whole turn after it
@@ -213,17 +214,20 @@ EOF
   # Every review's answer: nine findings, so its follow-ups are two (FUMAX, 8 a follow-up: #1893).
   { for i in 1 2 3 4 5 6 7 8; do printf '[P2] a.txt:%s a nit %s\n' "$i" "$i"; done; printf '[P3] c.txt:3 a style nit\nUSER-VISIBLE: no\nVERDICT: NO-GO\n'; } > "$STUB/codex-answer"
   loop run >/dev/null || fail "run exited non-zero"
-  steps=$(st 'select(.step | IN("picked", "landed", "blocked")) | "\(.issue) \(.step)"')
+  steps=$(st 'select(.step | IN("picked", "landed", "filed", "blocked")) | "\(.issue) \(.step)"')
   at() { grep -nx "$1" <<<"$steps" | cut -d: -f1; }
-  [ "$(st 'select(.step == "landed") | [.issue, .followups] | tojson' | tr '\n' ' ')" = '[7,[100101,100102]] ' ] \
+  [ "$(st 'select(.step == "filed") | [.issue, .followups] | tojson' | tr '\n' ' ')" = '[7,[100101,100102]] ' ] \
     && [ "$(st 'select(.step == "picked" and .issue > 100000) | .issue' | sort | tr '\n' ' ')" = '100101 100102 ' ] \
     || fail "the follow-ups were not picked in the run that filed them: $(tr '\n' ',' <<<"$steps")"
-  [ "$(at '8 blocked')" -lt "$(at '7 landed')" ] || fail "the test made no pick while #7's follow-ups were being filed: $(tr '\n' ',' <<<"$steps")"
-  [ "$(at '7 landed')" -lt "$(at '100101 picked')" ] || fail "follow-up #100101 was picked before its parent landed: $(tr '\n' ',' <<<"$steps")"
+  [ "$(at '7 landed')" -lt "$(at '8 blocked')" ] && [ "$(at '8 blocked')" -lt "$(at '7 filed')" ] \
+    || fail "the test made no pick while #7's follow-ups were being filed after its landing: $(tr '\n' ',' <<<"$steps")"
+  [ "$(at '7 filed')" -lt "$(at '100101 picked')" ] || fail "follow-up #100101 was picked before its parent filed it: $(tr '\n' ',' <<<"$steps")"
 }
 
-# Bugs: a filing fails and the card lands anyway, or the follow-ups already filed stay open to be built
-# against a main that never got the change; a card blocked after a review does not post that review's findings.
+# #2745 D2: the follow-ups are filed after the landing (landfile(), lib/cardland.sh), so a filing that fails leaves the
+# change on main, and the card blocked saying the card landed but its follow-ups could not be filed. Bugs: the landing
+# was undone or the card ended landed and clean; the follow-ups already filed stay open beside the findings the kept
+# review holds; a card blocked after a review does not post that review's findings.
 # Bug: a blocked card's session output, error output and last review were deleted with its worktree.
 t_filefail() {
   # The last review holds no P0 and no P1 (a P1 gets its own fix round first: t_p1lastnew), so its findings are filed.
@@ -231,10 +235,14 @@ t_filefail() {
   # Nine findings, so the ninth (b.txt:22) is a follow-up of its own (FUMAX, 8 a follow-up: #1893), filed after the first eight.
   { for i in 1 2 3 4 5 6 7 8; do printf '[P2] a.txt:%s wrong word %s\n' "$i" "$i"; done; printf '%s\n' '[P2] b.txt:22 no mark here' 'USER-VISIBLE: no' 'VERDICT: NO-GO'; } > "$STUB/review.3"
   echo '[ "$n" != 100102 ] || { echo "could not add label" >&2; exit 1; }' > "$STUB/create-cmd"
-  # loop: only a whole card run files a last review's findings, then withdraws them when a filing fails
+  # loop: only a whole card run lands, then files a last review's findings, then withdraws them when a filing fails
   loop run >/dev/null || fail "run exited non-zero"
-  st 'select(.step == "blocked") | .reason' | grep -q 'follow-up not filed.*b.txt:22.*could not add label' || fail "failed filing did not block with its reason: $(st 'select(.step == "blocked") | .reason')"
-  [ "$(git -C "$R" rev-parse HEAD)" = "$head" ] && [ -z "$(st 'select(.step == "landed")')" ] && [ -z "$(ls "$T/$CASE/cards")" ] || fail "landed after a failed filing, or the worktree is left"
+  st 'select(.step == "blocked") | .reason' | grep -q '^the card landed, but the engine could not file its follow-ups.*follow-up not filed.*b.txt:22.*could not add label' \
+    || fail "failed filing did not block with its reason: $(st 'select(.step == "blocked") | .reason')"
+  # Bug: the blocked line had no filing, so a pushed line after it showed the card landed on the Board (jq/rows.jq).
+  [ "$(st 'select(.step == "blocked") | .filing')" = true ] || fail "the blocked line of a failed filing after the landing has no filing: $(st 'select(.step == "blocked")')"
+  [ "$(st 'select(.step | IN("landed", "filed", "blocked")) | .step' | tr '\n' ' ')" = 'landed blocked ' ] && [ "$(git -C "$R" rev-parse HEAD)" = "$(st 'select(.step == "landed") | .sha')" ] \
+    && [ "$(git -C "$R" rev-parse HEAD^)" = "$head" ] && [ -z "$(ls "$T/$CASE/cards")" ] || fail "the change did not stay on main, landed then blocked, after a failed filing, or the worktree is left: $(st 'select(.step | IN("landed", "filed", "blocked")) | .step' | tr '\n' ' ')"
   [ "$(cat "$STUB/closed")" = 100101 ] || fail "the follow-up already filed was not withdrawn: $(cat "$STUB/closed" 2>&1)"
   grep -q '^7 --body \*\*Blocked: ' "$STUB/comments" && grep -q 'no mark here' "$STUB/comments" || fail "the review's findings were not posted on the issue: $(cat "$STUB/comments" 2>&1)"
   # The kept folder is under the state folder, and the blocked line names it relative to that folder.

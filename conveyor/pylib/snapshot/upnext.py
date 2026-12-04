@@ -7,23 +7,23 @@ import time
 
 from ..fences import Unparsed, unfenced
 from .benefitwait import benefitwait
-from .cards import badrule, carddeps, landed, needs, tadone, ups
+from .cards import badrule, carddeps, filingnow, landed, needs, readat, tadone, ups
 from .jqv import capture, isnum, jcmp, sort_by, unique
 
 SLICE = r"^\s*Follow-up of #(?<p>[0-9]+): slice (?:[0-9]+ of [0-9]+\. Conveyor card (?<c>[^ ]+) split #)?"
 
 
-def waitsof(x, fc, opn, done):
-    """waitsof($fc; $open; $done) of the issue x."""
+def waitsof(x, fc, opn, done, now):
+    """waitsof($fc; $open; $done; $now) of the issue x."""
     here, far = needs(x.get("body"))
-    return [n for n in ups(fc, here) if n in opn and n not in done] \
+    return [n for n in ups(fc, here) if n in now or (n in opn and n not in done)] \
         + [r for r in far if (((x.get("far") or {}).get(r) or {}) if isinstance(x.get("far"), dict) else {}).get("open") is not False]
 
 
 def graph(cards, issues):
-    opn, done = [x.get("number") for x in issues], landed(cards)
+    opn, done, now = [x.get("number") for x in issues], landed(cards), filingnow(cards, readat(issues))
     fc = [x for x in cards if x.get("followups")]
-    return {str(x.get("number")): waitsof(x, fc, opn, done) for x in issues}
+    return {str(x.get("number")): waitsof(x, fc, opn, done, now) for x in issues}
 
 
 def reach(g, n):
@@ -96,7 +96,7 @@ class Ctx:
         self.takenk = {str(x.get("issue")) for x in cards}
         self.open = [x.get("number") for x in issues]
         self.g = graph(cards, issues)
-        self.done = landed(cards)
+        self.done, self.now = landed(cards), filingnow(cards, readat(issues))
         # $splitc, $entryof, $issueof, $carddone and $issuedone: the cards split, the entry each picked card was picked
         # with, the issue (over 0) of each card, the cards done (TADONE, not split) with their entries, and the newest
         # done card's time of each issue.
@@ -116,7 +116,7 @@ class Ctx:
                 self.issuedone[k] = max(self.issuedone.get(k, ""), c[1:16])
         self.fc = [x for x in cards if x.get("followups")] + [
             {"issue": r.get("n"), "followups": [x.get("issue")]} for x in both if x.get("replaces") for r in x["replaces"]]
-        self.ready = [y for x in cards if x.get("step") == "landed" for y in (x.get("followups") or [])]
+        self.ready = Ctx.landedfollowups(cards)
         self.filing = {}
         for x in cards:
             if isnum(x.get("issue")):
@@ -137,6 +137,20 @@ class Ctx:
                         self.kept[c] = self.kept.get(c, []) + fl
             if isinstance(s.get("resumed"), str) and isinstance(s.get("filed"), list) and isinstance(s.get("slices"), list):
                 self.slices(x, s)
+
+    @staticmethod
+    def landedfollowups(cards):
+        """The follow-ups of the cards that landed: on the filed line of a card that has a landed line (cardland(),
+        lib/cardland.sh, files them after the landing) after that line, or on the landed line itself (records written
+        before that order). A filed line before the landing (an older engine's, withdrawn when that landing was
+        refused) makes none ready."""
+        landat: dict[str, int] = {}
+        for i, x in enumerate(cards):
+            if x.get("step") == "landed" and isinstance(x.get("card"), str):
+                landat.setdefault(x["card"], i)
+        return [y for i, x in enumerate(cards) if x.get("step") == "landed" or (
+                    x.get("step") == "filed" and isinstance(x.get("card"), str) and landat.get(x["card"], i) < i)
+                for y in (x.get("followups") or [])]
 
     def depdone(self, d):
         """depdone (upnext.jq): card id d is done, as the card or a later card of the same entry or issue, or its issue closed."""
@@ -181,7 +195,7 @@ def entry(x, k, o):
     ctl = o["ctl"]
     rules = ctl.get("rules") if isinstance(ctl.get("rules"), dict) else {}
     return {**x, "later": o["fu"] not in ls, "p": level(ls, o["prio"]), "rank": rank(ls, o["prio"]), "again": x.get("number") in o["again"],
-            "waits": waitsof(x, k.fc, k.open, k.done) + [d for d in carddeps(x.get("body")) if not k.depdone(d)],
+            "waits": waitsof(x, k.fc, k.open, k.done, k.now) + [d for d in carddeps(x.get("body")) if not k.depdone(d)],
             "before": rules.get("visible") is not False and before(x, o["area"], o["np"]),
             "stuck": o["all"] != "" and any(y in o["cyc"] for y in reach(k.g, x.get("number")))}
 

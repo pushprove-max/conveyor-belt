@@ -8,7 +8,7 @@
     # filed from its parent: an issue that depends on it waits on that parent until it lands. The line is written
     # before the close and is read under the lock: no pick between the close and the edits that move the waits
     # (growafter()) takes such an issue, also one filed after the filing read the open issues. Bug: a pick there took it.
-    | landed($cards) as $done
+    | landed($cards) as $done | filingnow($cards; readat) as $now # the issues still filing as this list was read (DEPS)
     # The cards a `Depends on: <card id>` line names (carddeps, DEPS) that are done (tadone: TADONE, lib/paths.sh,
     # as testpick() reads them): a card id is done once it, or a later card picked with the same entry, is. A card that
     # `retry` gave back has its lines, its picked line too, in the retried lines, and is not done until a card picked
@@ -35,7 +35,13 @@
     | def depdone: . as $d | $carddone[$d] != null or $carddone[$entryof[$d] // ""] != null
         or ($issueof[$d] // null | . != null and ((IN($open[]) | not) or ($issuedone[tostring] // "") > $d[1:16])); .
     | ($cards | map(select(.followups)) + [$cards[], $retried[] | .issue as $p | .replaces // empty | .[] | {issue: .n, followups: [$p]}]) as $fc
-    | ($cards | map(select(.step == "landed") | .followups // [] | .[])) as $ready
+    # The follow-ups of the cards that landed: on the filed line of a card that has a landed line (cardland(),
+    # lib/cardland.sh, files them after the landing) after that line, or on the landed line itself (records written
+    # before that order). Bug: a filed line before the landing (an older engine's, withdrawn when that landing was
+    # refused) made its withdrawn follow-ups ready once the card landed.
+    | ([$cards | to_entries[] | select(.value.step == "landed" and (.value.card | type) == "string") | {key: .value.card, value: .key}] | reverse | from_entries) as $landat
+    | ($cards | to_entries | map(select(.value.step == "landed" or (.value.step == "filed" and (.key as $k | $landat[(.value.card | strings) // ""] | . != null and . < $k)))
+        | .value.followups // [] | .[])) as $ready
     # The issues whose card is filing the slices of their split now: its newest line is the start of file (splitcheck(),
     # lib/slices.sh), written before the first slice is created; the split line comes once each is held or placed.
     | (reduce ($cards[] | select(.issue | type == "number")) as $l ({}; .[$l.issue | tostring] = ($l.step == "start" and $l.of == "file"))) as $filing
@@ -116,7 +122,7 @@
       | select($mode != "retried" or (.number | IN($again[])))
       | select(($l | index($fu) | not) or (.number | IN($ready[])) or (.body // "" | test("^Follow-up to #[0-9]+ \\(Conveyor card ") | not))
       | . + {later: ($l | index($fu) | not), p: level($l; $prio), rank: rank($l; $prio), again: (.number | IN($again[])),
-             waits: (waitsof($fc; $open; $done) + [carddeps[] | select(depdone | not)]), before: ($ctl.rules.visible != false and before($area; $np)), stuck: ($all != "" and (reach($g; .number) | any(IN($cyc[]))))})
+             waits: (waitsof($fc; $open; $done; $now) +[carddeps[] | select(depdone | not)]), before: ($ctl.rules.visible != false and before($area; $np)), stuck: ($all != "" and (reach($g; .number) | any(IN($cyc[]))))})
     # forced: `control force` lets it past its open dependencies, only while the dependency guard is off.
     # hold: the control record holds it, or someone outside the project opened it (OPENEDBY), or a collaborator while
     # startCollaborator is held, and the owner has not released it (startSeen): held here too, before adopted() saves

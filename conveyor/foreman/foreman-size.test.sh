@@ -175,9 +175,10 @@ t_old_live() {
   [ "$(grep -c RULESBODY <<<"$c")" = 10 ] \
     || fail "a start without --rules-apart, with 15 open decisions in the live summary, has $(grep -c RULESBODY <<<"$c") of the 10 rules.md lines: $(grep -E 'did not fit|cut to fit' <<<"$c" | cut -c1-200)"
 }
-# t_old's sample with auto off and 15 lines of state (the start's manual line, #2736, took the room of the 16th), so the
-# standing text stays in the start, and rules.md grown until the state and the whole
-# rules leave the live summary 20 bytes: the start keeps the 15 lines of state and every line of rules.md, under 10,000
+# t_old's sample with auto off and 9 lines of state (the start's manual line, #2736, took the room of the 16th; owner
+# rule 17 and the Procedures line's section form, #2751, that of 6 more), so the standing text stays in the start, and
+# rules.md grown until the state and the whole
+# rules leave the live summary 20 bytes: the start keeps the 9 lines of state and every line of rules.md, under 10,000
 # characters (the standing text moves to start-rest.md, which leaves the live summary its room). The first start's cut
 # line gives the room the live summary had; the line added to rules.md takes all but 20 bytes of it.
 # Bug it catches: the live summary got the 20 bytes but printed its cut line (about 31 bytes) anyway, so the start went
@@ -186,19 +187,20 @@ t_old_gap() {
   local out c n
   oldsample old_gap
   (cd "$M" && bash "$SRC/../conveyor.sh" auto off) > /dev/null || fail "auto was not turned off"
-  text STATEBODY 15 > "$FD/state.md"
+  text STATEBODY 9 > "$FD/state.md"
   marked; c=$(hook start sA | ctx)
   n=$(sed -n 's/^\[live summary cut at \([0-9]*\) bytes\]$/\1/p' <<<"$c")
   [ -n "$n" ] && [ "$n" -gt 35 ] && [ "$n" -lt 1500 ] && grep -q -- '^- review-retry: ' <<<"$c" \
     || fail "the first start has the standing text in start-rest.md, or its live summary is not cut under LIVE_CAP with over 35 bytes (the added line's 15 and 20 left), so the gap cannot be set: '$n'"
   printf 'RULESBODY gap %s\n' "$(printf 'g%.0s' $(seq 1 $((n - 20 - 15))))" >> "$FD/rules.md"
   out=$(hook start sA); c=$(ctx <<<"$out")
-  [ "$(grep -c RULESBODY <<<"$c")" = 11 ] && [ "$(grep -c STATEBODY <<<"$c")" = 15 ] && [ "${#out}" -lt 10000 ] \
-    || fail "a start without --rules-apart that leaves the live summary 20 bytes (rules.md grown by $((n - 20)) bytes) has $(grep -c RULESBODY <<<"$c") of 11 rules lines, $(grep -c STATEBODY <<<"$c") of 15 state lines, or is ${#out} characters: $(grep -E 'did not fit|cut to fit|cut at' <<<"$c" | cut -c1-200)"
+  [ "$(grep -c RULESBODY <<<"$c")" = 11 ] && [ "$(grep -c STATEBODY <<<"$c")" = 9 ] && [ "${#out}" -lt 10000 ] \
+    || fail "a start without --rules-apart that leaves the live summary 20 bytes (rules.md grown by $((n - 20)) bytes) has $(grep -c RULESBODY <<<"$c") of 11 rules lines, $(grep -c STATEBODY <<<"$c") of 9 state lines, or is ${#out} characters: $(grep -E 'did not fit|cut to fit|cut at' <<<"$c" | cut -c1-200)"
 }
 
-# 10 lines of rules and 12 of state (t_old's sample less the room of the start's manual line, #2736, which names the
-# engine's folder: with 13 the live summary kept no line) fit this repository's own start without --rules-apart: its pack
+# 10 lines of rules and 5 of state (t_old's sample less the room of the start's manual line, #2736, which names the
+# engine's folder: with 13 the live summary kept no line; and of owner rule 17 and the Procedures line's section form,
+# #2751: with 6 the standing kinds went to start-rest.md) fit this repository's own start without --rules-apart: its pack
 # (every standing kind on, its auto.reserved), its record's name, the plugin-home text, the state folder in the checkout
 # and the live summary of a quiet belt. The start is the real one, with no --rules-apart, so the owner rules and rules.md
 # come from context() itself. Its folder, in every path of the text, has its length in a card's test slot (40
@@ -217,22 +219,25 @@ t_own() {
   FD=$M/conveyor/state/foreman; export CONVEYOR_FOREMAN_DIR=$FD; mkdir -p "$FD" || fail "the state folder was not made"
   # The snapshot of a quiet belt: no card in flight, blocked or waiting, the loop running.
   export CONVEYOR_FOREMAN_ASK='case $CONVEYOR_CMD in snapshot) echo "{\"snapshotAt\": \"2026-11-23T10:00:00Z\", \"belt\": [], \"health\": {\"loop\": true, \"state\": \"running\", \"reason\": null, \"blocked\": [], \"waiting\": []}}" ;; "auto standing "?*) cd "$CONVEYOR_MAIN" && bash "$ENG" auto standing "${CONVEYOR_CMD#auto standing }" ;; *) exit 3 ;; esac'
-  text RULESBODY 10 > "$FD/rules.md"; text STATEBODY 12 > "$FD/state.md"
+  text RULESBODY 10 > "$FD/rules.md"; text STATEBODY 5 > "$FD/state.md"
   marked; st=$(hook start sA | ctx)
   grep -q '^Conveyor [^ ]* (snapshot as of 2026-11-23T10:00:00Z): loop running' <<<"$st" && grep -qF "this project is the plugin's own repository" <<<"$st" \
     && grep -q -- '^- review-retry: ' <<<"$st" || fail "the start is not this repository's own (no live summary, plugin-home text or standing kinds): ${st:0:200}"
   n=$(printf '%s\n' "$st" | wc -c)
-  ! grep -qE 'did not fit|Read the rest' <<<"$st" && [ "$(grep -c STATEBODY <<<"$st")" = 12 ] && [ "$(grep -c RULESBODY <<<"$st")" = 10 ] \
+  ! grep -qE 'did not fit|Read the rest' <<<"$st" && [ "$(grep -c STATEBODY <<<"$st")" = 5 ] && [ "$(grep -c RULESBODY <<<"$st")" = 10 ] \
     && grep -qF "$(head -n 1 "$SRC/owner-rules.md")" <<<"$st" && [ "$n" -le 9000 ] \
-    || fail "this repository's own start without --rules-apart ($n bytes) does not hold the owner rules, 10 lines of rules and 12 of state: $(grep -E 'did not fit|Read the rest' <<<"$st" | cut -c1-200)"
+    || fail "this repository's own start without --rules-apart ($n bytes) does not hold the owner rules, 10 lines of rules and 5 of state: $(grep -E 'did not fit|Read the rest' <<<"$st" | cut -c1-200)"
   # Bug it catches (#1983): the start said how to ask the owner, not how to write to them, so a Foreman's last message
   # could leave out the outcome or the decision asked, and a link built by hand could point at the wrong issue.
+  # Rule 17 (#2751): a start with no rule on how much to read let a Foreman's context grow from 45K to 223K tokens in
+  # 40 minutes, from whole reads of state.md, the procedures and long diffs.
   # Each rule is checked as its whole line (a rule cut short or reworded fails) and its lead phrase as a count of
   # matches, not of lines (a phrase twice on one line fails).
   local r p
   for r in '14. Lead each message to the owner with the outcome.' \
     "15. A turn's last message stands alone: the outcome, its effect, any decision asked. 14-15 skip a wake's \"Idle\"." \
-    "16. Copy a link (issue, PR, commit) from a command's output, never build it."; do
+    "16. Copy a link (issue, PR, commit) from a command's output, never build it." \
+    '17. Read little: every read stays in your context. Never read state.md whole (the start has it): find a line with grep -n, change it with Edit. Read one procedures section (procedures "<section>"). A sed, git diff or git show read is 40 lines at most: find the range with grep -n or --stat first. Start a mockup from a copy of the nearest page and change it with Edit.'; do
     p=${r:4:30}
     [ "$(grep -cxF -- "$r" <<<"$st")" = 1 ] && [ "$(grep -oF -- "$p" <<<"$st" | wc -l | tr -d ' ')" = 1 ] \
       || fail "this repository's own start without --rules-apart has the whole rule '$r' $(grep -cxF -- "$r" <<<"$st") times and '$p' $(grep -oF -- "$p" <<<"$st" | wc -l | tr -d ' ') times, not once each"

@@ -159,7 +159,7 @@ t_fulowp2() {
     || fail "followups of card c1-7 (issue 7 at depth 1) with the findings '$q', '$p' and '$r' did not file one depth-2 follow-up for the P1 and put the P2 and the P3 on the self-heals list with FULOW and effect harm (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1) list: $(cat "$ST/selfheals.jsonl" 2>&1)"
 }
 
-# A P2 of a follow-up that cannot be written to the self-heals list lands nothing, and the P1 before it is not filed:
+# A P2 of a follow-up that cannot be written to the self-heals list fails the filing, and the P1 before it is not filed:
 # the follow-ups are filed once every finding is sorted (fufile()). Bug it catches: the finding was dropped with no
 # follow-up and no list entry, and the card landed; or the P1's follow-up was left open for a card that did not land.
 t_fulownolist() {
@@ -262,14 +262,14 @@ t_fulowpipe() {
     || fail "followups of card c1-7 (issue 7 at depth 1, pipelineFiles [a.txt]) with the finding '$q' did not put it on the self-heals list with PIPEHEAL and effect harm, unfiled and unheld (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1) held: $(jq -c .held "$ST/control.json" 2>&1) list: $(cat "$ST/selfheals.jsonl" 2>&1)"
 }
 
-# #2542 D4: a pipeline finding the self-heals list cannot take lands nothing, and the plain one before it is not filed.
+# #2542 D4: a pipeline finding the self-heals list cannot take fails the filing, and the plain one before it is not filed.
 # Bug it catches: it was dropped with no card and no entry, and the card landed; or the plain one's follow-up left open.
 t_fupipenolist() {
   local p='[P1] a.txt:1 the count is off by one' q='[P1] b.txt:1 the gate skips a case'
   setup "[$(issue 7 2026-01-01)]"; tune '.pipelineFiles = ["b.txt"]'; mkdir -p "$ST/selfheals.jsonl.lock" # the list's lock cannot be opened
   printf '%s\n' "$p" "$q" 'VERDICT: NO-GO' > "$STUB/r.review"
   fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
-  [ "$RC" != 0 ] && grep -qF "a finding on a pipeline file could not be written to $ST/selfheals.jsonl, so nothing landed (finding: $q)" "$T/$CASE/run.out" \
+  [ "$RC" != 0 ] && grep -qF "a finding on a pipeline file could not be written to $ST/selfheals.jsonl (finding: $q)" "$T/$CASE/run.out" \
     && [ ! -s "$STUB/filed" ] && [ "$(jq -c .held "$ST/control.json")" = '[]' ] \
     || fail "followups of card c1-7 (pipelineFiles [b.txt]) with the findings '$p' and '$q' and a self-heals list it cannot write did not fail naming '$q' with nothing filed (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1)"
 }
@@ -347,8 +347,8 @@ t_fugroupmixed() {
 }
 
 # A filing that fails at the second card withdraws the first, once though it holds two findings, and followups()
-# fails, which blocks the parent card before it lands (cardland(), lib/cardland.sh: ups=$(followups ...) || block).
-# Bug it catches: the first card left queued for a parent that never landed, or dropped once a finding. With FUMAX 2,
+# fails, which blocks the parent card once it has landed (landfile(), lib/cardland.sh: ups=$(followups ...) || block).
+# Bug it catches: the first card left queued for a parent card that is blocked, or dropped once a finding. With FUMAX 2,
 # the third finding is the second card (a pipeline finding files no card, #2542).
 t_fugroupback() {
   local a='[P1] a.txt:1 the count is off by one' b='[P1] b.txt:1 the gate skips a case' c='[P1] a.txt:2 the word is wrong' id
@@ -360,7 +360,7 @@ t_fugroupback() {
     tcdrop() { echo "$1" >> "$STUB/dropped"; tcdrop0 "$@"; }
     FUMAX=2; followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
   id=$(cat "$STUB/first" 2>/dev/null)
-  [ "$RC" != 0 ] && grep -q 'nothing landed' "$T/$CASE/run.out" && [ -n "$id" ] && [ "$(cat "$STUB/dropped" 2>&1)" = "$id" ] \
+  [ "$RC" != 0 ] && grep -q '^follow-up not filed (finding: ' "$T/$CASE/run.out" && [ -n "$id" ] && [ "$(cat "$STUB/dropped" 2>&1)" = "$id" ] \
     && [ "$(jq -c '.cards' "$ST/testactions/cards.json")" = '[]' ] && [ "$(cat "$STUB/r.withdrawn" 2>&1)" = "$id $a"$'\n'"$id $c" ] \
     || fail "followups of card c1-7 (follow-up cards, FUMAX 2) with the findings '$a', '$c' and '$b' and the second tcadd failing did not fail and drop the first card ($id) once (exit $RC): $(cat "$T/$CASE/run.out") dropped: $(cat "$STUB/dropped" 2>&1) cards: $(cat "$ST/testactions/cards.json" 2>&1) withdrawn: $(cat "$STUB/r.withdrawn" 2>&1)"
 }

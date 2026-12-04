@@ -1,0 +1,224 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The snapshot's adopted() (pylib/snapshot/records.py), the port of adopted() in lib/control.sh, called directly: its
+held list against the open issues. Run by conveyor/unit/unit.sh when a module named below changes, or from the
+repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_adopted.py."""
+# unit: conveyor/pylib/snapshot/records.py
+# unit: conveyor/pylib/snapshot/issues.py
+import importlib
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if CONVEYOR not in sys.path:
+    sys.path.insert(0, CONVEYOR)
+records = importlib.import_module("pylib.snapshot.records")
+issues = importlib.import_module("pylib.snapshot.issues")
+
+
+def issue(n, **more):
+    return {"number": n, "labels": [], "authorAssociation": "OWNER", **more}
+
+
+def record(held, seen):
+    return {"held": held, "startSeen": seen, "startHeld": [], "filing": None, "forced": [], "order": [], "now": []}
+
+
+def adopted(c, opn, fresh=False):
+    return records.adopted(c, opn, "conveyor-followup", [], [], None, fresh)
+
+
+class AdoptedHeld(unittest.TestCase):
+    def test_closed_leaves_held(self):
+        # Bug caught: the Board's snapshot kept a closed issue in held and startSeen after the engine's adopted() dropped
+        # it. #3 is closed, #5 open, #9 above every open issue (filed after the list was read): #3 goes, the others stay.
+        # The list is fresh: read after the record's last write.
+        c = adopted(record([3, 5, 9], [3, 5, 9]), [issue(5), issue(7)], True)
+        self.assertEqual((c["held"], c["startSeen"]), ([5, 9], [5, 9]))
+
+    def test_empty_list_drops_none(self):
+        # Bug caught: with no open issue read, every number would count as closed and leave held.
+        c = adopted(record([3, 5], [3, 5]), [], True)
+        self.assertEqual((c["held"], c["startSeen"]), ([3, 5], [3, 5]))
+
+    def test_stale_list_keeps_later_hold_and_release(self):
+        # Bug caught: a list read while #5 was closed dropped #5 after the owner reopened it and ran `control hold 5` (lost
+        # from held) or `control release 5` (lost from startSeen, so the next read held it again). A list read before
+        # the record's last write (not fresh) drops nothing.
+        for c in (record([5], []), record([], [5])):
+            out = adopted(c, [issue(7)])
+            self.assertEqual((out["held"], out["startSeen"]), (c["held"], c["startSeen"]))
+
+    def test_listsseen(self):
+        # Bug caught: with only listnewer(), a write after the read that holds and releases nothing (`control cap`) kept
+        # a closed issue in startSeen. The last hold or release stamped at 01:46:40 (core.stamp()): a list read at
+        # 01:46:41 is fresh; one of that second, two readAt (the oldest counts), no readAt or no stamp are not. A stamp
+        # that is not one line of a time is not either, and is said on err with the file and its line.
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        p = os.path.join(tmp, "control.json")
+        late = [issue(7, readAt="2001-09-09T01:46:41Z")]
+        err = io.StringIO()
+        self.assertFalse(records.listsseen(p, late, err), "no stamp")
+        records.core.stamp(p, "2001-09-09T01:46:40Z")
+        self.assertTrue(records.listsseen(p, late, err), "stamped before the list was read")
+        self.assertFalse(records.listsseen(p, [issue(7, readAt="2001-09-09T01:46:40Z")], err), "read in that second")
+        self.assertFalse(records.listsseen(p, late + [issue(9, readAt="2001-09-09T01:46:39Z")], err), "two readAt")
+        self.assertFalse(records.listsseen(p, [issue(7)], err), "no readAt")
+        self.assertEqual(err.getvalue(), "")
+        for bad in ("", "\n", "2001-09-09T01:46:40Z", "2001-09-09T01:46:40Z\n\n", "2001-09-09 01:46:40\n", "1000000000\n",
+                    "2001-09-09T01:46:40Z\n2001-09-09T01:46:41Z\n"):
+            with open(p + ".heldat", "w") as fh:
+                fh.write(bad)
+            err = io.StringIO()
+            self.assertFalse(records.listsseen(p, late, err), repr(bad))
+            self.assertIn(f"{p}.heldat: line 1 is", err.getvalue(), repr(bad))
+
+    def test_listnewer(self):
+        # Bug caught: the snapshot took any kept list (the feed's, ISSUES, SNAPGH) as newer than the record, or none
+        # (closed numbers never left). The oldest readAt of the list must be after the record file's time, in whole
+        # seconds; a list with no readAt, or no record file, is not newer.
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        p = os.path.join(tmp, "control.json")
+        with open(p, "w") as fh:
+            fh.write("{}\n")
+        os.utime(p, (1000000000.5, 1000000000.5))  # 2001-09-09T01:46:40.5Z
+        at = {"2001-09-09T01:46:39Z": False, "2001-09-09T01:46:40Z": False, "2001-09-09T01:46:41Z": True}
+        for t, want in at.items():
+            self.assertEqual(records.listnewer(p, [issue(7, readAt=t)]), want, t)
+        two = [issue(5, readAt="2001-09-09T01:46:41Z"), issue(7, readAt="2001-09-09T01:46:39Z")]
+        self.assertFalse(records.listnewer(p, two), "two readAt: the oldest counts")
+        self.assertFalse(records.listnewer(p, [issue(7)]), "no readAt")
+        self.assertFalse(records.listnewer(p, []), "empty list")
+        self.assertFalse(records.listnewer(os.path.join(tmp, "none.json"), [issue(7, readAt="2001-09-09T01:46:41Z")]), "no file")
+
+    def test_reopened_held(self):
+        # Bug caught: the snapshot showed a reopened issue queued while the engine held it. #6 is REOPENED and not in
+        # startSeen: held. #5 is REOPENED but in startSeen (released before): not held. #7 has no stateReason.
+        opn = [issue(5, stateReason="REOPENED"), issue(6, stateReason="REOPENED"), issue(7)]
+        c = adopted(record([], [5]), opn)
+        self.assertEqual((c["held"], c["startSeen"]), ([6], [5, 6]))
+
+    def test_snapshot_read_holds_reopened(self):
+        # Bug caught: the snapshot's read of the open issues (snapissues()) did not ask gh for stateReason, so no issue
+        # it read was REOPENED and its adopted() showed a reopened issue queued. gh gives only the fields asked for.
+        whole = [{"number": 6, "title": "t6", "body": "", "labels": [], "stateReason": "REOPENED"}]
+
+        def gh(f, args, timeout=None, failed_out=False, stdin=None):
+            if args[:2] == ["issue", "list"]:
+                ask = args[args.index("--json") + 1].split(",")
+                return json.dumps([{k: v for k, v in i.items() if k in ask} for i in whole])
+            if "--paginate" in args:
+                return json.dumps({"data": {"repository": {"nameWithOwner": "o/r", "issues": {"nodes": [
+                    {"number": 6, "authorAssociation": "OWNER", "author": {"login": "o"}}]}}}})
+            raise issues.GhFailed(f"no answer for {args}")
+
+        class F:
+            github, main = "", ""
+
+            def path(self, name):
+                return os.path.join(os.sep, "nonexistent", name)
+
+            def clock(self):
+                return 0
+
+        with mock.patch.object(issues, "gh", gh):
+            opn = issues.snapissues(F())
+        c = adopted(record([], []), opn)
+        self.assertEqual((c["held"], c["startSeen"]), ([6], [6]))
+
+
+class ReadStart(unittest.TestCase):
+    """The read of the open issues (openissues(), pylib/snapshot/issues.py) against the last hold or release's stamp."""
+    S = 1000000000  # 2001-09-09T01:46:40Z
+
+    def refresh(self, now="", during=None, stamp="2001-09-09T01:46:40Z\n"):
+        """The Board's refresh at S + 0.4 (#7 open, #5 closed), its clock moved only by its waits; during(p) runs
+        inside the first ask of GitHub, before it answers. Returns (the list, the control record's path, the waits); the
+        asks are in self.asks."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        p = os.path.join(tmp, "control.json")
+        clock, waits, self.asks = [self.S + 0.4], [], []
+
+        def gh(f, args, timeout=None, failed_out=False, stdin=None):
+            self.asks.append(args)
+            if during and len(self.asks) == 1:
+                during(p)
+            return json.dumps([{"number": 7, "title": "t7", "body": "", "labels": []}])
+
+        class F:
+            github, main = "", ""
+
+            def __init__(self):
+                self.now = now
+
+            def path(self, name):
+                return p if name == "CONTROL" else os.path.join(tmp, name)
+
+            def clock(self):
+                return clock[0]
+
+        def sleep(s):
+            waits.append(s)
+            clock[0] += s
+
+        with open(p + ".heldat", "w") as fh:  # `control release 5` (core.stamp()), in the second the refresh starts
+            fh.write(stamp)
+        with mock.patch.object(issues, "gh", gh), mock.patch.object(issues.time, "sleep", sleep):
+            opn = issues.openissues(F(), "number,title,body,labels")
+        return opn, p, waits
+
+    def test_release_in_the_reads_second(self):
+        # Bug caught: a release stamped in the second the refresh began had readAt equal to its stamp, so listsseen()
+        # took it as after the read; with a `control cap` write after the read (listnewer() false) closed #5 stayed in
+        # startSeen and went to Queue, not held, once reopened. The read now begins in the next second.
+        opn, p, waits = self.refresh()
+        with open(p, "w") as fh:  # `control cap 2` during the refresh: the record's file is newer than the list
+            json.dump(record([], [5]), fh)
+        self.assertEqual(([i["readAt"] for i in opn], len(waits)), (["2001-09-09T01:46:41Z"], 1))
+        fresh = records.listnewer(p, opn) or records.listsseen(p, opn, io.StringIO())
+        c = adopted(record([], [5]), opn, fresh)
+        self.assertEqual(c["startSeen"], [], "closed #5 stayed in startSeen")
+        c = adopted(c, [issue(5, stateReason="REOPENED"), issue(7)], fresh)
+        self.assertEqual(c["held"], [5], "reopened #5 was not held")
+
+    def test_release_before_githubs_answer(self):
+        # Bug caught: the reader checked the old stamp, `control release 5` ended in that second, and #5 was closed
+        # before GitHub answered (#7 alone). The release stamp equalled readAt, so with a `control cap` write after the
+        # read closed #5 stayed in startSeen and went to Queue once reopened. The list is now read again, a second on.
+        def release(p):
+            records.core.stamp(p, "2001-09-09T01:46:40Z")
+        opn, p, waits = self.refresh(during=release, stamp="2001-09-09T01:46:39Z\n")
+        with open(p, "w") as fh:  # `control cap 2` during the refresh
+            json.dump(record([], [5]), fh)
+        self.assertEqual((opn[0]["readAt"], len(waits), len(self.asks)), ("2001-09-09T01:46:41Z", 1, 2))
+        fresh = records.listnewer(p, opn) or records.listsseen(p, opn, io.StringIO())
+        c = adopted(record([], [5]), opn, fresh)
+        self.assertEqual(c["startSeen"], [], "closed #5 stayed in startSeen")
+        # The other way: a hold stamped after GitHub's answer, in readAt's second, does not count as seen by the list,
+        # or the list (#5 closed when read) would erase it once the owner reopens #5 and holds it.
+        records.core.stamp(p, opn[0]["readAt"])
+        self.assertFalse(records.listsseen(p, opn, io.StringIO()), "a hold made after the read counted as seen")
+
+    def test_bad_stamp_does_not_wait(self):
+        # Bug caught: a stamp that does not read (listsseen() says it, and takes no list as fresh) must not stop the
+        # read or make it wait; nor may one of another second.
+        for bad in ("garbage\n", "", "2001-09-09T01:46:39Z\n"):
+            opn, _, waits = self.refresh(stamp=bad)
+            self.assertEqual((opn[0]["readAt"], waits), ("2001-09-09T01:46:40Z", []), repr(bad))
+
+    def test_fixed_clock_does_not_wait(self):
+        # Bug caught: a fixed clock (CONVEYOR_NOW) never reaches the next second, so a wait for it would never end.
+        opn, _, waits = self.refresh(now=str(self.S))
+        self.assertEqual((opn[0]["readAt"], waits), ("2001-09-09T01:46:40Z", []))
+
+
+if __name__ == "__main__":
+    unittest.main()

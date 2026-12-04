@@ -5,13 +5,15 @@ the shell runs it. gh(), the one place this port starts gh, runs it in main's ch
 import json
 import os
 import subprocess
+import time
 
+from ..control import core
 from . import benefit
 from .cards import needs
 from .facts import readjson, readtext
 from .jqv import loads, todate, unique
 
-FIELDS = "number,title,body,labels,milestone,createdAt,authorAssociation"
+FIELDS = "number,title,body,labels,milestone,createdAt,authorAssociation,stateReason"
 OPENQ = """query($owner: String!, $repo: String!, $endCursor: String) {
       repository(owner: $owner, name: $repo) { nameWithOwner issues(states: OPEN, first: 100, after: $endCursor) { nodes { number authorAssociation author { login } editor { login }
         parent { number repository { nameWithOwner } } subIssues(first: 100) { nodes { number state repository { nameWithOwner } } } }
@@ -125,13 +127,41 @@ def authors(f, out):
     return res
 
 
+def readstart(f):
+    """As openissues() in lib/issues.sh: when the read of the open issues begins, its readAt (todate()), past the second of
+    the last hold or release (core.heldat() of CONTROL). listsseen() (records.py) takes a stamp of the list's own second
+    as after the read, so a release stamped in that second before the read kept a closed issue in startSeen: such a
+    read waits for the next second. A stamp that does not read, or a fixed clock (CONVEYOR_NOW), is not waited on.
+    Returns (readAt, the stamp read after it): openissues() reads the list again when the stamp has changed after it."""
+    while True:
+        t = f.clock()
+        h = stamped(f)
+        if h is None or h != int(t // 1) or f.now != "":
+            return todate(t), h
+        time.sleep(h + 1 - t)
+
+
+def stamped(f):
+    """The last hold or release's time (core.heldat() of CONTROL); None when there is none or it does not read."""
+    try:
+        return core.heldat(f.path("CONTROL"))
+    except ValueError:
+        return None
+
+
 def openissues(f, fields):
-    """openissues <fields>: every open issue with those fields (see lib/issues.sh); GhFailed when it cannot be read."""
+    """openissues <fields>: every open issue with those fields (see lib/issues.sh); GhFailed when it cannot be read.
+    A hold or release stamped after readstart() and before GitHub's answer may be older than what the list shows, yet
+    ties with or follows its readAt, so listsseen() would take the list as older than it: the list is then read again,
+    with a new readAt. A fixed clock (CONVEYOR_NOW) reads it once."""
     if f.github:
         return kept(f)
     fl = [x for x in fields.split(",") if x != "authorAssociation"]
-    t = todate(f.clock())
-    out = listed(f, fl)
+    while True:
+        t, h = readstart(f)
+        out = listed(f, fl)
+        if stamped(f) == h or f.now != "":
+            break
     if len(fl) != len(fields.split(",")):
         out = benefityes(f, authors(f, out))
     out = farstates(f, out)

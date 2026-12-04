@@ -11,11 +11,17 @@
 # A closing line ($end, endline): the last landed, closed or blocked line; a blocked line that a later landed, pushed or
 # closed line of the card follows in the record does not count (a loop restart blocked a card that had landed, and its
 # push still went out). Record order, not time: a push that started before the block is written after it. So it is
-# the last of those lines (le) when that one is a blocked line, else the last landed or closed line (lc).
+# the last of those lines (le) when that one is a blocked line, else the last landed or closed line (lc). A pushed line
+# does not follow a blocked line of a failed filing (filingfail: the card landed, then its filing failed: landfile(), lib/cardland.sh):
+# the push sent the change, not the follow-ups, so the card stays blocked with its reason and its kept review.
+# filingfail: its filing, or, on a line written before blocked lines had filing, none and the reason each such block
+# gives (revivefiling(), lib/gonewt.sh, too). rowsview.py filingfail and health() in lib/views.sh: the same rule.
+def filingfail: .step == "blocked" and (.filing == true or (.filing == null and (.reason | type) == "string"
+  and (.reason | startswith("the card landed, but ") and contains("The findings are in the kept review"))));
 # Why the fix loop ended on a review or filed line: its stop, with this card's own reviews (the record's pass, given as
 # own) and rounds then (card.sh loopstop()), else null. One line: history reviews (revdetail(), lib/donewhen.sh) reads it.
 def loopend: if (.stop | type) == "string" then {stop, own: .pass, rounds} else null end;
-def endline: {step, result, sha, reason, retriedWhy, tail, kept, time, retriedAt, followups, rollout, diff, paths, batch, limit, waitsOn};
+def endline: {step, result, sha, reason, retriedWhy, tail, kept, time, retriedAt, followups, rollout, diff, paths, batch, limit, waitsOn, filing};
 def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
       | (if $s.le.step == "blocked" then $s.le else $s.lc end) as $end
       | (if $l.step == "brief" then (if $f.branch then "review" elif $s.wl then "landing"
@@ -212,8 +218,11 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
       # takes the time since the line before the pass (a judge's seconds count as review seconds, as the review's own do).
       # A warm line (warmstop(), lib/claudelast.sh), a ping that ran while the review ran, is written before them and moves none either.
       | .log += [$x | logline($i; $pt)] | .an += 1 | .at = (if $x.step | IN("judge", "warm") then $pt else $x.time end)
-      | if $x.step | IN("landed", "closed", "blocked", "pushed") then .le = ($x | endline) else . end
+      | if ($x.step | IN("landed", "closed", "blocked", "pushed")) and ($x.step != "pushed" or (.le | filingfail | not)) then .le = ($x | endline) else . end
       | if $x.step | IN("landed", "closed") then .lc = ($x | endline) else . end
+      # A card files its follow-ups after it lands (cardland(), lib/cardland.sh): a filed line after its landed line
+      # gives that landed line its follow-ups. A landed line that names its own (written before that order) keeps them.
+      | if $x.step == "filed" and .lc.step == "landed" and .lc.followups == null then .lc.followups = $x.followups else . end
       | if $x.step == "blocked" then .lb = $x.time else . end
       | if $mark then . else
           (if .n == 0 then .first = ($x | {card, issue, mainRed, testFile, noIssue, title, time, branch, base, beyond, lane, cardKind, origin, entry})

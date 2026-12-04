@@ -7,7 +7,7 @@ import os
 import re
 
 from . import health, healthin, hostcli, procs, stuck
-from .cards import landed, needs, ups
+from .cards import filingnow, landed, needs, readat, ups
 from .facts import PackError, readjson, readtext, writeatomic
 from .jqv import fromdate_or, isnum, todate
 from .linesum import HEALTH, linesum
@@ -79,12 +79,12 @@ def lab(f, k):
 def cycles(r, issues):
     """cycles($cards): every set of open issues that wait on each other, lowest first in each."""
     opn = [x.get("number") for x in issues]
-    done = landed(r)
+    done, now = landed(r), filingnow(r, readat(issues))
     fc = [x for x in r if x.get("followups")]
     g = {}
     for x in issues:
         here, far = needs(x.get("body"))
-        w = [n for n in ups(fc, here) if n in opn and n not in done]
+        w = [n for n in ups(fc, here) if n in now or (n in opn and n not in done)]
         g[str(x.get("number"))] = w + [y for y in far if ((x.get("far") or {}).get(y) or {}).get("open") is not False]
     reach = {}
     for k in sorted(g):

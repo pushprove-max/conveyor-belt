@@ -755,20 +755,18 @@ write its ROLLOUT line again. A GO drops each one you do not write again.'
 # a digit or a # once its #N are taken out (`Depends on: # 12 13`, `Depends on: #12 13`, `repo #12oops`: a #N with a letter or _ right after it is no #N),
 # and each near-form line with a #N (`Depends on #12`, `- depends on: #12`, `**Depends on:** #12`, `Depends  on: #12`: only the exact form waits): the pick does not take that issue (upnext.jq), and its rule names the line (badrule, of a list of such lines). cardbaddeps is baddeps less a line of one card id (`Depends on: c...-0`), which an issue (upnext.jq) and a card with no GitHub issue may wait on: testpick() does not take that card, and the snapshot's rule for it names the line (tcqueue, lib/snapshot.sh). carddeps is each card id the `Depends on:` lines name.
 # openissues() asks GitHub for the state of each and keeps it on the issue as far: {"owner/repo#N": {open, error}}; one with no state kept, or one that could not be read (error: what gh said), counts as open.
-# An issue waits while any issue it depends on is open, and while any follow-up Conveyor filed from one
-# of them is open, and theirs through the chain (a card is not built on work whose known
-# faults are not fixed yet, and the follow-ups take priority). It is picked at the next poll after the last of them
-# closes; closed for any reason (not planned, a withdrawn follow-up, too) clears it. One whose newest card (the card of
-# its last first line: a later line of an older card, such as the pushed line of a push-now, does not make that card
-# newest again) has a landed or pushed line clears it too, open or not: the change is on the main a card is built from,
-# so with push off the issues that wait on it are not held until the push (landed($cards)). These read one list of open
-# issues (number and body): needs is an issue's dependencies in this repository; ups($cards; $o) is the issues $o with the follow-ups
+# An issue waits while any issue it depends on is open, and while any follow-up Conveyor filed from one of them is open, and theirs through the chain (a card is not built on work whose known
+# faults are not fixed yet, and the follow-ups take priority). It is picked at the next poll after the last of them closes; closed for any reason (not planned, a withdrawn follow-up, too) clears it. One whose newest card (the card of
+# its last first line: a later line of an older card, such as the pushed line of a push-now, does not make that card newest again) has a landed or pushed line clears it too, open or not: the change is on the main a card is built from,
+# so with push off the issues that wait on it are not held until the push (landed($cards)); a landed line with filing (cardland(): its follow-ups are filed after it)
+# clears it only once a filed line of its card follows, as no card line names those follow-ups before (a blocked line there: its filing failed, so it does not).
+# filingnow($cards; $at) is the issues that hold the issues that depend on them, open or not: the newest card's landed line with filing has no filed or blocked line after it (a push can close the issue while it files; a card whose process was gone there gets its blocked line, revivefiling(), lib/gonewt.sh), or its filed line is not older than $at,
+# the readAt of the list of open issues (when its read began, openissues(), lib/issues.sh; readat is the oldest of a list), which can lack a follow-up filed after then; a list with no readAt (an empty one) cannot show that, so with no $at a filed line holds while a follow-up it names (fu) has not landed. Bug: a pick in any of these gaps took a dependent issue before its prerequisite's follow-ups.
+# These read one list of open issues (number and body): needs is an issue's dependencies in this repository; ups($cards; $o) is the issues $o with the follow-ups
 # filed from them and theirs, the whole chain, however deep, and never cut at the rule Follow-up depth: a chain filed under a higher rule stays that deep (the card lines name them; a run limited by --only reads its
-# set the same way); waits($cards; $open) an issue's open dependencies and their open follow-ups not landed, then the open ones of another
-# repository (as "owner/repo#N" or "repo #N"; nothing reaches past them, so no cycle goes through one); graph each open issue's
-# open ones (through the follow-ups too), reach every open issue it waits on, through the chain, and cycles($cards)
-# every set of open issues that wait on each other, through the follow-ups as well (an issue that depends on itself is one).
-# waitsof($fc; $open; $done) is waits with what it reads of the lines worked out once for every issue: $fc the lines that name follow-ups, $done landed($cards);
+# set the same way); waits($cards; $open) an issue's open dependencies and their open follow-ups not landed, then the open ones of another repository (as "owner/repo#N" or "repo #N"; nothing reaches past them, so no cycle goes through one); graph each open issue's
+# open ones (through the follow-ups too), reach every open issue it waits on, through the chain, and cycles($cards) every set of open issues that wait on each other, through the follow-ups as well (an issue that depends on itself is one).
+# waitsof($fc; $open; $done; $now) is waits with what it reads of the lines worked out once for every issue: $fc the lines that name follow-ups, $done landed($cards), $now filingnow($cards; $at);
 # graph reads it so, and cyclesof($g) is cycles of a graph made already. Worked out again for each open issue, they were most of a snapshot's time on a long history.
 # shellcheck disable=SC2034 # used in lib/issues.sh, lib/pick.sh, lib/run.sh, lib/snapshot.sh, lib/views.sh and lib/control.sh
 DEPS='def deprepo: "(?<![A-Za-z0-9_./#-])(?=[0-9_.-]*[A-Za-z])([A-Za-z0-9_.-]+)[ \\t]+"; def depref: "(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)|\(deprepo))?#([0-9]+)(?![A-Za-z0-9_])";
@@ -780,16 +778,18 @@ DEPS='def deprepo: "(?<![A-Za-z0-9_./#-])(?=[0-9_.-]*[A-Za-z])([A-Za-z0-9_.-]+)[
   def farneeds: [deprefs[] | if .[0] != null then "\(.[0])#\(.[2] | tonumber)" elif .[1] != null then "\(.[1]) #\(.[2] | tonumber)" else empty end] | unique;
   def ups($cards; $o): def grow: . as $s | $s + [$cards[] | select(.followups and (.issue | IN($s[]))) | .followups[]] | unique;
     def whole: grow as $n | if $n == . then . else $n | whole end; $o | unique | whole;
-  def landed($cards): reduce ($cards[] | select(.issue | type == "number")) as $l ({};
+  def landstate($cards): reduce ($cards[] | select(.issue | type == "number")) as $l ({};
       ($l.issue | tostring) as $k | ($l.step | IN("landed", "pushed")) as $d | ($l.card | tojson) as $c
-      | if .[$k].card == $l.card then .[$k].done = (.[$k].done or $d)
+      | (if $l.step == "landed" and $l.filing == true then "now" elif $l.step == "filed" then ($l.time | strings) // "" elif $l.step == "blocked" then "failed" else null end) as $f | (if $l.step == "filed" then [$l.followups | arrays | .[] | numbers] else null end) as $fu
+      | if .[$k].card == $l.card then .[$k].done = (.[$k].done or $d) | .[$k].filing = (if $f == null or ($f == "failed" and .[$k].filing != "now") then .[$k].filing else $f end) | (if $fu == null then . else .[$k].fu = $fu end)
         elif .[$k].seen[$c] then .
-        else .[$k].card = $l.card | .[$k].done = $d | .[$k].seen[$c] = true end)
-    | [to_entries[] | select(.value.done) | .key | tonumber];
-  def waitsof($fc; $open; $done): [ups($fc; needs)[] | select(IN($open[]) and (IN($done[]) | not))] + [farneeds[] as $r | select(.far[$r].open != false) | $r];
-  def waits($cards; $open): waitsof($cards; $open; landed($cards));
-  def graph($cards): map(.number) as $open | landed($cards) as $done | ($cards | map(select(.followups))) as $fc
-    | map({key: (.number | tostring), value: waitsof($fc; $open; $done)}) | from_entries;
+        else .[$k].card = $l.card | .[$k].done = $d | .[$k].filing = (if $f == "failed" then null else $f end) | .[$k].fu = $fu | .[$k].seen[$c] = true end);
+  def landedof($s): [$s | to_entries[] | select(.value.done and (.value.filing | IN("now", "failed") | not)) | .key | tonumber]; def landed($cards): landedof(landstate($cards));
+  def filingnow($cards; $at): landstate($cards) as $s | landedof($s) as $d | [$s | to_entries[] | .value.filing as $f | select($f == "now" or (($f | type) == "string" and ($f | IN("now", "failed") | not) and (if ($at | type) == "string" then $f >= $at else any(.value.fu // [] | .[]; IN($d[]) | not) end))) | .key | tonumber];
+  def readat: [.[].readAt | strings] | min; def waitsof($fc; $open; $done; $now): [ups($fc; needs)[] | select(IN($now[]) or (IN($open[]) and (IN($done[]) | not)))] + [farneeds[] as $r | select(.far[$r].open != false) | $r];
+  def waits($cards; $open): waitsof($cards; $open; landed($cards); filingnow($cards; .readAt));
+  def graph($cards): map(.number) as $open | landed($cards) as $done | filingnow($cards; readat) as $now | ($cards | map(select(.followups))) as $fc
+    | map({key: (.number | tostring), value: waitsof($fc; $open; $done; $now)}) | from_entries;
   def reach($g; $n): {seen: [], todo: ($g[$n | tostring] // [])}
     | until(.todo == []; .todo[0] as $x | .todo |= .[1:] | if .seen | any(. == $x) then . else .seen += [$x] | .todo += ($g[$x | tostring] // []) end) | .seen;
   def cyclesof($g): ($g | keys | map({key: ., value: reach($g; tonumber)}) | from_entries) as $r

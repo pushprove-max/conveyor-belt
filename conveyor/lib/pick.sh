@@ -4,10 +4,11 @@
 # flight or stopped mid-card, a blocked one waits on the owner, who gives it back with `retry`. An issue named in the
 # retried file is a retried one: `pick retried` takes only those, and the answer says whether the pick is one
 # ("<card> <issue> <true|false>"), because a retried card does not count toward a run's max-cards. A run limited by --only also takes the follow-ups
-# filed from the issues it lists, and theirs: the landed lines name them, the whole chain (ups() of DEPS, lib/prompts.sh).
-# A follow-up Conveyor filed (its body opens "Follow-up to #N (Conveyor card ...") is taken only once a landed line
-# names it. It is filed before its parent lands, and until that landed line is written (or if the parent never
-# lands and the follow-up could not be withdrawn) main does not hold the change it is to be built on. Any other
+# filed from the issues it lists, and theirs: the filed and landed lines name them, the whole chain (ups() of DEPS, lib/prompts.sh).
+# A follow-up Conveyor filed (its body opens "Follow-up to #N (Conveyor card ...") is taken only once its parent's
+# filed line after its landed line names it (or the landed line itself, as an older engine wrote it). It is filed
+# after its parent lands (landfile(), lib/cardland.sh); a follow-up an older engine filed before a landing that was
+# refused, and could not withdraw, is never taken, as main may not hold the change it is to be built on. Any other
 # open conveyor-followup issue, one given the label by hand, has no parent to wait for and is taken like the rest.
 # No label but awaiting-deploy holds an issue back (no skip list); it holds every issue back, a follow-up
 # too: its code is on main already.

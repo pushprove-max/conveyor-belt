@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -48,9 +49,9 @@ t_judgelightset() {
     || fail "control judge light claude-sonnet-5-5 nope (an effort Claude does not take) was not refused: $out"
   out=$(loop control judge light 2>&1); [ $? = 2 ] || fail "control judge light with no model was not refused: $out"
   [ "$(cksum < "$ST/control.json")" = "$before" ] || fail "a refused control judge light changed the record: $(cat "$ST/control.json")"
-  [ "$(loop control judge light claude-sonnet-5-5 | jq -c .judgeLight)" = '{"model":"claude-sonnet-5-5"}' ] \
+  [ "$(ctlrec judge light claude-sonnet-5-5 | jq -c .judgeLight)" = '{"model":"claude-sonnet-5-5"}' ] \
     || fail "control judge light claude-sonnet-5-5 was not stored: $(jq -c .judgeLight "$ST/control.json")"
-  [ "$(loop control judge light default | jq -c .judgeLight)" = null ] || fail "control judge light default did not take the light judge off"
+  [ "$(ctlrec judge light default | jq -c .judgeLight)" = null ] || fail "control judge light default did not take the light judge off"
 }
 
 # Bug: the record's check (ctlcheck()) let a light judge of another shape than {model, effort} through (a CLI it

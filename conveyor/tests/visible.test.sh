@@ -6,6 +6,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/resume.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/visible.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
@@ -355,14 +356,14 @@ t_visiblecapyes() {
 # the approval line.
 t_visibleon() {
   setup '[]'
-  loop control rules visible=off >/dev/null && [ "$(loop control rules visible=on | jq .rules.visible)" = true ] && [ "$(loop control | jq .rules.visible)" = true ] \
+  loop control rules visible=off >/dev/null && [ "$(ctlrec rules visible=on | jq .rules.visible)" = true ] && [ "$(loop control | jq .rules.visible)" = true ] \
     || fail "control rules visible=on was refused, not printed or not kept: $(loop control | jq -c .rules)"
 }
 # Bugs: with the rule off, a visible change is still held for the approval line, the reason posted on its issue, or
 # the build brief or the review still asks about the line; the review stops asking the USER-VISIBLE question.
 t_visibleoff() {
   visiblestart 8; rm "$STUB/comments"
-  [ "$(loop control rules visible=off | jq .rules.visible)" = false ] && [ "$(loop control | jq .rules.visible)" = false ] || fail "control rules visible=off was refused or not printed"
+  [ "$(ctlrec rules visible=off | jq .rules.visible)" = false ] && [ "$(loop control | jq .rules.visible)" = false ] || fail "control rules visible=off was refused or not printed"
   printf '%s\n' "$YES" 'VERDICT: GO' > "$STUB/review.1"
   # Bug: the review given the rule-off instructions is no longer told what not to raise.
   loop declined add c1-6 6 judge 'the line is guarded' '[P2] x.txt:1 a nit' 'claim wrong' || fail "the declined line was not added"

@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/deps.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -277,7 +278,7 @@ t_depguard() {
   out=$(ctl force 3); [ $? = 2 ] && grep -q 'dependency guard is on' <<<"$out" && [ "$(ctl | jq -c .forced)" = '[]' ] || fail "control force with the guard on: $out"
   drypicks; [ -z "$p" ] || fail "with the guard on, an issue whose dependency is open was picked: $p"
   # Off: #3 forced is picked; #4 and #5, not forced, still wait.
-  [ "$(ctl dep-guard off | jq .depGuard)" = false ] && [ "$(ctl force 3 | jq -c .forced)" = '[3]' ] || fail "the guard off and #3 forced: $(cat "$C")"
+  [ "$(ctlrec dep-guard off | jq .depGuard)" = false ] && [ "$(ctlrec force 3 | jq -c .forced)" = '[3]' ] || fail "the guard off and #3 forced: $(cat "$C")"
   out=$(loop snapshot --fresh)
   [ "$(jq -c '[(.queue.order | map(.issue)), (.queue.waiting | map([.issue, .forced]))]' <<<"$out")" = '[[3],[[3,true],[4,false],[5,false]]]' ] \
     || fail "the snapshot does not queue the forced issue, or does not say it is forced: $(jq -c .queue <<<"$out")"
@@ -299,7 +300,7 @@ t_depguardheld() {
   setup "$(jq -cs . <(issue 2 2026-01-01 P2) <(dep "$(issue 3 2026-01-02 P1)" 'Depends on: #2') <(dep "$(issue 4 2026-01-03 P1)" 'Depends on: #2'))"
   local out
   ctl() { loop control "$@" 2>&1; }
-  ctl dep-guard off >/dev/null && ctl hold 3 4 >/dev/null && [ "$(ctl force 3 | jq -c '[.forced, .held]')" = '[[3],[3,4]]' ] \
+  ctl dep-guard off >/dev/null && ctl hold 3 4 >/dev/null && [ "$(ctlrec force 3 | jq -c '[.forced, .held]')" = '[[3],[3,4]]' ] \
     || fail "the guard off, #3 and #4 held and #3 forced: $(cat "$ST/control.json")"
   out=$(loop snapshot --fresh)
   [ "$(jq -c '.queue.holding | map([.issue, .forced, .waitsFor])' <<<"$out")" = '[[3,true,[2]],[4,null,[2]]]' ] \
