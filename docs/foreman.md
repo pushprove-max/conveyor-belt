@@ -516,7 +516,8 @@ lines), then how many there are. A part that you agreed not to build goes on a l
 `Mockup not built:`, with the same ranges. When the command files the issues, it shows each of these lines, so the
 Foreman tells you about them. A range past the mockup's last line, and a mockup over 5 MB or not an HTML document,
 stop the command before it files an issue. Without `--mockup`, the command refuses a plan that names a `.html` file,
-and `foreman.sh ask` refuses the run when the Foreman's session opened an HTML file over 100 KiB. A file counts by the
+and `foreman.sh ask` refuses the run when the Foreman's session opened an HTML file over 100 KiB, opened as a plan
+file is (see the list below). A file counts by the
 larger of its size now and the part of it that the session saw, and a file removed since counts too. Each refusal names
 `--mockup <file>`. The Foreman still stores the mockup with `ask <project> mockup` for each filed issue with a
 `Mockup lines:` line.
@@ -538,8 +539,13 @@ refusal names the plan's path and `ask <project> planissues`. A fix issue, a bod
 section, still goes through. The hook reads the session's transcript:
 
 - The session opened a file when it read the file with the Read tool, or ran a Bash command that names the file's
-  path after `cat`, `sed`, `head`, `tail`, `less` or `awk`, or as the source of `cp`, anywhere in the command
-  (`LC_ALL=C sed ...` counts too). Only a Markdown file (`.md` or `.markdown`) counts.
+  path after `cat`, `sed`, `head`, `tail`, `less`, `awk`, `grep`, `egrep`, `fgrep` or `rg`, or as the source of
+  `cp`, anywhere in the command (`LC_ALL=C sed ...` counts too), or that gives the file to a command on standard input
+  (`head < plan.md`). The pattern of `grep` or `rg` is not a file, but a pattern file given with `-f` or `--file`
+  is. A quoted `<` or `>` is text, not a redirection. A search that finds nothing still opened the file. For a mockup,
+  a command that fails leaves out only the files its own error names, or all of its files when a bad search pattern
+  stops it.
+  Only a Markdown file (`.md` or `.markdown`) counts.
 - The file is a plan when it has at least 2 lines that hold `Done when` as a heading or a bold label (`## Done when`,
   `**Done when:**`), in any letter case. A path that is no longer there counts as a plan.
 - The plan is filed when a later `ask <project> planissues` run ended with exit 0 and showed the `Plan filed:` line
@@ -550,8 +556,8 @@ section, still goes through. The hook reads the session's transcript:
   file's path bare or in quotes (`"$(cat '/tmp/issue body.md')"`) and with no control character, such as a line
   break, in it. Output of any
   other command does not file the plan.
-- The hook reads at most the last 20 MiB of the transcript. When it cannot read the transcript, it refuses the
-  feature issue and says so.
+- The hook reads all of the transcript, so a file opened early in a long session still counts. When it cannot read
+  the transcript, it refuses the feature issue and says so.
 - `/clear` starts a new transcript, and the hook then reads only what the new session opened.
 
 A plan that you decide not to file needs your yes and `foreman.sh plan-drop <plan-file>`. The Foreman cannot drop a

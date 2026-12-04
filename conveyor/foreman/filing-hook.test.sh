@@ -358,14 +358,13 @@ denied "$out" 'contains("the line at byte 17 is no JSON object")' \
 passes "$GH_FIX" "gh issue create of a fix body with a transcript that cannot be read"
 }
 
-# The hook reads only the last 20 MiB of the transcript: a Read of the plan before that is not seen, and one after it is.
+# The hook reads the whole transcript. Bug caught: it read only the last 20 MiB, so a plan opened before more than
+# 20 MiB of later entries dropped out and a feature filing went through.
 t_plantail() {
 plancase plantail
 tr_call r1 Read "{file_path: \"$T/plans/plan.md\"}"
 printf '{"type": "x", "pad": "%s"}\n' "$(head -c 20971520 /dev/zero | tr '\0' a)" >> "$TR"
-passes "$GH_FEAT" "a feature filing with the plan's Read over 20 MiB before the transcript's end"
-tr_call r2 Read "{file_path: \"$T/plans/plan.md\"}"
-planned "$GH_FEAT" "a feature filing with the plan's Read in the transcript's last 20 MiB"
+planned "$GH_FEAT" "a feature filing with the plan's Read over 20 MiB before the transcript's end"
 }
 
 # foreman.sh plan-drop (filing_plan.drop) ends with exit 0 only on the owner's yes in the Foreman's rulings.jsonl: a

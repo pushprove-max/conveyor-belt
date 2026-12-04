@@ -152,6 +152,79 @@ class MockupLeft(unittest.TestCase):
         self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "",
                          "a failed Read of a file not there, and a cat of two (its output not given to either), passed")
 
+    def test_mockup_searched_by_grep_or_rg_needs_the_option(self):
+        # Bug caught: only cat, sed, head, tail, less, awk and cp counted as opening a file, so a mockup over 100 KiB
+        # searched with rg or grep was not counted and a plan that does not name it filed without --mockup.
+        # The mockup holds no `Done when`, so each search exits 1 and Claude Code marks its result an error: the file was
+        # still opened (bug caught: an error result was dropped as a call that opened nothing). Options that take a
+        # value, and a pattern given by -e, leave the file an operand.
+        for cmd in ("rg -n 'Done when' big.html", "grep -n 'Done when' big.html", "egrep -c x big.html",
+                    "rg -g '*.md' -A 3 x big.html", "grep -e big.htm -nA3 big.html", "rg --type=html -- x big.html",
+                    "rg -n -F '>' big.html", "grep -F -f big.html /dev/null", "rg --file=big.html notes.txt"):
+            # Bugs caught by the last three: a quoted `>` was read as a redirection and its next word skipped, and a
+            # pattern file given by -f or --file (read whole) was left out.
+            self.transcript(("Bash", {"command": cmd}, (True, "Exit code 1\n")))
+            self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
+
+    def test_search_with_no_match_counts_after_the_mockup_moved(self):
+        # Bug caught: whether a call that ended in an error opened a file was judged by the file being there at filing
+        # time, so a mockup searched with no match (exit 1) and then moved let the plan file without --mockup.
+        self.transcript(("Bash", {"command": "rg -n 'Done when' big.html"}, (True, "Exit code 1\n")))
+        os.rename(self.big, self.big + ".old")
+        self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)))
+
+    def test_search_pattern_is_no_opened_file(self):
+        # Bug caught: a grep or rg pattern that looks like a file name was taken as a file opened, so searching a page
+        # for `big.html` asked for --mockup, and searching for `plan.md` gated feature issues on a plan never opened.
+        # A quoted `<` is a word, not a redirection: `printf '<' big.html` feeds no file (bug caught: it was read as one).
+        for cmd in ("rg -n -F 'big.html' notes.txt", "grep -m 1 big.html notes.txt", "fgrep --regexp=x -e big.html f",
+                    "printf '%s\\n' '<' big.html"):
+            self.transcript(("Bash", {"command": cmd}, (False, "")))
+            self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
+        with open(os.path.join(self.d, "notes.md"), "w") as fh:
+            fh.write("No plan here.\n")
+        self.transcript(("Bash", {"command": "rg -n -F 'plan.md' notes.md"}))
+        self.assertEqual(filing_plan.unfiled(self.tr), [], "a search for the text plan.md")
+        self.transcript(("Bash", {"command": "rg -n -F 'Done when' plan.md"}))
+        self.assertEqual(filing_plan.unfiled(self.tr), [os.path.realpath(os.path.join(self.d, "plan.md"))],
+                         "a search of plan.md opens it")
+
+    def test_failed_call_counts_only_the_files_its_result_shows_read(self):
+        # Bug caught: counting every error result opened a mockup that the call's own error says it never read: a file
+        # not there, or one a search did not reach past a bad pattern (exit 2), still there now. A cat that fails on a
+        # second file read the first.
+        gone = "Exit code 2\nrg: gone.html: No such file or directory (os error 2)"
+        bad = "Exit code 2\nrg: regex parse error:\n    [\n    ^\nerror: unclosed character class"
+        self.transcript(("Bash", {"command": "rg x gone.html"}, (True, gone)),
+                        ("Bash", {"command": "rg '[' big.html"}, (True, bad)),
+                        ("Bash", {"command": "grep '[' edge.html big.html"}, (True, "Exit code 2\ngrep: Unmatched [")))
+        self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "")
+        self.transcript(("Bash", {"command": "cat big.html gone.html"},
+                         (True, "Exit code 1\n<html>xx\ncat: gone.html: No such file or directory")))
+        why = self.left(("planissues", "plan.md", "One", BODY))
+        self.assertIn(os.path.realpath(self.big), why, "the file a cat read before it failed on the next")
+        self.assertNotIn("gone.html", why)
+
+    def test_mockup_fed_on_standard_input_needs_the_option(self):
+        # Bug caught: the target of every redirection was skipped, so a mockup over 100 KiB read through standard input
+        # (`head -n 20 < mock.html`) was not counted and a plan that does not name it filed without --mockup.
+        for cmd in ("head -n 20 < big.html", "wc -c <big.html", "< big.html head", "x=$(<big.html)"):
+            self.transcript(("Bash", {"command": cmd}, (False, "<html>")))
+            self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
+        # A here-document, a here-string and an output redirection open no file to read.
+        self.transcript(("Bash", {"command": "cat <<big.html\nx\nbig.html"}),
+                        ("Bash", {"command": "cat <<< big.html"}), ("Bash", {"command": "echo x > big.html"}))
+        self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "")
+
+    def test_mockup_opened_early_in_a_long_session_still_counts(self):
+        # Bug caught: only the last 20 MiB of the transcript was read, so a mockup opened before more than 20 MiB of
+        # later entries dropped out, and the plan filed without --mockup. (The plan gate's own case: t_plantail.)
+        self.transcript(("Read", {"file_path": self.big}))
+        filler = json.dumps({"cwd": self.d, "message": {"content": "x" * (1024 * 1024)}}) + "\n"
+        with open(self.tr, "a") as fh:
+            fh.writelines(filler for _ in range(21))
+        self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)))
+
     def test_no_session_passes_and_unread_refuses(self):
         # Bug caught: a run outside any Claude Code session (none opened a file) was refused, or a session whose
         # transcript is not there or holds a line that is no JSON let the run through (the check failed open).

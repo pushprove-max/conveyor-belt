@@ -6,8 +6,8 @@ transcript (the hook input's `transcript_path`, Claude Code's JSONL of the sessi
 reader.
 
 - Opened: a Read tool call of the path, or a Bash call that names the path as an argument of a cat, sed, head, tail,
-  less or awk word, or as a source of a cp word (OPENERS), anywhere in the command. Only a Markdown path (`.md`,
-  `.markdown`) counts.
+  less, awk, grep, egrep, fgrep or rg word, or as a source of a cp word (OPENERS), anywhere in the command, or feeds it
+  to any command on standard input (`<`). Only a Markdown path (`.md`, `.markdown`) counts.
 - A plan: the file at that path now has at least 2 lines that hold `Done when` as a heading or a bold label
   (DONE_WHEN), in its first PLAN_MAX bytes; a path that no longer exists, or a file that cannot be read, counts as one.
 - Filed: a later Bash call that is one plain `<launcher> ask <project> planissues ...` run (_planrun) whose result is
@@ -19,9 +19,9 @@ reader.
   is dropped in this session by the owner's yes ...` that plan-drop prints as it ends (DROPPED_LINE): a background
   launch's result has none. plan-drop (drop) ends with exit 0 only on the owner's logged yes, so a dropped plan counts
   as done as a filed one does.
-- The transcript is read from its end, at most TAIL_MAX bytes (the first line of the window, cut, is skipped, and so
-  is a last line with no line end, being written). A transcript the hook cannot read, or a line of it that is no JSON
-  object, refuses a feature filing (fail closed).
+- The transcript is read whole, so a file opened early in a long session still counts (a last line with no line end,
+  being written, is skipped). A transcript the hook cannot read, or a line of it that is no JSON object, refuses a
+  feature filing (fail closed).
 
 `foreman.sh plan-drop <path>` (drop) lifts the gate for one plan, and only with the owner's yes: in this Foreman's
 rulings.jsonl (the log .claude/hooks/ruling-log.sh writes of the owner's picker answers and typed messages), a row of
@@ -44,13 +44,32 @@ import time
 
 from . import common
 
-# TAIL_MAX: the most of the transcript read, in bytes, from its end.
-TAIL_MAX = 20 * 1024 * 1024
 # PLAN_MAX: the most of a plan file read, in bytes: the largest plan planissues files (commands/parts.sh).
 PLAN_MAX = 1048576
 DONE_WHEN = re.compile(r"^(?: {0,3}#{1,6}[ \t]+|[ \t]*(?:[-*+][ \t]+)?\*\*)done when\b", re.IGNORECASE | re.MULTILINE)
-OPENERS = {"cat", "sed", "head", "tail", "less", "awk", "cp"}
-SEPS = {";", "&&", "||", "|", "&", "(", ")", "|&", ";;"}
+OPENERS = {"cat", "sed", "head", "tail", "less", "awk", "cp", "grep", "egrep", "fgrep", "rg"}
+# SEARCH: the OPENERS whose first operand is a pattern, not a file (_searched): each (its short options that take a
+# value, its long options that take the next word as one). An option missed here only counts one more word as a file.
+_GREP = ("ABCDdefm", {"--regexp", "--file", "--after-context", "--before-context", "--context", "--max-count",
+                      "--devices", "--directories", "--binary-files", "--label", "--include", "--exclude",
+                      "--exclude-from", "--exclude-dir", "--group-separator"})
+SEARCH = {"grep": _GREP, "egrep": _GREP, "fgrep": _GREP, "rg": ("ABCEMTdefgjmrt", {
+    "--regexp", "--file", "--after-context", "--before-context", "--context", "--max-count", "--max-depth", "--glob",
+    "--iglob", "--type", "--type-not", "--type-add", "--type-clear", "--replace", "--encoding", "--threads",
+    "--max-columns", "--max-filesize", "--sort", "--sortr", "--pre", "--pre-glob", "--color", "--colors",
+    "--ignore-file", "--context-separator", "--field-context-separator", "--field-match-separator",
+    "--path-separator", "--dfa-size-limit", "--regex-size-limit", "--engine", "--hostname-bin",
+    "--hyperlink-format"})}
+# SEARCH_FILES: the long options of a search word whose value is a file it reads (as -f is).
+SEARCH_FILES = {"--file", "--exclude-from", "--ignore-file"}
+# OPCHARS: the characters of a shell operator, unquoted (_tokens); REDIR: the redirection that ends an operator run, its
+# target the next word (`(<` of `$(<f)` is a parenthesis and then `<`).
+OPCHARS = set(";&|<>()`\n")
+REDIR = re.compile(r"(?:<<<|<<|<>|<&|<|&>>|&>|>>|>&|>\||>)\Z")
+# FAILED: the start of a Bash result that ended with an exit other than 0, as Claude Code writes it; FAIL_LINE: an
+# error line of an OPENERS word (`cat: f: No such file`, `head: cannot open 'f'`, `rg: regex parse error:`).
+FAILED = re.compile(r"Exit code ([0-9]+)\n")
+FAIL_LINE = re.compile(rf"(?m)^(?:{'|'.join(sorted(OPENERS))}): .*$")
 MARKDOWN = re.compile(r"\.(?:md|markdown)\Z", re.IGNORECASE)
 # FILED_LINE: the line planissues prints once it filed a plan (commands/parts.sh): the plan's absolute path, as the
 # run read it in the project's main checkout, and the first 12 hex of its sha256.
@@ -115,8 +134,7 @@ class Unread(Exception):
 
 
 def _lines(path):
-    """[(byte offset, line)] of the last TAIL_MAX bytes of the transcript at path, each a whole line with its line
-    end; raises Unread."""
+    """[(byte offset, line)] of the whole transcript at path, each a whole line with its line end; raises Unread."""
     if not isinstance(path, str) or not path:
         raise Unread("the hook's input names no transcript")
     if not os.path.isfile(path):
@@ -126,9 +144,8 @@ def _lines(path):
     except OSError:
         raise Unread(f"{path}: the file cannot be read") from None
     try:
-        start = max(0, os.fstat(fd).st_size - TAIL_MAX)
-        os.lseek(fd, start, os.SEEK_SET)
-        out, left = [], TAIL_MAX
+        # Read to the size it has now: a session goes on writing it, and what it writes after is no part of this read.
+        left, out = os.fstat(fd).st_size, []
         while left > 0:
             b = os.read(fd, min(left, 1048576))
             if not b:
@@ -139,13 +156,7 @@ def _lines(path):
         raise Unread(f"{path}: the file cannot be read") from None
     finally:
         os.close(fd)
-    data = b"".join(out)
-    at = start
-    if start > 0:  # the window starts inside a line: skip it
-        cut = data.find(b"\n") + 1
-        data, at = data[cut:], start + cut
-        if cut == 0:
-            return []
+    data, at = b"".join(out), 0
     lines = []
     for raw in data.split(b"\n")[:-1]:  # the last part has no line end: being written, or empty
         lines.append((at, raw))
@@ -190,26 +201,111 @@ def _words(cmd):
 
 def _opened(cmd, kind=MARKDOWN):
     """The paths, as written, whose name kind matches (Markdown by default) that the Bash command cmd names as an
-    argument of an OPENERS word (a cp: its sources, not its last argument), a redirection's target not counted. The word counts anywhere in the command, not
+    argument of an OPENERS word (a cp: its sources, not its last argument), or as the target of an input redirection
+    (`<`, `<>`) of any command; no other redirection's target counted. The word counts anywhere in the command, not
     only at its start: after a prefix (`LC_ALL=C sed`, `env cat`, `xargs cat`, `timeout 5 cat`) it still opens the
     file, and a word that only looks like one makes the gate refuse more, never less."""
-    out, w, i = [], _words(cmd), 0
-    while i < len(w):
-        head = os.path.basename(w[i].lstrip("$(`"))
-        i += 1
-        if head not in OPENERS:
+    out, cmds, words, toks, k = [], [], [], _tokens(cmd), 0
+    while k < len(toks):
+        text, op = toks[k]
+        k += 1
+        if not op:
+            words.append(text)
             continue
-        args = []
-        while i < len(w) and w[i] not in SEPS:
-            # A redirection mark (shlex gives `>`, `>>`, `<`, `<<`, `<<<`, `>&` as words of their own): its target is
-            # written or fed, not opened as the command's argument.
-            if set(w[i]) <= set("<>&"):
-                i += 2
-                continue
-            args.append(w[i].rstrip(")`"))
+        r = REDIR.search(text)
+        if text[:r.start() if r else len(text)]:  # a list mark, pipe or parenthesis ends the command
+            cmds.append(words)
+            words = []
+        if r and k < len(toks) and not toks[k][1]:
+            # A file fed on standard input (`head < f`, `< f head`, `$(<f)`, `<>`) is read by whatever command it
+            # feeds; the target of any other redirection (`>`, `<<`, `<<<`, `>&`) is written or no file, not opened.
+            if r.group() in ("<", "<>"):
+                out.append(toks[k][0])
+            k += 1
+    cmds.append(words)
+    for w in cmds:
+        i = next((i for i, x in enumerate(w) if os.path.basename(x) in OPENERS), None)
+        if i is None:
+            continue
+        head, args = os.path.basename(w[i]), w[i + 1:]
+        if head in SEARCH:
+            args = _searched(SEARCH[head], args)
+        out += [a for a in (args[:-1] if head == "cp" else args) if not a.startswith("-")]
+    return [a for a in out if kind.search(a)]
+
+
+def _tokens(cmd):
+    """The words of the Bash command cmd, each (text, whether it is an operator): a run of unquoted `;&|<>()`,
+    backquotes or line breaks is an operator; a quoted or backslash-escaped one is part of a word, with its quotes
+    taken off, so a quoted `>` or `<` is a word and no redirection. A quote left open ends at the command's end."""
+    toks, buf, inword, i, n = [], "", False, 0, len(cmd)
+    while i < n:
+        c = cmd[i]
+        if c in "'\"":
+            s, i = _quoted(cmd, i)
+            buf, inword = buf + s, True
+        elif c == "\\":
+            buf, inword, i = buf + cmd[i + 1:i + 2], True, i + 2
+        elif c in " \t" or c in OPCHARS:
+            if inword:
+                toks.append((buf, False))
+                buf, inword = "", False
+            j = i + 1
+            while c in OPCHARS and j < n and cmd[j] in OPCHARS:
+                j += 1
+            if c in OPCHARS:
+                toks.append((cmd[i:j], True))
+            i = j
+        else:
+            buf, inword, i = buf + c, True, i + 1
+    if inword:
+        toks.append((buf, False))
+    return toks
+
+
+def _quoted(cmd, i):
+    """(the text of the quoted span that starts at cmd[i], a ' or ", with its quotes off, the index after it); in
+    double quotes a backslash before ", \\, $ or a backquote quotes it."""
+    qc, buf, i = cmd[i], "", i + 1
+    while i < len(cmd) and cmd[i] != qc:
+        if qc == '"' and cmd[i] == "\\" and cmd[i + 1:i + 2] in ('"', "\\", "$", "`"):
             i += 1
-        out += [a for a in (args[:-1] if head == "cp" else args) if not a.startswith("-") and kind.search(a)]
-    return out
+        buf += cmd[i]
+        i += 1
+    return buf, i + 1
+
+
+def _searched(opts, args):
+    """The operands of a search word (SEARCH) of arguments args that it reads as files: the pattern, its first operand
+    when no -e or -f (--regexp, --file) gives one, left out, as are the values of its options that take one (opts)."""
+    short, long_ = opts
+    ops, files, given, i = [], [], False, 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a == "--":
+            ops += args[i:]
+            break
+        if a.startswith("--"):
+            name, eq, val = a.partition("=")
+            given = given or name in ("--regexp", "--file")
+            if name in long_ and not eq:
+                val = args[i] if i < len(args) else ""
+                i += 1
+            if name in SEARCH_FILES:
+                files.append(val)
+        elif a.startswith("-") and len(a) > 1:
+            for j, c in enumerate(a[1:], 1):
+                if c in short:  # the rest of the word, or else the next word, is its value
+                    given = given or c in "ef"
+                    val = a[j + 1:] or (args[i] if i < len(args) else "")
+                    i += j == len(a) - 1
+                    if c == "f":
+                        files.append(val)
+                    break
+        else:
+            ops.append(a)
+    return files + (ops if given else ops[1:])
 
 
 def _plain(cmd):
@@ -451,8 +547,10 @@ READ_PREFIX = re.compile(r"(?m)^ *[0-9]+(?:\t|→)")
 
 def _shown(calls, results, kind=HTML):
     """{absolute path: the most bytes of it the session was shown} of each file whose name kind matches that a call
-    opened with no error (a call with no result counts as one): a Read of it, its line prefixes (READ_PREFIX) not
-    counted, or a Bash command that opened it alone (_opened). Of a Bash command that opened two or more, 0 each."""
+    opened (a call with no result counts as one with no error): a Read of it, its line prefixes (READ_PREFIX) not
+    counted, or a Bash command that opened it alone (_opened). Of a Bash command that opened two or more, or of a call
+    that ended in an error, 0 each. What a call opened is read from the call and its result only (_unread), never from
+    the file's state now."""
     shown = {}
     for _k, cwd, name, inp, cid in calls:
         cmd = inp.get("command")
@@ -463,14 +561,28 @@ def _shown(calls, results, kind=HTML):
         else:
             continue
         err, text = results.get(cid, (False, ""))
-        if err:
-            continue
         n = len((READ_PREFIX.sub("", text) if name == "Read" else text).encode("utf-8", "surrogatepass")) \
-            if len(ps) == 1 else 0
+            if len(ps) == 1 and not err else 0
+        skip = _unread(name, ps, text) if err else set()
         for p in ps:
-            a = _abs(p, cwd)
-            shown[a] = max(shown.get(a, 0), n)
+            if p not in skip:
+                a = _abs(p, cwd)
+                shown[a] = max(shown.get(a, 0), n)
     return shown
+
+
+def _unread(name, ps, text):
+    """Of the paths ps (as written) of a call of tool name whose result is an error, with output text, the ones its
+    result shows it did not read: all of a Read (an error shows none of the file); of a Bash call, each that an error
+    line of an OPENERS word (FAIL_LINE) names, and all when it exited 2 (grep's and rg's error exit) with error lines
+    that name none of them, as a bad pattern stops the search before any file. Any other path was read: a search with
+    no match exits 1, and a cat that fails on a second file read the first."""
+    if name == "Read":
+        return set(ps)
+    lines = FAIL_LINE.findall(text)
+    named = {p for p in ps if any(re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w./-])", ln) for ln in lines)}
+    m = FAILED.match(text)
+    return set(ps) if not named and lines and m and m.group(1) == "2" else named
 
 
 def _size(path):
