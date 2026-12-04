@@ -11,7 +11,7 @@
     failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions, actionsHead,
     selBar, manyModal, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns, optRunSaid, recent,
-    removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, headRow, sortPick, draw, placed;
+    removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, patternsAt, headRow, sortPick, draw, placed;
 
   // ---- the figures ----
   // A figure that counts the files of a status is a button that shows that status alone, as its filter chip does
@@ -754,9 +754,9 @@
     // Drawn inside placed() (a function, not the parts): it keeps the handlers the draw adds to a field (heard): the
     // search's input and a row's checkbox's change.
     const make = () => {
-      const parts = [];
-      if (obj(S.d.testMap)) parts.push(mapPart(S.d.testMap));
-      parts.push(suitePart(), patternsPart());  // the Suite speed box, beside the Test map (app.css), and Commit patterns: parts/tests-suite.js, tests-patterns.js
+      if (patternsAt() === 'patterns') return [patternsPart()];  // v2.html's Commit Patterns view: the box alone
+      const parts = obj(S.d.testMap) ? [mapPart(S.d.testMap)] : [];
+      parts.push(suitePart(), ...(patternsAt() === 'all' ? [patternsPart()] : []));  // the Suite speed box, beside the Test map (app.css), and Commit patterns: parts/tests-suite.js, tests-patterns.js
       if (!t) {
         parts.push(h('p', 'warn-note', 'Conveyor could not read the test figures of this project. Its pack does not read, or the build machine runs an older Conveyor.'));
         return parts;
@@ -792,7 +792,7 @@
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions,
       actionsHead, selBar, manyModal, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl,
-      COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, headRow, sortPick, draw } = shared);
+      COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, patternsAt, headRow, sortPick, draw } = shared);
     ({ placed } = window.DASH_APP.use('rules-place'));
     return { ISSUE_URL, drawSet, drawTests };
   });

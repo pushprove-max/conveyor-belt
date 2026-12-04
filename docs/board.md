@@ -494,7 +494,9 @@ Checks** counts the commits that landed and are not pushed. **Lanes** counts the
 names the projects on the machine and the machine. **Projects & Foremen** is a view of Telemetry, and it opens its
 panel. Telemetry's **Health Status**, **Performance** and **Machine Tuning** views show the three tabs of the Health
 panel, with no tab bar of the panel's own. Performance and Machine Tuning read their own data, also when Health has
-no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. The address keeps the destination and its view, so a reload or a link opens the same view.
+no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. The **Commit Patterns** view
+of Tests shows the [Commit patterns box](#tests-page) alone. The other views of Tests do not show this box. The
+**Diff Scan** view shows the [Diff Scan](#diff-scan) panel. The address keeps the destination and its view, so a reload or a link opens the same view.
 
 On the right of the strip:
 

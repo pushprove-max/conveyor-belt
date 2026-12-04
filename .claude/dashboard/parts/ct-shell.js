@@ -52,7 +52,17 @@
     document.documentElement.dataset.ctDest = cur.dest;
     document.documentElement.dataset.ctSub = cur.sub || '';
     healthView();
+    testsView();
     app.arrangeSoon();
+  }
+  // The Tests panel draws the part of the view in view (CT.testsPart; parts/tests-patterns.js reads the view from the
+  // page's root): it is drawn again when that part changes, so Commit Patterns shows its box alone at once.
+  let testsWas = null;
+  function testsView() {
+    const now = CT.testsPart(cur.dest, cur.sub), p = app.panels.get('tests');
+    if (now === testsWas) return;
+    testsWas = now;
+    if (p && p.ctx) p.ctx.redraw();
   }
   // The Health panel shows the tab of the view in view (CT.healthTab; parts/health-tuning.js reads the view from the
   // page's root): it is drawn again when that tab changes, so Performance's live reads stop when its view is left.

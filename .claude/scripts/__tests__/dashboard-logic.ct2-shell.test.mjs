@@ -102,6 +102,14 @@ test('healthTab: Performance and Machine Tuning show their tabs of Health; every
   assert.equal(CT.healthTab(undefined, undefined), 'status', 'nothing read');
 });
 
+// Bugs it catches: Tests' Commit Patterns view drawing the whole Tests panel, not the Commit patterns box alone, and
+// another view (File Explorer, Test Map, the first view with none named) drawing the box too.
+test('testsPart: Commit Patterns shows the box alone; every other view shows the panel without it', () => {
+  assert.deepEqual(['explorer', 'patterns', 'map', 'history', '', null].map((s) => CT.testsPart('tests', s)), ['files', 'patterns', 'files', 'files', 'files', 'files']);
+  assert.equal(CT.testsPart('rules', 'patterns'), 'files', 'a view of the same key on another destination');
+  assert.equal(CT.testsPart(undefined, undefined), 'files', 'nothing read');
+});
+
 // Bug it catches: a KPI tile opened with a key held (a new tab) going to index.html, the old Board, in place of v2's
 // view that shows its panel.
 test('tile links: v2\'s address of the view that shows the panel, with the page\'s other parameters and the panel\'s anchor', () => {

@@ -75,6 +75,9 @@
   // Machine Tuning views show those tabs, and every other view (Health Status, or a view where the panel is hidden)
   // shows Status, so Performance's live reads stop when its view is left.
   const healthTab = (dest, sub) => (dest === 'telemetry' && (sub === 'perf' || sub === 'tuning') ? sub : 'status');
+  // The part of the Tests panel (parts/tests-rows.js) that view sub of dest shows: Tests' Commit Patterns view shows
+  // the Commit patterns box alone (parts/tests-patterns.js), and every other view shows the panel without it.
+  const testsPart = (dest, sub) => (dest === 'tests' && sub === 'patterns' ? 'patterns' : 'files');
   // Where a jump to panel id (of tab, whose panels are ids) lands: the first view that shows it, or null.
   function landing(id, tab, ids) {
     for (const [d, , t] of DESTS) {
@@ -243,6 +246,6 @@
       return { key, title, tone, n: own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0), groups: own };
     }).filter((s) => s.groups.length);
   }
-  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, shownPanels, healthTab, landing, tileHref, badges, subFigures, weekly, steered,
+  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, shownPanels, healthTab, testsPart, landing, tileHref, badges, subFigures, weekly, steered,
     needsCount, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections };
 })();
