@@ -463,6 +463,11 @@ unless `XDG_DATA_HOME` says otherwise). Its path does not change when the engine
 or not up to date. When the start cannot write it, the start's text begins with a `# WARNING:` line that says so: the
 start's `foreman.sh` command then may not run, or may run the command that is already there.
 
+The start also names the manual of the Conveyor version that the project runs: the full path of that version's
+folder, and in it `docs/foreman.md`, `docs/commands.md`, `docs/releases.md`, `conveyor/README.md` and the release
+notes, `docs/releases/<version>.md`. In another project, the folder is the install folder of that version. The Foreman reads
+the page for a question before it searches the code or its history.
+
 `foreman.sh` is Python: it runs `conveyor/pylib/foreman/main.py` with the same arguments, input, output and exit
 status. The other Foreman scripts in `conveyor/foreman/` (the watchers, the stop and filing checks, `note.sh` and
 `tell.sh`) are Python too, each at its own path. These files stay bash: the waiter (`waiter.sh`), which

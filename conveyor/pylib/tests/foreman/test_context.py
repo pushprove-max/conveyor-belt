@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+"""pylib/foreman/context.py: the manual line of the Foreman's start (context_head, issue 2736). Without it a Foreman in
+another project searched the code and its history for what a release fixed, and named fixed problems as open. Each
+case runs in a folder of its own and puts back the module's globals and the environment. Run by conveyor/unit/unit.sh
+when pylib/foreman/context.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+import os
+import re
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+from pylib.foreman import common, context
+
+# The checkout this test runs from: pylib/tests/foreman/ is three folders under conveyor/.
+CHECKOUT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(
+    __file__))))))
+PAGES = ("docs/foreman.md", "docs/commands.md", "docs/releases.md", "conveyor/README.md")
+
+
+class ManualLine(unittest.TestCase):
+    def setUp(self):
+        self.t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.t, True)
+        saved = {k: getattr(common, k) for k in ("CODE", "FD", "NAME")}
+        self.addCleanup(lambda: [setattr(common, k, v) for k, v in saved.items()])
+        env = mock.patch.dict(os.environ, {"XDG_DATA_HOME": self.t + "/data"})
+        env.start()
+        self.addCleanup(env.stop)
+        common.FD, common.NAME = self.t + "/fd", "Foreman"  # no state.md: no archive run
+        names = mock.patch.object(context, "names", return_value="alpha")  # no records to read
+        names.start()
+        self.addCleanup(names.stop)
+
+    def line(self):
+        """The start's one manual line, after the procedures line."""
+        lines = context.context_head().splitlines()
+        hits = [i for i, x in enumerate(lines) if x.startswith("# Manual, in ")]
+        self.assertEqual(len(hits), 1, f"the start has {len(hits)} manual lines, not one")
+        self.assertTrue(lines[hits[0] - 1].startswith("# Procedures: "), "the manual line is not after the procedures")
+        return lines[hits[0]]
+
+    def check(self, root):
+        """The line names root's pages and release notes folder, and each path it names exists under root."""
+        got = self.line()
+        m = re.match(r"# Manual, in (/\S+): ", got)
+        if m is None:
+            self.fail(f"the line names no full root: {got}")
+        self.assertEqual(m.group(1), root, f"the line's root is not the engine's folder: {got}")
+        # Each path the line names after the root: words with a "/" in them, the trailing ; , or . left out.
+        named = re.findall(r"(?<=\s)([\w.]+/[\w./<>]*?)[.;,]?(?=\s|$)", got[m.end() - 1:])
+        self.assertEqual(sorted(named), sorted(PAGES + ("docs/releases/<version>.md",)),
+                         f"the line names other paths: {got}")
+        for p in PAGES + ("docs/releases",):
+            self.assertTrue(os.path.exists(f"{root}/{p}"), f"{root}/{p}, named by the line, does not exist: {got}")
+
+    def test_installed_engine_names_its_own_pages(self):
+        # Catches a line that names the project's checkout, or no folder, in place of the install folder of the engine
+        # that runs the Foreman: in another project the pages are only there.
+        root = self.t + "/versions/abc123"
+        for p in PAGES:
+            os.makedirs(os.path.dirname(f"{root}/{p}"), exist_ok=True)
+            shutil.copy(f"{CHECKOUT}/{p}", f"{root}/{p}")
+        shutil.copytree(CHECKOUT + "/docs/releases", root + "/docs/releases")
+        common.CODE = root + "/conveyor"
+        self.check(root)
+        self.assertNotIn(CHECKOUT + "/", self.line(), "the line names the checkout, not the engine that runs")
+
+    def test_plugin_repository_names_the_checkout(self):
+        # Catches a line whose root is not the checkout when the Foreman runs the plugin's own repository's engine.
+        self.assertEqual(common.CODE, CHECKOUT + "/conveyor")
+        self.check(CHECKOUT)
+
+
+if __name__ == "__main__":
+    unittest.main()
