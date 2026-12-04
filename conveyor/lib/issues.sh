@@ -520,7 +520,7 @@ PRIVROW='def row: [., ('"$UNESCAPE"')] | map(gsub("[\\n\\r]"; " ")) | join(" ");
 # host file that does not read, which may name one), posts nothing: the text is kept in <state>/privacy/, the reason
 # goes to stderr, and it returns 3. With private, a hit is a warning on the engine's own stderr (LOGFD, which a caller's
 # redirection does not hide), and the text is posted. Before that check, an `issue create` whose last --body, -b or
-# --body-file text fails issueform() posts nothing: it prints ISSUEFORM_WHY on stderr and returns 1. The argument after
+# --body-file text fails issueform() posts nothing: it prints ISSUEFORM_WHY on stderr and returns 1; so does one about Conveyor itself in a host project (pluginissue(), lib/issueform.sh, given its --repo). The argument after
 # one of GHVALUE (a gh option that takes the next argument as its value) is that value, never a flag. GHVALUE holds the
 # options that take a value in every gh write command; ghvalue adds those whose name is a switch in another command (pr
 # review's --comment, -c, -a; pr merge's -m). A switch named as a value option would hide a real -F after it from the
@@ -560,7 +560,7 @@ ghvalue() { # <gh arguments>: the value options of this command, space-separated
 # Whether the host file may name a terms file: 1 only when there is no host file or it is one object with no terms.
 termsnamed() { [ -e "$HOST" ] && ! jq -se 'length == 1 and (.[0] | type == "object" and (.terms // "") == "")' "$HOST" >/dev/null 2>&1; }
 gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, just before gh: when it fails, exit 1, nothing posted; a lock it leaves in GHGATEFD is held until gh has ended (gh does not inherit it)
-  local a st d h mode terms hits rc pre src v fld i c w want='' n=0 args=() val cmd ended='' GHGATEFD='' body=''
+  local a st d h mode terms hits rc pre src v fld i c k w want='' n=0 args=() val cmd ended='' GHGATEFD='' body='' repo=-
   val=$(ghvalue "$@"); cmd=$(ghcmd "$@")
   st=${STATE%/*}; d=$st/privacy; h=$d/$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM.txt
   mkdir -p "$d" && : > "$h" && packget privacy.mode mode || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
@@ -570,20 +570,20 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
       src) src=$a ;;
       F) v=$a ;;
       field) v=$a fld=1 ;;
-      text|body) [ "$w" = text ] || body=$a ;; # literal text, though it starts with -F or --body-file= (body: --body's)
+      text|body|repo) [ "$w" = text ] || printf -v "$w" %s "$a" ;; # literal text, though it starts with -F or --body-file= (body: --body's; repo: --repo's)
       *) if [ "$a" = -- ]; then ended=text # as gh reads it: every argument after -- is literal text, not an option
          elif [[ $a == --body-file || $a == --input || $a == --notes-file ]]; then want=src
          elif [ "$a" = --field ]; then want=field
          elif [[ $a == --body-file=* || $a == --input=* || $a == --notes-file=* ]]; then pre=${a%%=*}=; src=${a#*=}
          elif [[ $a == --field=* ]]; then pre=--field=; v=${a#--field=} fld=1
-         elif [[ $a == --* ]]; then [[ $val != *" $a "* ]] || want=text; [ "$a" != --body ] || want=body; [[ $a != --body=* ]] || body=${a#--body=}
+         elif [[ $a == --* ]]; then [[ $val != *" $a "* ]] || want=text; [[ $a != --body && $a != --repo ]] || want=${a#--}; [[ $a != --body=* && $a != --repo=* ]] || printf -v "${a:2:4}" %s "${a#*=}"
          elif [[ $a =~ ^-[[:alpha:]] ]]; then
            for ((i = 1; i < ${#a}; i++)); do
              c=${a:i:1}; [[ $c == [[:alpha:]] ]] || break
              if [ "$c" = F ]; then
                pre=${a:0:i+1}; v=${a:i+1}; [[ $v != =* ]] || { pre+='='; v=${v#=}; }
                [ "$pre" != "$a" ] || want=F; break
-             elif [[ $val == *" -$c "* ]]; then [ $((i + 1)) != ${#a} ] || want=text; [ "$c" != b ] || if [ -n "$want" ]; then want=body; else body=${a:i+1}; body=${body#=}; fi; break; fi
+             elif [[ $val == *" -$c "* ]]; then [ $((i + 1)) != ${#a} ] || want=text; k=${c/b/body}; k=${k/R/repo}; [ ${#k} = 1 ] || if [ -n "$want" ]; then want=$k; else printf -v "$k" %s "${a:i+1}"; printf -v "$k" %s "${!k#=}"; fi; break; fi
            done
          fi ;;
     esac
@@ -598,7 +598,7 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
       printf '%s' "$a" > "$h.body.$n" || return 3; args+=("$pre$h.body.$n")
     else a=${a//"$CARDS"/<cards>}; a=${a//"$st"/<state>}; args+=("$a"); fi
     printf '%s\n' "$a" >> "$h"
-  done; if [[ $cmd == "issue create" || $cmd == "issue new" ]] && ! issueform "$body" >&2; then rm -f "$h" "$h".body.*; return 1; fi
+  done; if [[ $cmd == "issue create" || $cmd == "issue new" ]] && { ! issueform "$body" >&2 || ! pluginissue "$repo" "$h"; }; then rm -f "$h" "$h".body.*; return 1; fi
   # GitHub decodes escapes in what it posts: JSON's in api's --input, then GraphQL's in a query, so "\/home" and
   # "\\u002fhome" post /home. The raw text alone misses that: each decoding, until none is left, is checked as well.
   jq -Rrs "$UNESCAPE" "$h" > "$h.body.dec" && cat "$h.body.dec" >> "$h" \

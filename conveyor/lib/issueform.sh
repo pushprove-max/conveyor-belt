@@ -96,3 +96,41 @@ issueform() {
     END { exit !ok }' && return 0
   printf '%s\n' "$ISSUEFORM_WHY"; return 1
 }
+# pluginissue <owner/name | -> <text file>: the path check of an issue gh_write() files (pylib/foreman/plugin_issue.py,
+# the one check the Foreman's filings run too). In a project that runs Conveyor and is not the plugin's repository, an
+# issue whose text (the write's every argument and body file, in <text file>) names a tracked file of the plugin that
+# MAIN's checkout does not have is about Conveyor itself: refused, said with the path on stderr and on the engine's own
+# stderr (LOGFD, its log), and returns 1. <owner/name> is the write's --repo, - for the repository of MAIN's remote; in
+# the plugin's own repository nothing is refused. The plugin's files and its plugin.json are read from the engine
+# install HERE is in (an install or a checkout, a git checkout of its own), not from the Python it runs: a card's copy
+# of its commit's engine (cardload(), lib/install.sh) has no .git and no plugin.json. A check that cannot be made
+# refuses too, saying why.
+pluginissue() {
+  local w rc
+  w=$(PYTHONPATH=${FENCES_PY%/pylib/*} python3 -S -c "$PYMOD" pylib.foreman.plugin_issue "$1" "$MAIN" "${HERE%/*}" 2>&1 < "$2"); rc=$?
+  case $rc in
+    0) return 0 ;;
+    1) w="conveyor: not filed: the issue names $w, a file of the Conveyor plugin that this project's checkout does not have, so it is about Conveyor itself. It goes to the plugin's repository as a Plugin problem, not into this project's issues" ;;
+    *) w="conveyor: not filed: the check whether the issue is about Conveyor itself could not be made (exit $rc): ${w//$'\n'/; }" ;;
+  esac
+  printf '%s\n' "$w" >&2; [ -z "${LOGFD:-}" ] || printf '%s\n' "$w" >&"$LOGFD"; return 1
+}
+# The Foreman's model check of an issue it files in a host project (`conveyor.sh plugin-issue --judge`; judge(),
+# pylib/foreman/plugin_issue.py, reads the answer, which must be one line `conveyor: <reason>` or `project: <reason>`).
+PLUGINJUDGE_TIMEOUT=30
+PLUGINJUDGEASK='An issue is about to be filed in a project that runs Conveyor, a plugin that turns issues into commits.
+Decide whether the issue is about Conveyor itself (its engine, Foreman, hooks, Board or lane commands), which belongs in
+the plugin'"'"'s own repository, or about the project'"'"'s own code, its Conveyor pack (.conveyor/) or its own scripts.
+Answer with one line and nothing else: "conveyor: <one sentence why>" or "project: <one sentence why>". The issue follows.'
+# pluginjudge < <the issue's title and body>: the judge's seat's answer, from a call of PLUGINJUDGE_TIMEOUT seconds with
+# no tools (askmodel(), lib/pick.sh, on the reviewer's route, as pitfallrule() runs it), printed whole; fails with why
+# on stdout when the call failed or gave no answer.
+pluginjudge() {
+  local s effort=medium d rc t
+  t=$(cat) || return 1
+  s=$(SEATCARD='' seat judge 2>/dev/null) && jqget "$s" effort effort || effort=medium
+  d=$(mktemp -d) || { echo "no folder for the judge call"; return 1; }
+  s=$(SEATCARD='' PROXY_ROLE=reviewer ASKSEAT=judge askmodel "$d" "$PLUGINJUDGE_TIMEOUT" "$effort" "" "$PLUGINJUDGEASK"$'\n\n'"$t"); rc=$?
+  if [ "$rc" = 0 ] && [ -z "$s" ] && [ -s "$d/answer" ]; then cat "$d/answer"; rm -rf "$d"; return 0; fi
+  rm -rf "$d"; echo "the judge call failed (${s:-exit $rc; 124 is the ${PLUGINJUDGE_TIMEOUT}s limit})"; return 1
+}

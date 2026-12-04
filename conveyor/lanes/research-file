@@ -25,15 +25,22 @@ serve() {
     elif flock 5; then file1 "$req" 5>&-; flock -u 5; else reply false "the filer could not wait its turn to file"; fi
   done
 }
+# The filing hook is given the command as gh runs it, its title and body file in it, so it reads what the issue is about
+# (pylib/foreman/plugin_issue.py: one about Conveyor itself is not filed in a project that runs Conveyor). The title is
+# and the body file's path are in '...' quotes, each ' in them as '"'"', a form of a quote the hook reads (strict_words,
+# filing_cause.py).
 file1() {
-  local t b out r rc why
+  local t b out r rc why f q a="'\"'\"'"
   t=$(jq -r '.title | strings' <<<"$1" 2>/dev/null) b=$(jq -r '.body | strings' <<<"$1" 2>/dev/null)
   [ -n "$t" ] || { reply false "a request with no title files nothing"; return; }
-  out=$(jq -cn '{hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: "gh issue create"}}' \
-    | bash "$HERE/../foreman/foreman.sh" filing 2>&1) || { reply false "new issues could not be set to start held: ${out##*$'\n'}"; return; }
+  f=$(mktemp) || { reply false "no file for the issue's body"; return; }
+  printf '%s\n' "$b" > "$f" || { rm -f "$f"; reply false "the issue's body could not be written to $f"; return; }
+  q=${t//\'/$a}
+  out=$(jq -cn --arg c "gh issue create --title '$q' --body-file '${f//\'/$a}'" '{hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $c}}' \
+    | bash "$HERE/../foreman/foreman.sh" filing 2>&1) || { rm -f "$f"; reply false "new issues could not be set to start held: ${out##*$'\n'}"; return; }
   why=$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out" 2>/dev/null)
-  [ -z "$why" ] || { reply false "$why"; return; }
-  r=$(gh issue create --title "$t" --body-file - <<<"$b" 2>&1); rc=$?
+  [ -z "$why" ] || { rm -f "$f"; reply false "$why"; return; }
+  r=$(gh issue create --title "$t" --body-file "$f" 2>&1); rc=$?; rm -f "$f"
   out=$(jq -cn --arg r "$r" '{hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: {command: "gh issue create"},
     tool_response: {stdout: $r, stderr: ""}}' | bash "$HERE/../foreman/foreman.sh" filed 2>&1)
   why=$(jq -r '.reason // empty' <<<"$out" 2>/dev/null)

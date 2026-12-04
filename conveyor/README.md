@@ -913,7 +913,9 @@ where the shell can; the worktree is never the main checkout. Reports go to the 
 `reports/<date>/`, each with a line in `reports/INDEX.md`. The shell has no network (its own network namespace on
 Linux, no outbound connection on macOS), so curl and gh cannot reach GitHub from it; the lane files work with its
 filing command, `lanes/research-file <title> < <body>`, whose filer the shell runs outside the sandbox. An issue filed
-that way starts held, as the Foreman's do, and is built only once the owner releases it. The lane sends a message to
+that way starts held, as the Foreman's do, and is built only once the owner releases it. In a project that is not the
+plugin's own repository, an issue about Conveyor itself is refused there as the Foreman's are
+([Foreman](../docs/foreman.md)). The lane sends a message to
 the project's Foreman with `lanes/research-file --tell <message>`, through the same filer ([Lanes](../docs/lanes.md)).
 
 At each session start (not after a compaction), the lane's start hook, which runs outside the sandbox, moves the lane
@@ -2256,6 +2258,15 @@ the note in its Plugin problems pane. Click File to file it in the plugin's repo
 in `plugin-bugs.md`, more blocks with that signature add nothing. After you file or dismiss it, only the blocks after
 the note count. A note that is still in the file counts as an open repeat issue toward the limit of 3. When the note
 cannot be written, the loop's log says so, and nothing is filed.
+
+The same rule holds for every issue that Conveyor files, in any project that is not the plugin's own repository: a
+review follow-up, a test issue, a self-heal or an issue filed from the Board. When the title or the body names a file
+of the plugin that the project's checkout does not have, such as `conveyor/lib/push.sh`, `hooks/hooks.json` or
+`shim.sh` (with or without `:<line>` after it), the issue is about Conveyor itself. A name with no `/` counts only when
+it has a dot, so a plain word such as LICENSE is not read as a file. Conveyor files nothing. The step that filed it fails
+as for any other refused write, and the loop's log names the path. A file of the plugin is a file that git tracks in
+the Conveyor version that the project runs. Files under `.conveyor/` (your pack) and files that your checkout has too
+are your own, and do not count. Such a problem goes to the plugin's repository, from the Plugin problems pane.
 
 ## Bug cards: the new tests fail without the fix
 

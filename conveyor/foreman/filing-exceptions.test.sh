@@ -18,7 +18,7 @@ fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
 # answers that new issues start in the queue.
 T=$B/t M=$B/t/alpha
 export XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_MAIN=$M
-export CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; esac"
+export CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; 'plugin-issue --judge') echo 'project: it is about the project code' ;; esac" # the judge of a filing in a host project
 mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" && git init -q "$M" \
   && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
 # hook <command>: foreman.sh filing's output for the command as the Foreman's PreToolUse hook sees it in M.

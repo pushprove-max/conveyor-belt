@@ -173,6 +173,7 @@ cmd prices prices.sh 'prices set <model> <input> <output> <cache read> | prices 
 cmd mockup mockup.sh 'mockup <issue> <file | ->'
 cmd testrules testrules.sh -
 cmd testpaths testpaths.sh -
+cmd plugin-issue plugin-issue.sh -
 cmd watch watch.sh -
 cmd github github.sh -
 cmd main-test main-test.sh -

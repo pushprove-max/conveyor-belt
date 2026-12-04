@@ -154,10 +154,10 @@ def _quoted(s, i):
 
 class Shape:
     """What filing_shape read: kind (gh or testissue), file (the --body-file path, as written), repo (the -R value),
-    project (testissue's), ti (a testissue), bug (a label `bug`) and words (strict_words)."""
+    title (gh's --title value), project (testissue's), ti (a testissue), bug (a label `bug`) and words (strict_words)."""
 
     def __init__(self, words):
-        self.kind = self.file = self.repo = self.project = ""
+        self.kind = self.file = self.repo = self.title = self.project = ""
         self.ti = self.bug = False
         self.words = words
 
@@ -198,17 +198,22 @@ def _gh_shape(sh, body):
     return sh
 
 
+def _body_file(sh, v):
+    """Reads the value v of --body-file into the Shape sh; raises Refused for a second, a stdin or an empty one."""
+    if sh.file:
+        raise Refused("a second --body-file")
+    if v == "-":
+        raise Refused("a body read from stdin (--body-file -)")
+    if not v:
+        raise Refused("an empty --body-file")
+    sh.file = v
+
+
 def _gh_option(sh, o, v):
     """Reads the option o of gh issue create, with its value v, into the Shape sh; raises Refused for one it does not
     read."""
     if o in ("--body-file", "-F"):
-        if sh.file:
-            raise Refused("a second --body-file")
-        if v == "-":
-            raise Refused("a body read from stdin (--body-file -)")
-        if not v:
-            raise Refused("an empty --body-file")
-        sh.file = v
+        _body_file(sh, v)
     elif o in ("--repo", "-R"):
         if sh.repo:
             raise Refused("a second --repo")
@@ -217,7 +222,9 @@ def _gh_option(sh, o, v):
         sh.repo = v
     elif o in ("--label", "-l"):
         sh.bug = sh.bug or ",bug," in "," + v.lower().replace(" ", "") + ","
-    elif o not in ("--title", "-t", "--assignee", "-a", "--milestone", "-m", "--project", "-p"):
+    elif o in ("--title", "-t"):
+        sh.title = v
+    elif o not in ("--assignee", "-a", "--milestone", "-m", "--project", "-p"):
         raise Refused(f"an option the hook does not read ({o[:40]})")
 
 
@@ -438,11 +445,11 @@ def _opened_again(p):
 class Filing:
     """What filing_read read: refuse (the refusal text of a command the hook does not read, of a body file it cannot
     read, or of a body the fence reader refuses), dw (the issue's body as gh is given it), text (dw with its fenced
-    blocks out), ti and bug (filing_shape), card (an `ask <project> card`, which only the plan gate reads) and hi (the
-    hook input)."""
+    blocks out), ti, bug, title and repo (filing_shape), card (an `ask <project> card`, which only the plan gate reads)
+    and hi (the hook input)."""
 
     def __init__(self):
-        self.refuse = self.dw = self.text = ""
+        self.refuse = self.dw = self.text = self.title = self.repo = ""
         self.ti = self.bug = self.card = False
         self.hi = {}
 
@@ -574,7 +581,7 @@ def filing_read(raw):
     except Refused as e:
         f.refuse = FS_REFUSAL % e
         return f
-    f.ti, f.bug = sh.ti, sh.bug
+    f.ti, f.bug, f.title, f.repo = sh.ti, sh.bug, sh.title, sh.repo
     if sh.kind == "testissue":
         f.dw = sh.words[-1]
     else:

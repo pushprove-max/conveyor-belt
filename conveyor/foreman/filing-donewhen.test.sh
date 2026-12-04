@@ -29,7 +29,7 @@ WHY='Not run: each issue you file needs one "## Done when" section'
 : > "$B/transcript.jsonl"
 hook() {
   jq -cn --arg c "$1" --arg t "$B/transcript.jsonl" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", transcript_path: $t, tool_input: {command: $c}}' \
-    | hook_stdout "$M" env CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; esac" bash "$SRC/foreman.sh" filing
+    | hook_stdout "$M" env CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; 'plugin-issue --judge') echo 'project: it is about the project code' ;; esac" bash "$SRC/foreman.sh" filing
 }
 nodonewhen() { # <command>: the hook refuses it with the Done-when refusal
   out=$(hook "$1")
