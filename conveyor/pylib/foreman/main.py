@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """foreman.sh setup | launch [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> [<argument>...]
 | note <card> [--ask] <what you do> | off | start | rules | state | words | live | filing | filed
-| procedures ["<section>"]
+| procedures ["<section>"] | plan-drop <plan file>
 Foreman mode (plan docs/plans/conveyor-plugin-2026-11-10.md, section 11b), run by conveyor/foreman/foreman.sh, a
 wrapper that execs this module with the same arguments, stdin, exit codes and output. The Foreman is a Claude session
 in a project's main checkout that watches that project's Conveyor (or its group's: common.mine) and brings the owner
@@ -76,7 +76,8 @@ filing (PreToolUse, Bash) and filed (PostToolUse and PostToolUseFailure, Bash): 
   (issue_no_benefit), and last an issue with no `## Done when` section that holds a `- <text>` bullet
   (issue_no_donewhen). Last, while the session's transcript shows a plan file it opened that `planissues` has not
   filed, a feature issue (no `## What happens now` section) filed with gh, `ask <project> testissue` or `ask <project>
-  card` is refused (pylib/foreman/filing_plan.py gate), and so is one whose transcript cannot be read.
+  card` is refused (pylib/foreman/filing_plan.py gate), and so is one whose transcript cannot be read. A plan the
+  owner decides not to file is let go by plan-drop <plan file> (filing_plan.drop), which needs the owner's logged yes.
   filing, before the command runs, marks the record the command files in and no other project's (filing-target.sh
   targets, pylib/foreman/filing_target.py: the record of its -R or --repo repository, else of the checkout the hook
   input's cwd is in; a command whose project cannot be read is refused, however many records the host file has)
@@ -113,12 +114,12 @@ import string
 import sys
 
 from ..snapshot.jqv import gsub
-from . import common, common_filing, context, filing, live, run, start
+from . import common, common_filing, context, filing, filing_plan, live, run, start
 from .common_wake import status_tail
 
 USAGE = ("usage: foreman.sh setup | launch [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> "
          "[<argument>...] | note <card> [--ask] <what you do about it> | off | start | rules | state | words | live | "
-         "filing | filed | procedures [\"<section>\"]")
+         "filing | filed | procedures [\"<section>\"] | plan-drop <plan file>")
 HOOKS = ("start", "rules", "state", "words", "filing", "filed")
 
 
@@ -380,8 +381,11 @@ def _usage(argv):
     if cmd == "note":
         sys.stdout.flush()
         os.execvp("bash", ["bash", os.path.join(common.FHERE, "note.sh"), *argv[1:]])
+    if cmd == "plan-drop" and len(argv) != 2:
+        _err("usage: foreman.sh plan-drop <plan file>")
+        return 2
     if cmd not in ("claim", "ask", "setup", "launch", "start", "rules", "state", "words", "live", "filing", "filed", "off",
-                   "procedures"):
+                   "procedures", "plan-drop"):
         _err(USAGE)
         return 2
     return None
@@ -424,7 +428,7 @@ def main(argv):
         run.RULES_APART = "--rules-apart" in argv[1:]
         run.STATE_APART = "--state-apart" in argv[1:]
     with_args = {"claim": lambda a: start.claim_cmd(a[0]), "ask": ask_cmd, "live": _live, "setup": setup,
-                 "launch": launch, "procedures": procedures}
+                 "launch": launch, "procedures": procedures, "plan-drop": filing_plan.drop}
     if cmd in with_args:
         return with_args[cmd](argv[1:])
     return {"start": start.start, "off": start.off, "words": start.words, "rules": context.rules, "state": context.state,

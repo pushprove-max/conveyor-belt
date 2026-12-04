@@ -538,6 +538,18 @@ section, still goes through. The hook reads the session's transcript:
   feature issue and says so.
 - `/clear` starts a new transcript, and the hook then reads only what the new session opened.
 
+A plan that you decide not to file needs your yes and `foreman.sh plan-drop <plan-file>`. The Foreman cannot drop a
+plan alone. `plan-drop` ends with exit 0 only when the Foreman's `rulings.jsonl` has one of these rows from the
+Foreman's own session, logged after the session first opened the plan:
+
+- Your answer to a picker whose question names the plan's file name, where the answer starts with `Drop` (in any letter
+  case).
+- A message that you typed, which holds the plan's file name and the word `drop`.
+
+Without such a row, `plan-drop` refuses, says what it looked for and changes nothing. After a later `plan-drop` run of
+the plan's path that ended with exit 0, the hook counts the plan as done, and feature filings go through again. That
+run counts only as one plain command with the `foreman.sh` path that the Foreman's start gives.
+
 ### A blocked card that the Foreman takes
 
 When the Foreman takes a blocked card (it runs the card by hand, files a fix card, or asks you with a picker), it

@@ -196,8 +196,9 @@ plancase() {
   FEAT=$(cat "$M/feat.md") FIX=$(cat "$M/fix.md") TR=$T/t.jsonl
   : > "$TR"
 }
-# tr_call <id> <tool> <input, as jq>: a tool call of the session, run in $T, added to the transcript TR.
-tr_call() { jq -cn --arg i "$1" --arg n "$2" --arg d "$T" "{type: \"assistant\", cwd: \$d, message: {content: [{type: \"tool_use\", id: \$i, name: \$n, input: $3}]}}" >> "$TR"; }
+# tr_call <id> <tool> <input, as jq>: a tool call of the session, run in $T, added to the transcript TR; with TS set,
+# the entry's timestamp is TS.
+tr_call() { jq -cn --arg i "$1" --arg n "$2" --arg d "$T" --arg ts "${TS:-}" "{type: \"assistant\", cwd: \$d, message: {content: [{type: \"tool_use\", id: \$i, name: \$n, input: $3}]}} + if \$ts == \"\" then {} else {timestamp: \$ts} end" >> "$TR"; }
 # tr_bash <id> <command>: a Bash call of the session, run in $T, added to TR.
 tr_bash() { tr_call "$1" Bash "{command: $(jq -cn --arg c "$2" '$c')}"; }
 # tr_result <id> <is_error> <output>: the call's result, added to TR.
@@ -347,7 +348,92 @@ tr_call r2 Read "{file_path: \"$T/plans/plan.md\"}"
 planned "$GH_FEAT" "a feature filing with the plan's Read in the transcript's last 20 MiB"
 }
 
-cases=(quiet files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew filedmoved planread planbash planfiled planmain planforged planunread plantail)
+# foreman.sh plan-drop (filing_plan.drop) ends with exit 0 only on the owner's yes in the Foreman's rulings.jsonl: a
+# row of this session, logged after the transcript first opened the plan (10:00:00.500 here), that is a picker answer
+# whose question names plan.md and whose answer starts with Drop, or a typed message with plan.md and the word drop.
+# Bug caught: a drop the Foreman runs alone, with no yes of the owner, or with a yes of another session or one given
+# before it read the plan, lifts the gate. This shell stands for the session's Claude process (common.py cc_pid finds
+# Claude Code's sessions/<pid>.json of an ancestor), and the transcript is where Claude Code keeps session s1's.
+t_plandrop() {
+plancase plandrop
+local cc=$T/cc R=$T/fd/rulings.jsonl before out
+export CLAUDE_CONFIG_DIR=$cc; TR=$cc/projects/p/s1.jsonl
+mkdir -p "$cc/sessions" "$cc/projects/p" && jq -cn --argjson p $$ '{pid: $p, sessionId: "s1"}' > "$cc/sessions/$$.json" \
+  || fail "the session fixture was not made"
+TS=2026-12-04T10:00:00.500Z tr_call r1 Read "{file_path: \"$T/plans/plan.md\"}"
+# ruling <session> <utc> <source> <question, "" for none> <answer>: a row of the log ruling-log.sh writes.
+ruling() { jq -cn --arg s "$1" --arg u "$2" --arg src "$3" --arg q "$4" --arg a "$5" \
+  '{id: "r-\($u)", utc: $u, session: $s, source: $src, question: (if $q == "" then null else $q end), answer: $a}' >> "$R"; }
+drop() { (cd "$T" && bash "$SRC/foreman.sh" plan-drop plans/plan.md) 2>"$T/err"; }
+snap() { ls -lR "$T/fd" "$cc" "$T/plans"; }
+before=$(snap)
+out=$(drop) && fail "plan-drop with no rulings.jsonl ended with exit 0; command: plan-drop plans/plan.md; output: $out"
+grep -qF "$R holds no row of session s1 logged after 2026-12-04T10:00:00Z" "$T/err" && grep -qF '("source": "ask") whose question names plan.md and whose answer starts with "Drop"' "$T/err" \
+  && grep -qF '("source": "prompt") that holds plan.md and the word "drop"' "$T/err" \
+  || fail "plan-drop with no yes did not name what it looked for; command: plan-drop plans/plan.md; stderr: $(cat "$T/err")"
+[ "$(snap)" = "$before" ] || fail "plan-drop with no yes wrote a file; command: plan-drop plans/plan.md; before: $before; after: $(snap)"
+# No row here is a yes: another session's, one before the plan was opened, one in the second it was opened (a utc is
+# whole seconds), a picker answer that does not start with Drop, a question with no file name, typed messages
+# with no file name or with no word drop, and a picker answer and a typed message that name only other-plan.md (bug
+# caught: the owner's yes to drop another plan whose name ends with plan.md taken as a yes to drop plan.md).
+ruling s1 2026-12-04T10:00:05Z ask 'Drop other-plan.md?' 'Drop it'
+ruling s1 2026-12-04T10:00:05Z prompt '' 'drop other-plan.md'
+ruling s2 2026-12-04T10:00:05Z ask 'Drop plan.md?' 'Drop it'
+ruling s1 2026-12-04T09:59:00Z ask 'Drop plan.md?' 'Drop it'
+ruling s1 2026-12-04T10:00:00Z prompt '' 'drop plan.md'
+ruling s1 2026-12-04T10:00:05Z ask 'Drop plan.md?' 'Keep it, drop nothing'
+ruling s1 2026-12-04T10:00:05Z ask 'Drop the plan?' 'Drop'
+ruling s1 2026-12-04T10:00:05Z prompt '' 'drop the plan'
+ruling s1 2026-12-04T10:00:05Z prompt '' 'plan.md: dropping it is fine'
+cp "$R" "$T/noyes" && before=$(snap) || fail "the rulings fixture was not kept"
+out=$(drop) && fail "plan-drop ended with exit 0 on rows that are no yes; command: plan-drop plans/plan.md; rulings: $(cat "$R"); output: $out"
+[ "$(snap)" = "$before" ] || fail "plan-drop with no yes wrote a file; command: plan-drop plans/plan.md; after: $(snap)"
+ruling s1 2026-12-04T10:00:01Z ask 'File plan.md, or drop it?' 'drop: file none of it'
+out=$(drop) || fail "plan-drop with the owner's picker yes did not end with exit 0; command: plan-drop plans/plan.md; rulings: $(cat "$R"); stderr: $(cat "$T/err")"
+case $out in *"$(cd "$T/plans" && pwd -P)/plan.md is dropped"*) ;; *) fail "plan-drop with a picker yes did not name the plan; command: plan-drop plans/plan.md; output: $out" ;; esac
+cp "$T/noyes" "$R" && ruling s1 2026-12-04T10:00:09Z prompt '' 'Please DROP plan.md, we will not build it' && before=$(snap) || fail "the typed yes was not made"
+out=$(drop) || fail "plan-drop with the owner's typed yes did not end with exit 0; command: plan-drop plans/plan.md; rulings: $(cat "$R"); stderr: $(cat "$T/err")"
+[ "$(snap)" = "$before" ] || fail "plan-drop with a yes wrote a file; command: plan-drop plans/plan.md; after: $(snap)"
+# Fail closed with the yes still logged: an opening entry with no time cannot be ordered before the yes, and with no
+# transcript there is no opening to order it after.
+: > "$TR"; tr_call r1 Read "{file_path: \"$T/plans/plan.md\"}"
+out=$(drop) && fail "plan-drop ended with exit 0 though the entry that opened the plan gives no time; command: plan-drop plans/plan.md; output: $out"
+grep -qF 'first opened' "$T/err" && grep -qF 'gives no time' "$T/err" || fail "plan-drop did not say the opening gives no time; stderr: $(cat "$T/err")"
+rm -f "$TR"; out=$(drop) && fail "plan-drop with no transcript ended with exit 0; command: plan-drop plans/plan.md; output: $out"
+grep -qF 'no transcript of session s1' "$T/err" || fail "plan-drop with no transcript did not say so; stderr: $(cat "$T/err")"
+}
+
+# The filing hook counts a plan as done once a later plan-drop run of its path ended with exit 0, and only a plain run
+# of the launcher counts. Bug caught: a failed run, a drop of another plan, or a command that only names plan-drop and
+# ends with exit 0 taken as the owner's yes, so the Foreman could drop a plan alone.
+t_plandropgate() {
+plancase plandropgate
+local d="bash $LAUNCHER plan-drop plans/plan.md" c ok
+# ok: the result of a plan-drop run that ended with exit 0, as plan-drop prints it (filing_plan.DROPPED).
+ok="plan-drop: $(cd "$T/plans" && pwd -P)/plan.md is dropped in this session by the owner's yes (r-1, 2026-12-04T10:00:01Z): feature filings go through again once no other plan this session opened is left unfiled"
+tr_call r1 Read "{file_path: \"$T/plans/plan.md\"}"
+tr_bash d1 "$d"; tr_result d1 true "Exit code 1"$'\n'"plan-drop: refused, nothing changed"
+planned "$GH_FEAT" "a feature filing after a plan-drop run that failed"
+for c in "$LAUNCHER plan-drop plans/other.md" "echo $d" "$d; true" "bash ./foreman.sh plan-drop plans/plan.md" "$LAUNCHER plan-drop \$HOME/plan.md"; do
+  tr_bash d2 "$c"; tr_result d2 false "$ok"
+  planned "$GH_FEAT" "a feature filing after the Bash call $c, which is no plain plan-drop run of the plan"
+done
+# Bug caught: a run that only started is taken as one that ended with exit 0. A Bash call run in the background has a
+# result that is no error as soon as it starts, and its result has no line of plan-drop's; nor does one whose output
+# names another plan as dropped.
+tr_bash d4 "$d"; tr_result d4 false "Command running in background with ID: b1. Output is being written to: /tmp/b1.output"
+planned "$GH_FEAT" "a feature filing after a plan-drop run that was only started in the background"
+tr_bash d5 "$d"; tr_result d5 false "${ok/plan.md is/other.md is}"
+planned "$GH_FEAT" "a feature filing after a plan-drop run whose output names another plan as dropped"
+tr_bash d3 "$d"; tr_result d3 false "$ok"
+passes "$GH_FEAT" "gh issue create of a feature body after the plan was dropped"
+passes "foreman.sh ask alpha card Feature '$FEAT'" "ask card of a feature body after the plan was dropped"
+# A drop before the plan was opened does not drop it.
+: > "$TR"; tr_bash d1 "$d"; tr_result d1 false "$ok"; tr_call r1 Read "{file_path: \"$T/plans/plan.md\"}"
+planned "$GH_FEAT" "a feature filing after a plan-drop run that came before the plan was opened"
+}
+
+cases=(quiet files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew filedmoved planread planbash planfiled planmain planforged planunread plantail plandrop plandropgate)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

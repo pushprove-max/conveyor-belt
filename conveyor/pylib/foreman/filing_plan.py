@@ -14,14 +14,29 @@ reader.
   no error (Claude Code marks a call that ended with an exit other than 0 as one) and whose output has the line
   `Plan filed: <the plan's absolute path> <first 12 hex of its sha256>` that planissues prints after it files
   (commands/parts.sh, FILED_LINE), the path that of the plan opened and the sha that of the file now.
+- Dropped: a later Bash call that is one plain `[bash] <launcher> plan-drop <path>` run (_droprun) of the plan's path,
+  made absolute against the call's folder, whose result is no error and has the line `plan-drop: <that absolute path>
+  is dropped in this session by the owner's yes ...` that plan-drop prints as it ends (DROPPED_LINE): a background
+  launch's result has none. plan-drop (drop) ends with exit 0 only on the owner's logged yes, so a dropped plan counts
+  as done as a filed one does.
 - The transcript is read from its end, at most TAIL_MAX bytes (the first line of the window, cut, is skipped, and so
   is a last line with no line end, being written). A transcript the hook cannot read, or a line of it that is no JSON
-  object, refuses a feature filing (fail closed)."""
+  object, refuses a feature filing (fail closed).
+
+`foreman.sh plan-drop <path>` (drop) lifts the gate for one plan, and only with the owner's yes: in this Foreman's
+rulings.jsonl (the log .claude/hooks/ruling-log.sh writes of the owner's picker answers and typed messages), a row of
+the session it runs in (common.cc_pid, note.session_of), logged after the time of the transcript entry that first opened
+the plan, that is a picker answer (source ask) whose question holds the plan's file name and whose answer starts with
+`Drop`, any letter case, or a typed message (source prompt) that holds the file name and the word `drop`. A row's utc
+is whole seconds, so a row of the same second as that entry does not count. It writes nothing."""
+import glob
 import hashlib
 import json
 import os
 import re
 import shlex
+import sys
+import time
 
 from . import common
 
@@ -46,8 +61,20 @@ GATE = ('Not run: this session opened the plan file %s, and ask <project> planis
         'session opened is not filed, a feature issue is filed only with ask <project> planissues <plan-file> <title 1> '
         '<body 1> <title 2> <body 2>..., which checks that each item of the plan is in a body: file the plan that way, '
         'as one plain command with the foreman.sh path the start gives and each body as text or "$(cat <file>)". '
-        'A plan changed since its planissues run needs that run again. A fix issue (a body with a "## What happens now" '
-        'section) still goes through.')
+        'A plan changed since its planissues run needs that run again. A plan the owner decides not to file needs the '
+        'owner\'s yes by the picker, then plan-drop <plan-file> with that foreman.sh path. A fix issue (a body with a '
+        '"## What happens now" section) still goes through.')
+DROP_WORD = re.compile(r"\bdrop\b", re.IGNORECASE)
+# DROPPED_LINE: the line plan-drop (drop) prints when it ends with exit 0, after it read the owner's yes: the plan's
+# absolute path. A Bash result with no such line (a background launch's) is no proof that plan-drop ended.
+DROPPED_LINE = re.compile(r"^plan-drop: (/.*) is dropped in this session by the owner's yes ", re.MULTILINE)
+DROPPED = "plan-drop: %s is dropped in this session by the owner's yes (%s, %s): "
+# NAMECHAR: a character that, beside a file name in a ruling, makes it part of a longer name (other-plan.md, plan.md2).
+NAMECHAR = r"[A-Za-z0-9_.+-]"
+NOYES = ('plan-drop: refused, nothing changed: %s holds no row of session %s logged after %s (when this session first '
+         'opened %s) that is a picker answer ("source": "ask") whose question names %s and whose answer starts with '
+         '"Drop", or a typed message ("source": "prompt") that holds %s and the word "drop". Ask the owner by the picker '
+         'whether to drop the plan, naming %s in the question, then run plan-drop again.')
 UNREAD = ('Not run: the filing hook could not read this session\'s transcript (%s), so it cannot tell whether the '
           'session opened a plan that ask <project> planissues has not filed, and a feature issue is refused. A fix issue '
           '(a body with a "## What happens now" section) still goes through. Tell the owner.')
@@ -188,7 +215,7 @@ def _planrun(cmd):
     [bash] <launcher> ask <project> planissues <plan> ...`, a _plain command whose program is the launcher the
     Foreman's start gives (common_claim.launcher_path). Any other shape (a list, a pipe, a second command, another
     foreman.sh or conveyor.sh) is no proof: its output can hold a Plan filed: line that planissues did not print."""
-    from . import common_claim, filing_cause  # filing_cause imports this module
+    from . import filing_cause  # filing_cause imports this module
 
     if not _plain(cmd):
         return False
@@ -197,7 +224,27 @@ def _planrun(cmd):
     w = w[1:] if w[:1] == ["bash"] else w
     if len(w) < 5 or w[1] != "ask" or not filing_cause.PROJECT.fullmatch(w[2]) or w[3] != "planissues":
         return False
-    return os.path.realpath(os.path.expandvars(os.path.expanduser(w[0]))) == os.path.realpath(common_claim.launcher_path())
+    return _launcher(w[0])
+
+
+def _launcher(word):
+    """Whether the word is the launcher the Foreman's start gives (common_claim.launcher_path)."""
+    from . import common_claim
+
+    return os.path.realpath(os.path.expandvars(os.path.expanduser(word))) == os.path.realpath(common_claim.launcher_path())
+
+
+def _droprun(cmd):
+    """The plan path, as written, of the Bash command cmd when it is a plan-drop run whose exit only plan-drop gives:
+    `[bash] <launcher> plan-drop <path>`, a _plain command with no `$` in its path; None for any other shape (a list, a
+    prefix, a second command, a path that expands), which is no proof of the owner's yes."""
+    if not _plain(cmd):
+        return None
+    w = _words(cmd)
+    w = w[1:] if w[:1] == ["bash"] else w
+    if len(w) != 3 or w[1] != "plan-drop" or "$" in w[2] or not _launcher(w[0]):
+        return None
+    return w[2]
 
 
 def _text(content):
@@ -254,23 +301,36 @@ def is_plan(path):
     return len(DONE_WHEN.findall(text)) >= 2
 
 
-def unfiled(transcript):
-    """The plans, by absolute path in the order first opened, that the transcript opened and no later successful
-    planissues run filed as they are now; raises Unread."""
-    calls, results = _calls(_entries(transcript))
-    first, runs = {}, []
-    for k, cwd, name, inp, cid in calls:
+def _first(calls):
+    """{absolute path: index of the entry that first opened it}, in the order first opened, of the calls (_calls)."""
+    first = {}
+    for k, cwd, name, inp, _cid in calls:
         cmd = inp.get("command")
         if name == "Read" and isinstance(inp.get("file_path"), str) and MARKDOWN.search(inp["file_path"]):
             first.setdefault(_abs(inp["file_path"], cwd), k)
         elif name == "Bash" and isinstance(cmd, str):
             for p in _opened(cmd):
                 first.setdefault(_abs(p, cwd), k)
-            if isinstance(cid, str) and _planrun(cmd):
+    return first
+
+
+def unfiled(transcript):
+    """The plans, by absolute path in the order first opened, that the transcript opened and no later successful
+    planissues run filed as they are now, nor a later successful plan-drop run dropped; raises Unread."""
+    calls, results = _calls(_entries(transcript))
+    first, runs, drops = _first(calls), [], []
+    for k, cwd, name, inp, cid in calls:
+        cmd = inp.get("command")
+        if name == "Bash" and isinstance(cmd, str) and isinstance(cid, str):
+            if _planrun(cmd):
                 runs.append((k, cid))
+            d = _droprun(cmd)
+            if d is not None and cid in results and not results[cid][0] and _abs(d, cwd) in {
+                    m.group(1) for m in DROPPED_LINE.finditer(results[cid][1])}:
+                drops.append((k, _abs(d, cwd)))
     out = []
     for path, k in first.items():
-        if not is_plan(path):
+        if any(dk > k and dp == path for dk, dp in drops) or not is_plan(path):
             continue
         sha = _sha12(path)
         ok = sha is not None and any(
@@ -296,3 +356,75 @@ def gate(f, hi):
         return ""
     more = f" (and {len(plans) - 3} more)" if len(plans) > 3 else ""
     return GATE % (", ".join(plans[:3]) + more)
+
+
+def _names(text, name):
+    """Whether the text names the file name as a whole name: not as part of a longer one (other-plan.md for plan.md)."""
+    return re.search(f"(?<!{NAMECHAR}){re.escape(name)}(?!{NAMECHAR})", text) is not None
+
+
+def yes(row, sid, name, after):
+    """Whether the ruling row (a parsed rulings.jsonl line) is the owner's yes to drop the plan whose file name is name:
+    of session sid, logged after the epoch second after, not void, and a picker answer whose question names name
+    (_names) and whose answer starts with Drop (any case), or a typed message that names name and holds the word
+    drop."""
+    from ..cardruns import epoch
+    from ..snapshot.jqv import truth
+
+    if not isinstance(row, dict) or row.get("session") != sid or truth(row.get("void")):
+        return False
+    at = epoch(row.get("utc"))
+    a, q = row.get("answer"), row.get("question")
+    if at is None or at <= after or not isinstance(a, str):
+        return False
+    if row.get("source") == "ask":
+        return isinstance(q, str) and _names(q, name) and a[:4].casefold() == "drop"
+    return row.get("source") == "prompt" and _names(a, name) and DROP_WORD.search(a) is not None
+
+
+def drop(args):
+    """foreman.sh plan-drop <path>: exit 0, saying so, when this Foreman's rulings.jsonl holds the owner's yes (yes) to
+    drop the plan at path, of the session this runs in, logged after its transcript first opened the plan; else 1, with
+    what it looked for on stderr. Writes nothing."""
+    from . import note, run
+    from .watch_idle import stamp
+
+    path = _abs(args[0], os.getcwd())
+    name = os.path.basename(path)
+    pid = common.cc_pid()
+    sid = note.session_of(pid) if pid else ""
+    if not sid:
+        print("plan-drop: refused: no Claude Code session runs this command; run it in your own session", file=sys.stderr)
+        return 1
+    trs = glob.glob(glob.escape(run.cc()) + "/projects/*/" + glob.escape(sid) + ".jsonl")
+    if not trs:
+        print(f"plan-drop: refused: no transcript of session {sid} in {run.cc()}/projects", file=sys.stderr)
+        return 1
+    try:
+        entries = _entries(max(trs, key=os.path.getmtime))
+    except (Unread, OSError) as e:
+        print(f"plan-drop: refused: the transcript of session {sid} cannot be read ({e})", file=sys.stderr)
+        return 1
+    k = _first(_calls(entries)[0]).get(path)
+    if k is None:
+        print(f"plan-drop: refused: this session has not opened {path}, so no plan gate holds it", file=sys.stderr)
+        return 1
+    after = stamp(entries[k])
+    if after is None:
+        print(f"plan-drop: refused: the transcript entry that first opened {path} gives no time", file=sys.stderr)
+        return 1
+    log = common.FD + "/rulings.jsonl"
+    rows = []
+    for line in common._read(log).split("\n"):
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue
+    hit = next((r for r in rows if yes(r, sid, name, after)), None)
+    if hit is None:
+        print(NOYES % (log, sid, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(after)), path, name, name, name),
+              file=sys.stderr)
+        return 1
+    print(DROPPED % (path, hit.get("id"), hit.get("utc"))
+          + "feature filings go through again once no other plan this session opened is left unfiled")
+    return 0
