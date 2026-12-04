@@ -1109,7 +1109,8 @@ Queue column also shows each pinned card ID at its place in the pinned order, wi
 started or landed does not show there. The Queue count includes the pinned card IDs, and shows "N of M" when the
 filter hides some. **Move up** and **Move down** move it past the pinned issue or card ID next to it. A pinned issue that
 waits on another issue shows after the issues that are not pinned. When you sort the columns, the issues keep the
-sort and have no **Move up**, **Move down** or drag: choose **Column order** to move them. The pinned card IDs show
+sort and have no **Move up**, **Move down** or drag: choose **Column order** to move them. A card you drag from Held
+onto the sorted Queue is queued, but it gets no place in the order. The pinned card IDs show
 first and move only past each other.
 Each of these moves, and **Order first** in **All open issues**, sends all the pins of the order that the Board has with
 the new order, also the pins that it does not show, for example of a card that landed. If the build machine has other pins, for example a pin set in another tab that the Board does not show yet, it

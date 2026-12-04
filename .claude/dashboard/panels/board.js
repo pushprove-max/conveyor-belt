@@ -582,7 +582,7 @@
         const on = e.target && e.target.closest ? e.target.closest('.bcard') : null;
         const target = on && on.dataset.col === 'queue' && Number(on.dataset.issue) !== drag.item.issue ? (lanes().queue || []).find((x) => String(x.issue) === on.dataset.issue) : null;
         if (key === 'held' && drag.col === 'queue') hold(drag.item);
-        else if (key === 'queue' && drag.col === 'held') dropOnQueue(drag.item, target);
+        else if (key === 'queue' && drag.col === 'held') dropOnQueue(drag.item, sorted('queue') ? null : target);
         else if (key === 'queue' && drag.col === 'queue' && target && !waiting(drag.item) && !sorted('queue')) place(drag.item, target);
       });
     }

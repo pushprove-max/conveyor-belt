@@ -52,7 +52,8 @@ const groupRows =(w, g) => Array.from(column(w, 'queue').querySelectorAll(`detai
 
 // Bugs it catches: Queue drawn left of Held (so → Queue and ← Hold point the wrong way), Area and Label with no
 // choice when only the open issues carry the labels, Clear that drops the sort too, a reorder under Number sort
-// (Move down, the down arrow or a drag posts an order the sorted Queue does not show: only Column order moves a card),
+// (Move down, the down arrow, a drag or a drop from Held posts an order the sorted Queue does not show: only Column
+// order moves a card),
 // and Move down that sends an order with no --was (the host then cannot refuse an order another tab changed).
 test('v2 Held & Queued: Held left of Queue, Area and Label from the open issues, Clear keeps the sort, no reorder under a sort, Move down sends order --was', async () => {
   const w = page();
@@ -70,6 +71,10 @@ test('v2 Held & Queued: Held left of Queue, Area and Label from the open issues,
   dragTo(w, bcard(w, 20), bcard(w, 22));
   await settle();
   assert.deepEqual(posted(w), [], 'the down arrow and a drag on #20 under Number sort post no order');
+  // Catches a drop from Held onto a Queue card under Number sort that posts an order putting #78 before #20.
+  dragTo(w, bcard(w, 78), bcard(w, 20));
+  await settle();
+  assert.deepEqual(posted(w), [{ action: 'release', args: ['78'], repo: 'sample' }], 'held #78 dropped on #20 under Number sort is released with no order');
   pick(w, 'bsort', '');
   act(bcard(w, 20), 'down').click();
   await settle();
