@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-// The history (#524): the Landed, Metrics, Cost and Declined panels read the older entries the live snapshot no
-// longer carries from GET history. Shared setup: dashboard-view.helpers.mjs.
+// The history (#524) on Control Tower v2's page (v2.html): the Landed, Metrics, Cost and Declined panels read the
+// older entries the live snapshot no longer carries from GET history. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, expand, deliver, next, later, settle, full, clone, hidePanel, P, CARD_METRICS, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, panel, expand, deliver, next, later, settle, full, clone, hidePanel, P, CARD_METRICS, cases } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-const rows = (w, id) => Array.from(panel(w, id).querySelectorAll('.rows > .row .title'), (t) => t.textContent);
+// The titles of a panel's card rows: a list's rows, or the table rows of Metrics' Recent cards and Cost's Per card.
+const rows = (w, id) => Array.from(panel(w, id).querySelectorAll('.rows > .row .title, table.metrics-table > tbody > tr.row .title'), (t) => t.textContent);
 
 // Bug: the snapshot holds only the newest of each list, so a panel drawn from the live part alone loses every older
 // card of the day, every older card of the 7 days and every older declined line; and a page that asked for the
 // history with every draw would read it every second, as the feed it was cut from.
 test('Landed, Metrics, Cost and Declined lay in the older entries from the history, asked for once a minute at most', async () => {
-  const w = boot({ query: '?declined=all' });
+  const w = v2({ query: '?declined=all' });
   // Collapsed, a panel is not drawn until it opens: each is opened before the first draw.
   ['landed', 'cost', 'declined'].forEach((id) => expand(w, id));
   const old = { repo: 'sample', card: 'c1-2', issue: 2, title: 'Older card', url: `${P}/2` };
@@ -44,7 +47,7 @@ test('Landed, Metrics, Cost and Declined lay in the older entries from the histo
 // Bug: after a failed history read (the server's 502), a part that did not change was never drawn again, so the
 // history was never asked for again and the older entries stayed hidden.
 test('a failed history read is tried again a minute later, with the live parts unchanged', async () => {
-  const w = boot();
+  const w = v2();
   expand(w, 'landed');  // collapsed, Landed is not drawn until it opens
   deliver(w, full());
   await settle(); await settle();
@@ -64,12 +67,12 @@ test('a failed history read is tried again a minute later, with the live parts u
 // Bug: the try again of a failed read came while the owner was on another tab; it found no such panel to draw, and the
 // Overview shown again with unchanged parts drew nothing, so the history was never asked for again.
 test('a failed history read is tried again when the Overview is shown again after its timer found it hidden', async () => {
-  const w = boot();
+  const w = v2();
   expand(w, 'landed');  // collapsed, Landed is not drawn until it opens
   deliver(w, full());
   await settle(); await settle();
   assert.equal(w.historyAsks, 1);
-  w.document.getElementById('tab-rules').click();
+  w.document.getElementById('nav-rules').click();
   const h = clone(full().panels);
   h.landed.data.cards.push({ ...h.landed.data.cards[0], card: 'c1-2', title: 'Older card', time: iso(T0 - 9000000) });
   w.historyBody = { updatedAt: iso(T0), panels: h };
@@ -77,7 +80,7 @@ test('a failed history read is tried again when the Overview is shown again afte
   later(w);
   await settle();
   assert.equal(w.historyAsks, 1, 'no ask for panels not shown');
-  w.document.getElementById('tab-overview').click();
+  w.document.getElementById('nav-live').click();
   await settle(); await settle();
   assert.equal(w.historyAsks, 2, 'the Overview shown again asks again');
   assert.ok(rows(w, 'landed').includes('Older card'));
@@ -86,7 +89,7 @@ test('a failed history read is tried again when the Overview is shown again afte
 // Bug: an older declined line filed as an issue changes only the history (the live part, its newest lines, stays the
 // same), so a page that read the history once never showed "Filed as #n" on it, which the Filed note promises.
 test('the history is read again each minute with the live parts unchanged, and a changed older entry is drawn', async () => {
-  const w = boot({ query: '?declined=all' });
+  const w = v2({ query: '?declined=all' });
   expand(w, 'declined');  // collapsed, Declined is not drawn until it opens
   const line = { repo: 'sample', id: 'dold00000000a', time: iso(T0 - 9000000), card: 'c1-2', issue: 2, url: `${P}/2`, finding: '[P2] c.txt:1 an older line', by: 'code', why: 'old', built: null, dismissed: null };
   const h = clone(full().panels);
@@ -109,7 +112,7 @@ test('the history is read again each minute with the live parts unchanged, and a
 // Bug (#567): the history panels were drawn twice each minute, when the minute was up and when the history came,
 // though the history had not changed.
 test('a history read equal to the last one draws nothing', async () => {
-  const w = boot();
+  const w = v2();
   ['landed', 'cost', 'declined'].forEach((id) => expand(w, id));  // collapsed, each is not drawn until it opens
   const h = clone(full().panels);
   h.landed.data.cards.push({ ...h.landed.data.cards[0], card: 'c1-2', title: 'Older card', time: iso(T0 - 9000000) });
@@ -132,7 +135,7 @@ test('a history read equal to the last one draws nothing', async () => {
 // read sent no validator, so the server sent the whole history again; now it is asked for with the last ETag, and its
 // 304 leaves the panels as they are.
 test('a history read the server answers 304 to, its ETag unchanged, draws nothing', async () => {
-  const w = boot();
+  const w = v2();
   expand(w, 'landed');  // collapsed, Landed is not drawn until it opens
   const h = clone(full().panels);
   h.landed.data.cards.push({ ...h.landed.data.cards[0], card: 'c1-2', title: 'Older card', time: iso(T0 - 9000000) });
@@ -151,7 +154,7 @@ test('a history read the server answers 304 to, its ETag unchanged, draws nothin
 
 // Bug (#551): the history was read each minute for a panel the owner had collapsed, as only the tab was looked at.
 test('a collapsed Declined, alone of the four on the tab, asks for no history until it is expanded', async () => {
-  const w = boot();
+  const w = v2();
   for (const id of ['landed', 'metrics', 'cost']) hidePanel(w, id);
   assert.equal(panel(w, 'declined').dataset.collapsed, 'true', 'Declined starts closed on Overview');
   w.historyBody = { updatedAt: iso(T0), panels: clone(full().panels) };
@@ -165,7 +168,7 @@ test('a collapsed Declined, alone of the four on the tab, asks for no history un
 
 // Bug: a history read before midnight laid yesterday's cards into today's Landed and Cost.
 test("Landed and Cost leave out a history of another day", async () => {
-  const w = boot();
+  const w = v2();
   const h = clone(full().panels);
   h.landed.data.day = '2026-11-08';
   h.landed.data.cards.push({ ...h.landed.data.cards[0], card: 'c1-2', title: 'Yesterday' });
@@ -183,7 +186,7 @@ test("Landed and Cost leave out a history of another day", async () => {
 // changed. Now the server answers a read that names a copy it sent with only the patch from it, and the page lays the
 // patch into the copy it holds: the panels show the older entries the patch left as they were and the new one.
 test('a history patch after a card lands is laid into the copy held, and the panels show the whole window', async () => {
-  const w = boot();
+  const w = v2();
   expand(w, 'landed');  // collapsed, Landed is not drawn until it opens
   const h = clone(full().panels);
   h.landed.data.cards.push({ ...h.landed.data.cards[0], card: 'c1-2', title: 'Older card', time: iso(T0 - 9000000) });
@@ -209,7 +212,7 @@ test('a history patch after a card lands is laid into the copy held, and the pan
 // Bug (#2626): a patch the page cannot lay in (of a copy it does not hold, or of a form it does not know) must not
 // change the panels, and the page must not keep naming its copy, or it would never get the history again.
 test('a history patch of another copy, or of an unknown form, is dropped and the next read asks for the whole history', async () => {
-  const w = boot();
+  const w = v2();
   expand(w, 'landed');  // collapsed, Landed is not drawn until it opens
   const h = clone(full().panels);
   h.landed.data.cards.push({ ...h.landed.data.cards[0], card: 'c1-2', title: 'Older card', time: iso(T0 - 9000000) });

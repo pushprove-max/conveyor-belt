@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Health panel read at a glance (the Board audit's UX23 and UX31): failing rows first, each with its next step; the
-// rows that are fine folded into "N checks fine"; a row's raw output under "Show output". Shared setup:
-// dashboard-view.helpers.mjs.
+// The Health panel read at a glance on Control Tower v2's page (v2.html), at Telemetry's Health Status (the Board
+// audit's UX23 and UX31): failing rows first, each with its next step; the rows that are fine folded into "N checks
+// fine"; a row's raw output under "Show output". Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs (v2.html's page). More of Health Status: dashboard-view.ct2-health-2.test.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { T0, iso, clone, boot, panel, pending, deliver, next, tick, full, settle, cases, outText, openEvery } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, panel, pending, deliver, next, tick, full, settle, cases, outText, openEvery } from './dashboard-view.helpers.mjs';
+import { telemetryPage as page, failingRows, dd } from './dashboard-view.ct2-helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
 const guide = (name) => readFileSync(new URL(`../../../${name.includes('/') ? name : `docs/${name}`}`, import.meta.url), 'utf8').replace(/\*\*/g, '').replace(/\s+/g, ' ');
 const test = cases(import.meta.url);
-// A page with only the panel a case reads: every other panel's script is evaluated on each boot (and drawn when it is
-// on the tab in view), CPU paid for panels these cases never read and that their own files check.
-const page = (id, opt = {}) => boot({ list: [id], ...opt });
 // About 25 lines of a pre-push hook's output, as the audit saw poured into the row.
 const PUSH_OUT = ['exit 1 (124 is the 900s timeout): push-checks: ok typecheck-backend', ...Array.from({ length: 23 }, (_, i) => `web/src/page${i}.tsx(${i + 1},5): error TS2322: Type 'string' is not assignable to type 'number'.`),
   'push-checks: FAILED typecheck-web'].join('\n');
@@ -27,8 +26,6 @@ function failing() {
   hd.update = { checkedAt: iso(T0), head: 'bbbbbbbbbbbb', error: 'main has 1 commit(s) that origin/main does not; it is left as it is', moved: null };
   return data;
 }
-const failingRows = (w) => Array.from(panel(w, 'health').querySelectorAll('.panel-body > dl.checks > dt'), (dt) => dt.dataset.check);
-const dd = (w, label) => panel(w, 'health').querySelector(`dt[data-check="${label}"]`).nextElementSibling;
 // The page's read of alive.js answered as the Board's heartbeat writes it, with the live feed's stream-alive.json
 // heard at `at` (ms): the page counts the stream's age from it (issue 2672). In this file, not the helpers, as `guide`.
 const heard = (w, at) => {
@@ -772,55 +769,4 @@ test('Health: a read refused with HTTP 401 says the login has expired and where 
   assert.match(row.textContent, /this login has expired: sign in again on devbox/);
   // The host's words only under the closed "Raw error".
   assert.doesNotMatch(Array.from(row.children).filter((n) => !n.matches('details.output')).map((n) => n.textContent).join(''), /HTTP 401/);
-});
-// Issue 185. Bug it catches: the machine's Conveyor ran an older commit that refused a pack field it did not know, and
-// Health showed no sign of it. The row is a fault that names the commit, the field and what to run; none without it.
-test("Health: the machine's Conveyor on an older commit that refuses the pack names the field and what to run", () => {
-  const w = page('health');
-  const data = full();
-  data.panels.health.data.records[0].serviceOld = { commit: `090ab497${'0'.repeat(32)}`, refused: '.tests', project: `c4bc952b${'1'.repeat(32)}` };
-  deliver(w, data);
-  assert.equal(failingRows(w)[0], "Conveyor's version", 'a fault, first');
-  const row = dd(w, "Conveyor's version");
-  assert.match(row.textContent, /^Too old for the pack.*Conveyor 090ab4970000 on the build machine refuses the pack: \.tests/);
-  assert.match(row.querySelector('.check-next').textContent, /^Next: Run conveyor\.sh install-service in the project's checkout on the build machine\. It starts Conveyor again on the project's commit c4bc952b1111\.$/);
-  const ok = page('health');
-  deliver(ok, full());
-  assert.equal(panel(ok, 'health').querySelector('dt[data-check="Conveyor\'s version"]'), null, 'no row while the machine reads the pack');
-});
-// Issue 346. Bug it catches: the machine room is removed, so no card or test waits for the machine's pressure, yet a
-// snapshot from an engine that still sends it drew a Strained "Machine room" warning that holds nothing back.
-test('Health: no Machine room row, even from a snapshot that still carries the pressure', () => {
-  const w = page('health');
-  const data = full();
-  data.panels.health.data.records[0].pressure = { state: 'Strained', cpu: 85.5, memory: 1.5, wakeMs: 0.2, freeMB: null, why: 'CPU pressure 85.5% is at or above 80%', gates: true };
-  deliver(w, data);
-  assert.equal(panel(w, 'health').querySelector('dt[data-check="Machine room"]'), null);
-  assert.doesNotMatch(panel(w, 'health').textContent, /Machine room|Strained|wake delay/);
-});
-// Issue 398. Bug it catches: readers print the kept snapshot, which can be older than what the page shows it as; a
-// snapshot over a minute old says so (its age) with what to do, and a newer one adds no row. One shown at 30 s that
-// grows over a minute old with no new data (an equal part draws nothing) turns into the warning on a tick.
-test('Health: a kept snapshot turns into a warning with its age on the tick it is over a minute old, with no new data', () => {
-  const w = page('health');
-  const data = full();
-  data.panels.health.data.records[0].snapshotAt = iso(T0 - 30000);
-  deliver(w, data);
-  assert.equal(panel(w, 'health').querySelector('dt[data-check="Snapshot (state record of Conveyor)"]'), null, 'no row for a snapshot 30 s old');
-  tick(w, 25000);
-  assert.equal(panel(w, 'health').querySelector('dt[data-check="Snapshot (state record of Conveyor)"]'), null, 'still no row at 55 s');
-  tick(w, 35000);
-  assert.ok(failingRows(w).includes('Snapshot (state record of Conveyor)'), 'the snapshot now 90 s old is a failing row');
-  const row = dd(w, 'Snapshot (state record of Conveyor)');
-  assert.match(row.textContent, /^Old.*made.*1 min.*ago/);
-  assert.match(row.querySelector('.check-next').textContent, /^Next: .*conveyor\.sh snapshot --fresh/);
-});
-
-// Bug: a landed card not pushed sent the owner to the Rules tab for Push landed, which is on the Control tab.
-test('Health: cards not pushed name Push landed on the Overview tab', () => {
-  const w = page('health');
-  const data = full();
-  data.panels.health.data.records[0].unpushed = [{ card: 'c1-7', issue: 7, since: iso(T0 - 600000) }];
-  deliver(w, data);
-  assert.match(dd(w, 'Last push').querySelector('.check-next').textContent, /Push landed on the Overview tab pushes them\.$/);
 });

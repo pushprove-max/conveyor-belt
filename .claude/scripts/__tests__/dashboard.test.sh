@@ -279,7 +279,7 @@ grep -qF "user@devbox python3 '/srv/main'/.claude/scripts/dashboard_limit.py acc
 # own login. Bug it catches: this machine's ~/.claude.json still named the old account B (92%) after the build machine
 # moved to account A (3%), and the panel showed B. Here this machine's login is B; sample's cards run on the build
 # machine's default login, A, its builder and its reviewer; widgetshop's builder runs on the second account and its
-# Claude reviewer on the third, not read yet. (dashboard-view.health.test.mjs draws the rows.)
+# Claude reviewer on the third, not read yet. (dashboard-view.ct2-health.test.mjs draws the rows.)
 printf '{"oauthAccount":{"emailAddress":"noreply-b@example.com"}}' > "$T/userhome/.claude.json"
 # This machine's own reading of B, 92%, fresh: the usage file limit() reads for the login in use.
 jq -cn --arg d "$T/userhome/.claude" '{seven_day: {utilization: 92, resets_at: null}, five_hour: {utilization: 10, resets_at: null},
