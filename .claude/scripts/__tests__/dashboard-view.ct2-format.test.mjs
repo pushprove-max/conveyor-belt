@@ -52,7 +52,7 @@ test('Formatters: text with markup shows as typed, with no element made of it an
 test('termBox: card path cut to ., repeats as ×N, failures counted on top, numbered rows, tag chips, Wrap kept over a redraw, Copy', async () => {
   const w = page(), T = w.DASH_APP.text, got = copies(w), card = 'c20261204T000000-sample-7';
   const fails = Array.from({ length: 6 }, (_, i) => `FAIL test ${i + 1}`);
-  const text = [`$ cd /home/u/wt/${card}/src`, ...Array(3).fill('retry: waiting'), 'ok 1 [likely] passed', '[E3] kept [uncertain]', M2229, ...fails, ''].join('\n');
+  const text = [`$ cd /home/dev/wt/${card}/src`, ...Array(3).fill('retry: waiting'), 'ok 1 [likely] passed', '[E3] kept [uncertain]', M2229, ...fails, ''].join('\n');
   const box = T.termBox(text, { title: 'Test output', card });
   const rows = Array.from(box.querySelectorAll('.term-body > .t-line'));
   assert.deepEqual(rows.map((r) => r.querySelector('.t-ln').textContent), Array.from({ length: 11 }, (_, i) => String(i + 1)), 'one numbered row a folded line');
