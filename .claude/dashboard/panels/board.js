@@ -628,7 +628,7 @@
     }
     if (pushes) {
       if (!pushes.querySelector('.board-pushes')) pushes.replaceChildren(h('div', 'board-pushes'), noteLine(), h('div', 'board-check'));
-      rows(pushes.querySelector('.board-pushes'), pushTests(S.raw && S.raw[0], window.DASH_APP.tab === 'overview' && !pushes.closest('[data-ct-off]')));
+      rows(pushes.querySelector('.board-pushes'), pushTests(S.raw && S.raw[0], window.DASH_APP.tab === 'overview' && !pushes.closest('[data-ct-off]') ? S.at.get(PUSH).ctx : null));
       rows(pushes.querySelector('.board-check'), checkTiles());
     }
     [top, pushes].forEach((x) => { if (x) busyOff(x, '.board-top button, .board-top select, .board-pushes button'); });

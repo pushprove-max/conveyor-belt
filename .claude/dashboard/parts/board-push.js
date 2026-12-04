@@ -272,10 +272,12 @@
     return { recs: busy.length ? busy : recs, missing: held.filter(([, d]) => !d).map(([r]) => r) };
   }
   // Push & Checks' controls (pushTest), one section a project of pushScope, each named by its project's tag when there
-  // are more than one. whole: the Board's part as the page holds it (board.js's S.raw). ask: the panel is in view (on
-  // its tab, and not marked data-ct-off, as v2.html marks a panel of another view), so
-  // the page asks for each project's record it lacks (ctx.askProject; the answer draws the panel again), and a line
-  // under the controls says which are asked for, or why one did not come.
+  // are more than one. whole: the Board's part as the page holds it (board.js's S.raw). ask: the panel's ctx while it
+  // is in view (on its tab, and not marked data-ct-off, as v2.html marks a panel of another view), else null. In view,
+  // the page asks for each project's record it lacks (ctx.askProject), and a line under the controls says which are
+  // asked for, or why one did not come. The answer draws the panel again through the page's own draw of it
+  // (ask.redraw), which keeps the state it is in: a load error of a project steered while the ask was out stays, where
+  // the Board's draw() would put the Board's last record (another project's controls) over it.
   function pushTests(whole, ask) {
     const h = S.ctx.h, { recs, missing } = pushScope(whole, S.d, S.ctx.param('project'));
     const out = recs.map((d) => {
@@ -288,7 +290,7 @@
         return el;
       } finally { R = null; }
     });
-    const said = ask && typeof S.ctx.askProject === 'function' ? missing.map((r) => [r, S.ctx.askProject(r, () => draw())]).filter(([, w]) => w !== null) : [];
+    const said = ask && typeof S.ctx.askProject === 'function' ? missing.map((r) => [r, S.ctx.askProject(r, () => ask.redraw())]).filter(([, w]) => w !== null) : [];
     const asking = said.filter(([, w]) => !w).map(([r]) => r);
     if (asking.length) { const p = h('p', 'board-from', `Asking the build machine for the push controls of ${asking.join(', ')}.`); p.dataset.figure = 'push-asking'; out.push(p); }
     said.filter(([, w]) => w).forEach(([r, w]) => {

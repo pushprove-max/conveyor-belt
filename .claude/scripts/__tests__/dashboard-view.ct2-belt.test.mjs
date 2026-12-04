@@ -534,6 +534,30 @@ test('Push & Checks: shown while the steered project\'s data did not come, it ke
   assert.deepEqual([was, pushP(w).dataset.state], ['error', 'error']);
 });
 
+// Bug it catches (the finding's proof): on a live feed holding only sample, Push & Checks asked for widgetshop, and
+// widgetshop was steered while that ask was out. When the ask failed, the page drew the load error, then the ask's
+// callback drew sample's controls over it from the Board's last record, so Push now under Show widgetshop pushed sample.
+test('Push & Checks: a project ask that fails after that project is steered keeps the error and offers no button', async () => {
+  const cut = twoPush([{ card: 'c1-7', issue: 7, since: iso(T0 - 600000) }], false);
+  cut.revs = Object.fromEntries(Object.keys(cut.panels).map((k) => [k, 1])); cut.revsRun = 'run-1';
+  // As live() opens the feed, with the server's answer set before the first snapshot, which asks for widgetshop.
+  const w = v2({ query: '?tab=overview&view=push', feed: true });
+  let fail = null;
+  // The answer to the ask for widgetshop is held until the test fails it (an ok answer whose body does not read).
+  w.partBody = (url) => (url === 'part?repo=widgetshop&tab=overview' ? new Promise((_, no) => { fail = () => no(new Error('the build machine did not answer')); }) : null);
+  w.sources[0].readyState = 1; w.sources[0].emit('open');
+  snap(w, cut);
+  await settled();
+  assert.equal(typeof fail, 'function', `widgetshop is asked for: ${(w.partAsks || []).join(', ')}`);
+  assert.ok(pushP(w).querySelector('.board-push[data-repo="sample"]'), 'sample\'s controls show while the ask is out');
+  $(w, '#steer [data-project="widgetshop"]').click();
+  await settled();
+  fail();
+  await settled();
+  assert.equal(pushP(w).querySelector('.board-push'), null, 'no project\'s push controls under Show widgetshop');
+  assert.equal(pushP(w).dataset.state, 'error');
+});
+
 // Bugs it catches: a suite case verdict drawn as "not judged" (or the flaky one without its one rerun), a red run with
 // no reuse scope or yield wait, an error run over 24 hours old still shown with its chip, Push anyway that pushes on
 // one click or does not name the failed cases, and a check run that lists every lane at once in place of 5 at a time.
