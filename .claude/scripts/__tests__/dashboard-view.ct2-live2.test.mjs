@@ -4,7 +4,7 @@
 // Diff Scan warnings and their shortcut to Tests > Diff Scan, Draft notes and the typed version's checks, the notes'
 // Edit | Preview switch, Release without tests, the changes 10 at a time, the /units link's address, and the run's
 // states the panel keeps. Part 2: the Landed Today view (panels/landed.js) and the Declined Findings view
-// (panels/declined.js) as v2.html draws them. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
+// (panels/declined.js) as v2.html draws them. Card 6B: the Lanes view (panels/lanes.js) and its landing states. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
 // (v2.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, full, panel, act, settle, cases, iso, T0, P, trackOf, openEvery } from './dashboard-view.helpers.mjs';
@@ -296,4 +296,55 @@ test('v2 Declined Findings: the list shows 5 rows at a time', () => {
   assert.equal(rows(), 5);
   act(panel(w, 'declined'), 'list-more').click();
   assert.equal(rows(), 10);
+});
+
+// Lanes (Card 6B): a Fast lane of each project, 1 commit ahead of main (level: none ahead), its landing in the shapes the server's
+// landing() gives (dashboard_panels.sh): belt, waiting, blocked, landed today, landed on an earlier day, none; and
+// null for every lane, with cardsError, when no card was read.
+const REPOS = ['onbelt', 'waits', 'stuck', 'today', 'before', 'idle', 'level'];
+const fastLane = (landing, ahead = 1) => ({ present: true, branch: 'fix-1-fast', ahead, subject: 'Lane commit', first: 'Lane commit', dirty: 0, run: null, landing });
+function lanesData(landings, cardsError = null) {
+  const d = full();
+  d.panels.lanes.data = { records: REPOS.map((repo, i) => ({ repo, fast: fastLane(landings[i], repo === 'level' ? 0 : 1), research: null })), cardsError };
+  return d;
+}
+const laneRow = (w, repo) => panel(w, 'lanes').querySelector(`li[data-key="${repo}:Fast lane"]`);
+// The landing line's parts, joined by ' | ' (the row's second p.row-meta: its first is the branch), or null with none.
+const said = (w, repo) => { const p = laneRow(w, repo).querySelectorAll('p.row-meta')[1]; return p ? Array.from(p.children, (x) => x.textContent).join(' | ') : null; };
+
+// Bugs it catches: a v2 Lanes view that drops or mislabels one of the landing states of the Fast lane (on the belt
+// with its review round, waiting for your yes with its reason, blocked with its reason cut to one line and its log
+// under Show output, landed today at its time, landed on an earlier day with no time, not landing with the command
+// that starts it, not read with the reason on tap only), or that draws a landing for a lane with nothing ahead of main.
+test('v2 Lanes: the Fast lane shows each of the 6 landing states, and no landing with nothing ahead of main', () => {
+  const reason = `${'rebase onto main conflicts in lib/x.sh '.repeat(4)}\nsecond line`;
+  const d = lanesData([
+    { state: 'belt', card: 'c9-1', step: 'review', review: 1, of: 3, since: iso(T0 - 120000) },
+    { state: 'waiting', card: 'c9-2', reason: 'The review asks for your yes.', since: iso(T0 - 60000) },
+    { state: 'blocked', card: 'c9-3', reason, tail: 'CONFLICT (content): lib/x.sh', since: iso(T0 - 60000), repoUrl: 'https://github.com/example/sample-project' },
+    { state: 'landed', card: 'c9-4', since: '2026-11-09T16:30:00Z', reviews: 1 },
+    { state: 'landed', card: 'c9-5', since: null, reviews: null },
+    { state: 'none' },
+    { state: 'none' },
+  ]);
+  const w = show(d, '?tab=overview&view=lanes');
+  assert.equal(panel(w, 'lanes').hidden, false, 'Lanes shows');
+  assert.match(said(w, 'onbelt'), /^Landing: on the belt \| review 1 of 3 \| 2 min in this step$/);
+  assert.equal(said(w, 'waits'), 'Landing: waiting for your yes | The review asks for your yes.');
+  assert.equal(said(w, 'stuck'), 'Landing: blocked');
+  const why = laneRow(w, 'stuck').querySelector('p.landing-reason');
+  assert.equal(why.textContent.length, 100, 'the reason\'s first line, cut to one line');
+  assert.equal(why.title, reason.trim(), 'the whole reason on hover');
+  const out = laneRow(w, 'stuck').querySelector('details');
+  assert.equal(out.querySelector('summary').textContent, 'Show output', 'its log is under Show output');
+  assert.match(openEvery(w, out).textContent, /CONFLICT \(content\).*lib\/x\.sh/, 'the log\'s tail');
+  assert.match(said(w, 'today'), /^Landed \| at \d{1,2}:\d{2}[^;]*; reset the lane to main before the next change$/, 'landed today: at its time of day');
+  assert.equal(said(w, 'before'), 'Landed | on an earlier day; reset the lane to main before the next change');
+  assert.equal(said(w, 'idle'), 'Not landing | conveyor.sh lane land starts it');
+  assert.equal(said(w, 'level'), null, 'nothing ahead of main: no landing line');
+  assert.doesNotMatch(laneRow(w, 'level').textContent, /Landing|Landed/);
+  next(w, lanesData(REPOS.map(() => null), 'buildhost did not answer'));
+  assert.match(said(w, 'onbelt'), /^Landing not read \| The Board could not read the cards\./);
+  assert.equal(Array.from(laneRow(w, 'onbelt').querySelectorAll('[data-tip]')).find((x) => /could not read/.test(x.textContent)).dataset.tip, 'Details: buildhost did not answer');
+  assert.doesNotMatch(panel(w, 'lanes').textContent, /did not answer/, 'the reader\'s reason stays on tap');
 });
