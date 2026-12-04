@@ -243,8 +243,8 @@ def _reads(w):
 
 def _commands(cmd):
     """(the targets of the input redirections, `<` and `<>`, of the Bash command cmd; the words of each command in it,
-    a list mark, pipe or parenthesis ending one; whether any command redirects output, `2>&1` aside, so an error line
-    may not reach the result). The target of any other redirection is no word of a command."""
+    a list mark, pipe or parenthesis ending one; whether any command redirects output or dups or closes a file
+    descriptor (`<&`, as `2<&-`), `2>&1` aside, so an error line may not reach the result). The target of any other redirection is no word of a command."""
     out, cmds, words, toks, k, muted = [], [], [], _tokens(cmd), 0, False
     while k < len(toks):
         text, op = toks[k]
@@ -256,7 +256,7 @@ def _commands(cmd):
         if text[:r.start() if r else len(text)]:  # a list mark, pipe or parenthesis ends the command
             cmds.append(words)
             words = []
-        if r and r.group() not in ("<", "<>", "<<", "<<<", "<&"):
+        if r and r.group() not in ("<", "<>", "<<", "<<<"):  # `<&` may dup or close stderr (`2<&-`): it mutes
             muted = muted or not (r.group() == ">&" and words[-1:] == ["2"] and toks[k:k + 1] == [("1", False)])
         if r and k < len(toks) and not toks[k][1]:
             # A file fed on standard input (`head < f`, `< f head`, `$(<f)`, `<>`) is read by whatever command it

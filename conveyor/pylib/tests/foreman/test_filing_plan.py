@@ -232,7 +232,10 @@ class MockupLeft(unittest.TestCase):
                          ("grep -F 'grep:' big.html; rg -n 'Done when' missing.txt",
                           "Exit code 2\ngrep: Unmatched [\nrg: missing.txt: No such file or directory (os error 2)"),
                          ("grep -s -F 'grep:' big.html missing.txt", "Exit code 2\ngrep: Unmatched ["),
-                         ("grep -F 'grep:' big.html missing.txt 2>/dev/null", "Exit code 2\ngrep: Unmatched [")):
+                         ("grep -F 'grep:' big.html missing.txt 2>/dev/null", "Exit code 2\ngrep: Unmatched ["),
+                         # Bug this would catch: `<&` was not read as a redirection that hides errors, so with
+                         # stderr closed by `2<&-` the printed mockup line made the search count as stopped.
+                         ("grep -h -F 'grep:' big.html missing.txt 2<&-", "Exit code 2\ngrep: Unmatched [")):
             self.transcript(("Bash", {"command": cmd}, (True, out)))
             self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
 
