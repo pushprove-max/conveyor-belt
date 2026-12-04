@@ -975,7 +975,8 @@ prices** and **Projects**. Each button shows a count: the rules that differ from
 rules to review in the setup (**<n> new** for a project set up before), the models with no price, and the projects that
 **Projects and Foremen** shows (one when **Show** names a project). The view you choose stays in the address (`?view=`),
 so a reload or a link opens it again. Another tab removes `?view=` from the address. A link to a rule (`?rule=`) opens the Rules view at the group of that rule, and
-opens the Rules panel if it is closed. **Onboarding & Setup** opens the setup, also when the project has new rules to
+opens the Rules panel if it is closed. A link to a group (`?group=`, for example `?group=automation`) does the same at
+that group. `?view=settings` is a second name of the Rules view. **Onboarding & Setup** opens the setup, also when the project has new rules to
 review.
 **Set up later** and **Finish** show the Rules view. **Projects** opens **Projects and Foremen**. On the right of the
 bar, type in **Search any rule** to go to the Rules view and show only the rules that match, from all the rules, also
@@ -1770,7 +1771,9 @@ To release from the panel:
    `#release-notes`. That address opens this panel at those notes, under step 1 of that project
    ([/units](units.md#the-actions-tab)). For a version whose notes are already on `main`,
    step 1 shows `docs/releases/<version>.md`. To change the notes, click **Edit**, change the text in the box, then
-   click **Save**. **Edit** opens the notes as they are saved now, with the edits from other tabs. **Save** writes the
+   click **Save**. **Edit** opens the notes as they are saved now, with the edits from other tabs. Above the box, the
+   **Edit | Preview** switch shows the text in the box as the notes show, or the box again. The box opens at
+   **Edit**. **Save** writes the
    text to `release/<version>.md` in the state folder, and the release writes it into the release commit. **Cancel**
    closes the box and keeps the notes as they were. After each save, the style check lists under the notes each break
    of the notes style, with its line. These breaks do not stop the save. The release checks the notes style again and
@@ -2613,9 +2616,10 @@ comes here and gets no follow-up card, except a finding of a release fix card or
 With no entry, the tab says what the list is for.
 
 - **Title line**: on the right, a pill gives the days an entry stays on the list unseen, "An entry leaves after N
-  days unseen, a Real bug never". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens it, for the project that **Show** shows.
+  days unseen, a Real bug never". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens the Rules view at the **Automation & Foreman** group that holds it, for the project that **Show** shows.
   **Audit self-heal patterns** starts a pattern scan of the Self-heals list alone, for the project that the tab shows:
-  click it, then click it again. The Tests tab of that project then opens, and its Commit patterns box shows the scan
+  click it, then click it again. The Tests tab of that project then opens (on Control Tower v2, at **Commit
+  Patterns**), and its Commit patterns box shows the scan
   ([Tests page](#tests-page)). When the tab shows more than one project, the button is off: pick one project in
   **Show**. When the build machine refuses the scan, the note above the rows says why.
   **Check which are fixed** checks each open entry against main as it is now, and drops the fixed entries whose file
@@ -2632,7 +2636,8 @@ With no entry, the tab says what the list is for.
   has not run yet. The page shows this line also when the lists are empty.
 - **What is a self-heal?**: under the title, closed until you click it. It says what a self-heal is, which kinds go
   to a follow-up card and which come to this list, why an entry gets no fix round, when an entry leaves the list, and
-  why a finding seen in real logs is harm. A link opens [Harm or self-heals](cards.md#harm-or-self-heals).
+  why a finding seen in real logs is harm. On Control Tower v2, **Harm or self-heals** opens a help dialog with these
+  rules and a link to [Harm or self-heals](cards.md#harm-or-self-heals). On the other Board, it is that link.
 - **Tiles**: **On the list**, with the issues and audits the entries come from. **Ready to batch**: the areas with 10
   entries or more. **Seen again, last 7 days**: a sighting starts the days of an entry again. **Leave in 7 days**: the
   entries that leave the list in 7 days or less. They stay in the dropped entries. **Moved up to harm, 30 days**: the entries moved up in the last 30 days whose card has not landed or closed, also those that a review found again later. An entry whose card landed or closed stays in the dropped entries with its card.
@@ -2699,13 +2704,15 @@ The batch sheet files one card that fixes many entries together. It opens from a
 **Review batch**, from **File a batch card** in the "N selected" bar, from **Add to the <area> batch** in the detail
 panel and from **File docs sweep card** in the Docs section. On Control Tower v2 it opens in a drawer at the right, over
 the list, and the list keeps its scroll. The address names the open sheet: **Back** or **Esc** closes it, and
-**Forward** or a reload opens it again with the same entries. A link to it opens it with the entries of its area. On the other Board it opens in place of the page. From the bar, the sheet holds the rows you checked. It
+**Forward** or a reload opens it again with the same entries, and an entry you left out stays out. A link to it opens it with the entries of its area. When you leave out or add an entry there, a reload keeps that too. On the other Board it opens in place of the page. From the bar, the sheet holds the rows you checked. It
 has the label of the area with most of them, and the card you file gets that area. When No area has the most of them,
 the sheet shows No area, and the card gets the area of the file that its first entry names, else the map's
 `other` area. When you check rows of two projects, **File a batch card** is off, and
 the bar says to check the entries of one project only.
 
-- **Top**: the path **Self-heals list › group › area**, the title and **Cancel**, **File held** and **File N batch cards and
+- **Top**: the path **Self-heals list › group › area** and the title.
+- **Bottom**: a bar at the bottom of the drawer that stays in view while you scroll the entries. It says the project, how many entries you keep and
+  how many cards they make, and holds **Cancel**, **File held** and **File N batch cards and
   queue**, where N is the number of cards that the kept entries make (a docs sweep: **File and queue · N entries**).
   The build machine gives N: the sheet asks `conveyor.sh heals batch <area> --count` with the ids of the kept entries
   each time they change, and again each time the Board gets new data, also when the list did not change, because an

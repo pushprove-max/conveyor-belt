@@ -8,7 +8,7 @@
 // tab's panels not in it (but All projects, ALL, the machine's, in Projects) has data-view-off, and app.css shows only the view's panel (the setup's box, #onboard, for
 // setup); the layout packs only the panels shown (app-layout.js). The setup view opens the setup, by its button or the address,
 // or with none to show, the Setup complete card (a project set up; else a line); the setup shut (Later, Finish) shows Rules (or, with Rules hidden, the first view shown). ?rule= at load opens Rules, expanded, where rules-rows.js picks the
-// rule's group (a link in the page sets ?view= with it: panels/needs.js). The bar is drawn again after each draw of
+// rule's group (a link in the page sets ?view= with it: panels/needs.js); ?group= at load the same, at that group. The bar is drawn again after each draw of
 // the Rules panels (panels/rules.js draw()), so its counts and preset follow a change made here. While the tab shows
 // the project choice (All projects), the bar hides and every panel shows, the choice with them. Under the buttons, the
 // bar's summary strip (tiles()) shows Presets or a group of Rules; under #grid, the Undo bar (undoBar()).
@@ -20,16 +20,17 @@
   const ALL = 'machine-all';  // the panel the Projects view shows above its own
   const KEYS = VIEWS.map(([k]) => k);
   let sh;  // the Rules part's shared parts (panels/rules.js)
-  // nav: the bar, once made; d and ctx: the part and the overlay's ctx of the last draw; rule: the address had ?rule= at
+  // nav: the bar, once made; d and ctx: the part and the overlay's ctx of the last draw; rule: the address had ?rule= or ?group= at
   // load (rules-rows.js takes it out at its first draw, which can come first); shown: the view drawn last; setupFor:
   // the project whose setup the Setup view opened (it opens once each time the view is picked); busy: a paint runs;
   // undoRepo: the project of the Undo bar's last Undo, whose answer its own line holds.
-  const N = { nav: null, undo: null, d: null, ctx: null, rule: new URLSearchParams(window.location.search).has('rule'), shown: null, setupFor: null, busy: false, undoRepo: null };
+  const N = { nav: null, undo: null, d: null, ctx: null, rule: ['rule', 'group'].some((k) => new URLSearchParams(window.location.search).has(k)), shown: null, setupFor: null, busy: false, undoRepo: null };
   const onTab = () => window.DASH_APP.tab === 'rules' && !!N.d && !!sh.S.d && !N.ctx.picking();
   const record = () => (sh.S.d && sh.S.d.repo !== null ? sh.ctl() : null);
   function viewNow() {
     const v = N.ctx.param('view');
     if (KEYS.includes(v)) return v;
+    if (v === 'settings') return 'rules';  // the Rules view's second name (Rules › Self-heals, parts/heals-page.js)
     const c = record();
     return c && sh.onbTodo(c).length && !sh.onbSetUp(c) ? 'setup' : 'rules';
   }
@@ -190,7 +191,7 @@
     }
     if (N.nav) ctx.setHidden(N.nav, !on);
     undoBar(grid, ctx, on, at);
-    // Once: a ?rule= left in the address must not hold every later pick. Rules shows, and opens when it is collapsed,
+    // Once: a ?rule= or ?group= left in the address must not hold every later pick. Rules shows, and opens when it is collapsed,
     // so its draw takes the rule (the overlay's ctx expands it: a collapsed panel draws no ctx of its own).
     if (on && N.rule) { N.rule = false; ctx.params({ view: 'rules' }); ctx.expand('rules'); }
     const v = on ? viewNow() : null, panel = v && VIEWS.find(([k]) => k === v)[2];

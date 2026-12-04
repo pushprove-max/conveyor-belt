@@ -2,7 +2,8 @@
 // The Release panel's notes part (#release-notes, under step 1 of panels/release.js, which asks for it by name:
 // DASH_APP.use): the release notes of the version in the field, read from the build machine (GET release-notes?repo=…
 // &version=…, .claude/scripts/dashboard_server_pages.py): the draft saved in the state folder, else
-// docs/releases/<version>.md on main. Edit reads them again and opens them in a text box; Save sends the text (POST release-notes), which
+// docs/releases/<version>.md on main. Edit reads them again and opens them in a text box, with an Edit | Preview switch
+// (Preview shows the box's text as the notes show); Save sends the text (POST release-notes), which
 // replaces <version>.md in the state folder, the one file the release writes into its release commit; Cancel drops the
 // edit. The release notes style check runs on each Save, and its findings show under the box: they never stop the
 // Save (the release checks the style again, release-prep.sh).
@@ -11,6 +12,7 @@
   const read = new Map();   // `<repo> <version> <draft|main>` -> {state: reading | read | failed, text, said}, read once a page
   const edits = new Map();  // `<repo> <version>` -> the text in the open box, kept through a redraw
   const saves = new Map();  // `<repo> <version>` -> the last Save: {state: saving | saved | refused, said, findings, checked}
+  const modes = new Map();  // `<repo> <version>` -> 'preview' while the open box shows as a preview (else Edit)
   const NO_ANSWER = 'the build machine did not answer. Make sure that it is on. Then try again';
   // The text as the server saves it: line ends made \n, with one at its end.
   const asSaved = (t) => { const s = String(t).replace(/\r\n?/g, '\n'); return s.endsWith('\n') ? s : `${s}\n`; };
@@ -38,7 +40,7 @@
         // The text saved is the version's draft now, whichever file the panel showed before.
         const kept = { state: 'read', text: asSaved(text) };
         read.set(`${at} draft`, kept); read.set(`${at} main`, kept);
-        edits.delete(at);
+        edits.delete(at); modes.delete(at);
         saves.set(at, { state: 'saved', findings: (Array.isArray(j.findings) ? j.findings : []).map(String), checked: j.checked !== false });
       }) : r.text().then((t) => saves.set(at, { state: 'refused', said: String(t).trim() ? ctx.refusal(String(t).trim()) : `the build machine answered ${r.status}` }))),
       () => saves.set(at, { state: 'refused', said: NO_ANSWER }))
@@ -83,6 +85,20 @@
 
   const button = (h, label, act, title) => { const b = h('button', 'btn', label); b.type = 'button'; b.dataset.act = act; b.title = title; return b; };
 
+  // The open box's Edit | Preview switch: one pressed at a time, Edit at each open of the box.
+  function modeSwitch(h, ctx, at, preview) {
+    const seg = h('div', 'seg');
+    seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Release notes mode');
+    for (const [mode, label, title] of [['edit', 'Edit', 'Show the text box.'], ['preview', 'Preview', 'Show the text in the box as the notes show.']]) {
+      const b = h('button', null, label);
+      b.type = 'button'; b.dataset.act = `notes-mode-${mode}`; b.title = title;
+      b.setAttribute('aria-pressed', String(preview === (mode === 'preview')));
+      b.addEventListener('click', () => { if (mode === 'preview') modes.set(at, mode); else modes.delete(at); ctx.redraw(); });
+      seg.append(b);
+    }
+    return seg;
+  }
+
   // The part for version v of repo; drafted: the snapshot names a draft of v in the state folder (else the notes are
   // main's docs/releases/<v>.md). The notes are read once for each, so a draft that comes is read again.
   function notesPart(ctx, repo, v, drafted) {
@@ -105,21 +121,28 @@
       box.value = edits.get(at); box.setAttribute('aria-label', `Release notes of ${repo} ${v}`);
       box.dataset.edit = 'true';  // cleared, it is still an edit: a new copy of the page waits for it (parts/app-feed.js)
       box.addEventListener('input', () => edits.set(at, box.value));
+      // Preview shows the text in the box as the panel shows notes. The box stays in the page, hidden, so a new copy of
+      // the page still waits for the edit (parts/app-feed.js, busy()), and Save sends its text.
+      const preview = modes.get(at) === 'preview';
+      box.hidden = preview;
+      part.append(modeSwitch(h, ctx, at, preview));
       const saving = !!sv && sv.state === 'saving';
       const save = button(h, 'Save', 'notes-save', `Save the notes as ${v}.md in the state folder. The release writes them into its release commit.`);
       const cancel = button(h, 'Cancel', 'notes-cancel', 'Close the box. The edit is not saved.');
       save.disabled = saving; cancel.disabled = saving; box.readOnly = saving;
       save.addEventListener('click', () => { if (!(saves.get(at) && saves.get(at).state === 'saving')) send(ctx, repo, v, box.value); });
       cancel.addEventListener('click', () => {
-        edits.delete(at);
+        edits.delete(at); modes.delete(at);
         if (saves.get(at) && saves.get(at).state === 'refused') saves.delete(at);
         ctx.redraw();
       });
       acts.append(save, cancel);
-      part.append(box, acts);
+      part.append(box);
+      if (preview) part.append(shown(h, ctx, box.value));
+      part.append(acts);
     } else {
       const edit = button(h, 'Edit', 'notes-edit', 'Open the notes in a text box.');
-      edit.addEventListener('click', () => { load(ctx, repo, v, key, true); ctx.redraw(); });
+      edit.addEventListener('click', () => { modes.delete(at); load(ctx, repo, v, key, true); ctx.redraw(); });
       acts.append(edit);
       part.append(shown(h, ctx, got.text), acts);
     }

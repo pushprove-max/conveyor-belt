@@ -688,9 +688,9 @@
     const byRule = new Map(Array.from(el.querySelectorAll(':scope > .rules-row, :scope > .rules-split-grid > .rules-row'), (x) => [x.dataset.rule, x]));
     const rowsOf = (keys) => Array.from(new Set(keys.filter((x) => byRule.has(x)).map((x) => byRule.get(x))
       .map((x) => (x.parentNode.matches('.rules-split-grid') ? x.parentNode : x))));
-    // The address's rule (?rule=, as Needs you's View in Lanes gives it), read once: the group that holds its row is picked.
-    const want = S.ctx.param('rule'), at = byRule.has(want) ? SETS.find((s) => s[3].some((x) => (Array.isArray(x) ? x.slice(2) : [x]).includes(want))) : null;
-    if (want !== null) { S.ctx.params({ rule: null }); if (at) { S.ruleSet = at[0]; S.ruleFind = ''; S.ruleModified = false; } }
+    // The address's rule (?rule=, from Needs you's View in Lanes: its row's group is picked) or group (?group=, a SETS key, from Rules › Self-heals), read once; one of no group picks nothing.
+    const want = S.ctx.param('rule'), group = S.ctx.param('group'), at = byRule.has(want) ? SETS.find((s) => s[3].some((x) => (Array.isArray(x) ? x.slice(2) : [x]).includes(want))) : SETS.find((s) => s[0] === group);
+    if (want !== null || group !== null) { S.ctx.params({ rule: null, group: null }); if (at) { S.ruleSet = at[0]; S.ruleFind = ''; S.ruleModified = false; } }
     const sets = rulesSets(h, rowsOf);
     const find = h('input', 'field rules-field rules-find');
     find.type = 'search'; find.placeholder = 'Search rules'; find.value = S.ruleFind; find.dataset.act = 'rules-find';

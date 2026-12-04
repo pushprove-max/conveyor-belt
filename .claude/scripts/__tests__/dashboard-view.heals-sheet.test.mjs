@@ -58,7 +58,7 @@ test('Batch sheet: Review batch on an area card keeps and leaves out entries, ad
   assert.equal(q(w, '.sh-crumb').textContent, 'Self-heals list › Engine › review');
   assert.equal(q(w, '.sh-sheet-title').textContent, 'File a batch card');
   await settle();
-  assert.deepEqual(qa(w, '.sh-sheet-head .sh-acts button').map((b) => b.textContent), ['Cancel', 'File held', 'File 1 batch card and queue']);
+  assert.deepEqual(qa(w, '.sh-sheet-bar .sh-acts button').map((b) => b.textContent), ['Cancel', 'File held', 'File 1 batch card and queue']);
   assert.equal(q(w, '.sh-sheet-n').textContent, 'Entries in this card 2 of 2');
   assert.deepEqual(sheetIds(w), [[A2, false], [A1, false]], 'the area\'s entries, leaving soonest first, each kept');
   const row2 = q(w, `.sh-sheet-row[data-key="sample:${A2}"]`);

@@ -2301,6 +2301,14 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-fix { margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); }
 .sh-sheet-more { margin-top: var(--sp-3); }
 .sh-sheet-foot { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
+/* The sheet's footer stays in view at the bottom of what scrolls (the drawer, or the page on index.html). */
+.sh-sheet-bar { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-4);
+  margin-top: var(--sp-4); padding: var(--sp-2) 0; border-top: 1px solid var(--border); background: var(--surface); }
+/* In the drawer (a flex column, ct-shell.css) the sheet fills its height and its entries take the space left, so a
+   short sheet's footer sits at the drawer's bottom too, not under the last entry. */
+.sh-drawer > .sh-sheet { flex: 1 0 auto; display: flex; flex-direction: column; }
+.sh-drawer > .sh-sheet > .sh-sheet-split { flex-grow: 1; }
+.sh-sheet-said { font-size: var(--fs-sm); color: var(--muted); }
 .sh-sheet-field { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); color: var(--muted); }
 .sh-sheet-field .sh-search, .sh-sheet-field .sh-sort { color: var(--text); padding: var(--sp-1) var(--sp-2); }
 .sh-files { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); }
