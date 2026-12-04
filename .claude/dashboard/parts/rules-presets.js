@@ -773,7 +773,7 @@
       if (e.was) { const n = changed(); count.textContent = n ? `${plural(n, 'rule', 'rules')} changed` : 'No rules changed'; }
     };
     saves.push(button(e.id ? `Save as version ${e.version + 1}` : 'Save', 'btn-primary', 'preset-save', e.id ? `Save the preset as version ${e.version + 1}` : 'Save the preset', () => save(false)));
-    if (e.id) saves.push(button('Save as a new preset', '', 'preset-save-copy', 'Save as a new preset', () => save(true)));
+    if (e.id) saves.push(button('Save as new preset', '', 'preset-save-copy', 'Save as new preset', () => save(true)));
     acts.append(...(e.was ? [count] : []), ...saves, hint);
     P.mark();
     acts.append(button('Discard changes', 'btn-quiet', 'preset-discard', 'Discard the changes and close the editor', () => { P.edit = null; P.skipped = null; draw(); }));

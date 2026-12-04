@@ -1276,7 +1276,8 @@ the input price. A price shows up to 4 decimal places.
 (Input, Output, Cache read and Cache write, each "$ per 1M"). **Save** saves the changes and **Cancel** drops them. A
 price set here has **Reset to built-in**, which puts back the built-in price. When two seats have one model, a change
 shows in both tiles at once. Your price wins over the built-in price for every prompt size, in step costs and in the cost of
-the day. Fast mode then costs twice your price, until you give it a price of its own with **Edit :fast**.
+the day. Fast mode then costs twice your price, until you give it a price of its own with **Edit :fast** and
+**Save :fast**.
 **Reset :fast** takes that price off: fast mode costs twice your price again, or the built-in price when the model
 has no price of yours. The button shows that price. A step priced from your price says "priced from your
 override" on its cost line. A step whose tokens could not be read in full can get an estimate
@@ -1287,7 +1288,7 @@ estimate, because its model has no price or no step of its kind with an exact pr
 days, has no price.
 
 **+ Add model** adds a model that the Board does not know: its ID as sessions report it, a display name, a provider,
-and its prices. "Same price as…" copies the prices of a known model. An added model is priced like a built-in one, has
+and its prices. "Same price as…" copies the prices of a known model. **Save model** saves it. An added model is priced like a built-in one, has
 an "added" mark when its line is open, and has **Remove**.
 
 Other IDs (aliases) are for a model that comes back under another ID, for example through a proxy or another
@@ -1491,7 +1492,7 @@ applies all of that preset to that project, as **Apply** does, with its own **Un
 The editor opens on the right, in place of the preset that you picked, and shows the rules under the same 7 groups. In the editor, each rule shows its name and what it does, as on the Rules tab, with its own control and an **In preset** box. A line under the name shows the preset that it is
 a copy of, its version and the projects that use it. When you edit your preset, the title is "Edit preset: <name>",
 and a count shows how many rules you changed. **Save as version N** saves your changes as the next version. **Save** saves a new
-preset, and **Save as a new preset** saves a copy of yours. **Discard changes** closes the editor and saves nothing.
+preset, and **Save as new preset** saves a copy of yours. **Discard changes** closes the editor and saves nothing.
 When **Release suite runs on** is a Linux box over ssh, the save buttons stay off until you type an **ssh target** and
 a folder in **Folder there**. **Namespace Devbox** starts from the devbox of this project, with the **Size** and **Use**
 menus of the Rules tab. When this project has no devbox, it starts as a new box of the default size, and the save gives

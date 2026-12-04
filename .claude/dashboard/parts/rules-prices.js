@@ -280,7 +280,7 @@
     if (m.endsWith(':fast')) box.append(h('span', 'board-label', 'Fast mode price'));
     if (!ed.ratesOnly) box.append(...editNames(P, m, ed));
     PRICE_KEYS.forEach(([k, t]) => box.append(priceMoney(`price-${k}`, t, ed[k], (v) => { ed[k] = v; }, k === 'cacheWrite' ? '1.25 × input' : '0')));
-    box.append(button('Save', 'btn-primary', 'price-save', `Save ${m}`, () => editSave(P, m, e, ed)),
+    box.append(button(m.endsWith(':fast') ? 'Save :fast' : 'Save', 'btn-primary', 'price-save', `Save ${m}`, () => editSave(P, m, e, ed)),
       button('Cancel', 'btn-quiet', 'price-cancel', `Close ${m} with nothing saved`, () => { S.priceEdit = null; draw(); }));
     if (priced(e) && b) box.append(resetButton(P, m, b));
     return box;
@@ -575,7 +575,7 @@
     form.append(h('strong', null, 'Add model'), priceField('price-add-model', 'Model ID, as sessions report it', f.model, (v) => { f.model = v; }, 'Model ID, as sessions report it'),
       priceField('price-add-name', 'Display name', f.name, (v) => { f.name = v; }, 'Display name'), prov,
       ...PRICE_KEYS.map(([k, t]) => priceMoney(`price-add-${k}`, t, f[k], (v) => { f[k] = v; }, k === 'cacheWrite' ? '1.25 × input' : '0')), same,
-      button('Save', 'btn-quiet', 'price-add-save', 'Save this model in the pack', () => addSave(P, f)),
+      button('Save model', 'btn-quiet', 'price-add-save', 'Save this model in the pack', () => addSave(P, f)),
       button('Cancel', 'btn-quiet', 'price-add-cancel', 'Close Add model with nothing saved', () => { S.priceAdd = null; draw(); }));
     return form;
   }
