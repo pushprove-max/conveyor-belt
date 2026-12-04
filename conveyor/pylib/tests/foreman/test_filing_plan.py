@@ -68,6 +68,23 @@ class Yes(unittest.TestCase):
                     typed("Let’s drop plan.md")):
             self.assertTrue(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
 
+    def test_a_name_quoted_inside_another_quoted_name_is_no_yes(self):
+        # Bug caught: a backtick run was split (``draft `plan.md` notes.md`` read as `` then `plan.md`), and a quoted
+        # span that was the name was a yes before an unpaired quote mark left in the text («, ») was checked, so a yes
+        # to drop the other file "draft `plan.md` notes.md" dropped plan.md.
+        for row in (ask("Drop ``draft `plan.md` notes.md``?"), ask("Drop «draft `plan.md` notes.md»?"),
+                    typed("Please drop ``draft `plan.md` notes.md``"), typed('Please drop «draft "plan.md" notes.md»'),
+                    ask("Drop ```plan.md`?"), ask("Drop `plan.md```?"), ask("Drop `plan.md` and «draft.md?")):
+            self.assertFalse(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
+        # Bug caught: a backslash-escaped quote (\" or \') was read as a closing quote, so in
+        # "draft \" `plan.md` \" notes.md" the inner `plan.md` named the file and no quote mark was left over.
+        for row in (ask('Drop "draft \\" `plan.md` \\" notes.md"?'), ask("Drop 'draft \\' `plan.md` \\' notes.md'?"),
+                    typed('Please drop "draft \\" plan.md \\" notes.md"'), ask("Drop plan.md\\?")):
+            self.assertFalse(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
+        # A backtick run round the name alone, or round a span that holds one backtick, still pairs as before.
+        for row in (ask("Drop ```plan.md```?"), ask("Drop `plan.md` and ``a`b``?")):
+            self.assertTrue(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
+
 
 if __name__ == "__main__":
     unittest.main()

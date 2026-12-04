@@ -75,13 +75,15 @@ DROPPED = "plan-drop: %s is dropped in this session by the owner's yes (%s, %s):
 # beside it (other-plan.md, old/plan.md, plan.md.bak, plan.md@example.com, plan.md!draft) makes it part of another name.
 NAME_BEFORE = r"(?:(?<=\A)|(?<=[\s(\[]))"
 NAME_AFTER = r"(?=[.,;:!?)\]]*(?:\s|\Z))"
-# QUOTED: a span in a run of backticks (`x` or ``x``), straight or curly double quotes, or straight or curly single
-# quotes (a single quote that is not an apostrophe: no letter or digit outside it). A quoted span names a file only
-# when all of it, inside its quotes (QUOTE_PAIRS, nested ones too), is the file name: a quoted `plan.md draft.md` is
-# one other name, so plan.md in it is no name on its own. QUOTE_MARK: every quote mark; one left once the spans are
-# out (an unpaired quote, or a quote of a shape QUOTED does not read) refuses every bare name in the text, as it may
-# open a quoted name the bare name is part of. An apostrophe between two letters or digits (let's, it’s) is none.
-QUOTED = re.compile(r"(`+)[^`]*?\1|\"[^\"]*\"|“[^“”]*”|(?<!\w)'[^']*'(?!\w)|(?<!\w)‘[^‘’]*’(?!\w)")
+# QUOTED: a span in a run of backticks (`x` or ``x``: a whole run, closed by the next whole run of the same length, so
+# ``a `b` c`` is one span), straight or curly double quotes, or straight or curly single quotes (a single quote that
+# is not an apostrophe: no letter or digit outside it). A quoted span names a file only when all of it, inside its
+# quotes (QUOTE_PAIRS, nested ones too), is the file name: a quoted `plan.md draft.md` is one other name, so plan.md
+# in it is no name on its own. QUOTE_MARK: every quote mark; one left once the spans are out (an unpaired quote, or a
+# quote of a shape QUOTED does not read) refuses every name in the text, bare or quoted, as it may open a quoted name
+# the name is part of. An apostrophe between two letters or digits (let's, it’s) is none.
+QUOTED = re.compile(r"(?<!`)(`+)(?!`)(?s:.*?)(?<!`)\1(?!`)|\"[^\"]*\"|“[^“”]*”|(?<!\w)'[^']*'(?!\w)"
+                    r"|(?<!\w)‘[^‘’]*’(?!\w)")
 QUOTE_PAIRS = {"`": "`", '"': '"', "'": "'", "“": "”", "‘": "’"}
 QUOTE_MARK = re.compile(r"(?!(?<=\w)['’](?=\w))[`\"'“”„‟‘’‚‛«»‹›「」『』〝〞〟＂＇｀´]")
 NOYES = ('plan-drop: refused, nothing changed: %s holds no row of session %s logged after %s (when this session first '
@@ -374,22 +376,26 @@ def gate(f, hi):
 def _names(text, name):
     """Whether the text names the file name on its own (NAME_BEFORE, NAME_AFTER): not as part of another name
     (other-plan.md or old/plan.md for plan.md), quoted or not (QUOTED: `plan.md draft.md` for plan.md)."""
-    bare = []
+    # A backslash may escape a quote mark (\" or \`), which QUOTED would read as a span's end: a shape it does not
+    # read, so the text names no file.
+    if "\\" in text:
+        return False
+    bare, hit = [], False
     for m in QUOTED.finditer(text):
         inner = m.group()
         while len(inner) >= 2 and QUOTE_PAIRS.get(inner[0]) == inner[-1]:
             inner = inner[1:-1]
-        if (inner == name and re.search(NAME_BEFORE + r"\Z", text[:m.start()]) is not None
-                and re.match(NAME_AFTER, text[m.end():]) is not None):
-            return True
+        hit = hit or (inner == name and re.search(NAME_BEFORE + r"\Z", text[:m.start()]) is not None
+                      and re.match(NAME_AFTER, text[m.end():]) is not None)
         # A quoted span is a name of its own: a mark in its place that is no boundary keeps a name glued to the
         # span (`draft`plan.md) from standing alone.
         bare.append((m.start(), m.end()))
     for s, e in reversed(bare):
         text = text[:s] + "\x00" + text[e:]
+    # A quote mark left (an unpaired «) may open a quoted name that a span which is the name is only part of.
     if QUOTE_MARK.search(text):
         return False
-    return re.search(NAME_BEFORE + re.escape(name) + NAME_AFTER, text) is not None
+    return hit or re.search(NAME_BEFORE + re.escape(name) + NAME_AFTER, text) is not None
 
 
 def yes(row, sid, name, after):

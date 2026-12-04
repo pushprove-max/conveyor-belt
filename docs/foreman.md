@@ -548,11 +548,12 @@ Foreman's own session, logged after the session first opened the plan:
 
 The file name counts only when it stands alone: a space, an opening bracket, or the start of the text comes before
 it. After it come only closing marks, such as `.`, `?` or `)`, and then a space or the end of the text. In quotes or
-backticks, straight or curly, the file name counts only when it is all the text between them. When the text holds a
-quote mark that does not close, or a kind of quote other than these, the file name counts only in quotes. An
-apostrophe inside a word, as in `let's`, is not a quote mark. Thus `Please drop plan.md.` and `drop "plan.md"` name
-`plan.md`, but `old/plan.md`, `plan.md.bak`, `other-plan.md`, `drop "plan.md draft.md"` and
-`drop “draft plan.md notes.md”` do not.
+backticks, straight or curly, the file name counts only when it is all the text between them. A run of backticks
+closes only at the next run of the same length, so a single-backtick name inside a double-backtick one does not count.
+When the text holds a quote mark that does not close, a kind of quote other than these, or a backslash, the file name
+does not count. An apostrophe inside a word, as in `let's`, is not a quote mark. Thus `Please drop plan.md.` and `drop "plan.md"` name
+`plan.md`, but `old/plan.md`, `plan.md.bak`, `other-plan.md`, `drop "plan.md draft.md"`,
+`drop “draft plan.md notes.md”` and `drop «draft "plan.md" notes.md»` do not.
 
 Without such a row, `plan-drop` refuses, says what it looked for and changes nothing. After a later `plan-drop` run of
 the plan's path that ended with exit 0, the hook counts the plan as done, and feature filings go through again. That
