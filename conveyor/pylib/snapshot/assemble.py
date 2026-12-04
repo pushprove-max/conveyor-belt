@@ -28,8 +28,8 @@ from . import (
     healthrun,
     hostcli,
     issues,
+    linesum,
     livefiles,
-    metrics,
     parts,
     procs,
     queued,
@@ -173,10 +173,11 @@ def pickall(f, c, iss, k):
              "fu": f.text("labels.followup"), "prio": f.get("labels.priorities"), "area": f.text("labels.areaPrefix"),
              "np": f.get("labels.nonProductAreas"), "nobenefit": f.nobenefit, "built": f.text("labels.built"),
              "now": f.clock(), "guarded": guarded(f, c, iss, k.cards + k.retried), "shuts": [f.shut, f.ownshut, f.engshut]}
-        cs = records.loads((k.ended or "").split("\n")) + landedtsv(f) + healthrun.rec(k.cards)
+        rec, old = linesum.health(f, k)
+        cs = records.loads((k.ended or "").split("\n")) + landedtsv(f) + rec
         o["off"] = parts.offlanded(f, [x["sha"] for x in cs if isinstance(x, dict) and x.get("issue") == 0
                                        and x.get("step") == "landed" and isinstance(x.get("sha"), str)])
-        return upnext(iss, cs, healthrun.rec(k.retried), o)
+        return upnext(iss, cs, old, o)
     except (PackError, JqError, TypeError, AttributeError, OSError):
         return None
 
@@ -340,7 +341,7 @@ def inputs(f, err):
         print(f"conveyor pack: {f.pack}: the tunables sample and closeWait do not read", file=err)
         return None
     procs.snaphook(f, "cardruns")
-    cs, waits = metrics.cardruns(pc, ht, k.samples, every, yes)
+    cs, waits = linesum.runs(f, pc, ht, k.samples, every, yes)
     return ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tacards(f),
             "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,
             "shuts": [f.shut, f.ownshut, f.engshut], "bwhy": f.bwhy, "fu": fu, "builtl": builtl, "yes": yes, "lintyes": lintyes,

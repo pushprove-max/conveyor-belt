@@ -334,6 +334,7 @@
 {"area": "snapshot", "file": "conveyor/pylib/snapshot/hostcli.py"}
 {"area": "snapshot", "file": "conveyor/pylib/snapshot/issues.py"}
 {"area": "snapshot", "file": "conveyor/pylib/snapshot/jqv.py"}
+{"area": "snapshot", "file": "conveyor/pylib/snapshot/linesum.py"}
 {"area": "snapshot", "file": "conveyor/pylib/snapshot/livefiles.py"}
 {"area": "snapshot", "file": "conveyor/pylib/snapshot/metrics.py"}
 {"area": "snapshot", "file": "conveyor/pylib/snapshot/onmain.py"}

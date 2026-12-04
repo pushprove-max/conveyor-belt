@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A card's measurements and a window's totals (jq/metrics.jq: cardm, totals, blockedspend, splitoutcome and their
 helpers), and each card with its metrics and the sums of its issue's runs, with the stretches waiting on the owner (CARDRUNS, lib/snapshot.sh,
-which pylib/cardruns.py runs through jq for the shell). Each function has the name of the jq it stands for."""
+kept by issue between builds: linesum.runs()). Each function has the name of the jq it stands for."""
 import bisect
 import math
 
@@ -328,6 +328,13 @@ def sums(c, r):
 def cardruns(cs, now, smp, every, yes):
     """CARDRUNS: (each card with its metrics and its runs' sums, the stretches waiting on the owner: those of a blocked
     card to its issue's next pick, then those of a card blocked before its issue closed)."""
+    each = cardruns_each(cs, now, smp, every, yes)
+    return [c for c, _, _ in each], [w for _, w1, _ in each for w in w1] + [w for _, _, w2 in each for w in w2]
+
+
+def cardruns_each(cs, now, smp, every, yes):
+    """cardruns() card by card: (the card, its waits to its issue's next pick, its waits to its issue's close). A
+    card's figures read only the cards of its issue (linesum.runs() makes them again by issue)."""
     blocks = []
     for c in cs:
         if g(c, "x", "blockedAt") is not None:
@@ -338,10 +345,11 @@ def cardruns(cs, now, smp, every, yes):
     sm = Samples(smp, every)
     al = [{**c, "metrics": cardm(c, now, blocks, sm, yes)} for c in cs]
     ro = runsof(al)
-    out, w1, w2 = [], [], []
+    out = []
     for c in al:
         c = sums(c, ro.get(c.get("card")) or [c])
-        out.append(c)
+        w1, w2 = [], []
+        out.append((c, w1, w2))
         if c.get("step") == "blocked":
             e = fromdate(g(c, "x", "endAt"))
             nx = jmin([p["at"] for p in picks if p["issue"] == c.get("issue") and p["card"] != c.get("card") and p["at"] >= e])
@@ -353,7 +361,7 @@ def cardruns(cs, now, smp, every, yes):
                 w1.append({"from": e, "to": now})
         if g(c, "x", "blockedAt") is not None:
             w2.append({"from": fromdate(c["x"]["blockedAt"]), "to": fromdate(c["x"]["endAt"])})
-    return out, w1 + w2
+    return out
 
 
 def tok(s):

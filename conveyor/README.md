@@ -3377,7 +3377,7 @@ in `tables.py`), the daemon that serves the calls of the state database, of the 
 `state.py --daemon`), the views of the card records that the dollar limits, the card rows (`conveyor.sh cards`, the
 snapshot) and `conveyor.sh health` read (`views.py`, with the card rows in `rowsview.py`; a card line with a field of
 the wrong type stops the view, which names the line and the field), the typed schemas of the card records and the control record (`schema.py`, and
-`controlrecord.py` for the control record, read by `jsontype.py`), the stream of `conveyor.sh watch` (`watch.py`), the card figures of the snapshot
+`controlrecord.py` for the control record, read by `jsontype.py`), the stream of `conveyor.sh watch` (`watch.py`), how the views read a time and a number as jq does
 (`cardruns.py`), the fast resolver's conflict text (`fastfit.py`), the copy of main's test files that follows no
 link (`nofollow.py`) and the core actions of the control record (the package `control/`: `control pause`, `resume`,
 `stop`, `cap`, `guard`, `hold`, `release`, `now`, `order`, `unpin` and `rules`, the seat and account actions

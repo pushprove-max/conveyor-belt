@@ -27,6 +27,7 @@ from .jqv import (
     test,
     todate,
 )
+from .linesum import testlines
 from .metrics import med as median
 from .metrics import r3
 from .parts import git
@@ -42,7 +43,6 @@ from .testhist import (
     optimize,
     startlines,
     strs,
-    testlines,
     testruns,
 )
 from .testmap import mapboard, testacts
@@ -210,7 +210,7 @@ class Part:
         self.tj = [{"file": x.get("file"), "end": x.get("end"), "waits": x.get("waits")} for x in stream(globbed(acts, ".json"))
                    if x.get("action") == "judge" and x.get("state") == "done" and isinstance(x.get("file"), str) and isinstance(x.get("waits"), list)]
         self.cs, self.hv, self.px = cases(f, self.tf), hollow(f, self.tf), proxy(f, self.tf) or {}
-        self.cr = sort_by(testlines(k), lambda x: x.get("time"))
+        self.cr = sort_by(testlines(f, k), lambda x: x.get("time"))
         self.ls = [x for x in self.cr if x.get("step") == "test"]
         self.lf = startlines(self.ls, st)
         self.ch = changed(f, self.cr, self.lf)

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the running summaries of the card records and the retried file that health and the Tests part read in place of every line (lib/records.sh linesum, HEALTHLINE, TESTLINE), and the cards priced at
-# the last snapshot (dashboard_limit.py cardlines), with their metrics, run sums and waits (cardruns.py).
+# Engine cases: the running summaries of the card records and the retried file that health and the Tests part read in place of every line (pylib/snapshot/linesum.py, which lib/records.sh linesum runs), and the cards priced at
+# the last snapshot (dashboard_limit.py cardlines). The card runs kept by issue (linesum.runs()) and the summaries' offsets are
+# tested in-process: pylib/tests/test_snapshot_linesum.py.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -27,7 +28,7 @@ snaplines_line() {
 # again, test times and clocks, a refused full run, a review's COVERED-BY line, a speed proof, a landed line with its
 # follow-ups and test edits, a failed push, a main-red card, a blocked one and issues that wait on each other (cycles).
 t_snaplinessame() {
-  local a b h s='a.test.sh' f m='del(.health.diskFreeKb, .health.cores, .health.ghRead, .testSlots, .snapshotAt, .snapshotAge)'
+  local a b h hs ts s='a.test.sh' f m='del(.health.diskFreeKb, .health.cores, .health.ghRead, .testSlots, .snapshotAt, .snapshotAge)'
   export TZ=UTC CONVEYOR_NOW=1794918000
   setup "$(jq -cs . <(issue 2 2026-11-01) <(issue 7 2026-11-01 | jq -c '.body = "Depends on: #8"') <(issue 8 2026-11-01 | jq -c '.body = "Depends on: #7"'))"
   f=$(jq -cn --arg s "$s" '{of: 1, files: [{file: $s, cases: [{line: "", name: "one"}]}], timeout: null}')
@@ -48,24 +49,32 @@ t_snaplinessame() {
     snaplines_line c2 2 test pass 10 '{"refused": "refused full run: too many files", "selected": {"files": 2, "filesOf": null, "cases": null, "casesOf": null}}'
     snaplines_line c3 0 picked ok 11 '{"mainRed": "abcdef0123456789", "title": "red"}'
     snaplines_line c3 0 blocked blocked 12 '{"reason": "build: failed"}'
+    snaplines_line c2 2 test pass 13 "$(jq -cn --arg s "$s" '{times: {($s): 0.5}}')"
+    snaplines_line c2 2 landed ok 14 '{"sha": "1123456789012345678901234567890123456789", "product": false}'
   } > "$ST/cards.jsonl"
   { snaplines_line c0 2 picked ok 00 '{"title": "two"}'; snaplines_line c0 2 blocked blocked 01 '{"reason": "brief: failed"}'; } > "$ST/retried.jsonl"
   a=$(loop snapshot --fresh) || fail "the first snapshot exited non-zero"
-  # The snapshot's summaries of its copy of the card records are kept apart (<kept>.copy: linesum(), lib/records.sh).
+  # The snapshot's summaries of its copy of the card records are kept apart from the shell readers' (<kept>.copy).
   [ -s "$ST/cards.jsonl.health.copy" ] && [ -s "$ST/cards.jsonl.tests.copy" ] && [ -s "$ST/retried.jsonl.health" ] && [ -s "$ST/retried.jsonl.tests" ] && [ -s "$ST/cards.jsonl.priced" ] && [ -s "$ST/cards.jsonl.cardruns" ] \
     || fail "the first snapshot kept no summary of the records: $(ls "$ST")"
-  # Lines appended since: c2 tested and landed, a new card, and c3 reviewed.
+  # 3 lines appended since: a new card and c3 reviewed. Bug: the second build's health and tests summaries left out
+  # the lines added since the first, or held other lines than a build from scratch makes.
   {
-    snaplines_line c2 2 test pass 13 "$(jq -cn --arg s "$s" '{times: {($s): 0.5}}')"
-    snaplines_line c2 2 landed ok 14 '{"sha": "1123456789012345678901234567890123456789", "product": false}'
     snaplines_line c4 4 picked ok 15 '{"title": "four"}'
     snaplines_line c4 4 worktree ok 16 '{"pid": 999999997, "started": "z"}'
     snaplines_line c3 0 review GO 17 '{"reason": "COVERED-BY: a.test.sh: the case", "model": "claude-opus-5-5", "usage": {"input": 1000000, "write": 0, "read": 0, "output": 0}}'
   } >> "$ST/cards.jsonl"
   a=$(loop snapshot --fresh) || fail "the snapshot from the summaries exited non-zero"
   [ "$(head -n 1 "$ST/cards.jsonl.health.copy" | cut -d' ' -f1)" = "$(wc -c < "$ST/cards.jsonl")" ] || fail "the health summary was not brought up to the records' end"
+  # Health keeps each line; the Tests part a picked and a review line, not a worktree line.
+  [ "$(tail -n 3 "$ST/cards.jsonl.health.copy" | jq -c '[.card, .step]' | paste -sd' ' -)" = '["c4","picked"] ["c4","worktree"] ["c3","review"]' ] \
+    && [ "$(tail -n 2 "$ST/cards.jsonl.tests.copy" | jq -c '[.card, .step]' | paste -sd' ' -)" = '["c4","picked"] ["c3","review"]' ] \
+    || fail "the second build's summaries do not end with the 3 lines added: $(tail -n 3 "$ST/cards.jsonl.health.copy" "$ST/cards.jsonl.tests.copy" | cut -c1-200)"
+  hs=$(tail -n +2 "$ST/cards.jsonl.health.copy") && ts=$(tail -n +2 "$ST/cards.jsonl.tests.copy") || fail "the summaries could not be read"
   rm -f "$ST"/*.jsonl.health "$ST"/*.jsonl.tests "$ST"/*.jsonl.rows "$ST"/*.jsonl.priced "$ST"/*.jsonl.cardruns "$ST"/*.jsonl.judged "$ST"/*.jsonl.*.copy
   b=$(loop snapshot --fresh) || fail "the snapshot read from scratch exited non-zero"
+  [ "$hs" = "$(tail -n +2 "$ST/cards.jsonl.health.copy")" ] && [ "$ts" = "$(tail -n +2 "$ST/cards.jsonl.tests.copy")" ] \
+    || fail "the summaries brought up to date differ from those a build from scratch makes: $(diff <(printf '%s\n' "$hs" "$ts") <(tail -q -n +2 "$ST/cards.jsonl.health.copy" "$ST/cards.jsonl.tests.copy") | head -n 10)"
   # What the fields the summaries keep give, as the lines say it (a summary that left one out would give it in both
   # snapshots alike): the dead worktree, the landed commit not pushed and the push that failed, the refused run, the
   # cycle, the main-red card's name and blocked reason, and of the test file its
@@ -83,45 +92,30 @@ t_snaplinessame() {
   [ "$(jq -c "$m" <<<"$a")" = "$(jq -c "$m" <<<"$b")" ] || fail "the snapshot from the summaries differs from the one read from scratch: $(diff <(jq -S "$m" <<<"$a") <(jq -S "$m" <<<"$b") | head -n 20)"
 }
 
-# Bug: a summary read on from its offset in a file `retry` rewrote (its lines moved out of the card records): past
-# the end of a shorter file, or, grown past the offset again, from the middle of a line, with the moved card's lines
-# kept. Each summary (health's, the Tests part's) is read again from the start, and the lines appended to a file
-# that was not rewritten are the only ones read. linesum() is called as health and testspart call it.
+# Bug: the shell's readers (`conveyor.sh health`, `history test`, the landed issues) kept a summary reader of their
+# own beside the snapshot's, in the files they share (retried.jsonl.health and .tests). linesum() now runs the
+# snapshot's (pylib/snapshot/linesum.py): health's filter as its form health, the Tests part's as its form tests, any
+# other as jq -cR. Each must give what the shell's filter makes of the whole file, after the file grew and after
+# `retry` rewrote it shorter (c1 moved out: read again from the start, c1 gone). Which bytes each call reads is tested
+# in-process (pylib/tests/test_snapshot_linesum.py).
 t_snaplinesshort() {
-  local D=$T/$CASE n
+  # shellcheck disable=SC2034 # read as ${!n} below
+  local D=$T/$CASE n LANDEDLINE='fromjson? | objects | select(.step == "landed") | .issue'
   mkdir -p "$D" || fail "the case's folder could not be made"
-  # Health's filter runs as the view health of pylib.views (pyview()), the others as jq -cR.
-  eval "$(sed -n '/^linesum() {/,/^}/p; /^PYMOD=/,/^import runpy/p; /^stdbrpc() {/,/^}/p; /^pyview() {/,/^}/p' "$SRC/lib/records.sh"; sed -n "/^HEALTHLINE='/,/'$/p" "$SRC/lib/views.sh"; sed -n "/^TESTLINE='/,/'$/p" "$SRC/lib/testfiles.sh")"
-  declare -F linesum pyview > /dev/null && [ -n "$HEALTHLINE" ] && [ -n "$TESTLINE" ] || fail "linesum, pyview or the filters were not found in the engine"
-  # shellcheck disable=SC2034 # read by the engine's pyview(), eval'd above: python3 on this folder, no daemon
-  local CODE=$SRC CONVEYOR_STDB_SOCK=''
-  # Each run of a filter: the lines it was given, in $D/read.
-  jq() { if [ "$1" = -cR ]; then tee "$D/read" | command jq "$@"; else command jq "$@"; fi; }
-  python3() { tee "$D/read" | command python3 "$@"; }
-  for n in HEALTHLINE TESTLINE; do
+  eval "$(sed -n '/^linesum() {/,/^}/p; /^PYMOD=/,/^import runpy/p' "$SRC/lib/records.sh"; sed -n "/^HEALTHLINE='/,/'$/p" "$SRC/lib/views.sh"; sed -n "/^TESTLINE='/,/'$/p" "$SRC/lib/testfiles.sh")"
+  declare -F linesum > /dev/null && [ -n "$HEALTHLINE" ] && [ -n "$TESTLINE" ] || fail "linesum or the filters were not found in the engine"
+  # shellcheck disable=SC2034 # read by the engine's linesum(), eval'd above: python3 on this folder
+  local CODE=$SRC
+  for n in HEALTHLINE TESTLINE LANDEDLINE; do
     { for c in 1 2 3; do snaplines_line "c$c" "$c" picked ok 0$c; snaplines_line "c$c" "$c" test pass 1$c '{"times": {"a.test.sh": 1}}'; done; } > "$D/rec"
     rm -f "$D/rec.sum"
-    linesum "$D/rec" "$D/rec.sum" "$D/out" "${!n}" || fail "$n: the first summary failed"
-    [ "$(wc -l < "$D/read")" = 6 ] || fail "$n: the first summary did not read the whole file"
-    # Appended to: only the new line is read.
-    snaplines_line c3 3 landed ok 20 >> "$D/rec"
-    linesum "$D/rec" "$D/rec.sum" "$D/out" "${!n}" || fail "$n: the summary of the grown file failed"
-    [ "$(wc -l < "$D/read")" = 1 ] || fail "$n: the summary of a grown file read $(wc -l < "$D/read") lines, not the one appended"
-    # Rewritten shorter (c1 moved out): read from the start, c1 gone.
-    grep -v '"card":"c1"' "$D/rec" > "$D/short" && mv "$D/short" "$D/rec"
-    linesum "$D/rec" "$D/rec.sum" "$D/out" "${!n}" || fail "$n: the summary of the shorter file failed"
-    [ "$(wc -l < "$D/read")" = 5 ] && ! grep -q '"c1"' "$D/out" || fail "$n: the summary of a file rewritten shorter was not read from the start: $(cat "$D/out")"
-    # Rewritten again (c2 moved out) and grown past the offset since: read from the start again.
-    grep -v '"card":"c2"' "$D/rec" > "$D/short" && mv "$D/short" "$D/rec"
-    for c in 4 5 6; do snaplines_line "c$c" "$c" test pass 3$c '{"times": {"a.test.sh": 2}}' >> "$D/rec"; done
-    [ "$(wc -c < "$D/rec")" -gt "$(head -n 1 "$D/rec.sum" | cut -d' ' -f1)" ] || fail "the fixture is wrong: the rewritten file is not longer than the summary's offset"
-    linesum "$D/rec" "$D/rec.sum" "$D/out" "${!n}" || fail "$n: the summary of the rewritten, grown file failed"
-    [ "$(wc -l < "$D/read")" = 6 ] && ! grep -q '"c2"' "$D/out" || fail "$n: the summary of a file rewritten and grown past its offset was not read from the start: $(cat "$D/out")"
-    # What it holds is what the filter makes of the whole file.
-    [ "$(cat "$D/out")" = "$(command jq -cR "${!n}" "$D/rec")" ] && [ "$(tail -n +2 "$D/rec.sum")" = "$(cat "$D/out")" ] \
-      || fail "$n: the summary differs from the filter's reading of the whole file"
+    linesum "$D/rec" "$D/rec.sum" "$D/out" "${!n}" && snaplines_line c3 3 landed ok 20 >> "$D/rec" && linesum "$D/rec" "$D/rec.sum" "$D/out" "${!n}" \
+      || fail "$n: the summary of the file, then of the file grown, failed"
+    [ "$(jq -cS . "$D/out")" = "$(jq -cR "${!n}" "$D/rec" | jq -cS .)" ] || fail "$n: the summary of the grown file differs from the filter's reading of it: $(cat "$D/out")"
+    grep -v '"card":"c1"' "$D/rec" > "$D/short" && mv "$D/short" "$D/rec" && linesum "$D/rec" "$D/rec.sum" "$D/out" "${!n}" || fail "$n: the summary of the shorter file failed"
+    [ "$(jq -cS . "$D/out")" = "$(jq -cR "${!n}" "$D/rec" | jq -cS .)" ] && ! grep -q '"c1"' "$D/out" \
+      || fail "$n: the summary of a file rewritten shorter differs from the filter's reading of it: $(cat "$D/out")"
   done
-  unset -f jq python3
 }
 
 # Bug: the snapshot priced every card of the history again on each run (dashboard_limit.py cards), and grew with the
@@ -165,63 +159,4 @@ open(p, "wb").write(head.split()[0] + b" " + hashlib.sha256(body).hexdigest().en
   # A body that is not the one its first line names: not used.
   snaplines_price '{}' > /dev/null && snaplines_tamper && printf 'x' >> "$D/kept" && snaplines_price '{}' > /dev/null && [ "$(jq -c '.[0].usd != 99' "$D/priced")" = true ] \
     || fail "a summary whose body is not the one it names was used: $(jq -c 'map(.usd)' "$D/priced")"
-}
-
-# Bug: the snapshot's final assembly made every card's metrics (cardm), its runs' sums (runSteps) and its waits again
-# on each run, and grew with the card count. cardruns.py makes again only the issues whose figures can have changed:
-# their cards' lines, now (a card still blocked waits to now) or the samples in a card's queue time. Each result is
-# what CARDRUNS gives run on every card; a kept card set by hand to "kept" shows which cards were not made again.
-t_snaplinesruns() {
-  local D=$T/$CASE CARDRUNS
-  mkdir -p "$D" || fail "the case's folder could not be made"
-  eval "$(sed -n "/^CARDRUNS='/,/'$/p" "$SRC/lib/snapshot.sh")"
-  [ -n "$CARDRUNS" ] && printf '%s\n%s\n' "$(cat "$SRC/jq/metrics.jq")" "$CARDRUNS" > "$D/p.jq" || fail "CARDRUNS was not found in the engine"
-  # <card> <issue> <picked minute> <end minute> [x extra]: a landed card as the snapshot's priced cards hold it.
-  snaplines_runcard() {
-    jq -cn --arg c "$1" --argjson i "$2" --arg p "2026-11-17T10:$3:00Z" --arg e "2026-11-17T10:$4:00Z" --argjson x "${5:-{\}}" \
-      '{card: $c, issue: $i, step: "landed", startedAt: $p, usd: 1, reviews: [], reason: "build: failed", steps: [{step: "build", time: $p, result: "ok", usd: 1}],
-        x: ({endAt: $e, log: [{step: "picked", time: $p}], tokens: {claude: 1, codex: 0}, followups: []} * $x)}'
-  }
-  snaplines_runs() { PYTHONPATH="$SRC" python3 -S -m pylib.cardruns "$D/cards" "$D/kept" "$D/out" "$D/p.jq" "$D/smp" "$1" 60 'Needs your yes'; }
-  # What CARDRUNS gives run on every card, in the form cardruns.py writes.
-  snaplines_whole() {
-    jq -cs --argjson now "$1" --argjson every 60 --arg yes 'Needs your yes' --slurpfile smp "$D/smp" -f "$D/p.jq" "$D/cards" \
-      | jq -cs '[range(0; length; 3) as $i | .[$i]], [range(1; length; 3) as $i | .[$i][]] + [range(2; length; 3) as $i | .[$i][]]'
-  }
-  # The cards not made again: each kept card's metrics set to "kept", the summary's first line made right for its body.
-  snaplines_keep() {
-    python3 -c 'import hashlib, json, sys
-p = sys.argv[1]; head, body = open(p, "rb").read().split(b"\n", 1)
-def one(l):
-    f = l.split(b"\t"); c = json.loads(f[1]); c["metrics"] = "kept"; f[1] = json.dumps(c, separators=(",", ":")).encode()
-    return b"\t".join(f)
-body = b"".join(one(l) + b"\n" for l in body.split(b"\n")[:-1])
-open(p, "wb").write(head.split()[0] + b" " + hashlib.sha256(body).hexdigest().encode() + b"\n" + body)' "$D/kept"
-  }
-  snaplines_made() { jq -c '[.[] | select(.metrics != "kept") | .card]' < <(head -n 1 "$D/out"); }
-  # a0 and a are two runs of issue 1 (a0 blocked, retried); b is blocked, waiting to now; c's queue time, 10:15 to
-  # its pick at 10:20, holds a full sample.
-  {
-    snaplines_runcard a0 1 40 45 '{"retried": true, "retriedAt": "2026-11-17T10:50:00Z"}' | jq -c '.step = "blocked" | .startedAt = "2026-11-17T09:40:00Z" | .x.endAt = "2026-11-17T09:45:00Z"'
-    snaplines_runcard a 1 00 05
-    snaplines_runcard b 2 10 12 | jq -c '.step = "blocked"'
-    snaplines_runcard c 3 20 25 '{"log": [{"step": "picked", "time": "2026-11-17T10:20:00Z", "created": "2026-11-17T10:15:00Z"}]}'
-  } > "$D/cards" || fail "the fixture's cards could not be made"
-  echo '{"time": "2026-11-17T10:16:00Z", "slots": 1, "cap": 1}' > "$D/smp"
-  snaplines_runs 1794913200 && [ "$(jq -c . "$D/out")" = "$(snaplines_whole 1794913200)" ] \
-    || fail "the first call differs from CARDRUNS run on every card: $(diff <(jq -c . "$D/out") <(snaplines_whole 1794913200) | head -n 5)"
-  [ "$(jq -c '[.[] | [.card, .metrics.runs]]' < <(head -n 1 "$D/out"))" = '[["a0",1],["a",2],["b",1],["c",1]]' ] && [ "$(sed -n 2p "$D/out" | jq length)" = 2 ] \
-    || fail "the fixture does not hold two runs of issue 1 and two waits: $(cat "$D/out")"
-  # From the summary, at a later now: the same as from scratch.
-  snaplines_runs 1794916800 && [ "$(jq -c . "$D/out")" = "$(snaplines_whole 1794916800)" ] \
-    || fail "a call from the summary differs from CARDRUNS run on every card: $(diff <(jq -c . "$D/out") <(snaplines_whole 1794916800) | head -n 5)"
-  snaplines_keep && snaplines_runs 1794916800 && [ "$(snaplines_made)" = '[]' ] || fail "cards that did not change were made again: $(snaplines_made)"
-  snaplines_keep && snaplines_runs 1794920400 && [ "$(snaplines_made)" = '["b"]' ] || fail "a new now made other than the blocked card again: $(snaplines_made)"
-  snaplines_keep && echo '{"time": "2026-11-17T10:17:00Z", "slots": 1, "cap": 1}' >> "$D/smp" && echo '{"time": "2026-11-17T11:00:00Z", "slots": 1, "cap": 1}' >> "$D/smp" \
-    && snaplines_runs 1794920400 && [ "$(snaplines_made)" = '["c"]' ] || fail "a sample in c's queue time made other than c again: $(snaplines_made)"
-  snaplines_keep && sed -i '/"card":"a",/s/"usd":1,/"usd":2,/' "$D/cards" \
-    && snaplines_runs 1794920400 && [ "$(snaplines_made)" = '["a0","a"]' ] || fail "a changed card made other than its issue's cards again: $(snaplines_made)"
-  # A card name in two issues: every card is made again, as one issue.
-  snaplines_keep && snaplines_runcard c 4 30 35 >> "$D/cards" && snaplines_runs 1794920400 && [ "$(snaplines_made)" = '["a0","a","b","c","c"]' ] \
-    && [ "$(jq -c . "$D/out")" = "$(snaplines_whole 1794920400)" ] || fail "a card name in two issues was not made again whole: $(snaplines_made)"
 }

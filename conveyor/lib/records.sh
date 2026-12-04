@@ -298,39 +298,19 @@ outsideruled() { # <card> <issue>
 judgeruled() { # <the review's fields>
   jq -e '.judge | objects | ((.declined // []) + (.outside // []) + [(.selfheals // [])[] | select(.outside == true)]) | length > 0' <<<"$1" >/dev/null 2>&1
 }
-# What a reader needs of each line of a records file of whole lines (a copy: READ, READ_OLD, or what recs or olds
-# gave), written to <to>: the output of <filter> (jq -R: it is given each line's text) for each line, in the file's
-# order, from a running summary of the file kept beside the history (<kept>), as snaprows keeps the rows: a line
-# `<offset> <sum> <key>` (offset: how many of the file's bytes the summary has read; sum: their cksum; key: the filter,
-# quoted to one line), then the filter's lines. Only the lines past the offset are read. The summary is made anew from
-# the whole file when it is missing, has another key, or its bytes are no longer the file's first bytes: `retry`
-# rewrote the file, shorter, or grown past the offset again since. Health, the Tests part and the slow-test list read
-# every line of the records whole on each snapshot, and grew with the history. A file not grown since costs two
-# programs (cksum and cat), and an empty file none (its output is empty; the summary is left as it is): the snapshot
-# is read again and again (t_snapexec counts its programs). The snapshot's copy of the card records (READ, with its
-# lineage and size in READG: snapcopy(), lib/snapshot.sh) is not read to sum it: its first bytes are the summary's
-# while the lineage, kept in place of the sum, is the same, and only the bytes up to that size are read. That summary
-# is kept in <kept>.copy, apart from the one of a reader of the records with no lineage (`conveyor.sh health`, `history
-# test`): each wrote over the other's, and the snapshot after such a reader read the whole copy again.
+# What a reader needs of each line of a records file of whole lines (READ, READ_OLD, or what recs or olds gave),
+# written to <to>: the output of <filter> for each line, in the file's order, from a running summary of the file kept
+# beside the history (<kept>): only the lines added since the last call are parsed. Health, the Tests part and the
+# slow-test list read every line of the records whole on each call, and grew with the history. The summary's reader
+# is the snapshot's (pylib/snapshot/linesum.py, which says its format), so the two keep one format in the files they
+# share (retried.jsonl.health and retried.jsonl.tests): health's filter (HEALTHLINE, lib/views.sh) is its form health
+# (the view health of pylib.views), the Tests part's (TESTLINE, lib/testfiles.sh) its form tests, any other filter is
+# run as jq -cR.
 linesum() { # <records file> <kept> <to> <filter>
-  local k r cs size h o s n=0 g=''
-  if [ -f "$1" ] && [ ! -s "$1" ]; then : > "$3"; return; fi
-  printf -v k '%q' "$4"
-  [ -z "${READG:-}" ] || [ "$1" != "$READ" ] || g=${READG% *} size=${READG#* }
-  if [[ $g == g* ]]; then cs=$g; set -- "$1" "$2.copy" "$3" "$4"; else g=''; r=$(cksum < "$1") && cs=${r%% *} size=${r##* }; fi
-  [[ $size =~ ^[0-9]+$ ]] || return 1
-  # One open of the summary, its line and the rest read from it: a reader running beside this one may put a newer
-  # summary in its place meanwhile.
-  { read -r o s h && [ "$h" = "$k" ] && [[ $o =~ ^[0-9]+$ ]] && [ "$o" -le "$size" ] \
-      && if [ -n "$g" ] || [ "$o" = "$size" ]; then [ "$s" = "$cs" ]; else [ "$(head -c "$o" "$1" | cksum)" = "$s $o" ]; fi \
-      && cat > "$3" && n=$o; } 2>/dev/null < "$2"
-  [ "$n" -gt 0 ] || : > "$3" || return 1
-  [ "$n" -lt "$size" ] || return 0
-  # Only the bytes cksum summed: a line appended since is read at the next call (head stops tail early then, so tail
-  # is no part of the pipe pipefail reads). Health's filter (HEALTHLINE, lib/views.sh) is the view health of
-  # pylib.views (pyview()).
-  head -c $((size - n)) < <(tail -c +$((n + 1)) "$1") | if [ "$4" = "${HEALTHLINE:-}" ]; then pyview health; else jq -cR "$4"; fi >> "$3" || return 1
-  { printf '%s %s %s\n' "$size" "$cs" "$k" && cat "$3"; } > "$2.$$" 2>/dev/null && mv -f "$2.$$" "$2" || rm -f "$2.$$"
+  local form=(jq "$4")
+  [ "$4" != "${HEALTHLINE:-}" ] || form=(health); [ "$4" != "${TESTLINE:-}" ] || form=(tests)
+  [ -d "${CODE:-}" ] || CODE=$HERE
+  PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.snapshot.linesum "$1" "$2" "$3" "${form[@]}"
 }
 # A card's line written that is not a start line holds the waits noted for it (line()): the notes go, so no later line
 # counts them again, whether record() or another writer of a line() (a batch's landed lines, a closed line) wrote it.

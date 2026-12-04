@@ -6,8 +6,7 @@ before, lib/prompts.sh), then the plan of Record test times (timesadd(), timespl
 import os
 import re
 
-from .. import views
-from . import health, healthin, hostcli, procs, stuck
+from . import health, healthin, hostcli, linesum, procs, stuck
 from .cards import landed, needs, ups
 from .facts import PackError, readjson, readtext, writeatomic
 from .jqv import fromdate_or, isnum, todate
@@ -15,10 +14,6 @@ from .timesplan import timesadd
 
 SECTION = re.compile(r"^##[ \t\r\n\f\v]+What customers or staff will see[ \t\r\n\f\v]*:?[ \t\r\n\f\v]*$", re.IGNORECASE)
 ENDS = re.compile(r"^#{1,2}[ \t\r\n\f\v]|^Visible change approved:")
-
-
-def rec(lines):
-    return views.health(views.records("".join(x + "\n" for x in lines).encode("utf-8")))
 
 
 def section(body):
@@ -281,7 +276,7 @@ def tunables(f):
 
 def health_(f, k, c, issues, host, files, pool):
     """health: the record. files: the cards folder's {live, proof, testout}; k the copy; host the hostcli.Host."""
-    r, old = rec(k.cards), rec(k.retried)
+    r, old = linesum.health(f, k)
     wt = opens(r)
     gone = [x for x, p, t in wt if not procs.alive(p, t)]
     cyc = bf = None

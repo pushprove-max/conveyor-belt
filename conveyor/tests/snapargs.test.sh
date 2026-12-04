@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the snapshot's jq programs (lib/snapshot.sh snapshot()) go to jq as files, never as one argument.
+# Engine cases: the snapshot's jq programs (snapprint(), commands/snapshot.sh) go to jq as files, never as one argument.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -9,27 +9,37 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# Bug (#2609): the snapshot's last jq call passed its whole program as one argument. Linux refuses one argument over
-# 131,072 bytes (Argument list too long), and the program grows with each part the snapshot shows, so one day every
-# snapshot failed and the Board showed the last good one, an hour old. Here the program is padded past that limit (a
-# long def added to PLAINSHUT, which the program puts in) and the snapshot must still be made. The same padded program
-# given to jq as an argument fails as the snapshot did, so the pad is long enough to prove it.
+# Bug (#2609): the snapshot's jq call passed its whole program as one argument. Linux refuses one argument over
+# 131,072 bytes (Argument list too long), and the program grows with the shared definitions it holds, so one day every
+# snapshot failed and the Board showed the last good one, an hour old. The one snapshot program still built from shared
+# definitions is snapprint()'s filter of the kept snapshot (ASKSNOW, GONENOW). Here ASKSNOW is padded past that limit
+# (a long def), snapprint() is run on a kept snapshot with recordsNow naming a card with a line since (so the filter
+# holds ASKSNOW), and it must still print the snapshot with that card's ask left out; no jq call it makes may get an
+# argument over 64 KiB. The same padded program given to jq as an argument fails as the snapshot did, so the pad is
+# long enough to prove it.
 t_snapargs() {
-  local bin=$T/$CASE/bin main=$T/$CASE/main.jq out=$T/$CASE/snap.json real err pad
+  local bin=$T/$CASE/bin main=$T/$CASE/main.jq big=$T/$CASE/args out=$T/$CASE/snap.json real err pad
   setup "[$(issue 1 2026-01-01)]"; mkdir -p "$ST" "$bin"; real=$(type -P jq) || fail "no jq on PATH"
-  # A jq on PATH keeps the regular file after -f that holds the pad (the snapshot's program; never a <(...) pipe,
-  # which its read would empty), then runs the real jq.
-  printf '%s\n' '#!/usr/bin/env bash' "main=$(printf '%q' "$main") real=$(printf '%q' "$real")" \
-    'a=("$@"); for i in "${!a[@]}"; do [ "${a[i]}" != -f ] || [ ! -f "${a[i + 1]-}" ] || ! grep -q padsnap "${a[i + 1]}" || cp "${a[i + 1]}" "$main"; done
-    exec "$real" "$@"' > "$bin/jq" && chmod +x "$bin/jq" || fail "the jq shim was not made"
-  pad=$(printf '%*s' 140000 '' | tr ' ' x) && pad="def padsnap: \"$pad\";"
-  # shellcheck source=/dev/null # the snapshot's libraries, by the list snapshot.sh names (SNAPLIBS)
-  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^SNAPLIBS=' "$SRC/commands/snapshot.sh")" \
-      && for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done && names || exit 1
-    [ -n "$PLAINSHUT" ] || exit 7; PLAINSHUT+=$pad; PATH=$bin:$PATH snapshot ) < /dev/null > "$out" 2> "$T/$CASE/err" \
-    || fail "the snapshot with its program padded past 128 KiB failed (exit $?): $(head -c 600 "$T/$CASE/err")"
-  jq -e 'type == "object" and has("belt")' "$out" > /dev/null || fail "the padded snapshot printed no snapshot record: $(head -c 300 "$out")"
+  # A jq on PATH notes each argument's bytes in $big, gives jq the program after -f as a file of its own (read once
+  # from the <(...) pipe), keeps the one that holds the pad in $main, then runs the real jq.
+  printf '%s\n' '#!/usr/bin/env bash' "main=$(printf '%q' "$main") real=$(printf '%q' "$real") big=$(printf '%q' "$big")" \
+    'export LC_ALL=C; a=("$@"); for i in "${!a[@]}"; do echo "${#a[i]}" >> "$big"
+      if [ "${a[i]}" = -f ] && [ -r "${a[i + 1]-}" ]; then cat "${a[i + 1]}" > "$main.$$" && a[i + 1]=$main.$$ && { ! grep -q padsnap "$main.$$" || cp "$main.$$" "$main"; }; fi; done
+    exec "$real" "${a[@]}"' > "$bin/jq" && chmod +x "$bin/jq" || fail "the jq shim was not made"
+  pad=$(printf '%*s' 140000 '' | tr ' ' x) && pad=" | def padsnap: \"$pad\"; ."
+  # A kept snapshot older than the records, with the asks of c1 (a line since) and c2.
+  printf '%s' '{"needsYou":{"asks":[{"card":"c1"},{"card":"c2"}]},"belt":[]}' > "$ST/snapshot.json" && touch -t 202601010000 "$ST/snapshot.json" \
+    && : >> "$ST/cards.jsonl" || fail "the kept snapshot was not made"
+  # shellcheck source=/dev/null # the engine's paths, then snapprint() and what it reads from commands/snapshot.sh
+  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null || exit 1
+    eval "$(sed -n "/^KEPT=/p; /^NOTES=/p; /^SNAPFAIL=/p; /^ASKSNOW=/p; /^GONENOW=/,/'\$/p; /^PUSHFIXNOW=/,/'\$/p; /^snapfailjson() {/,/^}/p; /^snapheld() {/,/^}/p; /^snapprint() {/,/^}/p" "$SRC/commands/snapshot.sh")"
+    declare -F snapprint > /dev/null && [ -n "$ASKSNOW" ] || exit 7
+    recordsnow() { printf '%s' '{"lines":["c1"],"gone":[],"blocked":[],"waiting":[],"started":[]}'; }
+    ASKSNOW+=$pad; PATH=$bin:$PATH snapprint ) < /dev/null > "$out" 2> "$T/$CASE/err" \
+    || fail "snapprint with its filter padded past 128 KiB failed (exit $?; 7: snapprint or ASKSNOW not found): $(head -c 600 "$T/$CASE/err")"
+  [ "$(jq -c '.needsYou.asks' "$out")" = '[{"card":"c2"}]' ] || fail "the padded filter did not leave out c1's ask: $(head -c 300 "$out")"
   [ -s "$main" ] && [ "$(wc -c < "$main")" -gt 131072 ] || fail "no jq program over 128 KiB holding the pad was read from a file: $(wc -c < "$main" 2>&1)"
+  [ "$(sort -n "$big" | tail -n 1)" -le 65536 ] || fail "a jq call of snapprint got an argument of $(sort -n "$big" | tail -n 1) bytes, over 64 KiB"
   # Linux alone has the limit on one argument (MAX_ARG_STRLEN); macOS counts only the whole list, which this is under.
   [[ $OSTYPE == linux* ]] || return 0
   err=$("$real" -n "$(< "$main")" 2>&1) && fail "jq ran with the padded snapshot program as one argument: the pad proves nothing"
