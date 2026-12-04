@@ -235,7 +235,26 @@ class MockupLeft(unittest.TestCase):
                          ("grep -F 'grep:' big.html missing.txt 2>/dev/null", "Exit code 2\ngrep: Unmatched ["),
                          # Bug this would catch: `<&` was not read as a redirection that hides errors, so with
                          # stderr closed by `2<&-` the printed mockup line made the search count as stopped.
-                         ("grep -h -F 'grep:' big.html missing.txt 2<&-", "Exit code 2\ngrep: Unmatched [")):
+                         ("grep -h -F 'grep:' big.html missing.txt 2<&-", "Exit code 2\ngrep: Unmatched ["),
+                         # Bugs caught by the next eight: with standard output no longer read as hiding errors, a
+                         # redirection that sends standard error away too must still hide them (`>f 2>&1`, `&>`, `>&f`,
+                         # `2>&-`, `2<&-`, a group's `2>`), and a digit word that is no fd number (`"2">`, `2 >`) is
+                         # no `2>&1` that shows them again.
+                         ("grep -F 'grep:' big.html missing.txt >/dev/null 2>&1", "Exit code 2\ngrep: Unmatched ["),
+                         ("grep -F 'grep:' big.html missing.txt &>/dev/null", "Exit code 2\ngrep: Unmatched ["),
+                         ("grep -F 'grep:' big.html missing.txt >&/dev/null", "Exit code 2\ngrep: Unmatched ["),
+                         ("grep -F 'grep:' big.html missing.txt 2>&-", "Exit code 2\ngrep: Unmatched ["),
+                         ("grep -F 'grep:' big.html missing.txt 2<&-", "Exit code 2\ngrep: Unmatched ["),
+                         ("{ grep -F 'grep:' big.html missing.txt; } 2>/dev/null", "Exit code 2\ngrep: Unmatched ["),
+                         ("grep -F 'grep:' big.html missing.txt 2>/dev/null \"2\">&1", "Exit code 2\ngrep: Unmatched ["),
+                         ("grep -F 'grep:' big.html missing.txt 2>/dev/null 2 >&1", "Exit code 2\ngrep: Unmatched ["),
+                         # Bug this would catch: a backslash and line break, which Bash takes out, kept `2` apart from
+                         # `>`, so `2\<newline>>/dev/null` read as a stdout redirect and showed the errors again.
+                         ("grep -F 'grep:' big.html missing.txt 2\\\n>/dev/null", "Exit code 2\ngrep: Unmatched ["),
+                         # Bugs caught by the next two: an error on writing the output (stdout to /dev/full, or closed)
+                         # was read as a stop before any operand, though the search read big.html to write it.
+                         ("grep -c . big.html >/dev/full", "Exit code 2\ngrep: write error: No space left on device"),
+                         ("grep -n x big.html >&-", "Exit code 2\ngrep: write error: Bad file descriptor")):
             self.transcript(("Bash", {"command": cmd}, (True, out)))
             self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
 
@@ -270,7 +289,15 @@ class MockupLeft(unittest.TestCase):
                          ("pwd && grep -f missing.txt big.html",
                           f"Exit code 2\n{self.d}\ngrep: missing.txt: No such file or directory"),
                          # Bug this would catch: `2>&1` read as hiding the search's errors, so its stop did not count.
-                         ("grep -f missing.txt big.html 2>&1", "Exit code 2\ngrep: missing.txt: No such file or directory")):
+                         ("grep -f missing.txt big.html 2>&1", "Exit code 2\ngrep: missing.txt: No such file or directory"),
+                         # Bugs caught by the next three: a redirection of standard output alone was read as hiding the
+                         # search's errors, though they still reach the result on standard error.
+                         ("grep -f missing.txt big.html >/dev/null",
+                          "Exit code 2\ngrep: missing.txt: No such file or directory"),
+                         ("grep -f missing.txt big.html 2>&1 >/dev/null",
+                          "Exit code 2\ngrep: missing.txt: No such file or directory"),
+                         ("grep -f missing.txt big.html 2>/dev/null 2>&1",
+                          "Exit code 2\ngrep: missing.txt: No such file or directory")):
             self.transcript(("Bash", {"command": cmd}, (True, out)))
             self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
 

@@ -84,6 +84,10 @@ FAIL_LINE = re.compile(rf"(?m)^(?:{'|'.join(sorted(OPENERS))}): .*$")
 FILE_FAIL = re.compile(rf"(?:{'|'.join(sorted(OPENERS))}): (.+): (?:No such file or directory|Permission denied"
                        r"|Is a directory|Not a directory|Input/output error|Too many levels of symbolic links)"
                        r"(?: \(os error [0-9]+\))?")
+# OUT_FAIL: a reason, anywhere in an error line, that a search could not write its output (`grep: write error: No
+# space left on device` for `>/dev/full`): it wrote, so it was past its pattern and options (_stopped). A pattern
+# that only quotes one makes the gate refuse more, never less.
+OUT_FAIL = re.compile(r"write error|No space left on device|Broken pipe|File too large|Disk quota exceeded")
 MARKDOWN = re.compile(r"\.(?:md|markdown)\Z", re.IGNORECASE)
 # FILED_LINE: the line planissues prints once it filed a plan (commands/parts.sh): the plan's absolute path, as the
 # run read it in the project's main checkout, and the first 12 hex of its sha256.
@@ -243,9 +247,9 @@ def _reads(w):
 
 def _commands(cmd):
     """(the targets of the input redirections, `<` and `<>`, of the Bash command cmd; the words of each command in it,
-    a list mark, pipe or parenthesis ending one; whether any command redirects output or dups or closes a file
-    descriptor (`<&`, as `2<&-`), `2>&1` aside, so an error line may not reach the result). The target of any other redirection is no word of a command."""
-    out, cmds, words, toks, k, muted = [], [], [], _tokens(cmd), 0, False
+    a list mark, pipe or parenthesis ending one; whether any command's standard error may not reach the result, so
+    its error lines may be missing: _redirect). The target of any other redirection is no word of a command."""
+    out, cmds, words, toks, k, muted, seen = [], [], [], _tokens(cmd), 0, False, {1: True, 2: True}
     while k < len(toks):
         text, op = toks[k]
         k += 1
@@ -253,11 +257,13 @@ def _commands(cmd):
             words.append(text)
             continue
         r = REDIR.search(text)
-        if text[:r.start() if r else len(text)]:  # a list mark, pipe or parenthesis ends the command
+        pre = text[:r.start() if r else len(text)]
+        if pre and not pre.isdigit():  # a list mark, pipe or parenthesis ends the command
             cmds.append(words)
-            words = []
-        if r and r.group() not in ("<", "<>", "<<", "<<<"):  # `<&` may dup or close stderr (`2<&-`): it mutes
-            muted = muted or not (r.group() == ">&" and words[-1:] == ["2"] and toks[k:k + 1] == [("1", False)])
+            muted, words, seen = muted or not seen[2], [], {1: True, 2: True}
+        if r:  # `<&` may dup or close stderr (`2<&-`): _redirect reads it as muting
+            _redirect(seen, r.group(), int(pre) if pre.isdigit() else None,
+                      toks[k][0] if k < len(toks) and not toks[k][1] else None)
         if r and k < len(toks) and not toks[k][1]:
             # A file fed on standard input (`head < f`, `< f head`, `$(<f)`, `<>`) is read by whatever command it
             # feeds; the target of any other redirection (`>`, `<<`, `<<<`, `>&`) is written or no file, not opened.
@@ -265,31 +271,49 @@ def _commands(cmd):
                 out.append(toks[k][0])
             k += 1
     cmds.append(words)
-    return out, cmds, muted
+    return out, cmds, muted or not seen[2]
+
+
+def _redirect(seen, op, fd, target):
+    """Set in seen, of fd 1 and 2 of a command whether what it writes there reaches the result, what the redirection
+    op (REDIR) of fd number fd (None: none written) to the word target (None: none) does. Only a copy of a shown fd
+    (`2>&1` while fd 1 reaches the result) keeps one shown; a file, a closed fd (`2>&-`, `2<&-`) or any other target
+    hides it, and `&>f`, `&>>f` and `>&f` hide both."""
+    if op in ("&>", "&>>") or (op == ">&" and fd is None and not re.fullmatch(r"[0-9]+|-", target or "")):
+        seen[1] = seen[2] = False
+        return
+    n = fd if fd is not None else 0 if op.startswith("<") else 1
+    if n in seen:
+        seen[n] = op in (">&", "<&") and target in ("1", "2") and seen[int(target)]
 
 
 def _tokens(cmd):
     """The words of the Bash command cmd, each (text, whether it is an operator): a run of unquoted `;&|<>()`,
     backquotes or line breaks is an operator; a quoted or backslash-escaped one is part of a word, with its quotes
-    taken off, so a quoted `>` or `<` is a word and no redirection. A quote left open ends at the command's end."""
-    toks, buf, inword, i, n = [], "", False, 0, len(cmd)
+    taken off, so a quoted `>` or `<` is a word and no redirection. A quote left open ends at the command's end. An fd
+    number (unquoted digits right before a redirection, not themselves a redirection's target) starts the operator
+    (`2>`), as in Bash: `2 >f` and `"2">f` redirect fd 1."""
+    toks, buf, inword, plain, i, n = [], "", False, True, 0, len(cmd)
     while i < n:
         c = cmd[i]
         if c in "'\"":
             s, i = _quoted(cmd, i)
-            buf, inword = buf + s, True
+            buf, inword, plain = buf + s, True, False
+        elif cmd[i:i + 2] == "\\\n":  # a line continuation: Bash takes both out, so `2\<newline>>` is `2>`
+            i += 2
         elif c == "\\":
-            buf, inword, i = buf + cmd[i + 1:i + 2], True, i + 2
+            buf, inword, plain, i = buf + cmd[i + 1:i + 2], True, False, i + 2
         elif c in " \t" or c in OPCHARS:
-            if inword:
-                toks.append((buf, False))
-                buf, inword = "", False
             j = i + 1
             while c in OPCHARS and j < n and cmd[j] in OPCHARS:
                 j += 1
+            fd = inword and plain and c in OPCHARS and re.fullmatch(r"[0-9]+", buf) and REDIR.fullmatch(cmd[i:j]) \
+                and not (toks and toks[-1][1] and REDIR.search(toks[-1][0]))
+            if inword and not fd:
+                toks.append((buf, False))
             if c in OPCHARS:
-                toks.append((cmd[i:j], True))
-            i = j
+                toks.append(((buf if fd else "") + cmd[i:j], True))
+            buf, inword, plain, i = "", False, True, j
         else:
             buf, inword, i = buf + c, True, i + 1
     if inword:
@@ -299,9 +323,12 @@ def _tokens(cmd):
 
 def _quoted(cmd, i):
     """(the text of the quoted span that starts at cmd[i], a ' or ", with its quotes off, the index after it); in
-    double quotes a backslash before ", \\, $ or a backquote quotes it."""
+    double quotes a backslash before ", \\, $ or a backquote quotes it, and one before a line break takes both out."""
     qc, buf, i = cmd[i], "", i + 1
     while i < len(cmd) and cmd[i] != qc:
+        if qc == '"' and cmd[i:i + 2] == "\\\n":
+            i += 2
+            continue
         if qc == '"' and cmd[i] == "\\" and cmd[i + 1:i + 2] in ('"', "\\", "$", "`"):
             i += 1
         buf += cmd[i]
@@ -615,7 +642,7 @@ def _unread(name, ps, text, cmd):
     operands of the search that ends cmd, if it stopped before them (_stopped), that no other part of cmd reads: a
     pattern or rule file of it, another command, an input redirection. Only the last command is judged: the exit is
     its own, and an earlier command's output (a file it printed) may hold any line, so its lines prove nothing; and
-    only when its error lines reach the result (no output redirection in cmd but `2>&1`, no `-s` or --no-messages),
+    only when its error lines reach the result (no command's standard error sent away, _redirect; no `-s` or --no-messages),
     as a search that read its operands and exited 2 then wrote an error that shows it went on. Any other path was
     read: a search with no match exits 1, a search that fails on another file (`grep x big.html missing.txt`) read
     the rest, a pattern file (`-f big.html -f missing.txt`) may be read before a later one fails, and a cat that
@@ -649,8 +676,11 @@ def _stopped(own, ops, pats):
     """Whether a search with operands ops and pattern files pats (as written), whose own error lines are own, stopped
     before it read any operand: it has an error line, and each is a bad pattern or option (no whole FILE_FAIL line) or
     a whole FILE_FAIL about one of pats that is no operand. One about an operand, a file under one, or any other file
-    (a rule file of --exclude-from) shows it went on, or is not known, so it counts as no stop."""
+    (a rule file of --exclude-from) shows it went on, or is not known, so it counts as no stop. So does any line with
+    an OUT_FAIL reason: the search failed to write what it found, so it read an operand."""
     for ln in own:
+        if OUT_FAIL.search(ln):
+            return False
         m = FILE_FAIL.fullmatch(ln)
         if m and (not any(_may_name(w, m.group(1)) for w in pats) or any(_may_name(o, m.group(1), True) for o in ops)):
             return False
