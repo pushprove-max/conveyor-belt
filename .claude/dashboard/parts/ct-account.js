@@ -43,7 +43,14 @@
   // account.js sends it too. With no account read, the body as it is.
   const sentFor = (me, body) => (me && typeof me === 'object' && typeof me.user === 'string'
     ? { ...body, as: { user: me.user, created: typeof me.created === 'string' ? me.created : null } } : body);
-  const rules = { nameOk, tabsOf, tabOf, guardOf, unnamed, sentFor };
+  // The address of the setup's QR (GET /me/qr), naming the user shown as sentFor does (no created when it is null), so
+  // the server refuses the QR of another login's setup; t is a new image each time. account.js asks it so too.
+  const qrSrc = (me, t) => {
+    const as = sentFor(me, {}).as, q = new URLSearchParams(as ? { user: as.user, ...(as.created === null ? {} : { created: as.created }) } : {});
+    q.set('t', String(t));
+    return `me/qr?${q}`;
+  };
+  const rules = { nameOk, tabsOf, tabOf, guardOf, unnamed, sentFor, qrSrc };
   window.CT_ACCOUNT = { rules };
   const DA = window.DASH_APP;
   if (!DA || typeof document === 'undefined') return;
@@ -262,7 +269,7 @@
   // turns the codes on.
   function qrStep(secret) {
     const box = h('div', 'acc-wiz'), qr = h('img', 'mfa-qr'), col = h('div', 'acc-wiz-col'), key = h('div', 'ct-row-wrap');
-    qr.src = `me/qr?t=${Date.now()}`; qr.alt = 'QR code for your authenticator app'; qr.width = 126; qr.height = 126;
+    qr.src = qrSrc(st.me, Date.now()); qr.alt = 'QR code for your authenticator app'; qr.width = 126; qr.height = 126;
     key.append(h('code', 'mfa-key', secret.replace(/(.{4})/g, '$1 ').trim()), app.rawButton(secret, 'Copy key', 'btn-xs'));
     const form = h('form', 'ct-row-wrap'), code = field('acc-mfa-code', 'text', 'one-time-code', '000000');
     code.classList.add('ct-mono', 'acc-code'); code.inputMode = 'numeric'; code.maxLength = 6;

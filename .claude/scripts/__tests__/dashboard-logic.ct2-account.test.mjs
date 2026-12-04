@@ -67,3 +67,13 @@ test('sentFor: the body with as, the shown user\'s name and created; no account 
   assert.deepEqual(R.sentFor({ user: 'ann', created: 7 }, body).as, { user: 'ann', created: null }, 'an odd created');
   for (const odd of [null, undefined, 'ann', {}, { user: 7 }]) assert.deepEqual(R.sentFor(odd, body), body, JSON.stringify(odd));
 });
+
+// Bug it catches: the setup's QR asked with no user named, so a member's wizard whose setup answer came after an admin
+// logged in in another tab got the admin's pending secret as a QR (the server refuses a QR for another user).
+test('qrSrc: the QR address names the shown user and created, as the server reads them', () => {
+  const q = (src) => { assert.match(src, /^me\/qr\?/); return Object.fromEntries(new URLSearchParams(src.slice('me/qr?'.length))); };
+  assert.deepEqual(q(R.qrSrc({ user: 'ann b&c', role: 'member', created: '2026-11-01T10:00:00+00:00' }, 5)),
+    { user: 'ann b&c', created: '2026-11-01T10:00:00+00:00', t: '5' }, 'a name and created that need escaping');
+  assert.deepEqual(q(R.qrSrc({ user: 'this device', role: 'admin', local: true }, 6)), { user: 'this device', t: '6' }, 'no created: none sent');
+  for (const odd of [null, undefined, {}, { user: 7 }]) assert.deepEqual(q(R.qrSrc(odd, 7)), { t: '7' }, `${JSON.stringify(odd)}: no user, which the server refuses`);
+});

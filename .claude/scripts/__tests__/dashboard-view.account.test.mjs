@@ -154,6 +154,17 @@ test('A member\'s page sends Turn on authenticator codes for the member: with an
   assert.match(w.document.body.textContent, /Authenticator codes not set up: another user is logged in now/);
 });
 
+// Bug it catches: the setup's QR asked with no user named, so the server drew the pending secret of whoever's cookie
+// the browser sends now (an admin who logged in in another tab) on the member's page.
+test('The setup\'s QR names the user the page shows', async () => {
+  const w = await page(() => json({ ...admin, user: 'ana', role: 'member', created: '2026-11-01T10:00:00Z' }), () => { throw new Error('a member never asks for /users'); });
+  w.answer = () => json({ secret: 'JBSWY3DPEHPK3PXP' });
+  Array.from(w.document.querySelectorAll('button')).find((b) => b.textContent === 'Turn on authenticator codes').click();
+  await settle(); await settle();
+  const q = new URLSearchParams(w.document.querySelector('img.mfa-qr').getAttribute('src').replace(/^me\/qr\?/, ''));
+  assert.deepEqual([q.get('user'), q.get('created')], ['ana', '2026-11-01T10:00:00Z']);
+});
+
 // A new user's setup link, and a reset's, is the only copy: it is shown in a box of its own under that user, saying it
 // works once for 24 hours, with Copy, and stays through the reload that follows and later ones until Dismiss. Bug: the
 // link was a sentence in the one-line note, gone at the next message, with no way to copy it on a phone.

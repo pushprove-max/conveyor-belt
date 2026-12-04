@@ -277,6 +277,24 @@ def sent_for(store, name, body):
         raise Refused('another user is logged in now: open Account again')
 
 
+def qr_pending(name, query):
+    """GET /me/qr: the encrypted secret of the MFA setup under way of the logged-in user (name, None with no login),
+    when the query names that user: user=&created=, no created when it is null (t, the page's cache buster, is not
+    read), checked as a write's as (sent_for), as a tab still showing one user asks the QR with another login's cookie
+    and would draw that login's pending secret. Any other key, or a key given twice, is refused (400)."""
+    if not name:
+        raise Refused('log in to set up MFA', 401)
+    q = globals()['urllib'].parse.parse_qs(query, keep_blank_values=True)  # (the server's import: this part runs in its namespace)
+    if set(q) - {'user', 'created', 't'} or any(len(v) != 1 for v in q.values()):
+        raise Refused('the QR is asked with user and created once each: the user the page shows', 400)
+    store = read_store()
+    sent_for(store, name, {'as': {'user': q['user'][0], 'created': q.get('created', [None])[0]}} if 'user' in q else {})
+    pending = users_of(store).get(name, {}).get('totpPending')
+    if not pending:
+        raise Refused('no MFA setup is under way', 404)
+    return pending
+
+
 def live_setups(store, name=None):
     """The setup links left in store, as a new dict: none of the user's (name), none expired. store is not changed, so
     read_store's shared one can be read."""

@@ -145,7 +145,7 @@
   // it shows again.
   function mfaSetup(box, d, turnedOn) {
     const qr = h('img', 'mfa-qr');
-    qr.src = `me/qr?t=${Date.now()}`; qr.alt = 'QR code for your authenticator app'; qr.width = 216; qr.height = 216;
+    qr.src = window.CT_ACCOUNT.rules.qrSrc(shown, Date.now()); qr.alt = 'QR code for your authenticator app'; qr.width = 216; qr.height = 216;
     const key = h('p', 'foot');
     key.append('Or enter this key in the app: ', h('code', 'mfa-key', d.secret.replace(/(.{4})/g, '$1 ').trim()));
     const form = h('form', 'row-meta'), code = field('code', 'text');

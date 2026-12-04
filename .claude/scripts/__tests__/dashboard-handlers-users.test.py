@@ -11,6 +11,7 @@ import re
 import stat
 import time
 import unittest
+import urllib.parse
 from unittest import mock
 
 import dashboard_handlers as dh
@@ -43,6 +44,12 @@ def ua(jar, action, user, key=None, value=None):
 def me(jar, body):
     """POST /me as the page sends it: as, the user it shows, unless body names one."""
     return dh.post('/me', {'as': dh.as_of(jar), **body}, jar)
+
+
+def qr(jar, sent=None):
+    """GET /me/qr as the page asks it: the user it shows (sent, else GET /me's) and created in the query."""
+    sent = dh.as_of(jar) if sent is None else sent
+    return dh.get('/me/qr?' + urllib.parse.urlencode({k: v for k, v in sent.items() if v is not None}), jar)
 
 
 def setup_with(link, password):
@@ -340,6 +347,27 @@ class Users(unittest.TestCase):
         self.assertEqual((r.status, b'secret' in r.body), (200, True), 'mfa-setup sent for max with max\'s cookie')
         self.assertEqual(dh.post('/users', {'action': 'add', 'user': 'cy', 'role': 'member', 'as': as_max}, self.adm).status, 200)
 
+    def test_the_qr_for_another_user_than_the_login_is_refused(self):
+        # Bug: a member's tab whose mfa-setup answer came after an admin logged in in another tab asked GET /me/qr with
+        # the admin's cookie, and the server drew the admin's pending secret as a QR in the member's wizard. The page
+        # names the user it shows in the query; the server refuses the QR for any other login.
+        bo = self.member('bo', PW3, 'bo-phone')
+        as_bo = {'user': 'bo', 'created': dh.get('/me', bo).json()['created']}
+        as_max = {'user': 'max', 'created': dh.get('/me', self.adm).json()['created']}
+        self.assertEqual(me(self.adm, {'action': 'mfa-setup'}).status, 200, 'max has a setup under way')
+        r = qr(self.adm, as_bo)
+        self.assertEqual((r.status, '<svg' in r.text), (409, False), 'the QR asked for bo with max\'s cookie')
+        r = qr(self.adm, {**as_max, 'created': '2020-01-01T00:00:00Z'})
+        self.assertEqual((r.status, '<svg' in r.text), (409, False), 'the QR asked for an earlier account of the same name')
+        # No user named (a page loaded before the QR named one), or a query of any other shape: refused.
+        for q in ('', '?t=1', '?user=max&user=max', '?user=max&created=a&created=b', '?user=max&role=admin', '?created=x'):
+            r = dh.get('/me/qr' + q, self.adm)
+            self.assertEqual((r.status, '<svg' in r.text), (400, False), f'GET /me/qr{q}')
+        r = qr(self.adm, as_max)
+        self.assertEqual((r.status, '<svg' in r.text), (200, True), 'the QR asked for max with max\'s cookie')
+        self.assertEqual(dh.get(f"/me/qr?user=max&created={urllib.parse.quote(as_max['created'])}&t=1", self.adm).status, 200,
+                         'the page\'s cache-busting t is allowed')
+
     def test_board_action_rechecks_its_login_after_the_body(self):
         # A Board action whose user is removed while its body is on its way runs nothing: no control reaches the host,
         # no answer reaches decision.sh. Bug: the login was checked only before the body was read.
@@ -469,7 +497,7 @@ class Mfa(unittest.TestCase):
         before = dh.store()['users']['mia']
         r = me(mia, {'action': 'mfa-setup'})
         new = r.json()['secret']
-        self.assertEqual((r.status, new != secret, dh.get('/me/qr', mia).status), (200, True, 200), 'reenroll_gives_a_new_secret_while_on')
+        self.assertEqual((r.status, new != secret, qr(mia).status), (200, True, 200), 'reenroll_gives_a_new_secret_while_on')
         u = dh.store()['users']['mia']
         self.assertEqual([u['mfa'], u['totp'], u['recovery']], [True, before['totp'], before['recovery']], 'reenroll_keeps_the_codes_in_use')
         r, mia2 = dh.login(password=PW2, user='mia')
@@ -496,9 +524,9 @@ class Mfa(unittest.TestCase):
         self.assertEqual([u['mfa'], 'totpPending' in u, 'totp' in u], [False, True, False], 'mfa_secret_is_kept_encrypted_with_a_0600_key')
         self.assertNotIn(secret, dh.read(AUTH))
         self.assertEqual(stat.S_IMODE(os.stat(os.path.join(dh.A, 'dashboard-mfa.key')).st_mode), 0o600, 'mfa_secret_is_kept_encrypted_with_a_0600_key')
-        r = dh.get('/me/qr', mia)
+        r = qr(mia)
         self.assertEqual((r.status, r.headers.get_content_type(), '<svg' in r.text), (200, 'image/svg+xml', True), 'mfa_setup_shows_a_qr')
-        self.assertEqual(dh.get('/me/qr').status, 401, 'mfa_qr_needs_the_login')
+        self.assertEqual(qr(None, {'user': 'mia', 'created': None}).status, 401, 'mfa_qr_needs_the_login')
         code = pyotp.TOTP(secret).generate_otp
         s0 = int(time.time()) // 30
         bad = f'{(int(code(s0)) + 1) % 1000000:06d}'
@@ -514,7 +542,7 @@ class Mfa(unittest.TestCase):
         self.assertEqual([u['mfa'], 'totp' in u, 'totpPending' in u, len(u['recovery'])], [True, True, False, 10], 'mfa_on_keeps_only_hashes_and_the_encrypted_secret')
         for s in recovery + [c.replace('-', '').replace(' ', '') for c in recovery] + [secret]:
             self.assertNotIn(s, raw, 'mfa_on_keeps_only_hashes_and_the_encrypted_secret')
-        self.assertEqual(dh.get('/me/qr', mia).status, 404, 'mfa_secret_is_not_shown_again_once_on')
+        self.assertEqual(qr(mia).status, 404, 'mfa_secret_is_not_shown_again_once_on')
         return secret, code, bad, recovery
 
     def test_no_secret_in_files(self):

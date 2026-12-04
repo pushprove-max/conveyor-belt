@@ -282,6 +282,17 @@ test('this device: Users leads, and Your account shows its name alone with no pa
   assert.equal(named(body, 'Log out'), undefined);
 });
 
+// Bug it catches: the setup's QR asked with no user named, so the server drew the pending secret of whoever's cookie
+// the browser sends now (an admin who logged in in another tab) in the member's wizard.
+test('the setup\'s QR names the user shown', async () => {
+  const w = await page(ME, { me: 'max', users: [user('max', 'admin')], noLoginHere: true });
+  w.answer = () => json({ secret: 'JBSWY3DPEHPK3PXP' });
+  named($(w, '#account-body'), 'Set up authenticator').click();
+  await turn();
+  const q = new URLSearchParams($(w, '#account-body img.mfa-qr').getAttribute('src').replace(/^me\/qr\?/, ''));
+  assert.deepEqual([q.get('user'), q.get('created')], ['max', ME.created]);
+});
+
 // Bugs it catches: a read of the account (here the one after a device is revoked) that draws the dialog again from
 // /me and drops the authenticator setup under way: its secret and the code typed are lost, or the recovery codes,
 // which are shown this once, go before Done.

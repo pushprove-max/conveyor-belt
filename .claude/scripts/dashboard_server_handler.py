@@ -351,13 +351,12 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         self.json_reply(200, shown or {'done': action})
 
     def mfa_qr(self):
-        """GET /me/qr: the QR code (SVG) of the logged-in user's MFA setup under way, for their authenticator app."""
-        user = self.authed()
-        if not user:
-            return self.reply(401, 'log in to set up MFA')
-        pending = users_of(read_store()).get(user, {}).get('totpPending')
-        if not pending:
-            return self.reply(404, 'no MFA setup is under way')
+        """GET /me/qr: the QR code (SVG) of the logged-in user's MFA setup under way, when the query names them (qr_pending)."""
+        user, g = self.authed(), globals()
+        try:
+            pending = g['qr_pending'](user, g['urllib'].parse.urlsplit(self.path).query)
+        except g['Refused'] as e:
+            return self.reply(e.code, str(e))
         uri = totp(mfa_key().decrypt(pending.encode()).decode()).provisioning_uri(name=user, issuer_name=MFA_ISSUER)
         out = io.BytesIO()
         segno.make(uri, error='m').save(out, kind='svg', scale=6, border=4, dark='#000', light='#fff')
