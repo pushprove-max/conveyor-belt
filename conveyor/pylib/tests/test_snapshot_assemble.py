@@ -34,6 +34,7 @@ if CONVEYOR not in sys.path:
 assemble = importlib.import_module("pylib.snapshot.assemble")
 records = importlib.import_module("pylib.snapshot.records")
 procs = importlib.import_module("pylib.snapshot.procs")
+parts = importlib.import_module("pylib.snapshot.parts")
 healthin = importlib.import_module("pylib.snapshot.healthin")
 daemon = importlib.import_module("pylib.daemon")
 tables = importlib.import_module("pylib.tables")
@@ -198,8 +199,8 @@ class Assemble(unittest.TestCase):
 
     def test_pause_hook_points(self):
         """Bug caught: the Python build has no pause points, so a case that holds the build through CONVEYOR_SNAP_HOOK
-        (snaphook(), lib/views.sh) never holds it. The hook must run with one argument at copied, rows, health and
-        cardruns, in that order, and the build must wait for it: here it is held at copied until the case lets it go.
+        (snaphook(), lib/views.sh) never holds it. The hook must run with one argument at copied, rows, health,
+        cardruns and tests (the tests part computed, none kept), in that order, and the build must wait for it: here it is held at copied until the case lets it go.
         Bug caught too: the hook was read from the build's own environment, which the daemon's build (stdb_rpc -m
         snapshot) has not, so a case held no daemon build (snapshotlate, pushblockpickafter): the hook is the fact
         snaphook, here with no CONVEYOR_SNAP_HOOK in the environment. An empty fact, or none, runs nothing, though the
@@ -212,6 +213,9 @@ class Assemble(unittest.TestCase):
                         f'[ "$1" != copied ] || {{ echo > {shlex.quote(at)}; read -r _ < {shlex.quote(go)}; }}\n')
             os.chmod(hook, 0o755)
             os.environ.pop("CONVEYOR_SNAP_HOOK", None)
+            # No kept part, as on a fresh fixture: the tests part is computed, so its point runs too. Bug caught: the
+            # case passed only when an earlier case of the class had kept the tests part, and failed run alone.
+            shutil.rmtree(os.path.join(self.st, parts.PARTS), ignore_errors=True)
             got = []
 
             def build():
@@ -235,7 +239,7 @@ class Assemble(unittest.TestCase):
             rc, _, err = got[0]
             self.assertEqual(rc, 0, err)
             with open(log, encoding="utf-8") as f:
-                self.assertEqual(f.read().split(), ["1:copied", "1:rows", "1:health", "1:cardruns"])
+                self.assertEqual(f.read().split(), ["1:copied", "1:rows", "1:health", "1:cardruns", "1:tests"])
             os.environ["CONVEYOR_SNAP_HOOK"] = hook
             with mock.patch.object(procs.subprocess, "run") as run:
                 procs.snaphook(assemble.Facts(self.st, assemble.parse([*self.args, "snaphook="])), "rows")
