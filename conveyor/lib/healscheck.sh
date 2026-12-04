@@ -20,10 +20,15 @@
 HEALSCHECKGROUP=10 HEALSCHECKAT=4 HEALSCHECKLIMIT=1800 HEALSCHECKHAIKU=claude-haiku-5-5 HEALSCHECKSONNET=claude-sonnet-5-5
 # jq, with $e the entries a call was asked about, on the lines of its answer: {id, v: OPEN | FIXED | UNSURE, why} for
 # each entry of $e that one line `<id> OPEN|FIXED|UNSURE: <sentence>` answers; an entry with no line, two, or one whose
-# sentence has no word (none, or only marks such as a bold verdict's closing `**`: no evidence) has none.
+# sentence has no word (none, or only marks such as a bold verdict's closing `**`: no evidence) has none. Every line
+# that names an entry and a verdict word counts toward "two", malformed or not. The one line's verdict word (after any
+# closing `**`, `_` or backtick) ends at a colon or a space, and no question mark comes before its sentence: `FIXED?` or
+# `FIXED ? ...` (an uncertain answer) is no verdict. The sentence may start with any other mark.
 HEALSCHECKJQ='[$e[].id] as $ids | [inputs | gsub("^([[:space:]`*-]|[0-9]+[.)])+"; "")
-    | capture("^(?<id>h[0-9A-Za-z-]{1,40})`?:?[[:space:]]+(?<v>OPEN|FIXED|UNSURE)\\b[[:space:]]*:?[[:space:]]*(?<why>.*)$") | select(.id | IN($ids[]))]
-  | group_by(.id) | .[] | select(length == 1) | .[0] | {id, v, why: (.why | sub("[[:space:]]+$"; ""))} | select(.why | test("[[:alpha:]]"))'
+    | capture("^(?<id>h[0-9A-Za-z-]{1,40})`?:?[[:space:]]+(?<v>OPEN|FIXED|UNSURE)\\b(?<rest>.*)$") | select(.id | IN($ids[]))]
+  | group_by(.id) | .[] | select(length == 1) | .[0] | . as {id: $id, v: $v}
+  | .rest | capture("^[*_`]*(:|[[:space:]])[[:space:]]*:?[[:space:]]*(?<why>[^?[:space:]].*)$")
+  | {id: $id, v: $v, why: (.why | sub("[[:space:]]+$"; ""))} | select(.why | test("[[:alpha:]]"))'
 
 healscheck() { # [stop | keep <id>...]
   case ${1:-}:$# in
