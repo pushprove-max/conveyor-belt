@@ -242,6 +242,26 @@ test('cards with no issue: Queue lists the ready ones of any kind with Start now
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'now', args: ['c9-s1'], repo: 'sample' } }], 'the second click on Start now of c9-s1 sends now c9-s1');
 });
 
+// Bug it catches (#2874): Queue built its cards with no GitHub issue from the review follow-ups alone, so a Tests page
+// action's card (cardKind test) or a Foreman order (cardKind issue), made with Skip GitHub issues on, was in no list
+// until it started. Each is listed with its kind as the snapshot names it (cards.py: "Tests page", the label "Foreman
+// order"), in pick order (the pinned Foreman order first); a held Tests page card is under Held, not in Queue.
+test('cards with no issue: Queue lists a Tests page card and a Foreman order with their kinds, and Held a held Tests page card', () => {
+  const w = heldQueued(), d = snapshot(), b = d.panels.board.data;
+  const card = (id, title, kind, cardKind, over = {}) => fu(id, title, { kind, cardKind, priority: 'P3', ...over });
+  b.cards.push(card('c9-tp', 'Optimize lintyes.test.sh', 'Tests page', 'test'), card('c9-fo', 'Order one', 'Foreman order', 'issue'),
+    card('c9-th', 'Optimize machinehold.test.sh', 'Tests page', 'test', { held: true }));
+  b.control.order = ['c9-fo'];
+  deliver(w, d);
+  const queue = column(w, 'queue'), g = queue.querySelector('details.queue-group[data-group="cards-next"]');
+  const kinds = g ? Array.from(g.querySelectorAll(':scope > ol.rows.numbered > li'), (li) => [li.dataset.card, li.querySelector('.row-meta .issue').textContent]) : null;
+  assert.deepEqual(kinds, [['c9-fo', 'Foreman order'], ['c9-t', 'Test fix'], ['c9-tp', 'Tests page']],
+    `the cards to build next, pinned c9-fo first, for the cards ${JSON.stringify(b.cards.map((x) => [x.card, x.cardKind, x.held]))}`);
+  const held = column(w, 'held').querySelector('li[data-card="c9-th"]');
+  assert.equal(held && held.querySelector('.issue').textContent, 'Tests page', 'the held Tests page card c9-th is under Held, with its kind');
+  assert.equal(queue.querySelector('li[data-card="c9-th"]'), null, 'the held c9-th is not in Queue');
+});
+
 // Bug it catches: with no issue and no follow-up card queued, Queue said "Nothing queued" over a ready slice it lists.
 test('cards with no issue: with no issue queued, Queue does not say "Nothing queued" over a card to build next', () => {
   const w = heldQueued(), d = snapshot(), b = d.panels.board.data;
