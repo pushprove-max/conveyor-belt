@@ -10,7 +10,9 @@ snapshots come from, null on one machine: /units takes the feed's test map only 
 checkout, as the host file names it: /units finds its own record's test map by it), readAt (when its
 snapshot began, by this machine's clock: the snapshotAt the host wrote in it, less the most the host's clock can be ahead
 (clock_ahead(), the least of the clock lines each ssh stream starts with), else this machine's clock less the line's took; data.js is dated when it is built, which can be after a change the snapshot
-did not read yet), snap.snapshotEvery (the last snapshot or same line's every: when its next refresh comes) and retried (the blocked cards its host's last retried line names: {card, issue, at, held}), plus `stream`: {live (every record's stream is up and its host's last snapshot worked, or timed out with a kept one: rebuilding), heardAt (the oldest of
+did not read yet), snap.snapshotEvery (the last snapshot or same line's every: when its next refresh comes), while it
+is rebuilding snap.health.loop and snap.recordsNow's building and waitingCount as its host's last lag or loop line's
+loopNow says (what loop.json says now: the kept snapshot's own are as old as it is) and retried (the blocked cards its host's last retried line names: {card, issue, at, held}), plus `stream`: {live (every record's stream is up and its host's last snapshot worked, or timed out with a kept one: rebuilding), heardAt (the oldest of
 the times each record's host was last heard from), since (when the stream went down; null while live), error (why it
 is down), rebuilding ([{repo, lag}]: each live record whose host's last snapshot or same line was a rebuild that timed out, with
 lag the seconds its kept snapshot is behind, counted to when this file was written)}. It writes stream.json only
@@ -134,6 +136,27 @@ def failed_of(ev):
             or not 0 < len(sf['error']) < 300 or '\n' in sf['error'] or (sf['since'] is not None and same_at({'snapshotAt': sf['since']}) is None):
         return False
     return {'since': sf['since'], 'error': sf['error']}
+
+
+def loop_now_of(ev):
+    """A lag or loop line's loopNow (watch.py: what loop.json says now): {loop, building, waitingCount}, with loop true
+    or false and each count a whole number from 0 to under a million or null. None for a line with none; False for any
+    other shape, which is refused."""
+    ln = ev.get('loopNow')
+    if ln is None and 'loopNow' not in ev:
+        return None
+    if not isinstance(ln, dict) or set(ln) != {'loop', 'building', 'waitingCount'} or not isinstance(ln['loop'], bool) \
+            or not all(n is None or (isinstance(n, int) and not isinstance(n, bool) and 0 <= n < 1000000) for n in (ln['building'], ln['waitingCount'])):
+        return False
+    return {'loop': ln['loop'], 'building': ln['building'], 'waitingCount': ln['waitingCount']}
+
+
+def with_loop_now(snap, ln):
+    """snap with loopNow ln laid over its counts: health.loop as ln says, and recordsNow's building and waitingCount
+    (the counts a snapshot that is behind its records carries, commands/snapshot.sh) as ln's, its other parts kept."""
+    health = snap.get('health') if isinstance(snap.get('health'), dict) else {}
+    rn = snap.get('recordsNow') if isinstance(snap.get('recordsNow'), dict) else {}
+    return dict(snap, health=dict(health, loop=ln['loop']), recordsNow=dict(rn, building=ln['building'], waitingCount=ln['waitingCount']))
 
 
 def took_of(ev):
@@ -314,6 +337,8 @@ class Feed:
         self.recs = [{'repo': repo, 'main': m, 'snap': None, 'overlay': None, 'retried': [], 'repoUrl': None, 'lastPushAt': None, 'up': False,
                       'heardAt': None, 'downAt': time.time(), 'error': 'the stream has not opened yet', 'unreachable': False,
                       'snapAt': None, 'readAt': None, 'failed': None, 'failedAt': None, 'keptAt': None,
+                      # what the host's loop.json said since the last snapshot line (take_lag, take_loop)
+                      'loopNow': None,
                       # when the feed last answered this stream (CLOCK), how many answers and clock lines it had, the
                       # round trip of its last clock line, and the least clock_ahead() of those lines
                       'asked': None, 'asks': 0, 'clocks': 0, 'trip': None, 'ahead': None}
@@ -425,10 +450,12 @@ class Feed:
         # The host's snapshot timed out while it rebuilds (watch.py): the stream is up and the board is its last
         # snapshot, behind by the kept one's lag, counted on from now (keptAt), with the timeout the host recorded as
         # its snapshotFailed (failed_of), which the next snapshot line replaces. A snapshotFailed of another shape is
-        # refused, the line named. With no snapshot yet there is no board to be behind: the record waits as after a
-        # failed one. The caller holds self.lock.
-        sf = failed_of(ev)
-        if sf is False:
+        # refused, the line named. The kept snapshot's counts are as old as it is: the line's loopNow (loop_now_of),
+        # what loop.json says now, is kept as the record's loopNow, which merged() lays over them; one of another
+        # shape is refused, the line named. With no snapshot yet there is no board to be behind: the record waits as
+        # after a failed one. The caller holds self.lock.
+        sf, ln = failed_of(ev), loop_now_of(ev)
+        if sf is False or ln is False:
             if rec['failed'] is None:
                 rec['failedAt'] = now
             rec.update(up=True, downAt=None, error=None, unreachable=False,
@@ -442,7 +469,23 @@ class Feed:
         else:
             if sf is not None:
                 rec['snap'] = dict(rec['snap'], snapshotFailed=sf)
+            if ln is not None:
+                rec['loopNow'] = ln
             rec.update(up=True, downAt=None, error=None, unreachable=False, failed=None, failedAt=None, keptAt=now - lag)
+
+    def take_loop(self, rec, ev, now):
+        # What the host's loop.json says now (watch.py), newer than the last snapshot line: kept as the record's
+        # loopNow, which merged() lays over the board while it is a kept snapshot (keptAt: after a lag line), so a
+        # card that ends or starts before the next snapshot shows at once. A line of another shape is refused, the
+        # line named. Returns whether the board changed. The caller holds self.lock.
+        ln = loop_now_of(ev)
+        if not ln:
+            if rec['failed'] is None:
+                rec['failedAt'] = now
+            rec.update(failed=f'{self.host}: a loop line it cannot take: {json.dumps(ev, sort_keys=True)[:200]}')
+            return True
+        rec['loopNow'] = ln
+        return rec['snap'] is not None and rec['keptAt'] is not None
 
     @staticmethod
     def take_snap(rec, ev, now):
@@ -452,22 +495,25 @@ class Feed:
         every = every_of(ev)
         rec.update(snap=ev['snap'] if every is None else dict(ev['snap'], snapshotEvery=every), overlay=None, repoUrl=ev.get('repoUrl'), lastPushAt=ev.get('lastPushAt'),
                    up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(ev['snap'], now, took_of(ev), rec['ahead']), failed=None, failedAt=None,
-                   keptAt=None)
+                   keptAt=None, loopNow=None)
 
     def take_same(self, rec, ev, now):
         # The host read a snapshot that is the same as the last one it sent (watch.py): the board keeps that one and its
-        # live fields, dated by this read, and no longer as rebuilding (keptAt). A line with no snapshotAt date, or
-        # with no snapshot to date, is refused as a failed snapshot, the line named. The caller holds self.lock.
+        # live fields, dated by this read, and no longer as rebuilding (keptAt), with its own counts again: this read
+        # is newer than the loopNow of the lines before it. A line with no snapshotAt date, or
+        # with no snapshot to date, is refused as a failed snapshot, the line named. Returns True: the board changed
+        # either way (take_loop's form). The caller holds self.lock.
         at = same_at(ev)
         if at is None or rec['snap'] is None:
             if rec['failed'] is None:
                 rec['failedAt'] = now
             rec.update(up=True, downAt=None, error=None, unreachable=False,
                        failed=f'{self.host}: a same line it cannot take: {json.dumps(ev, sort_keys=True)[:200]}')
-            return
+            return True
         snap = dict(rec['snap'], snapshotAt=at, snapshotEvery=every_of(ev))
         rec.update(snap=snap, up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(snap, now, took_of(ev), rec['ahead']),
-                   failed=None, failedAt=None, keptAt=None)
+                   failed=None, failedAt=None, keptAt=None, loopNow=None)
+        return True
 
     @staticmethod
     def take_clock(rec, ev, now):
@@ -500,9 +546,8 @@ class Feed:
             elif kind == 'snapshot' and lag_of(ev) is not None:
                 self.take_lag(rec, ev, now)
                 changed = True
-            elif kind == 'same':
-                self.take_same(rec, ev, now)
-                changed = True
+            elif kind in ('same', 'loop'):
+                changed = (self.take_same if kind == 'same' else self.take_loop)(rec, ev, now)
             elif kind == 'live' and isinstance(ev.get('cards'), dict) and rec['snap'] is not None:
                 slow = figures_only(rec['overlay'], ev['cards'])
                 rec['overlay'] = ev['cards']
@@ -539,6 +584,10 @@ class Feed:
     @staticmethod
     def merged(rec):
         snap = rec['snap']
+        # While the board is a kept snapshot (keptAt), its counts are what loop.json said since (loopNow); a same
+        # line ends that, and its snapshot's own counts stand again.
+        if rec.get('keptAt') is not None and rec.get('loopNow') is not None:
+            snap = with_loop_now(snap, rec['loopNow'])
         if rec['overlay'] is None:
             return snap
         snap = copy.deepcopy(snap)
