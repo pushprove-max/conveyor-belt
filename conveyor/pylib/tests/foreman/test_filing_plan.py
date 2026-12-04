@@ -301,6 +301,29 @@ class MockupLeft(unittest.TestCase):
             self.transcript(("Bash", {"command": cmd}, (True, out)))
             self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
 
+    def test_search_stopped_before_a_command_it_skipped_opens_no_file(self):
+        # Bug caught: the last command written was judged as the one that exited 2, so in `grep -f missing.txt big.html
+        # && pwd` (grep stopped before big.html, Bash skipped pwd) the gate judged pwd and counted big.html as opened.
+        stop = "Exit code 2\ngrep: missing.txt: No such file or directory"
+        # Bugs caught by the last three: only commands joined by `&&` with no group, and no printf, were passed over,
+        # so a skipped `(pwd)`, `{ pwd; }` or `printf '%s\n' done` was still judged and big.html counted.
+        for cmd in ("grep -f missing.txt big.html && pwd", "grep -f missing.txt big.html &&\n  echo done && true",
+                    "grep -f missing.txt big.html && (pwd)", "grep -f missing.txt big.html && { pwd; }",
+                    "grep -f missing.txt big.html && printf '%s\\n' done"):
+            self.transcript(("Bash", {"command": cmd}, (True, stop)))
+            self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
+        # A later command that can exit 2 itself may have run after the search read big.html, and printed the grep
+        # line from a file (here sed), so the exit is not known to be grep's and big.html still counts.
+        self.transcript(("Bash", {"command": "grep -f pats.txt big.html && sed -n p notes.txt gone.txt"},
+                         (True, ("Exit code 2\ngrep: pats.txt: No such file or directory\n"
+                                 "sed: can't read gone.txt: No such file or directory"))))
+        self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)))
+        # Bug this would catch: any printf passed over, though one with an option error or no format exits 2 itself.
+        for cmd in ("grep -F x big.html && printf -x", "grep -F x big.html && printf \"$fmt\"",
+                    "grep -F x big.html && (printf)"):
+            self.transcript(("Bash", {"command": cmd}, (True, "Exit code 2\ngrep: pats.txt: No such file or directory")))
+            self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
+
     def test_mockup_fed_on_standard_input_needs_the_option(self):
         # Bug caught: the target of every redirection was skipped, so a mockup over 100 KiB read through standard input
         # (`head -n 20 < mock.html`) was not counted and a plan that does not name it filed without --mockup.

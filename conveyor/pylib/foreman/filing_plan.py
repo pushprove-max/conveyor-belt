@@ -639,9 +639,12 @@ def _unread(name, ps, text, cmd):
     """Of the paths ps (as written) of a call of tool name whose result is an error, with output text, the ones its
     result shows it did not read: all of a Read (an error shows none of the file); of a Bash call, command cmd, each
     that an error line of an OPENERS word (FAIL_LINE) names; and, when it exited 2 (grep's and rg's error exit), the
-    operands of the search that ends cmd, if it stopped before them (_stopped), that no other part of cmd reads: a
-    pattern or rule file of it, another command, an input redirection. Only the last command is judged: the exit is
-    its own, and an earlier command's output (a file it printed) may hold any line, so its lines prove nothing; and
+    operands of the search that returned the exit, if it stopped before them (_stopped), that no other part of cmd
+    reads: a pattern or rule file of it, another command, an input redirection. Only the command that returned the
+    exit is judged: the last that can exit 2 (_no_exit_2), as none after it can have returned the 2, whatever list mark,
+    pipe or group joins them: it returned the 2, or a command before it did and Bash never ran it. An earlier command's
+    output (a file it printed) may hold any line, so its lines prove nothing, and a later one that can exit 2 may have
+    run after the search; and
     only when its error lines reach the result (no command's standard error sent away, _redirect; no `-s` or --no-messages),
     as a search that read its operands and exited 2 then wrote an error that shows it went on. Any other path was
     read: a search with no match exits 1, a search that fails on another file (`grep x big.html missing.txt`) read
@@ -656,14 +659,27 @@ def _unread(name, ps, text, cmd):
         return named
     kept, cmds, muted = _commands(cmd)
     cmds = [w for w in cmds if w]
+    i = len(cmds) - 1
+    while i > 0 and _no_exit_2(cmds[i]):
+        i -= 1
     parts = [_reads(w) for w in cmds]
-    last, gone = parts[-1] if parts and not muted else None, set()
-    if last and last[0] in SEARCH_KIN and not _silenced(last[0], cmds[-1]) and _stopped(
+    last, gone = parts[i] if parts and not muted else None, set()
+    if last and last[0] in SEARCH_KIN and not _silenced(last[0], cmds[i]) and _stopped(
             [ln for ln in lines if ln.startswith(SEARCH_KIN[last[0]])], last[2], last[3]):
         gone = set(last[2])
     for r in filter(None, parts):
         kept += r[1] if gone and r is last else r[1] + r[2]
     return named | {p for p in ps if p in gone and p not in kept}
+
+
+def _no_exit_2(words):
+    """Whether the command of words words never exits 2, a `{` that opens a group before it not counted: the `}` that
+    closes one; Bash's own echo, true or `:` with any words; a pwd with no word but -L or -P; a printf whose format is
+    written out and starts with no `-` (an option error, or a printf with no format, exits 2). Any other command, a
+    prefix (`X=1 true`) too, may."""
+    w = words[1:] if words[:1] == ["{"] else words
+    return w in ([], ["}"], ["pwd"], ["pwd", "-L"], ["pwd", "-P"]) or w[0] in ("echo", "true", ":") or (
+        w[0] == "printf" and len(w) > 1 and not w[1].startswith("-") and not EXPANDS.match(w[1]))
 
 
 def _silenced(head, words):
