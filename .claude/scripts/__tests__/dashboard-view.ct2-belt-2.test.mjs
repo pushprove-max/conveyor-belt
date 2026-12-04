@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// On the belt while cards run (issue 499): the Overview stuttered, more with more cards on the belt. Each new token
-// count of one card drew every card's row again with its whole "Every step" timeline, open or closed, and each beat
-// forced one layout a running chip. Shared setup: dashboard-view.helpers.mjs.
+// Live Floor's On the Belt on Control Tower v2 while cards run (issue 499; from the old Board's belt-update tests): the
+// Overview stuttered, more with more cards on the belt. Each new token count of one card drew every card's row again
+// with its whole "Every step" timeline, open or closed, and each beat forced one layout a running chip. The other belt
+// checks on v2: dashboard-view.ct2-belt.test.mjs. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, panel, deliver, next, tick, trackOf, timesOf, full, cases, openEvery, pickProject } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, panel, deliver, next, tick, trackOf, timesOf, full, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { v2, live, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -14,16 +17,19 @@ const same = (now, was, what) => {
   assert.equal(now.length, was.length, what);
   now.forEach((n, i) => assert.ok(n === was[i], `${what}: node ${i} (${n.tagName}.${n.className}) is a new node`));
 };
+// The live feed sends a Belt part, and the next tick draws it.
+function part(w, belt) {
+  w.sources[0].emit('panel', { id: 'belt', part: belt, updatedAt: iso(T0) });
+  tick(w, 1000);
+}
 
 // Bug it catches: a token count of card A, sent by the live feed as a Belt part, drew card B's row again, and A's
-// head, its cost and its live action with it; a live action tapped open lost its popover at the next tick, as the
-// update replaced it with a copy (the open popover's aria-describedby made the shown one differ from the copy).
+// head, its cost and its live action with it; a live action tapped open lost its words at the next tick, as the
+// update replaced it with a copy.
 test('a Belt part where only one card\'s tokens changed redraws only that card\'s figures', () => {
-  const w = boot({ feed: true });
-  const es = w.sources[0], data = full();
+  const data = full();
   data.panels.belt.data.cards[0].live = { turns: 7, lastOutputAt: iso(T0 - 4000), action: 'Bash: npm test' };
-  es.readyState = 1; es.emit('open');
-  es.emit('snapshot', data);
+  const w = live({}, data);
   const a = row(w, 'sample:c3-63'), b = row(w, 'widgetshop:c4-5');
   const head = a.querySelector('.row-main'), heads = nodes(head), others = nodes(b);
   const cost = a.querySelector('.live-cost'), action = a.querySelector('.live-action');
@@ -34,16 +40,16 @@ test('a Belt part where only one card\'s tokens changed redraws only that card\'
   assert.equal(action.type, 'button');
   action.focus();
   assert.ok(w.document.activeElement === action, 'the live action takes focus');
-  // The live action's words tapped open.
+  // The live action's words tapped open: on v2 a press opens Live Activity, with the full command.
   action.click();
-  const pop = w.document.getElementById('tip');
+  const pop = $(w, '#live-activity');
   assert.equal(pop.hidden, false, 'the tapped live action shows its words');
-  assert.equal(pop.textContent, 'Bash: npm test', 'its words are the full command');
+  // The terminal box puts its line number, 1, before the line.
+  assert.equal(pop.querySelector('.term-body').textContent, '1Bash: npm test', 'its words are the full command');
   const renders = panel(w, 'belt').dataset.renders;
-  const part = clone(data.panels.belt);
-  part.data.cards[0].tokens = { claude: 900000, codex: 12300 };
-  es.emit('panel', { id: 'belt', part, updatedAt: iso(T0) });
-  tick(w, 1000);
+  const belt = clone(data.panels.belt);
+  belt.data.cards[0].tokens = { claude: 900000, codex: 12300 };
+  part(w, belt);
   assert.notEqual(panel(w, 'belt').dataset.renders, renders, 'the belt was drawn with the new part');
   // Each read from the page as it is now: rows the Board replaced would leave the saved ones detached.
   assert.ok(row(w, 'widgetshop:c4-5') === b, 'card B is the same row');
@@ -61,11 +67,13 @@ test('a Belt part where only one card\'s tokens changed redraws only that card\'
 // Bug it catches: with one project shown, a token count of a card of another project (not shown) drew every shown row
 // again, as the part shown was equal to the one drawn last and was taken for a redraw of the whole panel.
 test('a change to a card of a project not shown keeps every shown row as it is', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   data.panels.machine.data.repos = ['sample', 'widgetshop'];
   deliver(w, data);
-  pickProject(w, 'sample');
+  // The Scope pill's popover filters the Board to one project.
+  $(w, '#pill-scope').click();
+  $(w, '#scope-pop [data-act="scope"][data-project="sample"]').click();
   assert.equal(row(w, 'widgetshop:c4-5'), null, 'the other project is not shown');
   const a = row(w, 'sample:c3-63'), was = nodes(a);
   const card = data.panels.belt.data.cards.find((c) => c.card === 'c4-5');
@@ -77,7 +85,7 @@ test('a change to a card of a project not shown keeps every shown row as it is',
 // Bug it catches: a new model name came in the same refresh as another card's new tokens; card A, its own part as it
 // was, kept its old model name.
 test('a new model name redraws a card whose part is as it was, when another card changed with it', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   deliver(w, data);
   const meta = () => row(w, 'sample:c3-63').querySelector('.row-meta').textContent;
@@ -91,7 +99,7 @@ test('a new model name redraws a card whose part is as it was, when another card
 // Bug it catches (issue 1085): a running card showed its step's model alone, so with Pick settings giving each seat its
 // own effort the belt did not say how the step runs. A card with no effort known still shows the model alone.
 test('a running card shows the effort beside its model, and the model alone when no effort is known', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   Object.assign(data.panels.belt.data.cards.find((c) => c.card === 'c4-5'), { model: 'claude-opus-5-5', effort: 'high' });
   deliver(w, data);
@@ -106,7 +114,7 @@ test('a running card shows the effort beside its model, and the model alone when
 // The snapshot reader now adds it from the card records (fromRecords), with no model or cost yet: the belt shows it,
 // its title and step, and says its details come with the next snapshot, not "no AI model in this step".
 test('a card the snapshot reader added from the card records shows on the belt, marked as not yet in a full snapshot', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   data.panels.belt.data.cards.push({ repo: 'sample', card: 'c9-70', issue: 70, name: null, title: 'Picked since the snapshot', step: 'build', stepAt: iso(T0 - 5000), landed: false, fromRecords: true });
   deliver(w, data);
@@ -122,7 +130,7 @@ test('a card the snapshot reader added from the card records shows on the belt, 
 // Bug it catches: each card's timeline and its earlier attempts were built at every change, though "Every step" was
 // closed; and an open one must still follow each change with the keyboard where it was.
 test('"Every step" holds no steps while closed, draws them and its earlier attempts on open, and follows a change while open', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   const card = data.panels.belt.data.cards[0];
   const at = (s) => iso(T0 - 1000000 + s * 1000);
@@ -147,7 +155,7 @@ test('"Every step" holds no steps while closed, draws them and its earlier attem
   card.track = trackOf('++++>.', 'landing', { since: iso(T0), records: [...clone(records.slice(0, 3)),
     { name: 'tests passed', state: 'done', sec: 100, at: iso(T0) }, { name: 'landing', state: 'now', sec: null }] });
   next(w, data);
-  assert.deepEqual(items().map((li) => li.querySelector('.tl-label').firstChild.textContent),['Setup', 'Build', 'Review 1', 'Tests', 'Land'], 'its steps follow the change');
+  assert.deepEqual(items().map((li) => li.querySelector('.tl-label').firstChild.textContent), ['Setup', 'Build', 'Review 1', 'Tests', 'Land'], 'its steps follow the change');
   assert.equal(w.document.activeElement, items()[2], 'the focus stays on the same step');
   // Closed again, its steps are dropped; opened again, the earlier attempt opened inside it is still open (it once
   // started closed, as the closed one kept only its summary).
@@ -163,7 +171,7 @@ test('"Every step" holds no steps while closed, draws them and its earlier attem
 // Bug it catches: the beat forced a layout each time (a read of offsetWidth between the class off and on) to restart
 // the animation. The restart now comes from a frame in which the style step saw the class off from every chip.
 test('a beat of three running chips reads no offsetWidth and puts the class back two frames on', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   const cards = data.panels.belt.data.cards;
   cards.push({ ...clone(cards[0]), card: 'c8-64', issue: 64, title: 'Third card' });
@@ -189,17 +197,14 @@ test('a beat of three running chips reads no offsetWidth and puts the class back
 // Bug it catches (issue 1430): when an earlier card left the belt, ctx.list moved the kept card's row into its new place
 // with insertBefore, and a moved node is blurred: the focus on the second card's control fell to the page's body.
 test('a Belt part without the first card leaves the focus on the control of the second card that had it', () => {
-  const w = boot({ feed: true });
-  const es = w.sources[0], data = full();
+  const data = full();
   data.panels.belt.data.cards[1].live = { turns: 3, lastOutputAt: iso(T0 - 4000), action: 'Bash: npm run lint' };
-  es.readyState = 1; es.emit('open');
-  es.emit('snapshot', data);
+  const w = live({}, data);
   const action = row(w, 'widgetshop:c4-5').querySelector('.live-action');
   action.focus();
-  const part = clone(data.panels.belt);
-  part.data.cards = part.data.cards.filter((c) => c.card !== data.panels.belt.data.cards[0].card);
-  es.emit('panel', { id: 'belt', part, updatedAt: iso(T0) });
-  tick(w, 1000);
+  const belt = clone(data.panels.belt);
+  belt.data.cards = belt.data.cards.filter((c) => c.card !== data.panels.belt.data.cards[0].card);
+  part(w, belt);
   assert.equal(row(w, 'sample:c3-63'), null, 'the first card left the belt');
   assert.ok(row(w, 'widgetshop:c4-5').querySelector('.live-action') === action, 'the second card keeps its control');
   assert.equal(w.document.activeElement, action, `the focus stays on it, not on ${w.document.activeElement.tagName}`);
@@ -208,7 +213,7 @@ test('a Belt part without the first card leaves the focus on the control of the 
 // Bug it catches: the belt did not say which card at once (lane) a card runs on, nor its kind; a card with no lane on
 // its picked line (picked past the cap, or before lanes) showed one.
 test('a card on the belt shows its lane, Card n, in its kind\'s colour, and a card with no lane shows none', () => {
-  const w = boot(), data = full();
+  const w = v2(), data = full();
   Object.assign(data.panels.belt.data.cards[0], { lane: 3, cardKind: 'test' });
   deliver(w, data);
   const chip = row(w, 'sample:c3-63').querySelector('.lane-chip');

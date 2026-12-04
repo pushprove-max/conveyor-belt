@@ -344,7 +344,7 @@ const PANELS = [
     churned: (body) => [[body.querySelector('.sh-area[data-area="area:board"] .sh-area-n'), '3']],
     gone: ['row:sample:h3', 'area:area:engine/merge', 'doc:sample:d2'], came: ['row:sample:h9', 'row:sample:h10', 'area:area:engine/review', 'doc:sample:d3'] },
   // #1940, part 6: Health, Lanes, Cost, Landed today, Release, Declined findings, Metrics, and Projects and Foremen,
-  // each drawn in place by ctx.patch (parts/app-parts.js); the Benchmarks tab in dashboard-view.bench-inplace.test.mjs.
+  // each drawn in place by ctx.patch (parts/app-parts.js); the Benchmarks tab in dashboard-view.ct2-bench.test.mjs.
   // Bug it catches for each: each 15 s refresh drew the panel anew, so it flashed, an open fold closed (checks fine,
   // Show output, a card's timeline, a release's changes) and the focus left the row the owner was on.
   // Health: a row is a check's label and its line (dt and dd), by its label. The label is the key: the line is renamed.

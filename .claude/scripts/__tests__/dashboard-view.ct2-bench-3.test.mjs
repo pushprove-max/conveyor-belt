@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Benchmarks tab against the owner's approved mockup (#1198, slice 1 of #1197): each item the mockup has that the
-// tab lacked, and each text the mockup words differently, on the 7 pages, with the fixture's figures where the mockup's
-// are made up (BH.study(), 7 arms on 50 tasks; BH.few(), the 2 runs of 1 task; BH.live(), a run going). The tests use
-// jsdom only. Shared setup: dashboard-view.helpers.mjs (BH).
+// Control Tower v2's Benchmarks workspace against the owner's approved mockup (#1198, slice 1 of #1197): each item the
+// mockup has that the workspace lacked, and each text the mockup words differently, on the 7 views, with the fixture's
+// figures where the mockup's are made up (BH.study(), 7 arms on 50 tasks; BH.few(), the 2 runs of 1 task; BH.live(), a
+// run going). Each view is picked from v2.html's view ribbon. The tests use jsdom only. Shared setup:
+// dashboard-view.helpers.mjs (BH) and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, settle, act, cases, BH } from './dashboard-view.helpers.mjs';
+import { settle, act, cases, BH, STORE } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
@@ -16,12 +18,13 @@ const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 const q = (w, s) => page(w).querySelector(s);
 const kv = (el) => Array.from(el.querySelectorAll('dt'), (d) => [d.textContent, text(d.nextElementSibling)]);
 const box = (w, title) => Array.from(page(w).querySelectorAll('.bench-box')).find((b) => b.querySelector('.bench-h') && b.querySelector('.bench-h').firstChild.textContent.trim() === title);
-// store: what Customize left in this browser (the Board's Time and Date).
+// v2.html at Benchmarks with set served (BH.open), its reads answered; at the view p (picked from the view ribbon) when
+// given. store: what Preferences left in this browser (the Board's Time and Date).
 async function opened(set, p, store) {
-  const w = boot({ tab: 'bench', store: store ? { 'conveyor-board-layout-2':JSON.stringify(store) } : {} });
+  const w = v2({ query: '?tab=bench', store: store ? { [STORE]: JSON.stringify(store) } : {} });
   BH.open(w, set);
   await settle(); await settle();
-  if (p) { BH.go(w, p); await settle(); await settle(); }
+  if (p) { $(w, `#sub-${p}`).click(); await settle(); await settle(); }
   return w;
 }
 
@@ -564,7 +567,7 @@ test('Compare, two arms with one label on one engine version: the bars are named
   assert.deepEqual(names, ['conveyor', 'conveyor-codex-claude']);
 });
 
-// Bug it guards: Live run wrote its times as 24-hour with the year first whatever Customize set; the Board's Time and
+// Bug it guards: Live run wrote its times as 24-hour with the year first whatever Preferences set; the Board's Time and
 // Date settings apply to every date and time it writes.
 test('Live run, Time set to 24-hour and Date to dd/mm/yyyy: the last run\'s end follows', async () => {
   const w = await opened(BH.few(), 'run', { time: '24-hour', date: 'dd/mm/yyyy' });
@@ -594,7 +597,7 @@ test('Scoreboard, 2 runs of 1 task, arms with no per-task cost kept: the next ru
   assert.deepEqual(lis.slice(0, 2), ['Is Conveyor better than Claude alone? 50 tasks, 2 arms: not kept. Shows a 10-task difference.', 'Does v1.7.0 work at all? 5 tasks, Conveyor only: not kept.']);
 });
 
-// Bug it guards: Versions wrote the month before the day whatever the Date in Customize was.
+// Bug it guards: Versions wrote the month before the day whatever the Date in Preferences was.
 test('Versions, Date set to dd/mm/yyyy: each version is dated day before month', async () => {
   const w = await opened(BH.study(), 'versions', { date: 'dd/mm/yyyy' });
   const n = new Date(BH.study().hist.runs[0].started), p2 = (x) => String(x).padStart(2, '0');

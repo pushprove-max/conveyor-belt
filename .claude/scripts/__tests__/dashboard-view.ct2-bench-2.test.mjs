@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Benchmarks tab's edge states against the owner's approved mockup (#1224, slice 2 of #1222): where a page has no data,
-// it shows the mockup's section with "not kept" in the mockup's place for a figure a run did not keep; an empty verdict
-// on Versions, Compare, Live run or Task says what is missing ("No runs yet." with no run at all); the plan's buttons
-// are on where the mockup has them on, and say why where one is off; Archive, Restore, Delete and the "archived" chip stay,
-// also in the few page's history fold. One case for each fixture (BH.study(), 7 arms on 50 tasks; BH.few(), 2 runs of 1
-// task; BH.live(), a run going), changed to reach the state. The tests use jsdom only. Shared setup: dashboard-view.helpers.mjs (BH).
+// Control Tower v2's Benchmarks workspace in its edge states, against the owner's approved mockup (#1224, slice 2 of
+// #1222): where a view has no data, it shows the mockup's section with "not kept" in the mockup's place for a figure a
+// run did not keep; an empty verdict on Versions, Compare, Live Run or Task says what is missing ("No runs yet." with no
+// run at all); the plan's buttons are on where the mockup has them on, and say why where one is off; Archive, Restore,
+// Delete and the "archived" chip stay, also in the few view's history fold. Then the figures in states the other files
+// do not reach (issue 1430). One case for each fixture (BH.study(), 7 arms on 50 tasks; BH.few(), 2 runs of 1 task;
+// BH.live(), a run going), changed to reach the state. Each view is picked from v2.html's view ribbon. The tests use
+// jsdom only. Shared setup: dashboard-view.helpers.mjs (BH) and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, settle, act, cases, BH, iso, T0, tick as clockTick } from './dashboard-view.helpers.mjs';
+import { settle, act, cases, BH, iso, T0, tick as clockTick } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
@@ -17,17 +20,18 @@ const { bp, page, TASKS, STUDY } = BH;
 const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 const q = (w, s) => page(w).querySelector(s);
 const rows = (el) => Array.from(el.querySelectorAll('tbody tr'), (r) => Array.from(r.children, text));
-const kv = (el) => Array.from(el.querySelectorAll('dt'), (d) => [d.textContent, text(d.nextElementSibling)]);
 const box = (w, title) => Array.from(page(w).querySelectorAll('.bench-box')).find((b) => b.querySelector('.bench-h') && b.querySelector('.bench-h').firstChild.textContent.trim() === title);
 const stat = (w, label) => Array.from(page(w).querySelectorAll('.bench-stat')).find((s) => text(s.children[1]) === label);
+// The view p (a key of DASH_BENCH_PAGES) picked from the view ribbon, once the page has drawn it.
+const go = async (w, p) => { $(w, `#sub-${p}`).click(); await settle(); await settle(); };
+// v2.html at Benchmarks with set served (BH.open), its reads answered; at the view p when given.
 async function opened(set, p) {
-  const w = boot({ tab: 'bench' });
+  const w = v2({ query: '?tab=bench' });
   BH.open(w, set);
   await settle(); await settle();
-  if (p) { BH.go(w, p); await settle(); await settle(); }
+  if (p) await go(w, p);
   return w;
 }
-const go = async (w, p) => { BH.go(w, p); await settle(); await settle(); };
 const pickArm = async (w, which, v) => { const s = act(bp(w), `cmp-${which}`); s.value = v; s.dispatchEvent(new w.Event('change')); await settle(); await settle(); };
 const tick = (w, id, on) => { const b = act(bp(w), `pick-${id}`); b.checked = on; b.dispatchEvent(new w.Event('change')); };
 // A sentence the page must not say, with the page that says it, as a failure message.
@@ -487,4 +491,43 @@ test('Plan a run, Check the arms first sent and not answered: both buttons are o
   assert.equal(text(q(w, '.bench-why')), 'Both buttons are off: the last action has no answer yet.');
   // Bug (#1436): the guide gave the off reasons of Start the run and Check the arms first without the wait for an answer.
   assert.equal(guide('board.md').split('while an action that you sent has no answer yet').length - 1, 2, 'docs/board.md gives the wait as a reason for both buttons');
+});
+
+// ---- The figures in states the other files do not reach (issue 1430) ----
+// Bug it guards: the last run's Minutes column read the minutes of kept results, so a run stopped before its first
+// result read 0 though the arm worked on it (bench swe show keeps that in wall).
+test('Live run, the last run stopped before a result: Minutes shows the arm\'s wall minutes, not 0', async () => {
+  const set = BH.few();
+  Object.assign(set.hist.runs[0].cols[0], { minutes: 0, wall: 1.2 });
+  const w = await opened(set, 'run');
+  const [arm, , , , minutes] = rows(q(w, '.bench-t'))[0];
+  assert.deepEqual([arm, minutes], ['Conveyor, Codex builds v1.7.0', '1.2']);
+});
+
+// Bug it guards: the hidden-tests cell of an arm that did not run the task was '–', where the page's word for a figure
+// it does not have is "not kept".
+test('Task, an arm that did not run the task: its hidden-tests cell says not kept', async () => {
+  const set = BH.few();
+  Object.assign(set.shows[BH.FEW1].tasks[0].cells[0], { result: 'not run: image fetch failed', resolved: undefined });
+  const w = await opened(set, 'run');
+  act(bp(w), 'open-task').click();
+  await settle(); await settle();
+  const row = rows(q(w, '.bench-arms')).find((r) => r[1] === 'not run');
+  assert.ok(row, 'the arm that did not run the task has its row');
+  assert.equal(row[3], 'not kept');
+});
+
+// Bug it guards: with no Conveyor arm the page took the best arm as Conveyor, so "Where Conveyor loses tasks" counted
+// Claude alone's unresolved tasks under Conveyor's heading.
+test('Scoreboard, a project with only a Claude alone run: no Where Conveyor loses tasks box counts its tasks', async () => {
+  const set = BH.study(), run = set.hist.runs[0];
+  Object.assign(run, { arms: ['solo'], cols: run.cols.filter((c) => c.arm === 'solo') });
+  set.hist.runs = [run];
+  set.hist.arms = set.hist.arms.filter((a) => a.name === 'solo');
+  set.hist.keys = set.hist.keys.filter((k) => k.key === 'solo');
+  set.shows[STUDY].tasks.forEach((t) => { t.cells = t.cells.filter((c) => c.arm === 'solo'); });
+  const w = await opened(set);
+  const heads = Array.from(page(w).querySelectorAll('.bench-h'), (x) => x.textContent);
+  assert.ok(heads.some((x) => /^Effort and steadiness/.test(x)), `the Scoreboard is drawn: ${heads.join(' | ')}`);
+  assert.ok(!heads.some((x) => /Where Conveyor loses tasks/.test(x)), 'no box counts another arm\'s losses as Conveyor\'s');
 });

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Benchmarks workspace (issue 2786) on its page, in jsdom: the 7 views of panels/bench.js picked from
 // the view ribbon, with the view, the task and Compare's two sides kept in the address (?view=, ?task=, ?cmpa=, ?cmpb=),
-// so a reload, Back and a return to the destination show them again. The views' figures, gating and states are the
+// so a reload, Back and a return to the destination show them again, and the views drawn in place. The views' figures,
+// gating and states are dashboard-view.ct2-bench-2.test.mjs's, dashboard-view.ct2-bench-3.test.mjs's and the
 // dashboard-view.bench*.test.mjs files'. Shared setup: dashboard-view.helpers.mjs (BH) and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { settle, act, cases, next, read, BH } from './dashboard-view.helpers.mjs';
+import { settle, act, cases, next, clone, read, BH } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -224,4 +225,72 @@ test('Back to a project\'s Scoreboard from the same page of another project stee
 // where the ribbon's tabs are the views (the mockup draws one row). Bug it catches: two rows of the same 7 views.
 test('v2.html hides the panel\'s own page buttons: the ribbon is the one row of views', () => {
   assert.match(read('ct-shell.css'), /^\.ct \.bench-pnav \{ display: none; \}$/m);
+});
+
+// The views drawn in place (#1940, part 6 of #1930; panels/bench.js draw, ctx.patch): when the workspace reads its
+// runs again, each arm's row of Plan a Run (by its arm) stays the node it is and shows its new state, only the arms
+// that came or left are added or taken out, and no replaceChildren is called on the panel's body or a kept row. Bug
+// it catches: each draw built the whole view anew, so it flashed and the row the owner was on lost the focus. (A new
+// run shows "Reading the run …" until its tasks are read: a state of the page, drawn anew, so the arms are the rows
+// here.) The other panels of #1940: dashboard-inplace.test.mjs.
+const rowsOf = (body) => new Map(Array.from(body.querySelectorAll('tr[data-arm]'), (n) => [n.dataset.key, n]));
+// Each call of replaceChildren on a node on the page from now on: the node it was called on.
+function spy(w) {
+  const own = w.Element.prototype.replaceChildren, on = [];
+  w.Element.prototype.replaceChildren = function (...a) { if (this.isConnected) on.push(this); return own.apply(this, a); };
+  return on;
+}
+// A snapshot whose guard moved: the workspace reads its runs again (readHist) and draws what it read.
+async function reread(w, d, n) {
+  const x = clone(d);
+  x.panels.bench.data.guard = { moved: n };
+  next(w, x);
+  await settle(); await settle();
+}
+const where = (n) => n.className || n.tagName;
+
+test('bench: runs read again keep each arm row in place, and add and take out only the arms that came or left', async () => {
+  const set = BH.few(), { w, d } = await opened(set, '?tab=bench&view=plan');
+  const body = bp(w).querySelector('.panel-body'), was = rowsOf(body);
+  assert.ok(was.size >= 2 && was.has('arm:solo'), `Plan a Run lists the arms, solo among them: ${[...was.keys()]}`);
+  const name = was.get('arm:conveyor').children[1], calls = spy(w);
+  const inKept = (n) => n === body || [...was.values()].some((row) => row.contains(n));
+
+  // The Conveyor arm's check expired: each row and the arm's name cell stay the nodes they were, with its new state.
+  set.hist.arms = set.hist.arms.map((a) => (a.name === 'conveyor' ? { ...a, state: 'expired' } : a));
+  await reread(w, d, 1);
+  const now = rowsOf(body);
+  assert.deepEqual([...now.keys()], [...was.keys()], 'the same arms');
+  for (const [k, row] of was) assert.equal(now.get(k), row, `the row of ${k} is the node it was`);
+  assert.equal(was.get('arm:conveyor').children[1], name, 'the name cell of the row kept is the node it was');
+  assert.match(was.get('arm:conveyor').textContent, /expired/, `the row kept shows its new state: ${was.get('arm:conveyor').textContent}`);
+  assert.deepEqual(calls.filter(inKept).map(where), [], 'no replaceChildren on the body or a kept row');
+
+  // One arm leaves and one comes: only those rows change, and no node is taken out and put back.
+  calls.length = 0;
+  const removed = [], moves = new w.MutationObserver((ms) => ms.forEach((m) => removed.push(...m.removedNodes)));
+  moves.observe(body, { childList: true, subtree: true });
+  set.hist.arms = set.hist.arms.filter((a) => a.name !== 'solo').concat({ ...set.hist.arms.find((a) => a.name === 'solo'), name: 'solo-haiku', label: 'solo-haiku' });
+  await reread(w, d, 2);
+  removed.push(...moves.takeRecords().flatMap((m) => Array.from(m.removedNodes)));
+  assert.deepEqual(removed.filter((n) => n.isConnected).map(where), [], 'no node is moved when arms come and leave');
+  const after = rowsOf(body), keys = [...after.keys()];
+  assert.deepEqual(keys.filter((k) => !was.has(k)), ['arm:solo-haiku'], `only the arm that came is added: ${keys}`);
+  assert.deepEqual([...was.keys()].filter((k) => !after.has(k)), ['arm:solo'], `only the arm that left is taken out: ${keys}`);
+  for (const [k, row] of after) if (was.has(k)) assert.equal(row, was.get(k), `the row of ${k} is the node it was`);
+  assert.deepEqual(calls.filter(inKept).map(where), [], 'no replaceChildren on the body or a kept row');
+});
+
+// Bug it catches: a Scoreboard table row with no run, arm or task id (the few-tasks tables) was matched by place, so
+// when the first arm left, its node was given the next arm's figures and the next arm's node was taken out.
+test('bench: when the first arm of a Scoreboard table leaves, each arm row after it stays the node it was', async () => {
+  const set = BH.few(), { w, d } = await opened(set, '?tab=bench&view=score');
+  const body = bp(w).querySelector('.panel-body'), rows = () => Array.from(body.querySelectorAll('table:not(.bench-leader) tr[data-key^="row:"]'));
+  const was = rows(), gone = 'conveyor-codex-claude';
+  assert.equal(was[0] && was[0].dataset.key, 'row:Conveyor, Codex builds v1.7.0', `the first row is the arm that leaves: ${was.map((r) => r.dataset.key)}`);
+  set.hist.runs.forEach((r) => { r.arms = r.arms.filter((a) => a !== gone); r.cols = r.cols.filter((c) => c.arm !== gone); });
+  await reread(w, d, 3);
+  const now = rows();
+  assert.deepEqual(now.map((r) => r.dataset.key), was.slice(1).map((r) => r.dataset.key), 'only the arm that left is taken out');
+  now.forEach((r, i) => assert.equal(r, was[i + 1], `the row ${r.dataset.key} is the node it was`));
 });
