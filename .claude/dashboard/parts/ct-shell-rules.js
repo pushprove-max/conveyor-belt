@@ -90,8 +90,12 @@
   // actions). null: each part (index.html, or a view that does not show the panel).
   const TESTS_PARTS = { explorer: ['table'], patterns: ['patterns'], map: ['map'], history: ['history'] };
   const testsParts = (dest, sub) => (dest === 'tests' && Object.hasOwn(TESTS_PARTS, sub) ? TESTS_PARTS[sub] : null);
-  // Where a jump to panel id (of tab, whose panels are ids) lands: the first view that shows it, or null.
-  function landing(id, tab, ids) {
+  // Where a jump to panel id (of tab, whose panels are ids) lands: view, the view the jump asks for (Needs you's View in
+  // Lanes asks Rules › Lanes), when a destination of tab has it and it shows the panel; else the first view that shows
+  // it, or null.
+  function landing(id, tab, ids, view) {
+    const asked = DESTS.find(([d, , t]) => t === tab && typeof view === 'string' && subOf(d, view) && shownPanels(d, view, ids).includes(id));
+    if (asked) return { dest: asked[0], sub: view };
     for (const [d, , t] of DESTS) {
       if (t !== tab) continue;
       if (!subsOf(d).length) return { dest: d, sub: null };

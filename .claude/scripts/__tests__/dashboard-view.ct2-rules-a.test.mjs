@@ -90,6 +90,27 @@ test('v2 Rules (7 groups): 56 rules in 16 cards, each rule in its own card', () 
   assert.equal(ruled(w).querySelectorAll('.rules-sets .rules-row:not(.rules-group .rules-row)').length, 0, 'no rule outside a card');
 });
 
+// Bugs it catches: Testing & checks (as each group) headed with no count, and its cards with none: the mockup heads a
+// group with its rules, its cards and the project, and each card with its rules. The counts are of the rows shown, so
+// a search and Rules › Lanes count only what they show.
+test('v2 Rules (7 groups): a group\'s head counts its rules, cards and project, and each card its rules', () => {
+  const d = full();
+  Object.assign(d.panels.rules.data.control.rules, { mutwhen: 'off', mutmin: 70 });
+  const w = show('?tab=rules&view=rules', d), set = () => ruled(w).querySelector('.rules-set[data-set="testing"]');
+  const heads = () => [set().querySelector(':scope > .rules-set-count').textContent,
+    Array.from(set().querySelectorAll(':scope > .rules-group:not([hidden])'), (g) => [g.querySelector('.rules-group-name').textContent, g.querySelector('.rules-group-count').textContent])];
+  ruled(w).querySelector('[data-act="rules-set-testing"]').click();
+  assert.deepEqual(heads(), ['9 rules · 3 sections · sample', [['Card checks', '5'], ['Mutation testing', '1'], ['Release test suite', '3']]]);
+  const find = ruled(w).querySelector('[data-act="rules-find"]');
+  find.value = 'failfast';  // the rule's key
+  find.dispatchEvent(new w.Event('input'));
+  assert.deepEqual(heads(), ['1 rule · 1 section · sample', [['Card checks', '1']]], 'a search counts its matches');
+  $(w, '#sub-lanes').click();
+  const belt = ruled(w).querySelector('.rules-set[data-set="belt"]');
+  assert.deepEqual([belt.querySelector(':scope > .rules-set-count').textContent, belt.querySelector('.rules-group[data-group="concurrency"] .rules-group-count').textContent],
+    ['2 rules · 1 section · sample', '2'], 'Rules › Lanes: Belt concurrency alone');
+});
+
 // Bugs it catches: a short form missing from the Lanes row, or one not drawn again from the next snapshot. Its text
 // rules (the shape, each lane, stale kinds, the six-lane cutoff) are lanesBrief's: dashboard-logic.ct2-rules.test.mjs.
 test('v2 Rules: the Lanes row in short shows the lanes of each snapshot', () => {
@@ -99,6 +120,20 @@ test('v2 Rules: the Lanes row in short shows the lanes of each snapshot', () => 
   Object.assign(c, { cap: 4, lanes: [[], [], [], ['test', 'red']] });
   next(w, d);
   assert.deepEqual(said(), ['One kept for test fixes', 'Card 1: open · Card 2: open · Card 3: open · Card 4: 2 kinds']);
+});
+
+// Bugs it catches: Needs you's View in Lanes (a queued kind no lane takes) on Board v2 opened Rules › Rules, with the
+// lane planner hidden: its ?view=lanes was put in the Live Floor address it left, and the jump landed on the first view
+// of the Rules panel. Back then opened Live Floor's Lanes view, not On the Belt the owner left.
+test('v2 Needs you: View in Lanes opens Rules › Lanes with its planner, and Back gives On the Belt again', async () => {
+  const d = full();
+  d.panels.needs.data.unserved = [{ repo: 'sample', kind: 'test', count: 2 }];
+  const w = show('?tab=overview&view=active', d);
+  $(w, '#panel-needs [data-group="unserved"] a[data-act="lanes-see"]').click();
+  assert.deepEqual([view(w), active(w), setsShown(w), planner(w).hidden, short(w).hidden], ['lanes', 'lanes', ['belt'], false, true], 'Rules › Lanes, the planner shown');
+  // jsdom moves back and fires popstate in a later task: the event is the barrier.
+  await new Promise((go) => { w.addEventListener('popstate', go, { once: true }); w.history.back(); });
+  assert.deepEqual([new URL(w.location.href).searchParams.get('tab'), view(w), active(w)], ['overview', 'active', 'active'], 'the Live Floor view left');
 });
 
 // Bug it catches: the Belt & lanes link to Rules › Lanes put Lanes in place of the Rules view in the browser's

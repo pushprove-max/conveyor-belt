@@ -722,13 +722,13 @@
     SETS.forEach(([k, name, what, keys]) => {
       const set = h('section', 'rules-set');
       set.dataset.set = k;
-      set.append(h('h4', 'rules-set-name', name), h('p', 'rules-set-what', what),
+      set.append(h('h4', 'rules-set-name', name), h('span', 'rules-set-count'), h('p', 'rules-set-what', what),
         ...(k === 'models' ? [h('p', 'rules-set-what', 'Save model changes per seat. Other rules save as you change them.')] : []),
         ...keys.flatMap((x) => {
           if (!Array.isArray(x)) return rowsOf([x]);
           const [g, gname, ...grows] = x, group = h('section', 'rules-group rules-card');
           group.dataset.group = g;
-          group.append(h('h5', 'rules-group-name', gname), ...rowsOf(grows));
+          group.append(h('h5', 'rules-group-name', gname), h('span', 'rules-group-count'), ...rowsOf(grows));
           return [group];
         }));
       sets.append(set);
@@ -781,11 +781,11 @@
     const m = el.querySelector('[data-act="rules-modified"]');
     if (m) { m.setAttribute('aria-pressed', String(mod)); m.disabled = !mod && !el.querySelector('.rules-row[data-drift="true"]'); }
     const none = el.querySelector('.rules-none'), typed = S.ruleFind.trim();
-    if (none) {
-      none.hidden = any;
-      none.textContent = any ? '' : !mod ? `No rule matches "${typed}".` : typed ? `No rule that differs from the preset in force matches "${typed}".` : 'No rule differs from the preset in force.';
-    }
-    return lanesIndex(el);  // then Rules › Lanes, or the Lanes row in short (parts/rules-lanes.js)
+    if (none) { none.hidden = any; none.textContent = any ? '' : !mod ? `No rule matches "${typed}".` : typed ? `No rule that differs from the preset in force matches "${typed}".` : 'No rule differs from the preset in force.'; }
+    lanesIndex(el);  // then Rules › Lanes, or the Lanes row in short (parts/rules-lanes.js); then the heads' counts (the mockup's) of the rows shown: each card its rules, each group its rules, cards and project
+    el.querySelectorAll('.rules-set > .rules-group').forEach((g) => { g.querySelector(':scope > .rules-group-count').textContent = String(g.querySelectorAll('.rules-row:not([hidden])').length); });
+    el.querySelectorAll('.rules-set').forEach((set) => { const on = ':scope > .rules-group:not([hidden])'; set.querySelector(':scope > .rules-set-count').textContent = [plural(set.querySelectorAll(`${on} .rules-row:not([hidden])`).length, 'rule', 'rules'), plural(set.querySelectorAll(on).length, 'section', 'sections'), S.d.repo].filter(Boolean).join(' · '); });
+    return el;
   }
   window.DASH_APP.part('rules-rows', function (shared) {
     ({ KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,

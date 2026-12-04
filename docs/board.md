@@ -966,7 +966,8 @@ When **Test before a push** or **Send landed cards to** shows its default, the s
 The same occurs for **Test before a push**, **Send landed cards to** and **Merge pull request** at a preset's Pack's setting.
 A later change to the pack's `push.check`, `push.landAs` or `push.prMerge` then takes effect.
 The Lanes row has the heading "What each card on the belt may run". When Cards at once lets only one card run, the
-row shows a chip that says so and one lane that runs every kind.
+row shows a chip that says so and one lane that runs every kind, with the card it would start now, and the queue through
+it.
 Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project or a preset. The setup
 copies no lanes from a preset, so with a preset Lanes shows the lanes for the value in force. If the value copied would remove
 a lane that has kinds, Lanes shows the lanes for the value in force, so a change on Lanes keeps that lane. When you set Lanes, Cards at once is set too, at its value
@@ -1054,7 +1055,8 @@ that view. It has three rows:
   the limit. **Save** runs `conveyor.sh machine daylimit` on the build machine. A line under the bar says what the
   build machine answered. A value that is not a whole number of dollars from 1 to 100000 is not sent.
 - **Each project's own limit**: each project, its spend today and its own daily limit (the rule `dayusd`), or Off. You
-  set a project's own limit on its Rules panel. Whichever limit is reached first pauses.
+  set a project's own limit on its Rules panel: **Edit project limit →** on the project's row opens the Rules view of
+  that project at **Spend & limits**. Whichever limit is reached first pauses.
 - **Where it is kept**: the host file of the build machine (`dayUsd`). Another machine keeps its own limit.
 
 ### The Rules panel
@@ -1068,8 +1070,10 @@ view's panel is collapsed, it shows in the bar. The bar stays until something el
 left.
 
 Above the rules are a search box and a row of seven group buttons. A dot on a group button shows that a rule in that
-group differs from the preset in force. Click a group to show its rules under the buttons. In a group, each part of
-its rules is a card with a heading of its own. You change each rule there, in its row. Type in the search box to
+group differs from the preset in force. Click a group to show its rules under the buttons. Under the group name, a
+line shows how many rules and parts it shows, and the project, such as `9 rules · 3 sections · owner/repo`. In a
+group, each part of its rules is a card with a heading of its own and the number of its rules that show. You change
+each rule there, in its row. Type in the search box to
 find a rule in all the groups. The search reads the group name, the part heading, the rule name, the words under it,
 the names of its choices, the rule key and some more words for the rule, such as `budget`, `PR`, `github`, `claude` or
 `flaky`. Only the rules that match show, and a group with no match hides. When no rule matches, a line says so. Click
@@ -1132,6 +1136,11 @@ one control, and the value in force is the selected part.
      Board last read the project. A starting shape sets each lane shown, so a lane that had kinds before the Board
      read the project gets the shape too. On a screen 720 px wide or less, the lanes stack, one lane to a row, so each
      kind shows its full name and its ↑ ↓ × buttons.
+
+     Under the lanes, **The queue now, through these lanes** shows the queued cards in pick order, in three parts,
+     each with its own heading: **1. Would start now**, **2. Waits for an open slot** and **3. Stays in the queue (no
+     lane runs its kind)**. A part with no card is not shown. Chips above the parts count the cards of each part, such
+     as `1 starts now`, `2 waits for slot` and `1 stays in queue`.
    - **Host resources**: **Reserved cores** shows the cores that card work does not use. You set them in the host file
      ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the
      test limits.

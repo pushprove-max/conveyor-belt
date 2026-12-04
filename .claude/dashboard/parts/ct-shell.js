@@ -120,12 +120,14 @@
   }
   function sync() { cur = fromAddress(); write(false); apply(); draw(); }
   // A jump to panel id: the address of its destination's view is written first (a new place in Back), so the tab's
-  // panels and Rules' own views are drawn for it; then app.js scrolls to it and gives it the focus (run()).
-  function jump(id, run) {
-    const tab = app.tabOf(id), at = landing(id, tab, idsOn(tab)), was = app.tab;
-    if (at) { cur = at; write(true); apply(); viewChanged(was === tab ? was : null); }
+  // panels and Rules' own views are drawn for it; then app.js scrolls to it and gives it the focus (run()). set: the
+  // jump's one-time ask for the new address (goTo's: ?view= picks the view it lands on, ?rule=), never put in the
+  // address it left, so Back returns to that view; run(set) when no view shows the panel.
+  function jump(id, run, set) {
+    const tab = app.tabOf(id), at = landing(id, tab, idsOn(tab), set && set.view), was = app.tab;
+    if (at) { cur = at; write(true); if (set) base.params(set); apply(); viewChanged(was === tab ? was : null); }
     jumping = true;
-    try { run(); } finally { jumping = false; }
+    try { run(at ? undefined : set); } finally { jumping = false; }
     if (!at) sync(); else draw();
   }
   // app.js's setTab, goTo, drawTabs and tick, wrapped. The parts of app.js and the panels call them by their names
@@ -150,7 +152,7 @@
         draw();
       },
       // A jump to the panel of the Action Dock shows the dock, and leaves the view as it is.
-      goTo(id) { if (started && id === CT.DOCKED && docked()) showDock(true); else if (started && app.modules.has(id)) jump(id, () => base.goTo(id)); else base.goTo(id); },
+      goTo(id, set) { if (started && id === CT.DOCKED && docked()) showDock(true); else if (started && app.modules.has(id)) jump(id, (s) => base.goTo(id, s), set); else base.goTo(id, set); },
       // A panel's link (a click with a key held opens it: Release's Open the Diff Scan) is this page's address of the
       // view that shows the panel, as a tile's (CT.tileHref), not app-feed.js's index.html one. Rules and Benchmarks
       // pick their own views (no firstSub): their link names none, and a caller adds its own ?view= (needs.js, heals-page.js).

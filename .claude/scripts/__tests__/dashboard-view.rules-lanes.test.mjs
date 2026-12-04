@@ -54,10 +54,28 @@ test('Rules lanes: at 1 card at once, the one open lane and its line, and no kin
   const w = shownWith(1, [['test']]);
   assert.equal(row(w).querySelector('.rules-key .rules-what').textContent, 'What each card on the belt may run', 'the heading at 1 card at once');
   // The note's own chip, checked whole: a match on the start of the controls' text also took `Cards at once set to 10`.
-  assert.deepEqual(Array.from(row(w).querySelectorAll('.rules-ctl .chip'), (c) => c.textContent), ['Cards at once set to 1'], 'the note at 1 card at once');
+  assert.deepEqual(Array.from(row(w).querySelectorAll('.rules-ctl .lanes-one > .chip'), (c) => c.textContent), ['Cards at once set to 1'], 'the note at 1 card at once');
   assert.equal(row(w).closest('[data-set]').dataset.set, 'belt', 'the row is in the Belt & lanes set');
   assert.match(row(w).textContent, /Card 1.*Any kind: the only lane.*With one card at once there is one lane, and it runs every kind\. The tray and the lanes show from 2 cards at once\./, 'the line of the mockup');
   assert.equal(row(w).querySelector('[data-act^="lanes-kind-"]'), null, 'no tray of kinds');
+});
+
+// Bug this guards: at 1 card at once the one open lane showed only a note, not the card it would start now nor the queue
+// through it, so a ready issue was nowhere in Rules › Lanes. With Card 1 held it runs a card now and starts none; with
+// nothing queued it says so.
+test('Rules lanes: at 1 card at once, the one lane says what it would start now, over the queue through it', () => {
+  const now = (w) => row(w).querySelector('.lanes-one > .lanes-lane > .lanes-now').textContent;
+  let w = shownWith(1);
+  assert.match(now(w), /would start now.*#21 Later/, 'the first card in pick order');
+  assert.deepEqual(queue(w).map((q) => [q[1], q[2]]), [['#21 Later', 'starts on Card 1'], ['Split the test file f.test.sh', 'waits for its lane'],
+    ['#20 Next up', 'waits for its lane'], ['#22 Last', 'waits for its lane']]);
+  assert.deepEqual(alerts(w), ['Every kind has a lane'], 'the open lane runs every kind');
+  w = shownWith(1, undefined, undefined, (r) => { r.lanesHeld = [1]; });
+  assert.match(now(w), /it runs a card now/);
+  assert.deepEqual(queue(w).map((q) => q[2]), Array(4).fill('waits for its lane'), 'Card 1 held: nothing starts');
+  w = shownWith(1, undefined, undefined, (r) => { r.queue = []; r.cards = []; });
+  assert.match(now(w), /nothing it runs is queued/);
+  assert.equal(row(w).querySelector('.lanes-queue .board-empty').textContent, 'Nothing is queued.');
 });
 
 // Bugs this guards: a lane's kinds showed out of their order or with no number; a tap on a kind, then on a lane (or Enter
@@ -305,8 +323,9 @@ test('Rules lanes: the queue now says where each card would start, and which kin
   assert.deepEqual(alerts(w), ['Every kind has a lane']);
   assert.match(lane(w, 2).querySelector('.lanes-now').textContent, /would start now.*Split the test file/);
   w = shownWith(2, [['issue'], ['followup', 'test']]);
-  assert.deepEqual(queue(w).map((q) => q[2]), ['starts on Card 1', 'waits for its lane', 'starts on Card 2', 'waits for its lane'],
-    'Card 2 starts the follow-up, first in its order, not the test card first in the queue');
+  assert.deepEqual(queue(w).map((q) => [q[1], q[2]]), [['#21 Later', 'starts on Card 1'], ['#20 Next up', 'starts on Card 2'],
+    ['Split the test file f.test.sh', 'waits for its lane'], ['#22 Last', 'waits for its lane']],
+  'Card 2 starts the follow-up, first in its order, not the test card first in the queue; those that start are listed first');
   assert.deepEqual(alerts(w), ['Main-red fixes', 'Release fixes', 'Hand branches', 'Self-heals'].map((k) => `No lane runs ${k}: they stay in the queue`));
   w = shownWith(2, [['issue'], ['release']], true);
   assert.deepEqual(queue(w).map((q) => q[2]), ['starts on Card 1', 'starts on Card 2', 'waits for its lane', 'waits for its lane'], 'with lend, Card 2 lends itself: no release fix is queued');
@@ -317,6 +336,25 @@ test('Rules lanes: the queue now says where each card would start, and which kin
   assert.deepEqual(queue(w)[0], ['Test fixes', 'Split the test file f.test.sh', 'starts on Card 2'], 'the test card goes to the lane that names its kind');
   assert.equal(row(w).querySelector('.lanes-queue .rules-what').textContent,
     'in pick order. A lane with kinds starts the first of its kinds, in its order, that has a card in the queue. A card starts on such a lane before an open lane, and on an open lane before a lane that lends itself.');
+});
+
+// Bug this guards: the queue now was one list, each card's part only a chip, not the three parts (would start now,
+// waits for an open slot, stays in the queue), each its own list under its heading, with their counts.
+test('Rules lanes: the queue now in its three parts, with a count of each', () => {
+  const tiers = (w) => Array.from(row(w).querySelectorAll('.lanes-queue > .lanes-flow'), (ol) => [ol.dataset.tier, ol.previousElementSibling.textContent,
+    Array.from(ol.querySelectorAll('.lanes-what'), (x) => x.textContent)]);
+  const counts = (w) => Array.from(row(w).querySelectorAll('.lanes-counts .chip'), (c) => c.textContent);
+  // A free lane for issues, two ready issues and a queued test fix no lane takes.
+  let w = shownWith(2, [['issue'], ['release']], undefined, (r) => { r.queue = r.queue.filter((x) => x.issue !== 20); });
+  assert.deepEqual(tiers(w), [['now', '1. Would start now', ['#21 Later']], ['wait', '2. Waits for an open slot', ['#22 Last']],
+    ['never', '3. Stays in the queue (no lane runs its kind)', ['Split the test file f.test.sh']]]);
+  assert.deepEqual(counts(w), ['1 starts now', '1 waits for slot', '1 stays in queue']);
+  // Every kind has a lane: no Stays in the queue part, nor its count; a part with no card has no heading.
+  w = shownWith(2, [[], []]);
+  assert.deepEqual(tiers(w).map((t) => [t[0], t[2].length]), [['now', 2], ['wait', 2]]);
+  assert.deepEqual(counts(w), ['2 starts now', '2 waits for slot']);
+  w = shownWith(2, [[], []], undefined, (r) => { r.queue = []; r.cards = []; });
+  assert.deepEqual([tiers(w), counts(w)], [[], ['0 starts now', '0 waits for slot']], 'nothing queued');
 });
 
 // Bugs this guards: the preview gave a card a lane a card on the belt holds, left out the main-red fix the pick starts

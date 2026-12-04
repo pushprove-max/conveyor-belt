@@ -106,6 +106,15 @@ test('panels: each view shows its own panels, a jump lands on the view that show
   assert.deepEqual(CT.landing('machine-all', 'rules', ['machine-all', 'rules', 'rules-prices']), { dest: 'rules', sub: 'projects' }, 'the limit is on All projects');
   assert.deepEqual(CT.landing('x', 'selfheals', ['x']), { dest: 'selfheals', sub: null }, 'a destination with no views');
   assert.equal(CT.landing('x', 'nope', []), null, 'a tab with no destination');
+  // Bug: a jump that asked for Rules › Lanes (Needs you's View in Lanes) landed on the first view of the Rules panel,
+  // Rules, which hides the lane planner. A view asked for that does not show the panel, is not one, or is none, lands
+  // as before.
+  const rp = ['machine-all', 'rules', 'rules-prices'];
+  assert.deepEqual(CT.landing('rules', 'rules', rp, 'lanes'), { dest: 'rules', sub: 'lanes' }, 'the view asked for');
+  assert.deepEqual(CT.landing('rules-prices', 'rules', rp, 'prices'), { dest: 'rules', sub: 'prices' });
+  for (const v of ['prices', 'nope', '', null, undefined, ['lanes']]) assert.deepEqual(CT.landing('rules', 'rules', rp, v), { dest: 'rules', sub: 'rules' }, `asked ${JSON.stringify(v)}`);
+  assert.deepEqual(CT.landing('lanes', 'overview', ids, 'lanes'), { dest: 'live', sub: 'lanes' }, 'Live Floor\'s Lanes, on its own tab');
+  assert.deepEqual(CT.landing('rules', 'rules', rp, 'active'), { dest: 'rules', sub: 'rules' }, 'a view of another tab\'s destination');
 });
 
 // Bugs it catches: Telemetry's Performance and Machine Tuning views showing the Health panel's Status tab, and a view

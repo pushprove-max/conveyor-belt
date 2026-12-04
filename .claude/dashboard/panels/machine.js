@@ -228,13 +228,19 @@
   }
   function apOwn(d, ctx) {
     const h = ctx.h, table = h('table', 'metrics-table allp-own'), thead = h('thead'), head = h('tr'), body = h('tbody');
-    ['Project', 'Spent today', 'Its own limit'].forEach((t) => head.append(h('th', null, t)));
+    ['Project', 'Spent today', 'Its own limit', ''].forEach((t) => head.append(h('th', null, t)));
     thead.append(head);
     projectsOf(d).forEach((p) => {
-      const tr = h('tr'), name = h('td'), r = p.rules && typeof p.rules === 'object' ? p.rules : null;
+      const tr = h('tr'), name = h('td'), r = p.rules && typeof p.rules === 'object' ? p.rules : null, act = h('td', 'num'), edit = h('button', 'btn btn-quiet', 'Edit project limit →');
       name.append(ctx.tag(p.repo));
+      // The project's Rules view at its own limit's group (?rule=dayusd, rules-rows.js), as a new place in Back: goTo's
+      // ask is for the address it opens alone, so Back gives All projects again. The project is picked after, as its
+      // draw of every panel reads the ask on this same tab (goTo's setTab draws nothing for the tab in view).
+      edit.type = 'button'; edit.dataset.act = 'allp-edit'; edit.dataset.project = p.repo; edit.setAttribute('aria-label', `Edit the own limit of ${p.repo}`);
+      edit.addEventListener('click', () => { ctx.goTo('rules', { view: 'rules', rule: 'dayusd' }); ctx.pickRepo(p.repo); });
+      act.append(edit);
       tr.append(name, h('td', 'num', num(p.todayUsd) ? ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0) : 'not priced'),
-        h('td', 'num', r === null ? 'not read' : num(r.dayusd) && r.dayusd > 0 ? ctx.money(r.dayusd) : 'Off'));
+        h('td', 'num', r === null ? 'not read' : num(r.dayusd) && r.dayusd > 0 ? ctx.money(r.dayusd) : 'Off'), act);
       body.append(tr);
     });
     table.append(thead, body);
@@ -244,7 +250,8 @@
   // Drawn again only when what it shows changed (each refresh draws every panel), so a limit being typed keeps its
   // field; a change made here (again) draws it at once.
   function allProjects(el, d, ctx, force) {
-    const h = ctx.h, doc = el.ownerDocument, at = doc.activeElement, held = at && el.contains(at) ? at.dataset.act : null;
+    // The control in focus, by its act and, for a project's row (each row has its own Edit project limit), its project.
+    const h = ctx.h, doc = el.ownerDocument, at = doc.activeElement, held = at && el.contains(at) && at.dataset.act ? [at.dataset.act, at.dataset.project] : null;
     // The limit saved stays shown until a part reads another limit than the one it was saved over.
     AP.read = num(d.dayUsd) ? d.dayUsd : 0;
     if (AP.sent && AP.read !== AP.sent.was) AP.sent = null;
@@ -260,7 +267,10 @@
         h('span', 'board-from', `The host file of ${ctx.machine}. Another machine keeps its own limit.`)));
     el.replaceChildren(top, box);
     ctx.textParts(el);  // the build machine's answer in the note: a `name` in it as a code span
-    if (held) { const back = el.querySelector(`[data-act="${held}"]`); if (back) back.focus({ preventScroll: true }); }
+    if (held) {
+      const one = held[1] === undefined ? '' : `[data-project="${String(held[1]).replace(/["\\]/g, '\\$&')}"]`;
+      const back = el.querySelector(`[data-act="${held[0]}"]${one}`); if (back) back.focus({ preventScroll: true });
+    }
   }
 
   window.DASH_APP.panel({

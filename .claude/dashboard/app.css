@@ -1134,6 +1134,8 @@ strong.text-pill { font-weight: 700; }
 .rules-set-name { margin: 0; font-size: var(--fs-md); font-weight: 700; }
 .rules-set-what { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
 .rules-group-name { margin: var(--sp-3) 0 0; font-size: var(--fs-sm); font-weight: 700; }
+/* The counts under a group's name and a card's (parts/rules-rows.js index()): the rules shown, the cards and the project. */
+.rules-set-count, .rules-group-count { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); }
 .rules-row { display: grid; grid-template-columns: minmax(16ch, 26ch) minmax(0, 1fr); align-items: center; gap: var(--sp-3); padding: var(--sp-3) 0; border-top: 1px solid var(--surface-2); }
 .rules-key { display: grid; }
 /* A rule that acts only through the rule above it sits indented under it (data-parent). While that rule is off, the
@@ -1193,14 +1195,17 @@ strong.text-pill { font-weight: 700; }
 .lanes-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--kc); }
 .lanes-kind { color: var(--muted); white-space: nowrap; }
 .lanes-queue { display: grid; gap: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--surface-2); }
-.lanes-alerts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.lanes-alerts, .lanes-counts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+/* The queue's three parts (Would start now, Waits for an open slot, Stays in the queue), each a heading over its list. */
+.lanes-tier { margin: var(--sp-1) 0 0; }
 .lanes-flow { display: grid; gap: 6px; margin: 0; padding-left: 2.4ch; }
 .lanes-q { padding: 4px var(--sp-2); border-radius: var(--radius-sm); background: var(--surface-2); }
 .lanes-q > .chip { margin-left: auto; }
 /* The Lanes row in short, with its link to Rules › Lanes (parts/rules-lanes.js lanesShort), in every Rules view but Lanes. */
 .lanes-short { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); }
 .lanes-one { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); }
-.lanes-one > .lanes-lane { min-height: 0; width: 180px; grid-template-rows: auto auto; padding: var(--sp-2); gap: var(--sp-2); }
+.lanes-one > .lanes-lane { min-height: 0; width: 240px; grid-template-rows: auto auto auto; padding: var(--sp-2); gap: var(--sp-2); }
+.lanes-one > .lanes-queue { flex-basis: 100%; }
 /* The belt's lane chip: the card at once in its kind's colour. */
 .chip.lane-chip { background: var(--kb); color: var(--kc); }
 /* A chip in a lane is never wider than its lane: its name can shrink, and its ↑ ↓ × stay at the right of the chip's

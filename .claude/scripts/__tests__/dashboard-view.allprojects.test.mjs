@@ -6,6 +6,7 @@
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { boot, deliver, next, settle, panel, expand, order, full, tile, cases, STORE, css } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const LIMIT = 'paused by all-projects daily limit';
@@ -48,7 +49,7 @@ test('All projects is first on the Rules tab with its three rows, and Save posts
   assert.match(limit.querySelector('.meter-fill').style.transform, /^scaleX\(0\.515/);
   assert.ok(flat(limit).includes('Today $412.30 of $800.00 (52%). The pause comes at $720.00.'), flat(limit));
   assert.deepEqual(Array.from(own.querySelectorAll('tbody tr'), (r) => Array.from(r.children, flat)),
-    [['sample', '$351.80', '$900.00'], ['widgetshop', '$60.50', 'Off']]);
+    [['sample', '$351.80', '$900.00', 'Edit project limit →'], ['widgetshop', '$60.50', 'Off', 'Edit project limit →']]);
   assert.ok(flat(own).includes('Whichever limit is reached first pauses.'));
   assert.ok(flat(kept).includes('Another machine keeps its own limit.'));
   // Bug it catches: the $ above its field (.allp-money wrapped or set to flex-direction: column, .rules-field's flex
@@ -115,6 +116,20 @@ test('All projects: a value typed while a Save is out stays in the field after t
   assert.equal(act('allp-save').disabled, false, 'once answered, Save is on for the value typed since');
 });
 
+// Bug it catches: a spend refresh put focus back on the first Edit project limit (both rows share one act), so Enter
+// after it opened sample's limit when the owner was on widgetshop's.
+test('All projects: a spend refresh keeps focus on the Edit project limit of the same project', () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, snapshot('running'));
+  const edit = (r) => panel(w, 'machine-all').querySelector(`[data-act="allp-edit"][data-project="${r}"]`);
+  edit('widgetshop').focus();
+  const d = snapshot('running');
+  d.panels.machine.data.projects[1].todayUsd = 75;  // widgetshop's spend moves: the table is drawn again
+  next(w, d);
+  assert.equal(flat(panel(w, 'machine-all').querySelector('.allp-own tbody tr:nth-child(2) td:nth-child(2)')), '$75.00', 'drawn again');
+  assert.equal(w.document.activeElement, edit('widgetshop'), `focus on: ${w.document.activeElement && w.document.activeElement.getAttribute('aria-label')}`);
+});
+
 // Bug it catches: an owner with a Rules layout kept from before the panel found All projects last, under Model prices.
 test('All projects is first on the Rules tab of a layout kept before it was added', () => {
   const store = { [STORE]: JSON.stringify({ tabs: { rules: { order: ['rules-presets', 'rules', 'machine', 'rules-prices'] } } }) };
@@ -154,6 +169,33 @@ test('the machine head, its folded phone line and the Cost today tile name the l
   assert.equal(flat(head(o).querySelector('.machine-cost')), '$412.30 today, every project');
   assert.match(flat(head(o).querySelector('.machine-fold')), /· \$412\.30 today/);
   assert.equal(tile(o, 'today').querySelector('.stat-sub').hidden, true, 'off: no "of" on the tile');
+});
+
+// Bug it catches: on Board v2's Rules › All projects, each project's row ended at Its own limit, with no way to edit
+// that limit: Edit project limit opens the project's Rules view at Spend & limits, where its own limit is, and Back
+// gives All projects again.
+test('v2 All projects: Edit project limit opens that project\'s Rules at Spend & limits, and Back gives All projects', async () => {
+  const d = snapshot('running'), rp = d.panels.rules.data;
+  rp.control.rules.dayusd = 0;  // an engine with the dollar limits: the row the edit goes to
+  // Each project its own Rules part (app-tabs.js project()): widgetshop's limit at $200, sample's Off, so the row on
+  // screen tells which project's Rules opened; with no part of widgetshop the view falls back to sample's.
+  const ws = JSON.parse(JSON.stringify(rp));
+  Object.assign(ws, { repo: 'widgetshop' }); ws.control.rules.dayusd = 200;
+  Object.assign(rp, { repos: ['sample', 'widgetshop'], others: { widgetshop: ws } });
+  const w = v2({ query: '?tab=rules&view=projects' });
+  deliver(w, d);
+  const q = (k) => new URL(w.location.href).searchParams.get(k);
+  const edits = Array.from(panel(w, 'machine-all').querySelectorAll('.allp-own tbody tr [data-act="allp-edit"]'));
+  assert.deepEqual(edits.map((b) => b.getAttribute('aria-label')), ['Edit the own limit of sample', 'Edit the own limit of widgetshop'], 'one a project');
+  edits[1].click();
+  const rules = panel(w, 'rules'), spend = rules.querySelector('.rules-set[data-set="spend"]');
+  assert.deepEqual([q('tab'), q('view'), q('repo'), q('rule')], ['rules', 'rules', 'widgetshop', null], 'the Rules view of widgetshop, the rule read once');
+  assert.deepEqual([w.document.documentElement.dataset.ctSub, rules.hasAttribute('data-ct-off'), spend.hidden, spend.querySelector('[data-rule="dayusd"]').hidden], ['rules', false, false, false], 'at Spend & limits');
+  const on = Array.from(spend.querySelectorAll('[data-rule="dayusd"] [aria-pressed="true"]')).map(flat);
+  assert.ok(on.length === 1 && /200/.test(on[0]), `widgetshop's own limit, $200, chosen in its row, not sample's Off: ${JSON.stringify(on)}`);
+  // jsdom moves back and fires popstate in a later task: the event is the barrier.
+  await new Promise((go) => { w.addEventListener('popstate', go, { once: true }); w.history.back(); });
+  assert.deepEqual([q('view'), w.document.documentElement.dataset.ctSub], ['projects', 'projects'], 'Back: All projects');
 });
 
 // Bug it catches: a machine the limit paused shown as Running, with no way to the limit and no word of what waits,
