@@ -180,4 +180,13 @@ got=$(cd "$R" && eval "$(sed -n '/^linesof() {/,/^}/p' .conveyor/test-changed.sh
 [ "$got" = "TESTRUN lines"$'\t'"$D/zz-new.test.mjs"$'\t'"$P"$'\t'"$b"$'\t'"1-4,7"$'\t'"1-2,9" ] && git -C "$R" cat-file -e "$b" \
   || no "the lines two workers wrote did not become one TESTRUN lines line of panels/landed.js: $got"
 
+# A new page-free unit test of the Board's rules (.conveyor/card-rules.md: dashboard-logic.<area>.test.mjs), with no
+# import of the page's fixture. Bug it catches: a selection that lists only page tests (dashboard-view.*) or files that
+# import a changed module would never run such a file on the card that adds it. The list holds it alone, not every file.
+printf "import { test } from 'node:test';\ntest('x', () => {});\n" > "$R/$D/dashboard-logic.zz.test.mjs"
+(cd "$R" && CONVEYOR_TEST_LIST=$T/list bash .conveyor/test-changed.sh) > "$T/out" 2>&1 || no "the listing of a new dashboard-logic test failed: $(tail -5 "$T/out")"
+rm -f "$R/$D/dashboard-logic.zz.test.mjs"; got=$(cat "$T/list" 2>/dev/null)
+[ "$got" = "$D/dashboard-logic.zz.test.mjs" ] \
+  || no "a new $D/dashboard-logic.zz.test.mjs was not listed alone: $(tr '\n' ' ' <<<"$got")"
+
 [ ! -s "$T/notok" ] && echo "ok - a change to the Board's fixture or a panel lists the test files that import it or draw it" || exit 1
