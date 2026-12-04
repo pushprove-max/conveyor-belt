@@ -178,13 +178,22 @@ class Actions(Base):
             self.assertEqual(f.read(), '{"at":"2026-01-01T00:00:00Z","issue":3,"by":"control x"}\n'
                              '{"at":"2026-01-01T00:00:00Z","issue":5,"by":"control x"}\n')
 
-    def test_a_hold_or_release_is_stamped_and_cap_is_not(self):
+    def test_a_hold_or_release_is_stamped_and_cap_only_dates_a_record_with_no_stamp(self):
         """Bug caught: a write that changes held, startSeen or released left no time beside the record (stamp()), so
         the Board's snapshot took a list read before it as fresh and dropped the hold; or `control cap` dated it, so a
-        closed issue never left startSeen. A stamp that cannot be written leaves the record unchanged."""
+        closed issue never left startSeen. A stamp that cannot be written leaves the record unchanged.
+        Bug caught too: the first `control cap` on a record from before stamps (none beside it) left none and made the
+        file newer than a list read before the cap, so the snapshot kept a closed issue in startSeen. It is stamped at
+        the file's time before the cap (whole seconds), older than that list (readAt 23:55), and a later cap keeps it."""
         at = self.path + ".heldat"
+        os.utime(self.path, (1767225000.7, 1767225000.7))
         self.rec("cap", "2")
-        self.assertFalse(os.path.exists(at), "cap stamped the record")
+        with open(at, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "2025-12-31T23:50:00Z\n", "cap on a record with no stamp")
+        self.assertLess(core.heldat(self.path), 1767225300, "the stamp is not older than a list read before the cap")
+        self.rec("cap", "3")
+        with open(at, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "2025-12-31T23:50:00Z\n", "cap moved the stamp")
         self.rec("hold", "9")
         with open(at, encoding="utf-8") as f:
             self.assertEqual(f.read(), "2026-01-01T00:00:00Z\n")

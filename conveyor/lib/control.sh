@@ -2176,20 +2176,29 @@ depends() ( # <issue> <add|remove> <issue>...
 # and the pick built the umbrella whole beside its slices. control() syncs a CTLPY action's write (that hold's too) the
 # same way, after pylib.control writes it.
 # A new record whose held, startSeen or released differ from the record on disk (else <the record as read>; with
-# neither read, they count as changed) is stamped first (ctlstamp()).
+# neither read, they count as changed), each side with the defaults (CTL0) as ctlcheck() reads it, is stamped first
+# (ctlstamp()). Bug: an older record with no released key counted as changed against the default {}. One with the same lists and no stamp yet (a record
+# from before stamps) is stamped at the record file's own time, which its lists are no newer than. Bug: `control cap`
+# after an upgrade left no stamp and made the file newer than a list read before it, so the snapshot kept a closed
+# issue in startSeen.
 ctlput() { # <the record as read> <the new record> [<who or what drops a hold>]: written only when it changed
-  local d ch f='[($o.held // []) - ($n.held // []) | .[] | numbers] | tojson, ([$o | .held, .startSeen, .released] != [$n | .held, .startSeen, .released])'
+  local d ch t f='[($o.held // []) - ($n.held // []) | .[] | numbers] | tojson, ([$d * $o | .held, .startSeen, .released] != [$d * $n | .held, .startSeen, .released])'
   [ "$2" != "$1" ] || { [ -z "${CTLSYNC:-}" ] || ctlsync; return; }
-  d=$(jq -rn --slurpfile o "$CONTROL" --argjson n "$2" "\$o[0] as \$o | $f" 2>/dev/null) \
-    || d=$(jq -rn --argjson o "$1" --argjson n "$2" "$f" 2>/dev/null) || d=$'[]\ntrue'
+  d=$(jq -rn --slurpfile o "$CONTROL" --argjson n "$2" --argjson d "$CTL0" "\$o[0] as \$o | $f" 2>/dev/null) \
+    || d=$(jq -rn --argjson o "$1" --argjson n "$2" --argjson d "$CTL0" "$f" 2>/dev/null) || d=$'[]\ntrue'
   ch=${d#*$'\n'} d=${d%%$'\n'*}
-  [ "$ch" = false ] || ctlstamp || return 1
+  if [ "$ch" != false ]; then ctlstamp || return 1
+  elif [ ! -e "$CONTROL.heldat" ]; then
+    t=$(p_stat "$CONTROL") || t="- ${CONVEYOR_NOW:-}"
+    CONVEYOR_NOW=${t#* } ctlstamp || return 1
+  fi
   { printf '%s\n' "$2" > "$CONTROL.new" && mv -f "$CONTROL.new" "$CONTROL"; } \
     || { echo "conveyor: cannot write $CONTROL; the control record is unchanged" >&2; return 1; }
   [ "$d" = '[]' ] || holdlog "$d" "${3:-${FUNCNAME[1]:-the engine}}"
   [ -z "${CTLSYNC:-}" ] || ctlsync
 }
-# The time (clock()) of a write that changes held, startSeen or released, in CONTROL.heldat, on disk before the record
+# The time (clock()) of a write that changes held, startSeen or released (or, with none yet, of the record's last
+# write: ctlput()), in CONTROL.heldat, on disk before the record
 # is written (pylib/control/core.py stamp() writes it the same way). The Board's snapshot reads it after the record: a
 # time before its list of open issues was read means no hold or release since that read, so a closed issue leaves
 # held and startSeen though another write (`control cap`) came after the read (listsseen(), pylib/snapshot/records.py).

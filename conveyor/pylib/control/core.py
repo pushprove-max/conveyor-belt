@@ -213,7 +213,8 @@ def holdlists(c):
 
 
 def stamp(path, at):
-    """ctlstamp(), lib/control.sh: at (clock()), the time of a write that changes holdlists(), in the file beside the
+    """ctlstamp(), lib/control.sh: at (clock()), the time of a write that changes holdlists() (or, with none yet, of
+    the record's last write: write()), in the file beside the
     record at path (HELDAT), synced to disk before the record is written. The snapshot reads it after the record
     (heldat()), so a time before its list of open issues was read means no hold or release since that read
     (listsseen(), pylib/snapshot/records.py). Refused when it cannot be written or synced: the record is then unchanged."""
@@ -226,6 +227,14 @@ def stamp(path, at):
         raise Refused(f"conveyor: cannot write {p}; the control record is unchanged") from e
     if tables.syncfile(p) != 0:
         raise Refused(f"conveyor: {p} could not be synced to disk; the control record is unchanged")
+
+
+def filetime(path, at):
+    """The time of the last write of the file at path, as clock() writes it; at when it has none (no file)."""
+    try:
+        return clock(str(os.stat(path).st_mtime))
+    except OSError:
+        return at
 
 
 def heldat(path):
@@ -248,7 +257,10 @@ def write(path, old, rec, held, log, err):
     """ctlput(), lib/control.sh, but its sync: the record rec at path, printed by dump(), unless that is old, the
     record as read (dump()). held: the file's own held list (read()); each issue of it rec does not hold is logged
     (holdlog()), log being (its path, by, at). A record whose holdlists() differ from old's is stamped (stamp()) at at
-    first. Returns the record printed; Refused when it cannot be written, and the record is then unchanged."""
+    first; one with the same lists and no stamp yet (a record from before stamps) at the file's own time (filetime()),
+    which its lists are no newer than. Bug: `control cap` after an upgrade left no stamp and made the file newer than a
+    list read before it, so the snapshot kept a closed issue in startSeen (listsseen(), pylib/snapshot/records.py).
+    Returns the record printed; Refused when it cannot be written, and the record is then unchanged."""
     new = dump(rec)
     if new == old:
         return new
@@ -258,6 +270,8 @@ def write(path, old, rec, held, log, err):
         was = None
     if not isinstance(was, dict) or holdlists(was) != holdlists(rec):
         stamp(path, log[2])
+    elif not os.path.exists(path + HELDAT):
+        stamp(path, filetime(path, log[2]))
     keep = rec.get("held") or []
     dropped = [n for n in held if isnum(n) and n not in keep]
     try:

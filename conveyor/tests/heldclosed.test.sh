@@ -99,6 +99,23 @@ t_heldclosedcap() {
   snapcap 1000000120 '[[5],[5]]' "a snapshot after #5 was reopened did not hold it again"
 }
 
+# Bug caught: the first `control cap` after an upgrade, on a record an older engine wrote (no hold time beside it), left
+# no hold time and made the record newer than the list, so the snapshot kept the closed #5 in startSeen and it came back
+# queued once reopened. #5 is released at 2001-09-09T01:46:40Z by the old engine (its hold time removed); the list is
+# read a minute later, and `control cap 2` (now) writes after that read: #5 leaves startSeen, and is held once reopened.
+t_heldclosedupgrade() {
+  local out
+  setup "[$(issue 7 2026-01-01)]"
+  heldrec '.held = [5] | .startSeen = []'
+  out=$(CONVEYOR_NOW=1000000000 loop control release 5 2>&1) || fail "control release 5 failed: $out"
+  rm -f "$ST/control.json.heldat" && touch -d @1000000000 "$ST/control.json" || fail "the old engine's record could not be set"
+  out=$(loop control cap 2 2>&1) || fail "control cap 2 failed: $out"
+  snapcap 1000000060 '[[],[]]' "after the first control cap 2 on an old record, a snapshot from a list read after the release kept the closed #5"
+  jq -c ". + [$(issue 5 2026-01-01) + {stateReason: \"REOPENED\"}]" "$STUB/issues.json" > "$STUB/i.new" \
+    && mv "$STUB/i.new" "$STUB/issues.json" || fail "#5 could not be reopened"
+  snapcap 1000000120 '[[5],[5]]' "a snapshot after #5 was reopened did not hold it again"
+}
+
 # Bug caught (E2): a release then a hold after the list was read put held, startSeen and released back as a snapshot
 # before the read had seen them, and the snapshot took the list as fresh and dropped the hold. #5 is held and in
 # startSeen, with no release; a snapshot at 2001-09-09T01:45:40Z reads #5 and #7 open. #5 closes; the next snapshot
@@ -116,14 +133,18 @@ t_heldclosedrehold() {
 
 # Bug caught: the engine's own writes (ctlput()) of held, startSeen or released left no time beside the record, so the
 # snapshot took a list read before them as fresh, or one that changes none of them (cap) dated the record's lists.
+# Bug caught too: the first cap on a record with no hold time (an older engine's) left none, so a cap after the list was
+# read hid a close; it is stamped at the record's own time (01:30:00Z), and the hold and the next cap date it as before.
+# The record has no released key, as an older engine wrote it: the cap stamped now, as if it changed released.
 t_heldclosedstamp() {
   setup "[$(issue 7 2026-01-01)]"
-  heldrec '.held = [] | .startSeen = []'
+  heldrec '.held = [] | .startSeen = [] | del(.released)'
   fx_in 'at() { [ -e "$CONTROL.heldat" ] && cat "$CONTROL.heldat" || echo none; }
+    rm -f "$CONTROL.heldat"; touch -d @999999000 "$CONTROL"
     export CONVEYOR_NOW=1000000000; ctlput "$(ctl)" "$(ctl | jq -c ".cap = 2")" && echo "cap: $(at)"
     export CONVEYOR_NOW=1000000060; ctlput "$(ctl)" "$(ctl | jq -c ".held = [9]")" && echo "held: $(at)"
     export CONVEYOR_NOW=1000000120; ctlput "$(ctl)" "$(ctl | jq -c ".cap = 3")" && echo "cap: $(at) $(jq -c "[.cap, .held]" "$CONTROL")"'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'cap: none
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'cap: 2001-09-09T01:30:00Z
 held: 2001-09-09T01:47:40Z
 cap: 2001-09-09T01:47:40Z [3,[9]]' ] || fail "ctlput's hold times (exit $RC): $(cat "$T/$CASE/run.out")"
 }
