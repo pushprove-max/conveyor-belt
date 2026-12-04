@@ -546,6 +546,10 @@ Foreman's own session, logged after the session first opened the plan:
   case).
 - A message that you typed, which holds the plan's file name and the word `drop`.
 
+The file name counts only when it stands alone: a space, an opening quote, bracket or backtick, or the start of the
+text comes before it. After it come only closing marks, such as `.`, `?` or `)`, and then a space or the end of the
+text. Thus `Please drop plan.md.` names `plan.md`, but `old/plan.md`, `plan.md.bak` and `other-plan.md` do not.
+
 Without such a row, `plan-drop` refuses, says what it looked for and changes nothing. After a later `plan-drop` run of
 the plan's path that ended with exit 0, the hook counts the plan as done, and feature filings go through again. That
 run counts only as one plain command with the `foreman.sh` path that the Foreman's start gives.

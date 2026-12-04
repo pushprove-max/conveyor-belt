@@ -69,8 +69,12 @@ DROP_WORD = re.compile(r"\bdrop\b", re.IGNORECASE)
 # absolute path. A Bash result with no such line (a background launch's) is no proof that plan-drop ended.
 DROPPED_LINE = re.compile(r"^plan-drop: (/.*) is dropped in this session by the owner's yes ", re.MULTILINE)
 DROPPED = "plan-drop: %s is dropped in this session by the owner's yes (%s, %s): "
-# NAMECHAR: a character that, beside a file name in a ruling, makes it part of a longer name (other-plan.md, plan.md2).
-NAMECHAR = r"[A-Za-z0-9_.+-]"
+# NAME_BEFORE, NAME_AFTER: the only text a ruling may have beside a file name for it to name that file on its own, an
+# allowlist: before it, the text's start, a space, or an opening quote, bracket or backtick; after it, closing
+# punctuation ("drop plan.md.", "(plan.md)?") and then a space or the text's end. Any other character beside it
+# (other-plan.md, old/plan.md, plan.md.bak, plan.md@example.com, plan.md!draft) makes it part of another name.
+NAME_BEFORE = r"(?:(?<=\A)|(?<=[\s\"'`(\[]))"
+NAME_AFTER = r"(?=[.,;:!?)\]\"'`]*(?:\s|\Z))"
 NOYES = ('plan-drop: refused, nothing changed: %s holds no row of session %s logged after %s (when this session first '
          'opened %s) that is a picker answer ("source": "ask") whose question names %s and whose answer starts with '
          '"Drop", or a typed message ("source": "prompt") that holds %s and the word "drop". Ask the owner by the picker '
@@ -359,8 +363,9 @@ def gate(f, hi):
 
 
 def _names(text, name):
-    """Whether the text names the file name as a whole name: not as part of a longer one (other-plan.md for plan.md)."""
-    return re.search(f"(?<!{NAMECHAR}){re.escape(name)}(?!{NAMECHAR})", text) is not None
+    """Whether the text names the file name on its own (NAME_BEFORE, NAME_AFTER): not as part of another name
+    (other-plan.md or old/plan.md for plan.md)."""
+    return re.search(NAME_BEFORE + re.escape(name) + NAME_AFTER, text) is not None
 
 
 def yes(row, sid, name, after):
