@@ -205,6 +205,28 @@ class MockupLeft(unittest.TestCase):
         self.assertIn(os.path.realpath(self.big), why, "the file a cat read before it failed on the next")
         self.assertNotIn("gone.html", why)
 
+    def test_search_error_on_another_file_still_counts_the_mockup(self):
+        # Bug caught: an exit 2 whose error lines named no HTML path was read as a bad pattern that opened no file, so
+        # `grep -n 'Done when' big.html missing.txt` (grep read big.html, then failed on missing.txt) let a plan that
+        # omits the mockup file without --mockup. Same for an error on a file rg found under a folder it searched.
+        for cmd, out in (("grep -n 'Done when' big.html missing.txt",
+                          "Exit code 2\ngrep: missing.txt: No such file or directory"),
+                         ("rg -n 'Done when' big.html dir/",
+                          "Exit code 2\nrg: dir/sub/x.txt: Permission denied (os error 13)")):
+            self.transcript(("Bash", {"command": cmd}, (True, out)))
+            self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
+
+    def test_search_option_error_opens_no_file(self):
+        # Bug caught: any `<word>: <text>: <text>` error line was read as an error on a file, so an rg that stopped on
+        # a bad option value or glob (exit 2, no file reached) counted big.html as opened and asked for --mockup.
+        for cmd, out in (("rg --max-count many -n 'Done when' big.html",
+                          ("Exit code 2\nrg: error parsing flag --max-count: value is not a valid number: "
+                           "invalid digit found in string")),
+                         ("rg --glob '[' -n 'Done when' big.html",
+                          "Exit code 2\nrg: error parsing glob '[': unclosed character class; missing ']'")):
+            self.transcript(("Bash", {"command": cmd}, (True, out)))
+            self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
+
     def test_mockup_fed_on_standard_input_needs_the_option(self):
         # Bug caught: the target of every redirection was skipped, so a mockup over 100 KiB read through standard input
         # (`head -n 20 < mock.html`) was not counted and a plan that does not name it filed without --mockup.

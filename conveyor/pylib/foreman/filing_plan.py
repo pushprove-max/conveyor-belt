@@ -70,6 +70,12 @@ REDIR = re.compile(r"(?:<<<|<<|<>|<&|<|&>>|&>|>>|>&|>\||>)\Z")
 # error line of an OPENERS word (`cat: f: No such file`, `head: cannot open 'f'`, `rg: regex parse error:`).
 FAILED = re.compile(r"Exit code ([0-9]+)\n")
 FAIL_LINE = re.compile(rf"(?m)^(?:{'|'.join(sorted(OPENERS))}): .*$")
+# FILE_FAIL: a FAIL_LINE about one file, of any name, with the system's reason for a file it could not read
+# (`grep: notes.txt: No such file or directory`, `rg: d/x: Permission denied (os error 13)`): the search went on to
+# that file, so it was past its pattern and its options. Any other error (`rg: error parsing flag --max-count: ...`,
+# `rg: error parsing glob '[': ...`) is no file error.
+FILE_FAIL = re.compile(r"[^:\n]+: .+: (?:No such file or directory|Permission denied|Is a directory|Not a directory"
+                       r"|Input/output error|Too many levels of symbolic links)\b")
 MARKDOWN = re.compile(r"\.(?:md|markdown)\Z", re.IGNORECASE)
 # FILED_LINE: the line planissues prints once it filed a plan (commands/parts.sh): the plan's absolute path, as the
 # run read it in the project's main checkout, and the first 12 hex of its sha256.
@@ -575,14 +581,16 @@ def _unread(name, ps, text):
     """Of the paths ps (as written) of a call of tool name whose result is an error, with output text, the ones its
     result shows it did not read: all of a Read (an error shows none of the file); of a Bash call, each that an error
     line of an OPENERS word (FAIL_LINE) names, and all when it exited 2 (grep's and rg's error exit) with error lines
-    that name none of them, as a bad pattern stops the search before any file. Any other path was read: a search with
-    no match exits 1, and a cat that fails on a second file read the first."""
+    none of which is about a file (FILE_FAIL), as a bad pattern stops the search before any file. Any other path was
+    read: a search with no match exits 1, a search that fails on another file (`grep x big.html missing.txt`) read
+    the rest, and a cat that fails on a second file read the first."""
     if name == "Read":
         return set(ps)
     lines = FAIL_LINE.findall(text)
     named = {p for p in ps if any(re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w./-])", ln) for ln in lines)}
     m = FAILED.match(text)
-    return set(ps) if not named and lines and m and m.group(1) == "2" else named
+    bad_pattern = lines and not any(FILE_FAIL.match(ln) for ln in lines)
+    return set(ps) if bad_pattern and m and m.group(1) == "2" else named
 
 
 def _size(path):
