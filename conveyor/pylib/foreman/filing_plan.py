@@ -42,7 +42,7 @@ import shlex
 import sys
 import time
 
-from . import common
+from . import common, filing_result
 
 # PLAN_MAX: the most of a plan file read, in bytes: the largest plan planissues files (commands/parts.sh).
 PLAN_MAX = 1048576
@@ -66,7 +66,7 @@ SEARCH_FILES = {"--file", "--exclude-from", "--ignore-file"}
 _GREP_KIN = ("grep:", "egrep:", "fgrep:")
 SEARCH_KIN = {"grep": _GREP_KIN, "egrep": _GREP_KIN, "fgrep": _GREP_KIN, "rg": ("rg:",)}
 # EXPANDS: a shell expansion in a word, quotes taken off (`$PWD`, `${x}`, `$(pwd)`, a backquote, a glob, a brace, `~`):
-# the shell, not the word, gives the text it stands for (_may_name).
+# the shell, not the word, gives the text it stands for (filing_result._may_name).
 EXPANDS = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z0-9_@*#?$!-]*|`[^`]*`|\[[^\]]*\]|\{[^}]*\}|[*?~]")
 # OPCHARS: the characters of a shell operator, unquoted (_tokens); REDIR: the redirection that ends an operator run, its
 # target the next word (`(<` of `$(<f)` is a parenthesis and then `<`).
@@ -78,16 +78,12 @@ FAILED = re.compile(r"Exit code ([0-9]+)\n")
 FAIL_LINE = re.compile(rf"(?m)^(?:{'|'.join(sorted(OPENERS))}): .*$")
 # FILE_FAIL: a whole FAIL_LINE about one file (group 1, as written) that ends with the system's reason for a file it
 # could not read (`grep: notes.txt: No such file or directory`, `rg: d/x: Permission denied (os error 13)`). Only one
-# whose file the search searched (_stopped) shows it was past its pattern and options; any other error line
+# whose file the search searched (filing_result.stopped) shows it was past its pattern and options; any other error line
 # (`rg: error parsing glob '[: Permission denied': ...`, a pattern file `grep: pats.txt: No such file or directory`)
 # is no such sign.
 FILE_FAIL = re.compile(rf"(?:{'|'.join(sorted(OPENERS))}): (.+): (?:No such file or directory|Permission denied"
                        r"|Is a directory|Not a directory|Input/output error|Too many levels of symbolic links)"
                        r"(?: \(os error [0-9]+\))?")
-# OUT_FAIL: a reason, anywhere in an error line, that a search could not write its output (`grep: write error: No
-# space left on device` for `>/dev/full`): it wrote, so it was past its pattern and options (_stopped). A pattern
-# that only quotes one makes the gate refuse more, never less.
-OUT_FAIL = re.compile(r"write error|No space left on device|Broken pipe|File too large|Disk quota exceeded")
 MARKDOWN = re.compile(r"\.(?:md|markdown)\Z", re.IGNORECASE)
 # FILED_LINE: the line planissues prints once it filed a plan (commands/parts.sh): the plan's absolute path, as the
 # run read it in the project's main checkout, and the first 12 hex of its sha256.
@@ -645,77 +641,42 @@ def _shown(calls, results, kind=HTML):
 def _unread(name, ps, text, cmd):
     """Of the paths ps (as written) of a call of tool name whose result is an error, with output text, the ones its
     result shows it did not read: all of a Read (an error shows none of the file); of a Bash call, command cmd, each
-    that an error line of an OPENERS word (FAIL_LINE) names; and, when it exited 2 (grep's and rg's error exit), the
-    operands of the search that returned the exit, if it stopped before them (_stopped), that no other part of cmd
-    reads: a pattern or rule file of it, another command, an input redirection. Only the command that returned the
-    exit is judged: the last that can exit 2 (_no_exit_2), as none after it can have returned the 2, whatever list mark,
+    that an error line of an OPENERS word (FAIL_LINE) names, when its lines can only be its errors
+    (filing_result.owned); and, when it exited 2 (grep's and rg's error exit), the operands of the search that
+    returned the exit, if it stopped before them (filing_result.stopped), that no other part of cmd reads: a pattern
+    or rule file of it, another command, an input redirection. Only the command that returned the exit is judged: the
+    last that can exit 2 (filing_result.no_exit_2), as none after it can have returned the 2, whatever list mark,
     pipe or group joins them: it returned the 2, or a command before it did and Bash never ran it. An earlier command's
     output (a file it printed) may hold any line, so its lines prove nothing, and a later one that can exit 2 may have
-    run after the search; and
-    only when its error lines reach the result (no command's standard error sent away, _redirect; no `-s` or --no-messages),
-    as a search that read its operands and exited 2 then wrote an error that shows it went on. Any other path was
+    run after the search; and only when its error lines reach the result (no command's standard error sent away,
+    _redirect; no `-s` or --no-messages), as a search that read its operands and exited 2 then wrote an error that
+    shows it went on. Any other path was
     read: a search with no match exits 1, a search that fails on another file (`grep x big.html missing.txt`) read
     the rest, a pattern file (`-f big.html -f missing.txt`) may be read before a later one fails, and a cat that
     fails on a second file read the first."""
     if name == "Read":
         return set(ps)
     lines = FAIL_LINE.findall(text)
-    named = {p for p in ps if any(re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w./-])", ln) for ln in lines)}
-    m = FAILED.match(text)
-    if not (lines and m and m.group(1) == "2" and isinstance(cmd, str)):
-        return named
+    if not isinstance(cmd, str):
+        return set()
     kept, cmds, muted = _commands(cmd)
     cmds = [w for w in cmds if w]
+    named = {p for p in ps if any(re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w./-])", ln) for ln in lines)} \
+        if filing_result.owned(lines, text, cmds, muted) else set()
+    m = FAILED.match(text)
+    if not (lines and m and m.group(1) == "2"):
+        return named
     i = len(cmds) - 1
-    while i > 0 and _no_exit_2(cmds[i]):
+    while i > 0 and filing_result.no_exit_2(cmds[i]):
         i -= 1
     parts = [_reads(w) for w in cmds]
     last, gone = parts[i] if parts and not muted else None, set()
-    if last and last[0] in SEARCH_KIN and not _silenced(last[0], cmds[i]) and _stopped(
+    if last and last[0] in SEARCH_KIN and not filing_result.silenced(last[0], cmds[i]) and filing_result.stopped(
             [ln for ln in lines if ln.startswith(SEARCH_KIN[last[0]])], last[2], last[3]):
         gone = set(last[2])
     for r in filter(None, parts):
         kept += r[1] if gone and r is last else r[1] + r[2]
     return named | {p for p in ps if p in gone and p not in kept}
-
-
-def _no_exit_2(words):
-    """Whether the command of words words never exits 2, a `{` that opens a group before it not counted: the `}` that
-    closes one; Bash's own echo, true or `:` with any words; a pwd with no word but -L or -P; a printf whose format is
-    written out and starts with no `-` (an option error, or a printf with no format, exits 2). Any other command, a
-    prefix (`X=1 true`) too, may."""
-    w = words[1:] if words[:1] == ["{"] else words
-    return w in ([], ["}"], ["pwd"], ["pwd", "-L"], ["pwd", "-P"]) or w[0] in ("echo", "true", ":") or (
-        w[0] == "printf" and len(w) > 1 and not w[1].startswith("-") and not EXPANDS.match(w[1]))
-
-
-def _silenced(head, words):
-    """Whether the search word head, of a command of words words, writes no error lines: --no-messages, or grep's -s
-    (alone or in a cluster of short options; any word of that shape counts, so the gate refuses more, never less)."""
-    return any(a == "--no-messages" or (head != "rg" and re.fullmatch(r"-[^-]*s.*", a)) for a in words)
-
-
-def _stopped(own, ops, pats):
-    """Whether a search with operands ops and pattern files pats (as written), whose own error lines are own, stopped
-    before it read any operand: it has an error line, and each is a bad pattern or option (no whole FILE_FAIL line) or
-    a whole FILE_FAIL about one of pats that is no operand. One about an operand, a file under one, or any other file
-    (a rule file of --exclude-from) shows it went on, or is not known, so it counts as no stop. So does any line with
-    an OUT_FAIL reason: the search failed to write what it found, so it read an operand."""
-    for ln in own:
-        if OUT_FAIL.search(ln):
-            return False
-        m = FILE_FAIL.fullmatch(ln)
-        if m and (not any(_may_name(w, m.group(1)) for w in pats) or any(_may_name(o, m.group(1), True) for o in ops)):
-            return False
-    return bool(own)
-
-
-def _may_name(word, path, under=False):
-    """Whether the word word of a command (its quotes taken off) can name the path path that an error line shows, or
-    with under a file under it: each shell expansion in it (EXPANDS: `$PWD`, `${x}`, a glob, a brace, `~`) can stand
-    for any text, as the shell, not the word, gives the path."""
-    rx = "[^\n]*".join(re.escape(s) for s in EXPANDS.split(word.rstrip("/") if under else word))
-    return re.fullmatch(rx + ("(?:/[^\n]*)?" if under else ""), path) is not None
 
 
 def _size(path):

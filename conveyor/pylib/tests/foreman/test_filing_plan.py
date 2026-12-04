@@ -199,6 +199,14 @@ class MockupLeft(unittest.TestCase):
                         ("Bash", {"command": "rg '[' big.html"}, (True, bad)),
                         ("Bash", {"command": "grep '[' edge.html big.html"}, (True, "Exit code 2\ngrep: Unmatched [")))
         self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "")
+        # Bug caught: only a lone error line of a call of one command counted, so a cat of two files not there, a
+        # cat after a pwd, and a sed of a file not there each counted the files as read and asked for --mockup.
+        for cmd, out in (("cat gone.html lost.html", ("Exit code 1\ncat: gone.html: No such file or directory\n"
+                                                       "cat: lost.html: No such file or directory")),
+                         ("pwd && cat gone.html", f"Exit code 1\n{self.d}\ncat: gone.html: No such file or directory"),
+                         ("sed -n '1p' gone.html", "Exit code 2\nsed: can't read gone.html: No such file or directory")):
+            self.transcript(("Bash", {"command": cmd}, (True, out)))
+            self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
         self.transcript(("Bash", {"command": "cat big.html gone.html"},
                          (True, "Exit code 1\n<html>xx\ncat: gone.html: No such file or directory")))
         why = self.left(("planissues", "plan.md", "One", BODY))
@@ -259,7 +267,33 @@ class MockupLeft(unittest.TestCase):
                          # Bugs caught by the next two: an error on writing the output (stdout to /dev/full, or closed)
                          # was read as a stop before any operand, though the search read big.html to write it.
                          ("grep -c . big.html >/dev/full", "Exit code 2\ngrep: write error: No space left on device"),
-                         ("grep -n x big.html >&-", "Exit code 2\ngrep: write error: Bad file descriptor")):
+                         ("grep -n x big.html >&-", "Exit code 2\ngrep: write error: Bad file descriptor"),
+                         # Bugs caught by the rest: a line printed from the mockup that names it as not found was
+                         # taken as the error of its read, so big.html counted as not read: with stderr closed (no
+                         # real error line shows), beside the real error on another file, in a call of two commands,
+                         # by a grep run by its path (its real errors start with the path), by an awk that exits 1
+                         # itself, and by a grep whose own errors -s hides.
+                         ("grep -h -F 'grep:' big.html missing.txt 2<&-",
+                          "Exit code 2\ngrep: big.html: No such file or directory"),
+                         ("grep -h -F 'grep:' big.html missing.txt",
+                          ("Exit code 2\ngrep: big.html: No such file or directory\n"
+                           "grep: missing.txt: No such file or directory")),
+                         ("grep -h -F 'grep:' big.html; exit 1", "Exit code 1\ngrep: big.html: No such file or directory"),
+                         ("/usr/bin/grep -h -F 'grep:' big.html missing.txt",
+                          ("Exit code 2\ngrep: big.html: No such file or directory\n"
+                           "/usr/bin/grep: missing.txt: No such file or directory")),
+                         ("awk '/^grep:/; END {exit 1}' big.html", "Exit code 1\ngrep: big.html: No such file or directory"),
+                         ("grep -s -h -F 'grep:' big.html missing.txt",
+                          "Exit code 2\ngrep: big.html: No such file or directory"),
+                         # Bugs this would catch: the same printed line trusted from a cat that printed more than
+                         # error lines, from a head before a search that exits 1 with no match, from an rg
+                         # --passthru (it prints every line and exits 1), and from a sed whose q sets the exit.
+                         ("cat big.html gone.html", ("Exit code 1\ncat: big.html: No such file or directory\n<html>x\n"
+                                                     "cat: gone.html: No such file or directory")),
+                         ("head -n 5 big.html && grep -q zzz notes.txt",
+                          "Exit code 1\ngrep: big.html: No such file or directory"),
+                         ("rg --passthru zzz big.html", "Exit code 1\nrg: big.html: No such file or directory"),
+                         ("sed -n '/^sed:/p;$q1' big.html", "Exit code 1\nsed: can't read big.html: No such file")):
             self.transcript(("Bash", {"command": cmd}, (True, out)))
             self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
 
