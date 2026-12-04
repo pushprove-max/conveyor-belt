@@ -1442,7 +1442,8 @@ your yes: read it again to build it** ([Held again after an edit](configuration.
 
 A card that Conveyor held again after an edit shows the warning chip **Changed by @login after your yes: read it again
 to build it** in the Held column and a **Show the change** button. The button shows the text at your release (**At
-your yes**) beside the text now (**Now**), each one row for each line, with **Copy the text**. Click it again (**Hide the change**) to close them. Read the new text, then
+your yes**) beside the text now (**Now**), each one row for each line, with **Copy the text**. On a phone, **At your
+yes** is above **Now**. Click it again (**Hide the change**) to close them. Read the new text, then
 use **Queue** to release the issue again.
 
 **All open issues** on the Overview tab has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,

@@ -1729,8 +1729,10 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 /* A row whose chips do not fit beside its title (a phone, 600 px) wraps them under it, never past the panel's edge. */
 .rules-issue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; padding: var(--sp-1) 0; border-top: 1px solid var(--border); }
 .rules-issue:first-child { border-top: 0; }
-/* Show the change: the text at your yes beside the text now, one under the other on a narrow screen. */
+/* Show the change: the text at your yes beside the text now; at 720 px or less (a phone, as ct-shell.css's diff
+   .diff-split) one under the other, though two 16rem columns still fit there. */
 .rules-change { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--sp-2); min-width: 0; }
+@media (max-width: 720px) { .rules-change { grid-template-columns: minmax(0, 1fr); } }
 .rules-change-side { min-width: 0; }
 .rules-issue .board-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* An issue's area, labels, age and state go to the next line when the row has no room (a phone), never past the panel. */
