@@ -20,8 +20,9 @@ ${RULES}
 ${OVERLAYS}
 ${ACCOUNT}
 ${SHELL}`;
-// o: boot()'s options; o.before runs before the page's files, o.extra after them.
-export const v2 = (o = {}) => boot({ ...o, extra: `${o.before || ''}\n${PAGE}\n${o.extra || ''}` });
+// o: boot()'s options; o.before runs before the page's files, o.extra after them. The document is v2.html's, not the
+// old Board's index.html.
+export const v2 = (o = {}) => boot({ ...o, doc: V2, extra: `${o.before || ''}\n${PAGE}\n${o.extra || ''}` });
 // The page with its live feed open and data from it, so the feed's mark is Live (with none, it is Polling, which the
 // strip says); snap() sends the feed's next snapshot.
 export const snap = (w, data) => w.sources[0].emit('snapshot', data);

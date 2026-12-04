@@ -269,6 +269,7 @@ test('a member\'s tab sends Set up authenticator for the member: with an admin\'
   assert.deepEqual(w.as, [{ user: 'ann', created: ME.created }], 'the write names the member shown');
   assert.equal($(w, '#account-body .acc-wiz'), null, 'the admin\'s secret is not drawn');
   assert.doesNotMatch($(w, '#account-body').textContent, /JBSW/);
+  assert.match($(w, '#toast-stack').textContent, /Authenticator codes not set up: another user is logged in now/, 'a silent refusal: the member is not told why');
 });
 
 // Bug it catches: "this device" (no login, on the machine the Board runs on) shown a password form and devices it does
@@ -431,9 +432,9 @@ test('this device: No login on this device turned off sends the page to the logi
 });
 
 // Bugs it catches: a setup link (its only copy) with no Copy, one that copies another text, or one that does not say it
-// copied; the link in the add's notification, gone at the next message; a link lost at the next read of the users; and
-// a Dismiss that does not take it away, or that a later read brings back.
-test('Users: a setup link under its user has Copy, stays over a read, and Dismiss takes it away for good', async () => {
+// copied; the link in the add's notification, gone at the next message; a link that another account write, or the read
+// after it, clears; and a Dismiss that does not take it away, or that a later write brings back.
+test('Users: a setup link under its user has Copy, stays over another write, and Dismiss takes it away for good', async () => {
   const list = { me: 'max', users: [user('max', 'admin')], noLoginHere: true };
   const w = await page(ME, list);
   await go(w, 'users');
@@ -454,14 +455,18 @@ test('Users: a setup link under its user has Copy, stays over a read, and Dismis
   await turn();
   assert.deepEqual(copied, ['https://dash.test/setup#tok-ana'], 'Copy puts the link on the clipboard');
   assert.equal(copy.textContent, 'Copied', 'Copy says it is done');
-  await w.CT_ACCOUNT.open();
-  await go(w, 'users');
-  assert.ok(box(), 'kept over a read');
+  // Another account write (No login on this device turned on again) and the read of the users that follows it.
+  const other = async () => {
+    await go(w, 'nologin'); const sw = $(w, '#acc-nologin'), [sent, reads] = [w.sent.length, w.reads.length]; sw.checked = true; sw.dispatchEvent(new w.Event('change')); await turn();
+    assert.deepEqual([w.sent.slice(sent), w.reads.length > reads], [[['users', { action: 'no-login-here', on: true }]], true], 'this write sent, and a read after it');
+    await go(w, 'users');
+  };
+  await other();
+  assert.ok(box(), 'kept over another write and its read');
   named(box(), 'Dismiss').click();
   assert.equal(box(), null, 'Dismiss takes it away');
-  await w.CT_ACCOUNT.open();
-  await go(w, 'users');
-  assert.equal(box(), null, 'and it does not come back');
+  await other();
+  assert.equal(box(), null, 'and another write does not bring it back');
 });
 
 // The links are kept by user name, and a name the server allows can be an Object.prototype name. Bugs: `__proto__`'s
@@ -539,6 +544,13 @@ test('Every device reads apart by its id, the one in use is marked, no Revoke sa
   const shown = ['a1b2c3', 'Chrome on Windows (d4e5f6)', 'Chrome on Windows (g7h8i9)', 'Chrome on Windows (d4e5f6) (j1k2l3)'];
   assert.deepEqual(own, shown.map((n) => `Revoke the device ${n}`), 'Your account');
   assert.equal(new Set(own).size, devs.length, `no two devices read alike: ${own}`);
+  // Bug it catches: rows that look alike on screen (their ids hidden, by `hidden`, aria-hidden or a class such as
+  // sr-only) while each Revoke's name differs. jsdom lays nothing out, so each part of a row's title (no chip) must be
+  // drawn with exactly the classes that show it: its name, then its id.
+  const titles = Array.from(w.document.querySelectorAll('#account-body .acc-dev-row .acc-dev-name'), (n) => Array.from(n.parentNode.children)
+    .filter((c) => !c.classList.contains('chip')).map((c) => [c.className, c.hidden || c.hasAttribute('aria-hidden'), c.textContent]));
+  const title = (name, id) => [['acc-dev-name', false, name], ['ct-mono ct-muted', false, id]];
+  assert.deepEqual(titles, [title('device', 'a1b2c3'), title('Chrome on Windows', 'd4e5f6'), title('Chrome on Windows', 'g7h8i9'), title('Chrome on Windows (d4e5f6)', 'j1k2l3')], 'each row shows its id');
   assert.deepEqual(Array.from(w.document.querySelectorAll('#account-body .acc-dev-row'), (l) => !!l.textContent.includes('This device')), [true, false, false, false]);
   await go(w, 'users');
   const theirs = Array.from(card(w, 'max').querySelectorAll('.acc-dev button'), (b) => b.getAttribute('aria-label'));

@@ -5,7 +5,11 @@
 // page's CSP. The rules it draws from are checked with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { read, boot, deliver, next, full, tick, settle, cases, saved, STORE, iso, P, T0 } from './dashboard-view.helpers.mjs';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { VIEW, read, boot, deliver, next, full, tick, settle, cases, saved, STORE, iso, P, T0 } from './dashboard-view.helpers.mjs';
 import { V2, CT, v2, snap, live, $, key, two } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -469,4 +473,31 @@ test('CSP: v2.html and every view, popover, modal, toast and alert it draws hold
   next(w, machine({ state: 'paused' }));
   assert.equal($(w, '#alert-strip').hidden, false, 'the alert strip drawn');
   assert.deepEqual(cspFaults(w), []);
+});
+
+// Bug it catches: the v2 cases' page built from the old Board's index.html (v2.html's head, with ct-shell.css, lost).
+test('v2(): the page\'s document is v2.html\'s, not the old Board\'s index.html', () => {
+  const w = v2({ tab: 'overview' });
+  assert.ok($(w, 'head link[href="ct-shell.css"]'), `v2.html's head: ${w.document.head.innerHTML.slice(0, 300)}`);
+});
+
+// Bug it catches: the shared helpers reading the old Board's index.html and app.css when imported, so a source with
+// neither (the swap to v2.html) failed every v2 case before its first assertion. A child process, as a module reads
+// its files once when it is first imported: here the two helpers in a copy of the tree with the two files gone.
+test('v2(): a source with no index.html and no app.css still loads the helpers and draws v2.html\'s page', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ct2-no-old-board-'));
+  try {
+    const tests = path.join(root, '.claude', 'scripts', '__tests__'), view = path.join(root, '.claude', 'dashboard');
+    fs.mkdirSync(tests, { recursive: true }); fs.mkdirSync(view);
+    for (const f of ['dashboard-view.helpers.mjs', 'dashboard-view.ct2-helpers.mjs']) fs.copyFileSync(path.join(VIEW, '..', 'scripts', '__tests__', f), path.join(tests, f));
+    fs.symlinkSync(path.join(VIEW, '..', 'scripts', 'dashboard_needs.json'), path.join(root, '.claude', 'scripts', 'dashboard_needs.json'));
+    fs.symlinkSync(path.join(VIEW, '..', '..', 'node_modules'), path.join(root, 'node_modules'));
+    for (const f of fs.readdirSync(VIEW)) if (f !== 'index.html' && f !== 'app.css') fs.symlinkSync(path.join(VIEW, f), path.join(view, f));
+    const run = `const { v2, $ } = await import(${JSON.stringify(path.join(tests, 'dashboard-view.ct2-helpers.mjs'))});
+      const w = v2({ tab: 'overview' }); process.stdout.write(String(Boolean($(w, 'head link[href="ct-shell.css"]') && $(w, '#top-nav'))));`;
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e', run], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
+    assert.equal(out, 'true', 'v2.html\'s page, with its strip, drawn with no index.html and no app.css');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
