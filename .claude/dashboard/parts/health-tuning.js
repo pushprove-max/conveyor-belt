@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Health panel's tabs (panels/health.js, which asks for it by name: DASH_APP.use): Status, the panel's checks,
+// The Health panel's tabs (panels/health.js, which asks for it by name: DASH_APP.use; on v2.html, Telemetry's Health
+// Status, Performance and Machine Tuning views pick the tab, with no tab bar of the panel's own): Status, the panel's checks,
 // Performance (parts/health-perf.js), and Machine tuning, the settings of a machine that slow down tools, hooks and tests (GET tuning[?target=local]:
 // dashboard.sh --tuning, {target, localAvailable, host, os, summary, scannedMs, command, items, fine}, conveyor/lib/tuning.sh
 // gives each item's fields; command is the scan as the server ran it). The reading is made only when the owner opens
@@ -92,22 +93,41 @@
   // stops its live reads at once, before the panel is drawn again. Performance's machine switcher has the same targets;
   // its local bottleneck callout opens Machine tuning on the machine it read (tune), and the focus goes to the Machine
   // tuning tab of the panel (S.el), as a click on that tab gives it: the redraw removes the callout's button.
+  // On v2.html the view in view picks the tab (window.CT_SHELL.healthTab, of the view parts/ct-shell.js puts on the
+  // page's root), and the view ribbon is the tab bar: null on index.html, which keeps the panel's own tab bar.
+  const viewTab = () => {
+    const r = document.documentElement.dataset;
+    return window.CT_SHELL && r.ctDest !== undefined ? window.CT_SHELL.healthTab(r.ctDest, r.ctSub) : null;
+  };
+  // On v2.html the callout opens Telemetry's Machine Tuning view in place (the shell reads the address again at
+  // popstate), on the machine read, with the focus on that view's button.
+  function tuneView(target) {
+    S.target = target;
+    window.history.pushState(null, '', window.CT_SHELL.addressOf(window.location.href, 'telemetry', 'tuning'));
+    window.dispatchEvent(new window.PopStateEvent('popstate'));
+    const b = document.getElementById('sub-tuning');
+    if (b) b.focus();
+  }
   const perf = () => window.DASH_APP.use('health-perf', { bar, button, targets: TARGETS, tune: (ctx, target) => {
+    if (viewTab()) { tuneView(target); return; }
     open(ctx, 'tuning', target);
     focusTab(S.el && S.el.querySelector('.metrics-tabs[aria-label="Health"]'), 'tuning');
   } });
-  // Opens a tab (on Machine tuning, of the target given, else of the one picked last) and draws the panel again.
-  function open(ctx, id, target = S.target) {
+  // Sets the tab (on Machine tuning, of the target given, else of the one picked last); open() then draws the panel
+  // again, and the panel's draw on v2.html (tabbed) sets the tab of the view with no second draw.
+  function show(ctx, id, target = S.target) {
     S.tab = id;
     if (id !== 'perf') perf().leave();
     if (id === 'tuning') { S.target = target; want(target, ctx); }
-    ctx.redraw();
   }
+  function open(ctx, id, target = S.target) { show(ctx, id, target); ctx.redraw(); }
   function tabbed(ctx, status, el) {
     S.el = el;
-    const tabs = bar(ctx, 'Health', TABS, S.tab, (id) => open(ctx, id));
+    const fixed = viewTab();
+    if (fixed && fixed !== S.tab) show(ctx, fixed);
+    const tabs = fixed ? [] : [keyed(bar(ctx, 'Health', TABS, S.tab, (id) => open(ctx, id)), 'tabs')];
     const shown = { tuning: () => [keyed(view(ctx), 'tuning')], perf: () => [keyed(perf().view(ctx, el), 'perf')] }[S.tab];
-    return [keyed(tabs, 'tabs'), ...(shown ? shown() : status)];
+    return [...tabs, ...(shown ? shown() : status)];
   }
   const button = (ctx, said, fn, off = false) => {
     const b = ctx.h('button', 'btn btn-quiet', said);
@@ -215,6 +235,8 @@
     box.append(rows, keyed(pre, 'tuning-preview'));
     return box;
   }
-  // wake(el): the panel's tick, which starts the Performance tab's live reads again when they may run.
-  window.DASH_APP.part('health-tuning', () => ({ tabbed, wake: (el) => perf().wake(el) }));
+  // wake(el): the panel's tick, which starts the Performance tab's live reads again when they may run. bare(ctx, el,
+  // said): the panel with no reading, or one that failed: said is the Status tab's, and Performance and Machine tuning
+  // read their own data all the same; no check is drawn, so none is failing (the Telemetry badge, parts/ct-shell.js).
+  window.DASH_APP.part('health-tuning', () => ({ tabbed, wake: (el) => perf().wake(el), bare: (ctx, el, said) => { ctx.patch(el, tabbed(ctx, [said], el)); el.dataset.faults = '0'; } }));
 })();

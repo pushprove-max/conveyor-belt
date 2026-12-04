@@ -89,6 +89,15 @@ test('panels: each view shows its own panels, a jump lands on the view that show
   assert.equal(CT.landing('x', 'nope', []), null, 'a tab with no destination');
 });
 
+// Bugs it catches: Telemetry's Performance and Machine Tuning views showing the Health panel's Status tab, and a view
+// where the panel is hidden keeping Performance open, so its live reads ran on with no one to see them.
+test('healthTab: Performance and Machine Tuning show their tabs of Health; every other view shows Status', () => {
+  assert.deepEqual(['health', 'perf', 'tuning', 'projects'].map((s) => CT.healthTab('telemetry', s)), ['status', 'perf', 'tuning', 'status']);
+  assert.equal(CT.healthTab('live', 'perf'), 'status', 'a view of the same key on another destination');
+  assert.equal(CT.healthTab('telemetry', null), 'status', 'no view');
+  assert.equal(CT.healthTab(undefined, undefined), 'status', 'nothing read');
+});
+
 // Bug it catches: a KPI tile opened with a key held (a new tab) going to index.html, the old Board, in place of v2's
 // view that shows its panel.
 test('tile links: v2\'s address of the view that shows the panel, with the page\'s other parameters and the panel\'s anchor', () => {

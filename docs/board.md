@@ -484,14 +484,17 @@ destination counts what to look at there:
 - **Live Floor**: the projects that are not running, and one more while the machine is paused.
 - **Tests**: the test files that are flaky or slower than usual.
 - **Self-heals**: the entries on its list.
-- **Telemetry**: the faults that Health shows.
+- **Telemetry**: the Health checks that show a fault or a warning. The badge is red. These checks do not go into
+  **Needs you**.
 - **Rules**: what the Rules panels say needs you.
 
 The ribbon under the tiles holds the views of the destination, each with its count where it has one. **Push &
 Checks** counts the commits that landed and are not pushed. **Lanes** counts the lanes set up, of the project that
 **Show** picks or of all projects. **Live Run** on Benchmarks says **LIVE** or **Idle**. On its right, the ribbon
 names the projects on the machine and the machine. **Projects & Foremen** is a view of Telemetry, and it opens its
-panel. The address keeps the destination and its view, so a reload or a link opens the same view.
+panel. Telemetry's **Health Status**, **Performance** and **Machine Tuning** views show the three tabs of the Health
+panel, with no tab bar of the panel's own. Performance and Machine Tuning read their own data, also when Health has
+no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. The address keeps the destination and its view, so a reload or a link opens the same view.
 
 On the right of the strip:
 

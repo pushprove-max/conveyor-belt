@@ -71,6 +71,10 @@
     const home = mates[0] === dest && firstSub(dest) === sub;
     return ids.filter((id) => s[2].includes(id) || (home && !named.has(id)));
   }
+  // The tab of the Health panel (parts/health-tuning.js) that view sub of dest shows: Telemetry's Performance and
+  // Machine Tuning views show those tabs, and every other view (Health Status, or a view where the panel is hidden)
+  // shows Status, so Performance's live reads stop when its view is left.
+  const healthTab = (dest, sub) => (dest === 'telemetry' && (sub === 'perf' || sub === 'tuning') ? sub : 'status');
   // Where a jump to panel id (of tab, whose panels are ids) lands: the first view that shows it, or null.
   function landing(id, tab, ids) {
     for (const [d, , t] of DESTS) {
@@ -239,6 +243,6 @@
       return { key, title, tone, n: own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0), groups: own };
     }).filter((s) => s.groups.length);
   }
-  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, shownPanels, landing, tileHref, badges, subFigures, weekly, steered,
+  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, shownPanels, healthTab, landing, tileHref, badges, subFigures, weekly, steered,
     needsCount, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections };
 })();

@@ -50,7 +50,28 @@
     });
     if (cur.sub) last[cur.dest] = cur.sub;
     document.documentElement.dataset.ctDest = cur.dest;
+    document.documentElement.dataset.ctSub = cur.sub || '';
+    healthView();
     app.arrangeSoon();
+  }
+  // The Health panel shows the tab of the view in view (CT.healthTab; parts/health-tuning.js reads the view from the
+  // page's root): it is drawn again when that tab changes, so Performance's live reads stop when its view is left.
+  let healthWas = null;
+  function healthView() {
+    const now = CT.healthTab(cur.dest, cur.sub), p = app.panels.get('health');
+    if (now === healthWas) return;
+    healthWas = now;
+    // Drawn in its every state: with no Health reading, or one that failed, Performance and Machine Tuning still read
+    // their own data (panels/health.js empty and error draw the tabs too).
+    if (p && p.ctx) p.ctx.redraw();
+  }
+  // The Telemetry badge counts the checks of the Health panel as drawn last (healthFaults), but app.js draws only the
+  // panels of the tab in view, and a collapsed panel at its expand: each snapshot and part draws Health here too when
+  // it is on another tab or collapsed, from the part the page holds (a part drawn already draws nothing again).
+  function keepHealth() {
+    const p = app.panels.get('health');
+    if (!p || !app.last || (app.tabOf('health') === app.tab && !p.body.hidden)) return;
+    app.draw(p, app.last.panels[app.partOf('health')], true);
   }
   // A view of Rules picked while Rules is in view (was: the tab before): parts/rules-studio.js reads the view from the
   // address at its draw, and app.js draws no panel for a tab that stays.
@@ -108,8 +129,9 @@
       },
       // A jump to the panel of the Action Dock shows the dock, and leaves the view as it is.
       goTo(id) { if (started && id === CT.DOCKED && docked()) showDock(true); else if (started && app.modules.has(id)) jump(id, () => base.goTo(id)); else base.goTo(id); },
-      drawTabs() { base.drawTabs(); if (started) { base.drawHead(); draw(); } },
-      tick() { base.tick(); if (started) { drawSub(); drawAlerts(); menuRestart(); } },
+      drawTabs() { base.drawTabs(); if (started) { keepHealth(); base.drawHead(); draw(); } },
+      // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages).
+      tick() { base.tick(); if (started) { drawNav(); drawSub(); drawAlerts(); menuRestart(); } },
     };
   }
   // A tile of the KPI ribbon (its own click, in app-feed.js, opens its panel): the address of the panel's view is
@@ -160,8 +182,13 @@
       return b;
     }));
   }
-  // What Health's panel says needs you: Telemetry's badge and its Health Status figure.
-  const healthFaults = () => app.attention('overview', (id) => id === 'health');
+  // Telemetry's badge and its Health Status figure: the checks failing (a fault or a warning) in the Health panel as it
+  // was drawn last (panels/health.js keeps the count on its body), as the mockup counts them. It is no module
+  // attention(), which would add them to the Overview tab's count and the page's title, and never to Needs you.
+  const healthFaults = () => {
+    const p = app.panels.get('health'), n = p && p.state === 'ready' ? Number(p.body.dataset.faults) : 0;
+    return Number.isInteger(n) && n > 0 ? n : 0;
+  };
   // The spoken words of a badge that does not count what needs you (the others: app-tabs.js countSaid()).
   const SAID = { live: (n) => `${n} paused`, tests: (n) => `${n} test ${n === 1 ? 'file' : 'files'} flaky or slower than usual`, telemetry: (n) => `${n} Health ${n === 1 ? 'fault' : 'faults'}` };
   function drawNav() {
