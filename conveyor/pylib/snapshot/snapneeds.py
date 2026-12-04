@@ -25,7 +25,7 @@ from .jqv import (
 )
 from .metrics import landed
 from .snapdefs import dollars, seatsof, usd
-from .snapopen import shutcard
+from .snapopen import onbelt, queued, shutcard
 from .track import reviews
 
 
@@ -249,17 +249,27 @@ def fardeps(s):
     return sort_by(out, lambda r: r["issue"])
 
 
+def partsgo(s):
+    """The open issues whose open parts (GitHub sub-issues in this repository) include one the pick would take now (in
+    the queue's order: released, or never held) or one on the belt: the loop closes such a parent once each of its parts
+    lands, so a shut card of its own does not stop it. A part that only waits (it may wait on a held sibling) or is held
+    (a released entry kept with it included) does not count."""
+    go = {tostring(n) for n in [*onbelt(s), *queued(s)]}
+    return {x.get("number") for x in alt(s.i["iss"], []) if any(truth(p.get("open")) and isnum(p.get("number")) and tostring(p["number"]) in go
+                                                                 for p in alt(x.get("parts"), []))}
+
+
 def shutdeps(s):
     ws = alt(g(s.i["q"], "waiting"), None)
     if ws is None:
         return None
-    out, shuts = [], s.i["shuts"]
+    out, shuts, pg = [], s.i["shuts"], partsgo(s)
     for w in ws:
         if truth(w.get("forced")):
             continue
         ow = next((needs(x.get("body"))[0] for x in alt(s.i["iss"], []) if x.get("number") == w.get("issue")), [])
         for n in each(w.get("waitsFor")):
-            k = shutcard(s, n) if isnum(n) else None
+            k = shutcard(s, n) if isnum(n) and n not in pg else None
             if k is None:
                 continue
             ki = tostring(k.get("issue"))

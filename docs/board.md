@@ -733,7 +733,8 @@ When the data does not come, they say why.
   builds that issue, so the wait does not end. The line says who shut the card and what to do: run
   `conveyor.sh retry <issue>` to build it, or remove it from the `Depends on:` line. When the shut issue is an open
   follow-up of an issue on that line, close the follow-up. An issue that `conveyor.sh control force` lets past its
-  wait does not show here.
+  wait does not show here. A parent issue whose card was shut does not show here while the loop can pick one of its
+  open parts now or builds one on the belt: the loop closes the parent when each of its parts lands.
 - **Models with no price.** One line for each project counts the models that the belt runs or offers with no price.
   **View in Model prices** shows only that project on the Board and opens its list on the Rules tab, where you add
   each price ([Models](configuration.md#models)).
