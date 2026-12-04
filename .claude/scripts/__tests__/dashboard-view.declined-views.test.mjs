@@ -2,7 +2,7 @@
 // The Declined panel's views (panels/declined.js): the panel's open lines, every line, one card's lines; the buttons
 // between them and what "Dismiss all shown (n)" takes in each. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, settle, full, P, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, panel, deliver, settle, full, tick, P, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 // Two open lines (the collector's lines) and, in the rest, one dismissed and one 8 days old, never built or dismissed.
@@ -40,4 +40,21 @@ test('Declined: Dismiss all shown in Show every line sends the open lines shown,
   button(w, 'dismiss-all').click();
   await settle();
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'dismiss', args: ['d0000000000a1', 'd0000000000a2'], repo: 'sample' } }]);
+});
+
+// Bug it catches: a line was old only once a snapshot put it in the rest, so a line in the snapshot's lines that turned
+// 7 days old before the next snapshot stayed open: Dismiss all shown still sent it, and Open ≤7d still counted it.
+test('Declined: a line that turns 7 days old after the snapshot leaves Dismiss all shown and Open ≤7d', async () => {
+  const w = boot({ query: '?declined=all', open: ['declined'] });
+  const d = data();
+  d.panels.declined.data.lines[1].time = iso(T0 - 7 * 86400000 + 30000); // 30 s before it turns 7 days old
+  deliver(w, d);
+  assert.equal(button(w, 'dismiss-all').textContent, 'Dismiss all shown (2)', 'both lines open at the snapshot');
+  tick(w, 60000); // the clock passes its 7 days; no new snapshot
+  assert.equal(button(w, 'dismiss-all').textContent, 'Dismiss all shown (1)', 'the expired line is no longer open');
+  assert.equal(button(w, 'declined-panel').textContent, 'Open ≤7d (1)', 'the expired line is not counted');
+  button(w, 'dismiss-all').click();
+  button(w, 'dismiss-all').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'dismiss', args: ['d0000000000a1'], repo: 'sample' } }]);
 });

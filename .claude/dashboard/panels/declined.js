@@ -32,11 +32,15 @@
   // them only while they are still its targets, so a click never dismisses lines its count did not name.
   const allArmed = {};
   const key = (x) => `${x.repo}:${x.id}`;
-  const shown = (d) => d.lines.filter((x) => !gone.has(key(x)));
-  // Every line, newest first (kept together by project when the lists are sorted so); one of the rest that is neither
-  // dismissed nor built is old (more than 7 days); one dismissed here carries that dismissal.
+  // More than 7 days old by the page's clock: a line of the snapshot's lines turns so before the next snapshot moves it
+  // to the rest. A line with no readable time is not. Date.now is the clock ctx.now reads (app.js); count() has no ctx.
+  const expired = (x) => Date.parse(x.time) + KEEP <= Date.now();
+  const shown = (d) => d.lines.filter((x) => !gone.has(key(x)) && !expired(x));
+  // Every line, newest first (kept together by project when the lists are sorted so); one of the rest, or one expired
+  // since the snapshot, that is neither dismissed nor built is old (more than 7 days); one dismissed here carries that
+  // dismissal.
   const every = (d, ctx) => {
-    const all = d.lines.map((x) => ({ x, old: false })).concat((d.rest || []).map((x) => ({ x, old: true })))
+    const all = d.lines.map((x) => ({ x, old: expired(x) })).concat((d.rest || []).map((x) => ({ x, old: true })))
       .map(({ x, old }) => {
         const dismissed = x.dismissed || gone.get(key(x)) || null;
         return { ...x, dismissed, old: old && !dismissed && typeof x.built !== 'number' };
@@ -44,8 +48,9 @@
       .sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
     return ctx.sorted() ? all.sort((a, b) => (a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0)) : all;
   };
-  // A line still open: not dismissed, not built, and not more than 7 days old (every() marks those old).
-  const open = (x) => !x.dismissed && typeof x.built !== 'number' && !x.old;
+  // A line still open: not dismissed, not built, and not more than 7 days old (every() marks those old; expired reads
+  // the clock at the click, for a row drawn before its line turned 7 days old).
+  const open = (x) => !x.dismissed && typeof x.built !== 'number' && !x.old && !expired(x);
   // Each pattern is made once, not once a row or a reference.
   const FIRST_RE = /^.*?[.!?](?=\s|$)/;
   const FREF_RE = /\bF([0-9]+)\b/g; // matchAll works on a copy, so its lastIndex is never shared
