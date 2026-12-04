@@ -510,7 +510,8 @@ position. The command writes the issue's number in its place. A `Depends on:` li
 `#N` items, with a comma or a space between them. Any other such line, or an `@<k>` that is not an earlier issue, stops
 the command before it files an issue. Each body gets the checks of `foreman.sh ask <project> parts <parent> --new`, and
 ends with the line `Plan: <plan file name> <first 12 hex of the plan's sha256>`. When the command fails after it filed
-some issues, it names them.
+some issues, it names them. The filing hook refuses a `gh issue create` of a body with a `Plan:` line, and the
+refusal names `ask <project> planissues`.
 
 ### A blocked card that the Foreman takes
 

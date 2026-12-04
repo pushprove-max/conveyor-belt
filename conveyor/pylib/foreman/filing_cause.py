@@ -9,6 +9,8 @@ filing_read reads a filing command by an allowlist (filing_shape): one plain com
 shape is refused whole (FS_REFUSAL), and its parts are never read. The checks then read the issue's body: the body file
 (body_read), or the testissue body word, with its fenced code taken out (pylib/fences.py unfenced()), by the section
 reader of common.py (sections()), in this order, the first that fails giving the refusal:
+- PLAN: a line that starts (after blanks) with `Plan:`. Only `ask <project> planissues` (conveyor/commands/parts.sh)
+  ends a body with it, after it finds each item of the plan in the bodies; a body filed with it by hand skips that check.
 - issue_no_cause: a fix issue with no `## Cause` section: it has a `## What happens now` section or a `bug` label
   (`--label bug`, `-l foo,bug`, `--label=bug`); `testissue` always files with the pack's type label (`bug` in this
   pack), so it counts as a fix issue too.
@@ -17,8 +19,8 @@ reader of common.py (sections()), in this order, the first that fails giving the
 - issue_no_benefit: no line `Benefit: <text>` or `Guards: <text>`, as lib.sh benefit_line asks of `ask <project> card`
   and `testissue`: a direct `gh issue create` goes through no ask.
 - filing_donewhen.issue_no_donewhen: the body does not pass its issueform, the Python twin of gh_write's (lib/issueform.sh).
-check_issue.py (`conveyor.sh foreman check-issue`) reads a body file with the same body_read and checks; filing_target.py
-reads the command with the same filing_shape."""
+check_issue.py (`conveyor.sh foreman check-issue`) reads a body file with the same body_read and checks (all
+but PLAN); filing_target.py reads the command with the same filing_shape."""
 import json
 import os
 import re
@@ -33,6 +35,10 @@ NO_CAUSE = ('Not run: a fix issue needs a "## Cause" section, and this one has n
             'only what the reader sees. The section holds three things. First, where the bad data or behaviour comes from '
             'and why it is there at all. Second, a place in the code that already solves the same problem, or that none '
             'was found. Third, what the reader sees when the data is stale or missing. Add the section and file it again.')
+PLAN_LINE = ('Not run: this body has a "Plan:" line, and only ask <project> planissues writes that line, after it finds '
+             'each item of the plan in the bodies. File the issues of a plan with ask <project> planissues <plan-file> '
+             '<title 1> <body 1> <title 2> <body 2>... and no "Plan:" line in a body. An issue that is not part of a '
+             'plan: take the "Plan:" line out of the body and file it again.')
 NO_DESIGN = ('Not run: an issue with a "## What to build" section needs a "## Design" section, and this one has none. The '
              'section decides what "## What to build" leaves open, so the builder does not choose it. It names four '
              'things. First, where each new piece of data is kept (the file or record) and its key. Second, each limit as '
@@ -55,6 +61,7 @@ BODY_MAX = 262144
 SP = " \t\n\v\f\r"
 # FILING_TI: a `testissue` word after `ask <project>` or a conveyor.sh word, in a command with its quote marks taken out.
 FILING_TI = re.compile(rf"(?:^|[{SP};&|])(?:ask[{SP}]+[^{SP}]+|[^{SP};&|]*conveyor\.sh)[{SP}]+testissue(?:[{SP}]|\Z)")
+PLAN = re.compile(r"^[ \t]*Plan:", re.MULTILINE)
 BENEFIT = re.compile(r"^[ \t]*(?:Benefit|Guards):[ \t]*[^" + SP + "]", re.MULTILINE)
 REPO = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
 PROJECT = re.compile(r"[A-Za-z0-9._-]+")
@@ -515,6 +522,8 @@ def verdict(f):
     """The refusal text of the Filing f, the first check that fails giving it; "" when the issue passes."""
     if f.refuse:
         return f.refuse
+    if PLAN.search(f.text):
+        return PLAN_LINE
     if issue_no_cause(f.text, f.ti or f.bug):
         return NO_CAUSE
     if issue_no_design(f.text):

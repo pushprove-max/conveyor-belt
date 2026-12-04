@@ -354,6 +354,22 @@ class Command(Base):
         self.assertEqual(self.run_main(hook(f"gh issue create --title t --body-file {self.tmp}/nc.md")),
                          (0, filing_cause.NO_CAUSE + "\n"), "a fix issue with no Cause section")
 
+    def test_plan_line_refused(self):
+        # Bug caught: a body with a `Plan:` line, the line only `ask <project> planissues` writes once each item of the
+        # plan is in a body, was filed with gh issue create, so a plan's issues went out with no check that its items
+        # are all filed. A body with no such line (a `Plan:` mid-line, or in a fenced block) is filed as before.
+        cases = [("Plan: plan.md 0123456789ab\n", True), ("  Plan: plan.md 0123456789ab\n", True), ("Plan:\n", True),
+                 ("Plan: a.md 0123456789ab\nPlan: b.md ba9876543210\n", True),
+                 ("The `Plan:` line is written by planissues.\n", False), ("plan: x\n", False),
+                 ("```\nPlan: plan.md 0123456789ab\n```\n", False), ("", False)]
+        for i, (extra, refused) in enumerate(cases):
+            self.write(f"{self.tmp}/p{i}.md", GOOD + "\n" + extra)
+            for cmd in (f"gh issue create --title t --body-file {self.tmp}/p{i}.md",
+                        f"gh issue create --title t -F {self.tmp}/p{i}.md"):
+                rc, out = self.run_main(hook(cmd))
+                self.assertEqual((rc, out), (0, filing_cause.PLAN_LINE + "\n" if refused else ""), f"{cmd}: {extra!r}")
+        self.assertIn("ask <project> planissues", filing_cause.PLAN_LINE, "the refusal names the command to use")
+
 
 class FencedDoneWhen(Base):
     def test_fenced_done_when_is_no_section(self):
