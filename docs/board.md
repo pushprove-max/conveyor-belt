@@ -497,7 +497,8 @@ On the right of the strip:
 - **Needs you** goes to the Needs you panel. Its count is of the project that **Show** filters to, or of every
   project when **Show** is at all projects.
 - **⌘K** opens the command palette. Type a few words to find a view, such as **Tests › Diff Scan** or **Rules ›
-  Lanes**, a card on the belt by its `#` number or title, a Rules group, such as **Rule Group: Belt & lanes**, or an
+  Lanes**, a card on the belt by its label on the Board (its `#` number, or a name such as **Main is red** for a card
+  with no issue) or its title, a Rules group, such as **Rule Group: Belt & lanes**, or an
   action, such as the theme. Use `↑` and `↓` to move and `↵` to open. `⌘K` or `Ctrl+K` opens it from
   any place on the page.
 - **Preferences** holds the theme, the density, the time, the date and **Open at start**. The panels have a fixed

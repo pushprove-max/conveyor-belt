@@ -107,7 +107,7 @@
       },
       goTo(id) { if (started && app.modules.has(id)) jump(id, () => base.goTo(id)); else base.goTo(id); },
       drawTabs() { base.drawTabs(); if (started) { base.drawHead(); draw(); } },
-      tick() { base.tick(); if (started) { drawSub(); drawAlerts(); } },
+      tick() { base.tick(); if (started) { drawSub(); drawAlerts(); menuRestart(); } },
     };
   }
   // A tile of the KPI ribbon (its own click, in app-feed.js, opens its panel): the address of the panel's view is
@@ -459,14 +459,20 @@
     cmdk.append(h('kbd', null, '⌘K'));
     body.append(cmdk, link('Account and security', 'account.html', false));
     // A feed fault's Restart (app.js status() shows #restart): a click in Menu leaves it open, for the second click.
-    if (!byId('restart').hidden) {
-      const r = item('Restart feed', () => {});
-      r.dataset.act = 'menu-restart';
-      app.twice(r, 'spend', 'Click again to restart the Board\'s feed', restartFeed);
-      body.append(r);
-    }
-    body.append(item('Preferences', () => prefs(menu)), item('Keyboard Shortcuts', () => OV.keys()), link('User Guide', 'guide.html', true));
+    // Shown only during a fault (menuRestart).
+    const r = item('Restart feed', () => {});
+    r.dataset.act = 'menu-restart';
+    app.twice(r, 'spend', 'Click again to restart the Board\'s feed', restartFeed);
+    body.append(r, item('Preferences', () => prefs(menu)), item('Keyboard Shortcuts', () => OV.keys()), link('User Guide', 'guide.html', true));
     byId('menu-pop').replaceChildren(popHead('Menu'), body);
+    menuRestart();
+  }
+  // Menu's Restart feed shows while the feed has a fault (#restart shows, app-feed.js status()), set in place as Menu is
+  // drawn and at each 1 s tick, as the alert strip is: an open Menu follows a fault that starts or clears, and keeps
+  // its focus and Restart's first click.
+  function menuRestart() {
+    const r = byId('menu-pop').querySelector('[data-act="menu-restart"]');
+    if (r) r.hidden = byId('restart').hidden;
   }
 
   // ---- the page's clicks and keys ----
@@ -527,6 +533,8 @@
     byId('btn-keys').addEventListener('click', () => OV.keys(byId('btn-keys')));
     // After app.js's own click, which shows or hides Preferences.
     byId('customize-open').addEventListener('click', () => OV.follow(byId('customize'), byId('customize-open'), byId('customize-open')));
+    // After app.js's Close, which gives the focus to Preferences' button (hidden on a phone): to the slot's opener (Menu).
+    byId('customize-close').addEventListener('click', () => OV.back(byId('customize')));
     document.addEventListener('keydown', onKey, true);
     window.addEventListener('popstate', () => { cur = fromAddress(); apply(); draw(); });
   }

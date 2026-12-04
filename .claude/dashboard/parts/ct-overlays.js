@@ -76,6 +76,8 @@
     const f = focusables(el)[0];
     if (f) f.focus({ preventScroll: true });
   }
+  // A followed popover (el) its own part closed (Preferences' Close): the focus goes back to its opener, as on Esc.
+  function back(el) { if (slot && slot.el === el) close(true); }
   // A modal (kind 'modal', in the middle) or a drawer ('drawer', at the right) el, in #overlay-bg: the focus goes to
   // first (else its first control). Esc gives the focus back to from (the control pressed to open it), else to what had
   // the focus, but for a control in the popover it closes (a Menu item, hidden): then to that popover's opener.
@@ -169,15 +171,19 @@
   function entries() {
     const app = env.app, belt = app.modules.get('belt'), d = app.partData('belt'), groups = window.DASH_APP.ruleGroups;
     const shown = belt && d ? app.shownData(belt, d) : d;
-    return CT.paletteEntries(CT.PALETTE, shown && shown.cards, groups && groups.list);
+    return CT.paletteEntries(CT.PALETTE, shown && shown.cards, groups && groups.list, app.issueLabel);
   }
   function find(q) { hits = CT.paletteHits(all, q); at = 0; paint(); }
+  // An entry's text is drawn by the Board's shared text part (app-text.js fill: a `code` span shows as code); a card's
+  // is its label (as issueLink draws it, with no link inside the button) and its title.
   function paint() {
-    const h = env.app.h, list = byId('cmdk-list');
+    const { h, fill } = env.app, list = byId('cmdk-list');
     list.replaceChildren(...hits.map((e, i) => {
-      const b = h('button', `btn btn-quiet cmdk-item${i === at ? ' cmdk-active' : ''}`);
+      const b = h('button', `btn btn-quiet cmdk-item${i === at ? ' cmdk-active' : ''}`), text = h('span');
       b.type = 'button'; b.dataset.cmd = String(i);
-      b.append(h('span', null, e.label), h('span', 'chip chip-quiet', e.group));
+      if (typeof e.ref === 'string') text.append(h('span', 'issue', e.ref), ' ');
+      fill(text, typeof e.ref === 'string' ? e.title : e.label, null, new Set(), 'declined');
+      b.append(text, h('span', 'chip chip-quiet', e.group));
       return b;
     }));
     if (!hits.length) list.append(h('p', 'ct-muted cmdk-none', 'No view, card, rule group or action matches.'));
@@ -229,5 +235,5 @@
     list.addEventListener('click', (e) => { const b = e.target.closest('[data-cmd]'); if (b) run(hits[Number(b.dataset.cmd)]); });
     list.addEventListener('mouseover', (e) => { const b = e.target.closest('[data-cmd]'); if (b && Number(b.dataset.cmd) !== at) mark(Number(b.dataset.cmd)); });
   }
-  window.CT_OVERLAYS = { start, popover, follow, dialog, close, shows, keys, palette, toast, kind: () => { const s = current(); return s ? s.kind : null; } };
+  window.CT_OVERLAYS = { start, popover, follow, back, dialog, close, shows, keys, palette, toast, kind: () => { const s = current(); return s ? s.kind : null; } };
 })();

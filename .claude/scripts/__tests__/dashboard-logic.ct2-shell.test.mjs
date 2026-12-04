@@ -197,24 +197,37 @@ test('palette: an entry for each view of each destination and the named ones; ma
   assert.deepEqual(CT.paletteHits([null, { label: 'Two' }, { group: 'x' }], 't').map((e) => e.label), ['Two'], 'an entry with no label is left out');
 });
 
+// Bug it catches: a card whose title has a `code` span not found by the words the palette shows for it (no
+// backticks: ct-overlays.js draws the span as code), as the search read the backtick between "⌘K" and "palette".
+test('paletteHits: a label is matched as the palette shows it, with no backticks', () => {
+  const card = { label: '#2776 Overlay manager and `⌘K` palette', group: 'On the belt · sample' };
+  assert.deepEqual(CT.paletteHits([card, { label: 'Other' }], '⌘K palette'), [card], 'query "⌘K palette"');
+  assert.deepEqual(CT.paletteHits([card], 'and ⌘K'), [card], 'query "and ⌘K"');
+});
+
 // Bug it catches: a palette with no card on the belt or Rules group (the mockup has both), an entry that opens neither,
-// or one drawn from a card or a group with a field missing ("#undefined").
+// or one drawn from a card or a group with a field missing ("#undefined"); a card labelled "#<issue>" in place of the
+// Board's label of it (ref: app-text.js issueLabel, which names a card of issue 0 by its snapshot name, not "#0").
 test('paletteEntries: the entries, then each card on the belt, then each Rules group; odd ones left out', () => {
   const cards = [{ repo: 'sample', card: 'c1-57', issue: 57, title: 'Rebuild' }, { repo: 'shop', card: 'c4-5', issue: 5, title: 'Plugin' },
-    null, { repo: 'sample', card: 'c2-9', issue: '9', title: 'Text issue' }, { repo: 'sample', card: '', issue: 3, title: 'No card' }, { repo: 'sample', card: 'c3-3', issue: 3 }];
+    null, { repo: 'sample', card: 'c2-9', issue: '9', title: 'Text issue' }, { repo: 'sample', card: '', issue: 3, title: 'No card' }, { repo: 'sample', card: 'c3-3', issue: 3 },
+    { repo: 'sample', card: 'c5-0', issue: 0, name: 'Main is red (abc1234)', title: 'Fix main' }, { repo: 'sample', card: 'c6-x', issue: -1, title: 'Below zero' }];
   const groups = [{ key: 'belt', name: 'Belt & lanes' }, { key: 'testing', name: 'Testing & checks' }, { key: 'x' }, 'belt'];
-  const out = CT.paletteEntries(CT.PALETTE, cards, groups), added = out.slice(CT.PALETTE.length);
+  const ref = (c) => c.name || `#${c.issue}`;
+  const out = CT.paletteEntries(CT.PALETTE, cards, groups, ref), added = out.slice(CT.PALETTE.length);
   assert.deepEqual(out.slice(0, CT.PALETTE.length), CT.PALETTE, 'the views and actions first');
   assert.deepEqual(added, [
-    { label: '#57 Rebuild', group: 'On the belt · sample', dest: 'live', sub: 'active', card: 'sample:c1-57' },
-    { label: '#5 Plugin', group: 'On the belt · shop', dest: 'live', sub: 'active', card: 'shop:c4-5' },
+    { label: '#57 Rebuild', ref: '#57', title: 'Rebuild', group: 'On the belt · sample', dest: 'live', sub: 'active', card: 'sample:c1-57' },
+    { label: '#5 Plugin', ref: '#5', title: 'Plugin', group: 'On the belt · shop', dest: 'live', sub: 'active', card: 'shop:c4-5' },
+    { label: 'Main is red (abc1234) Fix main', ref: 'Main is red (abc1234)', title: 'Fix main', group: 'On the belt · sample', dest: 'live', sub: 'active', card: 'sample:c5-0' },
     { label: 'Rule Group: Belt & lanes', group: 'Rules', dest: 'rules', sub: 'rules', set: 'belt' },
     { label: 'Rule Group: Testing & checks', group: 'Rules', dest: 'rules', sub: 'rules', set: 'testing' },
   ]);
   for (const e of added) assert.ok(CT.subOf(e.dest, e.sub), `${e.label} opens a view of the shell`);
-  assert.deepEqual(CT.paletteEntries(CT.PALETTE, undefined, null), CT.PALETTE, 'no Belt part read, no Rules panel');
-  assert.deepEqual(CT.paletteEntries(null, [], {}), [], 'empty');
+  assert.deepEqual(CT.paletteEntries(CT.PALETTE, undefined, null, ref), CT.PALETTE, 'no Belt part read, no Rules panel');
+  assert.deepEqual(CT.paletteEntries(null, [], {}, ref), [], 'empty');
   assert.deepEqual(CT.paletteHits(out, '#5 ').map((e) => e.card), ['sample:c1-57', 'shop:c4-5'], 'found by its # number');
+  assert.deepEqual(CT.paletteHits(out, 'main is red').map((e) => e.card), ['sample:c5-0'], 'found by its snapshot name');
 });
 
 // Bug it catches: t on the System theme (the first start) doing nothing, and d or t that change to a value Preferences

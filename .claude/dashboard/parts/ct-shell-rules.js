@@ -177,17 +177,21 @@
     { label: 'Account & Security (Users / MFA)', group: 'Admin', act: 'account' },
   ].map((e) => Object.freeze(e)));
   // The entries whose label or group holds the words typed (q; any case), the first max of them in the list's order.
+  // A label is read as the palette shows it: a `code` span's backticks are not shown (ct-overlays.js paint), so a
+  // search across one finds it.
   function paletteHits(entries, q, max = 16) {
     const want = String(q || '').trim().toLowerCase();
-    return (Array.isArray(entries) ? entries : []).filter((e) => obj(e) && typeof e.label === 'string' && (!want || e.label.toLowerCase().includes(want) || String(e.group || '').toLowerCase().includes(want))).slice(0, max);
+    return (Array.isArray(entries) ? entries : []).filter((e) => obj(e) && typeof e.label === 'string' && (!want || e.label.replace(/`/g, '').toLowerCase().includes(want) || String(e.group || '').toLowerCase().includes(want))).slice(0, max);
   }
   // The palette's entries now (the mockup's: M5885-5887): base (PALETTE), then each card on the belt (cards: the Belt
   // part's, {repo, card, issue, title}) at Live Floor › On the Belt, then each Rules group (groups: panels/rules.js's,
-  // {key, name}) at Rules › Rules. A card or a group of any other shape is left out.
-  function paletteEntries(base, cards, groups) {
+  // {key, name}) at Rules › Rules. A card or a group of any other shape is left out. ref(card): the Board's label of a
+  // card (parts/app-text.js issueLabel: "#57", or an issue-0 card's snapshot name); a card's entry keeps it and its
+  // title apart (ref, title), and its label is the two, which the search reads.
+  function paletteEntries(base, cards, groups, ref) {
     const str = (v) => typeof v === 'string' && v !== '';
-    const belt = (Array.isArray(cards) ? cards : []).filter((c) => obj(c) && Number.isInteger(c.issue) && str(c.title) && str(c.repo) && str(c.card))
-      .map((c) => ({ label: `#${c.issue} ${c.title}`, group: `On the belt · ${c.repo}`, dest: 'live', sub: 'active', card: `${c.repo}:${c.card}` }));
+    const belt = (Array.isArray(cards) ? cards : []).filter((c) => obj(c) && Number.isInteger(c.issue) && c.issue >= 0 && str(c.title) && str(c.repo) && str(c.card))
+      .map((c) => { const r = ref(c); return { label: `${r} ${c.title}`, ref: r, title: c.title, group: `On the belt · ${c.repo}`, dest: 'live', sub: 'active', card: `${c.repo}:${c.card}` }; });
     const sets = (Array.isArray(groups) ? groups : []).filter((g) => obj(g) && str(g.key) && str(g.name))
       .map((g) => ({ label: `Rule Group: ${g.name}`, group: 'Rules', dest: 'rules', sub: 'rules', set: g.key }));
     return (Array.isArray(base) ? base : []).concat(belt, sets);

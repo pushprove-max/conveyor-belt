@@ -5,8 +5,8 @@
 // The palette's entries and the Needs you count's rule are checked with no page in dashboard-logic.ct2-shell.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { read, deliver, full, cases, saved, later, T0 } from './dashboard-view.helpers.mjs';
-import { v2, $, key, two } from './dashboard-view.ct2-helpers.mjs';
+import { read, deliver, refresh, pending, iso, tick, full, cases, saved, later, T0 } from './dashboard-view.helpers.mjs';
+import { v2, live, $, key, two } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const current = (w) => Array.from(w.document.querySelectorAll('#top-nav [aria-current="page"]'), (b) => b.dataset.nav);
@@ -161,6 +161,29 @@ test('v2 page: the palette offers the cards on the belt of the project Scope sho
   assert.deepEqual(Array.from($(w, '#cmdk-list').querySelectorAll('.cmdk-item > span:first-child'), (s) => s.textContent), ['#63 Rebuild the dashboard'], 'widgetshop\'s #5 is left out');
 });
 
+// Bugs it catches: a card of issue 0 (a main-red fix) offered as "#0 <title>" in place of the Board's label of it (its
+// snapshot name, app-text.js issueLabel), and a title drawn as plain text, its `⌘K` with its backticks in place of a
+// code span (app-text.js fill).
+test('v2 page: the palette labels a card as the Board does and draws its title with the shared text part', () => {
+  const d = full();
+  d.panels.belt.data.cards.push({ repo: 'sample', card: 'c9-0', issue: 0, name: 'Main is red (abc1234)', title: 'Fix the red main', step: 'build' },
+    { repo: 'sample', card: 'c9-2776', issue: 2776, title: 'Overlay manager and `⌘K` palette', step: 'build' });
+  const w = page({}, d);
+  $(w, '#btn-cmdk').click();
+  const input = $(w, '#cmdk-in'), items = () => Array.from($(w, '#cmdk-list').querySelectorAll('.cmdk-item > span:first-child'));
+  input.value = 'red main';
+  input.dispatchEvent(new w.Event('input'));
+  assert.deepEqual(items().map((s) => s.textContent), ['Main is red (abc1234) Fix the red main'], 'named by its snapshot name, not #0');
+  input.value = '#2776';
+  input.dispatchEvent(new w.Event('input'));
+  const [title] = items(), code = title.querySelector('code');
+  assert.deepEqual([title.textContent.includes('`'), code && code.textContent], [false, '⌘K'], `the title is drawn with a code span: ${title.innerHTML}`);
+  // The words the palette shows for it find it again, across the code span.
+  input.value = title.textContent;
+  input.dispatchEvent(new w.Event('input'));
+  assert.deepEqual(items().map((s) => s.textContent), [title.textContent], `query "${title.textContent}"`);
+});
+
 // Bugs it catches: t and d that change nothing, or change it without saving it as Preferences does; no toast, or one
 // that stays; an Undo toast that goes before its time (M4809-4824: 4.2 s, 7 s with Undo), or whose Undo does nothing.
 test('v2 page: t and d change the theme and the density as Preferences does, with a toast; a toast with Undo stays 7 s', () => {
@@ -217,6 +240,37 @@ test('v2 page: on a phone Menu holds the utilities, with a two-click Restart dur
   const css = read('ct-shell.css'), phone = css.slice(css.indexOf('@media (max-width: 700px)'));
   assert.match(phone, /\.top-right \.util-collapse \{ display: none; \}[\s\S]*#btn-mobile-menu \{ display: inline-flex; \}/);
   assert.deepEqual(Array.from(w.document.querySelectorAll('.top-right .util-collapse'), (b) => b.id), ['btn-cmdk', 'btn-account', 'customize-open', 'btn-keys', 'btn-guide']);
+});
+
+// Bugs it catches: an open Menu that keeps the Restart feed it was drawn with, so a feed fault that starts while it is
+// open (Live, then Feed stopped) shows no Restart until Menu is opened again, and one that clears leaves a stale Restart.
+test('v2 page: an open Menu shows Restart feed when the feed goes from Live to Feed stopped, and drops it when it is Live again', () => {
+  const w = live({ tab: 'overview', width: 700 }, full());
+  const word = () => $(w, '#status').textContent;
+  // The collector's heartbeat (alive.js), read at each 15 s refresh: a new at is a beat.
+  const beat = (at) => { refresh(w); w.DASH_ALIVE = { at: iso(at), view: 'v1', snapshotAgeSec: 5, cycleStartedAt: iso(at), lastCycleSec: 3 }; pending(w, 'alive.js').dispatchEvent(new w.Event('load')); };
+  beat(T0);
+  tick(w, 1000);
+  const menu = $(w, '#menu-pop'), shown = () => Array.from(menu.querySelectorAll('.pop-row')).filter((b) => !b.hidden).map((b) => b.textContent);
+  $(w, '#btn-mobile-menu').click();
+  assert.deepEqual([word(), $(w, '#restart').hidden, shown().includes('Restart feed')], ['Live', true, false], 'Live: no Restart');
+  // No new heartbeat for over 45 s (app.js ALIVE_MS): the mark says Feed stopped at the next 1 s tick.
+  tick(w, 46000);
+  assert.deepEqual([word(), menu.hidden, shown().includes('Restart feed')], ['Feed stopped', false, true], 'Feed stopped with Menu open: Restart shows');
+  beat(w.clock);
+  tick(w, 1000);
+  assert.deepEqual([word(), menu.hidden, shown().includes('Restart feed')], ['Live', false, false], 'Live again with Menu open: Restart goes');
+});
+
+// Bug it catches: Preferences opened from Menu on a phone and closed by its Close button giving the focus to its own
+// strip button, which the phone hides (ct-shell.css), in place of Menu, as Esc does.
+test('v2 page: on a phone Preferences\' Close gives the focus back to Menu', () => {
+  const w = page({ width: 700 });
+  $(w, '#btn-mobile-menu').click();
+  Array.from($(w, '#menu-pop').querySelectorAll('.pop-row')).find((b) => b.textContent === 'Preferences').click();
+  assert.equal($(w, '#customize').hidden, false);
+  $(w, '#customize-close').click();
+  assert.deepEqual([$(w, '#customize').hidden, focused(w).id], [true, 'btn-mobile-menu'], 'clicked #customize-close after Menu › Preferences');
 });
 
 // Bug it catches: the Needs you pill counting a card of a project Scope leaves out (the mockup's needsCount(): M5149).
