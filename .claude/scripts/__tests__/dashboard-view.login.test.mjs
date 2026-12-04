@@ -9,6 +9,25 @@ const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom');
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 // ---- the login page (login.html, login.js) ----
+// UX25: the login page said nothing of which machine's Board it was, which matters with more than one. One page a case.
+const machineAt = (url) => {
+  const w = new JSDOM(read('login.html'), { url, runScripts: 'outside-only' }).window;
+  w.fetch = () => Promise.resolve({ ok: false, status: 401 });
+  w.eval(read('login.js'));
+  const p = w.document.getElementById('login-machine');
+  assert.equal(p.previousElementSibling.textContent, 'Conveyor Board', `${url}: under the name`);
+  return p.textContent;
+};
+test('the login page names the machine under "Conveyor Board": a .local name loses its .local', () => {
+  assert.equal(machineAt('https://studio.local:8443/login'), 'on studio');
+});
+test('the login page names the machine under "Conveyor Board": an IP address is shown as it is', () => {
+  assert.equal(machineAt('https://192.0.2.7:8443/login'), 'on 192.0.2.7');
+});
+test('the login page names the machine under "Conveyor Board": localhost is "this machine"', () => {
+  assert.equal(machineAt('https://localhost:8443/login'), 'on this machine');
+});
+
 // Every field labelled; the password, then, when the server asks for it (202), the code step on the same page; a
 // refusal is the server's words in the alert line, focus on the field. The page's title, stylesheet and icon, and no
 // host project's name, are checked on the served page (dashboard-handlers.test.py, login_page_uses_its_own_style).

@@ -853,9 +853,6 @@
   ".claude/dashboard/head.js": [
     ".claude/scripts/__tests__/dashboard.test.sh"
   ],
-  ".claude/scripts/__tests__/dashboard-view.head.test.mjs": [
-    ".claude/scripts/__tests__/dashboard.test.sh"
-  ],
   "conveyor/foreman/status.test.sh": [
     ".claude/scripts/__tests__/dashboard.test.sh"
   ],

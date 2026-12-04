@@ -2,15 +2,16 @@
 // Control Tower v2's shell (issue 2775: .claude/dashboard/v2.html, parts/ct-shell.js, parts/ct-shell-rules.js,
 // ct-shell.css) on its page, in jsdom: the 8 destinations on ?tab= and ?view=, the 3D View's host, the strip's
 // badges, pills and popovers, the alert strip, the KPI ribbon, the view ribbon, the steering bar, /?ui=v2 and the
-// page's CSP. The rules it draws from are checked with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup:
+// page's CSP, and the page's head: the feed's restart, the KPI tiles' colour, gaps and counts, and one project select.
+// The rules it draws from are checked with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { VIEW, read, boot, deliver, next, full, tick, settle, cases, saved, STORE, iso, P, T0 } from './dashboard-view.helpers.mjs';
-import { V2, CT, v2, snap, live, $, key, two, showAt } from './dashboard-view.ct2-helpers.mjs';
+import { VIEW, read, boot, deliver, next, full, tick, settle, cases, saved, STORE, iso, P, T0, pending, refresh, clone, fig, tile, act, heading } from './dashboard-view.helpers.mjs';
+import { V2, CT, v2, snap, live, $, key, two, showAt, shown as inView } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const TABS = { live: 'overview', queue: 'overview', belt3d: 'belt3d', tests: 'tests', selfheals: 'selfheals', benchmarks: 'bench', telemetry: 'overview', rules: 'rules' };
@@ -498,4 +499,239 @@ test('v2(): a source with no index.html and no app.css still loads the helpers a
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// ---- The page's head (issue 408): the restart only where the fault is, the KPI tiles' one colour and their words for
+// a gap or a dash, one project select, and what the On the belt, Landed today and Cards building figures count. ----
+
+// UX12: "Restart collector" sat in the head on every tab all day, unexplained, while the mark said Live. It is in the
+// Health panel, beside the data's age; the head shows it, as "Restart the Board's feed", only while the mark says
+// Stale, No data or Feed stopped. One page a case: the live feed, the polled page that goes stale, the page with no data.
+test('v2 head: the Board\'s feed is restarted from the Health panel, and from the head only while the mark says it is at fault', async () => {
+  const w = live({}, full());
+  const head = w.document.getElementById('restart');
+  const word = () => w.document.getElementById('status').textContent;
+  // The collector's heartbeat (alive.js), read at each 15 s refresh: a new at is a beat.
+  refresh(w);
+  w.DASH_ALIVE = { at: iso(T0), view: 'v1', snapshotAgeSec: 5, cycleStartedAt: iso(T0), lastCycleSec: 3 };
+  pending(w, 'alive.js').dispatchEvent(new w.Event('load'));
+  tick(w, 1000);
+  assert.equal(head.textContent, 'Restart the Board\'s feed');
+  assert.deepEqual([word(), head.hidden], ['Live', true], 'live: not in the head');
+  const inHealth = () => inView(w, 'health').querySelector('[data-act="restart"]');
+  assert.equal(inHealth().textContent, 'Restart the Board\'s feed');
+  w.reply = { ok: true, status: 202, text: () => Promise.resolve('restarting') };
+  // A restart costs the collector's time (issue 407): here too the first click only asks.
+  assert.equal(inHealth().dataset.guard, 'spend');
+  inHealth().click();
+  await settle();
+  assert.deepEqual(w.posts, [], 'the first click only asks');
+  assert.equal(inHealth().textContent, 'Click again to restart the Board\'s feed');
+  inHealth().click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts, [{ url: 'restart', body: {} }]);
+  assert.match(w.document.getElementById('restart-note').textContent, /Restarting/);
+  assert.match(inHealth().closest('dd').textContent, /Restarting\. The page catches up/, 'the answer shows beside the button');
+  // No new heartbeat for over 45 s (app.js ALIVE_MS): the mark says Feed stopped at the next 1 s tick.
+  tick(w, 46000);
+  assert.deepEqual([word(), head.hidden], ['Feed stopped', false], 'feed stopped: in the head');
+  w.reply = { ok: false, status: 429, text: () => Promise.resolve('restarted under a minute ago') };
+  head.click(); head.click();
+  await settle();
+  assert.equal(w.document.getElementById('restart-note').textContent, 'Not restarted: restarted under a minute ago');
+});
+
+test('v2 head: a polled page shows the feed\'s restart in the head only once its data is Stale', () => {
+  const w = v2();
+  const head = w.document.getElementById('restart');
+  assert.equal(head.hidden, true, 'loading: not in the head');
+  deliver(w, full());
+  assert.equal(head.hidden, true, 'fresh data: not in the head');
+  tick(w, 400000);
+  assert.deepEqual([w.document.getElementById('status').textContent, head.hidden], ['Stale', false], 'stale: in the head');
+});
+
+test('v2 head: a page whose data cannot be read shows the feed\'s restart in the head', () => {
+  const none = v2();
+  pending(none, 'data.js').dispatchEvent(new none.Event('error'));
+  assert.equal(none.document.getElementById('status').textContent, 'No data');
+  assert.equal(none.document.getElementById('restart').hidden, false, 'no data: in the head');
+});
+
+// UX13: Today was violet and Landed today green, so colour said nothing in particular; a cost with a gap said why only
+// on hover, which a phone has not. Only Needs you has a colour (red above zero); a tap on a figure that leaves
+// something out, or on a dash, says why under it, and the next tap opens its panel.
+test('v2 head: only Needs you has a colour, and a tap says in words what a figure leaves out or why it is a dash', () => {
+  const w = v2();
+  const data = full();
+  data.panels.cost.data.cards.todayLeftOut = 2;
+  // A cost part that was read: no card landed in the 7 days (snapshot.sh's perLanded is null then), and the 7 days not
+  // priced (the price table could not be run). Issue 445: both dashes said "Not read yet".
+  Object.assign(data.panels.cost.data.cards, { perLandedUsd: null, weekUsd: null, landedAfter: { 1: 0, 2: 0, 3: 0, more: 0 } });
+  delete data.panels.landed;
+  deliver(w, data);
+  const tones = Object.fromEntries(Array.from(w.document.querySelectorAll('#stats > .stat'), (t) => [t.dataset.stat, t.dataset.tone || null]));
+  assert.deepEqual(tones, { today: null, week: null, per: null, belt: null, queued: null, landed: null, needs: 'bad' }, 'red is Needs you above zero alone');
+  const gap = (k) => tile(w, k).querySelector('.stat-gap');
+  assert.equal(gap('today').hidden, true, 'the words show only once asked for');
+  tile(w, 'today').click();
+  assert.equal(gap('today').hidden, false);
+  assert.equal(gap('today').textContent, '2 steps have no price');
+  assert.notEqual(w.document.activeElement, w.document.getElementById('panel-cost'), 'the first tap does not open the panel');
+  tile(w, 'today').click();
+  assert.equal(w.document.activeElement, w.document.getElementById('panel-cost'), 'the next tap opens its panel');
+  assert.equal(fig(w, 'landed'), '—');
+  tile(w, 'landed').click();
+  assert.equal(gap('landed').textContent, 'Not read yet', 'a dash says it was not read');
+  assert.equal(fig(w, 'per'), '—');
+  tile(w, 'per').click();
+  assert.equal(gap('per').textContent, 'No card landed in 7 days', 'a dash that was read says why, not "not read"');
+  assert.match(tile(w, 'per').title, /\(no card landed in 7 days\)/);
+  tile(w, 'week').click();
+  assert.equal(gap('week').textContent, 'Not priced', 'a cost read without its prices says so');
+  tile(w, 'belt').click();
+  assert.equal(gap('belt').hidden, true, 'a whole figure has nothing to explain: its tap opens its panel');
+  assert.equal(w.document.activeElement, w.document.getElementById('panel-belt'));
+});
+
+// UX34: the bar said "All projects" while the Board and the Rules each showed one project from a select of their own,
+// so a figure could not be told apart from another. Scope picks the one project, and the machine head's Show follows
+// it; the Board and the Rules show the project it picks, with no select of their own. Redesign B: a heading is the
+// panel's short name; Scope names the project, not the heading.
+test('v2 head: one project select: the Board and the Rules have no select of their own, follow Scope, and keep their headings', () => {
+  const d = full();
+  const repos = ['sample', 'widgetshop'];
+  d.panels.machine.data.repos = repos;
+  // Bug it catches: a panel that stays on sample's data after Scope picks widgetshop. Every issue title in widgetshop's
+  // part starts "Widget ", so the panel's text says which project it draws; sample's held issue is in both parts.
+  const widget = (part) => ({ ...JSON.parse(JSON.stringify(part).replaceAll('"title":"', '"title":"Widget ')), repo: 'widgetshop' });
+  const b = d.panels.board.data, r = d.panels.rules.data;
+  Object.assign(b, { repos, others: { widgetshop: widget(b) } });
+  Object.assign(r, { repos, others: { widgetshop: widget(r) } });
+  // [the queued issue "Next up" drawn, drawn with widgetshop's titles]
+  const draws = (id) => { const t = inView(w, id).textContent; return [t.includes('Next up'), t.includes('Widget ')]; };
+  const w = v2();
+  deliver(w, d);
+  // The machine head is drawn again when Scope changes: its select is found again each time.
+  const show = () => w.document.querySelector('#machine-head [data-act="project"]').value;
+  assert.equal(show(), '', 'Show says every project');
+  assert.equal(w.document.querySelectorAll('#grid select[data-act="repo"]').length, 0, 'no select of its own in a panel');
+  showAt(w, 'sample');
+  assert.equal(heading(inView(w, 'board')), 'Held and queued issues', 'the heading does not name the project');
+  assert.equal(show(), 'sample', 'Show names the one project shown');
+  assert.deepEqual(draws('board'), [true, false], 'Scope at sample: the Board draws sample\'s issues');
+  showAt(w, 'widgetshop');
+  assert.equal(heading(inView(w, 'board')), 'Held and queued issues');
+  assert.deepEqual(draws('board'), [true, true],'Scope at widgetshop: the Board draws widgetshop\'s issues');
+  nav(w, 'rules');
+  assert.equal(act(inView(w, 'rules'), 'repo'), null);
+  assert.equal(heading(inView(w, 'rules')), 'Rules');
+  assert.deepEqual(draws('rules'), [true, true],'Scope at widgetshop: the Rules draw widgetshop\'s issues');
+  assert.equal(show(), 'widgetshop');
+  showAt(w, 'sample');
+  assert.deepEqual(draws('rules'), [true, false], 'Scope back at sample: the Rules draw sample\'s issues');
+});
+
+// Issue 1538: the cap counts every card on the belt but a landed one, a card that waits on another card too. Bug it
+// catches: the tile took the part's waiting count off its figure and named those cards as not counted, so the owner
+// saw fewer cards against the cap than the belt held. The part still carries waiting here, as an older Board's does.
+test('v2 head: the On the belt tile counts every card on the belt, a waiting one too, and names none as left out', () => {
+  const w = v2();
+  const data = full();
+  data.panels.belt.data.waiting = 1;
+  deliver(w, data);
+  assert.equal(fig(w, 'belt'), '2 of 3', 'two cards on the belt, one waiting: both count');
+  tile(w, 'belt').click();
+  assert.equal(tile(w, 'belt').querySelector('.stat-gap').hidden, true, 'no card is named as left out: the tap opens the panel');
+});
+
+// Issue 1538: a card that lands (offCap, as the loop marks it) is left out of the cap's count before it has landed
+// (landed true). Bug it catches: the tile counted it, so the owner saw a full cap while the loop picked a new card.
+// A card in the step landing that the loop counts (rebuilt after a landing conflict, or waiting for a release run:
+// offCap false) stays in the count: filtering on the step left it out, so the tile showed a free slot the loop did not have.
+test('v2 head: the On the belt tile leaves out a card that lands, and counts one in the step landing that is not landing', () => {
+  const w = v2();
+  const data = full();
+  const base = data.panels.belt.data.cards[0];
+  data.panels.belt.data.cards.push({ ...base, card: 'c1-99', issue: 99, step: 'landing', landed: false, offCap: true });
+  data.panels.belt.data.cards.push({ ...base, card: 'c1-98', issue: 98, step: 'landing', landed: false, offCap: false });
+  deliver(w, data);
+  assert.equal(fig(w, 'belt'), '3 of 3', 'four cards on the belt, one of them landing (offCap): three count');
+});
+
+// Bug it catches: the Landed today tile counted the part's cards, which hold only the newest cards each snapshot keeps
+// (SNAPKEEP), so on a day with 21 landings it showed 20. It shows the part's count, the whole day; a part with no
+// count (a record that gave none) is a dash, never the short list's length.
+test('v2 head: the Landed today tile shows the whole day\'s count, not the kept cards', () => {
+  const w = v2();
+  const data = full();
+  data.panels.landed.data.count = 21;
+  deliver(w, data);
+  assert.equal(fig(w, 'landed'), '21', `count 21 with ${data.panels.landed.data.cards.length} kept cards`);
+  const none = full();
+  none.panels.landed.data.count = null;
+  next(w, none);
+  assert.equal(fig(w, 'landed'), '—', 'a part with no count shows a dash');
+});
+
+// Issue 2633: the Cards building tile counts cards against the card cap, a landing card (offCap) not among them; the
+// machine head counts the machine's slots in use, a landing card among them. Bug it catches: both said "cards
+// building" over "of N", so "2 of 3 Cards building" and "3 of 3 cards building now" read as two counts of one thing.
+test('v2 head: the Cards building tile and the machine head never give two figures for cards building', () => {
+  const w = v2();
+  const data = full();
+  Object.assign(data.panels.machine.data, { cap: 3, used: 3 });
+  data.panels.belt.data.cards.push({ ...data.panels.belt.data.cards[0], card: 'c1-99', issue: 99, step: 'landing', landed: false, offCap: true });
+  deliver(w, data);
+  const head = w.document.getElementById('machine-head').textContent.replace(/\s+/g, ' ');
+  assert.equal(fig(w, 'belt'), '2 of 3', 'the tile: two cards of the card cap, the landing card not counted');
+  assert.match(head, /3 of 3 machine slots in use/, `the machine head names its figure as slots: ${head}`);
+  assert.doesNotMatch(head, /cards building/i, `only the tile says cards building: ${head}`);
+  // The phone's folded line names its figure as slots too: "3 of 3 cards" there read as a second count of cards.
+  const folded = w.document.querySelector('#machine-head .machine-fold > span').textContent;
+  assert.match(folded, /· 3 of 3 slots ·/, `the folded machine line says slots: ${folded}`);
+});
+
+// Issue 2633: the Landed today tile shows the snapshot's landedCount, which counts landings: the card that split its
+// issue keeps its row in Landed today but landed nothing. Bug it catches: the panel counted its rows, the split's card
+// too, so for the same data the tile said 398 and the panel 442. The sum is of the same cards: the split card's own
+// cost ($9 here) put under "2 cards" read as the cost of those landings.
+test('v2 head: the Landed today tile and its panel give one count for the same data, a split card in neither', () => {
+  const w = v2();
+  const data = full();
+  const cards = data.panels.landed.data.cards;
+  cards.unshift({ ...cards[1], card: 'c9-91', issue: 91, title: 'Split one', usd: 9, split: { result: 'split', slices: 2, filed: [101, 102], cards: null } });
+  data.panels.landed.data.count = 2;  // landedCount of these rows: the landed card and the already-fixed one
+  deliver(w, data);
+  const p = inView(w, 'landed');
+  assert.ok(p.querySelector('li[data-key="sample/c9-91"]'), 'the split card keeps its row');
+  assert.deepEqual([fig(w, 'landed'), p.querySelector('.panel-count').textContent, p.querySelector('p.foot').textContent],
+    ['2', '2', '2 cards, $3.00 at list prices'], 'the tile, the panel count and the panel sum ($2.50 + $0.50), for three rows of which one is a split card');
+  // A part with no count (a record that gave none): the tile is a dash, and the panel counts its landing rows.
+  const none = clone(data);
+  none.panels.landed.data.count = null;
+  next(w, none);
+  assert.deepEqual([fig(w, 'landed'), p.querySelector('.panel-count').textContent, p.querySelector('p.foot').textContent],
+    ['—', '2', '2 cards, $3.00 at list prices'], 'no count: the panel counts the 2 landing rows, the split card not among them');
+});
+
+// Issue 2633: the snapshot keeps the newest rows of the day and sends the day's count beside them; the older rows come
+// later from the history. Bug it catches: the panel counted the rows it had read, so before the history came the tile
+// said 21 and the panel 20 (here 9 and 2), and the sum of the newest rows read as the day's. With Scope at one project,
+// the panel counts that project's landings (the part's byRepo), not the rows nor every project's.
+test('v2 head: the Landed today panel gives the day\'s count before the history comes, and a project\'s own under Scope', () => {
+  const repos = ['sample', 'widgetshop'];
+  const data = full();
+  data.panels.machine.data.repos = repos;
+  Object.assign(data.panels.board.data, { repos, others: { widgetshop: { ...data.panels.board.data, repo: 'widgetshop' } } });
+  Object.assign(data.panels.landed.data, { count: 9, byRepo: { sample: { count: 4 }, widgetshop: { count: 5 } } });
+  data.panels.landed.data.cards.push({ ...data.panels.landed.data.cards[0], repo: 'widgetshop', card: 'c8-3', issue: 3, title: 'Widget landed' });
+  const w = v2();
+  deliver(w, data);
+  const p = inView(w, 'landed');
+  assert.deepEqual([fig(w, 'landed'), p.querySelector('.panel-count').textContent, p.querySelector('p.foot').textContent],
+    ['9', '9', '9 cards, cost not read for every card yet'], 'every project: 3 rows read of the day\'s 9 landings');
+  showAt(w, 'widgetshop');
+  assert.deepEqual([p.querySelector('.panel-count').textContent, p.querySelector('p.foot').textContent],
+    ['5', '5 cards, cost not read for every card yet'], 'Scope at widgetshop: its 5 landings, 1 row read');
 });
