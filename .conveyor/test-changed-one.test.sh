@@ -116,8 +116,8 @@ got=$(one runner ./conveyor/conveyor.test.sh)
 rm -f "$R/ran"; mkdir -p "$T/fc"
 fc=$(jq -er '.test.fileCommand' "$HERE/project.json") || no "the pack sets no test.fileCommand"
 (
-  # shellcheck disable=SC2034 # read by testrun.sh as it is sourced
-  HERE=$ROOT/conveyor STATE=$T/state; . "$ROOT/conveyor/lib/testrun.sh"; . "$ROOT/conveyor/lib/session.sh"
+  # shellcheck disable=SC2034 # read by testrun.sh and session.sh as they are sourced (CODE: lib/paths.sh's, the jq files)
+  HERE=$ROOT/conveyor CODE=$ROOT/conveyor STATE=$T/state;. "$ROOT/conveyor/lib/testrun.sh"; . "$ROOT/conveyor/lib/session.sh"
   filecmd "$fc" files > "$T/fc.sh"
   printf '%s\n' conveyor/tests/a.test.sh conveyor/tests/b.test.sh "$B" > "$T/fc.list"
   (cd "$R" && env CONVEYOR_TEST_LOG="$T/fc" CONVEYOR_TEST_FILELIST="$T/fc.list" bash "$T/fc.sh") > "$T/fc.out" 2>&1

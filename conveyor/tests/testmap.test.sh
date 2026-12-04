@@ -58,7 +58,7 @@ t_testmapnode() {
   mapis ".commit == \"$(git -C "$R" rev-parse HEAD)\" and .built == .commit" "the build did not record built as its commit"
   maprun 'echo "// more" >> src/a.js'
   [ "$(cat "$STUB/got")" = test/a.test.js ] || fail "a change to src/a.js did not run test/a.test.js alone: $(cat "$STUB/got")"
-  [ "$(cat "$T/$CASE/list")" = '{"mode":"changed","files":1,"by":"map","age":0}' ] || fail "the test line does not say the map chose: $(cat "$T/$CASE/list")"
+  [ "$(cat "$T/$CASE/list")" = '{"mode":"changed","files":1,"by":"map","age":0,"reasons":{"test/a.test.js":"cov:src/a.js"}}' ] || fail "the test line does not say the map chose: $(cat "$T/$CASE/list")"
 }
 
 # Bug it catches: a change to a helper that every test reads ran only the tests named after it (none), or a few, so a
@@ -68,7 +68,7 @@ t_testmapshared() {
   nodemain; nodemap
   maprun 'echo "// more" >> src/util.js'
   [ "$(sort "$STUB/got")" = $'test/a.test.js\ntest/b.test.js\ntest/c.test.js' ] || fail "a change to the shared helper did not run each test that reads it alone: $(cat "$STUB/got")"
-  [ "$(cat "$T/$CASE/list")" = '{"mode":"changed","files":3,"by":"map","age":0}' ] || fail "the test line does not say the map chose: $(cat "$T/$CASE/list")"
+  [ "$(cat "$T/$CASE/list")" = '{"mode":"changed","files":3,"by":"map","age":0,"reasons":{"test/a.test.js":"cov:src/util.js","test/b.test.js":"cov:src/util.js","test/c.test.js":"cov:src/util.js"}}' ] || fail "the test line does not say the map chose: $(cat "$T/$CASE/list")"
 }
 
 # Main as nodemain with the map, and .conveyor/test-links.json linking src/util.js and src/a.js to test/c.test.js.

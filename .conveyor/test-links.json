@@ -1137,6 +1137,7 @@
     ".claude/hooks/__tests__/bash-guardrails.test.sh",
     ".claude/hooks/__tests__/bash-write-rules.test.sh",
     ".claude/hooks/__tests__/bugfix-test-lock.test.sh",
+    ".claude/hooks/__tests__/decided-write-guard.test.sh",
     ".claude/hooks/__tests__/dependency-addition-guard.test.sh",
     ".claude/hooks/__tests__/file-size-cop.test.sh",
     ".claude/hooks/__tests__/git-safety-quoted-options.refute.test.sh",
