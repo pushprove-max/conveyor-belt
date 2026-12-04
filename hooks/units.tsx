@@ -230,7 +230,8 @@ const feedText = (text: string) => {
     return text
   }
 }
-// The session's own project, as the last fetch named it (the host file's record whose main is this checkout): its cards
+// The session's own project, as the last fetch named it (the host file's record whose main is this checkout, else, with
+// a build machine, the record named as its folder; units-fetch.sh): its cards
 // carry no project name, in the feed's board as in the host's. Empty until a fetch names one.
 let own = ''
 // The main checkout of the feed record whose snapshot carries this checkout's test map, as the last fetch named it (its

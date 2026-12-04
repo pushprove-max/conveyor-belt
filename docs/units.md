@@ -567,6 +567,9 @@ The fetch is
   and any other branch lands as issue 0 under its first commit's subject. When the repository is public on GitHub,
   each part of that subject that the privacy check flags is replaced by a mark. A checkout the host file has no record of shows
   `not read: the host file has no record of this checkout`.
+- The session's record, which is also its own project: the record whose `main` is the session's checkout. When the
+  snapshots come over ssh, no `main` is a path on this machine, so it is the record whose `repo` is the name of the
+  checkout's folder.
 
 The same script sends one of the Board's actions: `hooks/units-fetch.sh act <repo> <action> [<arg>...]`, run in the
 main checkout. The actions are the ids of `.claude/dashboard/actions.json`, and the actions that their Undo sends.

@@ -15,7 +15,8 @@
 #   engine <one line>: the project runs an old engine on this machine (below), only when it does
 #   host <name> <how> <exit> [<path looked at>...], then for every record of the host file, in its order: <repo> <its
 #   snapshot, or null>
-# The lanes are the worktrees the host file names for this checkout's record (the record whose main is this checkout:
+# The lanes are the worktrees the host file names for this checkout's record (the record whose main is this checkout,
+# else, with the snapshots asked over ssh of a build machine, the first record whose repo is this checkout's folder name:
 # lanes.fast.worktree and lanes.research.worktree, which `conveyor.sh lane ... create` writes; a path that starts with
 # ~/ is under the home folder). norecord: the host file has no record of this checkout. That record's repo is the
 # session's own project: its cards show with no project name, and the Fast lane's card is one of them.
@@ -107,20 +108,22 @@ foreman_line() {
 mine=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json cfg=$here/conveyor/host.json
 [ ! -e "$mine" ] || cfg=$mine
 
-rec=0 fast='' research='' own=''
+# This checkout's folder name, as a record's repo is written: with a build machine, no record's main is a path here,
+# and the record of that name is this checkout's, the one doctor names it served by (lib/setup.sh).
+name=${here##*/}; name=${name//[^A-Za-z0-9._-]/-}
+rec=0 fast='' research='' own='' nrec=0 nmain='' nfast='' nresearch='' nown=''
 if [ -e "$cfg" ]; then
   while IFS= read -r -d '' m && IFS= read -r -d '' f && IFS= read -r -d '' r && IFS= read -r -d '' o; do
-    [ "$m" = "$here" ] || { [[ $m == /* ]] && [ "$m" -ef "$here" ]; } || continue
+    if [ "$m" != "$here" ] && { [[ $m != /* ]] || [ ! "$m" -ef "$here" ]; }; then
+      [ "$nrec" = 1 ] || [ "$o" != "$name" ] || nrec=1 nmain=$m nfast=$f nresearch=$r nown=$o
+      continue
+    fi
     rec=1 fast=$f research=$r own=$o
     break
   done < <(jq -j 'def w: if type == "string" then . else "" end;
       .records | arrays | .[] | objects | (.main | w), "\u0000", (.lanes.fast.worktree | w), "\u0000", (.lanes.research.worktree | w), "\u0000",
       (.repo | w | select(test("^[A-Za-z0-9._-]+$")) // ""), "\u0000"' "$cfg" 2>/dev/null)
 fi
-# shellcheck disable=SC2088 # the host file's literal ~/ prefix is matched here, not expanded
-[[ $fast != "~/"* ]] || fast=$HOME/${fast#"~/"}
-# shellcheck disable=SC2088 # likewise
-[[ $research != "~/"* ]] || research=$HOME/${research#"~/"}
 # Which machine and which checkout, as the Board reads them: hostfile.sh, the one reader of the host file.
 got='' ok=1 host='' main='' engine='' target=''
 if [ -e "$cfg" ]; then
@@ -130,6 +133,20 @@ if [ -e "$cfg" ]; then
 fi
 # The snapshots are asked over ssh with a build machine, unless this checkout is a record of the host file or its main.
 remote=0; [ "$ok" != 0 ] || [ -z "$target" ] || [ "$rec" = 1 ] || [ "$here" -ef "$main" ] || remote=1
+# With them asked over ssh, the record named as this checkout's folder is this checkout's, as the map's is (maprec,
+# below); a record whose main is this checkout wins, as then remote is 0. With a feed file (feed or map mode), /units
+# draws the feed's board with this own, so the name holds only in a feed of the same machine (its ssh target the host
+# file's, as maphost holds the map's feed) whose record of that name is on the same main: else, a feed of another
+# machine or of another checkout of that name, it stays norecord, so /units never offers this checkout's keys on a
+# board its actions do not reach.
+[ "$nrec" = 0 ] || [ "$remote" = 0 ] || [ ! -s "$feedf" ] \
+  || jq -e --arg s "$target" --arg n "$name" --arg m "$nmain" '.ssh == $s and any(.records[]?; .repo == $n and .main == $m)' "$feedf" > /dev/null 2>&1 \
+  || nrec=0
+[ "$remote" = 0 ] || [ "$nrec" = 0 ] || rec=1 fast=$nfast research=$nresearch own=$nown
+# shellcheck disable=SC2088 # the host file's literal ~/ prefix is matched here, not expanded
+[[ $fast != "~/"* ]] || fast=$HOME/${fast#"~/"}
+# shellcheck disable=SC2088 # likewise
+[[ $research != "~/"* ]] || research=$HOME/${research#"~/"}
 # Over ssh, one connection to the build machine is kept open for 120 s after its last use (ControlPersist), its
 # socket in a folder only this user can open: the next stamp or poll goes through it, with no new login. The socket's
 # name is ssh's own %C, a hash of the user, host and port that ssh resolves from its config: a target whose HostName,
@@ -255,9 +272,8 @@ n=0; [ -z "$fd" ] || n=$(grep '^- ' "$fd/plugin-bugs.md" 2>/dev/null | grep -vci
 tmcmd='' mmain='' skip=0 mssh=''
 [ "$remote" = 0 ] || mssh=$target
 if [ -f .conveyor/project.json ] && [ "$ok" = 0 ]; then
-  t=${here##*/}; t=${t//[^A-Za-z0-9._-]/-}
   if [ "$remote" = 0 ]; then mmain=$here
-  else mmain=$(jq -r --arg n "$t" 'first(.records[]? | select(.repo == $n) | .main) // empty' <<<"$got" 2>/dev/null); fi
+  else mmain=$(jq -r --arg n "$name" 'first(.records[]? | select(.repo == $n) | .main) // empty' <<<"$got" 2>/dev/null); fi
   # The feed's first fields say which machine it is of: local (1 or 0), then its ssh target ("" when it names none),
   # as the Board's stream wrote them from hostfile.sh; then its records, read only when it is this machine's.
   { [ "$mode" != feed ] && [ "$mode" != map ]; } || [ -z "$mmain" ] || {
@@ -278,8 +294,7 @@ elif [ -f .conveyor/project.json ] && [ "$remote" = 0 ]; then
   tm=$(CONVEYOR_MAIN=$here timeout -k 2 20 bash "${BASH_SOURCE[0]%/*}/../conveyor/conveyor.sh" testmap 2>/dev/null) \
     && [[ $tm == '{'* ]] && printf 'testmap\t%s\n' "$tm"
 elif [ -f .conveyor/project.json ]; then
-  t=${here##*/}; t=${t//[^A-Za-z0-9._-]/-}
-  tmcmd=$(jq -j --arg e "$engine/conveyor/conveyor.sh" --arg n "$t" 'first(.records[] | select(.repo == $n))
+  tmcmd=$(jq -j --arg e "$engine/conveyor/conveyor.sh" --arg n "$name" 'first(.records[] | select(.repo == $n))
     | "tm=$(CONVEYOR_MAIN=\(.main | @sh) bash \($e | @sh) testmap 2>/dev/null) && case $tm in \"{\"*) printf \"testmap\\t%s\\n\" \"$tm\" ;; esac; "' <<<"$got" 2>/dev/null)
 fi
 if [ "$mode" = map ]; then

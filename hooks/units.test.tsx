@@ -1093,8 +1093,8 @@ test('the live feed\'s board takes the session\'s own project from the fetch: a 
 
 // Issue 1651: with the feed fresh, the fetch reads no test map (units-fetch.sh feed), so the map is the testMap of the
 // feed's snapshot of the record whose main its maprec line names. Bug it catches: /units showed no map with the feed,
-// or another record's. The fetch here is a build machine's: no record's main is this checkout, so its own is empty and
-// only maprec names the map's record (bug it catches: the map read by own, none shown on a build machine). The other
+// or another record's. The fetch here is a build machine's with no record whose main is this checkout or whose repo
+// is its folder's name (main), so its own is empty and only maprec names the map's record (bug it catches: the map read by own, none shown on a build machine). The other
 // record has this checkout's folder name with another main (#1651 review: a host file that names the name for another
 // checkout): the record is found by its main, not its name.
 // The two cases give one map, by the feed and by the fetch's testmap line: /units must draw the same line from each.
@@ -2066,7 +2066,8 @@ const openActions = async ($: any, on: On) => {
 }
 
 // Bug it catches: a pane that drew an action on its Board tab, or no Actions tab, or an Actions tab without one of
-// its three parts for a snapshot that has each.
+// its three parts for a snapshot that has each. Its fetch is a build machine's (snapshots over ssh) that names the own
+// project, as units-fetch.sh does by the checkout's folder name (issue 2879): the keys p, s, a and PUSH AND TESTS.
 test('the pane opens on the Board tab with no action button; 2 shows the Actions tab with CONTROLS, PUSH AND TESTS and NEEDS YOU', async ($, on) => {
   const w = await openActions($, on)
   const board = await buttons($)

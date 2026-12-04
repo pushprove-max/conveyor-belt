@@ -19,8 +19,8 @@ export const seatFromGit = (stdout: string): { seat: 'main' | 'worker'; main: st
   return { seat: gitDir === common ? 'main' : 'worker', main }
 }
 
-// A card or an issue of one record. `repo` is '' for the record whose main is this checkout (the session's own
-// project), else the record's name, so another project's #12 is never read as this one's.
+// A card or an issue of one record. `repo` is '' for the session's own project (the fetch's own), else the record's
+// name, so another project's #12 is never read as this one's.
 // name: what a main-red fix card (issue 0) is shown as, "Main is red (<commit>)", as the snapshot gives it; else ''.
 // part: a split part's place in its split, as the snapshot gives it (`part: {n, of}`); null when it gives none.
 type Ref = { repo: string; issue: number; title: string; name?: string; part?: { n: number; of: number } | null }
@@ -209,7 +209,8 @@ const one = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim
 // The fetch's answer (hooks/units-fetch.sh), one tab-separated line each: `paths <Research lane worktree> <home>
 // <own>`, `fast <state> [<branch> <commits ahead of main> <tracked files changed> <first subject>]`, `host <name> <how>
 // <exit> [<path looked at>...]` and then, for every record in the host file's order, `<repo> <its snapshot, or null>`.
-// own: the repo of the record whose main is this checkout, the session's own project; empty when no record is. `how`
+// own: the repo of the record whose main is this checkout (with a build machine, the record named as its folder), the
+// session's own project; empty when no record is. `how`
 // is local (one machine, or a record of the host file is this checkout) or ssh, else the reason nothing was asked:
 // nofile (with the paths of the host file looked at) or config. foreman: its line's fields after the word, where a Foreman is
 // expected (the fetch says which); null where none is. foremanDir: the Foreman's folder, empty when none is named. pluginBugs: `pluginbugs <how many> <file>`, null when the Foreman

@@ -342,9 +342,46 @@ same 'a build machine: its map, of the record named as this checkout, before the
   "$(printf 'testmap\t{"state":"made","of":"%s"}\nhost\tlab\tssh\t0' "$M/bakery")" "$(grep -E '^(testmap|host)' <<<"$got")"
 same 'a build machine: every record still has its snapshot' 'gadgetlab bakery' "$(sed -n '/^host/,$p' <<<"$got" | sed 1d | cut -f1 | tr '\n' ' ' | sed 's/ $//')"
 same "a build machine with no feed: the map is asked of its engine (units-fetch.sh in $M/dev/bakery)" 'testmap' "$(grep -x testmap "$M/engine.log")"
+# Issue 2879: with a build machine no record's main is this checkout, so the record named as this checkout's folder is
+# its own, as for the map: the paths line names it, with its lanes (its Research lane, and its Fast lane, a folder with
+# a .git that git cannot read, so `fast unread`: read, where no lane would be `fast none`). Bug it catches: the fetch
+# printed `fast norecord` and no own repo, and /units showed the own project as another's: no keys, no PUSH AND TESTS,
+# FAST LANE not read; or the record's Fast lane was not taken with it.
+mkdir -p "$M/fastlane/.git"
+hostfile --arg c "$M/clone" --arg b "$M/bakery" --arg g "$M/gadgetlab" --arg f "$M/fastlane" \
+  '{host: "lab", ssh: "owner@lab", main: $c, records: [{repo: "gadgetlab", main: $g},
+    {repo: "bakery", main: $b, lanes: {fast: {worktree: $f}, research: {worktree: "~/research"}}}]}'
+same "a build machine, a record named bakery: the own repo is bakery, its lanes read (units-fetch.sh in $M/dev/bakery, host file lab at owner@lab)" \
+  "$(printf 'paths\t/r/HOME/research\t/r/HOME\tbakery\nfast\tunread')" "$(fetch "$M/dev/bakery" | grep -E '^(paths|fast)')"
+# With the feed, /units draws the feed's board with the own the paths line names, and sends the actions to the host
+# file's machine: the name holds only in a feed of that machine whose bakery is on the same main (#2879 review). Bugs
+# they catch: the keys and PUSH AND TESTS shown for oven's bakery, or for another checkout named bakery, while the
+# actions went to lab.
+feedfile bakery "$M/bakery" true lab owner@lab
+same "a build machine with the feed of owner@lab, its bakery on the host file's main: the own repo is bakery (units-fetch.sh feed in $M/dev/bakery)" \
+  "$(printf 'paths\t/r/HOME/research\t/r/HOME\tbakery\nfast\tunread')" "$(fetch "$M/dev/bakery" feed "$T/feed.json" | grep -E '^(paths|fast)')"
+feedfile bakery "$M/bakery" true oven owner@oven
+same "a build machine with the feed of owner@oven: norecord, no own repo (units-fetch.sh feed in $M/dev/bakery, host file lab at owner@lab)" \
+  "$(printf 'paths\t\t/r/HOME\t\nfast\tnorecord')" "$(fetch "$M/dev/bakery" feed "$T/feed.json" | grep -E '^(paths|fast)')"
+feedfile bakery "$M/gadgetlab" true lab owner@lab
+same "a build machine with the feed of owner@lab, its bakery on another main: norecord, no own repo (units-fetch.sh feed in $M/dev/bakery)" \
+  "$(printf 'paths\t\t/r/HOME\t\nfast\tnorecord')" "$(fetch "$M/dev/bakery" feed "$T/feed.json" | grep -E '^(paths|fast)')"
+rm -f "$T/feed.json"
+# A record whose main is this checkout wins over the name: here gadgetlab's main is $M/dev/bakery. Bug it catches: the
+# record of the folder's name was taken over the record of this very checkout.
+hostfile --arg c "$M/clone" --arg b "$M/bakery" --arg d "$M/dev/bakery" \
+  '{host: "lab", ssh: "owner@lab", main: $c, records: [{repo: "bakery", main: $b}, {repo: "gadgetlab", main: $d}]}'
+same "a build machine, a record named bakery and one whose main is this checkout: the own repo is that one's (units-fetch.sh in $M/dev/bakery)" \
+  "$(printf 'paths\t\t/r/HOME\tgadgetlab\nfast\tnone')" "$(fetch "$M/dev/bakery" | grep -E '^(paths|fast)')"
+# No record of this folder's name: still norecord. Bug it catches: another record taken as this checkout's.
+hostfile --arg c "$M/clone" --arg g "$M/gadgetlab" '{host: "lab", ssh: "owner@lab", main: $c, records: [{repo: "gadgetlab", main: $g}]}'
+same "a build machine, no record named bakery: norecord and no own repo (units-fetch.sh in $M/dev/bakery)" \
+  "$(printf 'paths\t\t/r/HOME\t\nfast\tnorecord')" "$(fetch "$M/dev/bakery" | grep -E '^(paths|fast)')"
+hostfile --arg c "$M/clone" --arg b "$M/bakery" --arg g "$M/gadgetlab" \
+  '{host: "lab", ssh: "owner@lab", main: $c, records: [{repo: "gadgetlab", main: $g}, {repo: "bakery", main: $b}]}'
 rm -f "$M/engine.log"
 # The feed's map is that of the record named as this checkout's folder, on the main the host file gives it, as the ssh
-# map's is: no record's main is this checkout here, so the own of the paths line is empty. Bug it catches: /units
+# map's is: no record's main is this checkout here, so the record of that name is its own. Bug it catches: /units
 # showed no map on a build machine with the feed.
 # D2 of #1667: the feed is of this session's build machine (owner@lab, as this host file names it), though the Board's
 # host file names it oven: host names are not compared. Bug it catches (#1667 review): a feed of the same machine by
