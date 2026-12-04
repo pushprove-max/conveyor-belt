@@ -349,17 +349,17 @@ landingprs() { # [seconds to wait for gh, default 60]
     && jq -ce 'arrays | map(select(.head.repo.full_name != null and .head.repo.full_name == .base.repo.full_name) | {number, url: .html_url})' <<<"$out" 2>/dev/null \
     || { echo "$out"; return 1; }
 }
-# <text>: the landing pull request's text (landpr()) as it is posted. In a public pack, each line of card report text
+# <text>: the landing pull request's text (landpr()) as it is posted. In a public repository, each line of card report text
 # the privacy check flags is left out: gh_write would post nothing, and every push would stop at the pull request
 # while the line stays in it (#2591). The card records keep the line whole. Each line is checked as gh_write checks
 # the text: the <cards> and <state> folders so named, its string escapes decoded too (PRIVROW), the host's terms file.
 # A card's heading line keeps its issue number, with "(no title)" for its title; any other line is made
 # "  - (left out: the privacy check flags this line)". The first two lines (the title and the fixed line below it)
-# are never changed: gh_write refuses a hit there, as before. A private pack's text is printed whole. Fails, with
+# are never changed: gh_write refuses a hit there, as before. A private repository's text (privmode()) is printed whole. Fails, with
 # why, when the check could not be made.
 prtext() { # <text>
   local mode terms t a hits
-  packget privacy.mode mode || { echo "the pack's privacy.mode could not be read"; return 1; }
+  mode=$(privmode)
   [ "$mode" = public ] || { printf '%s\n' "$1"; return 0; }
   terms=$(termsfile)
   [ -n "$terms" ] || ! termsnamed || { echo "the host file's terms file cannot be read"; return 1; }

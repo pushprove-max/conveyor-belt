@@ -2,12 +2,13 @@
 // Telemetry on Control Tower v2 (v2.html) in jsdom: the Health Status, Performance and Machine Tuning views each show
 // their tab of the Health panel (panels/health.js, parts/health-tuning.js, parts/health-perf.js) with the view ribbon
 // as the tab bar, and the Telemetry badge counts Health's failing checks (parts/ct-shell.js). Metrics & Projections,
-// Cost & Judge Replay and Projects & Foremen each show their panel open (panels/metrics.js, cost.js, machine.js). The rule of which tab a
+// Cost & Judge Replay and Projects & Foremen each show their panel open (panels/metrics.js, cost.js, machine.js), and
+// the machine line names the all-projects daily dollar limit and its pause. The rule of which tab a
 // view shows is tested with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup: dashboard-view.helpers.mjs
 // and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { deliver, full, panel, settle, later, cases, EMPTY, CARD_METRICS } from './dashboard-view.helpers.mjs';
-import { v2, $, live, snap } from './dashboard-view.ct2-helpers.mjs';
+import { deliver, full, panel, settle, later, cases, EMPTY, CARD_METRICS, iso, pending, tick, cssRule, tile } from './dashboard-view.helpers.mjs';
+import { v2, $, live, snap, dayLimited, flat } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const settled = async () => { for (let i = 0; i < 4; i += 1) await settle(); };
@@ -144,6 +145,51 @@ test('v2 Telemetry: the badge follows each snapshot while Health is on another t
   assert.equal(first[0], String(failing(w)), 'the count is of Health\'s failing checks');
 });
 
+// The page's read of alive.js answered as the Board's heartbeat writes it, with the live feed's last beat at `at` (ms).
+// Defined in this file, as in dashboard-view.page-live.test.mjs: the bug check puts only the card's test files on
+// main's code, where a new helper is missing.
+const heard = (w, at) => {
+  w.DASH_ALIVE = { at: iso(w.clock), view: null, snapshotAgeSec: 5, cycleStartedAt: null, lastCycleSec: null, stream: { heardAt: iso(at), host: 'buildhost' } };
+  pending(w, 'alive.js').dispatchEvent(new w.Event('load'));
+};
+// Bug it catches: Health's Data row turns failing 90 s after the host's last beat only at Health's own tick, which
+// app.js runs only on Health's tab, so with Tests open and the feed lost (no new snapshot, no new beat) the badge kept
+// the count of before.
+test('v2 Telemetry: the badge counts a Data row gone stale while Tests is open, with no new snapshot', async () => {
+  const d = full();
+  d.panels.health.data.stream = { live: true, heardAt: iso(Date.now()), since: null, error: null };
+  const w = v2({ query: '?tab=tests', reducedMotion: true, feed: true });
+  heard(w, w.clock);
+  w.sources[0].readyState = 1; w.sources[0].emit('open');
+  snap(w, d); await settled();
+  assert.equal($(w, '#nav-tests').getAttribute('aria-current'), 'page', 'the Board is open on Tests');
+  assert.equal(badge(w), null, 'the feed is Live: no check fails');
+  tick(w, 89000); await settled();
+  assert.equal(badge(w), null, 'within 90 s of the last beat the Data row is Live');
+  tick(w, 2000); await settled();
+  assert.deepEqual(badge(w), ['1', 'bad'], 'the Data row is failing 91 s after the last beat');
+});
+
+// Bug it catches: with a panel of Tests in error, the Data row is kept out of "checks fine" (ctx.faults()). When its
+// Live went stale on a tick it went from fine to a warning outside the fold, and health.js tick() did not draw it
+// again (it did that only in the fold or for a rank that rose), so the badge kept no count.
+test('v2 Telemetry: the badge counts a Data row gone stale while Tests is open with a panel error', async () => {
+  const d = full();
+  d.panels.health.data.stream = { live: true, heardAt: iso(Date.now()), since: null, error: null };
+  d.panels.tests = { error: 'buildhost did not answer: timed out', data: null };
+  const w = v2({ query: '?tab=tests', reducedMotion: true, feed: true });
+  heard(w, w.clock);
+  w.sources[0].readyState = 1; w.sources[0].emit('open');
+  snap(w, d); await settled();
+  let body = null;  // Health as drawn off its tab for the badge (ct-shell.js keepHealth): not on the page with Tests
+  w.DASH_APP.core((app) => { body = app.panels.get('health').body; return {}; });
+  const dataRow = body.querySelector('dt[data-check="Age of the data on this page"]');
+  assert.deepEqual([$(w, '#nav-tests').getAttribute('aria-current'), !!dataRow, dataRow && !dataRow.closest('details.checks-fine'), badge(w)],
+    ['page', true, true, null], 'on Tests, the Live Data row is pinned out of the fold by the panel error, and no check fails');
+  tick(w, 91000); await settled();
+  assert.deepEqual(badge(w), ['1', 'bad'], 'the pinned Data row is failing 91 s after the last beat');
+});
+
 // Bug it catches: Performance and Machine Tuning were drawn only with a Health reading, so with none (no host set up,
 // no record, no usage limit) neither view showed or read its own data.
 test('v2 Telemetry: Performance and Machine Tuning show and read their data with no Health reading', async () => {
@@ -158,6 +204,25 @@ test('v2 Telemetry: Performance and Machine Tuning show and read their data with
   assert.deepEqual(w.tuningAsks, ['tuning'], 'Machine Tuning reads the build machine');
   await sub(w, 'health');
   assert.ok(el(w).textContent.includes('No health reading yet'), 'Health Status says it has no reading');
+});
+
+// Bug it catches: with no Health reading, app.js ticked no Health (it ticks a panel only in its ready state), so a Live
+// read that came due while Performance was collapsed was dropped, and its expand (no new Health part) left Live
+// stopped for good.
+test('v2 Telemetry: Live Performance reads again after its expand with no Health reading', async () => {
+  const d = full();
+  d.panels.health = { error: null, data: { ...EMPTY.health } };
+  const w = page('perf', d);
+  await settled();
+  assert.deepEqual(perfAsks(w), ['perf?range=5m']);
+  const fold = () => $(w, '#panel-health .tool.collapse').click();
+  fold(); await settled();
+  pass(w, 2500); await settled();
+  assert.equal(perfAsks(w).length, 1, 'no read while Performance is collapsed');
+  fold(); await settled();
+  assert.equal(el(w).querySelector('.panel-body').hidden, false, 'Performance is open again');
+  tick(w, 1000); pass(w, 0); await settled();
+  assert.deepEqual(perfAsks(w), ['perf?range=5m', 'perf?range=5m'], 'Live reads again at the next tick after the expand');
 });
 
 // Bug it catches: the same with a Health part that could not be read: Performance showed Health's error, not its view.
@@ -200,7 +265,7 @@ test('v2 Telemetry: Metrics & Projections shows its project tabs, Reviewers (30 
   assert.deepEqual(Array.from(side.querySelectorAll('tbody tr'), (tr) => tr.dataset.key), ['project:sample', 'project:other', 'machine'], 'the machine\'s row last');
   assert.equal(side.querySelector('tr[data-key="machine"] th').textContent, 'Build machine');
   assert.ok(texts(p, 'h3.group-title').includes('Recent cards'));
-  const card = p.querySelector('ul.recent-cards > li');
+  const card = p.querySelector('table.recent-cards > tbody > tr');
   const meta = texts(card, '.row-meta > span');
   assert.ok(meta[0].startsWith('lead ') && meta[11] === '2 files, +30 −4' && meta[21] === '0 follow-ups', `22 figures in order: ${meta.join(' | ')}`);
   assert.equal(card.querySelectorAll('ol.timeline > li').length, CARD_METRICS.timeline.length, 'a step timeline line for each step');
@@ -225,10 +290,68 @@ test('v2 Telemetry: Cost & Judge Replay shows a replay box for each project, its
   const model = box.querySelector('[data-act="replay-model"]');
   model.value = 'gpt-6.1-sol'; model.dispatchEvent(new w.Event('change')); await settled();
   assert.deepEqual(texts(p.querySelector('.replay[data-repo="sample"]'), '[data-act="replay-effort"] option'), ['minimal', 'high'], 'the efforts of the model picked');
-  const rows = texts(p, 'ul.per-card > li');
+  const rows = texts(p, 'table.per-card > tbody > tr');
   assert.equal(rows.length, 5, 'five cards at a time');
   assert.ok(rows.slice(0, 3).every((t) => t.includes('Other')) && rows.slice(3).every((t) => !t.includes('Other')), `sorted by project, other first: ${rows.join(' | ')}`);
   assert.ok(p.textContent.includes(' this limit week.'), 'the sessions of this limit week');
+});
+
+const cellsOf = (tr) => Array.from(tr.children, (c) => c.textContent.replace(/\s+/g, ' ').trim());
+
+// Bug it catches: Last 7 days, side by side with four columns (Project, Cards landed, time to land, Cost), so a
+// project's blocked cards, its 1st-GO % and its run-hour figures, which the live feed carries
+// (dashboard_panels.sh compare), did not show (the mockup's nine columns, M24245-24256).
+test('v2 Telemetry: Metrics side by side shows Blocked, 1st-GO %, Per landed and the run-hour figures of each project and the machine', async () => {
+  const d = full(), m = d.panels.metrics.data;
+  // As the feed gives it for a project with seven days of measurements, and for one whose snapshot is from before the
+  // blocked, 1st-GO and run-hour figures (none given, or null).
+  m.compare = { projects: [{ repo: 'sample', landed: 7, blocked: 2, firstGo: 0.625, leadSec: 5760, usd: 14, usdLeftOut: 0, usdEstimate: 0, perLandedUsd: 2, runHours: 20, cardsPerRunH: 0.35, usdPerRunH: 0.7 },
+    { repo: 'other', landed: 0, blocked: null, leadSec: null, usd: 0, usdLeftOut: 0, usdEstimate: 0, perLandedUsd: null, cardsPerRunH: null }],
+  machine: { landed: 7, blocked: null, firstGo: 0.5, leadSec: 5760, usd: 14, usdLeftOut: 0, usdEstimate: 0, perLandedUsd: 2, runHours: null, cardsPerRunH: null, usdPerRunH: null } };
+  const w = page('metrics', d);
+  await settled();
+  const side = panel(w, 'metrics').querySelector('table.metrics-compare');
+  assert.deepEqual(texts(side, 'thead th'), ['Project', 'Landed', 'Blocked', '1st-GO %', 'Cost', 'Per landed', 'Run h', 'Cards / run h', 'Cost / run h', 'Issue opened to landed (median)']);
+  const rows = Array.from(side.querySelectorAll('tbody tr'), cellsOf);
+  assert.deepEqual(rows.map((r) => r.slice(1, 9)), [['7', '2', '62.5%', '$14.00', '$2.00', '20', '0.35', '$0.70'], ['0', '—', '—', '$0.00', '—', '—', '—', '—'],
+    ['7', '—', '50%', '$14.00', '$2.00', '—', '—', '—']], `each row's figures, a figure not given a dash, never 0: ${JSON.stringify(rows)}`);
+  // Bug it catches: the ten columns are wider than a 320 px phone, and a table with no box of its own that scrolls
+  // across was cut at the panel's edge. jsdom lays nothing out, so the box's rule is read from app.css.
+  assert.ok(side.parentElement.matches('.metrics-scroll'), `the table sits in its scroll box: ${side.parentElement.className}`);
+  assert.equal(cssRule('.metrics-scroll')['overflow-x'], 'auto', 'the box scrolls across');
+});
+
+// Bug it catches: Recent cards as a list with no Builder or Lead / Run column, and a card of one run with no run time
+// (it showed only for a card of more than one run), though the live snapshot gives runSec for every card (M24465-24493).
+test('v2 Telemetry: Recent cards is a table with Builder and Lead / Run, the run time of a card of one run too', async () => {
+  const d = full(), m = d.panels.metrics.data;
+  m.cards[0].metrics = { ...CARD_METRICS, runs: 1, runSec: 2400, fixes: 1 };
+  m.cards[1].metrics = { ...m.cards[1].metrics, runSec: 600 };
+  const w = page('metrics', d);
+  await settled();
+  const t = panel(w, 'metrics').querySelector('table.recent-cards');
+  assert.deepEqual(texts(t, 'thead th'), ['Card', 'Outcome', 'Builder', 'Spend', 'Lead / Run', 'Reviews / Fixes']);
+  const row = t.querySelector('tbody tr[data-key="sample/c5-7"]');
+  const cells = cellsOf(row);
+  assert.deepEqual(cells.slice(1), ['landed', 'claude-sonnet-5-5 at medium', '$6.00', '1 h 36 min (40 min run)', '2 / 1'], `the card's cells: ${cells.join(' | ')}`);
+  // The card with no build step and no lead time: dashes, and still its run time.
+  assert.deepEqual(cellsOf(t.querySelector('tbody tr[data-key="sample/c0-9"]')).slice(2, 5), ['—', '$6.00', '— (10 min run)']);
+  row.querySelector('summary').click(); await settled();
+  assert.ok(row.querySelector('details.card-detail').open, 'the card opens to its figures and steps');
+});
+
+// Bug it catches: Cost's per-card rows as a list that named the runs only of a card of more than one run, though the
+// live Cost feed gives runs for every card (dashboard_panels.sh perCard; M24608-24629).
+test('v2 Telemetry: Cost per card is a table with a Runs column for every card', async () => {
+  const d = full(), c = d.panels.cost.data.cards;
+  c.perCard = [{ ...c.perCard[1], runs: 1 }, { ...c.perCard[2], runs: 2 }, { ...c.perCard[3] }];
+  const w = page('cost', d);
+  await settled();
+  const t = panel(w, 'cost').querySelector('table.per-card');
+  assert.deepEqual(texts(t, 'thead th'), ['Card', 'Status', 'Runs', 'Today', '7 days']);
+  const rows = Array.from(t.querySelectorAll('tbody tr'), cellsOf);
+  assert.deepEqual(rows.map((r) => r.slice(1)), [['Landed', '2', '$0.00', '$6.25'], ['Blocked', '—', '$0.75', '$3.50'], ['Landed', '1', '$2.50', '$2.50']],
+    `the costliest first, each with its runs (a dash where the feed gave none): ${JSON.stringify(rows)}`);
 });
 
 // Bugs it catches: Projects & Foremen without a part of the live data: the Foremen of a project not filtered to, a
@@ -257,4 +380,46 @@ test('v2 Telemetry: Projects & Foremen filters the Foremen to the project shown,
   const f = page('projects', d, '&project=sample');
   await settled();
   assert.deepEqual(Array.from(panel(f, 'machine').querySelectorAll('.foreman'), (x) => x.dataset.projects), ['sample'], 'filtered to one project, its Foreman only');
+});
+
+// ---- the all-projects daily dollar limit on Projects & Foremen's machine line and the Cost today tile ----
+const LIMIT = 'paused by all-projects daily limit';
+const machineHead = (w) => w.document.getElementById('machine-head');
+
+// Bug it catches: the machine line with no word of the limit while it is on, or "of $<limit>" while it is off.
+test('v2 Telemetry: the machine line, its folded phone line and the Cost today tile name the limit while it is on', () => {
+  const w = page('projects', dayLimited('running'));
+  assert.equal(flat(machineHead(w).querySelector('.machine-cost')), '$412.30 today, every project, of $800.00 all-projects limit');
+  assert.match(flat(machineHead(w).querySelector('.machine-fold')), /· \$412\.30 of \$800\.00 today/);
+  assert.equal(flat(tile(w, 'today').querySelector('.stat-sub')), 'of $800.00');
+  assert.notEqual(tile(w, 'today').dataset.tone, 'warn', 'running: not the warning colour');
+  assert.equal(machineHead(w).querySelector('.machine-raise'), null, 'running: no link to raise the limit');
+  const off = dayLimited('running');
+  off.panels.machine.data.dayUsd = 0;
+  const o = page('projects', off);
+  assert.equal(flat(machineHead(o).querySelector('.machine-cost')), '$412.30 today, every project');
+  assert.match(flat(machineHead(o).querySelector('.machine-fold')), /· \$412\.30 today/);
+  assert.equal(tile(o, 'today').querySelector('.stat-sub').hidden, true, 'off: no "of" on the tile');
+});
+
+// Bug it catches: a machine the limit paused shown as Running, with no way to the limit and no word of what waits,
+// or its projects' rows with no word of why they pick nothing.
+test('v2 Telemetry: paused by the all-projects daily limit: the chip, the link to All projects, the line, the tile and the projects\' chip', () => {
+  const w = page('projects', dayLimited(LIMIT));
+  const chip = 'Paused by the all-projects daily limit';
+  assert.equal(flat(machineHead(w).querySelector('.chip')), chip);
+  const raise = machineHead(w).querySelector('.machine-raise');
+  assert.equal(raise.textContent, 'Raise or turn off the limit');
+  // Bug it catches: All projects shows in the Rules Projects view only, so a link with no view opened a view without it.
+  assert.match(raise.getAttribute('href'), /tab=rules&view=projects#panel-machine-all$/);
+  assert.equal(flat(machineHead(w).querySelector('.machine-paused')), 'Paused: today\'s spend of every project, $412.30, reached 90% of the $800.00 all-projects daily limit. The 3 cards running finish. No project starts a new card until midnight, or until you raise or turn off the limit on the Rules tab.');
+  assert.equal(tile(w, 'today').dataset.tone, 'warn', 'the tile\'s "of $800.00" in the warning colour');
+  const rows = panel(w, 'machine');
+  assert.equal(flat(rows.querySelector('.project[data-project="sample"] .project-head .chip')), chip);
+  assert.equal(flat(rows.querySelector('.project[data-project="widgetshop"] .project-head .chip')), 'Running', 'a project the limit did not pause keeps its own state');
+  assert.ok(Array.from(rows.querySelectorAll('.foreman .chip'), flat).includes(chip), 'its Foreman\'s row has the chip too');
+  raise.click();
+  assert.equal($(w, '#nav-rules').getAttribute('aria-current'), 'page', 'the link opens Rules');
+  assert.equal(w.document.activeElement, panel(w, 'machine-all'), 'and takes the focus to All projects');
+  assert.deepEqual([new URL(w.location.href).searchParams.get('view'), panel(w, 'machine-all').hasAttribute('data-view-off')], ['projects', false], 'in the Projects view, where it shows');
 });

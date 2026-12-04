@@ -7,8 +7,8 @@
 // in the head, 24 hours or 7 days (7 days at first; parts/metrics-rates.js). One from an engine with no rates shows
 // headline tiles (each with its 7 days as a sparkline and the change on the 7 days before) and charts drawn as inline
 // SVG. Under either: every figure in a table one click away (All numbers), the side-by-side table, the Reviewers
-// table (reviewerRates: what the judge did with each reviewer model's findings in 30 days), then its recent
-// cards five at a time. A card's row opens (click) to its step timeline. A reading that was not taken shows as "—",
+// table (reviewerRates: what the judge did with each reviewer model's findings in 30 days), then the table of its
+// recent cards five at a time. A card's row opens (click) to its step timeline. A reading that was not taken shows as "—",
 // never as 0 and never as "missing".
 (function () {
   const NONE = '—';
@@ -35,6 +35,9 @@
     const other = all.filter(([k]) => k === 'other').concat(named.slice(cut)).reduce((a, [, n]) => a + n, 0);
     return other ? [...named.slice(0, cut), ['other', other]] : named;
   }
+  // A card's builder: the model (and effort) of its last build step in its timeline; null with none.
+  const builderOf = (m) => (Array.isArray(m.timeline) ? m.timeline : []).filter((st) => st && st.step === 'build' && typeof st.model === 'string' && st.model)
+    .map((st) => ({ model: st.model, effort: typeof st.effort === 'string' ? st.effort : null })).pop() || null;
   const rates = window.DASH_APP.use('metrics-rates', { s, spark: sparkSvg, tip, chart, num, NONE, pct, tokens, DAY, FIRST_TIP, blockSegs });
   let period = 'd7';       // the period of the sections by running hour: 'd7' (open at first) or 'h24'; a redraw keeps it
   window.DASH_APP.panel({
@@ -52,6 +55,7 @@
     projects: true,  // filtered to one project, its measurements alone, and its row beside the machine's in the side-by-side table
     // The tiles and charts always show; the rows are the recent cards under them.
     rows: 5, // the step of its lists of cards (ctx.more)
+    rowSelector: '.recent-cards > tbody > tr', // a row: a card of the Recent cards table
     // With no recent cards (none, or a snapshot with no measurements per card) it has no rows: its sections are never
     // counted as rows and cut at the panel's length.
     rowsOnly: true,
@@ -329,9 +333,10 @@
         return t;
       }
 
-      // Each project and the machine, side by side (compare: {projects, machine}: the 7 days' cards landed, median
-      // time from an issue's opening to its landing, and cost, which says how many steps it leaves out for having no
-      // price (usdLeftOut); the last row is the machine's over every project).
+      // Each project and the machine, side by side (compare: {projects, machine}: the 7 days' cards landed and blocked,
+      // the share of first reviews that passed, median time from an issue's opening to its landing, cost, which says how
+      // many steps it leaves out for having no price (usdLeftOut), cost per landed card, running hours, and cards and
+      // cost per running hour; the last row is the machine's over every project).
       // The projects are the ones the page shows, in its order (the machine head's filter and sort); a machine with
       // one project has that project beside the machine. A figure not measured is a dash.
       const cmp = d.compare && typeof d.compare === 'object' ? d.compare : {};
@@ -341,7 +346,9 @@
         rows.push(Object.assign({}, cmp.machine, { project: null }));
         const t = h('table', 'metrics-table metrics-compare'), thead = h('thead'), body = h('tbody'), top = h('tr');
         t.append(h('caption', 'group-title', 'Last 7 days, side by side'));
-        ['Project', 'Cards landed', 'Issue opened to landed (median)', 'Cost'].forEach((x) => top.append(h('th', null, x)));
+        // The columns of the mockup's table, then the median time to land.
+        ['Project', 'Landed', 'Blocked', '1st-GO %', 'Cost', 'Per landed', 'Run h', 'Cards / run h', 'Cost / run h', 'Issue opened to landed (median)']
+          .forEach((x) => top.append(h('th', null, x)));
         thead.append(top);
         rows.forEach((r) => {
           const tr = h('tr'), name = h('th');
@@ -349,11 +356,15 @@
           tr.dataset.project = r.project === null ? '' : String(r.project); tr.dataset.key = r.project === null ? 'machine' : `project:${r.project}`;
           if (r.project === null) name.textContent = ctx.machine === 'the build machine' ? 'Build machine' : 'This machine'; else name.append(ctx.tag(r.project));
           const cell = (v) => h('td', v === NONE ? 'unknown' : null, v);
-          tr.append(name, cell(num(r.landed) ? String(r.landed) : NONE), cell(sec(r.leadSec)), cell(num(r.usd) ? `${money(r.usd, r.usdEstimate > 0)}${left(r.usdLeftOut)}` : NONE));
+          const whole = (v) => (num(v) ? String(v) : NONE), usd = (v) => money(v, r.usdEstimate > 0);
+          tr.append(name, cell(whole(r.landed)), cell(whole(r.blocked)), cell(pct(r.firstGo)), cell(num(r.usd) ? `${usd(r.usd)}${left(r.usdLeftOut)}` : NONE),
+            cell(usd(r.perLandedUsd)), cell(whole(r.runHours)), cell(num(r.cardsPerRunH) ? r.cardsPerRunH.toFixed(2) : NONE), cell(usd(r.usdPerRunH)), cell(sec(r.leadSec)));
           body.append(tr);
         });
         t.append(thead, body);
-        side = t;
+        // Its ten columns are wider than a phone: the table scrolls across in its box, never cut at the panel's edge.
+        side = h('div', 'metrics-scroll');
+        side.append(t);
       }
       const recs = d.records || [];
       const rec = recs.find((r) => r.repo === picked) || recs[0];
@@ -412,18 +423,33 @@
       if (rec && (rec.today || rec.week) && Array.isArray(rec.reviewerRates)) out.push(reviewers(rec));
       if (!mine) out.push(h('p', 'warn-note', `${ctx.machine === 'the build machine' ? 'The build machine' : 'Conveyor'} did not give measurements per card.`));
       else if (mine.length) {
-        // The list and its Show more box stay in the panel (kept), and each row kept shows its card as drawn now
-        // (ctx.patchRow): its node, its title and an open step timeline stay.
-        const ul = el.querySelector(':scope > ul.recent-cards') || h('ul', 'rows compact recent-cards');
+        // The table and its Show more box stay in the panel (kept), and each row kept shows its card as drawn now
+        // (ctx.patchRow): its node, its title and an open step timeline stay. A row a card: the card (it opens to its
+        // figures and step timeline), its outcome, its builder, its dollars, its lead time and run time, and its reviews
+        // and fixes.
+        const COLS = ['Card', 'Outcome', 'Builder', 'Spend', 'Lead / Run', 'Reviews / Fixes'];
+        const tbl = el.querySelector(':scope > table.recent-cards') || (() => {
+          const t = h('table', 'recent-cards metrics-table'), top = h('tr'), thead = h('thead');
+          COLS.forEach((x) => top.append(h('th', null, x)));
+          thead.append(top); t.append(thead, h('tbody'));
+          return t;
+        })();
+        const body = tbl.tBodies[0];
+        // A row's Builder ('<model> at <effort>', or "—" with no build step) and Lead / Run ("—" with neither).
+        const builderSaid = (b) => (b ? ctx.modelName(b.model) + (b.effort ? ` at ${b.effort}` : '') : NONE);
+        const leadSaid = (m) => { const s = `${sec(m.leadSec)} (${sec(m.runSec)} run)`; return s === `${NONE} (${NONE} run)` ? NONE : s; };
         const row = (c) => {
           const m = c.metrics || {}, key = `${c.repo}/${c.card}`;
-          const li = h('li', 'row');
+          const tr = h('tr', 'row');
           const det = h('details', 'card-detail');
           det.open = open.has(key);
           det.addEventListener('toggle', () => { if (det.open) open.add(key); else open.delete(key); });
           const sum = h('summary', 'row-main');
-          sum.append(ctx.tag(c.repo), ctx.issueLink(c), h('span', 'title', c.title || 'untitled'), ctx.chip(c.state || 'unknown', c.state === 'blocked' ? 'warn' : 'quiet'),
-            h('span', 'num', money(m.usd, m.estimate === true)));
+          sum.append(ctx.tag(c.repo), ctx.issueLink(c), h('span', 'title', c.title || 'untitled'));
+          const cell = (i, ...v) => { const td = h('td'); td.dataset.label = COLS[i]; td.append(...v); if (td.textContent === NONE) td.classList.add('unknown'); return td; };
+          const cells = [cell(1, ctx.chip(c.state || 'unknown', c.state === 'blocked' ? 'warn' : 'quiet')),
+            cell(2, builderSaid(builderOf(m))), cell(3, money(m.usd, m.estimate === true)),
+            cell(4, leadSaid(m)), cell(5, `${int(m.reviews)} / ${int(m.fixes)}`)];
           const meta = h('p', 'row-meta');
           const diff = m.diff ? `${m.diff.files} files, +${m.diff.added} −${m.diff.removed}` : `diff ${NONE}`;
           const lim = m.limit && num(m.limit.used) ? `${m.limit.used} pts of the weekly limit` : `weekly limit ${NONE}`;
@@ -477,16 +503,16 @@
           });
           if (!steps.children.length) steps.append(h('li', 'unknown', 'no step finished yet'));
           det.append(sum, meta, steps);
-          li.append(det);
-          return li;
+          tr.append(cell(0, det), ...cells);
+          return tr;
         };
         // The newest first, across every record (each record gives its own newest first). Each Conveyor's tab keeps
         // its own paging, so a tab opens at five whatever was asked of another.
         const newest = mine.slice().sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
         const listKey = recs.length > 1 ? `cards:${rec.repo}` : 'cards';
         const fresh = (c) => Object.assign(row(c), { fresh: true });
-        const rows = (cs) => ctx.list(ul, cs, (c) => `${c.repo}/${c.card}`, fresh, (li, c) => { if (li.fresh) li.fresh = false; else ctx.patchRow(li, row(c)); });
-        out.push(h('h3', 'group-title', 'Recent cards'), ul, ctx.more(listKey, newest, rows, undefined, el.querySelector(`:scope > .show-more[data-list="metrics:${listKey}"]`)));
+        const rows = (cs) => ctx.list(body, cs, (c) => `${c.repo}/${c.card}`, fresh, (tr, c) => { if (tr.fresh) tr.fresh = false; else ctx.patchRow(tr, row(c)); });
+        out.push(h('h3', 'group-title', 'Recent cards'), tbl, ctx.more(listKey, newest, rows, undefined, el.querySelector(`:scope > .show-more[data-list="metrics:${listKey}"]`)));
       }
       // Drawn in place (#1940, ctx.patch): the tiles, charts and tables show their new figures in the nodes they are, and
       // All numbers and a card's open timeline stay open.

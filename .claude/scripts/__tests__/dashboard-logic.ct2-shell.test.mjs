@@ -72,6 +72,21 @@ test('routes: a destination\'s address keeps every other parameter, drops a stal
   assert.equal(CT.addressOf(rules, 'nowhere', 'x'), rules, 'not a destination: the address as it was');
 });
 
+// Bug it catches: a link with a destination's key for its tab (?tab=benchmarks, ?tab=queue) opened Live Floor, as
+// app.js has no tab of that name; and such a link with a view the destination has not kept it, or lost the other
+// parameters.
+test('routes: a destination\'s key in ?tab= gives that destination\'s own address, which opens it; any other tab gives none', () => {
+  const at = (q) => CT.destAddress(`https://dash.test/v2.html${q}`);
+  const opens = (href) => { const u = new URL(href); return CT.route(u.searchParams.get('tab'), u.searchParams.get('view'), '', {}); };
+  const cmp = new URL(at('?tab=benchmarks&view=compare&repo=sample'));
+  assert.deepEqual([cmp.searchParams.get('tab'), cmp.searchParams.get('view'), cmp.searchParams.get('repo')], ['bench', 'compare', 'sample'], String(cmp));
+  assert.deepEqual(opens(cmp), { dest: 'benchmarks', sub: 'compare' });
+  assert.equal(new URL(at('?tab=benchmarks&view=prices')).searchParams.has('view'), false, 'a view of another destination: none, the panel picks');
+  assert.deepEqual(opens(at('?tab=queue')), { dest: 'queue', sub: CT.firstSub('queue') }, 'Queue, not Live Floor');
+  assert.deepEqual(opens(at('?tab=telemetry&view=cost')), { dest: 'telemetry', sub: 'cost' });
+  for (const q of ['', '?tab=', '?tab=bench&view=compare', '?tab=rules', '?tab=nowhere', '?tab=__proto__']) assert.equal(at(q), null, q);
+});
+
 // Bugs it catches: a panel that no view names (one a later version adds to Overview) shown in no view at all, and a
 // jump (Manage limit, a KPI tile) that lands on a view whose panels leave the panel out.
 test('panels: each view shows its own panels, a jump lands on the view that shows the panel, and a new panel shows on Live Floor', () => {
@@ -91,6 +106,15 @@ test('panels: each view shows its own panels, a jump lands on the view that show
   assert.deepEqual(CT.landing('machine-all', 'rules', ['machine-all', 'rules', 'rules-prices']), { dest: 'rules', sub: 'projects' }, 'the limit is on All projects');
   assert.deepEqual(CT.landing('x', 'selfheals', ['x']), { dest: 'selfheals', sub: null }, 'a destination with no views');
   assert.equal(CT.landing('x', 'nope', []), null, 'a tab with no destination');
+  // Bug: a jump that asked for Rules › Lanes (Needs you's View in Lanes) landed on the first view of the Rules panel,
+  // Rules, which hides the lane planner. A view asked for that does not show the panel, is not one, or is none, lands
+  // as before.
+  const rp = ['machine-all', 'rules', 'rules-prices'];
+  assert.deepEqual(CT.landing('rules', 'rules', rp, 'lanes'), { dest: 'rules', sub: 'lanes' }, 'the view asked for');
+  assert.deepEqual(CT.landing('rules-prices', 'rules', rp, 'prices'), { dest: 'rules', sub: 'prices' });
+  for (const v of ['prices', 'nope', '', null, undefined, ['lanes']]) assert.deepEqual(CT.landing('rules', 'rules', rp, v), { dest: 'rules', sub: 'rules' }, `asked ${JSON.stringify(v)}`);
+  assert.deepEqual(CT.landing('lanes', 'overview', ids, 'lanes'), { dest: 'live', sub: 'lanes' }, 'Live Floor\'s Lanes, on its own tab');
+  assert.deepEqual(CT.landing('rules', 'rules', rp, 'active'), { dest: 'rules', sub: 'rules' }, 'a view of another tab\'s destination');
 });
 
 // Bugs it catches: Telemetry's Performance and Machine Tuning views showing the Health panel's Status tab, and a view
@@ -102,12 +126,14 @@ test('healthTab: Performance and Machine Tuning show their tabs of Health; every
   assert.equal(CT.healthTab(undefined, undefined), 'status', 'nothing read');
 });
 
-// Bugs it catches: Tests' Commit Patterns view drawing the whole Tests panel, not the Commit patterns box alone, and
-// another view (File Explorer, Test Map, the first view with none named) drawing the box too.
-test('testsPart: Commit Patterns shows the box alone; every other view shows the panel without it', () => {
-  assert.deepEqual(['explorer', 'patterns', 'map', 'history', '', null].map((s) => CT.testsPart('tests', s)), ['files', 'patterns', 'files', 'files', 'files', 'files']);
-  assert.equal(CT.testsPart('rules', 'patterns'), 'files', 'a view of the same key on another destination');
-  assert.equal(CT.testsPart(undefined, undefined), 'files', 'nothing read');
+// Bugs it catches: Test Map & Suite Speed and Edits, Removed & Actions drawing the whole Tests panel, the same as File
+// Explorer; Commit Patterns drawing more than its box, or another Tests view drawing the box; and a view or
+// destination it does not know taking a part list (the Tests panel then drew less than all).
+test('testsParts: each Tests view of the Tests panel has its own parts; any other view has none (every part)', () => {
+  assert.deepEqual(['explorer', 'patterns', 'map', 'history'].map((s) => CT.testsParts('tests', s)), [['table'], ['patterns'], ['map'], ['history']]);
+  assert.deepEqual(['diffscan', 'settings', null, '', 'toString'].map((s) => CT.testsParts('tests', s)), [null, null, null, null, null], 'a view without the panel, or none');
+  assert.equal(CT.testsParts('benchmarks', 'map'), null, 'a view of the same key on another destination');
+  assert.equal(CT.testsParts(undefined, undefined), null, 'nothing read');
 });
 
 // Bug it catches: a KPI tile opened with a key held (a new tab) going to index.html, the old Board, in place of v2's
@@ -150,6 +176,8 @@ test('figures: each view\'s figure from its panel\'s count, its part\'s data or 
   assert.deepEqual(CT.subFigures('telemetry', x({ faults: 2 })), { health: '2', projects: '3' });
   assert.deepEqual(CT.subFigures('rules', x()), { projects: '$25.00', prices: '2' });
   assert.equal(CT.subFigures('rules', x({ read: () => ({ dayUsd: 0 }) })).projects, 'Off', 'no limit');
+  // Rules › Lanes says the cards at once its bar counts (issue 2789), one card as one.
+  assert.deepEqual(['3', '1'].map((n) => CT.subFigures('rules', x({ rules: (k) => (k === 'lanes' ? n : null) })).lanes), ['3 cards', '1 card']);
   assert.deepEqual(CT.subFigures('live', x({ count: () => { throw new Error('x'); } })), {}, 'a reader that throws');
   assert.deepEqual(CT.subFigures('belt3d', x()), {}, 'a destination with no views');
 });

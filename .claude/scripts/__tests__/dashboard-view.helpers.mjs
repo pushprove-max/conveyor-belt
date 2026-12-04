@@ -240,8 +240,12 @@ export const VIEW = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'
 export const read = (name) => fs.readFileSync(path.join(VIEW, name), 'utf8');
 // The kinds of Needs you, as dashboard.sh sends them (needs.kinds): the list the Foreman watcher reads too.
 export const KINDS = JSON.parse(fs.readFileSync(path.join(VIEW, '..', 'scripts', 'dashboard_needs.json'), 'utf8'));
-export const html = read('index.html');
-export const css = read('app.css');
+// The old Board's page and stylesheet, null when the source has none (the swap to v2.html removes them): a case that
+// reads one fails at that read, and a v2.html case (dashboard-view.ct2-helpers.mjs), which reads neither, still runs.
+const oldFile = (name) => (fs.existsSync(path.join(VIEW, name)) ? read(name) : null);
+export const html = oldFile('index.html');
+export const css = oldFile('app.css');
+const appCss = () => { assert.ok(css !== null, 'the source has no app.css'); return css; };
 // jsdom lays nothing out and applies every @media rule as if it matched, so a case that reads the styles of a window
 // of a given width uses cssAt(): each @media block of app.css that matches a window `width` px wide, unwrapped, and
 // none of the others. A media condition is a comma list of `(min-width: Npx)` and `(max-width: Npx)` joined by `and`;
@@ -252,7 +256,7 @@ const mediaMatches = (cond, width) => cond.split(',').some((one) => one.trim().s
   return m[1] === 'min' ? width >= Number(m[2]) : width <= Number(m[2]);
 }));
 export function cssAt(width) {
-  const src = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const src = appCss().replace(/\/\*[\s\S]*?\*\//g, '');
   let out = '', i = 0;
   for (let at = src.indexOf('@media', i); at >= 0; at = src.indexOf('@media', i)) {
     out += src.slice(i, at);
@@ -267,14 +271,14 @@ export function cssAt(width) {
 // The declarations of the first rule of app.css whose selector list names sel, as { property: value }: for a
 // stylesheet test, as jsdom lays nothing out. It fails the case when app.css has no such rule.
 export function cssRule(sel) {
-  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const plain = appCss().replace(/\/\*[\s\S]*?\*\//g, '');
   const block = plain.split('}').map((b) => b.split('{')).find((p) => p.length === 2 && p[0].split(',').map((s) => s.trim()).includes(sel));
   assert.ok(block, `app.css has a rule for ${sel}`);
   return Object.fromEntries(block[1].split(';').filter((d) => d.includes(':')).map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]));
 }
 // The text of app.css's first block that starts with `start` (a theme's :root), and the --variables it sets, as
 // { name: value }; and the WCAG contrast ratio of two #rrggbb colours, for the cases that check text against its ground.
-export const cssBlock = (start) => { const i = css.indexOf(start); assert.ok(i >= 0, `no ${start}`); return css.slice(i, css.indexOf('}', i)); };
+export const cssBlock = (start) => { const i = appCss().indexOf(start); assert.ok(i >= 0, `no ${start}`); return css.slice(i, css.indexOf('}', i)); };
 export const cssVars = (text) => Object.fromEntries(Array.from(text.matchAll(/--([a-z0-9-]+):\s*([^;]+);/g), (m) => [m[1], m[2].trim()]));
 function luminance(hex) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
@@ -370,11 +374,14 @@ export const STUB_RO = 'window.observers = []; window.ResizeObserver = class { c
 // would be. `channel`: the page's BroadcastChannel (jsdom has none), one class two pages share as two tabs do.
 // `open`: the panels the owner opens (expand) before any data, for a case that reads one that starts collapsed: a
 // collapsed panel is not drawn (app-feed.js, draw()). `page` (with `loader`): the page file (v2.html) whose body and
-// root class the page takes and whose own scripts then run in its order (loadPage()).
-export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null, patch = {}, channel = null, open = [], page = null } = {}) {
+// root class the page takes and whose own scripts then run in its order (loadPage()). `doc`: the page file's text the
+// document is built from (its head stays); none: `page`'s, or index.html's.
+export function boot({ doc = null, store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null, patch = {}, channel = null, open = [], page = null } = {}) {
   const { JSDOM, VirtualConsole } = dom();
   const virtualConsole = new VirtualConsole();
-  const w = new JSDOM(html, { url: `https://dash.test/index.html${tab ? `?tab=${tab}` : query}`, runScripts: 'outside-only', virtualConsole }).window;
+  const src = doc || (page ? read(page) : html);
+  assert.ok(src, 'the source has no index.html: give boot() the page to build (doc)');
+  const w = new JSDOM(src, { url: `https://dash.test/index.html${tab ? `?tab=${tab}` : query}`, runScripts: 'outside-only', virtualConsole }).window;
   w.navigations = 0;
   // jsdom cannot navigate: a page that goes to the login, or reloads itself, is seen as this report.
   virtualConsole.on('jsdomError', (e) => { if (/navigation/.test(e.message)) w.navigations += 1; else throw e; });
@@ -1135,7 +1142,7 @@ export const TA = (() => {
     reply: (text) => ({ ok: true, status: 200, text: () => Promise.resolve(text) }) };
 })();
 
-// The Benchmarks tab (#1177; dashboard-view.bench, bench-pages and bench-runs): what GET bench gives, in three sets.
+// The Benchmarks tab (#1177; the dashboard-view.ct2-bench files): what GET bench gives, in three sets.
 // BH.study(): the mockup's Sample view, a 50-task study of 7 arms in one run (STUDY), resolving 37, 35, 31, 30, 29, 25
 // and 22 of the 50 (task i resolved by an arm when i is under its count), with each result's grade, measures and a
 // Conveyor arm's steps; the Conveyor arm's older versions v1.4.0 to v1.8.0 each in a run of its own (v1.8.0 resolves

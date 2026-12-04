@@ -28,7 +28,7 @@
 # - there are release notes (relnonotes(), lib/relskip.sh): those saved in <state>/release/<version>.md, else (none saved) docs/releases/<version>.md on that commit; not empty, and they pass the notes style check (tools/notes-check.sh);
 # - the privacy check (privacy/check.sh, with the host file's terms file, as gh_write() runs it) finds nothing in the
 #   tracked files, nor in the changes since the newest tag: each commit's message and added lines, so a hit a later
-#   commit removed is still one (a sign-off or co-author trailer's email that is the commit's own is not: relmessage), nor in notes saved in the state folder. With the pack's privacy.mode private, not in the tracked files or commits, which are not published, but still in the release notes.
+#   commit removed is still one (a sign-off or co-author trailer's email that is the commit's own is not: relmessage), nor in notes saved in the state folder. It runs only when the repository is public on GitHub (privmode()): in a private one nothing is checked, notes included.
 #   With --allow-commit <sha> (any number) --by <who>, the owner's choice: a hit in a named commit already on the
 #   remote's default branch is passed over (printed before the release; the record's allowed is {by, commits}); a
 #   named commit not on it is refused;
@@ -629,13 +629,13 @@ release() { # <version>
     elif ! git merge-base --is-ancestor "$f" "$at"; then why+=("--allow-commit $a: ${f:0:12} is not on ${at#refs/remotes/}, so its hits are not passed over")
     else allow+=("$f"); fi
   done
-  terms=$(termsfile); packget privacy.mode pmode || why+=("the pack's privacy.mode cannot be read, so the privacy check cannot be made") # private: the tracked files and commits are not published, so they are not checked; the notes (the GitHub release's body) still are
-  if [ -z "$terms" ] && termsnamed; then why+=("the host file's terms file cannot be read, so the privacy check cannot be made")
-  # The notes, which the GitHub release publishes: with privacy.mode private the one text checked; notes saved in the state folder are no tracked file, so in either mode.
-  elif [ -n "$nt" ] && { [ "$pmode" = private ] || [ -n "$saved" ]; } && ! out=$(printf '%s\n' "$nt" | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - 2>&1); then
+  terms=$(termsfile); pmode=$(privmode) # the privacy check runs only when the repository is public on GitHub (privmode()): nothing of a private one is public, so its notes, tracked files and commits are not checked
+  if [ "$pmode" = public ] && [ -z "$terms" ] && termsnamed; then why+=("the host file's terms file cannot be read, so the privacy check cannot be made")
+  # The notes, which the GitHub release publishes: notes saved in the state folder are no tracked file, so they are checked here; committed notes are with the tracked files.
+  elif [ "$pmode" = public ] && [ -n "$nt" ] && [ -n "$saved" ] && ! out=$(printf '%s\n' "$nt" | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - 2>&1); then
     why+=("the privacy check finds something in the release notes, $src, which the GitHub release publishes: $(head -n 5 <<<"$out" | paste -sd ';' -)")
   fi
-  if [ "$pmode" != private ] && ! { [ -z "$terms" ] && termsnamed; }; then out=$(git ls-files -z | xargs -0 "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} 2>&1) \
+  if [ "$pmode" = public ] && ! { [ -z "$terms" ] && termsnamed; }; then out=$(git ls-files -z | xargs -0 "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} 2>&1) \
       || why+=("the privacy check finds something in the tracked files, or cannot read one: $(head -n 5 <<<"$out" | paste -sd ';' -)")
     if [ -n "$last" ]; then
       while read -r c; do # cut -c2-: the diff's "+" is no part of the line ("+@contextlib" read as an email); grep -a: a binary file's diff holds a NUL, and grep would print "binary file matches" (stderr: the record's reason, relend()), not its lines
@@ -666,7 +666,7 @@ release() { # <version>
     fi
   fi
   [ -z "$RELSKIP" ] || skipat=$(clock) || why+=("release-run skip: the time of the release could not be read")
-  if [ -n "$known" ] && ! { [ -z "$terms" ] && termsnamed; }; then
+  if [ -n "$known" ] && [ "$pmode" = public ] && ! { [ -z "$terms" ] && termsnamed; }; then
     out=$(printf '%s\n' "$known" | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - 2>&1) \
       || why+=("--anyway: the privacy check finds something in --by or the failed files and cases, which the release notes would publish: $(head -n 5 <<<"$out" | paste -sd ';' -)")
   fi
@@ -687,7 +687,7 @@ release() { # <version>
       echo "conveyor: release: the whole suite passed on ${sha:0:12} (release-prep's status); it is not run again"
     else relsuite release "$sha" || { echo "conveyor: release: refused, nothing tagged or released: the whole suite did not pass on ${sha:0:12}" >&2; return 1; }; fi
   fi
-  # The suite takes long: a checkout that moved meanwhile would tag commits no check above read.
+  [ "$pmode" = public ] || [ "$(privmode fresh)" != public ] || { echo "conveyor: release: refused, nothing tagged or released: after the suite, GitHub says the repository is public, or could not say, so the privacy check did not read its notes, tracked files and commits: run release $v again" >&2; return 1; } # The suite takes long. Unchecked text goes out only when GitHub itself says now that the repository is private (privmode fresh: no kept row, and public when gh fails); a checkout that moved meanwhile would tag commits no check above read. The checkout is read last, as nothing slow may come between it and the release commit.
   [ "$(git rev-parse -q --verify HEAD)" = "$sha" ] && st=$(git status --porcelain --untracked-files=no) && [ -z "$st" ] && ! relloose \
     || { echo "conveyor: release: refused, nothing tagged or released: the checkout moved or changed while the suite ran (with notes saved, a $notes not in the commit is a change: move it out), or its status could not be read" >&2; return 1; }
   # Merge PR release: every check passed on the head of LANDING, so the pull request is merged now, main here brought

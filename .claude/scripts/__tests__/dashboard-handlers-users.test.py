@@ -11,6 +11,7 @@ import re
 import stat
 import time
 import unittest
+import urllib.parse
 from unittest import mock
 
 import dashboard_handlers as dh
@@ -36,12 +37,19 @@ STAMP = re.compile(r'^[0-9-]{10}T[0-9:]{8}Z$')
 
 
 def ua(jar, action, user, key=None, value=None):
-    """POST /users {action, user[, key: value]} as the page sends it."""
-    return dh.post('/users', dict({'action': action, 'user': user}, **({key: value} if key else {})), jar)
+    """POST /users {action, user[, key: value]} as the page sends it, naming the user it shows (as)."""
+    return dh.post('/users', dict({'action': action, 'user': user, 'as': dh.as_of(jar)}, **({key: value} if key else {})), jar)
 
 
 def me(jar, body):
-    return dh.post('/me', body, jar)
+    """POST /me as the page sends it: as, the user it shows, unless body names one."""
+    return dh.post('/me', {'as': dh.as_of(jar), **body}, jar)
+
+
+def qr(jar, sent=None):
+    """GET /me/qr as the page asks it: the user it shows (sent, else GET /me's) and created in the query."""
+    sent = dh.as_of(jar) if sent is None else sent
+    return dh.get('/me/qr?' + urllib.parse.urlencode({k: v for k, v in sent.items() if v is not None}), jar)
 
 
 def setup_with(link, password):
@@ -62,6 +70,19 @@ class Users(unittest.TestCase):
 
     def status(self, jar, path='/index.html'):
         return dh.get(path, jar).status
+
+    def test_users_list_the_live_setup_link(self):
+        # Bug: no way for the Board to tell a used setup link from a new one: a user who set a password with it and
+        # was reset again by another admin waits for a link again, and the Board offered the used one, which /setup
+        # refuses. An add or a reset replies when its link ends; GET /users lists that while it is the live link.
+        def listed():
+            return next(u['setupExpires'] for u in dh.get('/users', self.adm).json()['users'] if u['user'] == 'cy')
+        first = ua(self.adm, 'add', 'cy', 'role', 'member').json()
+        self.assertEqual(listed(), first['expires'], 'users_list_the_live_setup_link')
+        self.assertEqual(setup_with(first['link'], PW3).status, 200)
+        self.assertIsNone(listed(), 'a_used_setup_link_is_listed_no_more')
+        again = ua(self.adm, 'reset', 'cy').json()
+        self.assertEqual((listed(), again['expires'] != first['expires']), (again['expires'], True), 'a_reset_lists_its_new_link_not_the_used_one')
 
     def member(self, name, password, label):
         """name added by the admin and set up through its link, then logged in trusting a browser of its own."""
@@ -294,6 +315,59 @@ class Users(unittest.TestCase):
         b = run('bo', '/me', {'action': 'password', 'old': 'bo old password', 'new': 'bo new password'}, lambda st: ds.user_action(st, 'reset', 'bo'))
         self.assertEqual((b, 'hash' in dh.store()['users']['bo']), (401, False), 'user_action_rechecks_its_login_under_the_lock: reset mid-request')
 
+    def test_a_write_for_another_user_than_the_login_is_refused(self):
+        # Bug: a tab still showing a member's Account, after an admin logged in in another tab, sends Set up
+        # authenticator with the admin's cookie, and the server answers the admin's new secret, which the tab draws for
+        # the member. The page names the user it shows (as); the server refuses the write for any other login.
+        bo = self.member('bo', PW3, 'bo-phone')
+        as_bo = {'user': 'bo', 'created': dh.get('/me', bo).json()['created']}
+        as_max = {'user': 'max', 'created': dh.get('/me', self.adm).json()['created']}
+        n = len(dh.lines(AU))
+        r = me(self.adm, {'action': 'mfa-setup', 'as': as_bo})
+        self.assertEqual((r.status, b'secret' in r.body), (409, False), 'mfa-setup sent for bo with max\'s cookie: no secret')
+        self.assertNotIn('totpPending', dh.store()['users']['max'], 'no setup started for max')
+        self.assertEqual(me(self.adm, {'action': 'mfa-on', 'code': '123456', 'as': as_bo}).status, 409, 'mfa-on sent for bo')
+        r = dh.post('/users', {'action': 'add', 'user': 'cy', 'role': 'member', 'as': as_bo}, self.adm)
+        self.assertEqual((r.status, b'link' in r.body, 'cy' in dh.store()['users']), (409, False, False), 'a /users write sent for bo')
+        self.assertEqual(me(self.adm, {'action': 'mfa-setup', 'as': {**as_max, 'created': '2020-01-01T00:00:00Z'}}).status, 409,
+                         'a write sent for an earlier account of the same name')
+        self.assertEqual(audit_after(n), '', 'nothing refused is audited')
+        # Each shape of as other than {user: str, created: str or null} is refused.
+        for odd in ('max', None, [], {'user': 'max'}, {**as_max, 'role': 'admin'}, {'user': 'max', 'created': 1}, {'user': 1, 'created': None}):
+            self.assertEqual(me(self.adm, {'action': 'mfa-setup', 'as': odd}).status, 400, f'as: {odd!r}')
+        # A tab loaded before writes named their user sends no as: refused too, or it acts for the cookie's user (max)
+        # and the old member's tab draws max's secret.
+        r = dh.post('/me', {'action': 'mfa-setup'}, self.adm)
+        self.assertEqual((r.status, b'secret' in r.body, b'reload' in r.body), (400, False, True), 'mfa-setup with no as from an old tab')
+        r = dh.post('/users', {'action': 'add', 'user': 'cy', 'role': 'member'}, self.adm)
+        self.assertEqual((r.status, b'link' in r.body, 'cy' in dh.store()['users']), (400, False, False), 'a /users write with no as')
+        self.assertNotIn('totpPending', dh.store()['users']['max'], 'no odd or missing as starts a setup')
+        # The shown user's own write still acts.
+        r = me(self.adm, {'action': 'mfa-setup', 'as': as_max})
+        self.assertEqual((r.status, b'secret' in r.body), (200, True), 'mfa-setup sent for max with max\'s cookie')
+        self.assertEqual(dh.post('/users', {'action': 'add', 'user': 'cy', 'role': 'member', 'as': as_max}, self.adm).status, 200)
+
+    def test_the_qr_for_another_user_than_the_login_is_refused(self):
+        # Bug: a member's tab whose mfa-setup answer came after an admin logged in in another tab asked GET /me/qr with
+        # the admin's cookie, and the server drew the admin's pending secret as a QR in the member's wizard. The page
+        # names the user it shows in the query; the server refuses the QR for any other login.
+        bo = self.member('bo', PW3, 'bo-phone')
+        as_bo = {'user': 'bo', 'created': dh.get('/me', bo).json()['created']}
+        as_max = {'user': 'max', 'created': dh.get('/me', self.adm).json()['created']}
+        self.assertEqual(me(self.adm, {'action': 'mfa-setup'}).status, 200, 'max has a setup under way')
+        r = qr(self.adm, as_bo)
+        self.assertEqual((r.status, '<svg' in r.text), (409, False), 'the QR asked for bo with max\'s cookie')
+        r = qr(self.adm, {**as_max, 'created': '2020-01-01T00:00:00Z'})
+        self.assertEqual((r.status, '<svg' in r.text), (409, False), 'the QR asked for an earlier account of the same name')
+        # No user named (a page loaded before the QR named one), or a query of any other shape: refused.
+        for q in ('', '?t=1', '?user=max&user=max', '?user=max&created=a&created=b', '?user=max&role=admin', '?created=x'):
+            r = dh.get('/me/qr' + q, self.adm)
+            self.assertEqual((r.status, '<svg' in r.text), (400, False), f'GET /me/qr{q}')
+        r = qr(self.adm, as_max)
+        self.assertEqual((r.status, '<svg' in r.text), (200, True), 'the QR asked for max with max\'s cookie')
+        self.assertEqual(dh.get(f"/me/qr?user=max&created={urllib.parse.quote(as_max['created'])}&t=1", self.adm).status, 200,
+                         'the page\'s cache-busting t is allowed')
+
     def test_board_action_rechecks_its_login_after_the_body(self):
         # A Board action whose user is removed while its body is on its way runs nothing: no control reaches the host,
         # no answer reaches decision.sh. Bug: the login was checked only before the body was read.
@@ -413,6 +487,28 @@ class Mfa(unittest.TestCase):
         self.assertEqual(dh.login(password=PW2, user='mia')[0].status, 200, 'mfa_off_drops_the_secret: login')
         self.assertNotIn(secret, LOG.getvalue() + dh.read(AU) + dh.read(AUTH), 'mfa_secret_never_logged')
 
+    def test_reenroll_keeps_the_codes_until_verified(self):
+        # Bug: a re-enroll that needs the codes off first, so a setup given up (Cancel) leaves the account with no MFA
+        # and its authenticator and recovery codes dead. The setup gives a new secret; the codes in use work until
+        # mfa-on verifies it, then the new secret and new recovery codes replace them.
+        secret, _, _, recovery = self.mfa_turned_on()
+        r, mia = dh.login(password=PW2, user='mia')
+        self.assertEqual((r.status, dh.code_with(mia, recovery[0]).status), (202, 200), 'reenroll: mia logs in')
+        before = dh.store()['users']['mia']
+        r = me(mia, {'action': 'mfa-setup'})
+        new = r.json()['secret']
+        self.assertEqual((r.status, new != secret, qr(mia).status), (200, True, 200), 'reenroll_gives_a_new_secret_while_on')
+        u = dh.store()['users']['mia']
+        self.assertEqual([u['mfa'], u['totp'], u['recovery']], [True, before['totp'], before['recovery']], 'reenroll_keeps_the_codes_in_use')
+        r, mia2 = dh.login(password=PW2, user='mia')
+        self.assertEqual((r.status, dh.code_with(mia2, recovery[1]).status), (202, 200), 'reenroll_given_up_leaves_the_recovery_codes_working')
+        r = me(mia, {'action': 'mfa-on', 'code': pyotp.TOTP(new).now()})
+        self.assertEqual((r.status, len(r.json()['recovery'])), (200, 10), 'reenroll_verified_gives_new_recovery_codes')
+        u = dh.store()['users']['mia']
+        self.assertEqual([u['mfa'], u['totp'] != before['totp'], 'totpPending' in u, len(u['recovery'])], [True, True, False, 10], 'reenroll_verified_replaces_the_secret')
+        r, mia3 = dh.login(password=PW2, user='mia')
+        self.assertEqual((r.status, dh.code_with(mia3, recovery[2]).status), (202, 401), 'reenroll_verified_ends_the_old_recovery_codes')
+
     def mfa_turned_on(self):
         """mia added, and her MFA turned on from her account: (the secret, its code generator, a wrong code, the
         recovery codes)."""
@@ -428,16 +524,16 @@ class Mfa(unittest.TestCase):
         self.assertEqual([u['mfa'], 'totpPending' in u, 'totp' in u], [False, True, False], 'mfa_secret_is_kept_encrypted_with_a_0600_key')
         self.assertNotIn(secret, dh.read(AUTH))
         self.assertEqual(stat.S_IMODE(os.stat(os.path.join(dh.A, 'dashboard-mfa.key')).st_mode), 0o600, 'mfa_secret_is_kept_encrypted_with_a_0600_key')
-        r = dh.get('/me/qr', mia)
+        r = qr(mia)
         self.assertEqual((r.status, r.headers.get_content_type(), '<svg' in r.text), (200, 'image/svg+xml', True), 'mfa_setup_shows_a_qr')
-        self.assertEqual(dh.get('/me/qr').status, 401, 'mfa_qr_needs_the_login')
+        self.assertEqual(qr(None, {'user': 'mia', 'created': None}).status, 401, 'mfa_qr_needs_the_login')
         code = pyotp.TOTP(secret).generate_otp
         s0 = int(time.time()) // 30
         bad = f'{(int(code(s0)) + 1) % 1000000:06d}'
         # A code that is not ASCII is a wrong code too (compare_digest raised on it); a lone surrogate is valid JSON
         # that no str.encode() takes: each refused as a wrong code, not a crash of the request.
         for c, case in ((bad, 'mfa_on_needs_one_valid_code'), ('é', 'mfa_on_refuses_a_non_ascii_code'), ('\ud800', 'mfa_on_refuses_a_lone_surrogate_code')):
-            r = dh.post('/me', f'{{"action":"mfa-on","code":{json.dumps(c)}}}', mia)
+            r = dh.post('/me', f'{{"action":"mfa-on","code":{json.dumps(c)},"as":{json.dumps(dh.as_of(mia))}}}', mia)
             self.assertEqual((r.status, dh.store()['users']['mia']['mfa']), (403, False), f'{case}: {r!r}')
         r = me(mia, {'action': 'mfa-on', 'code': code(s0)})
         recovery = r.json()['recovery']
@@ -446,7 +542,7 @@ class Mfa(unittest.TestCase):
         self.assertEqual([u['mfa'], 'totp' in u, 'totpPending' in u, len(u['recovery'])], [True, True, False, 10], 'mfa_on_keeps_only_hashes_and_the_encrypted_secret')
         for s in recovery + [c.replace('-', '').replace(' ', '') for c in recovery] + [secret]:
             self.assertNotIn(s, raw, 'mfa_on_keeps_only_hashes_and_the_encrypted_secret')
-        self.assertEqual((dh.get('/me/qr', mia).status, me(mia, {'action': 'mfa-setup'}).status), (404, 409), 'mfa_secret_is_not_shown_again_once_on')
+        self.assertEqual(qr(mia).status, 404, 'mfa_secret_is_not_shown_again_once_on')
         return secret, code, bad, recovery
 
     def test_no_secret_in_files(self):

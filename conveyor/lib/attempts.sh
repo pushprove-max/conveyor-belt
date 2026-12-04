@@ -162,7 +162,7 @@ freshattempt() { # <key> <folder> <cards>
     '{card: $c, kind: "fresh", outcome: $o}')"
 }
 # The line a follow-up's body gets for the record of its parent <card> (of <issue json>): how many fix rounds it holds
-# and the last approach, led by a newline; with the pack's privacy.mode public (<mode>), masked as the finding is
+# and the last approach, led by a newline; in a public repository (<mode>, privmode()), masked as the finding is
 # (privmask(), lib/issues.sh), or left out when the check cannot be made. Nothing when the record has no line.
 fuattempts() { # <card> <issue json> <parent as the body names it> <privacy mode>
   local r l

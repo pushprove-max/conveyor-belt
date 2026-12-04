@@ -273,7 +273,8 @@ const p = els['panel-users'];
 setTimeout(() => console.log(`${asked.join(',')} ${p.removed ? 'removed' : p.hidden ? 'hidden' : 'shown'}`), 100);
 EOF
 }
-# That the panel is hidden as served is in dashboard-view.account.test.mjs (the Users panel stays hidden until /me answers).
+# account.html serves the panel hidden (set above). v2's Account dialog draws nothing of the account until /me answers:
+# dashboard-view.ct2-account.test.mjs.
 [ "$(page_as member)" = 'me removed' ] || fail "member_does_not_see_the_users_panel: $(page_as member)"
 [ "$(page_as admin)" = 'me,users shown' ] || fail "admin_sees_the_users_panel: $(page_as admin)"
 # An admin resetting their own password keeps the page and its setup link: a reload would answer 401, go to /login and

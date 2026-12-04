@@ -638,18 +638,24 @@ def host_slug(main):
     return slug_of(u.rstrip("\n")) if rc == 0 else None
 
 
-def plugin_home():
-    """Whether one of the Foreman's projects (mine) is the plugin's own repository: its checkout's remote (ledger) is
-    the one this plugin's plugin.json names, owner and name alike (case aside). A record whose main is on another host
-    (its belt runs there) is read from the checkout this runs for. There the Foreman files a plugin problem itself
-    (stop.py, context.py)."""
+def plugin_repo(root=None):
+    """The plugin's own repository, owner/name in lower case (slug_of), as the plugin.json of the plugin folder root
+    (this plugin's by default) names it (its repository, a URL or {url}); None when it names none or does not read."""
     try:
-        with open(os.path.join(CODE, "..", ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+        with open(os.path.join(root or os.path.join(CODE, ".."), ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
             u = _field(json.loads(f.read()), "repository")
     except (OSError, ValueError):
-        return False
+        return None
     u = _field(u, "url") if isinstance(u, dict) else u
-    want = slug_of(u) if isinstance(u, str) else None
+    return slug_of(u) if isinstance(u, str) else None
+
+
+def plugin_home():
+    """Whether one of the Foreman's projects (mine) is the plugin's own repository: its checkout's remote (ledger) is
+    the one this plugin's plugin.json names (plugin_repo), owner and name alike (case aside). A record whose main is on
+    another host (its belt runs there) is read from the checkout this runs for. There the Foreman files a plugin problem
+    itself (stop.py, context.py)."""
+    want = plugin_repo()
     if not want:
         return False
     for repo, main in mine(quiet=True) or []:

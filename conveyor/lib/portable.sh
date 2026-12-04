@@ -239,9 +239,12 @@ p_filekey() { stat -c '%s %.9Y %.9Z %i %n' -- "$1" 2>/dev/null; } # <file>
 p_devino() { stat -c '%d %i' -- "$1" 2>/dev/null; } # <file>
 # 0 when the open descriptor <n> is <file>: the same device and inode (p_devino), the descriptor's read from it on
 # stdin. A test of /dev/fd/<n> against the file (`-ef`) is false on macOS, where /dev/fd/<n> is no link to it.
+# Descriptor 2 goes on stdin before stderr goes to /dev/null: in the other order, it is that /dev/null. For any other
+# descriptor, exec sends stderr to /dev/null first, so a closed one says no line. A group's redirect would not do: bash
+# keeps stderr on a free descriptor from 10 up while it runs, and a closed descriptor of that number reads as stderr.
 p_fdis() { # <descriptor> <file>
   local a
-  [[ $1 =~ ^[0-9]+$ ]] && a=$(p_devino - 2>/dev/null <&"$1") && [ "$a" = "$(p_devino "$2")" ]
+  [[ $1 =~ ^[0-9]+$ ]] && a=$([ "$1" = 2 ] || exec 2>/dev/null; p_devino - <&"$1" 2>/dev/null) && [ "$a" = "$(p_devino "$2")" ]
 }
 # "<owner uid> <group gid> <mode in octal>" of a file (a link itself, not its target). Fails, with no line, when it is
 # not there.

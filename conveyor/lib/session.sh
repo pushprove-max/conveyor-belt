@@ -3,7 +3,7 @@
 # from the ruling log the pack names (rulings.log; ~/ is the user's home); a pack that names none gives no rulings.
 # The brief's issue part, up to its card record, with the owner's decisions kept for a GitHub issue (decidedpart(), lib/decision.sh) and the withdrawn Done-when items after the body (withdrawnpart(), lib/dwgone.sh) and <parent> (parentbrief(), lib/paths.sh) after them when given (card() puts a main-red fix card's grown entry in its place).
 issuepart() { # <issue json> [<parent>]
-  local w d; w=$(withdrawnpart "$1") && d=$(decidedpart "$1") || return 1; jq -r --arg w "$w" --arg d "$d" --arg p "${2:-}" '"# Issue #\(.number): \(.title)\n\n\(.body)\($d)\($w)\n" + (if $p == "" then "" else "\n" + $p + "\n" end) + "\n# Card record"' <<<"$1"
+  local w d; w=$(withdrawnpart "$1") && d=$(decidedpart "$1") || return 1; jq -r --arg w "$w" --arg d "$d" --arg p "${2:-}" "$ISSUEHEAD"' + "\($d)\($w)\n" + (if $p == "" then "" else "\n" + $p + "\n" end) + "\n# Card record"' <<<"$1"
 }
 brief() { # <card> <issue json> <header>
   local log
@@ -680,8 +680,8 @@ loginfallback() { # <exit> <claude|codex|opencode> <its output file> [<its stder
 # The words of a CLI that failed, fit to keep in a record or to show: the last 12 lines of <text> that are not blank,
 # each cut at 300 characters, with the user's home written ~, what looks like a credential (a value after key, token,
 # secret, password or authorization and a colon or =, quoted or not, one after Bearer, a run of 24 or more letters,
-# digits, - and _) left out, and every line the privacy check's patterns hit left out (nostart(), bench/swe.sh, and the
-# stderr under the reason of a failed session (session1()) or of a failed Claude or agy review).
+# digits, - and _) left out in every repository, and in a public one (privmode(); not loaded, as in bench/swe.sh: not known, so public) every line the
+# privacy check's patterns hit left out (nostart(), bench/swe.sh, and the stderr under the reason of a failed session (session1()) or of a failed Claude or agy review).
 cliwords() { # <text>
   local words hits
   # Cut after what is left out, so no part of a credential cut short is kept.
@@ -690,7 +690,7 @@ cliwords() { # <text>
       | gsub("(?<k>(key|token|secret|password|authorization)[\"'"'"']?\\s*[:=]\\s*(bearer\\s+)?)(\"([^\"\\\\]|\\\\.)*\"?|'"'"'[^'"'"']*'"'"'?|[^\\s\"'"'"',;\\[]+)"; "\(.k)[left out]"; "i")
       | gsub("(?<k>bearer\\s+)[^\\s\"'"'"',;\\[]+"; "\(.k)[left out]"; "i")
       | gsub("[A-Za-z0-9_-]{24,}"; "[left out]") | .[0:300]' <<<"$1" 2>/dev/null) || words=''
-  [ -n "$words" ] || return 0
+  [ -n "$words" ] || return 0; if declare -F privmode > /dev/null && [ "$(privmode)" != public ]; then printf '%s\n' "$words"; return 0; fi
   hits=$(printf '%s\n' "$words" | "$HERE/privacy/check.sh" -)
   if [ $? -gt 1 ]; then echo '[left out: the privacy check could not be made]'
   else printf '%s\n' "$words" | H=$hits awk 'BEGIN { n = split(ENVIRON["H"], l, "\n"); for (i = 1; i <= n; i++) if (split(l[i], p, ": ") >= 2) { sub(/^-:/, "", p[1]); bad[p[1] + 0] = p[2] } }

@@ -407,7 +407,7 @@ test('Health Performance: an AI provider callout says the machine is not the cau
     pipeline: { ...PERF('1h').pipeline, hookMs: '900' } };
   const w = page({ 'perf?range=5m': reply(PERF('5m', { ai: { ...PERF('5m').ai, codex } })), 'perf?range=1h': reply(PERF('1h', odd)) });
   await click(tab(w, 'Health', 'Performance'));
-  assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['api'], 'retries and a slow first token are the AI provider\'s, not the machine\'s');
+  assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['api', 'fine'], 'retries and a slow first token are the AI provider\'s, not the machine\'s');
   assert.equal(callouts(w)[0].querySelector('.why-label').textContent, 'AI provider: not this machine');
   // Bug: the retries count tries (two retries of one request are 2), but the callout said "retried 2 requests".
   assert.deepEqual(said(callouts(w)[0]), ['Claude retried 2 times (429: 2, 529: 0): the AI provider limited the rate or was overloaded.',
@@ -415,7 +415,41 @@ test('Health Performance: an AI provider callout says the machine is not the cau
     'Machine tuning does not change this.']);
   assert.equal(callouts(w)[0].querySelector('button'), null, 'Machine tuning cannot help the AI provider');
   await click(tab(w, 'Time range', '1 hour'));
-  assert.equal(el(w).querySelector('.perf-callouts'), null, 'no callout for a reading with no anomaly, or with odd fields');
+  assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['fine'], 'no bottleneck callout for a reading with no anomaly, or with odd fields');
+});
+
+// Bugs it catches: a reading with no bottleneck had no Open Machine tuning, which the mockup keeps in a healthy
+// callout; a /tmp (tmpfs) 40% full or more was no bottleneck when the other readings were normal.
+test('Health Performance: a healthy reading keeps Open Machine tuning, and a /tmp 40% full is a bottleneck', async () => {
+  const calm = { ai: { claude: { sessions: 1, ttftSec: 1, retries: { 429: 0, 529: 0 } } } };
+  const w = page({ 'perf?range=5m': reply(PERF('5m', calm)), 'perf?range=1h': reply(PERF('1h', { ...calm, tmpfsGB: { used: 6.4, total: 16 } })) });
+  await click(tab(w, 'Health', 'Performance'));
+  assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['fine'], 'a /tmp 9% full is no bottleneck');
+  assert.equal(callouts(w)[0].querySelector('.why-label').textContent, 'Host headroom looks clean');
+  assert.deepEqual(said(callouts(w)[0]), ['CPU, memory, /tmp, disk and hook times are under their limits.']);
+  const go = callouts(w)[0].querySelector('button');
+  assert.equal(go && go.textContent, 'Open Machine tuning');
+  await click(tab(w, 'Time range', '1 hour'));
+  assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['host']);
+  assert.deepEqual(said(callouts(w)[0]), ['/tmp is 40% full (6.4 / 16 GB).']);
+  await click(callouts(w)[0].querySelector('button'));
+  assert.equal(tab(w, 'Health', 'Machine tuning').getAttribute('aria-selected'), 'true', 'the button opens Machine tuning');
+});
+
+// Bug it catches: with no bottleneck, the callout said CPU, memory, /tmp, disk and hook times were all under their
+// limits, also when the reading had none of one (macOS reads no /tmp) or had no host reading at all.
+test('Health Performance: a healthy callout names a missing reading as not read, not as under its limit', async () => {
+  const calm = { ai: { claude: { sessions: 1, ttftSec: 1, retries: { 429: 0, 529: 0 } } } };
+  const none = { ...calm, cpu: {}, ramGB: null, tmpfsGB: undefined, disk: {}, pipeline: { ...PERF('1h').pipeline, hookMs: null } };
+  const w = page({ 'perf?range=5m': reply(PERF('5m', { ...calm, tmpfsGB: undefined })), 'perf?range=1h': reply(PERF('1h', none)) });
+  await click(tab(w, 'Health', 'Performance'));
+  assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['fine']);
+  assert.deepEqual(said(callouts(w)[0]), ['CPU, memory, disk and hook times are under their limits.', 'No reading of /tmp.']);
+  await click(tab(w, 'Time range', '1 hour'));
+  assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['unread'], 'no host reading does not look clean');
+  assert.equal(callouts(w)[0].querySelector('.why-label').textContent, 'No host reading');
+  assert.deepEqual(said(callouts(w)[0]), ['No reading of CPU, memory, /tmp, disk or hook times.']);
+  assert.ok(callouts(w)[0].querySelector('button'), 'Open Machine tuning stays');
 });
 
 // Bugs: a local bottleneck had no way to the Machine tuning tab; its button opened Machine tuning on the other machine

@@ -117,14 +117,14 @@ test('metrics: a restarted card shows the total of its runs, "2 runs" and "this 
   deliver(w, data);
   const row = Array.from(panel(w, 'metrics').querySelectorAll('details.card-detail')).find((d) => d.querySelector('summary').textContent.includes('Restarted'));
   assert.ok(row, 'the restarted card has its row');
-  assert.match(row.querySelector('summary').textContent, /\$2\.00/);
+  assert.equal(row.closest('tr').cells[3].textContent, '$2.00', 'its Spend');
   const meta = row.querySelector('.row-meta').textContent;
   // The fixes and test runs of every run, not the run's own (0 fixes, 1 test run) alone.
   assert.match(meta, /^lead .*building 8 min.*3 reviews\s*1 fixes\s*2 test runs/);
   assert.match(meta, /2 runs, 31 min in all/);
   assert.match(meta, /this run: \$0\.80, 10 min, building 3 min, .* 1 reviews, 0 fixes, 1 test runs/);
-  const cost = Array.from(panel(w, 'cost').querySelectorAll('li.row')).find((li) => li.textContent.includes('Restarted'));
-  assert.ok(cost && /2 runs/.test(cost.textContent), 'the cost row says the card is 2 runs');
+  const cost = Array.from(panel(w, 'cost').querySelectorAll('table.per-card tr.row')).find((tr) => tr.textContent.includes('Restarted'));
+  assert.equal(cost && cost.cells[2].textContent, '2', 'the cost row says the card is 2 runs');
 });
 
 // Bug it catches: "Block reasons" ended in "other 24" and "the rest 29", two buckets that sound the same. The

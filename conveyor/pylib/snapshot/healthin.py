@@ -300,7 +300,8 @@ def git(f, *args, timeout=60):
 
 
 def pushing(f, now):
-    """The push in progress (PUSHING), with stale, sec and its log's last line; None with none."""
+    """The push in progress (PUSHING), with stale, sec, its log's last line and its last 20 lines that are not blank
+    (tail, each cut at 300 characters); None with none."""
     v = readjson(f.path("PUSHING"))
     if not (isinstance(v, dict) and isnum(v.get("pid")) and isinstance(v.get("since"), str)):
         return None
@@ -328,7 +329,7 @@ def pushing(f, now):
     t = fromdate_or(o["since"])
     if t is None:
         return None
-    return {**o, "stale": stale, "sec": int(max(now - t, 0) // 1), "line": line[:300] if line else line}
+    return {**o, "stale": stale, "sec": int(max(now - t, 0) // 1), "line": line[:300] if line else line, "tail": [x[:300] for x in ls[-20:]]}
 
 
 def pushlast(f):

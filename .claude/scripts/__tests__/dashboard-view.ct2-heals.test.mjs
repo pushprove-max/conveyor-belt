@@ -282,6 +282,11 @@ test('v2 Self-heals: Harm or self-heals opens the help dialog in the Board, and 
 test('v2 Self-heals: a click on Rules › Self-heals opens Rules at the Automation group', async () => {
   const w = open(), seen = [];
   ['pushState', 'replaceState'].forEach((k) => { const was = w.history[k].bind(w.history); w.history[k] = (s, t, u) => { seen.push(new URL(u, w.location.href)); return was(s, t, u); }; });
+  // Bug it catches: the link (a click with a key held opens it) went to the old Board (index.html), or v2's address
+  // of the Rules panel put a second ?view= before the Automation one, so the page opened read the wrong view.
+  const link = new URL(q(w, '.sh-rules').href);
+  assert.deepEqual([link.pathname, link.searchParams.getAll('view'), link.searchParams.get('group')],
+    [new URL(w.location.href).pathname, ['settings'], 'automation'], `the link: ${link}`);
   q(w, '.sh-rules').click();
   await settle();
   assert.ok(seen.some((u) => u.searchParams.get('view') === 'settings' && u.searchParams.get('group') === 'automation'), 'the click writes view=settings&group=automation');

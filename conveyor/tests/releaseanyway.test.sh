@@ -26,8 +26,9 @@ t_relanyway() {
 
   out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] && grep -q "statuses/$O -f state=failure" "$STUB/gh-calls" || fail "release-prep did not fail on the red suite: $out"
   # Bug: --by goes into the published release notes unchecked, so a home path in it is made public. (The home path and
-  # the address below are put together here, so this file holds none itself.)
+  # the address below are put together here, so this file holds none itself.) The check runs in a public repository only.
   local hp=/ho"me/someone" by="the owner on 10.0.0".1
+  echo PUBLIC > "$STUB/visibility" && rm -f "$ST/privacy-visibility.json" || fail "the fixture could not be made" # the private read above is kept for an hour
   out=$(loop release 1.1.0 --anyway --by "$hp" 2>&1); [ $? = 1 ] && grep -q "refused, nothing tagged or released: --anyway: the privacy check finds something in --by" <<<"$out" \
     && grep -q 'home path' <<<"$out" && ! grep -qF "$hp" <<<"$out" || fail "a home path in --by ($hp) was not refused before the release: $out"
   [ -z "$(git -C "$T/$CASE/origin" tag -l v1.1.0)" ] && ! grep -q '^release' "$STUB/gh-calls" || fail "the refused --by was tagged or released"
@@ -160,7 +161,7 @@ t_relskipstale() {
 t_relskipallow() {
   local O RUN out a b AT=@
   relskipnotes 9.9.9; RUN=$T/$CASE/cards/release/run.json
-  tune 'del(.privacy)' || fail "the fixture could not be made"
+  tune 'del(.privacy)' && echo PUBLIC > "$STUB/visibility" || fail "the fixture could not be made"
   a=$(git -C "$R" commit -q --allow-empty -m "fix: ask someone${AT}gmail.com" && git -C "$R" rev-parse HEAD) \
     && b=$(git -C "$R" commit -q --allow-empty -m "fix: ask other${AT}gmail.com" && git -C "$R" rev-parse HEAD) \
     && git -C "$R" push -q origin main || fail "the fixture could not be made"

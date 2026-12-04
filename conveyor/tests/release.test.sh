@@ -303,7 +303,7 @@ t_cutpass() {
   loop release --help | grep -q 'Only the owner decides a release: the Foreman runs conveyor.sh release only after the owner says yes in chat' \
     || fail "the help does not say only the owner decides a release"
 }
-# The privacy check, in one run, with the pack's privacy.mode public (#1956: private skips the tracked files and
+# The privacy check, in one run, in a public repository (#1956: private skips the tracked files and
 # commits, releaseprivate.test.sh): a private text in a tracked file from before the last release, which no commit since
 # it touches; one added and removed again since the last release, still found by the commit that added it (h).
 # Bug: a GitHub web edit's Signed-off-by trailer, which holds the commit's own author email, refused the release. A
@@ -314,7 +314,7 @@ t_cutpass() {
 # text are no hits.
 t_cutprivacy() {
   local O h b c e AT=@; local m=dev${AT}mail.io o=other${AT}mail.io; cutsetup true "someone${AT}gmail.com"
-  tune '.privacy.mode = "public"' || fail "the fixture could not be made"
+  echo PUBLIC > "$STUB/visibility" || fail "the fixture could not be made"
   echo "someone${AT}gmail.com" > "$R/new.txt" && git -C "$R" add new.txt && git -C "$R" commit -qm add && h=$(git -C "$R" rev-parse HEAD) \
     && git -C "$R" rm -q new.txt && git -C "$R" commit -qm remove || fail "the fixture could not be made"
   com() { GIT_COMMITTER_EMAIL=$1 git -C "$R" commit -q --allow-empty --author="dev <$m>" -m x -m "$2" && git -C "$R" rev-parse HEAD; } # <committer> <body>
@@ -342,10 +342,10 @@ t_cutstatusother() {
 # --allow-commit: hits in pushed commits (a, b) the owner keeps, as only a history rewrite could remove them.
 # Bugs: no way to release over them; a named commit passes over a hit in one not named (b), or one not on origin/main
 # (x, a commit main does not hold) is passed over too; the release does not keep which commits it passed over, and who
-# said so; --allow-commit is taken with no --by. The pack has no privacy.mode, so the commits are checked (#1956).
+# said so; --allow-commit is taken with no --by. The repository is public (the pack has no privacy.mode), so the commits are checked (#1956).
 t_cutallow() {
   local O a b x out AT=@; cutsetup true
-  tune 'del(.privacy)' || fail "the fixture could not be made"
+  tune 'del(.privacy)' && echo PUBLIC > "$STUB/visibility" || fail "the fixture could not be made"
   a=$(git -C "$R" commit -q --allow-empty -m "fix: ask someone${AT}gmail.com" && git -C "$R" rev-parse HEAD) \
     && b=$(git -C "$R" commit -q --allow-empty -m "fix: ask other${AT}gmail.com" && git -C "$R" rev-parse HEAD) \
     && x=$(git -C "$R" commit-tree -p "$b" -m "side: someone${AT}gmail.com" "$b^{tree}") \
@@ -451,13 +451,13 @@ t_relbignotes() {
 # #2148 (D2). Bugs: `release` read the notes only from docs/releases/<version>.md on main, which a card had to put
 # there. It now writes the notes saved in the state folder into its release commit as docs/releases/<version>.md,
 # beside plugin.json's version and the marketplace's ref, and the GitHub release's body is that text. With none saved
-# and none on main it stops and names the file. Saved notes are no tracked file, so the privacy check (privacy.mode
+# and none on main it stops and names the file. Saved notes are no tracked file, so the privacy check (the repository
 # public here) missed a private text in them. A release whose push fails left the notes file in the checkout: the
 # suite command moves origin's main (as a card that lands meanwhile does), so the first push fails.
 t_cutsaved() {
   local O out t AT=@ n=$'# 1.2.0\n\n## Fixes\n\n- A saved fix'
   cutsetup 'git commit -q --allow-empty -m landed && git push -q origin HEAD:refs/heads/main'
-  tune '.privacy.mode = "public"' || fail "the fixture could not be made"
+  echo PUBLIC > "$STUB/visibility" || fail "the fixture could not be made"
   cutrefused 1.2.0 "there are no release notes: $ST/release/1.2.0.md is missing or empty, and docs/releases/1.2.0.md is not on ${O:0:12}"
   mkdir -p "$ST/release" && printf '%s\nAsk someone%sgmail.com.\n' "$n" "$AT" > "$ST/release/1.2.0.md" || fail "the fixture could not be made"
   cutrefused 1.2.0 "the privacy check finds something in the release notes, $ST/release/1.2.0.md, which the GitHub release publishes"
@@ -481,7 +481,7 @@ t_cutsaved() {
 t_cutsavedchk() {
   local O out t AT=@ n=$'# 1.2.0\n\n## Fixes\n\n- A saved fix' d hand=$'# 1.2.0\n\nWritten by hand.'
   cutsetup 'true'
-  tune '.privacy.mode = "public"' && mkdir -p "$ST/release" && printf '%s\n' "$n" > "$ST/release/1.2.0.md" && d=$ST/release/1.2.0.md \
+  echo PUBLIC > "$STUB/visibility" && mkdir -p "$ST/release" && printf '%s\n' "$n" > "$ST/release/1.2.0.md" && d=$ST/release/1.2.0.md \
     && printf '%s\n' "$hand" > "$R/docs/releases/1.2.0.md" || fail "the fixture could not be made"
   cutrefused 1.2.0 "docs/releases/1.2.0.md is in the checkout but not in ${O:0:12}, and release would write the notes saved in $d over it"
   [ "$(cat "$R/docs/releases/1.2.0.md")" = "$hand" ] || fail "a refused release changed the untracked docs/releases/1.2.0.md: $(cat "$R/docs/releases/1.2.0.md" 2>&1)"

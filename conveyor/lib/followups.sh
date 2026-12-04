@@ -336,7 +336,7 @@ followups() { # <card> <issue json> <review file>
   local why ofc=${3%.review}.outfiled ek pk healed=0 lw from lv k kept=() go=() tcrel=() fg=() ff=() ft=() fz=() fl=() fb=() fw=() fr=() fm=() fx=(); local -A gi=(); [ -z "${rlfind:-}" ] || heldlist held || held='' # what waits for the owner, read for the finding of a retry by review-land (rl, below); none read holds it
   depth=$(fudepth "$2") && [[ $depth =~ ^[0-9]+$ ]] || depth=$MAX_DEPTH # one that cannot be read counts as the cap
   packget pipelineFiles pipe || { echo "cannot read the pack's pipeline files"; return 1; }
-  packget privacy.mode pm || { echo "cannot read the pack's privacy mode"; return 1; }
+  pm=$(privmode)
   ! standingon review-followup || { packget auto.reserved res || { echo "cannot read the pack's auto.reserved"; return 1; }; own=1; }
   area=$(jq -r --arg p "$AREA" '.labels | map(.name | select(startswith($p))) | .[0] // empty' <<<"$2") || { echo "cannot read the parent issue's labels"; return 1; }
   # A release fix card (cardkind() "release", lib/cardlanes.sh: a `Release fix: <version>` line in its body) keeps its findings on a pipeline file as held follow-ups, not on the self-heals list (PIPEHEAL, below).
@@ -389,7 +389,7 @@ followups() { # <card> <issue json> <review file>
     # The finding's level, P0 to P3 (P1 when it names none), is the pack's priority at that place, or its last one.
     # A P3 finding in a pack of fewer than four priorities gets none of them: the engine reads an issue with none as P3
     # (LEVEL), and the pack's last one would file it at a higher level. Bug: P3 follow-ups were filed as P2.
-    # With the pack's privacy.mode public, the issue's text holds the finding with each word the privacy check flags
+    # In a public repository (privmode()), the issue's text holds the finding with each word the privacy check flags
     # masked (privmask(), lib/issues.sh), and says so: gh_write would post none of it. Bug: a finding that quoted a
     # home path could not be filed, so its card was blocked.
     g=$f masked=''; fa=$(filearea "$area" "$f") || fa=$area # its parent's area label, else that of the file it names (lib/areas.sh)

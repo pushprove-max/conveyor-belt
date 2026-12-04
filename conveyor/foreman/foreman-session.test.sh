@@ -67,7 +67,8 @@ ready() {
   export CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$FD CONVEYOR_MAIN=$M CONVEYOR_FOREMAN_ASK="cat $T/ask/\$CONVEYOR_REPO"
 }
 # fileask: each record command is noted in $T/calls, and control says new issues start in the queue.
-fileask() { export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; [ \"\$CONVEYOR_CMD\" != control ] || echo '{\"start\":\"queue\"}'"; }
+# The judge of a filing in a host project (plugin-issue --judge, pylib/foreman/plugin_issue.py) answers the project's own.
+fileask() { export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; [ \"\$CONVEYOR_CMD\" != control ] || echo '{\"start\":\"queue\"}'; [ \"\$CONVEYOR_CMD\" != 'plugin-issue --judge' ] || echo 'project: it is about the project code'"; }
 
 # A health record and a snapshot holding it, with the waiting and blocked issues given.
 health() { # <waiting issues> <blocked issues> [<reason>]

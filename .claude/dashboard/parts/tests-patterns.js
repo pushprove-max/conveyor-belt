@@ -384,12 +384,13 @@
     d.open = was ? was.open : true;
     d.append(h('summary', null, `Scan of ${S.ctx.when(l.end || l.start)}: ${plural(pats.length, 'pattern', 'patterns')}, ${plural(cs.length, 'card', 'cards')}`));
     if (!pats.length) d.append(h('p', 'board-from', 'The scan found no pattern that comes back.'));
+    // Each of the six tiers shows, a tier with no pattern with a line that says so.
     TIERS.forEach(([tier, words]) => {
       const xs = pats.filter((p) => p.tier === tier);
-      if (!xs.length) return;
       const ul = h('ul', 'tests-list tests-patterns-tier');
       ul.dataset.item = `tier:${tier}`;
       ul.append(h('li', 'board-label', words));
+      if (!xs.length) ul.append(h('li', 'board-from tests-patterns-none', 'No patterns in this tier.'));
       xs.forEach((p) => ul.append(patternRow(l, p, cs, pk, repo)));
       d.append(ul);
     });
@@ -403,49 +404,48 @@
   // Each landed pattern of the store: its rate a week before → after its card landed, and whether that helped. One with
   // no signature is never measured (commitaudit.py landed() counts the commits of a signature only): Not measured. So
   // is one whose signature a scan found it counts no commits of (signatureKnown false, psstore()): a typo such as
-  // raw-fsyn, which no later scan rates.
+  // raw-fsyn, which no later scan rates. A table of Pattern, Summary, Recurrence and Outcome, which says so when no
+  // pattern has landed.
   function landed() {
     const h = S.ctx.h, xs = list(ps().patterns).filter((x) => obj(x) && typeof x.id === 'string' && x.status === 'landed');
-    if (!xs.length) return null;
-    const ul = h('ul', 'tests-list tests-patterns-landed');
-    ul.dataset.item = 'landed';
-    ul.append(h('li', 'board-label', 'Landed patterns'));
+    const box = h('div', 'tests-patterns-landed'), tbl = h('table', 'tests-table'), head = h('tr'), thead = h('thead'), body = h('tbody');
+    box.dataset.item = 'landed';
+    ['Pattern', 'Summary', 'Recurrence', 'Outcome'].forEach((x) => { const th = h('th', null, x); th.scope = 'col'; head.append(th); });
+    if (!xs.length) {
+      const td = h('td', 'board-from', 'No landed patterns measured yet.');
+      td.colSpan = 4;
+      body.appendChild(h('tr')).append(td);
+    }
     xs.forEach((x) => {
-      const t = tracked().find((y) => y.id === x.id), li = h('li', 'tests-patterns-after'), said = h('span', 'tests-patterns-summary');
+      const t = tracked().find((y) => y.id === x.id), tr = h('tr', 'tests-patterns-after'), out = h('td');
       const named = typeof x.signature === 'string' && x.signature !== '', sig = named && x.signatureKnown !== false;
       const [word, tone] = t ? (t.afterPerWeek < t.baselinePerWeek ? ['Helped', 'ok'] : ['Still recurring', 'warn']) : sig ? ['Waiting for commits', 'quiet'] : ['Not measured', 'quiet'];
       const rate = t ? `Before → After: ${t.baselinePerWeek} → ${t.afterPerWeek} a week` : sig ? 'Before → After: no rate after yet' : named ? 'Before → After: no scan counts its signature' : 'Before → After: no signature to count';
-      li.dataset.item = `landed:${x.id}`;
-      S.ctx.text.fill(said, `\`${x.id}\`${typeof x.summary === 'string' ? `: ${x.summary}` : ''}`, null, new Set(), 'notes');
-      li.append(S.ctx.chip(rate, 'info'), ' ', S.ctx.chip(word, tone), ' ', said);
-      ul.append(li);
+      tr.dataset.item = `landed:${x.id}`;
+      out.append(S.ctx.chip(word, tone));
+      tr.append(filled('td', null, `\`${x.id}\``, null), filled('td', 'tests-patterns-summary', typeof x.summary === 'string' ? x.summary : '', null), h('td', null, rate), out);
+      body.append(tr);
     });
-    return ul;
+    thead.append(head); tbl.append(thead, body);
+    box.append(h('p', 'board-label', `Landed patterns (${xs.length})`), tbl);
+    return box;
   }
 
   function patternsPart() {
-    const h = S.ctx.h, el = h('section', 'tests-patterns'), a = running(), l = latest(), done = landed(), s = sent(a);
+    const h = S.ctx.h, el = h('section', 'tests-patterns'), a = running(), l = latest(), s = sent(a);
     el.append(h('h3', 'board-head', 'Commit patterns'), ...facts(), ...form());
     if (a) el.append(runBox(a));
     else if (s && s.state !== 'refused' && !late(s)) el.append(sentBox(s));
     else el.append(...runRow(s));
     if (l) el.append(drawer(l));
-    if (done) el.append(done);
+    el.append(landed());
     return el;
   }
-  // Where the Tests panel draws this box: 'patterns' (the box alone: v2.html's Commit Patterns view), 'files' (left out:
-  // v2.html's other views) or 'all' (in the panel, after Suite speed: index.html). window.CT_SHELL.testsPart reads the
-  // view parts/ct-shell.js puts on the page's root, and the shell draws the panel again when the answer changes.
-  function patternsAt() {
-    const r = document.documentElement.dataset;
-    return window.CT_SHELL && r.ctDest !== undefined ? window.CT_SHELL.testsPart(r.ctDest, r.ctSub) : 'all';
-  }
-
   window.DASH_APP.part('tests-patterns', function (shared) {
     ({ S, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
       modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
     Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: null });
-    return { patternsPart, patternsAt };
+    return { patternsPart };
   });
 })();

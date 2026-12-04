@@ -541,7 +541,7 @@ The fetch is
   `lanes.research.worktree` (`conveyor.sh lane ... create` writes them; `~/` is the home folder). Of the Fast lane,
   with git: its branch, its commits ahead of the project's default branch, its tracked files changed. Its card is found as
   `conveyor.sh land-branch` names it: a branch named as a card id (`c<time>-<project>-<issue>`) lands as that issue,
-  and any other branch lands as issue 0 under its first commit's subject. When the pack's `privacy.mode` is public,
+  and any other branch lands as issue 0 under its first commit's subject. When the repository is public on GitHub,
   each part of that subject that the privacy check flags is replaced by a mark. A checkout the host file has no record of shows
   `not read: the host file has no record of this checkout`.
 
@@ -566,7 +566,9 @@ asks no host for the snapshots, nor for the test map when the feed has it (below
 `units: the live stream is down (<why>); the board is as <host> was at <time>`. That note is only for a feed or ssh
 that is down. When a project's snapshot takes too long to make again, the stream stays live, and while the snapshot is
 more than a minute behind a note says `units: the <repo> snapshot is rebuilding (<n>m behind; counts are live)`, also
-when the feed of another project is down. With no
+when the feed of another project is down. The note goes away when the next snapshot comes. After a snapshot is stopped
+at its time limit, the Board's Health panel says `the snapshot could not be made since <time>: timed out after <n> s`
+until a new snapshot is made. With no
 fresh file the fetch reads the snapshot as above.
 
 Then three reads on this machine:

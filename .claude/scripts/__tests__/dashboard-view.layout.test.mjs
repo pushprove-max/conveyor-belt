@@ -52,7 +52,7 @@ test('the stylesheet animates transform and opacity only; outside the name\'s be
     for (const [, prop] of body.matchAll(/([a-z-]+)\s*:/g)) assert.ok(['opacity', 'transform'].includes(prop), `@keyframes ${name} animates ${prop}`);
   }
   assert.ok(css.includes('@keyframes rise') && css.includes('@keyframes ring'));
-  // The name's belt in the head (issue 343) is the one loop the owner approved; its own tests are in dashboard-view.brand.test.mjs.
+  // The name's belt in the head (issue 343) is the one loop the owner approved.
   const start = css.indexOf('/* ---- the name\'s belt ---- */'), end = css.indexOf('/* ---- end of the name\'s belt ---- */');
   assert.ok(start > 0 && end > start, 'the name\'s belt is one marked section');
   // Belt 3D's floor keeps the mockup's motion, which the owner approved (issue 345): longer fades, the details' slide
@@ -594,7 +594,7 @@ const LONG_LISTS = {
   },
   metrics: {
     fill: (d, k) => { d.panels.metrics.data.cards = Array.from({ length: k }, (_, i) => ({ repo: 'example', card: `c${i}-${300 + i}`, issue: 300 + i, title: `Card ${i}`, url: `${P}/${300 + i}`, state: 'landed', at: iso(T0 - (k - i) * 60000), metrics: CARD_METRICS })); },
-    rows: (w) => panel(w, 'metrics').querySelectorAll('.rows > .row'), box: (w) => panel(w, 'metrics'), top: (k) => 300 + k - 1, why: 'the newest first',
+    rows: (w) => panel(w, 'metrics').querySelectorAll('.recent-cards > tbody > .row'), box: (w) => panel(w, 'metrics'), top: (k) => 300 + k - 1, why: 'the newest first',
   },
   landed: {
     fill: (d, k) => { const c = d.panels.landed.data.cards[0]; d.panels.landed.data.cards = Array.from({ length: k }, (_, i) => ({ ...clone(c), card: `c${i}-${300 + i}`, issue: 300 + i, url: `${P}/${300 + i}`, time: iso(T0 - (i + 1) * 60000) })); },

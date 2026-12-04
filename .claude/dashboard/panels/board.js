@@ -628,7 +628,7 @@
     }
     if (pushes) {
       if (!pushes.querySelector('.board-pushes')) pushes.replaceChildren(h('div', 'board-pushes'), noteLine(), h('div', 'board-check'));
-      rows(pushes.querySelector('.board-pushes'), [pushTest()]);
+      rows(pushes.querySelector('.board-pushes'), pushTests(S.raw && S.raw[0], window.DASH_APP.tab === 'overview' && !pushes.closest('[data-ct-off]') ? S.at.get(PUSH).ctx : null));
       rows(pushes.querySelector('.board-check'), checkTiles());
     }
     [top, pushes].forEach((x) => { if (x) busyOff(x, '.board-top button, .board-top select, .board-pushes button'); });
@@ -720,8 +720,8 @@
     const drawn = !ctx.whole && S.at.has(id) && S.at.get(id).el === el && el.childElementCount > 0;  // it shows S.d already
     S.at.set(id, { el, ctx });
     // The panel acted in last (S.from), for the line that says what the action did (say): heard before the control's own handler.
-    if (!S.heard.has(el)) { S.heard.add(el); ['click', 'input', 'change', 'keydown', 'drop'].forEach((t) => el.addEventListener(t, () => { S.from = id; }, true)); }
-    const view = ctx.project(d), read = readOf(view, ctx), key = `${bareOf(d, typeof ctx.rev === 'function' ? ctx.rev() : null)}\n${agedMark(view, read, ctx)}`;
+    if (!S.heard.has(el)) { S.heard.add(el); ['click', 'input', 'change', 'keydown', 'drop'].forEach((t) => el.addEventListener(t, () => { S.from = id; }, true)); if (id === PUSH) drawnWhenShown(el, ctx); }
+    const view = ctx.project(d), read = readOf(view, ctx), key = `${bareOf(d, typeof ctx.rev === 'function' ? ctx.rev() : null)}\n${agedMark(view, read, ctx, d)}`;
     if (S.raw && S.raw[0] === d && S.raw[1] === read && S.raw[2] === view.repo) { if (!(drawn && S.idle === d)) draw(id, true); return; }
     S.raw = [d, read, view.repo]; S.ctx = ctx; S.read = read;
     if (drawn && S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.merged || S.depSaid.size)) { S.idle = d; return; }
@@ -753,9 +753,9 @@
   // it uses from here and from the parts before it, and gives back what the others use.
   const shared = { STEP, KINDS, S, DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, lanes, kinds,
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
-    draw, LONG };
+    draw, LONG, readOf };
   ['board-rows', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
-  const { pushTest, agedMark, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
+  const { pushTests, drawnWhenShown, agedMark, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built,
     rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinCount, pickState, nowSaid } = shared;
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:

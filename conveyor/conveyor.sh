@@ -120,7 +120,7 @@ cmd preset preset.sh 'preset list | show <id> | diff <id> | apply <id> [--versio
 cmd check check.sh 'check'
 cmd cards cards.sh 'cards'
 cmd health health.sh 'health'
-cmd snapshot snapshot.sh 'snapshot [--fresh]'
+cmd snapshot snapshot.sh 'snapshot [--fresh|--times]'
 cmd history history.sh 'history [test <test file> | donewhen <card id> | excerpts <card id> | reviews <card id> | turns [--last <n>]]'
 cmd clis clis.sh 'clis'
 cmd state-dir state-dir.sh 'state-dir'
@@ -173,6 +173,7 @@ cmd prices prices.sh 'prices set <model> <input> <output> <cache read> | prices 
 cmd mockup mockup.sh 'mockup <issue> <file | ->'
 cmd testrules testrules.sh -
 cmd testpaths testpaths.sh -
+cmd plugin-issue plugin-issue.sh -
 cmd watch watch.sh -
 cmd github github.sh -
 cmd main-test main-test.sh -

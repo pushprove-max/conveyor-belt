@@ -55,10 +55,21 @@ _strip_arith_end() { # <index of the first `(` of a `((`>: sets strip_quoted's A
 }
 strip_quoted() {
   local TEXT=$1 MARK=${2-} SPAN="" OUT="" MODE=code CHAR NEXT PREV="" I DEPTH=0 TAG="" DASH="" LINE="" AEND=0 K
-  local NAMES=${4-} RAW="" WAS S KEEP=""
+  local NAMES=${4-} RAW="" WAS S KEEP="" RUN
   local -a STACK=()
   for ((I=0; I<${#TEXT}; I++)); do
-    CHAR=${TEXT:I:1}; NEXT=${TEXT:I+1:1}; WAS=$MODE; S=$I
+    # Data up to the next character its mode acts on is taken in one step: a step a character made a 45 KB quoted
+    # argument take minutes, past the hook's time limit. The character it stops at is read below as before.
+    S=$I
+    case "$MODE" in
+      sq) RUN=${TEXT:I}; RUN=${RUN%%\'*}; SPAN+=$RUN ;;
+      dq) RUN=${TEXT:I}; RUN=${RUN%%[\\\"\$\`]*}; SPAN+=$RUN ;;
+      heredoc) RUN=${TEXT:I}; RUN=${RUN%%$'\n'*}; LINE+=$RUN ;;
+      comment) RUN=${TEXT:I}; RUN=${RUN%%$'\n'*} ;;
+      *) RUN="" ;;
+    esac
+    I=$((I+${#RUN}))
+    CHAR=${TEXT:I:1}; NEXT=${TEXT:I+1:1}; WAS=$MODE
     case "$MODE" in
       sq) if [ "$CHAR" = "'" ]; then MODE=code; _strip_keep_span; else SPAN+=$CHAR; fi ;;
       dq)

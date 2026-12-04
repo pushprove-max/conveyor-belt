@@ -450,7 +450,7 @@
       "default": {},
       "additionalProperties": false,
       "properties": {
-        "mode": { "description": "public: a hit keeps the text local and posts nothing, and so does a terms file the host file names that cannot be read (the terms file is optional); private: a hit is a warning and the text is posted, and a release does not check the tracked files or the commits, which are not published.", "enum": ["public", "private"], "default": "public" }
+        "mode": { "description": "Not read: the repository's visibility on GitHub decides the privacy check (privmode(), conveyor/lib/privmode.sh). A pack that still has this key is no error.", "enum": ["public", "private"], "default": "public" }
       }
     },
     "landBatch": {

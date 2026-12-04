@@ -234,16 +234,11 @@ carddecideno() { # <card id of a card with no GitHub issue> <decision>, under th
 # that record's lock, as cardyes() puts a yes there. Refused, naming its state (tcfixed()), for a card in flight, landed
 # or closed as already done.
 carddecidered() { # <card id> <decision>, under the records' lock (carddecide())
-  local why lock rec at
+  local why at
   why=$(tcfixed "$1") || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; return 1; }
   [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
-  { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the main-is-red record could not be locked; nothing changed" >&2; return 1; }
   at=$(clock)
-  rec=$(jq -ce '.reds | arrays' "$MAINRED" 2>/dev/null) \
-    && jq -c --arg c "$1" --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" "$DECIDESEC$DECIDEJQ"'{reds: map(if .card == $c
-      then .decided = ((.decided | strings) // "" | decided($h; $n; $at; $d)) else . end)}' <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" \
-    || { rm -f "$MAINRED.new"; exec {lock}>&-; echo "conveyor: the main-is-red record could not be written; nothing changed" >&2; return 1; }
-  exec {lock}>&-
+  reddecide "$1" "$at" "$2" || return 1
   decidesaid "$1" "$at"
 }
 decidesaid() { echo "conveyor: card $1 keeps the owner's decision of $2: its next card is built and reviewed with it (give a blocked card back with \`conveyor.sh retry $1 --fresh\`)"; } # <card> <time>

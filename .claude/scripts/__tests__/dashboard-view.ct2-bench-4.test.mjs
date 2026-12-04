@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Benchmarks tab's Compare, Live run, Task, Task map and Plan a run (#1177, the owner's approved mockup): each
-// page's sections in the mockup's order with its headings and the fixture's figures, in the mockup's Sample view
-// (BH.study(), 7 arms on 50 tasks; BH.live(), the same arms in a run going) and its "Your data now" view (BH.few(), 2
-// runs of 1 task); Compare's four boxes and verdict as the pickers change; Plan a run's slider, cost and Start; Stop.
-// Shared setup: dashboard-view.helpers.mjs (BH).
+// Control Tower v2's Benchmarks workspace at Compare, Live run, Task, Task map and Plan a run (#1177, the owner's
+// approved mockup): each view's sections in the mockup's order with its headings and the fixture's figures, in the
+// mockup's Sample view (BH.study(), 7 arms on 50 tasks; BH.live(), the same arms in a run going) and its "Your data now"
+// view (BH.few(), 2 runs of 1 task); Compare's four boxes and verdict as the pickers change; Plan a run's slider, cost
+// and Start; Stop. Each view is picked from v2.html's view ribbon. Shared setup: dashboard-view.helpers.mjs (BH) and
+// dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, settle, act, cases, BH, T0, iso } from './dashboard-view.helpers.mjs';
+import { settle, act, cases, BH, T0, iso } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
 const guide = (name) => readFileSync(new URL(`../../../${name.includes('/') ? name : `docs/${name}`}`, import.meta.url), 'utf8').replace(/\*\*/g, '').replace(/\s+/g, ' ');
 const test = cases(import.meta.url);
-const { bp, page, heads, pages, TASKS } = BH;
+const { bp, page, heads, TASKS } = BH;
+const picked = (w) => Array.from(w.document.querySelectorAll('#subribbon [data-sub][aria-selected="true"]'), (b) => b.dataset.sub);
+// The view p (a key of DASH_BENCH_PAGES) picked from the view ribbon.
+const go = (w, p) => $(w, `#sub-${p}`).click();
+// v2.html at Benchmarks.
+const bench = () => v2({ query: '?tab=bench' });
 const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 const q = (w, s) => page(w).querySelector(s);
 const rows = (el) => Array.from(el.querySelectorAll('tbody tr'), (r) => Array.from(r.children, text));
@@ -21,11 +28,12 @@ const box = (w, title) => Array.from(page(w).querySelectorAll('.bench-box')).fin
 const fours = (w) => Array.from(page(w).querySelectorAll('.bench-four'), (b) => [b.lastChild.textContent, Number(b.firstChild.textContent)]);
 const kv = (el) => Array.from(el.querySelectorAll('dt'), (d) => [d.textContent, text(d.nextElementSibling)]);
 const pick = async (w, a, v) => { const s = act(bp(w), a); s.value = v; s.dispatchEvent(new w.Event('change')); await settle(); await settle(); };
+// v2.html at Benchmarks with set served (BH.open), its reads answered; at the view p when given.
 async function opened(set, p) {
-  const w = boot({ tab: 'bench' });
+  const w = bench();
   BH.open(w, set);
   await settle(); await settle();
-  if (p) { BH.go(w, p); await settle(); await settle(); }
+  if (p) { go(w, p); await settle(); await settle(); }
   return w;
 }
 
@@ -41,12 +49,12 @@ test('Compare, Conveyor against Claude alone on 50 tasks: the verdict, the four 
   // The diff reads each side's kept result. For TASKS[26] it read Claude alone resolved, as a run with --again can make
   // the kept result differ from the one the page shows: that reading explains another result, so it is not shown (E4).
   // For TASKS[27] it read the outcomes shown, but of the kept trial, not the --again one shown: not shown either.
-  const w = boot({ tab: 'bench' });
+  const w = bench();
   BH.open(w, set);
   await settle(); await settle();
   w.reply = BH.reply(JSON.stringify({ flipped: [{ task: TASKS[25], a: { resolved: true }, b: { resolved: false }, reading: 'The review caught a missed case, and the fix round handled it.' },
     { task: TASKS[26], a: { resolved: true }, b: { resolved: true }, reading: 'Both resolved it.' }, { task: TASKS[27], a: { resolved: true }, b: { resolved: false }, reading: 'Of the kept trial.' }] }));
-  BH.go(w, 'compare');
+  go(w, 'compare');
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['diff', BH.study().hist.runs[0].cols[0].key, 'solo', '--json']], 'the two arms\' results keys, asked for with no click');
   assert.equal(text(q(w, '.bench-answers')), 'This page answers: Is one arm or version better than another, on the same tasks, and why?');
   assert.deepEqual(heads(w), ['Head to head', 'Where they differ', 'The flipped tasks', 'Cost and time']);
@@ -67,21 +75,21 @@ test('Compare, Conveyor against Claude alone on 50 tasks: the verdict, the four 
   assert.match(text(box(w, 'Where they differ').querySelector('.bench-note')), /is one model call's reading of the facts of both runs, and is labelled as such on the Board\.$/);
   page(w).querySelector(`.bench-flips tr[data-task="${TASKS[25]}"]`).click();
   await settle();
-  assert.equal(pages(w).find(([, c]) => c === 'true')[0], 'Task');
+  assert.deepEqual(picked(w), ['task']);
   assert.equal(text(q(w, '.bench-vk')), `sympy · ${TASKS[25]}`);
 });
 
 // Bug it guards: a click on an arm of the Scoreboard opened Compare for another pair, and the reply of the diff asked for
 // the pair before, arriving later, showed the model's reading for the wrong arm. A reading belongs to its own pair.
 test('Compare: a reading asked for one pair is not shown for the pair a Scoreboard click opens before the reply comes', async () => {
-  const w = boot({ tab: 'bench' }), held = [];
+  const w = bench(), held = [];
   BH.open(w, BH.study());
   await settle(); await settle();
   // Each ask waits for its own answer; this test sends it by hand (held), as a model call takes time.
   w.reply = { ok: true, status: 200, text: () => new Promise((r) => { held.push(r); }) };
-  BH.go(w, 'compare');
+  go(w, 'compare');
   await settle();
-  BH.go(w, 'score');
+  go(w, 'score');
   await settle();
   page(w).querySelector('.bench-leader tr[data-cmp="caveman"]').click();
   await settle();
@@ -97,15 +105,15 @@ test('Compare: a reading asked for one pair is not shown for the pair a Scoreboa
 // page, a pair seen before use what it has), once more for a new pair, and a diff that failed is shown as missing and
 // not asked for again by itself.
 test('Compare: the readings are asked for once for a pair, once more when a picker changes, and not again after a failure', async () => {
-  const w = boot({ tab: 'bench' }), sent = () => w.posts.splice(0).map((p) => p.body.args), reading = () => rows(q(w, '.bench-flips'))[0][3];
+  const w = bench(), sent = () => w.posts.splice(0).map((p) => p.body.args), reading = () => rows(q(w, '.bench-flips'))[0][3];
   BH.open(w, BH.study());
   await settle(); await settle();
   w.reply = BH.reply(JSON.stringify({ flipped: [{ task: TASKS[25], a: { resolved: true }, b: { resolved: false }, reading: 'It read the review.' }] }));
-  BH.go(w, 'compare');
+  go(w, 'compare');
   await settle(); await settle();
   assert.deepEqual(sent().map((a) => a.slice(0, 1)), [['diff']], 'the first draw asks once');
   assert.equal(reading(), 'It read the review.');
-  BH.go(w, 'score'); BH.go(w, 'compare');
+  go(w, 'score'); go(w, 'compare');
   await settle(); await settle();
   assert.deepEqual(sent(), [], 'a second draw of the same pair asks for nothing');
   await pick(w, 'cmp-b', 'arm:caveman');
@@ -116,7 +124,7 @@ test('Compare: the readings are asked for once for a pair, once more when a pick
   await pick(w, 'cmp-b', 'arm:conveyor-codex-claude');
   assert.deepEqual(sent().map((a) => a.slice(0, 1)), [['diff']], 'a new pair asks, and the answer is a failure');
   assert.equal(reading(), 'not kept', 'a reading the model did not give shows as missing');
-  BH.go(w, 'score'); BH.go(w, 'compare');
+  go(w, 'score'); go(w, 'compare');
   await settle(); await settle();
   assert.deepEqual(sent(), [], 'a failed diff is not asked for again on each draw');
   // The engine's answer when the model call fails is not an error: the diff comes with reading: null for each flipped task
@@ -133,7 +141,7 @@ test('Compare: the readings are asked for once for a pair, once more when a pick
   held(flip(null));
   await settle(); await settle();
   assert.equal(reading(), 'not kept', 'a diff that came with no reading shows it as missing');
-  BH.go(w, 'score'); BH.go(w, 'compare');
+  go(w, 'score'); go(w, 'compare');
   await settle(); await settle();
   assert.deepEqual(sent(), [], 'a diff with a null reading is not asked for again on each draw');
   await pick(w, 'cmp-b', 'arm:solo');
@@ -226,7 +234,7 @@ test('Compare, 2 runs of 1 task: nothing can be told yet, and only cost and time
 test('Live run, 7 arms on 50 tasks going: the verdict, the figures, the grid with the working step, the score so far, the events and Stop', async () => {
   const w = await opened(BH.live());
   assert.equal(text(q(w, '.bench-answers')), 'This page answers: What is the run doing now, will it finish in time, and is it on budget?');
-  assert.deepEqual(heads(w), [`${BH.LIVE} · 50 tasks × 7 arms`, 'Tasks by arm', 'Score so far', 'Events']);
+  assert.deepEqual(heads(w), [`${BH.LIVE} · 50 tasks × 7 arms`, 'Tasks by arm', 'Score so far']);
   assert.equal(text(q(w, '.bench-vv')), 'On time and on budget. 73 of 350 task runs done; about 7.6 h left.');
   assert.equal(text(q(w, '.bench-vw')), 'Spent $61.24 of the $293 estimate. The usage guard\'s week left: not kept.');
   assert.deepEqual(stats(w).map((s) => s.slice(0, 2)), [['73/350', 'Task runs done'], ['7.6 h', 'Left, at this pace'], ['$61.24', 'Spent so far'], ['0', 'Not run']]);
@@ -241,7 +249,10 @@ test('Live run, 7 arms on 50 tasks going: the verdict, the figures, the grid wit
   assert.deepEqual(Array.from(box(w, 'Score so far').querySelectorAll('.bench-lrow'), text).slice(0, 2), ['Conveyor v1.9.010 of 10', 'Conveyor, Codex builds v1.9.010 of 10']);
   // The engine's noise of 10 tasks (SWE_NOISED): sqrt(20) = 4.5, rounded up to 5; rounded to 4, a difference of 4 read as shown.
   assert.equal(text(box(w, 'Score so far').querySelector('.bench-note')), '10 tasks: only a difference of 5 or more shows.');
-  assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-tail li'), (li) => text(li).replace(/^\S+ \S+ /, '')),
+  // The events are the mockup's terminal box, Events tail (bench-run.js tail()): a line an event, the newest first. Bug
+  // it catches: a list of up to seven entries under Score so far in place of that terminal.
+  assert.equal(text(q(w, '.bench-tail .term-title')), 'Events tail');
+  assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-tail .t-txt'), (x) => text(x).replace(/^\S+ \S+ · /, '')),
     [`Codex alone · ${LT[10]} · Running agent`, `Claude, then a review · ${LT[10]} · Unresolved`, `Conveyor v1.9.0 · ${LT[10]} · Resolved`], 'the newest event first');
   act(bp(w), 'stop-run').click();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['stop', BH.LIVE]]);
@@ -419,15 +430,16 @@ test('Task map, 2 runs of 1 task: 1 of 500 tasks has results, its square opens i
 test('Plan a run, the study\'s arms: the questions set the tasks and arms, and Before you start shows the cost and the command', async () => {
   const w = await opened(BH.study(), 'plan');
   assert.equal(text(q(w, '.bench-answers')), 'This page answers: Which run answers my question, and what will it cost? Pick the question first. The planner sets the tasks and arms, and shows the cost before you start.');
-  assert.deepEqual(heads(w), ['Arms', 'Tasks', 'Before you start']);
+  assert.deepEqual(heads(w), ['Plan', 'Arms', 'Tasks', 'Before you startUsage guard not kept']);
   assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-q'), (x) => [x.dataset.q, x.getAttribute('aria-pressed')]), [['works', 'false'], ['better', 'true'], ['value', 'false']]);
   assert.deepEqual(rows(q(w, '.bench-planarms')).map((r) => r.slice(1)), [['Conveyor', 'ready', '$1.92', '21', '50'], ['Conveyor, Codex builds', 'ready', '$1.38', '18', '50'], ['Claude, then a review', 'ready', '$0.61', '6', '50'],
     ['Codex alone', 'ready', '$0.44', '5', '50'], ['Claude + Superpowers', 'expired', '$0.93', '9', '50'], ['Claude alone', 'ready', '$0.31', '3', '50'], ['Claude + Caveman', 'changed', '$0.27', '3', '50']]);
   assert.equal(text(q(w, '.bench-pdet')), 'Shows a difference of 10 tasks (20%) or more');
   assert.equal(text(q(w, '.bench-before .bench-hsub')), '2 arms × 50 tasks');
   assert.equal(text(q(w, '.bench-before .bench-callout')), 'Good for arms: a gap of 20% or more shows, and Conveyor against Claude alone was 24 points in the last study. Two Conveyor versions differ by 2 to 40 points: a 40-point gap needs 13 tasks.');
-  assert.deepEqual(kv(q(w, '.bench-before')), [['Cost', '$0.00 at list prices'], ['Machine time', '0 min tasks run one after another'], ['Sessions', '0 usual, 0 at worst'],
-    ['Kept results', '100 task runs reused at no cost'], ['Usage guard', 'not kept'], ['Belt', 'Cards and the run share the machine. Each task\'s container gets 4 CPUs and 8g.']]);
+  assert.deepEqual(stats(w), [['$0.00', 'Estimated cost', 'at list prices'], ['0 min', 'Machine time', 'tasks run one after another'], ['0 usual, 0 at worst', 'Sessions', 'across 2 arms'],
+    ['100', 'Kept results', 'reused at no cost; 0 new task runs']]);
+  assert.equal(text(q(w, '.bench-belt')), 'Belt: Cards and the run share the machine. Each task\'s container gets 4 CPUs and 8g.');
   assert.equal(q(w, '.bench-cmd').textContent, 'conveyor.sh bench swe 50 --arm conveyor --arm solo');
   act(bp(w), 'q-works').click();
   assert.equal(q(w, '.bench-cmd').textContent, 'conveyor.sh bench swe 5 --arm conveyor');
@@ -454,15 +466,16 @@ test('Plan a run: the slider changes the difference it can show and the cost, an
   range.value = '100'; range.dispatchEvent(new w.Event('input'));
   assert.equal(act(bp(w), 'plan-n'), range);
   assert.equal(text(q(w, '.bench-pdet')), 'Shows a difference of 15 tasks (15%) or more');
-  assert.deepEqual(kv(q(w, '.bench-before')).slice(0, 4), [['Cost', '$112 at list prices'], ['Machine time', '20.0 h tasks run one after another'], ['Sessions', '250 usual, 500 at worst'],
-    ['Kept results', '100 task runs reused at no cost']], 'tasks 51 to 100 have no kept result: 50 of each arm cost');
+  assert.deepEqual(stats(w), [['$112', 'Estimated cost', 'at list prices'], ['20.0 h', 'Machine time', 'tasks run one after another'], ['250 usual, 500 at worst', 'Sessions', 'across 2 arms'],
+    ['100', 'Kept results', 'reused at no cost; 100 new task runs']], 'tasks 51 to 100 have no kept result: 50 of each arm cost');
   const shown = q(w, '.bench-cmd').textContent;
   w.reply = BH.reply('conveyor: run r20261109T170000-9 started');
-  act(bp(w), 'start').click();
+  act(bp(w), 'start').click(); act(bp(w), 'start').click();
   const [sent] = w.posts.splice(0);
   assert.deepEqual(sent.body, { action: 'bench', args: ['run', '100', '--arm', 'conveyor', '--arm', 'solo'], repo: 'sample' });
   assert.equal(shown, `conveyor.sh bench swe ${sent.body.args.slice(1).join(' ')}`, 'the command shown is the one sent');
   await settle();
+  go(w, 'plan'); await settle(); // an accepted Start opens Live Run
   // An arm not ready holds Start, and Check the arms first sends its preflight.
   act(bp(w), 'arm-caveman').click();
   assert.equal(act(bp(w), 'start').disabled, true);
@@ -485,15 +498,16 @@ test('Plan a run: no Conveyor version pick and no Run settings fold, and Start s
   const shown = q(w, '.bench-cmd').textContent;
   assert.equal(shown, 'conveyor.sh bench swe 50 --arm conveyor --arm solo');
   w.reply = BH.reply('conveyor: run r20261109T170000-9 started');
-  act(bp(w), 'start').click();
+  act(bp(w), 'start').click(); act(bp(w), 'start').click();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['run', '50', '--arm', 'conveyor', '--arm', 'solo']], 'the default settings: no --engine and no --settings');
   await settle();
+  go(w, 'plan'); await settle(); // an accepted Start opens Live Run
   assert.equal(q(w, '[data-said="start"]'), null, 'the mockup has no receipt under Start when it is accepted');
   assert.equal(q(w, '.bench-why'), null, 'no why-not note under Start');
   // Bug it guards: a Start the build machine refuses before it records a run (the usage guard moved since the page read it)
   // showed nothing; with the receipts gone, a refusal still says why, so a failed Start is not silent.
   w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: the usage guard is reached') };
-  act(bp(w), 'start').click();
+  act(bp(w), 'start').click(); act(bp(w), 'start').click();
   await settle();
   assert.match(text(q(w, '[data-said="start"]')), /Not done: .*usage guard is reached/, 'a refused Start says why');
   act(bp(w), 'arm-caveman').click();
@@ -509,7 +523,8 @@ test('Plan a run, 2 runs of 1 task: the arms with their state and kept results, 
   assert.equal(arms.length, 15);
   assert.deepEqual(arms.slice(0, 5).map((r) => [r[1], r[2], r[5]]), [['conveyor', 'ready', '0 (new engine)'], ['conveyor-codex-claude', 'ready', '0 (new engine)'], ['solo-review', 'ready', '1'], ['solo', 'ready', '1'], ['ponytail', 'expired', '1']]);
   assert.equal(text(q(w, '.bench-before .bench-callout')), 'Good for arms: a gap of 20% or more shows. A 10-point gap needs 200 tasks.');
-  assert.deepEqual(kv(q(w, '.bench-before')).slice(0, 4), [['Cost', '$111 at list prices'], ['Machine time', '19.9 h tasks run one after another'], ['Sessions', '249 usual, 449 at worst'], ['Kept results', '1 task runs reused at no cost']]);
+  assert.deepEqual(stats(w), [['$111', 'Estimated cost', 'at list prices'], ['19.9 h', 'Machine time', 'tasks run one after another'], ['249 usual, 449 at worst', 'Sessions', 'across 2 arms'],
+    ['1', 'Kept results', 'reused at no cost; 99 new task runs']]);
 });
 
 // Bug it guards (#1197, the owner: none of the extras stay): the tab kept buttons, notes and states that the approved
@@ -521,7 +536,7 @@ const NOT_THERE = ['Read the commits', 'Ask for the readings', 'builds with it',
   // #1216: the edge-state sentences, notes and run tools the mockup does not have.
   'its default rules', 'results kept before the grade', 'no Conveyor arm ran', 'No task flipped', 'A flipped task is in the table', 'A group of fewer than 5 cards',
   'The drift watch has not run. Run', 'No run has started yet', 'The card\'s steps are not kept', 'No review is kept', 'No run of the Conveyor arm has this task', 'is not reached', 'reached: no run starts', 'in the last study: a', 'Every arm is told apart', 'These runs:', 'This run:', 'Records its end and removes',
-  // #1224: the edge-state sentences of the 7 pages (each state has its own case in dashboard-view.bench-edges.test.mjs).
+  // #1224: the edge-state sentences of the 7 pages (each state has its own case in dashboard-view.ct2-bench-2.test.mjs).
   'No new ruff finding', 'estimate, from tokens', 'at most each', 'There is no other arm', 'The harness\'s report is kept', 'Too few cards', 'Not read', 'no task both ran', 'too few tasks',
   'ran no task in common', 'Compare needs two arms', 'Plan a run with two arms', 'share no task', 'not of the result shown', 'none to show', 'no reading', 'No estimate to judge',
   'no task done yet', 'no estimate', 'Its process ended with no end recorded', 'The build machine refused', 'Stopping the run', 'No task has a result yet', 'No arm read has',
@@ -531,7 +546,7 @@ const NO_CONTROL = ['[data-act="read-commits"]', '[data-act="cmp-read"]', '[data
 async function noExtras(set) {
   const w = await opened(set);
   for (const p of ['score', 'versions', 'compare', 'run', 'task', 'map', 'plan']) {
-    BH.go(w, p);
+    go(w, p);
     await settle(); await settle();
     NOT_THERE.forEach((t) => assert.ok(!text(page(w)).includes(t), `the ${p} page has no "${t}"`));
     NO_CONTROL.forEach((c) => assert.equal(q(w, c), null, `the ${p} page has no ${c}`));

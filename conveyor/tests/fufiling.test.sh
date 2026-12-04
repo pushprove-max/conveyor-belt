@@ -118,7 +118,7 @@ t_futitlecut() {
   local a='[P2] b.txt:3 mails ' m=someone@example.com w f
   w=$(printf '%*s' $((181 - ${#a})) '' | tr ' ' y); f="$a$w $m about it"
   [ "${f:182:18}" = "${m:0:18}" ] || fail "the fixture's address does not straddle character 200: ${f:182:18}"
-  setup "[$(issue 7 2026-01-01)]"; tune '.privacy.mode = "public"'
+  setup "[$(issue 7 2026-01-01)]"; echo PUBLIC > "$STUB/visibility"
   printf '%s\n' "$f" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/r.review"
   fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[100101]' ] || fail "the follow-up of '$f' was not filed: $(cat "$T/$CASE/run.out")"

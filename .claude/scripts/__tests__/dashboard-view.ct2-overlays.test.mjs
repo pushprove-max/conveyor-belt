@@ -117,13 +117,13 @@ test('v2 page: ⌘K opens the palette, typing finds a view, ↑ ↓ ↵ move and
   type('patterns');
   assert.deepEqual(labels(), ['Tests › Commit Patterns']);
   type('rules ›');
-  assert.deepEqual(labels(), ['Rules › All projects', 'Rules › Rules', 'Rules › Presets', 'Rules › Setup Wizard', 'Rules › Model Prices', 'Rules › Lanes']);
+  assert.deepEqual(labels(), ['Rules › All projects', 'Rules › Rules (7 groups)', 'Rules › Lanes', 'Rules › Presets', 'Rules › Setup Wizard', 'Rules › Model Prices']);
   assert.equal($(w, '#cmdk-count').textContent, '6 matches');
   key(w, 'ArrowUp', input);
-  assert.equal(active(), 'Rules › Lanes', '↑ from the first goes round to the last');
+  assert.equal(active(), 'Rules › Model Prices', '↑ from the first goes round to the last');
   key(w, 'ArrowDown', input);
   key(w, 'ArrowDown', input);
-  assert.equal(active(), 'Rules › Rules');
+  assert.equal(active(), 'Rules › Rules (7 groups)');
   type('nothing like it');
   assert.deepEqual([labels(), list.textContent, $(w, '#cmdk-count').textContent], [[], 'No view, card, rule group or action matches.', '0 matches']);
   key(w, 'Enter', input);
@@ -142,13 +142,14 @@ test('v2 page: ⌘K opens the palette, typing finds a view, ↑ ↓ ↵ move and
   type('rule group: testing');
   list.querySelector('[data-cmd="0"]').click();
   assert.deepEqual([current(w), query(w).get('view'), shows('lint'), shows('lanes')], [['rules'], 'rules', true, false], 'Rules at Testing & checks');
-  // Bugs: ↵ that opens the first match, not the one ↑ marked; Rules › Lanes that opens Rules at its first group, with
-  // the Lanes row hidden.
+  // Bugs: ↵ that opens the first match, not the one ↓ marked; Rules › Lanes that opens Rules at the group picked last,
+  // with the Lanes row hidden.
   $(w, '#btn-cmdk').click();
   type('rules ›');
-  key(w, 'ArrowUp', input);
+  key(w, 'ArrowDown', input);
+  key(w, 'ArrowDown', input);
   key(w, 'Enter', input);
-  assert.deepEqual([current(w), query(w).get('view'), shows('lanes')], [['rules'], 'rules', true], 'Rules › Lanes shows the Lanes row');
+  assert.deepEqual([current(w), query(w).get('view'), shows('lanes'), shows('lint')], [['rules'], 'lanes', true, false], 'Rules › Lanes shows the Lanes row alone');
 });
 
 // Bug it catches: the palette offering a card of a project Scope leaves out.

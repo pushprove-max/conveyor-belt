@@ -298,3 +298,17 @@ t_snapshotbatch() {
     || fail "a push the remote took does not name the cards it carries before their pushed lines, or not its own start ($st): $(jq -c .health.pushing <<<"$out")"
   : > "$d/rows"; wait "$pid" || fail "the second push failed: $(cat "$d/push.out")"
 }
+# Bug it catches: health's push in progress gave only its log's newest line (or last "N/M passed"), so the Board showed
+# one line of a pre-push hook that wrote many. The log has colour codes, a carriage return, blank lines, a line over
+# 300 characters and 25 more lines: tail is the last 20 that are not blank, each cut at 300; an empty log gives [].
+t_pushtail() {
+  setup '[]'; local d=$T/$CASE i long
+  long=$(printf 'x%.0s' {1..400}); mkdir -p "$d"
+  { printf '\033[32mstart\033[0m\r%s\n\n   \n' "$long"; for i in $(seq 0 24); do echo "line $i"; done; echo; } > "$d/push.log"
+  jq -cn --argjson p $$ --arg l "$d/push.log" '{pid: $p, since: "2026-01-01T00:00:00Z", sha: "", log: $l}' > "$ST/pushing"
+  [ "$(loop health | jq -c '.pushing.tail')" = "$(seq 5 24 | jq -Rcs 'split("\n")[:-1] | map("line " + .)')" ] || fail "the push's last 20 lines are not its tail: $(loop health | jq -c .pushing)"
+  printf '\033[32mstart\033[0m\r%s\n\n1/3 passed\n' "$long" > "$d/push.log"
+  [ "$(loop health | jq -c '.pushing.tail | [.[0], (.[1] | length), .[2], length]')" = '["start",300,"1/3 passed",3]' ] || fail "a short log's colour codes stay or its long line is not cut: $(loop health | jq -c .pushing)"
+  : > "$d/push.log"
+  [ "$(loop health | jq -c '.pushing.tail')" = '[]' ] || fail "an empty log gives a tail: $(loop health | jq -c .pushing)"
+}

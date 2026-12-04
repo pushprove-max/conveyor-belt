@@ -174,6 +174,28 @@ class SameLine(unittest.TestCase):
                          [ds.iso(self.T + 600), ds.iso(self.T + 600), [], None], f'after the lines {lines}')
         self.assertEqual(snap['belt'][0]['live'], {'action': 'Bash: npm test'}, f'the live fields were lost after the lines {lines}')
 
+    # Bug it catches (#2863): a lag line said only how far behind the board was, and the host's next build removed the
+    # timeout it recorded, so Health never said why the snapshot was behind. The lag line's snapshotFailed goes on the
+    # board's snapshot, and the next snapshot line, which has none, ends it.
+    def test_a_lag_line_s_snapshotFailed_shows_until_the_next_snapshot_line(self):
+        sf = {'since': ds.iso(self.T), 'error': 'timed out after 120 s'}
+        lag = {'type': 'snapshot', 'lag': 90, 'snapshotFailed': sf}
+        doc = self.take(self.first(), lag)
+        self.assertEqual([doc['records'][0]['snap'].get('snapshotFailed'), [x['repo'] for x in doc['stream']['rebuilding']]],
+                         [sf, ['r']], f'after the line {lag}')
+        doc = self.take(self.first())
+        self.assertNotIn('snapshotFailed', doc['records'][0]['snap'], f'a snapshot line after {lag} kept its snapshotFailed')
+
+    def test_a_lag_line_whose_snapshotFailed_it_cannot_read_is_refused_with_the_line_named(self):
+        ok = {'since': None, 'error': 'timed out after 120 s'}
+        for bad in (None, 'timed out', {}, {'error': 'x'}, dict(ok, more=1), dict(ok, error=''), dict(ok, error=5),
+                    dict(ok, error='a\nb'), dict(ok, error='x' * 300), dict(ok, since='2026-12-01'), dict(ok, since=5)):
+            with self.subTest(bad=bad):
+                ev = {'type': 'snapshot', 'lag': 90, 'snapshotFailed': bad}
+                doc = self.take(self.first(), ev)
+                self.assertIn(f'a lag line it cannot take: {json.dumps(ev, sort_keys=True)[:200]}', doc['stream']['error'], f'after {ev}')
+                self.assertNotIn('snapshotFailed', doc['records'][0]['snap'], f'{ev} put a snapshotFailed on the board')
+
     def test_a_same_line_it_cannot_read_is_refused_with_the_line_named(self):
         for bad in ({'type': 'same'}, {'type': 'same', 'snapshotAt': '2026-12-01'}, {'type': 'same', 'snapshotAt': 5}):
             with self.subTest(bad=bad):

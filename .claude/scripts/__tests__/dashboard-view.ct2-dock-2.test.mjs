@@ -1,25 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
-// The dashboard page's cards: a blocked card, its failed step, sentence and output, a NO-GO review's findings and the
-// failing tests; and what draws the eye: the steps at phone width, numbers that count, a new Needs you item marked once.
-// Shared setup: dashboard-view.helpers.mjs.
+// The cards of Needs you in Control Tower v2's Action Dock (v2.html): a blocked card, its failed step, sentence and
+// output, a NO-GO review's findings and the failing tests; and what draws the eye: the steps at phone width, numbers
+// that count, a new Needs you item marked once. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { css, T0, SEEN, iso, clone, boot, panel, expand, deliver, next, settle, P, STEPS, trackOf, counts, full, cases, outText, openEvery } from './dashboard-view.helpers.mjs';
+import { css, T0, SEEN, iso, clone, deliver, next, settle, P, STEPS, trackOf, counts, full, cases, outText, openEvery } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// The Needs you panel, in the Action Dock on every view; Held & Queued's Board panel, at Queue's view.
+const needs = (w) => shown(w, 'needs');
+const held = (w) => shown(w, 'board');
 // The steps of blocked card c2-13's "Show the time of every step", opened as a reader opens it: Needs you draws them only then.
-const steps13 = (w) => openEvery(w, panel(w, 'needs').querySelector('li[data-key="blocked:c2-13"] details.track-detail')).querySelectorAll('.timeline > li');
+const steps13 = (w) => openEvery(w, needs(w).querySelector('li[data-key="blocked:c2-13"] details.track-detail')).querySelectorAll('.timeline > li');
 
 // Bug: a build, fix or landing that failed took the card off the belt, and the blocked card's row showed
 // neither the step that failed nor how long it ran.
 test('a blocked card shows the step it failed at with its seconds, its track and its reviews', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   const failed = trackOf('++!...', '');
   failed.steps[2].sec = 754; failed.steps[2].n = 1;
   Object.assign(data.panels.needs.data.cards.blocked[0], { reason: 'fix: session failed (exit 124)', track: { ...failed, at: null }, reviews: [{ round: 1, verdict: 'NO-GO', counts: counts(0, 1, 2, 0), sec: 200, fixed: true }] });
   Object.assign(data.panels.needs.data.cards.waiting[0], { track: { ...trackOf('++....', ''), at: null }, reviews: [{ round: 1, verdict: 'GO', counts: counts(0, 0, 0, 0), sec: 60, fixed: false }] });
   deliver(w, data);
-  const row = (key) => panel(w, 'needs').querySelector(`li[data-key="${key}"]`);
+  const row = (key) => needs(w).querySelector(`li[data-key="${key}"]`);
   const blocked = row('blocked:c2-13');
   assert.equal(blocked.querySelector('.stopped').textContent, 'Failed at Fix (step 3 of 6) after 12 min');
   const steps = Array.from(blocked.querySelectorAll('ol.track6 > li.step6'));
@@ -28,10 +33,10 @@ test('a blocked card shows the step it failed at with its seconds, its track and
   assert.equal(steps[2].getAttribute('aria-label'), 'Fix: failed', 'a state is never colour alone');
   assert.equal(steps[2].querySelector('.step-time').textContent, '12 min');
   assert.equal(steps[4].getAttribute('aria-label'), 'Land: to come');
-  // In a panel set small, and at phone width, the steps keep their marks and names and hide their times, drawn
-  // through jsdom's cascade with app.css (a done step's label keeps its time: dashboard-view.cards-track). The sheets
-  // are app.css's one-line rules that name a step's time, mark or name: the whole file costs jsdom far more to parse
-  // and match. jsdom applies no @media rule, so the phone sheet is the rules of the 700px blocks, unwrapped.
+  // At phone width, the steps keep their marks and names and hide their times, drawn through jsdom's cascade with
+  // app.css (a done step's label keeps its time: dashboard-view.cards-track). The sheets are app.css's one-line rules
+  // that name a step's time, mark or name: the whole file costs jsdom far more to parse and match. jsdom applies no
+  // @media rule, so the phone sheet is the rules of the 700px blocks, unwrapped.
   const stepRules = (lines) => lines.filter((l) => /^(?![@\s]).*\.step-(time|mark|name)\b.*\{.*\}$/.test(l)).join('\n');
   const phoneBlocks = Array.from(css.matchAll(/^@media \(max-width: 700px\) \{\n([\s\S]*?)^\}/gm), (m) => m[1]).join('\n');
   const addSheet = (text) => { const s = w.document.createElement('style'); s.textContent = text; w.document.head.append(s); };
@@ -43,11 +48,7 @@ test('a blocked card shows the step it failed at with its seconds, its track and
   const shownTimes = () => timed.filter((s) => shown(s.querySelector('.step-time'))).map((s) => s.querySelector('.step-name').textContent);
   const lost = () => steps.flatMap((s) => ['.step-mark', '.step-name'].filter((p) => !shown(s.querySelector(p))).map((p) => `${s.getAttribute('aria-label')} ${p}`));
   addSheet(stepRules(css.split('\n')));
-  assert.deepEqual(shownTimes(), STEPS.slice(0, 3), 'a panel at its usual size, on a wide window, shows the step times');
-  panel(w, 'needs').dataset.size = 'small';
-  assert.deepEqual(shownTimes(), [], 'a panel set small hides the step times');
-  assert.deepEqual(lost(), [], 'a panel set small keeps every step\'s mark and name');
-  delete panel(w, 'needs').dataset.size;
+  assert.deepEqual(shownTimes(), STEPS.slice(0, 3), 'a wide window shows the step times');
   addSheet(stepRules(phoneBlocks.split('\n').map((l) => l.trim())));
   assert.deepEqual(shownTimes(), [], 'at phone width the step times are hidden');
   assert.deepEqual(lost(), [], 'at phone width every step keeps its mark and name');
@@ -67,7 +68,7 @@ test('a blocked card shows the step it failed at with its seconds, its track and
 // long path on every line, five identical lines run together with the passing ones. The owner reads the sentence
 // first, and the output only when they ask for it.
 test('a blocked card shows its sentence, and its output folded, shortened and closed until asked for', async () => {
-  const w = boot();
+  const w = v2();
   const copied = [];
   Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
   const data = full();
@@ -76,7 +77,7 @@ test('a blocked card shows its sentence, and its output folded, shortened and cl
   const sentence = 'the changed tests failed again after their one fix round (exit 1); nothing landed.';
   Object.assign(data.panels.needs.data.cards.blocked[0], { reason: sentence, tail });
   deliver(w, data);
-  const row = panel(w, 'needs').querySelector('li[data-key="blocked:c2-13"]');
+  const row = needs(w).querySelector('li[data-key="blocked:c2-13"]');
   assert.equal(row.querySelector('.reason').textContent, sentence, 'the sentence alone is the headline');
   const out = row.querySelector('details.output');
   assert.ok(out, 'the output is there, under a toggle');
@@ -101,15 +102,15 @@ test('a blocked card shows its sentence, and its output folded, shortened and cl
   assert.deepEqual(copied, [shown.join('\n')], 'Copy takes the output as shown, as plain text');
   assert.equal(out.querySelector('button.output-copy').textContent, 'Copied');
   // A reason with no output shows its sentence alone: the case 'a new "Needs you" item is marked once'.
-  const pc = boot({ tab: 'control' });
+  const pc = v2({ tab: 'overview' });
   deliver(pc, full());
-  assert.equal(panel(pc, 'board').querySelector('.bcard[data-issue="13"] .output'), null);
+  assert.equal(held(pc).querySelector('.bcard[data-issue="13"] .output'), null);
 });
 
 // Bugs: the card's steps showed only names, so a NO-GO review's findings and the blocked step's output were not
 // there to open; a worktree under a folder with a space was cut at the space ("/tmp/my ./hooks.json").
 test("a card's steps show a NO-GO review's findings and the blocked step's sentence and output; a quoted path with a space is shortened whole", () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   const records = [
     { name: 'review 1 (NO-GO)', state: 'done', sec: 60, output: '[P1] a.sh:1 wrong\n[P2] b.sh:2 slow' },
@@ -137,7 +138,7 @@ test("a card's steps show a NO-GO review's findings and the blocked step's sente
 // exit 1, cleanup warnings and dozens of `ok` case names run together, with the failing test named nowhere. The step
 // names the failing files and cases; the log is under a closed toggle, a line a line.
 test('a failed Tests step names the failing files and cases, and keeps its output under a closed "Show full output"', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   const log = '== tests/a.test.sh\nok alpha\n== conveyor/conveyor.test.sh\nok lane\nFAIL [views]: the snapshot lacks its steps\nconveyor: left 2 stubs running\n'
     + '== tests/b.test.sh\nFAIL [beta]: expected 2, got 3\nok gamma';
@@ -184,7 +185,7 @@ test('a failed Tests step names the failing files and cases, and keeps its outpu
 // Bug this guards (#1616): a card's test step that stopped at its first failure named its failed case, but not the
 // test files it did not run (the record's failures.notRun), so a reader took them as passed.
 test('a failed Tests step that stopped at its first failure names the test files it did not run', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   const records = [{ name: 'tests failed', state: 'failed', sec: 5, why: 'exit 1', output: '== a.test.sh\nFAIL [first]: broken',
     failures: { of: 2, timeout: null, files: [{ file: 'a.test.sh', cases: [{ name: 'first', line: 'FAIL [first]: broken' }] }], notRun: ['b.test.sh'] } }];
@@ -200,7 +201,7 @@ test('a failed Tests step that stopped at its first failure names the test files
 // Bug (R1): the project's checks failing before any test file ran is recorded as {of: 0, files: [{file: <the command>,
 // cases: []}]}; the step history called that command "1 test file failed" in place of the recorded reason.
 test('a Tests step the project\'s checks failed shows its recorded reason, not a failed test file', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   const records = [{ name: 'tests failed', state: 'failed', sec: 3, why: 'the project\'s checks failed; no test file ran', failures: { of: 0, timeout: null, files: [{ file: 'bash .conveyor/test-changed.sh', cases: [] }] } }];
   Object.assign(data.panels.needs.data.cards.blocked[0], { track: { ...trackOf('++!...', ''), at: null, records } });
@@ -213,7 +214,7 @@ test('a Tests step the project\'s checks failed shows its recorded reason, not a
 // Bug: a step's reason was written as plain text, so a split kept whole showed the judge's why (track.jq) with its
 // backticks as written, not as code spans.
 test("a step's reason draws its backticked code as code spans, not as backticks", () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   const why = 'apart: `lib/a.sh` and `lib/b.sh` change apart; no slice is filed, so the change is kept whole.';
   const records = [{ name: 'kept whole: 5 files', state: 'done', sec: 1, why }];
@@ -229,7 +230,7 @@ test("a step's reason draws its backticked code as code spans, not as backticks"
 // folded into one line ×2, losing which host each named; a protocol-relative //host URL likewise became "?path=./log",
 // and a quoted one became "'./log'".
 test("a URL that names the card is not shortened as its worktree, so different URLs stay apart", () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   const records = [{ name: 'stopped', state: 'failed', sec: 5, why: 'the changed tests failed; nothing landed.',
     output: 'https://example.com/cards/c2-13/log\nhttps://other.example.com/cards/c2-13/log\n'
@@ -249,11 +250,12 @@ test("a URL that names the card is not shortened as its worktree, so different U
     'each URL kept whole and on its own line; a worktree path is still ./');
 });
 
+// Bug it catches: a new figure drawn at once, or counted up from zero, so the eye missed the change or read a false
+// value; a count that never ended, or one to a total that is not known.
 test('a number counts from the value shown to the new one', () => {
-  const w = boot();
-  expand(w, 'cost');  // collapsed, Cost is not drawn until it opens
+  const w = v2({ query: '?tab=overview&view=cost' });  // Telemetry's Cost & Judge Replay, the view that shows Cost
   deliver(w, full());
-  const figure = () => panel(w, 'cost').querySelector('[data-figure="today"] .num');
+  const figure = () => shown(w, 'cost').querySelector('[data-figure="today"] .num');
   assert.equal(figure().textContent, '$4.25', 'the first value is shown at once');
   // The frame the first draw asked for is the layout's own round (each panel measured again at its new width), not a
   // count: run, it leaves the value as it is.
@@ -263,7 +265,6 @@ test('a number counts from the value shown to the new one', () => {
   data.panels.cost.data.cards.todayUsd = 6.25;
   next(w, data);
   assert.equal(figure().textContent, '$4.25', 'the count starts from the value shown');
-  // The head line's Today tile counts the same figure in frames of its own.
   w.clock += 130;
   for (const f of w.frames.splice(0)) f();
   const mid = Number(figure().textContent.slice(1));
@@ -277,34 +278,36 @@ test('a number counts from the value shown to the new one', () => {
   assert.equal(figure().textContent, 'not priced', 'an unknown total is said, never counted to');
 });
 
+// Bug it catches: every item marked new on each visit, an item marked again at each snapshot, or a reload that marked
+// again what this browser had shown, so the mark no longer said what had just arrived.
 test('a new "Needs you" item is marked once, in this browser', () => {
-  const w = boot();
+  const w = v2();
   deliver(w, full());
-  assert.equal(panel(w, 'needs').querySelectorAll('.is-new').length, 0, 'what is there on a first visit is not new');
+  assert.equal(needs(w).querySelectorAll('.is-new').length, 0, 'what is there on a first visit is not new');
   // full()'s cards have no track (a record of an older loop) and its blocked card no output: the reason shows alone.
-  assert.equal(panel(w, 'needs').querySelector('.track6, .stopped, .reviews'), null, 'a card with no track shows no steps');
-  const plain = panel(w, 'needs').querySelector('li[data-key="blocked:c2-13"]');
+  assert.equal(needs(w).querySelector('.track6, .stopped, .reviews'), null, 'a card with no track shows no steps');
+  const plain = needs(w).querySelector('li[data-key="blocked:c2-13"]');
   assert.equal(plain.querySelector('.reason').textContent, 'tests failed twice');
   assert.equal(plain.querySelector('.output'), null, 'a reason with no output shows its sentence alone');
   const data = full();
   data.panels.needs.data.cards.blocked.push({ repo: 'sample', card: 'c8-14', issue: 14, title: 'Second break', reason: 'landing conflict twice', since: iso(T0), url: `${P}/14` });
   next(w, data);
-  const fresh = Array.from(panel(w, 'needs').querySelectorAll('.is-new'));
+  const fresh = Array.from(needs(w).querySelectorAll('.is-new'));
   assert.deepEqual(fresh.map((li) => li.dataset.key), ['blocked:c8-14'], 'only the item that just arrived is marked');
   const later = clone(data);
   later.panels.needs.data.decisions.push({ repo: 'bookshop', id: 'q-two', askedAt: '2026-11-09T12:00:00Z', question: 'Another?', options: null, proposedDefault: null, source: 'main' });
   next(w, later);
-  assert.deepEqual(Array.from(panel(w, 'needs').querySelectorAll('.is-new')).map((li) => li.dataset.key), ['decision:bookshop:q-two@2026-11-09T12:00:00Z'], 'the earlier item is marked once, not again');
-  const again = boot({ store: { [SEEN]: w.localStorage.getItem(SEEN) } });
+  assert.deepEqual(Array.from(needs(w).querySelectorAll('.is-new')).map((li) => li.dataset.key), ['decision:bookshop:q-two@2026-11-09T12:00:00Z'], 'the earlier item is marked once, not again');
+  const again = v2({ store: { [SEEN]: w.localStorage.getItem(SEEN) } });
   deliver(again, later);
-  assert.equal(panel(again, 'needs').querySelectorAll('.is-new').length, 0, 'a reload does not mark what this browser has shown');
+  assert.equal(needs(again).querySelectorAll('.is-new').length, 0, 'a reload does not mark what this browser has shown');
 });
 
 // Bug: a card that the Test step blocked after its fix rounds ("the changed tests failed again after their 3 fix
 // rounds") led on the Board and in Needs you with the failed cases or the timeout only ("The tests timed out in
 // a.test.sh"): the owner could not see that the card had used its fix rounds, though the issue comment says it.
 test('a card the Test step blocked after its fix rounds says the round count beside its failed cases or its timeout', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   const ran = (failures) => ({ ...trackOf('+++!..', ''), at: null, records: [{ name: 'tests failed', state: 'failed', sec: 60, failures }] });
   const blocked = data.panels.needs.data.cards.blocked;
@@ -313,7 +316,7 @@ test('a card the Test step blocked after its fix rounds says the round count bes
   blocked.push({ ...clone(blocked[0]), card: 'c8-14', issue: 14, reason: 'the changed tests failed again after their 1 fix round (exit 1); nothing landed.',
     track: ran({ of: 4, timeout: null, files: [{ file: 'b.test.sh', cases: [{ name: 'beta', line: 'FAIL [beta]' }] }] }) });
   deliver(w, data);
-  const said = (card) => panel(w, 'needs').querySelector(`li[data-key="blocked:${card}"] .why-said`).textContent;
+  const said = (card) => needs(w).querySelector(`li[data-key="blocked:${card}"] .why-said`).textContent;
   assert.equal(said('c2-13'), 'The tests timed out in a.test.sh after 3 fix rounds', `a timeout, for the reason: ${blocked[0].reason}`);
   assert.equal(said('c8-14'), '1 test failed after 1 fix round: beta', `a failed case, for the reason: ${blocked[1].reason}`);
 });

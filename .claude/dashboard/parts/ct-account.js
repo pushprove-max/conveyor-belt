@@ -37,7 +37,20 @@
   }
   // A device given no label (the server then labels it "device"). account.js reads it here too.
   const unnamed = (d) => !d.label || String(d.label).toLowerCase() === 'device';
-  const rules = { nameOk, tabsOf, tabOf, guardOf, unnamed };
+  // A write's body (POST /me, POST /users) with as: the user the page shows, GET /me's user and created. The server
+  // refuses it when another user is logged in now (a log out and a new login in another tab sends that login's
+  // cookie), so no answer for that user (a setup's secret, recovery codes, a setup link) is shown under this one.
+  // account.js sends it too. With no account read, the body as it is.
+  const sentFor = (me, body) => (me && typeof me === 'object' && typeof me.user === 'string'
+    ? { ...body, as: { user: me.user, created: typeof me.created === 'string' ? me.created : null } } : body);
+  // The address of the setup's QR (GET /me/qr), naming the user shown as sentFor does (no created when it is null), so
+  // the server refuses the QR of another login's setup; t is a new image each time. account.js asks it so too.
+  const qrSrc = (me, t) => {
+    const as = sentFor(me, {}).as, q = new URLSearchParams(as ? { user: as.user, ...(as.created === null ? {} : { created: as.created }) } : {});
+    q.set('t', String(t));
+    return `me/qr?${q}`;
+  };
+  const rules = { nameOk, tabsOf, tabOf, guardOf, unnamed, sentFor, qrSrc };
   window.CT_ACCOUNT = { rules };
   const DA = window.DASH_APP;
   if (!DA || typeof document === 'undefined') return;
@@ -47,9 +60,11 @@
   let app = null, OV = null;
   // What the dialog shows: me (GET /me), list (GET /users, an admin's), tab, err (why the account could not be read),
   // wiz (an authenticator setup under way: {el}, kept over each read), armed (the first click that turned No login on
-  // this device off) and links (the setup links given this visit, by user: each is the only copy. No prototype: a user
-  // may be named __proto__) and fresh (the user whose link was given last: it shows under Add user too).
-  const st = { me: null, list: null, tab: null, err: '', wiz: null, armed: false, links: Object.create(null), fresh: null };
+  // this device off) and links (the setup links given this visit, by user, each {url, exp}: the only copy, and when it
+  // ends, as the server gave it. No prototype: a user may be named __proto__), fresh (the user whose link was given
+  // last: it shows under Add user too), opened (a count of the dialog's openings: a read started before the last one is
+  // dropped) and read (/me has answered since the dialog opened).
+  const st = { me: null, list: null, tab: null, err: '', wiz: null, armed: false, links: Object.create(null), fresh: null, opened: 0, read: false };
   const h = (tag, cls, text) => app.h(tag, cls, text);
   const say = (el, text) => { DA.text.fill(el, String(text), null, new Set(), 'notes'); return el; };
   const at = (t) => (t ? app.when(t) : 'never');
@@ -85,7 +100,8 @@
   // A device's name: its label, or "device" when it was given none (rules.unnamed); in a sentence its hex id follows,
   // which no other device of the user has.
   const devName = (d) => (unnamed(d) ? 'device' : String(d.label));
-  const devSaid = (d) => `${devName(d)} (${d.id})`;
+  // A device as a Revoke says it: its id alone when unnamed (never "the device device"), else "<label> (<id>)".
+  const devSaid = (d) => (unnamed(d) ? String(d.id) : `${d.label} (${d.id})`);
   const listOf = (a) => (Array.isArray(a) ? a : []);
 
   // ---- the server ----
@@ -93,32 +109,48 @@
     return window.fetch(path).then(app.goLogin)
       .then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(new Error(t.trim() || `the server answered ${r.status}`)))));
   }
-  // A write: {ok, data, text}, the server's answer.
+  // A write: {ok, data, text}, the server's answer. A write to the account names the user shown (rules.sentFor).
   function send(path, body) {
-    return app.post(path, body)
+    return app.post(path, path === 'logout' ? body : sentFor(st.me, body))
       .then((r) => (/json/.test(r.headers.get('Content-Type') || '') ? r.json().then((d) => ({ ok: r.ok, data: d, text: '' })) : r.text().then((t) => ({ ok: r.ok, data: null, text: t.trim() }))))
       .catch(() => ({ ok: false, data: null, text: 'the server did not answer' }));
   }
+  // Who an answer of GET /me is: its name and when its account was made. A user removed and made again under the same
+  // name is another user (another created).
+  const whoOf = (me) => (me && typeof me === 'object' ? JSON.stringify([me.user, me.created]) : '');
   // Reads the account (and an admin's users) again and draws the dialog. A member's /users is never asked. A read that
-  // gives another user (a log out and a new login in another tab) drops the last user's setup under way (its secret,
-  // its recovery codes) and the setup links they were given.
+  // gives another user (a log out and a new login in another tab, or a new account with the last one's name) drops the
+  // last user's setup under way (its secret, its recovery codes) and the setup links they were given. A read started
+  // before the dialog last opened changes nothing: it can answer for the user logged in before, after another user has
+  // opened the dialog.
   function load() {
+    const opened = st.opened, now = () => opened === st.opened;
     return read('me').then((me) => (me && me.role === 'admin' ? read('users').then((list) => [me, list]) : [me, null]))
       .then(([me, list]) => {
-        if (st.me && (!me || me.user !== st.me.user)) Object.assign(st, { wiz: null, links: Object.create(null), fresh: null });
-        st.me = me; st.list = list; st.err = '';
-      }, (e) => { st.err = e.message; })
-      .then(draw);
+        if (!now()) return;
+        if (st.me && whoOf(me) !== whoOf(st.me)) Object.assign(st, { wiz: null, links: Object.create(null), fresh: null });
+        st.me = me; st.list = list; st.err = ''; st.read = true;
+      }, (e) => { if (now()) st.err = e.message; })
+      .then(() => { if (now()) draw(); });
+  }
+  // A write's answer for the user it was sent for: false once a read gives another user (a log out and another login
+  // while it was on its way), so a late answer puts no secret, recovery code or setup link before the next user. A write
+  // sent from a tab that still shows the last user, with the new login's cookie, the server refuses (rules.sentFor).
+  function sentAs() {
+    const who = whoOf(st.me);
+    return () => who === whoOf(st.me);
   }
   // A change to a user (POST /users); done(data): what it did. Whether it was done.
   function act(body, done) {
+    const mine = sentAs();
     return send('users', body).then((r) => {
+      if (!mine()) return false;
       if (!r.ok) { OV.toast(`Not done: ${r.text || 'refused'}`, 'bad'); return false; }
       OV.toast(done(r.data));
       // Your own reset ended your sessions: a read goes to /login and loses the only copy of your setup link. Your row is
-      // marked as the server now has it, with no password, so the link shows.
+      // marked as the server now has it, with no password and this link live, so the link shows.
       if (body.action === 'reset' && st.list && body.user === st.list.me) {
-        listOf(st.list.users).forEach((u) => { if (u && u.user === body.user) u.password = false; });
+        listOf(st.list.users).forEach((u) => { if (u && u.user === body.user) Object.assign(u, { password: false, setupExpires: r.data && r.data.expires }); });
         draw();
       } else load();
       return true;
@@ -137,7 +169,7 @@
   }
   function content() {
     if (st.err) return [say(h('p', 'warn-note'), `The account could not be read: ${st.err}`)];
-    if (!st.me) return [h('p', 'ct-muted', 'Reading the account…')];
+    if (!st.me || !st.read) return [h('p', 'ct-muted', 'Reading the account…')];
     st.tab = tabOf(st.me, st.tab);
     return [tabBar(), { me: paneMe, users: paneUsers, nologin: paneNoLogin }[st.tab]()];
   }
@@ -207,7 +239,7 @@
     const head = h('div', 'ct-between'), words = h('div'), acts = h('div', 'ct-row-wrap');
     words.append(h('h3', 'acc-card-title', 'Authenticator codes (MFA)'), h('p', 'ct-muted', 'TOTP 6-digit codes plus 10 one-time recovery codes.'));
     if (me.mfa) {
-      acts.append(twice('Re-enroll authenticator', 'Re-enroll your authenticator', 'final', 'Click again: your codes stop, then a new setup starts', reenroll),
+      acts.append(twice('Re-enroll authenticator', 'Re-enroll your authenticator', 'final', 'Click again: start a new setup; your codes work until it is verified', mfaStart),
         twice('Turn off authenticator codes', 'Turn off your authenticator codes', 'final', 'Click again: turn off your authenticator codes', mfaOff));
     } else if (!st.wiz) acts.append(btn('Set up authenticator', 'btn-xs', mfaStart));
     head.append(words, acts);
@@ -220,27 +252,25 @@
       load();
     });
   }
-  // A new authenticator: the server starts no setup while the codes are on (mfa-setup is refused), so the codes go off
-  // first, then the setup starts as Set up authenticator starts it.
-  function reenroll() {
-    send('me', { action: 'mfa-off' }).then((r) => {
-      if (!r.ok) { OV.toast(`Authenticator codes not changed: ${r.text || 'refused'}`, 'bad'); return null; }
-      return load().then(mfaStart);
-    });
-  }
+  // Set up authenticator, and Re-enroll authenticator with the codes on: the server keeps the codes in use until mfa-on
+  // verifies the new secret, so Cancel leaves them as they were.
   function mfaStart() {
+    const mine = sentAs();
     return send('me', { action: 'mfa-setup' }).then((r) => {
+      if (!mine()) return;
       if (!r.ok || !r.data || typeof r.data.secret !== 'string') { OV.toast(`Authenticator codes not set up: ${r.text || 'no key came back'}`, 'bad'); return; }
       st.wiz = { el: qrStep(r.data.secret) };
       draw();
-      byId('acc-mfa-code').focus();
+      // Not drawn while the dialog, opened again, waits for /me.
+      const f = byId('acc-mfa-code');
+      if (f) f.focus();
     });
   }
   // Step 1: the QR of the new secret (GET /me/qr, an image of this host) and the secret as text; one code from the app
   // turns the codes on.
   function qrStep(secret) {
     const box = h('div', 'acc-wiz'), qr = h('img', 'mfa-qr'), col = h('div', 'acc-wiz-col'), key = h('div', 'ct-row-wrap');
-    qr.src = `me/qr?t=${Date.now()}`; qr.alt = 'QR code for your authenticator app'; qr.width = 126; qr.height = 126;
+    qr.src = qrSrc(st.me, Date.now()); qr.alt = 'QR code for your authenticator app'; qr.width = 126; qr.height = 126;
     key.append(h('code', 'mfa-key', secret.replace(/(.{4})/g, '$1 ').trim()), app.rawButton(secret, 'Copy key', 'btn-xs'));
     const form = h('form', 'ct-row-wrap'), code = field('acc-mfa-code', 'text', 'one-time-code', '000000');
     code.classList.add('ct-mono', 'acc-code'); code.inputMode = 'numeric'; code.maxLength = 6;
@@ -256,7 +286,9 @@
   function mfaOn(code) {
     const v = code.value.replace(/\s+/g, '');
     if (!/^\d{6}$/.test(v)) { OV.toast('Enter the 6-digit code from your app.', 'bad'); code.focus(); return; }
+    const mine = sentAs();
     send('me', { action: 'mfa-on', code: v }).then((r) => {
+      if (!mine()) return;
       if (!r.ok || !r.data || !Array.isArray(r.data.recovery)) {
         OV.toast(`Authenticator codes not turned on: ${r.text || 'no recovery codes came back'}`, 'bad');
         code.value = ''; code.focus();
@@ -327,8 +359,8 @@
   function freshBox(who) {
     const box = h('div', 'acc-verdict ok acc-fresh'), words = h('div', 'acc-grow'), title = h('strong', null, '24-hour one-time setup link for ');
     title.append(h('code', null, who));
-    words.append(title, h('div', 'ct-mono setup-link-url', st.links[who]));
-    const copy = app.rawButton(st.links[who], 'Copy', 'btn-xs');
+    words.append(title, h('div', 'ct-mono setup-link-url', st.links[who].url));
+    const copy = app.rawButton(st.links[who].url, 'Copy', 'btn-xs');
     copy.setAttribute('aria-label', `Copy the setup link for ${who}`);
     const dismiss = btn('Dismiss', 'btn-xs btn-quiet', () => { st.fresh = null; draw(); });
     dismiss.setAttribute('aria-label', `Dismiss the new setup link for ${who}: it stays under their name`);
@@ -337,10 +369,11 @@
     box.append(row);
     return box;
   }
-  // A setup link given this visit that is still good: its user is still listed and has set no password with it yet.
+  // A setup link given this visit that is still good: the server lists it as its user's live link (setupExpires, the
+  // expires its add or reset gave). One used, or replaced by another admin's reset, has another or none.
   function linkFor(who) {
-    const u = listOf(st.list && st.list.users).find((x) => x && x.user === who);
-    return u && !u.password ? st.links[who] || null : null;
+    const u = listOf(st.list && st.list.users).find((x) => x && x.user === who), l = st.links[who];
+    return u && l && typeof l.exp === 'number' && u.setupExpires === l.exp ? l.url : null;
   }
   function addUser(name, role) {
     const who = name.value.trim();
@@ -348,7 +381,7 @@
     act({ action: 'add', user: who, role: role.value }, linkMade(who));
   }
   const linkMade = (who) => (d) => {
-    if (d && typeof d.link === 'string') { st.links[who] = `${window.location.origin}${d.link}`; st.fresh = who; }
+    if (d && typeof d.link === 'string') { st.links[who] = { url: `${window.location.origin}${d.link}`, exp: d.expires }; st.fresh = who; }
     return `The setup link for ${who} is under Add user and under their name.`;
   };
   function userCard(u, users) {
@@ -386,8 +419,9 @@
       const one = h('span', 'acc-dev'), said = devSaid(d);
       one.append(say(h('span'), devName(d)), h('code', 'ct-mono ct-muted', d.id));
       if (d.current) one.append(app.chip('This device', 'info'));
-      one.append(twice('Revoke', `Revoke the device ${said} of ${u.user}`, 'final', `Click again: revoke the device ${said} of ${u.user}`,
-        () => act({ action: 'revoke', user: u.user, device: d.id }, () => `The device ${said} of ${u.user} is revoked.`)));
+      // Its confirmation and success message are drawn by text.fill: a name in backticks shows as code.
+      one.append(twice('Revoke', `Revoke the device ${said} of ${u.user}`, 'final', say(h('span'), `Click again: revoke the device ${said} of ${u.user}`),
+        () => act({ action: 'revoke', user: u.user, device: d.id }, () => say(h('span'), `The device ${said} of ${u.user} is revoked.`))));
       row.append(one);
     });
     box.append(h('span', 'ct-muted acc-when', 'Trusted devices:'), row);
@@ -396,8 +430,8 @@
   // A setup link given this visit, under its user, with Copy, until it is dismissed (it is not shown again) or used.
   function linkBox(who) {
     const box = h('div', 'finding-sub proof acc-link'), words = h('span', 'acc-grow');
-    words.append(h('strong', null, '24h setup link: '), h('code', 'setup-link-url', st.links[who]));
-    const copy = app.rawButton(st.links[who], 'Copy', 'btn-xs');
+    words.append(h('strong', null, '24h setup link: '), h('code', 'setup-link-url', st.links[who].url));
+    const copy = app.rawButton(st.links[who].url, 'Copy', 'btn-xs');
     copy.setAttribute('aria-label', `Copy the setup link for ${who}`);
     const dismiss = btn('Dismiss', 'btn-xs btn-quiet', () => { delete st.links[who]; draw(); });
     dismiss.setAttribute('aria-label', `Dismiss the setup link for ${who}: it is not shown again`);
@@ -439,9 +473,10 @@
   }
 
   // ---- open ----
-  // The dialog, read again each time it opens; from: the control pressed (where Esc gives the focus back).
+  // The dialog, read again each time it opens; from: the control pressed (where Esc gives the focus back). Nothing of the
+  // last read shows until /me says who is logged in now: it can be another user, not to be shown the last one's codes.
   function open(from = null) {
-    st.tab = null; st.armed = false;
+    st.tab = null; st.armed = false; st.read = false; st.opened += 1;
     draw();
     OV.dialog(byId('account'), 'modal', null, from);
     return load();

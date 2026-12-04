@@ -62,6 +62,8 @@ case "$1 $2" in
       <<<"$(cat "$G/issues" 2>/dev/null || echo '[]')" ;;
   "issue create") # each issue filed, its arguments as a JSON list a line in $G/filed, numbered from 101
     printf '%s\0' "${@:3}" | jq -cRs 'split("\u0000")[:-1]' >> "$G/filed" && echo "https://github.com/example/sample/issues/$((100 + $(wc -l < "$G/filed")))" ;;
+  "repo view") # the repository's visibility (privmode()): $G/visibility, else PUBLIC; any other question fails, as before
+    [[ $* == *' --json visibility'* ]] && echo "{\"visibility\": \"$(cat "$G/visibility" 2>/dev/null || echo PUBLIC)\"}" ;;
   *) exit 1 ;;
 esac
 EOF

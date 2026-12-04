@@ -46,7 +46,7 @@ gs_scratch() { # <path>: a directory strictly inside ${TMPDIR:-/tmp}/conveyor/, 
   return 1
 }
 
-# The strip below walks the command a character at a time (~1 s per 10 KB);
+# The strip below walks the command's unquoted text a character at a time;
 # a command naming no git call, or none of the screened subcommands, cannot
 # match, so skip it. Quote and backslash characters are dropped first, so
 # `pu''sh` cannot slip past. Every subcommand a check below reads is admitted

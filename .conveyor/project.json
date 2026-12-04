@@ -90,6 +90,9 @@
       },
       "conveyor/tests/willcheck.test.sh": {
         "noCache": true
+      },
+      ".claude/hooks/__tests__/bash-guardrails-longcmd.test.sh": {
+        "noCache": true
       }
     },
     "cardFiles": 5

@@ -73,3 +73,17 @@ u_fdisdarwin() {
   grep -qx -- '-c %d %i -- -' "$d/stat.log" || fail "on macOS the descriptor was not read on stdin: $(cat "$d/stat.log" 2>&1)"
   ! grep -q /dev/fd "$d/stat.log" || fail "on macOS the descriptor was read through /dev/fd: $(cat "$d/stat.log")"
 }
+
+# Bug (#2864): p_fdis sent stderr to /dev/null before it read the descriptor, so descriptor 2 was always read as
+# /dev/null, and qsay (lib/views.sh) took a stderr written to a file for /dev/null. Stderr is read as the file it is
+# open on, and a closed descriptor is read as no file with no line said.
+u_fdisstderr() {
+  local d c
+  d=$(mktemp -d) || fail "no folder"; trap 'rm -rf "$d"' EXIT
+  : > "$d/err" && exec {c}<"$d/err" && exec {c}<&- || fail "the fixture could not be made"
+  (p_fdis 2 "$d/err") 2>>"$d/err" || fail "a stderr written to err is not read as err"
+  ! (p_fdis 2 /dev/null) 2>>"$d/err" || fail "a stderr written to err is read as /dev/null"
+  (p_fdis 2 /dev/null) 2>/dev/null || fail "a stderr of /dev/null is not read as /dev/null"
+  ! (p_fdis "$c" "$d/err") 2>>"$d/err" || fail "a closed descriptor is read as err"
+  [ ! -s "$d/err" ] || fail "p_fdis said lines on stderr: $(cat "$d/err")"
+}

@@ -21,7 +21,7 @@ t_privacy() {
   setup "[$(issue 7 2026-01-01)]"; S=$ST; printf '%s\nUSER-VISIBLE: no\nVERDICT: NO-GO\n' "$f" > "$STUB/review.1"
   echo '[ "$(wc -l < "$STUB/reviews")" -lt 2 ] || exit 3' > "$STUB/review-cmd"
   mkdir -p "$XDG_CONFIG_HOME/conveyor"; echo 'case:Zed' > "$STUB/terms"; jq -n --arg t "$STUB/terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json"
-  tune '.privacy.mode = "public"'
+  echo PUBLIC > "$STUB/visibility"
   # loop: only a card run blocks with its last review's findings in the comment that the privacy check holds
   loop run >/dev/null 2>&1
   [ ! -e "$STUB/comments" ] && [ ! -e "$STUB/filed" ] || fail "a public repo's issue got the home path: $(cat "$STUB/comments" "$STUB/filed" 2>&1)"
@@ -31,14 +31,14 @@ t_privacy() {
     && ! grep -q "$T" "$S/privacy"/* || fail "the held comment is not kept locally, or names an absolute path: $(ls "$S/privacy"; cat "$S/privacy"/*)"
 }
 
-# The checks of gh-write itself, a public pack's, with no run of the loop: each part is a case of its own (privwrite,
-# privfiles, privjson), so they run side by side. privsetup: a public pack with its terms file (in the host file
+# The checks of gh-write itself, a public repository's, with no run of the loop: each part is a case of its own (privwrite,
+# privfiles, privjson), so they run side by side. privsetup: a public repository with its terms file (in the host file
 # unless "none" is given), the case's home path in H and body files holding it.
 privsetup() {
   H=/home; export XDG_CONFIG_HOME=$T/$CASE/config # the home path is put together here, as AT is, so this file holds none itself
   setup "[$(issue 7 2026-01-01)]"; mkdir -p "$XDG_CONFIG_HOME/conveyor"; echo 'case:Zed' > "$STUB/terms"
   [ "${1:-}" = none ] || jq -n --arg t "$STUB/terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json"
-  tune '.privacy.mode = "public"'; printf 'reads %s\n' "$H/user/notes.txt" > "$T/$CASE/body"
+  echo PUBLIC > "$STUB/visibility"; printf 'reads %s\n' "$H/user/notes.txt" > "$T/$CASE/body"
   # api's --input is JSON, checked as GitHub decodes it: an escaped path is still a home path.
   printf '%s' '{"body":"reads \/home\/user\/notes.txt"}' > "$T/$CASE/body.json"
 }
@@ -145,11 +145,11 @@ t_privterms() {
   done
 }
 
-# privkeep: a public pack that lands as pr, with a terms file of a comment, a blank line, a term, a term of regex
+# privkeep: a public repository that lands as pr, with a terms file of a comment, a blank line, a term, a term of regex
 # characters and a case-sensitive term in the host file; card 1 landed (la_land, landas.test.sh). privbuild <fields>:
 # card 1's build line, written by record() as dwchecked() (lib/donewhen.sh) writes a session's reply; prints it as kept.
 privkeep() {
-  setup "[$(issue 1 2026-01-01)]"; la_prstub; tune '.push.landAs = "pr" | .privacy.mode = "public"'
+  setup "[$(issue 1 2026-01-01)]"; la_prstub; tune '.push.landAs = "pr"'; echo PUBLIC > "$STUB/visibility"
   export XDG_CONFIG_HOME=$T/$CASE/config; mkdir -p "$XDG_CONFIG_HOME/conveyor"
   printf '# hosts\n\nbuildbox\nv1.2+\ncase:Zed\n' > "$STUB/terms"; jq -n --arg t "$STUB/terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json"
   la_land 1
@@ -203,16 +203,28 @@ t_privkeptnone() {
   [ "$(privbuild "$x" | jq -c '{doneWhen, doneLines, doneWhenItems, reason}')" = "$(jq -c . <<<"$x")" ] || fail "a reply with no term was not kept as written: $(privbuild "$x")"
 }
 
-# A private pack (the test pack's mode): the finding t_privacy holds is posted and filed, with a warning that names no
-# matched text.
+# A private repository (the gh stub's visibility when a case sets none): the finding t_privacy holds is posted and
+# filed. Bug (#2814): the gh write logged a privacy warning there too, though the check is for public text alone.
 t_privprivate() {
   local H=/home; local f="[P2] a.txt:1 reads $H/user/notes.txt" # the home path is put together here, as AT is
   setup "[$(issue 7 2026-01-01)]"; for i in 1 2 3; do printf '%s\nUSER-VISIBLE: no\nVERDICT: NO-GO\n' "$(moved "${i/3/}" "$f")" > "$STUB/review.$i"; done
-  [ "$(bash "$SRC/lib/pack.sh" get privacy.mode "$R/.conveyor/project.json")" = private ] || fail "the test pack is not in private mode"
+  [ ! -e "$STUB/visibility" ] || fail "the case's repository is not the gh stub's default, private"
   # loop: only a whole card files its review's findings as follow-ups when its loop ends, the warning in its output
   out=$(loop run 2>&1) || fail "run exited non-zero: $out"
   grep -q "reads $H/user/notes.txt" "$STUB/filed" && [ "$(st 'select(.step == "landed") | .issue')" = 7 ] || fail "a private repo's follow-up was not filed: $(cat "$STUB/filed" 2>&1)"
-  grep -q 'privacy warning .*line [0-9]*: home path' <<<"$out" && ! grep -q 'privacy warning.*notes\.txt' <<<"$out" || fail "no privacy warning, or it names the match: $out"
+  ! grep -q 'privacy' <<<"$out" || fail "a gh write in a private repository logged a privacy line: $out"
+}
+# Bug (#2814): cliwords() left out each line the privacy check hits in a private repository too, whose words are not
+# published. The credential mask stays in every repository; in a public one the address's line is still left out.
+t_privcliwords() {
+  setup '[]'; printf 'Authorization: Bearer %s\ncontact: ops%scorp-mail.test\n' "$(printf 'Ab9x%.0s' {1..10})" "$AT" > "$T/$CASE/err"
+  [ ! -e "$STUB/visibility" ] || fail "the case's repository is not the gh stub's default, private"
+  fx_in 'cliwords "$(cat "$T/$CASE/err")"; echo ---; echo PUBLIC > "$STUB/visibility"; rm -f "$PRIVVIS"; cliwords "$(cat "$T/$CASE/err")"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "Authorization: Bearer [left out]
+contact: ops${AT}corp-mail.test
+---
+Authorization: Bearer [left out]
+[a line left out: email]" ] || fail "cliwords on a bearer token and an address, private then public, did not mask the token in both and the address in public alone (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # The privacy check (P4): every generic pattern and a term is found by file and line and named, never printed; a
@@ -269,7 +281,7 @@ t_privswebench() {
   local c=$SRC/privacy/check.sh d=$T/$CASE k; mkdir -p "$d"; k="sk-$(printf 'a%.0s' $(seq 24))"
   printf '%s\n' "act(bp(w), 'task-django__django-15347')" 'astropy__astropy-12907' "$k" "KEY=$k" "\"$k\"" > "$d/f"
   [ "$("$c" "$d/f")" = "$(printf '%s\n' "$d/f:3: token" "$d/f:4: token" "$d/f:5: token")" ] || fail "task IDs and keys: $("$c" "$d/f")"
-  "$c" "$SRC/../.claude/scripts/__tests__/dashboard-view.bench-pages.test.mjs" || fail "the Benchmarks tab test is a hit"
+  "$c" "$SRC/../.claude/scripts/__tests__/dashboard-view.ct2-bench-4.test.mjs" || fail "the Benchmarks tab test is a hit"
 }
 
 # Bug: the release was refused on docs that name git${AT}github.com, a git SSH address, not a person's email. A git SSH
@@ -330,7 +342,7 @@ t_privnulhome() {
     || fail "check of a file with a home path followed by a NUL: hits: $out, stderr: $(cat "$f.err")"
 }
 
-# Bug (#1502): with privacy.mode public and a terms file the host file names but cannot be read, cardsubject() (the body
+# Bug (#1502): in a public repository with a terms file the host file names but cannot be read, cardsubject() (the body
 # of a card with no GitHub issue, in its commit message) ran the check with no terms and returned the body with a
 # private term in it. It now fails and prints nothing. (t_privterms holds the same for privmask().)
 t_privsubjectterms() {
@@ -411,7 +423,7 @@ t_ghwrite() {
 # D2: a body with no hit (an address at example.com, which the check passes over) is posted unchanged, line for line.
 t_privprleft() {
   local sha body out want
-  setup "[$(issue 1 2026-01-01)]"; la_prstub; tune '.push.landAs = "pr" | .privacy.mode = "public"'
+  setup "[$(issue 1 2026-01-01)]"; la_prstub; tune '.push.landAs = "pr"'; echo PUBLIC > "$STUB/visibility"
   la_land 1
   la_rec eval "l=\$(line c1 1 build ok '{\"doneWhen\":{\"items\":2,\"met\":2,\"failed\":[]},\"doneLines\":[\"D1 met: mail to x${AT}example.com\",\"D2 met: f1.txt holds 1\"]}') && locked append \"\$l\"" \
     || fail "card 1's clean build line could not be written"
@@ -442,10 +454,10 @@ t_privprleft() {
 
 # Bug (#2591): the filter of the landing pull request's text (prtext()) changed the title or the fixed line, or did
 # not read a hit as gh_write does (an address written with a JSON escape for its at sign, which GitHub decodes); a
-# flagged card title must keep its issue number with "(no title)"; a private pack's text is posted whole.
+# flagged card title must keep its issue number with "(no title)"; a private repository's text is posted whole.
 t_privprtext() {
   local got want hit esc
-  setup "[$(issue 1 2026-01-01)]"; tune '.privacy.mode = "public"'
+  setup "[$(issue 1 2026-01-01)]"; echo PUBLIC > "$STUB/visibility"
   # The escape is made here, so this file holds no backslash escape of an address.
   esc=$(jq -rn '[92] | implode')u0040
   hit=$(printf '%s\n' "Conveyor: 1 card landed on main a${AT}github.com" 'Conveyor lands these cards on main.' '' "## #3 mail b${AT}github.com" \
@@ -454,6 +466,62 @@ t_privprtext() {
   want=$(printf '%s\n' "Conveyor: 1 card landed on main a${AT}github.com" 'Conveyor lands these cards on main.' '' '## #3 (no title)' \
     '  - (left out: the privacy check flags this line)' '  - `t/a.test.sh`: one')
   got=$(la_eng prtext "$hit" 2>&1) && [ "$got" = "$want" ] || fail "the flagged lines were not left out as asked: $got"
-  tune '.privacy.mode = "private"'
-  got=$(la_eng prtext "$hit" 2>&1) && [ "$got" = "$hit" ] || fail "a private pack's text was changed: $got"
+  echo PRIVATE > "$STUB/visibility"; rm -f "$ST/privacy-visibility.json" # the public read above is kept for an hour
+  got=$(la_eng prtext "$hit" 2>&1) && [ "$got" = "$hit" ] || fail "a private repository's text was changed: $got"
+}
+
+# Bug it catches: the privacy check ran on the pack's privacy.mode, a value set by hand that no one compared with
+# GitHub, so a private repository's text was held or masked and a public one's could be posted. privmode() prints the
+# repository's visibility on GitHub, kept in privacy-visibility.json for an hour: a kept row is used with no gh call,
+# one of another repository is not used, an older one is read again; when gh fails, a kept row of any age is used, and
+# with none (or a kept file that does not read) it prints public and logs one line that says why.
+t_privmode() {
+  local f r now old got
+  setup '[]'; f=$ST/privacy-visibility.json
+  now=$(jq -nr 'now | floor | todate'); old=$(jq -nr 'now - 3700 | floor | todate')
+  r=$(la_eng privrepo) && [ -n "$r" ] || fail "privrepo named no repository: $r"
+  pm() { rm -f "$STUB/visibility-asked"; got=$(la_eng privmode 2>"$T/$CASE/err") || fail "privmode failed: $got $(cat "$T/$CASE/err")"; }
+  row() { jq -cn --arg r "$1" --arg v "$2" --arg a "$3" '{repo: $r, visibility: $v, at: $a}' > "$f"; }
+  # A kept row of this repository, under an hour old: used, and GitHub (which says the other) is not asked.
+  row "$r" private "$now"; echo PUBLIC > "$STUB/visibility"; pm
+  [ "$got" = private ] && [ ! -e "$STUB/visibility-asked" ] || fail "a kept private row gave '$got', or gh was asked: $(cat "$STUB/visibility-asked" 2>/dev/null)"
+  row "$r" public "$now"; echo PRIVATE > "$STUB/visibility"; pm
+  [ "$got" = public ] && [ ! -e "$STUB/visibility-asked" ] || fail "a kept public row gave '$got', or gh was asked"
+  # No kept row and gh fails: public, with one line that says the visibility could not be read; nothing is kept.
+  rm -f "$f"; touch "$STUB/visibility-fail"; pm
+  [ "$got" = public ] && [ "$(grep -c 'visibility on GitHub could not be read' "$T/$CASE/err")" = 1 ] && [ ! -e "$f" ] \
+    || fail "no kept row and a failing gh gave '$got', or not one log line, or a row was kept: $(cat "$T/$CASE/err")"
+  # A kept file that is not one {repo, visibility, at} object counts as no row, and the line names the file.
+  echo '[' > "$f"; pm
+  [ "$got" = public ] && grep -qF "$f is not one" "$T/$CASE/err" || fail "a kept file that does not read gave '$got': $(cat "$T/$CASE/err")"
+  # An hour old and gh fails: the kept row is still used, whatever its age.
+  row "$r" private "$old"; pm
+  [ "$got" = private ] && [ -s "$STUB/visibility-asked" ] || fail "an old kept row with gh failing gave '$got', or gh was not asked"
+  # An hour old and gh answers: GitHub's answer, kept with this repository and the time it was read.
+  rm -f "$STUB/visibility-fail"; echo PUBLIC > "$STUB/visibility"; pm
+  [ "$got" = public ] && [ "$(cat "$STUB/visibility-asked")" = "$r" ] && jq -e --arg r "$r" --arg o "$old" '.repo == $r and .visibility == "public" and .at > $o' "$f" >/dev/null \
+    || fail "an old kept row was not read again from GitHub and kept: '$got' $(cat "$f")"
+  # A fresh row of another repository is not used; INTERNAL is private.
+  row other/repo public "$now"; echo INTERNAL > "$STUB/visibility"; pm
+  [ "$got" = private ] && [ -s "$STUB/visibility-asked" ] && jq -e --arg r "$r" '.repo == $r and .visibility == "private"' "$f" >/dev/null \
+    || fail "another repository's row was used, or INTERNAL did not give private: '$got' $(cat "$f")"
+  # An answer that is no visibility GitHub gives counts as a failed read: the kept row stays in use.
+  echo SECRET > "$STUB/visibility"; row "$r" public "$old"; pm
+  [ "$got" = public ] && jq -e '.visibility == "public"' "$f" >/dev/null || fail "an unknown visibility was taken: '$got' $(cat "$f")"
+  unset -f pm row
+}
+
+# Bug it catches (#2814 follow-up): release's read before its push took a kept private row, new or (when gh failed)
+# old, so a repository that turned public during the suite had unchecked notes pushed. privmode fresh asks gh with a
+# new private row kept, and prints public when gh fails, the row kept as it was.
+t_privmodefresh() {
+  local f r now got
+  setup '[]'; f=$ST/privacy-visibility.json; now=$(jq -nr 'now | floor | todate')
+  r=$(la_eng privrepo) && [ -n "$r" ] || fail "privrepo named no repository: $r"
+  jq -cn --arg r "$r" --arg a "$now" '{repo: $r, visibility: "private", at: $a}' > "$f" && echo PUBLIC > "$STUB/visibility" || fail "the fixture could not be made"
+  got=$(la_eng privmode fresh 2>"$T/$CASE/err") && [ "$got" = public ] && [ "$(cat "$STUB/visibility-asked")" = "$r" ] \
+    || fail "privmode fresh with a new private row kept gave '$got', or gh was not asked: $(cat "$T/$CASE/err")"
+  jq -cn --arg r "$r" --arg a "$now" '{repo: $r, visibility: "private", at: $a}' > "$f" && touch "$STUB/visibility-fail" && rm -f "$STUB/visibility-asked" || fail "the fixture could not be made"
+  got=$(la_eng privmode fresh 2>"$T/$CASE/err") && [ "$got" = public ] && [ -s "$STUB/visibility-asked" ] && jq -e '.visibility == "private"' "$f" > /dev/null \
+    && grep -qF 'a kept one is not used here' "$T/$CASE/err" || fail "privmode fresh with gh failing gave '$got' from a kept private row, or did not say why: $(cat "$T/$CASE/err")"
 }

@@ -253,6 +253,19 @@
     });
     a.left.forEach((l) => el.append(h('p', 'tests-why', `Left out: ${l.file}: ${l.why}`)));
     const file = button(`File ${n} ${n === 1 ? 'issue' : 'issues'}`, 'btn-primary', 'bulk-file', `File ${n} ${n === 1 ? 'issue' : 'issues'}`, () => {
+      // A file that the newest snapshot marks a runner (wholeOnly) since the preview opened is taken out, as Optimize
+      // leaves one out at the open (chosen()), and nothing is filed: the preview is drawn again, and the bar says why.
+      const now = list(tests() && tests().files).filter((f) => obj(f) && f.wholeOnly === true).map((f) => f.file);
+      const runners = a.items.filter((it) => now.includes(it.file));
+      if (runners.length) {
+        a.items = a.items.filter((it) => !runners.includes(it));
+        a.left = a.left.concat(runners.map((it) => ({ file: it.file, why: RUNNER_WHY })));
+        const why = `Left out, as the newest figures run it only with the whole suite: ${runners.map((it) => it.file).join(', ')}. Nothing was filed. Check the preview, then file it.`;
+        const again = manyPreview();
+        el.replaceWith(again);
+        again.querySelector('[data-act="many-title"], [data-act="bulk-cancel"]').focus();
+        S.answers = { what: 'Optimize', lines: [], left: [], note: why }; draw(); say(why); return;
+      }
       const bad = a.items.find((it) => !it.title.trim() || /[\r\n]/.test(it.title.trim()) || !it.body.trim());
       // The bar shows why, by the button clicked; the preview already names the files left out.
       if (bad) { const why = `Type a title of one line and a text for the issue about ${bad.file} first.`; S.answers = { what: 'Optimize', lines: [], left: [], note: why }; draw(); say(why); return; }
@@ -318,8 +331,17 @@
     if (f && ((S.filter !== 'all' && !marks(f).some((m) => m[0] === S.filter)) || !shows(f, q))) { S.filter = 'all'; S.query = ''; }
     S.open.add(file);
   }
+  // On v2.html a Tests view draws its parts alone (CT_SHELL.testsParts of the view on the page's root); index.html all.
+  const viewHas = (r = document.documentElement.dataset, on = window.CT_SHELL && r.ctDest !== undefined ? window.CT_SHELL.testsParts(r.ctDest, r.ctSub) : null) => (k) => !on || on.includes(k);
   function goto(file) {
-    reveal(file); S.keep = { act: 'open', file }; draw();
+    reveal(file); S.keep = { act: 'open', file };
+    // On v2.html a view with no table (Edits, Removed & Actions) opens File Explorer, where the row is (the shell reads
+    // the address again at popstate), as parts/health-tuning.js opens Machine Tuning.
+    if (!viewHas()('table')) {
+      window.history.pushState(null, '', window.CT_SHELL.addressOf(window.location.href, 'tests', 'explorer'));
+      window.dispatchEvent(new window.PopStateEvent('popstate'));
+    }
+    draw();
     const tr = Array.from(S.el.querySelectorAll('.tests-row')).find((r) => r.dataset.file === file);
     if (tr && typeof tr.scrollIntoView === 'function') tr.scrollIntoView({ block: 'nearest' });
     say(`Opened: ${file}`);
@@ -598,6 +620,6 @@
       copy, actArgs, stop, result, running, queued, live, queuedSaid, actNow, draftIssue, shows, asking, field,
       anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix, control } = shared);
     return { actionsHead, selBar, manyModal, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
-      optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, fromAddress, seatSelect };
+      optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, fromAddress, seatSelect, viewHas };
   });
 })();

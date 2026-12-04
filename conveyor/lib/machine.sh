@@ -603,8 +603,9 @@ relfreeze() {
   for h in "${dirs[@]}"; do
     r=${h%%$'\t'*} d=${h#*$'\t'}
     [ -d "$d" ] || continue
-    # One lock file is opened once: a second open of it would be refused by this shell's own hold.
-    for fd in ${RELFROZEN[@]+"${RELFROZEN[@]}"}; do [ ! "/dev/fd/$fd" -ef "$d/lock" ] || continue 2; done
+    # One lock file is opened once: a second open of it would be refused by this shell's own hold. p_fdis, not a test
+    # of /dev/fd/<n> against the file, which is false on macOS.
+    for fd in ${RELFROZEN[@]+"${RELFROZEN[@]}"}; do ! p_fdis "$fd" "$d/lock" || continue 2; done
     { exec {fd}>>"$d/lock"; } 2>/dev/null || continue # release-run cannot make it either: no run starts there
     flock -n "$fd" || { exec {fd}>&-; relthaw; RELBUSY=$r; return 1; }
     RELFROZEN+=("$fd")

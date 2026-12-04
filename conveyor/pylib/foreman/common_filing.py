@@ -10,7 +10,7 @@ import sys
 import time
 
 from ..snapshot.jqv import todate
-from . import common, filing_plan
+from . import common, filing_plan, plugin_issue
 from .filing_donewhen import issueform
 
 SF: str = ""  # the folder of filings, beside the host file
@@ -90,8 +90,9 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     """lib.sh ask: one Conveyor command of a record, where the record is (common.ask), reading the file ASK_IN names
     (else nothing). Its stdout is this process's own, or comes back with capture (stderr with it with merge, else to
     err: this process's own by default). An issue it files (card, testissue, parts <parent> --new, planissues) is refused (exit
-    2, nothing filed) when a body has no benefit line (benefit_line) or does not pass issueform, and a planissues with no
-    `--mockup <file>` when the session has opened a mockup (filing_plan.mockup_left), then runs as askfiling. (exit,
+    2, nothing filed) when a body has no benefit line (benefit_line) or does not pass issueform, a planissues with no
+    `--mockup <file>` when the session has opened a mockup (filing_plan.mockup_left), and one about Conveyor itself in
+    a host project (plugin_issue.refusal, of all its words after the command), then runs as askfiling. (exit,
     stdout)."""
     e = dict(os.environ, **(envs or {}))
     infile = e.get("ASK_IN") or None
@@ -109,6 +110,13 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     if why:
         print(f"foreman: not filed: {why}", file=sys.stderr)
         return 2, ""
+    if k != 0 or args[0] not in ("parts", "planissues"):
+        why, note = plugin_issue.refusal(repo, main, "", "\n".join(args[1:]))
+        if why:
+            print(f"foreman: not filed: {why}", file=sys.stderr)
+            return 2, ""
+        if note:
+            print(f"foreman: {note}", file=sys.stderr)
     cmd = common.ask_line(main, args, e)
     if args[0] in ("parts", "planissues") and k == 0:  # no body: nothing is filed, so it runs as any other ask
         return common.askrun(cmd, lim, err=common.INHERIT, infile=infile, inherit=True)

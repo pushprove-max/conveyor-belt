@@ -62,7 +62,8 @@ ready() {
   export CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$FD CONVEYOR_MAIN=$M CONVEYOR_FOREMAN_ASK="cat $T/ask/\$CONVEYOR_REPO"
 }
 # fileask: each record command is noted in $T/calls, and control says new issues start in the queue.
-fileask() { export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; [ \"\$CONVEYOR_CMD\" != control ] || echo '{\"start\":\"queue\"}'"; }
+# The judge of a filing in a host project (plugin-issue --judge, pylib/foreman/plugin_issue.py) answers the project's own.
+fileask() { export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; [ \"\$CONVEYOR_CMD\" != control ] || echo '{\"start\":\"queue\"}'; [ \"\$CONVEYOR_CMD\" != 'plugin-issue --judge' ] || echo 'project: it is about the project code'"; }
 # standin: a stand-in for claude on PATH ($T/bin) that runs the plugin's SessionStart hook, as a session would.
 standin() {
 mkdir -p "$T/bin"
@@ -203,7 +204,7 @@ at "$M" bash "$SRC/foreman.sh" claim a2 > /dev/null && at "$T/beta" bash "$SRC/f
 # Filing from alpha sets every project's new issues held, and back: the command may file in beta (`gh issue create
 # -R`), so an issue there is held from its first sight too (no filing is in flight: the filing cases above ran no filed hook).
 : > "$T/calls"; : > "$FH"; : > "${FH%/*}/in"
-ASKC="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; [ \"\$CONVEYOR_CMD\" != control ] || echo '{\"start\":\"queue\"}'"
+ASKC="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; [ \"\$CONVEYOR_CMD\" != control ] || echo '{\"start\":\"queue\"}'; [ \"\$CONVEYOR_CMD\" != 'plugin-issue --judge' ] || echo 'project: it is about the project code'"
 # The body file each filing names, in the checkout it runs in (alpha's and beta's), which the filing checks let through.
 for d in "$M" "$T/beta"; do printf 'Benefit: example\n## Done when\n- It shows.\n' > "$d/body.md" || fail "the body file was not written in $d"; done
 # The session's transcript is empty: it opened no plan, so the plan gate (filing_plan.py) lets each filing through.
@@ -249,7 +250,8 @@ grep -q 'start queue' "$T/calls" && [ ! -s "${FH%/*}/in" ] && [ ! -s "$FH" ] \
 : > "$T/calls"; rm -f "${FH%/*}/lock"; mkdir "${FH%/*}/lock"
 out=$(jq -cn "{session_id: \"a3\"} + $ci" | (cd "$M" && CONVEYOR_FOREMAN_ASK=$ASKC bash "$SRC/foreman.sh" filing)); rc=$?
 rmdir "${FH%/*}/lock"
-[ "$rc" = 0 ] && [ "$(jq -r .hookSpecificOutput.permissionDecision <<<"$out" 2>/dev/null)" = deny ] && [ ! -s "$T/calls" ] \
+# The judge's call (plugin-issue --judge) comes before the lock and changes no record.
+[ "$rc" = 0 ] && [ "$(jq -r .hookSpecificOutput.permissionDecision <<<"$out" 2>/dev/null)" = deny ] && ! grep -qv ' plugin-issue --judge$' "$T/calls" \
   || fail "a filing without the shared lock was not refused (exit $rc): $out"
 # A filing whose end cannot have the shared lock (another filing holding it long) is still ended by the next to hold
 # it: else its line stays in flight and every project's new issues start held for ever.

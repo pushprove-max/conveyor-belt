@@ -166,8 +166,8 @@ test('metrics by running hour: the mockup\'s sections in order with the fixture\
   assert.equal(periodTab(w, '24 hours').getAttribute('aria-selected'), 'false', '7 days is open at first');
   figures(w, FIGURES.d7);
   const kids = Array.from(body(w).children), at = (sel) => kids.findIndex((k) => k.matches(sel));
-  assert.ok(at('.metric-tiles') === 0 && at('.metric-tiles') < at('details.metrics-all') && at('details.metrics-all') < at('table.metrics-compare')
-    && at('table.metrics-compare') < at('h3.group-title'), `the tiles first; All numbers, the side-by-side table and Recent cards under the sections: ${kids.map((k) => k.className || k.tagName).join(', ')}`);
+  assert.ok(at('.metric-tiles') === 0 && at('.metric-tiles') < at('details.metrics-all') && at('details.metrics-all') < at('.metrics-scroll')
+    && at('.metrics-scroll') < at('h3.group-title'), `the tiles first; All numbers, the side-by-side table and Recent cards under the sections: ${kids.map((k) => k.className || k.tagName).join(', ')}`);
   const tile = (k) => body(w).querySelector(`[data-tile="${k}"]`);
   assert.ok(tile('rate').classList.contains('lead') && tile('burn').classList.contains('lead'), 'the two rates are the lead tiles');
   assert.ok(tile('rate').querySelector('.delta').classList.contains('good') && tile('cost').querySelector('.delta').classList.contains('good')
@@ -213,7 +213,7 @@ test('metrics by running hour: Most costly cards are not counted as rows of the 
   assert.equal(chartOf(w, 'costly').querySelectorAll('li.row').length, 2, 'the fixture has two costly cards');
   assert.equal(body(w).classList.contains('scrolls'), false, 'five recent cards fit the default length of five');
   assert.equal(panel(w, 'metrics').querySelector('.panel-foot').hidden, true, 'no "5 of 7" foot');
-  assert.equal(body(w).querySelectorAll('.rows > li').length, 5, 'the five recent cards are the rows');
+  assert.equal(body(w).querySelectorAll('.recent-cards > tbody > tr').length, 5, 'the five recent cards are the rows');
 });
 
 // Bug it catches: the live Passed first review tile set only title, and the Board opens a tip on a tap only for

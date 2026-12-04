@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The rule of the Tests page's cards with no GitHub issue (#1330, the control record's rules.testissues): its switch
-// Tests page actions in the Rules tab's Automation & Foreman, part Skip GitHub issues for (#1346: On is
+// Tests page actions in the Rules tab's Automation & Foreman, part Foreman acts without asking & Skip GitHub issues (#1346: On is
 // testissues=off), sent as `control rules testissues=on|off`, and, with it On, the Tests page's actions that make a
 // card, which start the card at once (test-issue: `conveyor.sh testissue` starts a card of no issue when the rule is
 // off) in place of the issue preview. Shared setup: dashboard-view.helpers.mjs.
@@ -20,8 +20,8 @@ function rulesData(v) {
 const row = (w) => rulesP(w).querySelector('.rules-set [data-rule="testissues"]');
 const pressed = (w) => ['noissue-tests-on', 'noissue-tests-off'].map((a) => act(rulesP(w), a).getAttribute('aria-pressed'));
 
-// Bugs this guards (#1346 D3, D7): the switch stayed under Picking, or was not in Automation & Foreman's part Skip
-// GitHub issues for; its On kept the old meaning (files an issue), so a project that had set testissues=off saw it
+// Bugs this guards (#1346 D3, D7): the switch stayed under Picking, or was not in Automation & Foreman's part with
+// the other Skip GitHub issues switches; its On kept the old meaning (files an issue), so a project that had set testissues=off saw it
 // Off and one with the default saw it On; On or Off sent nothing or the opposite rule; the row did not say what Off
 // does; an engine before the rule was sent a rule it refuses.
 test('Rules: Tests page actions, under Automation & Foreman in Skip GitHub issues for, is On for testissues off and sends the rule turned', async () => {
@@ -30,7 +30,8 @@ test('Rules: Tests page actions, under Automation & Foreman in Skip GitHub issue
   const group = row(w).closest('.rules-group');
   assert.equal(row(w).closest('.rules-set').dataset.set, 'automation', 'the switch is in Automation & Foreman');
   assert.equal(rulesP(w).querySelector('.rules-set[data-set="queue"] [data-rule="testissues"]'), null, 'the switch is not under Queue & intake');
-  assert.ok(group && group.dataset.group === 'noissue' && group.querySelector('.rules-group-name').textContent === 'Skip GitHub issues for', 'the switch is in its part');
+  // Its part is the mockup's one card for both kinds of switch (issue 2789).
+  assert.ok(group && group.dataset.group === 'standing' && group.querySelector('.rules-group-name').textContent === 'Foreman acts without asking & Skip GitHub issues', 'the switch is in its part');
   assert.match(row(w).textContent, /Tests page actions/);
   assert.deepEqual(pressed(w), ['false', 'true'], 'testissues true (the default: issues filed) shows Off');
   assert.match(row(w).textContent, /off: an action on the Tests page files a GitHub issue, and the belt builds that issue as a card/);
@@ -54,8 +55,8 @@ test('Rules: Foreman orders, Review follow-ups, Release fix cards and Split part
   deliver(w, data(true));
   const press = (short) => ['on', 'off'].map((o) => act(rulesP(w), `noissue-${short}-${o}`).getAttribute('aria-pressed'));
   for (const [rule, short, name] of kinds) {
-    const r = rulesP(w).querySelector(`.rules-group[data-group="noissue"] [data-rule="${rule}"]`);
-    assert.ok(r, `${rule} is a row of the part Skip GitHub issues for, under Automation & Foreman`);
+    const r = rulesP(w).querySelector(`.rules-group[data-group="standing"] [data-rule="${rule}"]`);
+    assert.ok(r, `${rule} is a row of the part Foreman acts without asking & Skip GitHub issues, under Automation & Foreman`);
     assert.match(r.textContent, name);
     assert.deepEqual(press(short), ['false', 'true'], `${rule} true (the default: issues filed) shows Off`);
     assert.deepEqual(await sent(w, () => act(rulesP(w), `noissue-${short}-on`).click()), [{ action: 'rules', args: [`${rule}=off`], repo: 'sample' }]);

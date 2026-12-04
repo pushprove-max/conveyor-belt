@@ -27,7 +27,8 @@ held, and the decision opens again with no recommended option. Auto mode does no
 
 ## Cards with no GitHub issue
 
-The Rules tab has five switches in **Automation & Foreman**, part **Skip GitHub issues for**. Each is Off by
+The Rules tab has five switches of Skip GitHub issues for in **Automation & Foreman**, part **Foreman acts without
+asking & Skip GitHub issues**. Each is Off by
 default. Off, that kind of card files a GitHub issue, and the belt builds the issue. On, the kind starts its card at
 once with no GitHub issue. Its record is only in Conveyor. The five kinds:
 
@@ -112,8 +113,8 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   `conveyor.sh shut <card id>` do. Retry starts the card again from its kept work. Close ends the card, and the action
   starts no card again.
 - **On landing**: its commit message has its title, the text it came from and its card id. It has no `Closes` line,
-  and a "Fixes #12" in the text goes in as "Fixes issue 12", so the push closes no issue. When the pack's
-  `privacy.mode` is public, each part of the message that the privacy check flags (a home path in test output, for
+  and a "Fixes #12" in the text goes in as "Fixes issue 12", so the push closes no issue. When the
+  repository is public on GitHub, each part of the message that the privacy check flags (a home path in test output, for
   example) goes in as a mark of what it is, such as `<home path>`. A whole private key, from its BEGIN line to its END
   line, goes in as one `<token>` mark. If the host file names a terms file that cannot be read, the check cannot be
   made, and the card is blocked. **Landed today** keeps the
@@ -382,8 +383,8 @@ CLIs again for the two minutes, and then blocks the card with that reason. The c
 A build, fix or review session can end with no turn and no token. Its CLI then stopped before any work. The card's
 reason names the cause from the CLI's own error output: not logged in, a model the account does not have, a settings
 error, or a CLI that is not installed. The reason also says what to do. Under it are the last lines of that output,
-each cut short. Conveyor writes your home folder as `~`. It leaves out text that looks like a credential, and each
-line that the privacy check's patterns find.
+each cut short. Conveyor writes your home folder as `~`. It leaves out text that looks like a credential. When the
+repository is public on GitHub, it also leaves out each line that the privacy check's patterns find.
 
 Sometimes the shell loses the exit status of a build or fix session that ended. If the session's result says that it
 finished, the card goes on to review. If the session failed, the reason `session failed (exit <n>)` (on Antigravity,
@@ -432,10 +433,23 @@ slot and its worktree, and it waits for your answer with no time limit. `conveyo
 Foreman is told the card's question. Answer with a button, or with `conveyor.sh decide <card id> <option number>`: the
 same session goes on, on the model it asked from, with the option you chose as its next message, and the card shows
 its build step again and leaves Needs you.
+The card's later review and fix sessions also get the answer, with the question and who chose it, under
+`## Owner decisions` after the issue's text. For a
+card of a GitHub issue, the answer is kept in `decided/<issue>.md` in the state folder, so each next card of the issue
+gets it too. For a main-red fix card, it is kept on the card's entry in the main-red record. When the answer cannot be
+kept, the card is blocked, and the reason says so.
 An option that starts with `WONT-FIX: ` ends the card with no change. The card's next `build` line keeps your answer
 as `wontfix`. When you choose it and the session changes nothing, the card closes, and Conveyor closes its issue as not planned, with your answer as the comment. The card is
 not blocked, and the belt does not pick the issue again. When the answer is not yours (`auto decide` or the Foreman
 gave it in the ledger), the `wontfix` value, the closed line and the comment say so and do not name you.
+A card cannot file an issue or a card. The session marks an option that asks for one to be filed: the option starts
+with `FILE: `, or with `WONT-FIX: FILE: `. Conveyor reads only this mark, not the other words of the option. When you
+choose a marked option, nothing files the issue. Needs you then shows an open decision `file-<card id>-<number>`, one
+for each marked option you choose. It names the card, the question and the option, so that you can file the issue
+yourself. `auto decide` leaves it to you. When Conveyor cannot add
+that decision, the answer blocks the card, and the reason names the option. For a card that was blocked already,
+`decide` keeps your decision, names the option and exits with status 1. A decision in your own words that starts with
+`FILE: ` gets the same open decision.
 `conveyor.sh decide` refuses to run inside a card's own process, and the `decided-write-guard.sh` hook refuses a card
 session's Edit, Write or MultiEdit of a `<card id>.decided` file. These guards do not stop a session's shell command
 that writes that file, or that runs `conveyor.sh decide` with the card's mark removed from its environment.
@@ -763,8 +777,8 @@ reviews. If the loop ended at `repeat` or `max-reviews` and the landing gate the
 one fix session and one review, and that review is the last one. After a stop at `max-reviews`, the card has the
 maximum number of reviews plus 1.
 
-With `privacy.mode` public, a privacy hit in the card's own change never lands. With it private, a hit that the
-review does not quote can land. If a finding of the last review is such a hit, the card gets
+In a repository that is public on GitHub, a privacy hit in the card's own change never lands. In a private one, the
+privacy check does not stop the card, and such a finding lands as any other. In a public repository, if a finding of the last review is such a hit, the card gets
 another fix session and one more review. This repeats until a last review holds no such hit, and then the card lands
 as above. If the hit is still there after 3 of these fix sessions, the card does not land and does not go to Needs
 you: the engine shuts it with its work kept, and the hit goes on the self-heals list as a possible false hit of the privacy
@@ -981,7 +995,7 @@ card, and the judge does not read it. A later review that gives GO decides the r
 in force, and drops each one that it does not write again, for example one that a fix made obsolete. The card's commit
 message has each action in force as a `Rollout:` line, so the push carries it, and the Landed today panel shows it
 under the card. The reviewer's steps come first, then the builder's, each in
-the order it was written. When the pack's `privacy.mode` is public, each part of these lines that the privacy check
+the order it was written. When the repository is public on GitHub, each part of these lines that the privacy check
 flags goes in as a mark of what it is, such as `<home path>`. If the host file names a terms file that cannot be read,
 the check cannot be made. That blocks the card, not the action.
 
@@ -1099,7 +1113,7 @@ card's change. When the judge accepts a review finding whose own file and line a
 unlocked before the fix round, so the session can correct the test. A finding about other code that cites the test as
 proof, or an `UNPROVEN:` line, unlocks nothing.
 
-When the pack's `privacy.mode` is public, a follow-up's finding is filed with each part the privacy check flags
+When the repository is public on GitHub, a follow-up's finding is filed with each part the privacy check flags
 replaced by a mark such as `<home path>`, and the issue says the text was masked. A last finding that the privacy check
 flags in a line the card itself adds gets one more fix round instead of a follow-up.
 

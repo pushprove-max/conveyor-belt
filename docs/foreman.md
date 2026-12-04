@@ -225,7 +225,8 @@ see only that project. It shows:
   Conveyor adds a notes card: this one keeps the notes draft in the state folder. The paused belt does not start the
   card. To let the card start, run `conveyor.sh control resume`, or run `conveyor.sh release-run stop` to end the wait.
 - each item that needs you, one a line: a blocked card with its reason, a change that waits for your yes, a push
-  error, an issue that waits on a shut issue (`dependency cannot land`, with the reason) and a problem of the engine.
+  error, an issue that waits on a shut issue (`dependency cannot land`, with the reason; not for a parent issue while
+  the loop can pick one of its parts now or builds one) and a problem of the engine.
   A `dependency cannot land` line also wakes the Foreman. The models with no price are one line: first how to add
   them (on the Board, or with `conveyor.sh prices add` or `prices alias`), then as many names as fit, then
   `and <k> more (conveyor.sh prices missing lists them)` when some do not fit.
@@ -435,6 +436,23 @@ issue again. This check comes after the `Benefit:` check. It also covers `forema
 `foreman.sh ask <project> planissues`: the ask ends
 with exit 2 and files nothing.
 
+In a project that is not the plugin's own repository, the Foreman does not file an issue about Conveyor itself there.
+This covers `gh issue create`, the issues that the research lane files, and `foreman.sh ask <project> card`,
+`testissue`, `parts <parent> --new` and `planissues`. First, the issue is refused when its title or a body names a file
+of the plugin that the project's checkout does not have, by its whole path in the plugin's repository, with or without
+`:<line>` after it, such as `hooks/hooks.json` or `shim.sh:42`. A name with no `/` counts only when it has a dot,
+so a plain word such as LICENSE is not read as a file. A file of the plugin is a file that git tracks in the Conveyor
+version that the project runs. Files under `.conveyor/` (your pack) and files that your checkout has too are your own,
+and are not refused. When the project's checkout is on the build host that the host file's `ssh` names, the Foreman
+looks for the files there. When it cannot reach that host, this part of the check does not run. Then, when no such file is named, the
+model of the Judge seat reads the title and the body, with a limit of 30 seconds. It answers whether the issue is about
+Conveyor itself (its engine, Foreman, hooks, Board or lane commands) or about the project's own code, pack or scripts.
+When it answers Conveyor, the issue is refused with its reason. When the call fails or stops at its limit, the issue
+is filed, and the Foreman is told that the check did not run. On a refusal, nothing is filed: the filing command does
+not run, or the ask ends with exit 2. The Foreman is told to say the problem on a plugin problem line instead (see
+below). No word in the body and no option lets a refused issue through. In
+the plugin's own repository, nothing is refused.
+
 The Foreman can also file an issue about a test file with `foreman.sh ask <project> testissue`, which runs
 `conveyor.sh testissue`, the Tests page's command. The filing check refuses a direct `conveyor.sh testissue`. For a
 Foreman session, this command holds the issue in the project's record and says so. It also holds an issue that it
@@ -445,7 +463,7 @@ through `foreman.sh ask`, the issue or the card is held also when the project is
 host, or is another project of the Foreman's group. The same is true for the cards of a suite plan that the Foreman
 files with `foreman.sh ask <project> suite-plan file <id>`.
 
-When the Rules tab's **Foreman orders** (under **Skip GitHub issues for**) is On, the Foreman starts a change that
+When the Rules tab's **Foreman orders** (under **Foreman acts without asking & Skip GitHub issues**) is On, the Foreman starts a change that
 you order with `foreman.sh ask <project> card <title> <body>`. The command files no issue: it starts a held card with
 no GitHub issue and says so, and `conveyor.sh control release <card id>` releases it after your yes. Off, the command
 files a fix issue and holds it, and it refuses a body with no `## Cause` section, as the filing check does for any fix

@@ -15,6 +15,13 @@ runsetup() {
   cutsetup "[ -n \"\${CONVEYOR_TEST_RERUN:-}\" ] || echo run >> \"\$STUB/runs\"; $1"
   printf '%s\n' '#!/usr/bin/env bash' 'if [ "$1" = release ] || [[ " $* " == *" -X POST "* ]]; then printf "%s\n" "$*" >> "$STUB/gh-calls"' \
     '[[ " $* " =~ \ state=([a-z]+)\  ]] && printf "[{\"context\":\"conveyor/release-suite\",\"state\":\"%s\"}]\n" "${BASH_REMATCH[1]}" > "$STUB/statuses" || :' \
-    'else cat "$STUB/statuses" 2>/dev/null || echo "[]"; fi' > "$STUB/gh" # stub: the shared gh has no releases or commit statuses
+    'elif [ "$1 $2" = "repo view" ]; then echo "{\"visibility\": \"$(cat "$STUB/visibility" 2>/dev/null || echo PRIVATE)\"}"' \
+    'else cat "$STUB/statuses" 2>/dev/null || echo "[]"; fi' > "$STUB/gh" # stub: the shared gh has no releases or commit statuses; the visibility as the shared gh gives it
   RUN=$T/$CASE/cards/release/run.json
+}
+# covcmd <command lines>...: the pack's coverageMap a command that notes the folder it runs in ($STUB/cov-at), then
+# runs <command lines>, its map cov.jsonl.
+covcmd() {
+  tune '.coverageMap = {command: ". \"$STUB/cov-cmd\"", file: "cov.jsonl"}'
+  printf '%s\n' 'echo "$PWD" >> "$STUB/cov-at"' "$@" > "$STUB/cov-cmd"
 }

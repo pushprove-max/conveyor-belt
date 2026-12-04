@@ -302,11 +302,11 @@
   // drawn on every tab from the last data, whichever tab the parts are for, and count like a panel's figures.
   const DASH = '—';
   const panelHref = (id) => `index.html?tab=${modules.has(id) ? tabOf(id) : 'overview'}#panel-${id}`;
-  // Opens the tab a panel is on, expands the panel when it is collapsed (a jump goes to what the panel shows) and takes
-  // the focus to it; a panel the owner hid says where to bring it back.
-  function goTo(id) {
+  // Opens the tab a panel is on, expands the panel when it is collapsed (a jump goes to what the panel shows) and takes the focus
+  // to it; a panel the owner hid says where to bring it back. set: params() of the new address alone (setTab's: Needs you's ?view=).
+  function goTo(id, set) {
     if (!modules.has(id)) return;
-    setTab(tabOf(id), true);
+    setTab(tabOf(id), true, set);
     const p = panels.get(id);
     if (p.el.hidden) { say(`${p.mod.title} is not on the page. Use Customize to show it again.`); return; }
     if (lay().collapsed.includes(id)) toggle('collapsed', id, false);
@@ -509,10 +509,10 @@
       const text = ago(now() - Date.parse(el.dataset.since) + off * 1000) + el.dataset.suffix;
       if (el.textContent !== text) el.textContent = text;
     });
-    // A panel with a clock of its own moves with it: a part equal to the one drawn last is not drawn again, so a
-    // refresh alone would leave it where it was.
+    // A panel with a clock of its own moves with it (an equal part draws nothing). Health with no reading, or a failed
+    // one, too: its tick starts Performance's live reads again (a collapse stops them; its expand draws nothing new).
     panels.forEach((p, id) => {
-      if (p.state !== 'ready' || tabOf(id) !== app.tab || typeof p.mod.tick !== 'function') return;
+      if ((p.state !== 'ready' && !(id === 'health' && ['empty', 'error'].includes(p.state))) || tabOf(id) !== app.tab || typeof p.mod.tick !== 'function') return;
       try { p.mod.tick(p.body, p.ctx); } catch { /* the next part that differs draws the panel whole */ }
     });
     status();

@@ -21,7 +21,7 @@
   // Inspector and Live Activity (parts/belt-inspect.js). A row there shows its card's notes as chips, and its own lines
   // (Done when, seats) are in its Inspector. index.html draws the belt as before.
   const INSPECT = window.DASH_APP.use('belt-inspect', {});
-  const v2 = () => Boolean(window.CT_OVERLAYS && document.getElementById('overlay-bg'));
+  const v2 = INSPECT.v2;
   let view = 'list';  // v2's view of the belt: 'list' (the default) or 'stages'
   // The kinds of card a lane runs, by the id its picked line names (cardKind), as the Rules tab's lanes name them
   // (parts/rules-lanes.js).

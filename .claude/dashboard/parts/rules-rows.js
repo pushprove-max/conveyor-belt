@@ -8,7 +8,7 @@
   let KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
     num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend;
+    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend;
 
   // ---- left: one row a rule ----
   // A role: its CLI (one of those installed on the loop's host, s.clis; the judge's the reviewer's too), then a model
@@ -506,7 +506,7 @@
         : splitAt === 'off' ? offLine(false, 'no issue is checked') : null));
   }
   function rulesTestIssues(el, r) {
-    // The switches of Automation & Foreman's part Skip GitHub issues for (#1330, #1346, #1347): On starts the card
+    // The Skip GitHub issues switches, in Automation & Foreman under Foreman acts without asking (#1330, #1346, #1347): On starts the card
     // of that kind at once with no GitHub issue, the record's rule for it false; Off (the default, the rule true) files a
     // GitHub issue for it. The last (held), Flaky-test issues start held, is On for rules.flakyheld true. An engine whose
     // record has no such rule is sent neither choice for it.
@@ -722,13 +722,13 @@
     SETS.forEach(([k, name, what, keys]) => {
       const set = h('section', 'rules-set');
       set.dataset.set = k;
-      set.append(h('h4', 'rules-set-name', name), h('p', 'rules-set-what', what),
+      set.append(h('h4', 'rules-set-name', name), h('span', 'rules-set-count'), h('p', 'rules-set-what', what),
         ...(k === 'models' ? [h('p', 'rules-set-what', 'Save model changes per seat. Other rules save as you change them.')] : []),
         ...keys.flatMap((x) => {
           if (!Array.isArray(x)) return rowsOf([x]);
           const [g, gname, ...grows] = x, group = h('section', 'rules-group rules-card');
           group.dataset.group = g;
-          group.append(h('h5', 'rules-group-name', gname), ...rowsOf(grows));
+          group.append(h('h5', 'rules-group-name', gname), h('span', 'rules-group-count'), ...rowsOf(grows));
           return [group];
         }));
       sets.append(set);
@@ -781,10 +781,10 @@
     const m = el.querySelector('[data-act="rules-modified"]');
     if (m) { m.setAttribute('aria-pressed', String(mod)); m.disabled = !mod && !el.querySelector('.rules-row[data-drift="true"]'); }
     const none = el.querySelector('.rules-none'), typed = S.ruleFind.trim();
-    if (none) {
-      none.hidden = any;
-      none.textContent = any ? '' : !mod ? `No rule matches "${typed}".` : typed ? `No rule that differs from the preset in force matches "${typed}".` : 'No rule differs from the preset in force.';
-    }
+    if (none) { none.hidden = any; none.textContent = any ? '' : !mod ? `No rule matches "${typed}".` : typed ? `No rule that differs from the preset in force matches "${typed}".` : 'No rule differs from the preset in force.'; }
+    lanesIndex(el);  // then Rules › Lanes, or the Lanes row in short (parts/rules-lanes.js); then the heads' counts (the mockup's) of the rows shown: each card its rules, each group its rules, cards and project
+    el.querySelectorAll('.rules-set > .rules-group').forEach((g) => { g.querySelector(':scope > .rules-group-count').textContent = String(g.querySelectorAll('.rules-row:not([hidden])').length); });
+    el.querySelectorAll('.rules-set').forEach((set) => { const on = ':scope > .rules-group:not([hidden])'; set.querySelector(':scope > .rules-set-count').textContent = [plural(set.querySelectorAll(`${on} .rules-row:not([hidden])`).length, 'rule', 'rules'), plural(set.querySelectorAll(on).length, 'section', 'sections'), S.d.repo].filter(Boolean).join(' · '); });
     return el;
   }
   window.DASH_APP.part('rules-rows', function (shared) {
@@ -792,7 +792,7 @@
       num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
-      relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend } = shared);
+      relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend } = shared);
     // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies only
     // the models allowed here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js).
     return { rules, index, pickModels, capOf, roleInForce, accountCtl, ACCOUNT_DFLT, neverCtl };

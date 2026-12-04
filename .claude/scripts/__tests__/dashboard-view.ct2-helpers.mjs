@@ -20,8 +20,9 @@ ${RULES}
 ${OVERLAYS}
 ${ACCOUNT}
 ${SHELL}`;
-// o: boot()'s options; o.before runs before the page's files, o.extra after them.
-export const v2 = (o = {}) => boot({ ...o, extra: `${o.before || ''}\n${PAGE}\n${o.extra || ''}` });
+// o: boot()'s options; o.before runs before the page's files, o.extra after them. The document is v2.html's, not the
+// old Board's index.html.
+export const v2 = (o = {}) => boot({ ...o, doc: V2, extra: `${o.before || ''}\n${PAGE}\n${o.extra || ''}` });
 // The page with its live feed open and data from it, so the feed's mark is Live (with none, it is Polling, which the
 // strip says); snap() sends the feed's next snapshot.
 export const snap = (w, data) => w.sources[0].emit('snapshot', data);
@@ -32,6 +33,8 @@ export function live(o, data) {
   return w;
 }
 export const $ = (w, sel) => w.document.querySelector(sel);
+// An element's text on one line: each run of white space one space, none at either end.
+export const flat = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 // A key pressed on target (the page's body when none), with Ctrl, Shift or Meta when mods name them.
 export const key = (w, k, target = w.document.body, mods = {}) => target.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...mods }));
 // Two projects on the host, so Scope shows and the one-project views steer; widgetshop is paused.
@@ -40,4 +43,30 @@ export function two() {
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
   d.panels.machine.data.projects.push(Object.assign({}, d.panels.machine.data.projects[0], { repo: 'widgetshop', state: 'paused', mode: 'pause', used: 0 }));
   return d;
+}
+// The all-projects daily dollar limit on: the machine part with the limit at $800 and $412.30 spent today by two
+// projects, sample with its own limit of $900, widgetshop with none (its rules name no dayusd). state: the machine's;
+// sample's own state follows it.
+export function dayLimited(state) {
+  const d = full(), m = d.panels.machine.data, p = m.projects[0];
+  Object.assign(p, { state, todayUsd: 351.8, todayEstimate: 0, rules: { ...p.rules, dayusd: 900 } });
+  Object.assign(m, { state, dayUsd: 800, used: 3, todayUsd: 412.3, todayEstimate: 0, repos: ['sample', 'widgetshop'],
+    projects: [p, { ...p, repo: 'widgetshop', state: 'running', todayUsd: 60.5, rules: { P0: true } }] });
+  return d;
+}
+// Show (the strip's Scope popover) at repo; '' is All projects.
+export const showAt = (w, repo) => { $(w, '#pill-scope').click(); $(w, `#scope-pop [data-act="scope"][data-project="${repo}"]`).click(); };
+// The panel id (#panel-<id>), shown as a user shows it: when the view in view hides it, the button of the first
+// destination whose view shows it (CT.SUBS), then that view on the ribbon. The loop bar (board-loop) is Live Floor's
+// On the Belt, Push and tests (board-push) its Push & Checks, the Board Queue's Held & Queued. Throws when no view
+// shows it or the clicks leave it hidden, so a check never reads or clicks a hidden panel.
+export function shown(w, id) {
+  const p = w.document.getElementById(`panel-${id}`), off = () => !p || p.hasAttribute('data-ct-off');
+  if (!off()) return p;
+  const at = Object.entries(CT.SUBS).flatMap(([d, vs]) => vs.filter((v) => (v[2] || []).includes(id)).map((v) => [d, v[0]]))[0];
+  if (!at) throw new Error(`no view of v2 shows the panel ${id}`);
+  $(w, `#nav-${at[0]}`).click();
+  $(w, `#subribbon [data-sub="${at[1]}"]`).click();
+  if (off()) throw new Error(`the view ${at[0]}/${at[1]} leaves the panel ${id} hidden`);
+  return p;
 }

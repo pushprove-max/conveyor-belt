@@ -36,11 +36,17 @@ The keys, each <key>=<value>, as the shell has them:
                               the build's own PATH
   quiet                      SNAPQUIET (snapkeep, commands/snapshot.sh): 1 when the caller's stderr is /dev/null, so
                               records.qsay() marks no note said, as the build's own stderr (a pipe to KEPT.err) cannot
-                              tell; empty for no"""
+                              tell; empty for no
+  times                       1 when the build gives its stage times on its snaptimes line of stderr (assemble.run(),
+                              snappy, commands/snapshot.sh); empty or left out for no
+  stages                      the file the build's stages so far go to as each one ends (procs.stage()), as one line
+                              {<stage>: seconds}: the live feed reads it for a build it kills (killed_line); empty or
+                              left out for none"""
 import json
 import os
 import re
 import shutil
+import sys
 import time
 
 from .jqv import JqError, enc, isnum, loads, rx
@@ -51,7 +57,7 @@ NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobene
           "lanekinds", "nowmax", "cardidre", "models0", "clinames", "clibin", "clittl", "limitcmd", "bwhy")
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
         "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
-        "suitetag", "snaphook", "path", "quiet")
+        "suitetag", "snaphook", "path", "quiet", "times", "stages")
 # What the Rules presets need beside presets0 (presetlist(), parts.py): with presets0 given, each one of these.
 PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",
@@ -93,8 +99,8 @@ def value(k, v, a):
         if not re.fullmatch("[0-9]{1,9}", v):
             raise Refused(f"pylib.snapshot: {k} is not a whole number: {v}")
         return int(v)
-    if k == "quiet" and v not in ("", "1"):
-        raise Refused(f"pylib.snapshot: quiet is not 1 or empty: {a}")
+    if k in ("quiet", "times") and v not in ("", "1"):
+        raise Refused(f"pylib.snapshot: {k} is not 1 or empty: {a}")
     if k in JSONS:
         try:
             v = json.loads(v)
@@ -411,5 +417,78 @@ def writeatomic(path, text):
         return False
 
 
-__all__ = ["CODE", "Facts", "JqError", "PackError", "Refused", "jsonlines", "lastline", "parse", "readjson", "readtext",
-           "writeatomic"]
+# The stage times of the snapshot builds that ended, one JSON line a build, and the lines kept: commands/snapshot.sh's
+# SNAPTIMES (snapshot.json.times) and SNAPTIMESKEEP, which its snaptimesadd writes as times_add does.
+TIMESKEEP = 500
+
+
+def times_add(state, line):
+    """Appends line (one JSON object, no newline) to snapshot.json.times in <state>, as snaptimesadd does: the line that
+    would be TIMESKEEP + 1 cuts the file to its last TIMESKEEP lines, written whole (writeatomic). The caller holds the
+    build lock (snapshot.json.lock): the feed's timeout record (snapshot_timed_out, pylib/watch.py). False when the file
+    cannot be read or written."""
+    path = os.path.join(state, "snapshot.json.times")
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        lines = []
+    except (OSError, ValueError):
+        return False
+    if len(lines) >= TIMESKEEP:
+        return writeatomic(path, "\n".join((lines + [line])[-TIMESKEEP:]) + "\n")
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        return False
+    return True
+
+
+STAGE = re.compile(r"[a-z][A-Za-z]*")
+
+
+def stages_done(path):
+    """The stages a killed build finished, from the one line {<stage>: seconds} its shell wrote to <path> (snaptime,
+    commands/snapshot.sh): {} with no file, an empty one, or any other shape, which is said on stderr with its line."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        print(f"conveyor: {path} could not be read; the timeout's times line has total alone: {e}", file=sys.stderr)
+        return {}
+    if not lines:
+        return {}
+    try:
+        got = json.loads(lines[0]) if len(lines) == 1 else None
+    except ValueError:
+        got = None
+    if not isinstance(got, dict) or not all(STAGE.fullmatch(k) and type(v) in (int, float) and v >= 0 for k, v in got.items()):
+        print(f"conveyor: {path} line {1 if len(lines) == 1 else 2} is not one line {{<stage>: seconds}}; the timeout's "
+              "times line has total alone", file=sys.stderr)
+        return {}
+    return got
+
+
+def killed_line(at, group, error, took, stages=None):
+    """The times line (as snaptimesadd gives a failed build's) of a build of process group <group> killed <took> seconds
+    after it began, at <at>: the stages the shell finished, in the file <stages> (snaptime), then those the Python build
+    finished, in <stages>.py (procs.stage()), each read by stages_done with a total of its own left out; then total."""
+    s = {}
+    for path in (stages, f"{stages}.py") if stages else ():
+        s.update((k, v) for k, v in stages_done(path).items() if k != "total")
+    s["total"] = took
+    return (f'{{"at":{json.dumps(at)},"pid":{group},"fresh":false,"ok":false,"why":{json.dumps(error)},"s":{{'
+            + ",".join(f'"{k}":{v:.3f}' for k, v in s.items()) + "}}")
+
+
+def times_said(state, line):
+    """times_add of <line> in <state>, said on stderr when it fails. The caller holds the build lock."""
+    if not times_add(state, line):
+        print(f"conveyor: {state}/snapshot.json.times could not be written; the timeout has no times line", file=sys.stderr)
+
+
+__all__ = ["CODE", "Facts", "JqError", "PackError", "Refused", "jsonlines", "killed_line", "lastline", "parse", "readjson",
+           "readtext", "stages_done", "times_add", "times_said", "writeatomic"]

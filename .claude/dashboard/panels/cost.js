@@ -113,7 +113,8 @@ window.DASH_APP.panel({
   help: [['.panel-head', 'afterend', 'Dollars at list prices. ~ marks an estimate.']],  // app.js, panel()
   projects: true,  // filtered to one project, its cards and its own figures (cards' byRepo); the sessions stay the machine's
   // The figures always show; the rows are the lists under them (the steps not priced, the cost per card).
-  rows: 5, // the step of its per-card list (ctx.more)
+  rows: 5, // the step of its per-card table (ctx.more)
+  rowSelector: '.rows > li, .per-card > tbody > tr', // a row: a step not priced, or a card of the per-card table
   // The live part holds the newest card rows and unpriced steps the snapshot keeps; the others of the same day come
   // from the history.
   older(d, o) {
@@ -179,26 +180,38 @@ window.DASH_APP.panel({
       else if (c.perCard.length) {
         // The rows are kept by project and card (ctx.list): a new part keeps the row of each card it still has, with its
         // focus, and draws again only a card that changed (every card when the panel is drawn whole, ctx.whole).
-        const ul = el.querySelector(':scope > ul.per-card') || h('ul', 'rows compact per-card');
+        // A table, a row a card: the card, its status, its runs (every card's count, 1 too), its dollars today and in
+        // the 7 days.
+        const COLS = ['Card', 'Status', 'Runs', 'Today', '7 days'];
+        const tbl = el.querySelector(':scope > table.per-card') || (() => {
+          const t = h('table', 'per-card metrics-table'), top = h('tr'), thead = h('thead');
+          COLS.forEach((x) => top.append(h('th', null, x)));
+          thead.append(top); t.append(thead, h('tbody'));
+          return t;
+        })();
+        const body = tbl.tBodies[0];
         const chips = { 'on the belt': ['On the belt', 'info'], landed: ['Landed', 'quiet'], closed: ['Already fixed', 'quiet'], blocked: ['Blocked', 'warn'], retried: ['Retried', 'quiet'] };
-        const fill = (li, x) => {
+        const fill = (tr, x) => {
           const json = JSON.stringify(x);
-          if (li.json === json && !ctx.whole) return;
-          li.json = json;
-          const head = h('div', 'row-main');
+          if (tr.json === json && !ctx.whole) return;
+          tr.json = json;
+          const cell = (i, ...v) => { const td = h('td', i > 1 ? 'num' : null); td.dataset.label = COLS[i]; td.append(...v); return td; };
+          const card = h('div', 'row-main');
+          card.append(ctx.tag(x.repo), ctx.issueLink(x), h('span', 'title', x.title || 'untitled'));
           const chip = chips[x.state] || [String(x.state || 'Unknown'), 'quiet'];
-          head.append(ctx.tag(x.repo), ctx.issueLink(x), h('span', 'title', x.title || 'untitled'), ctx.chip(chip[0], chip[1]));
           // A restarted card is one row: its dollars are every run's.
-          if (typeof x.runs === 'number' && x.runs > 1) head.append(h('span', null, `${x.runs} runs`));
-          head.append(h('span', 'num', `${ctx.money(x.todayUsd, x.todayEstimate > 0)} today`), h('span', 'num', `${ctx.money(x.weekUsd, x.weekEstimate > 0)} in 7 days`));
-          // In place (#1940, ctx.patch): the row's head, title and link stay the nodes they are, with the new text.
-          ctx.patch(li, [head]);
+          const runs = typeof x.runs === 'number' && Number.isFinite(x.runs) ? String(x.runs) : '—';
+          const runsCell = cell(2, runs);
+          if (runs === '—') runsCell.classList.add('unknown');
+          // In place (#1940, ctx.patch): the row's cells, title and link stay the nodes they are, with the new text.
+          ctx.patch(tr, [cell(0, card), cell(1, ctx.chip(chip[0], chip[1])), runsCell,
+            cell(3, ctx.money(x.todayUsd, x.todayEstimate > 0)), cell(4, ctx.money(x.weekUsd, x.weekEstimate > 0))]);
         };
         // The costliest in the 7 days first; one not priced last. Sorted by project, the costliest first in each project.
         const usd = (x) => (typeof x.weekUsd === 'number' && Number.isFinite(x.weekUsd) ? x.weekUsd : -Infinity);
         const apart = ctx.sorted();
         const byCost = c.perCard.slice().sort((a, b) => (apart && a.repo !== b.repo ? (a.repo < b.repo ? -1 : 1) : usd(b) - usd(a)));
-        out.push(h('h3', 'group-title', 'Per card, last 7 days'), ul, ctx.more('per-card', byCost, (xs) => ctx.list(ul, xs, (x) => `${x.repo}/${x.card}`, () => h('li', 'row'), fill),
+        out.push(h('h3', 'group-title', 'Per card, last 7 days'), tbl, ctx.more('per-card', byCost, (xs) => ctx.list(body, xs, (x) => `${x.repo}/${x.card}`, () => h('tr', 'row'), fill),
           undefined, el.querySelector(':scope > .show-more[data-list="cost:per-card"]')));
       }
       // The rule Pick settings: one row a group and builder choice, of every card it picked. The spend is every step of
@@ -247,7 +260,7 @@ window.DASH_APP.panel({
         h('span', null, s.todayComplete ? ' today, ' : ' today (the Board did not read every request), '), ctx.number('s-week', s.weekUsd, ctx.money), h('span', null, ' this limit week.'));
       out.push(p);
     } else out.push(ctx.unread('The Board could not read the cost of every session on this machine. It reads it again in about a minute.', d.sessionsError));
-    // The per-card list and its Show more box stay in the panel, and what is around them is drawn in place (#1940,
+    // The per-card table and its Show more box stay in the panel, and what is around them is drawn in place (#1940,
     // ctx.patch): a row keeps its node and its focus, a figure its node unless it counts to a new value.
     ctx.patch(el, out);
   },

@@ -24,7 +24,8 @@
 #   and asks (each open card whose build session asked the owner a decision and waits on the answer: card, issue,
 #   name, title, question, options: 2 to 4 texts, in order from 1, since: when it asked),
 #   and shutDeps (each waiting issue's dependency whose newest card the owner or the engine shut, so no card builds it
-#   and the wait cannot end, one forced past its wait left out: issue, title, dependency, card: the shut card, since: its end,
+#   and the wait cannot end, one forced past its wait left out, and a parent left out while one of its open parts is
+#   in the queue's order or on the belt, as the loop closes it once they land: issue, title, dependency, card: the shut card, since: its end,
 #   reason: who shut it and the way out; null when gh cannot list the issues),
 #   and engine (for a pack that follows the plugin's main, the newest commit of it this machine did not take, until a
 #   later one is taken: commit, reason (its failed check, or the hooks it lacks), since; else null), and testRules

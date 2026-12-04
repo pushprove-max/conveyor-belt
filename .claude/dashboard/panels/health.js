@@ -479,13 +479,13 @@ window.DASH_APP.panel({
   tick(el, ctx) {
     window.DASH_APP.use('health-tuning', {}).wake(el); // the Performance tab's live reads, back in view
     // A Live not heard from in time turns into its age, with no new data to say so, as a row does when alive.js brings
-    // another heard time; a row that turns fine or not so moves (the panel is drawn again).
+    // another heard time; a row whose rank changes, in the fold or pinned out of it, moves: the panel is drawn again.
     let moved = false;
     const heardAt = typeof ctx.feed === 'function' ? ctx.feed().heardAt || '' : '';
     el.querySelectorAll('dd[data-heard-at]').forEach((dd) => {
       if (dd.dataset.heardAt === heardAt && !(Date.now() > Number(dd.dataset.liveUntil))) return;  // no liveUntil: NaN
       const was = healthRank(dd); dataRow(dd, dd.stream, ctx);
-      if ((dd.closest('.checks-fine') && healthRank(dd) < 2) || healthRank(dd) > was) moved = true;
+      if (healthRank(dd) !== was) moved = true;
     });
     // A kept snapshot shown as new that is now over a minute old: the panel is drawn again, with its Snapshot row.
     if (el.dataset.snapOldAt && Date.now() > Number(el.dataset.snapOldAt)) moved = true;

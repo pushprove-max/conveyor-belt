@@ -55,13 +55,14 @@
     testsView();
     app.arrangeSoon();
   }
-  // The Tests panel draws the part of the view in view (CT.testsPart; parts/tests-patterns.js reads the view from the
-  // page's root): it is drawn again when that part changes, so Commit Patterns shows its box alone at once.
+  // The Tests panel draws the parts of the Tests view in view (CT.testsParts; parts/tests-rows.js reads the view from
+  // the page's root): it is drawn again when they change. A view that does not show the panel (Diff Scan) is kept
+  // too, as a snapshot there draws every part: the return to a Tests view draws the panel again.
   let testsWas = null;
   function testsView() {
-    const now = CT.testsPart(cur.dest, cur.sub), p = app.panels.get('tests');
-    if (now === testsWas) return;
+    const now = CT.testsParts(cur.dest, cur.sub), p = app.panels.get('tests'), was = testsWas;
     testsWas = now;
+    if (!now || now === was) return;
     if (p && p.ctx) p.ctx.redraw();
   }
   // The Health panel shows the tab of the view in view (CT.healthTab; parts/health-tuning.js reads the view from the
@@ -82,6 +83,17 @@
     const p = app.panels.get('health');
     if (!p || !app.last || (app.tabOf('health') === app.tab && !p.body.hidden)) return;
     app.draw(p, app.last.panels[app.partOf('health')], true);
+  }
+  // The same at each 1 s tick: app.js ticks only the panels of the tab in view, and a lost feed brings no part, so
+  // Health is ticked here on another tab (its Data row turns failing 90 s after the host's last beat), and drawn when
+  // its tick asked for a draw that its collapse put off (dirty).
+  function tickHealth() {
+    const p = app.panels.get('health');
+    if (!p || document.hidden || p.state !== 'ready' || typeof p.mod.tick !== 'function') return;  // hidden: app.js's tick draws nothing
+    if (app.tabOf('health') !== app.tab) {
+      try { p.mod.tick(p.body, p.ctx); } catch { /* the next part that differs draws the panel whole */ }
+    }
+    if (p.dirty) keepHealth();
   }
   // A view of Rules or Benchmarks picked while it is in view (was: the tab before): parts/rules-studio.js and
   // panels/bench.js read the view from the address at their draw, and app.js draws no panel for a tab that stays.
@@ -108,12 +120,14 @@
   }
   function sync() { cur = fromAddress(); write(false); apply(); draw(); }
   // A jump to panel id: the address of its destination's view is written first (a new place in Back), so the tab's
-  // panels and Rules' own views are drawn for it; then app.js scrolls to it and gives it the focus (run()).
-  function jump(id, run) {
-    const tab = app.tabOf(id), at = landing(id, tab, idsOn(tab)), was = app.tab;
-    if (at) { cur = at; write(true); apply(); viewChanged(was === tab ? was : null); }
+  // panels and Rules' own views are drawn for it; then app.js scrolls to it and gives it the focus (run()). set: the
+  // jump's one-time ask for the new address (goTo's: ?view= picks the view it lands on, ?rule=), never put in the
+  // address it left, so Back returns to that view; run(set) when no view shows the panel.
+  function jump(id, run, set) {
+    const tab = app.tabOf(id), at = landing(id, tab, idsOn(tab), set && set.view), was = app.tab;
+    if (at) { cur = at; write(true); if (set) base.params(set); apply(); viewChanged(was === tab ? was : null); }
     jumping = true;
-    try { run(); } finally { jumping = false; }
+    try { run(at ? undefined : set); } finally { jumping = false; }
     if (!at) sync(); else draw();
   }
   // app.js's setTab, goTo, drawTabs and tick, wrapped. The parts of app.js and the panels call them by their names
@@ -123,7 +137,7 @@
   // shell's moment to draw: the head first, as the shell reads the machine head (in Machine Pulse).
   function wraps(given) {
     app = given;
-    base = { setTab: app.setTab, goTo: app.goTo, drawTabs: app.drawTabs, drawHead: app.drawHead, tick: app.tick, params: app.params };
+    base = { setTab: app.setTab, goTo: app.goTo, drawTabs: app.drawTabs, drawHead: app.drawHead, tick: app.tick, params: app.params, panelHref: app.panelHref };
     return {
       setTab(t, push, set) { base.setTab(t, push, set); if (started && !jumping) sync(); },
       // A view of the destination in view set in the address by a panel (Rules' own bar, its summary tiles and its
@@ -138,10 +152,23 @@
         draw();
       },
       // A jump to the panel of the Action Dock shows the dock, and leaves the view as it is.
-      goTo(id) { if (started && id === CT.DOCKED && docked()) showDock(true); else if (started && app.modules.has(id)) jump(id, () => base.goTo(id)); else base.goTo(id); },
+      goTo(id, set) { if (started && id === CT.DOCKED && docked()) showDock(true); else if (started && app.modules.has(id)) jump(id, (s) => base.goTo(id, s), set); else base.goTo(id, set); },
+      // A panel's link (a click with a key held opens it: Release's Open the Diff Scan) is this page's address of the
+      // view that shows the panel, as a tile's (CT.tileHref), not app-feed.js's index.html one. Rules and Benchmarks
+      // pick their own views (no firstSub): their link names none, and a caller adds its own ?view= (needs.js, heals-page.js).
+      panelHref(id) {
+        const was = base.panelHref(id);
+        if (!app.modules.has(id)) return was;
+        const tab = app.tabOf(id), at = landing(id, tab, idsOn(tab));
+        try {
+          const u = new URL(was, window.location.href);
+          u.pathname = new URL(window.location.href).pathname;
+          return CT.tileHref(u.toString(), id, tab, at && firstSub(at.dest) ? at : null);
+        } catch { return was; }  // a page opened from a file
+      },
       drawTabs() { base.drawTabs(); if (started) { keepHealth(); base.drawHead(); draw(); } },
-      // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages).
-      tick() { base.tick(); if (started) { drawNav(); drawSub(); drawAlerts(); menuRestart(); } },
+      // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth).
+      tick() { base.tick(); if (started) { tickHealth(); drawNav(); drawSub(); drawAlerts(); menuRestart(); } },
     };
   }
   // A tile of the KPI ribbon (its own click, in app-feed.js, opens its panel): the address of the panel's view is
@@ -308,7 +335,8 @@
   // The count a panel's head shows (app-feed.js putCount()), or null.
   const panelCount = (id) => { const p = app.panels.get(id); return p && p.count && !p.count.hidden && p.count.textContent !== '' ? p.count.textContent : null; };
   // The count Rules' own bar gives view k (parts/rules-studio.js, its buttons hidden here: ct-shell.css), or null.
-  const rulesCount = (k) => { const c = document.querySelector(`#rules-view-${k} .panel-count`); return c && c.textContent !== '' ? c.textContent : null; };
+  // Its buttons are named by data-act: they have no id (a lookup by #rules-view-<k> found none, so no Rules view had a figure).
+  const rulesCount = (k) => { const c = document.querySelector(`#rules-subnav [data-act="rules-view-${k}"] > .panel-count`); return c && c.textContent !== '' ? c.textContent : null; };
   function drawSub() {
     const el = byId('subribbon'), subs = subsOf(cur.dest), repos = app.repoNames(), one = app.projectOnly(), m = app.machinePart();
     // Rules with no view in the address: the view parts/rules-studio.js shows.
@@ -735,6 +763,9 @@
     app.alsoAsks = app.modules.has(CT.DOCKED) ? [app.tabOf(CT.DOCKED)] : [];
     const machine = app.modules.get('machine');
     if (machine) machine.tab = 'overview';
+    // A link with a destination's key for its tab (?tab=benchmarks) is put in that destination's own address first,
+    // which app.js's start reads (CT.destAddress).
+    try { const to = CT.destAddress(window.location.href); if (to) window.history.replaceState(window.history.state, '', to); } catch { /* a page opened from a file */ }
     try { start0(); } finally { if (app.grid && byId('top-nav') && !started) shell(); }
   };
   function shell() {

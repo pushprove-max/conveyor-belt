@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's rules (v2.html, until the swap puts it on index.html): the destination an address opens, a
-// destination's address, the panels each view shows, the destinations' badges, the views' figures, the weekly meter,
-// the project the steering bar steers, the KPI tiles' links, the Needs you count in Scope, the command palette's
-// entries and matches, and the Action Dock's filters and sections. Each takes data and gives data, with no page:
-// window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
+// destination's address, the panels each view shows, the parts of the Tests panel each Tests view draws, the
+// destinations' badges, the views' figures, the weekly meter, the project the steering bar steers, the KPI tiles'
+// links, the Needs you count in Scope, the command palette's entries and matches, and the Action Dock's filters and
+// sections. Each takes data and gives data, with no page: window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
 (() => {
   'use strict';
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -25,8 +25,8 @@
     benchmarks: window.DASH_BENCH_PAGES.map(([k, label]) => [k, label, null]),  // panels/index.js: the panel's own pages
     telemetry: [['health', 'Health Status', ['health']], ['perf', 'Performance (8 charts)', ['health']], ['tuning', 'Machine Tuning', ['health']],
       ['metrics', 'Metrics & Projections', ['metrics']], ['cost', 'Cost & Judge Replay', ['cost']], ['projects', 'Projects & Foremen', ['machine']]],
-    rules: [['projects', 'All projects', ['machine-all']], ['rules', 'Rules', ['rules']], ['presets', 'Presets', ['rules-presets']],
-      ['setup', 'Setup Wizard', []], ['prices', 'Model Prices', ['rules-prices']]],
+    rules: [['projects', 'All projects', ['machine-all']], ['rules', 'Rules (7 groups)', ['rules']], ['lanes', 'Lanes', ['rules']],
+      ['presets', 'Presets', ['rules-presets']], ['setup', 'Setup Wizard', []], ['prices', 'Model Prices', ['rules-prices']]],
   };
   // The destinations whose page part picks the view when the address names none (Rules: Setup or Rules; Benchmarks:
   // the Live Run while a run goes, else the Scoreboard).
@@ -61,6 +61,15 @@
     if (!(dest === 'live' && sub === 'release' && u.hash === '#release-notes')) u.hash = '';
     return u.toString();
   }
+  // An address that names a destination by its key in ?tab= where its app.js tab has another name (a link at
+  // ?tab=benchmarks&view=compare): the destination's own address (addressOf), at the address's view when the
+  // destination has that view, else at its first. null for every other address (an app.js tab, or no destination).
+  function destAddress(href) {
+    const u = new URL(href), d = destOf(u.searchParams.get('tab'));
+    if (!d || d[0] === d[2]) return null;
+    const view = u.searchParams.get('view');
+    return addressOf(href, d[0], subOf(d[0], view) ? view : firstSub(d[0]));
+  }
   // The panels of ids (the panels of dest's tab, in order) that view sub of dest shows. A panel that no view of its tab
   // names shows on the first view of the tab's first destination: a new panel is never left out of every view.
   function shownPanels(dest, sub, ids) {
@@ -75,11 +84,18 @@
   // Machine Tuning views show those tabs, and every other view (Health Status, or a view where the panel is hidden)
   // shows Status, so Performance's live reads stop when its view is left.
   const healthTab = (dest, sub) => (dest === 'telemetry' && (sub === 'perf' || sub === 'tuning') ? sub : 'status');
-  // The part of the Tests panel (parts/tests-rows.js) that view sub of dest shows: Tests' Commit Patterns view shows
-  // the Commit patterns box alone (parts/tests-patterns.js), and every other view shows the panel without it.
-  const testsPart = (dest, sub) => (dest === 'tests' && sub === 'patterns' ? 'patterns' : 'files');
-  // Where a jump to panel id (of tab, whose panels are ids) lands: the first view that shows it, or null.
-  function landing(id, tab, ids) {
+  // The parts of the Tests panel that each of the Tests views showing it draws (parts/tests-rows.js reads the view
+  // from the page's root): table (the figures, the table and the bar of the files selected), patterns (Commit
+  // patterns), map (the Test map and Suite speed) and history (Test edits by cards, Removed by Optimize and Recent
+  // actions). null: each part (index.html, or a view that does not show the panel).
+  const TESTS_PARTS = { explorer: ['table'], patterns: ['patterns'], map: ['map'], history: ['history'] };
+  const testsParts = (dest, sub) => (dest === 'tests' && Object.hasOwn(TESTS_PARTS, sub) ? TESTS_PARTS[sub] : null);
+  // Where a jump to panel id (of tab, whose panels are ids) lands: view, the view the jump asks for (Needs you's View in
+  // Lanes asks Rules › Lanes), when a destination of tab has it and it shows the panel; else the first view that shows
+  // it, or null.
+  function landing(id, tab, ids, view) {
+    const asked = DESTS.find(([d, , t]) => t === tab && typeof view === 'string' && subOf(d, view) && shownPanels(d, view, ids).includes(id));
+    if (asked) return { dest: asked[0], sub: view };
     for (const [d, , t] of DESTS) {
       if (t !== tab) continue;
       if (!subsOf(d).length) return { dest: d, sub: null };
@@ -115,7 +131,7 @@
   // The figure on each view's tab of dest, {key: text} (no key: none). x: {count(id): the count panel id's head shows,
   // or null; read(id): part id's data for the project in view, or null; rules(k): the count Rules' own bar gives view k,
   // or null; faults: Health's faults; money(usd): a dollar figure; one: the project the page is filtered to, or null}.
-  // Benchmarks' Live Run says LIVE or Idle. Push & Checks counts the commits landed and not pushed of the project in
+  // Benchmarks' Live Run says LIVE or Idle; Rules' Lanes, the cards at once in force. Push & Checks counts the commits landed and not pushed of the project in
   // view; Lanes, the lanes set up (Fast and Research) of each project, or of the one the page is filtered to.
   const lanesOf = (r) => (obj(r.fast) ? 1 : 0) + (obj(r.research) ? 1 : 0);
   const FIGURES = {
@@ -141,6 +157,8 @@
     rules: {
       projects: (x) => { const m = obj(x.read('machine')); return !m ? null : num(m.dayUsd) && m.dayUsd > 0 ? x.money(m.dayUsd) : 'Off'; },
       rules: (x) => x.rules('rules'), presets: (x) => x.rules('presets'), setup: (x) => x.rules('setup'), prices: (x) => x.rules('prices'),
+      // Lanes: Cards at once in force (each card at once is a lane), as the mockup says it: "3 cards".
+      lanes: (x) => { const n = x.rules('lanes'); return n === null ? null : `${n} ${n === '1' ? 'card' : 'cards'}`; },
     },
   };
   function subFigures(dest, x) {
@@ -175,11 +193,10 @@
     try { const r = read(scoped); return obj(r) && num(r.value) ? r.value : null; } catch { return null; }
   }
   // The command palette's entries (parts/ct-overlays.js): each view of each destination ("Tests › Diff Scan"; a
-  // destination with no views by its name), the Lanes rule on Rules' Rules view, and the actions. Group: the chip.
+  // destination with no views by its name), and the actions. Group: the chip.
   const GROUPS = { live: 'Operate', queue: 'Operate', belt3d: 'Operate', tests: 'Verify', selfheals: 'Verify', benchmarks: 'Verify', telemetry: 'Observe', rules: 'Configure' };
   const PALETTE = Object.freeze([
     ...DESTS.flatMap(([k, name]) => (subsOf(k).length ? subsOf(k).map(([s, label]) => ({ label: `${name} › ${label}`, group: GROUPS[k], dest: k, sub: s })) : [{ label: name, group: GROUPS[k], dest: k, sub: null }])),
-    { label: 'Rules › Lanes', group: 'Configure', dest: 'rules', sub: 'rules', rule: 'lanes' },
     { label: 'Toggle Dark / Light Theme', group: 'Prefs', act: 'theme' },
     { label: 'Toggle Comfortable / Compact Density', group: 'Prefs', act: 'density' },
     { label: 'Account & Security (Users / MFA)', group: 'Admin', act: 'account' },
@@ -246,6 +263,6 @@
       return { key, title, tone, n: own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0), groups: own };
     }).filter((s) => s.groups.length);
   }
-  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, shownPanels, healthTab, testsPart, landing, tileHref, badges, subFigures, weekly, steered,
+  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, steered,
     needsCount, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections };
 })();

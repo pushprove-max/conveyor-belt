@@ -102,7 +102,7 @@ putback() {
 # at each read): its line's cksum then goes in $QUARANTINE.said, under that file's lock; to /dev/null, not. To fd SNAPSAY (snapkeep) when set.
 qsay() { # <split>
   local w e m k said f=/dev/null
-  [[ $'\n'$1 != *$'\n'moved$'\t'* ]] || [ "/dev/fd/${SNAPSAY:-2}" -ef /dev/null ] || ! { : >> "$QUARANTINE.said"; } 2> /dev/null || f=$QUARANTINE.said
+  [[ $'\n'$1 != *$'\n'moved$'\t'* ]] || p_fdis "${SNAPSAY:-2}" /dev/null || ! { : >> "$QUARANTINE.said"; } 2> /dev/null || f=$QUARANTINE.said
   { [ "$f" = /dev/null ] || { flock 7 && said=$(cat -- "$f"); } || f=/dev/null
     while IFS=$'\t' read -r w e m; do
       [ "$w" != moved ] || [ "$f" = /dev/null ] || { k=$(printf '%s\n' "$e" | cksum) && [[ $'\n'$said$'\n' != *$'\n'$k$'\n'* ]] || continue; printf '%s\n' "$k" >&7; said+=$'\n'$k; }
@@ -309,8 +309,8 @@ cards() {
 # issue, files, issues, held: those of the issues the control record holds now, none when it cannot be read; the last pushed line whose push went on over a pre-push hook that failed naming test files that
 # each passed alone, pushone(), lib/push.sh, in the last 24 hours; else null); pushing (the push in progress,
 # {pid, since, started, sha, stage: as pushing() in lib/push.sh writes it, log, sec: the seconds since its stage
-# began, line: the newest line of its log or its last "N/M passed", stale: its process is gone and it did not end,
-# cards: the cards it carries, each {card, issue}},
+# began, line: the newest line of its log or its last "N/M passed", tail: the last 20 lines of its log that are not
+# blank, each cut at 300 characters, stale: its process is gone and it did not end, cards: the cards it carries, each {card, issue}},
 # whoever started it, else null; a landing during it waits for the next push); pushLast (the last push that ended, as
 # pushlast() in lib/push.sh writes it, its ahead counted now, else null); pushWaits ({card, issue, sha: the newest
 # unpushed landing, since: the oldest's landing time, lastTurn: the loop's last turn (PUSHWAIT, pushheld() in
@@ -628,7 +628,7 @@ health() {
   bp=$(blocknow "$c")
   # The push in progress, whoever started it (the loop, Push now, Push landed): stale when its process is gone and it
   # did not end (push() clears the record at its end); line, the newest line of its log, or its last "N/M passed";
-  # files, the run before the push's chosen, done and failed test files (pushprog(), lib/pushrun.sh), else null.
+  # tail, the last 20 lines of its log that are not blank, so the Board shows each line the hook wrote; files, the run before the push's chosen, done and failed test files (pushprog(), lib/pushrun.sh), else null.
   # started: when the push began (a record with none: its stage's since).
   if pu=$(jq -ce 'select((.pid | type == "number") and (.since | type == "string")) | {pid, since, started: ((.started | strings) // .since), sha, stage: (.stage // null), log: (.log // null), base: ([.base | arrays | .[] | strings]), files: (.files | objects // null)}' "$PUSHING" 2>/dev/null); then
     kill -0 "$(jq -r .pid <<<"$pu")" 2>/dev/null && a=false || a=true
@@ -636,7 +636,7 @@ health() {
       (($ENV.CONVEYOR_NOW // "" | tonumber?) // now) as $now
       | ($out | gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "") | gsub("\r"; "\n") | split("\n") | map(select(test("\\S")))) as $l
       | . + {stale: $stale, sec: ([$now - (.since | fromdate), 0] | max | floor),
-             line: (([$l[] | select(test("\\b[0-9]+/[0-9]+ passed\\b"))] | last) // $l[-1] // null | if . then .[0:300] else . end)}' <<<"$pu") || pu=null
+             line: (([$l[] | select(test("\\b[0-9]+/[0-9]+ passed\\b"))] | last) // $l[-1] // null | if . then .[0:300] else . end), tail: ($l[-20:] | map(.[0:300]))}' <<<"$pu") || pu=null
   else pu=null; fi
   pl=$(jq -ce 'objects | select(.time | type == "string")' "$PUSHLAST" 2>/dev/null) || pl=null
   # Signed in (ghok, read without the network); only then whether GitHub answers (ghreach): null when signed out.

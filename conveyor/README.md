@@ -913,7 +913,10 @@ where the shell can; the worktree is never the main checkout. Reports go to the 
 `reports/<date>/`, each with a line in `reports/INDEX.md`. The shell has no network (its own network namespace on
 Linux, no outbound connection on macOS), so curl and gh cannot reach GitHub from it; the lane files work with its
 filing command, `lanes/research-file <title> < <body>`, whose filer the shell runs outside the sandbox. An issue filed
-that way starts held, as the Foreman's do, and is built only once the owner releases it. The lane sends a message to
+that way starts held, as the Foreman's do, and is built only once the owner releases it. In a project that is not the
+plugin's own repository, an issue about Conveyor itself is refused there as the Foreman's are
+([Foreman](../docs/foreman.md)). When that check does not run, the filing command prints a note below the issue's
+link. The lane sends a message to
 the project's Foreman with `lanes/research-file --tell <message>`, through the same filer ([Lanes](../docs/lanes.md)).
 
 At each session start (not after a compaction), the lane's start hook, which runs outside the sandbox, moves the lane
@@ -2257,6 +2260,15 @@ in `plugin-bugs.md`, more blocks with that signature add nothing. After you file
 the note count. A note that is still in the file counts as an open repeat issue toward the limit of 3. When the note
 cannot be written, the loop's log says so, and nothing is filed.
 
+The same rule holds for every issue that Conveyor files, in any project that is not the plugin's own repository: a
+review follow-up, a test issue, a self-heal or an issue filed from the Board. When the title or the body names a file
+of the plugin that the project's checkout does not have, such as `conveyor/lib/push.sh`, `hooks/hooks.json` or
+`shim.sh` (with or without `:<line>` after it), the issue is about Conveyor itself. A name with no `/` counts only when
+it has a dot, so a plain word such as LICENSE is not read as a file. Conveyor files nothing. The step that filed it fails
+as for any other refused write, and the loop's log names the path. A file of the plugin is a file that git tracks in
+the Conveyor version that the project runs. Files under `.conveyor/` (your pack) and files that your checkout has too
+are your own, and do not count. Such a problem goes to the plugin's repository, from the Plugin problems pane.
+
 ## Bug cards: the new tests fail without the fix
 
 A card whose issue has the pack's type label (`labels.type`, a bug) is checked after its build and before its review:
@@ -3162,9 +3174,9 @@ replaced (`time`, `by`, `why` and `kind`), oldest first. The owner
 declines one by hand with `conveyor.sh declined add <card> <issue> owner <why> <finding> [<kind>]`.
 
 The Board's Declined panel lists the lines of every project that are not dismissed, not built and at most 7 days old,
-newest first, each with its reason; its count is of those. "Show every line" shows the rest too, each marked and
+newest first, each with its reason; its count is of those. "Show every line (n)" shows the rest too, each marked and
 greyed, with a "Dismissed", "Built" or "Expired" tag beside its issue number. A review's declined count opens the panel
-on that card's lines alone, dismissed ones too, tagged the same, with a "Back to the list" button. A line with 2 days
+on that card's lines alone, dismissed ones too, tagged the same, with a "Show all cards" button. A line with 2 days
 or less before it leaves the panel says when ("Expires in 1 d 4 h"). "File as issue", confirmed by a second click
 (`conveyor.sh declined build <id>`), files the finding as an ordinary issue that names it, with no follow-up label, so it
 is picked as any new issue is; the line keeps the issue's number (`built`), and a second ask files nothing. "Dismiss",
@@ -3268,11 +3280,13 @@ not make a new snapshot for up to 5 minutes after the last one: it dates the las
 `snapshotAge` then count from that time. A reader does
 not wait for it, and it does not get a part of a snapshot. `conveyor.sh snapshot --fresh` makes a new snapshot now,
 prints it and keeps it. When a snapshot is already being made, it waits until that one is done. Then the calls that
-waited make one new snapshot between them, and each prints it. A project with no snapshot yet gets its first one that way. The Board's Health panel and
+waited make one new snapshot between them, and each prints it. A project with no snapshot yet gets its first one that way.
+A call without `--fresh` that waits for a snapshot that is being made prints that snapshot and does not make one of its own. The Board's Health panel and
 /units show the age of a snapshot that is more than a minute old. When a new snapshot cannot be made, the last one
 gets `snapshotFailed`: `since`, the time of that last snapshot, and `error`, the first line of the error. The Board's
-Health panel and `conveyor.sh foreman status` then say "the snapshot could not be made since <time>: <error>". The
-next snapshot that is made has no `snapshotFailed`.
+Health panel and `conveyor.sh foreman status` then say "the snapshot could not be made since <time>: <error>". When
+the live feed stops a snapshot at its time limit, it removes the files of that snapshot, and the error is
+`timed out after <n> s`. The next snapshot that is made has no `snapshotFailed`.
 
 Every snapshot also writes those lists whole to `history.json` in the state folder, and `conveyor.sh history` prints
 that file. The snapshot's `historySum` is a checksum of that file without the wait and run times of the Metrics cards. These times grow with the clock while a card is blocked or open. So `historySum` changes when an entry changes, but not when only the clock moves. The Board does not read it with the live feed: its Landed, Metrics, Cost and Declined panels ask the page

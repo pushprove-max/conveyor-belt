@@ -79,6 +79,10 @@ t_snapverifydaemon() {
   [ "$rc" = 0 ] && [ ! -e "$bin/calls" ] && jq -e .health > /dev/null <<<"$out" \
     || fail "with a daemon running, the snapshot did not ask it, or its build failed: exit $rc, $(cat "$bin/calls" 2>&1), $(head -c 1500 "$d/err") $(head -c 300 "$d/daemon.err")"
   grep -q Traceback "$d/daemon.err" && fail "the daemon wrote a traceback: $(head -c 600 "$d/daemon.err")"
+  # Bug it catches too: the daemon's build not asked for its stage times (times=1), so its line in snapshot.json.times
+  # has none of the Python build's stages.
+  jq -se 'last | .s | has("rows") and has("write")' "$ST/snapshot.json.times" > /dev/null \
+    || fail "the daemon's build gave no Python stage times to snapshot.json.times: $(tail -n 1 "$ST/snapshot.json.times" 2>&1)"
   [ -S "$d/sock" ] || fail "the killed daemon's socket file $d/sock is not left, so the fallback below is not from a stale socket"
   out=$(shaccel_env XDG_CACHE_HOME="$T/shaccel-cache" BASH_ENV="$SRC/tools/sh-accel/load.sh" CONVEYOR_STDB_SOCK="$d/sock" \
     CONVEYOR_MAIN=$R CONVEYOR_CARDS=$d/cards PATH=$bin:$PATH bash "$SRC/conveyor.sh" snapshot --fresh 2> "$d/err") \

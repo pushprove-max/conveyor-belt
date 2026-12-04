@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Benchmarks tab against the owner's approved mockup (#1198, slice 1 of #1197): each item the mockup has that the
-// tab lacked, and each text the mockup words differently, on the 7 pages, with the fixture's figures where the mockup's
-// are made up (BH.study(), 7 arms on 50 tasks; BH.few(), the 2 runs of 1 task; BH.live(), a run going). The tests use
-// jsdom only. Shared setup: dashboard-view.helpers.mjs (BH).
+// Control Tower v2's Benchmarks workspace against the owner's approved mockup (#1198, slice 1 of #1197): each item the
+// mockup has that the workspace lacked, and each text the mockup words differently, on the 7 views, with the fixture's
+// figures where the mockup's are made up (BH.study(), 7 arms on 50 tasks; BH.few(), the 2 runs of 1 task; BH.live(), a
+// run going). Each view is picked from v2.html's view ribbon. The tests use jsdom only. Shared setup:
+// dashboard-view.helpers.mjs (BH) and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, settle, act, cases, BH } from './dashboard-view.helpers.mjs';
+import { settle, act, cases, BH, STORE } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
@@ -16,12 +18,13 @@ const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 const q = (w, s) => page(w).querySelector(s);
 const kv = (el) => Array.from(el.querySelectorAll('dt'), (d) => [d.textContent, text(d.nextElementSibling)]);
 const box = (w, title) => Array.from(page(w).querySelectorAll('.bench-box')).find((b) => b.querySelector('.bench-h') && b.querySelector('.bench-h').firstChild.textContent.trim() === title);
-// store: what Customize left in this browser (the Board's Time and Date).
+// v2.html at Benchmarks with set served (BH.open), its reads answered; at the view p (picked from the view ribbon) when
+// given. store: what Preferences left in this browser (the Board's Time and Date).
 async function opened(set, p, store) {
-  const w = boot({ tab: 'bench', store: store ? { 'conveyor-board-layout-2':JSON.stringify(store) } : {} });
+  const w = v2({ query: '?tab=bench', store: store ? { [STORE]: JSON.stringify(store) } : {} });
   BH.open(w, set);
   await settle(); await settle();
-  if (p) { BH.go(w, p); await settle(); await settle(); }
+  if (p) { $(w, `#sub-${p}`).click(); await settle(); await settle(); }
   return w;
 }
 
@@ -355,7 +358,7 @@ for (const [name, cell] of [['stopped by you', { state: 'interrupted' }], ['not 
 // gap's; arms with no guard (a Codex arm, swe_guards) have no state of it kept.
 test('Plan a run: the gap between two Conveyor versions is the study\'s largest, and arms with no guard say not kept', async () => {
   const w = await opened(BH.study(), 'plan');
-  const guard = () => kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard')[1];
+  const guard = () => text(q(w, '.bench-guard .chip'));
   const tick = async (arm, on) => { const b = act(bp(w), `arm-${arm}`); b.checked = on; b.dispatchEvent(new w.Event('change')); await settle(); };
   assert.equal(text(q(w, '.bench-before .bench-callout')),
     'Good for arms: a gap of 20% or more shows, and Conveyor against Claude alone was 24 points in the last study. Two Conveyor versions differ by 2 to 40 points: a 40-point gap needs 13 tasks.');
@@ -374,7 +377,7 @@ test('Plan a run, with the guard\'s share of the week kept: the chip says fits i
   Object.assign(set.hist.runs[0], { weekStart: { conveyor: 40, agent: 40, shared: false }, weekLeft: { conveyor: 31, agent: 35, shared: false } });
   set.hist.runs.forEach((r) => r.cols.forEach((c) => { c.ran = c.done; }));
   const w = await opened(set, 'plan');
-  const guard = () => kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard')[1];
+  const guard = () => text(q(w, '.bench-guard .chip'));
   assert.equal(guard(), 'fits in the week left', '50 tasks, every result kept: no trial to run');
   const n = act(bp(w), 'plan-n'); n.value = '500'; n.dispatchEvent(new w.Event('input'));
   assert.equal(guard(), 'would reach the guard; the run stops there', '450 Conveyor trials at 0.09% each: about 40% of the week, 31% left');
@@ -390,7 +393,7 @@ test('Plan a run, a plan that fits in the week left but ends past the guard\'s s
   set.hist.runs.forEach((r) => r.cols.forEach((c) => { c.ran = c.done; }));
   const w = await opened(set, 'plan');
   const n = act(bp(w), 'plan-n'); n.value = '72'; n.dispatchEvent(new w.Event('input'));
-  assert.equal(kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard')[1], 'would reach the guard; the run stops there', '22 trials at 0.09%: 1.98 of the 3 left, 2 is the stop');
+  assert.equal(text(q(w, '.bench-guard .chip')), 'would reach the guard; the run stops there', '22 trials at 0.09%: 1.98 of the 3 left, 2 is the stop');
 });
 
 // Bug it guards (#1226): with the guard off the engine keeps stop "off", but the chip priced the plan against a stop of 0 and
@@ -404,7 +407,7 @@ test('Plan a run, the guard off: the chip says fits in the week left, not the gu
   set.hist.runs.forEach((r) => r.cols.forEach((c) => { c.ran = c.done; }));
   const w = await opened(set, 'plan');
   const n = act(bp(w), 'plan-n'); n.value = '50'; n.dispatchEvent(new w.Event('input'));
-  assert.equal(kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard')[1], 'fits in the week left', 'the guard is off: the plan fits whatever it uses of the 3% left');
+  assert.equal(text(q(w, '.bench-guard .chip')), 'fits in the week left', 'the guard is off: the plan fits whatever it uses of the 3% left');
   assert.ok(!text(page(w)).includes('will not stop the run'), 'the removed sentence is nowhere on the page');
 });
 
@@ -414,7 +417,7 @@ test('Plan a run, the guard off and no share of the week left kept: the chip say
   const set = BH.study();
   set.hist.weekLeft = { conveyor: null, agent: null, shared: false, stop: 'off' };
   const w = await opened(set, 'plan');
-  assert.equal(kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard')[1], 'not kept', 'weekLeft {conveyor: null, agent: null, stop: "off"}');
+  assert.equal(text(q(w, '.bench-guard .chip')), 'not kept', 'weekLeft {conveyor: null, agent: null, stop: "off"}');
 });
 
 // Bug it guards (#1223, review E2): Conveyor and Claude alone read one login, so a run of both arms that used 9 points
@@ -427,7 +430,7 @@ test('Plan a run, one run of both guards on one login: the share used is spread 
   set.hist.runs.forEach((r) => r.cols.forEach((c) => { c.ran = c.done; }));
   const w = await opened(set, 'plan');
   const n = act(bp(w), 'plan-n'); n.value = '500'; n.dispatchEvent(new w.Event('input'));
-  assert.equal(kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard')[1], 'fits in the week left', '450 Conveyor trials at 9 / 300 trials: about 13%');
+  assert.equal(text(q(w, '.bench-guard .chip')), 'fits in the week left', '450 Conveyor trials at 9 / 300 trials: about 13%');
 });
 // Bug it guards: the pool was read from weekStart alone, so a login that became shared during the run (weekLeft's
 // shared: true) priced each trial from Conveyor's start alone over its 100 trials: 1 / 100, the plan's 900 trials of both
@@ -443,9 +446,9 @@ test('Plan a run, a run whose login became shared during it: the pool is measure
   set.hist.runs.forEach((r) => r.cols.forEach((c) => { c.ran = c.done; }));
   const w = await opened(set, 'plan');
   const n = act(bp(w), 'plan-n'); n.value = '500'; n.dispatchEvent(new w.Event('input'));
-  assert.equal(kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard')[1], 'would reach the guard; the run stops there', '900 trials of both guards at 9 / 300 a trial: 27% of 31, stop 20');
+  assert.equal(text(q(w, '.bench-guard .chip')), 'would reach the guard; the run stops there', '900 trials of both guards at 9 / 300 a trial: 27% of 31, stop 20');
   n.value = '150'; n.dispatchEvent(new w.Event('input'));
-  assert.equal(kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard')[1], 'fits in the week left', '200 trials of both guards at 9 / 300 a trial: 6% of 31, stop 20 (9 / 100, the Conveyor trials alone, needs 18%)');
+  assert.equal(text(q(w, '.bench-guard .chip')), 'fits in the week left', '200 trials of both guards at 9 / 300 a trial: 6% of 31, stop 20 (9 / 100, the Conveyor trials alone, needs 18%)');
 });
 
 // Bug it guards (#1223): a run from before the engine kept the share of the week left gave the chip nothing to say: it said
@@ -454,7 +457,7 @@ test('Plan a run, no share of the week kept by any run: the chip says not kept',
   const set = BH.study();
   set.hist.weekLeft = { conveyor: 31, agent: 31, shared: false, stop: 2 };
   const w = await opened(set, 'plan');
-  assert.deepEqual(kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard'), ['Usage guard', 'not kept'], 'the share left now is kept, what a trial uses is not');
+  assert.deepEqual(text(q(w, '.bench-guard .chip')), 'not kept', 'the share left now is kept, what a trial uses is not');
 });
 
 // Bug it guards: with the guard reached, Start must stay off while no run can start; the chip says the mockup's "would
@@ -463,7 +466,7 @@ test('Plan a run, the usage guard reached: the chip says would reach the guard a
   const held = BH.study();
   held.hist.guard.conveyor = true;
   const w = await opened(held, 'plan');
-  assert.deepEqual(kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard'), ['Usage guard', 'would reach the guard; the run stops there']);
+  assert.deepEqual(text(q(w, '.bench-guard .chip')), 'would reach the guard; the run stops there');
   assert.equal(act(bp(w), 'start').disabled, true, 'no run starts while the guard stands');
 });
 
@@ -564,7 +567,7 @@ test('Compare, two arms with one label on one engine version: the bars are named
   assert.deepEqual(names, ['conveyor', 'conveyor-codex-claude']);
 });
 
-// Bug it guards: Live run wrote its times as 24-hour with the year first whatever Customize set; the Board's Time and
+// Bug it guards: Live run wrote its times as 24-hour with the year first whatever Preferences set; the Board's Time and
 // Date settings apply to every date and time it writes.
 test('Live run, Time set to 24-hour and Date to dd/mm/yyyy: the last run\'s end follows', async () => {
   const w = await opened(BH.few(), 'run', { time: '24-hour', date: 'dd/mm/yyyy' });
@@ -594,9 +597,159 @@ test('Scoreboard, 2 runs of 1 task, arms with no per-task cost kept: the next ru
   assert.deepEqual(lis.slice(0, 2), ['Is Conveyor better than Claude alone? 50 tasks, 2 arms: not kept. Shows a 10-task difference.', 'Does v1.7.0 work at all? 5 tasks, Conveyor only: not kept.']);
 });
 
-// Bug it guards: Versions wrote the month before the day whatever the Date in Customize was.
+// Bug it guards: Versions wrote the month before the day whatever the Date in Preferences was.
 test('Versions, Date set to dd/mm/yyyy: each version is dated day before month', async () => {
   const w = await opened(BH.study(), 'versions', { date: 'dd/mm/yyyy' });
   const n = new Date(BH.study().hist.runs[0].started), p2 = (x) => String(x).padStart(2, '0');
   assert.equal(text(q(w, '.bench-versions').querySelectorAll('tbody tr')[5].children[1]), `${p2(n.getDate())}-${p2(n.getMonth() + 1)}`);
+});
+
+// The texts and the extras taken out (#1216, slice 1 of #1215): the edge-state sentences (a figure not kept says "not
+// kept" in the mockup's place), the run tools of Compare, and the Task page's extras (the short Scoreboard keeps its
+// folded run history, so Archive, Restore and Delete stay on the Board).
+const notes = (w) => Array.from(page(w).querySelectorAll('.bench-note'), text);
+
+// Bug it guards: the value chart's cost ticks read "$0.00, $0.71, ..." where the mockup reads "$0, $0.5, $1"; a card
+// whose arm kept no grade said so in a note of its own under Hidden tests and Patch quality, where the mockup has none
+// (each Not kept cell already says it).
+test('Scoreboard, 7 arms on 50 tasks, one arm with results that kept no grade: the chart ticks are the mockup\'s and no note says the results were kept before the grade', async () => {
+  const set = BH.study();
+  set.shows[BH.STUDY].tasks.flatMap((t) => t.cells).filter((c) => c.arm === 'solo').forEach((c) => Object.assign(c, { class: null, tests: null, ref: null, measures: null }));
+  const w = await opened(set);
+  const labels = Array.from(box(w, 'Value: resolve rate against cost').querySelectorAll('svg text')).filter((t) => text(t).startsWith('$'));
+  const ticks = labels.map(text);
+  assert.equal(ticks.length, 5);
+  // Each label sits at its price's place on the axis: 5 ticks across the plot (x from 40 to 408 in a 420 wide chart), 92 apart.
+  assert.deepEqual(labels.map((t) => Number(t.getAttribute('x'))), [0, 1, 2, 3, 4].map((i) => 40 + i * 92), `the tick labels sit at equal steps along the axis: ${labels.map((t) => t.getAttribute('x')).join(' ')}`);
+  // Each label is its tick's exact price: the 4 steps are equal and a round size (1, 2, 2.5 or 5 times a power of ten),
+  // so no tick sits at $0.552 under a "$0.6" label (the bug of rounding any tick position to one decimal place).
+  const v = ticks.map((t) => Number(t.slice(1))), step = v[1];
+  assert.ok(ticks[0] === '$0' && v.every((x, i) => Math.abs(x - step * i) < 1e-9), `the cost ticks are equal steps: ${ticks.join(' ')}`);
+  assert.ok([1, 2, 2.5, 5].some((m) => Math.abs(Math.log10(step / m) % 1) < 1e-9), `the step ${step} is a round size`);
+  const costs = Array.from(box(w, 'Value: resolve rate against cost').querySelectorAll('title'), (t) => text(t).match(/\$([\d.]+) a task/)).map((m) => Number(m[1]));
+  assert.ok(v[4] >= Math.max(...costs) - 0.005, `the axis ends at ${v[4]}, past the dearest arm ${Math.max(...costs)}`);
+  // Labels and positions tie to each other through the points: read through the axis (the label price at the point's x),
+  // each point's x must give the cost its own title states, so a label that is off by a factor (every label halved, with
+  // the positions right) fails here.
+  box(w, 'Value: resolve rate against cost').querySelectorAll('g.bench-pt').forEach((g) => {
+    const stated = Number(text(g.querySelector('title')).match(/\$([\d.]+) a task/)[1]);
+    const read = (Number(g.querySelector('circle').getAttribute('cx')) - 40) / 368 * v[4];
+    assert.ok(Math.abs(read - stated) <= 0.006, `${g.dataset.arm}: its title says $${stated} a task, the axis (${ticks.join(' ')}) reads $${read.toFixed(3)} at its place`);
+  });
+  assert.ok(!notes(w).some((n) => /kept before the grade/.test(n)) && !text(page(w)).includes('kept before the grade'), 'no note on results kept before the grade');
+  assert.ok(text(box(w, 'Hidden tests')).includes('not kept'), 'the arm\'s cells say not kept');
+});
+
+// Bug it guards: the few-task Scoreboard's patch note named no test file where the mockup says "only Conveyor added a test
+// (7 lines in <the test file>)".
+test('Scoreboard, 2 runs of 1 task, one arm adding a test: the patch note names its test file', async () => {
+  const set = BH.few();
+  set.shows[BH.FEW2].tasks[0].cells[0].patch = [{ path: 'django/db/models/fields/reverse_related.py', added: 1, removed: 1 }];
+  const w = await opened(set);
+  assert.ok(notes(w).includes('Real, from the patches the results keep. All five made the same one-line fix; only Conveyor, Codex builds v1.7.0 added a test (7 lines in tests/model_fields/test_manytomanyfield.py).'), notes(w).join(' | '));
+});
+
+// Bug it guards: with the history taken off the page of fewer than 3 shared tasks, Archive, Restore and Delete were
+// nowhere on the Board for such runs (Live run and Compare have no run tools). The page keeps the history, folded.
+test('Scoreboard, 2 runs of 1 task: the run history is folded at the foot, and Archive of a run ticked sends its request', async () => {
+  const w = await opened(BH.few());
+  const fold = q(w, 'details.bench-history'), id = BH.few().hist.runs[0].id;
+  assert.ok(fold && !fold.open, 'the few page has a folded run history');
+  const pick = act(bp(w), `pick-${id}`); pick.checked = true; pick.dispatchEvent(new w.Event('change'));
+  w.reply = BH.reply(`conveyor: archived ${id}.`);
+  act(q(w, '.bench-selbar'), 'archive-runs').click();
+  assert.deepEqual(w.posts.map((p) => p.body.args).filter((a) => a[0] === 'runs'), [['runs', 'archive', id]]);
+});
+
+// Bug it guards: with no Conveyor arm in the run, the Scoreboard kept a stat of the Conveyor arm's cost, with a sentence
+// that no Conveyor arm ran, where the mockup has no such stat.
+test('Scoreboard, 2 runs of 1 task, no Conveyor arm ran: the stat of its cost is not there', async () => {
+  const set = BH.few(), [l1] = set.hist.runs;
+  const gone = 'conveyor-codex-claude';
+  set.hist.runs = [l1];
+  Object.assign(l1, { arms: l1.arms.filter((a) => a !== gone), cols: l1.cols.filter((c) => c.arm !== gone) });
+  set.shows[BH.FEW1].tasks[0].cells = set.shows[BH.FEW1].tasks[0].cells.filter((c) => c.arm !== gone);
+  const w = await opened(set);
+  assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-stat'), (s) => text(s.children[1])), ['Runs', 'Tasks with a result', 'Arms checked and ready']);
+  assert.ok(!text(page(w)).includes('no Conveyor arm ran'));
+});
+
+// Bug it guards: Compare kept a row of run tools (Archive and Delete of the runs of the two sides) and, for 2 runs of 1
+// task with a flipped task, a sentence about the table of the full page, neither of which the mockup has.
+test('Compare, 2 runs of 1 task with a flipped task: no run tools and no sentence about the full page', async () => {
+  const set = BH.few();
+  Object.assign(set.shows[BH.FEW1].tasks[0].cells[3], { resolved: false, result: 'unresolved' });
+  const w = await opened(set, 'compare');
+  const s = act(bp(w), 'cmp-b'); s.value = 'arm:solo'; s.dispatchEvent(new w.Event('change'));
+  await settle(); await settle();
+  assert.equal(text(q(w, '.bench-vv')), 'not kept', 'the mockup has the sentence for one task both resolved only; no sentence of its own for another');
+  assert.ok(!/table of the full page|There is no flipped task/.test(text(q(w, '.bench-vw'))), text(q(w, '.bench-vw')));
+  assert.equal(q(w, '.bench-runacts'), null, 'no run tools');
+  assert.ok(!text(page(w)).includes('These runs:'));
+});
+
+// Bug it guards: the Live run page kept a Stop for a run that is not going and a row of run tools, and worded its
+// "Score so far" subtitle "graded" where the mockup says "finished".
+test('Live run, 7 arms on 50 tasks going: the Score so far subtitle says finished, and there are no run tools', async () => {
+  const w = await opened(BH.live());
+  assert.equal(text(box(w, 'Score so far').querySelector('.bench-hsub')), 'Tasks that every arm finished.');
+  assert.equal(q(w, '.bench-runacts'), null, 'no run tools');
+  assert.equal(act(bp(w), 'stop-run').textContent, 'Stop the run', 'the run going keeps its Stop');
+});
+
+// Bug it guards: the Task page showed the "reached the time limit" and "did not fire" notes, a Hidden tests fact beside the
+// size and image, and, with no card steps or no review kept, a sentence of its own, where the mockup's Note column says only
+// where Conveyor went wrong, and its card and review show "not kept" when the results do not keep them.
+test('Task, 7 arms on one task: the Note column says only where a Conveyor arm went wrong, and the card and review say not kept when they are not', async () => {
+  const set = BH.study();
+  const cells = set.shows[BH.STUDY].tasks[0].cells;
+  Object.assign(cells.find((c) => c.arm === 'superpowers'), { timedOut: true, fired: false, why: 'it did not fire: its output shows no use of its method' });
+  const conv = cells.find((c) => c.arm === 'conveyor');
+  conv.steps = conv.steps.filter((s) => s.step !== 'review');
+  const w = await opened(set, 'task');
+  const arm = (label) => Array.from(q(w, '.bench-arms').querySelectorAll('tbody tr')).map((r) => Array.from(r.children, text)).find((r) => r[0].startsWith(label));
+  assert.equal(arm('Claude + Superpowers')[4], '', 'no "reached the time limit" and no "did not fire" note');
+  assert.deepEqual(kv(box(w, 'This task over time')).map(([k]) => k), ['Repository', 'Difficulty', 'Patch size', 'Task image']);
+  assert.deepEqual(Array.from(q(w, 'details[data-fold^="review-"]').querySelectorAll('p'), text), ['not kept'], 'no review kept');
+  cells.filter((c) => /^conveyor/.test(c.arm)).forEach((c) => { c.steps = []; });
+  $(w, '#sub-compare').click(); $(w, '#sub-task').click();
+  await settle();
+  const head = Array.from(page(w).querySelectorAll('h3')).find((h) => text(h) === 'Conveyor\'s card, step by step');
+  assert.equal(text(head.nextElementSibling), 'not kept', 'no card steps kept');
+  assert.ok(!/The card's steps are not kept|No review is kept|No Conveyor arm ran/.test(text(page(w))));
+});
+
+// Bug it guards: a task no run of the Conveyor arm has said "No run of the Conveyor arm has this task." in the place of the
+// dots, a sentence the mockup does not have.
+test('Task, a task no Conveyor run has: the dots say not kept', async () => {
+  const set = BH.study();
+  set.hist.runs = set.hist.runs.map((r) => ({ ...r, cols: r.cols.map((c) => (c.arm === 'conveyor' ? { ...c, arm: 'conveyor-x', kind: 'agent' } : c)) }));
+  const w = await opened(set, 'task');
+  assert.equal(text(q(w, '.bench-dots')), 'not kept');
+  assert.ok(!text(page(w)).includes('No run of the Conveyor arm has this task'));
+});
+
+// Bug it guards: with no drift watch read, Versions drew a box with a sentence about running the command; the mockup's box
+// has its title and says not kept where its figures would be. A group of cards too small to judge had a note of its own.
+test('Versions, 6 versions with no drift read: the drift box says not kept, and no sentence about running the command', async () => {
+  const set = BH.study();
+  set.drift = null;
+  const w = await opened(set, 'versions');
+  const b = box(w, 'Drift watch: the belt\'s own cards');
+  assert.equal(text(b.querySelector('.bench-hsub')), 'not kept');
+  assert.ok(!text(page(w)).includes('conveyor.sh bench drift on the build machine.') && !text(page(w)).includes('A group of fewer than 5 cards'));
+});
+
+// Bug it guards: Plan a run's arm table showed the engine's reason under the state chip and states the mockup does not
+// have, and the "Too small" text kept "in the last study" where the mockup says the points without it.
+test('Plan a run, 50 tasks of one arm changed with a reason: no reason under the chip; 10 tasks say Too small in the mockup\'s words', async () => {
+  const set = BH.study();
+  set.hist.arms.find((a) => a.state === 'changed').why = 'its file changed since its check';
+  const w = await opened(set, 'plan');
+  assert.deepEqual(Array.from(q(w, '.bench-planarms').querySelectorAll('tbody tr'), (r) => text(r.children[2])).slice(0, 7), ['ready', 'ready', 'ready', 'ready', 'expired', 'ready', 'changed']);
+  assert.equal(q(w, '.bench-tie'), null, 'no reason line');
+  assert.ok(!text(q(w, '.bench-planarms')).includes('its file changed'));
+  const range = act(bp(w), 'plan-n');
+  range.value = '10'; range.dispatchEvent(new w.Event('input'));
+  assert.equal(text(q(w, '.bench-before .bench-callout')), 'Too small: only a gap of 50% or more shows. Conveyor against Claude alone was 24 points. Try 50 tasks or more.');
 });

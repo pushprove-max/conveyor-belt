@@ -21,8 +21,11 @@
 # gh_write()) set to TA_GHWAIT when that is set, and the limit of each command it runs where the record is added to the
 # file TA_LIMITS names, as `ask <seconds>`. Not through foreman.sh: GHWAIT and the limit are inside the command's own
 # process, which no environment or stub on PATH reaches (test_wrappers.py checks that foreman.sh runs main.py as is).
+# The Judge seat's check of an issue filed in a host project (plugin_issue.judge, a model call that its own tests cover:
+# pylib/tests/foreman/test_plugin_issue.py) answers that each issue is the project's own, in no time.
 PYASK='import os, sys
-from pylib.foreman import common, common_filing, main
+from pylib.foreman import common, common_filing, main, plugin_issue
+plugin_issue.judge = lambda record, main, text: ("project", "the tests stub")
 if os.environ.get("TA_GHWAIT"):
     common_filing.GHWAIT = int(os.environ["TA_GHWAIT"])
 real = common.askrun

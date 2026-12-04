@@ -62,47 +62,37 @@
   // A rule with no row on the Rules tab (the fix seats, Blocked cards in a row) has its name from the docs, in the
   // group of what it sets.
   const RULES = [
-    ['cap', 'Cards at once', 'The most cards on the belt at one time. A card that lands or pushes does not count.', 'belt', { step: [1, 100], from: 6, off: 'Off' }],
-    ['lanes', 'Lanes', 'What each card on the belt may run.', 'belt', 'lanes'],
+    ['cap', 'Cards at once', 'The most cards on the belt at one time. A card that lands or pushes does not count.', 'belt', { step: [1, 100], from: 6, off: 'Off' }], ['lanes', 'Lanes', 'What each card on the belt may run.', 'belt', 'lanes'],
     ['laneLend', 'A lane with nothing of its kinds queued', 'A lane with kinds stays free until a card of its kinds is queued, or lends itself to any card.', 'belt', [[false, 'Stays free for them'], [true, 'Lends itself to any card']]],
     ['guard', 'Pause at the weekly Claude limit','The usage at which no new card starts.', 'spend', [[null, 'Off'], [90, '90%'], [95, '95%'], [98, '98%']]],
-    ['suiteAtOnce', 'Test files at once', 'In a parallel release suite.', 'testing', { step: [1, 999], from: 2 }],
-    ['suiteMode', null, null, 'testing', [['serial', 'One by one'], ['parallel', 'In parallel']]],
-    ['suiteMachine', 'Release suite runs on', "The machine a release's full suite runs on.", 'testing', 'machine'],
-    ['mutwhen', 'Mutation checks', "Each choice adds mutation runs of a card's changed test files to those steps.", 'testing', []],
-    ['mutmin', 'Mutation checks: minimum score', 'Each changed test file must score at least the minimum. Used only when Mutation checks is not Off.', 'testing', []],
-    ['teststep', null, null, 'testing', [['solo', 'On', 'Off with 1 card'], ['on', 'Off', 'On']]],
+    ['suiteAtOnce', 'Test files at once', 'In a parallel release suite.', 'testing', { step: [1, 999], from: 2 }], ['suiteMode', null, null, 'testing', [['serial', 'One by one'], ['parallel', 'In parallel']]],
+    ['suiteMachine', 'Release suite runs on', "The machine a release's full suite runs on.", 'testing', 'machine'], ['mutwhen', 'Mutation checks', "Each choice adds mutation runs of a card's changed test files to those steps.", 'testing', []],
+    ['mutmin', 'Mutation checks: minimum score', 'Each changed test file must score at least the minimum. Used only when Mutation checks is not Off.', 'testing', []], ['teststep', null, null, 'testing', [['solo', 'On', 'Off with 1 card'], ['on', 'Off', 'On']]],
     ['failfast', "Stop a card's tests at the first failure", 'The Test step ends at its first failed case.', 'testing', ON], ['teststeponly', null, null, 'testing', ON],
     // The record keeps rules.testskip (true skips the step), shown the other way round, as on the Rules tab.
     ['testskip', 'Run the Test step', "A card's Test step runs the tests of its change.", 'testing', [[false, 'On', 'Off'], [true, 'Off', 'On']]],
-    ['P0', 'Build P0 issues', 'P0 issues are picked.', 'queue', ON], ['P1', 'Build P1 issues', 'P1 issues are picked.', 'queue', ON],
-    ['P2', 'Build P2 issues', 'P2 issues are picked.', 'queue', ON], ['P3', 'Build P3 issues', 'P3 issues are picked.', 'queue', ON],
+    ['P0', 'Build P0 issues', 'P0 issues are picked.', 'queue', ON], ['P1', 'Build P1 issues', 'P1 issues are picked.', 'queue', ON], ['P2', 'Build P2 issues', 'P2 issues are picked.', 'queue', ON], ['P3', 'Build P3 issues', 'P3 issues are picked.', 'queue', ON],
     ['followups', 'Build follow-ups', 'Follow-up issues are picked.', 'queue', ON], ['never', 'Never build', 'Area labels Conveyor skips: an issue with one of them is not picked.', 'queue', 'labels'],
     ['followupdepth', 'Follow-up depth', 'Levels of follow-up an issue can have: the card of a follow-up at this level files no new follow-up.', 'queue', [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']]],
     ['blockrun', 'Blocked cards in a row', 'How many cards in a row can end blocked before the loop starts no new card. 0 turns the pause off.', 'queue', { step: [0, 100], from: 3 }],
     ['start', null, null, 'queue', [['queue', 'Queue'], ['held', 'Held']]], ['startCollaborator', "Collaborators' issues start in", 'An issue that a collaborator or a member of the organization opens.', 'queue', [['queue', 'Queue'], ['held', 'Held']]],
     ['flakyheld', 'Flaky-test issues start held', 'A flaky-test issue that Conveyor files or opens again is held until you release it.', 'queue', ON], ['depGuard', 'Wait for the issues it depends on','An issue waits for the issues it depends on.', 'queue', ON],
     ['split', 'Split large issues', 'On: a large issue becomes 2 or 3 slices. Shadow: the verdict is recorded, and the issue is built whole.', 'queue', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
-    ['pick', null, null, 'models', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
-    ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', []],
-    ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', []],
-    ['dayusd', 'Project daily dollar limit', 'The most this project can spend in a day. At 90% of it no new card starts.', 'spend', 'usd'],
+    ['pick', null, null, 'models', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]], ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', []],
+    ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', []], ['dayusd', 'Project daily dollar limit', 'The most this project can spend in a day. At 90% of it no new card starts.', 'spend', 'usd'],
     ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list. A Real bug, or a parked cleanup entry that waits for a harm batch, never leaves.', 'automation', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
     ['docsweeps', 'Auto-file docs sweeps', 'The loop files a docs sweep card for each area of the Docs list with an open entry and no open sweep card, at most one a day for each area.', 'automation', ON],
     ['harmbatch', 'Auto-file harm batches', 'The loop files a harm batch card of up to 10 parked harm entries for each area of the Self-heals list with no open harm batch card.', 'automation', ON],
     ['push', 'Auto-push landed cards', 'The loop pushes each landing, or the landings together after their combined test run when Batch pushes after combined tests is On.', 'landing', ON], ['landAs', 'Send landed cards to','Main, or one pull request.', 'landing', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
-    ['prMerge', 'Merge pull request', 'Who merges the pull request.', 'landing', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]],
-    ['pushCheck', 'Test before a push', 'The linked test files run on main before a push.', 'landing', [[true, 'On'], [false, 'Off'], [null, PACK]]],
+    ['prMerge', 'Merge pull request', 'Who merges the pull request.', 'landing', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]], ['pushCheck', 'Test before a push', 'The linked test files run on main before a push.', 'landing', [[true, 'On'], [false, 'Off'], [null, PACK]]],
     ['pushbatch', 'Batch pushes after combined tests', 'Landings wait and are pushed together.', 'landing', ON], ['pushbatchwhen', 'Combined run is due', 'After this many landings, or at a UTC time of day.', 'landing', [[2, '2 landings'], [3, '3 landings'], [5, '5 landings'], [10, '10 landings']]],
     ['pushbatchtests', 'Combined run tests', 'The linked test files, or all of them.', 'landing', [['linked', 'Linked'], ['all', 'All']]], ['lint', 'Lint check', 'Lint runs before each review and at landing.', 'testing', ON],
-    ['visible', 'Approve visible changes', 'A visible change waits for your yes.', 'landing', ON],
-    ['model', 'Builder', 'The CLI, model and effort that build each card.', 'models', 'seat'], ['reviewer', 'Reviewer', 'The CLI, model and effort that review each card.', 'models', 'seat'],
+    ['visible', 'Approve visible changes', 'A visible change waits for your yes.', 'landing', ON], ['model', 'Builder', 'The CLI, model and effort that build each card.', 'models', 'seat'], ['reviewer', 'Reviewer', 'The CLI, model and effort that review each card.', 'models', 'seat'],
     ['judge', 'Judge seat', 'The CLI, model and effort of the judge.', 'models', 'seat'], ['tests', 'Tests seat', "The CLI, model and effort of the Tests page's actions.", 'models', 'seat'],
     ['fix', 'Fix seat', "The CLI, model and effort that fix a card's review findings. Default: the card's builder.", 'models', 'seat'], ['testFix', 'Test fix seat', "The CLI, model and effort that fix a card's failed tests. Default: the card's builder.", 'models', 'seat'],
     ['account', 'Card account', 'Claude login for new cards. Running cards keep their current login.', 'models', 'account'], ['reviewAccount', 'Review account', 'Separate Claude login for reviews. Used only when the Reviewer runs on Claude.', 'models', 'account'],
     ['serena', 'Serena (code search in card sessions)', 'The card sessions that start with Serena. A session starts without it when the build machine has no serena.', 'models', 'roles'],
-    ['judgeOn', 'Judge', 'A judge reads each review finding.', 'models', ON], ['judgeRare', 'May decline as a rare case', 'The levels at which the judge may decline a finding.', 'models', 'levels'],
-    ['judgeAlways', 'Findings the Judge always accepts','The finding kinds the judge always accepts.', 'models', 'kinds'],
+    ['judgeOn', 'Judge', 'A judge reads each review finding.', 'models', ON], ['judgeRare', 'May decline as a rare case', 'The levels at which the judge may decline a finding.', 'models', 'levels'], ['judgeAlways', 'Findings the Judge always accepts','The finding kinds the judge always accepts.', 'models', 'kinds'],
     ['testissues', 'Tests page actions file an issue', 'A Tests page action files a GitHub issue for its card.', 'automation', ON], ['foremanissues', 'Foreman orders file an issue', 'A Foreman order files a GitHub issue for its card.', 'automation', ON],
     ['followupissues', 'Review follow-ups file an issue', 'A review follow-up files a GitHub issue for its card.', 'automation', ON], ['releaseissues', 'Release fix cards file an issue', 'A release fix card files a GitHub issue for its card.', 'automation', ON],
     ['splitissues', 'Split parts file an issue', 'A split part files a GitHub issue for its card.', 'automation', ON],
@@ -684,11 +674,11 @@
   // The Cards at once of the editor's lanes: the preset's, else the project's (CAP0 for Off). The editor shows that many
   // lanes; a save keeps no more when the preset holds a cap (setNow), as Apply refuses more lanes than it, else all.
   const editCap = (e) => { const cap = e.on.has('cap') ? e.set.cap : at(ctlNow(), 'cap'); return Number.isInteger(cap) && cap >= 1 ? cap : CAP0; };
-  // Lanes: the Rules tab's lanes control (lanesCtl, parts/rules-lanes.js) for editCap, on the preset's lanes (else the project's
-  // shown, none past editCap) and its lane that lends itself; each change is put in the preset, the tray's kind in the draft.
+  // Lanes: lanesCtl (parts/rules-lanes.js) for editCap, on the preset's lanes (else the project's, none past editCap) and its
+  // lane that lends; a change goes in the preset, the tray's kind in the draft: none out of it (a lane div the off pass misses).
   function editLanes(k, cur, inP, put) {
     const e = P.edit, c = ctlNow(), lend = e.on.has('laneLend') ? e.set.laneLend : at(c, 'laneLend');
-    return [lanesCtl({ lanes: inP ? list(cur) : list(at(c, k)).slice(0, editCap(e)), laneLend: lend === true }, editCap(e), put, e)];
+    if (!inP) e.laneHeld = null; return [lanesCtl({ lanes: inP ? list(cur) : list(at(c, k)).slice(0, editCap(e)), laneLend: lend === true }, editCap(e), put, e)];
   }
   // The rows whose control is the Rules tab's own, by kind: (k, name, the draft e, inP, put) => the elements. A dollar
   // limit set or a label added is always taken (true), so its field empties. The suite machine's (presetMachine,
@@ -710,9 +700,10 @@
     key.append(h('span', 'board-label', name), h('span', 'rules-what', what));
     const lab = h('label', 'pre-inset'), cb = h('input');
     cb.type = 'checkbox'; cb.checked = inP; cb.dataset.act = `preset-in-${k}`; cb.setAttribute('aria-label', `${name} in the preset`);
-    cb.addEventListener('change', () => { if (cb.checked) { e.on.add(k); if (!(k in e.set)) e.set[k] = at(ctlNow(), k); } else e.on.delete(k); draw(); });
+    // Put in, a rule takes the project's value shown: Lanes only the lanes the editor shows (editLanes), none past its cap.
+    cb.addEventListener('change', () => { if (cb.checked) { e.on.add(k); if (!(k in e.set)) e.set[k] = k === 'lanes' ? list(at(ctlNow(), k)).slice(0, editCap(e)) : at(ctlNow(), k); } else e.on.delete(k); draw(); });
     lab.append(cb, ' In preset'); box.append(lab);
-    const put = (v) => { e.set[k] = v; e.on.add(k); draw(); };
+    const put = (v) => { if (e.on.has(k)) { e.set[k] = v; draw(); } };  // only In preset puts a rule in
     if (Array.isArray(kind)) box.append(...editChoices(k, name, kind, e.set[k], inP, put));
     else if (kind && kind.step) box.append(...editStepper(k, name, kind, e.set[k], inP, put));
     else if (kind === 'seat') box.append(...editSeat(k, name, inP ? e.set[k] : null, put));
@@ -726,9 +717,18 @@
       const t = h('input', 'field'); t.value = list(e.set[k]).join(' '); t.placeholder = 'kinds, one space apart'; t.dataset.act = `preset-set-${k}`;
       t.setAttribute('aria-label', name); t.addEventListener('change', () => put(t.value.split(/\s+/).filter(Boolean))); box.append(t);
     }
+    if (!inP) box.querySelectorAll('button, select, input, textarea').forEach((x) => { x.disabled = x !== cb; });
     if (!inP) box.append(h('span', 'board-from', k === 'model' ? "left as the project has it. A project whose machine lacks a seat's CLI keeps its own seat, and the preview says so." : 'left as the project has it'));
     r.append(key, box);
     return r;
+  }
+  // An editor group's head: its name, a button that closes or opens its rows (e.shut: the groups closed), and how many of its rules ks are in the preset.
+  function groupHead(e, g, gname, ks, shut) {
+    const h = S.ctx.h, hd = h('div', 'rules-group-head'), t = h('button', 'rules-group-toggle', gname), name = h('h5', 'rules-group-name');
+    t.type = 'button'; t.dataset.act = `preset-group-${g}`; t.setAttribute('aria-expanded', String(!shut));
+    t.addEventListener('click', () => { e.shut = e.shut || new Set(); if (shut) e.shut.delete(g); else e.shut.add(g); draw(); });
+    name.append(t); hd.append(name, h('span', 'rules-group-count', `${ks.filter((k) => e.on.has(k)).length} of ${ks.length} in preset`));
+    return hd;
   }
   // The editor's lines above its rows: where the draft is from, the form, what an import skipped and the settings kept with no row.
   function editNotes(e, src, used, form) {
@@ -749,8 +749,8 @@
     form.append(field('Name', e.name, 'preset-name', (v) => { e.name = v; P.mark(); }), field('What it is for', e.what, 'preset-what', (v) => { e.what = v; }));
     main.push(...editNotes(e, src, used, form));
     SETS.forEach(([g, gname]) => {
-      const rows = byPart(g, RULES.map(([k]) => k), editRow, (t) => h('h6', 'rules-group-name', t)), grp = h('section', 'rules-group');
-      if (rows.length) { grp.dataset.set = g; grp.append(h('h5', 'rules-group-name', gname), ...rows); main.push(grp); }
+      const ks = RULES.map(([k]) => k).filter((k) => groupOf(k) === g), grp = h('section', 'rules-group'), shut = e.shut && e.shut.has(g);
+      if (ks.length) { grp.dataset.set = g; grp.append(groupHead(e, g, gname, ks, shut), ...(shut ? [] : byPart(g, ks, editRow, (t) => h('h6', 'rules-group-name', t)))); main.push(grp); }
     });
     // The set at the press counts a model typed since the last draw, and, with a cap in the preset, the lanes the editor shows (editCap); a save names the version opened, so a stale draft is refused.
     const setNow = () => withUnshown(toSet(Array.from(e.on).filter((k) => RULE.has(k)).map((k) => [k, e.set[k] === undefined ? null
@@ -773,7 +773,7 @@
       if (e.was) { const n = changed(); count.textContent = n ? `${plural(n, 'rule', 'rules')} changed` : 'No rules changed'; }
     };
     saves.push(button(e.id ? `Save as version ${e.version + 1}` : 'Save', 'btn-primary', 'preset-save', e.id ? `Save the preset as version ${e.version + 1}` : 'Save the preset', () => save(false)));
-    if (e.id) saves.push(button('Save as a new preset', '', 'preset-save-copy', 'Save as a new preset', () => save(true)));
+    if (e.id) saves.push(button('Save as new preset', '', 'preset-save-copy', 'Save as new preset', () => save(true)));
     acts.append(...(e.was ? [count] : []), ...saves, hint);
     P.mark();
     acts.append(button('Discard changes', 'btn-quiet', 'preset-discard', 'Discard the changes and close the editor', () => { P.edit = null; P.skipped = null; draw(); }));

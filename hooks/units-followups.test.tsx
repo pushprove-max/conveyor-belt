@@ -12,7 +12,7 @@ const NOW = Date.UTC(2026, 10, 30, 14, 0, 0)
 const FINDING = '[P1] [E1] conveyor/lib/x.sh:12 The `a b` check fails.'
 const fu = (card: string, title: string, over: object = {}) =>
   ({ card, title, kind: 'Review follow-up of #17', cardKind: 'followup', priority: 'P2', held: false, waitsFor: [], rule: null, ...over })
-// The snapshot of the Board's case (.claude/scripts/__tests__/dashboard-view.board-followups.test.mjs), as the
+// The snapshot of the Board's case (.claude/scripts/__tests__/dashboard-view.ct2-queue-4.test.mjs), as the
 // snapshot gives it: 2 follow-up cards on the belt (c9-a has no issue, #41 is in review), one more that landed and
 // waits for its push, and a card that is no follow-up. 3 queued follow-up cards with no issue (c9-z held, c9-y pinned
 // first by the control record's order), c9-a again (on the belt: counted there once), c9-r that a rule skips, c9-w

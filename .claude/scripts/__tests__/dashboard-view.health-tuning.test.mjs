@@ -134,6 +134,40 @@ test('Health: a failed build machine read still offers This machine', async () =
   assert.ok(rowOf(w, 'governor'), 'This machine shows its reading');
 });
 
+// Bug it catches: the prompt asked only for a report after the changes: no Improved, Unchanged or Reverted verdict for
+// each change, no undo of a change that made a reading worse, and no rule to leave the active card worktrees and the
+// running test slots alone; a reading only before and after the whole batch, not after each item.
+test('Health: the agent prompt asks for a verdict of each change, undoes one that made a reading worse, and keeps card worktrees and test slots', async () => {
+  const w = page({ tuning: reply(TUNING) });
+  await opened(w);
+  const text = preview(w);
+  assert.match(text, /Never stop, restart or remove an active Conveyor card worktree or a running test slot\./, text);
+  assert.match(text, /- If a change makes a measured value worse, undo it at once\./, text);
+  assert.match(text, /give the user its verdict: Improved, Unchanged or Reverted/, text);
+  // Bug: the prompt read once before the batch and once after it, so a worse value from one item that a later item
+  // put back was never seen and never undone. It must read after each item and undo that item before the next one.
+  assert.match(text, /Apply the items one at a time, in order\. After each item: run .+? again and compare it with the last reading\. If a measured value got worse, undo that item at once, before the next item\b/, text);
+  // Bug: after an undo the prompt kept the rejected reading as the last reading (an item that took 40 ms to 70 ms and
+  // was undone left 70 ms to compare with), so a next item that took the restored 40 ms to 55 ms looked better and
+  // was kept. The reading from before the undone item stays the one the next item is compared with.
+  assert.match(text, /undo that item at once, before the next item, and keep the last reading from before that item as the last reading for the next item\. Otherwise the new reading is the last reading for the next item\./, text);
+  assert.doesNotMatch(text, /The new reading is then the last reading/, text);
+  assert.doesNotMatch(text, /After the changes:/, text);
+});
+
+// Bug it catches: a scan with no item to fix returned before Copy agent prompt and Preview prompt, so neither showed.
+test('Health: a scan with no item to fix shows Copy agent prompt turned off and Preview prompt folded', async () => {
+  const w = page({ tuning: reply({ ...TUNING, items: [] }) });
+  await opened(w);
+  assert.ok(copyButton(w), 'Copy agent prompt shows at zero items');
+  assert.equal(copyButton(w).textContent, 'Copy agent prompt (0 selected)');
+  assert.equal(copyButton(w).disabled, true, 'nothing to copy');
+  const pre = el(w).querySelector('.tuning-preview');
+  assert.equal(pre.querySelector('summary').textContent, 'Preview prompt');
+  assert.equal(pre.open, false, 'the prompt is folded');
+  assert.match(preview(w), /Apply:\n- None\.\n/, 'the prompt applies nothing');
+});
+
 // Bugs: a prompt that held every item, checked or not, would make the agent apply a trade-off the owner refused; one
 // with no backup or service rule could leave a broken file or restart Conveyor under a running card; an opt-in item
 // that the prompt left out could be applied by an agent that read the machine on its own.
@@ -156,7 +190,7 @@ test('Health: Copy agent prompt and Preview prompt hold only the checked items, 
   // Bug: the scan with no CONVEYOR_MAIN read the engine checkout, not the one the reading named.
   const run = "`CONVEYOR_MAIN='/srv/main' bash '/srv/main/conveyor/conveyor.sh' tuning --json`";
   assert.ok(text.includes(`run ${run} on the build machine (devbox) and keep its output as the reading before`), text);
-  assert.ok(text.includes(`After the changes: run ${run} again`), text);
+  assert.ok(text.includes(`After each item: run ${run} again`), text);
   check(w, 'mitigations', true);
   check(w, 'governor', false);
   assert.equal(copyButton(w).textContent, 'Copy agent prompt (2 selected)');

@@ -561,9 +561,13 @@
     const keep = !all.some(([a, v]) => a === 'lanes' && list(v)[0] !== 'lend');
     const sends = all.map((x) => (x[0] === 'cap' && keep ? [x[0], list(x[1]).concat('keep')].concat(x.slice(2)) : x));
     const copied = todo.some((k) => onbCopy(k, ctl()) || onbOwn(k, ctl()));
+    // The step Next was pressed on: the next one is read from it, not from the step shown once the save returns.
+    const from = OB.step;
     const go = () => {
       todo.forEach((k) => OB.set.add(k));
-      if (OB.step < steps.length - 1) { OB.step += 1; onbDraw(); onbFocusStep(); return; }
+      // A step passed over from the rail is shown next, after the last: Finish confirms only rules sent or kept.
+      const left = from < steps.length - 1 ? from + 1 : onbLeft(steps, from);
+      if (left >= 0) { OB.step = left; onbDraw(); onbFocusStep(); return; }
       // Finish: the rules confirmed now and those confirmed before, sent as one action; once saved, the focus goes to
       // the first panel's heading (the setup is gone). It goes from the setup (S.from), with setup: true, whatever panel
       // was clicked while the step's changes were out.
@@ -636,16 +640,19 @@
     lock(dlg.querySelector('.onboard-body'));
     onbFoot(dlg, n, steps.length, a);
   }
-  // The title, the checklist rail (Step 0, then the steps, each marked done once its rules are set) and the
-  // bar of the step drawn; it gives the count of rules set.
+  // The title, the checklist rail (Step 0, then the steps, each marked done once its rules are set, with how many of
+  // its rules are set, and a button that shows it, as Back does: it sends nothing) and the bar of the step drawn; it
+  // gives the count of rules set.
   function onbHead(dlg, c, steps, set) {
     const h = S.ctx.h;
     dlg.querySelector('.onboard-title').textContent = onbSetUp(c) ? `New rules for ${onbSlug()}` : `Set up Conveyor for ${onbSlug()}`;
     const start = h('li', `onboard-start-step${OB.start ? '' : ' onboard-done'}`, `0. Starting preset or project: ${onbFromName() || 'Factory defaults'}`);
     if (OB.start) start.setAttribute('aria-current', 'step');
     dlg.querySelector('.onboard-steps').replaceChildren(start, ...steps.map(([name, ks], i) => {
-      const li = h('li', `onboard-step${ks.every(set) ? ' onboard-done' : ''}`, `${i + 1}. ${name}`);
-      if (!OB.start && i === OB.step) li.setAttribute('aria-current', 'step');
+      const li = h('li', ks.every(set) ? 'onboard-done' : null), go = button(`${i + 1}. ${name}`, 'onboard-step', `onboard-step-${i + 1}`, null, () => { OB.start = false; OB.step = i; onbDraw(); onbFocusStep(); });
+      if (!OB.start && i === OB.step) go.setAttribute('aria-current', 'step');
+      go.disabled = S.busy;  // no other step while a step's save is out, as Next and Back
+      li.append(go, ' ', h('span', 'onboard-step-count', `${ks.filter(set).length} of ${ks.length} set`));
       return li;
     }));
     const n = OB.keys.filter(set).length, bar = dlg.querySelector('.onboard-bar');
@@ -658,11 +665,14 @@
     const far = from && !sameHost(from[1]) ? keys.filter((k) => HOSTBOUND.includes(k) && rows.has(k)) : [];
     return far.length ? [S.ctx.h('p', 'board-from onboard-far', `${far.map(label).join(', ')}: the default, not copied. ${from[0]} is on another build machine.`)] : [];
   }
+  // The first step, other than step at (the one shown), with a rule not set yet (one passed over from the rail), or -1.
+  const onbLeft = (steps, at = OB.step) => steps.findIndex(([, ks], i) => i !== at && !ks.every((k) => OB.set.has(k)));
   // The count, the Back and Next (Finish) buttons, and the focus of the step drawn.
   function onbFoot(dlg, n, count, a) {
     dlg.querySelector('.onboard-count').textContent = `${n} of ${OB.keys.length} rules set`;
-    // Step 0 is never the last: its Next shows the first step (a Review of one step too).
-    const last = !OB.start && OB.step === count - 1, next = dlg.querySelector('[data-act="onboard-next"]');
+    // Step 0 is never the last: its Next shows the first step (a Review of one step too). The last step with a step
+    // left not set has Next, which shows that step.
+    const last = !OB.start && OB.step === count - 1 && onbLeft(onbSteps()) < 0, next = dlg.querySelector('[data-act="onboard-next"]');
     next.textContent = last ? 'Finish' : 'Next';
     next.setAttribute('aria-label', last ? 'Finish the setup' : 'Next step');
     next.disabled = S.busy;

@@ -148,7 +148,8 @@ test('Needs you: the models with no price show as one line that counts them and 
 // Bug (#1890): with laneLend off and no lane that takes a kind, the cards of that kind waited in the queue and the
 // Board said nothing. The snapshot's queue.unserved names each such kind; Needs you draws one item a kind, with a
 // No lane chip, the kind and the count, and a link that opens the Rules tab on the group that holds Lanes (Rules
-// opens on another group, so without the link's ?rule= the owner lands where Lanes is hidden).
+// opens on another group, so without the link's ?rule= the owner lands where Lanes is hidden). Bug: the link opened the
+// Rules view (?view=rules), where the Lanes row shows only its short form and hides the planner it names.
 test('Needs you: a queued kind no lane takes shows as one No lane item that opens Lanes on the Rules tab', async () => {
   const w = boot();
   const data = full();
@@ -162,13 +163,14 @@ test('Needs you: a queued kind no lane takes shows as one No lane item that open
   assert.equal(row.querySelector('.row-main .title').textContent, 'No lane takes test cards: 2 queued.');
   assert.equal(row.querySelector('.row-main .chip').textContent, 'No lane');
   const a = row.querySelector('a[data-act="lanes-see"]');
-  assert.match(a.getAttribute('href'), /\?tab=rules&project=sample&repo=sample&view=rules&rule=lanes#panel-rules$/);
+  assert.match(a.getAttribute('href'), /\?tab=rules&project=sample&repo=sample&view=lanes&rule=lanes#panel-rules$/);
   a.click();
   await settle();
   assert.equal(tabBtn(w, 'rules').getAttribute('aria-selected'), 'true', 'the link opens the Rules tab');
   assert.equal(w.document.activeElement, panel(w, 'rules'), 'on the Rules panel');  const lanes = panel(w, 'rules').querySelector('.rules-row[data-rule="lanes"]');
   assert.equal(lanes.closest('.rules-set').hidden, false, 'the group that holds Lanes is the one shown');
   assert.equal(lanes.hidden, false, 'with the Lanes row in it');
+  assert.deepEqual([lanes.querySelector(':scope > .rules-ctl > .lanes').hidden, lanes.querySelector('.lanes-short').hidden], [false, true], 'the planner, not the short form');
   assert.equal(new URL(w.location.href).searchParams.get('rule'), null, 'the rule is read once, so a later pick of a group stays');
   // Bug: a second View in Lanes, after the owner picked Models and a refresh changed only the Rules part's readAt, kept
   // Models open: the Rules tab drew nothing for that refresh's same content, so ?rule= was not read.
@@ -335,9 +337,9 @@ test("a review step says what the judge made of it, in flight and landed, and on
   assert.doesNotMatch(panel(w, 'belt').textContent + panel(w, 'landed').textContent, /judge did not run|judge call failed|review had no finding/,
     'a review the judge did not read says nothing of the judge');
   assert.deepEqual(Array.from(landed.querySelectorAll('.tl-item'), (li) => said(li).join('')), SAID, 'each review step of a landed card');
-  // The day's totals, a line a project: the judge's accepted and declined findings, and the fix rounds.
-  assert.deepEqual(Array.from(panel(w, 'landed').querySelectorAll('.day-totals > p'), (li) => Array.from(li.children, (n) => n.textContent).join(': ')),
-    ['sample: 3 findings accepted, 4 declined, 4 fix rounds', 'widgetshop: 2 findings accepted, 0 declined, 1 fix round']);
+  // The day's totals, a line a project: its landings and spend, the judge's accepted and declined findings, and the fix rounds.
+  assert.deepEqual(Array.from(panel(w, 'landed').querySelectorAll('.day-totals > p'), (li) => `${li.firstChild.textContent}: ${li.textContent.slice(li.firstChild.textContent.length)}`),
+    ['sample: 2 cards, $3.00 at list prices, 3 findings accepted, 4 declined, 4 fix rounds', 'widgetshop: 1 card, $0.50 at list prices, 2 findings accepted, 0 declined, 1 fix round']);
   // A count of none declined opens nothing; the declined count opens that card's lines in the Declined panel, alone.
   assert.equal(panel(w, 'landed').querySelectorAll('.rows > li')[2].querySelector('button[data-act="declined-of"]'), null, 'nothing declined: nothing to open');
   const titles = () => Array.from(panel(w, 'declined').querySelectorAll('.rows > .row .title'), (n) => n.textContent);

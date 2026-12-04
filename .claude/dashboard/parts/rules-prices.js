@@ -280,7 +280,8 @@
     if (m.endsWith(':fast')) box.append(h('span', 'board-label', 'Fast mode price'));
     if (!ed.ratesOnly) box.append(...editNames(P, m, ed));
     PRICE_KEYS.forEach(([k, t]) => box.append(priceMoney(`price-${k}`, t, ed[k], (v) => { ed[k] = v; }, k === 'cacheWrite' ? '1.25 × input' : '0')));
-    box.append(button('Save', 'btn-primary', 'price-save', `Save ${m}`, () => editSave(P, m, e, ed)),
+    // The name a voice control hears starts with the words on the button.
+    box.append(button(m.endsWith(':fast') ? 'Save :fast' : 'Save', 'btn-primary', 'price-save', m.endsWith(':fast') ? `Save :fast price of ${m.slice(0, -5)}` : `Save ${m}`, () => editSave(P, m, e, ed)),
       button('Cancel', 'btn-quiet', 'price-cancel', `Close ${m} with nothing saved`, () => { S.priceEdit = null; draw(); }));
     if (priced(e) && b) box.append(resetButton(P, m, b));
     return box;
@@ -459,12 +460,13 @@
     }
     const e = over[id] || {}, fast = fastOf(P, id, e, priced(e)), fo = over[`${id}:fast`], fb = built.get(`${id}:fast`);
     if (fast) {
-      // The fast mode's own price: Edit :fast saves it under <model>:fast; one from the pack has its own Reset.
+      // The fast mode's own price: Edit :fast saves it under <model>:fast; one from the pack has Remove :fast price, and
+      // a built-in one Reset :fast beside it.
       const fl = h('div', 'rules-price-fastline');
       fl.append(h('span', null, `:fast ${usd(fast[0].input)} in · ${usd(fast[0].output)} out · cache read ${usd(fast[0].cacheRead)} · cache write ${usd(writeOf(fast[0]))} · ${fast[1]}`),
         button('Edit :fast', 'btn-quiet', 'price-fast-edit', `Edit the fast mode price of ${id}`, () => openEdit(P, `${id}:fast`, true, fast[0], at)));
       if (priced(fo)) {
-        fl.append(fb ? resetButton(P, `${id}:fast`, fb) : button('Remove :fast price', 'btn-quiet', 'price-fast-reset', `Take the fast mode price of ${id} off`,
+        fl.append(...(fb ? [resetButton(P, `${id}:fast`, fb)] : []), button('Remove :fast price', 'btn-quiet', 'price-fast-remove', `Remove :fast price of ${id}`,
           () => priceRun([['clear', `${id}:fast`]], () => { if (S.priceEdit && S.priceEdit.model === `${id}:fast`) S.priceEdit = null; })));
       }
       out.unshift(fl);
@@ -575,7 +577,7 @@
     form.append(h('strong', null, 'Add model'), priceField('price-add-model', 'Model ID, as sessions report it', f.model, (v) => { f.model = v; }, 'Model ID, as sessions report it'),
       priceField('price-add-name', 'Display name', f.name, (v) => { f.name = v; }, 'Display name'), prov,
       ...PRICE_KEYS.map(([k, t]) => priceMoney(`price-add-${k}`, t, f[k], (v) => { f[k] = v; }, k === 'cacheWrite' ? '1.25 × input' : '0')), same,
-      button('Save', 'btn-quiet', 'price-add-save', 'Save this model in the pack', () => addSave(P, f)),
+      button('Save model', 'btn-quiet', 'price-add-save', 'Save model in the pack', () => addSave(P, f)),
       button('Cancel', 'btn-quiet', 'price-add-cancel', 'Close Add model with nothing saved', () => { S.priceAdd = null; draw(); }));
     return form;
   }

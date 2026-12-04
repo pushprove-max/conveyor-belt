@@ -384,9 +384,9 @@
   // its project and card id; a card this part does not list (another project's, or an older card of the day) shows
   // none of them. The Card Inspector (panel inspect) shows them for a card of any project: one of another project is
   // read from that project's part (projectOf; on a live feed the page asks for it, ctx.askProject, and says so until
-  // it comes), and its Settings, Pick for me and Apply act on that project. With every project shown (the Board asks for a project) no card shows them: this part then holds
-  // the last project picked. A belt row then shows only "Waiting behind #N" and the slot beyond the cap, from its own
-  // snapshot. Every panel that shows them (its redraw, by its id) is drawn again with the Board when one
+  // it comes), and its Settings, Pick for me and Apply act on that project. With every project shown (the Board asks for a project) this part holds
+  // the last project picked, so the lines come from the row's own snapshot: a belt row shows only "Waiting behind #N"
+  // and the slot beyond the cap; a Landed today row its Done-when check, stalls, split and seats, with no buttons. Every panel that shows them (its redraw, by its id) is drawn again with the Board when one
   // of them changes (drawn). A control in the lines keeps the keyboard focus through that draw, and the line that says
   // what a change did shows under the card's own lines (say, by where: the card's row in that panel).
   const footers = new Map();
@@ -403,15 +403,7 @@
     if (typeof redraw === 'function') footers.set(panel, redraw);
     const was = li.querySelector(':scope > .board-foot'), focus = focusIn(was, li.ownerDocument.activeElement);
     if (was) was.remove();
-    if (!S.d || S.ctx.picking()) {
-      late = true;
-      // This part holds no card of the row (no data yet, or every project shown): a belt row still says from its own
-      // snapshot (c) that it let another land first or took a slot beyond the cap, drawn with its panel's ctx (own):
-      // a page opened at every project has never drawn this part.
-      const ctx = own || S.ctx;
-      if (panel === 'belt' && ctx && c && typeof c === 'object') put(li, beltNote(ctx.h('div', 'board-foot'), c, ctx), focus);
-      return;
-    }
+    if (!S.d || S.ctx.picking()) { late = true; rowFoot(li, panel, c, own || S.ctx, focus); return; }
     // The Inspector reads a card of another project from that project's part; every other panel from this one.
     const of = cardRepo(c), P = projectOf(panel === 'inspect' ? of : S.d.repo);
     if (!P) { reading(li, panel, of, focus); return; }
@@ -423,6 +415,20 @@
     doneWhen(box, item, P); stalls(box, item); splitNote(box, item);
     if (k === 'building' || k === 'review') beltNote(box, item, S.ctx);
     footSeats(box, item, repo === P.repo ? P : null, acts && !landed, where);
+    put(li, box, focus);
+  }
+  // A row's lines while this part holds no card of the row (no data yet, or every project shown), from the row's own
+  // snapshot (c), drawn with its panel's ctx (a page opened at every project has never drawn this part). A belt row
+  // still says that it let another land first or took a slot beyond the cap. A Landed today row has its own Done-when
+  // check, stalls, split and seats (the collector's landed row), with no buttons (a landed card has no step left to
+  // set) and no project's file links.
+  function rowFoot(li, panel, c, ctx, focus) {
+    if (!ctx || !c || typeof c !== 'object') return;
+    if (panel === 'belt') put(li, beltNote(ctx.h('div', 'board-foot'), c, ctx), focus);
+    if (panel !== 'landed') return;
+    if (!S.ctx) S.ctx = ctx;  // a page opened at every project has never drawn this part
+    const box = ctx.h('div', 'board-foot');
+    doneWhen(box, c, null); stalls(box, c); splitNote(box, c); seatsNote(box, c, null);
     put(li, box, focus);
   }
   // The project a row's card c names, else the one steered.
@@ -510,9 +516,16 @@
   // check's count as it was, but moves the card's step). The summary keeps the focus across the draw (data-act).
   // The line stays open by card, not by panel: a card that moves (On the belt to Landed today) keeps it open, and each
   // stamp is read and kept on its own. A card with no check shows nothing.
-  // P: the card's project (its file links).
+  // The check's failed lines (failed), as a list, with url's file links (null: none).
+  function dwFailed(failed, url) {
+    const h = S.ctx.h, ul = h('ul', 'board-donewhen-list');
+    const T = window.DASH_APP.text, known = new Set(failed.flatMap(T.pathsIn));
+    failed.forEach((x) => ul.append(T.fill(h('li', null), x, url, known, 'dw')));
+    return ul;
+  }
+  // P: the card's project (its file links), or null (no links).
   function doneWhen(el, item, P) {
-    const h = S.ctx.h, d = item.doneWhen, url = P.d.repoUrl;
+    const h = S.ctx.h, d = item.doneWhen, url = P ? P.d.repoUrl : null;
     if (!d || typeof d !== 'object' || num(d.items) === null) return;
     const failed = issues(d.failed).filter((x) => typeof x === 'string'), line = `Done when: ${num(d.met) ?? 0} of ${d.items} met`;
     const card = typeof item.card === 'string' && item.card ? item.card : null;
@@ -521,12 +534,7 @@
     const sum = h('summary', null, failed.length ? `${line}, ${failed.length} failed` : line);
     sum.dataset.act = 'donewhen';
     det.append(sum);
-    if (failed.length) {
-      const ul = h('ul', 'board-donewhen-list');
-      const T = window.DASH_APP.text, known = new Set(failed.flatMap(T.pathsIn));
-      failed.forEach((x) => ul.append(T.fill(h('li', null), x, url, known, 'dw')));
-      det.append(ul);
-    }
+    if (failed.length) det.append(dwFailed(failed, url));
     if (card) {
       const stamp = JSON.stringify([d, item.step, item.stepAt, item.time]), got = S.dw.get(JSON.stringify([card, stamp])), at = card;
       det.open = S.dwOpen.has(at);
@@ -538,15 +546,20 @@
       });
       // An open line of a card with a newer check reads its items again, after this draw.
       if (det.open && !got) Promise.resolve().then(() => readDoneWhen(item, stamp));
-      if (got && got.data) det.append(dwItems(got.data, failed, url));
-      else if (got && got.error) det.append(h('p', 'board-from', `The items did not come: ${got.error}`));
-      else if (got && got.busy) det.append(h('p', 'board-from', 'Reading the items…'));
+      if (got) dwGot(det, got, failed, url);
     }
     el.append(det);
   }
+  // The read of a card's items (got: busy, data or error) in its open line (det).
+  function dwGot(det, got, failed, url) {
+    const h = S.ctx.h;
+    if (got.data) det.append(dwItems(got.data, failed, url));
+    else if (got.error) det.append(h('p', 'board-from', `The items did not come: ${got.error}`));
+    else if (got.busy) det.append(h('p', 'board-from', 'Reading the items…'));
+  }
   // again: the owner opened the line, so it is read even when this check's items were read before.
   function readDoneWhen(item, stamp, again) {
-    const card = item.card, repo = typeof item.repo === 'string' && item.repo ? item.repo : S.d.repo, k = JSON.stringify([card, stamp]), was = S.dw.get(k);
+    const card = item.card, repo = typeof item.repo === 'string' && item.repo ? item.repo : S.d && S.d.repo, k = JSON.stringify([card, stamp]), was = S.dw.get(k);
     if (typeof repo !== 'string' || (was && (was.busy || (was.data && !again)))) return;
     const o = { busy: true, data: null, error: null };
     S.dw.set(k, o);

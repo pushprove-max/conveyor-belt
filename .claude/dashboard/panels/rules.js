@@ -94,13 +94,13 @@
     ['models', 'Models & AI', 'Three roles work on each card: Builder, Reviewer and Judge.', [['seats', 'Card seats', 'builder', 'reviewer', 'judge', 'judge-always'],
       ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts & code search', 'account', 'review-account', 'serena']]],
     ['belt', 'Belt & lanes', 'How many cards run at the same time, and on which cores.', [['concurrency', 'Belt concurrency', 'cap', 'lanes'], ['host', 'Host resources', 'cores']]],
-    ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'testskip', 'teststep', 'teststeponly', 'failfast', 'mutation'],
-      ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite']]],
+    ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'testskip', 'teststep', 'teststeponly', 'failfast'],
+      ['mutation', 'Mutation testing', 'mutation'], ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite']]],
     ['landing', 'Landing & push', 'Decide how finished cards reach the repository.', [['publish', 'Approvals & publishing', 'visible', 'push', 'land-as', 'pr-merge'],
       ['prepush', 'Pre-push verification', 'push-check', 'pushbatch']]],
-    ['spend', 'Spend & limits', 'Set how much the belt can use and spend.', [['usage', 'Usage guardrails', 'guard'], ['dollars', 'Dollar budgets', 'cardusd', 'issueusd', 'dayusd']]],
-    ['automation', 'Automation & Foreman', 'Choose what the Foreman and the belt do without asking.', [['standing', 'Foreman acts without asking', ...STANDING.map(([k]) => `standing-${k}`)],
-      ['noissue', 'Skip GitHub issues for', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues'], ['heals', 'Self-heals & maintenance', 'healsdays', 'docsweeps', 'harmbatch']]],
+    ['spend', 'Spend & limits', 'Set how much the belt can use and spend.', [['usage', 'Usage & dollar guards', 'guard', 'cardusd', 'issueusd', 'dayusd']]],
+    ['automation', 'Automation & Foreman', 'Choose what the Foreman and the belt do without asking.', [['standing', 'Foreman acts without asking & Skip GitHub issues', ...STANDING.map(([k]) => `standing-${k}`),
+      'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues'], ['heals', 'Self-heals & maintenance', 'healsdays', 'docsweeps', 'harmbatch']]],
   ];
   // The heading of the part of SETS that holds the row of the rule k, or null (no group has it).
   const partOf = (k) => { const p = SETS.flatMap((s) => s[3]).find((x) => x.slice(2).includes(k)); return p ? p[1] : null; };

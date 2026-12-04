@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-. "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # issueform(), which gh_write() asks of each issue it files
+. "${BASH_SOURCE[0]%/*}/issueform.sh" && . "${BASH_SOURCE[0]%/*}/privmode.sh" || return 1 # issueform(), which gh_write() asks of each issue it files; privmode()
 # The state folders other than ST that an older engine may have written this checkout's card records to, each that
 # holds card records, one a line: the checkout's own conveyor/state when the host file names another state folder for
 # it, and /conveyor/state, where an engine whose project path came out empty wrote (`//conveyor`). This belt reads
@@ -516,11 +516,11 @@ PRIVROW='def row: [., ('"$UNESCAPE"')] | map(gsub("[\\n\\r]"; " ")) | join(" ");
 # <x>, --field=<x>, --input=<x>, --notes-file=<x>; - is standard input; and all of it again with its string escapes
 # decoded) is checked by privacy/check.sh, with the terms file the host file names (terms; ~/ is the user's home); a
 # file that cannot be read posts nothing. The terms file is optional: with no host file, or one that names none, the
-# check runs with no word list. With the pack's privacy.mode public, a hit, or a terms file named and not readable (or a
+# check runs with no word list. In a public repository (privmode()), a hit, or a terms file named and not readable (or a
 # host file that does not read, which may name one), posts nothing: the text is kept in <state>/privacy/, the reason
-# goes to stderr, and it returns 3. With private, a hit is a warning on the engine's own stderr (LOGFD, which a caller's
-# redirection does not hide), and the text is posted. Before that check, an `issue create` whose last --body, -b or
-# --body-file text fails issueform() posts nothing: it prints ISSUEFORM_WHY on stderr and returns 1. The argument after
+# goes to stderr, and it returns 3. With private, the check does not run and the text is posted, with no warning.
+# Before that check, an `issue create` whose last --body, -b or
+# --body-file text fails issueform() posts nothing: it prints ISSUEFORM_WHY on stderr and returns 1; so does one about Conveyor itself in a host project (pluginissue(), lib/issueform.sh, given its --repo). The argument after
 # one of GHVALUE (a gh option that takes the next argument as its value) is that value, never a flag. GHVALUE holds the
 # options that take a value in every gh write command; ghvalue adds those whose name is a switch in another command (pr
 # review's --comment, -c, -a; pr merge's -m). A switch named as a value option would hide a real -F after it from the
@@ -560,30 +560,30 @@ ghvalue() { # <gh arguments>: the value options of this command, space-separated
 # Whether the host file may name a terms file: 1 only when there is no host file or it is one object with no terms.
 termsnamed() { [ -e "$HOST" ] && ! jq -se 'length == 1 and (.[0] | type == "object" and (.terms // "") == "")' "$HOST" >/dev/null 2>&1; }
 gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, just before gh: when it fails, exit 1, nothing posted; a lock it leaves in GHGATEFD is held until gh has ended (gh does not inherit it)
-  local a st d h mode terms hits rc pre src v fld i c w want='' n=0 args=() val cmd ended='' GHGATEFD='' body=''
+  local a st d h mode terms hits rc pre src v fld i c k w want='' n=0 args=() val cmd ended='' GHGATEFD='' body='' repo=-
   val=$(ghvalue "$@"); cmd=$(ghcmd "$@")
   st=${STATE%/*}; d=$st/privacy; h=$d/$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM.txt
-  mkdir -p "$d" && : > "$h" && packget privacy.mode mode || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
+  mkdir -p "$d" && : > "$h" && mode=$(privmode) || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
   for a; do
     pre='' src='' v='' fld=''; n=$((n + 1)); w=${ended:-$want}; want=''
     case $w in # what the argument before left this one to be
       src) src=$a ;;
       F) v=$a ;;
       field) v=$a fld=1 ;;
-      text|body) [ "$w" = text ] || body=$a ;; # literal text, though it starts with -F or --body-file= (body: --body's)
+      text|body|repo) [ "$w" = text ] || printf -v "$w" %s "$a" ;; # literal text, though it starts with -F or --body-file= (body: --body's; repo: --repo's)
       *) if [ "$a" = -- ]; then ended=text # as gh reads it: every argument after -- is literal text, not an option
          elif [[ $a == --body-file || $a == --input || $a == --notes-file ]]; then want=src
          elif [ "$a" = --field ]; then want=field
          elif [[ $a == --body-file=* || $a == --input=* || $a == --notes-file=* ]]; then pre=${a%%=*}=; src=${a#*=}
          elif [[ $a == --field=* ]]; then pre=--field=; v=${a#--field=} fld=1
-         elif [[ $a == --* ]]; then [[ $val != *" $a "* ]] || want=text; [ "$a" != --body ] || want=body; [[ $a != --body=* ]] || body=${a#--body=}
+         elif [[ $a == --* ]]; then [[ $val != *" $a "* ]] || want=text; [[ $a != --body && $a != --repo ]] || want=${a#--}; [[ $a != --body=* && $a != --repo=* ]] || printf -v "${a:2:4}" %s "${a#*=}"
          elif [[ $a =~ ^-[[:alpha:]] ]]; then
            for ((i = 1; i < ${#a}; i++)); do
              c=${a:i:1}; [[ $c == [[:alpha:]] ]] || break
              if [ "$c" = F ]; then
                pre=${a:0:i+1}; v=${a:i+1}; [[ $v != =* ]] || { pre+='='; v=${v#=}; }
                [ "$pre" != "$a" ] || want=F; break
-             elif [[ $val == *" -$c "* ]]; then [ $((i + 1)) != ${#a} ] || want=text; [ "$c" != b ] || if [ -n "$want" ]; then want=body; else body=${a:i+1}; body=${body#=}; fi; break; fi
+             elif [[ $val == *" -$c "* ]]; then [ $((i + 1)) != ${#a} ] || want=text; k=${c/b/body}; k=${k/R/repo}; [ ${#k} = 1 ] || if [ -n "$want" ]; then want=$k; else printf -v "$k" %s "${a:i+1}"; printf -v "$k" %s "${!k#=}"; fi; break; fi
            done
          fi ;;
     esac
@@ -598,20 +598,20 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
       printf '%s' "$a" > "$h.body.$n" || return 3; args+=("$pre$h.body.$n")
     else a=${a//"$CARDS"/<cards>}; a=${a//"$st"/<state>}; args+=("$a"); fi
     printf '%s\n' "$a" >> "$h"
-  done; if [[ $cmd == "issue create" || $cmd == "issue new" ]] && ! issueform "$body" >&2; then rm -f "$h" "$h".body.*; return 1; fi
+  done; if [[ $cmd == "issue create" || $cmd == "issue new" ]] && { ! issueform "$body" >&2 || ! pluginissue "$repo" "$h"; }; then rm -f "$h" "$h".body.*; return 1; fi
   # GitHub decodes escapes in what it posts: JSON's in api's --input, then GraphQL's in a query, so "\/home" and
   # "\\u002fhome" post /home. The raw text alone misses that: each decoding, until none is left, is checked as well.
   jq -Rrs "$UNESCAPE" "$h" > "$h.body.dec" && cat "$h.body.dec" >> "$h" \
     || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; rm -f "$h".body.*; return 3; }
   terms=$(termsfile)
-  if [ "$mode" = public ] && [ -z "$terms" ] && termsnamed; then hits="the host file's terms file cannot be read"
+  if [ "$mode" != public ]; then hits='' # a private repository's text is posted with no check, and no warning
+  elif [ -z "$terms" ] && termsnamed; then hits="the host file's terms file cannot be read"
   else hits=$("$HERE/privacy/check.sh" ${terms:+--terms "$terms"} "$h"); [ $? -le 1 ] || hits="the privacy check failed"; hits=${hits//"$h:"/line }; fi
   hits=${hits//$'\n'/; }
   if [ -n "$hits" ] && [ "$mode" = public ]; then
     rm -f "$h".body.*; echo "conveyor: privacy: nothing posted; the text is kept at <state>/privacy/${h##*/}: $hits" >&2; return 3
   fi
   [ -z "${GHGATE:-}" ] || "$GHGATE" || { [ -z "$GHGATEFD" ] || exec {GHGATEFD}>&-; rm -f "$h" "$h".body.*; return 1; }
-  [ -z "$hits" ] || echo "conveyor: privacy warning (the pack's privacy.mode is private, so it was posted): gh ${args[*]:0:3}: $hits" >&"$LOGFD"
   if [ -n "$GHGATEFD" ]; then timeout 60 gh "${args[@]}" {GHGATEFD}>&-; rc=$?; exec {GHGATEFD}>&-; else timeout 60 gh "${args[@]}"; rc=$?; fi; rm -f "$h" "$h".body.*; return $rc
 }
 # <file> [<terms file>]: each "<line> <name>" the check finds in the file (privwords(), prtext()); fails if not made.
@@ -667,7 +667,7 @@ privwords() {
 # <text>: the text as gh_write posts it, with each word the privacy check flags (privwords()) written as a neutral
 # mark of what it is (<home path>, <email>, <private term>), and a whole private key as one <token>. Fails when the
 # check could not be made (privwords() fails too when the host file names a terms file that cannot be read, as its
-# terms are unknown; gh_write posts nothing then either). Only a public pack masks (its callers).
+# terms are unknown; gh_write posts nothing then either). Only a public repository masks (its callers, privmode()).
 privmask() {
   local w a
   w=$(privwords "$1") || return 1

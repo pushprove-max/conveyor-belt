@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Benchmarks tab's Plan a run (#1177, the owner's mockup): the question first (does it work, is one better, most per
-// dollar), which sets the tasks and the arms; then the arms with their state, dollars and minutes a task and the results
-// kept for them; the task slider with the difference it can show; and Before you start: the verdict on the size, the cost,
-// machine time, usual and worst sessions, kept results reused, the usage guard and the command it runs. Start sends that
-// command (`bench swe <n> --arm <name>...`, with the engine's default settings; POST control {action: bench, args: [run,
-// ...]}); Check the arms first sends the preflight of each arm ticked that is not ready (of every ticked arm, when all are ready). Part of panels/bench.js, which
+// The Benchmarks tab's Plan a run (#1177, the owner's mockup): the plan's verdict; the question (does it work, is one
+// better, most per dollar), which sets the tasks and the arms; then the arms with their state, dollars and minutes a task
+// and the results kept for them; the tasks, at one click or by the slider, with the difference they can show; and Before
+// you start: the usage guard, the verdict on the size, the tiles of cost, machine time, usual and worst sessions and kept
+// results reused, the Arm check report, and the command it runs with Copy command. Start, on a second click that names
+// the cost, sends that command (`bench swe <n> --arm <name>...`, with the engine's default settings; POST control
+// {action: bench, args: [run, ...]}) and, accepted, opens Live Run; Check the arms first sends the preflight of each arm
+// ticked that is not ready (of every ticked arm, when all are ready). Part of panels/bench.js, which
 // asks for it by name (DASH_APP.use) and gives it its kit (K).
 (() => {
   'use strict';
@@ -13,9 +15,9 @@
   // Each question: its title, what it compares and the tasks it sets.
   const QS = { works: ['Does it work at all?', 'A new version or a changed arm: one total break shows.', 5], better: ['Is one better than another?', 'Two arms or two versions on the same tasks.', 50],
     value: ['Which arm gives the most per dollar?', 'Every ready arm, on the same tasks.', 30] };
-  // The states the mockup shows, and checking and unchecked (states known, not a figure missing); an arm in another
-  // state (not offered) has none kept.
-  const ARM_STATE = { ready: ['ready', 'ok'], changed: ['changed', 'warn'], expired: ['expired', 'quiet'], checking: ['checking', 'info'], unchecked: ['unchecked', 'quiet'] };
+  // The states the mockup shows, and checking, unchecked and failed (swe_checkstate's: states known, not a figure
+  // missing); an arm in another state (not offered) has none kept.
+  const ARM_STATE = { ready: ['ready', 'ok'], changed: ['changed', 'warn'], expired: ['expired', 'quiet'], checking: ['checking', 'info'], unchecked: ['unchecked', 'quiet'], failed: ['failed', 'bad'] };
   const offered = () => K.armsOf().filter((a) => a.state !== 'not offered');
   // The arms a question ticks: the Conveyor arm; it and Claude alone; or every ready arm (6 at most).
   function armsFor(q) {
@@ -51,11 +53,12 @@
   const perTask = (a) => { const p = K.obj(a.perTask); return p && K.num(p.session) !== null ? p.usual * p.session : null; };
   // The difference n tasks can show: the engine's noise in whole tasks (K.noised), only a total break when that is n.
   const showsSaid = (n) => (K.noised(n) >= n ? 'Shows only a total break' : `Shows a difference of ${K.noiseSaid(n)} tasks (${K.noisePct(n)}) or more`);
+  // Each question card: its title with the tasks it sets (a chip, as the mockup's), and what it compares.
   function question([k, [t, s, n]]) {
-    const q = h('div', 'bench-q');
-    q.setAttribute('role', 'button'); q.tabIndex = 0; q.dataset.q = k; q.dataset.act = `q-${k}`; q.setAttribute('aria-pressed', String(planOf().q === k));
-    q.append(h('b', null, t), h('span', 'bench-small bench-muted', s));
-    const pick = () => { Object.assign(K.B.plan, { q: k, n, arms: armsFor(k) }); K.draw(); };
+    const q = h('div', 'bench-q'), on = planOf().q === k;
+    q.setAttribute('role', 'button'); q.tabIndex = 0; q.dataset.q = k; q.dataset.act = `q-${k}`; q.setAttribute('aria-pressed', String(on));
+    q.append(K.add(h('div', 'bench-row bench-space'), [h('b', null, t), K.chip(K.plural(n, 'task'), on ? 'info' : 'quiet')]), h('span', 'bench-small bench-muted', s));
+    const pick = () => { Object.assign(K.B.plan, { q: k, n, arms: armsFor(k), check: null }); K.draw(); };
     q.addEventListener('click', pick);
     q.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
     return q;
@@ -64,7 +67,7 @@
     const box = h('input'), [word, tone] = ARM_STATE[a.state] || [K.NOT_KEPT, 'quiet'], k = keptOf(a, n), p = K.obj(a.perTask);
     box.type = 'checkbox'; box.checked = planOf().arms.has(a.name); box.dataset.act = `arm-${a.name}`; box.setAttribute('aria-label', a.label);
     box.disabled = a.state === 'not offered'; // listed as the mockup does, but no run can use it: it stays unticked
-    box.addEventListener('change', () => { if (box.checked) planOf().arms.add(a.name); else planOf().arms.delete(a.name); K.draw(); });
+    box.addEventListener('change', () => { if (box.checked) planOf().arms.add(a.name); else planOf().arms.delete(a.name); planOf().check = null; K.draw(); });
     return [box, K.armSaid({ s: a.s, label: a.label }), K.chip(word, tone), { v: K.sub(K.usd(perTask(a)), p && p.estimate === true && perTask(a) !== null ? 'estimate, list rate' : ''), c: 'r' },
       { v: p && K.num(p.minutes) !== null ? String(p.minutes) : K.NOT_KEPT, c: 'r' }, { v: a.kind === 'conveyor' && !k ? '0 (new engine)' : String(k), c: 'r' }];
   }
@@ -72,23 +75,37 @@
     const arms = K.paint(K.armsOf().map((a) => ({ ...a, arm: a.name })));
     return K.table(['', 'Arm', 'State', ['$ / task', 'r'], ['Min / task', 'r'], ['Kept results', 'r']], arms.map((a) => armRow(a, n)), 'bench-planarms', (tr, i) => { tr.dataset.arm = arms[i].name; });
   }
-  // The arms and the tasks. The slider changes the figures it moves in place (moved: Before you start), never the
-  // whole page: a page drawn anew would take the slider from under the pointer that drags it. The handler finds the
-  // figures in the slider's box on the page (at): a redraw keeps the slider and its box and gives the slider the handler
-  // of the new draw (parts/app-parts.js carry), whose own nodes are copies off the page.
-  function armsBox(n, moved) {
-    const max = K.setSize(), bar = (v) => K.bar(Math.max(0.04, 1 - K.noised(v) / v));
+  function armsBox(n) {
     const s = K.box('Arms', 'Ready arms can start now. The others need a check first (1 small task each).');
+    s.append(armsTable(n));
+    return s;
+  }
+  // The task counts the mockup offers at one click, each that the set holds.
+  const PRESETS = [5, 30, 50, 100, 250, 500];
+  // The tasks: the counts at one click and the slider. Each changes the figures it moves in place (moved: the plan's
+  // verdict, the arms table and Before you start), never the whole page: a page drawn anew would take the slider from
+  // under the pointer that drags it. The handler finds the figures on the page from the slider's box (at): a redraw keeps
+  // the slider and its box and gives the slider the handler of the new draw (parts/app-parts.js carry), whose own nodes
+  // are copies off the page.
+  function tasksBox(n, moved) {
+    const max = K.setSize(), bar = (v) => K.bar(Math.max(0.04, 1 - K.noised(v) / v));
+    const s = K.box('Tasks', 'Pick a count, or drag the slider.');
     const range = h('input'), line = h('div', 'bench-row bench-space bench-small'), pn = h('b', 'bench-pn', String(n)), shows = h('span', 'bench-muted bench-pdet', showsSaid(n));
+    const presets = K.add(h('div', 'bench-row bench-presets'), PRESETS.filter((v) => v <= max).map((v) => {
+      const b = K.button(String(v), 'btn-quiet btn-sm', `plan-n-${v}`, `Run ${v} tasks`, () => { K.B.plan.n = v; K.draw(); });
+      b.setAttribute('aria-pressed', String(v === n));
+      return b;
+    }));
     range.type = 'range'; range.min = '1'; range.max = String(max); range.value = String(n); range.dataset.act = 'plan-n'; range.setAttribute('aria-label', 'Tasks to run');
     range.addEventListener('input', (e) => {
       const r = e.currentTarget, at = r.closest('.bench-box'), v = Math.max(1, Math.min(max, Math.round(Number(r.value)) || 1));
       K.B.plan.n = v; at.querySelector('.bench-pn').textContent = String(v); at.querySelector('.bench-pdet').textContent = showsSaid(v);
-      at.querySelector('.bench-planarms').replaceWith(armsTable(v)); at.querySelector(':scope > .bench-bar').replaceWith(bar(v));
-      moved(v, at);
+      at.querySelector(':scope > .bench-bar').replaceWith(bar(v));
+      at.querySelectorAll('.bench-presets [data-act]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.act === `plan-n-${v}`)));
+      moved(v, at.parentElement);
     });
     line.append(K.add(h('span'), ['Run the first ', pn, ' tasks of the pinned order']), shows);
-    s.append(armsTable(n), h('h3', 'bench-h', 'Tasks'), line, range, bar(n));
+    s.append(presets, line, range, bar(n));
     return s;
   }
   // The smallest and the largest gap between neighbouring Conveyor versions in the last study, each on the tasks both
@@ -132,18 +149,52 @@
   }
   // Why Check the arms first is off, or '': no arm is ticked, or every ticked arm is being checked.
   const checkWhy = (arms) => (toCheck(arms).length ? '' : `Check the arms first is off: ${arms.length ? 'the ticked arms are being checked' : 'no arm is ticked'}.`);
-  function startButton(n, arms) {
-    const b = K.button('Start the run', 'btn-primary', 'start', `Start the run: ${K.plural(arms.length, 'arm')} on ${K.plural(n, 'task')}`,
-      () => K.send('start', ['run', ...argsOf(n, arms)], (t) => t.replace(/^conveyor: /, ''), () => K.readHist(true)));
+  // Start costs money: the first click asks again with the plan's cost (ctx.twice), the second sends the run, and an
+  // accepted run opens Live Run (the mockup's). data-arm is the plan it confirms: a redraw keeps an armed Start only while
+  // the plan is the same, so a second click never sends a plan other than the one whose cost it showed.
+  function startButton(n, arms, usd) {
+    const args = ['run', ...argsOf(n, arms)];
+    const b = K.button('Start the run', 'btn-primary', 'start', `Start the run: ${K.plural(arms.length, 'arm')} on ${K.plural(n, 'task')}`, () => {});
+    b.dataset.arm = `${args.join(' ')} ${usd}`;
+    K.B.ctx.twice(b, 'spend', `Click again to start (${K.usd(usd)})`, () => K.send('start', args, (t) => t.replace(/^conveyor: /, ''),
+      () => { K.readHist(true); if (K.B.page === 'plan') K.go('run'); }));
     b.disabled = Boolean(startWhy(arms)) || K.B.busy;
     return b;
   }
+  // Check the arms first: the arms it sends for are kept (plan.check, out until the build machine answers) for the Arm
+  // check report; a refused check keeps none (its refusal shows under the buttons).
   function checkButton(arms) {
     const need = toCheck(arms);
-    const b = K.button('Check the arms first', '', 'check-arms', `Check ${named(need) || 'the arms'}`, () => K.send('check', ['arms', 'check', ...need.map((a) => a.name)],
-      (t) => `${t.replace(/^conveyor: /, '')}. The arms are read again while their checks run.`, () => { K.B.checks = true; K.readHist(true); }));
+    const b = K.button('Check the arms first', '', 'check-arms', `Check ${named(need) || 'the arms'}`, () => {
+      const p = planOf(), c = { names: need.map((a) => a.name), out: true };
+      p.check = c;
+      K.send('check', ['arms', 'check', ...c.names], (t) => `${t.replace(/^conveyor: /, '')}. The arms are read again while their checks run.`,
+        () => { c.out = false; K.B.checks = true; K.readHist(true); }, () => { if (p.check === c) p.check = null; });
+    });
     b.disabled = Boolean(checkWhy(arms)) || K.B.busy;
     return b;
+  }
+  // The Arm check report (the mockup's), for the arms of the last check sent: while it runs (its answer is out, no read
+  // of the arms answered since, or one of them is being checked), then which are ready and which are not. None before a
+  // check, after a refused one, after the question or an arm ticked changes, or when none of its arms is listed now.
+  function checkReport() {
+    const c = planOf().check, arms = c ? c.names.map((x) => K.armsOf().find((a) => a.name === x)).filter(Boolean) : [];
+    const r = checkSaid(arms, Boolean(c && (c.out || K.B.checks)), K.NOT_KEPT);
+    if (!r) return '';
+    const el = K.callout([h('b', null, 'Arm check'), ' ', r[0]], r[1]);
+    el.classList.add('bench-armcheck');
+    return el;
+  }
+  // The Arm check report's words and tone, from data: the arms checked as listed now (each {label, state, why}), whether
+  // the check's answer or a read after it is out (sent), and the word for a state not kept. Checking while sent or while
+  // one of them is being checked; then ready, or which are not with their state (a failed one with its why, when kept).
+  // null with no arm.
+  function checkSaid(arms, sent, notKept) {
+    if (!arms.length) return null;
+    const notReady = arms.filter((a) => a.state !== 'ready'), ready = arms.filter((a) => a.state === 'ready');
+    if (sent || arms.some((a) => a.state === 'checking')) return [`Checking ${named(arms)} (1 small task each).`, ''];
+    if (!notReady.length) return [`Checked ${named(arms)}: ready.`, 'ok'];
+    return [`Checked ${named(arms)}.${ready.length ? ` Ready: ${named(ready)}.` : ''} Not ready: ${notReady.map((a) => `${a.label} (${(ARM_STATE[a.state] || [notKept])[0]}${a.state === 'failed' && typeof a.why === 'string' && a.why.trim() ? `: ${a.why.trim()}` : ''})`).join(', ')}.`, 'warn'];
   }
   // The page says why a button is off, under the buttons, as one line; with both on, the mockup's page has none.
   // While the answer to the last action is out, both buttons are off (K.B.busy) and the line says so.
@@ -182,31 +233,52 @@
     const arms = picked(), parts = arms.map((a) => costOf(a, n)), q = planOf().q, [said, tone] = sizeSaid(q, n, arms);
     const lim = K.obj(K.hist().limits) || {};
     const usd = parts.some((p) => p.usd === null) ? null : K.sum(parts.map((p) => p.usd)), mins = K.sum(parts.map((p) => p.minutes)), g = K.obj(K.hist().guard) || {};
-    const held = arms.some((a) => a.guard && g[a.guard] === true), b = startButton(n, arms);
+    const held = arms.some((a) => a.guard && g[a.guard] === true), b = startButton(n, arms, usd);
     // A guard reached now would stop the run; else the plan's use of the week against the share left (weekChip). An arm
     // with no guard (swe_guards: a Codex arm) has none to reach. A short chip: the chip keeps its text on one line (app.css .chip).
     const guardSaid = held ? K.chip('would reach the guard; the run stops there', 'bad') : arms.some((a) => a.guard) ? weekChip(arms, parts) : K.chip(K.NOT_KEPT, 'quiet');
-    const s = K.box('Before you start', `${K.plural(arms.length, 'arm')} × ${K.plural(n, 'task')}`, 'bench-before');
-    s.append(K.callout(said, tone), K.kv([['Cost', [h('b', null, K.usd(usd)), ' ', h('span', 'bench-muted bench-small', 'at list prices')]], ['Machine time', [h('b', null, K.fmtMin(mins)), ' ', h('span', 'bench-muted bench-small', 'tasks run one after another')]],
-      ['Sessions', `${K.sum(parts.map((p) => p.usual))} usual, ${K.sum(parts.map((p) => p.worst))} at worst`],
-      ['Kept results', `${K.sum(parts.map((p) => p.reused))} task runs reused at no cost`],
-      ['Usage guard', guardSaid],
-      ['Belt', K.num(lim.cpus) === null || !lim.memory ? K.NOT_KEPT : `Cards and the run share the machine. Each task's container gets ${lim.cpus} CPUs and ${lim.memory}.`]]),
-    K.add(h('div', 'bench-row'), [b, checkButton(arms)]), offWhy(arms), K.refusedAt('start'), K.refusedAt('check'),
-    K.add(h('p', 'bench-note'), ['The command it runs: ', h('span', 'mono bench-cmd', `conveyor.sh bench swe ${argsOf(n, arms).map(shellSaid).join(' ')}`)]));
+    const todo = K.sum(parts.map((p) => p.todo)), cmd = `conveyor.sh bench swe ${argsOf(n, arms).map(shellSaid).join(' ')}`;
+    // The usage guard in the heading, as the mockup's; then the size, the four estimate tiles, the Arm check report, the
+    // buttons with the belt's container limits, and the command in a box with Copy command (off with no arm ticked).
+    const s = K.box(['Before you start', K.add(h('span', 'bench-guard bench-small'), ['Usage guard ', guardSaid])], `${K.plural(arms.length, 'arm')} × ${K.plural(n, 'task')}`, 'bench-before');
+    // The box takes the classes of a code block's box (codeBox, parts/app-format.js), styled on both pages by app.css.
+    const cmdBox = h('div', 'term-box code-box bench-cmdbox'), head = h('div', 'term-head'), copy = K.B.ctx.copyActs(cmd, 'Copy command'), body = h('div', 'term-body tests-md-code');
+    const cb = copy.querySelector('button');
+    cb.dataset.act = 'copy-cmd'; cb.disabled = !arms.length;
+    head.append(h('span', 'term-title', 'The command it runs'), copy);
+    body.append(h('code', 'mono bench-cmd', cmd));
+    cmdBox.append(head, body);
+    s.append(K.callout(said, tone), K.grid('4', K.stat(K.usd(usd), 'Estimated cost', 'at list prices'), K.stat(K.fmtMin(mins), 'Machine time', 'tasks run one after another'),
+      K.stat(`${K.sum(parts.map((p) => p.usual))} usual, ${K.sum(parts.map((p) => p.worst))} at worst`, 'Sessions', `across ${K.plural(arms.length, 'arm')}`),
+      K.stat(String(K.sum(parts.map((p) => p.reused))), 'Kept results', `reused at no cost; ${K.plural(todo, 'new task run')}`)),
+    checkReport(),
+    K.add(h('div', 'bench-row bench-space'), [K.add(h('div', 'bench-row'), [b, checkButton(arms)]),
+      h('span', 'bench-note bench-belt', `Belt: ${K.num(lim.cpus) === null || !lim.memory ? K.NOT_KEPT : `Cards and the run share the machine. Each task's container gets ${lim.cpus} CPUs and ${lim.memory}.`}`)]),
+    offWhy(arms), K.refusedAt('start'), K.refusedAt('check'), cmdBox);
     return s;
+  }
+  // The plan's verdict above the questions (the mockup's): the tasks and the arms, the difference the tasks can show, and
+  // ok while Start can send it.
+  function planVerdict(n, arms) {
+    const shows = K.noised(n) >= n ? 'shows only a total break' : `noise ${K.noiseSaid(n)} tasks (${K.noisePct(n)})`;
+    return K.verdict(arms.length && !startWhy(arms) ? 'ok' : 'warn', 'Plan', [`${K.plural(n, 'task')} across ${K.plural(arms.length, 'arm')} `, K.chip(shows, 'info')],
+      'Tasks run one after another, and the run reuses each arm\'s kept results. Pick a question below, or set the arms and the tasks.');
   }
   function plan() {
     const top = K.answers('Which run answers my question, and what will it cost?', 'Pick the question first. The planner sets the tasks and arms, and shows the cost before you start.');
     if (!K.hist()) return [top, K.reading('the arms')];
     const p = planOf(), n = Math.max(1, Math.min(K.setSize(), Math.round(K.num(p.n) || 1)));
     p.n = n;
-    // Before you start beside the slider's box on the page (at), not this draw's copy (armsBox).
-    const left = armsBox(n, (v, at) => at.parentElement.querySelector(':scope > .bench-before').replaceWith(before(v)));
-    return [top, K.add(h('div', 'bench-grid bench-g-3'), Object.entries(QS).map(question)), K.grid('main', left, before(n))];
+    // The figures the slider moves, on the page (pg: the slider's box's parent), not this draw's copies.
+    const moved = (v, pg) => {
+      pg.querySelector(':scope > .bench-verdict').replaceWith(planVerdict(v, picked()));
+      pg.querySelector('.bench-planarms').replaceWith(armsTable(v));
+      pg.querySelector(':scope > .bench-before').replaceWith(before(v));
+    };
+    return [top, planVerdict(n, picked()), K.add(h('div', 'bench-grid bench-g-3'), Object.entries(QS).map(question)), armsBox(n), tasksBox(n, moved), before(n)];
   }
   window.DASH_APP.part('bench-plan', function (shared) {
     K = shared;
-    return { plan };
+    return { plan, checkSaid };
   });
 })();

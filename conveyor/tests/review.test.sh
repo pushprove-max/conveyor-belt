@@ -259,11 +259,11 @@ t_filefail() {
 
 # A private key header, put together the same way: a hit of several words, which no one word of it makes.
 KX="-----BEGIN PRIVATE"" KEY-----"
-# Bug: with the pack's privacy.mode public, a last finding that quotes a home path (here also as an escaped string)
+# Bug: in a public repository, a last finding that quotes a home path (here also as an escaped string)
 # could not be filed, as the privacy check refused its text, so the whole card was blocked; one that quotes a private
 # key header still was, as each of its words passes the check alone.
 t_privmask() {
-  setup "[$(issue 7 2026-01-01)]"; tune '.privacy.mode = "public"'
+  setup "[$(issue 7 2026-01-01)]"; echo PUBLIC > "$STUB/visibility"
   printf '%s\n' "[P2] b.txt:3 reads $HX/notes, and ${HX//\//\\/} and $KX too" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/r.review"
   fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[100101]' ] || fail "the follow-up was not filed: $(cat "$T/$CASE/run.out")"
@@ -285,10 +285,16 @@ t_privfix() {
 }
 # Bug: afterreview() does not join privown() to the fix round: a last-review privacy hit on a line the card added is
 # filed as a follow-up (landing the hit on main) or blocks the card as a last P0, or its fix round is not given, or
-# that round is not told the hit. The third review (the last) of a card whose change adds the line.
+# that round is not told the hit. The third review (the last) of a card whose change adds the line. Bug (#2814): the
+# stop ran in a private repository too, whose main is not published: there the hit lands as a last P0, with no fix round.
 t_privfixrun() {
   setup "[$(issue 7 2026-01-01)]"; fx_wt "printf 'two\ncd %s/bench\n' '$HX' >> a.txt" b.txt base
   printf '%s\n' "[P0] a.txt:3 flags $HX/bench" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
+  [ ! -e "$STUB/visibility" ] || fail "the case's repository is not the gh stub's default, private"
+  afterrun "$(issue 7 2026-01-01)" 'pass=3'
+  [ "$(jq -c '[.after, .priv, .last0]' <<<"$AFTER")" = "$(jq -cn --arg p "[P0] a.txt:3 flags $HX/bench" '["last", "", $p]')" ] \
+    || fail "in a private repository, the privacy finding on the card's own line on its last review did not land as a last P0: $AFTER"
+  echo PUBLIC > "$STUB/visibility"; rm -f "$ST/privacy-visibility.json" # the private read above is kept for an hour
   afterrun "$(issue 7 2026-01-01)" 'pass=3' 'fixlines "$wt" "$(numbered "$wt")" > "$T/$CASE/fix"'
   [ "$AFTER" = "$(jq -cn --arg p "[P0] a.txt:3 flags $HX/bench" '{res: "NO-GO", after: "fix", last: "", stop: "", hard: "", last0: "", isfu: "", priv: $p, why: ""}')" ] \
     || fail "the privacy finding on the card's own line on its last review did not go to a fix round: $AFTER"
@@ -325,7 +331,7 @@ t_privownsocket() {
 # session blocked the card for the owner; privown() was not asked again after it (#1385), so a hit landed with a follow-up.
 t_privfixagain() {
   local HY=/hom"e"/y # a home path, put together as HX is
-  setup "[$(issue 7 2026-01-01)]"; fx_wt "printf 'two\ncd %s/bench\n' '$HY' >> a.txt" b.txt base
+  setup "[$(issue 7 2026-01-01)]"; echo PUBLIC > "$STUB/visibility"; fx_wt "printf 'two\ncd %s/bench\n' '$HY' >> a.txt" b.txt base
   printf '%s\n' "[P2] a.txt:3 flags $HY/bench" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
   ISSUE=$(issue 7 2026-01-01) fx_in 'wt=$FXWT issue=$ISSUE mode="" rounds=0 fin="" finend="{}" c=c7 n=7 rline="" fixed=0 sprompt="" br="" go=end; '"$FIRSTPASS"'; privfix=0
     block() { printf "%s\n" "$4" >> "$T/$CASE/blocked"; }; checked() { :; }
@@ -348,7 +354,7 @@ t_privfixagain() {
 # taken for shut() runs it here first) and put the card to the owner; the closed line said the owner shut it.
 t_privshut() {
   local HY=/hom"e"/y # a home path, put together as HX is
-  setup "[$(issue 7 2026-01-01)]"; fx_wt "printf 'two\ncd %s/bench\n' '$HY' >> a.txt" b.txt base
+  setup "[$(issue 7 2026-01-01)]"; echo PUBLIC > "$STUB/visibility"; fx_wt "printf 'two\ncd %s/bench\n' '$HY' >> a.txt" b.txt base
   printf '%s\n' "[P2] a.txt:3 flags $HY/bench" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
   kline c7 7 picked ok >> "$ST/cards.jsonl"; export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
   ISSUE=$(issue 7 2026-01-01) fx_in 'wt=$FXWT issue=$ISSUE mode="" rounds=0 fin="" finend="{}" c=c7 n=7 rline="" fixed=0 sprompt="" br="" go=end; '"$FIRSTPASS"'; privfix=0

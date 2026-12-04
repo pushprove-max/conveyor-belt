@@ -6,7 +6,8 @@ it before it prints it (snaptail.py).
 Usage: python3 -S -m pylib.snapshot <state folder> <key>=<value>...    (from conveyor/; stdb_rpc -m snapshot runs it
        in the daemon, its folder the state folder)
 
-The keys are facts.py's: the daemon has not the caller's environment. The record is printed as jq -c prints it; exit 1
+The keys are facts.py's: the daemon has not the caller's environment. The record is printed as jq -c prints it (with
+times=1, the build's stage times then go on one line of stderr: snaptimes()); exit 1
 when the card records cannot be copied or checked, 2 for a call refused (a key not known, a needed one missing).
 
 The files it reads and writes are the shell's, with the names and formats it gives them (the kept copy of the card
@@ -52,9 +53,12 @@ from .upnext import upnext
 USAGE = "usage: python3 -S -m pylib.snapshot <state folder> <key>=<value>..."
 # The keys that name a path: in the daemon each is checked with its mine().
 PATHS = ("main", "cards", "host", "home", "github", "notes", "counts", "versions", "claudesettings", "codexhome", "cache", "presets0",
-         "presets", "snaphook")
+         "presets", "snaphook", "stages")
 # One snapshot at a time in a process: TZ (the tz key) is the process's own.
 LOCK = threading.Lock()
+# The build's stages on its snaptimes line (snaptimes()), in order: parts is the build's time less the others before
+# write, which is the record's print.
+STAGES = ("records", "rows", "archive", "tests", "pricing", "history", "parts", "write")
 
 
 @contextlib.contextmanager
@@ -103,11 +107,38 @@ def run(folder, args, mine=lambda p: p, alone=False):
     if alone:
         stoppable(f)
     with LOCK, zone(o.get("tz", "")):
-        r = build(f, sys.stderr)
-    if r is None:
-        return 1
-    print(enc(r))
-    return 0
+        procs.TIMES.clear()
+        procs.STAGESFILE = o.get("stages") or ""
+        t = time.monotonic()
+        try:
+            r = build(f, sys.stderr)
+        except BaseException:
+            # A build that raises still gives the stages it ran (the one it raised in too, procs.stage()), before
+            # its traceback: the shell keeps them on the failed build's line (snappytimes).
+            if o.get("times"):
+                snaptimes(buildtimes(t), sys.stderr)
+            raise
+        ts = buildtimes(t)
+    if r is not None:
+        t = time.monotonic()
+        print(enc(r), flush=True)
+        ts["write"] = time.monotonic() - t
+    if o.get("times"):
+        snaptimes(ts, sys.stderr)
+    return 1 if r is None else 0
+
+
+def buildtimes(t):
+    """The build's stages so far (procs.TIMES), with parts: the time since t (time.monotonic()) less the others."""
+    ts = dict(procs.TIMES)
+    ts["parts"] = max(0.0, time.monotonic() - t - sum(ts.values()))
+    return ts
+
+
+def snaptimes(ts, err):
+    """The build's stage times on one line of err, as the shell reads it (snappytimes, commands/snapshot.sh):
+    `snaptimes <stage>=<seconds, 3 decimals>...`, in STAGES' order, only the stages that ran."""
+    print("snaptimes " + " ".join(f"{s}={ts[s]:.3f}" for s in STAGES if s in ts), file=err, flush=True)
 
 
 def main(argv):
@@ -301,14 +332,16 @@ def inputs(f, err):
     """(snapmain.out()'s inputs (Snap's i), the copy, the prices part, the archive's review and picked lines, the Tests
     page's parts: tests.parts(), the suite's, Serena's and the benchmarks' parts: suite.parts() and bench.parts()),
     read now; None when the card records cannot be copied or checked."""
-    got = copied(f, err)
+    with procs.stage("records"):
+        got = copied(f, err)
     if got is None:
         return None
     iss, k, c = got
     _, yes, lintyes = f.names()
     cst = rowsio.consts(f, yes, lintyes)
     procs.snaphook(f, "rows")
-    rows = rowsio.keptrows(f, k, cst, err)
+    with procs.stage("rows"):
+        rows = rowsio.keptrows(f, k, cst, err)
     host = hostcli.Host(f, c)
     pool, ts = machine(f)
     if not f.github:
@@ -319,11 +352,13 @@ def inputs(f, err):
     old = rowsio.rows(k.retried, cst)
     models = h.get("models")
     acct = c.get("account") if isinstance(c, dict) and isinstance(c.get("account"), str) else ""
-    arows, apushes, ajudged = rowsio.archrows(k.archat, cst)
-    allrows = rowsio.archjoin(arows, rows) if arows else rows
+    with procs.stage("archive"):
+        arows, apushes, ajudged = rowsio.archrows(k.archat, cst)
+        allrows = rowsio.archjoin(arows, rows) if arows else rows
     al = rowsio.withlive(allrows, old, models, lv["live"], lv["proof"], livefiles.aways(f.cards), livefiles.offcaps(f.cards),
                          livefiles.redtitles(f.path("MAINRED")))
-    pc, pr, pricedok = parts.priced(f, al)
+    with procs.stage("pricing"):
+        pc, pr, pricedok = parts.priced(f, al)
     cf, cp = far(f)
     area, fu, builtl = f.text("labels.areaPrefix"), f.text("labels.followup"), f.text("labels.built")
     ua, rw, q, nx, bl = picklists(f, c, iss, k, area, fu, builtl)
@@ -346,7 +381,7 @@ def inputs(f, err):
         return None
     procs.snaphook(f, "cardruns")
     cs, waits = runskept.cardruns(f, pc, ht, k.samples, every, yes)
-    return ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tacards(f),
+    i = ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tacards(f),
             "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,
             "shuts": [f.shut, f.ownshut, f.engshut], "bwhy": f.bwhy, "fu": fu, "builtl": builtl, "yes": yes, "lintyes": lintyes,
             "prio": parts.pk(f, "labels.priorities", []), "next": nx, "ua": ua, "cf": cf, "cp": cp, "q": q,
@@ -363,5 +398,7 @@ def inputs(f, err):
             "ppm": f.text("push.prMerge"), "pef": f.text("pick", "{}"), "efforts": f.efforts, "psp": parts.splitset(f),
             "pst": parts.presetlist(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
             "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, records.loads(k.cards)), "allp": parts.yespaths(f, k.yes),
-            "shots": parts.yesshots(f, k.yes), "onm": onm}, k, pr, ajudged, tests.parts(f, ks, c, since, defs, refs),
-            {**suite.parts(f, k, c, pool), **bench.parts(f, host)})
+            "shots": parts.yesshots(f, k.yes), "onm": onm})
+    with procs.stage("tests"):
+        tp = tests.parts(f, ks, c, since, defs, refs)
+    return i, k, pr, ajudged, tp, {**suite.parts(f, k, c, pool), **bench.parts(f, host)}

@@ -210,24 +210,24 @@ t_tcsplit() {
   [ ! -e "$STUB/filed" ] || fail "the blocked Split card filed an issue: $(cat "$STUB/filed")"
 }
 
-# Bug it catches: with the pack's privacy.mode public, a card with no issue whose body quotes test output (a Fix the
+# Bug it catches: in a public repository, a card with no issue whose body quotes test output (a Fix the
 # failures card's log tail) landed a commit message holding a home path, and the push sent it to the remote with no
-# privacy check. cardsubject() masks the flagged words in the message; with privacy.mode private it keeps them.
+# privacy check. cardsubject() masks the flagged words in the message; in a private repository it keeps them.
 t_tcprivmsg() {
   setup '[]'
   local hx=/hom"e"/x # a home path, put together so this file holds none itself (the privacy check runs over it)
   local issue; issue=$(jq -cn --arg b "The end of the output: cd $hx/repo failed" '{number: 0, title: "Fix the failures of the test file f.test.sh", body: $b, labels: []}')
-  tune '.privacy.mode = "public"'
+  echo PUBLIC > "$STUB/visibility"
   fx_in "cardsubject c0-0 '$issue'"
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'feat(product): Fix the failures of the test file f.test.sh\n\nThe end of the output: cd <home path> failed\n\nConveyor card c0-0' ] \
-    || fail "cardsubject c0-0 '$issue' with privacy.mode public did not mask the home path (exit $RC): $(cat "$T/$CASE/run.out")"
-  tune '.privacy.mode = "private"'
+    || fail "cardsubject c0-0 '$issue' in a public repository did not mask the home path (exit $RC): $(cat "$T/$CASE/run.out")"
+  echo PRIVATE > "$STUB/visibility"; rm -f "$ST/privacy-visibility.json" # the public read above is kept for an hour
   fx_in "cardsubject c0-0 '$issue'"
   [ "$RC" = 0 ] && grep -qF "cd $hx/repo failed" "$T/$CASE/run.out" \
-    || fail "cardsubject c0-0 '$issue' with privacy.mode private changed the body (exit $RC): $(cat "$T/$CASE/run.out")"
+    || fail "cardsubject c0-0 '$issue' in a private repository changed the body (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches (#1385): with privacy.mode public, the commit message of a card with no issue whose body holds a whole
+# Bug it catches (#1385): in a public repository, the commit message of a card with no issue whose body holds a whole
 # private key masked its BEGIN line alone (the words the privacy check flags), so the key's body and END line landed.
 # The whole key, BEGIN to END, is one <token>; the lines around it stay.
 t_tcprivkey() {
@@ -235,10 +235,10 @@ t_tcprivkey() {
   local k="PRIVATE"" KEY" # put together so this file holds no key header itself (the privacy check runs over it)
   local issue; issue=$(jq -cn --arg b "$(printf '%s\n' 'The end of the output:' "-----BEGIN RSA $k-----" 'MIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu' 'KUpRKfFLfRYC9AIKjbJTWit+CqvjWYzvQwECAwEAAQ==' "-----END RSA $k-----" 'and then it stopped')" \
     '{number: 0, title: "Fix the failures of the test file f.test.sh", body: $b, labels: []}')
-  tune '.privacy.mode = "public"'
+  echo PUBLIC > "$STUB/visibility"
   fx_in "cardsubject c0-0 '$issue'"
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'feat(product): Fix the failures of the test file f.test.sh\n\nThe end of the output:\n<token>\nand then it stopped\n\nConveyor card c0-0' ] \
-    || fail "cardsubject c0-0 '$issue' with privacy.mode public left a line of the key body or its END line (exit $RC): $(cat "$T/$CASE/run.out")"
+    || fail "cardsubject c0-0 '$issue' in a public repository left a line of the key body or its END line (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # nibelt <card id> <name> <title>: the belt shows the card of issue 0 by that name and title.

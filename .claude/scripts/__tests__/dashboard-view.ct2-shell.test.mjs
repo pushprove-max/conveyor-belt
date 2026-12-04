@@ -5,8 +5,12 @@
 // page's CSP. The rules it draws from are checked with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { read, boot, deliver, next, full, tick, settle, cases, saved, STORE } from './dashboard-view.helpers.mjs';
-import { V2, CT, v2, snap, live, $, key, two } from './dashboard-view.ct2-helpers.mjs';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { VIEW, read, boot, deliver, next, full, tick, settle, cases, saved, STORE, iso, P, T0 } from './dashboard-view.helpers.mjs';
+import { V2, CT, v2, snap, live, $, key, two, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const TABS = { live: 'overview', queue: 'overview', belt3d: 'belt3d', tests: 'tests', selfheals: 'selfheals', benchmarks: 'bench', telemetry: 'overview', rules: 'rules' };
@@ -152,7 +156,7 @@ test('v2 page: the ribbon\'s figures, and Rules\' views in the ribbon showing Ru
   assert.equal($(w, '#sub-run .sub-count').textContent, 'Idle');
   nav(w, 'rules');
   assert.equal($(w, '#subribbon').hidden, false);
-  assert.deepEqual(Array.from(w.document.querySelectorAll('#subribbon [data-sub]'), (b) => b.dataset.sub), ['projects', 'rules', 'presets', 'setup', 'prices']);
+  assert.deepEqual(Array.from(w.document.querySelectorAll('#subribbon [data-sub]'), (b) => b.dataset.sub), ['projects', 'rules', 'lanes', 'presets', 'setup', 'prices']);
   assert.match($(w, '#subribbon .sub-fleet').textContent, /^Fleet: sample/);
   $(w, '#sub-prices').click();
   assert.deepEqual([query(w).get('view'), $(w, '#panel-rules-prices').hasAttribute('data-view-off'), $(w, '#panel-rules').dataset.viewOff], ['prices', false, 'true']);
@@ -231,6 +235,66 @@ test('v2 page: Scope is hidden with one project; with two, its popover filters a
   sort.checked = true;
   sort.dispatchEvent(new w.Event('change'));
   assert.equal(query(w).get('psort'), '1');
+});
+
+// Issue 2631: the page's address keeps only what the view in it shows. Two projects on the host, so Show offers a
+// choice of one, and one Self-heals entry, so the Self-heals page draws.
+function healsTwo() {
+  const d = two(), entry = { repo: 'sample', id: 'h00000000001', card: 'c3-1', issue: 63, url: `${P}/63`, from: 'review', seen: null,
+    sightings: null, area: 'area:board', time: iso(T0 - 86400000), effect: 'self-heals', why: 'a slower redraw', heal: 'wait', finding: '[P2] a.js:1 the badge is late' };
+  d.panels.declined.data.heals = [{ repo: 'sample', sorted: null, days: 30, areas: [], entries: [entry], dropped: [] }];
+  return d;
+}
+
+// Bug it catches: Show at a project wrote ?project= and ?repo=, and Show at All projects took out ?project= only, so
+// the address kept a stale ?repo=<name> that named a project no longer in view.
+test('v2 page: Show at a project and back at All projects leaves neither ?project= nor ?repo= in the address', () => {
+  const w = v2({ tab: 'overview' });
+  deliver(w, healsTwo());
+  showAt(w, 'sample');
+  assert.equal(`${query(w).get('project')} ${query(w).get('repo')}`, 'sample sample', `Show at sample names it (${w.location.href})`);
+  showAt(w, '');
+  assert.deepEqual([query(w).has('project'), query(w).has('repo')], [false, false], `Show at All projects: ${w.location.href}`);
+});
+
+// Bug it catches: the Rules view (Onboarding & Setup: ?view=setup) stayed in the address after a switch to another
+// destination, which shows no such view. 3D View has no views of its own (CT.SUBS), so its address has no ?view=.
+test('v2 page: a switch from ?tab=rules&view=setup to 3D View takes ?view= out of the address', () => {
+  const w = v2({ query: '?tab=rules&view=setup' });
+  deliver(w, healsTwo());
+  assert.equal(query(w).get('view'), 'setup', `Rules keeps its view (${w.location.href})`);
+  assert.equal(CT.SUBS.belt3d, undefined, '3D View has no views');
+  nav(w, 'belt3d');
+  assert.equal(query(w).get('tab'), 'belt3d', w.location.href);
+  assert.equal(query(w).has('view'), false, `3D View keeps no Rules view: ${w.location.href}`);
+});
+
+// Bugs it catches: the link was index.html?tab=rules&view=rules, so opened in a new tab it named no project (at All
+// projects in that tab, Rules showed the project choice) and no group (Rules opened on its first group, Models, with
+// the expiry setting hidden); it was view=rules&rule=healsdays, not the Automation jump the issue asks for
+// (view=settings&group=automation), so ?view=settings was not read as the Rules view, nor ?group= as a group.
+test('v2 page: Rules › Self-heals links to the Automation group, which holds the Self-heals expiry setting, and keeps the project Show picked', () => {
+  const w = v2({ tab: 'selfheals' });
+  deliver(w, healsTwo());
+  const href = () => new URL(w.document.querySelector('.sh-rules').href);
+  const at = (u) => Object.fromEntries(['tab', 'view', 'group', 'rule', 'project', 'repo'].map((k) => [k, u.searchParams.get(k)]));
+  assert.deepEqual(at(href()), { tab: 'rules', view: 'settings', group: 'automation', rule: null, project: null, repo: null }, `All projects: ${href()}`);
+  showAt(w, 'sample');
+  const u = href();
+  assert.deepEqual(at(u), { tab: 'rules', view: 'settings', group: 'automation', rule: null, project: 'sample', repo: 'sample' }, `Show at sample: ${u}`);
+  assert.equal(u.hash, '#panel-rules', String(u));
+  // The link opened as a new page: its Rules panel shows the group that holds the expiry setting.
+  const fresh = v2({ query: u.search });
+  deliver(fresh, healsTwo());
+  const row = fresh.document.querySelector('.rules-row[data-rule="healsdays"]');
+  assert.ok(row && !row.hidden && !row.closest('.rules-set').hidden, `the page at ${u.search} shows the Self-heals expiry setting`);
+  assert.equal(fresh.document.getElementById('grid').dataset.rulesView, 'rules', `${u.search}: settings shows the Rules view`);
+  assert.equal(query(fresh).get('group'), null, `the group is read once: ${fresh.location.href}`);
+  // A key that is not a group's leaves the address and picks no group: Rules opens on its first group.
+  const odd = v2({ query: '?tab=rules&view=settings&group=nope&project=sample&repo=sample' });
+  deliver(odd, healsTwo());
+  assert.equal(query(odd).get('group'), null, `group=nope leaves the address: ${odd.location.href}`);
+  assert.equal(odd.document.querySelector('.rules-row[data-rule="healsdays"]').closest('.rules-set').hidden, true, 'group=nope does not open Automation');
 });
 
 // Bugs it catches: a steering pick that filtered the whole Board (?project=, the bar gone, Live Floor cut to one
@@ -407,4 +471,31 @@ test('CSP: v2.html and every view, popover, modal, toast and alert it draws hold
   next(w, machine({ state: 'paused' }));
   assert.equal($(w, '#alert-strip').hidden, false, 'the alert strip drawn');
   assert.deepEqual(cspFaults(w), []);
+});
+
+// Bug it catches: the v2 cases' page built from the old Board's index.html (v2.html's head, with ct-shell.css, lost).
+test('v2(): the page\'s document is v2.html\'s, not the old Board\'s index.html', () => {
+  const w = v2({ tab: 'overview' });
+  assert.ok($(w, 'head link[href="ct-shell.css"]'), `v2.html's head: ${w.document.head.innerHTML.slice(0, 300)}`);
+});
+
+// Bug it catches: the shared helpers reading the old Board's index.html and app.css when imported, so a source with
+// neither (the swap to v2.html) failed every v2 case before its first assertion. A child process, as a module reads
+// its files once when it is first imported: here the two helpers in a copy of the tree with the two files gone.
+test('v2(): a source with no index.html and no app.css still loads the helpers and draws v2.html\'s page', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ct2-no-old-board-'));
+  try {
+    const tests = path.join(root, '.claude', 'scripts', '__tests__'), view = path.join(root, '.claude', 'dashboard');
+    fs.mkdirSync(tests, { recursive: true }); fs.mkdirSync(view);
+    for (const f of ['dashboard-view.helpers.mjs', 'dashboard-view.ct2-helpers.mjs']) fs.copyFileSync(path.join(VIEW, '..', 'scripts', '__tests__', f), path.join(tests, f));
+    fs.symlinkSync(path.join(VIEW, '..', 'scripts', 'dashboard_needs.json'), path.join(root, '.claude', 'scripts', 'dashboard_needs.json'));
+    fs.symlinkSync(path.join(VIEW, '..', '..', 'node_modules'), path.join(root, 'node_modules'));
+    for (const f of fs.readdirSync(VIEW)) if (f !== 'index.html' && f !== 'app.css') fs.symlinkSync(path.join(VIEW, f), path.join(view, f));
+    const run = `const { v2, $ } = await import(${JSON.stringify(path.join(tests, 'dashboard-view.ct2-helpers.mjs'))});
+      const w = v2({ tab: 'overview' }); process.stdout.write(String(Boolean($(w, 'head link[href="ct-shell.css"]') && $(w, '#top-nav'))));`;
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e', run], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
+    assert.equal(out, 'true', 'v2.html\'s page, with its strip, drawn with no index.html and no app.css');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -674,12 +674,36 @@ PM=$(jq -c '.metrics.week = {landed: 2, leadSec: {p50: 200, p90: 300}} | .metric
 CM=$(jq -c '.metrics = {week: {landed: 1, leadSec: {p50: 500, p90: 500}}, cards: [{card: "c6-1", issue: 1, state: "landed", metrics: {leadSec: 500}}, {card: "c6-2", issue: 2, state: "blocked", metrics: {leadSec: null}}]}' <<<"$C")
 answer "$PM" "$P_URL" 1794000000 "$CM" "$C_URL" 0
 run
-q '.panels.metrics.data.compare == {projects: [{repo: "sample", landed: 2, leadSec: 200, usd: 10, usdLeftOut: 0, usdEstimate: 0}, {repo: "widgetshop", landed: 1, leadSec: 500, usd: 4, usdLeftOut: 0, usdEstimate: 0}],
-  machine: {landed: 3, leadSec: 300, usd: 14, usdLeftOut: 0, usdEstimate: 0}}' \
+# Snapshots with no blocked, first-review or run-hour figures: those are null, never 0.
+NO='blocked: null, firstGo: null, runHours: null, cardsPerRunH: null, usdPerRunH: null'
+q ".panels.metrics.data.compare == {projects: [{repo: \"sample\", landed: 2, leadSec: 200, usd: 10, usdLeftOut: 0, usdEstimate: 0, $NO, perLandedUsd: 2.5},
+  {repo: \"widgetshop\", landed: 1, leadSec: 500, usd: 4, usdLeftOut: 0, usdEstimate: 0, $NO, perLandedUsd: 0.5}],
+  machine: {landed: 3, leadSec: 300, usd: 14, usdLeftOut: 0, usdEstimate: 0, $NO, perLandedUsd: 1}}" \
   "metrics: each project and the machine side by side, the machine's time to land over every landed card"
-answer "$PM" "$P_URL" 1794000000 "$(jq -c '.cost.week = null' <<<"$C")" "$C_URL" 0
+answer "$PM" "$P_URL" 1794000000 "$(jq -c '.cost.week = null | .cost.perLanded = null' <<<"$C")" "$C_URL" 0
 run
-q '.panels.metrics.data.compare.machine == {landed: null, leadSec: null, usd: null, usdLeftOut: 0, usdEstimate: 0}' "a project that measured nothing, or has an unpriced week, leaves the machine's figure unknown, never the sum of the rest"
+q ".panels.metrics.data.compare.machine == {landed: null, leadSec: null, usd: null, usdLeftOut: 0, usdEstimate: 0, $NO, perLandedUsd: null}" "a project that measured nothing, or has an unpriced week or landings with no cost per landed card, leaves the machine's figure unknown, never the sum of the rest"
+# Bug it catches: the side by side gave only landed, leadSec and usd, so the Board could not show the blocked cards,
+# the 1st-GO share and the run-hour figures of projects with 7 days of live measurements (week, rates.d7). The
+# machine adds the blocked cards and the running hours of both (1 + 0, 10 + 2), takes the share of first reviews passed
+# from the counts of both weeks (1 of 2 and 1 of 1: 0.667, never the mean of 0.5 and 1), and its cards and dollars per
+# running hour from the sums (3 / 12 = 0.25, $12 / 12 = $1), never a mean of the two rates.
+# Bug it catches (1st-GO): the machine's share taken over the newest cards, so a card still open (c6-3, its first
+# review NO-GO), which no project's week counts, made it 2 of 4 (0.5) beside the projects' 0.5 and 1.
+# Bug it catches (Per landed): the week's dollars over landed cards, counting the spend of cards that did not land
+# ($10 / 2 = $5, $4 / 1 = $4), where Cost gives the landed cards' own dollars (cost.perLanded: $2.50, $0.50) and for the
+# machine the two weighed by their landed cards ((2.50 + 3 × 0.50) / 4 = $1), as Cost's own figure.
+PW=$(jq -c '.metrics.week = {landed: 2, blocked: 1, firstReviewPass: 0.5, firstReviewGo: 1, firstReviewOf: 2, leadSec: {p50: 200, p90: 300}} | .metrics.rates = {d7: {runningHours: 10, landed: 2, usd: 8, cardsPerHour: 0.2, usdPerHour: 0.8}}
+  | .metrics.cards = [{card: "c5-1", issue: 1, state: "landed", metrics: {leadSec: 100, firstReviewOwn: "GO"}}, {card: "c5-2", issue: 2, state: "landed", metrics: {leadSec: 300, firstReviewOwn: "NO-GO"}}]' <<<"$P")
+CW=$(jq -c '.metrics = {week: {landed: 1, blocked: 0, firstReviewPass: 1, firstReviewGo: 1, firstReviewOf: 1, leadSec: {p50: 500, p90: 500}}, rates: {d7: {runningHours: 2, landed: 1, usd: 4, cardsPerHour: 0.5, usdPerHour: 2}},
+  cards: [{card: "c6-1", issue: 1, state: "landed", metrics: {leadSec: 500, firstReviewOwn: "GO"}}, {card: "c6-2", issue: 2, state: "blocked", metrics: {leadSec: null, firstReviewOwn: null}},
+    {card: "c6-3", issue: 3, state: "review", metrics: {leadSec: null, firstReviewOwn: "NO-GO"}}]}' <<<"$C")
+answer "$PW" "$P_URL" 1794000000 "$CW" "$C_URL" 0
+run
+q '.panels.metrics.data.compare | [(.projects[] | [.repo, .blocked, .firstGo, .perLandedUsd, .runHours, .cardsPerRunH, .usdPerRunH]), [.machine | .blocked, .firstGo, .perLandedUsd, .runHours, .cardsPerRunH, .usdPerRunH]]
+  == [["sample", 1, 0.5, 2.5, 10, 0.2, 0.8], ["widgetshop", 0, 1, 0.5, 2, 0.5, 2], [1, 0.667, 1, 12, 0.25, 1]]' \
+  "metrics side by side with 7 days of live measurements: blocked, 1st-GO, per landed and the run-hour figures of each project and the machine"
+q '.panels.metrics.data.compare.machine.perLandedUsd == .panels.cost.data.cards.perLandedUsd' "metrics side by side: the machine's Per landed is Cost's cost per landed card"
 # Bug: the machine's median left out a card whose issue was already fixed (closed), which each project's own median
 # counts as landed: one project with a landed card (100) and a closed one (300) said 200 for the project and 100 for
 # the machine. A card closed while it was blocked landed nothing: it has no time to land, and counts in neither.

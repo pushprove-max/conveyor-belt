@@ -45,9 +45,10 @@ test('the overview marks an estimated cost with ~ in the head tiles, Cost, Metri
   assert.deepEqual(['today', 'week', 'per'].map((k) => fig(w, k)), ['~$4.25', '~$14.00', '~$1.00'], 'the same dollars, now an estimate: each tile has ~');
   const cost = panel(w, 'cost');
   assert.deepEqual(['today', 'week', 'per'].map((k) => cost.querySelector(`[data-figure="${k}"] .num`).textContent), ['~$4.25', '~$14.00', '~$1.00'], 'Cost\'s three figures');
-  const row = (n) => Array.from(cost.querySelectorAll('ul.per-card li.row')).find((li) => li.querySelector('.issue').textContent === `#${n}`);
-  assert.match(text(row(63)), /~\$1\.25 today~\$1\.25 in 7 days$/, 'a card row with an estimated step');
-  assert.match(text(row(7)), /[^~]\$2\.50 today\$2\.50 in 7 days$/, 'a card row with none stays exact');
+  // A row's Today and 7 days cells.
+  const row = (n) => Array.from(Array.from(cost.querySelectorAll('table.per-card tr.row')).find((tr) => tr.querySelector('.issue').textContent === `#${n}`).cells, text).slice(3);
+  assert.deepEqual(row(63), ['~$1.25', '~$1.25'], 'a card row with an estimated step');
+  assert.deepEqual(row(7), ['$2.50', '$2.50'], 'a card row with none stays exact');
   const pick = (g) => cost.querySelector(`table.picks tr[data-group="${g}"]`).cells[4].textContent;
   assert.deepEqual([pick('small docs'), pick('small code')], ['~$5.00', '$3.00'], 'a Pick row with an estimated step, and one with none');
   assert.equal(w.document.querySelector('#machine-head .machine-cost strong').textContent, '~$4.25', 'the machine head\'s cost today');
@@ -63,10 +64,10 @@ test('the overview marks an estimated cost with ~ in the head tiles, Cost, Metri
   assert.equal(chart.querySelector('.tick.value').textContent, '~$3.00', 'the model chart\'s bar');
   assert.match(chart.querySelector('svg').getAttribute('aria-label'), /~\$3\.00/, 'the model chart\'s words for a screen reader');
   assert.match(chart.querySelector('.bar title').textContent, /: ~\$3\.00 a landed card/, 'the model chart\'s tooltip');
-  assert.deepEqual(Array.from(mp.querySelectorAll('.metrics-compare tbody tr'), (tr) => tr.lastChild.textContent), ['~$14.00', '$6.00', '~$20.00'],
+  assert.deepEqual(Array.from(mp.querySelectorAll('.metrics-compare tbody tr'), (tr) => tr.children[4].textContent), ['~$14.00', '$6.00', '~$20.00'],
     'the comparison: the estimated project, the exact one, the machine over both');
   const metrics = text(mp);
-  const card = (title) => text(Array.from(mp.querySelectorAll('li.row')).find((li) => li.textContent.includes(title)));
+  const card = (title) => text(Array.from(mp.querySelectorAll('table.recent-cards tr.row')).find((tr) => tr.textContent.includes(title)));
   assert.match(card('Old record'), /this run: ~\$0\.80, /, 'an estimated "this run" of a card whose issue cost is exact');
   assert.match(card('Landed one'), /this run: \$0\.80, /, 'an exact "this run" of a card whose issue cost is an estimate');
   assert.match(metrics, /Landed one.*~\$6\.00/, 'a Metrics card with an estimated step');

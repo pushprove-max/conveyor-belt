@@ -10,8 +10,19 @@
 # for segment boundaries (`rg 'a|b' src` is one segment). `$2 = \0` ends each
 # segment with NUL instead, for a reader that must keep a multi-line quote whole.
 split_search_segments() {
-  local TEXT=$1 SEG="" QUOTE="" CHAR NEXT PIPE=0 I END=${2:-\\n} OP="" ANSI=0 # OP = the last char if it is an unescaped, unquoted < or >
+  local TEXT=$1 SEG="" QUOTE="" CHAR NEXT PIPE=0 I END=${2:-\\n} OP="" ANSI=0 RUN # OP = the last char if it is an unescaped, unquoted < or >
+  # Bytes, not characters: in a UTF-8 locale each ${TEXT:I:1} counts the characters of the whole text again. The
+  # characters this reads are ASCII, and no byte of a UTF-8 character is, so the output is the same.
+  local LC_ALL=C
   for ((I=0; I<${#TEXT}; I++)); do
+    # The text up to the next character this reader acts on is taken in one step: inside a quote, the next backslash
+    # or quote mark (only the quote mark in plain single quotes); outside, the next one of \ ' " $ | & ; < > or a line
+    # end. A step a character made a 45 KB quoted argument take minutes, past the hook's time limit.
+    RUN=${TEXT:I}
+    if [ -z "$QUOTE" ]; then RUN=${RUN%%[\\\'\"\$\|\&\;\<\>$'\n']*}; [ -z "$RUN" ] || OP=""
+    elif [ "$QUOTE" = "'" ] && [ "$ANSI" = 0 ]; then RUN=${RUN%%\'*}
+    else RUN=${RUN%%[\\$QUOTE]*}; fi
+    SEG+=$RUN; I=$((I+${#RUN})); [ "$I" -lt "${#TEXT}" ] || break
     CHAR=${TEXT:I:1}; NEXT=${TEXT:I+1:1}
     # A backslash escapes the next character everywhere except inside single
     # quotes, so `"[^ \"]*|b"` stays one quoted span and its `|` is pattern
@@ -47,8 +58,15 @@ split_search_segments() {
 # word. Each word ends with NUL, never a line end: a word can hold one (`$'a\nb'`, a quoted multi-line text), and a
 # reader that cut at line ends read one word as several. Read the words with `mapfile -d '' -t`.
 seg_words() {
-  local TEXT=$1 W="" QUOTE="" HAVE=0 CHAR NEXT I
+  local TEXT=$1 W="" QUOTE="" HAVE=0 CHAR NEXT I RUN SW_LC=${LC_ALL-}
+  local LC_ALL=C # bytes, as in split_search_segments; a `$'...'` is decoded in the caller's locale (SW_LC)
   for ((I=0; I<${#TEXT}; I++)); do
+    # Inside a quote, the text up to its next stop (the quote mark, and a backslash in double quotes) is one step, as
+    # in split_search_segments.
+    if [ -n "$QUOTE" ]; then
+      RUN=${TEXT:I}; if [ "$QUOTE" = "'" ]; then RUN=${RUN%%\'*}; else RUN=${RUN%%[\\\"]*}; fi
+      W+=$RUN; I=$((I+${#RUN})); [ "$I" -lt "${#TEXT}" ] || break
+    fi
     CHAR=${TEXT:I:1}; NEXT=${TEXT:I+1:1}
     if [ "$CHAR" = '\' ] && [ "$QUOTE" != "'" ] && [ "$NEXT" = $'\n' ]; then I=$((I+1)); continue; fi
     if [ "$CHAR" = '\' ] && [ "$QUOTE" != "'" ]; then
@@ -72,7 +90,7 @@ seg_words() {
              CHAR=${TEXT:J:1}
              if [ "$CHAR" = '\' ]; then RAW+=${TEXT:J:2}; J=$((J+1)); elif [ "$CHAR" = "'" ]; then break; else RAW+=$CHAR; fi
            done
-           I=$J; W+=${RAW@E} ;;
+           I=$J; LC_ALL=$SW_LC; W+=${RAW@E}; LC_ALL=C ;;
       ' '|$'\t'|$'\n') [ "$HAVE" = 1 ] && printf '%s\0' "$W"; W=""; HAVE=0 ;;
       '>') [[ $HAVE = 1 && ! $W =~ ^([0-9]*|&)$ && $W != *[\<\>] ]] && { printf '%s\0' "$W"; W=""; }; W+=$CHAR; HAVE=1 ;;
       *) W+=$CHAR; HAVE=1 ;;

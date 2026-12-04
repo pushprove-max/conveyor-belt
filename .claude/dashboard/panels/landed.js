@@ -8,19 +8,32 @@
 // work was first picked up and tookSec its overall time from then to the landing (a card resumed from a kept patch
 // counts the earlier card's time); batch the cards it landed with in one landing, itself among them (null: alone).
 // A round also has fixed (a fix round followed it) and judge (what the judge made of it, shown by ctx.judged).
-// Under the day's sum, the day's totals, one line a project: the findings the judge accepted and declined on the
+// Under the day's sum, the day's totals, one line a project: its landings and their spend (as the day's sum), the findings the judge accepted and declined on the
 // reviews of the cards that landed today, and the fix rounds of those cards. The live part holds the day's newest
 // cards; the older ones come from the history (older below).
 // A card with no GitHub issue (issue 0) also has body, and filed and filedUrl once File on GitHub filed an issue from it.
 // What File on GitHub asked, by card ("<repo>/<card>"): {busy} while it is out, then {said}, the build machine's answer.
 const FILING = new Map();
 const REVIEWS = window.DASH_APP.use('belt-reviews', {});  // a review line's fold (parts/belt-reviews.js)
+const INSPECT = window.DASH_APP.use('belt-inspect', {});  // the Card Inspector (parts/belt-inspect.js)
 // A row that is a landing, as the snapshot's landedCount (the head's Landed today tile) counts them: every row but the
 // card that split its issue (closed on its split line, result split: splitroot, lib/snapshot.sh), which landed nothing.
 const LANDING = (c) => !(c.step === 'closed' && Boolean(c.split) && c.split.result === 'split');
 // The day's landings: the part's count, as the tile shows it, even while only the newest rows are read (the history
 // has not come); the landing rows only when the part gave no count.
 const DAY_COUNT = (d) => (typeof d.count === 'number' && Number.isFinite(d.count) ? d.count : d.cards.filter(LANDING).length);
+// The landings of the rows cs, as n counts them (the part's count): {n, short, usd, est}. short: fewer landing rows are
+// read than n (the older ones wait for the history); usd: their sum, null when short or when one has no price (never
+// the newest ones' sum as the whole); est: one of them is an estimate.
+const SPEND = (cs, n) => {
+  const lands = cs.filter(LANDING), short = lands.length !== n;
+  return { n, short, usd: short || lands.some((c) => typeof c.usd !== 'number') ? null : lands.reduce((a, c) => a + c.usd, 0), est: lands.some((c) => c.estimate === true) };
+};
+// A project's landings: byRepo's count for it (the part's), else its landing rows.
+const REPO_COUNT = (d, repo, cs) => {
+  const o = d.byRepo && typeof d.byRepo === 'object' && Object.prototype.hasOwnProperty.call(d.byRepo, repo) ? d.byRepo[repo] : null;
+  return o && typeof o.count === 'number' && Number.isFinite(o.count) ? o.count : cs.filter(LANDING).length;
+};
 window.DASH_APP.panel({
   id: 'landed',
   title: 'Landed today',
@@ -44,16 +57,16 @@ window.DASH_APP.panel({
     const h = ctx.h;
     // The sum is of the cards it counts: the landings, and only when every landing of the day is read (a dash while
     // the older ones wait for the history, never the newest ones' sum as the day's).
-    const lands = d.cards.filter(LANDING), landed = DAY_COUNT(d);
-    const total = lands.length !== landed || lands.some((c) => typeof c.usd !== 'number') ? null : lands.reduce((a, c) => a + c.usd, 0);
+    // A count of landings and their spend (SPEND), as the day's line and each project's line say them.
+    const spent = (s, key) => [h('span', null, `${s.n} ${s.n === 1 ? 'card' : 'cards'}, `), ctx.number(key, s.usd, (v) => (s.short ? 'cost not read for every card yet' : ctx.money(v, s.est))),
+      h('span', null, s.short ? '' : ' at list prices')];
     const sum = h('p', 'foot');
-    const est = lands.some((c) => c.estimate === true);
-    const short = lands.length !== landed;
-    sum.append(h('span', null, `${landed} ${landed === 1 ? 'card' : 'cards'}, `), ctx.number('total', total, (v) => (short ? 'cost not read for every card yet' : ctx.money(v, est))),
-      h('span', null, short ? '' : ' at list prices'));
+    sum.append(...spent(SPEND(d.cards, DAY_COUNT(d)), 'total'));
+    // Each project's line: its landings and their spend (as the day's line), then its findings and fix rounds.
     const per = new Map();
     d.cards.forEach((c) => {
-      const t = per.get(c.repo) || { accepted: 0, declined: 0, fixes: 0 };
+      const t = per.get(c.repo) || { accepted: 0, declined: 0, fixes: 0, cards: [] };
+      t.cards.push(c);
       (Array.isArray(c.rounds) ? c.rounds : []).forEach((r) => {
         const j = r.judge && r.judge.ran === true ? r.judge : {};
         t.accepted += Number.isFinite(j.accepted) ? j.accepted : 0;
@@ -65,7 +78,8 @@ window.DASH_APP.panel({
     const totals = h('div', 'day-totals');
     per.forEach((t, repo) => {
       const li = h('p', 'foot');
-      li.append(ctx.tag(repo), h('span', null, `${t.accepted} ${t.accepted === 1 ? 'finding' : 'findings'} accepted, ${t.declined} declined, ${t.fixes} ${t.fixes === 1 ? 'fix round' : 'fix rounds'}`));
+      li.append(ctx.tag(repo), ...spent(SPEND(t.cards, REPO_COUNT(d, repo, t.cards)), `total:${repo}`),
+        h('span', null, `, ${t.accepted} ${t.accepted === 1 ? 'finding' : 'findings'} accepted, ${t.declined} declined, ${t.fixes} ${t.fixes === 1 ? 'fix round' : 'fix rounds'}`));
       totals.append(li);
     });
     // The rows are kept by card (ctx.list): a new part keeps the row of each card it still has, with its focus and
@@ -125,6 +139,30 @@ window.DASH_APP.panel({
       if (left) line.append(h('span', null, `${left} became ${left === 1 ? 'a follow-up' : 'follow-ups'}`));
       return line;
     };
+    // A card's state chip. The push and the close of the issue are the card's last step: "pushing" while it runs. With
+    // push off no step runs (track.at null) and the track's label says what it waits for: "Landed, waiting for Push landed".
+    const stateChip = (c) => {
+      const push = c.track && Array.isArray(c.track.steps) && c.track.steps[5] ? c.track.steps[5] : null;
+      const waits = c.track && c.track.at == null && typeof c.track.label === 'string' && c.track.label ? c.track.label : null;
+      if (split(c)) return ctx.chip('Split, not built', 'quiet');
+      if (c.step === 'closed') return ctx.chip('Already fixed', 'quiet');
+      if (onMain(c)) return ctx.chip('Already on main', 'quiet');
+      if (push && push.state === 'failed') return ctx.chip(String(c.track.reason || '').startsWith('GitHub did not close the issue') ? 'Issue still open' : 'Push failed', 'bad');
+      if (c.pushed) return ctx.chip('Landed and pushed', 'ok');
+      return ctx.chip(push && push.state === 'now' ? 'Pushing' : waits || 'Landed, not pushed yet', 'warn');
+    };
+    // On v2, Inspect: the card's Card Inspector (parts/belt-inspect.js), with the card as the row shows it now
+    // (li.card), its reviews as its rounds, landed, so no tab has a button.
+    const inspectBtn = (li) => {
+      const go = h('button', 'btn btn-quiet', 'Inspect');
+      go.type = 'button'; go.dataset.act = 'inspect';
+      go.title = 'Open the Card Inspector: steps and timeline, reviews, Done when and seats';
+      go.addEventListener('click', () => {
+        const x = li.card;
+        if (x) INSPECT.open(ctx, Object.assign({}, x, { reviews: Array.isArray(x.rounds) ? x.rounds : [], landed: true }), { from: go, belt: false });
+      });
+      return go;
+    };
     // The collector gives them newest first.
     const fill = (li, c) => {
       const json = JSON.stringify([c, FILING.get(keyOf(c)) || null]);
@@ -132,19 +170,10 @@ window.DASH_APP.panel({
       li.json = json;
       const parts = [];
       const head = h('div', 'row-main');
-      // The push and the close of the issue are the card's last step: "pushing" while it runs. With push off no step
-      // runs (track.at null) and the track's label says what it waits for: "Landed, waiting for Push landed".
-      const push = c.track && Array.isArray(c.track.steps) && c.track.steps[5] ? c.track.steps[5] : null;
-      const waits = c.track && c.track.at == null && typeof c.track.label === 'string' && c.track.label ? c.track.label : null;
-      let state = ctx.chip(push && push.state === 'now' ? 'Pushing' : waits || 'Landed, not pushed yet', 'warn');
-      if (split(c)) state = ctx.chip('Split, not built', 'quiet');
-      else if (c.step === 'closed') state = ctx.chip('Already fixed', 'quiet');
-      else if (onMain(c)) state = ctx.chip('Already on main', 'quiet');
-      else if (push && push.state === 'failed') state = ctx.chip(String(c.track.reason || '').startsWith('GitHub did not close the issue') ? 'Issue still open' : 'Push failed', 'bad');
-      else if (c.pushed) state = ctx.chip('Landed and pushed', 'ok');
       head.append(ctx.issueLink(c), h('span', 'title', c.title || 'untitled'));
       if (typeof c.parent === 'number' && c.parent > 0) head.append(h('span', 'parent', `↳ #${c.parent}`));
-      head.append(state);
+      head.append(stateChip(c));
+      if (INSPECT.v2()) head.append(inspectBtn(li));
       const meta = h('p', 'row-meta');
       const took = ctx.dur(c.tookSec);
       // When it was picked up and its overall time to the landing; then when it landed.
@@ -174,7 +203,7 @@ window.DASH_APP.panel({
       ctx.patch(li, [...parts, li.querySelector(':scope > .board-foot')]);
       // The card's own lines from the Board: its Done-when check, stalls, split and the seats the Judge picked
       // (panels/board.js, cardFoot).
-      window.DASH_APP.cardFoot?.(li, 'landed', c, ctx.redraw);
+      window.DASH_APP.cardFoot?.(li, 'landed', c, ctx.redraw, true, ctx);
     };
     const rows = (box, cs) => ctx.list(box, cs, keyOf, () => h('li', 'row'), fill);
     // The cards of one batch (batch: the cards that landed together, in one repo) are one landing: one row that

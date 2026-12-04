@@ -419,10 +419,10 @@ caseown() {
   og=$T/$CASE/origin; og=${og//\\/\\\\}; og=${og//\"/\\\"}
   { IFS= read -r -d '' gc < "$R/.git/config"; [[ $gc == *"$ou"* ]]; } || fail "main's git config $R/.git/config names no origin at ../origin"
   printf %s "${gc/"$ou"/$'\turl = "'"$og"$'"\n'}" > "$R/.git/config" || fail "main's origin could not be set to $T/$CASE/origin"
-  # The pack (fixture): its __STUB__ is the case's stub folder, as a JSON string's text (jsonstr, its quotes off).
+  # The pack (fixture): its __STUB__ is the case's stub folder, as a JSON string's text (jsonstr, its quotes off). Then the repository's kept visibility (privmode()): private, the test pack's old privacy.mode, read long ago, so a case's own gh stub that gives no visibility keeps it and the shared stub's answer ($STUB/visibility) replaces it.
   { IFS= read -r -d '' sp < "$FIXTURE/project.json.tmpl"; [ -n "$sp" ]; } || fail "the fixture's pack $FIXTURE/project.json.tmpl could not be read"
   jsonstr sj "$STUB"; sj=${sj:1:${#sj}-2}
-  printf %s "${sp//__STUB__/"$sj"}" > "$R/.conveyor/project.json" || fail "the case's pack could not be written"
+  printf %s "${sp//__STUB__/"$sj"}" > "$R/.conveyor/project.json" && jsonstr og "$T/$CASE/origin" && printf '{"repo":%s,"visibility":"private","at":"1970-01-01T00:00:00Z"}\n' "$og" > "$R/conveyor/state/privacy-visibility.json" || fail "the case's pack, or its kept visibility, could not be written"
 }
 # The per-file fixture, every case's, made once a run in $FIXTURE (fixture(); a case may call it again with $R and
 # $STUB set), as a card runs each test file alone (tests(), lib/testrun.sh): main commits

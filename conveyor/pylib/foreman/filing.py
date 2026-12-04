@@ -15,10 +15,10 @@ import subprocess
 import tempfile
 
 from ..snapshot.jqv import JqError, each, g, gsub, jin, opt, tostring
-from . import common, run
+from . import common, plugin_issue, run
 from . import common_filing as cf
 from .common_filing import ask, last_line
-from .filing_cause import files
+from .filing_cause import files, filing_read
 
 
 def _sh(argv, stdin):
@@ -110,6 +110,17 @@ def _targets(bad):
     return recs
 
 
+def _plugin(pairs):
+    """plugin_issue.refusal of a `gh issue create` the hook reads (filing_read), filed in the one record of pairs:
+    (refusal, note). An ask that files (card, testissue, parts, planissues) is checked by common_filing.ask, which it
+    runs; a command filed in no record files in no project that runs Conveyor. The research lane's filer
+    (lanes/research-file) gives the hook its gh command with its title and body file, so it is checked here too."""
+    f = filing_read(run.IN)
+    if f is None or f.refuse or f.card or f.ti or len(pairs) != 1:
+        return "", ""
+    return plugin_issue.refusal(pairs[0][0], pairs[0][1], f.repo, f.title + "\n" + f.dw)
+
+
 def _enter():
     """The shared lock, held, once this filing's line is in $SF/in; None once the call is refused for want of it."""
     sf, sl = cf.SF, None
@@ -177,15 +188,20 @@ def _set_held(repo, main, bad, kept):
 
 
 def filing():
-    """Before a Bash call that files an issue: the filing checks (filing-cause.sh), then each record the command files
-    in (filing-target.sh targets) is marked and set to start new issues held, so an issue is held from its first sight,
-    however long the command runs on; when a record cannot be set, or the command is to run in the background, the
+    """Before a Bash call that files an issue: the filing checks (filing-cause.sh), then the records the command files
+    in (filing-target.sh targets), where a `gh issue create` about Conveyor itself in a host project is refused
+    (_plugin: plugin_issue.refusal), then each record is marked and set to start new issues held, so an issue is held
+    from its first sight, however long the command runs on; when a record cannot be set, or the command is to run in the background, the
     command is refused, naming each record, its main and why (filing_bad)."""
     bad, kept = [], []
     if _refused():
         return 0
     recs = _targets(bad)
     if recs is None:
+        return 0
+    why, note = _plugin(_pairs(recs))
+    if why:
+        deny(why)
         return 0
     sl = _enter()
     if sl is None:
@@ -196,6 +212,8 @@ def filing():
     if kept and not bad and not cf.kept_put(kept):
         bad.append(f"{' '.join(kept)} (the list {cf.kept_file()} could not be written)")
     if not bad:
+        if note:  # the plugin-issue check did not run: the command goes on, and the Foreman and the owner are told
+            run.say({"systemMessage": note, "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": note}})
         return 0
     queue_again()  # the command does not run; only the refusal is printed
     deny(f"Not run: new issues could not be set to start held in {' '.join(bad)}, so an issue you file there could be "

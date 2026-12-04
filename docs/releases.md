@@ -195,9 +195,11 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
      check runs again after the suite,
    - the notes break a rule of the style that the style check reads,
    - the privacy check finds something in the notes in the state folder, in the tracked files or in a commit since the last tag (for a commit that is
-     already on GitHub, see [Pushed commits the privacy check finds](#pushed-commits-the-privacy-check-finds)). When
-     the pack's `privacy.mode` is `private`, the check does not read the tracked files or the commits, as they are not
-     published. It still reads the release notes,
+     already on GitHub, see [Pushed commits the privacy check finds](#pushed-commits-the-privacy-check-finds)). The
+     repository's visibility on GitHub decides whether this check runs, and the pack's `privacy.mode` is not read. The
+     check runs only when the repository is public. When it is private, the check reads none of these. When the
+     repository becomes public while the suite runs, the command stops. It also stops when GitHub cannot say after the
+     suite whether the repository is public. Run `release` again to run the check,
    - the whole test suite does not pass on the commit. When the newest `conveyor/release-suite` status on the commit
      is a pass (step 4), the suite does not run again. Otherwise the command runs it as step 4 does, with the passes
      of an earlier run on an ancestor kept for the files that do not run again. Before the suite, it runs the check of the
@@ -214,7 +216,7 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    you save in the state folder while the suite runs is not in the release. When the state folder has no notes and `main` has the file, the file
    stays as it is. When
    step 4 kept a coverage map for this commit, the same commit adds the map. The release adds no map when the privacy
-   check finds something in it, or when your checkout has a map at that path that is not committed. It also adds none
+   check finds something in it (in a public repository only), or when your checkout has a map at that path that is not committed. It also adds none
    when step 4 kept no map, for example when you stopped the run while the map's command ran. The output then tells
    you why. Then the command makes the annotated tag. When there is no change to commit, the tag is on the commit
    that the suite checked. For a plugin, it then pins the marketplace entry to the commit of that tag. It pushes
@@ -396,8 +398,8 @@ other checks of step 5 apply.
 Before it releases, the command prints the failed files and cases. It does not run the suite again, and it posts no
 status: the `conveyor/release-suite` status of the commit stays failure. The GitHub release has the notes, then a
 section "Known test failures". This section says "released over a failed suite by <who>" and lists the failed files
-and cases. The record of the release (`release/run.json` in the cards folder) keeps the same names. The privacy
-check reads `<who>` and these names before anything is tagged. If it finds something, the command stops and releases
+and cases. The record of the release (`release/run.json` in the cards folder) keeps the same names. In a public repository, the
+privacy check reads `<who>` and these names before anything is tagged. If it finds something, the command stops and releases
 nothing.
 
 On the Board, the Release panel shows **Release anyway** beside a failed suite on the head of `main`. The first click
@@ -430,8 +432,8 @@ button for that version is on.
 
 ## Pushed commits the privacy check finds
 
-The privacy check reads the message and the added lines of each commit since the last tag, unless the pack's
-`privacy.mode` is `private`. GitHub's bot sign-off address `support@github.com` (as in the
+The privacy check reads the message and the added lines of each commit since the last tag, unless the
+repository is private on GitHub. GitHub's bot sign-off address `support@github.com` (as in the
 `Signed-off-by` line of a Dependabot commit) is not a hit, so you do not name that commit. A commit that is already
 on `main` on GitHub stays in its history. Only a history rewrite and a force push can remove it. When the owner
 decides to keep that history, run:

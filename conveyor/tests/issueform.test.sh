@@ -21,13 +21,13 @@ ifform() {
     || fail "$1 filed no body that issueform passes with the line '$2' in its Done-when section (exit ${RC:-}): $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/run.out" 2>&1)"
 }
 # Bug caught: gh_write filed an issue with no "## Done when" section, so no card of it checked a reply. The refusal
-# comes before the privacy check: the body refused holds a home path, which a public pack's privacy check refuses
+# comes before the privacy check: the body refused holds a home path, which a public repository's privacy check refuses
 # (exit 3) and keeps the text of; neither happens here.
 t_issueformgate() {
   local H=/home; export XDG_CONFIG_HOME=$T/$CASE/config # the home path is put together here, so this file holds none itself; no host file
   local no="Fix $H/user/notes.txt."$'\n\nDone when: it works.' ok=$'Fix it.\n\n## Done when\n- x' bare=$'Fix it.\n\n## Done when\n\n## Notes\n- x'
   local fenced=$'Fix it.\n\n- ~~~\n  ## Done when\n  - x\n  ~~~' # a section quoted in a list item's fenced block is none
-  setup '[]';tune '.privacy.mode = "public"'
+  setup '[]'; echo PUBLIC > "$STUB/visibility"
   fx_in "gh_write issue create --title t --body $(printf %q "$no")"
   [ "$RC" = 1 ] && grep -qxF "$ISSUEFORM_WHY" "$T/$CASE/run.out" && [ ! -e "$STUB/filed" ] && [ -z "$(ls "$ST/privacy" 2>/dev/null)" ] \
     || fail "gh_write issue create --body '$no' was not refused with ISSUEFORM_WHY before the privacy check (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$STUB/filed" 2>&1) $(ls "$ST/privacy" 2>&1)"
@@ -205,4 +205,51 @@ t_issueformsurvey() {
 t_issueformtestrule() {
   setup '[]';fx_in 'testrulefile "{\"rule\": \"failed\", \"measure\": \"failed\", \"file\": \"lib/tests/x.test.sh\", \"values\": {\"count\": 3, \"days\": 7}, \"limit\": 2, \"cards\": []}"'
   ifform "testrulefile of a match of lib/tests/x.test.sh" '- The test file named above meets its rule, and its cases pass.'
+}
+# Bug caught (#2803): gh_write filed an issue about Conveyor itself (its body names conveyor/lib/push.sh, a tracked file
+# of the plugin that the project's checkout lacks) in the project's own repository, where a card of the project builds
+# it in the wrong code. Each shape of the write's repository gh_write reads is refused: none (the checkout's own), -R
+# <x> and --repo=<x>. The same body filed in the plugin's own repository (plugin.json's), and one that names only a
+# .conveyor/ file (the project's own pack) and a file the checkout has too, are filed as before.
+t_pluginissuegate() {
+  local u own a about=$'Fix the push at `conveyor/lib/push.sh:917`.\n\n## Done when\n- x' mine=$'Fix `.conveyor/test-full.sh` and `hooks/hooks.json`.\n\n## Done when\n- x'
+  u=$(jq -r '.repository | if type == "object" then .url else . end' "$SRC/../.claude-plugin/plugin.json"); own=${u#https://github.com/}
+  setup '[]'; mkdir -p "$R/hooks" && : > "$R/hooks/hooks.json" || fail "the checkout's hooks/hooks.json"
+  for a in '' '-R example/beta' '--repo=example/beta'; do
+    fx_in "gh_write issue create --title t $a --body $(printf %q "$about")"
+    [ "$RC" = 1 ] && grep -qF 'not filed: the issue names conveyor/lib/push.sh, a file of the Conveyor plugin' "$T/$CASE/run.out" && [ ! -e "$STUB/filed" ] \
+      || fail "gh_write issue create $a --body '$about' was not refused with the path named (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$STUB/filed" 2>&1)"
+  done
+  fx_in "gh_write issue create --title t --body $(printf %q "$mine")"
+  [ "$RC" = 0 ] && [ "$(ifbody 1)" = "$mine" ] \
+    || fail "gh_write issue create --body '$mine' (only the project's own files) did not reach the gh stub (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$STUB/filed" 2>&1)"
+  fx_in "gh_write issue create -R $own --title t --body $(printf %q "$about")"
+  [ "$RC" = 0 ] && [ "$(ifbody 2)" = "$about" ] \
+    || fail "gh_write issue create -R $own (the plugin's own repository) --body '$about' did not reach the gh stub (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$STUB/filed" 2>&1)"
+}
+# Bug caught (#2803): a card runs the Python of its own copy of the engine (cardload(), lib/install.sh: no .git, no
+# plugin.json), and the check read the plugin's files and repository from that copy, so gh_write refused every issue,
+# in the plugin's own repository too, as a check that could not be made. The copy here is such a copy of pylib.
+t_pluginissuecopy() {
+  local u own c about=$'Fix the push at `conveyor/lib/push.sh:917`.\n\n## Done when\n- x'
+  u=$(jq -r '.repository | if type == "object" then .url else . end' "$SRC/../.claude-plugin/plugin.json"); own=${u#https://github.com/}
+  setup '[]'; c=$T/$CASE/copy/conveyor; mkdir -p "$c" && cp -R "$SRC/pylib" "$c/" || fail "the copy of pylib"
+  fx_in "FENCES_PY=$c/pylib/fences.py; gh_write issue create --title t --body $(printf %q "$about")"
+  [ "$RC" = 1 ] && grep -qF 'not filed: the issue names conveyor/lib/push.sh, a file of the Conveyor plugin' "$T/$CASE/run.out" && [ ! -e "$STUB/filed" ] \
+    || fail "gh_write issue create --body '$about' run from a copy of the engine was not refused with the path named (exit $RC): $(cat "$T/$CASE/run.out")"
+  fx_in "FENCES_PY=$c/pylib/fences.py; gh_write issue create -R $own --title t --body $(printf %q "$about")"
+  [ "$RC" = 0 ] && [ "$(ifbody 1)" = "$about" ] \
+    || fail "gh_write issue create -R $own (the plugin's own repository) run from a copy of the engine did not reach the gh stub (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# Bug caught (#2803): the Foreman's model check (pluginjudge(), which `conveyor.sh plugin-issue --judge` runs) did not
+# give the judge's seat the issue's text, or passed on a failed call as an answer: the Foreman's hook reads its output
+# as the verdict. A call that fails prints why and fails.
+t_pluginjudge() {
+  setup '[]'
+  fx_in "askmodel() { [ \"\$ASKSEAT\" = judge ] && [ \"\$2\" = \"\$PLUGINJUDGE_TIMEOUT\" ] && grep -q 'Fix the lane script' <<<\"\$5\" && printf 'conveyor: it names the lane command\n' > \"\$1/answer\"; }; pluginjudge <<<'Fix the lane script'; echo \"exit \$?\""
+  [ "$(cat "$T/$CASE/run.out")" = $'conveyor: it names the lane command\nexit 0' ] \
+    || fail "pluginjudge did not print the judge's answer to the issue's text: $(cat "$T/$CASE/run.out")"
+  fx_in "askmodel() { return 124; }; pluginjudge <<<'Fix it'; echo \"exit \$?\""
+  [ "$(cat "$T/$CASE/run.out")" = $'the judge call failed (exit 124; 124 is the 30s limit)\nexit 1' ] \
+    || fail "pluginjudge did not fail, saying why, on a call that timed out: $(cat "$T/$CASE/run.out")"
 }

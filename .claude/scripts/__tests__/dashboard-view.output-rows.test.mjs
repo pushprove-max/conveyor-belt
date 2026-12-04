@@ -2,7 +2,7 @@
 // Health's lists, Health's one-line errors and a blocked Fast lane landing read as plain rows and lines, not one block
 // of text. Bug it catches: the Flaky tests list ran its cases together in one paragraph, a
 // git error showed as git printed it, and a blocked landing's reason ran on beside its chip, so the owner had to read
-// raw text to find what failed. A test step's log keeping its mono block is in dashboard-view.cards-blocked. Shared
+// raw text to find what failed. A test step's log keeping its mono block is in dashboard-view.ct2-dock-2. Shared
 // setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { boot, panel, deliver, full, withOpen, cases, outText, settle, openEvery } from './dashboard-view.helpers.mjs';

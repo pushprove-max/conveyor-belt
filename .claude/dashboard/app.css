@@ -303,7 +303,10 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .onboard-steps { display: flex; flex-direction: column; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); list-style: none; padding: 0; margin: 0; font-size: var(--fs-sm); color: var(--muted); }
 .onboard-steps li::before { content: "○"; margin-right: var(--sp-1); }
 .onboard-steps li.onboard-done::before { content: "✓"; }
-.onboard-steps li[aria-current="step"] { color: var(--text); font-weight: 700; }
+.onboard-steps .onboard-step { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+/* After the button's reset above, which would undo it otherwise. */
+.onboard-steps [aria-current="step"] { color: var(--text); font-weight: 700; }
+.onboard-step-count { font-variant-numeric: tabular-nums; font-weight: 400; }
 .onboard-done { color: var(--ok); }
 .onboard-bar { width: 100%; height: 8px; accent-color: var(--accent); }
 @media (max-width: 900px) {
@@ -443,6 +446,12 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .rows.numbered .row { counter-increment: n; padding-left: calc(var(--sp-5) + var(--sp-3)); }
 .rows.numbered .row::before { content: counter(n); position: absolute; left: var(--sp-3); top: var(--sp-3); color: var(--muted); font-size: var(--fs-sm); font-weight: 700; font-variant-numeric: tabular-nums; }
 .row.enter { animation: rise var(--motion) var(--ease); }
+/* Lanes (panels/lanes.js): a card a lane, side by side where the panel is wide, its command in a code box with Copy. */
+.rows.lane-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 30ch), 1fr)); }
+.lane-cmd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1) var(--sp-2); margin-top: var(--sp-1); padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); font-size: var(--fs-sm); }
+.lane-cmd > code { font-family: var(--mono); overflow-wrap: anywhere; }
+.lane-cmd .output-acts { margin-top: 0; }
+.lane-landing { margin-top: var(--sp-1); }
 .row-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); }
 .row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin-top: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
 .issue { font-family: var(--mono); font-size: var(--fs-sm); font-weight: 700; }
@@ -846,9 +855,11 @@ strong.text-pill { font-weight: 700; }
 .chart-svg .perf-tuning { stroke: var(--warn); stroke-width: 2; stroke-dasharray: 4 3; }
 /* One class more than .swatch.dash, .metrics-table and .metrics-table tbody th below, so these win over them. */
 .legend .swatch.dash-tuning { border-top-color: var(--warn); }
-/* An anomaly callout: the AI provider's keeps the reason block's muted rule; the machine's has the warn rule. */
+/* An anomaly callout: the AI provider's keeps the reason block's muted rule; the machine's has the warn rule, or with
+   no bottleneck (fine) the ok rule. */
 .why-block.perf-callout { margin-top: 0; }
 .why-block.perf-callout[data-kind="host"] { --why: var(--warn); }
+.why-block.perf-callout[data-kind="fine"] { --why: var(--ok); }
 .perf-callout > .btn { margin-top: var(--sp-2); }
 .metrics-table.perf-top-table { margin-bottom: 0; }
 .metrics-table.perf-top-table tbody th { width: auto; font-weight: 400; overflow-wrap: anywhere; }
@@ -1126,6 +1137,8 @@ strong.text-pill { font-weight: 700; }
 .rules-set-name { margin: 0; font-size: var(--fs-md); font-weight: 700; }
 .rules-set-what { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
 .rules-group-name { margin: var(--sp-3) 0 0; font-size: var(--fs-sm); font-weight: 700; }
+/* The counts under a group's name and a card's (parts/rules-rows.js index()): the rules shown, the cards and the project. */
+.rules-set-count, .rules-group-count { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); }
 .rules-row { display: grid; grid-template-columns: minmax(16ch, 26ch) minmax(0, 1fr); align-items: center; gap: var(--sp-3); padding: var(--sp-3) 0; border-top: 1px solid var(--surface-2); }
 .rules-key { display: grid; }
 /* A rule that acts only through the rule above it sits indented under it (data-parent). While that rule is off, the
@@ -1185,12 +1198,17 @@ strong.text-pill { font-weight: 700; }
 .lanes-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--kc); }
 .lanes-kind { color: var(--muted); white-space: nowrap; }
 .lanes-queue { display: grid; gap: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--surface-2); }
-.lanes-alerts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.lanes-alerts, .lanes-counts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+/* The queue's three parts (Would start now, Waits for an open slot, Stays in the queue), each a heading over its list. */
+.lanes-tier { margin: var(--sp-1) 0 0; }
 .lanes-flow { display: grid; gap: 6px; margin: 0; padding-left: 2.4ch; }
 .lanes-q { padding: 4px var(--sp-2); border-radius: var(--radius-sm); background: var(--surface-2); }
 .lanes-q > .chip { margin-left: auto; }
+/* The Lanes row in short, with its link to Rules › Lanes (parts/rules-lanes.js lanesShort), in every Rules view but Lanes. */
+.lanes-short { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); }
 .lanes-one { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); }
-.lanes-one > .lanes-lane { min-height: 0; width: 180px; grid-template-rows: auto auto; padding: var(--sp-2); gap: var(--sp-2); }
+.lanes-one > .lanes-lane { min-height: 0; width: 240px; grid-template-rows: auto auto auto; padding: var(--sp-2); gap: var(--sp-2); }
+.lanes-one > .lanes-queue { flex-basis: 100%; }
 /* The belt's lane chip: the card at once in its kind's colour. */
 .chip.lane-chip { background: var(--kb); color: var(--kc); }
 /* A chip in a lane is never wider than its lane: its name can shrink, and its ↑ ↓ × stay at the right of the chip's
@@ -1272,7 +1290,7 @@ strong.text-pill { font-weight: 700; }
 .pre-diff .pre-check, .pre-diff .pre-arrow { width: 1%; }
 .pre-diff .pre-now { color: var(--muted); }
 .pre-arrow { color: var(--muted); padding: 0 var(--sp-1); }
-.pre-scroll { overflow-x: auto; }
+.pre-scroll, .metrics-scroll { overflow-x: auto; }
 .pre-inset { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); }
 .pre-row-off .rules-seg, .pre-row-off .rules-key { opacity: .45; }
 .pre-form { display: grid; gap: var(--sp-2); margin-bottom: var(--sp-3); }
@@ -1520,6 +1538,7 @@ strong.text-pill { font-weight: 700; }
 .bench-s7 { background: var(--series-7); }
 .bench-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .bench-space { justify-content: space-between; }
+.bench-jumps-n { margin-left: auto; }
 .bench-nowrap { flex-wrap: nowrap; gap: 6px; }
 /* The 95% range of a resolve rate: the band, and the rate as a mark on it. */
 .bench-ci { position: relative; min-width: 140px; height: 14px; border-radius: 7px; background: var(--surface-2); }
@@ -1600,7 +1619,6 @@ strong.text-pill { font-weight: 700; }
 .bench-g-work { background: var(--accent); }
 .bench-g-nr { background: var(--warn); }
 .bench-g-wait { background: var(--surface-2); }
-.bench-tail li { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 /* Task: the card's steps, each as wide as its time. */
 .bench-swim { position: relative; height: 26px; margin: 4px 0 10px; border-radius: 6px; background: var(--surface-2); }
 .bench-swim span { position: absolute; top: 0; display: flex; align-items: center; height: 26px; padding: 0 6px; overflow: hidden; border-radius: 6px; font-size: var(--fs-xs); color: var(--bg); white-space: nowrap; }
@@ -1619,6 +1637,10 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .bench-q { padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
 .bench-q[aria-pressed="true"] { padding: 13px; border: 2px solid var(--accent); }
 .bench-q b { display: block; margin-bottom: 4px; }
+/* Plan a run: the task count picked, the guard in the heading of Before you start, and the command box. */
+.bench-presets .btn[aria-pressed="true"] { border-color: var(--accent); font-weight: 700; }
+.bench-guard { margin-left: var(--sp-2); font-weight: 400; }
+.bench-before > * + * { margin-top: var(--sp-2); }
 .bench input[type="range"] { width: 100%; accent-color: var(--accent); }
 .bench-history summary { cursor: pointer; font-size: var(--fs-sm); color: var(--accent); }
 .bench-selbar { margin: var(--sp-2) 0; }
@@ -1742,6 +1764,9 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .rules-group-toggle { display: flex; flex: 1 1 auto; align-items: center; gap: var(--sp-2); min-width: 0; min-height: 36px; padding: 0 var(--sp-1); background: none; border: 0; color: var(--text); text-align: left; cursor: pointer; }
 .rules-group-name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rules-group-count { font-weight: 700; font-variant-numeric: tabular-nums; }
+/* The Presets editor's group heads: the caret of the group's toggle, open or closed. */
+.rules-group-head .rules-group-toggle::before { content: '▾'; color: var(--muted); }
+.rules-group-head .rules-group-toggle[aria-expanded="false"]::before { content: '▸'; }
 .rules-group-mark { font-size: var(--fs-sm); color: var(--warn); }
 .rules-caret { color: var(--muted); }
 .rules-held-list { display: grid; margin: 0 var(--sp-2) var(--sp-2) var(--sp-5); padding-left: var(--sp-3); border-left: 2px solid var(--border); list-style: none; }

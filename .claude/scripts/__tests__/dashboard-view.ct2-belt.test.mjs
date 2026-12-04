@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Live Floor's On the Belt on Control Tower v2 (panels/belt.js, parts/belt-inspect.js, parts/belt-reviews.js) in
 // jsdom: the List | Stages toggle and the Stages board with its Push terminus, the card's note chips, the 4-tab Card
-// Inspector (Steps & Timeline, Reviews, Done when, Seats & Actions), Live Activity, and the Landing PR line with its
-// merge control. The rules they draw from are tested with no page in dashboard-logic.ct2-belt.test.mjs. Shared setup:
+// Inspector (Steps & Timeline, Reviews, Done when, Seats & Actions), Live Activity, the Landing PR line with its
+// merge control, and a card's buttons under its step track. The rules they draw from are tested with no page in dashboard-logic.ct2-belt.test.mjs. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { T0, iso, deliver, next, settle, full, clone, panel, trackOf, timesOf, counts, cases, pushP, act } from './dashboard-view.helpers.mjs';
+import { T0, iso, deliver, next, settle, full, clone, panel, trackOf, timesOf, counts, cases, pushP, act, cssAt, cssRule } from './dashboard-view.helpers.mjs';
 import { v2, live, snap, $, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -420,6 +420,144 @@ test('Push & Checks: a running push shows its stage, PID, time, cards, log and c
   assert.deepEqual([act(pushP(w), 'push-landed').disabled, act(pushP(w), 'push-now').disabled], [false, false], 'a stale push holds nothing: both buttons work');
 });
 
+// Bug it catches (F1's proof): a running push whose pre-push hook wrote several lines showed only the snapshot's newest
+// line and the log's path, so the other lines could not be read in the panel; a tail item that is not text is left out,
+// and the newest line is not drawn twice when the log's lines hold it.
+test('Push & Checks: a running push shows each of the last lines of its log', () => {
+  const w = pushPage({ pushing: { ...PUSHING, tail: ['lint ok', 'a.test ok', 7, '3/9 passed'] } });
+  const st = ctl(w, 'landed').querySelector('.board-push-state');
+  assert.deepEqual(Array.from(st.querySelectorAll('.term-box .term-body > .t-line .t-txt'), (x) => x.textContent), ['lint ok', 'a.test ok', '3/9 passed']);
+  assert.equal(st.querySelector('.board-push-line'), null, 'the newest line is in the log box once');
+  assert.ok(flat(st).includes('Log: logs/push-1.log'), 'the log path still shows');
+});
+
+// Bug it catches (F2's proof): with every project shown and two projects with landed cards not pushed, Push & Checks
+// drew the controls of the project steered alone; or a click in the other project's controls went to the project
+// steered, or armed its button; an ok Merge of its pull request left its Merge to click again (send's done is the
+// project steered's alone). Once widgetshop has nothing to push or check, only sample's controls show.
+test('Push & Checks: with every project shown, each project with landed cards has its own controls, and they act on it', async () => {
+  const two = (un, pr = null) => {
+    const d = pushData({ pushing: null }), b = d.panels.board.data;
+    const ws = { ...clone(b), repo: 'widgetshop', unpushed: un, fullTest: { command: true, why: null, running: null, last: null }, landingPr: pr, pushLast: null };
+    delete ws.others;
+    Object.assign(b, { repos: ['sample', 'widgetshop'], others: { widgetshop: ws } });
+    return d;
+  };
+  const w = v2({ query: '?tab=overview&view=push' });
+  deliver(w, two([{ card: 'c2-9', issue: 9, since: iso(T0 - 60000) }]));
+  const secs = () => Array.from(pushP(w).querySelectorAll('.board-pushes > .board-push'));
+  assert.deepEqual(secs().map((s) => [s.dataset.repo, s.querySelector('.project-tag').textContent, s.querySelector('[data-push="landed"] .board-value').textContent]),
+    [['sample', 'sample', '1 landed, not pushed'], ['widgetshop', 'widgetshop', '1 landed, not pushed']]);
+  act(secs()[1], 'push-now').click();
+  assert.equal(act(secs()[0], 'push-now').getAttribute('aria-pressed'), 'false', 'a first click in widgetshop\'s controls does not arm sample\'s');
+  act(secs()[1], 'push-now').click();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'push-now', args: [], repo: 'widgetshop' }]);
+  await settled();
+  next(w, two([{ card: 'c2-9', issue: 9, since: iso(T0 - 60000) }], { number: 12, url: 'https://example.com/pr/12', cards: 1 }));
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('merged pull request #12'), headers: { get: () => null } };
+  act(secs()[1], 'merge-pr').click();
+  act(secs()[1], 'merge-pr').click();
+  await settled();
+  assert.deepEqual(w.posts.splice(0).map((p) => [p.body.action, p.body.repo]), [['merge-pr', 'widgetshop']]);
+  assert.equal(act(secs()[1], 'merge-pr'), null, 'an ok Merge of widgetshop\'s pull request takes its Merge off');
+  next(w, two([]));
+  assert.deepEqual(secs().map((s) => s.dataset.repo), ['sample'], 'a project with nothing to push or check has no controls while another has');
+});
+
+// sample (with landed cards unless un is []) and widgetshop (1 landed card) on the host; others: widgetshop's record
+// in the part (false: a live feed's snapshot, which holds the steered project's alone); over: more of sample's record.
+function twoPush(un, others = true, over = {}) {
+  const d = pushData({ pushing: null, unpushed: un, fullTest: { command: true, why: null, running: null, last: null }, landingPr: null, checkRuns: [], ...over }), b = d.panels.board.data;
+  const ws = { ...clone(b), repo: 'widgetshop', unpushed: [{ card: 'c2-9', issue: 9, since: iso(T0 - 60000) }] };
+  delete ws.others;
+  Object.assign(b, { repos: ['sample', 'widgetshop'], others: others ? { widgetshop: ws } : {} });
+  d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  return d;
+}
+
+// Bugs it catches: a button kept by the in-place redraw sent to the project of its first draw, so after steering
+// widgetshop, Push now, Run full test suite, Push anyway or Merge under sample's name acted on widgetshop; and the
+// only project with something to push, under another project steered, showed its controls with no name, so they
+// read as the steered project's.
+test('Push & Checks: after steering, each button acts on its own section\'s project, and a lone section of another project is named', async () => {
+  const w = v2({ query: '?tab=overview&view=push' }), secs = () => Array.from(pushP(w).querySelectorAll('.board-pushes > .board-push'));
+  const red = { command: true, why: null, running: null, last: { time: iso(T0 - 60000), id: '0123456789ab', kind: 'run', sha: SHA, state: 'failed', cases: VERDICTS } };
+  deliver(w, twoPush([{ card: 'c1-7', issue: 7, since: iso(T0 - 600000) }], true, { fullTest: red, landingPr: { number: 12, url: 'https://example.com/pr/12', cards: 1 } }));
+  const steer = (r) => $(w, `#steer [data-project="${r}"]`).click();
+  steer('widgetshop');
+  await settled();
+  assert.deepEqual(secs().map((s) => s.dataset.repo), ['sample', 'widgetshop']);
+  for (const a of ['push-now', 'full-test', 'push-anyway', 'merge-pr']) {
+    act(secs()[0], a).click();
+    act(secs()[0], a).click();
+    await settled();
+  }
+  assert.deepEqual(w.posts.splice(0).map((p) => [p.body.action, p.body.args[0], p.body.repo]),
+    [['push-now', undefined, 'sample'], ['full-test', undefined, 'sample'], ['full-test', 'anyway', 'sample'], ['merge-pr', '12', 'sample']]);
+  steer('sample');
+  next(w, twoPush([]));
+  await settled();
+  assert.deepEqual(secs().map((s) => [s.dataset.repo, s.querySelector('.project-tag')?.textContent]), [['widgetshop', 'widgetshop']]);
+});
+
+// Bug it catches: on a live feed, On the Belt drew Push & Checks while it was hidden (no ask for a project it lacks);
+// a click on Push & Checks showed that drawing with no new draw, so it never asked for widgetshop's record.
+test('Push & Checks: shown from On the Belt on a live feed, it asks at once for a project it lacks', async () => {
+  const cut = twoPush([{ card: 'c1-7', issue: 7, since: iso(T0 - 600000) }], false);
+  cut.revs = Object.fromEntries(Object.keys(cut.panels).map((k) => [k, 1])); cut.revsRun = 'run-1';
+  const w = live({ query: '?tab=overview&view=active' }, cut), asked = () => (w.partAsks || []).filter((u) => u === 'part?repo=widgetshop&tab=overview').length;
+  w.partBody = () => null;
+  w.partError = 'the build machine did not answer';
+  await settled();
+  assert.equal(asked(), 0, 'hidden, it asks for nothing');
+  $(w, '#subribbon [data-sub="push"]').click();
+  await settled();
+  assert.equal(asked(), 1);
+  assert.match(pushP(w).textContent, /did not send the push controls of widgetshop/);
+});
+
+// Bug it catches: on a live feed with widgetshop steered and its Board data not come, showing Push & Checks drew the
+// Board's last record (sample's) over the panel's load error, so Push now under Show widgetshop pushed sample.
+test('Push & Checks: shown while the steered project\'s data did not come, it keeps the error and offers no button', async () => {
+  const cut = twoPush([{ card: 'c1-7', issue: 7, since: iso(T0 - 600000) }], false);
+  cut.revs = Object.fromEntries(Object.keys(cut.panels).map((k) => [k, 1])); cut.revsRun = 'run-1';
+  const w = live({ query: '?tab=overview&view=active' }, cut);
+  w.partBody = () => null;
+  w.partError = 'the build machine did not answer';
+  await settled();
+  $(w, '#steer [data-project="widgetshop"]').click();
+  await settled();
+  const was = pushP(w).dataset.state;
+  $(w, '#subribbon [data-sub="push"]').click();
+  await settled();
+  assert.equal(pushP(w).querySelector('.board-push'), null, 'no project\'s push controls');
+  assert.deepEqual([was, pushP(w).dataset.state], ['error', 'error']);
+});
+
+// Bug it catches (the finding's proof): on a live feed holding only sample, Push & Checks asked for widgetshop, and
+// widgetshop was steered while that ask was out. When the ask failed, the page drew the load error, then the ask's
+// callback drew sample's controls over it from the Board's last record, so Push now under Show widgetshop pushed sample.
+test('Push & Checks: a project ask that fails after that project is steered keeps the error and offers no button', async () => {
+  const cut = twoPush([{ card: 'c1-7', issue: 7, since: iso(T0 - 600000) }], false);
+  cut.revs = Object.fromEntries(Object.keys(cut.panels).map((k) => [k, 1])); cut.revsRun = 'run-1';
+  // As live() opens the feed, with the server's answer set before the first snapshot, which asks for widgetshop.
+  const w = v2({ query: '?tab=overview&view=push', feed: true });
+  let fail = null;
+  // The answer to the ask for widgetshop is held until the test fails it (an ok answer whose body does not read).
+  w.partBody = (url) => (url === 'part?repo=widgetshop&tab=overview' ? new Promise((_, no) => { fail = () => no(new Error('the build machine did not answer')); }) : null);
+  w.sources[0].readyState = 1; w.sources[0].emit('open');
+  snap(w, cut);
+  await settled();
+  assert.equal(typeof fail, 'function', `widgetshop is asked for: ${(w.partAsks || []).join(', ')}`);
+  assert.ok(pushP(w).querySelector('.board-push[data-repo="sample"]'), 'sample\'s controls show while the ask is out');
+  $(w, '#steer [data-project="widgetshop"]').click();
+  await settled();
+  fail();
+  await settled();
+  assert.equal(pushP(w).querySelector('.board-push'), null, 'no project\'s push controls under Show widgetshop');
+  assert.equal(pushP(w).dataset.state, 'error');
+});
+
 // Bugs it catches: a suite case verdict drawn as "not judged" (or the flaky one without its one rerun), a red run with
 // no reuse scope or yield wait, an error run over 24 hours old still shown with its chip, Push anyway that pushes on
 // one click or does not name the failed cases, and a check run that lists every lane at once in place of 5 at a time.
@@ -447,4 +585,95 @@ test('Push & Checks: the 4 suite verdicts, reuse scope, yield wait, old-error ag
   next(w, old);
   const aged = ctl(w, 'full-test').querySelector('.board-push-last');
   assert.deepEqual([aged.querySelector('.chip'), aged.textContent], [null, 'The last full test, 2 days ago, ended without a result: the runner was killed']);
+});
+
+// A card's buttons under its step track on On the Belt (panels/belt.js cardActs; docs/board.md, Tabs and panels: Card buttons), with
+// v2's Inspect after them. Each shows only for a command the snapshot's acts names (actsnap(), lib/snapshot.sh): Skip
+// tests, land for land, Skip tests, fix for fix, Stop, keep work and Start over for shut. Each sends its actions.json
+// action, with the card id alone, on its second press. The snapshot: c3-63 in Review (shut takes it), c4-5 in its Test
+// step (acts: the commands that take it now), c4-6 in its Land step waiting for a release run (shut leaves it to land:
+// no command takes it), and c4-7 with no acts read.
+function actsData(acts) {
+  const d = full(), cards = d.panels.belt.data.cards;
+  cards[0].acts = ['shut'];
+  Object.assign(cards[1], { step: 'tests', acts, track: trackOf('+++>..', 'tests', { tests: { done: 4, of: 10, failed: 0 } }) });
+  cards.push({ ...cards[1], card: 'c4-6', issue: 6, title: 'Landing one', step: 'landing', acts: [], track: trackOf('+++++>', 'landing') });
+  cards.push({ ...cards[1], card: 'c4-7', issue: 7, title: 'Unread one', acts: undefined });
+  return d;
+}
+const actsPage = (acts) => { const w = v2({ tab: 'overview' }); deliver(w, actsData(acts)); return w; };
+// The card's own buttons, without v2's Inspect.
+const actsOf = (w, key) => Array.from(row(w, key).querySelectorAll('.card-acts button:not([data-act="inspect"])'), (b) => b.textContent);
+
+// Bug it catches: a card on the belt with no button to end its Test step, stop it or start it over (the owner had to
+// run skip-tests, shut and retry --fresh on the host), or a button shown where its command can only be refused: a
+// Skip tests on a card in Tests that waits for a test slot or runs its tests before its first review (acts without
+// land), Skip tests, fix before the run (or its first try) has a failure, Stop, keep work and Start over on a card
+// that waits in its Land step for a release run (acts without shut: shut leaves it to land); or Skip tests, fix gone
+// while the run again of a failed first try has no failure of its own yet (acts still has fix).
+test('a card in Tests shows Skip tests, land; Skip tests, fix comes only after a failure; Stop and Start over show on every card shut takes', () => {
+  const w = actsPage(['shut']);
+  assert.deepEqual(actsOf(w, 'sample:c3-63'), ['Stop, keep work', 'Start over'], 'a card in Review (acts: shut): no Skip tests');
+  assert.deepEqual(actsOf(w, 'widgetshop:c4-5'), ['Stop, keep work', 'Start over'], 'a card in Tests whose run skip-tests would refuse: no Skip tests');
+  for (const card of ['widgetshop:c4-6', 'widgetshop:c4-7']) {
+    assert.deepEqual(Array.from(row(w, card).querySelectorAll('.card-acts button'), (b) => b.dataset.act), ['inspect'], `${card}: a card no command takes (or no acts read) shows Inspect alone`);
+  }
+  next(w, actsData(['land', 'other', 'toString', 'shut', 'shut']));
+  assert.deepEqual(actsOf(w, 'widgetshop:c4-5'), ['Skip tests, land', 'Stop, keep work', 'Start over'], 'its run runs with no failure yet; an unknown command is not drawn, nor one twice');
+  const land = row(w, 'widgetshop:c4-5').querySelector('[data-act="skip-tests-land"]');
+  next(w, actsData(['land', 'fix', 'shut']));
+  assert.deepEqual(actsOf(w, 'widgetshop:c4-5'), ['Skip tests, land', 'Skip tests, fix', 'Stop, keep work', 'Start over'], 'after a failure (the track counts none: a first try\'s)');
+  assert.equal(row(w, 'widgetshop:c4-5').querySelector('.card-acts button:last-of-type').dataset.act, 'inspect', 'Inspect after the card\'s buttons');
+  assert.ok(row(w, 'widgetshop:c4-5').querySelector('.card-acts').nextElementSibling.classList.contains('track-now'), 'the row is right under the step track');
+  assert.notEqual(row(w, 'widgetshop:c4-5').querySelector('[data-act="skip-tests-land"]'), land, 'drawn again when which buttons apply changed');
+  const kept = row(w, 'widgetshop:c4-5').querySelector('[data-act="stop-card"]');
+  const d = actsData(['land', 'fix', 'shut']);
+  d.panels.belt.data.cards[1].usd = 9.5;
+  next(w, d);
+  assert.equal(row(w, 'widgetshop:c4-5').querySelector('[data-act="stop-card"]'), kept, 'a new cost keeps the buttons, so an armed one stays armed');
+});
+
+// Bug it catches: a card's buttons in one row that runs off a phone's screen (the row without the class of the
+// wrapping rule, or that rule without wrap), or a button under the 44px tap target there (the rule gone, or a button
+// that its selector does not match). A stylesheet case: jsdom lays nothing out, so it reads app.css at a phone's width
+// and a desk's (cssAt).
+test('the row of a card\'s buttons wraps, and on a phone each button is 44px high', () => {
+  const w = actsPage(['land', 'fix', 'shut']);
+  assert.ok(row(w, 'widgetshop:c4-5').querySelector('.card-acts').classList.contains('answer'), 'the row has the class of the wrapping rule');
+  const buttons = Array.from(row(w, 'widgetshop:c4-5').querySelectorAll('.card-acts button'));
+  assert.equal(buttons.length, 5, 'the 4 buttons and Inspect');
+  for (const b of buttons) assert.ok(b.matches('.card-acts .btn'), `${b.textContent}: matched by the 44px rule's selector`);
+  assert.equal(cssRule('.answer')['flex-wrap'], 'wrap', 'the row (.answer card-acts) wraps');
+  assert.match(cssAt(390), /\.card-acts \.btn \{ min-height: 44px; \}/, 'a phone: each button 44px high');
+  assert.doesNotMatch(cssAt(1440), /\.card-acts \.btn/, 'a desk keeps the site\'s button height');
+});
+
+// Bug it catches: a card's button that acts on one press (a stray tap stops a card or drops its work), sends another
+// action or another card, or stays out of use after the host refused it.
+test('each of a card\'s buttons sends its action with the card id only on its second press, and a refusal gives the buttons back', async () => {
+  const w = actsPage(['land', 'fix', 'shut']);
+  const own = (key) => Array.from(row(w, key).querySelectorAll('.card-acts button:not([data-act="inspect"])'));
+  w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: card c4-5 is not in its Test step') };
+  for (const action of ['skip-tests-land', 'skip-tests-fix', 'stop-card', 'start-over']) {
+    const b = row(w, 'widgetshop:c4-5').querySelector(`[data-act="${action}"]`), sent = w.posts.length;
+    b.click();
+    await settled();
+    assert.equal(w.posts.length, sent, `${action}: the first press sends nothing`);
+    assert.ok(b.hasAttribute('data-armed') && b.textContent.startsWith('Click again'), `${action}: the first press arms it, and asks: ${b.textContent}`);
+    b.click();
+    await settled();
+    assert.deepEqual(w.posts.slice(sent), [{ url: 'control', body: { action, args: ['c4-5'], repo: 'widgetshop' } }], `${action}: the second press sends it`);
+    assert.ok(own('widgetshop:c4-5').every((x) => !x.disabled), `${action}: refused, its buttons can be pressed again`);
+    assert.equal(row(w, 'widgetshop:c4-5').querySelector('.card-acts .answer-note').textContent, 'Not done: conveyor: card c4-5 is not in its Test step');
+  }
+  // Bug it catches: the host's reply drawn as plain text, its command shown with its backticks.
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('conveyor: issue #63 is shut; `conveyor.sh retry 63` gives it back') };
+  const stop = row(w, 'sample:c3-63').querySelector('[data-act="stop-card"]');
+  stop.click(); stop.click();
+  await settled();
+  assert.deepEqual(w.posts.at(-1), { url: 'control', body: { action: 'stop-card', args: ['c3-63'], repo: 'sample' } });
+  const said = row(w, 'sample:c3-63').querySelector('.card-acts .answer-note');
+  assert.equal(said.querySelector('code') && said.querySelector('code').textContent, 'conveyor.sh retry 63', `the command is a code span: ${said.innerHTML}`);
+  assert.ok(!said.textContent.includes('`'), `no backticks shown: ${said.textContent}`);
+  assert.ok(own('sample:c3-63').every((x) => x.disabled), 'sent: its buttons wait for the card to change');
 });

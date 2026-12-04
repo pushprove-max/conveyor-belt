@@ -2,7 +2,7 @@
 // A review's "Show output" is its findings as rows, not a mono block. Bug it catches: a NO-GO review's findings drew as
 // one wall of monospace text, so the owner could not pick out one finding or see how serious it was. The rows come
 // from output() in app.js, which On the belt, Landed today and Needs you all use; Needs you's blocked card is the
-// fixture here. A test step's output keeping its mono block and failures list is in dashboard-view.cards-blocked.
+// fixture here. A test step's output keeping its mono block and failures list is in dashboard-view.ct2-dock-2.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { boot, panel, deliver, settle, full, cases, trackOf, openEvery } from './dashboard-view.helpers.mjs';

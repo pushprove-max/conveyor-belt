@@ -9,7 +9,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let S, list, ctl, send, run, say, words, CAP0, button, choice, seg, plural, row, draw, on;
+  let S, list, ctl, send, run, say, words, CAP0, button, choice, seg, plural, row, draw, on, SH;
   // The kinds, as the control record names them (LANEKINDS, conveyor/lib/control.sh), and their names. belt.js has the
   // names too, for its lane chip.
   const KINDS = [['issue', 'GitHub issues'], ['followup', 'Review follow-ups'], ['test', 'Test fixes'], ['red', 'Main-red fixes'],
@@ -29,6 +29,8 @@
     ['keep', 'One kept for test fixes', (n) => Array.from({ length: n }, (_, i) => (i === n - 1 ? ['test', 'red'] : []))],
     ['split', 'A lane a kind', (n) => Array.from({ length: n }, (_, i) => (SPLIT[i] || []).slice())],
   ];
+  // The starting shape (a SHAPES item) the lanes are (lanesOf's: one a card at once, each of known kinds), else null.
+  const shapeOf = (lanes) => SHAPES.find(([, , make]) => JSON.stringify(make(lanes.length)) === JSON.stringify(lanes)) || null;
   const kindOf = (x) => (x && IDS.includes(x.cardKind) ? x.cardKind : 'issue');
   // The lanes in force for n cards at once (at most SHOWN): the record's, each with its known kinds once, and open
   // lanes for those it does not list.
@@ -173,21 +175,18 @@
     const H = put ? hold : S, held = IDS.includes(H.laneHeld) ? H.laneHeld : null;
     if (put) EDIT_HOLD = hold;
     const save = put ? (next) => put(next.concat(tail)) :(next, from) => sendLanes(next, lanes, tail, from);
-    const shape = SHAPES.find(([, , make]) => JSON.stringify(make(Math.min(capNow, SHOWN))) === JSON.stringify(lanes));
+    const shape = shapeOf(lanes);
     box.append(h('span', 'board-from', 'Start from'), seg('Start from', ...SHAPES.map(([id, text, make]) => choice(text, `lanes-shape-${id}`, `Start from: ${text}`,
       !!shape && shape[0] === id, () => save(make(Math.min(capNow, SHOWN)), list(c.lanes))))));
     box.append(laneTray(H, held));
-    const busy = new Set(list(S.d.lanesHeld).filter((n) => Number.isInteger(n) && n >= 1).map((n) => n - 1)), { flow, none } = laneFlow(lanes, capNow, lend, queueNow(), busy);
+    const busy = busyNow(), { flow, none } = laneFlow(lanes, capNow, lend, queueNow(), busy);
     const grid = h('div', 'lanes-grid');
     lanes.forEach((l, i) => {
       const lane = h('div', 'lanes-lane'), top = h('div', 'lanes-top'), body = h('div', 'lanes-body'), now = h('div', 'lanes-now');
       top.append(h('span', 'lanes-name', `Card ${i + 1}`), h('span', 'rules-what', l.length ? plural(l.length, 'kind', 'kinds') : 'open'));
       if (l.length) l.forEach((_, n) => body.append(laneToken(lanes, i, n, save, H)));
       else body.append(h('div', 'lanes-open', 'Any kind: drop a kind here to narrow it'));
-      const got = flow.find((f) => f.to === i);
-      now.append(h('span', 'rules-what', 'would start now'));
-      if (got) { const card = h('span', 'lanes-card'); card.append(dot(got.x.kind), cardName(got.x.x)); now.append(card); } else now.append(h('span', 'rules-what', busy.has(i) ? 'it runs a card now' : 'nothing it runs is queued'));
-      lane.append(top, body, now);
+      lane.append(top, body, laneNow(now, flow, i, busy));
       lane.dataset.act = `lane-${i + 1}`;
       lane.setAttribute('aria-label', held ? `Card ${i + 1}: give it ${NAME[held]}` : `Card ${i + 1}`);
       if (held) { lane.tabIndex = 0; lane.setAttribute('role', 'button'); lane.classList.add('lanes-target'); }
@@ -206,43 +205,111 @@
         choice('Stays free for them', 'lanes-lend-off', 'A lane with nothing of its kinds queued stays free for them', !lend, () => { if (lend) send('lanes', ['lend', 'off'], null, ['lanes', ['lend', 'on']]); }),
         choice('Lends itself to any card', 'lanes-lend-on', 'A lane with nothing of its kinds queued lends itself to any card', lend, () => { if (!lend) send('lanes', ['lend', 'on'], null, ['lanes', ['lend', 'off']]); })),
       h('span', 'rules-what', lend ? 'A lane lends itself to any card while nothing of its kinds is queued.' : 'A lane with kinds stays free until a card of its kinds is queued.'));
-    box.append(queueView(flow.slice(0, QUEUED), none));
+    box.append(queueView(flow, none));
     return box;
   }
-  // "The queue now, through these lanes": each queued card (at most QUEUED) and where it would start, then a warning
-  // for each kind no lane runs, or "Every kind has a lane".
+  // The lanes the cards on the belt hold (lanesHeld, from 1), as indexes.
+  const busyNow = () => new Set(list(S.d.lanesHeld).filter((n) => Number.isInteger(n) && n >= 1).map((n) => n - 1));
+  // Lane i's line (now, a .lanes-now): the card it would start now (laneFlow's flow), else that it runs a card now
+  // (busy), else that nothing it runs is queued.
+  function laneNow(now, flow, i, busy) {
+    const h = S.ctx.h, got = flow.find((f) => f.to === i);
+    now.append(h('span', 'rules-what', 'would start now'));
+    if (got) { const card = h('span', 'lanes-card'); card.append(dot(got.x.kind), cardName(got.x.x)); now.append(card); } else now.append(h('span', 'rules-what', busy.has(i) ? 'it runs a card now' : 'nothing it runs is queued'));
+    return now;
+  }
+  // The queue's three parts, in this order, each its own list: [key, heading, count chip's words and tone, the cards'
+  // test (a laneFlow item's to), each card's chip].
+  const TIERS = [
+    ['now', '1. Would start now', 'starts now', 'ok', (f) => typeof f.to === 'number', (f) => S.ctx.chip(`starts on Card ${f.to + 1}`, 'ok')],
+    ['wait', '2. Waits for an open slot', 'waits for slot', 'info', (f) => f.to === 'wait', () => S.ctx.chip('waits for its lane', 'quiet')],
+    ['never', '3. Stays in the queue (no lane runs its kind)', 'stays in queue', 'warn', (f) => f.to === 'never', () => S.ctx.chip('no lane runs it', 'warn')]];
+  // "The queue now, through these lanes": a count of each part of the whole queue (flow, laneFlow's; Stays in the queue
+  // only when it has a card), a warning for each kind no lane runs (or "Every kind has a lane"), then the first QUEUED
+  // cards in pick order, each in its part's own list, with where it would start.
   function queueView(flow, none) {
-    const h = S.ctx.h, el = h('div', 'lanes-queue');
-    el.append(h('h4', 'board-label', 'The queue now, through these lanes'),
+    const h = S.ctx.h, el = h('div', 'lanes-queue'), counts = h('div', 'lanes-counts');
+    TIERS.forEach(([, , words, tone, of]) => { const n = flow.filter(of).length; if (n || tone !== 'warn') counts.append(S.ctx.chip(`${n} ${words}`, tone)); });
+    el.append(h('h4', 'board-label', 'The queue now, through these lanes'), counts,
       h('span', 'rules-what', 'in pick order. A lane with kinds starts the first of its kinds, in its order, that has a card in the queue. A card starts on such a lane before an open lane, and on an open lane before a lane that lends itself.'));
     const alerts = h('div', 'lanes-alerts');
     if (none.length) none.forEach((k) => alerts.append(S.ctx.chip(`No lane runs ${NAME[k]}: they stay in the queue`, 'warn')));
     else alerts.append(S.ctx.chip('Every kind has a lane', 'ok'));
     el.append(alerts);
     if (!flow.length) { el.append(h('p', 'board-empty', 'Nothing is queued.')); return el; }
-    const ol = h('ol', 'lanes-flow');
-    flow.forEach((f) => {
-      const li = h('li', 'lanes-q');
-      li.append(dot(f.x.kind), h('span', 'lanes-kind', NAME[f.x.kind]), cardName(f.x.x),
-        typeof f.to === 'number' ? S.ctx.chip(`starts on Card ${f.to + 1}`, 'ok') : f.to === 'wait' ? S.ctx.chip('waits for its lane', 'quiet') : S.ctx.chip('no lane runs it', 'warn'));
-      ol.append(li);
+    const listed = flow.slice(0, QUEUED);
+    TIERS.forEach(([key, title, , , of, chip]) => {
+      const xs = listed.filter(of), ol = h('ol', 'lanes-flow');
+      if (!xs.length) return;
+      ol.dataset.tier = key;
+      xs.forEach((f) => { const li = h('li', 'lanes-q'); li.append(dot(f.x.kind), h('span', 'lanes-kind', NAME[f.x.kind]), cardName(f.x.x), chip(f)); ol.append(li); });
+      el.append(h('h5', 'board-label lanes-tier', title), ol);
     });
-    el.append(ol);
     return el;
   }
-  // The Lanes row's control: the lanes view at 2 or more cards at once; at 1 the one open lane and why. put: as
-  // lanesView's (the Presets editor's Lanes row), and hold its draft.
+  // The Lanes row's control: the lanes view at 2 or more cards at once; at 1 the one open lane and why, what it would
+  // start now (or runs) and the queue through it. put: as lanesView's (the Presets editor's Lanes row), and hold its draft.
   function lanesCtl(c, capNow, put, hold) {
     const h = S.ctx.h;
     if (capNow >= 2) return lanesView(c, capNow, put, hold);
-    const one = h('div', 'lanes-one'), lane = h('div', 'lanes-lane');
-    lane.append(h('span', 'lanes-name', 'Card 1'), h('div', 'lanes-open', 'Any kind: the only lane'));
-    one.append(S.ctx.chip('Cards at once set to 1', 'quiet'), lane, h('span', 'rules-what', 'With one card at once there is one lane, and it runs every kind. The tray and the lanes show from 2 cards at once.'));
+    const one = h('div', 'lanes-one'), lane = h('div', 'lanes-lane'), busy = busyNow(), { flow, none } = laneFlow([[]], 1, false, queueNow(), busy);
+    lane.append(h('span', 'lanes-name', 'Card 1'), h('div', 'lanes-open', 'Any kind: the only lane'), laneNow(h('div', 'lanes-now'), flow, 0, busy));
+    one.append(S.ctx.chip('Cards at once set to 1', 'quiet'), lane, h('span', 'rules-what', 'With one card at once there is one lane, and it runs every kind. The tray and the lanes show from 2 cards at once.'),
+      queueView(flow, none));
     return one;
   }
-  // The Lanes row, after Cards at once.
+  // The Lanes row, after Cards at once: the lanes in short (lanesShort), then the planner (lanesCtl). Only the Rules
+  // panel's index shows the short form, in every view but Rules › Lanes (lanesIndex); the setup draws the row with no
+  // index, so with the planner.
   function rulesLanes(el, c, capNow) {
-    el.append(row('lanes', 'Lanes', 'What each card on the belt may run', lanesCtl(c, capNow)));
+    el.append(row('lanes', 'Lanes', 'What each card on the belt may run', lanesShort(c, capNow), lanesCtl(c, capNow)));
+  }
+  const SHORT = 6;  // the most lanes the short form names one by one
+  // The lanes in short, with no page: the starting shape they are (else Custom) and each lane's kinds ("Card 1: 2
+  // kinds · Card 2: open", the first SHORT, then how many more); at 1 card at once the one open lane.
+  function lanesBrief(c, capNow) {
+    const lanes = capNow >= 2 ? lanesOf(c, capNow) : [[]], shape = shapeOf(lanes);
+    const each = lanes.slice(0, SHORT).map((l, i) => `Card ${i + 1}: ${l.length ? plural(l.length, 'kind', 'kinds') : 'open'}`);
+    if (lanes.length > SHORT) each.push(`${lanes.length - SHORT} more`);
+    return { shape: shape ? shape[1] : 'Custom', each: each.join(' · ') };
+  }
+  // The lanes in short (lanesBrief), hidden until lanesIndex shows it, and a link to Rules › Lanes.
+  function lanesShort(c, capNow) {
+    const h = S.ctx.h, el = h('div', 'lanes-short'), brief = lanesBrief(c, capNow);
+    el.hidden = true;
+    // The shape as a label, not a chip: the row's one chip is the planner's note at 1 card at once.
+    el.append(h('span', 'board-label lanes-shape', brief.shape), h('span', 'rules-what', brief.each),
+      button('Open the Lanes view', 'btn-quiet', 'lanes-open-view', 'Open Rules › Lanes, to give each lane its kinds', openView));
+    return el;
+  }
+  // Rules › Lanes, from the link: the address's view, which the Rules views follow (rules-studio.js; in v2.html also the
+  // shell's own views, parts/ct-shell.js), then the focus on Cards at once, the view's first control. A copy of the
+  // place there first, which params() then changes in place: Back gives the Rules view again (as panels/bench.js).
+  function openView() {
+    try { window.history.pushState(window.history.state, '', window.location.href); } catch { /* as params(): a page opened from a file */ }
+    S.ctx.params({ view: 'lanes' });
+    if (SH.paintViews) SH.paintViews();
+    const to = document.querySelector('#panel-rules .rules-row[data-rule="cap"] button:not([disabled])');
+    if (to) to.focus();
+  }
+  // Rules › Lanes (the address's ?view=lanes: parts/rules-studio.js): the Rules panel shows its Belt concurrency card
+  // alone, Cards at once and the planner, whatever the search, the group picked or Modified from preset; in every other
+  // view the Lanes row shows its short form in place of the planner. index() (parts/rules-rows.js) ends with it, at each
+  // draw, search and group picked; rules-studio.js calls index() at a move into or out of Lanes. el: the panel's
+  // .rules-side, as index() shows it.
+  function lanesIndex(el) {
+    const on = S.ctx.param('view') === 'lanes', lanes = el.querySelector('.rules-row[data-rule="lanes"]');
+    if (!lanes) return el;
+    const ctlBox = lanes.querySelector(':scope > .rules-ctl'), card = lanes.closest('.rules-group'), set = lanes.closest('.rules-set');
+    ctlBox.querySelectorAll(':scope > .lanes-short').forEach((x) => { x.hidden = on; });
+    ctlBox.querySelectorAll(':scope > .lanes, :scope > .lanes-one').forEach((x) => { x.hidden = !on; });
+    el.querySelectorAll(':scope > .rules-hint, :scope > .rules-indexed > .rules-pick').forEach((x) => { x.hidden = on; });
+    if (!on || !card || !set) return el;
+    el.querySelectorAll('.rules-none').forEach((x) => { x.hidden = true; });
+    el.querySelectorAll('.rules-set').forEach((x) => { x.hidden = x !== set; });
+    set.querySelectorAll('.rules-group, .rules-split-grid').forEach((x) => { x.hidden = x !== card; });
+    card.querySelectorAll('.rules-row').forEach((x) => { x.hidden = false; });
+    return el;
   }
   // Cards at once set to `to` ('off': the default, CAP0) from `back`, the cap in force (rulesCap(), parts/rules-rows.js).
   // A lower cap drops the lanes past it (`control cap`), so its Undo puts the cap back, then those lanes alone, null
@@ -285,7 +352,9 @@
   });
   window.DASH_APP.part('rules-lanes', function (shared) {
     ({ S, list, ctl, send, run, say, words, CAP0, button, choice, seg, plural, row, draw, on } = shared);
-    // lanesCtl and LANE_KINDS (the kinds' names): the Presets editor's Lanes row and its preview.
-    return { rulesLanes, capSend, lanesLeft, lanesFrom, lanesHeld, lanesStill, lanesCtl, LANE_KINDS: KINDS };
+    SH = shared;  // its paintViews, set later by parts/rules-studio.js
+    // lanesCtl and LANE_KINDS (the kinds' names): the Presets editor's Lanes row and its preview; lanesIndex: index();
+    // lanesBrief: dashboard-logic.ct2-rules.test.mjs.
+    return { rulesLanes, lanesIndex, capSend, lanesLeft, lanesFrom, lanesHeld, lanesStill, lanesCtl, lanesBrief, LANE_KINDS: KINDS };
   });
 })();

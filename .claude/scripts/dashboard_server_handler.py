@@ -251,8 +251,9 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         """GET /me: the logged-in user's own record. GET /users: every user's (admin only, 403 for a member). Never a
         hash, a salt, a device's token hash or a setup token. LOCAL's own record is its name and role alone, with
         local: true (it has no password, MFA or devices); /users carries the "No login on this device" setting. The
-        device this request logged in by (authed()'s login_device) has current: true."""
+        device this request logged in by (authed()'s login_device) has current: true. setupExpires: setup_expires()."""
         store = read_store()
+        live = globals()['setup_expires'](store)  # (from the auth part, run in this namespace)
         user = self.authed(store)
         if not user:
             return self.reply(401, 'log in to see users')
@@ -263,7 +264,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
 
         def shown(name, u):
             return {'user': name, 'role': u.get('role'), 'created': u.get('created'), 'lastLogin': u.get('lastLogin'),
-                    'mfa': bool(u.get('mfa')), 'password': bool(u.get('hash')),
+                    'mfa': bool(u.get('mfa')), 'password': bool(u.get('hash')), 'setupExpires': live.get(name),
                     'devices': sorted(({'id': i, 'label': d.get('label'), 'created': d.get('created'), 'used': d.get('used'),
                                         'current': name == user and i == here}
                                        for i, d in devices_of(u).items() if isinstance(d, dict)), key=lambda d: str(d['created']))}
@@ -280,8 +281,8 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         """POST /me {action: password, old, new | mfa-setup | mfa-on, code | mfa-off | revoke, device}: a user's own
         password, MFA (mfa-setup replies {secret, uri}; mfa-on, {recovery}: each shown this once) and devices.
         POST /users {action, user, role?, device?}: add (a setup link), role, reset (a setup link; ends their sessions),
-        mfa-off, revoke, remove; POST /users {action: no-login-here, on}: the "No login on this device" setting; admin
-        only, 403 for a member. LOCAL has no account to change at /me (409). Each is audited."""
+        mfa-off, revoke, remove; {action: no-login-here, on}: the "No login on this device" setting; admin only, 403 for
+        a member. LOCAL has no account to change at /me (409). Each names its user (as: sent_for()); each is audited."""
         if not self.own_page():
             return self.send_error(403)
         store = read_store()
@@ -302,30 +303,30 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         if path == '/me':
             keys = {'password': {'action', 'old', 'new'}, 'mfa-off': {'action'}, 'revoke': {'action', 'device'},
                     'mfa-setup': {'action'}, 'mfa-on': {'action', 'code'}}.get(action)
-            if keys is None or set(body) != keys or not all(isinstance(body[k], str) for k in keys):
+            if keys is None or set(body) - {'as'} != keys or not all(isinstance(body[k], str) for k in keys):
                 return self.send_error(400)
             name, role, device = user, None, body.get('device')
             if action == 'password' and password_problem(body['new'], user):
                 return self.reply(400, password_problem(body['new'], user))
         elif action == 'no-login-here':
-            if set(body) != {'action', 'on'} or not isinstance(body['on'], bool):
+            if set(body) - {'as'} != {'action', 'on'} or not isinstance(body['on'], bool):
                 return self.send_error(400)
             name, role, device = LOCAL, None, None
         else:
             keys = {'add': {'role'}, 'role': {'role'}, 'revoke': {'device'}}.get(action, set()) | {'action', 'user'}
-            if action not in ('add', 'role', 'reset', 'mfa-off', 'revoke', 'remove') or set(body) != keys \
+            if action not in ('add', 'role', 'reset', 'mfa-off', 'revoke', 'remove') or set(body) - {'as'} != keys \
                     or not all(isinstance(body[k], str) for k in keys):
                 return self.send_error(400)
             name, role, device = body['user'], body.get('role'), body.get('device')
 
         def act(store):
-            # Checked again under the store's lock, against the store the change is made to: a login ended, a role
-            # taken away or a password reset while this request's body was on its way refuses it.
+            # Checked again under the store's lock: a login ended, a role taken away or a password reset refuses it.
             users = users_of(store)
             if self.authed(store) != user:
                 raise Refused('log in to manage users', 401)
             if path == '/users' and role_of(store, user) != 'admin':
                 raise Refused('only an admin manages users', 403)
+            globals()['sent_for'](store, user, body)  # a write the page sent for another user (from the auth part)
             if action == 'no-login-here':
                 store[NO_LOGIN_HERE] = body['on']
                 return {'done': action, NO_LOGIN_HERE: body['on']}
@@ -339,7 +340,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             if action == 'mfa-on':
                 return {'recovery': mfa_on(users[user], body['code'], time.time())}
             token = user_action(store, action, name, role, device)
-            return {'link': '/setup#' + token} if token else {'done': action}
+            return {'link': '/setup#' + token, 'expires': globals()['setup_expires'](store)[name]} if token else {'done': action}
         try:
             shown = change_store(act)
         except Refused as e:
@@ -350,13 +351,12 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         self.json_reply(200, shown or {'done': action})
 
     def mfa_qr(self):
-        """GET /me/qr: the QR code (SVG) of the logged-in user's MFA setup under way, for their authenticator app."""
-        user = self.authed()
-        if not user:
-            return self.reply(401, 'log in to set up MFA')
-        pending = users_of(read_store()).get(user, {}).get('totpPending')
-        if not pending:
-            return self.reply(404, 'no MFA setup is under way')
+        """GET /me/qr: the QR code (SVG) of the logged-in user's MFA setup under way, when the query names them (qr_pending)."""
+        user, g = self.authed(), globals()
+        try:
+            pending = g['qr_pending'](user, g['urllib'].parse.urlsplit(self.path).query)
+        except g['Refused'] as e:
+            return self.reply(e.code, str(e))
         uri = totp(mfa_key().decrypt(pending.encode()).decode()).provisioning_uri(name=user, issuer_name=MFA_ISSUER)
         out = io.BytesIO()
         segno.make(uri, error='m').save(out, kind='svg', scale=6, border=4, dark='#000', light='#fff')

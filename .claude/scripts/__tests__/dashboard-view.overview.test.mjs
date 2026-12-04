@@ -186,7 +186,7 @@ test('metrics: a tab a Conveyor, each with its own tiles, charts and cards', () 
   data.panels.metrics.data.cards.push({ repo: 'widgetshop', card: 'c1-5', issue: 5, title: 'Widget card', url: `${P}/5`, state: 'landed', at: iso(T0 - 600000), metrics: CARD_METRICS });
   deliver(w, data);
   const tabs = () => Array.from(panel(w, 'metrics').querySelectorAll('[role="tab"]'));
-  const titles = () => Array.from(panel(w, 'metrics').querySelectorAll('.rows .title'), (t) => t.textContent);
+  const titles = () => Array.from(panel(w, 'metrics').querySelectorAll('.recent-cards .title'), (t) => t.textContent);
   assert.deepEqual(tabs().map((t) => [t.textContent, t.getAttribute('aria-selected')]), [['sample', 'true'], ['widgetshop', 'false']]);
   assert.equal(panel(w, 'metrics').querySelectorAll('[data-tile="landed"]').length, 1, 'one Conveyor at a time, not stacked');
   assert.equal(tileOf(w, 'landed').querySelector('.num').textContent, '2 / 7');
@@ -228,7 +228,7 @@ test('metrics: each Conveyor tab pages its own cards, starting at five', () => {
     title: `${repo} ${i}`, url: `${P}/${100 * (r + 1) + i}`, state: 'landed', at: iso(T0 - (i + 1) * 60000), metrics: CARD_METRICS })));
   deliver(w, data);
   const tabs = () => Array.from(panel(w, 'metrics').querySelectorAll('[role="tab"]'));
-  const rows = () => panel(w, 'metrics').querySelectorAll('.rows > .row');
+  const rows = () => panel(w, 'metrics').querySelectorAll('.recent-cards > tbody > .row');
   assert.equal(rows().length, 5);
   act(panel(w, 'metrics'), 'list-all').click();
   assert.equal(rows().length, 12);
@@ -368,13 +368,14 @@ test('lanes are shown per project: a project with no lanes says "No lanes set up
   const rows = Array.from(panel(w, 'lanes').querySelectorAll('li.row'), (li) => [li.dataset.repo, li.dataset.lane || null]);
   assert.deepEqual(rows, [['sample', 'Fast lane'], ['sample', 'Research lane'], ['widgetshop', null]]);
   const text = panel(w, 'lanes').textContent;
-  assert.match(text, /Fast lane \(sample\).*Research lane \(sample\)/, 'with two projects, each lane names its project');
-  assert.match(panel(w, 'lanes').querySelector('li[data-repo="widgetshop"]').textContent, /Lanes \(widgetshop\).*No lanes set up.*conveyor\.sh lane fast create/);
+  const heads = Array.from(panel(w, 'lanes').querySelectorAll('li.row > .row-main'), (m) => [m.querySelector('.project-tag').textContent, m.querySelector('.title')?.textContent ?? null]);
+  assert.deepEqual(heads, [['sample', 'Fast lane'], ['sample', 'Research lane'], ['widgetshop', null]], 'with two projects, each lane names its project in its tag');
+  assert.match(panel(w, 'lanes').querySelector('li[data-repo="widgetshop"]').textContent, /^widgetshopNo lanes set up.*conveyor\.sh lane fast create/);
   assert.ok(!text.includes('could not read'), text);
   // A project that names one lane shows that lane alone; a named folder that is not there says so.
   data.panels.lanes.data.records[1] = { repo: 'widgetshop', fast: null, research: { present: false } };
   next(w, data);
-  assert.match(panel(w, 'lanes').querySelector('li[data-repo="widgetshop"]').textContent, /Research lane \(widgetshop\).*No worktree/);
+  assert.match(panel(w, 'lanes').querySelector('li[data-repo="widgetshop"]').textContent, /^widgetshopResearch laneNo worktree/);
   assert.equal(panel(w, 'lanes').querySelectorAll('li[data-repo="widgetshop"]').length, 1);
 });
 
@@ -616,7 +617,7 @@ test('Declined: Dismiss and Dismiss all shown take lines off the panel and its c
 
 // A card's declined count opens the panel on that card's lines, dismissed or not. Bugs: a dismissed line there looks
 // like a live one with no way to dismiss it, or a live one looks dismissed; the view has no way back to the list.
-test('Declined: one card\'s lines mark a dismissed line greyed and tagged, and "Back to the list" returns to the panel\'s lines', () => {
+test('Declined: one card\'s lines mark a dismissed line greyed and tagged, and "Show all cards" returns to the panel\'s lines', () => {
   const w = boot({ query: '?declined=c2-4', open: ['declined'] });  // collapsed, it is not drawn until it opens
   const data = full(), d = data.panels.declined.data;
   d.lines.push({ repo: 'sample', id: 'd00000000000d', time: iso(T0 - 3 * 86400000), card: 'c2-4', issue: 4, url: `${P}/4`, finding: '[P3] d.txt:4 a word', by: 'judge', why: 'taste', built: null, dismissed: null });
@@ -635,9 +636,9 @@ test('Declined: one card\'s lines mark a dismissed line greyed and tagged, and "
   assert.ok(!live.classList.contains('is-done'), 'a live line is not greyed');
   assert.ok(live.querySelector('button[data-act="dismiss"]'));
   assert.ok(live.querySelector('button[data-act="build"]'));
-  // Back to the list: the panel's own lines, every card's, not dismissed, and no card filter left in the address.
+  // Show all cards: the panel's own lines, every card's, not dismissed, and no card filter left in the address.
   const back = panel(w, 'declined').querySelector('button[data-act="declined-list"]');
-  assert.equal(back.textContent, 'Back to the list');
+  assert.equal(back.textContent, 'Show all cards');
   back.click();
   assert.deepEqual(titles(), ['[P1] b.txt:2 no mark here', '[P3] d.txt:4 a word']);
   assert.doesNotMatch(panel(w, 'declined').textContent, /only/);
