@@ -9,18 +9,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # usdline, usdcard: a card's worktree and its priced step lines
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/bugproof.sh" # nopush
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/decision.sh" # ASKJSON, askcard, askdirect, askstart: askowner() run as cardbuild() runs it
-
-# Issue 7 (or the issues given) set up with each Claude session's stream naming session b1-2, with the context its
-# .claudelast needs (as warmfix() gives it), and $STUB/build set to <build>: the stub runs it in the worktree, with the
-# claude arguments in $*.
-asksetup() { # <build> [issues, a JSON array]
-  setup "${2:-[$(issue 7 2026-01-01)]}"
-  jq -cn '{type: "system", subtype: "init", session_id: "b1-2"},
-    {type: "assistant", session_id: "b1-2", message: {usage: {input_tokens: 10, cache_read_input_tokens: 990, cache_creation_input_tokens: 100, output_tokens: 5}}},
-    {type: "result", is_error: false, session_id: "b1-2", num_turns: 1, usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}' > "$STUB/claude-usage"
-  printf '%s\n' "$1" > "$STUB/build"; printf '%s\n' "$ASKJSON" > "$STUB/ask.json"
-}
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/decision.sh" # ASKJSON, askcard, askdirect, askstart, asksetup: askowner() run as cardbuild() runs it
 
 # Bug it catches: a card that meets a choice the issue does not settle could only stop or guess, and a new session
 # started from nothing. A build session that writes the decision file gets a decision line with its question and

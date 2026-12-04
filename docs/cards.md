@@ -432,6 +432,11 @@ slot and its worktree, and it waits for your answer with no time limit. `conveyo
 Foreman is told the card's question. Answer with a button, or with `conveyor.sh decide <card id> <option number>`: the
 same session goes on, on the model it asked from, with the option you chose as its next message, and the card shows
 its build step again and leaves Needs you.
+The card's later review and fix sessions also get the answer, with the question and who chose it, under
+`## Owner decisions` after the issue's text. For a
+card of a GitHub issue, the answer is kept in `decided/<issue>.md` in the state folder, so each next card of the issue
+gets it too. For a main-red fix card, it is kept on the card's entry in the main-red record. When the answer cannot be
+kept, the card is blocked, and the reason says so.
 An option that starts with `WONT-FIX: ` ends the card with no change. The card's next `build` line keeps your answer
 as `wontfix`. When you choose it and the session changes nothing, the card closes, and Conveyor closes its issue as not planned, with your answer as the comment. The card is
 not blocked, and the belt does not pick the issue again. When the answer is not yours (`auto decide` or the Foreman

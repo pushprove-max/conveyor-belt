@@ -48,6 +48,9 @@ decidedpart() { # <issue json>
   f=$(issuedecided "$n"); [ -e "$f" ] || return 0
   d=$(<"$f") && printf '%s' "$d"
 }
+# The start of the brief's issue part (issuepart(), lib/session.sh), up to the issue's body, as a jq filter of the
+# issue json: the kept decisions follow it (decidedpart(), askedbrief()).
+ISSUEHEAD='"# Issue #\(.number): \(.title)\n\n\(.body)"'
 # Option <n> of <question> (askread()'s output) of <card>; when it has none, why on stderr, naming how many it has, and fails.
 askoption() { # <card> <question json> <option number>
   local o
@@ -77,12 +80,14 @@ askall() { # <card> <issue> <worktree> <fields>
 # starts the build step again (began(), lib/card.sh: a start line), so the belt and health show the card building, not
 # waiting. The asking session is not on a line yet, so the dollar limits read it as one more build line (SPENTMORE,
 # spent(), lib/records.sh) before the resumed session starts. Prints the resumed session's fields, the asking session's
-# folded in as its first try (BOTHTRIES, lib/review.sh), so the build line prices both. Fails, with the reason the card
-# is blocked with, the file removed and the asking session's fields in <worktree>.spent (askspent()), so the blocked
-# line prices it: a request past ASKMAX, a file of another shape, a session that is not a Claude build session (no id
-# to resume: only a Claude Code build may ask, rules/card-core.md), or a resumed session that did not start or failed.
+# folded in as its first try (BOTHTRIES, lib/review.sh), so the build line prices both. Before the resume, the answer
+# (who chose which option, a won't-fix one too) is kept for the card's review and fix sessions (askkeep()). Fails, with
+# the reason the card is blocked with, the file removed and the asking session's fields in <worktree>.spent
+# (askspent()), so the blocked line prices it: a request past ASKMAX, a file of another shape, a session that is not a
+# Claude build session (no id to resume: only a Claude Code build may ask, rules/card-core.md), an answer that could
+# not be kept, or a resumed session that did not start or failed.
 askowner() { # <card> <issue> <worktree> <the asking session's fields>
-  local c=$1 wt=$3 k q id a o f s m w='' who=''
+  local c=$1 wt=$3 k q id a o f s m ch w='' who=''
   rm -f "$wt.spent"
   k=$(stdb ask card "$c" | jq -s 'map(select(.step == "decision")) | length') && [[ $k =~ ^[0-9]+$ ]] \
     || { askspent "$wt" "$4"; echo "the card records could not be read to count the decisions this card asked"; return 1; }
@@ -105,6 +110,10 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   o=$(jq -r --arg a "$a" '($a | tonumber? // 0) as $n | select($n >= 1) | .options[$n - 1] | strings' <<<"$q") && [ -n "$o" ] \
     || { askspent "$wt" "$4"; echo "the answer to its decision, $(printf '%q' "${a:0:20}"), is not one of its options"; return 1; }
   if [[ $o == "$ASKWONTFIX"*[![:space:]]* ]]; then w="${w}option $a: $o"; else w=''; fi
+  # ch: who chose which option, in the resumed session's message and in the decision kept for the card's later sessions.
+  ch=$(jq -rn --arg a "$a" --arg o "$o" --arg w "$who" '"\(if $w == "" then "The owner" else ($w | .[0:1] | ascii_upcase) + ($w | .[1:]) end) chose option \($a): \($o)"') \
+    && f=$(askkeep "$c" "$2" "$(jq -r '"The build session asked: \(.question)"' <<<"$q")"$'\n'"$ch" 2>&1) \
+    || { askspent "$wt" "$4"; echo "the answer to its decision could not be kept for its review and fix sessions: ${f:0:400}"; return 1; }
   # On stderr, the log's: what began() says (switchcode(): a card that takes a newer commit) is no part of the fields
   # this prints, which the build line is written from (dwfields(), lib/donewhen.sh).
   began "$c" "$2" build >&2
@@ -113,13 +122,38 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   # engine process among them would resume this session in another card's builds (conveyor.sh drops them too).
   # shellcheck disable=SC2034,SC2155 # read by session1() (lib/session.sh), which session() calls; $s is checked above
   local ASKRESUME=$id ASKSEAT=$(jq -c .seat <<<"$s")
-  f=$(ASKOK=1 SPENTMORE=$m session "$wt" "$(jq -r --arg a "$a" --arg o "$o" --arg w "$who" '(if $w == "" then "# The owner'"'"'s decision" else "# The answer to your decision" end)
-    + "\nYou asked: \(.question)\n\(if $w == "" then "The owner" else ($w | .[0:1] | ascii_upcase) + ($w | .[1:]) end) chose option \($a): \($o)\nGo on with the issue on that choice."' <<<"$q")") \
+  f=$(ASKOK=1 SPENTMORE=$m session "$wt" "$(jq -r --arg ch "$ch" --arg w "$who" '(if $w == "" then "# The owner'"'"'s decision" else "# The answer to your decision" end)
+    + "\nYou asked: \(.question)\n\($ch)\nGo on with the issue on that choice."' <<<"$q")") \
     || { askspent "$wt" "$4"; echo "$f"; return 1; }
   # wontfix: this answer's alone, never an earlier answer's (the asking session's fields, of an earlier resume) nor one
   # of the session's own fields.
   jq -c --argjson f "$(jq -c '{reason: "it asked the owner a decision", spent: del(.ok, .wontfix)}' <<<"$4")" --arg w "$w" \
     "$BOTHTRIES"' | del(.wontfix) | if $w == "" then . else . + {wontfix: $w} end' <<<"$f"
+}
+# The answer to the question of <card> of <issue>, as <decision> (the question, and who chose which option), kept for
+# the card's later sessions by the writer of its kind: a GitHub issue card's in the kept decisions of its issue
+# (issuedecide(), under the records' lock), which askedbrief() puts in card()'s prompt; a main-red fix card's on its
+# entry of MAINRED (reddecide(), lib/redfix.sh), which redbrief() (lib/card.sh) reads before each session. Any other
+# card keeps none. Bug: the answer went only to the resumed build session, so a fix round could follow a finding that
+# asks for the option the answer did not pick. Fails, with why on stderr, when it is not kept.
+askkeep() { # <card> <issue> <decision>
+  local at
+  at=$(clock)
+  if [ "$2" != 0 ]; then locked issuedecide "$2" "$at" "$3"
+  elif jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1; then reddecide "$1" "$at" "$3"; fi
+}
+# card()'s prompt (sprompt) with the decisions kept for its GitHub issue (decidedpart()) as they are now, after the
+# issue's body (ISSUEHEAD, lib/session.sh), in place of those it holds (card()'s asksaid: those it was made with), so a
+# decision askowner() kept reaches each later session, review and fix. redbrief() (lib/card.sh) calls it before each of
+# them. sprompt stays as it is when the decisions did not change; when they do not read, it stays so too, with a line
+# on stderr. With made (card(), just after it made sprompt), it only sets asksaid to the decisions kept now.
+askedbrief() { # [made]
+  local d h
+  [ "${1:-}" != made ] || { asksaid=$(decidedpart "${issue:-null}") || asksaid=''; return 0; }
+  [ -n "${issue:-}" ] && [ -n "${sprompt:-}" ] && [ -v asksaid ] || return 0 # a caller with no card() prompt
+  d=$(decidedpart "$issue") || { echo "conveyor: the decisions kept for the issue of this card could not be read, so its prompt keeps those it holds" >&2; return 0; }
+  [ "$d" != "$asksaid" ] && h=$(jq -j "$ISSUEHEAD"' + "."' <<<"$issue") && h=${h%.} && [[ $sprompt == *"$h$asksaid"* ]] || return 0
+  sprompt=${sprompt/"$h$asksaid"/"$h$d"}; asksaid=$d
 }
 # At the review step of <card> whose staged change is no change (nochange(), lib/followups.sh): when the card's last
 # session line (build, fix or rebase) is a build line with an answer to its decision (the owner's, auto decide's or a
@@ -233,7 +267,7 @@ decidekept() { # <card> <option number | decision>
 # card or the issue's last card is in flight, landed or closed: no card then builds with it. Exit 2 and a line when
 # refused; 1 when a record does not read or is not written. Nothing changes then.
 decideissue() { # <card> <decision>
-  local n f b='' at why c
+  local n at why c
   n=$(cardall "$1" | jq -rs 'map(select(.step == "picked")) | first | .issue | numbers') && [[ $n =~ ^[1-9][0-9]*$ ]] \
     || { echo "conveyor: the GitHub issue of card $1 could not be read from its lines; nothing changed" >&2; return 1; }
   for c in "$1" "$(stdb ask issue cards "$n" 2>/dev/null | jq -rs 'map(.card | strings) | last // ""')"; do
@@ -241,10 +275,17 @@ decideissue() { # <card> <decision>
     why=$(tcfixed "$c") || { echo "conveyor: the lines of card $c could not be read; nothing changed" >&2; return 1; }
     [ -z "$why" ] || { echo "conveyor: card $c of issue #$n $why, so no next card would build with the decision; nothing changed" >&2; return 2; }
   done
-  f=$(issuedecided "$n")
-  [ ! -e "$f" ] || b=$(<"$f") || { echo "conveyor: the decisions kept for issue #$n in $f could not be read; nothing changed" >&2; return 1; }
   at=$(clock)
-  mkdir -p "${f%/*}" && jq -rn --arg b "$b" --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" "$DECIDESEC$DECIDEJQ"'"\n\n" + ($b | decided($h; $n; $at; $d) | sub("\\A\n+"; ""))' > "$f.new" \
-    && mv -f "$f.new" "$f" || { rm -f "$f.new"; echo "conveyor: the decisions kept for issue #$n could not be written to $f; nothing changed" >&2; return 1; }
+  issuedecide "$n" "$at" "$2" || return 1
   echo "conveyor: issue #$n keeps the owner's decision of $at: its next card is built and reviewed with it (give the blocked card back with \`conveyor.sh retry $n\`)"
+}
+# Decision <decision> of time <time> added to the kept decisions of GitHub issue <issue> (issuedecided()), under
+# DECIDEHEAD with the scope line DECIDECARD, each line quoted (DECIDEJQ). For decideissue() and askowner(), under the
+# records' lock. Fails, with a line on stderr, when the file does not read or is not written: nothing changes then.
+issuedecide() { # <issue> <time> <decision>
+  local f b=''
+  f=$(issuedecided "$1")
+  [ ! -e "$f" ] || b=$(<"$f") || { echo "conveyor: the decisions kept for issue #$1 in $f could not be read; nothing changed" >&2; return 1; }
+  mkdir -p "${f%/*}" && jq -rn --arg b "$b" --arg at "$2" --arg d "$3" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" "$DECIDESEC$DECIDEJQ"'"\n\n" + ($b | decided($h; $n; $at; $d) | sub("\\A\n+"; ""))' > "$f.new" \
+    && mv -f "$f.new" "$f" || { rm -f "$f.new"; echo "conveyor: the decisions kept for issue #$1 could not be written to $f; nothing changed" >&2; return 1; }
 }

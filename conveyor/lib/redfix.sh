@@ -69,6 +69,19 @@ redissue() { # <card, or main's commit>
          + ((.yes // []) | map("\n\n" + .) | join(""))
          + ((.decided | strings | sub("\n+\\z"; "")) // ""))}' "$MAINRED" 2>/dev/null
 }
+# Decision <decision> of time <time> added to the decided of main-red fix card <card>'s entry (redissue() ends the body
+# with it), under DECIDEHEAD with the scope line DECIDECARD (DECIDEJQ, lib/lane.sh), under that record's lock. For
+# carddecidered() (lib/testcardact.sh) and askowner() (lib/decision.sh). Fails, with a line on stderr, when the record
+# is not locked, read or written: nothing changes then.
+reddecide() { # <card> <time> <decision>
+  local lock rec
+  { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the main-is-red record could not be locked; nothing changed" >&2; return 1; }
+  rec=$(jq -ce '.reds | arrays' "$MAINRED" 2>/dev/null) \
+    && jq -c --arg c "$1" --arg at "$2" --arg d "$3" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" "$DECIDESEC$DECIDEJQ"'{reds: map(if .card == $c
+      then .decided = ((.decided | strings) // "" | decided($h; $n; $at; $d)) else . end)}' <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" \
+    || { rm -f "$MAINRED.new"; exec {lock}>&-; echo "conveyor: the main-is-red record could not be written; nothing changed" >&2; return 1; }
+  exec {lock}>&-
+}
 # The fix cards of the entry of a main-red fix card that `retry` gave back (its was: redpick() adds the card it
 # replaces), oldest first, one a line; nothing for any other card, or a record that cannot be read. The lint gate
 # (cardready(), lib/cardland.sh) reads the policy hash the last one's stop kept, as the owner's yes covers that diff.

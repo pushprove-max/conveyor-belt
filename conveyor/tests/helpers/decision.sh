@@ -4,6 +4,16 @@
 
 ASKJSON='{"question": "Which line goes in a.txt?", "options": ["one", "two", "three"]}'
 askcard() { st 'select(.step == "decision") | .card' | head -n 1; }
+# Issue 7 (or the issues given) set up with each Claude session's stream naming session b1-2, with the context its
+# .claudelast needs (as warmfix() gives it), and $STUB/build set to <build>: the stub runs it in the worktree, with the
+# claude arguments in $*.
+asksetup() { # <build> [issues, a JSON array]
+  setup "${2:-[$(issue 7 2026-01-01)]}"
+  jq -cn '{type: "system", subtype: "init", session_id: "b1-2"},
+    {type: "assistant", session_id: "b1-2", message: {usage: {input_tokens: 10, cache_read_input_tokens: 990, cache_creation_input_tokens: 100, output_tokens: 5}}},
+    {type: "result", is_error: false, session_id: "b1-2", num_turns: 1, usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}' > "$STUB/claude-usage"
+  printf '%s\n' "$1" > "$STUB/build"; printf '%s\n' "$ASKJSON" > "$STUB/ask.json"
+}
 
 # askowner() as cardbuild() calls it, for card <card> of issue 7 (its worktree and picked line: usdcard): the build
 # session that asked, b1-2, ran on claude-opus-5-5 at effort medium (its .claudelast, as claudelast() writes it) and
