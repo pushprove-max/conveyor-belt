@@ -226,7 +226,11 @@
   with exit 2, and files no part. The Board and `/units` get the parent of each issue in the queue, on the belt and in Needs you, and one
   entry for each parent with its parts done (closed, or landed and not pushed) of all and its parts on the belt.
 - `conveyor.sh control` with no action prints the control record. Its other actions (pause, cap, order, rules, models,
-  the judge, accounts, the dependency guard, the push check) are in `conveyor/README.md`, Control.
+  the judge, accounts, the dependency guard, the push check) are in `conveyor/README.md`, Control. When an action
+  succeeds, it prints one line, `conveyor: control <action> <arguments>: saved`, and exits 0: for example,
+  `conveyor.sh control hold 12` prints `conveyor: control hold 12: saved`. A hold or release of card IDs alone prints a
+  line for each card instead. A list of issues and card IDs together prints the one line. Run `conveyor.sh control` after it to see the record. A refused action prints nothing on
+  stdout: its error is on stderr.
   `control order <issue>...` sets the whole order list, in the order given: it replaces the list, so give every
   issue that is to stay on it. With no issue, it is refused. `control order --was <json list> <issue>...` changes
   the list only when it holds the pins in the JSON list (each a string) now; else it is refused and the list stays as

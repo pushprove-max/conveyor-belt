@@ -56,7 +56,10 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:*) [[ " $CLINA
       tcc=$(ctl) || exit 1
       splitrefuse "$tcc" "${tcnums[@]}" || exit $?
     fi
-    testcardact "$tcact" "${tcids[@]}" || exit $?
+    # With issue numbers too, the cards' lines wait: a control that saves prints one line for the whole list, and one
+    # that fails prints them, as the cards were changed.
+    if [ ${#tcnums[@]} = 0 ]; then testcardact "$tcact" "${tcids[@]}" || exit $?
+    else tcout=$(testcardact "$tcact" "${tcids[@]}") || { tcrc=$?; [ -z "$tcout" ] || printf '%s\n' "$tcout"; exit "$tcrc"; }; fi
     # The loop's wait ends, so its next turn reads the record now. With issue numbers, control() wakes it once it has
     # saved their hold or release: a wake before that could let the woken pick take an issue this holds. A control
     # that fails still wakes it here, for the cards changed above.
@@ -65,8 +68,8 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:*) [[ " $CLINA
       [ "$tcact" != release ] || [ -n "${CONVEYOR_RELEASEBY:-}" ] || blockclear || { wakeloop; exit 1; }
       wakeloop; exit 0
     fi
-    locked control "$tcact" "${tcnums[@]}" && exit 0
-    tcrc=$?; wakeloop; exit "$tcrc"
+    locked control "$tcact" "${tcnums[@]}" > /dev/null && { echo "conveyor: control $tcact ${*:2}: saved"; exit 0; }
+    tcrc=$?; printf '%s\n' "$tcout"; wakeloop; exit "$tcrc"
   fi
   # With no action it only reads the record (ctlread(), lib/control.sh), which ctlput() writes whole (a new file moved
   # in place): no lock, so a reader such as the Foreman's (foreman/flaky-fresh.sh, a 10 s limit) is not held up by a

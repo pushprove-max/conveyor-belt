@@ -6,6 +6,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pick.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -152,15 +153,15 @@ t_p3rule() {
   setup "$(jq -cs . <(issue 5 2026-01-01 P3) <(issue 6 2026-02-01) <(issue 7 2026-03-01 P1))"
   jq -e '.rules | has("P3") | not' "$ST/control.json" >/dev/null || fail "the seeded record already has a P3 key"
   [ "$(loop control | jq -c .rules.P3)" = true ] || fail "a record with no P3 key does not read as P3 on: $(loop control)"
-  [ "$(loop control rules P3=off | jq -c .rules.P3)" = false ] || fail "rules P3=off did not turn P3 off: $(cat "$ST/control.json")"
+  [ "$(ctlrec rules P3=off | jq -c .rules.P3)" = false ] || fail "rules P3=off did not turn P3 off: $(cat "$ST/control.json")"
   out=$(upqueue); [ "$out" = '[[7],[[5,"P3"],[6,"P3"]],[5,6,7]]' ] \
     || fail "P3 off: the P3 and unprioritised issues are not skipped by the rule P3: $out $(cat "$T/$CASE/err")"
 }
 # On again (t_p3rule turns it off): the P3 and unprioritised issues are picked.
 t_p3on() {
   setup "$(jq -cs . <(issue 5 2026-01-01 P3) <(issue 6 2026-02-01))"
-  [ "$(loop control rules P3=off | jq -c .rules.P3)" = false ] || fail "rules P3=off did not turn P3 off: $(cat "$ST/control.json")"
-  [ "$(loop control rules P3=on | jq -c .rules.P3)" = true ] || fail "rules P3=on did not turn P3 on: $(cat "$ST/control.json")"
+  [ "$(ctlrec rules P3=off | jq -c .rules.P3)" = false ] || fail "rules P3=off did not turn P3 off: $(cat "$ST/control.json")"
+  [ "$(ctlrec rules P3=on | jq -c .rules.P3)" = true ] || fail "rules P3=on did not turn P3 on: $(cat "$ST/control.json")"
   out=$(upqueue); [ "$out" = '[[5,6],[],[5,6]]' ] \
     || fail "P3 on: the P3 and unprioritised issues are skipped, or not next: $out $(cat "$T/$CASE/err")"
 }

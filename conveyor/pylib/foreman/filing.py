@@ -323,7 +323,7 @@ def _made():
 
 
 def _sorted(v, nums):
-    """The issues nums, by the record v printed last: (held, released, older). Held: in .held; released: seen
+    """The issues nums, by the record v read after the adopt: (held, released, older). Held: in .held; released: seen
     (.startSeen) and not held; the others older."""
     held = opt(v, "held") if isinstance(v, dict) else None
     h = [x for x in nums if jin(int(x), held)] if isinstance(held, list) else nums
@@ -357,6 +357,9 @@ def _hold(gh, nums, pairs, bad, lists):
     if rc != 0:
         bad.append(f"{', '.join(nums)} of {repo} ({last_line(c)})")
         return
+    # The action prints one line; the record as it now stands is `control`'s (no action). One that does not read
+    # leaves each issue counted held, as _sorted says.
+    c = run.sub(ask(repo, main, "control", capture=True, merge=True)[1])
     try:
         v = common.loads(last_line(c))
     except ValueError:

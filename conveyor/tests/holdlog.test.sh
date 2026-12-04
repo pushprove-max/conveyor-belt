@@ -40,7 +40,8 @@ t_holdlogrelease() {
 # release` then cleared a hold Conveyor had set again after an edit since (released.<n>.changed, edited() in
 # lib/pick.sh). Here the record holds #5 again after an edit when `release --plain 4 5 6` comes: #4, a plain hold, is
 # released; #5 stays held with its changed kept and no line in the log; #6, not held, changes nothing. With none left
-# to release, the record is printed and left as it is; --plain with no issue, or with a word that is no issue, is refused.
+# to release, the record is left as it is and the action prints its one line, as any action does; --plain with no
+# issue, or with a word that is no issue, is refused.
 t_holdlogplain() {
   local out was cmd args
   setup "$(jq -cs . <(issue 4 2026-01-01) <(issue 5 2026-01-02) <(issue 6 2026-01-03))"
@@ -54,9 +55,10 @@ t_holdlogplain() {
   [ "$(jq -sc 'map({issue, by})' "$ST/holds-dropped.jsonl" 2>&1)" = '[{"issue":4,"by":"owner"}]' ] \
     || fail "$cmd did not log the drop of #4 alone, by the owner: $(cat "$ST/holds-dropped.jsonl" 2>&1)"
   was=$(cat "$ST/control.json"); cmd='control release --plain 5 (none left to release)'
-  out=$(loop control release --plain 5 2>&1) || fail "$cmd failed: $out"
-  [ "$(cat "$ST/control.json")" = "$was" ] && jq -se 'last | .held == [5]' <<<"$out" >/dev/null \
-    || fail "$cmd changed the record or did not print it: $out; $(cat "$ST/control.json")"
+  # Its stdout compared byte for byte from a file: $(...) drops trailing newlines, so a blank line after it would pass.
+  loop control release --plain 5 > "$T/$CASE/plain.out" || fail "$cmd failed: $(cat "$T/$CASE/plain.out")"
+  [ "$(cat "$ST/control.json")" = "$was" ] && cmp -s "$T/$CASE/plain.out" <(printf '%s\n' 'conveyor: control release --plain 5: saved') \
+    || fail "$cmd changed the record or did not print only its one line: $(cat -A "$T/$CASE/plain.out"); $(cat "$ST/control.json")"
   for cmd in '--plain' '--plain x' '4 --plain'; do
     read -r -a args <<<"$cmd"
     out=$(loop control release "${args[@]}" 2>&1); [ $? = 2 ] && [ "$(cat "$ST/control.json")" = "$was" ] \

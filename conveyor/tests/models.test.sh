@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/models.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -37,7 +38,7 @@ t_claudereview() {
     # shellcheck disable=SC2086
     out=$(ctl $bad); [ $? = 2 ] && [ "$(cat "$ST/control.json")" = "$was" ] || fail "control $bad was not refused with nothing changed: $out"
   done
-  [ "$(ctl reviewer claude claude-opus-5-5 max | jq -c .reviewer)" = '{"cli":"claude","model":"claude-opus-5-5","effort":"max"}' ] || fail "a Claude reviewer was not accepted"
+  [ "$(ctlrec reviewer claude claude-opus-5-5 max | jq -cS .reviewer)" = '{"cli":"claude","effort":"max","model":"claude-opus-5-5"}' ] || fail "a Claude reviewer was not accepted"
   [ "$(rv | jq -c '.[1]')" = '["low","medium","high","xhigh","max"]' ] || fail "a Claude reviewer's efforts are not Claude's: $(rv)"
   [ "$(loop health | jq -c '[.models.codex, .efforts.codex]')" = '["claude-opus-5-5","max"]' ] || fail "health does not name the Claude reviewer: $(loop health)"
   claude_stub
@@ -97,7 +98,7 @@ claude_reviewer() { # <issues json>
   setup "$1"
   echo 'AGENTS-RULES-MARK' > "$R/AGENTS.md"; git -C "$R" add AGENTS.md; git -C "$R" commit -qm agents
   tune --slurpfile real "$SRC/lib/test-pack.json" '.models.allowed = $real[0].models.allowed | .models.allowed.claude += ["m"]'; seatset reviewer gpt-6.1-sol
-  [ "$(loop control reviewer claude claude-opus-5-5 max 2>&1 | jq -c .reviewer)" = '{"cli":"claude","model":"claude-opus-5-5","effort":"max"}' ] || fail "a Claude reviewer was not accepted"
+  [ "$(ctlrec reviewer claude claude-opus-5-5 max 2>&1 | jq -cS .reviewer)" = '{"cli":"claude","effort":"max","model":"claude-opus-5-5"}' ] || fail "a Claude reviewer was not accepted"
   claude_stub
 }
 t_claudefail() {
@@ -206,7 +207,7 @@ step 0.5 '{"input":20,"output":7,"reasoning":0,"cache":{"read":500,"write":0}}'
 EOF
   chmod +x "$STUB/opencode"; printf '#!/usr/bin/env bash\n[ "${1:-}" != debug ] || exit 1\ntouch "$STUB/codex-ran"; exit 1\n' > "$STUB/codex"
   # The model it lists is taken, as OpenCode names it (one it does not list is taken too: clis.test.sh, t_clisseat).
-  [ "$(ctl reviewer opencode prov/vendor/m-1 high | jq -c .reviewer)" = '{"cli":"opencode","model":"prov/vendor/m-1","effort":"high"}' ] || fail "an OpenCode reviewer was not accepted"
+  [ "$(ctlrec reviewer opencode prov/vendor/m-1 high | jq -cS .reviewer)" = '{"cli":"opencode","effort":"high","model":"prov/vendor/m-1"}' ] || fail "an OpenCode reviewer was not accepted"
 }
 t_opencodereview() {
   opencode_reviewer

@@ -6,6 +6,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 
 # Bugs: a relative account folder is read by the guard under the engine's folder but by the session under the card's
 # worktree (the session changes into it first), so the guard watches another account than the cards run on; a project
@@ -28,8 +29,8 @@ t_acctpaths() {
   acctpathsetup
   # An account the host file names default is chosen by its name like any other, for builds and for reviews: no word
   # stands for "none" (that is no name), so it is never written as none and run on ~/.claude instead.
-  [ "$(loop control account default 2>&1 | jq -r .account)" = default ] && [ "$(loop control review-account default 2>&1 | jq -r .reviewAccount)" = default ] \
-    && [ "$(loop control account 2>/dev/null | jq -c .account)" = null ] && [ "$(loop control review-account 2>/dev/null | jq -c '[.account, .reviewAccount]')" = '[null,null]' ] \
+  [ "$(ctlrec account default 2>&1 | jq -r .account)" = default ] && [ "$(ctlrec review-account default 2>&1 | jq -r .reviewAccount)" = default ] \
+    && [ "$(ctlrec account 2>/dev/null | jq -c .account)" = null ] && [ "$(ctlrec review-account 2>/dev/null | jq -c '[.account, .reviewAccount]')" = '[null,null]' ] \
     || fail "a listed account named default was not chosen by its name, or no name did not clear it: $(cat "$ST/control.json")"
   # The default login: the session runs with no CLAUDE_CONFIG_DIR (Claude's own ~/.claude), the guard reads ~/.claude.
   loop run --only 5 >/dev/null 2>&1

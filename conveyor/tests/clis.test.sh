@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -85,10 +86,10 @@ t_clisseat() {
   export PATH; PATH=$(on claude codex opencode)
   echo "$GO" > "$STUB/review.1"
   # gpt-b is Codex's name and in none of the pack's lists: set to Claude, Claude runs it.
-  [ "$(loop control model claude gpt-b high | jq -c .model)" = '{"cli":"claude","model":"gpt-b","effort":"high"}' ] \
-    && [ "$(loop control reviewer codex gpt-a low | jq -c .reviewer)" = '{"cli":"codex","model":"gpt-a","effort":"low"}' ] || fail "the seats were not set to the CLI and model named"
+  [ "$(ctlrec model claude gpt-b high | jq -cS .model)" = '{"cli":"claude","effort":"high","model":"gpt-b"}' ] \
+    && [ "$(ctlrec reviewer codex gpt-a low | jq -cS .reviewer)" = '{"cli":"codex","effort":"low","model":"gpt-a"}' ] || fail "the seats were not set to the CLI and model named"
   # A model Codex does not list (the Board's Other…) is taken and stored as typed (#441); before, it was refused.
-  [ "$(loop control judge codex some-unlisted-model | jq -c .judge)" = '{"cli":"codex","model":"some-unlisted-model","effort":null}' ] \
+  [ "$(ctlrec judge codex some-unlisted-model | jq -cS .judge)" = '{"cli":"codex","effort":null,"model":"some-unlisted-model"}' ] \
     && [ "$(jq -c .judge "$ST/control.json")" = '{"cli":"codex","model":"some-unlisted-model","effort":null}' ] \
     || fail "a judge model Codex does not list was refused or not stored: $(jq -c .judge "$ST/control.json" 2>&1)"
   loop run --only 7 >/dev/null 2>&1 || fail "run of #7 exited non-zero: $(st 'select(.issue == 7) | [.step, .reason] | join(" ")')"

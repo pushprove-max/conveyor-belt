@@ -31,6 +31,6 @@ for args in (['queue'], ['held'], ['collaborator', 'queue'], ['collaborator', 'h
 for args in (['collaborator'], ['collaborator', 'maybe'], ['outside', 'queue'], ['collaborator', 'queue', 'held'], ['collaborator', 'held;id']):
     check('refuses_start_%s' % '_'.join(args), not ok(args), args)
 cmd = ds.control_script('start', ['collaborator', 'queue'], '/m', '2026-11-28', '/r', 'u')
-check('runs_control_start_collaborator', cmd.endswith(' control start collaborator queue'), cmd)
+check('runs_control_start_collaborator', ' control start collaborator queue && ' in cmd and cmd.endswith('/conveyor.sh control'), cmd)
 print('dashboard-server-startcollab: %d passed' % passed)
 EOF

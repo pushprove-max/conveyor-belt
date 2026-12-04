@@ -7,6 +7,7 @@
 # shellcheck disable=SC2154 # p is set by drypicks() in deps.test.sh
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/deps.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/startrule.sh"
 
@@ -37,7 +38,7 @@ t_startheld() {
   # Held: #5 (opened before the switch, in its same second) stays queued; #6 (opened after) is held and never picked;
   # #7 (a follow-up) and #10 (released before it was first seen) are picked.
   t=$(date -u +%FT%TZ); add "$(issue 5 "$t" P2)"
-  [ "$(ctl start held | jq -c '[.start, .startHeld]')" = '["held",[{"from":5,"to":null}]]' ] && [ "$(loop health | jq -r .start)" = held ] || fail "start held: $(cat "$C")"
+  [ "$(ctlrec start held | jq -c '[.start, .startHeld]')" = '["held",[{"from":5,"to":null}]]' ] && [ "$(loop health | jq -r .start)" = held ] || fail "start held: $(cat "$C")"
   ctl release 10 >/dev/null
   add "$(issue 6 "$t" P0),$(issue 7 "$t" P2 conveyor-followup),$(issue 10 "$t" P2)"
   out=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
@@ -56,7 +57,7 @@ t_startqueue() {
   # Back to Queue, all in one second: #6 stays held; #12 (opened while it was Held, first seen after the switch) is
   # held; #13 (opened after) is picked.
   t=$(date -u +%FT%TZ); add "$(issue 12 "$t" P0)"
-  [ "$(ctl start queue | jq -c '[.start, .held, .startHeld]')" = '["queue",[6],[{"from":5,"to":12}]]' ] || fail "start queue: $(cat "$C")"
+  [ "$(ctlrec start queue | jq -c '[.start, .held, .startHeld]')" = '["queue",[6],[{"from":5,"to":12}]]' ] || fail "start queue: $(cat "$C")"
   add "$(issue 13 "$t" P2)"
   readopen; drypicks
   [ "$p" = "13 " ] && [ "$(jq -c '[.held, .startSeen]' "$C")" = '[[6,12],[6,10,12]]' ] || fail "after Queue again: $p $(cat "$C")"
@@ -78,7 +79,7 @@ t_startadopt() {
   [ "$(jq -c .filing "$C")" = 4 ] || fail "filing on did not mark the newest issue, #4: $(cat "$C")"
   add "$(issue 6 2000-01-01T00:00:00Z P2),$(issue 7 2000-01-01T00:00:00Z P2),$(issue 8 2000-01-01T00:00:00Z P2),$(issue 9 2000-01-01T00:00:00Z P2)"
   # The record saved, not only the one printed, holds all three filed and unreleased.
-  [ "$(ctl adopt 4 6 7 8 9 | jq -c '[.held, .startSeen]')" = '[[7,8],[6,7,8,9]]' ] && [ "$(jq -c '[.held, .startSeen]' "$C")" = '[[7,8],[6,7,8,9]]' ] \
+  [ "$(ctlrec adopt 4 6 7 8 9 | jq -c '[.held, .startSeen]')" = '[[7,8],[6,7,8,9]]' ] && [ "$(jq -c '[.held, .startSeen]' "$C")" = '[[7,8],[6,7,8,9]]' ] \
     || fail "adopt: $(cat "$C")"
   # Released after the hold, #7 stays released when the hook's hold is asked again.
   ctl release 7 >/dev/null; ctl adopt 7 8 >/dev/null; [ "$(jq -c .held "$C")" = '[8]' ] || fail "adopt after a release: $(cat "$C")"
@@ -97,7 +98,7 @@ t_startadoptold() {
   add "$(issue 10 2000-01-01T00:00:00Z P2)"; ctl start held >/dev/null; ctl filing on >/dev/null
   add "$(issue 11 2000-01-01T00:00:00Z P2)"
   [ "$(jq -c '[.startHeld, .filing]' "$C")" = '[[{"from":4,"to":5},{"from":10,"to":null}],10]' ] || fail "the spans and the filing mark: $(cat "$C")"
-  [ "$(ctl adopt 10 11 | jq -c .held)" = '[11]' ] || fail "adopt 10 11, #10 opened in the queue between the spans, did not hold #11 alone: $(cat "$C")"
+  [ "$(ctlrec adopt 10 11 | jq -c .held)" = '[11]' ] || fail "adopt 10 11, #10 opened in the queue between the spans, did not hold #11 alone: $(cat "$C")"
 }
 # Issue 453: under Queue, every new issue was picked, whoever opened it, so text from anyone with a GitHub account
 # reached a card session with write tools. Bug: an issue whose author is NONE or CONTRIBUTOR (someone outside the
@@ -125,7 +126,7 @@ t_startcollab() {
     # shellcheck disable=SC2086
     out=$(ctl $bad); [ $? = 2 ] && [ "$(ctl)" = "$b" ] || fail "control $bad was not refused with the record unchanged: $out $(ctl)"
   done
-  [ "$(ctl start collaborator queue | jq -c '[.start, .startCollaborator]')" = '["queue","queue"]' ] || fail "start collaborator queue: $(ctl)"
+  [ "$(ctlrec start collaborator queue | jq -c '[.start, .startCollaborator]')" = '["queue","queue"]' ] || fail "start collaborator queue: $(ctl)"
   add "$(out "$(issue 6 2000-01-01T00:00:00Z P2)" CONTRIBUTOR n6),$(out "$(issue 8 2000-01-01T00:00:00Z P2)" COLLABORATOR n8)"
   s=$(loop snapshot) || fail "snapshot exited non-zero"
   [ "$(jq -c '[.control.held, (.queue.order | map(.issue) | sort)]' <<<"$s")" = '[[6],[4,8]]' ] \

@@ -9,6 +9,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 # shellcheck disable=SC2034 # the closure tool reads this line; the cases here do not use SRC
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -161,7 +162,7 @@ t_testskipsaved() {
   loop control > /dev/null || fail "control (a read) failed before the pair was saved"
   jq -c '.rules.testskip = true | .rules.teststeponly = true' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json"
   out=$(loop control 2>&1) || fail "control (a read) of a saved testskip and teststeponly on was refused: $out"
-  out=$(loop control stop 2>&1) && [ "$(jq -r .mode <<<"$out")" = stop ] || fail "control stop with a saved testskip and teststeponly on was refused: $out"
+  out=$(ctlrec stop 2>&1) && [ "$(jq -r .mode <<<"$out")" = stop ] || fail "control stop with a saved testskip and teststeponly on was refused: $out"
   out=$(loop control rules teststep=solo 2>&1); [ $? = 2 ] || fail "control rules teststep=solo onto the saved pair was taken: $out"
   # Bug it catches too (review E8): an explicit testskip=on or teststeponly=on onto the saved pair stores the same
   # values, and was taken as no change to the test rules.
@@ -172,6 +173,6 @@ t_testskipsaved() {
   done
   [ "$(loop control | jq -c .)" = "$before" ] || fail "a refused control rules testskip=on or teststeponly=on changed the record: $(loop control | jq -c .)"
   out=$(loop control rules pushbatch=on 2>&1) || fail "control rules pushbatch=on (no test rule) with the saved pair was refused: $out"
-  out=$(loop control rules testskip=off 2>&1) && [ "$(jq -c '.rules | [.testskip, .teststeponly]' <<<"$out")" = '[false,true]' ] \
+  out=$(ctlrec rules testskip=off 2>&1) && [ "$(jq -c '.rules | [.testskip, .teststeponly]' <<<"$out")" = '[false,true]' ] \
     || fail "control rules testskip=off did not clear the saved pair: $out"
 }

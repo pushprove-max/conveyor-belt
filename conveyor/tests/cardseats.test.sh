@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 
 # The setup: the pack allows the builder m and m2 (Claude), the review x and x2 (Codex) and j and j2 (Claude), so the
 # project's seats are m, x and the judge j, each at medium. A Claude call with the review's read-only tools is the
@@ -152,10 +153,10 @@ t_cardseatset() {
   out=$(loop control card 7 judge m 2>&1); [ $? = 2 ] && [[ $out == *"it allows x, x2, j, j2"* ]] || fail "a judge model outside models.allowed was not refused: $out"
   out=$(loop control card 7 reviewer x2 max 2>&1); [ $? = 2 ] && [[ $out == *"codex takes no effort max"* ]] || fail "an effort Codex does not take was not refused: $out"
   [ "$(cksum < "$ST/control.json")" = "$before" ] || fail "a refused seat changed the record: $(cat "$ST/control.json")"
-  [ "$(loop control card 7 builder m2 | jq -c '.cards["7"]')" = '{"builder":{"model":"m2"}}' ] \
-    && [ "$(loop control card 7 judge j2 high | jq -c '.cards["7"]')" = '{"builder":{"model":"m2"},"judge":{"model":"j2","effort":"high"}}' ] \
-    && [ "$(loop control card 7 builder clear | jq -c '.cards["7"]')" = '{"judge":{"model":"j2","effort":"high"}}' ] \
-    && [ "$(loop control card 7 clear | jq -c .cards)" = '{}' ] || fail "control card did not set and clear #7's seats: $(cat "$ST/control.json")"
+  [ "$(ctlrec card 7 builder m2 | jq -c '.cards["7"]')" = '{"builder":{"model":"m2"}}' ] \
+    && [ "$(ctlrec card 7 judge j2 high | jq -c '.cards["7"]')" = '{"builder":{"model":"m2"},"judge":{"model":"j2","effort":"high"}}' ] \
+    && [ "$(ctlrec card 7 builder clear | jq -c '.cards["7"]')" = '{"judge":{"model":"j2","effort":"high"}}' ] \
+    && [ "$(ctlrec card 7 clear | jq -c .cards)" = '{}' ] || fail "control card did not set and clear #7's seats: $(cat "$ST/control.json")"
 }
 
 # Bug: Pick for me changed the issue's seats with nobody's apply, gave no reason for a choice, or offered a model the
@@ -514,7 +515,7 @@ t_cardseatfresh() {
   seatsetup "[$(issue 7 2026-01-01)]"
   jq -cn '{at: (now | floor), clis: {codex: ["x", "x2"]}, px: false}' > "$ST/clis.json"
   export CODEX_HOME=$T/$CASE/codex; mkdir -p "$CODEX_HOME" && echo '{"models":[{"slug":"gpt-new","visibility":"list"}]}' > "$CODEX_HOME/models_cache.json"
-  out=$(loop control card 7 reviewer gpt-new 2>&1) && [ "$(jq -c '.cards["7"]' <<<"$out")" = '{"reviewer":{"model":"gpt-new"}}' ] \
+  out=$(ctlrec card 7 reviewer gpt-new 2>&1) && [ "$(jq -c '.cards["7"]' <<<"$out")" = '{"reviewer":{"model":"gpt-new"}}' ] \
     || fail "control card 7 reviewer gpt-new, with Codex listing gpt-new and the saved report not, was refused: $out"
   # Bug (E13): a builder seat waited for the Codex refresh too, though the builder's Codex list (codex-builder) is not
   # the one it refreshes. The saved report is left as it was.

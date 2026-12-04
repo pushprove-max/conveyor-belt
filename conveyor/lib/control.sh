@@ -1513,12 +1513,15 @@ setupkept() { # <c>
   [ -z "$k" ] || { echo "$k is already set; the setup does not change it" >&2; return 1; }
 }
 # Under the lock: one change to the control record, written whole beside it and moved into place, so a reader finds
-# the old record or the new one. Prints the record as it now stands. A bad action or argument changes nothing: exit 2.
+# the old record or the new one. With no action, prints the record as it now stands; an action prints one line,
+# `conveyor: control <action> <arguments>: saved`. A bad action or argument changes nothing: exit 2.
 control() { # [action [arguments]]
-  local c a=${1:-} f=. new x o ag es bx sz by top=0 p='' open='' hc='' ma='' lw=() rl=()
+  local c a=${1:-} f=. new x o ag es bx sz by said top=0 p='' open='' hc='' ma='' lw=() rl=()
   c=$(ctl) || return 1
   setupkept "$c" || return 1
   [ $# = 0 ] || shift
+  # An action's one line on success, its arguments as given (some branches below change $@).
+  said="conveyor: control $a${*:+ $*}: saved"
   bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
@@ -1626,7 +1629,7 @@ control() { # [action [arguments]]
     hold) [ $# != 0 ] && nums "$@" || { bad; return; }
       if [ "${CONVEYOR_HOLDBY:-}" != split ]; then x=$(splitholds "$c" "$@") || return 1
         [ -z "$x" ] || { x=" $(cut -f1 <<<"$x" | tr '\n' ' ')"; for o in "$@"; do [[ $x == *" $o "* ]] || rl+=("$o"); done
-          [ ${#rl[@]} != 0 ] || { printf '%s\n' "$c"; return 0; }; set -- "${rl[@]}"; }
+          [ ${#rl[@]} != 0 ] || { printf '%s\n' "$said"; return 0; }; set -- "${rl[@]}"; }
       fi; f='.held = (.held + ($v | map(tonumber)) | unique)'
       [[ ${CONVEYOR_HOLDBY:-} =~ ^(split|ask)$ ]] || f+=' | .released |= with_entries(select(.key | IN($v[]) | not))' ;;
     # adopt: the filing hooks' hold (foreman/foreman.sh filed) of the issues named: each one opened in a span of
@@ -1677,7 +1680,7 @@ control() { # [action [arguments]]
     # release --plain (the Board's Order first: bulk(), parts/rules-produce.js): of the issues named, only those the
     # record read here, under the lock, holds with no changed in released (held again after an edit, edited() in
     # lib/pick.sh) are released; the others stay as they are, with no line. The Board picks them from a record it read
-    # before, and a hold set again after an edit since then must stay. With none left, the record is printed unchanged.
+    # before, and a hold set again after an edit since then must stay. With none left, the record is not changed.
     # now <issue> (the owner's): the issue goes in the record's now list, which the loop's next pick takes first, beyond
     # the cap when no slot is free (turnpick(), lib/run.sh), and it is released as release releases it (below, with its
     # date and its log line), and the loop is woken. A refusal (nowrefuse()) changes nothing.
@@ -1697,7 +1700,7 @@ control() { # [action [arguments]]
       [ "${1:-}" != --plain ] || { shift; [ $# != 0 ] && nums "$@" || { bad; return; }
         x=$(jq -r '.held as $h | (.released // {}) as $r | [$ARGS.positional[] | select((tonumber | IN($h[]))
           and (($r[.] | type) != "object" or $r[.].changed == null))] | join(" ")' --args "$@" <<<"$c") || return 1
-        read -r -a rl <<<"$x"; [ ${#rl[@]} != 0 ] || { printf '%s\n' "$c"; return 0; }; set -- "${rl[@]}"; }
+        read -r -a rl <<<"$x"; [ ${#rl[@]} != 0 ] || { printf '%s\n' "$said"; return 0; }; set -- "${rl[@]}"; }
       [ $# != 0 ] && nums "$@" || { bad; return; }
       # The owner's release (no CONVEYOR_RELEASEBY) of an umbrella a split holds is refused (splitrefuse()), whatever
       # the Board showed when Queue was pressed: the umbrella is never queued; its slices are.
@@ -1941,7 +1944,9 @@ control() { # [action [arguments]]
   case $a in hold | release | now | order | resume | adopt | start) wakeloop ;; esac
   # A resume puts back the cards a sign-in failure blocked, once each (signinback()).
   [ "$a" != resume ] || signinback
-  printf '%s\n' "$new"
+  # With no action, the record as it now stands; an action prints its one line: a caller that needs the record reads
+  # it with `control` after the action (a whole record of hundreds of held issues filled the Foreman's context).
+  if [ -z "$a" ]; then printf '%s\n' "$new"; else printf '%s\n' "$said"; fi
 }
 # control()'s write of an action it makes with jq (not CTLPY): the change f of the record c as read, checked for its
 # test rules, the span and issues of open added, and written (ctlput(), its dropped holds logged as <by>'s). Prints the

@@ -48,7 +48,9 @@ lanes = [list(ds.LANE_KINDS)] * 100
 body = ds.json.dumps({'action': 'lanes', 'args': ['edit', ds.json.dumps(lanes, separators=(',', ':'))], 'repo': 'project'}, separators=(',', ':'))
 check('the largest edit fits the control body limit (%d bytes)' % len(body), len(body.encode()) <= ds.MAX_CONTROL_BODY and ok(ds.json.loads(body)['args']), len(body))
 cmd = ds.control_script('lanes', ['edit', '[["issue"],null]'], '/m', '2026-11-20', '/r', 'u')
-check('runs control lanes edit, quoted', cmd.endswith(""" control lanes edit '[["issue"],null]'"""), cmd)
+# The action c runs, then `control`: the action prints one line, and the page reads the record from the last.
+ran = lambda cmd, c: (c + ' && ') in cmd and cmd.endswith('/conveyor.sh control')
+check('runs control lanes edit, quoted', ran(cmd, """ control lanes edit '[["issue"],null]'"""), cmd)
 # Bug: the Undo of an edit, `lanes edit <list> from <the lanes held>`, was refused here, so it could not reach the host's
 # check under the lock (t_laneseditfrom).
 for args in (['edit', '[[],null]', 'from', '[["issue"],[],["test"]]'], ['edit', '[null]', 'from', '[]']):
@@ -57,9 +59,9 @@ for args in (['edit', '[[]]', 'from'], ['edit', '[[]]', 'to', '[[]]'], ['edit', 
              ['edit', '[]', 'from', '[[]]'], ['edit', '[[]]', 'from', '[[]]; id'], ['edit', '[[]]', 'from', '[[]]', '[[]]']):
     check('refuses %s' % ' '.join(args), not ok(args), args)
 cmd = ds.control_script('lanes', ['edit', '[[],null]', 'from', '[["test"]]'], '/m', '2026-11-20', '/r', 'u')
-check('runs control lanes edit from, quoted', cmd.endswith(""" control lanes edit '[[],null]' from '[["test"]]'"""), cmd)
+check('runs control lanes edit from, quoted', ran(cmd, """ control lanes edit '[[],null]' from '[["test"]]'"""), cmd)
 cmd = ds.control_script('lanes', ['[[],["test","red"]]'], '/m', '2026-11-20', '/r', 'u')
-check('runs control lanes, quoted', cmd.endswith(""" control lanes '[[],["test","red"]]'"""), cmd)
+check('runs control lanes, quoted', ran(cmd, """ control lanes '[[],["test","red"]]'"""), cmd)
 # Bug: the Rules tab's Undo of a Lanes change overwrote lanes saved since; it now sends `<lanes> from <the lanes its
 # change left>` (t_lanesfrom), so the server takes that shape, both lists checked, and no other third word.
 for args in (['[[],[],["test"]]', 'from', '[["issue"],[],["test"]]'], ['[]', 'from', '[]']):
@@ -68,7 +70,7 @@ for args in (['[[]]', 'from'], ['[[]]', 'to', '[[]]'], ['[[]]', 'from', '[["nope
              ['[[]]', 'from', '[[]]; id']):
     check('refuses %s' % ' '.join(args), not ok(args), args)
 cmd = ds.control_script('lanes', ['[[]]', 'from', '[["test"]]'], '/m', '2026-11-20', '/r', 'u')
-check('runs control lanes from, quoted', cmd.endswith(""" control lanes '[[]]' from '[["test"]]'"""), cmd)
+check('runs control lanes from, quoted', ran(cmd, """ control lanes '[[]]' from '[["test"]]'"""), cmd)
 # Bug: the setup's Next sends `cap off keep`, so the host refuses a cap that cuts a lane given kinds after the Board's
 # snapshot (t_capkeep); a server that refused keep left Next unable to save the default of Cards at once.
 cap = lambda args: ds.control_ok({'action': 'cap', 'args': args, 'repo': 'project'})
@@ -77,6 +79,6 @@ for args in (['off'], ['8'], ['off', 'keep'], ['100', 'keep']):
 for args in ([], ['keep'], ['keep', 'off'], ['off', 'kept'], ['off', 'keep', 'keep'], ['0', 'keep'], ['off', 'keep; id']):
     check('cap refuses %s' % ' '.join(args), not cap(args), args)
 cmd = ds.control_script('cap', ['off', 'keep'], '/m', '2026-11-20', '/r', 'u')
-check('runs control cap off keep', cmd.endswith(' control cap off keep'), cmd)
+check('runs control cap off keep', ran(cmd, ' control cap off keep'), cmd)
 print('dashboard-server-lanes: %d passed' % passed)
 EOF

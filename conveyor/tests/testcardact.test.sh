@@ -55,7 +55,11 @@ t_tcshut() {
 # card ids before it left as they were.
 t_tcmix() {
   tkcards; local out nosuch=c20260101T000000-x-0
-  out=$(loop control hold 7 "$TKF" 2>&1) || fail "control hold 7 $TKF failed: $out"
+  # Also caught: a mixed hold printed the card's line and then a saved line with no card id. Its stdout is one line,
+  # naming the whole list, compared byte for byte from a file ($(...) drops trailing newlines).
+  loop control hold 7 "$TKF" > "$T/$CASE/mix.out" || fail "control hold 7 $TKF failed: $(cat "$T/$CASE/mix.out")"
+  cmp -s "$T/$CASE/mix.out" <(printf '%s\n' "conveyor: control hold 7 $TKF: saved") \
+    || fail "control hold 7 $TKF did not print only its one line: $(cat -A "$T/$CASE/mix.out")"
   [ "$(loop control | jq -c .held)" = '[7]' ] && [ "$(tkheld)" = '[["f.test.sh",true],["g.test.sh",false]]' ] \
     || fail "control hold 7 $TKF did not hold issue 7 and the card: $(loop control | jq -c .held) $(tkheld)"
   if out=$(loop control hold "$TKG" 8 "$nosuch" 2>&1); then fail "control hold $TKG 8 $nosuch, with a card id that is on no record, was accepted: $out"; fi

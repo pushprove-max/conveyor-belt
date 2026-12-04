@@ -297,20 +297,20 @@ class Parity(Base):
     def test_each_core_action_is_byte_for_byte_the_jq(self):
         """Bug caught: pylib.control's hold, release, now, order, unpin, cap, guard, mode or rules change, or its
         refusal, differs from what lib/control.sh's control() gave with its own jq (the values below are its own,
-        each the sha() of the action's exit, the record it prints, control.json's bytes and the log of dropped
+        each the sha() of the action's exit, the one line it prints, control.json's bytes and the log of dropped
         holds), each action on the record the actions before it left."""
         self.put(RECORD)
-        actions = [("hold 8 4 5", "82c0028003c2c474"), ("release 5 3", "e62432072c71ddaa"),
-                   ("CONVEYOR_RELEASEBY=retry release 4", "beda4424954cd2e1"), ("CONVEYOR_UNLABELED=1 release 9", "de03b0d2fc54c6fb"),
-                   ("now 7", "69d6ed6020289f8a"), ("order 9 c20260101T000000-p-9 9", "2abfa6ee4b00a9f4"),
-                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "733c83cc836e0bd4"), ("unpin 4 8", "141982d4f1ee05d1"),
-                   ("cap 2 keep", "10c14ee3ed7bc2e6"), ("cap 2", "9188a5692e8bdfca"), ("cap off", "55c2a977ee4eb6a1"),
-                   ("guard 40", "69a0000f06aa2414"), ("guard off", "cc09486adcf814a4"), ("pause", "6cd99ebacaa64b22"),
-                   ("stop", "b43b7b65e33c909b"), ("resume", "9a190393e5638d6e"),
-                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "3cadeab77d92270a"),
-                   ("rules pick=shadow teststeponly=on", "b06d906e3780deb4"), ("rules teststeponly=on testskip=on", "375a6bf0a871ccd0"),
-                   ("rules teststep=solo", "375a6bf0a871ccd0"), ("rules teststeponly=off", "42771f5d6b731525"),
-                   ("CTLSYNC=1 hold 6", "913a669488005e0d"), ("order --was '[\"1\"]' 4", "8315ad50ff018ee9"), ("cap 0", "8315ad50ff018ee9"),
+        actions = [("hold 8 4 5", "f50fccd9fd255b36"), ("release 5 3", "9fb7f4d93a96ac06"),
+                   ("CONVEYOR_RELEASEBY=retry release 4", "f08e17559a426972"), ("CONVEYOR_UNLABELED=1 release 9", "6cd125ffeeb02d8a"),
+                   ("now 7", "aafd601e77c19f8e"), ("order 9 c20260101T000000-p-9 9", "a617cb71bf97b963"),
+                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "a097cdab2aa320e1"), ("unpin 4 8", "48f6c12d80c1f7e9"),
+                   ("cap 2 keep", "10c14ee3ed7bc2e6"), ("cap 2", "d270db21969179b6"), ("cap off", "2de36b8a67b5dde6"),
+                   ("guard 40", "244424081faabc41"), ("guard off", "bc378d16de067e5c"), ("pause", "6bada527412a631d"),
+                   ("stop", "ac9ff51007e55d87"), ("resume", "4b014877192bb276"),
+                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "5175c90cf6bc677d"),
+                   ("rules pick=shadow teststeponly=on", "77f2e3d4aefb6f96"), ("rules teststeponly=on testskip=on", "375a6bf0a871ccd0"),
+                   ("rules teststep=solo", "375a6bf0a871ccd0"), ("rules teststeponly=off", "dbf7003566737d5d"),
+                   ("CTLSYNC=1 hold 6", "d98958b38064634a"), ("order --was '[\"1\"]' 4", "8315ad50ff018ee9"), ("cap 0", "8315ad50ff018ee9"),
                    ("hold 0", "8315ad50ff018ee9"), ("rules P4=on", "8315ad50ff018ee9"), ("order x", "8315ad50ff018ee9")]
         # The refusals (exit 2).
         refused = {"cap 2 keep", "rules teststeponly=on testskip=on", "rules teststep=solo", "order --was '[\"1\"]' 4",
@@ -329,8 +329,8 @@ class Parity(Base):
         and the log of dropped holds."""
         self.put('{"guard": 50.0, "cap": 6.0, "held": [5.0, 3], "order": [5.0], "nowAsked": 2.0, "startSeen": [-0],'
                  ' "newer": {"n": [5e1, 100e-2, 0.1]}}')
-        actions = [("pause", "93d5a3fe598a9b17"), ("hold 5 4", "8bcd4591ebd476fd"), ("order --was '[\"5.0\"]' 5 9", "2ba8607e32b7a10a"),
-                   ("release 5", "43d8785fae62d6fd"), ("now 7", "ddfd76555b953f15")]
+        actions = [("pause", "39b40c642fa43ce1"), ("hold 5 4", "bc605aa1c3188f72"), ("order --was '[\"5.0\"]' 5 9", "2a55b857bfa11a66"),
+                   ("release 5", "65ce74c55dd93918"), ("now 7", "121f70a3e56b6b51")]
         self.assertEqual(self.run_actions(actions), [(x, "0", h) for x, h in actions])
         self.assertIn(b'"cap":6.0,"guard":50.0,"held":[3,4],"order":[5,9],"now":[7]', self.file())
 

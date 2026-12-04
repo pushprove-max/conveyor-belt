@@ -2,7 +2,9 @@
 
 ## Control
 
-`conveyor.sh control [<action>]` changes the control record; with no action it prints the record. A new project starts
+`conveyor.sh control [<action>]` changes the control record; with no action it prints the record. When an action
+succeeds, it prints one line, `conveyor: control <action> <arguments>: saved`, and exits 0. To see the record after
+the change, run `conveyor.sh control`. A refused action prints nothing on stdout: its error is on stderr. A new project starts
 on the values in `conveyor/lib/control-defaults.json`; a record keeps each value it sets.
 
 `conveyor.sh control cap <1-100|off>` sets the card cap: the most cards on the belt at once (Cards at once on the Rules
