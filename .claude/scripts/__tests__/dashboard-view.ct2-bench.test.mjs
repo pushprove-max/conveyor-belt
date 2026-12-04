@@ -382,7 +382,9 @@ test('Live Run, a new event redraws the Events tail: Wrap then wraps the lines i
 // Bug it catches: with no view the task was opened from (the Task page opened at once, as a reload or a link does),
 // Back had no view to name; the mockup's is the Scoreboard.
 test('Task opened with no view before it: Back to Scoreboard opens the Scoreboard', async () => {
-  const w = await at(BH.study(), 'task');
+  // Opened at its address, as a link does: a load at ?tab=bench and a click on the ribbon's Task has the Scoreboard before it.
+  const { w } = await opened(BH.study(), '?tab=bench&view=task');
+  assert.deepEqual([shown(w), w.history.length], ['task', 1], 'the Task page is the first page drawn');
   const back = act(bp(w), 'task-back');
   assert.equal(back.textContent, '← Back to Scoreboard');
   back.click();
@@ -562,8 +564,13 @@ test('Compare: a later run that adds a flipped task under keys already read asks
   // Bug it guards: the failed ask marked the new task as asked, and the answer read before had every reading, so a picker
   // that came back to the pair asked for nothing and the task stayed "not kept".
   w.reply = answer([]);
-  b.value = 'arm:solo'; b.dispatchEvent(new w.Event('change'));
+  // The picker on the page now: the redraw above replaced b, whose handler still runs, so a change to b would pass with
+  // the visible picker broken.
+  const solo = act(bp(w), 'cmp-b');
+  assert.notEqual(solo, b, 'the switch to Scoreboard and back drew a new picker');
+  solo.value = 'arm:solo'; solo.dispatchEvent(new w.Event('change'));
   await settle(); await settle();
+  assert.deepEqual([act(bp(w), 'cmp-b').value, query(w).get('cmpb')], ['arm:solo', 'arm:solo'], 'the visible picker moved Compare to Claude alone');
   diffs();
   w.reply = answer([BH.TASKS[35], BH.TASKS[36], NEW, NEW2]);
   const b2 = act(bp(w), 'cmp-b'); b2.value = 'arm:conveyor-codex-claude'; b2.dispatchEvent(new w.Event('change'));
