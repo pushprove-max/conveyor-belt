@@ -161,7 +161,8 @@ P=$(snap '{"needsYou": {"waiting": [{"card": "c1-12", "issue": 12, "title": "But
     "order": [{"issue": 20, "title": "Next up", "priority": "P1", "followup": true, "retried": false}], "holding": [{"issue": 30, "title": "Held one"}],
     "skipped": [{"issue": 31, "title": "Infra one", "rule": "area:infra"}],
     "waiting": [{"issue": 32, "title": "Second half", "priority": "P2", "followup": false, "retried": false, "created": "2026-11-01T00:00:00Z", "waitsFor": [20]}],
-    "cards": [{"card": "c20261102T000001-sample-0", "kind": "Docs sweep"}]},
+    "cards": [{"card": "c20261102T000001-sample-0", "kind": "Docs sweep"}],
+    "laneBusy": [{"kind": "followup", "count": 1, "cards": ["c20261102T000002-sample-0"], "lanes": [1, 2]}]},
   "control": {"mode": "pause", "cap": null, "guard": 90, "held": [30], "order": [], "rules": {"P0": true, "P1": true, "P2": true, "followups": true, "never": ["area:infra"], "healsdays": 30}, "model": null, "reviewer": null, "judgeOn": true, "suiteMachine": {"kind": "ssh", "target": "dev@192.0.2.7", "dir": "~/suite"}},
   "modelSettings": {"builder": {"model": "claude-x", "effort": "medium", "modelFrom": "seed", "effortFrom": "seed", "choices": ["claude-x"], "efforts": ["low"]},
     "judge": {"model": "claude-j", "effort": "high", "modelFrom": "seed", "effortFrom": "seed", "choices": ["claude-j"], "efforts": ["high"], "default": "claude-j"}},
@@ -190,12 +191,15 @@ P=$(snap '{"needsYou": {"waiting": [{"card": "c1-12", "issue": 12, "title": "But
     {"id": "d0000000000dd", "time": "'"$TODAY_ISO"'T08:50:00Z", "card": "c3-801", "issue": 801, "finding": "[P3] d.txt:4 a word", "by": "judge", "why": "taste", "repo": "sample", "dismissed": {"time": "'"$TODAY_ISO"'T09:00:00Z", "by": "Board user owner"}}],
   "selfheals": {"entries": [{"id": "h0123456789ab", "time": "'"$TODAY_ISO"'T08:30:00Z", "card": "c3-801", "issue": 801, "repo": "sample", "area": "area:engine",
     "finding": "[P2] a.sh:3 a slow poll", "why": "the next turn picks it up", "effect": "self-heals", "heal": "again", "from": "review", "seen": "'"$TODAY_ISO"'T08:45:00Z", "sightings": 2,
-    "expired": {"time": "2026-11-02T00:00:00Z", "why": "harm", "filed": 812}}],
+    "expired": {"time": "2026-11-02T00:00:00Z", "why": "harm", "filed": 812},
+    "check": {"run": "a1b2c3d4e5f6", "time": "2026-11-04T00:00:00Z", "sha": "abcdef0", "verdict": "open", "why": "still at a.sh:3", "by": "haiku"}}],
+    "check": {"id": "a1b2c3d4e5f6", "repo": "sample", "sha": "abcdef0", "state": "done", "usd": 0.5, "counts": {"fixedDropped": 1, "fixedUnchanged": 0, "open": 1, "unsure": 0}},
     "dropped": [{"id": "h0000000000dd", "time": "2026-10-01T00:00:00Z", "card": "c3-700", "issue": 700, "repo": "sample", "area": "area:engine",
       "finding": "[P2] a.sh:9 an old wait", "why": "a longer wait", "effect": "self-heals", "from": "review", "dropped": {"time": "2026-11-01T00:00:00Z", "why": "expired"}},
       {"id": "h0000000000de", "time": "2026-10-02T00:00:00Z", "card": "c3-701", "issue": 701, "repo": "sample", "area": "area:engine",
       "finding": "[P2] a.sh:12 a lost lock", "why": "a retry", "effect": "self-heals", "from": "review", "dropped": {"time": "2026-11-03T00:00:00Z", "why": "drop"},
-      "expired": {"time": "2026-11-02T00:00:00Z", "why": "harm", "filed": 813, "ended": false}}],
+      "expired": {"time": "2026-11-02T00:00:00Z", "why": "harm", "filed": 813, "ended": false},
+      "check": {"run": "a1b2c3d4e5f6", "time": "2026-11-04T00:00:00Z", "why": "a.sh:12 holds the lock"}}],
     "areas": [{"area": "area:engine", "count": 1}], "sorted": {"time": "'"$TODAY_ISO"'T07:00:00Z", "ended": "'"$TODAY_ISO"'T07:01:00Z", "items": 2, "moved": 1},
     "docs": {"entries": [{"id": "d0123456789ab", "time": "'"$TODAY_ISO"'T08:40:00Z", "card": "c3-801", "issue": 801, "repo": "sample", "area": "area:board",
       "finding": "[P3] docs/board.md:9 omits the docs list", "why": "the page omits it", "effect": "docs drift", "heal": "docs", "from": "review"}], "areas": [{"area": "area:board", "count": 1}]}},
@@ -340,6 +344,11 @@ q '.panels.declined.data.heals | map(.dropped | map([.id, .url, .finding, .dropp
 # whose card is still open (harmsOf(), parts/heals-page.js, reads dropped and expired).
 q '.panels.declined.data.heals | map(.dropped | map([.id, .expired])) == [[["h0000000000dd", null], ["h0000000000de", {time: "2026-11-02T00:00:00Z", why: "harm", filed: 813, ended: false}]]]' \
   "a dropped entry keeps its earlier move up to harm (expired), with whether its card ended"
+# Bug (a review of issue 2741): the panel left out the record of the last `heals check` and each entry's check, so the
+# Self-heals tab never showed Stop check, the steps, the results or the marks, and its estimate ignored the last run.
+q '.panels.declined.data.heals | map([.check.id, .check.state, .check.counts.fixedDropped, (.entries | map(.check.verdict)), (.dropped | map(.check.why))])
+  == [["a1b2c3d4e5f6", "done", 1, ["open"], [null, "a.sh:12 holds the lock"]]]' \
+  "the self-heals list with the record of its last check, and the check of each entry on the list and dropped"
 # Issue 1563: the docs list of a record reaches the Declined part beside its self-heals list, so the Board shows it
 # and files an area's docs sweep card on the right record. Bug it catches: the docs list left out of the panel's data.
 q '.panels.declined.data.heals | map(.docs | [.areas, (.entries | map([.id, .url, .area, .finding, .effect]))]) == [[[{area: "area:board", count: 1}],
@@ -405,6 +414,10 @@ q '[.panels.health.data.records[] | .fullTest] | (.[0].command == true and .[0].
 q '.panels.rules.data.cards == [{card: "c20261102T000001-sample-0", kind: "Docs sweep"}]' "the Rules part gives the snapshot's queue.cards"
 # The Held column of Held and queued issues draws the held ones of these cards: the Board's part gives them too.
 q '.panels.board.data.cards == [{card: "c20261102T000001-sample-0", kind: "Docs sweep"}]' "the Board part gives the snapshot's queue.cards"
+# Bug it catches: the Board part dropped the snapshot's queue.laneBusy, so the Queue could not tag the rows that wait
+# for busy lanes; a snapshot without it (widgetshop's) gives [], not null.
+q '.panels.board.data | .laneBusy == [{kind: "followup", count: 1, cards: ["c20261102T000002-sample-0"], lanes: [1, 2]}] and .others.widgetshop.laneBusy == []' \
+  "the Board part gives the snapshot's queue.laneBusy, [] without one"
 # The pack's Land as (#247): without it, the Rules tab shows Main for a project whose pack lands as a pull request.
 q '.panels.rules.data.packLandAs == "pr"' "the Rules part gives the pack's push.landAs"
 # Merge PR (#248): the pack's rule for the Rules tab, and the open pull request for the Control tab's Merge. Without
@@ -1172,7 +1185,7 @@ answer "$(snap '{"snapshotAt": "'"$NOWISO"'"}')" "$P_URL" 0 "$(snap '{"snapshotA
 json | jq -e --arg s "$old" '[.panels.board.data.others[] | ($s | fromdate) - (.readAt | fromdate) | . >= 3 and . <= 60] == [true]' >/dev/null \
   || fail "with the host 2 s ahead and snapshotAt $old in the other record's snapshot, its readAt is not that time less the host's lead: $(json | jq -c '[.panels.board.data.others[] | .readAt]')"
 # Bug it catches: the host's clock runs 60 s behind, so a snapshot made now is stamped 60 s ago. Health dated by the
-# host's raw snapshotAt (or the earlier of it and readAt, which passes the 2 s ahead check above) showed it Old a
+# host's raw snapshotAt (or the earlier of it and readAt, which meets the 2 s ahead check above) showed it Old a
 # minute early. Health's snapshotAt is readAt: snapshotAt plus the host's lag, within a few seconds of the read.
 echo -60 > "$T/ssh-ahead"; b0=$(date +%s) lag=$(ago 60)
 answer "$(snap '{"snapshotAt": "'"$lag"'"}')" "$P_URL" 0 "$(snap)" "$C_URL" 0; run

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """foreman.sh live: the live summary, at most a cap of bytes of whole lines, apart from "unavailable" lines, which
 always print. For each of the Foreman's records (common.mine) its Conveyor snapshot (one read of it: its time is on
-the first line; loop, state, in flight, blocked, waiting on the owner's yes, after a card or before its build, push),
-and the open decisions of each record's ledger (.claude/metrics/decisions.jsonl of common.ledger), newest first. A
-source that cannot be read is one "unavailable" line saying why: no stale or guessed value."""
+the first line; loop, state, in flight, blocked, waiting on the owner's yes, after a card or before its build, waits
+for a lane, push), and the open decisions of each record's ledger (.claude/metrics/decisions.jsonl of common.ledger),
+newest first. A source that cannot be read is one "unavailable" line saying why: no stale or guessed value."""
 import contextlib
 import io
 import os
@@ -49,6 +49,22 @@ def ref(c):
     return n if isinstance(n, str) else "#" + tostring(g(c, "issue"))
 
 
+def lanebusy(repo, q):
+    """A line for each item of the snapshot's queue.laneBusy (lanebusy(), snapshot/snapbelt.py): the kinds queued that
+    wait only because every lane that takes them holds a card. No line when the list is empty or missing (an older
+    engine), so a queue that does not start is read as a wait, not a fault."""
+    lb = q.get("laneBusy") if isinstance(q, dict) else None
+    out = []
+    for x in lb if isinstance(lb, list) else []:
+        if not isinstance(x, dict):
+            continue
+        ln = x.get("lanes") if isinstance(x.get("lanes"), list) else []
+        kd = tostring(x.get("kind"))
+        out.append(f"{repo} waits for a lane: {tostring(x.get('count'))} {kd} card(s); "
+                   f"{', '.join('Card ' + tostring(n) for n in ln)} take {kd} and are busy; lending is off")
+    return out
+
+
 def belt(repo, text):
     """The summary's lines of a record's snapshot (text, its JSON); JqError when it is not a snapshot."""
     try:
@@ -76,6 +92,7 @@ def belt(repo, text):
         out += [f"{repo} waiting on the owner's yes: {ref(c)} since {tostring(g(c, 'since'))}" for c in h["waiting"]]
         out += [f"{repo} waiting on the owner's yes before its build: #{tostring(g(c, 'issue'))} since "
                 f"{tostring(g(c, 'since'))}: {one(g(c, 'title'))}" for c in before]
+        out += lanebusy(repo, v.get("queue"))
         if truth(h.get("pushError")):
             out.append(f"{repo} push failing since {tostring(h.get('pushFailingSince'))}: {one(g(h['pushError'], 'reason'))}")
         else:

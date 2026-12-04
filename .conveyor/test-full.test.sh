@@ -94,7 +94,7 @@ got=$(sed -n 's/^-- ok //p' "$T/out" | sort | tr '\n' ' ')
 grep -qx 'TESTRUN files=3' "$T/out" && grep -qx 'TESTRUN cases=4' "$T/out" || no "the totals of a listed run are not of its files: $(grep TESTRUN "$T/out")"
 [ "$(sort "$R/ran" 2>&1 | tr '\n' ' ')" = "a env pass " ] || no "the suite with a list naming the engine's runner ran it: $(cat "$R/ran" 2>&1)"
 
-# Bug: the whole test on main runs each failed case alone 3 times through this suite (fulltest.sh fullalone()), which
+# Bug: the whole test on main runs each failed case alone one time through this suite (fulltest.sh fullalone()), which
 # read no CONVEYOR_TEST_RERUN list, so each run alone was the whole suite again. With `fail` lines it runs only those
 # files: of the engine's runner the cases named (of it or of an engine case file), of a node file the case named.
 # Every fixture file notes that it ran, so a run that also starts a passed file or a case file is seen.

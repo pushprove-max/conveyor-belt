@@ -465,3 +465,21 @@ t_shacceljqnolib() {
   [ "$out" = "rc=0 builtin,builtin,file,
 builtin,file," ] || fail "sourced with an empty libjq.so.1 first on LD_LIBRARY_PATH, load.sh did not load subreaper and stdb_rpc with no message and leave jq to PATH, here and in a child bash: $out"
 }
+
+# Bug caught (zygote.test.sh t_zygoteloop, red only in a full test run): a shell that comes with a build already loaded
+# (CONVEYOR_SH_ACCEL_SO) and a BASH_ENV that is not this loader (a relative path, or a card's copy of the engine that
+# is gone) sources load.sh, which enables the build but keeps that BASH_ENV: a bash it starts from another folder
+# loads no builtins, so fx_in's `bash -c "type -t stdb_rpc"` found none. The child must have them, and BASH_ENV must
+# be this loader's full path.
+t_shaccelinherit() {
+  shaccel_host || return 0
+  local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh out so env
+  so=$(shaccel_env XDG_CACHE_HOME=$T/shaccel-cache bash -c '. "$1"; echo "$CONVEYOR_SH_ACCEL_SO"' _ "$L") && [ -f "$so" ] \
+    || fail "load.sh did not build or name the builtins: $so"
+  for env in conveyor/tools/sh-accel/load.sh "$d/gone.code/conveyor/tools/sh-accel/load.sh"; do
+    out=$(shaccel_env BASH_ENV=$env CONVEYOR_SH_ACCEL_LOADER=$env CONVEYOR_SH_ACCEL_SO=$so XDG_CACHE_HOME=$d/none \
+      bash -c '. "$1"; cd / && bash -c "type -t stdb_rpc"; echo "rc=$? env=$BASH_ENV"' _ "$L" 2> /dev/null)
+    [ "$out" = "$(printf '%s\n' builtin "rc=0 env=$L")" ] \
+      || fail "BASH_ENV=$env CONVEYOR_SH_ACCEL_SO=$so, then load.sh sourced: a child bash in / did not load the builtins through $L: $out"
+  done
+}

@@ -188,8 +188,8 @@ for p in conveyor/conveyor.sh conveyor/commands/{run,state-dir}.sh conveyor/lib/
   conveyor/lib/{testcache,testfiles,testgit,testlines,testlist,testmap,testrules,testrun,testtmpfs,trust,views}.sh \
   conveyor/jq/{agyread,codexread,linkslive,metrics,opencoderead,ranlines,sessionread,tryfold}.jq \
   conveyor/schema/pack.schema.json conveyor/unit/unit.sh package.json \
-  conveyor/lib/{aliveshut,blockrun,decision,declinedadd,dwgone,dwopen,excerpts,fullside,fullstop,fullyield,gonewt,healsrejudge,judgerun,lean,mockup}.sh \
-  conveyor/lib/{mutate,pickplan,qsplit,setgone,skiptests,testcardact,testmaphand,tuningdocs,turns,waits,waittext,willcheck}.sh \
+  conveyor/lib/{aliveshut,alreadyfix,blockrun,decision,declinedadd,dwgone,dwopen,excerpts,filerun,fulllimit,fullside,fullstop,fullyield,gonewt,healsrejudge,judgerun,lean,mockup}.sh \
+  conveyor/lib/{mutate,outsidehold,pickplan,qsplit,setgone,skiptests,testcardact,testmaphand,tuningdocs,turns,waits,waittext,willcheck}.sh \
   conveyor/pylib/__init__.py conveyor/pylib/testsel/{__init__,__main__,readers,rerun,select}.py \
   conveyor/foreman/filing-cause.sh "$f" conveyor/pylib/fences.py \
   .conveyor/{engine-areas.json,project.json,test-links.json} \

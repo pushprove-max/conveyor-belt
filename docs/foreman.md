@@ -220,6 +220,9 @@ see only that project. It shows:
   A `dependency cannot land` line also wakes the Foreman. The models with no price are one line: first how to add
   them (on the Board, or with `conveyor.sh prices add` or `prices alias`), then as many names as fit, then
   `and <k> more (conveyor.sh prices missing lists them)` when some do not fit.
+- `<project> waits for a lane: <count> <kind> card(s); Card <n>, ... take <kind> and are busy; lending is off` for
+  each kind in the queue that cannot start because each lane that takes it has a card. The cards wait, they are not
+  stuck. They start when one of those lanes is free (`configuration.md`, Lanes).
 - `not yet reported: blocked #N (card <id>)` for each card blocked for two polls or more that the Foreman has not
   got in a wake. The next wake names it too. A card with no issue shows its name and its card ID, for example
   `not yet reported: blocked Review follow-up of #7 (card <id>)`.
@@ -459,6 +462,11 @@ unless `XDG_DATA_HOME` says otherwise). Its path does not change when the engine
 `foreman.sh` of the engine the project runs, the one its hooks run. The start writes it again when it is not there
 or not up to date. When the start cannot write it, the start's text begins with a `# WARNING:` line that says so: the
 start's `foreman.sh` command then may not run, or may run the command that is already there.
+
+The start also names the manual of the Conveyor version that the project runs: the full path of that version's
+folder, and in it `docs/foreman.md`, `docs/commands.md`, `docs/releases.md`, `conveyor/README.md` and the release
+notes, `docs/releases/<version>.md`. In another project, the folder is the install folder of that version. The Foreman reads
+the page for a question before it searches the code or its history.
 
 `foreman.sh` is Python: it runs `conveyor/pylib/foreman/main.py` with the same arguments, input, output and exit
 status. The other Foreman scripts in `conveyor/foreman/` (the watchers, the stop and filing checks, `note.sh` and

@@ -1236,7 +1236,7 @@ failure gets a verdict:
   line says so; main is no longer red. When they do not all pass (a case fails, or a run gives no result) and newer
   main-red fix cards hold each of its cases, it closes, and its `closed` line names those cards and gives the result
   on main. A newer card on the belt counts for each case it holds. A newer card that landed counts only for a case
-  that passes in each of its runs on main, and only while main is still the commit of those runs. A card whose build
+  that passes its one run on main, and only while main is still the commit of that run. A card whose build
   session makes no change, and that keeps a reviewed change from a rebuild after a landing conflict, does not close this way. Otherwise it is blocked, and the reason gives the result on main.
   A card blocked this way closes later, at a turn of the loop, when newer main-red fix cards on the belt hold each of
   its cases, so it leaves Needs you with no step from you. An
@@ -2395,9 +2395,9 @@ only when the branch has moved since its last run. With `test.mainAt` set in the
 the machine's local time), it runs once a day instead: the first time the loop looks after that time, when the branch
 has moved since its last run.
 
-When it fails, Conveyor runs each failed case again alone, 3 times, on the same commit (an engine case or a case of a
+When it fails, Conveyor runs each failed case again alone, one time, on the same commit (an engine case or a case of a
 node test file runs by itself; a Python or other shell test file runs whole, and after a suite timeout the whole suite
-runs). A case that passes all 3 times goes to the flaky-test record (Flaky tests, above) and files nothing. For the
+runs). A case that passes that one rerun goes to the flaky-test record (Flaky tests, above) and files nothing. For the
 cases that fail alone, Conveyor files one issue of the pack's second priority that names them, their failure lines and
 the commits since the last pass, and the Board lists it under Needs you until a run passes. When that text is longer
 than GitHub accepts, its end is cut, so a long list of cases can push the failure lines and the commits out of it. A
@@ -2486,7 +2486,7 @@ does not run again. Such a run does not run the whole suite again.
   during the run waits for the next push); the Board says so. A remote whose main holds a commit the tested one lacks
   (one made there by hand) refuses it, and it is not merged and pushed again as a card's push is: that merge is a
   commit the run did not test, so nothing is pushed and the Board shows the push failed and why. Red, when each
-  failed case passes alone each time (flaky): the commit it tested is pushed as on green, and the result says
+  failed case passes its one rerun (flaky): the commit it tested is pushed as on green, and the result says
   "Flaky". Else red: nothing is pushed; press Push landed again once main is green. A press with no landed commit to push is refused.
 - **Push anyway** (`full-test anyway <run id>`), beside a red result: after a confirm that names the failed cases, the
   commit that red run tested is pushed with no new run, logged (`fulltest.jsonl` in the state folder) as the owner's
@@ -2525,48 +2525,48 @@ that record before it runs:
 
 Push anyway does not read the record: it pushes over the red run with no new run.
 
-A red run's failed cases are each run alone three times on the same commit (the command is told, in its
+A red run's failed cases each run again alone one time on the same commit, at once, with no wait for the machine's
+load and no run of the failed cases together (the command is told, in its
 `CONVEYOR_TEST_RERUN` list, that every other file passed and which case of the file to run: a command that ignores the
 list runs its whole selection. `.conveyor/test-full.sh` runs only the named case of an engine case file or a node test
 file; it runs a Python or other shell test file whole, and the whole suite when the red run timed out) and judged as the
-nightly whole test judges them (below). Each run alone, and each run together, starts from the files of the commit:
+nightly whole test judges them (below). Each rerun starts from the files of the commit:
 tracked files that the suite or an earlier run changed go back to the commit (for example, a quarantine list where the
 runner added a row for a file that ran past its budget: the rows of the commit stay), and the untracked files that
 they added are removed. Ignored files,
-such as the linked dependencies, stay. Each run alone also puts back the files in the checkout's Git directory as it
+such as the linked dependencies, stay. Each rerun also puts back the files in the checkout's Git directory as it
 found them, and removes the files that the run added there. This does not include the `objects`, `refs`, `logs`,
 `worktrees` and `modules` folders, symbolic links or empty folders. Thus a pass that the runner records in a file there
-does not make it skip the file in the next run alone. When the control record's `suiteMode` is `parallel`, the runs
-alone of different cases go side by side, at most the control record's `suiteAtOnce` at a time. Each case runs in its
-own copy of the worktree, and each run takes a test slot of its own. The three runs of one case still go one after
-another. In serial mode, the cases run alone one at a time. A run on a remote machine (a box) also runs them one at a
-time. The verdicts:
+does not make it skip the file in the next rerun. When the control record's `suiteMode` is `parallel`, the reruns
+of different cases go side by side, at most the control record's `suiteAtOnce` at a time. Each case runs in its
+own copy of the worktree, and each run takes a test slot of its own. In serial mode, the cases run again one at a
+time. A run on a remote machine (a box) also runs them one at a time. The verdicts:
 
-- passed alone 3 of 3: flaky, an entry on the flaky-test record (source `full test <commit>`).
-- failed alone (1 or more of 3), and each run that failed timed out, was killed or failed with words of the machine,
+- passed its one rerun: flaky, an entry on the flaky-test record (source `full test <commit>`), with the reason
+  "failed in <run>, passed its one rerun".
+- failed its rerun, and the rerun timed out, was killed or failed with words of the machine,
   the network or a missing program (a refused or lost connection, a name not resolved, no disk space or quota, no
   memory, `command not found`, `exec: <program>: not found`, `sh: <n>: <program>: not found`, `is not on PATH`,
   `spawn <program> ENOENT`, or `No such file or directory` on the line where a shell or `env` starts a program):
   outside the code, recorded as declined with that reason.
-- confirmed as a code bug: it failed alone 3 of 3, no run's output has those words, and a landed commit plausibly
+- confirmed as a code bug: it failed its rerun, the rerun's output has none of those words, and a landed commit plausibly
   caused it (the case is run alone once more at the commit origin has: when it passes there, the newest landed commit
   that changed the case's file, else the newest landed commit). It gets a fix card. The confirmed cases of one run are
   grouped by the area of their test file: the first area that the pack's `test.map` names the file in, when that map
   is a file of lines of areas (as `.conveyor/engine-areas.json`) that the engine can read, else the area label from
   the pack's `labels.areaPaths`, else `other`. Each area gets one issue for each 10 of its cases, at the pack's second priority
   (P1), titled "Full test suite fails: <n> cases in <area> at <commit>". The issue lists each case with its failure
-  line, its runs alone and that commit, then has one Done-when line for each case. While an issue that the judge filed
+  line, its rerun and that commit, then has one Done-when line for each case. While an issue that the judge filed
   for the same area is open, a later run adds all its new cases of that area to the newest such issue as comments, and
   files no new issue for that area.
-- any other failure (it failed alone and also passed alone, it failed with words outside the code in some runs only,
-  or it was already failing before the landed commits: it fails alone at origin's commit too, or no landed commit is
-  unpushed) is not confirmed as a code bug, and no issue is filed.
+- any other failure (it was already failing before the landed commits: it fails alone at origin's commit too, or no
+  landed commit is unpushed) is not confirmed as a code bug, and no issue is filed.
 
 Each failed case that is neither flaky nor confirmed, declined ones too, goes under `unconfirmed` on the run's line
 in `fulltest.jsonl`: its case, its failure line and why (the matched words, or why no landed commit is the cause).
 The run's log ends with "<n> failures not confirmed as code bugs: no issue filed". The Board lists each failed case
 and what was done with it, and says how many failures were not confirmed. A release's suite judges its failed cases
-as before: a case that fails alone blocks the release.
+as before: a case that fails its one rerun blocks the release.
 
 ## Test actions
 
@@ -3377,7 +3377,7 @@ in `tables.py`), the daemon that serves the calls of the state database, of the 
 `state.py --daemon`), the views of the card records that the dollar limits, the card rows (`conveyor.sh cards`, the
 snapshot) and `conveyor.sh health` read (`views.py`, with the card rows in `rowsview.py`; a card line with a field of
 the wrong type stops the view, which names the line and the field), the typed schemas of the card records and the control record (`schema.py`, and
-`controlrecord.py` for the control record, read by `jsontype.py`), the stream of `conveyor.sh watch` (`watch.py`), the card figures of the snapshot
+`controlrecord.py` for the control record, read by `jsontype.py`), the stream of `conveyor.sh watch` (`watch.py`), how the views read a time and a number as jq does
 (`cardruns.py`), the fast resolver's conflict text (`fastfit.py`), the copy of main's test files that follows no
 link (`nofollow.py`) and the core actions of the control record (the package `control/`: `control pause`, `resume`,
 `stop`, `cap`, `guard`, `hold`, `release`, `now`, `order`, `unpin` and `rules`, the seat and account actions

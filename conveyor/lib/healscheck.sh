@@ -1,0 +1,263 @@
+# SPDX-License-Identifier: Apache-2.0
+# `conveyor.sh heals check [stop]`, `heals check keep <id>...` and `heals fixed <id>...` (docs/commands.md): a check of each open entry of the self-heals list (SELFHEALS; not
+# the docs list) against main as it is now, in the background, one at a time for each project (HEALSCHECKLOCK, which
+# its runner holds). It reads the open entries (no batch card holds them) and a copy of main at its start: `git archive`
+# of main's head in a temp folder, with no .claude/settings*.json. Step 1: Haiku reads the entries in groups of
+# HEALSCHECKGROUP, HEALSCHECKAT groups at once, each one read-only `claude -p` in the copy (healscheckcall()). Step 2:
+# Sonnet reads, the same way, each entry Haiku did not call OPEN (also one it gave no verdict for); its verdict is the
+# result for those, and Haiku's OPEN the result for the rest. Step 3: for each FIXED entry, the first file its finding
+# names (fileof(), lib/areas.sh) changed when main no longer has it or `git log --since=<the entry's time>` names a
+# commit of it; an entry that names no file, or has no time, counts as unchanged. At the end, under the list's lock,
+# each FIXED entry whose file changed leaves the list as fixed (healsgone(), lib/heals.sh), its dropped line with check
+# {run, time, why}; each other entry still open gets check {run, time, sha, verdict: open | unsure | fixed-unchanged,
+# why, by: haiku | sonnet, and file for fixed-unchanged}. An entry that left the list, or that a batch card took, during
+# the check is skipped. A stopped or failed check drops nothing and marks nothing.
+# Its record, HEALSCHECK: {id, repo, sha (main's commit), started, ended, state: running | done | stopped | failed, pid
+# and pidStarted (p_started(), lib/portable.sh: a pid used again by another process is not the runner) while it runs, reason (failed: why), steps: [{name: haiku | sonnet | files, done, of}], usd, counts: {fixedDropped,
+# fixedUnchanged, open, unsure}, models: {haiku: {entries, usd}, sonnet: {entries, usd}}}, written at the start, after
+# each group and at the end; a new check replaces it. Each call's usage is priced at list price (stepsusd(),
+# lib/records.sh); a usd is null while one of its calls has no price.
+HEALSCHECKGROUP=10 HEALSCHECKAT=4 HEALSCHECKLIMIT=1800 HEALSCHECKHAIKU=claude-haiku-5-5 HEALSCHECKSONNET=claude-sonnet-5-5
+# jq, with $e the entries a call was asked about, on the lines of its answer: {id, v: OPEN | FIXED | UNSURE, why} for
+# each entry of $e that one line `<id> OPEN|FIXED|UNSURE: <sentence>` answers; an entry with no line, two, or one whose
+# sentence has no word (none, or only marks such as a bold verdict's closing `**`: no evidence) has none. Every line
+# that names an entry and a verdict word counts toward "two", malformed or not. The one line's verdict word (after any
+# closing `**`, `_` or backtick) ends at a colon or a space, and no question mark comes before its sentence: `FIXED?` or
+# `FIXED ? ...` (an uncertain answer) is no verdict. The sentence may start with any other mark.
+HEALSCHECKJQ='[$e[].id] as $ids | [inputs | gsub("^([[:space:]`*-]|[0-9]+[.)])+"; "")
+    | capture("^(?<id>h[0-9A-Za-z-]{1,40})`?:?[[:space:]]+(?<v>OPEN|FIXED|UNSURE)\\b(?<rest>.*)$") | select(.id | IN($ids[]))]
+  | group_by(.id) | .[] | select(length == 1) | .[0] | . as {id: $id, v: $v}
+  | .rest | capture("^[*_`]*(:|[[:space:]])[[:space:]]*:?[[:space:]]*(?<why>[^?[:space:]].*)$")
+  | {id: $id, v: $v, why: (.why | sub("[[:space:]]+$"; ""))} | select(.why | test("[[:alpha:]]"))'
+
+healscheck() { # [stop | keep <id>...]
+  case ${1:-}:$# in
+    :0) healscheckstart ;;
+    stop:1) healscheckstop ;;
+    keep:*) healscheckkeep "${@:2}" ;;
+    *) echo "usage: conveyor.sh heals check [stop] | heals check keep <id>..." >&2; return 2 ;;
+  esac
+}
+# The ids given that are not open entries of the self-heals list marked fixed-unchanged by a check, one line; empty
+# when each is. Fails when the list cannot be read. The caller holds the list's lock.
+healscheckunmarked() { # <id>...
+  { cat "$SELFHEALS" 2>/dev/null || :; } | jq -rn '[inputs | objects | select(.batched == null and .check.verdict == "fixed-unchanged") | .id] as $have
+    | $ARGS.positional - $have | unique | join(" ")' --args "$@"
+}
+# `conveyor.sh heals fixed <id>...` (the Board's "Drop as fixed"): the owner read entries a check marked
+# fixed-unchanged and agrees main fixed them. Each leaves the list for the dropped record as fixed (healsgone(),
+# lib/heals.sh), with its check. When an id is not an open entry so marked, nothing is dropped (exit 2).
+healscheckfixed() { # <id>...
+  [ $# -ge 1 ] && ! printf '%s\n' "$@" | grep -vE '^h[0-9A-Za-z-]{1,40}$' > /dev/null || { echo "usage: conveyor.sh heals fixed <id>..." >&2; return 2; }
+  ( flock 9 || exit 1
+    miss=$(healscheckunmarked "$@") || { echo "conveyor: the self-heals list could not be read; nothing dropped" >&2; exit 1; }
+    [ -z "$miss" ] || { echo "conveyor: the self-heals list has no open entry marked fixed-unchanged $miss; nothing dropped" >&2; exit 2; }
+    ids=$(jq -cn '$ARGS.positional | unique' --args "$@") && healsgone "$ids" fixed || { echo "conveyor: the self-heals list could not be written; nothing dropped" >&2; exit 1; }
+    n=$(jq length <<<"$ids"); echo "conveyor: dropped $n fixed entr$([ "$n" = 1 ] && echo y || echo ies) from the self-heals list" ) 9>>"$SELFHEALS.lock"
+}
+# `conveyor.sh heals check keep <id>...` (the Board's "Keep (clear the mark)"): the owner read entries a check marked
+# fixed-unchanged and keeps them open: each mark becomes verdict kept, the rest of its check as it was. When an id is not
+# an open entry so marked, nothing changes (exit 2).
+healscheckkeep() { # <id>...
+  [ $# -ge 1 ] && ! printf '%s\n' "$@" | grep -vE '^h[0-9A-Za-z-]{1,40}$' > /dev/null || { echo "usage: conveyor.sh heals check keep <id>..." >&2; return 2; }
+  ( flock 9 || exit 1
+    miss=$(healscheckunmarked "$@") || { echo "conveyor: the self-heals list could not be read; nothing kept" >&2; exit 1; }
+    [ -z "$miss" ] || { echo "conveyor: the self-heals list has no open entry marked fixed-unchanged $miss; nothing kept" >&2; exit 2; }
+    ids=$(jq -cn '$ARGS.positional | unique' --args "$@") || exit 1
+    jq -c --argjson ids "$ids" 'if type == "object" and .batched == null and (.id | IN($ids[]))
+      and .check.verdict == "fixed-unchanged" then .check.verdict = "kept" else . end' "$SELFHEALS" > "$SELFHEALS.new" && mv -f "$SELFHEALS.new" "$SELFHEALS" \
+      || { rm -f "$SELFHEALS.new"; echo "conveyor: the self-heals list could not be written; nothing kept" >&2; exit 1; }
+    n=$(jq length <<<"$ids"); echo "conveyor: cleared the fixed-unchanged mark of $n entr$([ "$n" = 1 ] && echo y || echo ies) of the self-heals list" ) 9>>"$SELFHEALS.lock"
+}
+# `heals check`: the copy, the entries and the record, then the runner in the background, holding the lock this takes
+# (it lives on in the runner once this process ends). A second start while one runs is refused (exit 2) with the
+# running check's start time. Returns once the runner has written its pid (or ended).
+healscheckstart() {
+  local fd s sha w n id r i
+  mkdir -p "${HEALSCHECK%/*}" && { exec {fd}>>"$HEALSCHECKLOCK"; } 2>/dev/null \
+    || { echo "conveyor: the lock of the self-heals check could not be opened; no check started" >&2; return 1; }
+  flock -n "$fd" || { s=$(jq -r '.started | strings' "$HEALSCHECK" 2>/dev/null); echo "conveyor: a self-heals check is running, started ${s:-at a time not on record}; no check started" >&2; return 2; }
+  sha=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || { echo "conveyor: $BRANCH has no commit to check against; no check started" >&2; return 1; }
+  # The settings files are left out of the archive, not removed from the copy: a .claude main holds as a link would take
+  # a removal to the folder it names, outside the copy.
+  w=$(mktemp -d) && mkdir "$w/main" && git -C "$MAIN" archive --format=tar "$sha" -- . ':(exclude,glob).claude/settings*.json' | tar -x -C "$w/main" \
+    || { rm -rf "${w:-/nonexistent}"; echo "conveyor: the copy of $BRANCH could not be made; no check started" >&2; return 1; }
+  { cat "$SELFHEALS" 2>/dev/null || :; } | jq -c "$HEALSONE"'select(type == "object" and .batched == null and (.id | type) == "string")
+    | {id, time: (.time | strings), finding: ((.finding | strings) // "" | one)}' > "$w/entries" \
+    || { rm -rf "$w"; echo "conveyor: the self-heals list could not be read; no check started" >&2; return 1; }
+  n=$(($(wc -l < "$w/entries"))) id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+  r=$(jq -cn --arg id "$id" --arg repo "$REPO" --arg sha "$sha" --arg t "$(clock)" --argjson n "$n" '{id: $id, repo: $repo, sha: $sha, started: $t, ended: null,
+    state: "running", pid: null, steps: [{name: "haiku", done: 0, of: $n}, {name: "sonnet", done: 0, of: 0}, {name: "files", done: 0, of: 0}], usd: 0,
+    counts: {fixedDropped: 0, fixedUnchanged: 0, open: 0, unsure: 0}, models: {haiku: {entries: $n, usd: 0}, sonnet: {entries: 0, usd: 0}}}') && taput "$HEALSCHECK" "$r" \
+    || { rm -rf "$w"; echo "conveyor: the record of the self-heals check could not be written; no check started" >&2; return 1; }
+  HCLOCK=$fd
+  # The runner holds no descriptor of this process's but the lock: the Board's ssh ends with this process, not with it.
+  ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; healscheckrun "$w" "$r" ) > "$HEALSCHECKLOG" 2>&1 < /dev/null 8>&- &
+  for ((i = 0; i < 100; i++)); do jq -e '.pid != null or .state != "running"' "$HEALSCHECK" > /dev/null 2>&1 && break; sleep 0.1; done
+  echo "conveyor: started check $id of $n entries of the self-heals list against $BRANCH ${sha:0:12}"
+}
+# `heals check stop`: TERM to the runner, then waits (up to 60 s) for its lock, which it lets go only once it has
+# written its record. None running: refused (exit 2), nothing stopped.
+healscheckstop() {
+  local r p fd
+  r=$(jq -ce 'objects' "$HEALSCHECK" 2>/dev/null) && [ "$(jq -r .state <<<"$r")" = running ] && p=$(jq -er '.pid | numbers' <<<"$r") \
+    && p_alive "$p" "$(jq -r '.pidStarted | strings' <<<"$r")" \
+    || { echo "conveyor: no self-heals check is running; nothing stopped" >&2; return 2; }
+  kill -TERM "$p" 2>/dev/null
+  { exec {fd}>>"$HEALSCHECKLOCK"; } 2>/dev/null && flock -w 60 "$fd" || { echo "conveyor: the self-heals check did not end within 60 s of its stop" >&2; return 1; }
+  exec {fd}>&-
+  echo "conveyor: the self-heals check started $(jq -r .started <<<"$r") is $(jq -r .state "$HEALSCHECK" 2>/dev/null)"
+}
+# The record (HCREC) changed by jq <args> and written.
+healscheckset() { local r; r=$(jq -c "$@" <<<"$HCREC") && taput "$HEALSCHECK" "$r" && HCREC=$r; } # [jq options] <filter>
+# The check, in the background (healscheckstart()), in folder <w>: its steps, its marks and its record's end. A TERM
+# (healscheckstop()) before the marks stops it: its calls end and it marks nothing.
+healscheckrun() { # <w> <the record>
+  local w=$1 rc=0 s me
+  HCSTOP='' HCWHY='' HCREC=$2
+  trap 'HCSTOP=1' TERM
+  me=$BASHPID # the runner: a $( ) is a subshell with a BASHPID of its own
+  healscheckset --argjson p "$me" --arg s "$(p_started "$me")" '.pid = $p | .pidStarted = $s' || { rm -rf "$w"; return 1; }
+  HCACCT=$(ctlacct "$(ctl 2>/dev/null)"); claudedyn # CLAUDE_DYN, CLAUDE_HL (lib/control.sh)
+  healscheckstep haiku "$HEALSCHECKHAIKU" "$w/entries" || rc=$?
+  if [ $rc = 0 ]; then
+    jq -c --slurpfile v "$w/haiku.v" '. as $x | select(any($v[]; .id == $x.id and .v == "OPEN") | not)' "$w/entries" > "$w/sonnet.in" \
+      && healscheckstep sonnet "$HEALSCHECKSONNET" "$w/sonnet.in" || rc=$?
+  fi
+  [ $rc != 0 ] || healscheckfiles "$w" || rc=$?
+  [ $rc != 0 ] || [ -z "$HCSTOP" ] || rc=2
+  trap '' TERM # from here the marks are made whole
+  [ $rc != 0 ] || healscheckmark "$w" || rc=1
+  case $rc in 0) s='done' ;; 2) s=stopped ;; *) s=failed ;; esac
+  healscheckset --arg s "$s" --arg t "$(clock)" --arg why "$HCWHY" '.state = $s | .ended = $t | del(.pid, .pidStarted)
+    | if $s == "failed" then .reason = (if $why == "" then "the check could not be finished" else $why[0:600] end) else . end'
+  rm -rf "$w"
+}
+# One step's calls: the entries of file <entries> in groups, HEALSCHECKAT calls at once, each group's verdicts added to
+# <w>/<name>.v and the record written after each. Returns 0; 2 when stopped; 1 when a call failed (HCWHY says which).
+healscheckstep() { # <name> <model> <entries>
+  local name=$1 model=$2 e=$3 n g next=0 got=0 k p rc u j ok
+  local -A job=()
+  n=$(($(wc -l < "$e"))) && g=$(((n + HEALSCHECKGROUP - 1) / HEALSCHECKGROUP)) && : > "$w/$name.v" && : > "$w/$name.steps" || return 1
+  healscheckset --arg s "$name" --argjson n "$n" '(.steps[] | select(.name == $s)) |= (.of = $n | .done = 0) | .models[$s].entries = $n' || return 1
+  while :; do
+    while [ -z "$HCSTOP" ] && [ ${#job[@]} -lt "$HEALSCHECKAT" ] && [ "$next" -lt "$g" ]; do
+      sed -n "$((next * HEALSCHECKGROUP + 1)),$(((next + 1) * HEALSCHECKGROUP))p" "$e" > "$w/$name.$next.in" \
+        && healscheckprompt "$w/$name.$next.in" > "$w/$name.$next.ask" || { HCWHY="the $name prompt could not be written"; healscheckkill "${!job[@]}"; return 1; }
+      healscheckcall "$model" "$w" "$w/$name.$next" & job[$!]=$next; next=$((next + 1))
+    done
+    [ -z "$HCSTOP" ] || { healscheckkill "${!job[@]}"; return 2; }
+    [ ${#job[@]} -gt 0 ] || return 0
+    p=''; wait -n -p p "${!job[@]}"; rc=$?
+    [ -z "$HCSTOP" ] || { healscheckkill "${!job[@]}"; return 2; }
+    if [ -z "${p:-}" ]; then
+      # A bash before 5.3 can take a call that ended off its job table before this wait sees it: `wait -n` then returns
+      # with p unset (as in watch(), lib/session.sh). Such a call is no running job (p_jobs()); its own wait gives its
+      # kept status.
+      p_jobs; p=''
+      for j in "${!job[@]}"; do grep -qxF -- "$j" <<<"$P_JOBS" || { p=$j; break; }; done
+      [ -n "$p" ] || continue
+      wait "$p"; rc=$?
+    fi
+    k=${job[$p]}; unset "job[$p]"
+    # Its usage counts whether or not it answered: a call that failed (a limit) can still have cost.
+    ok=true; healscheckusage "$w" "$name" "$k" "$model" && [ "$rc" = 0 ] && healscheckread "$w" "$name" "$k" || ok=false
+    ! $ok || got=$((got + $(wc -l < "$w/$name.$k.in")))
+    if ! $ok; then
+      # The other calls, ended: each one's usage counts too, as calls at once often reach a limit together.
+      healscheckkill "${!job[@]}"
+      for j in "${job[@]}"; do healscheckusage "$w" "$name" "$j" "$model" || :; done
+      job=()
+    fi
+    u=$(jq -s . "$w/$name.steps" | stepsusd)
+    healscheckset --arg s "$name" --argjson d "$got" --argjson u "${u:-null}" '(.steps[] | select(.name == $s)).done = $d | .models[$s].usd = $u
+      | .usd = (if .models.haiku.usd == null or .models.sonnet.usd == null then null else (.models.haiku.usd + .models.sonnet.usd) * 10000 | round / 10000 end)' || { healscheckkill "${!job[@]}"; return 1; }
+    $ok || {
+      HCWHY="the $name call of group $((k + 1)) of $g ended with exit $rc and no answer: $(tail -c 300 "$w/$name.$k.err" 2>/dev/null)"
+      return 1
+    }
+  done
+}
+# The calls still running, ended: TERM to each (its timeout passes it to its claude), then waited for.
+healscheckkill() { [ $# = 0 ] || { trap '' TERM; kill -TERM "$@" 2>/dev/null; wait "$@" 2>/dev/null; }; return 0; } # <pid>...
+# One call, as a background job of healscheckstep() that becomes its timeout: <out>.ask on its input, its answer in
+# <out>.out, its errors in <out>.err, in the copy of main, with the lock's descriptor closed.
+healscheckcall() { # <model> <w> <out>
+  local d
+  exec < "$3.ask" > "$3.out" 2> "$3.err" {HCLOCK}>&-
+  d=$(acctenv "$HCACCT") || { echo "$d" >&2; exit 1; }
+  cd "$2/main" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$HEALSCHECKLIMIT" claude -p --model "$1" --permission-mode default \
+    --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config --no-session-persistence --output-format json "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}"
+  exit 1
+}
+# Group <k> of step <name>'s answer read: its verdicts added to <w>/<name>.v. Fails when the call's output is no answer
+# (no result text, or is_error).
+healscheckread() { # <w> <name> <k>
+  local b=$1/$2.$3
+  jq -e 'objects | .is_error != true and (.result | type) == "string"' "$b.out" > /dev/null 2>&1 \
+    && jq -r .result "$b.out" | jq -cRn --slurpfile e "$b.in" "$HEALSCHECKJQ" >> "$1/$2.v"
+}
+# Group <k> of step <name>'s usage (read as a session's is, SESSIONREAD, lib/session.sh) added to <w>/<name>.steps,
+# when its output has one (an answer or an error result); none, nothing. Fails only when it cannot be written.
+healscheckusage() { # <w> <name> <k> <model>
+  local b=$1/$2.$3
+  jq -e 'objects | .usage | objects' "$b.out" > /dev/null 2>&1 || return 0
+  jq -cRn --arg m "$4" --arg e "" --argjson s 0 "$SESSIONREAD" "$b.out" | tail -n 1 | jq -c --arg t "$(clock)" '{step: "judge", model, usage, stats, time: $t}' >> "$1/$2.steps"
+}
+# What a group's call is told: the entries follow it.
+healscheckprompt() { # <entries>
+  printf '%s\n' 'Each entry at the end of this message is an open finding of the self-heals list of this project: a problem a review found in
+the code when the entry was listed. This folder is a copy of the main branch as it is now. For each entry, read the
+code it names here and say whether main still has the problem. Find each place by the function names and the text the
+finding quotes, not by its line numbers: the code may have moved since. Read only: run nothing and change nothing.' \
+    'Answer with exactly one line for each entry, in order, and no other line:
+`<id> OPEN: <one sentence>` when main still has the problem, `<id> FIXED: <one sentence>` when main no longer has it,
+or `<id> UNSURE: <one sentence>` when you cannot tell. The sentence names the file:line on main that shows it.' '' '# The entries'
+  jq -r '"\(.id) (listed \(.time // "at a time not on record")): \(.finding)"' "$1"
+}
+# Step 3, in <w>/result, a line for each entry: {id, verdict: open | unsure | fixed (its file changed) |
+# fixed-unchanged, why, by: haiku | sonnet, file (of a FIXED one: the file its finding names, or null)}. An entry
+# Sonnet was asked about and gave no verdict for is unsure. Returns 2 when stopped.
+healscheckfiles() { # <w>
+  local w=$1 l f t c sha n i=0
+  sha=$(jq -r .sha <<<"$HCREC") || return 1
+  jq -c --slurpfile h "$w/haiku.v" --slurpfile s "$w/sonnet.v" --argjson m "$(areamap)" "$AREAJQ"'. as $x | (first($h[] | select(.id == $x.id)) // null) as $hv
+    | (first($s[] | select(.id == $x.id)) // null) as $sv
+    | if $hv.v == "OPEN" then {id, verdict: "open", why: $hv.why, by: "haiku"}
+      else {id, by: "sonnet"} + (if $sv == null then {verdict: "unsure", why: "Sonnet gave no verdict"} else {verdict: ($sv.v | ascii_downcase), why: $sv.why} end) end
+    | if .verdict == "fixed" then . + {file: ($x.finding | fileof($m; "")), time: $x.time} else . end' "$w/entries" > "$w/verdicts" || return 1
+  n=$(jq -s 'map(select(.verdict == "fixed")) | length' "$w/verdicts") || return 1
+  healscheckset --argjson n "$n" '(.steps[] | select(.name == "files")) |= (.of = $n | .done = 0)' || return 1
+  : > "$w/result" || return 1
+  while IFS= read -r l; do
+    [ -z "$HCSTOP" ] || return 2
+    if [ "$(jq -r .verdict <<<"$l")" = fixed ]; then
+      f=$(jq -r '.file // ""' <<<"$l") t=$(jq -r '.time // ""' <<<"$l") c=false
+      if [ -n "$f" ] && ! git -C "$MAIN" cat-file -e "$sha:$f" 2>/dev/null; then c=true
+      elif [ -n "$f" ] && [ -n "$t" ] && [ -n "$(git -C "$MAIN" log -1 --format=%H --since="$t" "$sha" -- "$f" 2>/dev/null)" ]; then c=true; fi
+      l=$(jq -c --argjson c "$c" 'del(.time) | if $c then . else .verdict = "fixed-unchanged" end' <<<"$l") || return 1
+      i=$((i + 1))
+    fi
+    printf '%s\n' "$l" >> "$w/result" || return 1
+  done < "$w/verdicts"
+  healscheckset --argjson d "$i" '(.steps[] | select(.name == "files")).done = $d'
+}
+# The end of a check that was not stopped, under the list's lock: each entry of <w>/result still open gets its check,
+# those fixed with their file changed then leave the list (healsgone()), and the record's counts are of what was done.
+healscheckmark() { # <w>
+  local w=$1 t c d
+  t=$(clock) || return 1
+  c=$( exec 9>>"$SELFHEALS.lock" && flock -w 30 9 || exit 1 # opened in here: a redirection of an assignment alone is not open in its $( )
+    [ -e "$SELFHEALS" ] || { echo '{"fixedDropped": 0, "fixedUnchanged": 0, "open": 0, "unsure": 0}'; exit 0; } # no list: nothing to mark
+    jq -c --slurpfile r "$w/result" --argjson x "$HCREC" --arg t "$t" '(reduce $r[] as $e ({}; .[$e.id] = $e)) as $m
+      | if type == "object" and .batched == null and (.id | type) == "string" and $m[.id] != null then $m[.id] as $e
+        | .check = (if $e.verdict == "fixed" then {run: $x.id, time: $t, why: $e.why}
+            else {run: $x.id, time: $t, sha: $x.sha, verdict: $e.verdict, why: $e.why, by: $e.by} + (if $e.verdict == "fixed-unchanged" then {file: $e.file} else {} end) end)
+        else . end' "$SELFHEALS" > "$SELFHEALS.new" && mv -f "$SELFHEALS.new" "$SELFHEALS" || { rm -f "$SELFHEALS.new"; exit 1; }
+    d=$(jq -cs --arg run "$(jq -r .id <<<"$HCREC")" '[.[] | objects | select(.check.run == $run and (.check | has("verdict") | not)) | .id]' "$SELFHEALS") || exit 1
+    [ "$d" = '[]' ] || healsgone "$d" fixed || exit 1
+    jq -cs --arg run "$(jq -r .id <<<"$HCREC")" --argjson d "$d" '[.[] | objects | select(.check.run == $run) | .check.verdict] as $v
+      | {fixedDropped: ($d | length)} + ({fixedUnchanged: "fixed-unchanged", open: "open", unsure: "unsure"} | map_values(. as $k | $v | map(select(. == $k)) | length))' "$SELFHEALS"
+  ) || { HCWHY="the self-heals list could not be written"; return 1; }
+  healscheckset --argjson c "$c" '.counts = $c'
+}

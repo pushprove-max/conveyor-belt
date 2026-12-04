@@ -80,10 +80,11 @@ EOF
 # Each part is a case of its own on a main of its own (retry, retrywait, retryfirst), so they run side by side.
 # retrylines: the lines of cards of #5, #8 and #9 that no retry may take. #5 landed and was pushed; a restart then
 # blocked it, the blocked line timed after the pushed line though written before it. Its commit is on main: giving
-# its issue back would build it again.
+# its issue back would build it again. #8 is open: its worktree line names this shell, a live process. A card whose
+# last line is its picked line, with no loop running, ended at its pick and is given back (pickgone(), from 05e3f6369).
 retrylines() {
   mkdir -p "$ST"
-  { landed 8 | jq -c '.step = "picked"'; landed 9
+  { landed 8 | jq -c '.step = "picked"'; landed 8 | jq -c --argjson p $$ --arg t "$(p_started $$)" '.step = "worktree" | .pid = $p | .started = $t'; landed 9
     landed 5 | jq -c '.time = "2026-11-12T16:52:10Z"'; landed 5 | jq -c '.step = "blocked" | .result = "blocked" | .time = "2026-11-12T16:52:13Z"'
     landed 5 | jq -c '.step = "pushed" | .time = "2026-11-12T16:52:12Z"'; } >> "$ST/cards.jsonl"
 }

@@ -55,7 +55,7 @@ test('Tests proxy: at 1440px no text in the Status cell of a 37-line proxy row i
 
 // The first element in cell (or the cell itself) whose width or min-width app.css sets wider than max ch, said as the
 // element and the value, or undefined. jsdom gives a ch value in px by the element's font size, so max ch is read the
-// same way, from a probe span in the element. A value in a unit other than px or ch is said too: it cannot be held to max.
+// same way, from a probe span in the element. A value measured in other than px or ch is said too: it cannot be held to max.
 // An element that takes no room in the column (not shown, or placed absolute or fixed, as a head's hint), and all in
 // it, is passed over: its width does not widen the column.
 // The sides of each element (its left and right padding, border and margin; a cell has no margin) add to the column's
@@ -138,7 +138,7 @@ test('Tests proxy: a Small Tests panel at 1440px keeps every Status cell at the 
   for (const [rule, named] of [['.tests-table th.tests-status { padding-left: 500px; }', /^<th class="[^"]*tests-status[^"]*"> and its parents in the cell have sides of 508px/],
     ['.tests-table .tests-status .chip-ok { padding-right: 500px; }', /^<span class="chip chip-ok[^"]*"> and its parents in the cell have sides of 524px/]]) {
     const pad = w.document.createElement('style'); pad.textContent = rule; w.document.head.append(pad);
-    assert.throws(() => smallStatus(w), (e) => { assert.match(String(e.actual), named, `with ${rule}, the Small panel checks name it`); return true; }, `with ${rule}, the Small panel checks pass`);
+    assert.throws(() => smallStatus(w), (e) => { assert.match(String(e.actual), named, `with ${rule}, the Small panel checks name it`); return true; }, `with ${rule}, the Small panel checks succeed`);
     pad.remove();
   }
 });

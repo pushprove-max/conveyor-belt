@@ -238,6 +238,11 @@ the session sees names the guard and the cause:
 - it ran past its time-out (the hook's `timeout` setting);
 - its file is missing.
 
+The Bash guard `bash-guardrails.sh` gives each of its git calls a time limit that ends well before the hook's
+`timeout`. When a git call does not answer in that time, the guard refuses the command, and the reason names the git
+call and its checkout, for example `git rev-parse did not answer in 5 s in <checkout>`. Run the command again, or look
+at git in that checkout.
+
 Some guards of Conveyor do not start on a call that they cannot refuse, for example `git-safety.sh` on a command with
 no `git`. Each guard of `.conveyor/hooks.json` always runs.
 
@@ -303,8 +308,8 @@ these. After the session, each one that the reply does not keep goes to one fix 
 the reply with `Docs kept: <page>:<line> <why>` (or `Docs kept: <name> <why>` for a name that no page names). A name
 can match by chance, so these lines never block the card.
 
-A main-red fix card runs its cases on main before its build session. A case that fails in any of three runs keeps the
-card going. When every case passes in all three runs, the card ends as `closed` with no session.
+A main-red fix card runs its cases on main one time before its build session. A case that fails that run keeps the
+card going. When every case passes that run, the card ends as `closed` with no session.
 
 After the build, the card runs each case on main with its change. A case passes when the run prints a pass line for
 it: `ok <case>`, or the `ok <n> - <case>` line of a TAP report, as a Node test file prints. A case that is a whole file
@@ -318,8 +323,8 @@ for each case that passes.
 A main-red fix card whose session changes no file runs its cases again on main. When they pass, the card ends as
 `closed`. When they do not all pass (a case fails, or a run gives no result) and newer main-red fix cards hold
 each of its cases, the card ends as `closed`, and its `closed` line names those cards. A newer card on the belt counts
-for each case it holds. A newer card that landed counts only for a case that passes in each of its runs on main,
-and only while main is still the commit of those runs. A card that keeps a
+for each case it holds. A newer card that landed counts only for a case that passes its one run on main,
+and only while main is still the commit of that run. A card that keeps a
 reviewed change from a rebuild after a landing conflict does not close this way. Otherwise the card is blocked. A
 blocked card of this kind closes later, at a turn of the loop, when newer main-red fix cards on the belt hold each of
 its cases. It then leaves Needs you, and you do nothing.
@@ -785,6 +790,12 @@ after `tunables.reviewPause`. When it stops a second time, the card is blocked w
 twice at review: no progress since" and the time. A judge on Antigravity says "the judge reads the findings" from the
 start, and these limits do not apply to it.
 
+Between its steps, a card runs `git add -A` and `git write-tree` in its worktree. Each of these git calls has the
+pack's `tunables.stuck` as its time limit. A call that does not end in that time is stopped, and the card is blocked
+with a reason that names the call and the limit, for example "fix: git write-tree did not end in", the seconds, and
+"so the engine stopped it". The engine runs no more git in that worktree, so the card's work stays in its worktree.
+`conveyor.sh retry <issue> --fresh` takes the blocked card.
+
 The judge's cost is a step of its own. Each review that the judge reads leaves a `judge` step in the card's steps, right
 before the review, with the judge's model, effort, seconds and usage. A judge that fails leaves it with the result
 `failed` and the reason. A review with no finding, and a review that reuses the last one, leave none.
@@ -902,7 +913,18 @@ An entry that a landed card fixes on main leaves the list after that landing, of
 checks each open entry whose finding names a file that the card changed. An entry stays when main still has the line its
 Proof quotes. Otherwise the judge says whether main still has the problem. A fixed entry shows under "Dropped entries" as
 "fixed on main by" and the id of that card. An entry that a batch card holds is not checked, and the docs list is not checked.
-Nothing on the list needs you until a batch card is filed: you file it, or the loop files it for `harm` entries when
+When a batch card lands, or closes for a reason other than a shut, its entries leave the list at the next loop turn.
+They show under "Dropped entries" as "fixed on main by" and the id of that batch card. An entry of a blocked batch card
+stays on the list.
+`conveyor.sh heals check` checks all the open entries against main as it is now, in the background. Haiku reads each
+entry in a read-only copy of main. Sonnet reads again each entry that Haiku did not call open, and its verdict counts:
+Haiku alone never drops an entry. When Sonnet calls an entry fixed, and main changed the first file of its finding
+after the entry was listed, the entry leaves the list as fixed. It shows under "Dropped entries" with the reason of
+Sonnet. A fixed entry whose file did not change stays on the list, marked `fixed-unchanged`, for you to read. Each other
+entry stays, marked `open` or `unsure`. An entry that a batch card holds is not checked, and the docs list is not
+checked. The check costs about $0.02 for each entry at list price. `conveyor.sh heals check stop` stops it, and a
+stopped check changes nothing on the list ([Commands](commands.md)).
+Other than an entry that the check marks `fixed-unchanged`, nothing on the list needs you until a batch card is filed: you file it, or the loop files it for `harm` entries when
 the rule below is on. The Foreman's status gives the count and does not report the list as something to do.
 With the rule `rules.harmbatch` on (`conveyor.sh control rules harmbatch=on`), the loop files the parked `harm`
 entries for you: at a turn that has a free slot, it files one harm batch card for each area that has `harm` entries
@@ -929,6 +951,7 @@ then the loop files no docs sweep card, and you file them. The rule and this lim
 card" on the Board or to `conveyor.sh heals docs`. `conveyor.sh release-prep` files no docs sweep
 card: it only shows the number of open entries in each area. A docs sweep card has no bug
 label. If you shut a docs sweep card before it lands, its entries go back to the docs list, as a batch card's do.
+When a docs sweep card lands, its entries leave the docs list as a batch card's do.
 
 `conveyor.sh heals sort` sorts the work that was filed before this rule, with the same judge. The loop runs it by
 itself, with `run` and `serve` alike, and picks no card until a sort has run. When the open issues cannot be read,
@@ -1187,6 +1210,20 @@ change, then reviewed and tested there. When the other card passes its tests, th
 card first. When the other card fails its tests, the stacked card is put on main alone and lands first. When the other
 card's change changes, the card is stacked again once; after that it waits. A card whose issue has a `Depends on:`
 line that names the other card's issue waits.
+
+Each time a landing is refused, the card's records get a `land` line with the result `refused`. Its `reason` is
+`stale` (main moved), `passed` (an ordered or ready card went past it), `release` (a release run is under way), `turn`
+(another card has the landing turn) or `contract` (the persisted-contract check refused the commit). Its `sec` is the
+seconds from the start of the land step. When a batch is refused, each of its cards gets the line for `stale`,
+`release` and `turn`. Only the card the refusal names gets it for `passed` and `contract`. A card that lands on its
+first try has no `refused` line.
+
+Each time a card's change is put on a main that moved, the card's records get a `fit` line with the result `ok` or
+`failed`. Its `fitKind` is `clean` (the change applied as it is), `threeway` (a three-way merge with no conflict),
+`union` (a test file merged with both sides kept), `judge` (the fast resolver) or `session` (a fitting session). Its
+`sec` is the seconds the fit took. A batch that lands on its test run after main moved gives each of its cards a
+`clean` line. A card stacked on another card gets no `fit` line when its change is put on that card's change. It gets
+one when its change is later put on main.
 
 ### How a batch lands
 

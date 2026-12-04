@@ -47,10 +47,44 @@ t_snaplock() {
   setup "[$(issue 5 2026-03-01 P2)]"
   # Every flock on the card records is noted: the stub stands before the real one, which it then runs.
   real=$(command -v flock)
-  # And the snapshot the retry below sets off says, when it comes to the lock of its copy, that it has to wait for it.
   { printf '#!/usr/bin/env bash\nreal=%q\n' "$real"; cat <<'EOF'; } > "$STUB/flock"; chmod +x "$STUB/flock"
 [ ! /dev/fd/9 -ef "$ST/cards.jsonl" ] || echo "$*" >> "$STUB/locks"
-if [ -e "$STUB/racing" ] && [ /dev/fd/5 -ef "$ST/cards.jsonl.checked.lock" ]; then rm -f "$STUB/racing"; "$real" -n 5 || echo waits > "$STUB/race"; fi
+exec "$real" "$@"
+EOF
+  # The snapshot build, pylib.snapshot, takes its locks in its own process (fcntl.flock), where the flock stub cannot
+  # see them: it runs with fcntl.flock wrapped, which notes each lock it takes on the card records, as the flock stub
+  # does. And the build the retry below sets off says, when it comes to the lock of its copy, whether it has to wait for it.
+  py='import fcntl, os, runpy
+real, s, st = fcntl.flock, os.environ["SNAPLOCK_STUB"], os.environ["SNAPLOCK_STATE"]
+def same(fd, p):
+    try:
+        return os.path.samestat(os.fstat(fd if isinstance(fd, int) else fd.fileno()), os.stat(p))
+    except OSError:
+        return False
+def flock(fd, op):
+    if not op & fcntl.LOCK_UN and same(fd, st):
+        with open(s + "/locks", "a", encoding="utf-8") as o:
+            o.write(f"fcntl.flock {op}\n")
+    if not op & (fcntl.LOCK_UN | fcntl.LOCK_NB) and os.path.exists(s + "/racing") and same(fd, st + ".checked.lock"):
+        os.unlink(s + "/racing")
+        try:
+            real(fd, op | fcntl.LOCK_NB)
+        except BlockingIOError:
+            with open(s + "/race", "w", encoding="utf-8") as o:
+                o.write("waits\n")
+    return real(fd, op)
+fcntl.flock = flock
+runpy.run_module("pylib.snapshot", run_name="__main__", alter_sys=True)'
+  # stub: python3 runs the real one, the snapshot build (as snappy(), commands/snapshot.sh, runs it) with the wrapper
+  # above; and, while the case keeps the fifo $STUB/race, a rewrite of the card records starts a snapshot and lets the
+  # rewrite go on only when that snapshot waits for the lock of its copy (waits) or has ended without waiting (done).
+  { printf '#!/usr/bin/env bash\nreal=%q; snap() { CONVEYOR_MAIN=%q CONVEYOR_CARDS=%q bash %q snapshot --fresh; }\n' "$(command -v python3)" "$R" "$T/$CASE/cards" "$SRC/conveyor.sh"
+    printf '[ "$1 $2 $4" != "-S -c pylib.snapshot.__main__" ] || { shift 4; SNAPLOCK_STUB=%q SNAPLOCK_STATE=%q exec "$real" -S -c %q "$@"; }\n' "$STUB" "$ST/cards.jsonl" "$py"
+    cat <<'EOF'; } > "$STUB/python3"; chmod +x "$STUB/python3"
+if [[ " $* " == *' rewrite cards '* ]] && [ -p "$STUB/race" ]; then
+  : > "$STUB/racing"; ( snap > "$STUB/mid" 2>/dev/null; echo done > "$STUB/race" ) 5>&- 9>&- > /dev/null &
+  read -r w < "$STUB/race"; echo "$w" > "$STUB/raced"
+fi
 exec "$real" "$@"
 EOF
   loop control start held >/dev/null 2>&1 || fail "start held was refused"
@@ -70,20 +104,12 @@ EOF
     || fail "a hold's time is not the snapshot's since: $(jq -c .queue.holding <<<"$out")"
   # A snapshot that begins while `retry` has a card's lines in both files (appended to the retried file, the records
   # not yet rewritten) waits for the rewrite: the stub of python3 starts one when the state helper is asked to rewrite
-  # the records, and lets the rewrite go on only when the snapshot waits for the lock of its copy (waits) or has ended
-  # without waiting (done).
+  # the records (with the fifo $STUB/race made below).
   line() { printf '{"card":"c1","issue":5,"step":"%s","time":"%s","tokens":{"claude":0,"codex":0},"result":"%s","sha":"","reason":"%s","repo":"r"}\n' "$@"; }
   # The card ran 10 days ago, in the snapshot's prev week (13 to 7 days before today) in any time zone: the snapshot
   # below runs on the real clock, so a fixed date leaves that week as the days pass and prev counts no card.
   ago=$(date -u -d '10 days ago' +%F)
   line picked "${ago}T12:00:00Z" ok '' >> "$ST/cards.jsonl"; line blocked "${ago}T12:10:00Z" blocked 'build: failed' >> "$ST/cards.jsonl"
-  { printf '#!/usr/bin/env bash\nreal=%q; snap() { CONVEYOR_MAIN=%q CONVEYOR_CARDS=%q bash %q snapshot --fresh; }\n' "$(command -v python3)" "$R" "$T/$CASE/cards" "$SRC/conveyor.sh"; cat <<'EOF'; } > "$STUB/python3"; chmod +x "$STUB/python3"
-if [[ " $* " == *' rewrite cards '* ]] && [ -p "$STUB/race" ]; then
-  : > "$STUB/racing"; ( snap > "$STUB/mid" 2>/dev/null; echo done > "$STUB/race" ) 5>&- 9>&- > /dev/null &
-  read -r w < "$STUB/race"; echo "$w" > "$STUB/raced"
-fi
-exec "$real" "$@"
-EOF
   mkfifo "$STUB/race"; loop retry 5 >/dev/null 2>&1 || fail "retry was refused"
   [ "$(cat "$STUB/raced" 2>/dev/null)" = waits ] || fail "a snapshot begun while retry had the card's lines in both files did not wait for the rewrite: it shows $(jq -c '[(.needsYou.blocked | map(.card)), .metrics.prev.cards]' "$STUB/mid" 2>/dev/null)"
   read -r _ < "$STUB/race"; rm -f "$STUB/race" "$STUB/python3"

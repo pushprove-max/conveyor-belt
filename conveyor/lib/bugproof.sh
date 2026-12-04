@@ -528,17 +528,17 @@ bugunlock() { # <worktree> <numbered() lines>
 # HEAD), $CARDS/mainrun/<card>.unfixed: first without the change, then with it staged. Each must fail without the
 # change and pass with it. Tests the change adds are not asked for and not run here (the test step runs them). Writes
 # the result in <worktree>.unfixed, which the review is shown; its first line is the reason when the check fails.
-# Exit 0 when the check holds; 3 when every case passes without the change in each of FULL_ALONE runs (main is no longer red for them: card()
+# Exit 0 when the check holds; 3 when every case passes in its one run without the change (main is no longer red for them: card()
 # closes the card as already done), or when the pack's test command cannot run them alone (no test.fileCommand, and
 # nofilecmd() refuses: nothing shows main red the pack's way); 2 when a case still fails with the change, a case passes without it while another
 # fails, a run gave no result for a case, or a run could not be made (card() blocks the card with that first line).
 # The output of each run (redkeep()) stays beside the card's kept work after the run's worktree goes: a reason that a
 # run gave no result, or could not be made, names that file and quotes its end. A check that holds, or a card that
 # closes as already done, keeps none. Sets REDRAN: the cases it ran (redclosed()); REDPASS: the names of the cases
-# that passed in each of FULL_ALONE runs without the change, a JSON array, [] with no such case; and REDSHA: the
+# that passed in that run without the change, a JSON array, [] with no such case; and REDSHA: the
 # commit they ran on (redreplaced()).
 redproof() { # <card> <worktree>
-  local mwt=$CARDS/mainrun/$1.unfixed cs sha='' out wo='' wi='' rc=2 kw='' ki='' kf='' fc nw i po='' nr=0 ok lost
+  local mwt=$CARDS/mainrun/$1.unfixed cs sha='' out wo='' wi='' rc=2 kw='' ki='' kf='' fc nw
   REDRAN='' REDPASS='[]' REDSHA=''
   cs=$(redcases "$1") && REDRAN=$cs \
     || { echo "the main-red record names no case of this card, so the cases main fails could not be run" > "$2.unfixed"; return 2; }
@@ -548,41 +548,19 @@ redproof() { # <card> <worktree>
     # With no test.fileCommand and a test command that cannot be given one file (testlist.sh nofilecmd(), #1275), no
     # run shows main red the pack's way (verdicts() marks no case so): the mark has no proof, and the card closes.
     packget test.fileCommand fc 2>/dev/null && [ -z "$fc" ] && ! nw=$(TEST_PACKONLY=1 nofilecmd "$mwt") || nw=''
-    # Main is no longer red only when every case passes in each of FULL_ALONE runs (as redgreen() runs them): a case that
-    # fails one run in three is still red, so the first run that fails or gives no result is the one judged below.
-    [ -n "$nw" ] || for ((i = 0; i < FULL_ALONE; i++)); do
-      wo=$(redrun "$mwt" "$cs") || wo=''; kw=$(redkeep "$1" "$mwt.test" without); nr=$((nr + 1))
-      [ -n "$wo" ] && [ -z "$(rednames fail "$wo")$(rednames none "$wo")" ] || break
-    done
-    # REDPASS holds a case only when it passed in each of FULL_ALONE runs, as main is no longer red for it only then:
-    # with no change (nochange()), the cases that passed in the run that stopped the loop run again alone until they
-    # have FULL_ALONE runs, and a case that fails or gives no result in one leaves it. The judged run stays $wo.
+    # The cases run one time (as redgreen() runs them): a case that passes that run is no longer red, and one that fails
+    # it or gives no result is still red. REDPASS holds the cases that passed it.
+    [ -n "$nw" ] || { wo=$(redrun "$mwt" "$cs") || wo=''; kw=$(redkeep "$1" "$mwt.test" without); }
     [ -z "$wo" ] || REDPASS=$(jq -c '[.[] | select(.verdict == "pass") | .name]' <<<"$wo" 2>/dev/null) || REDPASS='[]'
-    [ -n "$nw" ] || ! git -C "$2" diff --cached --quiet HEAD 2>/dev/null \
-      || for ((i++; i < FULL_ALONE && ${#REDPASS} > 2; i++)); do
-        po=$(redrun "$mwt" "$(jq -c --argjson p "$REDPASS" 'map(select(IN(.name; $p[])))' <<<"$cs")") || po='[]'; nr=$((nr + 1))
-        REDPASS=$(jq -c --argjson p "$REDPASS" '[.[] | select(.verdict == "pass" and IN(.name; $p[])) | .name]' <<<"$po" 2>/dev/null) || REDPASS='[]'
-      done
-    [ -z "$po" ] || cp -f "$kw" "$mwt.test" 2>/dev/null || : # the output shown below is the judged run's
     REDSHA=$sha
     if [ -n "$nw" ]; then
       out="main is not red for $(jq -r '[.[] | "`\(.name)`"] | join(", ")' <<<"$cs") the pack's way: $nw; main is marked red only when that run fails, so the card closes as already done"; rc=3
     elif [ -z "$wo" ] || [ -n "$(rednames none "$wo")" ]; then
       out="the run on main's code at $sha without the change gave no result for $(rednames none "${wo:-$cs}" | sed 's/^$/its cases/'), so it proves nothing either way"; kf=$kw
     elif [ -z "$(rednames fail "$wo")" ]; then
-      out="main is no longer red for $(rednames pass "$wo"): they pass on main's code at $sha without the change in each of $FULL_ALONE runs, so the card closes as already done"; rc=3
+      out="main is no longer red for $(rednames pass "$wo"): they pass on main's code at $sha without the change, so the card closes as already done"; rc=3
     elif [ -n "$(rednames pass "$wo")" ]; then
-      # Of the cases that passed in the judged run, those still in REDPASS passed in each of the nr runs; the others
-      # failed or gave no result in a repeat run, so main is still red for them.
-      ok=$(rednames pass "$(jq -c --argjson p "$REDPASS" 'map(select(IN(.name; $p[])))' <<<"$wo")")
-      lost=$(rednames pass "$(jq -c --argjson p "$REDPASS" 'map(select(IN(.name; $p[]) | not))' <<<"$wo")")
-      if [ -z "$ok" ]; then out="$(rednames fail "$wo") fails on main's code at $sha without the change"
-      elif [ "$nr" -ge "$FULL_ALONE" ]; then
-        out="$ok passes on main's code at $sha without the change in each of $nr runs (main is no longer red for it), while $(rednames fail "$wo") fails there"
-      else
-        out="$ok passes on main's code at $sha without the change in $nr run(s), fewer than the $FULL_ALONE that show main is no longer red for it, while $(rednames fail "$wo") fails there"
-      fi
-      [ -z "$lost" ] || out+=", and $lost passed there in a run but failed or gave no result in a later one (main is still red for it)"
+      out="$(rednames pass "$wo") passes on main's code at $sha without the change (main is no longer red for it), while $(rednames fail "$wo") fails there"
     elif git -C "$2" diff --cached --quiet HEAD 2>/dev/null; then
       out="$(rednames fail "$wo") still fails on main's code at $sha, and there is no change to run them with" # nochange()
     elif ! out=$(git -C "$2" diff --cached --binary --no-renames HEAD | git -C "$mwt" apply --index 2>&1); then
@@ -648,7 +626,7 @@ redclosed() { # <card> <closed line> [<commit>]
   else echo "The engine could not write the closed line."; fi
   exec {lock}>&-
   [ $rc = 0 ] || return $rc
-  e=$(jq -cn --arg c "$1" --arg n "failed on main, then passed $FULL_ALONE runs alone on main at ${REDSHA:0:12}: closed as already done" \
+  e=$(jq -cn --arg c "$1" --arg n "failed on main, then passed its one run alone on main at ${REDSHA:0:12}: closed as already done" \
     --argjson p "${REDPASS:-[]}" --argjson r "${REDRAN:-[]}" '[$p[] | strings | select(IN($r[].name)) | {case: ., card: $c, note: $n}] | unique_by(.case)' 2>/dev/null) || e='[]'
   [ "$e" = '[]' ] || flaky "$1" "$e" \
     || echo "conveyor: card $1: the flaky-test record could not be written: $(jq -r '[.[].case] | join(", ")' <<<"$e")" >&2
@@ -657,7 +635,7 @@ redclosed() { # <card> <closed line> [<commit>]
 # The fix cards that took over main-red fix card <card>'s work (issue 1666): each case its entry in $MAINRED holds is
 # held, by the same name, by an entry after it (made later, for a later red commit) whose fix card is on the belt
 # (picked, and not pushed, landed, closed or blocked), or, for a case in <passed> (the names of the cases that passed
-# on main as it is now in each of FULL_ALONE runs: redproof()'s REDPASS), whose fix card landed (pushed, or its last landed, closed or blocked line
+# on main as it is now in its one run: redproof()'s REDPASS), whose fix card landed (pushed, or its last landed, closed or blocked line
 # is landed). A landed card does not count for a case that did not pass: its fix did not hold it, or a later commit
 # broke it again and it stayed with this open card (mainred.sh mainred(): redopen()), so closing it would leave the
 # case with no fix card. Prints those cards, one a line; fails when a case has none, or the card has no entry.
@@ -678,7 +656,7 @@ redtakers() { # <card> [<passed: JSON array of case names>]
 }
 # Closes main-red fix card <card> whose session made no change while its cases did not all pass on main (a case still
 # failed, gave no result or could not run: followups.sh nochange()), when newer fix cards took its work over
-# (redtakers(), given the cases that passed in each of redproof()'s runs: REDPASS): a closed line whose reason names them, then <reason>, written to the log too. Under the records' lock (locked(): the caller takes it), so no taker writes its
+# (redtakers(), given the cases that passed in redproof()'s run: REDPASS): a closed line whose reason names them, then <reason>, written to the log too. Under the records' lock (locked(): the caller takes it), so no taker writes its
 # blocked or closed line between the read and the write, and then the main-red record's lock, the order pick() takes
 # them in: a case mainred() adds to the entry meanwhile is read, and when no newer card holds it the card stays open.
 # Those passes count only while main is still the commit they ran on (REDSHA): a landing that moved main since then
@@ -726,27 +704,24 @@ redstaleclose() { # <card>
   REDSHA='' REDPASS='[]' redreplaced "$1" 0 "it was blocked: $why"
 }
 # The check that comes before a main-red fix card's build session (card.sh cardbuild()): the cases its entry holds run alone
-# on main's code at the card's commit, as redproof() runs them without the change, FULL_ALONE times (the runs the flaky rule
-# asks of a case that failed in a full run: lib/fulltest.sh). Exit 0 when every case passes in every run: main is no longer
-# red for them, and the result (<worktree>.unfixed, whose first line card() gives as the close reason) says the card closes as
-# already done, with no session. Exit 1 when a case fails or gives no result in any run (one that fails in one run in three
-# is not closed), or a run could not be made: the build session goes on as it would, and the check after it decides.
+# on main's code at the card's commit one time, as redproof() runs them without the change. Exit 0 when every case passes
+# in that run: main is no longer red for them, and the result (<worktree>.unfixed, whose first line card() gives as the
+# close reason) says the card closes as already done, with no session. Exit 1 when a case fails or gives no result in
+# that run, or the run could not be made: the build session goes on as it would, and the check after it decides.
 # Sets REDRAN: the cases it ran (redclosed()); and, when it exits 0, REDPASS: their names, and REDSHA: the commit
 # they ran on, as redproof() sets them (redclosed() records them flaky).
 redgreen() { # <card> <worktree>
-  local mwt=$CARDS/mainrun/$1.unfixed cs sha wo='' i=0
+  local mwt=$CARDS/mainrun/$1.unfixed cs sha wo='' ok=''
   rm -f "$2.unfixed"; REDRAN='' REDPASS='[]' REDSHA=''
   if cs=$(redcases "$1") && REDRAN=$cs && sha=$(git -C "$2" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) \
     && { git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; git worktree prune; mkdir -p "${mwt%/*}" \
       && git worktree add -q --detach "$mwt" "$sha" && deps "$mwt"; } > /dev/null 2>&1 < /dev/null; then
-    for ((i = 0; i < FULL_ALONE; i++)); do
-      wo=$(redrun "$mwt" "$cs") && [ -n "$wo" ] && [ -z "$(rednames fail "$wo")$(rednames none "$wo")" ] || break
-    done
+    wo=$(redrun "$mwt" "$cs") && [ -n "$wo" ] && [ -z "$(rednames fail "$wo")$(rednames none "$wo")" ] && ok=1
   fi
-  [ "$i" -ne "$FULL_ALONE" ] || { REDPASS=$(jq -c '[.[] | select(.verdict == "pass") | .name]' <<<"$wo" 2>/dev/null) || REDPASS='[]'; REDSHA=$sha; }
-  [ "$i" -ne "$FULL_ALONE" ] || printf '%s\n' "Main is no longer red for $(rednames pass "$wo"): they pass on main's code at $sha without the change in each of $FULL_ALONE runs, so the card closes as already done." > "$2.unfixed"
+  [ -z "$ok" ] || { REDPASS=$(jq -c '[.[] | select(.verdict == "pass") | .name]' <<<"$wo" 2>/dev/null) || REDPASS='[]'; REDSHA=$sha; }
+  [ -z "$ok" ] || printf '%s\n' "Main is no longer red for $(rednames pass "$wo"): they pass on main's code at $sha without the change, so the card closes as already done." > "$2.unfixed"
   git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; rmdir "${mwt%/*}" 2>/dev/null # the folder, once no card's run is in it
-  [ "$i" -eq "$FULL_ALONE" ]
+  [ -n "$ok" ]
 }
 # A run's output (<output file>: a run's <worktree>.test) of redproof(), kept beside the card's kept work ($ST/kept/<card>,
 # block()) as <card>.redrun-<name>.out, its NUL bytes dropped; an output that cannot be read keeps an empty file. Prints

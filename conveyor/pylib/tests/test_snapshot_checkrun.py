@@ -26,7 +26,20 @@ class CheckRunAtOnce(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.d, True)
         self.ran = os.path.join(self.d, "ran")
         cmd = f"echo x >> {shlex.quote(self.ran)}; echo '{{\"run\": null}}'"
-        self.f = type("F", (), {"main": self.d, "st": self.d, "get": lambda _, k: {"progress": cmd} if k == "checks" else None})()
+        self.f = type("F", (), {"main": self.d, "st": self.d, "cards": os.path.join(self.d, "cards"), "binpath": os.defpath,
+                                "get": lambda _, k: {"progress": cmd} if k == "checks" else None})()
+
+    def test_the_command_runs_on_the_snapshots_main_not_the_daemons(self):
+        """Bug caught: in the state daemon the progress command ran on the daemon's environment, so a conveyor command
+        in it (`control hold`) read the CONVEYOR_MAIN of the daemon (another checkout's state, or none) in place of the
+        snapshot's, and ran with the daemon's in-memory database flag. Here the process's own environment names another
+        main, cards folder and PATH, with CONVEYOR_STDB_MEM=1: the command must see the snapshot's and no such flag."""
+        cmd = 'printf \'{"run": null, "m": "%s", "c": "%s", "p": "%s", "mem": "%s"}\' "$CONVEYOR_MAIN" "$CONVEYOR_CARDS" "$PATH" "${CONVEYOR_STDB_MEM-unset}"'
+        with mock.patch.dict(os.environ, {"CONVEYOR_MAIN": "/elsewhere", "CONVEYOR_CARDS": "/elsewhere/cards", "PATH": "/elsewhere/bin",
+                                          "CONVEYOR_STDB_MEM": "1"}), mock.patch.object(release, "checkok", lambda s: s):
+            got = release.progress(self.f, cmd)
+        self.assertEqual(got, f'{{"run": null, "m": "{self.d}", "c": "{self.f.cards}", "p": "{os.defpath}", "mem": "unset"}}',
+                         "the progress command did not run on the snapshot's main, cards folder and PATH alone")
 
     def test_two_readers_at_the_lock_run_the_command_once(self):
         """Bug caught: two snapshots that asked at once each ran the progress command (its answer's age was read before

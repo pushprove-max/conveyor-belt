@@ -370,8 +370,10 @@ t_rulesall() {
 
 # Bugs: a missing or blank rules file, or a hooks.json of another shape, lets a card build, or blocks it with no reason;
 # a trailer when that is no valid ERE lets it land. Other cases call the loaders; a card run shows where card() stops.
+# #7 to #9 block in a row, so blockrun (lib/blockrun.sh, 3 by default) is off: else the pick of #10 prints `wait`.
 t_packstops() {
   local n p steps why h; setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03), $(issue 10 2026-01-04)]"; printf ' \n\n' > "$T/$CASE/blank.md"; echo "$GO" > "$STUB/review.1"; h=$(git -C "$R" rev-parse HEAD)
+  jq -c '.rules.blockrun = 0' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the control record"
   while IFS='|' read -r n p steps why; do ( eval "$p"; rulecard "$n" ) || exit 1
     [ "$(st "select(.issue == $n) | .step" | tr '\n' ' ')" = "$steps" ] && st "select(.issue == $n and .step == \"blocked\") | .reason" | grep -qF -- "$why" \
       || fail "#$n ($p) did not block as $steps with its reason: $(st "select(.issue == $n) | \"\(.step) \(.reason)\"" | tr '\n' ,)"; cp "$SRC/lib/test-hooks.json" "$R/.conveyor/hooks.json"

@@ -60,8 +60,8 @@ has docs/configuration.md 'When the pack cannot run one test file, Conveyor merg
 has docs/board.md 'must pass first, when the pack can run one test file at a time' 'the Board guide promises the idle test run to a pack that cannot run one file'
 # R397: the Feed stopped mark follows the heartbeat alone (app-feed.js), so new data can still arrive.
 has docs/board.md "**Feed stopped**: the feed's heartbeat stopped." 'the guide says Feed stopped means no data arrives'
-# R208: a "filed as" line outside the plugin's own repository is a second row (foreman/stop.sh, plugin_home).
-has docs/foreman.md 'In another project, it is a second line.' 'the guide says one line each, though a filed line outside the plugin repository is a second one'
+# R208: a "filed as" line is not noted in any project, and removes its unfiled note (pylib/foreman/plugin_notes.py, #2693).
+has docs/foreman.md 'A line with `filed as #<n>` does not go into the file.' 'the guide says a filed line is noted, though no project notes it since #2693'
 # R408 (the 1.11.0 batch line): the batch is on any files, off at landBatch 1, and in 1.11.0 ran a shared test file again once for each change.
 has docs/releases/1.11.0.md "The cards can change different files. A batch holds up to the pack's \`landBatch\` cards, and \`landBatch\` 1 turns batches off." 'the 1.11.0 batch line leaves out the files and the off value'
 has docs/releases/1.11.0.md 'the batch runs that file again on main before it lands, once for each change of that card.' 'the 1.11.0 batch line promises a second run whenever a landing shares a file'

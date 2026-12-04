@@ -400,8 +400,8 @@ snapprint() {
           | if (.split | type) == "object" then .split |= (.you -= $you | .landed -= $np | .labelOrRule -= (($g | length) - $you - $np) | .belt += ($g | length)) else . end)
       | ([$r.blocked, $r.waiting | arrays | .[].card | strings]) as $now
       | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.issue | IN($n[]) | not) or (.card | IN($now[]))))'
-  # recordsNow goes by file too: with the notes on its blocked cards, it can be more than one argument may be.
-  if [ "$jf" != . ]; then jq -c --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile ctl <(printf '%s' "$ct") '$rs[0] as $r | '"$na$jf" "$KEPT" | tail -c +2
+  # recordsNow and the filter go by file (-f) too: either can be more than one argument may be (Linux: 128 KiB). Both are written by printf, a builtin (#2609).
+  if [ "$jf" != . ]; then jq -c --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile ctl <(printf '%s' "$ct") -f <(printf '%s' '$rs[0] as $r | '"$na$jf") "$KEPT" | tail -c +2
   else tail -c +2 "$KEPT"; fi
 }
 # What the card records and loop.json say now, which stay current while a new build takes minutes: the kept snapshot

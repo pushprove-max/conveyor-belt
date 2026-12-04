@@ -5,7 +5,6 @@ bench/swe.sh), each as the shell makes it; the comments there say what each fiel
 benchsource key (CONVEYOR_BENCH_SOURCE), else this checkout's origin."""
 import os
 import re
-import shutil
 import subprocess
 
 from . import hostcli
@@ -16,17 +15,23 @@ from .parts import git, keptpart
 
 # lib/serena.sh
 
+def filekey(p):
+    """p_filekey (lib/portable.sh) of the file p with no path: its size, mtime, ctime and inode; "" when it is not
+    there."""
+    try:
+        s = os.stat(p)
+    except OSError:
+        return ""
+    return f"{s.st_size} {s.st_mtime_ns // 10 ** 9}.{s.st_mtime_ns % 10 ** 9:09d} {s.st_ctime_ns // 10 ** 9}.{s.st_ctime_ns % 10 ** 9:09d} {s.st_ino}"
+
+
 def serenakey(p):
     """serenakey(): the serena on PATH and p_filekey of the file it leads to."""
     if not p:
         return "serena  "
     r = os.path.realpath(p)
-    try:
-        s = os.lstat(r)
-        fk = f"{s.st_size} {s.st_mtime_ns // 10 ** 9}.{s.st_mtime_ns % 10 ** 9:09d} {s.st_ctime_ns // 10 ** 9}.{s.st_ctime_ns % 10 ** 9:09d} {s.st_ino} {r}"
-    except OSError:
-        fk = ""
-    return f"serena {p} {fk}"
+    fk = filekey(r)
+    return f"serena {p} {fk} {r}" if fk else f"serena {p} "
 
 
 def serenastatus(p):
@@ -44,8 +49,9 @@ def serenastatus(p):
 
 
 def serena(f):
-    """serena: the serena on PATH now, kept while the file it leads to stays the same."""
-    p = shutil.which("serena") or ""
+    """serena: the serena on the caller's PATH now (f.which: the daemon has not the caller's PATH), kept while the
+    file it leads to stays the same."""
+    p = f.which("serena") or ""
     return keptpart(f, "serena", serenakey(p), lambda: serenastatus(p))
 
 
@@ -190,8 +196,9 @@ def gone(pids):
 
 
 def board(f, h):
-    """board.json as the snapshot carries it: a run whose process is gone shown stopped, and soloKey now; None when
-    there is none or it does not read."""
+    """board.json as the snapshot carries it: a run whose process is gone shown stopped, soloKey now, and runsKey, the
+    runs file's filekey(), so a run archived, restored or deleted by hand changes the part the Board keeps its runs for
+    (bench_tag(), .claude/scripts/dashboard_server_pages.py); None when there is none or it does not read."""
     p = os.path.join(swedir(f), "board.json")
     t = readtext(p)
     if not t:
@@ -204,6 +211,7 @@ def board(f, h):
             and x["live"].get("state") == "running" and isinstance(x["live"].get("pid"), (int, float))
             and not isinstance(x["live"]["pid"], bool)]
     stop, bk, out = bool(pids) and gone(pids), solokey(h), []
+    rk = filekey(os.path.join(swedir(f), "runs.jsonl"))
     for v in vs:
         if stop:
             v = {} if v is None else v
@@ -213,7 +221,7 @@ def board(f, h):
             v = {**v, "live": {**(lv or {}), "state": "stopped", "current": None, "active": None}}
         elif not isinstance(v, dict):
             continue
-        out.append({**v, "soloKey": bk})
+        out.append({**v, "soloKey": bk, **({"runsKey": rk} if rk else {})})
     return out[0] if out else None
 
 

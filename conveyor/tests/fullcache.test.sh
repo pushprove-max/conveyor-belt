@@ -18,7 +18,9 @@
 # with CONVEYOR_DEPS_DIR runs each tracked t/*.test.sh under the tracer, its manifest there. It notes each file it runs
 # in $STUB/ran, `traced` after one run under the tracer and `alone` after one of a run of failed cases alone. It runs
 # each by bash's full path ($BASH): a bash started by name looks for itself in each PATH folder, and one under the home
-# folder is an X line, so no pass would be kept on a machine with such a PATH.
+# folder is an X line, so no pass would be kept on a machine with such a PATH. A file that fails writes a case mark
+# naming it (a line in $CONVEYOR_TEST_LOG/results, case "it"): the judge runs a failed case again only under its known
+# file (fullown(), lib/fulllimit.sh).
 # t/f1 looks for a path outside the repository (an X line: it is not hermetic), t/f2 fails when FCFAIL is set (an input
 # the tracer cannot see), t/f3 reads src/s3.txt, t/f4 reads nothing else. The tracer is built once for the file, in
 # $T/depscache, not in the home folder. Then a first Run full test suite, which passes; got: the files it ran (fcagain).
@@ -39,7 +41,8 @@ fcsetup() { # [file]
     'echo "TESTRUN files=$(grep -c . <<<"$fs")"; rc=0' \
     'for f in $fs; do echo "$f${CONVEYOR_DEPS_DIR:+ traced}${CONVEYOR_TEST_RERUN:+ alone}" >> "$STUB/ran"' \
     '  if if [ -n "${CONVEYOR_DEPS_DIR:-}" ]; then LD_PRELOAD=$CONVEYOR_DEPS_LIB CONVEYOR_DEPS_ROOT=$PWD CONVEYOR_DEPS_OUT=$CONVEYOR_DEPS_DIR/${f//\//:} "$BASH" "$f"; else "$BASH" "$f"; fi' \
-    '  then echo "-- ok $f"; else echo "-- FAIL $f"; rc=1; fi; done; exit $rc' > "$R/.conveyor/test-full.sh" \
+    '  then echo "-- ok $f"; else echo "-- FAIL $f"; rc=1; mkdir -p "$CONVEYOR_TEST_LOG/results" &&' \
+    '    printf "{\"file\": \"%s\", \"case\": \"it\", \"result\": \"fail\"}\n" "$f" > "$CONVEYOR_TEST_LOG/results/${f//\//:}"; fi; done; exit $rc' > "$R/.conveyor/test-full.sh" \
     && echo '[ ! -e /conveyor-fullcache-none ]' > "$R/t/f1.test.sh" && echo '[ -z "${FCFAIL:-}" ]' > "$R/t/f2.test.sh" \
     && echo 'read -r x < src/s3.txt' > "$R/t/f3.test.sh" && echo 'exit 0' > "$R/t/f4.test.sh" && echo one > "$R/src/s3.txt" \
     && git -C "$R" add -f .conveyor/test-full.sh .conveyor/run-one.sh t src && git -C "$R" commit -qm 'the suite' && git -C "$R" push -q origin main \

@@ -105,16 +105,6 @@ def testline(text):
     return out
 
 
-def testlines(k):
-    """testlines(): the retried lines, the ended list's and the card records', each as TESTLINE keeps it."""
-    out = []
-    for y in [*k.retried, *(k.ended or "").split("\n"), *k.cards]:
-        t = testline(y)
-        if t is not None:
-            out.append(t)
-    return out
-
-
 def fromstart(st, x):
     """HISTFROM's fromstart($s): x is on or after the start (all are, with none)."""
     return st == "" or (isinstance(g(x, "time"), str) and jcmp(x["time"], st) >= 0)
@@ -359,4 +349,4 @@ def optimize(o, r, cr, mu):
 
 
 __all__ = ["Owners", "alledits", "arr", "each", "fromstart", "ix", "jsonl", "median", "mutsaid", "objs", "optimize", "r3",
-           "startlines", "strs", "testline", "testlines", "testruns"]
+           "startlines", "strs", "testline", "testruns"]

@@ -91,7 +91,7 @@ t_fullbatchjudge() {
   setup '[]'
   local s
   s=$(fbmap); mkdir -p "$T/$CASE/wt"
-  fx_in "fullquiet() { :; }; fullcause() { echo 'a landed commit plausibly caused it: abc'; }; fullalone() { : > \"\$1.test\"; echo failed; }
+  fx_in "fullcause() { echo 'a landed commit plausibly caused it: abc'; }; fullalone() { : > \"\$1.test\"; echo failed; }
     fulljudge '$T/$CASE/wt' $s 'bash t' '{\"files\":[{\"file\":\"lib/tests/al.test.sh\",\"cases\":[{\"name\":\"c1\",\"line\":\"c1 failed\"},{\"name\":\"c2\",\"line\":\"c2 failed\"}]},{\"file\":\"b.test\",\"cases\":[{\"name\":\"y\",\"line\":\"y failed\"}]}]}'"
   [ "$(jq -sc 'map(.title)' "$STUB/filed" 2>&1)" = "[\"Full test suite fails: 2 cases in alpha at ${s:0:12}\",\"Full test suite fails: 1 cases in other at ${s:0:12}\"]" ] \
     || fail "fulljudge of a run with confirmed cases c1 and c2 of lib/tests/al.test.sh (alpha) and y of b.test (other) did not file one issue of alpha's 2 cases and one of other's: $(jq -sc 'map(.title)' "$STUB/filed" 2>&1) $(cat "$T/$CASE/run.out")"

@@ -346,7 +346,7 @@ t_reviewassumed() {
   mkdir -p "$T/$CASE"
   defs() { sed -n "/^ASSUMEDREVIEW='/,/'\$/p; /^DONEWHENREVIEW='/,/'\$/p" "$SRC/lib/prompts.sh"; sed -n '/^reviewseen() {/,/^}/p' "$SRC/lib/card.sh"
     sed -n '/^lastreply() {/,/^}/p' "$SRC/lib/followups.sh"; sed -n '/^assumedkeep() {/,/^}/p' "$SRC/lib/donewhen.sh"
-    sed -n '/^session() {/,/^}/p' "$SRC/lib/session.sh"; }
+    sed -n '/^session() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^ASKFILE=/p' "$SRC/lib/paths.sh"; } # ASKFILE: the decision file session() removes
   seen() { ( eval "$(defs)"; trailerview() { :; }; newtexts() { :; }; usdstop() { :; }; treeof() { :; }; apitries() { :; }; replyout() { :; }
     session "$w" prompt fix >/dev/null && reviewseen "$w" proof ); } # one session (its reply already in $w.out), then the review
   reply() { jq -cn --arg r "$1" '{type: "result", is_error: false, result: $r}'; }

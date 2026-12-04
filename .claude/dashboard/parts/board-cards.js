@@ -453,6 +453,16 @@
     cardFoot(el, item);
     return el;
   }
+  // The tag of a queued row of a kind whose lanes all hold a card while lending is off (the snapshot's queue.laneBusy,
+  // lanebusy() in conveyor/pylib/snapshot/snapbelt.py): "Waits for Card 1 to Card 4", lanes in a row as a range, others
+  // as a list. null for a kind not in it, and for an item of another shape (its lanes not a list of lane numbers).
+  function laneWait(kind) {
+    const b = typeof kind === 'string' ? issues(S.d && S.d.laneBusy).find((x) => x && typeof x === 'object' && x.kind === kind) : null;
+    const ln = b ? issues(b.lanes) : [];
+    if (!ln.length || !ln.every((n) => Number.isInteger(n) && n > 0)) return null;
+    const run = ln.length > 1 && ln.every((n, i) => i === 0 || n === ln[i - 1] + 1);
+    return `Waits for ${run ? `Card ${ln[0]} to Card ${ln[ln.length - 1]}` : ln.map((n) => `Card ${n}`).join(', ')}`;
+  }
   // The tags of a card in Held or Queue: its priority, a follow-up, a retry, and why it is held or what it waits on.
   function cardTags(col, item) {
     const ctx = S.ctx, tags = ctx.h('div', 'board-tags');
@@ -469,11 +479,19 @@
     // Pinned in the order and still in the record's held list (Order first keeps a hold it cannot release): the engine skips it until it is queued.
     const c = ctl() || {}, is = (n) => String(n) === String(item.issue);
     if (Array.isArray(c.order) && Array.isArray(c.held) && c.order.some(is) && c.held.some(is)) tags.append(ctx.chip('Pinned, still held', 'warn'));
-    // The machine holds this card back (its cap, its load or its free memory): why, with the reading.
-    if (col === 'queue' && typeof item.room === 'string' && item.room) tags.append(ctx.chip(item.room, 'warn'));
-    // The release limit keeps it off the belt until that release is out or stopped (the snapshot's release: its version).
-    if (col === 'queue' && typeof item.release === 'string' && item.release) tags.append(ctx.chip(`Waits for release ${item.release}`, 'warn'));
+    if (col === 'queue') queueTags(tags, item);
     return tags;
+  }
+  // The tags only a Queue row gets: why the belt does not take it yet.
+  function queueTags(tags, item) {
+    const ctx = S.ctx;
+    // Every lane that takes its kind holds a card: it waits for one of them to end.
+    const lw = waiting(item) ? null : laneWait(item.cardKind);
+    if (lw) tags.append(ctx.chip(lw, 'quiet'));
+    // The machine holds this card back (its cap, its load or its free memory): why, with the reading.
+    if (typeof item.room === 'string' && item.room) tags.append(ctx.chip(item.room, 'warn'));
+    // The release limit keeps it off the belt until that release is out or stopped (the snapshot's release: its version).
+    if (typeof item.release === 'string' && item.release) tags.append(ctx.chip(`Waits for release ${item.release}`, 'warn'));
   }
   // A split issue (the rule Split large issues On), or a parent of GitHub sub-issues, is held as the umbrella of its
   // slices until each one lands or is already done on main: never built itself, so it has no Queue; each slice with its state.
@@ -759,6 +777,6 @@
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, unshaped,
       draw, guarded } = shared);
-    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid, startOn };
+    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid, startOn, laneWait };
   });
 })();

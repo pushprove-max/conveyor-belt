@@ -153,8 +153,8 @@ recok() { local bad # <records file> <what wrote them>
   [ -z "$bad" ] || fail "$2 wrote a record the check refuses: $(while IFS=$'\t' read -r l f _; do
     printf '\nline %s: the field %s is not in pylib/schema.py or has a type it refuses: %s' "$l" "$f" "$(sed -n "${l}p" "$1" | cut -c1-400)"; done <<<"$bad")"
 }
-# A card's lines apart from the marks (deps, start, filed, pushed, issue): what a case reads when it lists the steps of the review rule.
-NOMARK='(.step | IN("deps", "start", "filed", "pushed", "issue") | not)'
+# A card's lines apart from the marks (deps, start, filed, pushed, issue) and its land and fit records: the steps of the review rule.
+export NOMARK='(.step | IN("deps", "start", "filed", "pushed", "issue", "land", "fit") | not)'
 # The changed tests a card runs before it lands are $STUB/test-cmd, the test.command of main's pack (setup): it
 # passes unless a case writes its own. The run of a card's failing cases on main (mainred.sh verdicts(): a worktree under
 # cards/mainrun/) runs $STUB/mainrun-cmd, and with none passes, running nothing: a case that fails on a card is the card's

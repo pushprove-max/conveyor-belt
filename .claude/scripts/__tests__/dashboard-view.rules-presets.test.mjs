@@ -451,7 +451,7 @@ function rulesTab(w, k) {
   const [rule, how] = ROW18[k], row = ruled(w).querySelector(`.rules-row[data-rule="${rule}"]`);
   assert.ok(row, `the Rules tab draws the row ${rule} of ${k}`);
   // Else the label of the key's own choice group: only the one that holds its choices, never another group of the row
-  // (the Lanes row's Start from, review: it let laneLend pass under that name).
+  // (the Lanes row's Start from, review: it let laneLend through under that name).
   const segs = how === 'label' ? [] : Array.from(row.querySelectorAll('.rules-seg[aria-label]')).filter((s) => s.querySelector(`[data-act^="${how}"]`));
   assert.ok(how === 'label' || segs.length === 1, `the Rules tab's row ${rule} has one choice group of ${k}`);
   const g = row.closest('section.rules-set').dataset.set;

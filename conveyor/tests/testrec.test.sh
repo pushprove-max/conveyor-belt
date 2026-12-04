@@ -20,11 +20,14 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # A whole loop run to read them cost each case 3 to 7 s more, a fix round and a second run for the killed one. A card's
 # test line is testrec()'s fields with its own (card.sh): batch.test.sh t_batchmask reads a card's .ended, and
 # rerun.test.sh and batchreuse.test.sh its .selected.
+# slotwaitatdef: lib/testcache.sh's SLOTWAITAT=... from its first line to the line that closes its quote. Bug: the cases
+# took its first line only, and once its defs took two lines (runend) the eval met an open quote: no test line was made.
+slotwaitatdef() { awk "/^SLOTWAITAT='/ { p = 1 } p { print } p && /'\$/ { exit }" "$SRC/lib/testcache.sh"; }
 recline() { # <result>
   local w=$T/$CASE/wt rc; mkdir -p "$w.testlog"
   (cd "$T/$CASE" && CONVEYOR_TEST_LOG=$w.testlog exec bash cmd > "$w.test" 2>&1 < /dev/null); rc=$?
   ( eval "$(sed -n '/^testrec() {/,/^}/p' "$SRC/lib/testrun.sh"; sed -n '/^testcounts() {/,/^}/p' "$SRC/lib/records.sh"
-      sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^SLOTWAITAT=/p' "$SRC/lib/testcache.sh")"
+      sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; slotwaitatdef)"
     testrec "$w" "$rc" 1 ) | jq -c --arg r "$1" '{card: "c1", issue: 7, step: "test", result: $r, reason: "", sha: "", time: "2026-01-01T00:00:00Z",
       tokens: {claude: 0, codex: 0}} + .'
 }
@@ -104,7 +107,7 @@ t_passlistkept() {
   passlisted() {
     printf '%s\n' "$1" > "$w.testlog/test-changed.log"
     ( eval "$(sed -n '/^passlist() {/,/^}/p' "$SRC/lib/testlist.sh"; sed -n '/^testrec() {/,/^}/p;/^testfails() {/,/^}/p' "$SRC/lib/testrun.sh"
-        sed -n '/^testcounts() {/,/^}/p' "$SRC/lib/records.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^SLOTWAITAT=/p' "$SRC/lib/testcache.sh")"
+        sed -n '/^testcounts() {/,/^}/p' "$SRC/lib/records.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; slotwaitatdef)"
       passlist "$w" ) || fail "passlist() failed for the run with the log: $1"
   }
   passlisted $'TESTRUN files=0\nTESTRUN kept=3'
@@ -220,7 +223,7 @@ t_testreccasesempty() {
 # Bug it catches: a run with no output file (a step that ended before its command wrote one) failed its record or gave a total.
 t_testreccasesgone() {
   local got; mkdir -p "$T/$CASE/wt.testlog"; printf 'TESTRUN files=1\n' > "$T/$CASE/wt.testlog/files"
-  got=$( ( eval "$(sed -n '/^testrec() {/,/^}/p' "$SRC/lib/testrun.sh"; sed -n '/^testcounts() {/,/^}/p' "$SRC/lib/records.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^SLOTWAITAT=/p' "$SRC/lib/testcache.sh")"
+  got=$( ( eval "$(sed -n '/^testrec() {/,/^}/p' "$SRC/lib/testrun.sh"; sed -n '/^testcounts() {/,/^}/p' "$SRC/lib/records.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; slotwaitatdef)"
     set -o pipefail; testrec "$T/$CASE/wt" 0 1 ) | jq -c '[.selected.cases, has("caseTotal")]')
   [ "$got" = '[null,false]' ] || fail "a run with no output file and a files log with no count: [selected, has caseTotal] is $got, not [null,false]"
 }

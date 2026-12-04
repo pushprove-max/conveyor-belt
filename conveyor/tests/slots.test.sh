@@ -115,7 +115,8 @@ t_slotkill() {
   [ -z "$(ps -o stat= -p "$(cat "$T/$CASE/nap")" | grep -v Z)" ] || fail "a killed worker's slot was given out while the case it started still ran"
   slot_free
   [ "$(slot_used)" = 0 ] || fail "slots in use with no worker: $(slot_used)"
-  i=$(nproc --all); ! command -v taskset >/dev/null || i=$(taskset -c "0-$((i - 1))" nproc)
+  # The case runs in a slot, whose OMP_NUM_THREADS=1 (slot_mine) nproc obeys: unset, so i is the machine's cores.
+  i=$(nproc --all); ! command -v taskset >/dev/null || i=$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT taskset -c "0-$((i - 1))" nproc)
   # With no host file, inside an engine test run the pool is the runner's (CONVEYOR_TEST_POOL, t_slotcaseloop); outside
   # one, the machine's.
   rm "$XDG_CONFIG_HOME/conveyor/host.json"; CONVEYOR_TEST_POOL="1:$T/$CASE/run" slot_pool

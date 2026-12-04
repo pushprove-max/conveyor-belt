@@ -47,7 +47,7 @@ fullcut() {
   fullunits "$2" "$3" | jq -cs --argjson p "$p" --arg s "$s" '(($p.done | numbers) // 0) as $d | (($p.of | numbers | select(. >= $d)) // null) as $o
     | {reason: "stopped at its time limit, \($s) s, after \($d)\(if $o != null then " of \($o) cases; \($o - $d) not run" else " cases; the cases not run are not known" end)",
        notRun: (if $o != null then $o - $d else null end),
-       cases: map({case: .name, line, runs: [], together: false, verdict: "cut", why: "not run again: the pass was stopped at its time limit", issue: null, reused: false})}'
+       cases: map({case: .name, line, runs: [], verdict: "cut", why: "not run again: the pass was stopped at its time limit", issue: null, reused: false})}'
 }
 # fullown <worktree> <commit> <command> <testfails() of the run>: the judge of a full test pass that ended by itself
 # (fullrun()), as fulljudge() prints it. A failed case of no file (testfails() gives a run whose command wrote no file
@@ -69,5 +69,5 @@ fullown() {
     | .files |= map(select(.file != $cmd and .file != ""))' <<<"$4") || return 1
   k='[]'
   if jq -e '.files != [] or .timeout.file != null' <<<"$f" > /dev/null; then k=$(fulljudge "$1" "$2" "$3" "$(jq -c 'del(.noFile)' <<<"$f")") || return 1; fi
-  fullunits "$3" "$(jq -c '.noFile' <<<"$f")" | jq -cs --slurpfile k <(printf '%s' "$k") '$k[0] + map({case: .name, line, runs: [], together: false, verdict: "unconfirmed", why: "file not known: not run again", issue: null, reused: false})'
+  fullunits "$3" "$(jq -c '.noFile' <<<"$f")" | jq -cs --slurpfile k <(printf '%s' "$k") '$k[0] + map({case: .name, line, runs: [], verdict: "unconfirmed", why: "file not known: not run again", issue: null, reused: false})'
 }

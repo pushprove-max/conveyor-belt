@@ -4,7 +4,6 @@ it lists (testacts(), lib/testaction.sh: testActions.actions). The comments of m
 field holds."""
 import fcntl
 import os
-import shutil
 import subprocess
 
 from .acts import Bad, values
@@ -94,19 +93,23 @@ def mapstate(f, m):
     return {"state": "made", "sources": jlen(src), "tests": len(unique([x for v in each(src) for x in each(v)])), "age": out["age"]}
 
 
-def maptool(lang, main):
-    """maptool(): (the coverage tool, why there is none)."""
+def maptool(f, lang):
+    """maptool(): (the coverage tool, why there is none), each looked for and run on the caller's PATH (f.which(),
+    f.binpath): a build in the daemon has not the caller's PATH."""
+    main = f.main
     if lang == "node":
-        return ("V8 coverage", "") if shutil.which("node") else ("", "node is not installed")
+        return ("V8 coverage", "") if f.which("node") else ("", "node is not installed")
     if lang == "python":
-        return ("coverage.py", "") if shutil.which("coverage") else ("", "coverage.py (the coverage command) is not installed")
+        return ("coverage.py", "") if f.which("coverage") else ("", "coverage.py (the coverage command) is not installed")
     if lang == "go":
-        return ("go test -coverprofile", "") if shutil.which("go") else ("", "go is not installed")
+        return ("go test -coverprofile", "") if f.which("go") else ("", "go is not installed")
     if lang in ("rust", "ruby"):
         cmd = ["cargo", "llvm-cov", "--version"] if lang == "rust" else \
             (["bundle", "exec"] if os.path.exists(os.path.join(main, "Gemfile")) else []) + ["ruby", "-e", 'require "simplecov"']
+        exe = f.which(cmd[0])
         try:
-            ok = subprocess.run(cmd, cwd=main, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=False).returncode == 0
+            ok = exe is not None and subprocess.run([exe, *cmd[1:]], cwd=main, stdin=subprocess.DEVNULL, capture_output=True, timeout=120,
+                                                    check=False, env={**os.environ, "PATH": f.binpath}).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             ok = False
         return ("cargo llvm-cov", "") if lang == "rust" and ok else ("SimpleCov", "") if ok else \
@@ -168,7 +171,7 @@ def mapboard(f):
                 own = True
                 tw =f"the pack's test.map names a map the project keeps itself ({m}): Conveyor does not make it"
             else:
-                t, tw = maptool(maplang(f.main), f.main)
+                t, tw = maptool(f, maplang(f.main))
         if s["state"] == "failed" and m == "":
             out, _ = mapread(f, m)
             if out is not None and isnum(out["age"]):

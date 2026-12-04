@@ -1714,8 +1714,11 @@ covof() {
   while IFS=$'\t' read -r k n body; do [ "$k" != K ] || kb[$n]=$body; done <<<"$b"
   # held: the functions of the file the map has a row with a unit for. A changed function it does not hold, or an
   # added one with no caller it holds, goes into miss (COVMISS) for callersof, and the rest keep the map's cases (bug: one
-  # such function failed the whole file, so a stale mapped function changed with it lost its map's cases).
-  held=$(jq -rn --arg f "$f" '[inputs | objects | select(.file == $f and has("sum") and ((.units // []) | length > 0)) | .fn] | unique[]' "$COV" 2>/dev/null) || return 1
+  # such function failed the whole file, so a stale mapped function changed with it lost its map's cases). A map jq
+  # cannot read is given to covpy all the same, whose pylib.testsel names the line it refuses (#2193; bug: this read
+  # failed first, and the run said nothing of where the map broke).
+  held=$(jq -rn --arg f "$f" '[inputs | objects | select(.file == $f and has("sum") and ((.units // []) | length > 0)) | .fn] | unique[]' "$COV" 2>/dev/null) \
+    || { covpy "$f" "$a" --; return 1; }
   for x in "${fn[@]}"; do
     [ -z "${old[$x]:-}" ] || { if grep -qxF -- "$x" <<<"$held"; then use[$x]=1; cf+=("$x"); else miss+=("$x"); fi; continue; }
     front=("$x"); seen=([$x]=1); z=; by=()

@@ -223,7 +223,8 @@ decidekept() { # <card> <option number | decision>
   fi
   [[ -n ${o//[[:space:]]/} ]] || { echo "usage: conveyor.sh decide <card id> <decision>" >&2; return 2; }
   [ -z "${CONVEYOR_DECIDEBY:-}" ] || { echo "conveyor: an answer to the question card $1 kept is kept as the owner's decision for its next build, so it is the owner's alone, not one of CONVEYOR_DECIDEBY $(printf '%q' "$CONVEYOR_DECIDEBY"); nothing changed" >&2; return 2; }
-  if [[ $1 =~ -0$ ]]; then locked carddecide "$1" "$o"; else locked decideissue "$1" "$o"; fi
+  # carddecide() takes the records' lock itself for a card with no GitHub issue: a second flock on it waits for ever.
+  if [[ $1 =~ -0$ ]]; then carddecide "$1" "$o"; else locked decideissue "$1" "$o"; fi
 }
 # The owner's decision <decision> on <card> of a GitHub issue, whose build on another CLI asked (decidekept()), under
 # the lock: added to the issue's kept decisions (issuedecided()), under DECIDEHEAD with the scope line

@@ -183,7 +183,7 @@ test('Queue forecast: Next up shows a ready card pinned by its id before an olde
 });
 
 // Bug it catches: Builds next listed a card the snapshot marks to wait for a release (release, conveyor/lib/snapshot.sh),
-// which pick passes over and Queue leaves out: the forecast's ready rule did not check release.
+// which pick skips and Queue leaves out: the forecast's ready rule did not check release.
 test('Queue forecast: Builds next leaves out a card that waits for a release, as Queue does', () => {
   const w = boot();
   const d = full(), a = 'c20261101T000000-sample-0', b = 'c20261101T000001-sample-0';

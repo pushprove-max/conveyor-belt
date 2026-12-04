@@ -526,13 +526,14 @@ class Copy:
     archive files, each (path, size, inode)) and control (the control record's bytes, read before the card records; b"" when
     there is none, None when it cannot be read). link is this build's link to the kept copy (link()); lineage is
     (lineage, bytes) of it, None once check() dropped a line from cards (cards is then no longer the kept copy: the
-    shell's READG='', check())."""
+    shell's READG='', check()). health is what health reads of cards and retried (healthrun.recs()), None until it is
+    read."""
 
     def __init__(self):
         self.cards, self.retried, self.declined, self.pushes, self.yes, self.samples = [], [], [], [], [], []
         self.redpush, self.ended, self.control = None, None, None
         self.archat = []
-        self.link, self.lineage = None, None
+        self.link, self.lineage, self.health = None, None, None
 
 
 def link(f):

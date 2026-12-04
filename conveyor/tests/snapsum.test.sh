@@ -29,8 +29,10 @@ snapsum_history80() {
 # stub runs the real one and notes the first line of each `since` answer the state database gives (state.py: from, end,
 # mark and the bytes of the lines it gave) in $D/<name>.since: the answer of `stdb ask` when a program asks it, and of
 # state.since(), which pylib.snapshot calls in its own process (records.ask()) and the stub wraps there. The first run
-# of the view rows (rows(), lib/views.sh: pylib.views rows) after the case makes $STUB/hold waits there (it renames
-# hold to held, then waits for $STUB/go) with no lock held and the build's link to the kept copy made.
+# build's pause point rows (snaphook(), pylib/snapshot/procs.py: CONVEYOR_SNAP_HOOK names the program it runs) after the
+# case makes $STUB/hold waits there (snapsum_hold renames hold to held, then waits for $STUB/go) with no lock held and
+# the build's link to the kept copy made: pylib.snapshot makes the rows in its own process, so no program of the rows
+# runs that a stub could hold.
 # snapsum_build <log name>: one build (snapfresh, helpers/snapboth.sh). snapsum_whole <log name>: a whole build of the same records, with no copy or summary of them kept.
 # snapsum_kept: the summary's lines now; snapsum_rows: the rows in them.
 snapsum_builds() {
@@ -48,18 +50,17 @@ def since(*a):
 state.since = since
 runpy.run_module("pylib.snapshot", run_name="__main__", alter_sys=True)'
   # stub: a python3 that runs the real one and logs the first line of each `since` answer (`stdb ask` writes it to its
-  # -o file; pylib.snapshot gets it from state.since(), wrapped above), and holds the first run of
-  # the view rows when the case asks, its lines read first.
-  { printf '#!/usr/bin/env bash\nr=; q=; for a in "$@"; do [ "$q" != pylib.views ] || [ "$a" != rows ] || r=1; q=$a; done\n'
-    printf 'if [ -n "$r" ]; then i=%q.$$; tee "$i" > /dev/null\n' "$STUB/rowsin"
-    printf '  if [ -e %q ] && mv %q %q 2>/dev/null; then k=0; while [ ! -e %q ] && [ $k -lt 1200 ]; do k=$((k + 1)); sleep 0.1; done; fi\n' \
-      "$STUB/hold" "$STUB/hold" "$STUB/held" "$STUB/go"
-    printf '  exec < "$i"; rm -f "$i"\nfi\n'
+  # -o file; pylib.snapshot gets it from state.since(), wrapped above).
+  { printf '#!/usr/bin/env bash\n'
     # The build as snapfresh runs it (-S -m pylib.snapshot) and as `conveyor.sh snapshot` does (-S -c "$PYMOD" pylib.snapshot.__main__, snappy()).
     printf '[ "$1 $2 $3" != "-S -m pylib.snapshot" ] || { shift 3; SNAPSUM_SINCE=%q exec %q -S -c %q "$@"; }\n' "$STUB/since" "$(command -v python3)" "$py"
     printf '[ "$1 $2 $4" != "-S -c pylib.snapshot.__main__" ] || { shift 4; SNAPSUM_SINCE=%q exec %q -S -c %q "$@"; }\n' "$STUB/since" "$(command -v python3)" "$py"
     printf '%q "$@"; rc=$?; o=\nfor a in "$@"; do case $a in --) o= ;; since) [ -z "$o" ] || head -n 1 "$o" >> "$STUB/since" ;; esac; [ "$p" != -o ] || o=$a; p=$a; done\nexit $rc\n' \
       "$(command -v python3)"; } > "$STUB/python3" && chmod +x "$STUB/python3" || fail "the python3 stub could not be made"
+  # The pause hook: at the point rows, once the case made $STUB/hold, held until $STUB/go (at most 120 s).
+  { printf '#!/usr/bin/env bash\n[ "$1" = rows ] && mv %q %q 2>/dev/null || exit 0\n' "$STUB/hold" "$STUB/held"
+    printf 'k=0; while [ ! -e %q ] && [ $k -lt 1200 ]; do k=$((k + 1)); sleep 0.1; done\n' "$STUB/go"; } > "$D/hold" && chmod +x "$D/hold" \
+    || fail "the pause hook could not be made"
 }
 # Bug (#1564 review): on macOS p_path puts Homebrew's programs (python3, jq, the GNU tools) ahead of $STUB on PATH, so
 # the stub never ran there and the cases saw no `since` answer. The stub is also an exported function of its name,
@@ -159,21 +160,23 @@ snapsum_rewritecase() {
 
 # Bug (#1564 review): a build reads the kept copy through its link ($STATE.copy.r<pid>), the same file. A second
 # build that adds a new line while the first still runs must write the copy anew (records.keepcopy()), never append in place:
-# else the running build's copy changes under it. `history` builds with no kept-snapshot lock, so it runs beside a
-# `snapshot` build, as on a host; it is held at its run of the view rows (the stub), past its copy and its check, and the
-# second build runs then. A direct call cannot show it: what is checked is the link the real build keeps.
+# else the running build's copy changes under it. `history` builds through `conveyor.sh snapshot --fresh`, under the
+# kept snapshot's lock (since the bash build was removed), so the second build is pylib.snapshot called directly
+# (snapsum_build), which takes no such lock; the first is held at its pause point rows (the hook $D/hold), past its copy
+# and its check, and the second runs then. A direct call of keepcopy() cannot show it: what is checked is the link the
+# real build keeps.
 t_snapcopyheld() {
   local pa l rc
   snapsum_builds; snapsum_build first
   snapsum_line c80 80 build 2026-03-01T14:00:00Z ok '' >> "$ST/cards.jsonl" && cp "$ST/cards.jsonl" "$D/a.records" && rm -f "$ST/history.json" \
     && : > "$STUB/hold" || fail "the fixture's first new line could not be written"
-  ( snapsum_route && loop history > /dev/null ) & pa=$!
-  wait_until "[ -e '$STUB/held' ]" "ls '$ST'" || { touch "$STUB/go"; fail "the history build did not reach its run of the view rows"; }
+  ( snapsum_route && CONVEYOR_SNAP_HOOK=$D/hold loop history > /dev/null ) & pa=$!
+  wait_until "[ -e '$STUB/held' ]" "ls '$ST'" || { touch "$STUB/go"; fail "the history build did not reach its pause point rows"; }
   l=$(printf '%s\n' "$ST"/cards.jsonl.copy.r*)
   [ -f "$l" ] && [ "$l" -ef "$ST/cards.jsonl.copy" ] && cmp -s "$l" "$D/a.records" \
     || { touch "$STUB/go"; fail "the fixture is wrong: the held build's link is not the kept copy of the records then: $l"; }
   snapsum_line c80 80 review 2026-03-01T14:10:00Z GO '' >> "$ST/cards.jsonl"
-  ( snapsum_route && loop snapshot --fresh > /dev/null ) || { touch "$STUB/go"; fail "the second build exited non-zero"; }
+  ( snapsum_route && snapfresh > /dev/null ) || { touch "$STUB/go"; fail "the second build exited non-zero"; }
   cmp -s "$l" "$D/a.records" || { touch "$STUB/go"; fail "the held build's copy changed under it: $(diff "$D/a.records" "$l" | head -n 4)"; }
   cmp -s "$ST/cards.jsonl.copy" "$ST/cards.jsonl" || { touch "$STUB/go"; fail "the kept copy is not the records after the second build: $(diff "$ST/cards.jsonl.copy" "$ST/cards.jsonl" | head -n 4)"; }
   touch "$STUB/go"; wait "$pa"; rc=$?

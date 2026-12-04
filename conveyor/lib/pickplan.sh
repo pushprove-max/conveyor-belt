@@ -165,10 +165,14 @@ planissue() { # <issue> <the control record read under the lock> <the open issue
   ! plantaken "$1" || return 1
   w=$(planctl "$2" "$1") && l=$(stdb ask issue cards "$1") || w='its records could not be read'
   [ -n "$w" ] || ! cardheld "$2" "$1" || w='held by the weekly limit guard'
-  [ -n "$w" ] || jq -en --argjson n "$1" --slurpfile p "$GHPLAN/reads/pick.issues" --slurpfile i <(printf '%s' "${3:-[]}") \
-    '[$p[0][]? | select(.number == $n)] == [$i[0][]? | select(.number == $n)]' > /dev/null 2>&1 || w='its issue changed'
+  [ -n "$w" ] || planissueas "$1" "${3:-[]}" || w='its issue changed'
   [ -n "$w" ] || [ "$(jq -Rcn "$PLANSUM"'[inputs | fromjson? | objects] | plansum' <<<"$l")" = "$(jq -c --arg k "$1" '.[$k] // []' "$GHPLAN/reads/pick.lines" 2>/dev/null)" ] || w='picked, shut or given back'
   [ -z "$w" ] || planfail "#$1: $w"
+}
+# True when <issue> is in <the open issues> as the plan read it (planissue()); it says nothing and counts no failure.
+planissueas() { # <issue> <the open issues json>
+  jq -en --argjson n "$1" --slurpfile p "$GHPLAN/reads/pick.issues" --slurpfile i <(printf '%s' "$2") \
+    '[$p[0][]? | select(.number == $n)] == [$i[0][]? | select(.number == $n)]' > /dev/null 2>&1
 }
 # The commit's check of the card at <index> of <the plan's record> of the cards with no GitHub issue, against <the
 # record> and <the control record> read under the lock: prints its index in that record, true, when it may still be

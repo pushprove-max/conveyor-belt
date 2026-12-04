@@ -19,14 +19,14 @@ same() { # <what> <want> <got>
 }
 # The machine: the host file names the build machine lab, its main the clone, and one record, bakery; a checkout
 # outside its records (other) asks over ssh. The clone's stub engine logs each call (its CONVEYOR_MAIN, then its
-# arguments), answers health with issue 12 waiting for a yes, and refuses resume with two lines on stderr.
+# arguments), answers health with issue 12's card c12 waiting for a yes (decline's gate takes the card's id), and refuses resume with two lines on stderr.
 M=$T/m H=$M/home
 mkdir -p "$H/.config/conveyor" "$M/clone/conveyor/lib" "$M/bakery" "$M/other" "$M/bin"
 # The engine's portable.sh, as on a real build machine: approve and decline take its PATH (p_path) before their jq.
 ln -s "$DIR/../conveyor/lib/portable.sh" "$M/clone/conveyor/lib/portable.sh"
 jq -n --arg c "$M/clone" --arg b "$M/bakery" '{host: "lab", ssh: "lab", main: $c, records: [{repo: "bakery", main: $b}]}' > "$H/.config/conveyor/host.json"
 printf '%s\n' '#!/usr/bin/env bash' "echo \"\${CONVEYOR_MAIN##*/} \$*\" >> '$M/log'" 'case $*:$2 in' \
-  'health:*) echo "{\"waiting\": [{\"issue\": 12}]}" ;;' 'control\ pause:*) echo "conveyor: paused" ;;' \
+  'health:*) echo "{\"waiting\": [{\"card\": \"c12\", \"issue\": 12}]}" ;;' 'control\ pause:*) echo "conveyor: paused" ;;' \
   'control\ resume:*) echo "conveyor: a warning" >&2; echo "conveyor: not paused; nothing changed" >&2; exit 3 ;;' 'esac' > "$M/clone/conveyor/conveyor.sh"
 # The build machine's ssh: its options skipped, no kept connection (-O check fails), the target noted, and the
 # command run by sh, as a login shell that is not bash would.

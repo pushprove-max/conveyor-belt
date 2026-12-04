@@ -180,7 +180,7 @@ test('Model prices B: a run on an alias with [1m] in it is priced at that alias\
 });
 
 // Bug: opus[1m] an alias of an added model whose rates were cleared (`prices clear`) showed under Also ran with No
-// price, as the Board took the first form that is a model; known() passes over a model with no rate and prices the run
+// price, as the Board took the first form that is a model; known() skips a model with no rate and prices the run
 // at the model opus names.
 test('Model prices B: a run on an alias of a model with its rates cleared is priced at the next form with a rate', () => {
   const w = open({ builtIn: [...PRICES.builtIn, row('claude-opus-5', 5, 25, 0.5)], aliases: { opus: 'claude-opus-5' },

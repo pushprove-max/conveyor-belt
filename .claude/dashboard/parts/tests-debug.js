@@ -195,13 +195,13 @@
     return el;
   }
   // Its CLI, model and effort, its state, and its report's Fault and Runs, as chips: "fault in the test" (or engine),
-  // "fix: <n> of <m> pass" (the runs after its fix) and "before: <n> of <m> failed".
+  // "fix: <n> of <m> passed" (the runs after its fix) and "before: <n> of <m> failed".
   function colChips(a, rep) {
     const chip = S.ctx.chip, [st, tone] = STATE[a.state] || [String(a.state), 'quiet'];
     const fault = (rep.Fault || '').match(/\b(test|engine)\b/i), before = (rep.Runs || '').match(/before:\s*([0-9]+) of ([0-9]+) failed/i), after = (rep.Runs || '').match(/after:\s*([0-9]+) of ([0-9]+) passed/i);
     return wrap('div', 'tests-box-head', chip(`${a.cli} · ${a.model} · ${a.effort}`, 'info'), chip(st, tone),
       ...(fault ? [chip(`fault in the ${fault[1].toLowerCase()}`, 'warn')] : []),
-      ...(after ? [chip(`fix: ${after[1]} of ${after[2]} pass`, after[1] === after[2] ? 'ok' : 'bad')] : []),
+      ...(after ? [chip(`fix: ${after[1]} of ${after[2]} passed`, after[1] === after[2] ? 'ok' : 'bad')] : []),
       ...(before ? [chip(`before: ${before[1]} of ${before[2]} failed`, 'quiet')] : []));
   }
   // Show the fix: a toggle that opens its diff (GET debug's, as Full report reads it) in place, named by its lines and

@@ -76,7 +76,7 @@ class Pace(unittest.TestCase):
         ds.time = clock
         ds.subprocess.run = lambda *a, **k: builds.append(clock.t - START) or type('R', (), {'returncode': 0})()
         put = ds.put
-        ds.put = lambda o, d, whole=True: (puts.append(d) if whole else None) or put(o, d, whole)
+        ds.put = lambda o, d, whole=True, idle=None: (puts.append(d) if whole else None) or put(o, d, whole, idle)
         self.addCleanup(setattr, ds, 'put', put)
         f = ds.Feed(out.name, '/nowhere/dashboard.sh', out.name, 'h', '/h', [('r', '/h')], None)
         f.dirty, f.urgent = Event(clock), Event(clock)

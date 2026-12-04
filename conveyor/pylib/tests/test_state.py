@@ -102,12 +102,22 @@ GOOD = [
     line("judge", of="review"),
     line("warm", pingedAt=T),
     line("rebase", port=True),
+    line("land", "refused", reason="stale", sec=3),
+    line("fit", fitKind="threeway", sec=1),
 ]
 ODD = {"x": [1]}
 # willcheck()'s times as willtimed() must never write them: below 0, not a number, or off a build or fix line.
 WILLBAD = [json.dumps(line("fix", wontfix="option 1: WONT-FIX: leave it")), json.dumps(line("build", "fail", wontfix="option 1: WONT-FIX: x")),
            json.dumps(line("build", willcheckLockSec=-1)), json.dumps(line("fix", willcheckSec="1")),
            json.dumps(line("review", willcheckSec=1)), json.dumps(line("picked", willcheckLockSec=1))]
+# The land refused and fit lines (landrefused(), fitrec(), lib/claim.sh) as they are never written: a reason or kind
+# that is none of theirs, a result other than refused (land) or ok and failed (fit), no or negative seconds, a fitKind
+# off a fit line, and a push failure's kind on one.
+FITBAD = [json.dumps(line("land", "refused", reason="conflict", sec=1)), json.dumps(line("land", "ok", reason="stale", sec=1)),
+          json.dumps(line("land", "refused", reason="stale")), json.dumps(line("land", "refused", reason="stale", sec=-1)),
+          json.dumps(line("fit", fitKind="check", sec=1)), json.dumps(line("fit", "refused", fitKind="clean", sec=1)),
+          json.dumps(line("fit", fitKind="union")), json.dumps(line("fit", fitKind="judge", sec=-1)), json.dumps(line("fit", sec=1)),
+          json.dumps(line("fit", fitKind="clean", kind="check", sec=1)), json.dumps(line("pushed", fitKind="union"))]
 PORTBAD = [json.dumps(line("review", portDiff=True, scope="whole")), json.dumps(line("picked", portDiff=True))]
 # The pick's dependsOn (depsback(), lib/pick.sh) as the pick never writes it: an item that is no #N, repository issue or
 # card id, a lone value, or off a picked line.
@@ -149,7 +159,7 @@ def fixtures():
                     # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
                     json.dumps(line("test", mutation=[], mutationResumes=0)), json.dumps(line("build", mutationResumes=1)),
                     json.dumps(line("fix", mutation=[], mutationResumes=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
-                    *WILLBAD, *DEPSBAD,
+                    *WILLBAD, *FITBAD, *DEPSBAD,
                     json.dumps(line("start", of="build", reloadSec=-1)), json.dumps(line("start", of="build", reloadSec="1")), json.dumps(line("picked", reloadSec=1)),
                     json.dumps(line("review", bookSec=-1)), json.dumps(line("review", bookSec="1")), json.dumps(line("picked", bookSec=1)),
                     json.dumps(line("picked", lockSec=-1)), json.dumps(line("picked", lockSec="1")), json.dumps(line("worktree", lockSec=1))]
@@ -176,7 +186,7 @@ EXTRA = ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future"))
          # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
          json.dumps(line("test", mutation=[], mutationResumes=0)), json.dumps(line("build", mutationResumes=1)),
          json.dumps(line("fix", mutation=[], mutationResumes=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
-         *WILLBAD,
+         *WILLBAD, *FITBAD,
          json.dumps(line("start", of="build", reloadSec=-1)), json.dumps(line("start", of="build", reloadSec="1")), json.dumps(line("picked", reloadSec=1)),
          json.dumps(line("review", bookSec=-1)), json.dumps(line("review", bookSec="1")), json.dumps(line("picked", bookSec=1)),
          json.dumps(line("picked", lockSec=-1)), json.dumps(line("picked", lockSec="1")), json.dumps(line("worktree", lockSec=1))]
@@ -224,7 +234,7 @@ FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens"
             "noIssue", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
-            "dependsOn", "offService"}
+            "dependsOn", "offService", "excerpt", "fitKind"}
 
 
 class Folder(unittest.TestCase):
@@ -388,6 +398,19 @@ class Check(Folder):
         with open(os.path.join(self.folder, "cards.jsonl"), "w", encoding="utf-8") as f:
             f.write("".join(t + "\n" for t in texts))
         self.assertEqual(self.call("check", "cards"), (1, "1\tsec\tbad\n2\tstep\tunknown\n", ""), f"state.py check of {texts}")
+
+    def test_an_older_engine_leaves_the_land_and_fit_lines(self):
+        """Bug caught: the fit line's kind went in the push failure's field kind, which the engine before the land and
+        fit lines types as check or transport alone: that engine's check read `fit ok clean` as bad, and the quarantine
+        moved it out of the card records. That engine's schema here: no land or fit step, no fitKind, kind as it was.
+        Each land and fit line of GOOD is unknown to it (left for a newer reader), not bad."""
+        older = {k: v for k, v in schema.FIELDS.items() if k != "fitKind"}
+        older["kind"] = schema.Annotated[schema.Literal["check", "transport"], schema.ALT]
+        texts = [json.dumps(x) for x in GOOD if x["step"] in ("land", "fit")]
+        self.assertEqual(len(texts), 2, "GOOD has no land or no fit line")
+        with mock.patch.object(schema, "STEPS", tuple(s for s in schema.STEPS if s not in ("land", "fit"))), \
+                mock.patch.object(schema, "FIELDS", older):
+            self.assertEqual([schema.kind(json.loads(t)) for t in texts], ["unknown", "unknown"], f"an older engine's kind of {texts}")
 
     def test_checks_stdin_with_no_database_and_odd_lines(self):
         """check - reads its card lines from stdin alone (reccheck(), lib/records.sh: the copies the engine checks are no

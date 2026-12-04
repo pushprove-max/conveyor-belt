@@ -95,7 +95,7 @@ def control_ok(body):
     a, v = body['action'], body['args']
     n = len(v := v[1:] if a == 'release' and v[:1] == ['--plain'] else v)  # Order first's release --plain <issue>...: as release
     issues = lambda lo, hi: lo <= n <= hi and all(ISSUE.fullmatch(x) for x in v)
-    if a in ('pause', 'resume', 'stop'):
+    if a in ('pause', 'resume', 'stop', 'heals-check', 'heals-check-stop'):  # heals-check and heals-check-stop: the Self-heals tab's "Check which are fixed" and its "Stop check"
         return n == 0
     if a == 'cap':  # cap <n|off> [keep]: keep refuses a cap that would cut a lane with kinds (the setup's Next)
         return (n == 1 or (n == 2 and v[1] == 'keep')) and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
@@ -176,7 +176,7 @@ def control_ok(body):
     if a == 'dismiss':  # declined findings, by their lines' ids ("Dismiss", "Dismiss all shown"); as many as fit the body
         return 1 <= n <= 400 and all(DECLINED_ID.fullmatch(x) for x in v)
     if a == 'heals':  # the Self-heals list's "File a batch card" (batch), the Docs list's "File a docs sweep card" (docs): an area's label, or - for the entries with none
-        if n >= 2 and v[0] in ('harm', 'drop'):  # the Self-heals page's "Move up to harm" (one card each: at most HEALS_HARM_MAX) and "Drop now": entry ids
+        if n >= 2 and v[0] in ('harm', 'drop', 'fixed', 'keep'):  # the Self-heals page's "Move up to harm" (one card each: at most HEALS_HARM_MAX), "Drop now", and the Last check's "Drop as fixed" and "Keep (clear the mark)": entry ids
             return n - 1 <= (globals()['HEALS_HARM_MAX'] if v[0] == 'harm' else 400) and all(globals()['HEALS_ID'].fullmatch(x) for x in v[1:])  # the base part's
         if not (n >= 2 and v[0] in ('batch', 'docs') and (v[1] == '-' or globals()['LABEL'].fullmatch(v[1]) is not None)):  # the base part's
             return False
@@ -590,7 +590,7 @@ def control_script(action, args, main, today, record=None, user=None):
     cards of at most 10 entries each, grouped by file, with an area's entries of the self-heals list as their scope (conveyor.sh heals batch), and heals docs one docs
     sweep card with an area's entries of the docs list (conveyor.sh heals docs); heals harm files each entry of the
     self-heals list named as its own follow-up and takes it off the list, heals drop takes them off (conveyor.sh heals
-    harm, heals drop). record is the checkout of the record the action
+    harm, heals drop), heals fixed takes entries a check marked fixed-unchanged off as fixed and heals keep keeps them open (conveyor.sh heals fixed, heals check keep); heals-check starts a check of the self-heals list against main and heals-check-stop stops it (conveyor.sh heals check, heals check stop). record is the checkout of the record the action
     is for: every action runs on its Conveyor record (and approve, decline and unlabel in its GitHub repository), never
     main's unless it is main's.
     The script itself is always main's, as dashboard.sh runs it for every record. Every GitHub write goes through its
@@ -629,9 +629,9 @@ def control_script(action, args, main, today, record=None, user=None):
         return '%s declined build %s' % (conv, q(args[0]))
     if action == 'dismiss':
         return '%s declined dismiss --by %s %s' % (conv, q('Board user %s' % user), ' '.join(q(x) for x in args))
-    if action == 'heals':
-        sub = args[0] if args[0] in ('docs', 'harm', 'drop') else 'batch'
-        return f'{conv} heals {sub} ' + ' '.join(q(x) for x in args[1:])
+    if action in ('heals', 'heals-check', 'heals-check-stop'):  # heals check runs on in the background on the host: it starts the check and returns
+        sub = {'heals-check': 'check', 'heals-check-stop': 'check stop'}.get(action) or ('check keep' if args[0] == 'keep' else args[0] if args[0] in ('docs', 'harm', 'drop', 'fixed') else 'batch')
+        return f'{conv} heals {sub}' + ''.join(' ' + q(x) for x in args[1:])
     if action == 'full-test':
         # The run goes on on the host after the answer (conveyor.sh full-test starts it and returns); a push over a red
         # suite names the red run the confirm showed and is logged under the Board user who confirmed it.

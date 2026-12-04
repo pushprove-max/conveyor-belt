@@ -163,6 +163,9 @@ def context_read(path):
 def context_head():
     """The fixed text of the start, and a warning when the DONE items of state.md were not archived."""
     s, q = state_file(), fq()
+    # The manual's root: the folder above the conveyor/ of the engine that runs this Foreman (the checkout here, the
+    # install folder of that version elsewhere), so the line names the pages of the version the project runs.
+    root = os.path.dirname(common.CODE)
     # A plugin problem: in the plugin's own repository (plugin_home) the Foreman files it there itself, as any issue it
     # files, and its line names the issue (stop.py refuses one that does not); elsewhere the owner files it.
     if common.plugin_home():
@@ -192,6 +195,8 @@ def context_head():
         "blocked card, when conveyor.sh setup pack-commit (in a project's main checkout) does not print ok:, on a wake "
         "that a card waits for main to change or on another card, on a wake that a push is blocked or went through (a "
         "push wake), before you file an issue, and on a \"no live benefit\" hold.\n"
+        f"# Manual, in {root}: docs/foreman.md, docs/commands.md, docs/releases.md, conveyor/README.md; release notes: "
+        "docs/releases/<version>.md. Read it before you search the code or its history.\n"
         "# A wake (a watcher's message) gets a reply of what needs the owner, the \"Done without asking\" line for each "
         "act since your last reply, and on a push wake the one push line the procedures give; when none of these is "
         "owed, reply Idle.\n"

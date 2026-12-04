@@ -217,15 +217,26 @@ HEALSHEALED=${STATE%/*}/selfheals.healed HEALSHEALTRY=${STATE%/*}/selfheals.heal
 # a pass failed (no pass within the hour after its time); HEALSFIXEDLOCK its lock, so one pass runs at a time.
 # shellcheck disable=SC2034 # read by lib/healsrejudge.sh, which conveyor.sh sources beside this file
 HEALSFIXEDMARK=${STATE%/*}/selfheals.fixedmark HEALSFIXEDTRY=${STATE%/*}/selfheals.fixedtry HEALSFIXEDLOCK=${STATE%/*}/selfheals.fixed.lock
+# `conveyor.sh heals check` (healscheck(), lib/healscheck.sh): HEALSCHECK the record of the last check (the snapshot's
+# selfheals.check, pylib/snapshot/heals.py), HEALSCHECKLOCK the lock its runner holds while it runs (one check at a
+# time), HEALSCHECKLOG its runner's output.
+# shellcheck disable=SC2034 # read by lib/healscheck.sh, which commands/heals.sh sources beside this file
+HEALSCHECK=${STATE%/*}/healscheck.json HEALSCHECKLOCK=${STATE%/*}/healscheck.lock HEALSCHECKLOG=${STATE%/*}/healscheck.log
+# The one-time mark of the entries the check of 3 Dec 2026 found fixed, which the owner dropped by hand
+# (healscheck1203(), lib/healsrejudge.sh): HEALSCHECK1203 their reasons, a line {id, file, why} each; HEALSCHECK1203DONE
+# an empty file, written once the mark ran, so no later turn reads them again.
+# shellcheck disable=SC2034 # read by lib/healsrejudge.sh, which conveyor.sh sources beside this file
+HEALSCHECK1203=${STATE%/*}/healscheck-20261203-fixed.jsonl HEALSCHECK1203DONE=${STATE%/*}/healscheck-20261203.done
 # The entries that left the self-heals list because nobody fixed or saw them again for the rules.healsdays days
 # (healsexpire(), lib/heals.sh), or that the owner dropped or moved up to harm (healsdiscard(), healsharm()): each is its
-# list line with dropped: {time, why: expired, dropped or harm, and filed (the card a harm one was filed as)}. Kept, not erased: the same
+# list line with dropped: {time, why: expired, dropped or harm, and filed (the card a harm one was filed as)}. An entry of the self-heals
+# list or the docs list that main fixed leaves with why fixed and filed, the card that fixed it (healsfixed(), healsbatchgone(), lib/healsrejudge.sh). Kept, not erased: the same
 # finding found again takes its line back to the list (healsadd(), lib/followups.sh). Written under the list's lock.
 # shellcheck disable=SC2034 # read by lib/followups.sh and lib/heals.sh, which conveyor.sh sources beside this file
 HEALSDROPPED=${STATE%/*}/healsdropped.jsonl
 # The docs list: every finding the judge sorted as docs drift, its lines as the self-heals list's (effect: docs drift).
-# No entry expires (healsexpire() reads the self-heals list alone): a docs sweep card of its area (healsbatch() docs, lib/heals.sh) holds it, filed from the Board or
-# by the loop (healssweep()).
+# No entry expires (the expiry of healsexpire() reads the self-heals list alone): a docs sweep card of its area (healsbatch() docs, lib/heals.sh) holds it, filed from the Board or
+# by the loop (healssweep()), and it leaves as fixed when that card ends with its work on main (healsbatchgone(), lib/healsrejudge.sh, at each healsexpire()).
 # shellcheck disable=SC2034 # read by lib/followups.sh, lib/heals.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
 DOCSDRIFT=${STATE%/*}/docsdrift.jsonl
 # Each sort of the queued follow-up cards and open finding issues (healssort(), lib/heals.sh), one line a run: {time,

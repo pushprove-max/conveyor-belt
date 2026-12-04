@@ -27,7 +27,10 @@ t_gonebuild() {
   local lp c1 c2 out
   setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"
   echo '[ -e "$STUB/built" ] || { echo two >> a.txt; echo new > u.txt; : > "$STUB/built"; exec sleep 600; }' > "$STUB/build" # sleep: a build the machine stops
-  ( loop run > "$STUB/run1.out" 2>&1 ) & lp=$!
+  # No Zygote (ZYG_LOOP empty): the loop must be in this subshell's process tree for gonestop to stop it, where a
+  # Zygote fork lives on and holds the loop's lock.
+  # loop: only a real card killed mid-build leaves what revive() keeps: open record, kept patch
+  ( ZYG_LOOP='' loop run > "$STUB/run1.out" 2>&1 ) & lp=$!
   wait_until '[ -e "$STUB/built" ]' || fail "#7's build did not start: $(cat "$STUB/run1.out")"
   # shellcheck disable=SC2046 # gonestop prints one pid a line
   kill -KILL $(gonestop $lp) 2>/dev/null; wait $lp 2>/dev/null
@@ -72,8 +75,9 @@ echo "$n $CONVEYOR_TEST_FILE" >> "$STUB/ran"
 [ "$CONVEYOR_TEST_FILE" = a.test.sh ] || [ -e "$STUB/tested" ] || { : > "$STUB/tested"; exec sleep 600; } # sleep: a test the machine stops
 echo "ok $CONVEYOR_TEST_FILE"
 EOF
+  # No Zygote (ZYG_LOOP empty), as in t_gonebuild: gonestop stops only this subshell's process tree.
   # loop: only a real card killed mid-test leaves what revive() keeps: open record, kept patch, files its run passed
-  ( loop run > "$STUB/run1.out" 2>&1 ) & lp=$!
+  ( ZYG_LOOP='' loop run > "$STUB/run1.out" 2>&1 ) & lp=$!
   # Stop it only once b.test.sh runs: then a.test.sh has passed and b.test.sh has not, the state the bugs lose.
   wait_until '[ -e "$STUB/tested" ]' || fail "#7's test run did not reach b.test.sh:$(cat "$STUB/run1.out")"
   # shellcheck disable=SC2046 # gonestop prints one pid a line

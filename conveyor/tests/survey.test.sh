@@ -14,8 +14,10 @@
 # this file's functions and lib.sh's (tune), but not lib.sh's setup (the engine's setup replaces it).
 # The runner sources every case file into one shell, so each name here at file level is this file's own (sv_): an
 # `engine` here replaced followmain.test.sh's.
+# The libraries are those of commands/<SVCMD>.sh, survey's by default; a dry pick (drypick()) loads pick's, as
+# `conveyor.sh pick --dry` does: the pick refuses a command that did not load lib/lane.sh.
 sv_engine() { ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null \
-  && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/survey.sh")" && names && "$@" ); }
+  && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/${SVCMD:-survey}.sh")" && names && "$@" ); }
 sv_now() { jq -en --arg t "$1" '$t | fromdate'; } # <UTC time>: the engine's clock then (CONVEYOR_NOW)
 
 # Every speed figure was taken on a busy machine and the slowest lists go stale as tests are added: a project that
@@ -75,12 +77,12 @@ t_surveypick() {
 hour 22
 2026-12-01T03:10:00Z 6
 2026-12-01T22:00:00Z 7'
-  got=$(sv_engine both)
+  got=$(SVCMD=pick sv_engine both)
   [ "$got" = "$want" ] || fail "the survey issue was picked outside the pack's test.surveyHour, or not in it: $got"
   # The weekly survey's issue is held to the same hour (hour 22 still in the pack).
   jq '(.[] | select(.number == 7) | .title) = "Test-speed survey, week 49 2026"' "$STUB/issues.json" > "$T/$CASE/weekly.json" \
     && mv -f "$T/$CASE/weekly.json" "$STUB/issues.json" || fail "the weekly survey issue could not be written"
-  got=$(sv_engine picks 2026-11-30T03:10:00Z 2026-11-30T22:00:00Z)
+  got=$(SVCMD=pick sv_engine picks 2026-11-30T03:10:00Z 2026-11-30T22:00:00Z)
   [ "$got" = $'2026-11-30T03:10:00Z 6\n2026-11-30T22:00:00Z 7' ] || fail "the weekly survey issue was picked outside the pack's test.surveyHour 22, or not in it: $got"
 }
 # test.survey "weekly": one issue on each Monday in the quiet hour, "Test-speed survey, week <ISO week> <ISO year>",

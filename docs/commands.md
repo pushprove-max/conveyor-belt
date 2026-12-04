@@ -525,6 +525,27 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   Then it makes each label of the map that GitHub does not have. When it cannot make one, it stops and gives no issue
   a label. Each open issue with no area label gets the area of the file that its body names, else the map's area for
   all other files. With no map in the pack, it changes nothing and exits 2.
+- `heals check` checks each open entry of the self-heals list against main as it is now, and drops the entries that
+  main fixed. It runs in the background and returns at once. Haiku (`claude-haiku-5-5`) reads the entries in a
+  read-only copy of main, 10 entries to a call and 4 calls at once. It calls each entry open, fixed or unsure. Sonnet
+  (`claude-sonnet-5-5`) then reads each entry that Haiku did not call open, and the verdict of Sonnet counts for it.
+  Haiku alone never drops an entry. A fixed entry leaves the list as fixed when main changed the first file that its
+  finding names after the entry was listed, or when main no longer has that file. A fixed entry whose file did not
+  change stays on the list, marked `fixed-unchanged`, for you to read. Each other entry stays, marked `open` or
+  `unsure`, with the reason of the model. A verdict with no reason counts as no verdict: when Sonnet gives none, the
+  entry stays, marked `unsure`. An entry that a batch card holds is not checked, and the docs list is not
+  checked. The check costs about $0.02 for each entry at list price. `healscheck.json` in the state folder gives
+  main's commit, the state, the progress of each step, the counts and the dollars of each model, failed calls included. One check runs at
+  a time: a second `heals check` exits 2 and gives the start time of the check that runs.
+- `heals check stop` stops the check that runs. A stopped check drops nothing and marks nothing, and its record says
+  `stopped`. When no check runs, it exits 2.
+- `heals fixed <id>...` is for the entries that the check marked `fixed-unchanged`, when you agree that main fixed them.
+  Each one leaves the list as fixed, and the dropped entries keep it with the check of the model.
+- `heals check keep <id>...` clears the `fixed-unchanged` mark of entries that you keep open. Each one stays on the list,
+  and its check says `kept`.
+
+  For both commands, when an id is not an open entry with the `fixed-unchanged` mark, nothing changes and the command
+  exits 2.
 
 Findings that repeat:
 

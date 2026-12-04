@@ -98,7 +98,7 @@ t_lintbatchmoved() {
   lbsetup '' 'eight BAD' '$L {files}' '
     for m in c7-7 c8-8 c9-9; do git -C "$CARDS/$m" diff --cached --binary --no-renames > "$CARDS/$m.bpatch"; done
     echo other > other.txt && git add other.txt && git commit -qm "another card" || exit 9
-    mates=(c7-7 c8-8 c9-9); rebatch c7-7 "$W"; echo "rebatch: $? mates=${mates[*]}"
+    mates=(c7-7 c8-8 c9-9); rebatch c7-7 "$W" 7; echo "rebatch: $? mates=${mates[*]}"
     [ "$(git -C "$W" rev-parse HEAD)" = "$(git rev-parse main)" ] || echo "#7 is not on main as it is now"
     set -- "${mates[@]}"; '"$BATCH"
   grep -qx 'rebatch: 3 mates=c7-7 c8-8 c9-9' "$T/$CASE/run.out" || fail "rebatch() did not find a red run: $(cat "$T/$CASE/run.out")"

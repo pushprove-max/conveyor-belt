@@ -20,6 +20,7 @@ t_opencodebuild() {
   ocsetup
   # Two calls of the model: the first runs a command and holds until the case has read the live record ($STUB/go).
   cat > "$STUB/oc-cmd" <<'EOF'
+ls -d "$PWD".code/*/conveyor > "$STUB/oc-code" 2> /dev/null
 echo '{"type":"step_start","timestamp":1,"sessionID":"s1","part":{"type":"step-start"}}'
 echo '{"type":"tool_use","timestamp":2,"sessionID":"s1","part":{"type":"tool","tool":"bash","state":{"status":"completed","input":{"command":"echo two >> a.txt"}}}}'
 echo two >> a.txt
@@ -38,8 +39,11 @@ EOF
   [ "$(head -n 1 "$STUB/oc-run")" = 'run --model prov/mod-1 --format json --auto' ] && [ "$(sed -n 2p "$STUB/oc-run")" = "$wt" ] \
     || fail "OpenCode was not run on the model in the worktree: $(cat "$STUB/oc-run")"
   head -n 1 "$STUB/oc-brief" | grep -qF "Conveyor card $c." && grep -qF 'body of 7' "$STUB/oc-brief" || fail "OpenCode was not given the card's prompt: $(head -c 300 "$STUB/oc-brief")"
+  # The plugin is from the code the card runs: its copy of its commit (<worktree>.code/<commit>/conveyor, cardload())
+  # when the stub saw one, the engine folder when it saw none.
+  code=$(cat "$STUB/oc-code" 2>/dev/null)
   [ "$(cat "$STUB/oc-env")" = "$(printf '%s\n' "CLAUDE_PROJECT_DIR=$wt" "CONVEYOR_GUARD_SETTINGS=$wt.settings" "OPENCODE_CONFIG=$wt.opencode.json" OPENCODE_DISABLE_PROJECT_CONFIG=1)" ] \
-    && [ "$(jq -c .plugin "$STUB/oc-config")" = "[\"file://$SRC/opencode/guard.mjs\"]" ] || fail "OpenCode was not given the guard plugin and the card's settings: $(cat "$STUB/oc-env" "$STUB/oc-config")"
+    && [ "$(jq -c .plugin "$STUB/oc-config")" = "[\"file://${code:-$SRC}/opencode/guard.mjs\"]" ] || fail "OpenCode was not given the guard plugin and the card's settings: $(cat "$STUB/oc-env" "$STUB/oc-config")"
   [ "$(st 'select(.step == "build") | [.model, .effort, .tokens.claude, .usage, .stats.turns, .stats.tools] | tojson')" \
     = '["opencode:prov/mod-1",null,188,{"input":110,"write":50,"write1h":0,"read":2100,"output":28,"cost":0.025},2,{"bash":1}]' ] \
     || fail "the build line: $(st 'select(.step == "build")')"

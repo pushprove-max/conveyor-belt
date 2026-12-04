@@ -63,10 +63,10 @@
 #           heals: each record's self-heals list, {repo, repoUrl, sorted (its last sort of the queued follow-ups, or null), areas
 #           ([{area, count}]), days (its rules.healsdays, or null), entries (each with repo, repoUrl, id, time, card, issue, url,
 #           area, finding, why, effect, from, seen, sightings, expired (the dropped mark it had before a sighting took it
-#           back to the list), file (the file its finding names, as the batch groups it; null for none); docs entries
-#           without the last five),
-#           docs (its docs list, {areas, entries} alike), dropped (the entries that left the list, each with dropped
-#           {time, why}, expired as above and left, the time it left)}, as its selfheals gives it.
+#           back to the list), file (the file its finding names, as the batch groups it; null for none), check (the mark of the last
+#           `heals check`, else null); docs entries without the last six), docs (its docs list, {areas, entries} alike), dropped (the
+#           entries that left the list, each with dropped {time, why}, expired as above, left, the time it left, and check as above),
+#           check (the record of the last `heals check`, else null)}, as its selfheals gives it.
 #   health  host {name, reachable, error}, records (each record's steered (the host answer's), repoUrl (its repository's https
 #           address, else null), snapshotAt (when the build of its kept snapshot began, by this machine's clock: the
 #           record's readAt; null from a snapshot without it), snapshotEvery (the stream's seconds to its next read, else null), snapshotFailed ({since, error} while the builds since it fail, else null), loop, state (running, paused, stopped, as
@@ -107,9 +107,9 @@
 #           held, queue (pick order), skipped and waits (the issues that wait on an open issue they depend on,
 #           with waitsFor; each null, with issuesError, when GitHub did not list the issues), cards (the snapshot's
 #           queue.cards, the waiting cards with no GitHub issue: the Held column shows the held ones; null when their
-#           record was not read), awaitingDeploy (the open issues labelled awaiting-deploy: built, waiting for the
-#           owner's PROD deploy, each with issue, title and since; the Queue column shows them in a group of their own;
-#           null when GitHub did not list the issues), building and review (each
+#           record was not read), laneBusy (the snapshot's queue.laneBusy, the kinds whose lanes all hold a card: the
+#           Queue tags their rows; [] from a snapshot without it), awaitingDeploy (the open issues labelled awaiting-deploy: built, waiting for the
+#           owner's PROD deploy, each with issue, title and since; the Queue column shows them in a group of their own; null when GitHub did not list the issues), building and review (each
 #           card with stays: Stop now leaves it running, so it is not counted as requeued, and beyond: why it took a
 #           slot beyond the cap, else null; a building card also files and tests, a running test run's progress as its
 #           track has it), waiting
@@ -331,7 +331,7 @@ PANELS_JQ='
        blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, reason, tail, since,
          foreman: (if given($r) then null else .foreman // null end), track: (.track // null), reviews: (.reviews // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
        landed: [$s.landed[] | {card, issue, name: (.name // null), title, step, time, usd, estimate: (.estimate == true), reviews, batch: (.batch // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
-       today: {landed: $s.landedCount, usd: $s.landedUsd, estimate: (($s.landedEstimate // 0) > 0)}, cards: ($s.queue.cards // null),
+       today: {landed: $s.landedCount, usd: $s.landedUsd, estimate: (($s.landedEstimate // 0) > 0)}, cards: ($s.queue.cards // null), laneBusy: ($s.queue.laneBusy | arrays // []),
        awaitingDeploy: ($s.awaitingDeploy | if . == null then null else few($r) end),
        unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), since}) | few($r) end), fullTest: ($s.fullTest // null),
        landingPr: ($s.health.landingPr // null), pushing: ($s.health.pushing // null), pushLast: ($s.health.pushLast // null),
@@ -469,11 +469,11 @@ PANELS_JQ='
         # days: the rules.healsdays of the record, the days an entry stays unseen before it leaves the list (null when it has none).
         # dropped: the entries that left the list (its dropped record), each with its issue link (url) and left, the time it left.
         + {heals: [$R[] | . as $r | .snap.selfheals | objects | {repo: $r.repo, repoUrl: ($r.repoUrl // null), sorted: (.sorted // null), areas: (.areas // []),
-            days: ($r.snap.control.rules.healsdays // null),
+            days: ($r.snap.control.rules.healsdays // null), check: (.check // null),
             entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null),
-              from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null)}],
+              from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null), check: (.check // null)}],
             docs: (.docs | objects | {areas: (.areas // []), entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null)}]}) // {areas: [], entries: []},
-            dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), expired: (.expired // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null)}]}]}} end),
+            dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), expired: (.expired // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null), check: (.check // null)}]}]}} end),
    # Belt 3D: the belt, Needs you, the queue (next, held, waiting) and the landings of Landed today (a split umbrella landed
    # nothing, as landedCount and panels/landed.js LANDING), each card with what its lane, bay and details show.
    belt3d: (if $R == null then {error: $cerr, data: null} else
@@ -725,15 +725,15 @@ render() {
 
 # panels [limit] -- {updatedAt, panels}: every panel's part, from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json) and the kept note times (foreman_notes).
 # With `limit`, a line before it: limit.json's ({limit: the health part's usedPct and resetsAt, null with no limit; projection: the metrics part's limitProjection, each figure null when the cards were
-# not read}), from the same jq run. It fails when the build fails or gives nothing (-e).
+# not read}), from the same jq run. It fails when the build fails or gives nothing (-e). update.json (one object, else null) is read in this jq run too: a --publish runs jq 3 times at most.
 panels() {
   local upd two='' fnt
   [ "${1-}" != limit ] || two=' | {limit: ((.panels.health.data.limit | objects | {usedPct, resetsAt}) // null),
     projection: (.panels.metrics.data.limitProjection // {ptsPerHour: null, projectedPct: null, hoursToReset: null})}, .'
-  upd=$(jq -ce 'objects' "$OUT/update.json" 2>/dev/null) || upd=null; fnt=$(foreman_notes) || fnt='{}'
+  upd=$(cat -- "$OUT/update.json" 2>/dev/null) || upd=''; fnt=$(foreman_notes) || fnt='{}'
   jq -cne --slurpfile conv "$RUN/conveyor.json" --slurpfile lim "$RUN/limit.json" --slurpfile dec "$RUN/decisions.json" --slurpfile lanes "$RUN/lanes.json" \
-    --slurpfile fm "$RUN/foremen.json" --argjson upd "$upd" --argjson fnt "$fnt" --slurpfile kinds "$HERE/dashboard_needs.json" \
-    --arg at "$(iso "$NOW")" '$conv[0] as $conv | $lim[0] as $lim | $dec[0] as $dec | $lanes[0] as $lanes | $fm[0] as $fm | $kinds[0] as $kinds | {updatedAt: $at, panels: ('"$PANELS_JQ"')}'"$two"
+    --slurpfile fm "$RUN/foremen.json" --arg upd "$upd" --argjson fnt "$fnt" --slurpfile kinds "$HERE/dashboard_needs.json" \
+    --arg at "$(iso "$NOW")" '$conv[0] as $conv | $lim[0] as $lim | $dec[0] as $dec | $lanes[0] as $lanes | $fm[0] as $fm | $kinds[0] as $kinds | (((try ($upd | fromjson) catch null) | objects) // null) as $upd | {updatedAt: $at, panels: ('"$PANELS_JQ"')}'"$two"
 }
 
 # publish -- data.js from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json), with one rename, and limit.json beside it, with one rename of its own: the usage limit

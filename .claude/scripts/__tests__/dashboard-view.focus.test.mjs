@@ -17,6 +17,8 @@ const ACTION = {
     'next', 'showAll', 'showAll', 'open', 'open', 'btn', 'row', 'close', 'back', 'f'],
   'login.js': ["byId(on ? 'login-code-input' : 'login-secret')", '(user.value ? secret : user)', 'secret', 'input', 'input', "byId('login-code-input')"],
   'panels/metrics.js': ['again'],
+  // Health's tab bar: a click, an arrow key, Home or End on a tab (or Open Machine tuning) focuses the tab it picks.
+  'parts/health-tuning.js': ['again'],
   'panels/needs.js': ['acts[k].field'],
   // The setup box's Tab wrap (all[0], all[all.length - 1]) went with the box: #1887 draws the setup in the page.
   'panels/rules.js': ['again'],

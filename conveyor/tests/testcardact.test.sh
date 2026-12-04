@@ -141,6 +141,9 @@ t_tcwake() {
   jq -cn --argjson p "$e" --arg t "$(p_started "$e")" '{pid: $p, started: $t}' > "$ST/loop.json"
   loop control hold "$TKF" > /dev/null || fail "control hold $TKF failed"
   WAIT_CEILING=$(loadlimit 10) wait_until '[ "$(wc -l < "$STUB/loop.urg" 2>/dev/null)" = 1 ]' || fail "control hold $TKF did not wake the loop loop.json names: $(cat "$ST/loop.json")"
+  # Wakes are coalesced, one each 2 s (wakeloop(), lib/control.sh, from 09f59841a): the stamp of the hold's wake is put
+  # 3 s back, as if that time had passed, so the release's own wake is sent.
+  printf '%s\n' "$(( ${EPOCHREALTIME//[!0-9]/} - 3000000 ))" > "$ST/loop.wake"
   loop control release "$TKF" > /dev/null || fail "control release $TKF failed"
   WAIT_CEILING=$(loadlimit 10) wait_until '[ "$(wc -l < "$STUB/loop.urg" 2>/dev/null)" = 2 ]' || fail "control release $TKF did not wake the loop loop.json names: $(cat "$ST/loop.json")"
   kill "$e" 2>/dev/null; wait "$e" 2>/dev/null; return 0

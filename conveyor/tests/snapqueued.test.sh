@@ -91,3 +91,39 @@ sys.exit(0 if watch.Stream.github_files(types.SimpleNamespace(github=sys.argv[2]
   [ "$(loop snapshot --fresh | jq -c '[.queue.order, .queue.cards[0].waitsFor]')" = '[null,[7]]' ] \
     || fail "with the open issues not listed, the card that depends on #7 is not shown as waiting on it: $(loop snapshot --fresh | jq -c .queue)"
 }
+
+# A follow-up card picked on Card <lane>, still on the belt.
+sqonlane() {
+  jq -cn --argjson n "$1" '{card: "c2026110\($n)T000000-sample-0", issue: 0, step: "picked", time: "2026-11-01T00:00:0\($n)Z",
+    tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", lane: $n, cardKind: "followup"}'
+}
+# #2738 D1. Bug it catches: 5 follow-ups waited for Card 1 to Card 4 to end while Card 5 to Card 8 were free, and the
+# snapshot gave no reason, so a Foreman took the project's own lane setting for a plugin fault. Through the real
+# snapshot queue (not lanebusy() alone): queue.laneBusy names followup, its 5 ready cards and lanes 1 to 4. A sixth
+# follow-up that waits on issue #7 is not counted, as a free lane cannot start it. With lending on, or with no card on
+# Card 3, the list is empty.
+t_sqlanebusy() {
+  setup '[{"number":7,"title":"Open","body":"","labels":[],"createdAt":"2026-11-01T00:00:00Z"}]'
+  local n got want fu
+  jq -c '.cap = 8 | .laneLend = false | .lanes = [range(4) | ["followup", "issue"]] + [range(2) | ["release", "heal", "test", "issue"]]
+    + [range(2) | ["red", "hand", "issue"]]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" \
+    || fail "the control record could not be written"
+  for n in 1 2 3 4; do sqonlane "$n"; done > "$ST/cards.jsonl"
+  mkdir -p "$ST/testactions"
+  jq -cn '{cards: ([range(1; 6) | {id: "c2026110\(.)T000000-p-0", card: null, title: "Follow-up \(.)", time: "2026-11-02T00:00:0\(.)Z",
+    body: "Fix it.", label: "Review follow-up of #4", labels: ["conveyor-followup"]}]
+    + [{id: "c20261106T000000-p-0", card: null, title: "Waits on #7", time: "2026-11-02T00:00:06Z", body: "Depends on: #7",
+        label: "Review follow-up of #4", labels: ["conveyor-followup"]}])}' > "$ST/testactions/cards.json"
+  fu='["c20261101T000000-p-0","c20261102T000000-p-0","c20261103T000000-p-0","c20261104T000000-p-0","c20261105T000000-p-0"]'
+  want='[{"kind":"followup","count":5,"cards":'$fu',"lanes":[1,2,3,4]}]'
+  got=$(loop snapshot --fresh | jq -c '[.queue.laneBusy, (.queue.cards | map(.waitsFor))]')
+  [ "$got" = '['"$want"',[[],[],[],[],[],[7]]]' ] \
+    || fail "8 lanes, Card 1 to Card 4 (followup, issue) busy, lending off, 5 ready follow-ups and one on #7: [laneBusy, waitsFor] $got, not $want"
+  loop control lanes lend on > /dev/null || fail "control lanes lend on was refused"
+  got=$(loop snapshot --fresh | jq -c .queue.laneBusy)
+  [ "$got" = '[]' ] || fail "with lending on, a free lane takes a follow-up, but queue.laneBusy is $got"
+  loop control lanes lend off > /dev/null || fail "control lanes lend off was refused"
+  for n in 1 2 4; do sqonlane "$n"; done > "$ST/cards.jsonl"
+  got=$(loop snapshot --fresh | jq -c .queue.laneBusy)
+  [ "$got" = '[]' ] || fail "with Card 3 free, a follow-up can start there, but queue.laneBusy is $got"
+}

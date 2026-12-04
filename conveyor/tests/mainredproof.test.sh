@@ -27,18 +27,14 @@ t_redproofstill() {
   [ "$(head -n 1 <<<"$got")" = "exit 2" ] && [ "$(tail -n 1 <<<"$got")" = '`c.test` still fails with the change.' ] \
     || fail "a change that leaves c.test failing was not blocked naming it: $got"
 }
-# Bug it catches: redproof() closed the card (exit 3, "main is no longer red") after one run without the change, so a
-# case that passed once and fails one run in three closed a red main's card. Main's runner here fails `one` in its
-# third run only, the last of FULL_ALONE (3) (the file n counts a.test's calls), so a check that stops after any fewer
-# runs closes the card: the check runs all three and judges the third.
-t_redproofflaky() {
-  redsetup $'one\nc.test'
-  local got
-  printf '%s\n' '[ "${CONVEYOR_TEST_FILE:-}" = a.test ] && { n=$(($(cat "$STUB/n" 2>/dev/null || echo 0) + 1)); echo $n > "$STUB/n"; [ $n != 3 ] || { grep -vx one ok.txt > ok.new; mv ok.new ok.txt; }; }' \
-    | cat - "$STUB/mainrun-cmd" > "$STUB/mainrun-cmd.new" && mv "$STUB/mainrun-cmd.new" "$STUB/mainrun-cmd" || fail "the flaky runner could not be made"
-  got=$(redcheck $'one\nc.test\nfixed')
-  [ "$(cat "$STUB/n")" = 3 ] && [ "$(head -n 1 <<<"$got")" = "exit 2" ] && [[ $(tail -n 1 <<<"$got") == '`c.test` passes on main'"'"'s code at '*' without the change in each of 3 runs (main is no longer red for it), while `a.test: one` fails there.' ]] \
-    || fail "the card whose case failed in its third run without the change closed, or the check did not judge that run (runs: $(cat "$STUB/n")): $got"
+# #2740, the owner's "once everywhere": one passing run on main's code shows main is no longer red for a case. Bug it
+# catches: redproof() ran a case that passed again (up to 3 runs), and a fail in a later run kept the card open. Main's
+# runner fails `one` from its second run on (redfailagain()): the check runs it once and closes the card (exit 3).
+t_redproofonce() {
+  redsetup $'one\nc.test'; redfailagain
+  local got; got=$(redcheck $'one\nc.test\nfixed')
+  [ "$(cat "$STUB/n")" = 1 ] && [ "$(head -n 1 <<<"$got")" = "exit 3" ] && [[ $(tail -n 1 <<<"$got") == 'Main is no longer red for `a.test: one`, `c.test`: they pass on main'"'"'s code at '*' without the change, so the card closes as already done.' ]] \
+    || fail "the check did not close the card after one passing run of its cases on main (runs of a.test: $(cat "$STUB/n")): $got"
 }
 # The real test file conveyor/foreman/<file>, run as the test step runs a case of it (its case <run>, by
 # CONVEYOR_SHELL_TEST_CASE) in the fixture of redrunner(): no stub of its output, which is what the proof reads. The run passes
@@ -87,12 +83,13 @@ t_redproofforemanstill() {
 # Bug it catches: a fix card whose cases pass on main (main is no longer red for them) ran a build session first, and only
 # then closed as already done: 16 cards in 300 spent 3,799 build seconds and $14.67 on it. cardbuild() closes it before
 # any session starts (bugproof.sh redgreen()), its closed line naming the cases and the runs, and carrying its wait (waitSec,
-# which the drift watch's mean wait reads), its worktree gone, and nothing lands.
+# which the drift watch's mean wait reads), its worktree gone, and nothing lands. #2740: one passing run decides, so
+# `a.test: one` failing from its second run on (redfailagain()) does not keep the card open.
 t_redproofgreen() {
-  redsetup $'one\nc.test'
+  redsetup $'one\nc.test'; redfailagain
   local s w=$T/$CASE/cards/cfix out; s=$(git -C "$R" rev-parse HEAD); out=$(redbuild)
-  [ "$(tail -n 1 <<<"$out")" = "go end" ] && [ "$(st 'select(.step == "closed") | .reason')" = 'Main is no longer red for `a.test: one`, `c.test`: they pass on main'"'"'s code at '"$s"' without the change in each of 3 runs, so the card closes as already done.' ] \
-    || fail "the fix card did not close as already done, naming the cases: $out: $(st '"\(.step) \(.result) \(.reason)"' | tr '\n' ,)"
+  [ "$(tail -n 1 <<<"$out")" = "go end" ] && [ "$(st 'select(.step == "closed") | .reason')" = 'Main is no longer red for `a.test: one`, `c.test`: they pass on main'"'"'s code at '"$s"' without the change, so the card closes as already done.' ] \
+    || fail "the fix card did not close as already done after one passing run, naming the cases (runs of a.test: $(cat "$STUB/n" 2>/dev/null)): $out: $(st '"\(.step) \(.result) \(.reason)"' | tr '\n' ,)"
   [ ! -e "$STUB/sessions" ] && [ -z "$(st 'select(.step == "start" and .of == "build")')" ] || fail "a build session started for a card whose cases pass on main: $(cat "$STUB/sessions")"
   [ "$(st 'select(.step == "closed") | .waitSec == 4')" = true ] || fail "the closed line does not carry the card's wait as the number 4: $(st 'select(.step == "closed")')"
   [ -z "$(st 'select(.step == "landed" or .step == "blocked")')" ] && [ "$(git -C "$R" rev-parse HEAD)" = "$s" ] && [ ! -e "$w" ] \
@@ -106,19 +103,6 @@ t_redgreenfails() {
   local out; out=$(redbuild)
   [ "$(wc -l < "$STUB/sessions" 2>/dev/null)" = 1 ] && [ -z "$(st 'select(.step == "closed")')" ] \
     || fail "the build session did not start once, or the card closed, with c.test failing on main: $out: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
-}
-# Bug it catches: a case that fails one run in three (flaky) was closed as passing because the check ran it once. Main's
-# runner here fails `one` in its second run only (the file n counts the runs): the check runs all of the flaky rule's runs
-# up to that failure, does not close the card, and the build session starts.
-t_redgreenflaky() {
-  redsetup $'one\nc.test'
-  local out
-  # A run is one call of the runner for each file (a.test, c.test): the count is of a.test's calls.
-  printf '%s\n' '[ "${CONVEYOR_TEST_FILE:-}" = a.test ] && { n=$(($(cat "$STUB/n" 2>/dev/null || echo 0) + 1)); echo $n > "$STUB/n"; [ $n != 2 ] || { grep -vx one ok.txt > ok.new; mv ok.new ok.txt; }; }' \
-    | cat - "$STUB/mainrun-cmd" > "$STUB/mainrun-cmd.new" && mv "$STUB/mainrun-cmd.new" "$STUB/mainrun-cmd" || fail "the flaky runner could not be made"
-  out=$(redbuild)
-  [ "$(cat "$STUB/n")" = 2 ] && [ "$(wc -l < "$STUB/sessions" 2>/dev/null)" = 1 ] && [ -z "$(st 'select(.step == "closed")')" ] \
-    || fail "the card whose case failed in its second run was closed, or the check stopped early or ran past it (runs: $(cat "$STUB/n")): $out: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
 }
 
 # Issue 323: mainred.sh verdicts() alone on card c7, its worktree on main with a new test file n.test staged and a comment added
@@ -201,7 +185,7 @@ t_mainrednochange() {
   out=$(eng 'wt=$CONVEYOR_CARDS/cfix issue="" sprompt=""; redbrief cfix 0 "" && echo "staged $(git -C "$wt" diff --cached --name-only)"
     emptychange cfix 0 "$wt" ""; echo "empty $?"; nochange cfix 0 "$wt" brief' 2>&1)
   [[ $out == "staged .conveyor/test-links.json"$'\n'"empty 0"* ]] || fail "the fix card's staged links alone were not taken for no change (emptychange() exit 0): $out"
-  [ "$(st 'select(.step == "closed") | .reason')" = 'Not needed: the session made no change, and its cases were checked again on main. Main is no longer red for `a.test: one`, `c.test`: they pass on main'"'"'s code at '"$s"' without the change in each of 3 runs, so the card closes as already done.' ] \
+  [ "$(st 'select(.step == "closed") | .reason')" = 'Not needed: the session made no change, and its cases were checked again on main. Main is no longer red for `a.test: one`, `c.test`: they pass on main'"'"'s code at '"$s"' without the change, so the card closes as already done.' ] \
     || fail "the fix card with no change did not close as not needed: $out: $(st '"\(.step) \(.result) \(.reason)"' | tr '\n' ,)"
   out=$(eng "redopen cfix && echo open")
   [ -z "$(st 'select(.step | IN("blocked", "landed", "review"))')" ] && [[ $out != *open* ]] && [ "$(git -C "$R" rev-parse HEAD)" = "$s" ] && [ ! -e "$w" ] \
@@ -237,7 +221,7 @@ t_mainredjoinrun() {
   out=$(eng 'eval "real$(declare -f redrun)"; redrun() { realredrun "$@"; mainred c9 "b.test: two" b.test '"$s"' > /dev/null 2>&1; }
     nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief; redopen cfix && echo open' 2>&1)
   # The blocked reason quotes the run's result without its "so the card closes as already done": the card stayed open.
-  [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason') == *'without the change in each of 3 runs. The card was not closed: a case joined its entry in the main-red record while its cases ran, and did not run: `b.test: two`.'* ]] \
+  [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason') == *'without the change. The card was not closed: a case joined its entry in the main-red record while its cases ran, and did not run: `b.test: two`.'* ]] \
     && [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] && [[ $out == *open* ]] \
     || fail "the fix card closed as already done though a case joined its entry while its cases ran, or its blocked reason said it closes: $out: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
 }
@@ -248,11 +232,11 @@ t_mainredjoinrun() {
 t_mainredgreenjoin() {
   setup "[$(issue 7 2026-01-01)]"
   local w=$T/$CASE/cards/cfix
-  mkdir -p "$w" && echo 'Main is no longer red for `c.test`: they pass on main'"'"'s code at s1 in each of 3 runs, so the card closes as already done.' > "$w.unfixed" \
+  mkdir -p "$w" && echo 'Main is no longer red for `c.test`: they pass on main'"'"'s code at s1 without the change, so the card closes as already done.' > "$w.unfixed" \
     || fail "the fixture could not be made"
   eng 'redclosed() { echo "The card was not closed: a case joined."; return 1; }; greenclose cfix 0 "$CONVEYOR_CARDS/cfix"' > /dev/null 2>&1
   # block() adds a note after it: the fixture's card folder is no git worktree, so no patch is kept.
-  [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason') == 'build: Main is no longer red for `c.test`: they pass on main'"'"'s code at s1 in each of 3 runs. The card was not closed: a case joined.'* ]] \
+  [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason') == 'build: Main is no longer red for `c.test`: they pass on main'"'"'s code at s1 without the change. The card was not closed: a case joined.'* ]] \
     || fail "greenclose() given a refused closed line did not block cfix with the result less its closing clause: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
 }
 

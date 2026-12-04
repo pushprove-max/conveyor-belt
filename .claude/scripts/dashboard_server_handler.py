@@ -422,7 +422,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see what keeps the machine busy')
-        self.health_read(['--work'], globals()['WORK_LIMIT'], 'work')  # the base part's: this part runs in the server's namespace
+        Handler.health_read(self, ['--work'], globals()['WORK_LIMIT'], 'work')  # the base part's: this part runs in the server's namespace
 
     def tuning(self):
         """GET /tuning[?target=host|local]: the Health panel's Machine tuning: dashboard.sh --tuning's JSON, of the
@@ -435,7 +435,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         targets = parse.parse_qs(parse.urlsplit(self.path).query, keep_blank_values=True).get('target', ['host'])
         if targets not in (['host'], ['local']):
             return self.reply(400, 'target is host or local')
-        self.health_read(['--tuning'] + (['--local'] if targets == ['local'] else []), globals()['TUNING_LIMIT'], 'tuning')
+        Handler.health_read(self, ['--tuning'] + (['--local'] if targets == ['local'] else []), globals()['TUNING_LIMIT'], 'tuning')
 
     def perf(self):
         """GET /perf[?range=<range>][&target=host|local]: the Health panel's Performance tab: dashboard.sh --perf's
@@ -456,16 +456,16 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         if targets not in (['host'], ['local']):
             return self.reply(400, 'target is host or local')
         g = globals()  # PERF_LIMIT and the kept times: the base and pages parts', run in this namespace
-        self.health_read(['--perf', '--range', ranges[0]] + (['--local'] if targets == ['local'] else []),
-                         g['PERF_LIMIT'], 'performance', refused=True,
-                         keep=(('perf', ranges[0], targets[0]), g['PERF_LIVE_KEEP'] if ranges[0] == '5m' else g['PERF_KEEP']))
+        Handler.health_read(self, ['--perf', '--range', ranges[0]] + (['--local'] if targets == ['local'] else []),
+                            g['PERF_LIMIT'], 'performance', refused=True,
+                            keep=(('perf', ranges[0], targets[0]), g['PERF_LIVE_KEEP'] if ranges[0] == '5m' else g['PERF_KEEP']))
 
     def health_read(self, args, limit, what, refused=False, keep=None):
         """The reply of one of the Health panel's reads, dashboard.sh <args> (dash_read()). With keep, (its key, [fresh,
         stale] seconds), its kept copy is the reply as kept_read() says."""
         g = globals()  # functools and kept_read: the server's and the pages part's, run in this namespace
-        fetch = g['functools'].partial(self.dash_read, args, limit, f'the {what} reading did not come in {limit} s', refused)
-        self.send_read(fetch() if keep is None else g['kept_read'](keep[0], None, keep[1], fetch))
+        fetch = g['functools'].partial(Handler.dash_read, self, args, limit, f'the {what} reading did not come in {limit} s', refused)
+        Handler.send_read(self, fetch() if keep is None else g['kept_read'](keep[0], None, keep[1], fetch))
 
     def dash_read(self, args, limit, late, refused=False):
         """dashboard.sh <args>'s JSON as (200, its bytes), or (502, the reason): the last line it wrote, or late when it

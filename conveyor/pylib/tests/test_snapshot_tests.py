@@ -9,6 +9,7 @@ below changes, or from the repository's root: python3 -S -m unittest conveyor/py
 # unit: conveyor/pylib/snapshot/testscan.py
 # unit: conveyor/pylib/snapshot/testproxy.py
 # unit: conveyor/pylib/snapshot/testmap.py
+# unit: conveyor/pylib/snapshot/testkeys.py
 import calendar
 import contextlib
 import importlib
@@ -26,6 +27,8 @@ if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 assemble = importlib.import_module("pylib.snapshot.assemble")
 procs = importlib.import_module("pylib.snapshot.procs")
+tests = importlib.import_module("pylib.snapshot.tests")
+testkeys = importlib.import_module("pylib.snapshot.testkeys")
 jqv = importlib.import_module("pylib.snapshot.jqv")
 snapfix = importlib.import_module("pylib.tests.snapfix")
 golden = importlib.import_module("pylib.tests.golden_snapshot_tests")
@@ -266,6 +269,56 @@ class Same(unittest.TestCase):
         # Issue 2641: own names the project's own map, so the Board says "Project-maintained" and not "Made" beside
         # "No test map can be made".
         self.assertIs(m.get("own"), True, m)
+
+
+class Kept(unittest.TestCase):
+    def build(self, main, st, d):
+        """One real build of the snapshot on the fixture, with each maker of a Tests part (testspart(), mapboard(),
+        testowners()) and the test line reader of the records' running summaries (testkeys' TESTS) counted. Gives
+        (the record, {maker: calls}, the record lines the reader parsed)."""
+        calls, parsed = {"tests": 0, "testMap": 0, "owners": 0}, []
+        name, fn, path = testkeys.TESTS
+
+        def counted(part, real):
+            def go(*a, **kw):
+                calls[part] += 1
+                return real(*a, **kw)
+            return go
+
+        def reader(b):
+            parsed.extend(x for x in b.split(b"\n") if x)
+            return fn(b)
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(procs, "ncpu", lambda: 16), mock.patch.object(tests, "testspart", counted("tests", tests.testspart)), \
+                mock.patch.object(tests, "mapboard", counted("testMap", tests.mapboard)), \
+                mock.patch.object(assemble, "testowners", counted("owners", assemble.testowners)), \
+                mock.patch.object(testkeys, "TESTS", (name, reader, path)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = assemble.run(st, snapfix.snapargs(main, d, LIMITS))
+        self.assertEqual(rc, 0, err.getvalue()[-2000:])
+        return jqv.loads(out.getvalue()), calls, parsed
+
+    def test_second_build_reads_nothing_again(self):
+        """Bug caught: a second build with no input changed computes the tests, testMap or owners part again (the parts
+        kept in a form the build does not take, or a key that changes from build to build), or parses the card
+        records' test lines again for the tests part's key. Unchanged inodes of the summaries could not show that read.
+        The first build keeps each part as <part>.json with its key in <part>.key (keyed()). Out of scope by the
+        owner's choice: records.keepcopy() still reads the whole kept copy on each build, as every other page reads its
+        lines; this test holds only the Tests parts and their test-line reader to reading nothing again."""
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, True)
+            # A build record that names a pid keeps no testMap part (mapkey()): without one, all three are kept.
+            os.unlink(os.path.join(main, ".conveyor", "test-map.build.json"))
+            a, made, read = self.build(main, st, d)
+            # The first build makes each part and reads the test lines: the counters see both.
+            self.assertEqual(made, {"tests": 1, "testMap": 1, "owners": 1})
+            self.assertGreater(len(read), 1, "the fixture's records gave the first build no test line to read")
+            for p in ("tests", "testMap", "owners"):
+                for x in ("json", "key"):
+                    self.assertGreater(os.path.getsize(os.path.join(st, "snapparts", f"{p}.{x}")), 0, f"the first build kept no {p}.{x}")
+            b, made, read = self.build(main, st, d)
+            self.assertEqual((made, len(read)), ({"tests": 0, "testMap": 0, "owners": 0}, 0),
+                             "a second build with no input changed made a Tests part again, or parsed record lines again")
+            self.assertEqual(enc({k: b[k] for k in ("tests", "testMap")}), enc({k: a[k] for k in ("tests", "testMap")}))
 
 
 if __name__ == "__main__":

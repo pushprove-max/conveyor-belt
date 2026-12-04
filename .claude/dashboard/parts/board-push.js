@@ -52,7 +52,7 @@
     li.dataset.case = String(x.case || '');  // its key in place (board-rows.js), so a refresh keeps each case's own row
     let what = 'not judged';
     if (x.verdict === 'fix') what = `${num(x.issue) !== null ? `fix card #${x.issue}${x.reused ? ' (reused)' : ''}` : 'no fix card filed'}${x.why ? `: ${x.why}` : ''}`;
-    else if (x.verdict === 'flaky') what = 'flaky: passed alone every time';
+    else if (x.verdict === 'flaky') what = 'flaky: passed its one rerun';
     else if (x.verdict === 'declined') what = `declined: ${x.why || 'outside the code'}`;
     else if (x.verdict === 'unconfirmed') what = `not confirmed as a code bug, no issue filed${x.why ? `: ${x.why}` : ''}`;
     li.append(h('span', 'board-push-name', String(x.case || '')), window.DASH_APP.text.fill(h('span', 'board-from'), what, null, new Set(), 'declined'));
@@ -125,7 +125,7 @@
   function lastHead(x, at, cases, pushed) {
     if (x.kind === 'anyway') return `${x.by || 'The owner'} pushed over a red suite: ${pushed}`;
     if (x.state === 'passed') return `Passed on ${at}; ${pushed}`;
-    if (x.state === 'flaky') return `Flaky on ${at}: ${cases.length} ${cases.length === 1 ? 'case' : 'cases'} failed in the run and passed alone each time; ${pushed}`;
+    if (x.state === 'flaky') return `Flaky on ${at}: ${cases.length} ${cases.length === 1 ? 'case' : 'cases'} failed in the run and passed their one rerun; ${pushed}`;
     if (x.state === 'failed') return `Failed on ${at}: ${cases.length} ${cases.length === 1 ? 'case' : 'cases'} failed, and Conveyor pushed nothing${x.push ? '. When main is green, press Push landed again.' : ''}`;
     return `Did not run on ${at}: ${x.reason || 'Conveyor recorded no reason'}`;
   }

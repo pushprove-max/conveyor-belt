@@ -7,7 +7,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
-  let S, issues, ctl, lanes, relength, shape, startOn;
+  let S, issues, ctl, lanes, relength, shape, startOn, laneWait;
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   // The open follow-up cards of the Board part (followups() of parts/app-followups.js, which /units uses too): of the
   // cards on the belt (building and in review), of the part's cards in the control record's order, and of the issues
@@ -37,14 +37,14 @@
   // A queued card's row: its title, a follow-up's finding, filled as the Rules tab's card rows fill it
   // (cardRow, parts/rules-produce.js), then drawn as a finding when the Board ends its draw (ctx.textParts: the level
   // chip first, no [P1] or [E1] mark, the place at the end as code); then its kind, the project, the Follow-up chip
-  // of a follow-up and, held, the Held chip; and Start now (startOn, parts/board-cards.js), by its card id.
+  // of a follow-up and, held, the Held chip, else the lanes its kind waits for (laneWait, parts/board-cards.js); and Start now (startOn, parts/board-cards.js), by its card id.
   function row(x, held) {
     const h = S.ctx.h, T = window.DASH_APP.text, li = h('li', 'row'), title = typeof x.title === 'string' && x.title ? x.title : 'untitled';
     li.dataset.card = String(x.card);
     const t = T.fill(h('p', 'board-title'), title, S.d.repoUrl, new Set(T.pathsIn(title)), 'declined');
     const meta = h('p', 'row-meta');
     meta.append(S.ctx.issueLink({ name: typeof x.kind === 'string' && x.kind ? x.kind : x.card }), S.ctx.tag(S.d.repo), ...(x.cardKind === 'followup' ? [S.ctx.chip('Follow-up', 'info')] : []),
-      ...(held ? [S.ctx.chip('Held', 'quiet')] : []));
+      ...(held ? [S.ctx.chip('Held', 'quiet')] : []), ...[held ? null : laneWait(x.cardKind)].filter(Boolean).map((t) => S.ctx.chip(t, 'quiet')));
     li.append(t, meta, ...[startOn(x)].filter(Boolean));
     return li;
   }
@@ -83,7 +83,7 @@
     return { shown: ids.filter((n) => pinLive(n)).length, all: ids.filter((n) => pinLive(n, true)).length };
   }
   window.DASH_APP.part('board-followups', function (shared) {
-    ({ S, issues, ctl, lanes, relength, shape, startOn } = shared);
+    ({ S, issues, ctl, lanes, relength, shape, startOn, laneWait } = shared);
     return { followups, queueChip, followSplit: split, followGroups: groups, pinLive, pinCount };
   });
 })();

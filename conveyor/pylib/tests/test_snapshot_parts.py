@@ -6,6 +6,7 @@ module named below changes, or from the repository's root: python3 -S -m unittes
 # unit: conveyor/pylib/snapshot/__init__.py
 # unit: conveyor/pylib/snapshot/cards.py
 # unit: conveyor/pylib/snapshot/health.py
+# unit: conveyor/pylib/snapshot/parts.py
 import calendar
 import importlib
 import os
@@ -484,6 +485,26 @@ class Loaders(unittest.TestCase):
             got = [f() for f in calls]
         self.assertTrue(all(x is not None for x in got), got)
         self.assertEqual([[x["step"] for x in t] for t in got[0]], [["picked"], ["blocked"]])
+
+
+class Priced(unittest.TestCase):
+    def test_price_table_that_cannot_run_leaves_every_dollar_out(self):
+        """Bug: when the price table (dashboard_limit.py, loaded by healthin.dashboard) cannot be run, the snapshot
+        failed, or kept the dollars a card's line or its running step carried. priced() gives each row with no dollars
+        (the card's, each step's and live's) and no prices part, and says it priced nothing, so the totals are null.
+        Here, not in views.test.sh: the snapshot loads the script in its own process, so no stub on PATH can stop it."""
+        parts = importlib.import_module("pylib.snapshot.parts")
+        rows = [{"card": "c1", "usd": 2.0, "steps": [{"step": "build", "usd": 1.5}, {"step": "review", "usd": 0.5}]},
+                {"card": "c2", "usd": 1.0, "steps": [], "live": {"step": "build", "usd": 1.0}},
+                {"card": "c3", "usd": None}]
+        with tempfile.TemporaryDirectory() as d:
+            f = mock.Mock(get=lambda k: None, clock=lambda: NOW, host=os.path.join(d, "host.json"), main=d, home=d,
+                          state=os.path.join(d, "STATE"))
+            with mock.patch.object(parts.healthin, "dashboard", side_effect=OSError("dashboard_limit.py does not load")):
+                got = parts.priced(f, rows)
+        self.assertEqual(got, ([{"card": "c1", "usd": None, "steps": [{"step": "build", "usd": None}, {"step": "review", "usd": None}]},
+                                {"card": "c2", "usd": None, "steps": [], "live": {"step": "build", "usd": None}},
+                                {"card": "c3", "usd": None, "steps": []}], None, False))
 
 
 if __name__ == "__main__":

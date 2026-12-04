@@ -291,7 +291,13 @@ kturn() { fx_in 'declare -A shuts=() mine=(); cap=1 building=1 now=running inuse
     turnask >/dev/null 2>&1'; }
 ksweepon() { loop control rules docsweeps=on >/dev/null || fail "control rules did not take docsweeps=on"; } # the loop's docs sweeps are off at first
 kswept() { jq -c '[.cards[]? | select(.title | startswith("Docs sweep")) | .title]' "$ST/testactions/cards.json" 2>&1; }
-kage() { jq -c --argjson s "$1" 'if .swept then .swept.time = (now - $s | todate) else . end' "$ST/docsdrift.jsonl" > "$STUB/docs.new" && mv "$STUB/docs.new" "$ST/docsdrift.jsonl"; } # <seconds>: each sweep the docs list keeps was filed that long ago
+# <seconds>: each sweep the docs list keeps, and the dropped record keeps of a sweep that landed (healsbatchgone()), was filed that long ago
+kage() {
+  local f
+  for f in "$ST/docsdrift.jsonl" "$ST/healsdropped.jsonl"; do
+    [ ! -e "$f" ] || { jq -c --argjson s "$1" 'if .swept then .swept.time = (now - $s | todate) else . end' "$f" > "$STUB/docs.new" && mv "$STUB/docs.new" "$f"; }
+  done
+}
 t_kindssweep() {
   local b='- [P3] docs/board.md:9 does not name the docs list. Proof: docs/board.md:9' e='- [P3] docs/cards.md:3 an old word. Proof: docs/cards.md:3' c
   judging '[]'

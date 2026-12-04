@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# shellcheck shell=bash
+# A card's own git calls between its watched steps (`git add -A`, `git write-tree` in card(), lib/card.sh and
+# lib/cardland.sh) under a time limit of STUCK seconds, as a step that makes no progress for that long is ended
+# (watch(), lib/session.sh). Sourced by lib/card.sh.
+# Bug: these calls ran with no time limit in the card's own process; one that hung (as the judge's write-tree did)
+# held the card with no reason, its live record still that of the last watched step, so the loop's stuck check never
+# ended it.
+. "${BASH_SOURCE[0]%/*}/gonewt.sh" || return 1 # gonegit(): a git call in a worktree under a time limit
+
+# Runs `git -C <worktree> <arguments>` under STUCK seconds (gonegit()): git's output and exit, 124 when it did not end.
+# One that did not end leaves the reason in <worktree>.githung for cardhung(); each call first removes the one an
+# earlier call left, so the file names this call's hang alone.
+cardgit() { # <worktree> <git subcommand and its arguments>
+  local w=$1 rc; shift
+  rm -f "$w.githung"
+  GITWAIT=$STUCK gonegit "$w" "$@"; rc=$?
+  [ "$rc" != 124 ] || printf 'git %s did not end in %ss, so the engine stopped it\n' "$*" "$STUCK" > "$w.githung"
+  return "$rc"
+}
+# After a cardgit() call that failed: when it did not end (<worktree>.githung), blocks the card with that reason after
+# <step> and returns 0; else returns 1, and the caller goes on as for any failed git call.
+cardhung() { # <card> <issue> <worktree> <step, as the reason names it: build, review 2, fix>
+  local why
+  [ -s "$3.githung" ] || return 1
+  why=$(<"$3.githung"); rm -f "$3.githung"
+  # BLOCKLEAVE: block() runs no more git in a worktree whose git did not end (its own `git add -A` had no time limit
+  # and could hang there in turn); the work stays in the worktree, as endcard() (lib/run.sh) leaves it.
+  BLOCKLEAVE=1 block "$1" "$2" "$3" "$4: $why"; return 0
+}

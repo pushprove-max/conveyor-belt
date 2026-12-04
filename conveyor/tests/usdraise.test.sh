@@ -83,7 +83,9 @@ t_usdraiseopen() {
   jq -cn --argjson p $$ --arg t "$(p_started $$)" '{card: "c7-7", issue: 7, step: "worktree", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", pid: $p, started: $t}' >> "$ST/cards.jsonl"
   mkdir "$ST/control.json.new"
   local out; out=$(loop retry 7 --usd 20 2>&1) && fail "retry 7 --usd 20 of #7, whose card c7-7 is open with its process running, exited 0: $out"
-  grep -qF 'issue #7 has a card that is still open' <<<"$out" && ! grep -qF 'cannot write' <<<"$out" \
+  # c7-7's lines are of 2026-11-01, so health lists it as stuck with its process alive: retry refuses it naming the
+  # shut of that card (09dfb988f).
+  grep -qF "issue #7 has a card that health lists as stuck, card c7-7, its own process $$ alive; nothing changed" <<<"$out" && ! grep -qF 'cannot write' <<<"$out" \
     || fail "retry 7 --usd 20 of the open card c7-7 tried to write the control record before it refused (or did not refuse as open): $out"
   rmdir "$ST/control.json.new"
   [ "$(jq -c '.usdraise // {}' "$ST/control.json")" = '{}' ] || fail "retry 7 --usd 20, refused as c7-7 is open, left a raise: $(jq -c .usdraise "$ST/control.json")"

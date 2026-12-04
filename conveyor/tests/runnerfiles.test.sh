@@ -103,11 +103,13 @@ t_rfmapnames() {
 {"area": "a", "file": "lib/a.sh"}'
   local out m='{"sources": {"lib/a.sh": ["tests/a.test.sh"]}, "tests": ["tests/a.test.sh"]}' \
     rd='names() { echo named >> "$T/$CASE/named"; return 1; }; mapread "$R"' \
-    want='{"by":"map","age":null,"sources":{"lib/a.sh":["tests/a.test.sh"]},"shared":["lib/a.sh"]}'
+    want='{"by":"map","age":null,"sources":{"lib/a.sh":["tests/a.test.sh"]},"areas":{},"shared":["lib/a.sh"]}'
   tune 'del(.test.map)'
   # The map's text in the code, not read from $m there: the engine's libraries set an m of their own as they load.
   out=$(rfeng "echo '$m' > \"\$(mappath)\"; $rd") && [ "$out" = "$want" ] || fail "the made map $m was read as another map: $out"
   tune '.test.map = "areas.json"'
+  # Area lines also give each test file its area (mapread()'s areas, read by fullarea()); a made map gives none.
+  want=${want/'"areas":{}'/'"areas":{"tests/a.test.sh":"a"}'}
   out=$(rfeng "$rd") && [ "$out" = "$want" ] || fail "the area lines with paths (areas.json) were read as another map: $out"
   [ ! -e "$T/$CASE/named" ] || fail "mapread ran names() for a map that names no test by its name alone"
 }

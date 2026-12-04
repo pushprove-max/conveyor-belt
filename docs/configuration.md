@@ -1516,6 +1516,13 @@ no lane only when a card on the belt waits for it, or when it fixes a red main a
 belt. Each such kind shows in Needs you on the Board, with the number of its cards in the queue and a link to Lanes on
 the Rules tab. Give a lane that kind, or let lanes lend themselves, and the item goes.
 
+While lanes do not lend themselves, a queued card waits when each lane that takes its kind has a card on the belt. It
+waits even when other lanes are free. It can start only when one of those lanes is free again, and then the lane's
+kinds go in their order, so a card of an earlier kind can start first. The snapshot names each such
+kind in `queue.laneBusy`: the kind, the number of its queued cards, those cards, and the lanes that take it (Card 1 is
+1). `conveyor.sh foreman status` and the Foreman's live summary show each such kind on one line, as `<repo> waits for a lane: <count> <kind> card(s);
+Card <n>, ... take <kind> and are busy; lending is off`.
+
 A card keeps its lane until it ends. A change of the lanes applies to the next card that a lane starts. A card that
 lands keeps its lane too, although it does not count against the cards at once: when its landing fails, it works again
 on that lane. A queued card that a card on the belt waits for starts on a free lane of its kind. When no free lane runs

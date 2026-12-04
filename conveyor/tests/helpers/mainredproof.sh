@@ -29,6 +29,12 @@ redrunner() { # <ok.txt on main, or nothing>
     '  done; echo "-- $r $f" >> "$L"' \
     'done < "$CONVEYOR_TEST_RERUN"' 'exit $rc' > "$STUB/mainrun-cmd"
 }
+# Main's runner (redrunner()) with its runs of a.test counted in $STUB/n: from the second on, ok.txt in the run's
+# worktree no longer names `one`, so `a.test: one` passes its first run on main only.
+redfailagain() {
+  printf '%s\n' '[ "${CONVEYOR_TEST_FILE:-}" = a.test ] && { n=$(($(cat "$STUB/n" 2>/dev/null || echo 0) + 1)); echo $n > "$STUB/n"; [ $n = 1 ] || { grep -vx one ok.txt > ok.new; mv ok.new ok.txt; }; }' \
+    | cat - "$STUB/mainrun-cmd" > "$STUB/mainrun-cmd.new" && mv "$STUB/mainrun-cmd.new" "$STUB/mainrun-cmd" || fail "the counting runner could not be made"
+}
 # The check alone (bugproof.sh bugproof(), which calls redproof()) on a fix card cfix whose worktree holds <ok.txt> staged: its
 # exit and the first line of its result.
 redcheck() { # <ok.txt in the change>

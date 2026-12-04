@@ -283,7 +283,33 @@ class Heals(unittest.TestCase):
             "dropped": [{"dropped": {"time": "f", "why": "harm", "filed": 100203, "ended": True}}, {"dropped": {"time": "e", "why": "harm", "ended": False}},
                         {"dropped": {"time": "d", "why": "harm", "filed": "t-1", "ended": True}},
                         {"dropped": {"time": "c", "why": "harm", "filed": 100201, "ended": True}}, {"dropped": {"time": "b"}}, {"dropped": {"time": "a"}}, {}],
-            "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}})
+            "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}, "check": None})
+
+    def test_check(self):
+        """Bug caught: the snapshot did not give the last `heals check`'s record (selfheals.check) or an entry's own
+        check (its line's, open and dropped alike), so the Board could not show the run or its verdicts; or a record
+        that says running whose runner has ended (the machine restarted) still said running, so the Board showed a
+        check running for ever, also when its pid now names another process (one whose start is not pidStarted). A
+        record that is no object gives None."""
+        with tempfile.TemporaryDirectory() as st:
+            mark = {"run": "r1", "time": T, "sha": "abc", "verdict": "fixed-unchanged", "why": "w", "by": "sonnet", "file": "a.sh"}
+            write(os.path.join(st, "selfheals.jsonl"), json.dumps({"time": T, "finding": "f", "check": mark}) + "\n")
+            write(os.path.join(st, "healsdropped.jsonl"), json.dumps({"finding": "g", "check": {"run": "r1", "time": T, "why": "x"},
+                                                                      "dropped": {"time": T, "why": "fixed"}}) + "\n")
+            rec = {"id": "r1", "state": "done", "sha": "abc", "counts": {"fixedDropped": 1}}
+            p = subprocess.Popen(["true"])
+            p.wait()  # a pid whose process has ended and been reaped: a runner gone
+            got = []
+            me = {**rec, "state": "running", "pid": os.getpid(), "pidStarted": heals.procs.started(os.getpid())}
+            reused = {**me, "pidStarted": "Thu Jan  1 00:00:00 2026"}  # a live pid that another process holds now
+            for v in (rec, me, reused, {**rec, "state": "running", "pid": p.pid}, [rec]):
+                write(os.path.join(st, "healscheck.json"), json.dumps(v))
+                with mock.patch.object(heals, "areamap", lambda f: None), mock.patch.object(heals, "healsmap", lambda f: None):
+                    got.append(heals.healssnap(F(st)))
+        self.assertEqual(([x["check"] for x in got[0]["entries"]], [x["check"] for x in got[0]["dropped"]]), ([mark], [{"run": "r1", "time": T, "why": "x"}]))
+        why = "its runner ended with no record of how: the machine or the engine stopped it"
+        self.assertEqual([g["check"] for g in got], [rec, me, {**reused, "state": "failed", "reason": why},
+                                                     {**rec, "state": "failed", "pid": p.pid, "reason": why}, None])
 
     def test_harm_ended_after_the_queue_trim(self):
         """Bug caught: a move up to harm of an entry with no GitHub issue whose card landed read as not ended once

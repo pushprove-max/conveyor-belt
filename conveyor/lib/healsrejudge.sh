@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The one-time pass that fills heal, the way of healing, on the self-heals list's entries written before the judge
 # named it (healsput(), lib/followups.sh), and the pass after landings that closes the entries main now fixes
-# (healsfixed()). Sourced by lib/heals.sh.
+# (healsfixed()), and at each turn the close of the entries a batch card that ended holds (healsbatchgone()), and the one-time mark
+# of the entries dropped by hand that the check of 3 Dec 2026 found fixed (healscheck1203()). Sourced by lib/heals.sh.
 # The most entries one judge call is given.
 HEALSREJUDGEMAX=40
 # The pid of the pass the loop started (healsrejudgeturn()), or none.
@@ -79,6 +80,48 @@ Read the code a finding names, as it stands in this worktree (main), when you ne
     "Name how each finding's failure heals: $HEALWAYS." \
     'Answer with exactly one line for each finding, in order, and no other line:
 `F<n>: <wait | again | text | extra | docs>`'
+}
+
+# The id of the card that ended the batch card or docs sweep card known by <batched> (its issue number, or for a card
+# with no GitHub issue its Tests page id, healsbatch()), or nothing while its entries stay held. Of the card records and
+# the ended list (endedrecs(), lib/records.sh: an archived card's), the last end line (landed, pushed, closed or
+# blocked) of the newest card of the issue, or of the newest card whose picked line names the Tests page entry (entry,
+# pickplan.sh: the Tests page itself drops a landed card's entry, tcput()), ends them when it is pushed or work on main
+# (TADONE, lib/paths.sh: landed, or closed for a reason that is no shut; shut() gives the entries back, healsfree(),
+# lib/followups.sh). A blocked card, an open one, one given back (`retry` moves its lines to the retried file) and one
+# not yet picked hold them still. Fails when the records cannot be read.
+healsbatchcard() { # <batched>
+  local l c n=null
+  if [[ $1 =~ ^[0-9]+$ ]]; then
+    n=$1; l=$(endedrecs && stdb ask issue cards "$1") || return 1
+  else
+    c=$({ endedrecs && stdb ask lines cards; } | jq -Rrn --arg b "$1" 'last(inputs | fromjson? | objects | select(.step == "picked" and .entry == $b) | .card | strings)') || return 1
+    [ -n "$c" ] || return 0
+    l=$(cardall "$c") || return 1
+  fi
+  jq -rs --argjson n "$n" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'map(objects | select((.card | strings) and ($n == null or .issue == $n))) as $l
+    | ($l | map(select(.step | IN("landed", "pushed", "closed", "blocked"))) | last) as $e
+    | select($e != null and $e.card == ($l | last).card and ($e | .step == "pushed" or '"$TADONE"')) | $e.card' <<<"$l"
+}
+# At each turn (healsexpiry(), lib/heals.sh): the entries of <list> (the self-heals list or the docs list) that a batch
+# card or docs sweep card holds (batched) leave it for the dropped record, with dropped {time, why: fixed, filed: that
+# card's id} (healsgone()), once that card has ended (healsbatchcard()): its change fixed them, and no other writer
+# frees them. Under the list's lock, and for the docs list the self-heals list's too (the dropped record is written
+# under it); a turn that finds a lock held changes nothing and tries at the next. Fails when the list or the records
+# cannot be read, or the list cannot be written.
+healsbatchgone() { # <list>
+  local f=$1
+  [ -s "$f" ] || return 0
+  ( flock -n 9 || exit 0
+    [ "$f" = "$SELFHEALS" ] || { exec 7>>"$SELFHEALS.lock" && flock -n 7; } || exit 0
+    bs=$(jq -rs '[.[] | objects | .batched | select(. != null) | tostring] | unique[]' "$f") || exit 1
+    while IFS= read -r b; do
+      [ -n "$b" ] || continue
+      c=$(healsbatchcard "$b") || exit 1
+      [ -n "$c" ] || continue
+      ids=$(jq -cs --arg b "$b" '[.[] | objects | select(.batched != null and (.batched | tostring) == $b) | .id]' "$f") \
+        && healsgone "$ids" fixed "$c" "$b" "$f" || exit 1
+    done <<<"$bs" ) 9>>"$f.lock"
 }
 
 # The pass after landings that closes the open self-heals entries main now fixes (healsfixed()).
@@ -242,4 +285,29 @@ the card, of those the entry names, whose change fixed it; OPEN when main still 
 those cards'"'"' changes fixed it (a change made outside them did).' \
     'Answer with exactly one line for each entry, in order, and no other line:
 `<id> FIXED <card>` or `<id> OPEN`'
+}
+# turnask()'s call (lib/run.sh), once: the entries the check of 3 Dec 2026 found fixed, which the owner dropped by hand
+# (`heals drop`, with dropped.why dropped and no reason), become fixed by that check, as healscheckrun()
+# (lib/healscheck.sh) records one. For each line {id, file, why} of HEALSCHECK1203 (lib/paths.sh), the dropped record
+# (HEALSDROPPED) with that id and dropped.why dropped gets dropped.why fixed and check {run: check-20261203, time: its
+# dropped time, why: the line's why}; no other record changes. Under the list's lock, then the mark HEALSCHECK1203DONE.
+# No file: nothing changes and no mark is written. A line that is not such an object (a blank one too) changes nothing,
+# writes no mark and fails, naming the line.
+healscheck1203() {
+  [ ! -e "$HEALSCHECK1203DONE" ] && [ -e "$HEALSCHECK1203" ] || return 0
+  ( flock 9 || exit 1
+    [ ! -e "$HEALSCHECK1203DONE" ] || exit 0
+    m=$(jq -nRc '[inputs] | to_entries | map((.key + 1) as $n | (.value | try fromjson catch null) as $e
+      | if ($e | type) == "object" and ($e | keys - ["id", "file", "why"] | length) == 0 and ($e.id | type) == "string"
+          and ($e.id | test("^h[0-9A-Za-z-]{1,40}$")) and ($e.why | type) == "string" and ($e.why | length) > 0
+          and ($e.file == null or ($e.file | type) == "string") then {key: $e.id, value: $e.why} else {bad: $n} end)
+      | (map(.bad | numbers) | first) as $b | if $b then $b else from_entries end' < "$HEALSCHECK1203") \
+      || { echo "conveyor: $HEALSCHECK1203 could not be read; no dropped entry marked fixed" >&2; exit 1; }
+    [[ $m != [0-9]* ]] || { echo "conveyor: $HEALSCHECK1203 line $m is not {id, file, why}; no dropped entry marked fixed" >&2; exit 1; }
+    if [ -s "$HEALSDROPPED" ]; then
+      jq -c --argjson m "$m" 'if type == "object" and (.id | type) == "string" and $m[.id] != null and (.dropped | type) == "object" and .dropped.why == "dropped"
+        then .dropped.why = "fixed" | .check = {run: "check-20261203", time: .dropped.time, why: $m[.id]} else . end' "$HEALSDROPPED" > "$HEALSDROPPED.new" \
+        && mv -f "$HEALSDROPPED.new" "$HEALSDROPPED" || { rm -f "$HEALSDROPPED.new"; echo "conveyor: the dropped record could not be written; no dropped entry marked fixed" >&2; exit 1; }
+    fi
+    : > "$HEALSCHECK1203DONE" ) 9>>"$SELFHEALS.lock"
 }

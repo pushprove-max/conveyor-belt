@@ -11,10 +11,10 @@
 # git subcommand (endcard(), lib/run.sh, then blocks the card with its work left in the worktree). Bug: a git call in
 # the worktree that never ended kept `shut` waiting for good.
 WTGITWAIT=60
-gonegit() { # <worktree> <git subcommand and its arguments>: git's output; fails with 124 when it does not end in WTGITWAIT s
-  local w=$1 rc; shift
-  timeout "$WTGITWAIT" git -C "$w" "$@" 2>/dev/null; rc=$?
-  [ "$rc" != 124 ] || echo "conveyor: git -C $w $* did not end in $WTGITWAIT s; it was stopped" >&2
+gonegit() { # <worktree> <git subcommand and its arguments>: git's output; fails with 124 when it does not end in GITWAIT s (WTGITWAIT when unset; cardgit(), lib/cardgit.sh, sets STUCK)
+  local w=$1 rc lim=${GITWAIT:-$WTGITWAIT}; shift
+  timeout "$lim" git -C "$w" "$@" 2>/dev/null 8>&-; rc=$? # 8>&-: timeout runs the git binary, not the git() wrapper (conveyor.sh) that keeps the loop's run lock from it
+  [ "$rc" != 124 ] || echo "conveyor: git -C $w $* did not end in $lim s; it was stopped" >&2
   return "$rc"
 }
 gonewt() { # <card> <worktree> <its last step>
