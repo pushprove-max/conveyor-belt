@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's rules (v2.html, until the swap puts it on index.html): the destination an address opens, a
-// destination's address, the panels each view shows, the destinations' badges, the views' figures, the weekly meter,
-// the project the steering bar steers, the KPI tiles' links, the Needs you count in Scope, the command palette's
-// entries and matches, and the Action Dock's filters and sections. Each takes data and gives data, with no page:
-// window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
+// destination's address, the panels each view shows, the parts of the Tests panel each Tests view draws, the
+// destinations' badges, the views' figures, the weekly meter, the project the steering bar steers, the KPI tiles'
+// links, the Needs you count in Scope, the command palette's entries and matches, and the Action Dock's filters and
+// sections. Each takes data and gives data, with no page: window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
 (() => {
   'use strict';
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -75,9 +75,12 @@
   // Machine Tuning views show those tabs, and every other view (Health Status, or a view where the panel is hidden)
   // shows Status, so Performance's live reads stop when its view is left.
   const healthTab = (dest, sub) => (dest === 'telemetry' && (sub === 'perf' || sub === 'tuning') ? sub : 'status');
-  // The part of the Tests panel (parts/tests-rows.js) that view sub of dest shows: Tests' Commit Patterns view shows
-  // the Commit patterns box alone (parts/tests-patterns.js), and every other view shows the panel without it.
-  const testsPart = (dest, sub) => (dest === 'tests' && sub === 'patterns' ? 'patterns' : 'files');
+  // The parts of the Tests panel that each of the Tests views showing it draws (parts/tests-rows.js reads the view
+  // from the page's root): table (the figures, the table and the bar of the files selected), patterns (Commit
+  // patterns), map (the Test map and Suite speed) and history (Test edits by cards, Removed by Optimize and Recent
+  // actions). null: each part (index.html, or a view that does not show the panel).
+  const TESTS_PARTS = { explorer: ['table'], patterns: ['patterns'], map: ['map'], history: ['history'] };
+  const testsParts = (dest, sub) => (dest === 'tests' && Object.hasOwn(TESTS_PARTS, sub) ? TESTS_PARTS[sub] : null);
   // Where a jump to panel id (of tab, whose panels are ids) lands: the first view that shows it, or null.
   function landing(id, tab, ids) {
     for (const [d, , t] of DESTS) {
@@ -246,6 +249,6 @@
       return { key, title, tone, n: own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0), groups: own };
     }).filter((s) => s.groups.length);
   }
-  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, shownPanels, healthTab, testsPart, landing, tileHref, badges, subFigures, weekly, steered,
+  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, steered,
     needsCount, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections };
 })();

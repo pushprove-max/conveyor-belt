@@ -494,9 +494,11 @@ Checks** counts the commits that landed and are not pushed. **Lanes** counts the
 names the projects on the machine and the machine. **Projects & Foremen** is a view of Telemetry, and it opens its
 panel. Telemetry's **Health Status**, **Performance** and **Machine Tuning** views show the three tabs of the Health
 panel, with no tab bar of the panel's own. Performance and Machine Tuning read their own data, also when Health has
-no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. The **Commit Patterns** view
-of Tests shows the [Commit patterns box](#tests-page) alone. The other views of Tests do not show this box. The
-**Diff Scan** view shows the [Diff Scan](#diff-scan) panel. The address keeps the destination and its view, so a reload or a link opens the same view.
+no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. Each view of Tests shows its
+own part of the Tests panel: **File Explorer** shows the figures and the table of test files, **Commit Patterns** the
+[Commit patterns box](#tests-page) alone, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
+view of the edits shows Test edits by cards, Removed by Optimize and Recent actions. The **Diff Scan** view shows the
+[Diff Scan](#diff-scan) panel. The address keeps the destination and its view, so a reload or a link opens the same view.
 
 On the right of the strip:
 
@@ -2364,14 +2366,17 @@ these are the test files that the review of its card named.
 
 Recent actions is closed until you open it. Its heading shows how many actions run and how many are queued. It lists
 the test actions, the Optimize issues and the cards with no GitHub issue, newest first, each with its state. A card
-with no issue shows "No issue" in place of the issue link. Click a file name in it to open the row of that file. The name of a file that Optimize removed is plain text, as that
+with no issue shows "No issue" in place of the issue link. Click a file name in it to open the row of that file. In a
+Tests view with no table of test files, the click opens **File Explorer** with that row open. The name of a file that Optimize removed is plain text, as that
 file has no row.
 
 Each row has a checkbox. The checkbox in the heading selects every file that the search and the filter show. With one
 file or more selected, a bar at the bottom of the screen shows how many, with Judge, Optimize, Run, Mutation check and
 Clear. Judge, Run and Mutation check ask for all the selected files at once. After Mutation check, the rows show
 "queued", and the bar says that a check starts only when no card needs a test slot. Optimize shows one issue for each file, each with a title and a text that
-you can edit, and "File N issues" files them. Remove takes one issue out, and N goes down by one. Cancel files nothing. On the Control Tower v2 page, these issues show
+you can edit, and "File N issues" files them. Remove takes one issue out, and N goes down by one. If the newest
+figures show that a file in the preview now runs other test files, "File N issues" takes its issue out, files nothing
+and says why: click it again to file the others. Cancel files nothing. On the Control Tower v2 page, these issues show
 in a **Bulk Optimize** window in the middle of the screen. Esc or Close closes it and files nothing. While the Board
 files the issues, the window shows a bar, and its buttons, Close and Esc do not work until the build machine replies. When you click an action, the bar shows a bar and
 "sent to the build machine" until the Board replies. Then it shows the reply for each file, and each file

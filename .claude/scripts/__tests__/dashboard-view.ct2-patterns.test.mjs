@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Tests views Commit Patterns and Diff Scan (v2.html): Commit Patterns shows the Tests panel's
-// Commit patterns box alone (parts/tests-patterns.js, window.CT_SHELL.testsPart) and the other Tests views leave it
+// Commit patterns box alone (parts/tests-patterns.js, window.CT_SHELL.testsParts) and the other Tests views leave it
 // out; Diff Scan shows the release-diffscan panel (parts/release-scan.js), a row for each project that releases with
 // Conveyor. index.html's box and its controls are dashboard-view.pattern-scan.test.mjs's and
 // dashboard-view.pattern-triage.test.mjs's; the Diff Scan's states are dashboard-view.release-scan.test.mjs's. Shared

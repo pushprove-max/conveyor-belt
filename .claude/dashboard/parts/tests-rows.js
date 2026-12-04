@@ -11,7 +11,7 @@
     failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions, actionsHead,
     selBar, manyModal, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns, optRunSaid, recent,
-    removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, patternsAt, headRow, sortPick, draw, placed;
+    removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, headRow, sortPick, draw, placed, viewHas;
 
   // ---- the figures ----
   // A figure that counts the files of a status is a button that shows that status alone, as its filter chip does
@@ -742,7 +742,7 @@
       manyModal();
       return;
     }
-    const t = tests(), every = list(t && t.files).filter((f) => obj(f) && typeof f.file === 'string');
+    const has = viewHas(), t = tests(), every = list(t && t.files).filter((f) => obj(f) && typeof f.file === 'string');
     // A file a landed Optimize deleted or merged (removed) is not in the table: it shows under Removed by Optimize.
     const files = every.filter((f) => f.removed !== true), gone = every.filter((f) => f.removed === true);
     // A file selected that the snapshot no longer lists is no longer selected; with none selected, the bar's answers go.
@@ -754,21 +754,21 @@
     // Drawn inside placed() (a function, not the parts): it keeps the handlers the draw adds to a field (heard): the
     // search's input and a row's checkbox's change.
     const make = () => {
-      if (patternsAt() === 'patterns') return [patternsPart()];  // v2.html's Commit Patterns view: the box alone
-      const parts = obj(S.d.testMap) ? [mapPart(S.d.testMap)] : [];
-      parts.push(suitePart(), ...(patternsAt() === 'all' ? [patternsPart()] : []));  // the Suite speed box, beside the Test map (app.css), and Commit patterns: parts/tests-suite.js, tests-patterns.js
+      const parts = [];
+      // The Suite speed box, beside the Test map (app.css): parts/tests-suite.js
+      if (has('map')) parts.push(...(obj(S.d.testMap) ? [mapPart(S.d.testMap)] : []), suitePart());
+      if (has('patterns')) parts.push(patternsPart());  // Commit patterns: parts/tests-patterns.js
       if (!t) {
-        parts.push(h('p', 'warn-note', 'Conveyor could not read the test figures of this project. Its pack does not read, or the build machine runs an older Conveyor.'));
+        // v2.html's Commit Patterns view draws its box alone: it reads no test figures.
+        if (has('table') || has('map') || has('history')) parts.push(h('p', 'warn-note', 'Conveyor could not read the test figures of this project. Its pack does not read, or the build machine runs an older Conveyor.'));
         return parts;
       }
       const counts = countsOf(files);
       if (S.filter !== 'all' && !counts[S.filter]) S.filter = 'all';
-      parts.push(figures(files, counts));
-      parts.push(files.length ? table(files, counts) : noTimes());
-      parts.push(editsSection(files));
-      if (gone.length) parts.push(removed(gone));
-      if (S.sel.size) parts.push(selBar(files));
-      parts.push(recent(files, gone));
+      if (has('table')) parts.push(figures(files, counts), files.length ? table(files, counts) : noTimes());
+      if (has('history')) parts.push(editsSection(files), ...(gone.length ? [removed(gone)] : []));
+      if (has('table') && S.sel.size) parts.push(selBar(files));
+      if (has('history')) parts.push(recent(files, gone));
       return parts;
     };
     // The table scrolls sideways when wider than the panel (app.css): a new snapshot keeps its place.
@@ -778,7 +778,7 @@
     const paneKey = (p) => `${(p.closest('[data-file]') || { dataset: {} }).dataset.file}|${p.dataset.pane}`;
     const read = new Map(Array.from(el.querySelectorAll('.tests-pane'), (p) => [paneKey(p), p.scrollTop]));
     const root = rootOf(el, 'tests');
-    S.ctx.toggle(root, 'tests-has-selbar', S.sel.size > 0);
+    S.ctx.toggle(root, 'tests-has-selbar', S.sel.size > 0 && has('table'));
     placed(root, make, still, S.ctx, PLACE);
     const wide = root.querySelector('.tests-scroll');
     if (wide && wide.scrollLeft !== left) wide.scrollLeft = left;
@@ -792,7 +792,7 @@
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions,
       actionsHead, selBar, manyModal, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl,
-      COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, patternsAt, headRow, sortPick, draw } = shared);
+      COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, headRow, sortPick, draw, viewHas } = shared);
     ({ placed } = window.DASH_APP.use('rules-place'));
     return { ISSUE_URL, drawSet, drawTests };
   });

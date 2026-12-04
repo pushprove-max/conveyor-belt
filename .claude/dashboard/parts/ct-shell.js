@@ -55,13 +55,14 @@
     testsView();
     app.arrangeSoon();
   }
-  // The Tests panel draws the part of the view in view (CT.testsPart; parts/tests-patterns.js reads the view from the
-  // page's root): it is drawn again when that part changes, so Commit Patterns shows its box alone at once.
+  // The Tests panel draws the parts of the Tests view in view (CT.testsParts; parts/tests-rows.js reads the view from
+  // the page's root): it is drawn again when they change. A view that does not show the panel (Diff Scan) is kept
+  // too, as a snapshot there draws every part: the return to a Tests view draws the panel again.
   let testsWas = null;
   function testsView() {
-    const now = CT.testsPart(cur.dest, cur.sub), p = app.panels.get('tests');
-    if (now === testsWas) return;
+    const now = CT.testsParts(cur.dest, cur.sub), p = app.panels.get('tests'), was = testsWas;
     testsWas = now;
+    if (!now || now === was) return;
     if (p && p.ctx) p.ctx.redraw();
   }
   // The Health panel shows the tab of the view in view (CT.healthTab; parts/health-tuning.js reads the view from the

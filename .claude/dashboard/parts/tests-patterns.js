@@ -433,19 +433,11 @@
     if (done) el.append(done);
     return el;
   }
-  // Where the Tests panel draws this box: 'patterns' (the box alone: v2.html's Commit Patterns view), 'files' (left out:
-  // v2.html's other views) or 'all' (in the panel, after Suite speed: index.html). window.CT_SHELL.testsPart reads the
-  // view parts/ct-shell.js puts on the page's root, and the shell draws the panel again when the answer changes.
-  function patternsAt() {
-    const r = document.documentElement.dataset;
-    return window.CT_SHELL && r.ctDest !== undefined ? window.CT_SHELL.testsPart(r.ctDest, r.ctSub) : 'all';
-  }
-
   window.DASH_APP.part('tests-patterns', function (shared) {
     ({ S, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
       modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
     Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: null });
-    return { patternsPart, patternsAt };
+    return { patternsPart };
   });
 })();

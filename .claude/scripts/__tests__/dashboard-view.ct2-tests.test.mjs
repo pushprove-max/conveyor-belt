@@ -40,16 +40,18 @@ test('v2 Tests: the Sort bar sorts, Reverse turns the timed files round, and an 
   assert.deepEqual(names(w), [...high.slice(0, -1).reverse(), NEW], 'lowest first: the timed files turned round, the untimed file still last');
 });
 
-// Bugs it catches: no Update the test map on v2's Explorer for a map behind main, or one that sends no testmap update;
-// an opened row's Overview with other tiles than the six (Last 4 runs, Last Optimize among them), or tiles a refresh
-// does not draw again with the new figures.
-test('v2 Tests: Update the test map sends the update, and an opened row shows the six Overview tiles live', () => {
+// Bugs it catches: no Update the test map on v2's Test Map & Suite Speed view for a map behind main, or one that sends
+// no testmap update; an opened row's Overview (File Explorer) with other tiles than the six (Last 4 runs, Last Optimize
+// among them), or tiles a refresh does not draw again with the new figures.
+test('v2 Tests: Update the test map sends the update, and an opened row shows the six Overview tiles live', async () => {
   const d = data();
   d.panels.tests.data.testMap = { state: 'made', sources: 12, tests: 5, age: 3, made: '2026-11-15T10:00:00Z', seconds: 200, tool: 'V8 coverage', toolWhy: null, suiteSec: 180, build: null };
-  const w = show('?tab=tests', d);
+  const w = show('?tab=tests&view=map', d);
   w.reply = TA.reply('conveyor: updated the test map');
   act(tp(w), 'map-update').click();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'testmap', args: ['update'], repo: 'sample' }]);
+  $(w, '#sub-explorer').click();
+  await settle();
   const tiles = () => Array.from(open(w, MERGE).querySelectorAll('.tests-tiles > .tests-tile'));
   assert.deepEqual(tiles().map((t) => t.dataset.tile), ['cpu', 'runs', 'optimize', 'clock', 'caught', 'mutants']);
   assert.deepEqual(tiles().slice(1, 3).map((t) => t.querySelector('.tests-tile-label').textContent), ['Last 4 runs', 'Last Optimize']);
@@ -88,7 +90,8 @@ test('v2 Tests: an opened row keeps its tab and pane ids through a refresh, and 
 
 // Bugs it catches: Bulk Optimize's preview drawn in the bar of the files selected, under the table, not in a modal in
 // the middle of the page (the mockup's); the runner (whole suite only) in it; Esc that closed the modal but left the
-// preview asked, so the next refresh drew it again (the note then says nothing was filed: only an ended preview says it).
+// preview asked (S.ask kept), so a later refresh drew it again: the first refresh after Esc only takes the modal's
+// own hold off, and the second one would reopen it (the note then says nothing was filed: only an ended preview says it).
 test('v2 Tests: Bulk Optimize opens a centred modal with the runner left out; Esc ends it and a refresh does not open it again', () => {
   const d = data(), w = show('?tab=tests', d);
   pick(w, MERGE); pick(w, X);
@@ -108,6 +111,10 @@ test('v2 Tests: Bulk Optimize opens a centred modal with the runner left out; Es
   next(w, d2);
   assert.ok(modal(w).hidden, 'a refresh does not open it again');
   assert.equal(tp(w).querySelector('.tests-note').textContent, 'Closed. Nothing was filed.', 'the preview ended');
+  const d3 = clone(d2);
+  d3.panels.tests.data.tests.files.find((f) => f.file === MERGE).cpu += 1;
+  next(w, d3);
+  assert.ok(modal(w).hidden, 'a second refresh does not open it again either: Esc ended the preview, not only the modal');
   assert.deepEqual(w.posts, [], 'nothing was filed');
 });
 
@@ -174,4 +181,66 @@ test('v2 Tests: Bulk Optimize says in the modal why it files nothing, files the 
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'test-issue', repo: 'sample', args: [MERGE, 'Merge the setup of the merge cases', body] } }]);
   assert.ok(modal(w).hidden, 'filed: the modal closed');
   assert.match(tp(w).querySelector('.tests-selbar').textContent, /issues\/601/, 'the bar shows the answer');
+});
+
+// Bug it catches: File Explorer, Commit Patterns, Test Map & Suite Speed and Edits, Removed & Actions all showed the
+// one Tests panel with every part in it (the table, the map, Suite speed, the edits and Recent actions), so a switch
+// from File Explorer to another view showed the same page. Also: Removed by Optimize missing, or in another view than
+// Edits, Removed & Actions; and a snapshot that came in on Diff Scan (no Tests panel) drew every part, which the return
+// to Test Map & Suite Speed kept, as that view was the one last drawn.
+test('v2 Tests: each view of the Tests panel shows only its own parts, drawn again at a switch', async () => {
+  const d = data(), files = d.panels.tests.data.tests.files;
+  d.panels.tests.data.testMap = { state: 'made', sources: 12, tests: 5, age: 0, made: '2026-11-15T10:00:00Z', seconds: 200, tool: 'V8 coverage', toolWhy: null, suiteSec: 180, build: null };
+  files.push({ ...clone(files.find((f) => f.file === NEW)), file: 'conveyor/tests/old.test.sh', removed: true });
+  const w = show('?tab=tests', d), ALL = ['.tests-figs', '.tests-files', '.tests-map', '.tests-speed', '.tests-patterns', '.tests-edits', '.tests-removed', '.tests-results'];
+  const parts = () => ALL.filter((s) => tp(w).querySelector(s));
+  assert.deepEqual(parts(), ['.tests-figs', '.tests-files'], 'File Explorer: the figures and the table');
+  $(w, '#sub-map').click(); await settle();
+  assert.deepEqual(parts(), ['.tests-map', '.tests-speed'], 'Test Map & Suite Speed: the map and Suite speed');
+  $(w, '#sub-diffscan').click(); await settle();
+  const d2 = clone(d);  // a new test result: the snapshot differs, so the Tests panel is drawn again on Diff Scan
+  d2.panels.tests.data.tests.files.find((f) => f.file === MERGE).cpu += 1;
+  next(w, d2); await settle();
+  $(w, '#sub-map').click(); await settle();
+  assert.deepEqual(parts(), ['.tests-map', '.tests-speed'], 'Test Map & Suite Speed after a snapshot on Diff Scan: still only its parts');
+  $(w, '#sub-history').click(); await settle();
+  assert.deepEqual(parts(), ['.tests-edits', '.tests-removed', '.tests-results'], 'Edits, Removed & Actions: the edits, Removed by Optimize and Recent actions');
+  $(w, '#sub-patterns').click(); await settle();
+  assert.deepEqual(parts(), ['.tests-patterns'], 'Commit Patterns: the Commit patterns box');
+});
+
+// Bug it catches: a file's name in Recent actions (Edits, Removed & Actions) said the row opened, but the view stayed
+// on History, which draws no table, so no row opened.
+test('v2 Tests: a file in Recent actions opens File Explorer with its row open', async () => {
+  const d = data();
+  d.panels.tests.data.testActions.actions = [TA.rec({ file: MERGE })];
+  const w = show('?tab=tests', d);
+  $(w, '#sub-history').click(); await settle();
+  act(tp(w).querySelector('.tests-results .tests-result-row'), 'goto').click(); await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('view'), 'explorer', 'File Explorer is the view');
+  assert.equal($(w, '#sub-explorer').getAttribute('aria-selected'), 'true', 'its view button is the one picked');
+  assert.ok(TA.opened(w, MERGE), 'its row is open');
+});
+
+// Bug it catches: File N issues sent the drafts made when the preview opened, so a file that a later snapshot marks
+// wholeOnly (a runner: its time is its files' time) was still filed; only a file already a runner at the open was left out.
+test('v2 Tests: Bulk Optimize files no draft of a file that the newest snapshot marks wholeOnly', async () => {
+  const d = data(), w = show('?tab=tests', d);
+  const third = names(w).find((f) => f !== MERGE && f !== X && f !== NEW);
+  pick(w, MERGE); pick(w, third);
+  act(tp(w), 'bulk-optimize').click();
+  assert.deepEqual(items(w).sort(), [MERGE, third].sort());
+  const d2 = clone(d);
+  d2.panels.tests.data.tests.files.find((f) => f.file === third).wholeOnly = true;
+  next(w, d2);
+  act(modal(w), 'bulk-file').click();
+  await settle();
+  assert.deepEqual(w.posts, [], 'nothing was filed: the preview changed under the click');
+  assert.deepEqual(items(w), [MERGE], 'the runner\'s draft is out of the preview');
+  assert.match(modal(w).textContent, new RegExp(`Left out: ${third.replace(/[.]/g, '\\.')}: It runs other test files`));
+  assert.match(modal(w).querySelector('.sheet-body > .tests-refused').textContent, new RegExp(third.replace(/[.]/g, '\\.')), 'the modal says why');
+  w.reply = results([{ file: MERGE, id: 'https://github.com/example/sample/issues/604' }]);
+  act(modal(w), 'bulk-file').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args.filter((_, i) => i % 3 === 0)), [[MERGE]], 'only the file that is no runner is filed');
 });

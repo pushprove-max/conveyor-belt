@@ -102,12 +102,14 @@ test('healthTab: Performance and Machine Tuning show their tabs of Health; every
   assert.equal(CT.healthTab(undefined, undefined), 'status', 'nothing read');
 });
 
-// Bugs it catches: Tests' Commit Patterns view drawing the whole Tests panel, not the Commit patterns box alone, and
-// another view (File Explorer, Test Map, the first view with none named) drawing the box too.
-test('testsPart: Commit Patterns shows the box alone; every other view shows the panel without it', () => {
-  assert.deepEqual(['explorer', 'patterns', 'map', 'history', '', null].map((s) => CT.testsPart('tests', s)), ['files', 'patterns', 'files', 'files', 'files', 'files']);
-  assert.equal(CT.testsPart('rules', 'patterns'), 'files', 'a view of the same key on another destination');
-  assert.equal(CT.testsPart(undefined, undefined), 'files', 'nothing read');
+// Bugs it catches: Test Map & Suite Speed and Edits, Removed & Actions drawing the whole Tests panel, the same as File
+// Explorer; Commit Patterns drawing more than its box, or another Tests view drawing the box; and a view or
+// destination it does not know taking a part list (the Tests panel then drew less than all).
+test('testsParts: each Tests view of the Tests panel has its own parts; any other view has none (every part)', () => {
+  assert.deepEqual(['explorer', 'patterns', 'map', 'history'].map((s) => CT.testsParts('tests', s)), [['table'], ['patterns'], ['map'], ['history']]);
+  assert.deepEqual(['diffscan', 'settings', null, '', 'toString'].map((s) => CT.testsParts('tests', s)), [null, null, null, null, null], 'a view without the panel, or none');
+  assert.equal(CT.testsParts('benchmarks', 'map'), null, 'a view of the same key on another destination');
+  assert.equal(CT.testsParts(undefined, undefined), null, 'nothing read');
 });
 
 // Bug it catches: a KPI tile opened with a key held (a new tab) going to index.html, the old Board, in place of v2's
