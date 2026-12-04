@@ -1051,7 +1051,18 @@ finding names.
 The land step lands the card first. Then it files the follow-ups of the card. A card that does not land files no
 follow-up. If Conveyor cannot file all of the follow-ups, it withdraws each follow-up that it filed. The change stays
 on `main`, and the card stops with the reason "the card landed, but the engine could not file its follow-ups". The
-review of the card is kept, with its findings.
+review of the card is kept, with its findings. A later push of the change does not clear this stop: the Board and the
+Foreman's blocked list keep the card blocked, with its reason.
+
+An issue with a `Depends on:` line that names the issue of the card waits while the card files its follow-ups, also
+when a push has closed that issue. It also waits until the next read of the open issues after the filing ends, as a
+read that began before then can show no new follow-up. A read that finds no open issues has no time, so after it the
+issue waits until each follow-up has landed or a later read finds open issues. When the filing fails, the issue waits
+while the issue of the card is open.
+
+If the machine or the loop stops while a card files its follow-ups, the loop stops that card when it starts again,
+with the reason "the card landed, but its process was gone before it filed its follow-ups". The review of the card is
+kept, and the issue is not picked again.
 
 A finding whose fix changes no behaviour, such as a comment, dead code or a redundant check, has the mark `[cleanup]`
 after its level, as `[P3][cleanup] file:line what`. A follow-up of `[cleanup]` findings alone is a cleanup, not a

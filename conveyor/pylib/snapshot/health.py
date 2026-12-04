@@ -42,10 +42,12 @@ def bycard(rec):
 
 def ending(ls):
     """A card's closing line as rows.jq names it: a blocked line that a later landed, closed or pushed line follows does
-    not count, nor a pushed line."""
+    not count, nor a pushed line. A pushed line does not follow a blocked line with filing: its filing failed after it
+    landed (landfile(), lib/cardland.sh)."""
     e = [x for x in ls if x.get("step") in ("landed", "closed", "blocked", "pushed")]
     ok = [x for i, x in enumerate(e) if x.get("step") != "pushed"
-          and (x.get("step") != "blocked" or all(y.get("step") == "blocked" for y in e[i + 1:]))]
+          and (x.get("step") != "blocked" or all(y.get("step") == "blocked" or (x.get("filing") is True and y.get("step") == "pushed")
+                                                 for y in e[i + 1:]))]
     return ok[-1] if ok else None
 
 

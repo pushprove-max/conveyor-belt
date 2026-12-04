@@ -239,6 +239,8 @@ t_filefail() {
   loop run >/dev/null || fail "run exited non-zero"
   st 'select(.step == "blocked") | .reason' | grep -q '^the card landed, but the engine could not file its follow-ups.*follow-up not filed.*b.txt:22.*could not add label' \
     || fail "failed filing did not block with its reason: $(st 'select(.step == "blocked") | .reason')"
+  # Bug: the blocked line had no filing, so a pushed line after it showed the card landed on the Board (jq/rows.jq).
+  [ "$(st 'select(.step == "blocked") | .filing')" = true ] || fail "the blocked line of a failed filing after the landing has no filing: $(st 'select(.step == "blocked")')"
   [ "$(st 'select(.step | IN("landed", "filed", "blocked")) | .step' | tr '\n' ' ')" = 'landed blocked ' ] && [ "$(git -C "$R" rev-parse HEAD)" = "$(st 'select(.step == "landed") | .sha')" ] \
     && [ "$(git -C "$R" rev-parse HEAD^)" = "$head" ] && [ -z "$(ls "$T/$CASE/cards")" ] || fail "the change did not stay on main, landed then blocked, after a failed filing, or the worktree is left: $(st 'select(.step | IN("landed", "filed", "blocked")) | .step' | tr '\n' ' ')"
   [ "$(cat "$STUB/closed")" = 100101 ] || fail "the follow-up already filed was not withdrawn: $(cat "$STUB/closed" 2>&1)"

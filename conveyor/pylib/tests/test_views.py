@@ -152,6 +152,27 @@ class Rows(unittest.TestCase):
         r = json.loads(jq.stdout)[0]
         self.assertEqual([r["step"], r["stage"], r["x"]["at"]], got[0], "rows.jq's stage of the card after its land and fit lines")
 
+    def test_a_push_after_a_failed_filing_leaves_the_card_blocked(self):
+        """Bug caught: with automatic push on, a card that landed, then failed to file its follow-ups (a blocked line
+        with filing: landfile(), lib/cardland.sh), then pushed showed as landed on the Board and in `cards`, its blocked
+        reason and kept review gone. rows.jq gives the same. A blocked line with no filing (a loop restart blocked a card
+        that had landed) before its push still shows the card landed."""
+        base = [line("picked", time="2026-11-01T06:00:00Z", title="t"), line("landed", time="2026-11-01T06:01:00Z", sha="abc", filing=True)]
+        def blocked(**kw):
+            return line("blocked", time="2026-11-01T06:02:00Z", result="blocked", kept="kept/c1",
+                        reason="the card landed, but the engine could not file its follow-ups", **kw)
+        pushed = line("pushed", time="2026-11-01T06:03:00Z", sha="abc")
+        jqargs = ["jq", "-cs", "--argjson", "max", ROWARGS[0], *[a for n, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:])
+                                                                for a in ("--arg", n, v)], "-f", os.path.join(CONVEYOR, "jq", "rows.jq")]
+        for lines, want in ((base + [blocked(filing=True), pushed], ["blocked", "the card landed, but the engine could not file its follow-ups", "kept/c1"]),
+                            (base + [blocked(), pushed], ["landed", "", ""])):
+            code, out, err = run("rows", *ROWARGS, data="\n".join(lines) + "\n")
+            self.assertEqual((code, err), (0, ""))
+            r = json.loads(out)[0]
+            self.assertEqual([r["step"], r["reason"], r["kept"]], want, f"rowsview.py's row of the lines {lines[2:]}")
+            r = json.loads(subprocess.run(jqargs, input="\n".join(lines) + "\n", capture_output=True, text=True, check=True).stdout)[0]
+            self.assertEqual([r["step"], r["reason"], r["kept"]], want, f"rows.jq's row of the lines {lines[2:]}")
+
     def test_warm_bar_ends_at_pinged_at_in_the_python_snapshot(self):
         """Bug caught: a keep-warm ping that ended at :40 (pingedAt) and whose line warmstop() wrote at :50, after the
         judge, was drawn as ending at :50: rowsview.py did not keep pingedAt on the log, or track.py did not read it. A
@@ -230,12 +251,14 @@ class Health(unittest.TestCase):
         engine knows is dropped and stops nothing (#2015)."""
         split = {"hash": "h", "mode": "on", "size": {"areas": 1, "chars": 1, "doneWhen": 1, "files": 1}, "verdict": "split", "why": "w",
                  "slices": [{"covers": [1], "dependsOn": [3], "doneWhen": ["d"], "title": "t"}], "filed": [4]}
-        data = "\n".join([line("landed", sha="abc", newerField=1), line("review", judge={"accepted": [1, 2]}),
+        # A landed line keeps its filing: without it the Board's queue read an issue as landed while it still filed its
+        # follow-ups (landed(), pylib/snapshot/cards.py).
+        data = "\n".join([line("landed", sha="abc", filing=True, newerField=1), line("review", judge={"accepted": [1, 2]}),
                           line("split", split=split), line("split", split=None),
                           line("decision", decision={"question": "Which line?", "options": ["one", "two"]})])
         base = '{"card":"c1","issue":5,"step":"%s","of":null,"time":"2026-11-01T06:00:00Z","result":"ok","followups":null,'
         # A decision line keeps its question (#2541): health's asks name the card that waits on it, with the question.
-        self.assertEqual(run("health", data=data), (0, (base % "landed") + '"sha":"abc"}\n' + (base % "review") + '"accepted":2}\n'
+        self.assertEqual(run("health", data=data), (0, (base % "landed") + '"sha":"abc","filing":true}\n' + (base % "review") + '"accepted":2}\n'
                                                        + (base % "split") + '"split":{"resumed":null,"filed":[4],"cards":false,"slices":[{"dependsOn":[3]}]}}\n'
                                                        + (base % "decision") + '"decision":{"question":"Which line?"}}\n', ""))
 

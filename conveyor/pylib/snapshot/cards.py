@@ -210,24 +210,60 @@ def ups(fc, o):
     return s
 
 
-def landed(rows):
-    """landed($cards) (DEPS): the issues whose newest card has a landed or pushed line."""
+def landstate(rows):
+    """landstate($cards) (DEPS): each issue's newest card, whether it has a landed or pushed line, and its filing:
+    "now" (a landed line with filing), "failed" (a blocked line after that), the time of its filed line, or None; fu,
+    the follow-ups its filed line names."""
     acc = {}
     for r in (r for r in rows if isnum(r.get("issue"))):
-        c, done = r.get("card"), r.get("step") in ("landed", "pushed")
+        c, done, step = r.get("card"), r.get("step") in ("landed", "pushed"), r.get("step")
+        f = ("now" if step == "landed" and r.get("filing") is True else (r.get("time") if isinstance(r.get("time"), str) else "")
+             if step == "filed" else "failed" if step == "blocked" else None)
+        fu = ([x for x in r["followups"] if isnum(x)] if isinstance(r.get("followups"), list) else []) if step == "filed" else None
         o = acc.setdefault(enc(r["issue"]), {"n": r["issue"]})
         if o.get("card") == c:
             o["done"] = truth(o.get("done")) or done
+            if f is not None and (f != "failed" or o.get("filing") == "now"):
+                o["filing"] = f
+            if fu is not None:
+                o["fu"] = fu
         elif c not in each(alt(o.get("seen"), [])):
-            o.update(card=c, done=done, seen=[*each(alt(o.get("seen"), [])), c])
-    return [o["n"] for o in acc.values() if o.get("done")]
+            o.update(card=c, done=done, filing=None if f == "failed" else f, fu=fu, seen=[*each(alt(o.get("seen"), [])), c])
+    return acc.values()
+
+
+def landedof(s):
+    """landedof($s) (DEPS): of landstate()'s issues, those whose newest card has a landed or pushed line, and no landed
+    line with filing that no filed line of that card follows yet."""
+    return [o["n"] for o in s if o.get("done") and o.get("filing") not in ("now", "failed")]
+
+
+def landed(rows):
+    """landed($cards) (DEPS): landedof() of the card lines."""
+    return landedof(landstate(rows))
+
+
+def filingnow(rows, at):
+    """filingnow($cards; $at) (DEPS): the issues that hold their dependents, open or not: the newest card's landed line
+    with filing has no filed or blocked line after it, or its filed line is not older than at, the open issues'
+    readat; with no at (a list with no readAt, as an empty one), while a follow-up its filed line names has not landed."""
+    s = list(landstate(rows))
+    d = landedof(s)
+    return [o["n"] for o in s if (f := o.get("filing")) == "now"
+            or (isinstance(f, str) and f not in ("now", "failed")
+                and (f >= at if isinstance(at, str) else any(x not in d for x in each(alt(o.get("fu"), [])))))]
+
+
+def readat(issues):
+    """readat (DEPS): when the read of the open issues began, the oldest readAt of the list; None for none."""
+    return min((x["readAt"] for x in each(alt(issues, [])) if isinstance(x, dict) and isinstance(x.get("readAt"), str)), default=None)
 
 
 def depwaits(body, d):
-    """What body's `Depends on:` lines wait on: its open issues here, with their follow-ups, not landed, then the
-    issues of other repositories not read as closed."""
+    """What body's `Depends on:` lines wait on: its open issues here, with their follow-ups, not landed, and those
+    still filing their follow-ups (filingnow()), then the issues of other repositories not read as closed."""
     here, far = needs(body)
-    return [n for n in ups(d["fc"], here) if (d["open"] is None or n in d["open"]) and n not in d["done"]] \
+    return [n for n in ups(d["fc"], here) if n in d["now"] or ((d["open"] is None or n in d["open"]) and n not in d["done"])] \
         + [r for r in far if g(d["far"], r, "open") is not False]
 
 
@@ -284,15 +320,15 @@ def tcentry(x, d):
     return o
 
 
-def tcqueue(e, rows, iss, cf, cp, shuts, fu, rules, prio):
+def tcqueue(e, rows, iss, cf, cp, shuts, fu, rules, prio, now=()):
     """tcqueue (TCQUEUE): each card of e with no GitHub issue that waits to be picked, in record order; None for no
-    record."""
+    record. now: filingnow() of the card lines (the rows do not keep a landed line's filing)."""
     if e is None:
         return None
     far = {}
     for f in [alt(x.get("far"), {}) for x in each(alt(iss, []))] + [alt(cf, {})]:
         far = jadd(far, f)
-    d = {"e": each(e), "iss": iss, "cp": cp, "fu": fu, "rules": rules, "prio": prio, "far": far, "done": landed(rows),
+    d = {"e": each(e), "iss": iss, "cp": cp, "fu": fu, "rules": rules, "prio": prio, "far": far, "done": landed(rows), "now": list(now),
          "open": None if iss is None else [x.get("number") for x in each(iss)],
          "fc": [{"issue": r.get("issue"), "followups": g(r, "x", "followups")} for r in rows if truth(g(r, "x", "followups"))],
          "ended": {r.get("card") for r in rows if tadone(r, shuts)}}

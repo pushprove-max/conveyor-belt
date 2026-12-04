@@ -214,7 +214,7 @@ revive() { # <the loop's own cards, one a line>
   done < <(jq -rs '[group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked") | not))
       | (last | if .step == "start" then .of else .step end) as $s | any(.[]; .step == "split" and (.split.filed // false) != false) as $split
       | map(select((.step == "worktree" or (.step == "start" and .of == "split")) and (.pid | type) == "number" and (.started | type) == "string")) | last | select(.)
-      | [.card, .issue, .pid, .started, $s, $split] | @tsv] | .[]' < <(turncards) 2>/dev/null); restartnowdrop "$back"
+      | [.card, .issue, .pid, .started, $s, $split] | @tsv] | .[]' < <(turncards) 2>/dev/null); restartnowdrop "$back"; revivefiling "$1" # one gone while it filed (lib/gonewt.sh)
 }
 # A card of the loop: card() in a process of its own, under this one, which writes that process's exit status to
 # <cards>/<card>.exit when it ends (128 + N when signal N killed it), so the loop can say why a card that wrote no

@@ -17,6 +17,8 @@ the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot
 # unit: conveyor/pylib/snapshot/snapopen.py
 # unit: conveyor/pylib/snapshot/timerates.py
 # unit: conveyor/pylib/snapshot/healthrun.py
+# unit: conveyor/pylib/snapshot/upnext.py
+# unit: conveyor/pylib/snapshot/cards.py
 # unit: conveyor/pylib/snapshot/release.py
 # unit: conveyor/pylib/snapshot/stuck.py
 # unit: conveyor/pylib/snapshot/records.py
@@ -48,6 +50,7 @@ snapmain = importlib.import_module("pylib.snapshot.snapmain")
 snapfix = importlib.import_module("pylib.tests.snapfix")
 healthrun = importlib.import_module("pylib.snapshot.healthrun")
 upnext = importlib.import_module("pylib.snapshot.upnext")
+cards = importlib.import_module("pylib.snapshot.cards")
 release = importlib.import_module("pylib.snapshot.release")
 stuck = importlib.import_module("pylib.snapshot.stuck")
 records = importlib.import_module("pylib.snapshot.records")
@@ -302,7 +305,7 @@ def inputs(cards, waits):
             "iss": [{"number": n, "title": t, "labels": [], "body": ""} for n, t in ((4, "four"), (5, "five"), (11, "eleven"))],
             "tt": {"tac": {}, "tid": {}, "queued": None}, "pn": {"notes": [], "filed": []}, "day": "2026-11-10", "since": "2026-11-04",
             "prev": "2026-10-28", "cap0": 2, "lmax": 1, "shuts": ["shut by the owner", "closed by you", "shut by the engine"], "bwhy": snapfix.BWHY, "fu": "follow-up",
-            "builtl": "built", "yes": "needs yes:", "lintyes": "lint yes:", "prio": ["P0", "P1", "P2"], "next": [], "ua": [], "cf": [], "cp": [],
+            "builtl": "built", "yes": "needs yes:", "lintyes": "lint yes:", "prio": ["P0", "P1", "P2"], "next": [], "ua": [], "cf": [], "cp": [], "fn": [],
             "q": {"order": [], "holding": [], "skipped": [], "waiting": []}, "rb": [], "rq": [], "rw": None, "mt": None, "ft": None, "su": [],
             "rl": None, "dr": None, "fl": [], "eng": None, "tr": None, "np": None, "built": None, "smp": snapfix.SAMPLES, "pu": [], "every": 60,
             "t0d": 1794268800, "t0w": 1793750400, "t0p": 1793145600, "priced": True, "m": {}, "ow": [], "wait": 600, "nobenefit": "benefit",
@@ -364,6 +367,39 @@ class Deps(unittest.TestCase):
         want = jq(quoted("lib/prompts.sh", "DEPS") + " cycles($cards)", DEPS, "--argjson", "cards", json.dumps(LANDED))
         self.assertEqual(enc(healthrun.cycles(LANDED, DEPS)), want)
         self.assertEqual(enc(upnext.cyclesof(upnext.graph(LANDED, DEPS))), want)
+
+    def test_filing_holds_dependents(self):
+        """Bugs caught: a card lands, then files its follow-ups (landfile(), lib/cardland.sh). #8 went while #7 filed
+        and a push had closed #7; #10 went on a list whose read began before #9's follow-up was filed (in its filed
+        line's second), which lacks that follow-up; a cycle through #17, open and filing, was not seen. #12 waits on
+        nothing: #11's filed line is older than the list. #14 waits on #13, open, whose filing failed (a blocked line).
+        DEPS (lib/prompts.sh) and its Python mirrors give the same."""
+        def card(n, *steps):
+            return [{"card": f"k{n}", "issue": n, "step": s, "time": t, **x} for s, t, x in
+                    [("picked", "2026-11-01T00:00:00Z", {}), ("landed", "2026-11-01T00:00:01Z", {"filing": True}), *steps]]
+        filed = (lambda t, f: ("filed", t, {"followups": [f]}))
+        cs = (card(7) + card(9, filed("2026-11-01T00:00:05Z", 100)) + card(11, filed("2026-11-01T00:00:04Z", 101))
+              + card(13, ("blocked", "2026-11-01T00:00:02Z", {"filing": True})) + card(17))
+        iss = [{"number": n, "body": b, "readAt": "2026-11-01T00:00:05Z"} for n, b in
+               ((8, "Depends on: #7"), (10, "Depends on: #9"), (12, "Depends on: #11"), (13, ""), (14, "Depends on: #13"),
+                (17, "Depends on: #18"), (18, "Depends on: #17"))]
+        want = '{"8":[7],"10":[9],"12":[],"13":[],"14":[13],"17":[18],"18":[17]}'
+        args = ("--argjson", "cards", json.dumps(cs))
+        self.assertEqual(jq(quoted("lib/prompts.sh", "DEPS") + " graph($cards)", iss, *args), want)
+        self.assertEqual(enc(upnext.graph(cs, iss)), want)
+        self.assertEqual(jq(quoted("lib/prompts.sh", "DEPS") + " cycles($cards)", iss, *args), "[[17,18]]")
+        self.assertEqual(enc(healthrun.cycles(cs, iss)), "[[17,18]]")
+        # The queue's cards with no GitHub issue (tcqueue()) read the same rule.
+        d = {"fc": [x for x in cs if x.get("followups")], "open": [x["number"] for x in iss], "done": cards.landed(cs),
+             "now": cards.filingnow(cs, cards.readat(iss)), "far": {}}
+        self.assertEqual([cards.depwaits(f"Depends on: #{n}", d) for n in (7, 9, 11, 13)], [[7], [9], [], [13]])
+        # Bug caught: an empty list of open issues has no readAt, so a filed line's hold ended on it, though that list
+        # can be older than the follow-ups it names. With no readAt #9 and #11 hold while #100 and #101 have not
+        # landed; #11 no more once #101 has. #13's failed filing holds nothing here, as with a readAt.
+        k101 = [{"card": "k101", "issue": 101, "step": s, "time": "2026-11-01T00:00:06Z"} for s in ("picked", "landed")]
+        for c, held in ((cs, [7, 9, 11, 17]), (cs + k101, [7, 9, 17])):
+            self.assertEqual(jq(quoted("lib/prompts.sh", "DEPS") + " filingnow($cards; readat)", [], "--argjson", "cards", json.dumps(c)), enc(held))
+            self.assertEqual(cards.filingnow(c, cards.readat([])), held)
 
 
 CHECKRUNS = [('{"name":"ci","sha":"abc","started":"2026-11-10T01:00:00.5Z","ended":null,"result":null,"lanes":[{"name":"a","state":"running",'

@@ -78,6 +78,103 @@ t_fulandreview() {
     || fail "card #7, refused once and reviewed again with a NO-GO of another finding, did not file that finding alone, once, after it landed, with no issue closed: steps $(st 'select(.issue == 7) | [.step, .result] | join(":")' | tr '\n' ' '); reviews $(wc -l < "$STUB/reviews" 2>&1); filed $(cat "$STUB/filed" 2>&1); closed $(cat "$STUB/closed" 2>&1)"
 }
 
+# #8 and a card with no GitHub issue say `Depends on: #7`. A pick and the Board's queue read while card #7 files its
+# follow-up (the gh stub's issue create), after its landed line and before its filed line, with #7 closed by then (a
+# push's `Closes #7` closes it while the filing runs). Bug it catches: the landed line made #7 done, or its close let
+# them go, though no card line named its follow-up yet, so that pick took #8, and the Board's queue showed both ready,
+# before #7's follow-ups (filingnow(), DEPS in lib/prompts.sh, and pylib/snapshot/cards.py).
+# After the filed line, a list of open issues whose read began in that line's second can lack the follow-up (the gh
+# stub lists none of them): bug it catches: a pick on that list took #8 before #7's follow-up. A list read a second
+# later lets both go.
+t_fulandwaits() {
+  judging "[$(issue 7 2026-01-01 P1), $(dep "$(issue 8 2026-01-02 P2)" 'Depends on: #7')]" off
+  printf '%s\n' '[P3] a.txt:1 the name says count but holds a sum. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
+  echo 'echo two >> a.txt' > "$STUB/build"
+  local e ft fu tc=c20261102T000001-sample-0; e="env CONVEYOR_MAIN='$R' CONVEYOR_CARDS='$T/$CASE/cards' timeout $(loadlimit 60) bash '$SRC/conveyor.sh'"
+  # The card with no GitHub issue joins at the filing: before, the pick of card #7 would take it first.
+  printf '%s\n' 'rm -f "$STUB/create-cmd"' "jq -c 'map(select(.number != 7))' '$STUB/issues.json' > '$STUB/i.new' && mv '$STUB/i.new' '$STUB/issues.json'" \
+    "mkdir -p '$ST/testactions' && jq -cn '{cards: [{id: \"$tc\", card: null, title: \"T\", time: \"2026-11-02T00:00:01Z\", body: \"Depends on: #7\", label: \"Foreman order\"}]}' > '$ST/testactions/cards.json'" \
+    "$e pick --dry --issues '$STUB/issues.json' --state '$ST' > '$STUB/midpick' 2>&1" \
+    "$e snapshot --fresh 2> '$STUB/midsnap.err' | jq -c '[(.queue.waiting | map([.issue, .waitsFor])), .queue.cards[0].waitsFor]' > '$STUB/midsnap' 2>&1" > "$STUB/create-cmd"
+  # The order of the landing and the filing is card()'s own (cardland(), then landfile()), which no function makes alone.
+  rulecard 7
+  [ "$(st 'select(.step == "landed") | .filing')" = true ] && [ "$(fuat filed)" -gt "$(fuat landed)" ] && [ -s "$STUB/midsnap" ] \
+    || fail "card #7 did not land with filing, then file its follow-up: $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $(cat "$T/$CASE/run.out")"
+  [ -z "$(cat "$STUB/midpick")" ] && [ "$(cat "$STUB/midsnap")" = '[[[8,[7]]],[7]]' ] \
+    || fail "#8 or card $tc (Depends on: #7) was picked, or not shown waiting on #7, while #7, closed, filed its follow-up after its landing: pick '$(cat "$STUB/midpick")', waiting $(cat "$STUB/midsnap") $(cat "$STUB/midsnap.err")"
+  ft=$(st 'select(.step == "filed") | .time'); fu=$(st 'select(.step == "filed") | .followups[0]')
+  jq -c --arg t "$ft" 'map(.readAt = $t)' "$STUB/issues.json" > "$STUB/stale.json"
+  jq -c --arg t "$ft" 'map(.readAt = ($t | fromdate + 1 | todate))' "$STUB/issues.json" > "$STUB/fresh.json"
+  [ -z "$(loop pick --dry --issues "$STUB/stale.json" --state "$ST")" ] \
+    || fail "#8 was picked on a list of open issues read in the second of #7's filed line, which can lack its follow-up"
+  # Bug it catches: the wait on #7 ended at the filed line, and none on its follow-up took its place: #8 was ready on a
+  # list read after that line with the follow-up open in it.
+  jq -c --argjson f "$(issue "$fu" 2026-01-03)" '.[0].readAt as $t | . + [$f | .readAt = $t]' "$STUB/fresh.json" > "$STUB/fuopen.json"
+  fx_in 'upnext "$(cat "$STUB/fuopen.json")" "" all | jq -c "map(select(.number == 8) | .waits)"'
+  [ -n "$fu" ] && [ "$(cat "$T/$CASE/run.out")" = "[[$fu]]" ] \
+    || fail "#8 does not wait on #7's follow-up #$fu alone, open in a list read after #7's filed line (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(loop pick --dry --issues "$STUB/fresh.json" --state "$ST")" = 8 ] || fail "#8 was not picked on a list read after #7's filed line, its follow-up closed"
+}
+
+# The pick of the cards with no GitHub issue (testpick(), the real one, under the lock; a dry pick does not run it)
+# reads the same rule: a card whose `Depends on: #7` names card c0-7's issue waits while that card files (its landed
+# line with filing, no filed line yet) and #7 is closed, then on a list read in its filed line's second, and is picked
+# on one read a second later. Bug it catches: testpick() read #7 as done, or as closed, so it took the card first.
+# After the filed line it also waits on an empty list (a push closed #7, the last open issue), which has no readAt and
+# can be older than follow-up #100101, and on a list read later with #100101 open in it. Bugs it catches: the empty
+# list ended the wait on #7; the filed line ended it and no wait on #100101 took its place.
+t_fulandtcwait() {
+  setup '[]'; mkdir -p "$ST/testactions"
+  local tc=c20261102T000001-sample-0 t=2026-11-01T00:00:00Z
+  { fuline 7 picked '{"title": "seven"}'; fuline 7 landed '{"sha": "abc", "product": false, "leftover": true, "filing": true}'; } > "$ST/cards.jsonl"
+  jq -cn --arg c "$tc" '{cards: [{id: $c, card: null, title: "T", time: "2026-11-02T00:00:01Z", body: "Depends on: #7", label: "Foreman order"}]}' > "$ST/testactions/cards.json"
+  # testpick() given a list of open issues, #7 not in it, whose read began at <time>: #8, and each <number> given.
+  at() { local t=$1; shift; jq -cs --arg t "$t" 'map(.readAt = $t)' <(issue 8 2026-01-02; for i in "$@"; do issue "$i" 2026-01-03; done) > "$STUB/at.json" \
+    && fx_in 'locked testpick "$(cat "$STUB/at.json")"'; }
+  at "$t"
+  [ "$RC" = 0 ] && [ -z "$(cat "$T/$CASE/run.out")" ] || fail "card $tc was picked while card c0-7 of #7, closed, filed its follow-ups (exit $RC): $(cat "$T/$CASE/run.out")"
+  fuline 7 filed '{"followups": [100101]}' >> "$ST/cards.jsonl"
+  at "$t"
+  [ "$RC" = 0 ] && [ -z "$(cat "$T/$CASE/run.out")" ] || fail "card $tc was picked on a list read in the second of #7's filed line (exit $RC): $(cat "$T/$CASE/run.out")"
+  fx_in 'locked testpick "[]"'
+  [ "$RC" = 0 ] && [ -z "$(cat "$T/$CASE/run.out")" ] || fail "card $tc was picked on an empty list of open issues, which has no readAt, with #7's follow-up #100101 not landed (exit $RC): $(cat "$T/$CASE/run.out")"
+  at 2026-11-01T00:00:01Z 100101
+  [ "$RC" = 0 ] && [ -z "$(cat "$T/$CASE/run.out")" ] || fail "card $tc was picked on a list read after #7's filed line with its follow-up #100101 open in it (exit $RC): $(cat "$T/$CASE/run.out")"
+  at 2026-11-01T00:00:01Z
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$tc 0 false" ] || fail "card $tc was not picked on a list read after #7's filed line (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# A card that landed, then failed to file its follow-ups (a blocked line with filing), then pushed stays blocked in
+# health's blocked list, which the Foreman reads (health(), lib/views.sh, and pylib/snapshot/health.py); a blocked line
+# with no filing before a push (a loop restart blocked a card that had landed) does not. Bug it catches: the pushed line
+# hid the filing failure, so health read the card as landed.
+t_fulandhealth() {
+  setup '[]'; mkdir -p "$ST"
+  local i; for i in 5 6; do fuline "$i" picked '{"title": "t"}'; fuline "$i" landed '{"sha": "abc", "product": false, "leftover": true, "filing": true}'
+    fuline "$i" blocked "{\"result\": \"blocked\", \"reason\": \"r$i\", \"kept\": \"kept/c0-$i\"$([ "$i" = 6 ] || echo ', "filing": true')}"; fuline "$i" pushed '{"sha": "abc"}'; done > "$ST/cards.jsonl"
+  [ "$(loop health | jq -c '[.blocked[] | [.card, .reason]]')" = '[["c0-5","r5"]]' ] \
+    || fail "health's blocked list of c0-5 (landed, blocked with filing, pushed) and c0-6 (the same with no filing) is not c0-5 alone: $(loop health | jq -c .blocked)"
+}
+
+# A power cut stops card c0-7 after its landed line with filing, before its filed line; c0-6, the same, still runs.
+# The next loop's revive() gives c0-7 the blocked line with filing (revivefiling(), lib/gonewt.sh), its lines kept and
+# #7 not given back, and leaves c0-6 as it is. Bug it catches: revive() skipped a landed card, so #8 (`Depends on: #7`)
+# waited for good on #7's filing, which never ended, also once #7 was closed.
+t_fulandgone() {
+  local alive ended s i
+  setup "[$(dep "$(issue 8 2026-01-02 P2)" 'Depends on: #7')]"; mkdir -p "$ST"
+  sleep 600 & alive=$!; sleep 0 & ended=$!; wait $ended # sleep: stand-ins for two cards' processes, one alive and one ended
+  s=$(p_started $alive)
+  for i in 6 7; do fuline "$i" picked '{"title": "t"}'; fuline "$i" worktree "{\"pid\": $([ "$i" = 6 ] && echo "$alive" || echo "$ended"), \"started\": \"$s\"}"
+    fuline "$i" landed '{"sha": "abc", "product": false, "leftover": true, "filing": true}'; done > "$ST/cards.jsonl"
+  fx_in 'revive ""; printf "%s" "$FILINGGONE" > "$STUB/why"'
+  kill $alive; wait $alive 2>/dev/null
+  [ -s "$STUB/why" ] && [ "$(st 'select(.step == "blocked") | [.card, .filing, .reason] | tojson')" = "$(jq -cn --rawfile w "$STUB/why" '["c0-7", true, $w]')" ] \
+    && [ "$(st 'select(.issue == 7) | .step' | tr '\n' ' ')" = 'picked worktree landed blocked ' ] && [ "$(st 'select(.issue == 6) | .step' | tr '\n' ' ')" = 'picked worktree landed ' ] \
+    || fail "revive() did not block c0-7 alone, gone while it filed, with filing (exit $RC): $(st '[.card, .step] | join(":")' | tr '\n' ' ') $(cat "$T/$CASE/run.out")"
+  [ "$(loop pick --dry --issues "$STUB/issues.json" --state "$ST")" = 8 ] || fail "#8 still waits on #7, closed, whose filing revive() ended"
+}
+
 # The card line <step> of card c0-<issue>, with <more json> added.
 fuline() { # <issue> <step> [more json]
   jq -cn --argjson n "$1" --arg s "$2" --argjson m "${3:-"{}"}" '{card: "c0-\($n)", issue: $n, step: $s, time: "2026-11-01T00:00:00Z",

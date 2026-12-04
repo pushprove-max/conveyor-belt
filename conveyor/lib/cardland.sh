@@ -630,7 +630,7 @@ cardland() {
       [ -z "$last" ] || merged=1
       # After a GO, the depth cap is read here: a follow-up at the cap files none of them, as after a last NO-GO.
       [ -n "$last" ] || { isfu=1; [ "$(fudepth "$issue")" -lt "$MAX_DEPTH" ] 2>/dev/null && isfu=''; }
-      # The landed line's leftover says it landed on a NO-GO; the follow-ups are on the filed line after it.
+      # The landed line's leftover says it landed on a NO-GO; its filing, that the follow-ups are on a filed line after it (DEPS landed()).
       left=''; [ -z "$last" ] || left='{"leftover":true}'; dec=''; fileup=1
       # A review with nothing to file blocks here, before it lands, at the depth cap or below it: the filing comes after
       # the landing, so a refusal then would leave on main a NO-GO that files nothing.
@@ -640,7 +640,7 @@ cardland() {
     # A case that joined during its last test run stages its links before it lands (redbrief()).
     began "$c" "$n" land; lst=$SECONDS; redbrief "$c" "$n" "$br"
     reading fresh >/dev/null 2>&1 # the after reading of the landed line, asked for outside the lock
-    extra=$(landextra "$left" "$yesfrom" "$ro"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
+    [ -z "$fileup" ] || left=$(jq -c '. + {filing: true}' <<<"${left:-"{}"}") || { block "$c" "$n" "$wt" "the engine could not write filing on the landed line"; return; }; extra=$(landextra "$left" "$yesfrom" "$ro"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
     if [ ${#mates[@]} != 0 ]; then mapfile -d '' t5 < <(fives "$c" "$n" "$wt" "$cmsg" "$extra"); else t5=("$c" "$n" "$wt" "$cmsg" "$extra"); fi
     # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()). A card alone that finds main moved lands in one landing turn when it can (landturn(), lib/claim.sh).
     if [ ${#mates[@]} = 0 ]; then landturn "${me:-}" "${t5[@]}"; else t=$(locked land "${t5[@]}"); fi; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || { landfile || return; go=landed; return; }
@@ -689,14 +689,14 @@ cardland() {
 landfile() {
   if [ -n "$fileup" ]; then
     fileup=''; ups=$(followups "$c" "$issue" "$wt.review") \
-      || { block "$c" "$n" "$wt" "the card landed, but the engine could not file its follow-ups. The findings are in the kept review: $ups"; return 1; }
+      || { BLOCKFILING=1 block "$c" "$n" "$wt" "the card landed, but the engine could not file its follow-ups. The findings are in the kept review: $ups"; return 1; }
     # Its filed line says why the loop whose findings it files ended: after a GO on a port, the earlier loop's;
     # outside: the outside findings filed, {finding, issue}.
     fe=$ended; [ "$res" != GO ] || [ -z "$earlyend" ] || fe=$earlyend
     record "$c" "$n" filed ok "$(jq -c --argjson u "$ups" --slurpfile o <(cat "$wt.outfiled" 2>/dev/null) '. + {followups: $u} + (if $o == [] then {} else {outside: $o} end)' <<<"${fe:-"{}"}")"
   fi
   [ -z "$dec" ] || capheals "$c" "$n" "$issue" <<<"$dec" \
-    || { block "$c" "$n" "$wt" "the card landed, but the engine could not write its leftover findings to the self-heals list, or file a P0 or P1 of them as its own card. The findings are in the kept review"; return 1; }
+    || { BLOCKFILING=1 block "$c" "$n" "$wt" "the card landed, but the engine could not write its leftover findings to the self-heals list, or file a P0 or P1 of them as its own card. The findings are in the kept review"; return 1; }
 }
 # Keep the issue body the card's last review read, in <worktree>.body, for the card that block() stops (keptway(): a
 # retry takes up its kept patch with no build and no review only on that body). None when the issue is not known.

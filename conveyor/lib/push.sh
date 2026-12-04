@@ -1161,7 +1161,9 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
 # of the speed check that blocks the card (SPEEDCHECK, lib/testrun.sh): the line's speedcheck. BLOCKCLASS, when set,
 # is the line's class, the block class the metrics give it ("proof check": a check that proves the change refused it,
 # card.sh and cardland.sh, its reason starting as a failed session's does; api error, stall or timeout: a failed build
-# session, failclass() above). A failed session that was resumed (session1()) gives the line resumed. Called in card(), the
+# session, failclass() above). BLOCKFILING, when set, gives the line filing: the card landed, and its filing after the
+# landing failed (landfile(), lib/cardland.sh), so a pushed line after it does not hide it on the Board (jq/rows.jq).
+# A failed session that was resumed (session1()) gives the line resumed. Called in card(), the
 # line's waitSec is the seconds the card waited on other cards, for main to change and for the machine hold or the
 # repair lane (card()'s waitsec and mainsec),
 # as on its landed line, for the drift watch (bench/drift.sh); outside card() it has none.
@@ -1262,8 +1264,8 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
   sp=$(jq -ce 'objects' "$3.spent" 2>/dev/null) || sp=null; rm -f "$3.spent"
   reading fresh >/dev/null 2>&1
   # The tail comes on stdin: it can be more than one argument can hold.
-  record "$1" "$2" blocked blocked "$(printf '%s' "$tail" | jq -cRs --arg r "$reason" --arg k "${kept:+kept/$1}" --argjson d "$size" --argjson e "$(ending)" --argjson sp "$sp" --argjson p "${named:-null}" --arg sc "${SPEEDCHECKED:-}" --argjson ws "$ws" --arg bc "${BLOCKCLASS:-}" '. as $t | {reason:$r,kept:$k} + (if $t == "" then {} else {tail: $t} end)
-    + (if $sc == "" then {} else {speedcheck: ($sc | tonumber)} end) + (if $bc == "" then {} else {class: $bc} end) + (if $ws == null then {} else {waitSec: $ws} end) + (if $d == null then {} else {diff: $d} end) + (if $p == null then {} else {paths: $p} end) + $e
+  record "$1" "$2" blocked blocked "$(printf '%s' "$tail" | jq -cRs --arg r "$reason" --arg k "${kept:+kept/$1}" --argjson d "$size" --argjson e "$(ending)" --argjson sp "$sp" --argjson p "${named:-null}" --arg sc "${SPEEDCHECKED:-}" --argjson ws "$ws" --arg bc "${BLOCKCLASS:-}" --arg bf "${BLOCKFILING:-}" '. as $t | {reason:$r,kept:$k} + (if $t == "" then {} else {tail: $t} end)
+    + (if $sc == "" then {} else {speedcheck: ($sc | tonumber)} end) + (if $bc == "" then {} else {class: $bc} end) + (if $bf == "" then {} else {filing: true} end) + (if $ws == null then {} else {waitSec: $ws} end) + (if $d == null then {} else {diff: $d} end) + (if $p == null then {} else {paths: $p} end) + $e
     + (if $sp == null then {} else {spent: $sp, tokens: {claude: ($sp.tokens.claude // 0), codex: ($sp.tokens.codex // 0)}} end)
     + (if ($sp.stalls // 0) > 0 then {stalls: $sp.stalls} else {} end) + (if ($sp.resumed // 0) > 0 then {resumed: $sp.resumed} else {} end)')"
   [ -z "$bl" ] || { rm -f "$CARDS/$1.block"; exec {bl}>&-; }

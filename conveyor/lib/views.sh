@@ -449,11 +449,11 @@ SPLITM=$(<"$CODE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[
 # (upnext.jq) reads whether a start line holds a plan of a split, and a split line's time, resumed, filed, whether its
 # slices are cards and the slices' dependsOn: without them the Board listed a slice of a plan not recorded as ready, which the pick does not take.
 # It reads a picked line's entry too: without it the Board's order did not tie a card picked again for an entry (retry
-# --fresh, then land-branch) to that entry, so an issue whose Depends on: line names the entry waited there for good.
+# --fresh, then land-branch) to that entry, so an issue whose Depends on: line names the entry waited there for good. A landed line's filing too (landed(), DEPS).
 # linesum() runs it as the view health of pylib.views (the form health of pylib/snapshot/linesum.py), which makes the
 # same lines; this jq names that form to linesum().
 HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, followups} + if .step == "worktree" then {pid, started}
-    elif .step == "blocked" then {reason, retriedAt, retriedBy} elif .step == "landed" then {sha} elif .step == "push" then {sha, reason, kind, check, log, excerpt} elif .step == "pushed" then {pr, flaky}
+    elif .step == "blocked" then {reason, retriedAt, retriedBy, filing} elif .step == "landed" then {sha, filing} elif .step == "push" then {sha, reason, kind, check, log, excerpt} elif .step == "pushed" then {pr, flaky}
     elif .step == "picked" then {mainRed, testFile, noIssue, entry} elif .step == "decision" then {decision: (.decision | if type == "object" then {question} else null end)} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "start" and .plan != null then {plan: true} elif .step == "split" then {split: (.split | objects | {resumed, filed, cards: (.cards != null), slices: [.slices[]? | {dependsOn}]})} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
     else {} end'
 # Who gave a blocked card back is kept as its line's retriedBy (retry(), lib/issues.sh): `conveyor.sh retry` sets it
@@ -694,9 +694,9 @@ health() {
     # lines has no group here (as when the push lines were taken out before the grouping).
     | group_by(.card) as $bycard
     | [$bycard[] | map(select(.step != "push")) | select(length > 0)
-        # Its closing line as rows.jq names it: a blocked line a later landed, pushed or closed line of the record follows does not count.
+        # Its closing line as rows.jq names it: a blocked line a later landed, pushed or closed line of the record follows does not count; a pushed line does not follow one with filing (landfile(), lib/cardland.sh).
         | {card: .[0].card, issue: .[0].issue, last: last, end: (map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | . as $e
-             | [range(length) as $i | $e[$i] | select(.step != "pushed" and (.step != "blocked" or ($e[$i + 1:] | all(.step == "blocked"))))] | last),
+             | [range(length) as $i | $e[$i] | select(.step != "pushed" and (.step != "blocked" or ((.filing == true) as $f | $e[$i + 1:] | all(.step == "blocked" or ($f and .step == "pushed")))))] | last),
            # Its output: the live record of the step it began, or, between two steps (its last line no start), that of
            # the run of its bug-card check on main code (proofs(): the run of main failing cases of a main-red fix card too);
            # in a step it began, the output of its test run, of the run again of its failed tests on main and of its mutation check (testouts()).

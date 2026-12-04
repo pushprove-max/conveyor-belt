@@ -33,3 +33,22 @@ gonewt() { # <card> <worktree> <its last step>
     if [ -n "$GONEHUNG" ]; then rc=3; else keptadd "$wt" 137 "$h"; rerunlist "$wt" "$ch" "$f" "$h" "$t" || rc=$?; fi
   fi; [ -z "$bl" ] || exec {bl}>&-; return $rc
 }
+# After revive(): each card not of the loop's own whose process was gone after its landed line with filing and before
+# its filed or blocked line (a power cut while it filed its follow-ups; revive() skips a card that landed). It gets the
+# blocked line with filing that a failed filing gets (landfile(), lib/cardland.sh), its review kept, and is not given
+# back: it landed. Its lines are read again from the store once its process is gone, so a card that wrote its filed line
+# since the turn's read stays. Bug: with no such line its filing never ended, so each issue that depends on it waited
+# for good (filingnow(), DEPS in lib/prompts.sh).
+FILINGGONE='the card landed, but its process was gone before it filed its follow-ups: the machine or the loop stopped. The findings are in the kept review'
+revivefiling() { # <the loop's own cards, one a line>
+  local c n p t
+  while IFS=$'\t' read -r c n p t; do
+    [ -n "$c" ] && ! grep -qxF "$c" <<<"$1" && ! p_alive "$p" "$t" || continue
+    ( set -o pipefail; stdb ask card "$c" 2>/dev/null | jq -se 'any(.[]; .step | IN("filed", "closed", "blocked")) | not' ) >/dev/null || continue
+    ( BLOCKFILING=1 block "$c" "$n" "$CARDS/$c" "$FILINGGONE" ) || continue
+    echo "conveyor: card $c landed, and its process was gone before it filed its follow-ups; it is blocked, its review kept"
+    stdbkeeps
+  done < <(jq -rs '[group_by(.card)[] | select(any(.[]; .step == "landed" and .filing == true) and all(.step | IN("filed", "closed", "blocked") | not))
+      | map(select(.step == "worktree" and (.pid | type) == "number" and (.started | type) == "string")) | last | select(.)
+      | [.card, .issue, .pid, .started] | @tsv] | .[]' < <(turncards) 2>/dev/null)
+}

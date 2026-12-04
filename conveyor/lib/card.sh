@@ -119,7 +119,7 @@ redmsg() { # <card> <issue json>
 # card()'s wait for main to change (mainred.sh mainwait()), its seconds added to card()'s mainsec, less those of the runs on main it took (mainwait()'s mainrun): mainwait() records each on a start line of card()'s test step as its mainRun, which the Board's mainSec counts. The same seconds are noted as the card's wait main (waitnote(), lib/records.sh; the worktree is $CARDS/<card>).
 mainwaited() { # <worktree> <main's commit> <case>...
   local mw=$SECONDS mainrun=null s; mainwait "$@"; s=$((SECONDS - mw - $(jq '.sec // 0' <<<"$mainrun" 2>/dev/null || echo 0))); mainsec=$((mainsec + s)); [ "$s" -le 0 ] || waitnote "${1##*/}" main "$s" || :; }
-# A card's landed line's extra (card(), as it lands): <left> (leftover, when it lands on a last NO-GO whose follow-ups it files next) with waitSec, the seconds it waited
+# A card's landed line's extra (card(), as it lands): <left> (leftover, when it lands on a last NO-GO whose follow-ups it files next; filing, when it files follow-ups next) with waitSec, the seconds it waited
 # on other cards (settle()), for main to change (mainwaited()) and for the machine hold or the repair lane (holdwaited(),
 # lib/cardland.sh), for the drift watch (bench/drift.sh); yesFrom; and rollout, its rollout actions, as its ready file holds them too.
 landextra() { # <left json> <yesfrom json, or none> <rollout json>
