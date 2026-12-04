@@ -26,6 +26,32 @@ Instead: git checkout .claude/hooks/lib/strip-quoted.sh, then run the command ag
 . "${BASH_SOURCE[0]%/*}/../../conveyor/lib/portable.sh" 2>/dev/null
 type p_realpath >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/lib/portable.sh, so it cannot judge a path. Restore it (git checkout conveyor/lib/portable.sh) and retry.
 Instead: git checkout conveyor/lib/portable.sh, then run the command again." >&2; exit 2; }
+# Each git call of this guard runs under GIT_LIMIT seconds (guard_git), well inside the hook's own limit
+# (hooks/hooks.json): a git call that hangs, or is slow on a busy machine, otherwise uses all of it, and Claude Code
+# then blocks the command with no reason.
+GIT_LIMIT=5
+exec {GUARD_ERR}>&2 # the reason reaches the hook's stderr from a call whose stderr is dropped
+trap 'exit 2' USR1  # a guard_git in a subshell or a pipe that ran out ends this shell too
+guard_git_block() { # $1 = the reason: printed, and the hook exits 2, from a subshell too
+  echo "BLOCKED: $1" >&"$GUARD_ERR"
+  [ "$BASHPID" = "$$" ] || kill -USR1 "$$"
+  exit 2
+}
+# guard_git <git args>: git with its stderr dropped and its exit code kept, ended after GIT_LIMIT seconds. A call that
+# runs out blocks the command, with a reason that names the call and its checkout. When timeout is not on PATH, p_path
+# puts Homebrew's GNU one there on macOS.
+guard_git() {
+  local rc sub='' dir=$PWD
+  command -v timeout >/dev/null 2>&1 || p_path
+  command -v timeout >/dev/null 2>&1 || guard_git_block "timeout is not on PATH, so the guard cannot run git under its ${GIT_LIMIT} s limit.
+Instead: run /conveyor-belt:setup, which installs it, then run the command again."
+  timeout "$GIT_LIMIT" git "$@" 2>/dev/null; rc=$?
+  [ "$rc" = 124 ] || return "$rc"
+  while [ $# -gt 0 ]; do
+    case $1 in -C) dir=$2; shift 2 ;; -c) shift 2 ;; -*) shift ;; *) sub=$1; break ;; esac
+  done
+  guard_git_block "git $sub did not answer in $GIT_LIMIT s in $dir; run the command again, or look at git in that checkout"
+}
 # The one fence for the rewrite that replaces the call's text (an unbounded search): the replacement must
 # run exactly what the call would. Any `$`, backtick, backslash, newline or process substitution in the RAW text,
 # quoted or not, refuses it (each can run or reshape something the replacement drops). The rest is read only through
@@ -240,8 +266,8 @@ ROOTS_READ=0 ROOTS_DIRS="" ROOTS_TOP=""
 roots() {
   [ "$ROOTS_READ" = 1 ] && return 0
   ROOTS_READ=1
-  ROOTS_TOP=$(git rev-parse --show-toplevel 2>/dev/null) || { ROOTS_TOP=""; return 0; }
-  ROOTS_DIRS=$(git -C "$ROOTS_TOP" -c core.quotePath=false ls-files 2>/dev/null | awk -F/ 'NF>1{print $1}' | sort -u)
+  ROOTS_TOP=$(guard_git rev-parse --show-toplevel) || { ROOTS_TOP=""; return 0; }
+  ROOTS_DIRS=$(guard_git -C "$ROOTS_TOP" -c core.quotePath=false ls-files | awk -F/ 'NF>1{print $1}' | sort -u)
 }
 is_root() { roots; [ -n "$1" ] && [[ $'\n'$ROOTS_DIRS$'\n' == *$'\n'"$1"$'\n'* ]]; } # $1 = a first path part
 # A write through a symlink changes its target, and an mv or cp onto the link replaces the link itself: the path is
@@ -282,7 +308,7 @@ src_form() { # $1 = a path word, quotes allowed; $2 = how to resolve it (p_realp
     "$ROOTS_TOP"/*) R=${R#"$ROOTS_TOP"/} ;;
     /*) while IFS= read -r D; do [ -n "$D" ] && [[ $R == */"$D"/* ]] && return 0; done <<<"$ROOTS_DIRS"; return 1 ;;
   esac
-  is_root "${R%%/*}" && [ "$R" != "${R%%/*}" ] && ! git -C "$ROOTS_TOP" check-ignore -q -- "$R" 2>/dev/null
+  is_root "${R%%/*}" && [ "$R" != "${R%%/*}" ] && ! guard_git -C "$ROOTS_TOP" check-ignore -q -- "$R"
 }
 # Serena is off for card sessions by default (the control record's rules.serena), so a card's message names only Edit.
 write_block() {
@@ -690,7 +716,7 @@ caller_hunt() {
     HUNT_SEEN="/tmp/claude-caller-hunt-$HUNT_KEY"
   fi
   [ -e "/tmp/claude-serena-down-$HUNT_KEY" ] && return 0
-  ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
+  ROOT=$(guard_git rev-parse --show-toplevel)
   jq -e --arg p "${ROOT:-$PWD}" '((.projects[$p].disabledMcpServers // []) | index("serena")) != null
     or (.mcpServers.serena == null and .projects[$p].mcpServers.serena == null)' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" >/dev/null 2>&1 && return 0
   for ID in "${IDS[@]}"; do grep -qxF "refs:$ID" "/tmp/claude-serena-tracker-$HUNT_KEY" 2>/dev/null || MISSING+=("$ID"); done
@@ -729,7 +755,7 @@ root_like() { # $1 = normalized absolute path
   case "${P##*/}" in *[!*?]*) ;; *) root_like "${Q:-/}"; return ;; esac
   [ -e "$P/.git" ] && return 0
   compgen -G "$P/*/.git" >/dev/null && return 0
-  [ -n "$SEARCH_ROOTS" ] || SEARCH_ROOTS="$(git rev-parse --show-toplevel 2>/dev/null) $(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+  [ -n "$SEARCH_ROOTS" ] || SEARCH_ROOTS="$(guard_git rev-parse --show-toplevel) $(guard_git rev-parse --path-format=absolute --git-common-dir)"
   for R in $SEARCH_ROOTS; do
     case "${R%/.git}/" in "$P"/*) return 0 ;; esac
   done
@@ -767,7 +793,7 @@ search_bounded() {
   # Unless this session's own checkout lives under scratch (a /tmp checkout, a test fixture): then a glob or a parent
   # of the checkout would pass, so the root test below judges every path.
   case "$P" in /tmp|/tmp/*|/private/tmp|/private/tmp/*|/var/folders/*|/private/var/folders/*)
-    M=$(git rev-parse --show-toplevel 2>/dev/null)
+    M=$(guard_git rev-parse --show-toplevel)
     case "${M:-/nonexistent}" in /tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*) ;; *) return 0 ;; esac ;;
   esac
   root_like "$P" && return 1
@@ -1013,7 +1039,7 @@ for i in "${!SRCH_TEXT[@]}"; do
     case "$RW_TEXT" in *['|;&<>()~*?[{']*) ;; *) SIMPLE_SEARCH=1 ;; esac
   fi
   # Main's lone simple search is rewritten the same way (G4); with no checkout to search it keeps the refusal below.
-  if [ "$NBAD" = 1 ] && [ "$SIMPLE_SEARCH" = 1 ] && SEARCH_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) && [ -n "$SEARCH_ROOT" ]; then
+  if [ "$NBAD" = 1 ] && [ "$SIMPLE_SEARCH" = 1 ] && SEARCH_ROOT=$(guard_git rev-parse --show-toplevel) &&[ -n "$SEARCH_ROOT" ]; then
     for ((K=${#WORDS[@]}-1; K>=0; K--)); do [ "${WORDS[K]}" = "$BAD" ] && { WORDS[K]=$SEARCH_ROOT; break; }; done
     CAPPED=""; for W in "${WORDS[@]}"; do CAPPED+="$(shq "$W") "; done
     [ "$BAD" = "(no path)" ] && CAPPED+=$(shq "$SEARCH_ROOT")

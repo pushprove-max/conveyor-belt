@@ -238,6 +238,11 @@ the session sees names the guard and the cause:
 - it ran past its time-out (the hook's `timeout` setting);
 - its file is missing.
 
+The Bash guard `bash-guardrails.sh` gives each of its git calls a time limit that ends well before the hook's
+`timeout`. When a git call does not answer in that time, the guard refuses the command, and the reason names the git
+call and its checkout, for example `git rev-parse did not answer in 5 s in <checkout>`. Run the command again, or look
+at git in that checkout.
+
 Some guards of Conveyor do not start on a call that they cannot refuse, for example `git-safety.sh` on a command with
 no `git`. Each guard of `.conveyor/hooks.json` always runs.
 
