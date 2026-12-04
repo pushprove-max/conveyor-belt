@@ -56,10 +56,14 @@ t_decisionroundred() {
   git -C "$R" worktree add -q --detach "$CARDS/$c" refs/heads/main || fail "the worktree of card $c could not be made"
   # shellcheck disable=SC2034 # ASKN: read by askstart(), through askdirect()
   local ASKN=0
+  # The prompt as card() makes it before the build (the issue part between other parts of the brief); after askowner(),
+  # redbrief() makes the next session's prompt from it, as card() does before each review and fix session.
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
-  CONVEYOR_DECIDEBY=decision askdirect "$c" '' 'redissue "$ASKC" | jq -r .body'
+  CONVEYOR_DECIDEBY=decision askdirect "$c" 'wt=$w; issue=$(redissue "$ASKC") && sprompt="# Rules"$'\''\n'\''"$(issuepart "$issue")"$'\''\n'\''"# Tail" || exit 1
+    [[ $sprompt != *"The build session asked"* ]] || exit 1' 'redbrief "$ASKC" 0 "" && printf "%s\n" "$sprompt"'
   out=$(cat "$T/$CASE/run.out")
-  [[ $out == *"$DRKEPT"*"> The build session asked: Which line goes in a.txt?"$'\n'"> An answer not the owner's (auto decide's or a Foreman's) chose option 1: WONT-FIX: leave a.txt"* ]] \
-    && [ "$(tail -n 1 <<<"$out")" = 'ask: 0' ] \
-    || fail "the issue body of main-red fix card $c does not hold the answer and who chose it after askowner() took it: $out"
+  # Bug it catches too: a redbrief() that does not put the entry's new body in sprompt, so the next session of the card
+  # is not told the answer, though redissue() holds it.
+  [[ $out == "# Rules"$'\n'"# Issue #0: Main is red: "*"$DRKEPT"*"> The build session asked: Which line goes in a.txt?"$'\n'"> An answer not the owner's (auto decide's or a Foreman's) chose option 1: WONT-FIX: leave a.txt"*"# Tail"$'\n'"ask: 0" ]] \
+    || fail "the prompt redbrief() gives the next session of main-red fix card $c does not hold the answer and who chose it after askowner() took it: $out"
 }
