@@ -11,7 +11,7 @@ from .cards import needs
 from .facts import readjson, readtext
 from .jqv import loads, todate, unique
 
-FIELDS = "number,title,body,labels,milestone,createdAt,authorAssociation"
+FIELDS = "number,title,body,labels,milestone,createdAt,authorAssociation,stateReason"
 OPENQ = """query($owner: String!, $repo: String!, $endCursor: String) {
       repository(owner: $owner, name: $repo) { nameWithOwner issues(states: OPEN, first: 100, after: $endCursor) { nodes { number authorAssociation author { login } editor { login }
         parent { number repository { nameWithOwner } } subIssues(first: 100) { nodes { number state repository { nameWithOwner } } } }

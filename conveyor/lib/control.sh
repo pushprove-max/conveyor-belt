@@ -1670,7 +1670,8 @@ control() { # [action [arguments]]
         names && open=$(openissues number 2>/dev/null | jq -ce 'arrays') || { echo "conveyor: cannot read the open issues; nothing changed" >&2; return 1; }
       fi
       f='if $v[0] == "off" then .filing = null else .filing //= $n end' ;;
-    # release: one released is never held again by adopted(), whatever the setting or who opened it. The owner's
+    # release: one released is not held again by adopted(), whatever the setting or who opened it, unless a turn saw
+    # it closed (startSeen then drops it) and it is reopened. The owner's
     # release (the command line, the Board's Queue) dates each issue the record held in released (foreman status: "you
     # released it <time>"), and each issue named when CONVEYOR_UNLABELED is set: the Board's "Remove the label and
     # queue it" took the label that held it off first, so the record need not have held it. The engine's own
@@ -2292,7 +2293,8 @@ movedundo() { # <issue> <entry>
 # yes), a collaborator's (startCollaborator says where it starts: ownstart, lib/paths.sh) or startSeen already has
 # it (held once, or released), which it then joins. So an issue opened while the
 # setting is Held is held from its first sight, even when the setting is Queue again by then; one released, before
-# its first sight or after, is never held again; and one opened before the switch keeps its place. Whatever the
+# its first sight or after, is not held again while it stays open (a turn that sees it closed drops it from startSeen,
+# and a reopened one is held again: adopted()); and one opened before the switch keeps its place. Whatever the
 # setting, an open issue opened while the filing hooks' mark is set (filing, `control filing`), a follow-up too, one
 # opened by someone outside the project (its authorAssociation known, and openedby's role outside), and, while
 # startCollaborator is held, one opened by a collaborator (role collaborator) join held and startSeen the same way,
@@ -2316,7 +2318,10 @@ adopt() { # <open issues json> [<seen: the control record read before the list w
 # <card id>`) leaves it when no entry of TACARDS names it (its id, card or a card given back, was): the card was shut,
 # or its entry left the queue; one picked left it then (nowpicked()). With TACARDS unknown or unreadable, each stays. The landed issues
 # are read only while forced or order lists one (landedissues). When they cannot be read, forced and order keep every
-# issue they list, and stderr says so.
+# issue they list, and stderr says so. A number of held or startSeen that is not an open issue leaves both: its issue
+# is closed. One above every open issue stays (an issue filed after the list was read), so an empty list drops none.
+# An open issue that startSeen does not have and whose stateReason is REOPENED (asked() reads it) joins held and
+# startSeen: a closed issue opened again is held again, and a release of it after that sticks.
 adopted() { # <control record> <open issues json> [<seen: the control record read before the list was asked for>]
   local l='' ok=true tc
   [[ $1 == *'"forced":[]'* && $1 == *'"order":[]'* ]] || l=$(landedissues 2>/dev/null) \
@@ -2325,9 +2330,11 @@ adopted() { # <control record> <open issues json> [<seen: the control record rea
   jq -c --argjson c "$1" --arg seen "${3:-}" --arg fu "$FOLLOWUP" --argjson ok "$ok" --argjson tc "$tc" --argjson ow "${PACKOWNERS:-[]}" --slurpfile landed <(printf '%s' "$l") "$OPENEDBY"'[.[] | select((.number | IN($c.startSeen[]) | not)
       and (((.labels // [] | any(.name == $fu) | not) and ownstart($ow) and (.number as $i | $c.startHeld | any($i > .from and (.to == null or $i <= .to))))
         or ($c.filing != null and .number > $c.filing)
-        or (.authorAssociation | type == "string") and heldnew($ow; $c))) | .number] as $n
+        or (.authorAssociation | type == "string") and heldnew($ow; $c)
+        or .stateReason == "REOPENED")) | .number] as $n
     | map(.number) as $open | ($open | max // 0) as $top
     | if $n == [] then $c else $c | .held = (.held + $n | unique) | .startSeen = (.startSeen + $n | unique) end
+    | (.held, .startSeen) |= map(select(IN($open[]) or . > $top))
     | if $ok then .forced |= map(select(IN($open[]) and (IN($landed[]) | not)))
         | .order |= map(select(type == "string" or ((IN($open[]) or . > $top) and (IN($landed[]) | not)))) else . end
     | ((try ($seen | fromjson) catch null) | objects // null) as $s

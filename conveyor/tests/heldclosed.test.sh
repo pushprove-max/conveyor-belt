@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases: the control record's held list as adopted() (lib/control.sh) keeps it against the open issues: a
+# closed issue leaves it, and a reopened one comes back held.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/heals.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
+
+# The control record of the case with <jq filter> applied to it, saved where the engine reads it.
+heldrec() { # <jq filter>
+  local c; c=$(loop control) && jq -c "$1" <<<"$c" > "$ST/control.json" || fail "the control record could not be set to $1: $c"
+}
+
+# Bug caught: a number left held only on a release, never when its issue closed, so the held list grew to hundreds of
+# closed issues and every read of the record carried them. Open issues #5 and #7; held and startSeen have #3 (closed),
+# #5 (open) and #9 (above every open issue: filed after the list was read). adopt(), as a pick saves it, drops #3 from
+# both and keeps #5 and #9; an empty list (no open issue read) drops nothing, and a saved record with no held or
+# startSeen (read through ctl, as every caller reads it) adopts with both empty.
+t_heldclosed() {
+  setup "[$(issue 5 2026-01-01), $(issue 7 2026-01-01)]"
+  heldrec 'del(.held, .startSeen)'
+  fx_in 'adopted "$(ctl)" "$(cat "$STUB/issues.json")" | jq -c "[.held, .startSeen]"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[[],[]]' ] \
+    || fail "a saved record with no held or startSeen did not adopt with both empty (exit $RC): $(cat "$T/$CASE/run.out")"
+  heldrec '.held = [3, 5, 9] | .startSeen = [3, 5, 9]'
+  fx_in 'adopted "$(ctl)" "[]" | jq -c "[.held, .startSeen]"
+    locked adopt "$(cat "$STUB/issues.json")" && ctl | jq -c "[.held, .startSeen]"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[[3,5,9],[3,5,9]]
+[[5,9],[5,9]]' ] || fail "held and startSeen against the open issues 5 and 7 (an empty list, then adopt; exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug caught: a closed issue opened again was never held again, as nothing read why an issue was open. asked() reads
+# each issue's stateReason (the stub gives only the fields asked for), and adopt() holds #6 (REOPENED, not in
+# startSeen) and adds it to startSeen; #5 (REOPENED but in startSeen: released before) and #7 (no stateReason) stay
+# queued. After `control release 6`, the next turn's adopt does not hold #6 again.
+t_heldreopened() {
+  setup "[$(issue 5 2026-01-01), $(issue 6 2026-01-01), $(issue 7 2026-01-01)]"
+  jq -c 'map(if .number == 5 or .number == 6 then .stateReason = "REOPENED" else . end)' "$STUB/issues.json" > "$STUB/i.new" \
+    && mv "$STUB/i.new" "$STUB/issues.json" || fail "the issues could not be marked reopened"
+  heldrec '.held = [] | .startSeen = [5]'
+  local turn='i=$(asked) && locked adopt "$i" && ctl | jq -c "[.held, .startSeen]"' out
+  fx_in "$turn"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[[6],[5,6]]' ] \
+    || fail "a turn did not hold the reopened #6 alone (exit $RC): $(cat "$T/$CASE/run.out")"
+  out=$(loop control release 6 2>&1) || fail "control release 6 failed: $out"
+  fx_in "$turn"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[[],[5,6]]' ] \
+    || fail "the turn after control release 6 held #6 again (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug caught: the self-heals sort read the open issues with no stateReason, so it took a reopened finding issue the
+# next pick holds as not held, and could move its finding off and close it. #6 is REOPENED and not in startSeen: the
+# sort passes over it. #7, the same finding issue with no stateReason, is sorted: the sort did read the issues.
+t_heldreopenedsort() {
+  local b out
+  b=$(fubody '[P2] a.txt:1 a stale label until the next poll. Proof: a.txt:1')
+  judging "[$(hissue 6 '[P2] a.txt:1 a stale label until the next poll' "$b" bug P2), $(hissue 7 '[P2] a.txt:1 a stale label until the next poll' "$b" bug P2)]"
+  jq -c 'map(if .number == 6 then .stateReason = "REOPENED" else . end)' "$STUB/issues.json" > "$STUB/i.new" \
+    && mv "$STUB/i.new" "$STUB/issues.json" || fail "#6 could not be marked reopened"
+  rm -f "$ST/healssort.jsonl"
+  out=$(loop heals sort 2>&1) || fail "heals sort failed: $out"
+  [ "$(jq -c '[.items[].issue]' "$ST/healssort.jsonl" 2>&1)" = '[7]' ] \
+    || fail "the sort did not sort #7 alone, passing over the reopened #6: $out $(cat "$ST/healssort.jsonl" 2>&1)"
+}

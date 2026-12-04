@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The snapshot's adopted() (pylib/snapshot/records.py), the port of adopted() in lib/control.sh, called directly: its
+held list against the open issues. Run by conveyor/unit/unit.sh when a module named below changes, or from the
+repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_adopted.py."""
+# unit: conveyor/pylib/snapshot/records.py
+# unit: conveyor/pylib/snapshot/issues.py
+import importlib
+import json
+import os
+import sys
+import unittest
+from unittest import mock
+
+CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if CONVEYOR not in sys.path:
+    sys.path.insert(0, CONVEYOR)
+records = importlib.import_module("pylib.snapshot.records")
+issues = importlib.import_module("pylib.snapshot.issues")
+
+
+def issue(n, **more):
+    return {"number": n, "labels": [], "authorAssociation": "OWNER", **more}
+
+
+def record(held, seen):
+    return {"held": held, "startSeen": seen, "startHeld": [], "filing": None, "forced": [], "order": [], "now": []}
+
+
+def adopted(c, opn):
+    return records.adopted(c, opn, "conveyor-followup", [], [], None)
+
+
+class AdoptedHeld(unittest.TestCase):
+    def test_closed_leaves_held(self):
+        # Bug caught: the Board's snapshot kept a closed issue in held and startSeen after the engine's adopted() dropped
+        # it. #3 is closed, #5 open, #9 above every open issue (filed after the list was read): #3 goes, the others stay.
+        c = adopted(record([3, 5, 9], [3, 5, 9]), [issue(5), issue(7)])
+        self.assertEqual((c["held"], c["startSeen"]), ([5, 9], [5, 9]))
+
+    def test_empty_list_drops_none(self):
+        # Bug caught: with no open issue read, every number would count as closed and leave held.
+        c = adopted(record([3, 5], [3, 5]), [])
+        self.assertEqual((c["held"], c["startSeen"]), ([3, 5], [3, 5]))
+
+    def test_reopened_held(self):
+        # Bug caught: the snapshot showed a reopened issue queued while the engine held it. #6 is REOPENED and not in
+        # startSeen: held. #5 is REOPENED but in startSeen (released before): not held. #7 has no stateReason.
+        opn = [issue(5, stateReason="REOPENED"), issue(6, stateReason="REOPENED"), issue(7)]
+        c = adopted(record([], [5]), opn)
+        self.assertEqual((c["held"], c["startSeen"]), ([6], [5, 6]))
+
+    def test_snapshot_read_holds_reopened(self):
+        # Bug caught: the snapshot's read of the open issues (snapissues()) did not ask gh for stateReason, so no issue
+        # it read was REOPENED and its adopted() showed a reopened issue queued. gh gives only the fields asked for.
+        whole = [{"number": 6, "title": "t6", "body": "", "labels": [], "stateReason": "REOPENED"}]
+
+        def gh(f, args, timeout=None, failed_out=False, stdin=None):
+            if args[:2] == ["issue", "list"]:
+                ask = args[args.index("--json") + 1].split(",")
+                return json.dumps([{k: v for k, v in i.items() if k in ask} for i in whole])
+            if "--paginate" in args:
+                return json.dumps({"data": {"repository": {"nameWithOwner": "o/r", "issues": {"nodes": [
+                    {"number": 6, "authorAssociation": "OWNER", "author": {"login": "o"}}]}}}})
+            raise issues.GhFailed(f"no answer for {args}")
+
+        class F:
+            github, main = "", ""
+
+            def path(self, name):
+                return os.path.join(os.sep, "nonexistent", name)
+
+            def clock(self):
+                return 0
+
+        with mock.patch.object(issues, "gh", gh):
+            opn = issues.snapissues(F())
+        c = adopted(record([], []), opn)
+        self.assertEqual((c["held"], c["startSeen"]), ([6], [6]))
+
+
+if __name__ == "__main__":
+    unittest.main()

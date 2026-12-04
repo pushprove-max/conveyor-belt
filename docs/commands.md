@@ -24,7 +24,10 @@
 ## Issues
 
 - `conveyor.sh control hold <issue>...` keeps issues from being built. `conveyor.sh control release <issue>...` lets
-  them be built again.
+  them be built again. When Conveyor reads the open issues and an issue is closed, its number leaves the held list. A
+  number above every open issue stays: that issue can be newer than the list. A closed issue that is opened again
+  comes back held, if Conveyor read the open issues while it was closed. If Conveyor did not read them in that time,
+  an issue you released stays released. Release a held issue again to build it.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
   ready issue of `now` before the queue order, with no lane or same-file check. When all slots are full, its card takes

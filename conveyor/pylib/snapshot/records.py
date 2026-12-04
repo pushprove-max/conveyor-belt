@@ -440,7 +440,7 @@ def adopted(c, issues, fu, owners, landed, tc):
         fuh = any(isinstance(lb, dict) and lb.get("name") == fu for lb in i.get("labels") or [])
         span = any(num > s.get("from") and (s.get("to") is None or num <= s.get("to")) for s in c.get("startHeld") or [])
         if ((not fuh and ownstart(i) and span) or (c.get("filing") is not None and num > c["filing"])
-                or (isinstance(i.get("authorAssociation"), str) and heldnew(i))):
+                or (isinstance(i.get("authorAssociation"), str) and heldnew(i)) or i.get("stateReason") == "REOPENED"):
             n.append(num)
     c = dict(c)
     opn = [i.get("number") for i in issues]
@@ -448,6 +448,9 @@ def adopted(c, issues, fu, owners, landed, tc):
     if n:
         c["held"] = unique((c.get("held") or []) + n)
         c["startSeen"] = unique((c.get("startSeen") or []) + n)
+    # A number that is not an open issue and is at most the highest open one is a closed issue: it leaves both lists.
+    for k in ("held", "startSeen"):
+        c[k] = [x for x in c.get(k) or [] if x in opn or x > top]
     if landed is not None:
         c["forced"] = [x for x in c.get("forced") or [] if x in opn and x not in landed]
         c["order"] = [x for x in c.get("order") or [] if isinstance(x, str) or ((x in opn or x > top) and x not in landed)]
