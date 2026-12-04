@@ -589,6 +589,8 @@ export const parseStream = (text: string): Feed | null => {
 // The note of a feed's record whose snapshot is rebuilding more than a minute behind (Feed rebuilding): its
 // counts still come live (recordsNow), its other parts are as old as the kept snapshot.
 export const rebuildingNote = (repo: string, lag: number) => `units: the ${repo} snapshot is rebuilding (${Math.floor(lag / 60)}m behind; counts are live)`
+// The repo a note of rebuildingNote's form names, as its first group; no match for any other note (paneNote).
+const REBUILDING = /^units: the (.+) snapshot is rebuilding \(\d+m behind; counts are live\)$/
 // The board from the live feed, as from a fetch; a feed that is down says so under it, with when the host was last heard.
 // own: the session's own project, as the fetch names it. testMap: the snapshot's test map (its testMap, the map's state
 // as the fetch's testmap line gives it) of the record whose main is mapRec, the main the fetch's maprec line names (a
@@ -1414,6 +1416,18 @@ const pieces = (t: string, room: number): string[] => {
 // (a word wider than the pane broken between whole characters, by pieces), never cut:
 // the terminal wraps a line wider than a dock, and a cut note loses its reason.
 export const noteLines = (t: string, w: number, style: Omit<Seg, 't'> = { c: C.you }): Line[] => pieces(t, w).map(p => fitWidth([{ ...style, t: p }], w))
+// A note in the pane. A rebuilding note (rebuildingNote) is a Progress with no value labelled with its whole text
+// while the snapshot says its project's loop builds (it runs, and its building count, loop.json's now while the
+// snapshot is behind, less its waiting count is above 0: building counts every card that holds a slot, a card that
+// waits for its CLI seat or for another card too, and such a card does no work): the terminal draws a spinner, Desktop
+// its running mark. With no build, or no loop of that project, it is the plain note in the warning colour (noteLines),
+// so a note that stays still says no build runs.
+const paneNote = (snap: Snap, n: string, w: number): Line[] => {
+  const repo = REBUILDING.exec(n)?.[1]
+  const l = repo === undefined ? undefined : snap.loops.find(x => x.repo === repo)
+  const builds = !!l && l.loop === true && ((l.behind ? l.now ?? l.building : l.building) ?? 0) - (l.waiting ?? 0) > 0
+  return builds ? [[{ t: n, p: { label: n } }]] : noteLines(n, w)
+}
 
 // What the pick held back, a count a rule, wrapped at its counts, never cut: at 40 columns four rules are wider than
 // the pane, and a cut line drops the last count. `held back: 1 follow-ups · 1 P0 · 1 P1 · 1 P2`. A count whose rule
@@ -1809,11 +1823,12 @@ const pickCounts = (snap: Snap): { ready: number; waiting: number } => {
 
 // The step marks of the matrix, as its legend reads: a step the card did not reach, skipped (Fix after a GO) or still
 // to come, is the dim `·`. The current step of a card that waits on another card (its waitsOn) is `‖` (WAIT_MARK).
+// The step that runs is the belt mark of the frame (workMark: `◐ ◓ ◑ ◒`, which turns with `motion`; markOf).
 const WAIT_MARK: Seg = { t: '‖', c: C.work }
-const MARK: Record<Step['state'], Seg> = { done: { t: '✓', c: C.ok }, now: { t: '▶', c: C.work, b: true }, failed: { t: '✗', c: C.you, b: true }, skipped: { t: '·', d: true }, todo: { t: '·', d: true } }
+const MARK: Record<Exclude<Step['state'], 'now'>, Seg> = { done: { t: '✓', c: C.ok }, failed: { t: '✗', c: C.you, b: true }, skipped: { t: '·', d: true }, todo: { t: '·', d: true } }
 // A card with no track (an older engine) has only its step: the steps before it done, the ones after not reached.
 const STEP_AT: Record<string, number> = { build: 0, review: 1, fix: 2, tests: 3, landing: 4, push: 5, issue: 5 }
-const markOf = (b: Belt) => (st: Step['state']): Seg => (st === 'now' && b.waitsOn ? WAIT_MARK : MARK[st])
+const markOf = (b: Belt, frame: number) => (st: Step['state']): Seg => (st !== 'now' ? MARK[st] : b.waitsOn ? WAIT_MARK : { t: `${workMark(frame)}`, c: C.work, b: true })
 const statesOf = (b: Belt): Step['state'][] => (b.track ? b.track.steps.map(st => st.state)
   : STEP_NAMES.map((_, i) => { const at = STEP_AT[b.step]; return at === undefined || i > at ? 'todo' : i < at ? 'done' : 'now' }))
 // The steps a card of a project counts: all six, or no Test when its loop's testSkip is true. BUILD MATRIX's columns and
@@ -1841,7 +1856,7 @@ const withWait = (room: number, text: (wait: boolean) => string) => { const t = 
 // out and each card's dollars go on the line under its row in full (dollarsLine), so a cost is never cut. A project
 // with the rule Skip the Test step on (its loop's testSkip true) has no Test column: each of its cards' Test step only
 // ever says skipped; with the rule off or not given (an older engine) the column shows.
-const matrixTable = (s: State, cards: Belt[], w: number, testSkip: boolean): Line[] => {
+const matrixTable = (s: State, cards: Belt[], w: number, testSkip: boolean, frame: number): Line[] => {
   const rows = cards.map(b => {
     const all = overallOf(b, s.now)
     return { b, id: beltId(b), age: all === null ? '–' : fmtSec(all), cost: !b.reading ? '–' : cardDollars(b, true) ?? 'partial' }
@@ -1863,18 +1878,19 @@ const matrixTable = (s: State, cards: Belt[], w: number, testSkip: boolean): Lin
     fitWidth([{ t: head, d: true }], w),
     ...rows.flatMap((r): Line[] => [fitWidth([
       { t: padR(r.id, idW), c: C.name, b: true }, { t: '  ' },
-      ...statesOf(r.b).filter(shown).flatMap((st, i) => [...(i ? [{ t: ' ' }] : []), markOf(r.b)(st)]),
+      ...statesOf(r.b).filter(shown).flatMap((st, i) => [...(i ? [{ t: ' ' }] : []), markOf(r.b, frame)(st)]),
       ...(age ? [{ t: `  ${padL(r.age, ageW)}`, d: true }] : []),
       ...(costCol ? [{ t: '  ' }, { t: padL(r.cost, costW), c: C.cost }] : []),
       ...(titleW ? title(r.b) : []),
     ], w), ...(!r.b.reading ? [] : costCol ? gapLine(r.b, idW + 2, w) : dollarsLine(r.b, idW + 2, w))]),
-    fitWidth([{ t: withWait(w, wait => `▶ running ${wait ? '‖ waiting ' : ''}· pending ✓ done ✗ failed`), d: true }], w),
+    fitWidth([{ t: withWait(w, wait => `${workMark(frame)} running ${wait ? '‖ waiting ' : ''}· pending ✓ done ✗ failed`), d: true }], w),
   ]
 }
 // BUILD MATRIX: a matrix for each project with cards on the belt, its name and slots on the right; every other project
 // one dim line. With no card on the belt, the first project's head and one dim line. A card that waits in the
-// project's landing pull request is off the belt and has no row: the head counts it (slotsOf()).
-export const matrixModel = (s: State, snap: Snap, w: number): Line[] => {
+// project's landing pull request is off the belt and has no row: the head counts it (slotsOf()). frame: the belt
+// mark's turn, which the cell of each card's running step shows (markOf).
+export const matrixModel = (s: State, snap: Snap, w: number, frame: number): Line[] => {
   const own = snap.own ?? ''
   const groups = [...snap.loops].sort((a, b) => Number(b.repo === own) - Number(a.repo === own))
     .map(l => ({ l, cards: snap.belt.filter(b => (b.repo || own) === l.repo) }))
@@ -1882,7 +1898,7 @@ export const matrixModel = (s: State, snap: Snap, w: number): Line[] => {
   // section() (spread) drops a right side wider than w - 3 whole.
   const right = (l: Loop) => withWait(w - 3, wait => `${l.repo} · ${slotsOf(l, wait)}`)
   return [
-    ...(full.length ? full.flatMap((g, i) => [...(i ? [[] as Line] : []), section('BUILD MATRIX', right(g.l), w), ...matrixTable(s, g.cards, w, g.l.testSkip === true)])
+    ...(full.length ? full.flatMap((g, i) => [...(i ? [[] as Line] : []), section('BUILD MATRIX', right(g.l), w), ...matrixTable(s, g.cards, w, g.l.testSkip === true, frame)])
       : [section('BUILD MATRIX', idle[0] ? right(idle[0].l) : '', w), empty('nothing on the belt')]),
     ...(full.length ? idle : idle.slice(1)).map(g => fitWidth([{ t: withWait(w, wait => `  ${g.l.repo} ${slotsOf(g.l, wait)}`), d: true }], w)),
   ]
@@ -2081,7 +2097,7 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
     ...(snap.needs.length ? [[], ...needsModel(s, snap, w, true)] : []),
     ...(snap.foremanHas?.length ? [[], ...foremanHasModel(s, snap, w, true)] : []), [],
     ...paneBelt(s, snap, w), [],
-    ...matrixModel(s, snap, w), [],
+    ...matrixModel(s, snap, w, frame), [],
     ...activityModel(s, snap, w, frame), [],
     ...pickModel(snap, w),
     ...cardLines(snap, w, ''),
@@ -2092,7 +2108,7 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
     ...(snap.deploy.length ? [[], ...deployModel(s, snap, w)] : []), [],
     ...landedTable(s, snap, w),
     ...(lanes.length ? [[], ...lanes.map(l => fitWidth(l, w))] : []),
-    ...(notesOf(s).length ? [[], ...notesOf(s).flatMap(n => noteLines(n, w))] : []),
+    ...(notesOf(s).length ? [[], ...notesOf(s).flatMap(n => paneNote(snap, n, w))] : []),
   ] }
 }
 // open: Machine details is opened. top: the head and the count band, under which the pane draws its tabs (units.tsx);

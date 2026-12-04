@@ -311,12 +311,13 @@ A word wider than the pane breaks between whole characters.
   the parent issue, below),
   LANDED TODAY, the lists of cards that need you and the toasts. After the ID: one column for each step (`B R F T L P`: Build,
   Review, Fix, Test, Land, Push; a project with the rule Skip the Test step on has no `T` column), its overall time (`Age`), its cost and, last, its short title (`Title`; a review follow-up shows its finding there, as the file's name and line and the finding's text, with no `[P1]` or `[E2]` tag; a fix card of a red main shows its name, `Main is red (<commit>)`). The title
-  uses the remaining width of the row, and a title that is too long ends in `…`. A step shows `▶` while it runs,
+  uses the remaining width of the row, and a title that is too long ends in `…`. A step shows a spinner while it runs
+  (`◐`, which turns `◐ ◓ ◑ ◒` once a second with `motion` on, as the WORKER ACTIVITY mark does),
   `‖` while the card waits for another card, `✓` when it is done, `✗` when it failed and `·` when the card did not get to it (Fix after a GO, too). A dim
   legend is under the table. With the rule Land as set to `pr`, a card in the open landing pull request is off the
   belt and has no row, until the pull request is merged. This includes a card that the pull request took over from one
   closed unmerged. A card on the belt in Push has not been pushed yet, and keeps its
-  row with `▶`. The header counts the cards in the pull request after the slots,
+  row with the spinner. The header counts the cards in the pull request after the slots,
   `bookstore · 1/4 slots · 21 wait for PR #1962`, and does not count them as building. Each project with cards on the belt has its own matrix. Each other project of the
   machine has one dim line with its name, its slots and its waiting count. `Cost` is shown when the ID, the steps and
   `Cost` fit in the row, and `Age` only when the row has room for it after that. A row too narrow for `Cost` shows
@@ -516,7 +517,8 @@ The toasts go with the pane: with the pane on, a toast shows when a card newly n
 With `pane` on, the pane opens when a session starts. Claude Code places a pane that opens by itself only in a wide
 terminal. In a narrower one the pane waits, not drawn, and the session shows one line with the reason Claude Code gives
 and says that `/units pane on` tries again. `/units pane on` places the pane at any width. `motion` (`off` by default, or `on`) turns the mark
-of each card in the pane's WORKER ACTIVITY `◐ ◓ ◑ ◒` once a second; off, the mark stands still.
+of each card in the pane's WORKER ACTIVITY, and the cell of each running step in BUILD MATRIX, `◐ ◓ ◑ ◒` once a
+second; off, the mark stands still.
 
 ## What it reads
 
@@ -576,7 +578,10 @@ asks no host for the snapshots, nor for the test map when the feed has it (below
 `units: the live stream is down (<why>); the board is as <host> was at <time>`. That note is only for a feed or ssh
 that is down. When a project's snapshot takes too long to make again, the stream stays live, and while the snapshot is
 more than a minute behind a note says `units: the <repo> snapshot is rebuilding (<n>m behind; counts are live)`, also
-when the feed of another project is down. The note goes away when the next snapshot comes. After a snapshot is stopped
+when the feed of another project is down. In the pane, while the snapshot says that project's loop builds a card (its
+building count, the live one while the snapshot is behind, is more than its waiting count), the note shows as a spinner with the note's
+text: Claude Desktop's Code tab shows its running mark. While no card builds, the note is still text in the warning
+colour, with no spinner: a note that stays still means no build runs. The note goes away when the next snapshot comes. After a snapshot is stopped
 at its time limit, the Board's Health panel says `the snapshot could not be made since <time>: timed out after <n> s`
 until a new snapshot is made. With no
 fresh file the fetch reads the snapshot as above.

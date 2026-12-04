@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { draw as drawLine, register as loadAgain } from './units'
 import { rowLines } from './units-actions'
-import { OLD_MAP_FETCH, boardOf, paneParts, parseFetch } from './sources'
+import { OLD_MAP_FETCH, boardOf, paneParts, parseFetch, rebuildingNote } from './sources'
 import type { State } from './sources'
 import { TWO_PROJECTS } from './fixtures/units-two-projects'
 // The Board's actions.json and the FIXES of its panels/needs.js, as those files are (units-actions-fixture.test.sh).
@@ -196,15 +196,15 @@ test('the BUILD MATRIX of a project that skips the Test step has no T column; on
   await start($, 'main')
   await units($)
   const [, bakery, gadgetlab, toolshed] = (await draw($, 'Pane')).split('BUILD MATRIX')
-  // bakery (testSkip true): no T in the head, and five marks in its card's row, Build's ▶ and four pending.
+  // bakery (testSkip true): no T in the head, and five marks in its card's row, Build's ◐ and four pending.
   expect(bakery).toContain('bakery · 1 building')
   expect(bakery).toContain('ID   B R F L P  Age  Cost  Title')
-  expect(bakery).toContain('#12  ▶ · · · ·    –     –  Bread oven timer')
+  expect(bakery).toContain('#12  ◐ · · · ·    –     –  Bread oven timer')
   // gadgetlab (testSkip false) and toolshed (none): the six columns, toolshed's Test step done.
   expect(gadgetlab).toContain('ID  B R F T L P  Age  Cost  Title')
-  expect(gadgetlab).toContain('#7  ✓ ▶ · · · ·    –     –  Gear ratio chart')
+  expect(gadgetlab).toContain('#7  ✓ ◐ · · · ·    –     –  Gear ratio chart')
   expect(toolshed).toContain('ID  B R F T L P  Age  Cost  Title')
-  expect(toolshed).toContain('#4  ✓ ✓ ✓ ✓ ▶ ·    –     –  Saw guard')
+  expect(toolshed).toContain('#4  ✓ ✓ ✓ ✓ ◐ ·    –     –  Saw guard')
 })
 
 test('an empty board prints every section with its empty line, a missing data file says so, and a lane with no worktree is left out', async ($, on) => {
@@ -285,7 +285,7 @@ test('the pane draws at the width it is given, over 72 too, from bodyColumns or 
   const at = (size: object) => draw($, 'Pane', { title: 'Conveyor', isFocused: false, placement: 'dock', ...size })
   for (const wide of [await at({ bodyColumns: 120 }), await at({ viewport: { columns: 120, rows: 40 } })]) {
     expect(wide).toContain(title)
-    expect(wide).toContain('✓ ✓ ▶ · · ·')
+    expect(wide).toContain('✓ ✓ ◐ · · ·')
     // The head row is padded to the pane width and ends at the day's spend: its length is the width the pane drew at.
     expect(wide.match(/^.*?DAY SPEND \$\d+\.\d\d/)?.[0]).toHaveLength(120)
   }
@@ -293,20 +293,26 @@ test('the pane draws at the width it is given, over 72 too, from bodyColumns or 
   const narrow = await at({})
   expect(narrow).toMatch(/ +– +–  Benchmark: run[^…]*…/)
   expect(narrow).not.toContain(title)
-  expect(narrow).toContain('✓ ✓ ▶ · · ·')
+  expect(narrow).toContain('✓ ✓ ◐ · · ·')
   expect(narrow.match(/^.*?DAY SPEND \$\d+\.\d\d/)?.[0]).toHaveLength(56)
 })
 
-// The Progress props the pane's Board tab draws for a snapshot, in pane order: its lines (paneParts) through the pane's
-// own draw. The kit's mounted tree draws each Progress as Box and Text, and a spinner's colour is not in that tree,
-// so the case reads the parts the mod hands the engine.
-const progressOf = (snap: string) => {
-  const s: State = { now: NOW, ...boardOf(parseFetch(answer(snap))), limit: null, fast: { state: 'unread' }, research: { state: 'none' } }
+// The pane's Board tab for a snapshot (with these notes added) at a width, in pane order: its lines (paneParts)
+// through the pane's own draw, as each Progress's props and each Text's text and colour. The kit's mounted tree draws
+// each Progress as Box and Text, and a spinner's colour is not in that tree, so the case reads the parts the mod hands
+// the engine.
+const paneDrawn = (snap: string, w: number, notes: string[] = []) => {
+  const b = boardOf(parseFetch(answer(snap)))
+  const s: State = { now: NOW, ...b, notes: [...b.notes, ...notes], limit: null, fast: { state: 'unread' }, research: { state: 'none' } }
   const Text = (p: object) => ({ type: 'Text', props: p })
   const Progress = (p: object) => ({ type: 'Progress', props: p })
-  const parts = paneParts(s, 72, 0).rest.flatMap((l, i) => drawLine(Text, l, `p${i}`, undefined, undefined, Progress) as any[])
-  return parts.filter(x => x.type === Progress || x.type === 'Progress').map(x => { const { key: _k, children: _c, ...p } = x.props ?? {}; return p })
+  const parts = paneParts(s, w, 0).rest.flatMap((l, i) => drawLine(Text, l, `p${i}`, undefined, undefined, Progress) as any[])
+  return {
+    progress: parts.filter(x => x.type === Progress || x.type === 'Progress').map(x => { const { key: _k, children: _c, ...p } = x.props ?? {}; return p }),
+    texts: parts.filter(x => x.type === Text || x.type === 'Text').map(x => ({ text: [x.props.children].flat().join(''), color: x.props.color })),
+  }
 }
+const progressOf = (snap: string) => paneDrawn(snap, 72).progress
 // Bug it catches (#2866): a belt card drew its step as still text, so a card that works and a stuck one looked alike.
 // Each card now draws a spinner (a Progress with no value) labelled with its step and a bar of its steps done, both in
 // the warning colour once the step has run 10 minutes (the slow card: 11); a card whose step the snapshot does not
@@ -350,6 +356,35 @@ test('a belt card that waits or whose Push failed draws its step bar and no spin
 test('a belt card of a project that skips Test counts five steps in its step bar', () => {
   expect(progressOf(snapshot({ testSkip: true, belt: [{ ...BELT, step: 'landing', stepAt: ago(1) }] })))
     .toEqual([{ label: 'Land' }, { label: 'Land', value: 3, max: 5, valueText: 'step 4 of 5' }])
+})
+
+// Bugs it catches (#2866): the rebuilding note looked the same while a build ran and while none ran (a stuck rebuild),
+// so the reader could not tell the two apart; and a card that only waited (for its CLI seat or another card), which
+// the loop counts in building and in waitingCount, made the note spin with no card at work. While the note's
+// project's loop builds (health.building, or recordsNow's count while the snapshot is behind: the note says counts are
+// live, less the waiting count) it is a Progress with no value labelled with its text; with no build, only waiting
+// cards, a stopped loop, or a note of a project with no loop in the snapshot, it is the note's text in the warning
+// colour and no Progress. The pane is 100 columns, so no note wraps.
+test('the rebuilding note is a Progress while a build runs and plain warning text with no Progress while none runs', () => {
+  const note = rebuildingNote('bookstore', 27 * 60), other = rebuildingNote('bakery', 5 * 60)
+  const drawn = (over: object) => paneDrawn(snapshot(over), 100, [note, other])
+  const plainNote = (d: ReturnType<typeof paneDrawn>, n: string) => d.texts.some(t => t.text === n && t.color === 'warning')
+  for (const [why, over] of [['health.building 1', { health: { loop: true, building: 1 } }], ['recordsNow 2 while behind', { health: { loop: true, building: 0 }, recordsNow: { building: 2 } }],
+    ['building 2, 1 of them waiting', { health: { loop: true, building: 2, waitingCount: 1 } }]] as const) {
+    const d = drawn(over)
+    expect(d.progress, why).toEqual([{ label: note }])
+    expect(plainNote(d, note), `${why}: the note drawn as text too`).toBe(false)
+    expect(plainNote(d, other), `${why}: the note of a project with no loop`).toBe(true)
+  }
+  for (const [why, over] of [['health.building 0', { health: { loop: true, building: 0 } }], ['recordsNow 0 while behind, the kept snapshot 2', { health: { loop: true, building: 2 }, recordsNow: { building: 0 } }],
+    ['the one card building waits for its CLI seat', { health: { loop: true, building: 1, waitingCount: 1 } }],
+    ['recordsNow 1 while behind, that card waiting', { health: { loop: true, building: 0 }, recordsNow: { building: 1, waitingCount: 1 } }],
+    ['a stopped loop', { health: { loop: false, building: 1 } }], ['no health', {}]] as const) {
+    const d = drawn(over)
+    expect(d.progress, why).toEqual([])
+    expect(plainNote(d, note), why).toBe(true)
+    expect(plainNote(d, other), why).toBe(true)
+  }
 })
 
 // Bug it catches: the pane drew no ON THE BELT, so the step parts never reached a surface. Mounted on the terminal and
@@ -835,6 +870,21 @@ test('with motion on, the mark of a card on the belt turns once a second, and st
   const before = frames()
   await w.clock.advance(3000)
   expect(frames(), 'frame writes after the belt emptied: a timer kept turning the frame').toBe(before)
+})
+
+// Bug it catches (#2866): the BUILD MATRIX drew a still ▶ in the cell of the step that runs, so a card that works and a
+// stuck one looked alike. The cell turns with the frame atom (◐ ◓ ◑ ◒, a step a second with motion on), and the done
+// cells of both cards (#3863 at Review, #3864 at Push) stay ✓ at every frame.
+test('with motion on, the BUILD MATRIX cell of the running step turns with each frame, and done cells stay ✓', { options: { motion: 'on' } }, async ($, on) => {
+  const w = world(on, 'main', answer(snapshot({ belt: [{ ...BELT, step: 'review' }, { ...BELT, card: 'c4-3864', issue: 3864, step: 'push' }] })))
+  await start($, 'main')
+  await w.clock.settle()
+  for (const mark of ['◐', '◓', '◑', '◒', '◐']) {
+    const pane = await draw($, 'Pane')
+    expect(pane, `frame ${mark}`).toContain(`#3863  ✓ ${mark} · · · ·`)
+    expect(pane, `frame ${mark}`).toContain(`#3864  ✓ ✓ ✓ ✓ ✓ ${mark}`)
+    await w.clock.advance(1000)
+  }
 })
 
 // Issue 497. Bug it catches: Worker activity and Landed today always wrote AM or PM, with the Time set to 24-hour.
