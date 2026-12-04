@@ -2053,7 +2053,8 @@ bar of the time used, the text of the session as it comes, **Stop** and **Copy**
 scan.
 
 When a scan is done, its drawer opens in the box. The patterns are in groups by tier: Lint checks, Test invariants,
-Area rules, Brief hints, Refactors and Ignored rules. Each pattern shows its severity, how many times a week it comes
+Area rules, Brief hints, Refactors and Ignored rules. Each tier shows, and a tier with no pattern says "No patterns in
+this tier." Each pattern shows its severity, how many times a week it comes
 back, and its status when it is filed, landed or dismissed, with the reason of a dismissal. Under each pattern are its
 cards. Each card has a checkbox, the commits that prove it (each a link to the commit on GitHub, when the project's
 origin is on GitHub), its text, and a fold where you can edit its title and text. **File N selected cards** files the
@@ -2087,9 +2088,11 @@ machine takes in one request, the Board sends them in parts. An entry that you m
 again. To start a scan of the self-heals alone from the Self-heals tab, use **Audit self-heal patterns**
 ([Self-heals tab](#self-heals-tab)).
 
-Each landed pattern shows how many times a week it came back before its card landed and after: Before → After. A
-chip says "Helped" when it comes back less often now, "Still recurring" when it does not, and "Waiting for commits"
-until a scan counts the commits after the landing. A pattern with no signature shows "Not measured": a scan cannot
+The **Landed patterns** table has a row for each landed pattern: its id, its summary, its recurrence and its outcome.
+When no pattern has landed, the table says "No landed patterns measured yet." The recurrence is how many times a week
+the pattern came back before its card landed and after: Before → After. The outcome is a chip. It says "Helped" when
+it comes back less often now, "Still recurring" when it does not, and "Waiting for commits" until a scan counts the
+commits after the landing. A pattern with no signature shows "Not measured": a scan cannot
 count it. A pattern whose signature a scan does not know shows "Not measured" too, with "no scan counts its signature".
 
 "Test history starts at" in the Test settings sets a UTC time, such as `2026-11-21T00:00:00Z`. The page counts only the
@@ -2455,7 +2458,8 @@ The Diff Scan panel, on the Tests tab, shows the last diff scan of `release-prep
 Conveyor ([Release](#release)). A row names the project, the tag and the commit of the scan, when `release-prep`
 started and how many warnings the scan found. Under that, a table lists each warning that `release/run.json` keeps: its
 kind, its pattern, its severity when it has one, its file and line, and what it found. When the scan found more warnings
-than the table lists, the last line says how many it does not list.
+than the table lists, the last line says how many it does not list. The panel heading shows the number of warnings of all the
+projects together. It shows no number when no scan found a warning: read each row to see if its scan ran.
 
 When the scan found no warnings, the row says "no scan warnings". The row also says when no scan ran yet, when the
 project has no release tag and when the scan failed, with the reason. The **Open the Diff Scan** link in the Release

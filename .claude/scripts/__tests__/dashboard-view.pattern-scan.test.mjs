@@ -289,7 +289,8 @@ test('Commit patterns: the drawer groups by tier, draws code spans, and sends on
   const pat = (id) => drawer().querySelector(`.tests-patterns-pattern[data-item="pattern:${id}"]`);
   const card = (n) => drawer().querySelector(`.tests-patterns-card[data-item="card:${n}"]`);
   assert.ok(drawer().open, 'the drawer is open');
-  assert.deepEqual(Array.from(drawer().querySelectorAll('.tests-patterns-tier > .board-label'), (x) => x.textContent), ['Lint checks', 'Test invariants', 'Ignored rules']);
+  assert.deepEqual(Array.from(drawer().querySelectorAll('.tests-patterns-tier > .board-label'), (x) => x.textContent),
+    ['Lint checks', 'Test invariants', 'Area rules', 'Brief hints', 'Refactors', 'Ignored rules'], 'every tier, an empty one too');
   assert.deepEqual(Array.from(pat('unquoted-var').querySelectorAll(':scope > .chip'), (x) => [x.textContent, x.className]).slice(0, 2),
     [['P2', 'chip chip-warn'], ['Recurs 1.5 a week', 'chip chip-info']], 'the severity and the recurrence as chips');
   const title = card(1).querySelector('.tests-patterns-title');
@@ -342,7 +343,8 @@ test('Commit patterns: the drawer groups by tier, draws code spans, and sends on
   assert.deepEqual(posts(w), [['pattern-scan-file', [SCAN, '--cards', '2']]]);
   await settle();
 
-  const after = Array.from(box(w).querySelectorAll('.tests-patterns-after'), (li) => Array.from(li.querySelectorAll(':scope > .chip'), (c) => c.textContent));
+  // Each landed row's Recurrence and Outcome cells.
+  const after = Array.from(box(w).querySelectorAll('.tests-patterns-after'), (tr) => Array.from(tr.cells, (c) => c.textContent).slice(2));
   assert.deepEqual(after, [['Before → After: 3 → 1 a week', 'Helped'], ['Before → After: 1 → 1.5 a week', 'Still recurring'],
     ['Before → After: no rate after yet', 'Waiting for commits'], ['Before → After: no signature to count', 'Not measured'],
     // Bug it catches: a landed pattern stored with a signature no scan counts (raw-fsyn) waited for commits for ever.

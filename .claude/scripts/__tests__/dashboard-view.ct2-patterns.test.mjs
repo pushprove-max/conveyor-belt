@@ -42,12 +42,14 @@ const off = (w, id) => panel(w, id).closest('.panel').hasAttribute('data-ct-off'
 
 // Bugs it catches: the Commit Patterns view showed the whole Tests panel (the File Explorer's table, the Test map and
 // Suite speed) with the box at its foot, not the box alone; a tier, a triage part, the launcher or Landed patterns
-// left out of the view; a triage button that sent on its first click there.
-test('v2 Commit Patterns: the box alone, with its 6 tiers, 4 triage parts, scan launcher and landed rates', () => {
+// left out of the view; a triage button (Promote to harm, Drop stale / duplicate or Batch-fix cluster) that sent on its
+// first click there; Landed patterns drawn as a list, not the table of Pattern, Summary, Recurrence and Outcome.
+test('v2 Commit Patterns: the box alone, with its 6 tiers, 4 triage parts, scan launcher and landed rates', async () => {
   const w = show('?tab=tests&view=patterns');
   assert.equal($(w, '#sub-patterns').getAttribute('aria-selected'), 'true', 'Commit Patterns is the view shown');
   assert.deepEqual(Array.from(tp(w).querySelector('.panel-body > .tests').children, (c) => c.className), ['tests-patterns'], 'the panel draws the box and nothing else');
-  assert.equal(tp(w).querySelector('.tests-table, .tests-row'), null, 'no File Explorer row');
+  // The File Explorer's section (.tests-files): Landed patterns' table has the shared .tests-table style too.
+  assert.equal(tp(w).querySelector('.tests-files, .tests-row'), null, 'no File Explorer row');
   const d = box(w).querySelector('details.tests-patterns-drawer');
   assert.ok(d && d.open, 'the latest scan is an inline section, open');
   assert.deepEqual(Array.from(d.querySelectorAll('.tests-patterns-tier > .board-label'), (x) => x.textContent),
@@ -55,12 +57,39 @@ test('v2 Commit Patterns: the box alone, with its 6 tiers, 4 triage parts, scan 
   assert.deepEqual(Array.from(d.querySelectorAll('[data-item^="triage:"]'), (x) => x.dataset.item),
     ['triage:harm', 'triage:drop', 'triage:clusters', 'triage:radar']);
   assert.ok(act(box(w), 'pattern-run') && act(box(w), 'pattern-source'), 'the launcher: Source and Run scan');
-  assert.match(box(w).querySelector('[data-item="landed:landed-one"]').textContent, /Before → After: 2 → 0\.5 a week/);
-  const move = () => act(box(w).querySelector('[data-item="triage:harm"]'), 'pattern-harm-move');
-  move().click();
-  assert.equal(w.posts.length, 0, 'the first click of Promote to harm sends nothing');
-  move().click();
-  assert.deepEqual(w.posts.map((p) => p.body.args), [['harm', H('a1')]], 'the second click sends heals harm');
+  const landed = box(w).querySelector('[data-item="landed"] table');
+  assert.deepEqual(Array.from(landed.querySelectorAll('th'), (x) => x.textContent), ['Pattern', 'Summary', 'Recurrence', 'Outcome']);
+  assert.deepEqual(Array.from(landed.querySelector('tr[data-item="landed:landed-one"]').cells, (c) => c.textContent),
+    ['landed-one', 'A landed pattern', 'Before → After: 2 → 0.5 a week', 'Helped'], 'a row of the landed pattern');
+  const sends = () => w.posts.splice(0).map((p) => p.body.args);
+  const twice = async (part, name, args) => {
+    const b = () => act(box(w).querySelector(`[data-item="triage:${part}"]`), name);
+    b().click();
+    assert.deepEqual(sends(), [], `the first click of ${name} sends nothing`);
+    b().click();
+    assert.deepEqual(sends(), [args], `the second click of ${name} sends it`);
+    await settle();
+  };
+  await twice('harm', 'pattern-harm-move', ['harm', H('a1')]);
+  await twice('drop', 'pattern-drop-now', ['drop', H('b1')]);
+  await twice('clusters', 'pattern-cluster-batch', ['batch', 'engine', H('c1')]);
+});
+
+// Bugs it catches: a tier with no pattern left out of the scan (a scan of one LINT pattern showed Lint checks alone), and
+// Landed patterns left off the page while no pattern has landed, in place of the table that says so.
+test('v2 Commit Patterns: a scan of one LINT pattern shows all 6 tiers, and no landed pattern shows the empty table', () => {
+  const d = data(), ps = d.panels.tests.data.tests.patternScan;
+  Object.assign(ps, { latest: { ...LATEST, patterns: [pat('LINT', 0)], promoteHarm: [], dropStale: [], clusterBatches: [], selfHeals: null },
+    patterns: [{ id: 'p0', status: 'proposed', baselinePerWeek: 1 }], tracked: [] });
+  const w = v2({ query: '?tab=tests&view=patterns' }); deliver(w, d);
+  const tiers = Array.from(box(w).querySelectorAll('.tests-patterns-tier'), (t) => [t.querySelector('.board-label').textContent,
+    t.querySelectorAll('.tests-patterns-pattern').length, (t.querySelector('.tests-patterns-none') || {}).textContent || '']);
+  const none = 'No patterns in this tier.';
+  assert.deepEqual(tiers, [['Lint checks', 1, ''], ['Test invariants', 0, none], ['Area rules', 0, none], ['Brief hints', 0, none],
+    ['Refactors', 0, none], ['Ignored rules', 0, none]], 'each tier, the empty ones with a line that says so');
+  const landed = box(w).querySelector('[data-item="landed"]');
+  assert.ok(landed, 'Landed patterns shows with no landed pattern');
+  assert.deepEqual(Array.from(landed.querySelectorAll('tbody td'), (c) => [c.textContent, c.colSpan]), [['No landed patterns measured yet.', 4]]);
 });
 
 // Bugs it catches: the File Explorer view also showed the Commit patterns box; a move to Commit Patterns on the view
@@ -78,7 +107,8 @@ test('v2 Tests: File Explorer leaves the box out, and a move to Commit Patterns 
   assert.deepEqual([box(w), Boolean(tp(w).querySelector('.tests-row'))], [null, true], 'File Explorer again: the files, no box');
 });
 
-// Bugs it catches: the Diff Scan view of v2 drew the Tests panel, or a row of the first project that releases only.
+// Bugs it catches: the Diff Scan view of v2 drew the Tests panel, or a row of the first project that releases only;
+// its heading gave no total of the warnings over the projects (two projects of one warning each showed no "2 warnings").
 test('v2 Diff Scan: the scan table of each project that releases, with the Tests panel off the page', () => {
   const d = data(), rec = (repo, file) => ({ repo, url: `https://github.com/example/${repo}`, suites: [],
     release: { tag: 'v1.0.0', next: '1.1.0', head: HEAD, releases: true, commits: [], drafts: [], written: [],
@@ -88,6 +118,8 @@ test('v2 Diff Scan: the scan table of each project that releases, with the Tests
   assert.deepEqual([off(w, 'tests'), off(w, 'release-diffscan')], [true, false], 'Diff Scan shows its panel alone');
   const rows = Array.from(panel(w, 'release-diffscan').querySelectorAll('.release-scan-view'), (r) => r.dataset.project);
   assert.deepEqual(rows, ['plugin', 'shop'], 'a row for each project that releases');
+  const total = panel(w, 'release-diffscan').querySelector('.panel-head .panel-count');
+  assert.deepEqual([total.textContent, total.hidden], ['2 warnings', false], 'the total in the heading');
   const t = panel(w, 'release-diffscan').querySelector('[data-project="shop"] table');
   assert.deepEqual(Array.from(t.querySelectorAll('th'), (x) => x.textContent), ['Kind', 'Id', 'Severity', 'File:line', 'Summary']);
   assert.equal(t.querySelector('tbody tr td:nth-child(4)').textContent, 'b.py:3');

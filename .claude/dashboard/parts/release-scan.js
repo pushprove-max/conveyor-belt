@@ -6,9 +6,9 @@
 // count 0, a scan that failed (its error) or no scan. A warning stops nothing: the callout changes no button. Its
 // shortcut, Open the Diff Scan, opens the Tests tab with the Diff Scan view in focus (ctx.goTo, parts/app-feed.js).
 // The Diff Scan view (#2677, diffPanel()): a panel of the Tests tab drawn from the Release panel's part, which
-// panels/release.js gives it. A row for each project that releases with Conveyor: the scan's commit range and when
-// release-prep began (the time of its run record in suites, the one the snapshot takes patternWarnings from), then a
-// table of each warning kept (kind, id, severity, file:line and summary), or why it has none: no scan yet, no tag to
+// panels/release.js gives it. Its heading counts the warnings of all the projects (scanTotal). A row for each
+// project that releases with Conveyor: the scan's commit range and when release-prep began (the time of its run record
+// in suites, the one the snapshot takes patternWarnings from), then a table of each warning kept (kind, id, severity, file:line and summary), or why it has none: no scan yet, no tag to
 // scan from, the scan's error, or no scan warnings.
 (() => {
   'use strict';
@@ -59,6 +59,11 @@
   const releasing = (d) => list(d && d.records).filter((r) => obj(r) && obj(r.release) && r.release.releases === true);
   // The release-prep run whose scan the snapshot gives (lib/snapshot.sh: its first release run with patternWarnings).
   const scanRun = (rec) => list(rec.suites).find((s) => obj(s) && s.kind === 'release' && obj(s.patternWarnings)) || null;
+  // The warnings a project's row says its scan found: 0 for no scan, no tag to scan from or a scan that failed.
+  const found = (pw) => (obj(pw) && typeof pw.baseTag === 'string' && !(typeof pw.error === 'string' && line(pw.error))
+    && Number.isInteger(pw.count) && pw.count > 0 ? pw.count : 0);
+  // The Diff Scan's total: the warnings of each project that releases, as its rows say them (found).
+  const scanTotal = (d) => releasing(d).reduce((a, r) => a + found(r.release.patternWarnings), 0);
   function warnTable(ctx, items) {
     const h = ctx.h, t = h('table', 'tests-table release-scan-table'), head = h('tr'), body = h('tbody'), thead = h('thead');
     ['Kind', 'Id', 'Severity', 'File:line', 'Summary'].forEach((x) => { const th = h('th', null, x); th.scope = 'col'; head.append(th); });
@@ -78,7 +83,7 @@
     const say = (s) => li.appendChild(fill(ctx, h('p', 'row-meta'), s));
     if (!obj(pw)) { say('No diff scan yet: release-prep scans the commits since the newest tag when it runs.'); return li; }
     const run = scanRun(rec), at = run && typeof run.since === 'string' ? ` by release-prep at ${ctx.when(run.since)}` : '';
-    const n = Number.isInteger(pw.count) && pw.count > 0 ? pw.count : 0;
+    const n = found(pw);
     if (typeof pw.baseTag !== 'string') { say(`No release is tagged yet, so the diff scan${at} read no commits.`); return li; }
     const err = typeof pw.error === 'string' ? line(pw.error) : '';
     if (err) { say(`The diff scan of \`${rangeOf(pw)}\`${at} failed, so it gave no warnings: ${err}`); return li; }
@@ -100,11 +105,14 @@
     isEmpty: (d) => !releasing(d).length,
     empty(el, ctx) { el.append(ctx.state('empty', 'No project releases with Conveyor, so no diff scan runs.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the diff scan', message)); },
+    // The heading's count: the warnings of every project's scan together, none when no scan found one. No count is
+    // not a pass: a scan that failed or did not run adds 0, and its row says why.
+    count: (d) => { const n = scanTotal(d); return n ? warnings(n) : null; },
     render(el, d, ctx) {
       const ul = ctx.h('ul', 'rows');
       ul.append(...releasing(d).map((r) => scanRow(ctx, r)));
       ctx.patch(el, [ul]);
     },
   });
-  window.DASH_APP.part('release-scan', () => ({ scanPart, diffPanel }));
+  window.DASH_APP.part('release-scan', () => ({ scanPart, diffPanel, scanTotal }));
 })();

@@ -135,7 +135,7 @@
   // shell's moment to draw: the head first, as the shell reads the machine head (in Machine Pulse).
   function wraps(given) {
     app = given;
-    base = { setTab: app.setTab, goTo: app.goTo, drawTabs: app.drawTabs, drawHead: app.drawHead, tick: app.tick, params: app.params };
+    base = { setTab: app.setTab, goTo: app.goTo, drawTabs: app.drawTabs, drawHead: app.drawHead, tick: app.tick, params: app.params, panelHref: app.panelHref };
     return {
       setTab(t, push, set) { base.setTab(t, push, set); if (started && !jumping) sync(); },
       // A view of the destination in view set in the address by a panel (Rules' own bar, its summary tiles and its
@@ -151,6 +151,19 @@
       },
       // A jump to the panel of the Action Dock shows the dock, and leaves the view as it is.
       goTo(id) { if (started && id === CT.DOCKED && docked()) showDock(true); else if (started && app.modules.has(id)) jump(id, () => base.goTo(id)); else base.goTo(id); },
+      // A panel's link (a click with a key held opens it: Release's Open the Diff Scan) is this page's address of the
+      // view that shows the panel, as a tile's (CT.tileHref), not app-feed.js's index.html one. Rules and Benchmarks
+      // pick their own views (no firstSub): their link names none, and a caller adds its own ?view= (needs.js, heals-page.js).
+      panelHref(id) {
+        const was = base.panelHref(id);
+        if (!app.modules.has(id)) return was;
+        const tab = app.tabOf(id), at = landing(id, tab, idsOn(tab));
+        try {
+          const u = new URL(was, window.location.href);
+          u.pathname = new URL(window.location.href).pathname;
+          return CT.tileHref(u.toString(), id, tab, at && firstSub(at.dest) ? at : null);
+        } catch { return was; }  // a page opened from a file
+      },
       drawTabs() { base.drawTabs(); if (started) { keepHealth(); base.drawHead(); draw(); } },
       // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth).
       tick() { base.tick(); if (started) { tickHealth(); drawNav(); drawSub(); drawAlerts(); menuRestart(); } },

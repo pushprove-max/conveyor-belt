@@ -41,6 +41,11 @@ test('v2 Release: the Diff Scan warnings callout shows, and Open the Diff Scan o
   const box = card(w).querySelector('.release-scan');
   assert.ok(box, 'the callout shows for one warning');
   assert.deepEqual(lines(box, 'li'), ['Trap raw-fsync at conveyor/s.py:12: A raw os.fsync call.']);
+  // Bug it catches: the link (a click with a key held opens it) was index.html?tab=tests#panel-release-diffscan, the
+  // old Board, not v2's Diff Scan view.
+  const link = new w.URL(act(box, 'release-scan-open').href), page = new w.URL(w.location.href).pathname;
+  assert.deepEqual([link.pathname, link.searchParams.get('tab'), link.searchParams.get('view'), link.hash],
+    [page, 'tests', 'diffscan', '#panel-release-diffscan'], `the link: ${link}`);
   act(box, 'release-scan-open').click();
   await settle();
   const u = new w.URL(w.location.href);
