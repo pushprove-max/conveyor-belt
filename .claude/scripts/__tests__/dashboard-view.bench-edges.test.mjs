@@ -406,7 +406,7 @@ test('Plan a run, 2 runs of 1 task: the arm table shows the mockup\'s states, bo
   const row = q(w, `.bench-planarms tr[data-arm="${set.hist.arms[5].name}"]`);
   assert.ok(row, 'the row of the arm not offered');
   assert.equal(row.querySelector('input[type="checkbox"]').disabled, true, 'the arm not offered cannot be ticked');
-  assert.equal(kv(q(w, '.bench-before')).find(([k]) => k === 'Belt')[1], 'not kept');
+  assert.equal(text(q(w, '.bench-belt')), 'Belt: not kept');
   assert.deepEqual(['start', 'check-arms'].map((a) => act(bp(w), a).disabled), [false, false]);
   assert.equal(q(w, '.bench-why'), null, 'with both on, the page says nothing of why');
   w.reply = BH.reply('conveyor: checking c1');

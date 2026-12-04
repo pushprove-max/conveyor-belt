@@ -1629,6 +1629,10 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .bench-q { padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
 .bench-q[aria-pressed="true"] { padding: 13px; border: 2px solid var(--accent); }
 .bench-q b { display: block; margin-bottom: 4px; }
+/* Plan a run: the task count picked, the guard in the heading of Before you start, and the command box. */
+.bench-presets .btn[aria-pressed="true"] { border-color: var(--accent); font-weight: 700; }
+.bench-guard { margin-left: var(--sp-2); font-weight: 400; }
+.bench-before > * + * { margin-top: var(--sp-2); }
 .bench input[type="range"] { width: 100%; accent-color: var(--accent); }
 .bench-history summary { cursor: pointer; font-size: var(--fs-sm); color: var(--accent); }
 .bench-selbar { margin: var(--sp-2) 0; }

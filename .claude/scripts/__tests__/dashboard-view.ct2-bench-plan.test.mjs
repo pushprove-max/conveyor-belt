@@ -27,13 +27,14 @@ function gates(w) {
   return { start: btn(w, 'start'), check: btn(w, 'check-arms'), why: why ? text(why) : '' };
 }
 // What the view shows: the page, the address and the ribbon's pick, the arms table, the task count and the difference
-// it can show, Before you start (its size line and each figure), the command and the gates.
+// it can show, Before you start (its size line, each estimate tile, the usage guard and the belt), the command and the gates.
 function seen(w) {
   const p = page(w), before = p.querySelector('.bench-before');
   return { page: [p.dataset.page, new URL(w.location.href).searchParams.get('view'), ...picked(w)],
     arms: Array.from(p.querySelectorAll('.bench-planarms tbody tr'), (tr) => Array.from(tr.children, text).slice(1).join(' | ')),
     n: text(p.querySelector('.bench-pn')), det: text(p.querySelector('.bench-pdet')), size: text(before.querySelector('.bench-hsub')),
-    before: Array.from(before.querySelectorAll('dt'), (d) => `${d.textContent}: ${text(d.nextElementSibling)}`),
+    before: [...Array.from(before.querySelectorAll('.bench-stat'), (t) => `${text(t.querySelector('.bench-stat-l'))}: ${text(t.querySelector('.bench-stat-n'))} ${text(t.querySelector('.bench-stat-d'))}`),
+      `Usage guard: ${text(before.querySelector('.bench-guard .chip'))}`, text(before.querySelector('.bench-belt'))],
     cmd: p.querySelector('.bench-cmd').textContent, ...gates(w) };
 }
 
@@ -53,8 +54,8 @@ test('Reload at ?view=plan, 100 tasks and Codex alone picked, another destinatio
   // 3 arms, each with tasks 0 to 49 kept: 50 new task runs an arm. Sessions 50 × (4 + 1 + 1) usual, twice that at
   // worst; machine time 50 × (21 + 5 + 3) min = 24.2 h; 150 task runs reused.
   const want = { page: ['plan', 'plan', 'plan'], arms: ARMS, n: '100', det: 'Shows a difference of 15 tasks (15%) or more', size: '3 arms × 100 tasks',
-    before: ['Cost: $134 at list prices', 'Machine time: 24.2 h tasks run one after another', 'Sessions: 300 usual, 600 at worst',
-      'Kept results: 150 task runs reused at no cost', 'Usage guard: not kept', BELT],
+    before: ['Estimated cost: $134 at list prices', 'Machine time: 24.2 h tasks run one after another', 'Sessions: 300 usual, 600 at worst across 3 arms',
+      'Kept results: 150 reused at no cost; 150 new task runs', 'Usage guard: not kept', BELT],
     cmd: 'conveyor.sh bench swe 100 --arm conveyor --arm codex-sol --arm solo', start: 'on', check: 'on', why: '' };
   assert.deepEqual(seen(w), want, 'the plan picked');
   $(w, '#nav-live').click();
@@ -75,8 +76,8 @@ test('?view=plan, the Conveyor usage guard reached: Start is off with the reason
   set.hist.guard.conveyor = true;
   const w = await opened(set);
   assert.deepEqual(seen(w), { page: ['plan', 'plan', 'plan'], arms: ARMS, n: '50', det: 'Shows a difference of 10 tasks (20%) or more', size: '2 arms × 50 tasks',
-    before: ['Cost: $0.00 at list prices', 'Machine time: 0 min tasks run one after another', 'Sessions: 0 usual, 0 at worst',
-      'Kept results: 100 task runs reused at no cost', 'Usage guard: would reach the guard; the run stops there', BELT],
+    before: ['Estimated cost: $0.00 at list prices', 'Machine time: 0 min tasks run one after another', 'Sessions: 0 usual, 0 at worst across 2 arms',
+      'Kept results: 100 reused at no cost; 0 new task runs', 'Usage guard: would reach the guard; the run stops there', BELT],
     cmd: 'conveyor.sh bench swe 50 --arm conveyor --arm solo', start: 'off', check: 'on', why: 'Start is off: the usage guard is reached.' });
 });
 

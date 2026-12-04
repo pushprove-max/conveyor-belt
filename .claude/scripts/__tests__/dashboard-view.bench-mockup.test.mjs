@@ -355,7 +355,7 @@ for (const [name, cell] of [['stopped by you', { state: 'interrupted' }], ['not 
 // gap's; arms with no guard (a Codex arm, swe_guards) have no state of it kept.
 test('Plan a run: the gap between two Conveyor versions is the study\'s largest, and arms with no guard say not kept', async () => {
   const w = await opened(BH.study(), 'plan');
-  const guard = () => kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard')[1];
+  const guard = () => text(q(w, '.bench-guard .chip'));
   const tick = async (arm, on) => { const b = act(bp(w), `arm-${arm}`); b.checked = on; b.dispatchEvent(new w.Event('change')); await settle(); };
   assert.equal(text(q(w, '.bench-before .bench-callout')),
     'Good for arms: a gap of 20% or more shows, and Conveyor against Claude alone was 24 points in the last study. Two Conveyor versions differ by 2 to 40 points: a 40-point gap needs 13 tasks.');
@@ -374,7 +374,7 @@ test('Plan a run, with the guard\'s share of the week kept: the chip says fits i
   Object.assign(set.hist.runs[0], { weekStart: { conveyor: 40, agent: 40, shared: false }, weekLeft: { conveyor: 31, agent: 35, shared: false } });
   set.hist.runs.forEach((r) => r.cols.forEach((c) => { c.ran = c.done; }));
   const w = await opened(set, 'plan');
-  const guard = () => kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard')[1];
+  const guard = () => text(q(w, '.bench-guard .chip'));
   assert.equal(guard(), 'fits in the week left', '50 tasks, every result kept: no trial to run');
   const n = act(bp(w), 'plan-n'); n.value = '500'; n.dispatchEvent(new w.Event('input'));
   assert.equal(guard(), 'would reach the guard; the run stops there', '450 Conveyor trials at 0.09% each: about 40% of the week, 31% left');
@@ -390,7 +390,7 @@ test('Plan a run, a plan that fits in the week left but ends past the guard\'s s
   set.hist.runs.forEach((r) => r.cols.forEach((c) => { c.ran = c.done; }));
   const w = await opened(set, 'plan');
   const n = act(bp(w), 'plan-n'); n.value = '72'; n.dispatchEvent(new w.Event('input'));
-  assert.equal(kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard')[1], 'would reach the guard; the run stops there', '22 trials at 0.09%: 1.98 of the 3 left, 2 is the stop');
+  assert.equal(text(q(w, '.bench-guard .chip')), 'would reach the guard; the run stops there', '22 trials at 0.09%: 1.98 of the 3 left, 2 is the stop');
 });
 
 // Bug it guards (#1226): with the guard off the engine keeps stop "off", but the chip priced the plan against a stop of 0 and
@@ -404,7 +404,7 @@ test('Plan a run, the guard off: the chip says fits in the week left, not the gu
   set.hist.runs.forEach((r) => r.cols.forEach((c) => { c.ran = c.done; }));
   const w = await opened(set, 'plan');
   const n = act(bp(w), 'plan-n'); n.value = '50'; n.dispatchEvent(new w.Event('input'));
-  assert.equal(kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard')[1], 'fits in the week left', 'the guard is off: the plan fits whatever it uses of the 3% left');
+  assert.equal(text(q(w, '.bench-guard .chip')), 'fits in the week left', 'the guard is off: the plan fits whatever it uses of the 3% left');
   assert.ok(!text(page(w)).includes('will not stop the run'), 'the removed sentence is nowhere on the page');
 });
 
@@ -414,7 +414,7 @@ test('Plan a run, the guard off and no share of the week left kept: the chip say
   const set = BH.study();
   set.hist.weekLeft = { conveyor: null, agent: null, shared: false, stop: 'off' };
   const w = await opened(set, 'plan');
-  assert.equal(kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard')[1], 'not kept', 'weekLeft {conveyor: null, agent: null, stop: "off"}');
+  assert.equal(text(q(w, '.bench-guard .chip')), 'not kept', 'weekLeft {conveyor: null, agent: null, stop: "off"}');
 });
 
 // Bug it guards (#1223, review E2): Conveyor and Claude alone read one login, so a run of both arms that used 9 points
@@ -427,7 +427,7 @@ test('Plan a run, one run of both guards on one login: the share used is spread 
   set.hist.runs.forEach((r) => r.cols.forEach((c) => { c.ran = c.done; }));
   const w = await opened(set, 'plan');
   const n = act(bp(w), 'plan-n'); n.value = '500'; n.dispatchEvent(new w.Event('input'));
-  assert.equal(kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard')[1], 'fits in the week left', '450 Conveyor trials at 9 / 300 trials: about 13%');
+  assert.equal(text(q(w, '.bench-guard .chip')), 'fits in the week left', '450 Conveyor trials at 9 / 300 trials: about 13%');
 });
 // Bug it guards: the pool was read from weekStart alone, so a login that became shared during the run (weekLeft's
 // shared: true) priced each trial from Conveyor's start alone over its 100 trials: 1 / 100, the plan's 900 trials of both
@@ -443,9 +443,9 @@ test('Plan a run, a run whose login became shared during it: the pool is measure
   set.hist.runs.forEach((r) => r.cols.forEach((c) => { c.ran = c.done; }));
   const w = await opened(set, 'plan');
   const n = act(bp(w), 'plan-n'); n.value = '500'; n.dispatchEvent(new w.Event('input'));
-  assert.equal(kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard')[1], 'would reach the guard; the run stops there', '900 trials of both guards at 9 / 300 a trial: 27% of 31, stop 20');
+  assert.equal(text(q(w, '.bench-guard .chip')), 'would reach the guard; the run stops there', '900 trials of both guards at 9 / 300 a trial: 27% of 31, stop 20');
   n.value = '150'; n.dispatchEvent(new w.Event('input'));
-  assert.equal(kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard')[1], 'fits in the week left', '200 trials of both guards at 9 / 300 a trial: 6% of 31, stop 20 (9 / 100, the Conveyor trials alone, needs 18%)');
+  assert.equal(text(q(w, '.bench-guard .chip')), 'fits in the week left', '200 trials of both guards at 9 / 300 a trial: 6% of 31, stop 20 (9 / 100, the Conveyor trials alone, needs 18%)');
 });
 
 // Bug it guards (#1223): a run from before the engine kept the share of the week left gave the chip nothing to say: it said
@@ -454,7 +454,7 @@ test('Plan a run, no share of the week kept by any run: the chip says not kept',
   const set = BH.study();
   set.hist.weekLeft = { conveyor: 31, agent: 31, shared: false, stop: 2 };
   const w = await opened(set, 'plan');
-  assert.deepEqual(kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard'), ['Usage guard', 'not kept'], 'the share left now is kept, what a trial uses is not');
+  assert.deepEqual(text(q(w, '.bench-guard .chip')), 'not kept', 'the share left now is kept, what a trial uses is not');
 });
 
 // Bug it guards: with the guard reached, Start must stay off while no run can start; the chip says the mockup's "would
@@ -463,7 +463,7 @@ test('Plan a run, the usage guard reached: the chip says would reach the guard a
   const held = BH.study();
   held.hist.guard.conveyor = true;
   const w = await opened(held, 'plan');
-  assert.deepEqual(kv(q(w, '.bench-before')).find(([k]) => k === 'Usage guard'), ['Usage guard', 'would reach the guard; the run stops there']);
+  assert.deepEqual(text(q(w, '.bench-guard .chip')), 'would reach the guard; the run stops there');
   assert.equal(act(bp(w), 'start').disabled, true, 'no run starts while the guard stands');
 });
 

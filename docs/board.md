@@ -2645,26 +2645,31 @@ the task from a link. After the browser's Back or Forward, it names the page of 
 coloured by how many arms resolve the task, or by the result of one arm that you pick in **Colour by**. A grey square
 has not run yet. Point at a square to see the task. Click a square to open the task on **Task**.
 
-**Plan a Run** starts with the question: **Does it work at all?** (5 tasks, the Conveyor arm), **Is one better than
+**Plan a Run** starts with the plan: the number of tasks and arms, and the smallest difference that the tasks can show.
+Under it is the question: **Does it work at all?** (5 tasks, the Conveyor arm), **Is one better than
 another?** (50 tasks, Conveyor and Claude alone) or **Which arm gives the most per dollar?** (30 tasks, up to 6 ready
 arms). The question sets the tasks and the arms. You can change both after that. **Arms** gives each arm's state
 (**ready**, **changed**, **expired**, **checking** or **unchecked**), its
 cost and minutes for each task, and the results kept for it, which the run reuses at no cost. Every arm has a row.
-An arm that the project does not offer shows "not kept" and has its box off. The **Tasks** slider sets
-the number of tasks, and shows the smallest difference that this number can show. **Before you start** gives a
-verdict on the size for your question, the cost at list prices, the machine time, the usual and worst-case sessions,
-the kept results reused, the usage guard ("fits in the week left" or "would reach the guard; the run stops there", from
+An arm that the project does not offer shows "not kept" and has its box off. In **Tasks**, click 5, 30, 50, 100, 250
+or 500 (each count that the set has), or drag the slider, to set the number of tasks. It shows the smallest difference
+that this number can show. **Before you start** gives the usage guard beside its title, a
+verdict on the size for your question, and four tiles: the cost at list prices, the machine time, the usual and worst-case sessions, and
+the kept results reused. The usage guard is "fits in the week left" or "would reach the guard; the run stops there", from
 the share of the week left, the share at which the guard stops and the share that earlier runs used for each task: the
 plan fits when it leaves more than the stop, and it fits whatever it uses when the guard is off; "not kept" when the share left is not kept,
-or the arms have no guard, or, with the guard on, when no earlier run kept the share a task used), the container limits of the belt ("not kept" when they are not kept),
-and the command that the run sends. **Start the run** sends that command,
-with the engine's default settings. It stays off while a run goes, with no arm picked, while an arm that you picked is
+or the arms have no guard, or, with the guard on, when no earlier run kept the share a task used. Beside the buttons are the container limits of the belt ("not kept" when they are not kept).
+Under them is the command that the run sends, with **Copy command** (off with no arm picked). **Start the run** asks for a
+second click that names the cost ("not priced" when no session can be priced), then sends that command,
+with the engine's default settings, and opens **Live Run** when the build machine accepts the run. It stays off while a run goes, with no arm picked, while an arm that you picked is
 not ready, while the usage guard holds an arm that you picked, and while an action that you sent has no answer yet.
 **Check the arms first** runs the preflight of each arm that you picked and that is not ready. An arm that is being
 checked gets no new preflight. When all the other arms that you picked are ready, it runs the preflight of each of them
 again. It stays off with no arm picked, while all the arms that you picked are being checked, and
 while an action that you sent has no answer yet. After a check, the Board reads the arms again, so the arms show their
-new state, until a read answers and no arm is being checked. When a button is off, one line
+new state, until a read answers and no arm is being checked. The **Arm check** report names the arms
+while they are being checked, then says that they are ready, or which arms are not ready and their state. A failed check says why it failed. A
+refused check shows no report, and the report goes when you change the question or an arm. When a button is off, one line
 under the buttons says why. The cost is an estimate: each session costs the mean of
 this project's own priced card sessions, or of those on the arm's model when the arm has a model. When no session of
 the project ran on the arm's model, the tokens of those sessions are priced at the model's list price, with your
