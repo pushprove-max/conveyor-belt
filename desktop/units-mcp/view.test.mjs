@@ -139,6 +139,32 @@ test('Read again calls the units tool, and Open the board asks for full screen a
   assert.equal(v.doc.getElementById('more'), null)
 })
 
+test('each belt card has a 6 px step bar with its text, in the warning colour after 10 minutes in the step', async () => {
+  // Bug it catches: the Chat view shows a belt card's step only as a chip, with no bar or step count; or a card stuck
+  // in its step for 11 minutes looks like one that works; or a card with no step known draws a bar for a step.
+  const data = structuredClone(GOOD)
+  // #436's entry has no step (its snapshot step "test" is no step key of the engine's): no bar.
+  data.structuredContent.belt[2].stepAt = '2026-11-26T19:01:00Z' // #429: 11 minutes before the 19:12 read
+  const v = open(host(data))
+  await settle()
+  v.doc.getElementById('board').click()
+  await settle()
+  v.push(data)
+  await settle()
+  const bars = [...v.doc.querySelectorAll('.step')].map(s => {
+    const bar = s.querySelector('[role=progressbar]')
+    return [s.closest('li').querySelector('.issue').textContent, s.querySelector('.step-text').textContent, bar.getAttribute('aria-label'),
+      bar.getAttribute('aria-valuenow'), bar.getAttribute('aria-valuemax'), bar.querySelector('i').style.width, s.classList.contains('is-slow')]
+  })
+  assert.deepEqual(bars, [
+    ['#431', 'Fix · step 3 of 6 · round 2', 'Fix', '2', '6', '33%', false],
+    ['#429', 'Push · step 6 of 6 · round 2', 'Push', '5', '6', '83%', true],
+    ['gadgetlab#88', 'Build · step 1 of 6', 'Build', '0', '6', '0%', false],
+  ], 'the belt rows of units-answer.txt, #429 begun 11 minutes before the read, #436 with no step')
+  // The bar's height, from the page's own style (jsdom draws no layout, so the rule is read, not measured).
+  assert.match(v.doc.querySelector('style').textContent, /\.step-bar \{[^}]*height: 6px;/, 'the 6 px step bar rule')
+})
+
 // units-answer.txt with bakery's snapshot holding the shared metrics fixture (hooks/fixtures/metrics-rates.mjs), the
 // one the Board's and /units' tests draw; gadgetlab's has no rates.
 function withRates(edit = (r) => r) {

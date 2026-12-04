@@ -473,6 +473,10 @@ shows:
 - The first five cards that need you, then `and N more` when there are more.
 - Two buttons. Open the board shows the whole board in a large view, with the belt, the queue and the waiting issues.
   Read again reads the board again. The card also reads it again every 30 seconds while you can see it.
+- In the large view, each card on the belt has a thin bar of its steps done, with the text `Review · step 2 of 6`, and
+  ` · round 1` when the card has a review round. The steps are counted as in the pane's ON THE BELT
+  ([The pane](#the-pane)). When the step has run 10 minutes or more at the time of the read, the bar and its text show
+  in the warning colour. A card whose step is not known has no bar.
 - In its head, **⤢ Expand** and **Colours**. ⤢ Expand moves the card to full screen, and from full screen back to
   where it was. Colours changes between the light and the dark theme. The card keeps your choice for the next time
   it opens. Until you choose, it uses the theme of your system.

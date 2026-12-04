@@ -140,6 +140,19 @@ class StdioSession(unittest.TestCase):
         self.assertEqual(c['records'], want, f'tools/call units on {FIXTURE}')
         self.assertEqual((c['host']['name'], c['own'], c['foreman'][-1], c['note']), ('buildbox', 'bakery', 'listening', ''), f'tools/call units on {FIXTURE}')
 
+    def test_structured_content_gives_each_belt_cards_step_bar(self):
+        # Bug it catches: the Chat view gets no step, steps done or steps in all for a belt card, so it draws no bar,
+        # or gets them in another order or for another project's card than the snapshots give. #436's step "test" is
+        # no step key of the engine's ("tests"): /units draws no bar for it, and the view none either.
+        def bar(repo, card, step, done, review, at):
+            return {'repo': repo, 'card': card, 'step': step, 'done': done, 'steps': 6, 'review': review, 'stepAt': at}
+        self.assertEqual(self.result(3)['structuredContent']['belt'], [
+            bar('bakery', 'c20261126T132410-bakery-431', 'Fix', 2, 2, '2026-11-26T19:10:00Z'),
+            bar('bakery', 'c20261126T135100-bakery-436', None, 0, 1, '2026-11-26T19:09:00Z'),
+            bar('bakery', 'c20261126T125800-bakery-429', 'Push', 5, 2, '2026-11-26T19:11:09Z'),
+            bar('gadgetlab', 'c20261126T140500-gadgetlab-88', 'Build', 0, None, '2026-11-26T19:05:00Z'),
+        ], f'tools/call units on {FIXTURE}')
+
     def test_resource_is_the_view(self):
         # Bug it catches: the ui:// resource is not view.html, or not marked as an MCP App, so Desktop draws nothing; or
         # it lacks the Board's metrics read in place of its marker, so the view's Metrics has no read to draw from.
@@ -151,6 +164,54 @@ class StdioSession(unittest.TestCase):
         want = view.replace('<script data-part="metrics-read"></script>', f'<script>\n{part}</script>')
         self.assertNotEqual(want, view, 'view.html has the metrics-read marker')
         self.assertEqual([(x['uri'], x['mimeType'], x['text']) for x in c], [(URI, 'text/html;profile=mcp-app', want)], f'resources/read of {self.sent!r}')
+
+
+def track(states, at):
+    return {'steps': [{'name': n, 'state': st} for n, st in zip(server.STEP_NAMES, states)], 'at': at}
+
+
+class StepBar(unittest.TestCase):
+    """A belt card's step and bar figures, as /units draws them (sources.ts stepBars)."""
+
+    def check(self, card, test_skip, want):
+        got = server.step_bar(card, test_skip)
+        self.assertEqual((got['step'], got['done'], got['steps']), want, f'step_bar of {card!r}, testSkip {test_skip}')
+        return got
+
+    def test_a_card_at_review_in_round_1_is_step_2_of_6(self):
+        # Bug it catches: the round or the time is lost, or the steps done count the current step.
+        got = self.check({'card': 'c1', 'step': 'review', 'review': 1, 'stepAt': '2026-11-26T19:01:00Z'}, False, ('Review', 1, 6))
+        self.assertEqual((got['card'], got['review'], got['stepAt']), ('c1', 1, '2026-11-26T19:01:00Z'), 'step_bar of a card at review')
+
+    def test_a_project_that_skips_test_has_5_steps(self):
+        # Bug it catches: a project with the rule Skip the Test step shows its cards out of 6, or counts the skipped
+        # Test as a step done.
+        t = track(['done', 'done', 'done', 'skipped', 'now', 'todo'], 4)
+        self.check({'step': 'landing', 'track': t}, True, ('Land', 3, 5))
+        self.check({'step': 'landing', 'track': t}, False, ('Land', 4, 6))
+
+    def test_the_track_counts_the_steps_done_not_the_steps_before(self):
+        # Bug it catches: a Test before the first Review counts Review and Fix as done (every step before the one that
+        # runs), so the bar says step 4 of 6 for a card with two steps done.
+        self.check({'step': 'tests', 'track': track(['done', 'todo', 'todo', 'now', 'todo', 'todo'], 3)}, False, ('Test', 1, 6))
+
+    def test_odd_cards_give_no_step_or_fall_back_to_the_cards_step(self):
+        # Bug it catches: an unknown step, a track of another shape or a track with no step in progress gives a bar
+        # for a step the card does not name, or raises.
+        self.check({}, False, (None, 0, 6))
+        self.check({'step': 'waiting', 'review': True, 'stepAt': 5}, False, (None, 0, 6))
+        self.assertEqual([server.step_bar({'review': True, 'stepAt': 5}, False)[k] for k in ('card', 'review', 'stepAt')], ['', None, None])
+        five = {'steps': track(['done'] * 6, 0)['steps'][:5], 'at': 0}
+        self.check({'step': 'fix', 'track': five}, False, ('Fix', 2, 6))
+        for at in (None, 1.5, -1, 6, True):
+            self.check({'step': 'fix', 'track': track(['done', 'done', 'now', 'todo', 'todo', 'todo'], at)}, False, ('Fix', 2, 6))
+
+    def test_belt_bars_keeps_the_records_order_with_each_repo(self):
+        # Bug it catches: a second project's cards take the first project's testSkip, or an empty belt gives a row.
+        a = {'belt': [{'card': 'a1', 'step': 'build'}], 'testSkip': True}
+        b = {'belt': [{'card': 'b1', 'step': 'fix'}, {'card': 'b2', 'step': 'push'}]}
+        got = [(x['repo'], x['card'], x['steps']) for x in server.belt_bars([('a', a), ('e', {'belt': []}), ('b', b)])]
+        self.assertEqual(got, [('a', 'a1', 5), ('b', 'b1', 6), ('b', 'b2', 6)], 'belt_bars of records a (testSkip), e (no belt) and b')
 
 
 class FetchPath(unittest.TestCase):
