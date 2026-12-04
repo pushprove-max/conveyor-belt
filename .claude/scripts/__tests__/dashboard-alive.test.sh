@@ -11,7 +11,9 @@ T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}"/dashboard-alive-test.XXXXXX)" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 eval "$(sed -n '/^view_files() /p; /^copy_view() {/,/^}/p; /^alive() {/,/^}/p' "$SOURCE/.claude/scripts/dashboard.sh")"
-declare -F view_files copy_view alive >/dev/null || fail "dashboard.sh no longer defines view_files, copy_view and alive"
+eval "$(sed -n '/^page_files() /p; /^VIEW_DATA=/p; /^prune_view() {/,/^}/p' "$SOURCE/.claude/scripts/dashboard_service.sh")"
+declare -F view_files copy_view alive page_files prune_view >/dev/null \
+  || fail "dashboard.sh no longer defines view_files, copy_view and alive, or dashboard_service.sh page_files and prune_view"
 VIEW_SRC=$T/src OUT=$T/out
 mkdir -p "$VIEW_SRC/panels" "$OUT"
 echo 'page' > "$VIEW_SRC/index.html"; echo 'core' > "$VIEW_SRC/app.js"; echo 'panel' > "$VIEW_SRC/panels/belt.js"
@@ -39,10 +41,15 @@ copy_view; alive
 was=$(view); rm "$VIEW_SRC/panels/belt.js"
 copy_view; alive
 [ "$(view)" = "\"$(sum)\"" ] && [ "$(view)" != "$was" ] || fail "copy_view_restamps_when_a_page_file_goes: $(cat "$OUT/alive.js")"
+# Bug caught: the installed copy stayed, served. panels/ now holds no source page file, so only the last list names it.
+[ ! -e "$OUT/panels/belt.js" ] && [ -s "$OUT/alive.js" ] || fail "copy_view_deletes_a_page_file_the_last_list_named: $(ls -AR "$OUT")"
 # Nothing changed: copy_view writes nothing, not even the checksum.
 before=$(stat -c '%i %Y' "$OUT/.view")
 copy_view
 [ "$(stat -c '%i %Y' "$OUT/.view")" = "$before" ] || fail "copy_view_unchanged_writes_nothing: .view was rewritten"
+# Bug caught: a source with no page file (a checkout being moved) read as "every page file is gone" and deleted the page.
+rm -rf "$VIEW_SRC"; mkdir "$VIEW_SRC"; copy_view || :  # its status is the checksum of no file, not what this checks
+[ -s "$OUT/index.html" ] && [ -s "$OUT/app.js" ] || fail "copy_view_with_no_source_page_deletes_nothing: $(ls -A "$OUT")"
 
 # Issue 2672: data.js is built only on a change, so the page counts the stream's age from alive.js's `stream`, the live
 # feed's stream-alive.json copied while the feed writes it. Bug caught: alive.js had no stream, so a quiet live feed

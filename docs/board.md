@@ -428,6 +428,8 @@ not count, as the new version reads it again as it loads. While you use the page
 field, or when you go to another browser tab. Click **Reload** to load the new version at once when nothing is lost.
 While a field has text that you typed, a button waits for you to confirm, or a request has no answer yet, **Reload**
 does not load the page, and the notice says that it loads when you finish.
+A new version also removes each page file that it no longer has, so an old page does not stay at its address. The
+Board's data stays.
 
 When a script file that the whole page needs does not load, the page shows "The page could not load all of its files."
 and a **Reload** button in place of the panels. Click **Reload** to try again. This holds for the files that

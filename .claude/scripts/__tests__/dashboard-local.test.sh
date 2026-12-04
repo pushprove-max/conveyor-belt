@@ -560,7 +560,7 @@ echo 'previous job' > "$PL"
 cp -R "$VIEW" "$MAIN/.claude/dashboard"
 cp "$SOURCE"/.claude/scripts/dashboard*.sh "$SOURCE"/.claude/scripts/dashboard_server*.py "$MAIN/.claude/scripts/"
 view_list() { (cd "$MAIN/.claude/dashboard" && find . -type f \( -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.svg' \) | sed 's|^\./||' | LC_ALL=C sort); }
-for f in scripts/dashboard.sh dashboard/index.html dashboard/app.css dashboard/app.js; do
+for f in scripts/dashboard.sh dashboard/index.html dashboard/ct-shell.css dashboard/parts/ct-shell.js; do
   mv "$MAIN/.claude/$f" "$T/held"
   rm -f "$T/launchctl-calls"
   ! inst > "$T/inst.log" 2>&1 || fail "--install must fail without $f"
@@ -612,6 +612,20 @@ CERT_DIR=$T/userhome/.claude/rulings/dashboard-tls
 CERT_SUM=$(cksum < "$CERT_DIR/cert.pem")
 inst > /dev/null || fail "--install failed the second time"
 [ "$(cksum < "$CERT_DIR/cert.pem")" = "$CERT_SUM" ] || fail "install_keeps_the_certificate: a second install replaced the certificate"
+# Bug caught: an upgrade kept the installed copy of each page file the source had lost, so the old Board stayed served.
+# The upgrade here is the swap (index.html becomes v2.html; app.css, app.js and account.html go), over three files an
+# earlier upgrade left behind, one in a folder no list names (its whole source folder went earlier). The runtime data
+# (data.js, alive.js, a file in cache/) stays.
+D=$MAIN/.claude/dashboard; cp -R "$D" "$T/view-before"; dk=$(cksum < "$OUT/data.js")
+for f in old-board.js panels/gone.js vendor/old/deep/gone.js alive.js cache/kept.js; do mkdir -p "$(dirname "$OUT/$f")"; echo old > "$OUT/$f"; done
+cp "$D/v2.html" "$D/index.html"; rm "$D/app.css" "$D/app.js" "$D/account.html"
+inst > "$T/inst.log" 2>&1 || fail "the upgrade to the swapped Board failed: $(cat "$T/inst.log")"
+for f in app.css app.js account.html old-board.js panels/gone.js vendor/old/deep/gone.js; do [ ! -e "$OUT/$f" ] || fail "the upgrade left $f, which the source no longer has"; done
+[ "$(cksum < "$OUT/data.js")" = "$dk" ] && [ -s "$OUT/alive.js" ] && [ -s "$OUT/cache/kept.js" ] || fail "the upgrade deleted runtime data: $(ls -AR "$OUT")"
+cmp -s "$D/index.html" "$OUT/index.html" || fail "the upgrade did not copy the new index.html"
+# The first install above (into a folder with no page files) passed the file check before the swap; this one, after it.
+inst CONVEYOR_DASHBOARD_DIR="$T/out-fresh" > "$T/inst.log" 2>&1 || fail "a fresh install after the swap failed: $(cat "$T/inst.log")"
+rm -rf "$D"; mv "$T/view-before" "$D"
 env HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Darwin CONVEYOR_MAIN="$MAIN" \
   bash "$DASH" --uninstall >/dev/null || fail "--uninstall failed"
 [ ! -e "$PL" ] || fail "uninstall must remove the plist"

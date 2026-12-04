@@ -684,11 +684,11 @@ bench() {
   jq -ce 'objects' "$RUN/bench" 2>/dev/null || { echo "dashboard: $host gave no benchmarks" >&2; return 1; }
 }
 # view_files --the page's files, relative to .claude/dashboard: the page, its core, its tab icon and one file per panel.
-view_files() { (cd "$VIEW_SRC" && find . -type f \( -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.svg' \) | sed 's|^\./||' | LC_ALL=C sort); }
-# copy_view -- copy each page file from the primary checkout into $OUT, skipping one that is already the same. Each
-# --loop cycle runs it too, so a landed page change is served without a reinstall. The checksum of the installed page
-# files, alive.js's `view`, is worked out here, when a file was copied or the list of files changed, into $OUT/.view
-# (the list in $OUT/.view-files): alive reads that, not every page file each 15 s.
+view_files() { (cd "$VIEW_SRC" && page_files .); }
+# copy_view -- copy each page file from the primary checkout into $OUT, skipping one that is already the same, then
+# delete each installed one the checkout no longer has (prune_view). Each --loop cycle runs it too, so a landed page
+# change is served without a reinstall. The checksum of the installed page files, alive.js's `view`, is worked out here,
+# when a file was copied or the list changed, into $OUT/.view (the list in $OUT/.view-files): alive reads that.
 copy_view() {
   local f list moved=''
   list=$(view_files)
@@ -698,7 +698,7 @@ copy_view() {
     { mkdir -p "$(dirname "$OUT/$f")" && cp "$VIEW_SRC/$f" "$OUT/$f.new.$$" && mv -f "$OUT/$f.new.$$" "$OUT/$f"; } 2>/dev/null \
       || { rm -f "$OUT/$f.new.$$"; echo "dashboard: could not copy $VIEW_SRC/$f into $OUT" >&2; return 1; }
     moved=1
-  done <<<"$list"
+  done <<<"$list"; prune_view "$list" || return 1
   [ -z "$moved" ] && [ -s "$OUT/.view" ] && [ "$list" = "$(cat "$OUT/.view-files" 2>/dev/null)" ] && return 0
   rm -f "$OUT/.view"  # a checksum that may be wrong is none, until the new one is in
   { printf '%s\n' "$list" > "$OUT/.view-files" \

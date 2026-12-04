@@ -25,11 +25,33 @@ pause() { # [<command> [args]]
 # The launchd label prefix of the Mac's job (host-services.sh's HS_PREFIX): --restart and --uninstall find the job by it.
 LABEL_PREFIX=com.conveyor.
 
+# page_files <folder> [find options] -- the page files (.html, .css, .js and .svg) in a folder, relative to the working
+# folder, sorted: view_files (the source's) and prune_view (the installed ones) read the same kinds.
+page_files() { find "$@" -type f \( -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.svg' \) | sed 's|^\./||' | LC_ALL=C sort; }
+# The Board's runtime files in $OUT's top folder with a page file's name (data.js, alive's alive.js): prune_view keeps them.
+VIEW_DATA=$'data.js\nalive.js'
+# prune_view <list> -- copy_view's sweep: delete each installed page file that <list> (view_files) does not name, also
+# one an earlier upgrade left, so no old page stays served. It reads $OUT's top folder, and each top folder that holds a
+# page file now or held one at the last copy ($OUT/.view-files) with all in it: a deeper folder an earlier upgrade
+# emptied in the source (vendor/three/addons/controls/) is in no list. The runtime data stays: VIEW_DATA and each other
+# top folder (cache/, plugin-bugs/, foremen/). An empty list (no source page) deletes nothing: the page keeps serving.
+prune_view() {
+  local list=$1 dirs gone d f
+  [ -n "$list" ] || return 0
+  dirs=$({ printf '%s\n' "$list"; cat "$OUT/.view-files" 2>/dev/null; } | sed -n 's|/.*$||p' | LC_ALL=C sort -u)
+  gone=$(cd "$OUT" && { page_files . -maxdepth 1; while IFS= read -r d; do [ ! -d "$d" ] || page_files "$d"; done <<<"$dirs"; } \
+    | LC_ALL=C sort -u | LC_ALL=C comm -23 - <(printf '%s\n' "$list" "$VIEW_DATA" | LC_ALL=C sort -u)) \
+    || { echo "dashboard: could not list the installed page files in $OUT" >&2; return 1; }
+  while IFS= read -r f; do
+    [ -z "$f" ] || rm -f "$OUT/$f" || { echo "dashboard: could not delete $OUT/$f, which the page no longer has" >&2; return 1; }
+  done <<<"$gone"
+}
+
 # The job runs BOARD's copy (the primary checkout's, or the release install's). Every file it points at is checked
-# before anything changes.
+# before anything changes: the page's files are the ones the Control Tower v2 page keeps after it takes index.html's place.
 install() {
   local script=$BOARD/scripts/$NAME.sh f
-  for f in "$script" "$VIEW_SRC/index.html" "$VIEW_SRC/app.css" "$VIEW_SRC/app.js"; do
+  for f in "$script" "$VIEW_SRC/index.html" "$VIEW_SRC/ct-shell.css" "$VIEW_SRC/parts/ct-shell.js"; do
     [ -s "$f" ] || { echo "dashboard: install needs $f, which is missing or empty" >&2; return 1; }
   done
   bash -n "$script" || { echo "dashboard: $script does not parse" >&2; return 1; }
