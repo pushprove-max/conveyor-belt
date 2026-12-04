@@ -32,6 +32,52 @@ t_fulandmoved() {
     || fail "card #7 (one P3 to file) with a commit to main at its issue create was not landed once, then filed once with its one follow-up never closed: steps $(st 'select(.issue == 7) | .step' | tr '\n' ' '); filed $(cat "$STUB/filed" 2>&1); closed $(cat "$STUB/closed" 2>&1)"
 }
 
+# Picks #7 and runs its card (rulecard), with $STUB/move-cmd run once at its first landing, in landextra(), the
+# last call before land() (after cardland() read the passed mark), as another card lands then: main moves after the
+# card's checks and tests, so that land() refuses it. The refusal, the fit onto main and the landing after it are
+# card()'s own order (cardland(), then the fit, then cardland() again, then landfile()), which no function makes alone.
+rulemoved() {
+  rulecard 7 'eval "$(declare -f landextra | sed "1s/^landextra/landextra0/")"
+    landextra() { [ -e "$STUB/moved" ] || { : > "$STUB/moved"; (cd "$R" && . "$STUB/move-cmd") >&2; }; landextra0 "$@"; }'
+  [ -e "$STUB/moved" ] || fail "main was not moved before #7's land(): $(tail -n 20 "$T/$CASE/run.out")"
+}
+# Card #7's review, land (a refusal: a landing is "landed"), landed and filed steps, in the record's order, each with a space after it.
+fuorder() { st 'select(.issue == 7 and (.step | IN("review", "land", "landed", "filed"))) | .step' | tr '\n' ' '; }
+
+# #2746 D1: land() refuses the card once as STALE, then it lands. Bug it catches: the land loop withdrew (unfile()) the
+# follow-up its card had filed on each refusal and filed it again at the next landing, so one finding's issue was
+# opened, closed and opened again. Card #7's one review is a NO-GO of one new P3, which it lands with; main gets
+# other.txt before its first land().
+t_fulandstale() {
+  judging "[$(issue 7 2026-01-01 P1)]" off
+  printf '%s\n' '[P3] a.txt:1 the name says count but holds a sum. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
+  echo 'echo two >> a.txt' > "$STUB/build"
+  echo 'echo other > other.txt && git add other.txt && git commit -qm "card 8 lands (#8)"' > "$STUB/move-cmd"
+  rulemoved
+  [ "$(st 'select(.issue == 7 and .step == "land" and .result == "refused") | .reason')" = stale ] && [ "$(fuorder)" = 'review land landed filed ' ] \
+    && [ "$(wc -l < "$STUB/filed")" -eq 1 ] && [ ! -e "$STUB/closed" ] && [ "$(st 'select(.step == "filed") | .followups | tojson')" = '[100101]' ] \
+    && git -C "$R" show main:a.txt | grep -qx two && git -C "$R" show main:other.txt | grep -qx other \
+    || fail "card #7 (one P3 to file), refused once as STALE, was not landed once, then filed once with its one follow-up never closed: steps $(st 'select(.issue == 7) | [.step, .result] | join(":")' | tr '\n' ' '); filed $(cat "$STUB/filed" 2>&1); closed $(cat "$STUB/closed" 2>&1)"
+}
+
+# #2746 D2: an ordered card goes past the card and lands before its first land(), which refuses it, so it is reviewed
+# again on main as it is now, and that review is a NO-GO of another finding. Bug it catches: the follow-up of the first
+# review stayed filed (it was withdrawn only on a refusal), or was filed and then withdrawn; only the last review's
+# finding is filed, after the landing, and no issue is closed. The move marks the claim passed as an ordered card's
+# claim marks it (claim, pylib/claim/state.py: passed, no fit) and commits other.txt to main.
+t_fulandreview() {
+  judging "[$(issue 7 2026-01-01 P1)]" off
+  printf '%s\n' '[P3] a.txt:1 the name says count but holds a sum. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
+  printf '%s\n' '[P3] a.txt:2 the total skips the last row. Proof: a.txt:2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
+  echo 'echo two >> a.txt' > "$STUB/build"
+  echo 'jq -c ". + {passed: true} | del(.fit)" "$wt.claim" > "$wt.claim.new" && mv -f "$wt.claim.new" "$wt.claim"
+    echo other > other.txt && git add other.txt && git commit -qm "card 8 lands (#8)"' > "$STUB/move-cmd"
+  rulemoved
+  [ "$(fuorder)" = 'review land review landed filed ' ] && [ "$(st 'select(.issue == 7 and .step == "land") | .result')" = refused ] && [ "$(wc -l < "$STUB/reviews")" -eq 2 ] \
+    && [ "$(wc -l < "$STUB/filed")" -eq 1 ] && grep -q 'the total skips the last row' "$STUB/filed" && ! grep -q 'holds a sum' "$STUB/filed" && [ ! -e "$STUB/closed" ] \
+    || fail "card #7, refused once and reviewed again with a NO-GO of another finding, did not file that finding alone, once, after it landed, with no issue closed: steps $(st 'select(.issue == 7) | [.step, .result] | join(":")' | tr '\n' ' '); reviews $(wc -l < "$STUB/reviews" 2>&1); filed $(cat "$STUB/filed" 2>&1); closed $(cat "$STUB/closed" 2>&1)"
+}
+
 # The card line <step> of card c0-<issue>, with <more json> added.
 fuline() { # <issue> <step> [more json]
   jq -cn --argjson n "$1" --arg s "$2" --argjson m "${3:-"{}"}" '{card: "c0-\($n)", issue: $n, step: $s, time: "2026-11-01T00:00:00Z",
