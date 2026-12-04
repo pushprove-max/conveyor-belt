@@ -32,7 +32,9 @@ devices, add an admin on the Board's account page. The new user sets their passw
 account page lists your trusted devices. Each device shows its name and its id, so two devices with
 the same name do not look the same. A device with no name shows only its id. The device you use now has the
 **This device** mark, so you do not revoke it by mistake. Text in backticks in a device name shows as code, as on the
-Board. The account page has the Board's head. Its tabs open the Board and show the same counts as the Board's tabs,
+Board. If another user logs in in a different tab, the account page and Account do not make a change for the user
+they still show. They show "another user is logged in now: open Account again". A change from a page that was open before an update of
+the Board shows "this page is out of date: reload it". The account page has the Board's head. Its tabs open the Board and show the same counts as the Board's tabs,
 and the page uses the density and theme that you set in Customize. The Board
 runs as a user service and prints the address to open. `conveyor.sh doctor` also names the address, or says that the
 Board is not running. When the project takes a new release, setup, `conveyor.sh install-service` and the engine's

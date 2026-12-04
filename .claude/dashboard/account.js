@@ -56,9 +56,13 @@
     const read = window.fetch(path).then(loggedOut).then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(new Error(t.trim() || `the server answered ${r.status}`)))));
     return Promise.all([read, shared()]).then(([d]) => d);
   }
+  // The account GET /me last gave, which each write names (the Board v2 dialog's rules.sentFor): the server refuses a
+  // write from this page, still showing one user, after another user logged in in another tab.
+  let shown = null;
   // A write; then(ok, text, data): the server's answer.
   function send(path, body) {
-    return window.fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(loggedOut)
+    const sent = window.CT_ACCOUNT.rules.sentFor(shown, body);
+    return window.fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sent) }).then(loggedOut)
       .then((r) => (/json/.test(r.headers.get('Content-Type') || '') ? r.json().then((d) => ({ ok: r.ok, data: d, text: '' })) : r.text().then((t) => ({ ok: r.ok, data: null, text: t.trim() }))))
       .catch(() => ({ ok: false, data: null, text: 'the server did not answer' }));
   }
@@ -287,6 +291,7 @@
   }
   function load() {
     get('me').then((u) => {
+      shown = u;
       drawMe(u);
       const panel = byId('panel-users');
       if (u.role !== 'admin') { for (const p of [panel, byId('panel-here')]) if (p) p.remove(); return; }

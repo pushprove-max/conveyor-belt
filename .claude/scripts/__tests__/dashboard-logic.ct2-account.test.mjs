@@ -54,3 +54,16 @@ test('unnamed: no label, an empty one or "device" in any case; any other label n
   for (const d of [{}, { label: null }, { label: '' }, { label: 'device' }, { label: 'Device' }]) assert.equal(R.unnamed(d), true, JSON.stringify(d));
   for (const d of [{ label: 'Chrome on Mac' }, { label: 'my device' }, { label: 7 }]) assert.equal(R.unnamed(d), false, JSON.stringify(d));
 });
+
+// Bug it catches: a write that does not name the user the page shows, so the server acts for whoever's cookie the
+// browser sends now (an admin who logged in in another tab) and the tab draws that user's secret for the shown one.
+test('sentFor: the body with as, the shown user\'s name and created; no account read, the body as it is', () => {
+  const body = { action: 'mfa-setup' };
+  assert.deepEqual(R.sentFor({ user: 'ann', role: 'member', created: '2026-11-01T10:00:00Z' }, body),
+    { action: 'mfa-setup', as: { user: 'ann', created: '2026-11-01T10:00:00Z' } });
+  assert.deepEqual(body, { action: 'mfa-setup' }, 'the body given is not changed');
+  assert.deepEqual(R.sentFor({ user: 'this device', role: 'admin', local: true }, { action: 'add', user: 'bo', role: 'member' }),
+    { action: 'add', user: 'bo', role: 'member', as: { user: 'this device', created: null } }, 'no created: null, as the server keeps it');
+  assert.deepEqual(R.sentFor({ user: 'ann', created: 7 }, body).as, { user: 'ann', created: null }, 'an odd created');
+  for (const odd of [null, undefined, 'ann', {}, { user: 7 }]) assert.deepEqual(R.sentFor(odd, body), body, JSON.stringify(odd));
+});

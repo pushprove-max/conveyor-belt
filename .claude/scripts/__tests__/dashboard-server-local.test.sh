@@ -135,19 +135,21 @@ check('this_device_wrong_origin_refused', r[0] == 403 and len(RAN) == 1, r)
 # D5: a member cannot change the setting; an admin's change is stored and read back, and takes effect on the next request.
 ana, mx = login('ana'), login('max')
 other = {'peer': '192.0.2.7', 'host': '192.0.2.1:%d' % PORT}
+# Each write names the user its page shows (as), as the Board sends it; this device's has no created.
+as_mx, as_here = {'user': 'max', 'created': ds.read_store()['users']['max']['created']}, {'user': 'this device', 'created': None}
 r = req('POST', '/users', cookie=ana, body={'action': 'no-login-here', 'on': False}, **other)
 check('member_cannot_change_the_setting', r[0] == 403 and ds.NO_LOGIN_HERE not in ds.read_store(), r)
 check('setting_takes_a_bool', req('POST', '/users', cookie=mx, body={'action': 'no-login-here', 'on': 'no'}, **other)[0] == 400)
-r = req('POST', '/users', cookie=mx, body={'action': 'no-login-here', 'on': False}, **other)
+r = req('POST', '/users', cookie=mx, body={'action': 'no-login-here', 'on': False, 'as': as_mx}, **other)
 check('admin_turns_it_off', r[0] == 200 and ds.read_store()[ds.NO_LOGIN_HERE] is False, r)
 check('setting_read_back', json.loads(req('GET', '/users', cookie=mx, **other)[2])['noLoginHere'] is False)
 to_login('off_this_device_logs_in', req('GET', '/'))
 check('off_this_device_gets_no_me', req('GET', '/me')[0] == 401)
 check('off_this_device_cannot_write', req('POST', '/control', body={'action': 'pause', 'args': [], 'repo': 'project'})[0] == 401 and len(RAN) == 1)
-r = req('POST', '/users', cookie=mx, body={'action': 'no-login-here', 'on': True}, **other)
+r = req('POST', '/users', cookie=mx, body={'action': 'no-login-here', 'on': True, 'as': as_mx}, **other)
 check('admin_turns_it_on', r[0] == 200 and ds.read_store()[ds.NO_LOGIN_HERE] is True and req('GET', '/')[0] == 200, r)
 # This device, an admin, turns it off itself: its next request is sent to the login.
-r = req('POST', '/users', body={'action': 'no-login-here', 'on': False})
+r = req('POST', '/users', body={'action': 'no-login-here', 'on': False, 'as': as_here})
 check('this_device_turns_it_off', r[0] == 200 and ds.read_store()[ds.NO_LOGIN_HERE] is False, r)
 to_login('this_device_sent_to_login_after', req('GET', '/'))
 audit = [json.loads(l) for l in open(ds.AUDIT)]

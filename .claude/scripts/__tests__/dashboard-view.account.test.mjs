@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { isDeepStrictEqual } from 'node:util';
 import { read } from './dashboard-view.helpers.mjs';
 
 const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom');
@@ -13,7 +14,9 @@ const json = (d, status = 200) => Promise.resolve({ ok: status < 400, status, he
 const LINE = 'Opening the Board on the machine it runs on needs no login. Other devices on the network always log in.';
 
 // page(me, users, layout, late) -- account.html with app.js (its shared time formatter) and account.js run on it; GET me and
-// users answer these, every POST is kept in w.posts and answered by w.answer (200 by default). layout: the Board's kept
+// users answer these, every POST is kept in w.posts and answered by w.answer (200 by default). A write names the user
+// the page shows (as, kept in w.as): it is kept with no as only when as is the user and created of the last GET me
+// answered, so each body check also fails on a write that names no user or another one. layout: the Board's kept
 // layout and settings (Customize) in this browser. w.navigations counts the page leaving (jsdom does not navigate).
 // A browser dialog (confirm()) throws: the page has none (issue 407).
 async function page(me, users, layout, late) {
@@ -23,11 +26,19 @@ async function page(me, users, layout, late) {
   if (layout) w.localStorage.setItem('conveyor-board-layout-2',JSON.stringify(layout));
   w.navigations = 0;
   virtualConsole.on('jsdomError', (e) => { if (/navigation/.test(e.message)) w.navigations += 1; else throw e; });
-  w.posts = [];
+  w.posts = []; w.as = []; w.shown = {};
   w.answer = () => json({ done: 'no-login-here' });
   w.fetch = (url, opt) => {
-    if (opt && opt.method === 'POST') { w.posts.push([url, JSON.parse(opt.body)]); return w.answer(); }
-    return url === 'me' ? me() : json(users());
+    if (opt && opt.method === 'POST') {
+      const { as, ...b } = JSON.parse(opt.body);
+      const named = isDeepStrictEqual(as, { user: w.shown.user, created: w.shown.created ?? null });
+      w.posts.push([url, named ? b : { ...b, as: as === undefined ? 'no as' : as }]); w.as.push(as);
+      return w.answer();
+    }
+    if (url !== 'me') return json(users());
+    const r = me();
+    Promise.resolve(r).then((x) => (x && x.ok && x.json ? x.json() : null)).then((d) => { if (d) w.shown = d; });
+    return r;
   };
   w.confirm = () => { throw new Error('no browser dialog'); };
   w.eval(read('app.js'));
@@ -124,6 +135,23 @@ test('A member sees neither the Users panel nor "No login on this device"', asyn
   const w = await page(() => json({ ...admin, user: 'ana', role: 'member' }), () => { throw new Error('a member never asks for /users'); });
   assert.equal(w.document.getElementById('panel-users'), null);
   assert.equal(w.document.getElementById('panel-here'), null);
+});
+
+// Bug it catches: the page still shows a member after an admin logged in in another tab; Turn on authenticator codes
+// went with the admin's cookie and no user named, so the server started the admin's setup and the page drew the
+// admin's secret for the member. The stub server acts as the real one: a write naming another user than its
+// login (max) is refused, one naming no user acts for the login.
+test('A member\'s page sends Turn on authenticator codes for the member: with an admin\'s cookie it is refused, no secret shows', async () => {
+  const w = await page(() => json({ ...admin, user: 'ana', role: 'member', created: '2026-11-01T10:00:00Z' }), () => { throw new Error('a member never asks for /users'); });
+  w.answer = () => (w.as.at(-1) && w.as.at(-1).user !== 'max'
+    ? Promise.resolve({ ok: false, status: 409, headers: { get: () => 'text/plain' }, text: () => Promise.resolve('another user is logged in now: open Account again') })
+    : json({ secret: 'JBSWY3DPEHPK3PXP' }));
+  Array.from(w.document.querySelectorAll('button')).find((b) => b.textContent === 'Turn on authenticator codes').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts, [['me', { action: 'mfa-setup' }]]);
+  assert.deepEqual(w.as, [{ user: 'ana', created: '2026-11-01T10:00:00Z' }], 'the write names the member shown');
+  assert.doesNotMatch(w.document.body.textContent, /JBSW/, 'the admin\'s secret is not drawn');
+  assert.match(w.document.body.textContent, /Authenticator codes not set up: another user is logged in now/);
 });
 
 // A new user's setup link, and a reset's, is the only copy: it is shown in a box of its own under that user, saying it

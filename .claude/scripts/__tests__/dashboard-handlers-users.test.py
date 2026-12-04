@@ -36,12 +36,13 @@ STAMP = re.compile(r'^[0-9-]{10}T[0-9:]{8}Z$')
 
 
 def ua(jar, action, user, key=None, value=None):
-    """POST /users {action, user[, key: value]} as the page sends it."""
-    return dh.post('/users', dict({'action': action, 'user': user}, **({key: value} if key else {})), jar)
+    """POST /users {action, user[, key: value]} as the page sends it, naming the user it shows (as)."""
+    return dh.post('/users', dict({'action': action, 'user': user, 'as': dh.as_of(jar)}, **({key: value} if key else {})), jar)
 
 
 def me(jar, body):
-    return dh.post('/me', body, jar)
+    """POST /me as the page sends it: as, the user it shows, unless body names one."""
+    return dh.post('/me', {'as': dh.as_of(jar), **body}, jar)
 
 
 def setup_with(link, password):
@@ -307,6 +308,38 @@ class Users(unittest.TestCase):
         b = run('bo', '/me', {'action': 'password', 'old': 'bo old password', 'new': 'bo new password'}, lambda st: ds.user_action(st, 'reset', 'bo'))
         self.assertEqual((b, 'hash' in dh.store()['users']['bo']), (401, False), 'user_action_rechecks_its_login_under_the_lock: reset mid-request')
 
+    def test_a_write_for_another_user_than_the_login_is_refused(self):
+        # Bug: a tab still showing a member's Account, after an admin logged in in another tab, sends Set up
+        # authenticator with the admin's cookie, and the server answers the admin's new secret, which the tab draws for
+        # the member. The page names the user it shows (as); the server refuses the write for any other login.
+        bo = self.member('bo', PW3, 'bo-phone')
+        as_bo = {'user': 'bo', 'created': dh.get('/me', bo).json()['created']}
+        as_max = {'user': 'max', 'created': dh.get('/me', self.adm).json()['created']}
+        n = len(dh.lines(AU))
+        r = me(self.adm, {'action': 'mfa-setup', 'as': as_bo})
+        self.assertEqual((r.status, b'secret' in r.body), (409, False), 'mfa-setup sent for bo with max\'s cookie: no secret')
+        self.assertNotIn('totpPending', dh.store()['users']['max'], 'no setup started for max')
+        self.assertEqual(me(self.adm, {'action': 'mfa-on', 'code': '123456', 'as': as_bo}).status, 409, 'mfa-on sent for bo')
+        r = dh.post('/users', {'action': 'add', 'user': 'cy', 'role': 'member', 'as': as_bo}, self.adm)
+        self.assertEqual((r.status, b'link' in r.body, 'cy' in dh.store()['users']), (409, False, False), 'a /users write sent for bo')
+        self.assertEqual(me(self.adm, {'action': 'mfa-setup', 'as': {**as_max, 'created': '2020-01-01T00:00:00Z'}}).status, 409,
+                         'a write sent for an earlier account of the same name')
+        self.assertEqual(audit_after(n), '', 'nothing refused is audited')
+        # Each shape of as other than {user: str, created: str or null} is refused.
+        for odd in ('max', None, [], {'user': 'max'}, {**as_max, 'role': 'admin'}, {'user': 'max', 'created': 1}, {'user': 1, 'created': None}):
+            self.assertEqual(me(self.adm, {'action': 'mfa-setup', 'as': odd}).status, 400, f'as: {odd!r}')
+        # A tab loaded before writes named their user sends no as: refused too, or it acts for the cookie's user (max)
+        # and the old member's tab draws max's secret.
+        r = dh.post('/me', {'action': 'mfa-setup'}, self.adm)
+        self.assertEqual((r.status, b'secret' in r.body, b'reload' in r.body), (400, False, True), 'mfa-setup with no as from an old tab')
+        r = dh.post('/users', {'action': 'add', 'user': 'cy', 'role': 'member'}, self.adm)
+        self.assertEqual((r.status, b'link' in r.body, 'cy' in dh.store()['users']), (400, False, False), 'a /users write with no as')
+        self.assertNotIn('totpPending', dh.store()['users']['max'], 'no odd or missing as starts a setup')
+        # The shown user's own write still acts.
+        r = me(self.adm, {'action': 'mfa-setup', 'as': as_max})
+        self.assertEqual((r.status, b'secret' in r.body), (200, True), 'mfa-setup sent for max with max\'s cookie')
+        self.assertEqual(dh.post('/users', {'action': 'add', 'user': 'cy', 'role': 'member', 'as': as_max}, self.adm).status, 200)
+
     def test_board_action_rechecks_its_login_after_the_body(self):
         # A Board action whose user is removed while its body is on its way runs nothing: no control reaches the host,
         # no answer reaches decision.sh. Bug: the login was checked only before the body was read.
@@ -472,7 +505,7 @@ class Mfa(unittest.TestCase):
         # A code that is not ASCII is a wrong code too (compare_digest raised on it); a lone surrogate is valid JSON
         # that no str.encode() takes: each refused as a wrong code, not a crash of the request.
         for c, case in ((bad, 'mfa_on_needs_one_valid_code'), ('é', 'mfa_on_refuses_a_non_ascii_code'), ('\ud800', 'mfa_on_refuses_a_lone_surrogate_code')):
-            r = dh.post('/me', f'{{"action":"mfa-on","code":{json.dumps(c)}}}', mia)
+            r = dh.post('/me', f'{{"action":"mfa-on","code":{json.dumps(c)},"as":{json.dumps(dh.as_of(mia))}}}', mia)
             self.assertEqual((r.status, dh.store()['users']['mia']['mfa']), (403, False), f'{case}: {r!r}')
         r = me(mia, {'action': 'mfa-on', 'code': code(s0)})
         recovery = r.json()['recovery']

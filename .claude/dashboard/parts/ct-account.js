@@ -37,7 +37,13 @@
   }
   // A device given no label (the server then labels it "device"). account.js reads it here too.
   const unnamed = (d) => !d.label || String(d.label).toLowerCase() === 'device';
-  const rules = { nameOk, tabsOf, tabOf, guardOf, unnamed };
+  // A write's body (POST /me, POST /users) with as: the user the page shows, GET /me's user and created. The server
+  // refuses it when another user is logged in now (a log out and a new login in another tab sends that login's
+  // cookie), so no answer for that user (a setup's secret, recovery codes, a setup link) is shown under this one.
+  // account.js sends it too. With no account read, the body as it is.
+  const sentFor = (me, body) => (me && typeof me === 'object' && typeof me.user === 'string'
+    ? { ...body, as: { user: me.user, created: typeof me.created === 'string' ? me.created : null } } : body);
+  const rules = { nameOk, tabsOf, tabOf, guardOf, unnamed, sentFor };
   window.CT_ACCOUNT = { rules };
   const DA = window.DASH_APP;
   if (!DA || typeof document === 'undefined') return;
@@ -95,9 +101,9 @@
     return window.fetch(path).then(app.goLogin)
       .then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(new Error(t.trim() || `the server answered ${r.status}`)))));
   }
-  // A write: {ok, data, text}, the server's answer.
+  // A write: {ok, data, text}, the server's answer. A write to the account names the user shown (rules.sentFor).
   function send(path, body) {
-    return app.post(path, body)
+    return app.post(path, path === 'logout' ? body : sentFor(st.me, body))
       .then((r) => (/json/.test(r.headers.get('Content-Type') || '') ? r.json().then((d) => ({ ok: r.ok, data: d, text: '' })) : r.text().then((t) => ({ ok: r.ok, data: null, text: t.trim() }))))
       .catch(() => ({ ok: false, data: null, text: 'the server did not answer' }));
   }
@@ -120,7 +126,8 @@
       .then(() => { if (now()) draw(); });
   }
   // A write's answer for the user it was sent for: false once a read gives another user (a log out and another login
-  // while it was on its way), so a late answer puts no secret, recovery code or setup link before the next user.
+  // while it was on its way), so a late answer puts no secret, recovery code or setup link before the next user. A write
+  // sent from a tab that still shows the last user, with the new login's cookie, the server refuses (rules.sentFor).
   function sentAs() {
     const who = whoOf(st.me);
     return () => who === whoOf(st.me);

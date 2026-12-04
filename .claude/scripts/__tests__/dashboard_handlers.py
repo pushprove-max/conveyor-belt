@@ -173,6 +173,14 @@ def post(path, body, jar=None, origin=U, ctype=J, save=None, host=H):
     return call('POST', path, body, page(origin, ctype, host), jar, save)
 
 
+def as_of(jar):
+    """The user a page logged in by jar names in a POST /me or /users (as: GET /me's user and created); with no login
+    read (an ended one), the empty user, which the login check refuses first."""
+    r = get('/me', jar)
+    d = r.json() if r.status == 200 else {}
+    return {'user': d.get('user', ''), 'created': d.get('created')}
+
+
 def login(jar=None, trust=False, label='x', password=PW, user='max', send=None):
     """POST /login as the login page sends it; the cookies go into jar (a new Jar when None). Returns (reply, jar)."""
     jar = Jar() if jar is None else jar

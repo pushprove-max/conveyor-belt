@@ -261,6 +261,22 @@ def need(store, name):
     return u
 
 
+def sent_for(store, name, body):
+    """A write's as: {user, created}, the user the page showed when it sent it (GET /me's user and created), refused
+    when it is not the logged-in user (name): a tab that still shows one user sends another login's cookie after a log
+    out and a new login in another tab, and the answer (a setup's secret, recovery codes, a setup link) is not the
+    shown user's. A write with no as is refused (400): a page loaded before writes named their user sends none, and
+    acting on it for the cookie's user is the same leak. The command line changes users with user_action, not here."""
+    if 'as' not in body:
+        raise Refused('this page is out of date: reload it', 400)
+    sent = body['as']
+    if not isinstance(sent, dict) or set(sent) != {'user', 'created'} or not isinstance(sent['user'], str) \
+            or not (sent['created'] is None or isinstance(sent['created'], str)):
+        raise Refused('as is {user, created}: the user the page shows', 400)
+    if sent != {'user': name, 'created': users_of(store).get(name, {}).get('created')}:
+        raise Refused('another user is logged in now: open Account again')
+
+
 def live_setups(store, name=None):
     """The setup links left in store, as a new dict: none of the user's (name), none expired. store is not changed, so
     read_store's shared one can be read."""

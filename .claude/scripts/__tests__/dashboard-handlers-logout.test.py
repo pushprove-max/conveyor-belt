@@ -46,7 +46,7 @@ class Logout(unittest.TestCase):
         # Bug caught: a copied pp_session that a password change already ended still removes the owner's trusted device.
         jar = dh.login(trust=True, label='phone')[1]
         stolen = jar.only('pp_session')
-        r = dh.post('/me', {'action': 'password', 'old': dh.PW, 'new': 'another long passphrase'}, jar)
+        r = dh.post('/me', {'action': 'password', 'old': dh.PW, 'new': 'another long passphrase', 'as': dh.as_of(jar)}, jar)
         self.assertEqual(r.status, 200, f'the password change answered {r!r}')
         self.assertEqual(self.me(stolen), 401, 'the password change did not end the copied session')
         self.assertEqual(dh.post('/logout', {}, stolen).status, 200)

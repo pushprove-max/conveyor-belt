@@ -5,6 +5,7 @@
 // snaps back, the user name check and Log out. Its rules with no page: dashboard-logic.ct2-account.test.mjs. Shared
 // setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 import { deliver, full, cases } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
@@ -16,15 +17,23 @@ const ME = { user: 'max', role: 'admin', created: '2026-11-01T10:00:00Z', lastLo
 const user = (name, role, more = {}) => ({ user: name, role, created: '2026-11-01T10:00:00Z', lastLogin: null, mfa: false, password: true, devices: [], ...more });
 
 // v2.html with the dialog opened from the strip's Account button. GET me and GET users answer w.me and w.users (the
-// test changes them for the next read; w.reads lists the reads); each POST to me, users or logout is kept in w.sent and
-// answered by w.answer(url, body), {done: action} by default.
+// test changes them for the next read; w.reads lists the reads); each POST to me, users or logout is kept in w.sent
+// and answered by w.answer(url, body), {done: action} by default. A write to me or users names the user the page shows
+// (as, kept in w.as): it is kept with no as only when as is the user and created of the last GET me answered, so each
+// body check also fails on a write that names no user or another one.
 async function page(me, users = null) {
   const w = v2({ tab: 'overview' });
   deliver(w, full());
-  Object.assign(w, { me, users, reads: [], sent: [], answer: (url, b) => json({ done: b.action }) });
+  Object.assign(w, { me, users, reads: [], sent: [], as: [], shown: {}, answer: (url, b) => json({ done: b.action }) });
   const base = w.fetch;
   w.fetch = (url, opt) => {
-    if (opt && opt.method === 'POST' && ['me', 'users', 'logout'].includes(url)) { const b = JSON.parse(opt.body); w.sent.push([url, b]); return Promise.resolve(w.answer(url, b)); }
+    if (opt && opt.method === 'POST' && ['me', 'users', 'logout'].includes(url)) {
+      const { as, ...b } = JSON.parse(opt.body);
+      const named = url === 'logout' ? as === undefined : isDeepStrictEqual(as, { user: w.shown.user, created: w.shown.created ?? null });
+      w.sent.push([url, named ? b : { ...b, as: as === undefined ? 'no as' : as }]); w.as.push(as);
+      return Promise.resolve(w.answer(url, b));
+    }
+    if (url === 'me') w.shown = w.me;
     if (url === 'me' || url === 'users') { w.reads.push(url); return Promise.resolve(json(url === 'me' ? w.me : w.users)); }
     return base(url, opt);
   };
@@ -240,6 +249,23 @@ test('a member: Your account alone, no read of /users', async () => {
   assert.deepEqual(w.reads, ['me'], '/users is never asked');
   assert.match($(w, '#account-body .acc-facts').textContent, /^Userann.*RoleMember/);
   assert.equal($(w, '#account-body [data-user]'), null);
+});
+
+// Bug it catches: a tab still showing a member's Account after an admin logged in in another tab sent Set up
+// authenticator with the admin's cookie and no user named, so the server answered the admin's new secret and the
+// dialog drew it for the member, with no late answer and no reopen. The stub server acts as the real one: a write
+// naming another user than its login (max) is refused, one naming no user acts for the login.
+test('a member\'s tab sends Set up authenticator for the member: with an admin\'s cookie it is refused, no secret shows', async () => {
+  const w = await page({ ...ME, user: 'ann', role: 'member' });
+  w.answer = () => (w.as.at(-1) && w.as.at(-1).user !== 'max'
+    ? { ok: false, status: 409, headers: { get: () => 'text/plain' }, text: () => Promise.resolve('another user is logged in now: open Account again') }
+    : json({ secret: 'JBSWY3DPEHPK3PXP' }));
+  named($(w, '#account-body'), 'Set up authenticator').click();
+  await turn();
+  assert.deepEqual(w.sent, [['me', { action: 'mfa-setup' }]]);
+  assert.deepEqual(w.as, [{ user: 'ann', created: ME.created }], 'the write names the member shown');
+  assert.equal($(w, '#account-body .acc-wiz'), null, 'the admin\'s secret is not drawn');
+  assert.doesNotMatch($(w, '#account-body').textContent, /JBSW/);
 });
 
 // Bug it catches: "this device" (no login, on the machine the Board runs on) shown a password form and devices it does
