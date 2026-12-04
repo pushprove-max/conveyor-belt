@@ -262,7 +262,7 @@ the note under **Pause all projects** say what the button does, at each width.
     for its issue to close is not counted. The head of **Queue (builds next)** shows a chip such as "4 follow-ups, 1
     held". It counts the queued follow-up cards with no GitHub issue and the follow-up issues in Queue, and says how
     many of the cards are held. A follow-up card that a rule skips, or that waits on an open issue, is not counted,
-    also when it is held. Under Queue, two groups list the queued follow-up cards with no GitHub issue
+    also when it is held. Under Queue, two groups list the queued cards with no GitHub issue
     ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Under the line of open issues, a
     second line adds up the follow-up cards: "6 follow-up cards", then "2 on the belt", "2 queued" (the cards with
     no GitHub issue to build next), "1 held" (those cards that are held) and, when there are any, "1 follow-up issues
@@ -1553,10 +1553,10 @@ Overview. Each one shows its kind, for example "Review follow-up of #12", and it
 - **Skipped** shows each card that a rule skips, with the rule.
 - The Held column of **Held and queued issues** shows the held cards in the group **Held cards with no GitHub
   issue**.
-- Under its issues, the Queue column of **Held and queued issues** shows the review follow-up cards in two open
-  groups: **Follow-up cards to build next (N)**, the cards that are not held and can start, and **Held follow-up
-  cards (N)**, the held ones. A third open group, **Cards with no GitHub issue to build next (N)**, shows the other
-  cards with no GitHub issue that are not held and can start, such as a part of a split issue. A card that a rule
+- Under its issues, the Queue column of **Held and queued issues** shows the cards with no GitHub issue in two open
+  groups: **Cards with no GitHub issue to build next (N)**, the cards that are not held and can start (the review
+  follow-ups and the other cards, such as a part of a split issue, in one list), and **Held follow-up cards (N)**, the
+  held review follow-ups. A card that a rule
   skips, or that waits on an open issue, is in none of these groups, also when it is held. Each group is a numbered list in the order that Conveyor picks the cards: a card that you pinned
   comes first. The Board's filter applies to these rows too, and the count shows "N of M" when the filter hides some.
   A group with no card does not show. When Queue has no issue but a card to build next, it does not show "Nothing

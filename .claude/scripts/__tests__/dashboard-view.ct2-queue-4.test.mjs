@@ -64,8 +64,8 @@ test('follow-ups: the belt and Queue heads count them, Queue lists the queued on
   assert.deepEqual(chipsIn(head), ['4 follow-ups, 1 held'], `the Queue head, for the cards ${JSON.stringify(d.panels.board.data.cards.map((c) => c.card))} and #20`);
   assert.ok(head.querySelector('.chip-info svg.ico'), 'the Queue chip has its icon');
   const gs = groups(w);
-  assert.deepEqual(gs.map((g) => [g.querySelector('summary').textContent, g.open]), [['Follow-up cards to build next (2)', true], ['Held follow-up cards (1)', true], ['Cards with no GitHub issue to build next (1)', true]]);
-  assert.deepEqual(gs.map((g) => Array.from(g.querySelectorAll(':scope > ol.rows.numbered > li'), (li) => li.dataset.card)), [['c9-y', 'c9-x'], ['c9-z'], ['c9-t']], 'the pinned card first, then record order; the test fix c9-t in a group of its own');
+  assert.deepEqual(gs.map((g) => [g.querySelector('summary').textContent, g.open]), [['Cards with no GitHub issue to build next (3)', true], ['Held follow-up cards (1)', true]]);
+  assert.deepEqual(gs.map((g) => Array.from(g.querySelectorAll(':scope > ol.rows.numbered > li'), (li) => li.dataset.card)), [['c9-y', 'c9-x', 'c9-t'], ['c9-z']], 'the pinned card first, then record order, the test fix c9-t among them');
   const lines = splits(w);
   assert.equal(lines.length, 2, 'the line of open issues, then the line of follow-ups');
   assert.deepEqual(Array.from(lines[1].children, (s) => s.textContent), ['6 follow-up cards', '2 on the belt', '2 queued', '1 held', '1 follow-up issues queued']);
@@ -92,7 +92,7 @@ test('follow-ups: a queued card draws its finding as a level chip, its words and
   held.open = false;
   held.dispatchEvent(new w.Event('toggle'));
   next(w, snapshot(T0 + 15000));
-  assert.deepEqual(groups(w).map((g) => [g.dataset.group, g.open]), [['followups-next', true], ['followups-held', false], ['cards-next', true]], 'the held group, closed, after a refresh');
+  assert.deepEqual(groups(w).map((g) => [g.dataset.group, g.open]), [['cards-next', true], ['followups-held', false]], 'the held group, closed, after a refresh');
 });
 
 // Bug it catches (E3): Unpin in Queue redraws the Board from its answer, not from a snapshot, and the reordered group
@@ -104,8 +104,9 @@ test('follow-ups: after Unpin in Queue, the reordered group still draws each tit
   act(panel(w, 'board').querySelector('.board-pin[data-card="c9-y"]'), 'unpin').click();
   await settle(); await settle();
   const [soon] = groups(w);
-  assert.deepEqual(Array.from(soon.querySelectorAll('li'), (li) => li.dataset.card), ['c9-x', 'c9-y'], 'record order once the pin is gone');
-  soon.querySelectorAll('.board-title').forEach((t) => {
+  assert.deepEqual(Array.from(soon.querySelectorAll('li'), (li) => li.dataset.card), ['c9-x', 'c9-y', 'c9-t'], 'record order once the pin is gone');
+  // The follow-ups' titles: the test fix c9-t's title, "A test fix", has no level to draw.
+  soon.querySelectorAll('li:not([data-card="c9-t"]) .board-title').forEach((t) => {
     assert.ok(t.firstElementChild.matches('.chip'), `a level chip first after the Unpin of c9-y, in ${t.outerHTML}`);
     assert.doesNotMatch(t.textContent, /\[P\d\]/, `no level mark after the Unpin of c9-y, in ${t.outerHTML}`);
   });
@@ -120,7 +121,7 @@ test('follow-ups: the Board filter hides the follow-up rows it does not keep', (
   text.value = 'pinned'; text.dispatchEvent(new w.Event('input'));
   const gs = groups(w);
   assert.deepEqual(gs.map((g) => [g.querySelector('summary').textContent, Array.from(g.querySelectorAll('li'), (li) => li.dataset.card)]),
-    [['Follow-up cards to build next (1 of 2)', ['c9-y']]], 'the filter "pinned" keeps c9-y alone; the held group, with none kept, is not drawn');
+    [['Cards with no GitHub issue to build next (1 of 3)', ['c9-y']]], 'the filter "pinned" keeps c9-y alone; the held group, with none kept, is not drawn');
   assert.deepEqual(chipsIn(column(w, 'queue').querySelector('.board-head')), ['4 follow-ups, 1 held'], 'the Queue head counts every follow-up still, with the filter "pinned"');
 });
 
@@ -128,14 +129,14 @@ test('follow-ups: the Board filter hides the follow-up rows it does not keep', (
 test('follow-ups: with no issue queued, Queue does not say "Nothing queued" over a follow-up card to build next', () => {
   // No pin: a pinned card's row takes the place of the empty line (withPins).
   const w = heldQueued(), d = snapshot();
-  // No test fix c9-t: its cards-next group also hides the empty line, so a Queue that ignores followups-next passed.
+  // No test fix c9-t: its row in cards-next also hides the empty line, so a Queue that ignores the follow-ups passed.
   d.panels.board.data.cards = d.panels.board.data.cards.filter((x) => x.cardKind !== 'test');
   d.panels.board.data.queue = [];
   d.panels.board.data.control.order = [];
   deliver(w, d);
   const col = column(w, 'queue');
   assert.equal(col.querySelector('.board-queue-empty'), null, `no empty line, with the queue [] and ${col.querySelector('.board-followups').textContent}`);
-  assert.equal(groups(w)[0].dataset.group, 'followups-next', 'the cards to build next are listed');
+  assert.equal(groups(w)[0].dataset.group, 'cards-next', 'the cards to build next are listed');
   // With no follow-up card to build next either, the line shows.
   const e = snapshot(T0 + 15000);
   e.panels.board.data.queue = [];
@@ -163,7 +164,7 @@ const filterHides = (group, held) => test(`follow-ups: with no issue queued and 
   assert.equal(col.querySelector('.board-queue-empty'), null, `no "Nothing queued", with the filter "nomatchanywhere" and the queue []: ${col.textContent}`);
   assert.match(col.querySelector('.board-unmatched').textContent, /^Nothing queued matches the filter/, 'the line of a filter that hides what Queue lists');
 });
-filterHides('followups-next', false);
+filterHides('cards-next', false);
 filterHides('followups-held', true);
 
 // Bug it catches: a follow-up chip, group or line drawn (as "0 follow-ups") for a snapshot with no follow-up card.
@@ -227,8 +228,8 @@ test('cards with no issue: Queue lists the ready ones of any kind with Start now
   deliver(w, d);
   const queue = column(w, 'queue'), g = queue.querySelector('details.queue-group[data-group="cards-next"]');
   assert.ok(g, `a group of the ready cards with no issue in Queue, for the cards ${JSON.stringify(b.cards.map((x) => [x.card, x.cardKind, x.held, x.waitsFor]))}`);
-  assert.equal(g.querySelector('summary').textContent, 'Cards with no GitHub issue to build next (2)');
-  assert.deepEqual(Array.from(g.querySelectorAll(':scope > ol.rows.numbered > li'), (li) => li.dataset.card), ['c9-s1', 'c9-t'], 'the pinned slice first, then record order');
+  assert.equal(g.querySelector('summary').textContent, 'Cards with no GitHub issue to build next (4)');
+  assert.deepEqual(Array.from(g.querySelectorAll(':scope > ol.rows.numbered > li'), (li) => li.dataset.card), ['c9-s1', 'c9-x', 'c9-y', 'c9-t'], 'the pinned slice first, then record order');
   const li = g.querySelector('li[data-card="c9-s1"]');
   assert.deepEqual([li.querySelector('.row-meta .issue').textContent, chipsIn(li.querySelector('.row-meta'))], ['Split part of #30', []], 'its kind, and no Follow-up chip');
   assert.ok(column(w, 'held').querySelector('li[data-card="c9-s3"]') && !queue.querySelector('li[data-card="c9-s3"]'), 'the held slice c9-s3 in Held only');
@@ -246,6 +247,8 @@ test('cards with no issue: Queue lists the ready ones of any kind with Start now
 // action's card (cardKind test) or a Foreman order (cardKind issue), made with Skip GitHub issues on, was in no list
 // until it started. Each is listed with its kind as the snapshot names it (cards.py: "Tests page", the label "Foreman
 // order"), in pick order (the pinned Foreman order first); a held Tests page card is under Held, not in Queue.
+// Bug it catches too: Queue drew the review follow-ups in a group of their own above the other cards, so the unpinned
+// follow-ups c9-x and c9-y showed before the pinned Foreman order c9-fo that pick takes first.
 test('cards with no issue: Queue lists a Tests page card and a Foreman order with their kinds, and Held a held Tests page card', () => {
   const w = heldQueued(), d = snapshot(), b = d.panels.board.data;
   const card = (id, title, kind, cardKind, over = {}) => fu(id, title, { kind, cardKind, priority: 'P3', ...over });
@@ -255,7 +258,7 @@ test('cards with no issue: Queue lists a Tests page card and a Foreman order wit
   deliver(w, d);
   const queue = column(w, 'queue'), g = queue.querySelector('details.queue-group[data-group="cards-next"]');
   const kinds = g ? Array.from(g.querySelectorAll(':scope > ol.rows.numbered > li'), (li) => [li.dataset.card, li.querySelector('.row-meta .issue').textContent]) : null;
-  assert.deepEqual(kinds, [['c9-fo', 'Foreman order'], ['c9-t', 'Test fix'], ['c9-tp', 'Tests page']],
+  assert.deepEqual(kinds, [['c9-fo', 'Foreman order'], ['c9-x', 'Review follow-up of #17'], ['c9-y', 'Review follow-up of #17'], ['c9-t', 'Test fix'], ['c9-tp', 'Tests page']],
     `the cards to build next, pinned c9-fo first, for the cards ${JSON.stringify(b.cards.map((x) => [x.card, x.cardKind, x.held]))}`);
   const held = column(w, 'held').querySelector('li[data-card="c9-th"]');
   assert.equal(held && held.querySelector('.issue').textContent, 'Tests page', 'the held Tests page card c9-th is under Held, with its kind');

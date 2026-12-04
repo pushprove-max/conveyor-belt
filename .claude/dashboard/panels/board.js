@@ -683,7 +683,7 @@
         // The Queue, the one column but Held.
         const list = col.querySelector('.board-cards');
         // "Nothing queued", but not over a card with no GitHub issue to build next (soon); filtered, "no match" when no group shows.
-        const fg = followGroups(fu), soon = fg.some((g) => g.dataset.group === 'followups-next' || g.dataset.group === 'cards-next'), listed = (raw[k] || []).length + fu.next.length + fu.held.length + fu.cards.length;
+        const fg = followGroups(fu), soon = fg.some((g) => g.dataset.group === 'cards-next'), listed = (raw[k] || []).length + fu.next.length + fu.held.length + fu.cards.length;
         const none = () => (filtering() && listed ? (fg.length ? null : unmatched('li', UNMATCHED[k])) : soon ? null : queueEmpty(raw.held));
         more = cx(PART).more(k, got || [], (xs) => { rows(list, withPins(xs, xs.length || got === null ? xs.map((x) => card(k, x)) : [none()].filter(Boolean))); lock(list); }, PAGE, old);
         rows(col.querySelector(':scope > .board-followups'), fg); one(col.querySelector('.board-head'), col.querySelector('.board-head > .chip'), queueChip(fu));

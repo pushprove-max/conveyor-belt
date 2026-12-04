@@ -33,7 +33,7 @@ const rowsOf = (w, group) => Array.from(column(w, 'queue').querySelectorAll(`det
 test('lane busy: each queued follow-up row says it waits for Card 1 to Card 4, and no row does when the list is empty', () => {
   const w = heldQueued();
   deliver(w, snapshot(LIVE));
-  const soon = rowsOf(w, 'followups-next');
+  const soon = rowsOf(w, 'cards-next');
   assert.deepEqual(soon.map((li) => [li.dataset.card, chips(li).includes('Waits for Card 1 to Card 4')]), FIVE.map((c) => [c, true]),
     `each of the 5 queued follow-ups is tagged, for laneBusy ${JSON.stringify(LIVE)}`);
   assert.deepEqual(waitTags(w).map(([k]) => k), FIVE, 'no tag on the held follow-up c1-h nor on the queued issues #20 to #22 (kind issue)');
