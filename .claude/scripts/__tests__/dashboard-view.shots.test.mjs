@@ -32,3 +32,18 @@ test('Needs you: a waiting card shows its screenshots above Approve, and none ke
   next(w, data(B));
   assert.equal(row(w).querySelector('.yes-shots'), null, 'a screenshot of another patch goes from the kept row');
 });
+
+// Bug: the approval loaded only each screenshot's file, never its beforeFile, so the owner saw the change with no
+// Before image, and nothing said which main a Before image shows (baseCommit: an earlier main than now).
+test('Needs you: a screenshot with a Before one shows both, the Before first, and names the base commit', () => {
+  const w = boot(), BEFORE = `${'d'.repeat(40)}.png`, d = data(A);
+  Object.assign(d.panels.needs.data.cards.waiting[0].shots, { baseCommit: B, shots: [{ file: PNG, caption: 'pay/button.png', beforeFile: BEFORE }] });
+  deliver(w, d);
+  const imgs = [...row(w).querySelectorAll('.yes-shots li.shot img')];
+  assert.deepEqual(imgs.map((i) => [i.getAttribute('src'), i.alt]), [
+    [`shot?repo=sample&card=c1-12&file=${BEFORE}`, 'Before: pay/button.png'],
+    [`shot?repo=sample&card=c1-12&file=${PNG}`, 'After: pay/button.png'],
+  ], 'the Before image of the base commit, then the After one, in one item');
+  const code = row(w).querySelector('.yes-shots p.row-meta code');
+  assert.equal(code && code.textContent, B.slice(0, 12), 'the base commit the Before images show, as a code span');
+});

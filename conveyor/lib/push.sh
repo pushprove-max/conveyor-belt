@@ -904,17 +904,18 @@ pushended() {
 # check removes as it ends: a card shut during the check (`conveyor.sh shut`) is killed before that. block() removes it
 # too where it keeps the worktree.
 # It also removes the temporary checkout of the Before screenshots (<worktree>.shotbase, beforeshots()) and its mark.
-mutclear() { git worktree remove --force "$1.mut" 2>/dev/null; git -C "$MAIN" worktree remove --force "$1.shotbase" 2>/dev/null; rm -rf "$1.mut" "$1".mut.* "$1.shotbase" "$1.shotbase.by"; git worktree prune 2>/dev/null; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
+mutclear() { git worktree remove --force "$1.mut" 2>/dev/null; git -C "$MAIN" worktree remove --force --force "$1.shotbase" 2>/dev/null; rm -rf "$1.mut" "$1".mut.* "$1.shotbase" "$1.shotbase.by"; git worktree prune 2>/dev/null; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
 # The temporary checkouts of the Before screenshots (beforeshots()) whose capture no longer runs, at the loop's start
 # and at each look (revive(), lib/run.sh): a block killed during the capture (the service stopped) leaves one, and no
 # step of its card, already blocked, takes it away. Each names its capture's process (pid, start) in <checkout>.by,
-# written before the checkout is made and removed after it goes: one whose process runs is left.
+# written before the checkout is made and removed after it goes: one whose process runs is left. A capture killed
+# during `git worktree add` leaves git's lock on the checkout, and a single --force (and prune) leaves a locked one: two take it.
 shotbasesweep() {
   local f p t n=0
   for f in "$CARDS"/*.shotbase "$CARDS"/*.shotbase.by; do
     f=${f%.by}; [ -e "$f" ] || [ -e "$f.by" ] || continue
     ! { read -r p t < "$f.by" && p_alive "$p" "$t"; } 2>/dev/null || continue
-    git -C "$MAIN" worktree remove --force "$f" 2>/dev/null; rm -rf "$f" "$f.by"; n=1
+    git -C "$MAIN" worktree remove --force --force "$f" 2>/dev/null; rm -rf "$f" "$f.by"; n=1
   done
   [ "$n" = 0 ] || git -C "$MAIN" worktree prune 2>/dev/null; return 0
 }
@@ -997,12 +998,12 @@ shotfind() { find "$1" -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.
 # loses that card's Before screenshots first: they show that card's base. The checkout goes on every path; a block
 # killed during the capture leaves it, with its mark <checkout>.by (this shell's pid and start), to shotbasesweep().
 beforeshots() { # <worktree> <kept folder> <card>
-  local j=$2/shots/shots.json b w=$1.shotbase t=${SHOTS_CMD_TIMEOUT:-120} o x=0 err='' wt='' s='' f c h list=() old me
+  local j=$2/shots/shots.json b w=$1.shotbase t=${SHOTS_CMD_TIMEOUT:-120} o x=0 err='' wt='' s='' f c h list=() me
   local -A got=()
   shotsetting && [ -n "$SHOTCMD" ] && [ -r "$j" ] || return 0
   [[ $t =~ ^[0-9]+(\.[0-9]+)?$ ]] && [[ $t =~ [1-9] ]] || t=120
   b=$(cat "$2/$3.base" 2>/dev/null)
-  git -C "$MAIN" worktree remove --force "$w" 2>/dev/null; rm -rf "$w"
+  git -C "$MAIN" worktree remove --force --force "$w" 2>/dev/null; rm -rf "$w"
   # The mark is whole before the checkout is made: shotbasesweep() never reads half of one, and so never takes a checkout in use.
   # With no mark, no checkout is made: the sweep would take it.
   me=$BASHPID
@@ -1028,11 +1029,8 @@ beforeshots() { # <worktree> <kept folder> <card>
     list+=("$h")
   done < <(jq -j '.shots[] | "\(.caption)\u0000"' "$j")
   git -C "$MAIN" worktree remove --force "$w" 2>/dev/null; rm -rf "$w"; rm -f "$w.by"; git -C "$MAIN" worktree prune 2>/dev/null
-  # The earlier Before images no entry names now: an image that is also an After one stays, and a name not of
-  # shotcopy()'s form (a path) is no file of the folder.
-  while IFS= read -r old; do
-    [[ $old =~ ^[0-9a-f]{40,64}\.(png|jpg|gif|webp)$ ]] && [[ " ${list[*]} " != *" $old "* ]] && rm -f "$2/shots/$old" || :
-  done < <(jq -r '[.shots[].beforeFile // empty] - [.shots[].file] | .[]' "$j" 2>/dev/null)
+  # The earlier Before images no entry names now.
+  beforedrop "$2/shots" "${list[*]}" < "$j"
   jq -c --arg b "$b" --arg e "$err" 'del(.baseCommit, .beforeError) | .shots |= [to_entries[] | .key as $i | .value | del(.beforeFile)
       | if ($ARGS.positional[$i] // "") != "" then .beforeFile = $ARGS.positional[$i] else . end]
     | if $e == "" then .baseCommit = $b else .beforeError = $e[0:600] end' --args "${list[@]}" < "$j" > "$j.new" && mv -f "$j.new" "$j" || rm -f "$j.new"
@@ -1082,14 +1080,27 @@ samechange() { # <earlier patch> <the commit it was made on> <later patch> <the 
 # The screenshots a card kept, kept again for the card that resumed its kept patch: only when they were kept for that
 # patch, and the new card's patch is the same change, brought onto its newer base (samechange()): a line added at
 # another place, even one with the same lines around it, is another change. Its shots.json is tied to the new card's
-# own patch.
+# own patch. Its Before screenshots (beforeshots()) stay only when they show the new card's base commit: on a newer
+# base, baseCommit, beforeError, each beforeFile and each image that is only a Before one go, as a capture may not
+# run again (review.screenshots.before off), and they would show the earlier base as the new card's.
 keptshots() { # <kept folder of the earlier card> <earlier card> <kept folder> <card>
-  local b
+  local b nb
+  nb=$(cat "$3/$4.base" 2>/dev/null)
   [ -r "$1/shots/shots.json" ] && [ "$(jq -r .patch "$1/shots/shots.json" 2>/dev/null)" = "$(git hash-object -- "$1/$2.patch" 2>/dev/null)" ] \
-    && samechange "$1/$2.patch" "$(cat "$1/$2.base" 2>/dev/null)" "$3/$4.patch" "$(cat "$3/$4.base" 2>/dev/null)" || return 0
+    && samechange "$1/$2.patch" "$(cat "$1/$2.base" 2>/dev/null)" "$3/$4.patch" "$nb" || return 0
   rm -rf "$3/shots"
   cp -R "$1/shots" "$3/shots" && b=$(git hash-object -- "$3/$4.patch") \
-    && jq -c --arg p "$b" '.patch = $p' "$1/shots/shots.json" > "$3/shots/shots.json" || rm -rf "$3/shots"
+    && jq -c --arg p "$b" --arg nb "$nb" '.patch = $p | if $nb != "" and .baseCommit == $nb then . else del(.baseCommit, .beforeError, .shots[]?.beforeFile) end' \
+      "$1/shots/shots.json" > "$3/shots/shots.json" || { rm -rf "$3/shots"; return 0; }
+  jq -c --arg nb "$nb" 'select($nb == "" or .baseCommit != $nb)' "$1/shots/shots.json" | beforedrop "$3/shots"
+}
+# The Before images of the shots.json on stdin that no After entry names, removed from <shots folder>, but for each
+# one named in <kept> (a list split by spaces). A name not of shotcopy()'s form (a path) is no file of the folder.
+beforedrop() { # <shots folder> [<kept>]
+  local old
+  while IFS= read -r old; do
+    [[ $old =~ ^[0-9a-f]{40,64}\.(png|jpg|gif|webp)$ ]] && [[ " ${2-} " != *" $old "* ]] && rm -f "$1/$old" || :
+  done < <(jq -r '[.shots[]?.beforeFile // empty] - [.shots[]?.file] | .[]' 2>/dev/null)
 }
 # <worktree>: on a trial card (lib/modelpick.sh), puts on its pick (PICK) the pipeline files (the pack's pipelineFiles,
 # or files under one: onpipeline(), lib/followups.sh) its staged change touches, as pipeline, so its lines from then on

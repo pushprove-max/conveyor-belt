@@ -129,13 +129,16 @@ nobase() {
 # commit it shows (baseCommit); the snapshot dropped that commit; the checkout of the base was left behind; the
 # command ran while block() still held the card's lock, so another block of the card waited for its whole run. The
 # card's pack writes "card"; main's takes the lock as that other block does (exit 9, no baseCommit, when it cannot),
-# then writes the commit it runs on and an image no kept screenshot has the path of.
+# then writes the commit it runs on and an image no kept screenshot has the path of. That other block already waits
+# on the lock file block() opened, which block() unlinks before it lets the lock go: the case opens that file before
+# block() runs ($HELD) and the command takes the lock on it, so a capture between the unlink and the release fails.
 t_shotsbefore() {
-  shotswt; beforecmd "{ [ ! -e '$T/$CASE/cards/c7.block' ] || flock -n '$T/$CASE/cards/c7.block' true; } || exit 9
+  shotswt; beforecmd "{ flock -n \"\$HELD\" && flock -u \"\$HELD\"; } || exit 9
     mkdir -p shots/pay && git rev-parse HEAD > shots/pay/button.png && echo extra > shots/extra.png"
   jq '.review.screenshots = {dir: "shots", command: "mkdir -p shots/pay && echo card > shots/pay/button.png", before: true}' "$R/.conveyor/project.json" > "$FXWT/.conveyor/project.json" \
     && git -C "$FXWT" add .conveyor/project.json && touch "$FXWT/shots/pay/button.png" || fail "the card's pack"
-  blockyes
+  fx_in 'exec {HELD}>>"$CARDS/c7.block" && export HELD && block c7 7 "$FXWT" "${YES}guests see a Pay button" post'
+  [ "$RC" = 0 ] || fail "block: $(cat "$T/$CASE/run.out")"
   local k=$ST/kept/c7 b h hb
   b=$(cat "$k/c7.base") h=$(echo new | git hash-object --stdin)
   hb=$(echo "$b" | git hash-object --stdin)
@@ -189,6 +192,19 @@ t_shotsbeforekilled() {
   fx_in "me=\$BASHPID; mkdir '$FXWT.shotbase' && printf '%s %s\n' \"\$me\" \"\$(p_started \"\$me\")\" > '$FXWT.shotbase.by' && revive '' && [ -d '$FXWT.shotbase' ]"
   rm -rf "$FXWT.shotbase" "$FXWT.shotbase.by"
   [ "$RC" = 0 ] || fail "the loop's look took the checkout of a capture that still runs: rc $RC: $(cat "$T/$CASE/run.out")"
+}
+# Bug: a capture killed during `git worktree add` (the service stopped) left git's lock "initializing" on the checkout;
+# the sweep's single --force did not remove a locked worktree and prune skips one, so the sweep deleted the folder and
+# its mark but git still listed the checkout, and the next capture's `worktree add` at that path failed. The checkout
+# here is added locked as that killed add leaves it, with the mark of a capture that no longer runs.
+t_shotsbaselocked() {
+  shotswt
+  git -C "$R" worktree add -q --lock --reason initializing --detach "$FXWT.shotbase" HEAD && printf '%s gone\n' "$(sh -c 'echo $$')" > "$FXWT.shotbase.by" \
+    || fail "the locked checkout"
+  fx_in "revive ''"
+  [ "$RC" = 0 ] || fail "the look failed: rc $RC: $(cat "$T/$CASE/run.out")"
+  [ ! -e "$FXWT.shotbase.by" ] || fail "the look left the mark of a killed capture"
+  nobase "the loop's look after a capture killed during git worktree add"
 }
 # Bugs: a capture again on a newer base kept the earlier base's Before screenshot and commit; an image the base commit
 # tracks at the path of a kept screenshot, which the command did not make, was kept as its Before one. Main now
@@ -265,19 +281,41 @@ t_shotsretry() {
 # Bug (#563): a retry whose change is the same as the kept patch's lost its screenshots when main changed a line around
 # another copy of the lines around its edit, before it: here a.patch's line goes in web/nums.ts's second block, and main
 # changes the first block's 1, so the edit's place among the same lines changes, but not the edit.
-t_shotssame() {
+# Card a's kept folder ($a), its patch and screenshot pay.png kept on a base, then card b's ($b), the same change on a
+# newer main; <filter> (jq, given $base: a's base) adds to a's shots.json.
+samepatches() { # [<filter>]
   setup "[$(issue 7 2026-01-01)]"; mkdir -p "$R/web" && cd "$R" || fail "main"
-  local a=$T/$CASE/kept/a b=$T/$CASE/kept/b
+  a=$T/$CASE/kept/a b=$T/$CASE/kept/b
   mkdir -p "$a/shots" "$b" && echo new > "$a/shots/pay.png" \
     && printf '0\n1\n2\n3\n4\n5\n6\n1\n2\n3\n4\n5\n6\n' > web/nums.ts && git add web/nums.ts && git commit -qm base && git rev-parse HEAD > "$a/a.base" \
     && printf '0\n1\n2\n3\n4\n5\n6\n1\n2\n3\nx\n4\n5\n6\n' > web/nums.ts && git diff --binary --no-renames > "$a/a.patch" \
-    && jq -cn --arg p "$(git hash-object "$a/a.patch")" '{patch: $p, shots: [{file: "pay.png", caption: "pay.png"}]}' > "$a/shots/shots.json" \
+    && jq -cn --arg p "$(git hash-object "$a/a.patch")" --arg base "$(cat "$a/a.base")" "{patch: \$p, shots: [{file: \"pay.png\", caption: \"pay.png\"}]} | ${1:-.}" > "$a/shots/shots.json" \
     && printf '0\n1b\n2\n3\n4\n5\n6\n1\n2\n3\n4\n5\n6\n' > web/nums.ts && git commit -qam 'main changes the first block' && git rev-parse HEAD > "$b/b.base" \
     && git apply --index "$a/a.patch" && git diff --cached --binary --no-renames > "$b/b.patch" \
     && [ "$(sed -n 11p web/nums.ts)" = x ] || fail "the two patches"
+}
+t_shotssame() {
+  local a b; samepatches
   fx_in "keptshots '$a' a '$b' b"
   [ "$RC" = 0 ] && [ "$(jq -r .patch "$b/shots/shots.json" 2>&1)" = "$(git hash-object "$b/b.patch")" ] && [ "$(cat "$b/shots/pay.png")" = new ] \
     || fail "the same change, on a main that changed the first block, did not keep its screenshots: $(cat "$T/$CASE/run.out"; ls "$b")"
+}
+# Bug: a retry on a newer main kept the earlier card's Before screenshot and baseCommit (keptshots() copied them), and
+# with review.screenshots.before off no capture replaced them, so the Board showed the earlier base as the retry's.
+# Card a's Before image old.png shows a's base; b is the same change on a newer main, then on a's own base.
+t_shotskeptbefore() {
+  local a b old
+  old=$(printf '%064d' 0 | tr 0 d).png
+  samepatches ".baseCommit = \$base | .shots[0].beforeFile = \"$old\""
+  echo before > "$a/shots/$old" || fail "the Before image"
+  fx_in "keptshots '$a' a '$b' b"
+  [ "$RC" = 0 ] && [ "$(jq -c '[.baseCommit, .shots[0].beforeFile, .shots[0].file]' "$b/shots/shots.json" 2>&1)" = '[null,null,"pay.png"]' ] \
+    && [ ! -e "$b/shots/$old" ] && [ "$(cat "$b/shots/pay.png")" = new ] \
+    || fail "a retry on a newer main kept the earlier base's Before screenshot: $(cat "$T/$CASE/run.out" "$b/shots/shots.json"; ls "$b/shots")"
+  cp "$a/a.base" "$b/b.base" && cp "$a/a.patch" "$b/b.patch" || fail "the retry on a's base"
+  fx_in "keptshots '$a' a '$b' b"
+  [ "$RC" = 0 ] && [ "$(jq -r '.baseCommit + " " + .shots[0].beforeFile' "$b/shots/shots.json" 2>&1)" = "$(cat "$a/a.base") $old" ] && [ -e "$b/shots/$old" ] \
+    || fail "a retry on the same base lost its Before screenshot: $(cat "$T/$CASE/run.out" "$b/shots/shots.json"; ls "$b/shots")"
 }
 # R107 of #1389. Bugs it catches: samechange() compared the final modes alone, so the same edit lost its screenshots
 # when main ran chmod +x on the file between the two bases (the retry's file is 100755, the earlier one 100644), and

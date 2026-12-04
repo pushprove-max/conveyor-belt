@@ -552,7 +552,9 @@ is.
 - **Screenshots.** When the pack sets `review.screenshots` ([Configuration](configuration.md#the-pack)), a card that
   waits for your yes shows the screenshots that your project's own run made of its change, above **Approve**. The
   Board shows only the screenshots made from the change that you approve. A screenshot made before a later change to
-  the card does not show. The images stay on the machines of the Board and Conveyor. Conveyor does not take
+  the card does not show. When the pack also takes Before screenshots, each Before image shows on the left of its
+  After image. A line above them gives the base commit that the Before images show. This commit can be older than
+  main is now. A Before image with no base commit does not show. The images stay on the machines of the Board and Conveyor. Conveyor does not take
   screenshots of the change, so a project without them shows none.
 - **Queue and Close.** Each entry under "Pipeline changes held for you" has a **Queue** button, which releases
   the issue (`conveyor.sh control release`), and a **Close** button.

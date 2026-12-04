@@ -18,7 +18,7 @@
 // belt, so the step it failed at, with the seconds that step ran, is shown here on its steps (no Test with testSkip true; a change of the rule shows in the kept row). There is no main
 // session any more: an answer that is recorded is done, and nothing is listed as unsent. It stays on
 // Overview whatever its cause. A card waiting for the owner's yes is answered here too: the reviewer's sentence,
-// the files it changed, the project's own screenshots of that change when it kept some (shotsOf), and Approve,
+// the files it changed, the project's own screenshots of that change when it kept some (parts/needs-shots.js), and Approve,
 // Approve with a condition and Decline, each confirmed by a second click and sent
 // as POST /control approve or decline, with the card's repository (the host acts on that record's issue). A
 // follow-up that goes beyond its parent's yes says what goes beyond it. An issue whose section "What customers
@@ -88,12 +88,6 @@ const stepOf = (c, said) => {
   return kind ? kind[1] : `Blocked because: ${String(said).replace(/[.…]+$/, '')}. Retry starts a new card, from the kept work if there is any.`;
 };
 const fixOf = (c) => (c.issue > 0 && typeof c.reason === 'string' ? FIXES.find(([re]) => re.test(c.reason)) || null : null);
-// The project's own screenshots of a waiting card's change (its shots: keepshots(), conveyor/lib/push.sh), only while
-// they were kept for its kept patch as it is now (shots.patch is the card's patch): an image of an older patch of the
-// card is not shown as the current one. Each file is named by its content, so it is read by that name only.
-const SHOT = /^[0-9a-f]{40,64}\.(png|jpg|gif|webp)$/;
-const shotsOf = (c) => (c.shots && typeof c.shots === 'object' && typeof c.patch === 'string' && c.patch !== '' && c.shots.patch === c.patch
-  && Array.isArray(c.shots.shots) ? c.shots.shots.filter((s) => s && typeof s.file === 'string' && SHOT.test(s.file)) : []);
 const testsOf = (d) => (Array.isArray(d.tests) ? d.tests : []);
 const enginesOf = (d) => (Array.isArray(d.engines) ? d.engines : []);
 const testRulesOf = (d) => (Array.isArray(d.testRules) ? d.testRules : []);
@@ -432,30 +426,8 @@ window.DASH_APP.panel({
       box.append(det);
       return box;
     }
-    // A waiting card's screenshots (shotsOf), above its Approve, drawn at each refresh: the row is kept. Each comes from
-    // the page's own server (GET /shot), which reads it from the card's kept folder on Conveyor's host.
-    function shotsIn(li, c) {
-      const list = shotsOf(c), old = li.querySelector(':scope > .yes-shots'), sig = JSON.stringify([c.repo, c.card, list]);
-      if (old && old.dataset.sig === sig) return;
-      if (old) old.remove();
-      if (!list.length) return;
-      const box = h('div', 'yes-shots'), ul = h('ul', 'shots');
-      box.dataset.sig = sig;
-      box.append(h('p', 'row-meta', `Screenshots from your project's run of this change (${list.length}):`));
-      ul.append(...list.map((s) => {
-        const cap = typeof s.caption === 'string' && s.caption ? s.caption : s.file;
-        const src = `shot?${new URLSearchParams({ repo: c.repo, card: c.card, file: s.file })}`;
-        const item = h('li', 'shot'), fig = h('figure'), a = h('a'), img = h('img');
-        a.href = src; a.target = '_blank'; a.rel = 'noopener';
-        img.src = src; img.alt = cap; img.loading = 'lazy';
-        a.append(img);
-        fig.append(a, h('figcaption', null, cap));
-        item.append(fig);
-        return item;
-      }));
-      box.append(ul);
-      li.querySelector(':scope > .yes').before(box);
-    }
+    // A waiting card's screenshots, Before and After, above its Approve (parts/needs-shots.js).
+    const shotsIn = (li, c) => window.DASH_APP.use('needs-shots', {}).shotsIn(li, c, ctx);
     // The whole test of a project, failing on main: the issue filed for it, the cases and the commits it failed between.
     const short = (s) => (typeof s === 'string' && s ? s.slice(0, 12) : null);
     const testsRow = (x) => {
