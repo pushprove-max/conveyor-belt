@@ -170,7 +170,8 @@ t_sessionast() {
   printf '#!/bin/sh\n[ "$1" != --version ] || exit 0\necho "ast-grep ran: $*"\n' > "$v/ast-grep" && chmod +x "$v/ast-grep" || fail "the ast-grep stand-in"
   for a in claude codex opencode; do
     # stub: each CLI the builder starts runs ast-grep by its bare name and keeps its name, what ast-grep printed and its PATH.
-    printf '#!/usr/bin/env bash\ncat > /dev/null\nprintf "%%s\\t%%s\\t%%s\\n" %s "$(ast-grep run -p x -l bash 2>&1 | head -n 1)" "$PATH" >> %q\n' "$a" "$d/calls" > "$d/bin/$a" \
+    # A --help call (codexcaps(), lib/control.sh, reads Codex's before its session starts) is no session: it keeps nothing.
+    printf '#!/usr/bin/env bash\n[[ " $* " != *" --help "* ]] || exit 0\ncat > /dev/null\nprintf "%%s\\t%%s\\t%%s\\n" %s "$(ast-grep run -p x -l bash 2>&1 | head -n 1)" "$PATH" >> %q\n' "$a" "$d/calls" > "$d/bin/$a" \
       && chmod +x "$d/bin/$a" || fail "the $a stub could not be made"
   done
   out=$( ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$d/cards PATH=$d/bin:$PATH

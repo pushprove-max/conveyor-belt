@@ -454,7 +454,7 @@ t_slicesgrownlint() {
 # the rule pick On, its number a multiple of 5), with src/s2.sh, which the split moves out, a pipeline file. A whole
 # card: only card() shows the flag set again after growcheck(). Review E3: the flag was set after each lint gate, so the
 # gate's lines (and the Board, which reads the last pick) lost it before the split and kept it after; a lint command
-# that passes writes those lines.
+# that passes writes those lines, but for the landing gate on the change the review gate passed (lintstands(), lib/lint.sh).
 t_slicesgrowntrial() {
   slices on "$GROWN" "[$(big 10 | jq -c --arg l "$GYES" '.body = "Change src/app.sh.\n\nDone when:\n- first\n- second\n\n" + $l')]"
   tune '.split.growFiles = 3 | .models.allowed.claude += ["claude-sonnet-5-5"] | .pipelineFiles = ["src/s2.sh"] | .lint = {commands: [{files: ["src/*.sh"], run: "true {files}"}]}'
@@ -467,7 +467,7 @@ t_slicesgrowntrial() {
     && [ "$(landedfiles)" = 'src/c1.sh src/c2.sh src/c3.sh ' ] || fail "issue 10 did not build as a trial card and land the core files: $(st '"\(.step) \(.pick.trial)"' | tr '\n' ' ') $(landedfiles)"
   [ "$(st 'select(.step | IN("review", "landed")) | .pick.pipeline // [] | tojson' | sort -u)" = '[]' ] \
     || fail "the trial card's review or landing line names a pipeline file the split moved out of its change: $(st 'select(.step | IN("review", "landed")) | "\(.step) \(.pick.pipeline)"' | tr '\n' ' ')"
-  [ "$(st 'select(.step | IN("lint", "grown")) | "\(.step):\(.pick.pipeline // [] | join(","))"' | tr '\n' ' ')" = 'lint:src/s2.sh grown:src/s2.sh lint: lint: ' ] \
+  [ "$(st 'select(.step | IN("lint", "grown")) | "\(.step):\(.pick.pipeline // [] | join(","))"' | tr '\n' ' ')" = 'lint:src/s2.sh grown:src/s2.sh lint: ' ] \
     || fail "the trial card's lint lines do not name the pipeline files of the change each gate read (src/s2.sh before the split, none after): $(st 'select(.step | IN("lint", "grown")) | "\(.step):\(.pick.pipeline)"' | tr '\n' ' ')"
 }
 
