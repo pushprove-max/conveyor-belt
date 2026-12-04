@@ -34,6 +34,7 @@ if CONVEYOR not in sys.path:
 assemble = importlib.import_module("pylib.snapshot.assemble")
 records = importlib.import_module("pylib.snapshot.records")
 procs = importlib.import_module("pylib.snapshot.procs")
+healthin = importlib.import_module("pylib.snapshot.healthin")
 daemon = importlib.import_module("pylib.daemon")
 tables = importlib.import_module("pylib.tables")
 rpchelp = importlib.import_module("pylib.tests.rpchelp")
@@ -137,6 +138,19 @@ class Assemble(unittest.TestCase):
         # The card commands come from the open card's lines through assemble's acts input: given {} it shows [].
         self.assertEqual((r["selfheals"]["entries"], r["belt"][0]["acts"], r["prices"]["overrides"], bool(r["prices"]["builtIn"])),
                          ([], ["shut"], {}, True))
+
+    def test_price_table_not_run(self):
+        """Bug caught: the snapshot drops the third value of parts.priced() (whether the price table ran) and shows the
+        unpriced steps' sum, 0, as the dollars of today, the 7 days and a landed card, where it must show none (null);
+        or a price table that cannot be loaded loses the cards themselves: the card on the belt, the landed card with
+        its push, each with no dollars."""
+        with mock.patch.object(healthin, "dashboard", side_effect=OSError("dashboard_limit.py does not load")):
+            rc, out, err = self.run_(self.args)
+        self.assertEqual(rc, 0, err)
+        r = json.loads(out)
+        self.assertEqual(([r["cost"][k] for k in ("today", "week", "perLanded")], r["prices"]), ([None] * 3, None), out[:600])
+        self.assertEqual(([[c["card"], c["usd"]] for c in r["belt"]], [[c["card"], c["usd"], c["pushed"]] for c in r["landed"]]),
+                         ([[OPEN, None]], [[LANDED, None, True]]), out[:600])
 
     def test_control_read_before_records(self):
         """Bug caught: the control record is read live after the card records are copied, so a hold a split puts

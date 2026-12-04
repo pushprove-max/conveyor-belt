@@ -27,11 +27,12 @@ shaccel_load() {
   self=${BASH_SOURCE[0]}
   [ "${self#/}" != "$self" ] || self=$PWD/$self
   # A child of a shell that has loaded them: the same file, no compile, no hash; unless the child is another bash (or
-  # arch), whose build is another file.
+  # arch), whose build is another file. BASH_ENV is made this file (its full path) here too: the build can come with a
+  # BASH_ENV of another shell's, a relative path or a card's copy of the engine that is gone, and each bash this shell
+  # starts would then load no builtins.
   if [[ ${CONVEYOR_SH_ACCEL_SO:-} == */builtins-$HOSTTYPE-bash${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}-*.so ]] && [ -f "$CONVEYOR_SH_ACCEL_SO" ]; then
     if enable -f "$CONVEYOR_SH_ACCEL_SO" subreaper stdb_rpc zygote_serve zygote_call 2> /dev/null; then
       enable -f "$CONVEYOR_SH_ACCEL_SO" jq 2> /dev/null || :
-      [ -n "$only" ] || return 0
       so=$CONVEYOR_SH_ACCEL_SO
     fi
   fi

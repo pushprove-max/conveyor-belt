@@ -6,6 +6,7 @@ module named below changes, or from the repository's root: python3 -S -m unittes
 # unit: conveyor/pylib/snapshot/__init__.py
 # unit: conveyor/pylib/snapshot/cards.py
 # unit: conveyor/pylib/snapshot/health.py
+# unit: conveyor/pylib/snapshot/parts.py
 import calendar
 import importlib
 import os

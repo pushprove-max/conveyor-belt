@@ -156,8 +156,9 @@ t_snapshotprice() { snapshotstart
     || fail "unpriced steps or a failed issue list: $(q '[.cost, .belt[3]]')"
   [ "$(q '.cost.unpriced | map("\(.card) \(.step) \(.why)") | sort | join(", ")')" = '"c4 build no model recorded, c4 review no model recorded, c6 build no price for its model: m"' ] \
     || fail "the unpriced steps do not say why: $(q .cost.unpriced)"
-  # A price table that cannot be run at all is test_snapshot_parts.py's Priced case: the snapshot loads it in its own
-  # process, so no stub on PATH can stop it here.
+  # A price table that cannot be run at all is test_snapshot_parts.py's Priced case and, in the whole snapshot,
+  # test_snapshot_assemble.py's test_price_table_not_run: the snapshot loads it in its own process, so no stub on PATH
+  # can stop it here.
 }
 # The cases below go on with GitHub's issue list failing, as the case above leaves it, and card 5's landing ($STUB/late).
 latestart() {
