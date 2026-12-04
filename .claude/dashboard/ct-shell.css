@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Control Tower v2's shell (v2.html only, loaded after app.css): the 56px Top Telemetry Strip, the alert strip, the
-   KPI ribbon, the view ribbon, the steering bar, the popovers and the fixed layout of the panels, in the approved
+   KPI ribbon, the view ribbon, the steering bar, the popovers, the modals, the toasts and the fixed layout of the panels, in the approved
    mockup's design. The colours are app.css's own, so the light, dark and system themes and their contrast hold. The
    3D View's .b3-* and --b3-* rules stay app.css's. */
 .ct { --ct-top-h: 56px; --ct-gap: 14px; }
@@ -45,8 +45,7 @@
   border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); cursor: pointer; text-decoration: none; }
 .icon-btn { width: 32px; }
 .cmdk-trigger { padding: 0 8px; font-size: 11px; }
-.icon-btn:hover, .cmdk-trigger:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
-.cmdk-trigger:disabled { opacity: .6; cursor: default; }
+.icon-btn:hover, .cmdk-trigger:hover { color: var(--text); border-color: var(--accent); }
 .topbar .ico { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
 #btn-mobile-menu { display: none; }
 
@@ -120,7 +119,7 @@
 .ct .panel.b3-fill { z-index: 65; }
 html.b3-filling .action-dock { display: none; }
 
-/* ---- the popovers: Scope, Machine Pulse, Menu, Preferences and Keys ---- */
+/* ---- the popovers: Scope, Machine Pulse, Menu and Preferences ---- */
 .ct-pop { position: fixed; top: calc(var(--ct-top-h) + 6px); right: 12px; z-index: 60; width: min(410px, calc(100vw - 24px));
   max-height: calc(100vh - var(--ct-top-h) - 24px); overflow-y: auto; padding: 0; background: var(--surface); color: var(--text);
   border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow); }
@@ -129,7 +128,7 @@ html.b3-filling .action-dock { display: none; }
   background: var(--surface-2); border-bottom: 1px solid var(--border); }
 .ct-pop .sheet-head h2 { margin: 0; font-size: var(--fs-md); }
 .ct-pop .sheet-body, .ct-pop #customize-body, .ct-pop #pulse-more { display: flex; flex-direction: column; gap: 12px; padding: 12px; }
-.ct-pop > .sheet-note, .ct-pop > .keys-list { margin: 12px 16px 0; }
+.ct-pop > .sheet-note { margin: 12px 16px 0; }
 .pop-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; }
 .pop-sort { padding-top: 8px; border-top: 1px solid var(--border); font-size: 12.5px; cursor: pointer; }
 .pulse-block { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
@@ -213,6 +212,40 @@ html.b3-filling .action-dock { display: none; }
 .finding-lines-note { margin: 6px 0 0; padding: 4px 10px; background: var(--surface); border: 1px solid var(--border); border-bottom: 0;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0; font-size: 11px; font-weight: 600; color: var(--muted); }
 .finding-lines-text { margin-top: 0; border-radius: 0 0 var(--radius-sm) var(--radius-sm); font-family: var(--mono); font-size: 11.5px; line-height: 1.55; }
+
+/* ---- the modals, the drawers, the command palette, the keys and the toasts (parts/ct-overlays.js) ---- */
+.overlay-bg { position: fixed; inset: 0; z-index: 70; display: flex; justify-content: flex-end; background: rgba(4, 6, 10, .65); backdrop-filter: blur(4px); }
+.overlay-bg.center { align-items: center; justify-content: center; padding: 16px; }
+.modal-card { display: flex; flex-direction: column; overflow: hidden; width: min(640px, 96vw); max-height: 90vh; background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.modal-card.wide { width: min(940px, 96vw); }
+.drawer { display: flex; flex-direction: column; width: min(720px, 96vw); height: 100%; background: var(--surface); color: var(--text);
+  border-left: 1px solid var(--border); box-shadow: var(--shadow); }
+.drawer.wide { width: min(920px, 96vw); }
+.modal-card > .sheet-head, .drawer > .sheet-head { flex-shrink: 0; gap: 10px; margin: 0; padding: 12px 16px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.modal-card > .sheet-head h2, .drawer > .sheet-head h2 { margin: 0; font-size: 14px; }
+.modal-card > .sheet-body, .drawer > .sheet-body { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 16px; overflow-y: auto; }
+.sheet-foot { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 11px 16px;
+  background: var(--surface-2); border-top: 1px solid var(--border); font-size: 11.5px; }
+.ct kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; vertical-align: middle;
+  font-family: var(--mono); font-size: 11px; font-weight: 700; line-height: 1; color: var(--text); background: var(--surface-2);
+  border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; }
+.cmdk-in { width: 100%; padding: 8px 11px; font-size: 13.5px; }
+.cmdk-list { display: flex; flex-direction: column; gap: 4px; max-height: 360px; overflow-y: auto; }
+.cmdk-item { display: flex; justify-content: space-between; width: 100%; padding: 7px 10px; text-align: left; }
+.cmdk-item.cmdk-active { background: var(--info-bg); border-color: var(--info); color: var(--text); }
+.cmdk-none { margin: 0; padding: 14px; text-align: center; }
+.keys-head { margin: 0; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+.keys-list { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: 12.2px; }
+.keys-list dt { color: var(--muted); font-weight: 600; }
+.keys-list dd { margin: 0; }
+.keys-note { margin: 0; font-size: 12px; }
+.toast-stack { position: fixed; right: 16px; bottom: 16px; z-index: 90; display: flex; flex-direction: column; gap: 8px; max-width: 440px; }
+.toast { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 13px; border-radius: var(--radius-sm);
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--border); box-shadow: var(--shadow); font-size: 12.5px; }
+.toast.ok { border-left: 3px solid var(--ok); }
+.toast.warn { border-left: 3px solid var(--warn); }
+.toast.bad { border-left: 3px solid var(--bad); }
 
 /* ---- a phone: the utilities are in Menu ---- */
 @media (max-width: 700px) {

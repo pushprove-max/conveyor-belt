@@ -3,50 +3,20 @@
 // ct-shell.css) on its page, in jsdom: the 8 destinations on ?tab= and ?view=, the 3D View's host, the strip's
 // badges, pills and popovers, the alert strip, the KPI ribbon, the view ribbon, the steering bar, /?ui=v2 and the
 // page's CSP. The rules it draws from are checked with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup:
-// dashboard-view.helpers.mjs.
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
 import { read, boot, deliver, next, full, tick, settle, cases, saved, STORE } from './dashboard-view.helpers.mjs';
+import { V2, CT, v2, snap, live, $, key, two } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-const V2 = read('v2.html');
-const RULES = read('parts/ct-shell-rules.js');
-const SHELL = read('parts/ct-shell.js');
-// window.CT_SHELL, for the destinations' list and views.
-const CT = (() => { const win = {}; new Function('window', RULES)(win); return win.CT_SHELL; })();
 const TABS = { live: 'overview', queue: 'overview', belt3d: 'belt3d', tests: 'tests', selfheals: 'selfheals', benchmarks: 'bench', telemetry: 'overview', rules: 'rules' };
 
-// v2.html's body, its scripts left out (boot() runs app.js, head.js and the panel files as the page loads them), then
-// ct-shell-rules.js and ct-shell.js, which v2.html loads after panels/index.js and before boot.js starts the page.
-// jsdom here runs no canvas. The loader case starts the page through v2.html's own scripts.
-const BODY = /<body>([\s\S]*)<\/body>/.exec(V2)[1].replace(/<script\b[\s\S]*?<\/script>/g, '');
-const PAGE = `HTMLCanvasElement.prototype.getContext = () => null;
-document.documentElement.className = 'ct'; document.body.innerHTML = ${JSON.stringify(BODY)};
-${RULES}
-${SHELL}`;
-const v2 = (o = {}) => boot({ ...o, extra: `${o.before || ''}\n${PAGE}\n${o.extra || ''}` });
-// The page with its live feed open and data from it, so the feed's mark is Live (with none, it is Polling, which the
-// strip says); snap() sends the feed's next snapshot.
-const snap = (w, data) => w.sources[0].emit('snapshot', data);
-function live(o, data) {
-  const w = v2({ ...o, feed: true });
-  w.sources[0].readyState = 1; w.sources[0].emit('open');
-  snap(w, data);
-  return w;
-}
-const $ = (w, sel) => w.document.querySelector(sel);
+// v2.html's page: dashboard-view.ct2-helpers.mjs. The loader case starts the page through v2.html's own scripts.
 const query = (w) => new URL(w.location.href).searchParams;
 const current = (w) => Array.from(w.document.querySelectorAll('#top-nav [aria-current="page"]'), (b) => b.dataset.nav);
 const shown = (w) => Array.from(w.document.querySelectorAll('#grid > .panel'), (p) => p).filter((p) => !p.hasAttribute('data-ct-off')).map((p) => p.dataset.panel);
 const nav = (w, k) => $(w, `#nav-${k}`).click();
-const key = (w, k, target = w.document.body) => target.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
 const badge = (w, k) => { const b = $(w, `#nav-${k} .nav-badge`); return b.hidden ? null : [b.textContent, b.classList.contains('warn') ? 'warn' : b.className]; };
-// Two projects on the host, so Scope shows and the one-project views steer; widgetshop is paused.
-function two() {
-  const d = full();
-  d.panels.machine.data.repos = ['sample', 'widgetshop'];
-  d.panels.machine.data.projects.push(Object.assign({}, d.panels.machine.data.projects[0], { repo: 'widgetshop', state: 'paused', mode: 'pause', used: 0 }));
-  return d;
-}
 const machine = (over) => { const d = full(); Object.assign(d.panels.machine.data, over); return d; };
 
 // Bug it catches: /?ui=v2 opening the old Board, or v2.html with the tab, the view or #release-notes lost; and v2.html
@@ -429,13 +399,14 @@ test('CSP check: it finds style= in markup and a <style> element, and allows a C
 
 // Bug it catches: a part of v2 (its HTML, the shell or a panel it shows) building markup with style= or a <style>
 // element, which the page's CSP (style-src 'self') refuses.
-test('CSP: v2.html and every view, popover and alert it draws hold no style= in markup and no <style> element', () => {
+test('CSP: v2.html and every view, popover, modal, toast and alert it draws hold no style= in markup and no <style> element', () => {
   assert.doesNotMatch(V2, /<style\b|\sstyle\s*=/i, 'v2.html itself');
   assert.match(V2, /Content-Security-Policy" content="[^"]*script-src 'self'; style-src 'self'; img-src 'self'; font-src 'none'/);
   const w = v2({ tab: 'overview', before: RECORD });
   deliver(w, two());
   for (const [k] of CT.DESTS) nav(w, k);
-  for (const id of ['pill-scope', 'pill-pulse', 'btn-mobile-menu', 'customize-open', 'btn-keys']) $(w, `#${id}`).click();
+  for (const id of ['pill-scope', 'pill-pulse', 'btn-mobile-menu', 'customize-open', 'btn-keys', 'btn-cmdk']) $(w, `#${id}`).click();
+  w.CT_OVERLAYS.toast('Done', 'ok', () => {});
   next(w, machine({ state: 'paused' }));
   assert.equal($(w, '#alert-strip').hidden, false, 'the alert strip drawn');
   assert.deepEqual(cspFaults(w), []);

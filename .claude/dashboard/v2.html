@@ -33,8 +33,7 @@
     <button type="button" id="pill-scope" class="inst-pill" aria-haspopup="dialog" aria-expanded="false" aria-controls="scope-pop" title="Filter projects and sort by project" hidden></button>
     <button type="button" id="pill-pulse" class="inst-pill" aria-haspopup="dialog" aria-expanded="false" aria-controls="pulse-pop" title="Machine-wide pause, slots, all-projects daily limit, weekly limit and feed"></button>
     <button type="button" id="pill-needs" class="needs-pill" title="Go to Needs you (n)"></button>
-    <!-- The command palette is not in this version: the button shows where it goes. -->
-    <button type="button" id="btn-cmdk" class="cmdk-trigger util-collapse" title="Command palette (⌘K): not in this version" aria-label="Command Palette" disabled>
+    <button type="button" id="btn-cmdk" class="cmdk-trigger util-collapse" title="Open Command Palette (⌘K)" aria-label="Command Palette" aria-haspopup="dialog">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-3.5-3.5"/></svg>
       <kbd>⌘K</kbd>
     </button>
@@ -90,7 +89,8 @@
   <aside id="action-dock" class="action-dock" aria-label="Needs you Action Dock" hidden></aside>
 </div>
 
-<!-- The popovers of the strip. Scope, Machine Pulse and Menu: parts/ct-shell.js. -->
+<!-- The popovers of the strip. Scope, Machine Pulse and Menu: parts/ct-shell.js. Each overlay takes the one slot of
+     parts/ct-overlays.js: the one that opens closes the one before it. -->
 <div id="scope-pop" class="popover ct-pop" role="dialog" aria-label="Project scope and sort" hidden></div>
 <div id="pulse-pop" class="popover ct-pop" role="dialog" aria-label="Machine Pulse" hidden>
   <!-- head.js draws the machine's state, slots, cost and Pause all projects here, on every view. -->
@@ -106,20 +106,46 @@
   <p class="sheet-note">Saved in this browser. Time and Open at start are also kept on the Board's host.</p>
   <div id="customize-body"></div>
 </aside>
-<!-- The page's keys: ? or the Keys button opens this list. -->
-<aside id="keys" class="popover ct-pop" aria-label="Keys" hidden>
-  <header class="sheet-head">
-    <h2>Keys</h2>
-    <button type="button" id="keys-close" class="btn btn-quiet">Close</button>
-  </header>
-  <ul class="sheet-note keys-list">
-    <li><kbd>1</kbd> to <kbd>8</kbd>: open Live Floor, Queue, 3D View, Tests, Self-heals, Benchmarks, Telemetry or Rules</li>
-    <li><kbd>n</kbd>: go to Needs you</li>
-    <li><kbd>/</kbd>: go to the Board filter</li>
-    <li><kbd>?</kbd>: show this list</li>
-  </ul>
-  <p class="sheet-note">The keys do nothing while you type in a field.</p>
-</aside>
+<!-- The modals and drawers (parts/ct-overlays.js): one at a time, over the page, which is inert behind them. -->
+<div id="overlay-bg" class="overlay-bg" hidden>
+  <!-- ⌘K, Ctrl+K or the strip's button opens it. -->
+  <div id="cmdk" class="modal-card" role="dialog" aria-modal="true" aria-label="Command Palette" hidden>
+    <header class="sheet-head">
+      <h2>Command Palette</h2>
+      <button type="button" class="btn btn-quiet" data-close-overlay>Close</button>
+    </header>
+    <div class="sheet-body">
+      <input type="search" id="cmdk-in" class="cmdk-in" placeholder="Type to go to a view, a card #issue or a rule group, or to change a preference…" aria-label="Find a view, a card, a rule group or an action" autocomplete="off">
+      <div id="cmdk-list" class="cmdk-list"></div>
+    </div>
+    <footer class="sheet-foot">
+      <span class="ct-muted"><kbd>↑</kbd> <kbd>↓</kbd> move · <kbd>↵</kbd> open · <kbd>Esc</kbd> close</span>
+      <span id="cmdk-count" class="ct-mono ct-muted"></span>
+    </footer>
+  </div>
+  <!-- The page's keys: ? or the Keys button opens this list. -->
+  <div id="keys" class="modal-card" role="dialog" aria-modal="true" aria-label="Keyboard Shortcuts" hidden>
+    <header class="sheet-head">
+      <h2>Keyboard Shortcuts</h2>
+      <button type="button" id="keys-close" class="btn btn-quiet" data-close-overlay>Close</button>
+    </header>
+    <div class="sheet-body">
+      <h3 class="keys-head">Navigation</h3>
+      <dl class="keys-list">
+        <dt><kbd>1</kbd> – <kbd>8</kbd></dt><dd>Open Live Floor, Queue, 3D View, Tests, Self-heals, Benchmarks, Telemetry or Rules</dd>
+        <dt><kbd>n</kbd></dt><dd>Go to Needs you</dd>
+        <dt><kbd>/</kbd></dt><dd>Go to the Queue filter</dd>
+        <dt><kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd></dt><dd>Open the Command Palette</dd>
+        <dt><kbd>t</kbd> / <kbd>d</kbd></dt><dd>Change the theme (Dark or Light) · the density (Comfortable or Compact)</dd>
+        <dt><kbd>?</kbd></dt><dd>Show this list</dd>
+        <dt><kbd>Esc</kbd></dt><dd>Close the open modal, drawer or popover</dd>
+      </dl>
+      <p class="ct-muted keys-note">The keys do nothing while you type in a field, or while a modal or a drawer is open.</p>
+    </div>
+  </div>
+</div>
+<!-- What an action did, with Undo when it can be undone (parts/ct-overlays.js toast()). -->
+<div id="toast-stack" class="toast-stack" role="status" aria-live="polite"></div>
 <p id="announce" class="sr-only" aria-live="polite"></p>
 <noscript><p class="banner">This page needs JavaScript to show what Conveyor is doing.</p></noscript>
 
@@ -127,6 +153,7 @@
 <script src="head.js"></script>
 <script src="panels/index.js"></script>
 <script src="parts/ct-shell-rules.js"></script>
+<script src="parts/ct-overlays.js"></script>
 <script src="parts/ct-shell.js"></script>
 <script src="boot.js"></script>
 </body>

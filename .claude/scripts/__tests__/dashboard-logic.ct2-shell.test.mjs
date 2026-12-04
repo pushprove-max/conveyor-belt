@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's rules (parts/ct-shell-rules.js, window.CT_SHELL), with no page: the destination an address
 // opens, a destination's address, the panels each view shows, the badges, the views' figures, the weekly meter, the
-// project steered and the KPI tiles' links. What v2.html does with them: dashboard-view.ct2-shell.test.mjs.
+// project steered, the KPI tiles' links, the Needs you count in Scope and the command palette. What v2.html does with
+// them: dashboard-view.ct2-shell.test.mjs and dashboard-view.ct2-overlays.test.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
@@ -162,4 +163,63 @@ test('steered: the address\'s ?repo= when it is a project, else the one the part
   assert.equal(CT.steered(null, repos, 'gone'), 'a', 'the part holds no project of the host');
   assert.equal(CT.steered('a', [], 'a'), null, 'no projects');
   assert.equal(CT.steered('a', null, null), null, 'not read');
+});
+
+// ---- the Needs you count in Scope and the command palette (issue 2776) ----
+
+// Bug it catches: the Needs you count taking a card of a project Scope leaves out (the read given the uncut part).
+test('needsCount: the tile read over each part as its panel shows it; null when the tile reads no count', () => {
+  const parts = { needs: { cards: [{ repo: 'a' }, { repo: 'b' }, { repo: 'a' }] }, board: null };
+  const read = (part) => ({ value: part('needs') ? part('needs').cards.length : null });
+  const only = (repo) => (id, d) => ({ ...d, cards: d.cards.filter((c) => c.repo === repo) });
+  const part = (id) => parts[id];
+  assert.equal(CT.needsCount(read, part, only('a')), 2);
+  assert.equal(CT.needsCount(read, part, only('gone')), 0, 'a project with none');
+  assert.equal(CT.needsCount(read, part, (id, d) => d), 3, 'every project: the part as it is');
+  assert.equal(CT.needsCount(read, () => null, only('a')), null, 'not read: no part is cut');
+  assert.equal(CT.needsCount(() => { throw new Error('x'); }, part, only('a')), null, 'a read that throws');
+  assert.equal(CT.needsCount(() => ({ value: Number.NaN }), part, only('a')), null);
+});
+
+// Bug it catches: a palette with no entry for a view the issue names, an entry that opens no view of the shell, or
+// matches that leave out a group's word or show more than the list holds.
+test('palette: an entry for each view of each destination and the named ones; matches by label or group, 16 at most', () => {
+  for (const e of CT.PALETTE.filter((x) => x.dest)) assert.ok(CT.destOf(e.dest) && (e.sub === null ? !CT.subsOf(e.dest).length : CT.subOf(e.dest, e.sub)), e.label);
+  const labels = CT.PALETTE.map((e) => e.label);
+  for (const l of ['Tests › Commit Patterns', 'Tests › Diff Scan', 'Rules › All projects', 'Rules › Lanes', '3D View', 'Self-heals']) assert.ok(labels.includes(l), l);
+  assert.equal(new Set(labels).size, labels.length, 'no label twice');
+  assert.ok(!labels.some((l) => /Login Preview/.test(l)), 'the Account entry leaves out the demo that is not built');
+  assert.deepEqual(CT.paletteHits(CT.PALETTE, '  DIFF ').map((e) => e.label), ['Tests › Diff Scan'], 'any case, spaces cut');
+  assert.deepEqual(CT.paletteHits(CT.PALETTE, 'prefs').map((e) => e.act), ['theme', 'density'], 'by group');
+  assert.equal(CT.paletteHits(CT.PALETTE, '').length, 16);
+  assert.equal(CT.paletteHits(CT.PALETTE, null, 3).length, 3);
+  assert.deepEqual(CT.paletteHits(null, 'x'), []);
+  assert.deepEqual(CT.paletteHits([null, { label: 'Two' }, { group: 'x' }], 't').map((e) => e.label), ['Two'], 'an entry with no label is left out');
+});
+
+// Bug it catches: a palette with no card on the belt or Rules group (the mockup has both), an entry that opens neither,
+// or one drawn from a card or a group with a field missing ("#undefined").
+test('paletteEntries: the entries, then each card on the belt, then each Rules group; odd ones left out', () => {
+  const cards = [{ repo: 'sample', card: 'c1-57', issue: 57, title: 'Rebuild' }, { repo: 'shop', card: 'c4-5', issue: 5, title: 'Plugin' },
+    null, { repo: 'sample', card: 'c2-9', issue: '9', title: 'Text issue' }, { repo: 'sample', card: '', issue: 3, title: 'No card' }, { repo: 'sample', card: 'c3-3', issue: 3 }];
+  const groups = [{ key: 'belt', name: 'Belt & lanes' }, { key: 'testing', name: 'Testing & checks' }, { key: 'x' }, 'belt'];
+  const out = CT.paletteEntries(CT.PALETTE, cards, groups), added = out.slice(CT.PALETTE.length);
+  assert.deepEqual(out.slice(0, CT.PALETTE.length), CT.PALETTE, 'the views and actions first');
+  assert.deepEqual(added, [
+    { label: '#57 Rebuild', group: 'On the belt · sample', dest: 'live', sub: 'active', card: 'sample:c1-57' },
+    { label: '#5 Plugin', group: 'On the belt · shop', dest: 'live', sub: 'active', card: 'shop:c4-5' },
+    { label: 'Rule Group: Belt & lanes', group: 'Rules', dest: 'rules', sub: 'rules', set: 'belt' },
+    { label: 'Rule Group: Testing & checks', group: 'Rules', dest: 'rules', sub: 'rules', set: 'testing' },
+  ]);
+  for (const e of added) assert.ok(CT.subOf(e.dest, e.sub), `${e.label} opens a view of the shell`);
+  assert.deepEqual(CT.paletteEntries(CT.PALETTE, undefined, null), CT.PALETTE, 'no Belt part read, no Rules panel');
+  assert.deepEqual(CT.paletteEntries(null, [], {}), [], 'empty');
+  assert.deepEqual(CT.paletteHits(out, '#5 ').map((e) => e.card), ['sample:c1-57', 'shop:c4-5'], 'found by its # number');
+});
+
+// Bug it catches: t on the System theme (the first start) doing nothing, and d or t that change to a value Preferences
+// does not have.
+test('toggled: Theme dark and light in turn (System to Dark), Density Comfortable and Compact in turn', () => {
+  assert.deepEqual(['system', 'dark', 'light', undefined].map((t) => CT.toggled('theme', t)), ['dark', 'light', 'dark', 'dark']);
+  assert.deepEqual(['comfortable', 'compact'].map((t) => CT.toggled('density', t)), ['compact', 'comfortable']);
 });

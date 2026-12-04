@@ -494,9 +494,24 @@ On the right of the strip:
 - **Machine Pulse** shows the machine's state, the machine slots in use and today's cost of every project. Click it for
   **Pause all projects**, a **Pause** or **Resume** for each project, the all-projects daily dollar limit, the weekly
   Claude limit against its project's guard, and **Restart feed**, which asks for a second click.
-- **Needs you** goes to the Needs you panel.
+- **Needs you** goes to the Needs you panel. Its count is of the project that **Show** filters to, or of every
+  project when **Show** is at all projects.
+- **⌘K** opens the command palette. Type a few words to find a view, such as **Tests › Diff Scan** or **Rules ›
+  Lanes**, a card on the belt by its `#` number or title, a Rules group, such as **Rule Group: Belt & lanes**, or an
+  action, such as the theme. Use `↑` and `↓` to move and `↵` to open. `⌘K` or `Ctrl+K` opens it from
+  any place on the page.
 - **Preferences** holds the theme, the density, the time, the date and **Open at start**. The panels have a fixed
   order and width on this page. A change here does not change the layout that you keep on the Board you know.
+- **Keys** lists the keys of the page: `1` to `8`, `n` (Needs you), `/` (the Queue filter), `⌘K`, `t` (Dark or Light
+  theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note at the bottom right says what `t` or
+  `d` changed.
+
+One popover, modal or drawer shows at a time: the one you open closes the one before it. While a modal or a drawer
+is open, `Tab` stays in it, the page behind it does not take a click, and the keys of the page do nothing. A popover
+under a button of the strip does not do this. `Esc` closes what is open, and the focus goes back to the button that
+opened it. On a phone (700 pixels wide or less), **Menu** holds the command palette, **Account and security**,
+**Preferences**, the keys and the user guide, and **Restart feed** during a feed fault. Menu stays open after the
+first click on **Restart feed**, so you can give the second click.
 
 With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show
 it in those panels. The rest of the page still shows every project. **Filter whole Board to** sets **Show** to that

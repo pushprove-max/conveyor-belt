@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0
+// Control Tower v2's page in jsdom, shared by the dashboard-view.ct2-*.test.mjs files: v2.html's body, its scripts
+// left out (boot() runs app.js, head.js and the panel files as the page loads them), then the files v2.html loads
+// after panels/index.js and before boot.js starts the page, in its order: ct-shell-rules.js, ct-overlays.js and
+// ct-shell.js. jsdom here runs no canvas.
+import { read, boot, full } from './dashboard-view.helpers.mjs';
+
+export const V2 = read('v2.html');
+export const RULES = read('parts/ct-shell-rules.js');
+const OVERLAYS = read('parts/ct-overlays.js');
+const SHELL = read('parts/ct-shell.js');
+// window.CT_SHELL, for the destinations' list, views and palette.
+export const CT = (() => { const win = {}; new Function('window', RULES)(win); return win.CT_SHELL; })();
+const BODY = /<body>([\s\S]*)<\/body>/.exec(V2)[1].replace(/<script\b[\s\S]*?<\/script>/g, '');
+const PAGE = `HTMLCanvasElement.prototype.getContext = () => null;
+document.documentElement.className = 'ct'; document.body.innerHTML = ${JSON.stringify(BODY)};
+${RULES}
+${OVERLAYS}
+${SHELL}`;
+// o: boot()'s options; o.before runs before the page's files, o.extra after them.
+export const v2 = (o = {}) => boot({ ...o, extra: `${o.before || ''}\n${PAGE}\n${o.extra || ''}` });
+// The page with its live feed open and data from it, so the feed's mark is Live (with none, it is Polling, which the
+// strip says); snap() sends the feed's next snapshot.
+export const snap = (w, data) => w.sources[0].emit('snapshot', data);
+export function live(o, data) {
+  const w = v2({ ...o, feed: true });
+  w.sources[0].readyState = 1; w.sources[0].emit('open');
+  snap(w, data);
+  return w;
+}
+export const $ = (w, sel) => w.document.querySelector(sel);
+// A key pressed on target (the page's body when none), with Ctrl, Shift or Meta when mods name them.
+export const key = (w, k, target = w.document.body, mods = {}) => target.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...mods }));
+// Two projects on the host, so Scope shows and the one-project views steer; widgetshop is paused.
+export function two() {
+  const d = full();
+  d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  d.panels.machine.data.projects.push(Object.assign({}, d.panels.machine.data.projects[0], { repo: 'widgetshop', state: 'paused', mode: 'pause', used: 0 }));
+  return d;
+}

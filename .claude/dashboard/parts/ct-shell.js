@@ -2,18 +2,19 @@
 // Control Tower v2's shell (v2.html, until the swap puts it on index.html): the Top Telemetry Strip (the 8
 // destinations, Scope, Machine Pulse, Needs you and the utilities), the alert strip, the sub-view ribbon, the
 // steering bar and the fixed layout of the panels. It draws round app.js and does not change it: the panels, the live
-// feed, the head's 7 tiles (head.js, in the KPI ribbon), the machine head (in Machine Pulse), Preferences and Keys are
-// app.js's own, drawn from the same data as on index.html. v2.html loads this file after panels/index.js and
-// parts/ct-shell-rules.js, and before boot.js; boot.js calls DASH_APP.start() once every file is in, and the start
+// feed, the head's 7 tiles (head.js, in the KPI ribbon), the machine head (in Machine Pulse) and Preferences are
+// app.js's own, drawn from the same data as on index.html. v2.html loads this file after panels/index.js,
+// parts/ct-shell-rules.js and parts/ct-overlays.js, and before boot.js; boot.js calls DASH_APP.start() once every file is in, and the start
 // here runs app.js's start, then puts the shell round it. Its rules (the routes, the badges, the views' figures, the
-// weekly meter, the project steered and the tiles' links) are parts/ct-shell-rules.js's: window.CT_SHELL.
+// weekly meter, the project steered and the tiles' links) are parts/ct-shell-rules.js's: window.CT_SHELL. Its
+// popovers, Preferences and Keys take the one overlay slot of parts/ct-overlays.js (window.CT_OVERLAYS).
 (() => {
   'use strict';
-  const CT = window.CT_SHELL, DA = window.DASH_APP;
-  if (!CT || !DA || typeof DA.start !== 'function' || typeof DA.core !== 'function') return;
+  const CT = window.CT_SHELL, DA = window.DASH_APP, OV = window.CT_OVERLAYS;
+  if (!CT || !OV || !DA || typeof DA.start !== 'function' || typeof DA.core !== 'function') return;
   const { DESTS, route, addressOf, shownPanels, landing, subsOf, subOf, destOf, firstSub } = CT;
   // app: app.js's names (DASH_APP.core); base: app.js's own setTab, goTo, drawHead and tick, which the shell's wrap.
-  let app = null, base = null, started = false, jumping = false, cur = { dest: 'live', sub: 'active' }, open = null;
+  let app = null, base = null, started = false, jumping = false, cur = { dest: 'live', sub: 'active' };
   const last = {};  // the view last shown of each destination: its button opens it again
   const byId = (id) => document.getElementById(id);
   const h = (...a) => app.h(...a);
@@ -219,8 +220,13 @@
     if (left) { const mark = h('span', 'pulse-left'); mark.append(app.icon('warn')); b.append(mark); }
     b.setAttribute('aria-label', `Machine Pulse: ${word}, ${slots} slots, ${cost}${day} today`);
   }
+  // What needs you in the project Scope shows: head.js's Needs you tile over each part as its panel shows it.
+  function needsCount() {
+    const t = app.headMod && app.headMod.tiles.find((x) => x.key === 'needs');
+    return t ? CT.needsCount((part) => t.read(part, { money: app.money }), app.partData, (id, d) => (app.modules.has(id) ? app.shownData(app.modules.get(id), d) : d)) : null;
+  }
   function drawNeeds() {
-    const b = byId('pill-needs'), r = tileRead('needs'), n = r && num(r.value) ? r.value : null;
+    const b = byId('pill-needs'), n = needsCount();
     if (!keyed(b, [n])) return;
     b.classList.toggle('zero', n === 0);
     b.classList.toggle('unread', n === null);
@@ -320,35 +326,23 @@
   }
   function draw() {
     drawNav(); drawScope(); drawPulse(); drawNeeds(); drawSub(); drawSteer(); drawAlerts(); tileLinks();
-    if (open && open[1] === 'pulse-pop' && !byId('pulse-more').contains(document.activeElement)) drawPulseMore();
+    if (OV.shows(byId('pulse-pop')) && !byId('pulse-more').contains(document.activeElement)) drawPulseMore();
   }
 
-  // ---- the popovers: Scope, Machine Pulse and Menu (app.js opens Preferences and Keys) ----
+  // ---- the popovers: Scope, Machine Pulse and Menu, and app.js's Preferences, in the overlay slot ----
   const POPS = { 'pill-scope': ['scope-pop', () => drawScopePop()], 'pill-pulse': ['pulse-pop', () => drawPulseMore()], 'btn-mobile-menu': ['menu-pop', () => drawMenu()] };
+  // keep: a popover that shows is drawn again, not closed.
   function toggle(id, keep = false) {
-    const was = open && open[0] === id;
-    if (was && keep) { POPS[id][1](); return; }
-    closePops();
-    if (was) return;
-    hideSheets();
-    open = [id, POPS[id][0]];
-    POPS[id][1]();
-    byId(open[1]).hidden = false;
-    byId(id).setAttribute('aria-expanded', 'true');
-    const f = byId(open[1]).querySelector('button:not([disabled]), a[href], input, select');
-    if (f) f.focus({ preventScroll: true });
+    const [pop, fill] = POPS[id];
+    if (keep && OV.shows(byId(pop))) { fill(); return; }
+    OV.popover(byId(id), byId(pop), fill);
   }
-  function closePops(back) {
-    if (!open) return;
-    const [b, p] = open;
-    open = null;
-    byId(p).hidden = true;
-    byId(b).setAttribute('aria-expanded', 'false');
-    if (back) byId(b).focus();
-  }
-  function hideSheets() {
-    byId('customize').hidden = true; byId('customize-open').setAttribute('aria-expanded', 'false');
-    byId('keys').hidden = true;
+  // Preferences: its button shows and hides it (app.js wireCustomize), and the slot holds it while it shows. opener:
+  // where Esc gives the focus back.
+  function prefs(opener) {
+    const sheet = byId('customize'), open = byId('customize-open');
+    if (sheet.hidden) open.click();
+    OV.follow(sheet, open, opener);
   }
   function popHead(title, side) {
     const el = h('div', 'sheet-head');
@@ -373,7 +367,7 @@
     b.type = 'button'; b.dataset.act = 'scope'; b.dataset.project = repo || '';
     b.setAttribute('aria-pressed', String(on));
     b.append(repo ? app.tag(repo) : h('span', null, 'All projects'), h('span', 'ct-mono', side));
-    b.addEventListener('click', () => { closePops(true); app.setProject(repo); });
+    b.addEventListener('click', () => { OV.close(true); app.setProject(repo); });
     return b;
   }
   function between(title, side) {
@@ -396,7 +390,7 @@
     const go = h('button', `btn ${held ? 'btn-primary' : 'btn-quiet'}`, held ? 'Raise or turn off the limit' : 'Manage limit');
     go.type = 'button'; go.dataset.act = 'pulse-limit';
     // The jump lands on Rules' All projects view, which shows the limit's panel (jump()).
-    go.addEventListener('click', () => { closePops(); app.goTo('machine-all'); });
+    go.addEventListener('click', () => { OV.close(false); app.goTo('machine-all'); });
     el.append(between('All-projects daily dollar limit', go));
     if (!day) { el.append(h('p', 'ct-muted', 'Off: no project waits for an all-projects limit.')); return el; }
     const c = tileRead('today') || { value: null }, pct = num(c.value) ? Math.round((c.value / day) * 100) : null;
@@ -461,22 +455,18 @@
   function drawMenu() {
     const body = h('div', 'sheet-body'), item = (label, fn) => { const b = h('button', 'btn btn-quiet pop-row', label); b.type = 'button'; b.addEventListener('click', fn); return b; };
     const link = (label, href, blank) => { const a = h('a', 'btn btn-quiet pop-row', label); a.href = href; if (blank) { a.target = '_blank'; a.rel = 'noopener'; } return a; };
-    const cmdk = item('Command Palette', () => {});
-    cmdk.disabled = true; cmdk.title = 'Command palette (⌘K): not in this version';
+    const cmdk = item('Command Palette', () => OV.palette()), menu = byId('btn-mobile-menu');
+    cmdk.append(h('kbd', null, '⌘K'));
     body.append(cmdk, link('Account and security', 'account.html', false));
+    // A feed fault's Restart (app.js status() shows #restart): a click in Menu leaves it open, for the second click.
     if (!byId('restart').hidden) {
       const r = item('Restart feed', () => {});
+      r.dataset.act = 'menu-restart';
       app.twice(r, 'spend', 'Click again to restart the Board\'s feed', restartFeed);
       body.append(r);
     }
-    body.append(item('Preferences', () => { closePops(); byId('customize-open').click(); }), item('Keyboard Shortcuts', () => { closePops(); showKeys(); }),
-      link('User Guide', 'guide.html', true));
+    body.append(item('Preferences', () => prefs(menu)), item('Keyboard Shortcuts', () => OV.keys()), link('User Guide', 'guide.html', true));
     byId('menu-pop').replaceChildren(popHead('Menu'), body);
-  }
-  function showKeys() {
-    closePops(); byId('customize').hidden = true;
-    byId('keys').hidden = false;
-    byId('keys-close').focus();
   }
 
   // ---- the page's clicks and keys ----
@@ -501,18 +491,15 @@
     const again = byId(`sub-${k}`);
     if (again) again.focus();
   }
-  // Before app.js's own keys (capture): 1 to 8 open the destinations, and app.js's 1 to 6 then do nothing.
+  // Before app.js's own keys (capture): 1 to 8 open the destinations, and app.js's 1 to 6 then do nothing. A modal or
+  // a drawer stops them (parts/ct-overlays.js prevents the key's default before this runs).
   function onKey(e) {
-    if (e.key === 'Escape' && open) { closePops(true); return; }
     if (e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
     const n = '12345678'.indexOf(e.key);
     if (e.key.length !== 1 || n < 0) return;
     e.preventDefault();
     go(DESTS[n][0], last[DESTS[n][0]] || null);
-  }
-  function onOutside(e) {
-    if (open && !byId(open[1]).contains(e.target) && !byId(open[0]).contains(e.target)) closePops();
   }
   // The layout is fixed: every panel shows, in the default order and at its own length, with no control to move it,
   // set its width or drag its length (hidden here, so a screen reader does not offer them either; ct-shell.css hides
@@ -537,10 +524,10 @@
     byId('subribbon').addEventListener('keydown', onSubKey);
     Object.keys(POPS).forEach((id) => byId(id).addEventListener('click', () => toggle(id)));
     byId('pill-needs').addEventListener('click', () => app.goTo('needs'));
-    byId('btn-keys').addEventListener('click', showKeys);
-    byId('customize-open').addEventListener('click', () => { closePops(); byId('keys').hidden = true; });
+    byId('btn-keys').addEventListener('click', () => OV.keys(byId('btn-keys')));
+    // After app.js's own click, which shows or hides Preferences.
+    byId('customize-open').addEventListener('click', () => OV.follow(byId('customize'), byId('customize-open'), byId('customize-open')));
     document.addEventListener('keydown', onKey, true);
-    document.addEventListener('click', onOutside);
     window.addEventListener('popstate', () => { cur = fromAddress(); apply(); draw(); });
   }
   const start0 = DA.start;
@@ -563,6 +550,8 @@
     write(false);
     apply();
     openOne();
+    // The overlays' keys first (capture, in this order): a modal's or a drawer's stop the shell's.
+    OV.start({ app, go });
     wire();
     started = true;
     draw();

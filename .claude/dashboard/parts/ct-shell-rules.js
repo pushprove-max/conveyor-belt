@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's rules (v2.html, until the swap puts it on index.html): the destination an address opens, a
 // destination's address, the panels each view shows, the destinations' badges, the views' figures, the weekly meter,
-// the project the steering bar steers and the KPI tiles' links. Each takes data and gives data, with no page:
+// the project the steering bar steers, the KPI tiles' links, the Needs you count in Scope, and the command palette's
+// entries and matches. Each takes data and gives data, with no page:
 // window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
 (() => {
   'use strict';
@@ -158,5 +159,42 @@
     if (list.includes(want)) return want;
     return list.includes(held) ? held : (list[0] || null);
   }
-  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, shownPanels, landing, tileHref, badges, subFigures, weekly, steered };
+  // The Needs you count of the project Scope shows (issue 2776): head.js's Needs you tile (read) over each part as its
+  // panel shows it (shown(id, data): the part cut to the project Scope filters to, app-tabs.js shownData), so a card of
+  // a project Scope leaves out is not counted. null when the tile reads no count.
+  function needsCount(read, part, shown) {
+    const scoped = (id) => { const d = part(id); return obj(d) ? shown(id, d) : d; };
+    try { const r = read(scoped); return obj(r) && num(r.value) ? r.value : null; } catch { return null; }
+  }
+  // The command palette's entries (parts/ct-overlays.js): each view of each destination ("Tests › Diff Scan"; a
+  // destination with no views by its name), the Lanes rule on Rules' Rules view, and the actions. Group: the chip.
+  const GROUPS = { live: 'Operate', queue: 'Operate', belt3d: 'Operate', tests: 'Verify', selfheals: 'Verify', benchmarks: 'Verify', telemetry: 'Observe', rules: 'Configure' };
+  const PALETTE = Object.freeze([
+    ...DESTS.flatMap(([k, name]) => (subsOf(k).length ? subsOf(k).map(([s, label]) => ({ label: `${name} › ${label}`, group: GROUPS[k], dest: k, sub: s })) : [{ label: name, group: GROUPS[k], dest: k, sub: null }])),
+    { label: 'Rules › Lanes', group: 'Configure', dest: 'rules', sub: 'rules', rule: 'lanes' },
+    { label: 'Toggle Dark / Light Theme', group: 'Prefs', act: 'theme' },
+    { label: 'Toggle Comfortable / Compact Density', group: 'Prefs', act: 'density' },
+    { label: 'Account & Security (Users / MFA)', group: 'Admin', act: 'account' },
+  ].map((e) => Object.freeze(e)));
+  // The entries whose label or group holds the words typed (q; any case), the first max of them in the list's order.
+  function paletteHits(entries, q, max = 16) {
+    const want = String(q || '').trim().toLowerCase();
+    return (Array.isArray(entries) ? entries : []).filter((e) => obj(e) && typeof e.label === 'string' && (!want || e.label.toLowerCase().includes(want) || String(e.group || '').toLowerCase().includes(want))).slice(0, max);
+  }
+  // The palette's entries now (the mockup's: M5885-5887): base (PALETTE), then each card on the belt (cards: the Belt
+  // part's, {repo, card, issue, title}) at Live Floor › On the Belt, then each Rules group (groups: panels/rules.js's,
+  // {key, name}) at Rules › Rules. A card or a group of any other shape is left out.
+  function paletteEntries(base, cards, groups) {
+    const str = (v) => typeof v === 'string' && v !== '';
+    const belt = (Array.isArray(cards) ? cards : []).filter((c) => obj(c) && Number.isInteger(c.issue) && str(c.title) && str(c.repo) && str(c.card))
+      .map((c) => ({ label: `#${c.issue} ${c.title}`, group: `On the belt · ${c.repo}`, dest: 'live', sub: 'active', card: `${c.repo}:${c.card}` }));
+    const sets = (Array.isArray(groups) ? groups : []).filter((g) => obj(g) && str(g.key) && str(g.name))
+      .map((g) => ({ label: `Rule Group: ${g.name}`, group: 'Rules', dest: 'rules', sub: 'rules', set: g.key }));
+    return (Array.isArray(base) ? base : []).concat(belt, sets);
+  }
+  // The t and d keys: the Theme and the Density they change to from now (Theme: dark and light in turn, System to dark).
+  const TOGGLES = { theme: ['dark', 'light'], density: ['comfortable', 'compact'] };
+  const toggled = (name, now) => { const [a, b] = TOGGLES[name]; return now === a ? b : a; };
+  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, shownPanels, landing, tileHref, badges, subFigures, weekly, steered,
+    needsCount, PALETTE, paletteHits, paletteEntries, toggled };
 })();

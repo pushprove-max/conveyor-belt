@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: Apache-2.0
+// Control Tower v2's overlays (issue 2776: parts/ct-overlays.js, the overlay slot of parts/ct-shell.js, v2.html and
+// ct-shell.css) on its page, in jsdom: one overlay at a time, a modal's and a drawer's hold on the focus and the keys,
+// the command palette, the Keys modal, the t and d keys, the toasts, the phone's Menu and the Needs you pill in Scope.
+// The palette's entries and the Needs you count's rule are checked with no page in dashboard-logic.ct2-shell.test.mjs.
+// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+import assert from 'node:assert/strict';
+import { read, deliver, full, cases, saved, later, T0 } from './dashboard-view.helpers.mjs';
+import { v2, $, key, two } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+const current = (w) => Array.from(w.document.querySelectorAll('#top-nav [aria-current="page"]'), (b) => b.dataset.nav);
+const query = (w) => new URL(w.location.href).searchParams;
+// What a modal or a drawer makes inert, as the mockup does (M5057-5061): [workspace, KPI strip, view ribbon].
+const inert = (w) => ['workspace', 'kpi-strip', 'subribbon'].map((id) => $(w, `#${id}`).hasAttribute('inert'));
+const focused = (w) => w.document.activeElement;
+const tab = (w, shiftKey = false) => key(w, 'Tab', focused(w), { shiftKey });
+// The page on Overview (boot() reads o.query only with no o.tab), with data.
+function page(o = {}, data = full()) {
+  const w = v2(o.query ? o : { tab: 'overview', ...o });
+  deliver(w, data);
+  return w;
+}
+
+// Bugs it catches: a modal that lets Tab leave it, a page behind it that still takes the focus, a key (3, n) that moves
+// the page behind it, Esc that leaves the focus on the page's body, and a drawer opened over a modal that stacks the
+// two (the slot holds one) or gives the focus back to the modal's Close, which it hid.
+test('v2 page: the Keys modal and a drawer trap Tab, make the page behind inert, stop the keys, and Esc gives the focus back', () => {
+  const w = page();
+  $(w, '#btn-keys').focus();
+  $(w, '#btn-keys').click();
+  const keys = $(w, '#keys'), bg = $(w, '#overlay-bg');
+  assert.deepEqual([keys.hidden, bg.hidden, bg.classList.contains('center'), focused(w)], [false, false, true, $(w, '#keys-close')]);
+  assert.deepEqual(inert(w), [true, true, true]);
+  assert.match(keys.textContent, /1 – 8.*n.*\/.*⌘K \/ Ctrl\+K.*t \/ d.*\?.*Esc/s, 'the keys of the issue: 1–8, n, /, ⌘K, t, d, ?, Esc');
+  tab(w);
+  assert.equal(focused(w), $(w, '#keys-close'), 'Tab stays on the one control');
+  for (const k of ['3', 'n', 't']) key(w, k, focused(w));
+  assert.deepEqual([current(w), w.DASH_APP.tab, saved(w)], [['live'], 'overview', null], 'no key moves the page or changes the theme (nothing saved)');
+  // A drawer (a later card's) takes the slot: the Keys modal closes, and Esc gives the focus to the Keys button.
+  const drawer = w.document.createElement('div');
+  drawer.className = 'drawer'; drawer.setAttribute('role', 'dialog'); drawer.hidden = true;
+  drawer.innerHTML = '<button type="button" id="d1">One</button><input id="d2"><button type="button" id="d3">Three</button>';
+  w.CT_OVERLAYS.dialog(drawer, 'drawer');
+  assert.deepEqual([keys.hidden, drawer.hidden, drawer.parentElement, bg.classList.contains('center'), focused(w).id], [true, false, bg, false, 'd1']);
+  tab(w, true);
+  assert.equal(focused(w).id, 'd3', 'Shift+Tab from the first goes to the last');
+  tab(w);
+  assert.equal(focused(w).id, 'd1', 'Tab from the last goes to the first');
+  key(w, 'Escape', focused(w));
+  assert.deepEqual([drawer.hidden, bg.hidden, inert(w), focused(w)], [true, true, [false, false, false], $(w, '#btn-keys')]);
+  key(w, '3');
+  assert.deepEqual(current(w), ['belt3d'], 'the keys work again');
+});
+
+// Bugs it catches: two popovers open at once, a modal opened over a popover, an anchored popover that traps the focus
+// or stops the keys (the mockup's do neither: M5129-5141), and Esc that leaves the focus in the closed popover.
+test('v2 page: one overlay at a time; an anchored popover leaves the page and the keys alone, and Esc gives the focus back', () => {
+  const w = page({}, two());
+  $(w, '#pill-scope').click();
+  assert.deepEqual([$(w, '#scope-pop').hidden, $(w, '#pill-scope').getAttribute('aria-expanded'), inert(w)], [false, 'true', [false, false, false]]);
+  assert.ok($(w, '#scope-pop').contains(focused(w)), 'the focus goes in');
+  $(w, '#pill-pulse').click();
+  assert.deepEqual([$(w, '#scope-pop').hidden, $(w, '#pill-scope').getAttribute('aria-expanded'), $(w, '#pulse-pop').hidden], [true, 'false', false]);
+  $(w, '#customize-open').click();
+  assert.deepEqual([$(w, '#pulse-pop').hidden, $(w, '#customize').hidden, $(w, '#customize-open').getAttribute('aria-expanded')], [true, false, 'true']);
+  key(w, 'k', focused(w), { ctrlKey: true });
+  assert.deepEqual([$(w, '#customize').hidden, $(w, '#customize-open').getAttribute('aria-expanded'), $(w, '#cmdk').hidden], [true, 'false', false], 'Ctrl+K closes Preferences');
+  key(w, 'Escape', focused(w));
+  $(w, '#pill-scope').click();
+  key(w, '2', focused(w));
+  assert.deepEqual([current(w), $(w, '#scope-pop').hidden], [['queue'], false], 'a key goes on with a popover open');
+  key(w, 'Escape', focused(w));
+  assert.deepEqual([$(w, '#scope-pop').hidden, focused(w)], [true, $(w, '#pill-scope')]);
+  $(w, '#pill-scope').click();
+  $(w, '#grid').click();
+  assert.equal($(w, '#scope-pop').hidden, true, 'a click outside closes it');
+  // Bug: a modal opened by a strip button while a popover showed gave Esc's focus to that popover's button.
+  $(w, '#pill-pulse').click();
+  $(w, '#btn-keys').click();
+  assert.deepEqual([$(w, '#pulse-pop').hidden, $(w, '#keys').hidden], [true, false]);
+  key(w, 'Escape', focused(w));
+  assert.equal(focused(w), $(w, '#btn-keys'), 'Esc gives the focus to Keys, which opened the modal, not to Machine Pulse');
+});
+
+// Bug it catches: Esc that closes an overlay and also reaches the page's own Esc handlers (Rules drops the lane kind
+// it holds, the 3D View leaves its full window: each listens on the document as the key bubbles).
+test('v2 page: Esc that closes an overlay does not reach the page behind it', () => {
+  const w = page();
+  let seen = 0;
+  w.document.addEventListener('keydown', (e) => { if (e.key === 'Escape') seen += 1; });
+  key(w, 'Escape');
+  assert.equal(seen, 1, 'with no overlay, the page has Esc');
+  for (const open of [() => $(w, '#btn-cmdk').click(), () => $(w, '#pill-pulse').click()]) {
+    open();
+    key(w, 'Escape', focused(w));
+  }
+  assert.deepEqual([seen, $(w, '#cmdk').hidden, $(w, '#pulse-pop').hidden], [1, true, true], 'the palette and a popover each took their Esc');
+});
+
+// Bugs it catches: a palette that does not open on ⌘K or its button, whose ↑ ↓ ↵ do not move and open, that leaves out
+// a view the issue names (Commit Patterns, Diff Scan, Rules › All projects, Rules › Lanes), that takes a key typed in
+// its field as a shortcut, or that keeps the focus in the closed palette.
+test('v2 page: ⌘K opens the palette, typing finds a view, ↑ ↓ ↵ move and open it, and the focus goes back', () => {
+  const w = page();
+  $(w, '#btn-cmdk').focus();
+  key(w, 'k', focused(w), { metaKey: true });
+  const input = $(w, '#cmdk-in'), list = $(w, '#cmdk-list');
+  assert.deepEqual([$(w, '#cmdk').hidden, focused(w), inert(w)], [false, input, [true, true, true]]);
+  assert.equal(list.querySelectorAll('.cmdk-item').length, 16, 'the first 16');
+  const type = (q) => { input.value = q; input.dispatchEvent(new w.Event('input')); };
+  const labels = () => Array.from(list.querySelectorAll('.cmdk-item > span:first-child'), (s) => s.textContent);
+  const active = () => list.querySelector('.cmdk-active > span').textContent;
+  type('3');
+  key(w, '3', input);
+  assert.deepEqual(current(w), ['live'], 'a key typed in the field is not a shortcut');
+  type('patterns');
+  assert.deepEqual(labels(), ['Tests › Commit Patterns']);
+  type('rules ›');
+  assert.deepEqual(labels(), ['Rules › All projects', 'Rules › Rules', 'Rules › Presets', 'Rules › Setup Wizard', 'Rules › Model Prices', 'Rules › Lanes']);
+  assert.equal($(w, '#cmdk-count').textContent, '6 matches');
+  key(w, 'ArrowUp', input);
+  assert.equal(active(), 'Rules › Lanes', '↑ from the first goes round to the last');
+  key(w, 'ArrowDown', input);
+  key(w, 'ArrowDown', input);
+  assert.equal(active(), 'Rules › Rules');
+  type('nothing like it');
+  assert.deepEqual([labels(), list.textContent, $(w, '#cmdk-count').textContent], [[], 'No view, card, rule group or action matches.', '0 matches']);
+  key(w, 'Enter', input);
+  assert.equal($(w, '#cmdk').hidden, false, '↵ with no match does nothing');
+  type('diff scan');
+  key(w, 'Enter', input);
+  assert.deepEqual([current(w), query(w).get('view'), $(w, '#cmdk').hidden, focused(w)], [['tests'], 'diffscan', true, $(w, '#btn-cmdk')]);
+  // Bug: a palette that found only its fixed entries, so a card on the belt (#63) and a Rules group gave no match.
+  $(w, '#btn-cmdk').click();
+  type('#63');
+  assert.deepEqual([labels(), list.querySelector('.chip').textContent], [['#63 Rebuild the dashboard'], 'On the belt · sample']);
+  key(w, 'Enter', input);
+  assert.deepEqual([current(w), query(w).get('view')], [['live'], 'active'], 'a card opens Live Floor › On the Belt');
+  const shows = (rule) => !$(w, `#panel-rules .rules-row[data-rule="${rule}"]`).closest('.rules-set').hidden;
+  $(w, '#btn-cmdk').click();
+  type('rule group: testing');
+  list.querySelector('[data-cmd="0"]').click();
+  assert.deepEqual([current(w), query(w).get('view'), shows('lint'), shows('lanes')], [['rules'], 'rules', true, false], 'Rules at Testing & checks');
+  // Bugs: ↵ that opens the first match, not the one ↑ marked; Rules › Lanes that opens Rules at its first group, with
+  // the Lanes row hidden.
+  $(w, '#btn-cmdk').click();
+  type('rules ›');
+  key(w, 'ArrowUp', input);
+  key(w, 'Enter', input);
+  assert.deepEqual([current(w), query(w).get('view'), shows('lanes')], [['rules'], 'rules', true], 'Rules › Lanes shows the Lanes row');
+});
+
+// Bug it catches: the palette offering a card of a project Scope leaves out.
+test('v2 page: the palette offers the cards on the belt of the project Scope shows', () => {
+  const w = page({ query: '?tab=overview&project=sample' }, two());
+  $(w, '#btn-cmdk').click();
+  const input = $(w, '#cmdk-in');
+  input.value = 'on the belt ·';
+  input.dispatchEvent(new w.Event('input'));
+  assert.deepEqual(Array.from($(w, '#cmdk-list').querySelectorAll('.cmdk-item > span:first-child'), (s) => s.textContent), ['#63 Rebuild the dashboard'], 'widgetshop\'s #5 is left out');
+});
+
+// Bugs it catches: t and d that change nothing, or change it without saving it as Preferences does; no toast, or one
+// that stays; an Undo toast that goes before its time (M4809-4824: 4.2 s, 7 s with Undo), or whose Undo does nothing.
+test('v2 page: t and d change the theme and the density as Preferences does, with a toast; a toast with Undo stays 7 s', () => {
+  const w = page();
+  w.timeouts.length = 0;
+  key(w, 't');
+  key(w, 'd');
+  assert.deepEqual([saved(w).theme, saved(w).density], ['dark', 'compact'], 'System goes to Dark; Comfortable to Compact');
+  assert.equal($(w, '#customize-body input[name="choice-theme"]:checked').value, 'dark', 'Preferences shows it');
+  const stack = $(w, '#toast-stack');
+  assert.deepEqual(Array.from(stack.children, (t) => t.textContent), ['Theme: Dark', 'Density: Compact'], 'stacked, the newest last');
+  assert.deepEqual(w.timeouts.filter((t) => t.ms === 4200).length, 2);
+  key(w, 't');
+  assert.equal(saved(w).theme, 'light');
+  let undone = 0;
+  const t = w.CT_OVERLAYS.toast('Held #12', 'ok', () => { undone += 1; });
+  assert.equal(w.timeouts.at(-1).ms, 7000);
+  t.querySelector('button').click();
+  assert.deepEqual([undone, t.isConnected], [1, false]);
+  later(w);
+  assert.equal(stack.childElementCount, 0, 'each toast goes at its time');
+});
+
+// Bugs it catches: Menu with no Restart during a feed fault, or one that closes Menu on its first click so the second
+// is out of reach; Menu's Command Palette, Preferences and Keys not opening, or Esc giving the focus to a button the
+// phone hides (Preferences') in place of Menu.
+test('v2 page: on a phone Menu holds the utilities, with a two-click Restart during a feed fault that keeps Menu open', () => {
+  // Stale: the newest data is an hour old, which is a feed fault (#restart shown: app-feed.js status()).
+  const w = page({ width: 700 }, full(T0 - 3600000));
+  assert.equal($(w, '#restart').hidden, false, 'the fault');
+  $(w, '#btn-mobile-menu').click();
+  const menu = $(w, '#menu-pop');
+  assert.deepEqual(Array.from(menu.querySelectorAll('.pop-row'), (b) => b.textContent),
+    ['Command Palette⌘K', 'Account and security', 'Restart feed', 'Preferences', 'Keyboard Shortcuts', 'User Guide']);
+  const r = menu.querySelector('[data-act="menu-restart"]'), was = w.posts.length;
+  r.click();
+  assert.deepEqual([w.posts.length, menu.hidden], [was, false], 'one click restarts nothing, and Menu stays open');
+  r.click();
+  assert.equal(w.posts.at(-1).url, 'restart', 'the second click restarts the feed');
+  Array.from(menu.querySelectorAll('.pop-row')).find((b) => b.textContent === 'Preferences').click();
+  assert.deepEqual([menu.hidden, $(w, '#customize').hidden], [true, false]);
+  key(w, 'Escape', focused(w));
+  assert.deepEqual([$(w, '#customize').hidden, focused(w)], [true, $(w, '#btn-mobile-menu')]);
+  $(w, '#btn-mobile-menu').click();
+  Array.from(menu.querySelectorAll('.pop-row')).find((b) => b.textContent === 'Keyboard Shortcuts').click();
+  assert.deepEqual([menu.hidden, $(w, '#keys').hidden], [true, false]);
+  key(w, 'Escape', focused(w));
+  assert.equal(focused(w), $(w, '#btn-mobile-menu'));
+  $(w, '#btn-mobile-menu').click();
+  menu.querySelector('.pop-row').click();
+  assert.deepEqual([$(w, '#cmdk').hidden, focused(w)], [false, $(w, '#cmdk-in')]);
+  // The collapse at 700px is a stylesheet rule and jsdom lays nothing out: the rule and the controls it hides are what
+  // can be checked. Each utility of the strip is one Menu holds.
+  const css = read('ct-shell.css'), phone = css.slice(css.indexOf('@media (max-width: 700px)'));
+  assert.match(phone, /\.top-right \.util-collapse \{ display: none; \}[\s\S]*#btn-mobile-menu \{ display: inline-flex; \}/);
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.top-right .util-collapse'), (b) => b.id), ['btn-cmdk', 'btn-account', 'customize-open', 'btn-keys', 'btn-guide']);
+});
+
+// Bug it catches: the Needs you pill counting a card of a project Scope leaves out (the mockup's needsCount(): M5149).
+test('v2 page: the Needs you pill counts the cards of the project Scope shows, and every project\'s with none', () => {
+  const d = two();
+  d.panels.needs.data.cards.blocked.push({ repo: 'widgetshop', card: 'c9-5', issue: 5, title: 'Plugin thing', reason: 'tests failed twice', since: '2026-11-09T16:00:00Z' });
+  const pill = (q) => $(page({ query: q }, d), '#pill-needs').getAttribute('aria-label');
+  assert.deepEqual([pill('?tab=overview'), pill('?tab=overview&project=sample'), pill('?tab=overview&project=widgetshop')],
+    ['Needs you: 3', 'Needs you: 2', 'Needs you: 1']);
+});
