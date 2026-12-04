@@ -33,11 +33,16 @@ install() { mkdir -p "$XDG_DATA_HOME/conveyor/versions/$1/conveyor/foreman" \
   && printf '#!/usr/bin/env bash\necho "engine %s: $*"\n' "$1" > "$XDG_DATA_HOME/conveyor/versions/$1/conveyor/foreman/foreman.sh" || fail "install $1 failed"; }
 record() { jq -n --arg c "$1" '{commit: $c}' > "$M/.git/conveyor-engine.json" || fail "the engine record was not made"; }
 start() { (cd "$M" && bash "$SRC/foreman.sh" claim sA) || fail "the claim failed"; }
+# nosuch_ok <foreman.sh>: `procedures nosuch` exits 2 with an empty stdout and stderr the same bytes as $T/err.want (sets rc).
+nosuch_ok() { (cd "$M" && bash "$1" procedures nosuch > "$T/ns.out" 2> "$T/proc.err"); rc=$?
+  [ "$rc" = 2 ] && [ ! -s "$T/ns.out" ] && cmp -s "$T/proc.err" "$T/err.want"; }
+# sections_ok <foreman.sh>: `procedures "filing an issue"` prints the same bytes as $T/sec.want, and nosuch_ok holds.
+sections_ok() { (cd "$M" && bash "$1" procedures "filing an issue" > "$T/sec.out") && cmp -s "$T/sec.out" "$T/sec.want" && nosuch_ok "$1"; }
 
 # The start and the standing kinds name the one command, no version-folder path (not the engine's own folder either),
 # and the start is shorter than it was with the versioned path in the same places.
 t_text() {
-  local st old n sec rc v=0123456789abcdef0123456789abcdef01234567
+  local st old n rc v=0123456789abcdef0123456789abcdef01234567
   # The fixture's folder is padded to its length in a card's test slot (/tmp/tmp.<x>.tmp/f/tmp.<y>, 40 characters). Bug
   # (#1557): the start, which names the launcher's path in each place, kept its standing kinds at a short /tmp path (and
   # failed only the count below), but went over its limit in the slot and lost its standing kinds.
@@ -57,14 +62,19 @@ t_text() {
   # catches: a wrapper that drops the argument, so the Foreman gets the whole 12.7K-character file at each step, or a
   # section that loses a line (its Benefit: or Guards: rule) or runs on into "A mockup issue": the output must be the
   # file's own section, every line of it and no other.
-  sec=$(cd "$M" && bash "$SRC/foreman.sh" procedures "filing an issue") \
-    && [ "$sec" = "$(awk '/^## / { p = ($0 == "## Filing an issue") } p' "$SRC/procedures.md")" ] && grep -qF 'Benefit:' <<<"$sec" \
-    || fail "foreman.sh procedures \"filing an issue\" did not print that section whole and alone: ${sec:0:300}"
   # Bug it catches: a name with no section losing exit code 2 through the wrapper, printing on stdout (which the
   # Foreman would follow), or giving no list of the sections to pick from.
-  sec=$(cd "$M" && bash "$SRC/foreman.sh" procedures nosuch 2> "$T/proc.err"); rc=$?
-  [ "$rc" = 2 ] && [ -z "$sec" ] && [ "$(cat "$T/proc.err")" = "no section \"nosuch\"; sections:"$'\n'"$(sed -n 's/^## //p' "$SRC/procedures.md")" ] \
-    || fail "foreman.sh procedures nosuch gave exit $rc, stdout '${sec:0:200}', stderr '$(head -c 300 "$T/proc.err")'"
+  # Each output is compared byte for byte through a file with cmp: $(...) strips trailing newlines, so a check through
+  # it passed a wrapper that printed one more newline, or printed only newlines on stdout for a name with no section.
+  awk '/^## / { p = ($0 == "## Filing an issue") } p' "$SRC/procedures.md" > "$T/sec.want" && grep -qF 'Benefit:' "$T/sec.want" \
+    && { echo 'no section "nosuch"; sections:'; sed -n 's/^## //p' "$SRC/procedures.md"; } > "$T/err.want" || fail "the expected outputs were not made"
+  sections_ok "$SRC/foreman.sh" \
+    || fail "foreman.sh procedures \"filing an issue\" did not print that section whole and alone, or procedures nosuch gave exit $rc, stdout '$(head -c 200 "$T/ns.out")', stderr '$(head -c 300 "$T/proc.err")'; section: $(head -c 300 "$T/sec.out")"
+  # The bug's input: a wrapper that does all the above and prints one newline more, on stdout and then on stderr.
+  printf '%s\n' 'bash "$REAL" "$@"; rc=$?; echo >&"$MUT_FD"; exit $rc' > "$T/mutant.sh" || fail "the mutant was not made"
+  ! REAL=$SRC/foreman.sh MUT_FD=1 sections_ok "$T/mutant.sh" || fail "the check passed a wrapper that prints one more newline on stdout"
+  ! REAL=$SRC/foreman.sh MUT_FD=1 nosuch_ok "$T/mutant.sh" || fail "the check passed a wrapper that prints only a newline on stdout for procedures nosuch"
+  ! REAL=$SRC/foreman.sh MUT_FD=2 nosuch_ok "$T/mutant.sh" || fail "the check passed a wrapper that prints one more newline on stderr for procedures nosuch"
   # Bug it catches (a trim of the fixed text): it dropped where a command runs, so the Foreman released an issue, or
   # committed a pack, in the current project and not the project that owns it; and the path in front of the `ask <project>`
   # commands of the release suite line, so a Foreman that read them ran a command that does not exist. The rules are text
