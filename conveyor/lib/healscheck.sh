@@ -19,11 +19,11 @@
 # lib/records.sh); a usd is null while one of its calls has no price.
 HEALSCHECKGROUP=10 HEALSCHECKAT=4 HEALSCHECKLIMIT=1800 HEALSCHECKHAIKU=claude-haiku-5-5 HEALSCHECKSONNET=claude-sonnet-5-5
 # jq, with $e the entries a call was asked about, on the lines of its answer: {id, v: OPEN | FIXED | UNSURE, why} for
-# each entry of $e that one line `<id> OPEN|FIXED|UNSURE: <sentence>` answers; an entry with no line, two, or one with
-# no sentence (no evidence) has none.
+# each entry of $e that one line `<id> OPEN|FIXED|UNSURE: <sentence>` answers; an entry with no line, two, or one whose
+# sentence has no word (none, or only marks such as a bold verdict's closing `**`: no evidence) has none.
 HEALSCHECKJQ='[$e[].id] as $ids | [inputs | gsub("^([[:space:]`*-]|[0-9]+[.)])+"; "")
     | capture("^(?<id>h[0-9A-Za-z-]{1,40})`?:?[[:space:]]+(?<v>OPEN|FIXED|UNSURE)\\b[[:space:]]*:?[[:space:]]*(?<why>.*)$") | select(.id | IN($ids[]))]
-  | group_by(.id) | .[] | select(length == 1) | .[0] | {id, v, why: (.why | sub("[[:space:]]+$"; ""))} | select(.why != "")'
+  | group_by(.id) | .[] | select(length == 1) | .[0] | {id, v, why: (.why | sub("[[:space:]]+$"; ""))} | select(.why | test("[[:alpha:]]"))'
 
 healscheck() { # [stop | keep <id>...]
   case ${1:-}:$# in
@@ -158,12 +158,18 @@ healscheckstep() { # <name> <model> <entries>
     # Its usage counts whether or not it answered: a call that failed (a limit) can still have cost.
     ok=true; healscheckusage "$w" "$name" "$k" "$model" && [ "$rc" = 0 ] && healscheckread "$w" "$name" "$k" || ok=false
     ! $ok || got=$((got + $(wc -l < "$w/$name.$k.in")))
+    if ! $ok; then
+      # The other calls, ended: each one's usage counts too, as calls at once often reach a limit together.
+      healscheckkill "${!job[@]}"
+      for j in "${job[@]}"; do healscheckusage "$w" "$name" "$j" "$model" || :; done
+      job=()
+    fi
     u=$(jq -s . "$w/$name.steps" | stepsusd)
     healscheckset --arg s "$name" --argjson d "$got" --argjson u "${u:-null}" '(.steps[] | select(.name == $s)).done = $d | .models[$s].usd = $u
       | .usd = (if .models.haiku.usd == null or .models.sonnet.usd == null then null else (.models.haiku.usd + .models.sonnet.usd) * 10000 | round / 10000 end)' || { healscheckkill "${!job[@]}"; return 1; }
     $ok || {
       HCWHY="the $name call of group $((k + 1)) of $g ended with exit $rc and no answer: $(tail -c 300 "$w/$name.$k.err" 2>/dev/null)"
-      healscheckkill "${!job[@]}"; return 1
+      return 1
     }
   done
 }

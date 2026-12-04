@@ -42,6 +42,15 @@ jq -cn --arg r "$a" '{type: "result", is_error: false, result: $r, usage: {input
 exit 0
 EOF
 }
+# <d>/late.sh, for the runner's BASH_ENV: a `wait` that, at the runner's first `wait -n`, lets each call end and be
+# reaped and then returns as bash 5.1 does (127, its variable unset), and notes that in <d>/late. It is read once in a
+# shell: a BASH_ENV of tools/sh-accel/load.sh sources the BASH_ENV it found (this file) after its own load, and the two
+# would source each other until bash runs out of stack.
+hclatewait() { # <d>
+  printf '%s\n' '[ -z "${hclate:-}" ] || return 0' "hclate='$1/late'" "${BASH_ENV:+. '$BASH_ENV'}" '[ "${0##*/}" != conveyor.sh ] || [ "${1:-}" != heals ] || wait() {' \
+    '  if [ "${1:-}" = -n ] && [ ! -e "$hclate" ]; then : > "$hclate"; local x; for x in "${@:4}"; do builtin wait "$x"; done; unset "$3"; return 127; fi' \
+    '  builtin wait "$@"' '}' > "$1/late.sh"
+}
 hcasked() { cat "$STUB"/asked."$1".* 2>/dev/null | grep -oE '^h-[a-z]+' | sort | paste -sd' ' -; } # <model>: the entries its calls were asked about
 hcrun() { # the check, and its runner's end: it holds the check's lock until it has written its record
   loop heals check > "$T/$CASE/run.out" 2>&1; RC=$?
@@ -170,9 +179,7 @@ t_healscheckclaudelink() {
 t_healschecklate() {
   local d=$T/$CASE
   hcsetup 2025-12-01T00:00:00Z
-  printf '%s\n' "${BASH_ENV:+. '$BASH_ENV'}" "hclate='$d/late'" '[ "${0##*/}" != conveyor.sh ] || [ "${1:-}" != heals ] || wait() {' \
-    '  if [ "${1:-}" = -n ] && [ ! -e "$hclate" ]; then : > "$hclate"; local x; for x in "${@:4}"; do builtin wait "$x"; done; unset "$3"; return 127; fi' \
-    '  builtin wait "$@"' '}' > "$d/late.sh"
+  hclatewait "$d"
   BASH_ENV=$d/late.sh hcrun
   [ -e "$d/late" ] || fail "the check's runner did not call wait -n through the stand-in: $(cat "$ST/healscheck.log" 2>&1)"
   [ "$(jq -c '[.state, .counts, [.steps[] | .done]]' "$ST/healscheck.json")" = '["done",{"fixedDropped":1,"fixedUnchanged":0,"open":5,"unsure":0},[6,3,1]]' ] \
@@ -201,6 +208,38 @@ t_healscheckerror() {
   [ "$(jq -c '[.state, (.reason | test("haiku call of group 1 of 1")), (.models.haiku.usd | numbers > 0), (.usd | numbers > 0)]' "$ST/healscheck.json" 2>&1)" = '["failed",true,true,true]' ] \
     || fail "the check whose Haiku call failed with usage is not failed with that call's dollars: $(cat "$ST/healscheck.json")"
   [ "$(cat "$ST/selfheals.jsonl")" = "$was" ] && [ ! -s "$ST/healsdropped.jsonl" ] || fail "the failed check changed the list: $(cat "$ST/selfheals.jsonl")"
+}
+
+# Eleven entries, so Haiku reads two groups at once, and both its calls give an error result with usage (a limit
+# reached) and end before the runner reads the first (the stand-in `wait` of hclatewait). Bug it catches: the runner
+# priced only the first failed group and ended the other without reading its usage, so the record's dollars were less
+# than the check spent.
+t_healscheckerrorboth() {
+  local d=$T/$CASE x want
+  hcsetup 2025-12-01T00:00:00Z
+  for x in g h i j k; do heals 'select(.id == "h-a")' | jq -c --arg x "$x" '.id = "h-\($x)"'; done >> "$ST/selfheals.jsonl"
+  : > "$STUB/fail.haiku"; hclatewait "$d"
+  BASH_ENV=$d/late.sh hcrun
+  # The two groups' dollars as the engine prices them: each failed call's output read by healscheckusage().
+  for x in 0 1; do jq -cn '{type: "result", is_error: true, result: "limit reached", usage: {input_tokens: 2000000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 100000}}' > "$d/haiku.$x.out"; done
+  fx_in '. "$SRC/lib/healscheck.sh" && healscheckusage "'"$d"'" haiku 0 claude-haiku-5-5 && healscheckusage "'"$d"'" haiku 1 claude-haiku-5-5 && jq -s . "'"$d"'/haiku.steps" | stepsusd'
+  want=$(tail -n 1 "$T/$CASE/run.out")
+  [ -e "$d/late" ] && [ "$(grep -c -- '--model claude-haiku-5-5' "$STUB/sessions")" = 2 ] && [ "$RC" = 0 ] && jq -e 'numbers > 0' <<<"$want" > /dev/null \
+    || fail "two Haiku calls did not both end before the runner read the first, or two calls' dollars could not be priced (exit $RC): $(cat "$STUB/sessions" "$T/$CASE/run.out" 2>&1)"
+  [ "$(jq -c --argjson w "$want" '[.state, .models.haiku.usd == $w]' "$ST/healscheck.json" 2>&1)" = '["failed",true]' ] \
+    || fail "the check whose two Haiku calls both failed with usage is not failed with both calls' dollars ($want): $(cat "$ST/healscheck.json")"
+}
+
+# Sonnet's answer gives a bare verdict in bold, `**h-d FIXED**`, for h-d, whose file is not on main. Bug it catches:
+# the reader took the closing `**` as the verdict's sentence, so a FIXED with no evidence would drop h-d.
+t_healscheckbold() {
+  local d=$T/$CASE
+  setup '[]'
+  jq -cn '{id: "h-d", finding: "[P2] src/d.txt:1 the d count is off"}' > "$d/sonnet.0.in" \
+    && jq -cn --arg r '**h-d FIXED**' '{type: "result", is_error: false, result: $r}' > "$d/sonnet.0.out" || fail "the group's files could not be written"
+  fx_in '. "$SRC/lib/healscheck.sh" && healscheckread "'"$d"'" sonnet 0 && echo "verdicts:$(cat "'"$d"'/sonnet.v")"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 'verdicts:' ] \
+    || fail "the bare bold verdict **h-d FIXED** gave h-d a verdict with no evidence (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # No list at all, and the record of an earlier check that says running though its runner is gone (the machine
