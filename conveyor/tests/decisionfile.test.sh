@@ -74,3 +74,20 @@ t_decisionfileodd() {
     "$T/$CASE/list.json" >/dev/null \
     || fail "the ledger's list does not show all four marked options of c2-0 (the line break made a space; one option to two questions is two items) and nothing for c1-0: $(cat "$T/$CASE/list.json" 2>&1)"
 }
+
+# Bug it catches: the item's id was a 32-bit cksum of the question and the option, and these two questions with one
+# option have the same cksum (783232907), so the second add took the first one's id (--reask) and the ledger's list
+# hid the first promise while it was open.
+t_decisionfilecollide() {
+  export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
+  setup '[]'
+  fx_in 'askfiling c3-0 "FILE: File it as its own card" "Should we review card labels after this lands?" \
+      && askfiling c3-0 "FILE: File it as its own card" "Should the owner tighten the decision panel in another card?" \
+      && CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" list > "$T/$CASE/list.json"'
+  [ "$RC" = 0 ] || fail "askfiling() or the ledger's list failed: $(cat "$T/$CASE/run.out")"
+  jq -e 'map(select(.answer == null and (.id | startswith("file-c3-0-"))) | .question)
+      | (map(select(contains("Should we review card labels after this lands?"))) | length) == 1
+        and (map(select(contains("Should the owner tighten the decision panel in another card?"))) | length) == 1' \
+    "$T/$CASE/list.json" >/dev/null \
+    || fail "the ledger's list does not show both filing promises of c3-0 (two questions whose cksum is the same): $(cat "$T/$CASE/list.json" 2>&1)"
+}

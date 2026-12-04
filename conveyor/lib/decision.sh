@@ -69,7 +69,8 @@ ASKFILEDO='["I filed it", "It is not needed"]'
 # ASKFILING at its start, or just after ASKWONTFIX (rules/card-core.md). When <option>, the option of <card> that was
 # chosen (askowner(), decidekept()), has the mark, the owner's decision ledger gets a Needs-you item that names the
 # card, <question> (an option such as "FILE: file it as its own card" names the work only through it) and the option,
-# id file-<card>-<the cksum of the question and the option>: a second promise of the card (another option, or the same
+# id file-<card>-<the sha256 of the question and the option (p_sha256(), lib/portable.sh); a 32-bit cksum gave two
+# questions one id>: a second promise of the card (another option, or the same
 # words to another question) is an item of its own, as the ledger shows one row an id. Nothing files the issue: the owner does. Its default is none, so auto decide leaves it to the owner. --reask:
 # the same option chosen again asks again, and a like question of another card is no repeat. Prints nothing for any
 # other option; fails, with the reason on stdout naming the option not done, when the item is not added.
@@ -77,7 +78,9 @@ askfiling() { # <card> <option> [<question>]
   local o q e id
   o=${2#"$ASKWONTFIX"}; [[ $o == "$ASKFILING"* ]] || return 0
   o=${2//[[:cntrl:]]/ }; o=${o:0:500}; q=${3:-}; q=${q//[[:cntrl:]]/ }
-  id=file-$1-$(printf '%s\n%s' "$q" "$o" | cksum | cut -d' ' -f1)
+  id=$(printf '%s\n%s' "$q" "$o" | p_sha256) && [ -n "$id" ] \
+    || { echo "nothing filed the issue or card that the chosen option asks for, so the owner must file it by hand. The option: $o. Its Needs-you item got no id: the sha256 failed"; return 1; }
+  id=file-$1-$id
   e=$(CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" add "$id" \
     "Card $1: the chosen option asks for an issue or a card to be filed. A card cannot file one, so nothing filed it. File it by hand.${q:+ The question: $q} The option: $o" \
     none "conveyor engine: card $1 answered" --options "$ASKFILEDO" --reask "card $1 has a new answer" 2>&1 >/dev/null) \
