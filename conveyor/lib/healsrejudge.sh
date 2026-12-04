@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The one-time pass that fills heal, the way of healing, on the self-heals list's entries written before the judge
 # named it (healsput(), lib/followups.sh), and the pass after landings that closes the entries main now fixes
-# (healsfixed()), and at each turn the close of the entries a batch card that ended holds (healsbatchgone()). Sourced by
-# lib/heals.sh.
+# (healsfixed()), and at each turn the close of the entries a batch card that ended holds (healsbatchgone()), and the one-time mark
+# of the entries dropped by hand that the check of 3 Dec 2026 found fixed (healscheck1203()). Sourced by lib/heals.sh.
 # The most entries one judge call is given.
 HEALSREJUDGEMAX=40
 # The pid of the pass the loop started (healsrejudgeturn()), or none.
@@ -285,4 +285,29 @@ the card, of those the entry names, whose change fixed it; OPEN when main still 
 those cards'"'"' changes fixed it (a change made outside them did).' \
     'Answer with exactly one line for each entry, in order, and no other line:
 `<id> FIXED <card>` or `<id> OPEN`'
+}
+# turnask()'s call (lib/run.sh), once: the entries the check of 3 Dec 2026 found fixed, which the owner dropped by hand
+# (`heals drop`, with dropped.why dropped and no reason), become fixed by that check, as healscheckrun()
+# (lib/healscheck.sh) records one. For each line {id, file, why} of HEALSCHECK1203 (lib/paths.sh), the dropped record
+# (HEALSDROPPED) with that id and dropped.why dropped gets dropped.why fixed and check {run: check-20261203, time: its
+# dropped time, why: the line's why}; no other record changes. Under the list's lock, then the mark HEALSCHECK1203DONE.
+# No file: nothing changes and no mark is written. A line that is not such an object (a blank one too) changes nothing,
+# writes no mark and fails, naming the line.
+healscheck1203() {
+  [ ! -e "$HEALSCHECK1203DONE" ] && [ -e "$HEALSCHECK1203" ] || return 0
+  ( flock 9 || exit 1
+    [ ! -e "$HEALSCHECK1203DONE" ] || exit 0
+    m=$(jq -nRc '[inputs] | to_entries | map((.key + 1) as $n | (.value | try fromjson catch null) as $e
+      | if ($e | type) == "object" and ($e | keys - ["id", "file", "why"] | length) == 0 and ($e.id | type) == "string"
+          and ($e.id | test("^h[0-9A-Za-z-]{1,40}$")) and ($e.why | type) == "string" and ($e.why | length) > 0
+          and ($e.file == null or ($e.file | type) == "string") then {key: $e.id, value: $e.why} else {bad: $n} end)
+      | (map(.bad | numbers) | first) as $b | if $b then $b else from_entries end' < "$HEALSCHECK1203") \
+      || { echo "conveyor: $HEALSCHECK1203 could not be read; no dropped entry marked fixed" >&2; exit 1; }
+    [[ $m != [0-9]* ]] || { echo "conveyor: $HEALSCHECK1203 line $m is not {id, file, why}; no dropped entry marked fixed" >&2; exit 1; }
+    if [ -s "$HEALSDROPPED" ]; then
+      jq -c --argjson m "$m" 'if type == "object" and (.id | type) == "string" and $m[.id] != null and (.dropped | type) == "object" and .dropped.why == "dropped"
+        then .dropped.why = "fixed" | .check = {run: "check-20261203", time: .dropped.time, why: $m[.id]} else . end' "$HEALSDROPPED" > "$HEALSDROPPED.new" \
+        && mv -f "$HEALSDROPPED.new" "$HEALSDROPPED" || { rm -f "$HEALSDROPPED.new"; echo "conveyor: the dropped record could not be written; no dropped entry marked fixed" >&2; exit 1; }
+    fi
+    : > "$HEALSCHECK1203DONE" ) 9>>"$SELFHEALS.lock"
 }

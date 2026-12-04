@@ -4,6 +4,7 @@
 # Engine cases: `conveyor.sh heals check` and `heals check stop` (healscheck(), lib/healscheck.sh), the check of each
 # open self-heals entry against main that drops the fixed ones. Each case runs the command itself: the check is a
 # runner in the background that the command starts, and what is under test is that runner's steps, record and marks.
+# The cases of healscheck1203() (lib/healsrejudge.sh), the one-time mark of the 3 Dec 2026 check's fixed entries, call it.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -272,4 +273,51 @@ t_healscheckempty() {
   hcrun
   [ ! -e "$STUB/sessions" ] && [ ! -e "$ST/selfheals.jsonl" ] && [ "$(jq -c '[.state, (.id != "old"), .counts.open, [.steps[].of]]' "$ST/healscheck.json")" = '["done",true,0,[0,0,0]]' ] \
     || fail "a check of no list after a stale running record did not end done with no call and no list made: $(cat "$ST/healscheck.json" "$STUB/sessions" 2>&1)"
+}
+
+# The dropped record of healscheck1203()'s cases: h-a (with an older check's mark), h-b and h-c dropped by hand, h-d
+# expired. Its copy is kept as $T/$CASE/before.
+hc1203drop() {
+  jq -cn '{id: "h-a", finding: "a", dropped: {time: "2026-12-03T20:00:00Z", why: "dropped"}, check: {run: "c1", verdict: "fixed-unchanged", why: "old"}},
+    {id: "h-b", finding: "b", dropped: {time: "2026-12-03T20:00:01Z", why: "dropped"}}, {id: "h-c", finding: "c", dropped: {time: "2026-12-03T20:00:02Z", why: "dropped"}},
+    {id: "h-d", finding: "d", dropped: {time: "2026-11-01T00:00:00Z", why: "expired"}}' > "$ST/healsdropped.jsonl" && cp "$ST/healsdropped.jsonl" "$T/$CASE/before" \
+    || fail "the dropped record could not be written"
+}
+# The Done-when case: of the three entries dropped by hand, h-a and h-b are in the check's file and become fixed with
+# its run, their dropped time and the line's why; h-c (not in the file), h-d (in it, but expired, not dropped) and the
+# file's h-z (no such record) change nothing. A second turn, with a file that now names h-c, changes nothing.
+# Bug it catches: a hand drop the check found fixed stays a hand drop (no reason, not fixed on main), the mark
+# touches a record that is not a hand drop, or a later turn marks entries again.
+t_healscheck1203() {
+  setup '[]'; hc1203drop
+  jq -cn '{id: "h-a", file: "a.sh", why: "A fixed"}, {id: "h-b", file: null, why: "B fixed"}, {id: "h-d", file: "d.sh", why: "D"}, {id: "h-z", file: "z.sh", why: "Z"}' > "$ST/healscheck-20261203-fixed.jsonl"
+  fx_in 'healscheck1203'
+  [ "$RC" = 0 ] && [ -e "$ST/healscheck-20261203.done" ] \
+    && [ "$(jq -c 'select(.id == "h-a" or .id == "h-b") | [.id, .dropped, .check]' "$ST/healsdropped.jsonl" | paste -sd' ' -)" = '["h-a",{"time":"2026-12-03T20:00:00Z","why":"fixed"},{"run":"check-20261203","time":"2026-12-03T20:00:00Z","why":"A fixed"}] ["h-b",{"time":"2026-12-03T20:00:01Z","why":"fixed"},{"run":"check-20261203","time":"2026-12-03T20:00:01Z","why":"B fixed"}]' ] \
+    && [ "$(jq -c 'select(.id == "h-c" or .id == "h-d")' "$ST/healsdropped.jsonl")" = "$(jq -c 'select(.id == "h-c" or .id == "h-d")' "$T/$CASE/before")" ] \
+    || fail "the first turn did not mark h-a and h-b alone fixed by the check (exit $RC): $(cat "$ST/healsdropped.jsonl" "$T/$CASE/run.out" 2>&1)"
+  cp "$ST/healsdropped.jsonl" "$T/$CASE/after"
+  echo '{"id": "h-c", "file": "c.sh", "why": "C fixed"}' >> "$ST/healscheck-20261203-fixed.jsonl"
+  fx_in 'healscheck1203'
+  [ "$RC" = 0 ] && cmp -s "$ST/healsdropped.jsonl" "$T/$CASE/after" \
+    || fail "a second turn after the mark changed the dropped record (exit $RC): $(cat "$ST/healsdropped.jsonl" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Odd files for healscheck1203(): none, one with a line that is not {id, file, why} (a blank line 2), and an empty one.
+# Bug it catches: a missing file wrote the mark (a file put there later is never read); a bad line marked entries
+# or the mark, or failed with no line named; an empty file never wrote the mark.
+t_healscheck1203odd() {
+  setup '[]'; hc1203drop
+  fx_in 'healscheck1203'
+  [ "$RC" = 0 ] && [ ! -e "$ST/healscheck-20261203.done" ] && cmp -s "$ST/healsdropped.jsonl" "$T/$CASE/before" \
+    || fail "with no file, the turn changed the record or wrote the mark (exit $RC): $(cat "$ST/healsdropped.jsonl" "$T/$CASE/run.out" 2>&1)"
+  printf '%s\n' '{"id": "h-a", "file": "a.sh", "why": "A fixed"}' '' '{"id": "h-b", "why": "B fixed"}' > "$ST/healscheck-20261203-fixed.jsonl"
+  fx_in 'healscheck1203'
+  [ "$RC" = 1 ] && grep -q 'healscheck-20261203-fixed.jsonl line 2 is not {id, file, why}' "$T/$CASE/run.out" \
+    && [ ! -e "$ST/healscheck-20261203.done" ] && cmp -s "$ST/healsdropped.jsonl" "$T/$CASE/before" \
+    || fail "a file with a blank line 2 did not fail naming line 2 with nothing changed (exit $RC): $(cat "$ST/healsdropped.jsonl" "$T/$CASE/run.out" 2>&1)"
+  : > "$ST/healscheck-20261203-fixed.jsonl"
+  fx_in 'healscheck1203'
+  [ "$RC" = 0 ] && [ -e "$ST/healscheck-20261203.done" ] && cmp -s "$ST/healsdropped.jsonl" "$T/$CASE/before" \
+    || fail "an empty file did not write the mark with nothing changed (exit $RC): $(cat "$ST/healsdropped.jsonl" "$T/$CASE/run.out" 2>&1)"
 }

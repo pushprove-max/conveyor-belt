@@ -222,6 +222,11 @@ HEALSFIXEDMARK=${STATE%/*}/selfheals.fixedmark HEALSFIXEDTRY=${STATE%/*}/selfhea
 # time), HEALSCHECKLOG its runner's output.
 # shellcheck disable=SC2034 # read by lib/healscheck.sh, which commands/heals.sh sources beside this file
 HEALSCHECK=${STATE%/*}/healscheck.json HEALSCHECKLOCK=${STATE%/*}/healscheck.lock HEALSCHECKLOG=${STATE%/*}/healscheck.log
+# The one-time mark of the entries the check of 3 Dec 2026 found fixed, which the owner dropped by hand
+# (healscheck1203(), lib/healsrejudge.sh): HEALSCHECK1203 their reasons, a line {id, file, why} each; HEALSCHECK1203DONE
+# an empty file, written once the mark ran, so no later turn reads them again.
+# shellcheck disable=SC2034 # read by lib/healsrejudge.sh, which conveyor.sh sources beside this file
+HEALSCHECK1203=${STATE%/*}/healscheck-20261203-fixed.jsonl HEALSCHECK1203DONE=${STATE%/*}/healscheck-20261203.done
 # The entries that left the self-heals list because nobody fixed or saw them again for the rules.healsdays days
 # (healsexpire(), lib/heals.sh), or that the owner dropped or moved up to harm (healsdiscard(), healsharm()): each is its
 # list line with dropped: {time, why: expired, dropped or harm, and filed (the card a harm one was filed as)}. An entry of the self-heals
