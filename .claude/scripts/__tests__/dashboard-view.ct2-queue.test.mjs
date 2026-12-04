@@ -5,7 +5,7 @@
 // groups, and the three groups of follow-up cards and cards with no GitHub issue under Queue. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, clone, board, bcard, column, inCol, act, OPEN, P, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, clone, board, bcard, column, inCol, act, dragTo, OPEN, P, cases } from './dashboard-view.helpers.mjs';
 import { v2, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -51,9 +51,10 @@ const groupsOf = (w) => Array.from(column(w, 'queue').querySelectorAll('details.
 const groupRows =(w, g) => Array.from(column(w, 'queue').querySelectorAll(`details.queue-group[data-group="${g}"] li[data-card]`));
 
 // Bugs it catches: Queue drawn left of Held (so → Queue and ← Hold point the wrong way), Area and Label with no
-// choice when only the open issues carry the labels, Clear that drops the sort too, and Move down that sends an
-// order with no --was (the host then cannot refuse an order another tab changed).
-test('v2 Held & Queued: Held left of Queue, Area and Label from the open issues, Clear keeps the sort, Move down sends order --was', async () => {
+// choice when only the open issues carry the labels, Clear that drops the sort too, a reorder under Number sort
+// (Move down, the down arrow or a drag posts an order the sorted Queue does not show: only Column order moves a card),
+// and Move down that sends an order with no --was (the host then cannot refuse an order another tab changed).
+test('v2 Held & Queued: Held left of Queue, Area and Label from the open issues, Clear keeps the sort, no reorder under a sort, Move down sends order --was', async () => {
   const w = page();
   assert.deepEqual(Array.from(board(w).querySelectorAll('.board-col'), (c) => c.dataset.col), ['held', 'queue']);
   assert.deepEqual([options(w, 'barea'), options(w, 'blabel')], [['', 'area:api', 'area:web'], ['', 'area:api', 'area:web', 'ux-change']]);
@@ -63,6 +64,13 @@ test('v2 Held & Queued: Held left of Queue, Area and Label from the open issues,
   pick(w, 'bprio', 'P0');
   act(column(w, 'queue'), 'filter-clear').click();
   assert.deepEqual(['bprio', 'barea', 'blabel', 'bsort'].map((k) => query(w).get(k) || ''), ['', '', '', 'number'], `Clear keeps the sort: ${w.location.href}`);
+  assert.deepEqual([act(bcard(w, 20), 'up'), act(bcard(w, 20), 'down')], [null, null], 'no Move up or Move down on #20 under Number sort');
+  assert.equal(bcard(w, 20).getAttribute('aria-label'), '#20 Next up: queued; the left arrow holds it', 'nor does its label offer the up and down arrows');
+  key(w, 'ArrowDown', bcard(w, 20));
+  dragTo(w, bcard(w, 20), bcard(w, 22));
+  await settle();
+  assert.deepEqual(posted(w), [], 'the down arrow and a drag on #20 under Number sort post no order');
+  pick(w, 'bsort', '');
   act(bcard(w, 20), 'down').click();
   await settle();
   assert.deepEqual(posted(w), [{ action: 'order', args: ['--was', '["76"]', '76', '21', '20'], repo: 'sample' }]);
@@ -74,7 +82,9 @@ test('v2 Held & Queued: Held left of Queue, Area and Label from the open issues,
 // not move a card from Held (left) to Queue (right) and back.
 test('v2 Held & Queued: Start now acts on the second click, Depends on… shows on every card with titles, and the arrows move cards', async () => {
   const w = page();
-  for (const n of [76, 40, 24, 20, 21, 50]) assert.ok(act(bcard(w, n), 'depends'), `#${n} has Depends on…`);
+  // jsdom has no layout, so this reads the row that holds it: app.css hides .board-moves above phone width, and
+  // Depends on… there is gone from every desktop card.
+  for (const n of [76, 40, 24, 20, 21, 50]) assert.equal(act(bcard(w, n), 'depends')?.closest('.board-moves'), null, `#${n} has Depends on… outside .board-moves`);
   act(bcard(w, 76), 'depends').click();
   assert.deepEqual(Array.from(bcard(w, 76).querySelectorAll('.board-dep'), (x) => x.textContent), ['× #20Next up']);
   assert.equal(act(bcard(w, 76), 'now'), null, 'no Start now on held #76, which waits on open #20');
@@ -86,14 +96,14 @@ test('v2 Held & Queued: Start now acts on the second click, Depends on… shows 
   assert.deepEqual(posted(w), [{ action: 'now', args: ['78'], repo: 'sample' }]);
   key(w, 'ArrowRight', bcard(w, 76));
   await settle();
-  assert.deepEqual(posted(w).map((b) => b.action), ['release'], 'the right arrow queues held #76');
+  assert.deepEqual(posted(w).map((b) => [b.action, b.args[0]]), [['release', '76']], 'the right arrow queues held #76');
   key(w, 'ArrowLeft', bcard(w, 22));
   await settle();
   assert.deepEqual(posted(w), [{ action: 'hold', args: ['22'], repo: 'sample' }], 'the left arrow holds queued #22');
 });
 
-// Bugs it catches: a Queue card's Settings with no Project's to clear the card's own seat, and Pick for me with no
-// reason for a seat.
+// Bugs it catches: a Queue card's Settings with no Project's to clear the card's own seat, the left arrow in a seat's
+// select that reaches the card and holds it, and Pick for me with no reason for a seat.
 test('v2 Held & Queued: a Queue card\'s Seats clear an own seat with Project\'s, and Pick for me gives a reason for each seat', async () => {
   const d = snap();
   d.panels.board.data.control.cards = { 20: { judge: { model: 'claude-sonnet-5-5', effort: 'low' } } };
@@ -101,6 +111,10 @@ test('v2 Held & Queued: a Queue card\'s Seats clear an own seat with Project\'s,
   act(bcard(w, 20), 'seats').click();
   const judge = act(bcard(w, 20).querySelector('.board-seats-form'), 'seat-model-judge');
   assert.match(Array.from(judge.options).find((o) => o.value === '').textContent, /^Project's/);
+  judge.focus();
+  key(w, 'ArrowLeft', judge);
+  await settle();
+  assert.deepEqual(posted(w), [], 'the left arrow in #20\'s Judge model select does not hold #20');
   judge.value = ''; judge.dispatchEvent(new w.Event('change'));
   act(bcard(w, 20), 'seats-save').click();
   for (let i = 0; i < 6; i += 1) await settle();

@@ -6,7 +6,7 @@
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
   let S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
     unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, unshaped,
-    draw, guarded;
+    draw, guarded, sorted;
 
   // ---- the cards ----
   // Your hold put back by the pick after someone changed the issue's text since your release (the you reason's
@@ -38,9 +38,10 @@
   }
   // An umbrella is never picked: a release would clear the hold and build nothing, so it has no Queue. A card that
   // waits on another issue is not in the pick order: it can be held, not moved. One held only by that wait is in Held
-  // and can still be held by you, so it is not picked once the issue it waits on closes.
+  // and can still be held by you, so it is not picked once the issue it waits on closes. Under a sort (sorted(),
+  // board-filters.js) the Queue does not show the pick order, so it moves a card only in Column order.
   const movesOf = (item, col) => ({ mine: col === 'held' && kinds(item).includes('you') && !slicesOf(item).length && !splitHold(item),
-    ordered: col === 'queue' && !waiting(item), heldWait: col === 'held' && waitsOnly(item) });
+    ordered: col === 'queue' && !waiting(item) && !sorted('queue'), heldWait: col === 'held' && waitsOnly(item) });
   // Start now (`control now <issue>`, or `control now <card id>` for a card with no GitHub issue), on each card of Held
   // and Queue: Conveyor releases the card and builds it at the next pick, ahead of the order
   // and beyond the cap when no slot is free. It spends a card's cost, so it acts on the second click (guarded). Not on
@@ -106,14 +107,18 @@
     const open = S.dep === item.issue;
     const dep = button('Depends on…', 'btn-quiet', 'depends', `Set the issues ${t} depends on`, () => { S.dep = open ? null : item.issue; S.depText = ''; draw(); });
     dep.setAttribute('aria-expanded', String(open));
-    acts.append(dep);
-    // Start now has no drag in its place, so it is on the card at every width, not in the moves (phone width only).
+    // Start now and Depends on… have no drag in their place, so they are on the card at every width, not in the moves
+    // (app.css shows .board-moves at phone width only).
     if (startable(item)) card.append(startNow(item));
-    card.append(acts);
+    const own = h('div', 'board-acts');
+    own.append(dep);
+    card.append(own, acts);
     if (open) card.append(depForm(item));
     card.tabIndex = 0;
-    card.setAttribute('aria-label', `${t} ${item.title || ''}: ${col === 'held' ? `held (${chipsOf(item).join(', ')})${mine ? '; the right arrow queues it' : heldWait ?'; the left arrow holds it' : ''}` : ordered ? 'queued; the up and down arrows move it, the left arrow holds it' : 'waits for another issue; the left arrow holds it'}`);
+    card.setAttribute('aria-label', `${t} ${item.title || ''}: ${col === 'held' ? `held (${chipsOf(item).join(', ')})${mine ? '; the right arrow queues it' : heldWait ?'; the left arrow holds it' : ''}` : ordered ? 'queued; the up and down arrows move it, the left arrow holds it' : waiting(item) ? 'waits for another issue; the left arrow holds it' : 'queued; the left arrow holds it'}`);
+    // Only a key on the card itself moves it: an arrow in a control on the card (a seat's select, a field) is that control's.
     card.addEventListener('keydown', (e) => {
+      if (e.target !== card) return;
       const it = card.item || item, m = movesOf(it, col);
       const fn = col === 'held' ? (m.mine ? { ArrowRight: () => release(it) }[e.key] : m.heldWait ? { ArrowLeft: () => hold(it) }[e.key] : null)
         : m.ordered ? { ArrowUp: () => shift(it, -1), ArrowDown: () => shift(it, 1), ArrowLeft: () => hold(it) }[e.key]
@@ -776,7 +781,7 @@
   window.DASH_APP.part('board-cards', function (shared) {
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, unshaped,
-      draw, guarded } = shared);
+      draw, guarded, sorted } = shared);
     return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid, startOn, laneWait };
   });
 })();

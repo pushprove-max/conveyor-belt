@@ -328,7 +328,7 @@
   }
   function shift(item, by) {
     const q = lanes().queue || [], i = q.findIndex((x) => x.issue === item.issue), to = i + by;
-    if (i < 0 || to < 0 || to >= q.length) return;
+    if (sorted('queue') || i < 0 || to < 0 || to >= q.length) return;
     place(item, by < 0 ? q[to] : q[to + 1] || null);
   }
 
@@ -583,7 +583,7 @@
         const target = on && on.dataset.col === 'queue' && Number(on.dataset.issue) !== drag.item.issue ? (lanes().queue || []).find((x) => String(x.issue) === on.dataset.issue) : null;
         if (key === 'held' && drag.col === 'queue') hold(drag.item);
         else if (key === 'queue' && drag.col === 'held') dropOnQueue(drag.item, target);
-        else if (key === 'queue' && drag.col === 'queue' && target && !waiting(drag.item)) place(drag.item, target);
+        else if (key === 'queue' && drag.col === 'queue' && target && !waiting(drag.item) && !sorted('queue')) place(drag.item, target);
       });
     }
     return col;
