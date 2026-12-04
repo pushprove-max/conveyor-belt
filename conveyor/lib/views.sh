@@ -5,7 +5,8 @@
 # step of its card: it is written under the card that landed last, names the commit that did not reach origin, and
 # cards() leaves it out of the card's steps. The dashboard's rows need three
 # fields a step may add: the issue title (picked), a session's or review's token split (usage), the kept folder (blocked).
-# A card that landed on a NO-GO adds two more to its landed line: leftover (true) and followups (the issues filed).
+# A card that landed on a NO-GO adds leftover (true) to its landed line; the issues it files after it lands are the
+# followups of its later filed line (jq/rows.jq gives them to the landed row; older landed lines carry followups).
 # A follow-up that landed on the yes it inherited adds yesFrom to its landed line: the issue whose yes it was.
 # A blocked line whose card's change was kept adds paths: the files it changed, the first 200.
 # A closed line ends a card that changed nothing because its issue was already fixed: it has no commit to name. A

@@ -77,8 +77,8 @@ t_judgeoutsidefiled() {
     && jq -rs '.[0].body' "$STUB/filed" | grep -qxF "Finding: $f" \
     || fail "not one follow-up filed with the finding, its level and the card's issue as parent: $(cat "$STUB/filed" 2>&1)"
   [ "$(st 'select(.issue == 7 and .step == "filed") | [.followups, .outside] | tojson')" = "$(jq -cn --arg f "$f" '[[100101], [{finding: $f, issue: 100101}]]')" ] \
-    && [ "$(st 'select(.issue == 7 and .step == "landed") | [.leftover, .followups] | tojson')" = '[null,[100101]]' ] \
-    || fail "the filed line does not name the follow-up of the outside finding, or the landed line says it landed on a NO-GO: $(st 'select(.issue == 7 and (.step == "filed" or .step == "landed")) | tojson')"
+    && [ "$(st 'select(.issue == 7 and .step == "landed") | [.leftover, .followups] | tojson')" = '[null,null]' ] \
+    || fail "the filed line does not name the follow-up of the outside finding, or the landed line says it landed on a NO-GO or names the follow-ups the filed line after it names:$(st 'select(.issue == 7 and (.step == "filed" or .step == "landed")) | tojson')"
   out=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
   [ "$(jq -c --arg f "$f" '.landed[] | select(.issue == 7) | .track.records | [(.[] | select(.name | startswith("review")) | .output | split("\n") | map(select(startswith("OUTSIDE: ")))), (.[] | select(.name == "follow-ups filed") | .outside[0].issue)]' <<<"$out")" \
     = "$(jq -cn --arg f "$f" --arg w "$why" '[["OUTSIDE: \($f) (judge: \($w))"], 100101]')" ] \

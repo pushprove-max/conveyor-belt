@@ -1072,7 +1072,8 @@ blockhead() { # <reason>
     'a commit trailer the pack requires is missing'*) echo 'a commit trailer that the pack requires is missing after the fix session' ;;
     "a file the card's merge onto main changed still does not parse"*) echo 'a file of the merge onto main does not parse after the fix session' ;;
     'the card landed, but '* | 'the batch of the card landed, but '*) echo 'the card landed, but the engine could not finish its last step' ;;
-    # The follow-up filer's failures (followups(), lib/followups.sh), as cardland.sh gives them.
+    # The follow-up filer's failures (followups(), lib/followups.sh), as blocked lines written before cardland.sh filed
+    # them after the landing give them (now "the card landed, but ...", above).
     'cannot '* | 'follow-up '* | 'a follow-up '* | 'the follow-up '* | 'a '*' finding could not be written to its list'*)
       echo "the engine could not file the review's follow-ups" ;;
     "the engine could not run the project's checks"*) echo "the engine could not run the project's checks" ;;

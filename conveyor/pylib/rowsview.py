@@ -442,6 +442,10 @@ def fold(s, x, consts):
         s["le"] = {k: x.get(k) for k in ENDLINE}
     if _is("landed", "closed")(x):
         s["lc"] = {k: x.get(k) for k in ENDLINE}
+    # A card files its follow-ups after it lands (cardland(), lib/cardland.sh): a filed line after its landed line
+    # gives that landed line its follow-ups. A landed line that names its own (written before that order) keeps them.
+    if step == "filed" and isinstance(s.get("lc"), dict) and s["lc"].get("step") == "landed" and s["lc"].get("followups") is None:
+        s["lc"] = {**s["lc"], "followups": x.get("followups")}
     if step == "blocked":
         s["lb"] = x.get("time")
     if not _is(*MARKS)(x):

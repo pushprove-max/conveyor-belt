@@ -47,8 +47,7 @@ contractrange() { # <dir> <base> <tip> [<covered>, one a line]
   h=$(contracthook) || return 0
   [ -f "$h" ] || { CONTRACT_OUT="main's pre-push hook runs the persisted-contract check, and $h is missing"; return 1; }
   # The commits the push reads as reviewed: <covered>, and each landed line of the card records that is reviewed.
-  rv=${4-}$'\n'$(jq -rR 'fromjson? | objects | select(.step == "landed" and .result == "ok" and (.sha | type) == "string")
-    | select('"$CONTRACTREVIEWED"') | .sha' "$STATE" 2>/dev/null)
+  rv=${4-}$'\n'$(contractlanded "$STATE")
   b=$(contractbase "$1" "$h" "$2" "$3" "$rv")
   ps=$(git -C "$1" rev-list --ancestry-path "$b..$2" 2>&1) || { CONTRACT_OUT="the commits from $b to $2 cannot be listed: $ps"; return 1; }
   # The commits main has been at (its reflog, and main now when it keeps none) on the path from the answer to <base>.
@@ -97,11 +96,17 @@ contractbase() { # <dir> <checker> <base> <tip> <reviewed, one a line> [<from>]
   done
   echo "$a"
 }
-# The landed line <json> (landone(), lib/claim.sh) is one the checker reads as reviewed (conveyor_reviewed() in
-# .claude/hooks/adversarial-review-gate.sh, the same rule): no leftover finding, or each one filed as a follow-up.
-CONTRACTREVIEWED='.leftover == null or ((.leftover == true) and (.followups | type) == "array" and (.followups | length) > 0)'
+# The rule for which landed lines the checker reads as reviewed (jq/reviewed.jq, which conveyor_reviewed() in
+# .claude/hooks/adversarial-review-gate.sh reads too).
+CONTRACTREVIEWED=$(<"$CODE/jq/reviewed.jq")
+# The landed line <json> (landone(), lib/claim.sh) is one the checker reads as reviewed by itself (landreviewed): its
+# follow-ups, filed once it has landed, are on a later filed line that contractlanded() reads.
 contractcovered() { # <json>
-  jq -e "$CONTRACTREVIEWED" <<<"$1" > /dev/null 2>&1
+  jq -e "$CONTRACTREVIEWED"'landreviewed' <<<"$1" > /dev/null 2>&1
+}
+# The commits of the landed lines of <records file> that the checker reads as reviewed (reviewedlanded), one a line.
+contractlanded() { # <records file>
+  jq -nrR "$CONTRACTREVIEWED"'[inputs | fromjson? | objects] as $l | reviewedlanded($l) | .sha | strings' "$1" 2>/dev/null
 }
 
 # The check on <worktree>'s staged change (HEAD to a commit of its index), in the worktree, as contractrange().

@@ -116,7 +116,7 @@ class Ctx:
                 self.issuedone[k] = max(self.issuedone.get(k, ""), c[1:16])
         self.fc = [x for x in cards if x.get("followups")] + [
             {"issue": r.get("n"), "followups": [x.get("issue")]} for x in both if x.get("replaces") for r in x["replaces"]]
-        self.ready = [y for x in cards if x.get("step") == "landed" for y in (x.get("followups") or [])]
+        self.ready = Ctx.landedfollowups(cards)
         self.filing = {}
         for x in cards:
             if isnum(x.get("issue")):
@@ -137,6 +137,20 @@ class Ctx:
                         self.kept[c] = self.kept.get(c, []) + fl
             if isinstance(s.get("resumed"), str) and isinstance(s.get("filed"), list) and isinstance(s.get("slices"), list):
                 self.slices(x, s)
+
+    @staticmethod
+    def landedfollowups(cards):
+        """The follow-ups of the cards that landed: on the filed line of a card that has a landed line (cardland(),
+        lib/cardland.sh, files them after the landing) after that line, or on the landed line itself (records written
+        before that order). A filed line before the landing (an older engine's, withdrawn when that landing was
+        refused) makes none ready."""
+        landat: dict[str, int] = {}
+        for i, x in enumerate(cards):
+            if x.get("step") == "landed" and isinstance(x.get("card"), str):
+                landat.setdefault(x["card"], i)
+        return [y for i, x in enumerate(cards) if x.get("step") == "landed" or (
+                    x.get("step") == "filed" and isinstance(x.get("card"), str) and landat.get(x["card"], i) < i)
+                for y in (x.get("followups") or [])]
 
     def depdone(self, d):
         """depdone (upnext.jq): card id d is done, as the card or a later card of the same entry or issue, or its issue closed."""

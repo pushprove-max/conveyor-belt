@@ -569,6 +569,15 @@ check "a card landing above a commit with no card record does not cover it" "ori
   "$(card_base "$(landed c2-8 "$TIP")")"
 check "a landing with leftovers and no filed follow-up stays unreviewed" "origin/main" \
   "$(card_base "$(landed c1-7 "$MID" '{"leftover":true,"followups":[]}')" "$(landed c2-8 "$TIP")")"
+# The engine files a card's follow-ups after its landing (cardland()), so the issues are on a filed line after the
+# landed line. Bug it catches: a NO-GO landing filed that way read as unreviewed, and every push of it was refused.
+check "a landing whose leftovers are filed on a filed line after it is reviewed" "$TIP" \
+  "$(card_base "$(landed c1-7 "$MID" '{"leftover":true}')" "$(landed c1-7 "$MID" '{"step":"filed","sha":"","followups":[12]}')" "$(landed c2-8 "$TIP")")"
+# A filed line before the landed line was withdrawn when that landing did not land: it files nothing that stands.
+check "a filed line before the landing does not cover its leftovers" "origin/main" \
+  "$(card_base "$(landed c1-7 "$MID" '{"step":"filed","sha":"","followups":[12]}')" "$(landed c1-7 "$MID" '{"leftover":true}')" "$(landed c2-8 "$TIP")")"
+check "another card's filed line does not cover a landing's leftovers" "origin/main" \
+  "$(card_base "$(landed c1-7 "$MID" '{"leftover":true}')" "$(landed c9-9 "$MID" '{"step":"filed","sha":"","followups":[12]}')" "$(landed c2-8 "$TIP")")"
 check "a blocked card and a broken line review nothing" "origin/main" \
   "$(card_base "$(landed c1-7 "$MID" '{"step":"blocked"}')" '{"card":"c1-7","step":"landed","result":"ok","sha":"'"${MID:0:12}"'"}' 'not json')"
 check "--conveyor-reviewed prints the commit and its card" "$MID c1-7" \

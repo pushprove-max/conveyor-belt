@@ -537,7 +537,7 @@ t_lintgatemerge() {
   # "Build · lint fix" (the review gate's name) or the review gate's "Fix N: lint findings" (track.jq).
   [ "$(st 'select(.step == "lint") | .lint.gate' | paste -sd' ')" = 'review land land' ] \
     || fail "the lint lines do not name the review gate, then the landing gate: $(st 'select(.step == "lint") | .lint.gate' | paste -sd' ')"
-  [ "$(st 'select(.step == "landed") | .followups | length')" = 1 ] && [ -e "$R/gone.txt" ] && ! grep -q BAD "$R/a.txt" \
+  [ "$(st 'select(.step == "landed") | .step')" = landed ] && [ "$(st 'select(.step == "filed") | .followups | length')" = 1 ] && [ -e "$R/gone.txt" ] && ! grep -q BAD "$R/a.txt" \
     || fail "the review after the lint fix was no last review, or the fixed change did not land: $(st 'select(.step == "landed")'); a.txt: $(cat "$R/a.txt")"
 }
 

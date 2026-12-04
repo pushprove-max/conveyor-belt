@@ -28,7 +28,7 @@
 # landing. So is a card that has begun filing the slices of a split (splitcheck(), growcheck(): lib/slices.sh) or has
 # filed them: stopped, its issue would go back to the queue with its slices open. Under the lock, none of them can
 # begin either while this asks. A card that waits at its land step for a release run (releasewait(), lib/push.sh) or for another card's landing turn (landwait(), lib/claim.sh),
-# or after a landing that failed waits for room under the cap (caphold(), lib/cardland.sh), or waits for its seat's CLI (seatwait(), lib/control.sh: its live record names the CLI, so a filed line before it does not spare it), has begun neither (a follow-up it filed before the hold refused its landing was withdrawn), and ends (bug #1076:
+# or after a landing that failed waits for room under the cap (caphold(), lib/cardland.sh), or waits for its seat's CLI (seatwait(), lib/control.sh: its live record names the CLI, so a filed line before it does not spare it), has begun neither (it files its follow-ups only once it has landed), and ends (bug #1076:
 # left, it landed after the stop once the run ended), unless it has filed slices: then it is left to finish, and the stopped loop's turn lets it go from its wait for room
 # (capfree(), lib/cardland.sh, in turncount()). Each card that ends has its processes killed here, all of them (the card, its session or review, the timeout around it), and prints its card id.
 halt() { # <pid> <card> lines
@@ -95,7 +95,7 @@ idle() { # <the loop's own cards in progress, "<pid> <card>" one a line>
 # The mark of a card that runs no builder session now: <worktree>.nocap, holding the step, from the start of its
 # review (with the judge), test or land step (began(), lib/card.sh) to the start of its next build, fix, rebase or file
 # step. Only a card in its land step, not waiting on another card or on main, is left out of the loop's count against
-# the cap (offcap()): every other card on the belt counts, the one that files follow-ups before its landing too.
+# the cap (offcap()): every other card on the belt counts; one that files its follow-ups after its landing (landfile()) is in its land step.
 # A card that wakes from a wait at its claim (settle(), lib/claim.sh) to run its lint, checks or tests takes the mark
 # away until its next step begins: those run before the landing.
 capmark() { # <card> <the step it begins>
@@ -333,7 +333,7 @@ unstick() { # <issue>
 }
 # `shut <issue | card id>` (#1030): each open card named, every one of the issue's or the one card, is ended as
 # endcard() ends a card stuck in flight, whatever its step and whether its process runs, outside the records' lock,
-# and blocked with OWNSHUT, its work kept; shut() then closes it. A card in its land step is left as it is (shutends()): its change may be going onto main (but one whose landing failed and that waits for room under the cap, caphold() in lib/cardland.sh, is ended: no landing of it is under way, and its follow-ups were withdrawn first; its waitFor is cap then). So is one that has begun filing issues (its last start line is of file: its follow-ups, or the slices of a split, lib/slices.sh), as halt() leaves it: ended there, it would leave some of them open on GitHub, or a split's umbrella not held.
+# and blocked with OWNSHUT, its work kept; shut() then closes it. A card in its land step is left as it is (shutends()): its change may be going onto main (but one whose landing failed and that waits for room under the cap, caphold() in lib/cardland.sh, is ended: no landing of it is under way, and it has filed no follow-ups, as it files them once it has landed; its waitFor is cap then). So is one that has begun filing issues (its last start line is of file: the slices of a split, lib/slices.sh), as halt() leaves it: ended there, it would leave some of them open on GitHub, or a split's umbrella not held.
 # A card that has filed them and begun its next step (a grown split's fix, growcheck()) is ended as any other. Bug: shut ended a card while it filed the slices of a split, before splitwithdraw() could close the slices it had filed. The card's processes are stopped
 # (freeze()) before its step is read, so a card that runs writes no line between that read and its end; one left is
 # started again (unless a signal had stopped it before). A database call of the card's (pylib.state; state.py on an older engine) is let finish: it

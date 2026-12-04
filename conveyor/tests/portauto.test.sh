@@ -64,12 +64,14 @@ t_autoport() {
   grep -qx '# This review is of a port alone' "$STUB/prompt.4" && grep -qxF "The difference is the file $(cat "$STUB/portwt" 2>&1).port." "$STUB/prompt.4" \
     && ! grep -q '^# This review is of a port alone' "$STUB/prompt.3" \
     || fail "the port's review, and it alone, was not told it reviews the port and handed the .port file: $(grep -n 'port' "$STUB/prompt.4" 2>&1 | tail -n 4)"
-  # The loop's findings share one follow-up (#1893): withdrawn at the port, then filed again.
-  [ "$(tr '\n' ' ' < "$STUB/closed")" = "100101 " ] && [ "$(st 'select(.issue == 8 and .step == "landed") | [.leftover, .followups] | tojson')" = '[true,[100102]]' ] \
-    && [ "$(tr '\n' ' ' < "$R/a.txt")" = "ONE two " ] || fail "the port did not withdraw the follow-ups and file the loop's findings again at its landing: $(st 'select(.issue == 8 and .step == "landed")')"
+  # The loop's findings share one follow-up (#1893), filed once, after the port lands: none was filed before the
+  # landing that conflicted, so none is withdrawn.
+  [ ! -e "$STUB/closed" ] && [ "$(st 'select(.issue == 8 and .step == "landed") | [.leftover, .followups] | tojson')" = '[true,null]' ] \
+    && [ "$(st 'select(.issue == 8 and .step == "filed") | .followups | tojson')" = '[100101]' ] \
+    && [ "$(tr '\n' ' ' < "$R/a.txt")" = "ONE two " ] || fail "the port did not file the loop's findings once, after its landing, with none withdrawn: $(st 'select(.issue == 8 and (.step == "landed" or .step == "filed"))') closed: $(cat "$STUB/closed" 2>&1)"
   # Bug: the filed line after the port's GO said the loop ended on that GO, not on review 3's max-reviews whose
   # findings it files.
-  [ "$(st 'select(.issue == 8 and .step == "filed") | [.stop, .pass, .rounds] | tojson' | tr '\n' ' ')" = '["max-reviews",3,0] ["max-reviews",3,0] ' ] \
+  [ "$(st 'select(.issue == 8 and .step == "filed") | [.stop, .pass, .rounds] | tojson' | tr '\n' ' ')" = '["max-reviews",3,0] ' ] \
     || fail "a filed line does not say why the loop whose findings it files ended: $(st 'select(.issue == 8 and .step == "filed") | tojson')"
   [ "$(loop cards | jq -c '.cards[0] | [.step, (.steps | map(.step) | join(" "))]')" = '["landed","build review fix review fix review test rebase review test test"]' ] \
     && [ -z "$(st 'select(.step == "blocked")')" ] && [ ! -s "$ST/retried.jsonl" ] || fail "the port is not a step of the card's row, or it blocked or was retried: $(loop cards | jq -c '.cards[0]')"

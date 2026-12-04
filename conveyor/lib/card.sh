@@ -119,7 +119,7 @@ redmsg() { # <card> <issue json>
 # card()'s wait for main to change (mainred.sh mainwait()), its seconds added to card()'s mainsec, less those of the runs on main it took (mainwait()'s mainrun): mainwait() records each on a start line of card()'s test step as its mainRun, which the Board's mainSec counts. The same seconds are noted as the card's wait main (waitnote(), lib/records.sh; the worktree is $CARDS/<card>).
 mainwaited() { # <worktree> <main's commit> <case>...
   local mw=$SECONDS mainrun=null s; mainwait "$@"; s=$((SECONDS - mw - $(jq '.sec // 0' <<<"$mainrun" 2>/dev/null || echo 0))); mainsec=$((mainsec + s)); [ "$s" -le 0 ] || waitnote "${1##*/}" main "$s" || :; }
-# A card's landed line's extra (card(), as it lands): <left> (its filed follow-ups) with waitSec, the seconds it waited
+# A card's landed line's extra (card(), as it lands): <left> (leftover, when it lands on a last NO-GO whose follow-ups it files next) with waitSec, the seconds it waited
 # on other cards (settle()), for main to change (mainwaited()) and for the machine hold or the repair lane (holdwaited(),
 # lib/cardland.sh), for the drift watch (bench/drift.sh); yesFrom; and rollout, its rollout actions, as its ready file holds them too.
 landextra() { # <left json> <yesfrom json, or none> <rollout json>
@@ -270,7 +270,7 @@ emptychange() { # <card> <issue number> <worktree> <branch, or ''>
 # landed (a batch or its own landing landed it) or out (its landing did not land: landconflict()).
 # shellcheck disable=SC2034 # locals that only its steps in lib/cardland.sh, or settle() (lib/claim.sh), read
 card() { # <card> <issue> [<branch> <tip>]
-  local c=$1 n=$2 br=${3:-} tip=${4:-} wt=$CARDS/$1 issue b t pass res vis pvis pinh unclear msg d err isfu='' dec='' why ups='' left='' rebased='' tfix='' last rc sec out merged away
+  local c=$1 n=$2 br=${3:-} tip=${4:-} wt=$CARDS/$1 issue b t pass res vis pvis pinh unclear msg d err isfu='' dec='' why ups='' fileup='' left='' rebased='' tfix='' last rc sec out merged away
   local from='' fromk='' was='' mode='' note='' old more base inh='' ib='' rv=$REVIEW yesfrom='' extra
   local yfile='' mline='' # yfile: ybase is written beside the worktree, as .approvals; mline: the brief line of the card's mockup copy (cardmockup())
   local me cc seen=none sect='' nyes=0 heldto='' vmode='' ybase rules sprompt hdr fin='' finrev earlier='' prv='' caught='' owe tsess='' cmsg rtr rrev ro='[]' pro='[]' rmsg ported='' kp='' mates=() t5=() trc ran apart='' back='' rf sf='' sk='' mk='' pk='' pt='' ps='' pre='' tb=false
@@ -656,7 +656,7 @@ resumeplan() {
         [ -z "$rland" ] || { mode=land; note="landing from the kept patch of card $from, blocked by its review again after review-retry: no build and no review, its review's findings filed as follow-ups"; }
       elif [ -r "$fromk/$from.patch" ] && git apply --numstat "$fromk/$from.patch" >/dev/null 2>&1; then
         mode=port; note="the kept patch of card $from no longer applies to main: one session brings it onto main, then review"
-        # Its loop finished: only a landing conflict blocked it, and the kept review is the review of that patch (a GO, or a last NO-GO whose follow-ups were filed); or a retry by review-land;
+        # Its loop finished: only a landing conflict blocked it, and the kept review is the review of that patch (a GO, or a last NO-GO whose follow-ups are filed once it lands); or a retry by review-land;
         # or its card stopped for the owner's yes after that review (yeskept(): yk; bug: it went round the full loop again). One review of the port alone, then tests and landing.
         if { [[ $was == "rebase onto main conflicts: "* ]] || [ -n "$rland" ] || { yeskept "$prev" && yk=1; }; } &&{ [ "$rev" = "$fromk/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } \
           && [ -s "$wt.review" ] && fin=$(verdict "$wt.review") && [ "$fin" != none ]; then

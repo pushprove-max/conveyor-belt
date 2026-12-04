@@ -35,7 +35,13 @@
     | def depdone: . as $d | $carddone[$d] != null or $carddone[$entryof[$d] // ""] != null
         or ($issueof[$d] // null | . != null and ((IN($open[]) | not) or ($issuedone[tostring] // "") > $d[1:16])); .
     | ($cards | map(select(.followups)) + [$cards[], $retried[] | .issue as $p | .replaces // empty | .[] | {issue: .n, followups: [$p]}]) as $fc
-    | ($cards | map(select(.step == "landed") | .followups // [] | .[])) as $ready
+    # The follow-ups of the cards that landed: on the filed line of a card that has a landed line (cardland(),
+    # lib/cardland.sh, files them after the landing) after that line, or on the landed line itself (records written
+    # before that order). Bug: a filed line before the landing (an older engine's, withdrawn when that landing was
+    # refused) made its withdrawn follow-ups ready once the card landed.
+    | ([$cards | to_entries[] | select(.value.step == "landed" and (.value.card | type) == "string") | {key: .value.card, value: .key}] | reverse | from_entries) as $landat
+    | ($cards | to_entries | map(select(.value.step == "landed" or (.value.step == "filed" and (.key as $k | $landat[(.value.card | strings) // ""] | . != null and . < $k)))
+        | .value.followups // [] | .[])) as $ready
     # The issues whose card is filing the slices of their split now: its newest line is the start of file (splitcheck(),
     # lib/slices.sh), written before the first slice is created; the split line comes once each is held or placed.
     | (reduce ($cards[] | select(.issue | type == "number")) as $l ({}; .[$l.issue | tostring] = ($l.step == "start" and $l.of == "file"))) as $filing

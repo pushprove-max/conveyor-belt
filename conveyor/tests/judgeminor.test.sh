@@ -100,7 +100,7 @@ t_minorleft() {
   judging "[$(issue 7 2026-01-01 P1)]" off
   printf '%s\n' "$MINOR3" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
   loop run --only 7 >/dev/null || fail "run exited non-zero"
-  [ "$(rev 7 .result | tr '\n' ' ')" = "NO-GO " ] && [ "$(st 'select(.step == "landed") | .followups | tojson')" = '[100101]' ] \
+  [ "$(rev 7 .result | tr '\n' ' ')" = "NO-GO " ] && [ "$(st 'select(.step | IN("landed", "filed")) | .step' | tr '\n' ' ')" = 'landed filed ' ] && [ "$(st 'select(.step == "filed") | .followups | tojson')" = '[100101]' ] \
     || fail "the P3 left after the last review did not land with its follow-up: $(st 'select(.step | IN("review", "landed", "blocked")) | "\(.step) \(.result)"' | tr '\n' ,)"
   [ "$(jq -r '[.title, (.labels | map(.name) | join(" "))] | join(" | ")' "$STUB/filed")" = "$MINOR3 | conveyor-followup bug" ] \
     || fail "the follow-up is not the P3 finding with no priority label (P3): $(cat "$STUB/filed")"

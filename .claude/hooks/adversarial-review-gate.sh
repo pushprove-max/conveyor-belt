@@ -130,22 +130,24 @@ MARKER="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}/.cla
 # the main checkout's card records (cards.jsonl in the folder that this hook's own install's conveyor.sh state-dir
 # names for that checkout -- a project on the plugin has no engine of its own -- where conveyor.sh's
 # land writes one `landed` line per commit). Reviewed: the card landed on a GO, or under the 3-review rule with every leftover finding
-# filed (leftover true, and followups names the issues: conveyor.sh lands nothing when a filing fails). A landed
-# line with leftovers and no filed issue, a line that is not a whole record, and a commit with no card record
+# filed (leftover true, and followups names the issues: on a filed line of the card after its landed line, as
+# conveyor.sh files them once the card has landed; or, on records written before that order, on the landed line
+# itself). A filed line before the landed line was withdrawn when that landing did not land, so it counts for none. A
+# landed line with leftovers and no filed issue, a line that is not a whole record, and a commit with no card record
 # give no line, so that commit stays unreviewed. No conveyor.sh beside this hook's install, no state folder from it, or no
 # records file (a machine Conveyor does not run on): no line.
 # pre-push's parts_note reads this through --conveyor-reviewed, so the two cannot disagree.
 conveyor_reviewed() {
-  local f e
+  local f e r
   e=$(cd "${BASH_SOURCE[0]%/*}/../../conveyor" 2>/dev/null && pwd)/conveyor.sh; [ -f "$e" ] || return 0
   f=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
   f=$(CONVEYOR_MAIN=${f%/.git} bash "$e" state-dir 2>/dev/null)/cards.jsonl || return 0
   [ -r "$f" ] || return 0
-  jq -rR 'fromjson? | objects
-    | select(.step == "landed" and .result == "ok")
+  # The rule is the engine's (jq/reviewed.jq, as lib/contract.sh reads it); none read: no line.
+  r=${e%/conveyor.sh}/jq/reviewed.jq; [ -r "$r" ] || return 0; r=$(<"$r")
+  jq -nrR "$r"'[inputs | fromjson? | objects] as $l | reviewedlanded($l)
     | select((.sha | type) == "string" and (.sha | test("^[0-9a-f]{40}$")))
     | select((.card | type) == "string" and (.card | test("^[A-Za-z0-9._-]+$")))
-    | select(.leftover == null or ((.leftover == true) and (.followups | type) == "array" and (.followups | length) > 0))
     | "\(.sha) \(.card)"' "$f" 2>/dev/null || true
 }
 
