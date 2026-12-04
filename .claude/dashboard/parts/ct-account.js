@@ -101,23 +101,35 @@
       .then((r) => (/json/.test(r.headers.get('Content-Type') || '') ? r.json().then((d) => ({ ok: r.ok, data: d, text: '' })) : r.text().then((t) => ({ ok: r.ok, data: null, text: t.trim() }))))
       .catch(() => ({ ok: false, data: null, text: 'the server did not answer' }));
   }
+  // Who an answer of GET /me is: its name and when its account was made. A user removed and made again under the same
+  // name is another user (another created).
+  const whoOf = (me) => (me && typeof me === 'object' ? JSON.stringify([me.user, me.created]) : '');
   // Reads the account (and an admin's users) again and draws the dialog. A member's /users is never asked. A read that
-  // gives another user (a log out and a new login in another tab) drops the last user's setup under way (its secret,
-  // its recovery codes) and the setup links they were given. A read started before the dialog last opened changes
-  // nothing: it can answer for the user logged in before, after another user has opened the dialog.
+  // gives another user (a log out and a new login in another tab, or a new account with the last one's name) drops the
+  // last user's setup under way (its secret, its recovery codes) and the setup links they were given. A read started
+  // before the dialog last opened changes nothing: it can answer for the user logged in before, after another user has
+  // opened the dialog.
   function load() {
     const opened = st.opened, now = () => opened === st.opened;
     return read('me').then((me) => (me && me.role === 'admin' ? read('users').then((list) => [me, list]) : [me, null]))
       .then(([me, list]) => {
         if (!now()) return;
-        if (st.me && (!me || me.user !== st.me.user)) Object.assign(st, { wiz: null, links: Object.create(null), fresh: null });
+        if (st.me && whoOf(me) !== whoOf(st.me)) Object.assign(st, { wiz: null, links: Object.create(null), fresh: null });
         st.me = me; st.list = list; st.err = ''; st.read = true;
       }, (e) => { if (now()) st.err = e.message; })
       .then(() => { if (now()) draw(); });
   }
+  // A write's answer for the user it was sent for: false once a read gives another user (a log out and another login
+  // while it was on its way), so a late answer puts no secret, recovery code or setup link before the next user.
+  function sentAs() {
+    const who = whoOf(st.me);
+    return () => who === whoOf(st.me);
+  }
   // A change to a user (POST /users); done(data): what it did. Whether it was done.
   function act(body, done) {
+    const mine = sentAs();
     return send('users', body).then((r) => {
+      if (!mine()) return false;
       if (!r.ok) { OV.toast(`Not done: ${r.text || 'refused'}`, 'bad'); return false; }
       OV.toast(done(r.data));
       // Your own reset ended your sessions: a read goes to /login and loses the only copy of your setup link. Your row is
@@ -228,11 +240,15 @@
   // Set up authenticator, and Re-enroll authenticator with the codes on: the server keeps the codes in use until mfa-on
   // verifies the new secret, so Cancel leaves them as they were.
   function mfaStart() {
+    const mine = sentAs();
     return send('me', { action: 'mfa-setup' }).then((r) => {
+      if (!mine()) return;
       if (!r.ok || !r.data || typeof r.data.secret !== 'string') { OV.toast(`Authenticator codes not set up: ${r.text || 'no key came back'}`, 'bad'); return; }
       st.wiz = { el: qrStep(r.data.secret) };
       draw();
-      byId('acc-mfa-code').focus();
+      // Not drawn while the dialog, opened again, waits for /me.
+      const f = byId('acc-mfa-code');
+      if (f) f.focus();
     });
   }
   // Step 1: the QR of the new secret (GET /me/qr, an image of this host) and the secret as text; one code from the app
@@ -255,7 +271,9 @@
   function mfaOn(code) {
     const v = code.value.replace(/\s+/g, '');
     if (!/^\d{6}$/.test(v)) { OV.toast('Enter the 6-digit code from your app.', 'bad'); code.focus(); return; }
+    const mine = sentAs();
     send('me', { action: 'mfa-on', code: v }).then((r) => {
+      if (!mine()) return;
       if (!r.ok || !r.data || !Array.isArray(r.data.recovery)) {
         OV.toast(`Authenticator codes not turned on: ${r.text || 'no recovery codes came back'}`, 'bad');
         code.value = ''; code.focus();

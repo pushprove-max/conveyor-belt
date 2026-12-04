@@ -168,6 +168,70 @@ test('a read that gives another user drops the setup under way and the setup lin
   assert.deepEqual([$(w, '#account-body .acc-wiz'), card(w, 'ann').querySelector('.acc-link')], [null, null], 'dropped, not hidden');
 });
 
+// Bugs it catches: a write's answer that comes after another user has logged in and opened Account, after their /me
+// read: max's Verify & enable answer that draws his recovery codes for ann, his Set up authenticator answer that draws
+// his secret for ann, and his Reset password answer whose setup link is kept and offered to bo, another admin.
+test('a late answer to the last user\'s write shows the next user none of it', async () => {
+  const list = { me: 'max', users: [user('max', 'admin'), user('ann', 'member', { password: false, setupExpires: 1002 })], noLoginHere: true };
+  const w = await page(ME, list);
+  const ann = { ...ME, user: 'ann', role: 'member' }, body = () => $(w, '#account-body');
+  let release = null;
+  const late = (d) => new Promise((ok) => { release = () => ok(json(d)); });
+  w.answer = () => json({ secret: 'JBSWY3DPEHPK3PXP' });
+  named(body(), 'Set up authenticator').click();
+  await turn();
+  w.answer = () => late({ recovery: ['1111-2222-3333-4444'] });
+  $(w, '#acc-mfa-code').value = '123456';
+  $(w, '#acc-mfa-code').form.dispatchEvent(new w.Event('submit', { cancelable: true }));
+  await turn();
+  w.me = ann;
+  await w.CT_ACCOUNT.open();
+  release();
+  await turn();
+  assert.equal(body().querySelector('.acc-wiz'), null, 'max\'s recovery codes are not drawn for ann');
+  assert.doesNotMatch(body().textContent, /1111-2222/);
+  w.me = ME;
+  await w.CT_ACCOUNT.open();
+  w.answer = () => late({ secret: 'JBSWY3DPEHPK3PXP' });
+  named(body(), 'Set up authenticator').click();
+  w.me = ann;
+  await w.CT_ACCOUNT.open();
+  release();
+  await turn();
+  assert.equal(body().querySelector('.acc-wiz'), null, 'max\'s secret is not drawn for ann');
+  assert.doesNotMatch(body().textContent, /JBSW/);
+  w.me = ME;
+  await w.CT_ACCOUNT.open();
+  await go(w, 'users');
+  w.answer = () => late({ link: '/setup#tok9', expires: 1002 });
+  named(card(w, 'ann'), 'Reset password').click(); named(card(w, 'ann'), 'Click again: reset the password of ann; their sessions end').click();
+  w.me = { ...ME, user: 'bo' };
+  w.users = { ...list, me: 'bo', users: [...list.users, user('bo', 'admin')] };
+  await w.CT_ACCOUNT.open();
+  release();
+  await turn();
+  await go(w, 'users');
+  assert.deepEqual([card(w, 'ann').querySelector('.acc-link'), body().querySelector('.acc-fresh')], [null, null], 'max\'s setup link is not offered to bo');
+});
+
+// Bug it catches: Account that tells users apart by name alone. An admin's recovery codes are left in the dialog; the
+// account is removed and a new member account is made with the same name. The new user (another created) opens Account
+// in the same tab and must not see the codes.
+test('a new account with the last user\'s name drops the setup under way', async () => {
+  const w = await page(ME, { me: 'max', users: [user('max', 'admin')], noLoginHere: true });
+  w.answer = (url, b) => json(b.action === 'mfa-setup' ? { secret: 'JBSWY3DPEHPK3PXP' } : { recovery: ['1111-2222-3333-4444'] });
+  named($(w, '#account-body'), 'Set up authenticator').click();
+  await turn();
+  $(w, '#acc-mfa-code').value = '123456';
+  $(w, '#acc-mfa-code').form.dispatchEvent(new w.Event('submit', { cancelable: true }));
+  await turn();
+  assert.ok($(w, '#account-body .acc-codes'), 'max\'s recovery codes');
+  w.me = { ...ME, role: 'member', created: '2026-12-01T09:00:00Z' };
+  await w.CT_ACCOUNT.open();
+  assert.match($(w, '#account-body .acc-facts').textContent, /RoleMember/, 'the new max\'s account is drawn');
+  assert.equal($(w, '#account-body .acc-wiz'), null, 'the removed admin\'s recovery codes are not');
+});
+
 // Bug it catches: a member shown the Users or No login on this device tab (or the Board asking /users, which the
 // server refuses a member) because the dialog drew the admin's tabs before or without reading the role.
 test('a member: Your account alone, no read of /users', async () => {
