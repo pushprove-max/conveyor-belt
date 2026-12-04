@@ -725,15 +725,15 @@ render() {
 
 # panels [limit] -- {updatedAt, panels}: every panel's part, from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json) and the kept note times (foreman_notes).
 # With `limit`, a line before it: limit.json's ({limit: the health part's usedPct and resetsAt, null with no limit; projection: the metrics part's limitProjection, each figure null when the cards were
-# not read}), from the same jq run. It fails when the build fails or gives nothing (-e).
+# not read}), from the same jq run. It fails when the build fails or gives nothing (-e). update.json (one object, else null) is read in this jq run too: a --publish runs jq 3 times at most.
 panels() {
   local upd two='' fnt
   [ "${1-}" != limit ] || two=' | {limit: ((.panels.health.data.limit | objects | {usedPct, resetsAt}) // null),
     projection: (.panels.metrics.data.limitProjection // {ptsPerHour: null, projectedPct: null, hoursToReset: null})}, .'
-  upd=$(jq -ce 'objects' "$OUT/update.json" 2>/dev/null) || upd=null; fnt=$(foreman_notes) || fnt='{}'
+  upd=$(cat -- "$OUT/update.json" 2>/dev/null) || upd=''; fnt=$(foreman_notes) || fnt='{}'
   jq -cne --slurpfile conv "$RUN/conveyor.json" --slurpfile lim "$RUN/limit.json" --slurpfile dec "$RUN/decisions.json" --slurpfile lanes "$RUN/lanes.json" \
-    --slurpfile fm "$RUN/foremen.json" --argjson upd "$upd" --argjson fnt "$fnt" --slurpfile kinds "$HERE/dashboard_needs.json" \
-    --arg at "$(iso "$NOW")" '$conv[0] as $conv | $lim[0] as $lim | $dec[0] as $dec | $lanes[0] as $lanes | $fm[0] as $fm | $kinds[0] as $kinds | {updatedAt: $at, panels: ('"$PANELS_JQ"')}'"$two"
+    --slurpfile fm "$RUN/foremen.json" --arg upd "$upd" --argjson fnt "$fnt" --slurpfile kinds "$HERE/dashboard_needs.json" \
+    --arg at "$(iso "$NOW")" '$conv[0] as $conv | $lim[0] as $lim | $dec[0] as $dec | $lanes[0] as $lanes | $fm[0] as $fm | $kinds[0] as $kinds | (((try ($upd | fromjson) catch null) | objects) // null) as $upd | {updatedAt: $at, panels: ('"$PANELS_JQ"')}'"$two"
 }
 
 # publish -- data.js from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json), with one rename, and limit.json beside it, with one rename of its own: the usage limit

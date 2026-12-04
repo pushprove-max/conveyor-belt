@@ -161,7 +161,7 @@ q '.panels.belt == {error: null, data: {cards: [], cap: 6, building: null, behin
 q '.panels.belt3d == {error: null, data: {repos: ["sample", "widgetshop"], byRepo: {}, belt: [], queue: {next: [], held: [], waiting: []}, needs: [], landed: [],
   deck: {host: "devbox", state: "running", used: 0, cap: 6}}}' \
   "Belt 3D on an empty host: measured empty lists (a snapshot with no held or waiting issues has none of them), and no slot in use of both records' 6"
-q '.panels.needs.data.cards == {waiting: [], blocked: [], before: [], pipeline: [], farDeps: [], opened: []} and .panels.needs.data.cardsError == null' "no blocked card is a measured empty list"
+q '.panels.needs.data.cards == {waiting: [], blocked: [], before: [], pipeline: [], farDeps: [], asks: [], opened: []} and .panels.needs.data.cardsError == null' "no blocked card is a measured empty list"
 # The Board part's queue on these snapshots, which list no open issues (no queue.order), is null with the reason
 # (below, "a snapshot from before the control record"); an empty queue.order is an empty list (dashboard-local.test.sh).
 q '.panels.machine.data | .host == "devbox" and .state == "running" and .cap == 6 and .used == 0 and .todayUsd == 0 and .repos == ["sample", "widgetshop"]

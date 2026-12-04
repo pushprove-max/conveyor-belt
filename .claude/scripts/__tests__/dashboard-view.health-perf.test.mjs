@@ -58,7 +58,7 @@ test('Health Performance: Status | Performance | Machine tuning; ranges, Pause, 
   // On Live the trend's points and then the reading got (35%): #2627, the host's lines drew the trend alone.
   assert.equal(tile(w, 'cpu').querySelector('svg.spark').getAttribute('aria-label'), 'CPU & forks/s: 12, 22, 17, 35');
   assert.deepEqual(lines(tile(w, 'mem')), ['Swap 0 / 8 GB'], 'with no tmpfs /tmp the tile shows swap');
-  assert.deepEqual(lines(tile(w, 'disk')), ['3 MB/s read, — write', '— free'], 'a disk reading the reply leaves out shows as —, with no unit');
+  assert.deepEqual(lines(tile(w, 'disk')), ['3 MB/s read, — write', '— free'], 'a disk reading the reply leaves out shows as —, with no MB/s after it');
   assert.equal(tile(w, 'ai').querySelector('.num').textContent, '55.5 tok/s');
   assert.deepEqual(lines(tile(w, 'ai')), ['Claude: 55.5 tok/s, TTFT 1.3 s, retries 429: 2, 529: 0']);
   assert.deepEqual(lines(tile(w, 'cache')), ['Claude: 91.2% hit, peak 120000 tokens, 1 compactions']);

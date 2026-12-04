@@ -718,7 +718,7 @@ alive() {
   local at age=null view=null stream=null  # snapshotAgeSec: how old the published data.js is, null before the first
   at=$(stat -c %Y "$OUT/data.js" 2>/dev/null) && age=$(( $(date +%s) - at ))
   view=$(cat "$OUT/.view" 2>/dev/null) && [[ $view =~ ^[0-9]+$ ]] && view="\"$view\"" || view=null
-  at=$(stat -c %Y "$OUT/stream-alive.json" 2>/dev/null) && [ $(( $(date +%s) - at )) -le "$STREAM_FRESH" ] && stream=$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and keys == ["heardAt", "host"] and (.heardAt | type == "string" or . == null) and (.host | type == "string" or . == null))' "$OUT/stream-alive.json" 2>/dev/null) || stream=null
+  at=$(stat -c %Y "$OUT/stream-alive.json" 2>/dev/null) && [ $(( $(date +%s) - at )) -le "$STREAM_FRESH" ] && stream=$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and keys == ["heardAt", "host"] and all(.[]; type == "string" or . == null))' "$OUT/stream-alive.json" 2>/dev/null) || stream=null
   printf 'window.DASH_ALIVE = {"at":"%s","view":%s,"snapshotAgeSec":%s,"stream":%s,"idleSec":%s,%s};\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$view" "$age" "$stream" "$(idle && echo "$IDLE_CYCLE" || echo null)" \
     "$(cat "$OUT/.cycle" 2>/dev/null || echo '"cycleStartedAt":null,"lastCycleSec":null')" > "$OUT/.alive.js.$BASHPID" \
     && mv -f "$OUT/.alive.js.$BASHPID" "$OUT/alive.js"

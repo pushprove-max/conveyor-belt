@@ -99,8 +99,8 @@ test('Edit opens the notes as the build machine holds them now, not as first sho
   assert.equal(w.notesAsks.length, 2, 'Edit read the notes again');
 });
 
-// Bug this guards: a version typed in the field drew its row again without the #release-notes address, so the /units
-// link found no notes until the next full draw of the panel.
+// Bug this guards: a version typed in the field drew its row again without the #release-notes address, so the
+// /units pane's link found no notes until the next full draw of the panel.
 test('a version typed in the field keeps the #release-notes address on the notes', async () => {
   const w = page();
   await opened(w, true);
@@ -111,7 +111,7 @@ test('a version typed in the field keeps the #release-notes address on the notes
   assert.equal(panel(w, 'release').querySelectorAll('#release-notes').length, 1, 'one part has the id');
 });
 
-// The /units link: ?notesOf=<project>&notes=<version>#release-notes. Two projects, plugin then other, next 1.1.0 and
+// The /units pane's link: ?notesOf=<project>&notes=<version>#release-notes. Two projects, plugin then other, next 1.1.0 and
 // its draft each, and the draft 1.2.0 in the projects `has` names; the page boots on the link's address with Release
 // collapsed by default (at the length `rows` when given), and each scroll is kept as the node scrolled to, with
 // whether the panel was cut to its length then (jsdom has no scrollIntoView). The frames run once the data is drawn.
@@ -138,11 +138,11 @@ async function linkOpened(query, d, rows) {
 }
 const fieldOf = (w, repo) => panel(w, 'release').querySelector(`[data-project="${repo}"] [data-field="version"]`).value;
 
-// Bug this guards: the /units link opened the Board with Release collapsed (closed by default) and the next version in
+// Bug this guards: the /units pane's link opened the Board with Release collapsed (closed by default) and the next version in
 // the field, so the owner saw neither the draft it named nor its notes, and the page did not go to them. And (E1) the
 // one scroll ran as the panel was drawn, before arrange() cut it to its length: with Release at one row, the notes of
 // the second project were left below the cut.
-test('the /units link opens the collapsed Release panel at the named project\'s draft and scrolls to its notes once', async () => {
+test('the /units pane\'s link opens the collapsed Release panel at the named project\'s draft and scrolls to its notes once', async () => {
   const w = await linkOpened('?notesOf=other&notes=1.2.0#release-notes', linkData(['plugin', 'other']), 1);
   const p = panel(w, 'release');
   assert.equal(p.dataset.collapsed, 'false', 'the panel that declares the anchor release-notes is open at start');
@@ -161,7 +161,7 @@ test('the /units link opens the collapsed Release panel at the named project\'s 
 // Bug this guards: the named project first came in a live panel event, and the page began to scroll before the next
 // frame. arrangeSoon() then held arrange() until the scroll ended (app-hold.js), but the notes scroll ran two frames
 // after the draw, before Release was cut to its one row, so the notes were left below the cut.
-test('a /units link to a project that first comes in a live event scrolls to its notes after the cut a scroll held', async () => {
+test('a /units pane\'s link to a project that first comes in a live event scrolls to its notes after the cut a scroll held', async () => {
   const w = linkBoot('?notesOf=other&notes=1.2.0#release-notes', 1, true), es = w.sources[0], d = linkData(['other']);
   const first = clone(d);
   first.panels.release.data.records = first.panels.release.data.records.filter((r) => r.repo === 'plugin');

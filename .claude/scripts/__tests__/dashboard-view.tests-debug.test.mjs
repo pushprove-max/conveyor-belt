@@ -106,7 +106,7 @@ test('Tests debug: a finished round shows each report\'s chips, its Evidence lin
   assert.ok(run.querySelector('.tests-debug-moved .chip').classList.contains('chip-warn'));
   const [one, two] = run.querySelectorAll('.tests-debug-col');
   const chips = one.querySelectorAll('.tests-box-head > .chip');
-  assert.deepEqual(words(chips), ['claude · claude-sonnet-5-5 · high', 'Done', 'fault in the test', 'fix: 10 of 10 pass', 'before: 9 of 20 failed']);
+  assert.deepEqual(words(chips), ['claude · claude-sonnet-5-5 · high', 'Done', 'fault in the test', 'fix: 10 of 10 passed', 'before: 9 of 20 failed']);
   assert.deepEqual(tones(chips), ['chip chip-info', 'chip chip-ok', 'chip chip-warn', 'chip chip-ok', 'chip chip-quiet']);
   assert.equal(one.querySelector('.tests-md code').textContent, 'merge.lock', 'text in backticks is a code span');
   const ev = one.querySelectorAll('.tests-debug-ev');

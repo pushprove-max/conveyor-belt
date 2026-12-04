@@ -1845,7 +1845,8 @@ the Self-heals list, its dropped entries and the docs list. It does not change t
 
 The scan runs on the Tests model. To use a different model for one scan, pick a CLI, a model and an effort in
 **Model**. **Run scan** starts the scan (`conveyor.sh testaction pattern-scan`, in [commands](commands.md)). It changes
-nothing. With no Tests model and no model picked, the button is off and says why. When you click **Run scan**, the box
+nothing. With no Tests model and no model picked, the button is off and says why. A Board that runs from its release
+folder has no list of CLIs and refuses a picked model: leave **Model** empty to use the Tests model. When you click **Run scan**, the box
 shows a bar at once, with "sent to the build machine, waiting for its answer." When the build machine starts the scan,
 the box shows "Started." with its answer, until the scan shows as running. If the build machine refuses the scan,
 **Run scan** comes back with "Not started:" and the reason under it. If the scan does not show as running 5 minutes
@@ -2154,7 +2155,7 @@ of these CLIs. Under the rows, the box says how many debuggers you can start and
 "Start <n> debuggers" to start one debugger for each row (`conveyor.sh testaction debug`). Cancel starts
 nothing. The Debug run box of the file then shows the report of each debugger side by side (on a phone, one under
 the other): its CLI, model, effort and state, the Fault and Runs of its report as chips ("fault in the test",
-"fix: 10 of 10 pass", "before: 9 of 20 failed"), its Cause, and its Evidence lines. A running debugger shows
+"fix: 10 of 10 passed", "before: 9 of 20 failed"), its Cause, and its Evidence lines. A running debugger shows
 "running <mm:ss> of <limit>" with a bar, and "No report yet" until the first part of its report shows. "▸ Show the fix (<n> lines, <k> file)"
 opens the diff of the fix in place.
 The build machine compares each Evidence line at the commit that the run used with main now, and the line shows "matches main" or "changed on main"

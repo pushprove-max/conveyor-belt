@@ -49,7 +49,14 @@ def cli_efforts(path):
     return {c: frozenset(e) for c, e in got.items()}
 
 
-PS_EFFORTS = cli_efforts(os.path.join(globals()['PLUGIN_ROOT'], 'conveyor', 'lib', 'paths.sh'))  # PLUGIN_ROOT: the control part's
+def plugin_efforts(root):
+    """cli_efforts() of root's conveyor/lib/paths.sh, or {} when root has none: a Board run from its release folder holds
+    its own files alone (no paths.sh), so it starts and refuses every --model, as no CLI is on its list."""
+    path = os.path.join(root, 'conveyor', 'lib', 'paths.sh')
+    return cli_efforts(path) if os.path.lexists(path) else {}
+
+
+PS_EFFORTS = plugin_efforts(globals()['PLUGIN_ROOT'])  # PLUGIN_ROOT: the control part's
 
 
 def pattern_scan_model_ok(x):

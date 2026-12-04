@@ -151,6 +151,18 @@ class PatternScan(unittest.TestCase):
                         dh.ds.cli_efforts(p)
                     self.assertIn(said, str(e.exception), f'efforts_reader_names_the_line: paths.sh {text!r}')
 
+    def test_release_folder_has_no_efforts(self):
+        # Bug it catches: the server read conveyor/lib/paths.sh as it started, so a Board run from its release folder
+        # (no paths.sh) died before it served a page. With no paths.sh it has no CLI list, and every --model is refused.
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(dh.ds.plugin_efforts(d), {}, 'release_folder_efforts: a root with no paths.sh')
+            saved = dh.ds.PS_EFFORTS
+            self.addCleanup(setattr, dh.ds, 'PS_EFFORTS', saved)
+            dh.ds.PS_EFFORTS = dh.ds.plugin_efforts(d)
+            self.assertFalse(dh.ds.pattern_scan_model_ok('claude:claude-opus-5-5:high'), 'release_folder_efforts: a --model passed with no CLI list')
+            dh.write(os.path.join(d, 'conveyor', 'lib', 'paths.sh'), 'EFFORTS=\'{"claude":["high"]}\'\n')
+            self.assertEqual(dh.ds.plugin_efforts(d), {'claude': frozenset({'high'})}, 'release_folder_efforts: a checkout\'s paths.sh is read')
+
 
 if __name__ == '__main__':
     unittest.main()

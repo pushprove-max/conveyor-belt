@@ -1177,7 +1177,7 @@ answer "$(snap '{"snapshotAt": "'"$NOWISO"'"}')" "$P_URL" 0 "$(snap '{"snapshotA
 json | jq -e --arg s "$old" '[.panels.board.data.others[] | ($s | fromdate) - (.readAt | fromdate) | . >= 3 and . <= 60] == [true]' >/dev/null \
   || fail "with the host 2 s ahead and snapshotAt $old in the other record's snapshot, its readAt is not that time less the host's lead: $(json | jq -c '[.panels.board.data.others[] | .readAt]')"
 # Bug it catches: the host's clock runs 60 s behind, so a snapshot made now is stamped 60 s ago. Health dated by the
-# host's raw snapshotAt (or the earlier of it and readAt, which passes the 2 s ahead check above) showed it Old a
+# host's raw snapshotAt (or the earlier of it and readAt, which meets the 2 s ahead check above) showed it Old a
 # minute early. Health's snapshotAt is readAt: snapshotAt plus the host's lag, within a few seconds of the read.
 echo -60 > "$T/ssh-ahead"; b0=$(date +%s) lag=$(ago 60)
 answer "$(snap '{"snapshotAt": "'"$lag"'"}')" "$P_URL" 0 "$(snap)" "$C_URL" 0; run

@@ -314,7 +314,7 @@ test('metrics by running hour: a record with no rates has no sections and no per
   assert.ok(body(w).querySelector('[data-tile="landed"]') && !body(w).querySelector('[data-chart="steps"]'), 'the older tiles, and none of the sections');
 });
 
-// The shared fixture of the Board, /units and the Desktop view (hooks/fixtures/metrics-rates.mjs) in the first record.
+// The shared fixture of the Board, the /units pane and the Desktop view (hooks/fixtures/metrics-rates.mjs) in the first record.
 function shared(edit = (r) => r) {
   const d = data();
   d.panels.metrics.data.records[0].rates = edit({ ...structuredClone(RATES), heat: [] });
@@ -335,7 +335,7 @@ test('metrics by running hour: Previous period gives each figure beside its figu
     ['Passed first review', '75%', '50%'], ['Block rate', '20%', '33.3%']], 'the 24 hours of the shared fixture');
   periodTab(w, '7 days').click();
   assert.deepEqual(rowsOf(w, 'previous').slice(0, 2), [['Cards landed', '30', '24'], ['Running hours', '40', '36']], 'the 7 days of the shared fixture');
-  // The parts /units and the Desktop view give too, with the numbers their tests check for this fixture.
+  // The parts the /units pane and the Desktop view give too, with the numbers their tests check for this fixture.
   periodTab(w, '24 hours').click();
   assert.deepEqual(rowsOf(w, 'steps').map((r) => r.slice(0, 4)), [['Build', '$12.00', '60%', '$3.00'], ['Review', '$4.00', '20%', '$1.00'],
     ['Judge', '$2.00', '10%', '$0.50'], ['Fix', '$2.00', '10%', '$0.50']]);
@@ -355,7 +355,7 @@ test('metrics by running hour: Previous period says when a period\'s dollars lea
 });
 
 // Bug it catches (#2045): a period with no landed card drew Time in each step as "—" with "not enough cards yet", where
-// /units and the Desktop view say "none" for the median and the 90th percentile.
+// the /units pane and the Desktop view say "none" for the median and the 90th percentile.
 test('metrics by running hour: a period with no landed card shows none for Median and 90th percentile', () => {
   const w = shared((r) => ({ ...r, h24: { ...r.h24, landed: 0 } }));
   periodTab(w, '24 hours').click();

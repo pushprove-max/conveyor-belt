@@ -6,7 +6,7 @@
 // release writes into its release commit, or notes already on main, shown under the step to read, edit and save:
 // parts/release-notes.js; the whole suite on main's head,
 // which says whether its run reran some files and reused the files that passed in an earlier run, or ran the whole
-// suite, the release), the version (the snapshot's next filled in, or the /units link's drafted version: linked(); a version typed is drawn at once, its notes as
+// suite, the release), the version (the snapshot's next filled in, or the /units pane's link's drafted version: linked(); a version typed is drawn at once, its notes as
 // the snapshot's drafts and main's written say; a version with no notes says so under it) with two buttons, always both: a run button whose
 // label follows the state, and Release <version>, disabled with what it waits for in its text until the version has
 // notes (its draft in the state folder, or notes on main) and the suite passed on main's head (a full test run that passed there counts), and for a version released
@@ -454,7 +454,7 @@
     return box;
   }
 
-  // The /units link, ?notesOf=<project>&notes=<version>#release-notes. At a project's first draw, while that version's
+  // The /units pane's link, ?notesOf=<project>&notes=<version>#release-notes. At a project's first draw, while that version's
   // draft is in the state folder (its drafts), the version goes in the field of the project notesOf names (of each
   // project when notesOf is unset); the other projects keep their next version, and a later draw changes no field.
   const drawnOnce = new Set(); // repos drawn at least once
@@ -465,7 +465,7 @@
     if (typed.has(rec.repo) || !v || !VERSION.test(v) || (of && of !== rec.repo)) return;
     if (Array.isArray(rec.release.drafts) && rec.release.drafts.includes(v)) typed.set(rec.repo, v);
   }
-  // The id release-notes (the anchor of the /units link) is on the notes of the project ?notesOf= names; with none, of
+  // The id release-notes (the anchor of the /units pane's link) is on the notes of the project ?notesOf= names; with none, of
   // the first project whose field holds the version ?notes= names, else of the first project of the list that shows
   // notes. Set on each draw of the list and on each row a typed version draws again.
   function markNotes(ul, ctx) {
@@ -776,7 +776,7 @@
     tab: 'overview',
     order: 12,
     closed: true,
-    anchor: 'release-notes',  // the /units link's #release-notes opens the panel at start (app-tabs.js, anchored())
+    anchor: 'release-notes',  // the /units pane's link's #release-notes opens the panel at start (app-tabs.js, anchored())
     projects: 'each',  // a row for each project that releases with Conveyor, whatever Show picks
     rows: 'all',
     isEmpty: (d) => !releasing(d).length,
