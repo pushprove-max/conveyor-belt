@@ -150,6 +150,70 @@ html.b3-filling .action-dock { display: none; }
 /* Preferences holds the look and the times; Customize's panel list and its layout restore are index.html's. */
 .ct-prefs #customize-body > fieldset:first-child, .ct-prefs .sheet-restore { display: none; }
 
+/* ---- the shared rich text formatters (parts/app-format.js): terminal box, code block, diffs, finding card ---- */
+.term-box { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); overflow: hidden; font-family: var(--mono); }
+.term-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 10px;
+  background: var(--surface); border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted); }
+.term-said, .term-head .output-acts { display: flex; align-items: center; gap: 8px; }
+.term-title { font-weight: 600; color: var(--text); }
+.term-head .btn { padding: 2px 8px; font-size: 11px; }
+.term-body { margin: 0; padding: 10px 12px; font-size: 11.5px; line-height: 1.55; max-height: 280px; overflow: auto; white-space: pre; }
+.term-body.wrap { white-space: pre-wrap; word-break: break-word; }
+.t-line { display: flex; gap: 10px; }
+.t-ln { color: var(--muted); user-select: none; min-width: 24px; text-align: right; flex-shrink: 0; }
+.t-txt { flex: 1; min-width: 0; }
+.t-txt .term-line { display: inline; }
+.t-times { color: var(--muted); }
+.t-line.err { background: var(--bad-bg); color: var(--bad); margin: 0 -12px; padding: 0 12px; }
+.t-line.ok { color: var(--ok); }
+.t-line.warn { color: var(--warn); }
+.t-line.dim { color: var(--muted); }
+.term-fails { display: flex; flex-direction: column; gap: 4px; padding: 7px 12px; background: var(--bad-bg); border-bottom: 1px solid var(--bad); font-size: 11.5px; }
+.term-fails-head { font-weight: 700; color: var(--bad); }
+.term-fails-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding-left: 16px; color: var(--text); }
+.term-fails-list li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.term-fails-more { color: var(--muted); }
+.code-box { margin: 0 0 var(--sp-2); }
+.code-box .code-lines { border-radius: 0; background: transparent; }
+/* sideDiff: one grid, its two heads then each aligned row's left and right cells, so a row is as tall as its taller
+   side and the lines after a wrapped one stay face to face. Each column is drawn as a pane: its head on top, its
+   rows bordered at the sides, its last row at the bottom. */
+.diff-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 8px;
+  font-family: var(--mono); font-size: 11.5px; line-height: 1.55; }
+.diff-split > .diff-pane-head { border: 1px solid var(--border); border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+.diff-split > .d-row { margin: 0; padding: 1px 10px; white-space: pre-wrap; overflow-wrap: anywhere;
+  border: 1px solid var(--border); border-width: 0 1px; }
+.diff-split > .d-row:not(.d-gap):not(.d-add):not(.d-del) { background: var(--surface-2); }
+.diff-split > .diff-pane-head + .diff-pane-head + .d-row, .diff-split > .diff-pane-head + .diff-pane-head + .d-row + .d-row { padding-top: 8px; }
+.diff-split > .d-row:nth-last-child(-n+2) { border-bottom-width: 1px; border-radius: 0 0 var(--radius-sm) var(--radius-sm); padding-bottom: 8px; }
+.diff-pane { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); overflow: hidden; min-width: 0; }
+.diff-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 9px;
+  background: var(--surface); border-bottom: 1px solid var(--border); font-size: 11px; font-weight: 700; color: var(--muted); }
+.diff-pane-head .output-acts { display: flex; align-items: center; gap: 6px; }
+.diff-pane-body { padding: 8px 10px; font-family: var(--mono); font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; overflow-x: auto; }
+.d-row { display: flex; gap: 8px; min-height: 1.55em; padding: 1px 6px; margin: 0 -10px; }
+.d-n { min-width: 3ch; text-align: right; color: var(--muted); user-select: none; flex-shrink: 0; }
+.d-txt { flex: 1; min-width: 0; }
+.d-add { background: var(--ok-bg); color: var(--ok); }
+.d-del { background: var(--bad-bg); color: var(--bad); }
+.d-ctx { color: var(--text); }
+.d-gap { background: var(--surface); }
+.d-hunk { color: var(--info); background: var(--info-bg); margin: 4px -10px; font-weight: 600; }
+.finding-card { display: flex; flex-direction: column; gap: 7px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.finding-claim { font-weight: 600; color: var(--text); line-height: 1.45; }
+.finding-sub { padding: 4px 10px; border-left: 2px solid var(--border); border-radius: 0 4px 4px 0; font-size: 12px; line-height: 1.5; }
+.finding-sub.proof { border-left-color: var(--info); }
+.finding-label { margin-right: 6px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.finding-card a[class$="-at"] .why-code { padding: 1px 6px; border: 1px solid var(--info); border-radius: 4px; background: var(--info-bg); color: var(--info); font-size: 11px; }
+/* A session's [likely] and [uncertain] and a finding's [E<n>] ID, as tagged (parts/app-parts.js) draws them. */
+.chip[data-tag="likely" i] { box-shadow: inset 0 0 0 1px var(--info); }
+.chip[data-tag="uncertain" i] { box-shadow: inset 0 0 0 1px var(--warn); }
+.chip[data-tag^="E"] { font-family: var(--mono); box-shadow: inset 0 0 0 1px var(--border); }
+/* The "Reviewed lines" fold (reviewedLines, parts/app-text.js): each excerpt's side label over its numbered lines. */
+.finding-lines-note { margin: 6px 0 0; padding: 4px 10px; background: var(--surface); border: 1px solid var(--border); border-bottom: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0; font-size: 11px; font-weight: 600; color: var(--muted); }
+.finding-lines-text { margin-top: 0; border-radius: 0 0 var(--radius-sm) var(--radius-sm); font-family: var(--mono); font-size: 11.5px; line-height: 1.55; }
+
 /* ---- a phone: the utilities are in Menu ---- */
 @media (max-width: 700px) {
   .topbar { gap: 6px; padding: 0 8px; }

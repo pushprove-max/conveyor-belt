@@ -793,7 +793,7 @@
     app = given;
     app.bind(bindNames);
     // toggle is given as toggleClass: app.toggle is the layout's (parts/app-layout.js).
-    return { keep, PAGE, pageOf, rowsAbove, took, cap, since, list, toggleClass: toggle, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy,
+    return { keep, PAGE, pageOf, rowsAbove, took, cap, since, list, toggleClass: toggle, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy, foldLines, shownLine, FAILLINE,
       codeEl, fill, labelledPart, proofAt, pathsIn, repoOf, dur, modelName, survived, loopEnd, reviewChip, findingText, depRef,
       issueLink, keptScope, keptGet, refusal, depPicked, namesKey, retitle };
   });

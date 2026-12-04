@@ -1678,6 +1678,11 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .tests-md code { font-size: var(--fs-xs); }
 .tests-md .board-head code { text-transform: none; letter-spacing: normal; }
 .tests-md-code { overflow-x: auto; padding: var(--sp-1) var(--sp-2); background: var(--surface-2); border-radius: var(--radius-sm); }
+/* A ``` block's box (codeBox, parts/app-format.js) on either page: its head, Wrap, and each line's number (data-n). */
+.code-box .term-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
+.code-box .term-said, .code-box .output-acts { display: flex; align-items: center; gap: var(--sp-2); }
+.code-lines.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-lines .code-line::before { content: attr(data-n); display: inline-block; min-width: 3ch; margin-right: var(--sp-2); text-align: right; color: var(--muted); user-select: none; }
 .tests-verdict { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .tests-results > summary { cursor: pointer; }
 /* The run where a landed Optimize took effect (issue 74). */

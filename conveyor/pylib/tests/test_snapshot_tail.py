@@ -98,15 +98,18 @@ class Declined(unittest.TestCase):
         """Bug caught: the Python snapshot has no Declined part, or reads it otherwise: a judge's line must carry the
         round and numbered findings of the review it was declined in (the archive's reviews count, a finding with no
         number gives null), a main-red card's line its name, and dismissed or old lines go to rest. The value is the
-        one the bash snapshot's Declined jq (lib/snapshot.sh) gave."""
+        one the bash snapshot's Declined jq (lib/snapshot.sh) gave, with review added: the time of the review the
+        judge declined it in, without which the Board's "Reviewed lines" fold of a declined finding could not show."""
         got = declined.declined(F("/nonexistent"), DL, REC, OLD, ARCH)
         judge = {"by": "judge"}
         self.assertEqual(got, {
-            "shown": [{"card": "c9", "finding": "F9", **judge, "time": "2026-11-10T08:00:00Z", "round": 1, "findings": [{"n": 1, "finding": "F9"}]},
-                      {"card": "c2", "finding": "other", **judge, "time": "2026-11-10T07:00:00Z", "round": None, "findings": None},
+            "shown": [{"card": "c9", "finding": "F9", **judge, "time": "2026-11-10T08:00:00Z", "round": 1, "findings": [{"n": 1, "finding": "F9"}],
+                       "review": "2026-10-01T00:00:00Z"},
+                      {"card": "c2", "finding": "other", **judge, "time": "2026-11-10T07:00:00Z", "round": None, "findings": None,
+                       "review": "2026-11-10T06:00:00Z"},
                       {"card": "c1", "finding": "F1  bad\nthing", **judge, "kind": "nit", "time": "2026-11-10T05:00:00Z",
                        "was": [{"by": "judge", "kind": "harm", "time": "2026-11-10T01:00:00Z"}, 3], "round": 1,
-                       "findings": [{"n": 1, "finding": "F0"}, {"n": 2, "finding": "F1 bad thing"}]}],
+                       "findings": [{"n": 1, "finding": "F0"}, {"n": 2, "finding": "F1 bad thing"}], "review": "2026-11-10T03:00:00Z"}],
             "rest": [{"card": "c1", "finding": "F2 x", "by": "owner", "kind": "harm", "time": "2026-11-10T02:00:00Z", "dismissed": "2026-11-10T02:00:00Z"},
                      {"card": "r1", "finding": "red", "by": "owner", "time": "2026-11-01T00:00:00Z", "name": "Main is red (abcdef012345)"},
                      {"card": "c2", "finding": 7}]})

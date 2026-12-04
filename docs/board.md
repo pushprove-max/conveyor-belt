@@ -343,6 +343,10 @@ them, marked Dismissed.
 The Declined panel shows declined findings only. The Self-heals list, the Docs list and the dropped entries are on the
 [Self-heals tab](#self-heals-tab).
 
+A finding that the judge declined has **Reviewed lines** under its file and line. Open it to read the lines that the
+finding names, as the review that declined it read them. A finding that you or a check declined has no **Reviewed
+lines**.
+
 **Build this finding (costs a build)** on a Declined line files the finding as an issue, and Conveyor builds it in its turn. Click it, then
 click it again. If you do not click it again in 5 s, it shows **Build this finding (costs a build)** again and the next click only asks
 again.
@@ -1279,7 +1283,9 @@ held (`conveyor.sh control start held`), it starts held as any new issue does. F
 A card with no GitHub issue builds, is reviewed, is tested and lands as other cards do
 ([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). In **Landed today**, its row keeps its title, its
 steps and its result, and **Card text** shows the text that it came from, formatted: headings, lists, bold, code and
-code blocks. Other markup in the text shows as typed. When Conveyor has no text for the card, **Card text** shows
+code blocks. A code block shows its language and its number of lines above the code, and a number on each line. Click
+**Wrap** to wrap the long lines, and **No wrap** to scroll them again. **Copy** copies the code without the line
+numbers. Other markup in the text shows as typed. When Conveyor has no text for the card, **Card text** shows
 "no text". **File on GitHub** files an issue with the title and text of the
 card, as written. Conveyor closes that issue at once with a comment that names the commit, because the work
 is already on main. The row then links the issue. A card that shows **Already fixed** landed no commit, so its row has
