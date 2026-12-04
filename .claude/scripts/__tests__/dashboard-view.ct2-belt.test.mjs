@@ -587,6 +587,28 @@ test('Push & Checks: the 4 suite verdicts, reuse scope, yield wait, old-error ag
   assert.deepEqual([aged.querySelector('.chip'), aged.textContent], [null, 'The last full test, 2 days ago, ended without a result: the runner was killed']);
 });
 
+// Bug it catches (#2875): on the v2 page a red run's failed cases showed all open on every load, pushing the rest of
+// Push & Checks far down; or a fold the reader opened that the next refresh closed.
+test('Push & Checks: a red run\'s failed cases are one closed fold that counts them, still open after a refresh once opened', () => {
+  const w = pushPage({ pushing: null });
+  const last = () => ctl(w, 'full-test').querySelector('.board-push-last');
+  const fold = () => last().querySelector(':scope > details.board-push-fold');
+  assert.equal(fold().open, false, 'closed on first draw');
+  assert.equal(fold().querySelector(':scope > summary').textContent, '4 failed cases: 1 confirmed as a code bug, 1 flaky, 1 declined, 1 not confirmed as a code bug');
+  assert.equal(fold().querySelectorAll('.board-push-case').length, 4, 'every case is in the fold');
+  for (const [what, el] of [['the run line', last().querySelector('.board-push-head')], ['the not confirmed note', last().querySelector('[data-figure="unconfirmed"]')],
+    ['Push anyway', act(pushP(w), 'push-anyway')]]) {
+    assert.ok(el, `${what} is drawn`);
+    assert.equal(el.closest('details'), null, `${what} stays outside the fold`);
+  }
+  open(w, fold());
+  const more = pushData({ pushing: null });
+  more.panels.board.data.fullTest.last.cases = [...VERDICTS, { case: 'new.test: new', verdict: 'declined', why: 'outside the code: ENOSPC' }];
+  next(w, more);
+  assert.equal(fold().querySelector(':scope > summary').textContent, '5 failed cases: 1 confirmed as a code bug, 1 flaky, 2 declined, 1 not confirmed as a code bug', 'the refresh drew the new case');
+  assert.equal(fold().open, true, 'the fold the reader opened is still open after the refresh');
+});
+
 // A card's buttons under its step track on On the Belt (panels/belt.js cardActs; docs/board.md, Tabs and panels: Card buttons), with
 // v2's Inspect after them. Each shows only for a command the snapshot's acts names (actsnap(), lib/snapshot.sh): Skip
 // tests, land for land, Skip tests, fix for fix, Stop, keep work and Start over for shut. Each sends its actions.json

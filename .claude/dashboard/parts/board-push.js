@@ -69,6 +69,19 @@
     li.append(h('span', 'board-push-name', String(x.case || '')), window.DASH_APP.text.fill(h('span', 'board-from'), what, null, new Set(), 'declined'));
     return li;
   }
+  // The failed cases fold's summary: how many cases, then how many of each verdict (caseItem's words), in caseItem's
+  // order, a verdict with none left out. "3 failed cases: 1 confirmed as a code bug, 2 not confirmed as code bugs".
+  const VERDICT_WORDS = [['fix', 'confirmed as a code bug', 'confirmed as code bugs'], ['flaky', 'flaky', 'flaky'],
+    ['declined', 'declined', 'declined'], ['unconfirmed', 'not confirmed as a code bug', 'not confirmed as code bugs']];
+  function caseCounts(cases) {
+    const all = Array.isArray(cases) ? cases : [];
+    const of = (v) => all.filter((x) => (x && x.verdict) === v).length;
+    const known = new Set(VERDICT_WORDS.map(([v]) => v));
+    const rest = all.filter((x) => !known.has(x && x.verdict)).length;
+    const parts = VERDICT_WORDS.map(([v, one, many]) => [of(v), one, many]).concat([[rest, 'not judged', 'not judged']])
+      .filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
+    return `${all.length} failed ${all.length === 1 ? 'case' : 'cases'}${parts.length ? `: ${parts.join(', ')}` : ''}`;
+  }
   // How many failed cases of run x were not confirmed as code bugs (its line's unconfirmed): none filed an issue. null
   // for a run with none, or a line from before the field.
   function unconfirmedNote(x) {
@@ -103,7 +116,18 @@
     if (unconfirmed) box.append(unconfirmed);
     const gave = x.kind === 'run' ? yieldNote(x) : null;
     if (gave) box.append(gave);
-    if (cases.length) { const ul = h('ul', 'board-push-cases'); cases.forEach((c) => ul.append(caseItem(c))); box.append(ul); }
+    if (cases.length) {
+      // Closed on first draw: a red run can list a hundred cases. A kept row takes its new copy's attributes (board-rows.js
+      // sync), so the fold the reader opened is drawn open from S.casesOpen, as a parent's parts are (S.partsOpen). The
+      // handler is the first draw's on a kept fold: it reads the run's key from the fold, which each draw sets.
+      const det = h('details', 'board-push-fold'), ul = h('ul', 'board-push-cases');
+      det.dataset.run = `${rec().repo || ''}:${x.id || x.time || ''}`;
+      det.open = S.casesOpen.has(det.dataset.run);
+      det.addEventListener('toggle', (e) => { const d = e.currentTarget; if (d.open) S.casesOpen.add(d.dataset.run); else S.casesOpen.delete(d.dataset.run); });
+      cases.forEach((c) => ul.append(caseItem(c)));
+      det.append(h('summary', 'board-push-sum', caseCounts(cases)), ul);
+      box.append(det);
+    }
     const anyway = anywayButton(x, cases);
     if (anyway) box.append(anyway);
     return box;
@@ -550,6 +574,6 @@
       clearFilters, unshaped, drawerButton, draw, readOf } = shared);
     window.DASH_APP.pushPair = healthPair;
     window.DASH_APP.yieldNote = yieldNote;
-    return { pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, guarded, split, slicesOf, sliceState, parents };
+    return { caseCounts, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, guarded, split, slicesOf, sliceState, parents };
   });
 })();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Push & Checks' rule as data: pushScope (parts/board-push.js), the Board records whose push controls the panel draws.
+// Push & Checks' rules as data (parts/board-push.js): pushScope, the Board records whose push controls the panel draws,
+// and caseCounts, the summary of a red run's failed cases fold.
 // The part runs alone in a sandbox that only keeps what it registers. What the page does with them:
 // dashboard-view.ct2-belt.test.mjs.
 import test from 'node:test';
@@ -12,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 const parts = {};
 vm.runInNewContext(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dashboard', 'parts', 'board-push.js'), 'utf8'),
   { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } });
-const { pushScope } = parts['board-push']({});
+const { pushScope, caseCounts } = parts['board-push']({});
 // Its names, as arrays of this realm (the sandbox's arrays are not deepEqual to them).
 const repos = (x) => ({ recs: Array.from(x.recs, (d) => d.repo), missing: Array.from(x.missing) });
 const idle = (repo) => ({ repo, unpushed: [], fullTest: { command: true, running: null, last: null }, pushing: null, landingPr: null });
@@ -55,4 +56,17 @@ test('pushScope: odd data', () => {
   assert.deepEqual(repos(pushScope({ ...a, repos: ['sample', 'widget'] }, null, null)), { recs: [], missing: [] }, 'no view');
   const b = { ...idle('widget'), unpushed: [{ issue: 2 }] }, view = { ...b, repos: ['sample', 'widget'] };
   assert.equal(pushScope(host(a, b), view, null).recs[1], view, 'the project shown is drawn from its own record (S.d), not the copy in others');
+});
+
+// Bug it catches (#2875): the fold of a red run's failed cases is closed, so its summary is all the reader sees of
+// them: a summary with no count, a wrong count of a verdict, or one that drops a case with an unknown verdict hides it.
+test('caseCounts: the number of failed cases, then each verdict\'s count in the order the cases show, none left out', () => {
+  const v = (verdict, n) => Array.from({ length: n }, (_, i) => ({ case: `${verdict}.test: c${i}`, verdict }));
+  assert.equal(caseCounts([...v('unconfirmed', 108), ...v('fix', 5)]), '113 failed cases: 5 confirmed as code bugs, 108 not confirmed as code bugs');
+  assert.equal(caseCounts([...v('declined', 2), ...v('flaky', 1), ...v('fix', 1), ...v('unconfirmed', 1)]),
+    '5 failed cases: 1 confirmed as a code bug, 1 flaky, 2 declined, 1 not confirmed as a code bug', 'one and many of each verdict');
+  assert.equal(caseCounts([...v('fix', 1), { case: 'x' }, null, ...v('odd', 1)]), '4 failed cases: 1 confirmed as a code bug, 3 not judged',
+    'a case with no verdict, an unknown one, or no case object is counted as not judged, as its row says');
+  assert.equal(caseCounts([]), '0 failed cases', 'empty');
+  assert.equal(caseCounts(undefined), '0 failed cases', 'missing');
 });

@@ -703,6 +703,8 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .board-gaveway .declined-line { display: inline; }
 /* The newest full test's line (board-push.js lastLine) stays one line, with its age after it. */
 .board-push-last .declined-line { display: inline; }
+/* Its failed cases (board-push.js lastResult): one closed fold that counts them by verdict. */
+.board-push-fold > summary { cursor: pointer; }
 .declined-proof { margin-top: var(--sp-1); }
 .declined-proof-label { display: block; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
 .day-totals .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
