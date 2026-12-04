@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's overlays (issue 2776: parts/ct-overlays.js, the overlay slot of parts/ct-shell.js, v2.html and
 // ct-shell.css) on its page, in jsdom: one overlay at a time, a modal's and a drawer's hold on the focus and the keys,
-// the command palette, the Keys modal, the t and d keys, the toasts, the phone's Menu and the Needs you pill in Scope.
+// the command palette, the Keys modal, the t and d keys, the toasts, the phone's Menu and the Needs you pill in Scope;
+// then Needs you that cannot be hidden, and the words a tap opens in #tip in place of hover text (UX22, UX24).
 // The palette's entries and the Needs you count's rule are checked with no page in dashboard-logic.ct2-shell.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { read, deliver, refresh, pending, iso, tick, full, cases, saved, later, T0 } from './dashboard-view.helpers.mjs';
-import { v2, live, $, key, two } from './dashboard-view.ct2-helpers.mjs';
+import { read, deliver, next, refresh, pending, iso, tick, full, cases, saved, later, T0, STORE, trackOf, openEvery, tile, clone } from './dashboard-view.helpers.mjs';
+import { v2, live, $, key, two, shown as inView } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const current = (w) => Array.from(w.document.querySelectorAll('#top-nav [aria-current="page"]'), (b) => b.dataset.nav);
@@ -281,4 +282,156 @@ test('v2 page: the Needs you pill counts the cards of the project Scope shows, a
   const pill = (q) => $(page({ query: q }, d), '#pill-needs').getAttribute('aria-label');
   assert.deepEqual([pill('?tab=overview'), pill('?tab=overview&project=sample'), pill('?tab=overview&project=widgetshop')],
     ['Needs you: 3', 'Needs you: 2', 'Needs you: 1']);
+});
+
+// The Board audit's UX22 and UX24: Needs you cannot be hidden; and what was said only on hover (a step pill, a fix's reason, a line cut to fit, a cost figure's mark, the loop's
+// controls) is open to a phone, which shows no hover text: a tap opens it in #tip (parts/app-tabs.js).
+const tipEl = (w) => w.document.getElementById('tip');
+const tipText = (w) => (tipEl(w) && !tipEl(w).hidden ? tipEl(w).textContent : null);
+
+// Bug (UX22): Needs you had a hide control like every other panel, so a browser could hide what stops the loop for
+// the owner, and a layout kept with it hidden kept it hidden. On v2 it is in the Action Dock. v2's Preferences hides
+// the panel boxes and Restore default layout (ct-shell.css), so their checks went with the old Board.
+test('v2 page: Needs you cannot be hidden: no hide control, and a kept layout that hid it shows it', () => {
+  const kept = page({ store: { [STORE]: JSON.stringify({ tabs: { overview: { hidden: ['needs', 'health'] } } }) } });
+  assert.equal($(kept, '#panel-needs .tool.hide'), null, 'Needs you has no hide control');
+  assert.equal($(kept, '#panel-needs').hidden, false, 'a layout kept with Needs you hidden shows it');
+  assert.equal($(kept, '#action-dock').hidden, false, 'in the Action Dock');
+});
+
+// Bug (UX24): a step pill's state and time (the time is not drawn at phone width), a fix's reason and a cut push
+// failure were only in hover text, which a phone never shows. A tap now opens the words under the item; a second tap,
+// a tap elsewhere or Escape closes them. On v2 the cut "now:" line opens Live Activity with the whole action instead
+// (dashboard-view.ct2-belt-5.test.mjs).
+test('v2 page: a step pill, a fix label and a push failure open their full words on a tap, and close again', () => {
+  const w = v2({ query: '?tab=overview&view=active' });
+  const data = full();
+  const card = data.panels.belt.data.cards[0];
+  card.track.reason = 'exit 1 (124 is the timeout, so the push hook ran past its limit)';
+  const WHY = "main moved since the card's change was made, and the change no longer applied to it";
+  data.panels.landed.data.cards[0].track = trackOf('++++++', '', { at: null, since: null, records: [{ name: 'building', state: 'done', sec: 600 },
+    { name: 'fix 1', state: 'done', sec: 200, reason: WHY }, { name: 'tests passed', state: 'done', sec: 60 }] });
+  deliver(w, data);
+  const row = inView(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
+  const pill = row.querySelector('.track6 .step6[data-state="now"]');
+  assert.equal(tipText(w), null, 'nothing is open before a tap');
+  pill.click();
+  assert.equal(tipText(w), pill.getAttribute('aria-label'), 'a tap on a step pill opens its words');
+  assert.equal(tipText(w), 'Review 2 of 3: in progress');
+  assert.equal(pill.getAttribute('aria-describedby'), 'tip');
+  pill.click();
+  assert.equal(tipText(w), null, 'a second tap closes them');
+  const failed = row.querySelector('.track-now .failed');
+  failed.click();
+  assert.equal(tipText(w), `Push failed: ${card.track.reason}`, 'a cut push failure opens in full');
+  w.document.body.click();
+  assert.equal(tipText(w), null, 'a tap elsewhere closes it');
+  assert.equal(failed.hasAttribute('aria-describedby'), false);
+  failed.click();
+  key(w, 'Escape');
+  assert.equal(tipText(w), null, 'Escape closes it');
+  const fix = Array.from(openEvery(w, inView(w, 'landed').querySelector('details.track-detail')).querySelectorAll('.timeline .tl-label')).find((l) => /^Fix 1/.test(l.textContent));
+  fix.click();
+  assert.equal(tipText(w), WHY, 'a fix label opens its reason');
+  // The line drawn again (a new push failure came in) takes the item it was opened from away: the words close.
+  const d2 = clone(data);
+  d2.panels.belt.data.cards[0].track.reason = 'exit 1 (the remote refused the push)';
+  inView(w, 'belt').querySelector('li[data-key="sample:c3-63"] .track-now .failed').click();
+  assert.equal(tipText(w), `Push failed: ${card.track.reason}`, 'open before the new failure comes in');
+  next(w, d2);
+  tick(w, 1000);
+  assert.equal(tipText(w), null, 'words of an item drawn again are closed, not left showing old text');
+});
+
+// Bug (review of UX24): a step pill is kept in its place and only its words change, so a pill opened while Review was
+// in progress went on saying "in progress" after Review was done; tick() closes only items taken out of the page.
+test('v2 page: an open step pill kept in its place shows its new words when its step changes', () => {
+  const w = v2({ query: '?tab=overview&view=active' });
+  const data = full();
+  deliver(w, data);
+  const pill = () => inView(w, 'belt').querySelector('li[data-key="sample:c3-63"] .track6 .step6:nth-child(2)');
+  const before = pill();
+  before.click();
+  assert.equal(tipText(w), 'Review 2 of 3: in progress');
+  const d2 = clone(data), t = d2.panels.belt.data.cards[0].track;
+  t.steps[1].state = 'done'; t.steps[1].sec = 90; t.steps[3].state = 'now'; t.at = 3;
+  next(w, d2);
+  assert.equal(pill(), before, 'the same pill, kept in its place');
+  assert.notEqual(pill().getAttribute('aria-label'), 'Review 2 of 3: in progress');
+  assert.equal(tipText(w), pill().getAttribute('aria-label'), 'its open words are its new ones');
+  tick(w, 1000);
+  assert.equal(tipText(w), pill().getAttribute('aria-label'), 'and stay open');
+});
+
+// v2's page on Rules (Rules' own view), with the cost part leaving out 2 unpriced steps.
+function unpriced() {
+  const w = v2({ tab: 'rules' });
+  const data = full();
+  Object.assign(data.panels.cost.data.cards, { unpricedSteps: 2, todayLeftOut: 2 });
+  deliver(w, data);
+  return { w, data };
+}
+
+// Bug (review of UX24): a head tile's mark is kept and hidden when its figure no longer leaves anything out; its open
+// words stayed showing what was left out before.
+test('v2 page: an open KPI tile mark closes when its figure no longer leaves anything out, and shows new words when they change', () => {
+  const { w, data } = unpriced();
+  const mark = tile(w, 'today').querySelector('.stat-mark');
+  mark.click();
+  assert.equal(tipText(w), '2 steps have no price');
+  const d2 = clone(data);
+  Object.assign(d2.panels.cost.data.cards, { unpricedSteps: 3, todayLeftOut: 3 });
+  next(w, d2);
+  assert.equal(tile(w, 'today').querySelector('.stat-mark'), mark, 'the same mark, kept in its place');
+  assert.equal(tipText(w), '3 steps have no price', 'its open words are its new ones');
+  const d3 = clone(data);
+  Object.assign(d3.panels.cost.data.cards, { unpricedSteps: 0, todayLeftOut: 0 });
+  next(w, d3);
+  assert.equal(mark.hidden, true);
+  assert.equal(tipText(w), null, 'a mark with nothing to say closes its words');
+  assert.equal(mark.hasAttribute('data-tip'), false, 'and a tap on the hidden mark has nothing to open');
+});
+
+// Bug (UX24): a cost figure that leaves out steps with no price said so only on hover over its mark; and the mark sits
+// in a link, so a tap went to the Cost panel's tab and never showed the words.
+test('v2 page: a KPI tile\'s mark opens its words on a tap and does not follow the tile\'s link; the rest of the tile still does', () => {
+  const { w } = unpriced();
+  const today = tile(w, 'today'), mark = today.querySelector('.stat-mark');
+  assert.equal(mark.hidden, false);
+  mark.click();
+  assert.equal(tipText(w), '2 steps have no price', 'the mark opens what the figure leaves out');
+  assert.equal(w.DASH_APP.tab, 'rules', 'and the tab did not change');
+  today.querySelector('.stat-label').click();
+  assert.equal(tipText(w), null);
+  // Issue 408: the tile's first tap says its gap under the figure; the next opens its panel.
+  assert.equal(today.querySelector('.stat-gap').textContent, '2 steps have no price');
+  today.querySelector('.stat-label').click();
+  assert.equal(w.DASH_APP.tab, 'overview', 'the tile itself still opens its panel');
+});
+
+// Bug (UX24): what Pause after current and Stop now do, and what pausing the machine does, was only in hover text. It
+// is printed under the controls, at each width since issue 1883.
+test('v2 page: the loop\'s controls print what they do under them', () => {
+  const w = page();
+  const note = inView(w, 'board-loop').querySelector('.board-bar .phone-note');
+  assert.equal(note.textContent, 'Pause after current: the cards in progress finish, and Conveyor picks nothing new. Stop now: the cards in progress end and go back to the queue.');
+  assert.match($(w, '#machine-head .phone-note').textContent, /^No project starts a new card; cards running finish/);
+});
+
+// Bug (#15): stopped, the note said "Start: Conveyor picks again", a button the bar does not have (it is "Resume
+// <repo>"), and explained Stop now, which is disabled while stopped.
+test('v2 page: the stopped loop\'s phone note names Resume and says nothing of the disabled Stop now', () => {
+  const data = full();
+  Object.assign(data.panels.board.data, { state: 'stopped', control: { ...data.panels.board.data.control, mode: 'stop' } });
+  const w = page({}, data);
+  assert.equal(inView(w, 'board-loop').querySelector('.board-bar .phone-note').textContent, 'Resume sample: Conveyor picks again.');
+});
+
+// Bug (#15): a lane not landing named fast-lane.sh, a script the plugin does not ship; the command is conveyor.sh lane
+// fast land (docs/lanes.md).
+test('v2 page: a lane that is not landing names the command that lands it', () => {
+  const data = full();
+  data.panels.lanes.data.records[0].fast.landing = { state: 'none' };
+  const w = page({}, data);
+  assert.match(inView(w, 'lanes').querySelector('li[data-lane="Fast lane"]').textContent, /Not landing\s*conveyor\.sh lane fast land starts it/);
 });

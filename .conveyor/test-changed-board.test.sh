@@ -71,7 +71,7 @@ has "$got" dashboard-view.ct2-dock-4.test.mjs && has "$got" zz-new.test.mjs \
 # A change to a panel's default length: page-panels checks every panel's length through the helpers' list, page-states
 # draws each panel through panelState; neither names the panel in a way the other rules read.
 got=$(listed .claude/dashboard/panels/declined.js 'rows: 5,' 'rows: 6,'); n=$(grep -c . <<<"$got")
-for t in ct2-dock-4 declined page-panels page-states; do
+for t in ct2-dock-4 ct2-declined page-panels page-states; do
   has "$got" "dashboard-view.$t.test.mjs" || no "a change to panels/declined.js does not list dashboard-view.$t.test.mjs: $(tr '\n' ' ' <<<"$got")"
 done
 [ "$n" -lt "$total" ] || no "a change to panels/declined.js lists $n files, not fewer than the $total Board test files"
@@ -87,8 +87,8 @@ has "$got" dashboard-view.page-live.test.mjs \
 # in .claude/dashboard, as no rule reads that test as app.js's, and main went red for it. Any code change to app.js
 # is enough: the list does not read what the change is.
 got=$(listed .claude/dashboard/app.js)
-has "$got" dashboard-view.focus.test.mjs \
-  || no "a code change to app.js does not list dashboard-view.focus.test.mjs: $(tr '\n' ' ' <<<"$got")"
+has "$got" dashboard-view.ct2-focus.test.mjs \
+  || no "a code change to app.js does not list dashboard-view.ct2-focus.test.mjs: $(tr '\n' ' ' <<<"$got")"
 
 # Bug: a card that changed only docs/board.md did not list dashboard-view.rules-index.test.mjs, which reads that page
 # and checks the order of its two top lines of the Rules panel, as no link named it. The same card also did not list

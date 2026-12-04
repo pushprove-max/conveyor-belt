@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // A Board refresh never moves the reader's place (#557): a draw that puts the focus back on the new copy of a control
 // sets preventScroll, or a reader who clicked a control and then scrolled away was pulled back to it at each refresh.
-// Read from the code: jsdom lays nothing out, so no draw in it scrolls.
+// Read from the code of every file in .claude/dashboard, v2.html's own parts (parts/ct-*.js) with them: jsdom lays
+// nothing out, so no draw in it scrolls.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,8 +18,21 @@ const ACTION = {
     'next', 'showAll', 'showAll', 'open', 'open', 'btn', 'row', 'close', 'back', 'f'],
   'login.js': ["byId(on ? 'login-code-input' : 'login-secret')", '(user.value ? secret : user)', 'secret', 'input', 'input', "byId('login-code-input')"],
   'panels/metrics.js': ['again'],
-  // Health's tab bar: a click, an arrow key, Home or End on a tab (or Open Machine tuning) focuses the tab it picks.
-  'parts/health-tuning.js': ['again'],
+  // Health's tab bar: a click, an arrow key, Home or End on a tab (or Open Machine tuning) focuses the tab it picks;
+  // on v2.html, Open Machine tuning focuses the Machine Tuning view's button.
+  'parts/health-tuning.js': ['again', 'b'],
+  // The card inspector's tab a click picks.
+  'parts/belt-inspect.js': ['b'],
+  // Your account: the code field as its dialog opens, a code or a user name refused when sent.
+  'parts/ct-account.js': ['f', 'code', 'code', 'name'],
+  // An overlay: the focus back on its opener as it closes, on its first control as it opens, and Tab held inside it.
+  'parts/ct-overlays.js': ['s.opener', 'f', 'el', '(e.shiftKey ? last : first)', 'last', 'first'],
+  // The dock's Close (back to the Needs you pill), and the view a click, Enter or an arrow picks on the ribbon.
+  'parts/ct-shell.js': ["byId('pill-needs')", 'again'],
+  // Open the Lanes view: Cards, the view's first control.
+  'parts/rules-lanes.js': ['to'],
+  // The many-issues preview drawn again by Remove or by File: the focus on its title or Cancel.
+  'parts/tests-actions.js': ['now.querySelector(\'[data-act="many-title"], [data-act="bulk-cancel"]\')', 'again.querySelector(\'[data-act="many-title"], [data-act="bulk-cancel"]\')'],
   'panels/needs.js': ['acts[k].field'],
   // The setup box's Tab wrap (all[0], all[all.length - 1]) went with the box: #1887 draws the setup in the page.
   'panels/rules.js': ['again'],
