@@ -39,6 +39,7 @@ async function page(me, users, layout, late) {
     w.addEventListener('load', (e) => { if (!w.DASH_APP.text) e.stopImmediatePropagation(); });
     w.loadParts = () => { parts(); w.dispatchEvent(new w.Event('load')); };
   } else parts();
+  w.eval(read('parts/ct-account.js'));  // account.html loads it before account.js: its rules.unnamed
   w.eval(read('account.js'));
   await settle(); await settle();
   return w;

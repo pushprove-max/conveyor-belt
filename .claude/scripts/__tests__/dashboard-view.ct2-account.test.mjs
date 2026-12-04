@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: Apache-2.0
+// Control Tower v2's Account & Security dialog (parts/ct-account.js, v2.html #account) on its page, in jsdom: the
+// last-admin guard, the second click of Reset password and of a user's device Revoke, the views of a member and of
+// "this device", the authenticator setup kept over a read of the account, the No login on this device switch that
+// snaps back, the user name check and Log out. Its rules with no page: dashboard-logic.ct2-account.test.mjs. Shared
+// setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+import assert from 'node:assert/strict';
+import { deliver, full, cases } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+const json = (d, status = 200) => ({ ok: status < 400, status, headers: { get: () => 'application/json' }, json: () => Promise.resolve(d), text: () => Promise.resolve(JSON.stringify(d)) });
+// The page's reads and writes are promises: each turn lets them all settle.
+const turn = async () => { await new Promise((ok) => setImmediate(ok)); await new Promise((ok) => setImmediate(ok)); };
+const ME = { user: 'max', role: 'admin', created: '2026-11-01T10:00:00Z', lastLogin: '2026-11-09T16:00:00Z', mfa: false, password: true, devices: [] };
+const user = (name, role, more = {}) => ({ user: name, role, created: '2026-11-01T10:00:00Z', lastLogin: null, mfa: false, password: true, devices: [], ...more });
+
+// v2.html with the dialog opened from the strip's Account button. GET me and GET users answer w.me and w.users (the
+// test changes them for the next read; w.reads lists the reads); each POST to me, users or logout is kept in w.sent and
+// answered by w.answer(url, body), {done: action} by default.
+async function page(me, users = null) {
+  const w = v2({ tab: 'overview' });
+  deliver(w, full());
+  Object.assign(w, { me, users, reads: [], sent: [], answer: (url, b) => json({ done: b.action }) });
+  const base = w.fetch;
+  w.fetch = (url, opt) => {
+    if (opt && opt.method === 'POST' && ['me', 'users', 'logout'].includes(url)) { const b = JSON.parse(opt.body); w.sent.push([url, b]); return Promise.resolve(w.answer(url, b)); }
+    if (url === 'me' || url === 'users') { w.reads.push(url); return Promise.resolve(json(url === 'me' ? w.me : w.users)); }
+    return base(url, opt);
+  };
+  $(w, '#btn-account').click();
+  await turn();
+  return w;
+}
+const tabs = (w) => Array.from(w.document.querySelectorAll('#account-body [role="tab"]'), (b) => b.textContent);
+const go = async (w, id) => { $(w, `#acc-tab-${id}`).click(); await turn(); };
+const card = (w, name) => $(w, `#account-body [data-user="${name}"]`);
+const labels = (el) => Array.from(el.querySelectorAll('button'), (b) => b.textContent);
+const named = (el, text) => Array.from(el.querySelectorAll('button')).find((b) => b.textContent === text);
+
+// Bugs it catches: the last admin offered Make member or Remove (either leaves the Board with no admin), a guard that
+// counts admins as "1 or fewer" of the whole list rather than the admins, and your own row's Make member and Remove
+// that act (either shuts you out).
+test('Users: the last admin has no Make member and no Remove; your own row has them off; another user has both', async () => {
+  const w = await page(ME, { me: 'max', users: [user('max', 'admin'), user('ann', 'member')], noLoginHere: true });
+  assert.deepEqual(tabs(w), ['Your account', 'Users (Admin)', 'No login on this device'], 'an admin\'s own account leads');
+  await go(w, 'users');
+  assert.deepEqual(labels(card(w, 'max')), ['Reset password'], 'the one admin: neither Make member nor Remove');
+  assert.match(card(w, 'max').textContent, /Last admin account: Make member and Remove are not offered/);
+  assert.deepEqual(labels(card(w, 'ann')), ['Make admin', 'Reset password', 'Remove']);
+  assert.ok(!labels(card(w, 'ann')).some((t) => /Make|Remove/.test(t) && named(card(w, 'ann'), t).disabled), 'and they act');
+  // A second admin: max is no longer the last, but is the user logged in, so both are drawn and off.
+  w.users = { me: 'max', users: [user('max', 'admin'), user('bo', 'admin')], noLoginHere: true };
+  named(card(w, 'ann'), 'Reset password').click(); named(card(w, 'ann'), 'Click again: reset the password of ann; their sessions end').click();
+  await turn();
+  assert.deepEqual(labels(card(w, 'max')), ['Make member', 'Reset password', 'Remove']);
+  assert.deepEqual(['Make member', 'Remove'].map((t) => named(card(w, 'max'), t).disabled), [true, true], 'off on your own row');
+  assert.deepEqual(['Make member', 'Remove'].map((t) => named(card(w, 'bo'), t).disabled), [false, false]);
+  assert.ok(card(w, 'max').textContent.includes('you') && !card(w, 'bo').textContent.includes('you'), 'only your row has the you chip');
+});
+
+// Bugs it catches: a Reset password or a device's Revoke that acts on one slip of the mouse (it ends the user's
+// sessions or device, and cannot be undone); a reset whose setup link (its only copy) is not shown under its user; a
+// device line that drops its hex id or This device (the server marks it only on the signed-in user's own device), and
+// a user waiting for the link with no chip that says so. Add user's notice: a new link drawn only in the user's row,
+// which can be below the fold. A used link: a link still offered (under Add user or the user's row) after its user set
+// a password with it, which /setup then refuses.
+test('Users: Reset password and a device Revoke act on a second click; the link, hex id, This device and Waiting show', async () => {
+  const dev = { id: 'ab12cd34', label: 'Chrome on Mac', created: '2026-11-02T10:00:00Z', used: null, current: false };
+  const mine = { id: 'ff00ee11', label: 'device', created: '2026-11-02T10:00:00Z', used: null, current: true };
+  const list = { me: 'max', users: [user('max', 'admin', { devices: [mine] }), user('ann', 'member', { password: false, devices: [dev] })], noLoginHere: true };
+  const w = await page(ME, list);
+  await go(w, 'users');
+  const ann = card(w, 'ann');
+  assert.match(ann.textContent, /Waiting for its setup link/);
+  assert.match(card(w, 'max').querySelector('.acc-dev').textContent, /^deviceff00ee11This deviceRevoke$/, 'your device: its name, its hex id, This device, Revoke');
+  assert.match(ann.querySelector('.acc-dev').textContent, /^Chrome on Macab12cd34Revoke$/, 'another user\'s device: no This device');
+  const reset = named(ann, 'Reset password');
+  reset.click();
+  assert.deepEqual(w.sent, [], 'the first click sends nothing');
+  assert.equal(reset.textContent, 'Click again: reset the password of ann; their sessions end');
+  w.answer = () => json({ link: '/setup#tok1' });
+  reset.click();
+  await turn();
+  assert.deepEqual(w.sent, [['users', { action: 'reset', user: 'ann' }]]);
+  assert.match(card(w, 'ann').querySelector('.acc-link').textContent, /^24h setup link: https:\/\/dash\.test\/setup#tok1/, 'the link, under ann');
+  assert.match($(w, '#account-body .acc-fresh').textContent, /^24-hour one-time setup link for annhttps:\/\/dash\.test\/setup#tok1CopyDismiss$/, 'and under Add user');
+  w.sent = []; w.answer = (url, b) => json({ done: b.action });
+  const revoke = card(w, 'ann').querySelector('.acc-dev button');
+  assert.equal(revoke.getAttribute('aria-label'), 'Revoke the device Chrome on Mac (ab12cd34) of ann');
+  revoke.click();
+  assert.deepEqual(w.sent, [], 'the first click of Revoke sends nothing');
+  // ann has set her password with the link since: the read after the revoke says so.
+  w.users = { ...list, users: [list.users[0], user('ann', 'member')] };
+  revoke.click();
+  await turn();
+  assert.deepEqual(w.sent, [['users', { action: 'revoke', user: 'ann', device: 'ab12cd34' }]]);
+  assert.deepEqual([card(w, 'ann').querySelector('.acc-link'), $(w, '#account-body .acc-fresh')], [null, null], 'the used link is offered no more');
+});
+
+// Bug it catches: a read of the account that gives another user (a log out and a login as them in another tab) and
+// still shows the last user's recovery codes or the setup links that user was given.
+test('a read that gives another user drops the setup under way and the setup links', async () => {
+  const list = { me: 'max', users: [user('max', 'admin'), user('ann', 'member', { password: false })], noLoginHere: true };
+  const w = await page(ME, list);
+  w.answer = (url, b) => json(b.action === 'mfa-setup' ? { secret: 'JBSWY3DPEHPK3PXP' } : b.action === 'mfa-on' ? { recovery: ['1111-2222-3333-4444'] } : { link: '/setup#tok2' });
+  w.me = { ...ME, mfa: true };
+  named($(w, '#account-body'), 'Set up authenticator').click();
+  await turn();
+  $(w, '#acc-mfa-code').value = '123456';
+  $(w, '#acc-mfa-code').form.dispatchEvent(new w.Event('submit', { cancelable: true }));
+  await turn();
+  assert.ok($(w, '#account-body .acc-codes'), 'max\'s recovery codes');
+  await go(w, 'users');
+  named(card(w, 'ann'), 'Reset password').click(); named(card(w, 'ann'), 'Click again: reset the password of ann; their sessions end').click();
+  await turn();
+  assert.ok(card(w, 'ann').querySelector('.acc-link'), 'the link max was given');
+  w.me = { ...ME, user: 'ann', role: 'member' };
+  await w.CT_ACCOUNT.open();
+  assert.equal($(w, '#account-body .acc-codes'), null, 'ann is not shown max\'s recovery codes');
+  w.me = ME;
+  await w.CT_ACCOUNT.open();
+  await go(w, 'users');
+  assert.deepEqual([$(w, '#account-body .acc-wiz'), card(w, 'ann').querySelector('.acc-link')], [null, null], 'dropped, not hidden');
+});
+
+// Bug it catches: a member shown the Users or No login on this device tab (or the Board asking /users, which the
+// server refuses a member) because the dialog drew the admin's tabs before or without reading the role.
+test('a member: Your account alone, no read of /users', async () => {
+  const w = await page({ ...ME, user: 'ann', role: 'member' });
+  assert.deepEqual(tabs(w), ['Your account']);
+  assert.deepEqual(w.reads, ['me'], '/users is never asked');
+  assert.match($(w, '#account-body .acc-facts').textContent, /^Userann.*RoleMember/);
+  assert.equal($(w, '#account-body [data-user]'), null);
+});
+
+// Bug it catches: "this device" (no login, on the machine the Board runs on) shown a password form and devices it does
+// not have, or its own account first when it has nothing to manage there.
+test('this device: Users leads, and Your account shows its name alone with no password form', async () => {
+  const w = await page({ user: 'this device', role: 'admin', local: true }, { me: 'this device', users: [user('max', 'admin')], noLoginHere: true });
+  assert.deepEqual(tabs(w), ['Users', 'No login on this device', 'Your account']);
+  assert.equal($(w, '#acc-tab-users').getAttribute('aria-selected'), 'true', 'Users is open first');
+  assert.ok(card(w, 'max'), 'the users are drawn');
+  await go(w, 'me');
+  const body = $(w, '#account-body');
+  assert.match(body.textContent, /this device.*Admin.*Opened on the machine the Board runs on: no login is needed here\./);
+  assert.equal(body.querySelector('input[type="password"]'), null);
+  assert.equal(named(body, 'Log out'), undefined);
+});
+
+// Bugs it catches: a read of the account (here the one after a device is revoked) that draws the dialog again from
+// /me and drops the authenticator setup under way: its secret and the code typed are lost, or the recovery codes,
+// which are shown this once, go before Done.
+test('the authenticator setup under way stays as it is over each read of the account', async () => {
+  const w = await page({ ...ME, devices: [{ id: 'ff01', label: 'device', created: null, used: null }] }, { me: 'max', users: [user('max', 'admin')], noLoginHere: true });
+  w.answer = (url, b) => json(b.action === 'mfa-setup' ? { secret: 'JBSWY3DPEHPK3PXP' } : { done: b.action });
+  named($(w, '#account-body'), 'Set up authenticator').click();
+  await turn();
+  const code = $(w, '#acc-mfa-code');
+  code.value = '12';
+  named($(w, '#account-body'), 'Revoke').click();
+  await turn();
+  assert.deepEqual(w.sent.at(-1), ['me', { action: 'revoke', device: 'ff01' }]);
+  assert.equal(w.reads.filter((r) => r === 'me').length, 2, 'the account was read again');
+  assert.equal($(w, '#acc-mfa-code'), code, 'the same code field, drawn again in place');
+  assert.equal(code.value, '12', 'with what was typed');
+  assert.match($(w, '.acc-wiz').textContent, /JBSW Y3DP EHPK 3PXP/);
+  const recovery = Array.from({ length: 10 }, (_, i) => `AAAA-000${i}`);
+  w.answer = (url, b) => json(b.action === 'mfa-on' ? { recovery } : { done: b.action });
+  w.me = { ...ME, mfa: true, devices: [] };
+  code.value = '123456';
+  code.form.dispatchEvent(new w.Event('submit', { cancelable: true }));
+  await turn();
+  assert.deepEqual(w.sent.at(-1), ['me', { action: 'mfa-on', code: '123456' }]);
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.acc-codes li'), (li) => li.textContent), recovery, 'the codes, after the read that says MFA is on');
+  assert.match($(w, '#account-body .acc-facts').textContent, /MFAAuthenticator on/);
+  $(w, '#acc-mfa-done').click();
+  assert.equal($(w, '.acc-wiz'), null, 'Done ends it');
+});
+
+// Bugs it catches: no Re-enroll authenticator while the codes are on (the mockup's action, so a lost phone needs a
+// turn off and a new setup by hand), one that acts on one click, one that asks for a setup the server refuses while
+// the codes are on, and the password notes promising a new login where a trusted device stays logged in.
+test('Your account: Re-enroll authenticator turns the codes off on a second click, then starts a new setup', async () => {
+  const w = await page({ ...ME, mfa: true }, { me: 'max', users: [user('max', 'admin')], noLoginHere: true });
+  assert.match($(w, '#account-body .acc-notes').textContent, /A new password ends your sessions\. A trusted device stays logged in: revoke it/);
+  w.answer = (url, b) => {
+    if (b.action === 'mfa-off') w.me = { ...ME, mfa: false };
+    return json(b.action === 'mfa-setup' ? { secret: 'JBSWY3DPEHPK3PXP' } : { done: b.action });
+  };
+  const again = named($(w, '#account-body'), 'Re-enroll authenticator');
+  assert.ok(named($(w, '#account-body'), 'Turn off authenticator codes'), 'beside Turn off authenticator codes');
+  again.click();
+  assert.deepEqual(w.sent, [], 'the first click sends nothing');
+  again.click();
+  await turn(); await turn();
+  assert.deepEqual(w.sent, [['me', { action: 'mfa-off' }], ['me', { action: 'mfa-setup' }]], 'off first: the server starts no setup while they are on');
+  assert.match($(w, '#account-body .acc-wiz').textContent, /JBSW Y3DP EHPK 3PXP/);
+  assert.match($(w, '#account-body .acc-facts').textContent, /MFAOff/, 'drawn from the read after the codes went off');
+});
+
+// Bugs it catches: one slip of the switch that turns No login on this device off (it can lock the owner out of the
+// Board on its own machine), and a first click that leaves the switch drawn off while nothing was sent.
+test('No login on this device: the first click snaps the switch back on with a warning; the second sends it', async () => {
+  const w = await page(ME, { me: 'max', users: [user('max', 'admin')] });
+  await go(w, 'nologin');
+  let sw = $(w, '#acc-nologin');
+  assert.deepEqual([sw.getAttribute('role'), sw.checked, sw.getAttribute('aria-checked')], ['switch', true, 'true'], 'no value stored reads as on');
+  sw.checked = false; sw.dispatchEvent(new w.Event('change'));
+  await turn();
+  sw = $(w, '#acc-nologin');
+  assert.deepEqual(w.sent, [], 'the first click sends nothing');
+  assert.deepEqual([sw.checked, sw.getAttribute('aria-checked')], [true, 'true'], 'snapped back on');
+  // The server asks a code only of a user with codes on: a warning that every login needs one is wrong.
+  assert.match($(w, '#account-body [role="alert"]').textContent, /^Lockout warning: the switch snapped back ON\. .*a password too, and an authenticator code from a user with codes on\./);
+  w.users = { me: 'max', users: [user('max', 'admin')], noLoginHere: false };
+  sw.checked = false; sw.dispatchEvent(new w.Event('change'));
+  await turn();
+  assert.deepEqual(w.sent, [['users', { action: 'no-login-here', on: false }]]);
+  assert.deepEqual([$(w, '#acc-nologin').checked, $(w, '#account-body [role="alert"]')], [false, null], 'drawn again from the server: off');
+});
+
+// Bug it catches: Add user sending a name the server's user rule refuses (a space, a 41st character), so the admin
+// reads a server error, or a name the rule takes refused here.
+test('Add user: a name of 1 to 40 letters, digits, ., _ or - is sent; any other is not', async () => {
+  const w = await page(ME, { me: 'max', users: [user('max', 'admin')], noLoginHere: true });
+  await go(w, 'users');
+  const name = $(w, '#acc-new-user');
+  assert.equal(name.maxLength, 40);
+  const add = async (v) => { $(w, '#acc-new-user').value = v; $(w, '#account-body .acc-add').dispatchEvent(new w.Event('submit', { cancelable: true })); await turn(); };
+  await add('ann smith');
+  await add('a'.repeat(41));
+  assert.deepEqual(w.sent, [], 'neither is sent');
+  assert.match($(w, '#toast-stack').textContent, /A user name has 1 to 40 characters/);
+  await add('ann.b_c-1');
+  assert.deepEqual(w.sent, [['users', { action: 'add', user: 'ann.b_c-1', role: 'member' }]]);
+});
+
+// Bug it catches: Log out that only leaves the page, so the browser's login stays good on the server.
+test('Log out ends the login on the server, then opens the login page', async () => {
+  const w = await page(ME, { me: 'max', users: [user('max', 'admin')], noLoginHere: true });
+  w.answer = () => ({ ok: true, status: 200, headers: { get: () => 'text/plain; charset=utf-8' }, text: () => Promise.resolve('ok') });
+  named($(w, '#account-body'), 'Log out').click();
+  await turn();
+  assert.deepEqual(w.sent, [['logout', {}]]);
+  assert.equal(w.navigations, 1, 'the page goes to /login');
+});

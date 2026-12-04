@@ -313,6 +313,48 @@ html.b3-filling .action-dock { display: none; }
 .insp-review { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .insp-judge { margin: 0; font-size: 11.5px; }
 
+/* ---- the Account & Security dialog (parts/ct-account.js) ---- */
+.acc-tabs { width: fit-content; }
+.acc-tabs button[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }
+.acc-pane { display: flex; flex-direction: column; gap: 8px; }
+.acc-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.acc-card { background: var(--surface); }
+.acc-card-title { margin: 0; font-size: 13px; font-weight: 700; }
+.acc-card p, .acc-step { margin: 0; }
+.acc-facts { display: grid; grid-template-columns: 96px 1fr; gap: 6px 10px; margin: 0; font-size: 12.5px; }
+.acc-facts dt { color: var(--muted); }
+.acc-facts dd { margin: 0; }
+.acc-foot { display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border); }
+.acc-dev-row { padding: 7px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-2); }
+.acc-dev-name { font-size: 12.5px; font-weight: 600; }
+.acc-when, .acc-dev { font-size: 11.5px; }
+.acc-dev { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.acc-wiz { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; padding-top: 8px; border-top: 1px solid var(--border); }
+.acc-wiz .mfa-qr { width: 126px; height: 126px; margin: 0; }
+.acc-wiz-col { display: flex; flex: 1; flex-direction: column; gap: 6px; min-width: 220px; }
+.acc-wiz-codes { flex-direction: column; align-items: stretch; gap: 8px; }
+.acc-step { font-size: 12.5px; font-weight: 600; }
+.acc-code { flex: none; width: 110px; }
+.acc-verdict { padding: 10px 12px; border: 1px solid var(--border); border-left: 4px solid var(--info); border-radius: var(--radius-sm); font-size: 12.5px; }
+.acc-verdict.ok { border-left-color: var(--ok); background: var(--ok-bg); }
+.acc-verdict.warn { border-left-color: var(--warn); background: var(--warn-bg); }
+.acc-verdict.bad { border-left-color: var(--bad); background: var(--bad-bg); }
+.acc-pw-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px 22px; }
+.acc-pw { display: flex; flex-direction: column; gap: 9px; width: 100%; max-width: 340px; }
+.acc-err { color: var(--bad); font-size: 12px; font-weight: 600; }
+.acc-notes { display: flex; flex: 1; flex-direction: column; gap: 6px; min-width: 210px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--muted); font-size: 12px; }
+.acc-notes strong { color: var(--text); }
+.acc-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
+.acc-link { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.acc-grow { flex: 1; min-width: 220px; }
+.acc-switch-name { font-size: 14px; font-weight: 700; cursor: pointer; }
+.acc-rule { padding-top: 6px; border-top: 1px solid var(--border); }
+/* The role="switch" check box: a track and a knob, drawn from its aria-checked. */
+.ct-switch { position: relative; display: inline-flex; align-items: center; flex-shrink: 0; width: 40px; height: 22px; margin: 0; padding: 2px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); cursor: pointer; appearance: none; -webkit-appearance: none; }
+.ct-switch::after { content: ''; width: 16px; height: 16px; border-radius: 50%; background: var(--text); transition: transform 150ms ease; }
+.ct-switch[aria-checked="true"] { border-color: var(--info); background: var(--info); }
+.ct-switch[aria-checked="true"]::after { transform: translateX(18px); background: var(--surface); }
+
 /* ---- a phone: the utilities are in Menu ---- */
 @media (max-width: 700px) {
   .topbar { gap: 6px; padding: 0 8px; }

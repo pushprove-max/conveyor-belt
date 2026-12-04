@@ -488,7 +488,7 @@
     const link = (label, href, blank) => { const a = h('a', 'btn btn-quiet pop-row', label); a.href = href; if (blank) { a.target = '_blank'; a.rel = 'noopener'; } return a; };
     const cmdk = item('Command Palette', () => OV.palette()), menu = byId('btn-mobile-menu');
     cmdk.append(h('kbd', null, '⌘K'));
-    body.append(cmdk, link('Account and security', 'account.html', false));
+    body.append(cmdk, item('Account and security', () => window.CT_ACCOUNT.open(menu)));
     // A feed fault's Restart (app.js status() shows #restart): a click in Menu leaves it open, for the second click.
     // Shown only during a fault (menuRestart).
     const r = item('Restart feed', () => {});
@@ -730,6 +730,7 @@
     openOne();
     // The overlays' keys first (capture, in this order): a modal's or a drawer's stop the shell's.
     OV.start({ app, go });
+    window.CT_ACCOUNT.start(app, OV);
     wire();
     started = true;
     draw();
