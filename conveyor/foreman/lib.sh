@@ -264,17 +264,22 @@ askrun() { # <command>: run where the record is, stopped at the ask limit (exit 
 # A filing ask (card, testissue) prints its issue's link alone on a line as soon as the issue is made, before it holds it
 # in the record (cardnew(), testissue(), lib/testaction.sh), and ends 0 once it has printed it. Only such a line is the
 # filed issue: a card queued with no GitHub issue prints its title, which can name another issue's link. Its limit is
-# the ask limit and GHWAIT more, gh_write()'s own limit on gh (lib/issues.sh): stopped while gh waits on GitHub, the
+# the ask limit and GHWAIT more, gh_write()'s own limit on gh (lib/issues.sh), for each of its issue's GHWRITES gh_write()
+# calls (its create, and the edit that takes its built label off at its hold): stopped while gh waits on GitHub, the
 # issue could be made with no link printed. Failed after the link (stopped at its limit, or the ssh connection lost: 255), the issue is made: the
 # ask prints the link, says the hold may not be in, and ends 0, so the Foreman does not file it again. Failed after the
 # line "Card queued with no GitHub issue: <title>" (printed once the card is in the record), it says the card is queued
 # and ends 0, so the Foreman does not order it again. Stopped, or the connection lost, before either, it says to look
 # for the issue before it is filed again. A split (`parts <parent> --new`, ASKPARTS its number of parts) has GHWAIT
-# more for each part, and failed, it names the parts it filed and ends with the command's exit: the split is not done.
-# A plan's filing (`planissues`, ASKPARTS its number of issues and ASKPLAN set) is the same, in a plan's words.
-GHWAIT=60
+# more for each of each part's GHWRITES_PART gh_write() calls (also its attach to the parent: attachparts(),
+# lib/slices.sh), and failed, it names the parts it filed and ends with the command's exit: the split is not done.
+# A plan's filing (`planissues`, ASKPARTS its number of issues and ASKPLAN set) is the same, in a plan's words, with
+# GHWRITES for each issue (no attach).
+GHWAIT=60 GHWRITES=2 GHWRITES_PART=3
 askfiling() { # <repo> <command>
-  local out rc u how lim=$((${ASK_LIMIT:-45} + GHWAIT * ${ASKPARTS:-1}))
+  local out rc u how w=$GHWRITES lim
+  [ -z "${ASKPARTS:-}" ] || [ -n "${ASKPLAN:-}" ] || w=$GHWRITES_PART
+  lim=$((${ASK_LIMIT:-45} + GHWAIT * w * ${ASKPARTS:-1}))
   out=$(ASK_LIMIT=$lim askrun "$2"); rc=$?
   [ -z "$out" ] || printf '%s\n' "$out"
   [ "$rc" != 0 ] || return 0

@@ -103,8 +103,10 @@ t_cardaskgh() {
   taask 2 - - "${a[@]}"; tafiled "${a[@]}"
   [ "$(loop control | jq -c .held)" = '[100101]' ] || fail "ask alpha card 'Add a Rules row' with a slow gh did not hold its issue: $(loop control)"
   ask=$(sed -n 's/^ask //p' "$STUB/limits" | head -n 1); gh=$(sed -n 's/^gh //p' "$STUB/limits" | head -n 1)
-  [[ $ask =~ ^[0-9]+$ && $gh =~ ^[0-9]+$ ]] && [ "$ask" -ge $((2 + gh)) ] \
-    || fail "ask alpha card 'Add a Rules row' at ask limit 2 got a limit of '$ask' s, short of 2 s and gh_write()'s '$gh' s on gh: $(cat "$STUB/limits" 2>&1)"
+  # Bug this also catches: the limit left gh's limit once, though the filing makes 2 gh_write() calls (the create and
+  # the edit at its hold), each with its own limit.
+  [[ $ask =~ ^[0-9]+$ && $gh =~ ^[0-9]+$ ]] && [ "$ask" -ge $((2 + 2 * gh)) ] \
+    || fail "ask alpha card 'Add a Rules row' at ask limit 2 got a limit of '$ask' s, short of 2 s and twice gh_write()'s '$gh' s on gh: $(cat "$STUB/limits" 2>&1)"
 }
 # Bug this catches: the ask stopped at its limit (1 s, GHWAIT 0) while gh still waits on GitHub (4 s) gave the Foreman
 # no link and no word that GitHub may have made the issue, so it filed it again.
@@ -288,15 +290,19 @@ t_askpartshalf() {
   # The stub gh's create hook: the second issue is refused, as GitHub refusing it would be.
   echo '[ ! -s "$STUB/filed" ] || { echo "HTTP 502" >&2; exit 1; }' > "$STUB/create-cmd"
   a=(parts 7 --new 'Part one' "$b" 'Part two' "$b" 'Part three' "$b")
-  taask 10 0 - "${a[@]}"
+  taask 10 7 - "${a[@]}"
   [ "$rc" = 1 ] && grep -qF 'the split ended 1 after it filed #100101: do not file those again' "$STUB/ask.err" \
     && [ "$(jq -s length "$STUB/filed")" = 1 ] && [ "$(cat "$STUB/subs")" = '7 100101' ] \
     || fail "ask alpha ${a[*]:0:3}, part two refused by gh, did not end 1 naming the filed part #100101 (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" "$STUB/subs" 2>&1)"
+  # Bug this also catches: the split's limit added GHWAIT (7) once a part, though each part makes 3 gh_write() calls
+  # (its create, its attach to #7 and the edit at its hold), so a long split was stopped partway.
+  [ "$(cat "$STUB/limits")" = 'ask 73' ] || fail "ask alpha ${a[*]:0:3} at ask limit 10 did not get 10 + 7 for each of 3 writes of each of 3 parts: $(cat "$STUB/limits" 2>&1)"
 }
 # A plan's filing (`ask alpha planissues`) on the real engine. Bugs this catches: the ask ran planissues as any other
 # command, so a body with no Benefit line went to the engine and was filed, the filing had the plain ask limit (10
-# here) and not GHWAIT (7) more for each issue, so a long plan was stopped partway, and when gh refused issue two the
-# ask said nothing of issue one, which the Foreman then filed again.
+# here) and not GHWAIT (7) more for each of the two gh_write() calls of each issue (its create and the edit at its
+# hold), so a long plan was stopped partway, and when gh refused issue two the ask said nothing of issue one, which the
+# Foreman then filed again.
 t_askplan() {
   local b=$'Benefit: the plan lands.\n## Cause\nThe plan item one.\n## Done when\n- It lands.' p
   tasetup
@@ -310,8 +316,29 @@ t_askplan() {
   : > "$STUB/limits"
   taask 10 7 - planissues "$p" 'Issue one' "$b" 'Issue two' "$b"
   [ "$rc" = 1 ] && grep -qF "the plan's filing ended 1 after it filed #100101: do not file those again" "$STUB/ask.err" \
-    && [ "$(jq -s length "$STUB/filed")" = 1 ] && [ "$(cat "$STUB/limits")" = 'ask 24' ] \
-    || fail "ask alpha planissues, issue two refused by gh, did not end 1 naming #100101 with the limit 10 + 7 an issue (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" "$STUB/limits" 2>&1)"
+    && [ "$(jq -s length "$STUB/filed")" = 1 ] && [ "$(cat "$STUB/limits")" = 'ask 38' ] \
+    || fail "ask alpha planissues, issue two refused by gh, did not end 1 naming #100101 with the limit 10 + 7 for each of 2 writes an issue (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" "$STUB/limits" 2>&1)"
+  # The finding's proof (#2770 review): a 40-issue plan at the default ask limit (45) and GHWAIT, each issue's create
+  # and edit 35 s, needs 2,800 s of GitHub writes. Bug this catches: the limit was 45 + 60 an issue, 2,445 s, and
+  # stopped that valid plan partway; it is 45 + 60 for each of 2 writes an issue, 4,845 s. gh refuses issue two here,
+  # so the ask ends at once and only its limit is read.
+  local i a=()
+  for ((i = 1; i <= 40; i++)); do a+=("Issue $i" "$b"); done
+  : > "$STUB/limits"; : > "$STUB/filed"
+  taask 45 - - planissues "$p" "${a[@]}"
+  [ "$rc" = 1 ] && [ "$(cat "$STUB/limits")" = 'ask 4845' ] \
+    || fail "ask alpha planissues with 40 issues at ask limit 45 did not get the limit 45 + 60 for each of 2 writes of each issue, 4845 s (exit $rc): $(cat "$STUB/limits" "$STUB/ask.err" 2>&1)"
+}
+# The Bash twin of the filing limit (askfiling(), foreman/lib.sh), which the waiter's ask runs. Bug this catches: it
+# added GHWAIT once an issue though each issue makes 2 gh_write() calls (a split's part 3, with its attach), so the
+# finding's 40-issue plan (2,800 s of writes at 35 s each) was stopped at 2,445 s. askrun stands in to print the limit
+# it is given, as the real one is a `timeout` of it.
+t_askfilinglimit() {
+  local got
+  got=$( (unset CONVEYOR_FOREMAN_ASK; . "$SRC/foreman/lib.sh" && askrun() { echo "lim $ASK_LIMIT"; return 1; } \
+    && { ASK_LIMIT=45 ASKPARTS=40 ASKPLAN=1 askfiling alpha x; ASK_LIMIT=45 ASKPARTS=40 askfiling alpha x; ASK_LIMIT=45 askfiling alpha x; }) 2>/dev/null | grep '^lim ')
+  [ "$got" = $'lim 4845\nlim 7245\nlim 165' ] \
+    || fail "lib.sh askfiling at ASK_LIMIT 45 (a 40-issue plan, a 40-part split, one card) did not give the limits 4845, 7245 and 165: $got"
 }
 # The loop's pick at each part's hold (#1786 review). What must stay true: the loop never picks the parent of a split
 # while its parts are filed. The other reader is the loop: the hold wakes it, and it builds a parent with no sub-issue

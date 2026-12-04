@@ -16,6 +16,11 @@ from .filing_donewhen import issueform
 SF: str = ""  # the folder of filings, beside the host file
 TID: str = ""  # the Bash call a filing or filed hook is for
 GHWAIT = 60  # gh_write()'s own limit on gh (lib/issues.sh): a filing ask's limit is the ask limit and this more
+# for each gh_write() of each issue it files: its create and the edit that takes its built label off at its hold
+# (cardnew(), testissue(), lib/testaction.sh; heldissues(), commands/parts.sh), and a split's part also its attach to
+# the parent (attachparts(), lib/slices.sh)
+GHWRITES = 2
+GHWRITES_PART = 3
 LINK = re.compile(r"[^\s]*/issues/[0-9]+")
 
 
@@ -119,11 +124,11 @@ def _planfailed(repo, how, rc, links):
 
 
 def askfiling(repo, cmd, limit, parts, infile, plan=False):
-    """lib.sh askfiling: a filing ask, stopped at the ask limit and GHWAIT more for each part (parts: a split's
-    number of parts, or a plan's number of issues with plan, 0 for one issue). It prints the command's output; failed
-    after the issue's link (or a split's parts, or a plan's issues), it says what was filed and must not be filed
-    again."""
-    lim = limit + GHWAIT * (parts or 1)
+    """lib.sh askfiling: a filing ask, stopped at the ask limit and GHWAIT more for each gh_write() of each issue it
+    files (GHWRITES, or GHWRITES_PART for a split's part; parts: a split's number of parts, or a plan's number of
+    issues with plan, 0 for one issue). It prints the command's output; failed after the issue's link (or a split's
+    parts, or a plan's issues), it says what was filed and must not be filed again."""
+    lim = limit + GHWAIT * (GHWRITES_PART if parts and not plan else GHWRITES) * (parts or 1)
     rc, out = common.askrun(cmd, lim, err=common.INHERIT, infile=infile)
     out = out.rstrip("\n")
     if out:
