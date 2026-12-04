@@ -232,6 +232,26 @@ passes "foreman.sh ask alpha card Fix '$FIX'" "ask card of a fix body"
 # Bug caught: a card's fix body that quotes the testissue command was read as a testissue filing, and refused.
 passes "foreman.sh ask alpha card Fix '${FIX/$'\n'## Cause/$'\n'The ask alpha testissue command fails.$'\n'## Cause}'" \
   "ask card of a fix body that mentions ask alpha testissue"
+# Bug caught: a search whose quoted pattern is the words `ask alpha card` was read as a card filing, and refused.
+passes "grep -F 'ask alpha card' conveyor/foreman/filing-hook.test.sh" "a grep for the words ask alpha card"
+passes "rg -n 'ask alpha card' conveyor/foreman/filing-hook.test.sh" "an rg for the words ask alpha card"
+passes "grep -q 'ask alpha card' conveyor/foreman/filing-hook.test.sh && echo found" "a grep for ask alpha card and an echo"
+passes "grep -F \"ask alpha card\" ../conveyor/foreman/filing-hook.test.sh" "a grep in double quotes of a path with .."
+passes "grep -F 'ask alpha card' x | wc -l" "a grep for ask alpha card into a pipe"
+# Only the search's own pattern is text: a card filed after it, piped to, in a heredoc's command, in a $(...) or in
+# bash -c is still a filing.
+planned "grep -F 'ask alpha card' x; foreman.sh ask alpha card Feature '$FEAT'" "ask card of a feature body after a grep"
+planned "grep -F 'ask alpha card' x && foreman.sh ask alpha card Feature '$FEAT'" "ask card of a feature body after grep &&"
+planned "grep -F 'ask alpha card' x | foreman.sh ask alpha card Feature '$FEAT'" "ask card of a feature body after grep |"
+planned "grep -f - x <<'EOF'"$'\n'"y"$'\n'"EOF"$'\n'"foreman.sh ask alpha card Feature '$FEAT'" \
+  "ask card of a feature body after a grep with a heredoc"
+planned "grep -F 'ask alpha card' ../x && ../foreman.sh ask alpha card Feature '$FEAT'" "ask card of a feature body by a path with .."
+# Bug caught: a grep in a comment, or in a quote after `;`, was read as a search, and the card words after it as its
+# pattern, so the card filing went through.
+planned "# ; grep -F '"$'\n'"foreman.sh ask alpha card Feature '$FEAT'" "ask card of a feature body after a comment with a grep"
+planned "X='a;grep -F '; foreman.sh ask alpha card Feature '$FEAT'" "ask card of a feature body after a quote with a grep"
+planned "grep -F x \"\$(foreman.sh ask alpha card Feature '$FEAT')\"" "ask card of a feature body in a grep's \$(...)"
+planned "bash -c \"foreman.sh ask alpha card Feature '$FEAT'\"" "ask card of a feature body in bash -c"
 }
 
 # Each Bash way of opening the plan, its path relative to the call's folder; a Markdown file with one Done-when line is

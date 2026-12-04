@@ -65,6 +65,9 @@ SP = " \t\n\v\f\r"
 FILING_TI = re.compile(rf"(?:^|[{SP};&|])(?:ask[{SP}]+[^{SP}]+|[^{SP};&|]*conveyor\.sh)[{SP}]+testissue(?:[{SP}]|\Z)")
 # FILING_CARD: a `card` word after `ask <project>`, in a command with its quote marks taken out.
 FILING_CARD = re.compile(rf"(?:^|[{SP};&|])ask[{SP}]+[^{SP}]+[{SP}]+card(?:[{SP}]|\Z)")
+# SEARCH_TOOLS: the first words of a search command, whose words are text it looks for (card_text). git grep is left
+# out: its -O option runs a shell command.
+SEARCH_TOOLS = ("rg", "grep", "egrep", "fgrep")
 PLAN = re.compile(r"^[ \t]*Plan:", re.MULTILINE)
 BENEFIT = re.compile(r"^[ \t]*(?:Benefit|Guards):[ \t]*[^" + SP + "]", re.MULTILINE)
 REPO = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
@@ -467,6 +470,41 @@ def _is_card(cmd):
     return True
 
 
+def _command_parts(cmd):
+    """The commands of cmd, cut at each `;`, `&&`, `||`, `|` and line break outside a quote; None when a part is blank
+    or a quote has no end."""
+    parts, cur, q, i, n = [], "", "", 0, len(cmd)
+    while i < n:
+        c = cmd[i]
+        if q:
+            q = "" if c == q else q
+        elif c in "'\"":
+            q = c
+        elif c in ";\n|" or cmd[i:i + 2] == "&&":
+            parts.append(cur)
+            cur, i = "", i + (2 if cmd[i:i + 2] in ("&&", "||") else 1)
+            continue
+        cur, i = cur + c, i + 1
+    parts.append(cur)
+    return None if q or not all(p.strip() for p in parts) else parts
+
+
+def card_text(cmd):
+    """The text of cmd that FILING_CARD searches: the words of its commands with each search command (SEARCH_TOOLS)
+    left out, when each command reads word for word (strict_words), as a search's words are text it looks for, never a
+    command. In any other shape (a comment, an expansion, a heredoc, a backslash), cmd with its quote marks taken out,
+    so every word is still searched. files.jq's searches is not used: it finds a search by a pattern over the text, so
+    it takes a `grep` in a comment or in a quote for a command and hides the words after it."""
+    parts = _command_parts(cmd.strip())
+    try:
+        words = [strict_words(p) for p in parts] if parts else None
+    except Refused:
+        words = None
+    if words is None:
+        return re.sub("[\"']", "", cmd)
+    return " ".join(w for ws in words if ws[0] not in SEARCH_TOOLS for w in ws)
+
+
 def _card_read(hi, cmd):
     """The Filing of an `ask <project> card` command, for the plan gate alone."""
     f = Filing()
@@ -512,7 +550,7 @@ def files(raw, strict=False):
 
 def filing_read(raw):
     """The Filing of the hook input raw; None when its command files no issue (files(), and no FILING_TI) and orders no
-    card (FILING_CARD: _card_read). A relative
+    card (FILING_CARD, outside a search's quoted pattern: _card_read). A relative
     body file is read from the hook input's cwd (this one's folder when it gives none). The repository body_read allows
     is CONVEYOR_MAIN, the main checkout, as in check_issue (the temp folder alone when it is not set), never the
     checkout or folder the command runs in: a linked worktree, or a folder outside git, is not the project's
@@ -527,7 +565,8 @@ def filing_read(raw):
     if FILING_CARD.search(bare) and _is_card(cmd):
         return _card_read(hi, cmd)
     if not FILING_TI.search(bare) and not files(raw):
-        return _card_read(hi, cmd) if FILING_CARD.search(bare) else None
+        # A search's words (card_text) order no card: `grep -F 'ask alpha card' f` is no filing.
+        return _card_read(hi, cmd) if FILING_CARD.search(card_text(cmd)) else None
     f = Filing()
     f.hi = hi
     try:
