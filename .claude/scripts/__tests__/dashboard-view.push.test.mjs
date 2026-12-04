@@ -9,7 +9,7 @@ import { boot, deliver, next, settle, later, full, act, rulesP, ruled, panel, bo
 const A = 'a'.repeat(40);
 const RED = { time: '2026-11-14T08:00:00Z', id: '0123456789ab', kind: 'run', push: true, sha: A, state: 'failed', exit: 1, pushed: null, cases: [
   { case: 'code.test: breaks', line: 'FAIL [breaks]: off', runs: ['failed', 'failed', 'failed'], verdict: 'fix', why: null, issue: 101, reused: false },
-  { case: 'flaky.test: flips', line: 'FAIL [flips]: at random', runs: ['passed', 'passed', 'passed'], verdict: 'flaky', why: 'failed in the full test suite, passed alone 3 of 3', issue: null, reused: false },
+  { case: 'flaky.test: flips', line: 'FAIL [flips]: at random', runs: ['passed'], verdict: 'flaky', why: 'failed in the full test suite, passed its one rerun', issue: null, reused: false },
   { case: 'net.test: fetch', line: 'FAIL [fetch]: refused', runs: ['failed', 'failed', 'failed'], verdict: 'declined', why: 'outside the code: the machine or the network: ECONNREFUSED', issue: null, reused: false },
 ] };
 // The Rules part with the push rule as given; the Board part with the landed cards origin lacks and the full test's state.
@@ -170,7 +170,7 @@ test('Control: a red run lists each failed case and its outcome, and Push anyway
   assert.match(box.textContent, new RegExp(`Failed on ${A.slice(0, 12)}: 3 cases failed, and Conveyor pushed nothing\\. When main is green, press Push landed again\\.`));
   assert.deepEqual(Array.from(box.querySelectorAll('.board-push-case'), (x) => [x.dataset.verdict, x.textContent]), [
     ['fix', 'code.test: breaksfix card #101'],
-    ['flaky', 'flaky.test: flipsflaky: passed alone every time'],
+    ['flaky', 'flaky.test: flipsflaky: passed its one rerun'],
     ['declined', 'net.test: fetchdeclined: outside the code: the machine or the network: ECONNREFUSED'],
   ]);
   w.confirm = () => { throw new Error('no browser dialog'); };
@@ -187,11 +187,11 @@ test('Control: a red run lists each failed case and its outcome, and Push anyway
   next(w, data({ fullTest: { command: true, why: null, running: null, last: { ...RED, state: 'passed', exit: 0, cases: [], pushed: { ok: true, reason: null } } } }));
   assert.equal(act(pushP(w), 'push-anyway'), null);
   assert.match(part(w, 'full-test').textContent, new RegExp(`Passed on ${A.slice(0, 12)}; pushed ${A.slice(0, 12)}`));
-  // Bug (#1435): Push landed's red run whose every failed case passed alone (state flaky) pushed, but read as one that
+  // Bug (#1435): Push landed's red run whose every failed case passed its one rerun (state flaky) pushed, but read as one that
   // did not run. It says the cases were flaky and that it pushed, and offers no Push anyway.
   next(w, data({ fullTest: { command: true, why: null, running: null, last: { ...RED, state: 'flaky', cases: [RED.cases[1]], pushed: { ok: true, reason: null } } } }));
   assert.equal(act(pushP(w), 'push-anyway'), null);
-  assert.match(part(w, 'full-test').textContent, new RegExp(`Flaky on ${A.slice(0, 12)}: 1 case failed in the run and passed alone each time; pushed ${A.slice(0, 12)}`));
+  assert.match(part(w, 'full-test').textContent, new RegExp(`Flaky on ${A.slice(0, 12)}: 1 case failed in the run and passed their one rerun; pushed ${A.slice(0, 12)}`));
   // The push over a red suite is shown as the owner's.
   next(w, data({ fullTest: { command: true, why: null, running: null, last: { ...RED, kind: 'anyway', by: 'Board user owner', pushed: { ok: true, reason: null } } } }));
   assert.match(part(w, 'full-test').textContent, new RegExp(`Board user owner pushed over a red suite: pushed ${A.slice(0, 12)}`));

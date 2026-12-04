@@ -368,12 +368,12 @@ test('a failed run names each case that timed out as timed out, beside the faile
 test('#789: a passed suite names each case judged flaky under step 2, and a case that failed alone is not one', () => {
   const w = page();
   deliver(w, data({ ...RUN, ended: '2026-11-14T08:15:00Z', state: 'passed', done: 140, of: 140, failed: 0, cases: [],
-    alone: [{ case: 'a.test: flips', runs: ['passed', 'passed', 'passed'], verdict: 'flaky' }, { case: 'b.test: breaks', runs: ['failed'], verdict: 'failed' },
-      { case: 'c.test: once', runs: ['passed'], together: true, verdict: 'flaky' }] }));
+    alone: [{ case: 'a.test: flips', runs: ['passed'], verdict: 'flaky' }, { case: 'b.test: breaks', runs: ['failed'], verdict: 'failed' },
+      { case: 'c.test: once', runs: ['passed'], verdict: 'flaky' }] }));
   assert.equal(stepOf(w, 'full-suite').dataset.state, 'done');
-  // Bug (#1875): a case that passed only as the failed cases ran again together was said to have passed alone.
+  // Bug (#2740): each failed case runs again one time, so the Board says so, not "passed alone" or a run together.
   assert.deepEqual(Array.from(stepOf(w, 'full-suite').querySelectorAll('[data-list="flaky"] li'), (x) => x.textContent),
-    ['a.test: flips: judged flaky, passed alone', 'c.test: once: judged flaky, passed when run again with the other failed cases']);
+    ['a.test: flips: judged flaky, passed its one rerun', 'c.test: once: judged flaky, passed its one rerun']);
 });
 
 // Bugs this guards (#760): a red run showed its failed files but not its fix cards, how many had landed, or that the

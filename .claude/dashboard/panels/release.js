@@ -35,7 +35,7 @@
 // here shows no machine line or steps; step 2 shows the mode of the run under way and of the last run. Stop (`release-run stop <version>`, the version of the run it stops, a second click too) shows while a run is
 // under way and while a run waits on its notes card or on open cards (`release-run stop <since>` of the waiting run: it ends
 // that wait, and nothing once that run has started again), else not. Each reason a refused or failed run printed shows under the step it belongs to, and each failed case
-// release-prep judged flaky (it passed every run alone) under the suite's step, and beside a red result the fix cards of
+// release-prep judged flaky (it passed its one rerun) under the suite's step, and beside a red result the fix cards of
 // that run (its record's fixes), each with its state, and what happens next. The panel is Small by default: in that
 // narrow column every line wraps, a change's title too.
 (() => {
@@ -371,14 +371,14 @@
     return [p, ...counts(h, r, true), first, ...counts(h, run, false)];
   }
 
-  // The failed cases of release-prep's red suite that passed every run alone (the record's alone, verdict flaky): they
+  // The failed cases of release-prep's red suite that passed their one rerun (the record's alone, verdict flaky): they
   // block nothing, and a suite whose every failed case is one of them passed.
   function flakyList(h, x) {
     const cases = list(x.alone).filter((c) => c && c.verdict === 'flaky');
     if (!cases.length) return null;
     const ul = h('ul', 'release-cases');
     ul.dataset.list = 'flaky';
-    cases.forEach((c) => ul.append(h('li', null, `${String(c.case)}: judged flaky, ${c.together === true ? 'passed when run again with the other failed cases' : 'passed alone'}`)));
+    cases.forEach((c) => ul.append(h('li', null, `${String(c.case)}: judged flaky, passed its one rerun`)));
     return ul;
   }
 

@@ -1466,14 +1466,14 @@ on the belt as "pushing" until Conveyor pushes it.
 **Push landed** and **Run full test suite** are in Push and tests, on the Overview tab, which shows "N landed, not pushed". Push landed runs
 the project's full test suite, the `test.full` of the pack (the project's settings, `.conveyor/project.json`), on main.
 Setup sets `test.full` to your test command in a new pack. Green, it pushes the landed commits that the run tested. Red,
-it runs each failed case alone and judges it. Only an engine case or a case of a node test file runs by itself: a Python
-or other shell test file runs whole, and after a suite that timed out the whole suite runs. A case that passes alone
-goes on the flaky-test record. A case that fails alone each time, with a landed commit as its likely cause, is
+it runs each failed case again one time, at once, and judges it. Only an engine case or a case of a node test file runs by itself: a Python
+or other shell test file runs whole, and after a suite that timed out the whole suite runs. A case that passes its rerun
+goes on the flaky-test record. A case that fails its rerun, with a landed commit as its likely cause, is
 confirmed. The confirmed cases are grouped by the area of their test file, and each area gets a P1 fix issue for each
 10 of its cases. When the area already has an open issue from an earlier run, all its new cases go to that issue as
 comments, and no new issue is filed for that area. A case whose every failed run fails for the machine, the network or a missing program is declined, with
 its reason. Any other failed case gets no issue: the result shows it as not confirmed as a code bug, with the reason, and says how many
-failures were not confirmed. When each failed case passes alone, Push landed pushes, and the result says
+failures were not confirmed. When each failed case passes its rerun, Push landed pushes, and the result says
 "Flaky". Else it pushes nothing. **Push anyway**, beside a red result, pushes those commits after a confirm. **Run full
 test suite** runs the suite and pushes nothing. While a card's tests wait for a test slot, either run starts no new
 test file. The files that run go on. A run that waited shows "Waited <time> for card test runs to get a test slot" in
@@ -1500,7 +1500,7 @@ place of the linked ones, except the runners of the whole suite.
 Then the push goes through the project's pre-push hook. If a test file or the hook fails, nothing is pushed and the
 card shows in Needs you with the failed check. It is greyed while a full test run is under way, or when nothing waits
 for a push. Use Push now for a small change that the card's own tests and the pre-push hook cover. Use Push landed when you want the whole suite to run before the push: it pushes when
-the suite is green, or when each failed case passes alone.
+the suite is green, or when each failed case passes its rerun.
 
 Under the buttons, the Board shows the push. While it runs: the commit, what runs ("Tests before the push running",
 "Getting the push ready (worktree, dependencies, test slot)", "Pre-push hook running", "Push running with no pre-push
@@ -1552,7 +1552,7 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
    only the map: the suite's result stays. **Release** and **Release anyway** wait until the map is made. While the suite runs, a bar shows the test files done of all the test files, with the names of the files
    that failed. A test case that ran out of time shows as "<case>: timed out". When release-prep runs the failed
    cases again, the step says how many of the failed cases are done, and what runs now, with when it last moved. When
-   more than one case failed, they first run again together, then one at a time. The bar then shows the test files of the run now. Under it, a "First run:" heading shows. Below the heading are the number of test
+   Each failed case runs again one time. The bar then shows the test files of the run now. Under it, a "First run:" heading shows. Below the heading are the number of test
    files done and failed, and the names of the failed files. When the run under way, or the last run,
    runs test files, the step says how: one by one or in parallel. A **Release** that uses the suite that passed or
    failed before shows the mode of that suite. It says no mode for a run that runs no test files and keeps the

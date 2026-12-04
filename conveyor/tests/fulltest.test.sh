@@ -112,18 +112,18 @@ t_fullred() {
   [ "$(jq -sc --arg a "$A" 'map([.how, .sha == $a, (.wall | numbers >= 1), (.files | map_values(.result))])' "$ST/suiteruns.jsonl" 2>&1)" \
     = '[["full",true,true,{"ok.test":"ok","code.test":"fail","old.test":"fail","flaky.test":"fail","net.test":"fail"}]]' ] \
     || fail "the whole run's files are not kept once for the Tests page: $(cat "$ST/suiteruns.jsonl" 2>&1)"
-  [ "$(ftl '[.cases[] | [.case, .verdict, (.runs | join(","))]]')" = '[["code.test: breaks","fix","failed,failed,failed"],["flaky.test: flips","flaky","passed,passed,passed"],["net.test: fetch","declined","failed,failed,failed"],["old.test: old","unconfirmed","failed,failed,failed"]]' ] \
-    || fail "the failed cases are not judged from three runs alone each: $(fl .cases)"
-  # The runs: the whole suite once, three alone for each of the four cases, and one alone at origin's commit for each
-  # case in the code (is it the landed commit's?).
-  [ "$(grep -c " alone$" "$STUB/fulls")" = 14 ] && [ "$(grep -c "^$O0 alone$" "$STUB/fulls")" = 2 ] || fail "the cases were not run alone as asked: $(cat "$STUB/fulls")"
+  [ "$(ftl '[.cases[] | [.case, .verdict, (.runs | join(","))]]')" = '[["code.test: breaks","fix","failed"],["flaky.test: flips","flaky","passed"],["net.test: fetch","declined","failed"],["old.test: old","unconfirmed","failed"]]' ] \
+    || fail "the failed cases are not judged from one rerun each: $(fl .cases)"
+  # The runs: the whole suite once, one rerun alone for each of the four cases, and one alone at origin's commit for
+  # each case in the code (is it the landed commit's?).
+  [ "$(grep -c " alone$" "$STUB/fulls")" = 6 ] && [ "$(grep -c "^$O0 alone$" "$STUB/fulls")" = 2 ] || fail "the cases were not run alone as asked: $(cat "$STUB/fulls")"
   # A fix card only for the case a landed commit plausibly broke, at P1, with the failure, the runs alone and the cause.
   # Bug (#2524): old.test, which fails alone at origin's commit too, also got a fix card, though no landing caused it.
   # The pack has no test map and no area map, so the case's area is other (fullarea()).
   [ "$(jq -cs 'map([.number, .title, (.labels | map(.name))])' "$STUB/filed")" = "[[100101,\"Full test suite fails: 1 cases in other at ${A:0:12}\",[\"bug\",\"P1\"]]]" ] \
     || fail "an issue was filed for a case no landed commit plausibly caused, or none for the one a landing broke: $(cat "$STUB/filed" 2>&1)"
   c=$(git -C "$R" log -1 --format=%h "$A")
-  jq -se --arg c "$c" '.[0].body | contains("Failure: FAIL [breaks]: a.txt holds two") and contains("Runs alone at") and contains("failed, failed, failed")
+  jq -se --arg c "$c" '.[0].body | contains("Failure: FAIL [breaks]: a.txt holds two") and contains("Runs alone at") and contains(": failed\nCause:")
       and contains("a landed commit plausibly caused it") and contains("\($c) ") and contains("#7")' "$STUB/filed" > /dev/null \
     || fail "the fix card of the case a landing broke does not name its failure, runs and the commit: $(jq -sr '.[0].body' "$STUB/filed")"
   # The cases filed under no issue are on the run's line under unconfirmed, each with why: the old failure with
@@ -215,7 +215,7 @@ EOF
   # ftended polls: `loop full-test` returns once it has started the run in the background (lib/fulltest.sh), and only
   # the run's own line and its removed .running file show that it has ended; no call returns at its end.
   loop full-test > /dev/null || fail "the full test did not start"; ftended 1
-  [ "$(grep -c " alone$" "$STUB/fulls")" = 90 ] || fail "the 30 failed files were not each run alone 3 times: $(grep -c " alone$" "$STUB/fulls")"
+  [ "$(grep -c " alone$" "$STUB/fulls")" = 30 ] || fail "the 30 failed files were not each run alone one time: $(grep -c " alone$" "$STUB/fulls")"
   [ ! -e "$STUB/filed" ] || fail "30 files that failed alone with node: command not found filed an issue: $(cat "$STUB/filed")"
   got=$(ftl '[.unconfirmed | length, (map(.case) == [range(1; 31) | "n\(if . < 10 then "0" else "" end)\(.).test"]), all(.[]; .why | test("command not found"))]')
   [ "$got" = '[30,true,true]' ] || fail "the 30 files are not all under unconfirmed with the matched text: $(ftl .unconfirmed)"
@@ -231,23 +231,6 @@ EOF
     grep -Eio "$FULL_OUTSIDE" <<<"$l" || echo none; done'
   [ "$(paste -sd'|' "$T/$CASE/run.out")" = 'command not found|exec: node: not found|sh: 1: node: not found|is not on PATH|spawn node ENOENT|none|bash: ./run-tests.sh: No such file or directory|/usr/bin/env: node: No such file or directory|none|none' ] \
     || fail "FULL_OUTSIDE did not match each missing program's line, and only those: $(cat "$T/$CASE/run.out")"
-}
-
-# Bug this guards (#2524): a case that failed alone only some of the time, or with words outside the code in one run,
-# was filed as a code bug. fulljudge() runs with its runs alone stubbed (each run's result and output in turn), and a
-# cause that would confirm it, so only the runs can keep it from an issue.
-t_fullmixed() {
-  setup "[$(issue 7 2026-01-01)]"
-  fx_in "fullquiet() { :; }; fullcause() { echo 'a landed commit plausibly caused it: abc'; }
-    fullfix() { cat \"\$2\" >> '$STUB/fixed'; echo '[]'; }
-    fullalone() { local k; k=\$((\$(cat \"\$1.n\" 2>/dev/null || echo 0) + 1)); echo \$k > \"\$1.n\"
-      case \$k in 2) echo 'read ECONNRESET' > \"\$1.test\" ;; *) : > \"\$1.test\" ;; esac
-      [ \$k = 5 ] && echo passed || echo failed; }
-    fulljudge '$T/$CASE/wt' 0123456789abcdef 'bash t' '{\"files\":[{\"file\":\"a.test\",\"cases\":[{\"name\":\"x\",\"line\":\"x failed\"}]},{\"file\":\"b.test\",\"cases\":[{\"name\":\"y\",\"line\":\"y failed\"}]}]}'"
-  [ ! -e "$STUB/fixed" ] || fail "fulljudge filed an issue for a case it did not confirm: $(cat "$STUB/fixed")"
-  [ "$(jq -c 'map([.case, .verdict, (.runs | join(",")), .why])' "$T/$CASE/run.out")" \
-    = '[["a.test: x","unconfirmed","failed,failed,failed","outside the code in some runs alone: the machine, the network or a missing program: ECONNRESET"],["b.test: y","unconfirmed","failed,passed,failed","it failed alone 2 of 3 times and passed the others"]]' ] \
-    || fail "fulljudge on a.test: x (ECONNRESET in 1 run of 3) and b.test: y (passed 1 run of 3) did not judge both unconfirmed with why: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug this guards: Push anyway pushed over whichever red run was last, not the one its confirm showed. The red runs are
