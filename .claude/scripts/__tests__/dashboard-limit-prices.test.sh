@@ -105,6 +105,18 @@ print(json.dumps([d.known(m) for m in ('claude-opus-5.5', 'claude-haiku-4.5', 'c
 [ "$got" = '["claude-opus-5-5", "claude-haiku-4-5", "claude-opus-5-5", "claude-opus-5-5", null, null, null]' ] \
   || fail "known() of claude-opus-5.5, claude-haiku-4.5, claude-opus-5.5[1m], claude-opus-5.5-high, claude-opus.5-5, gpt-4.1 and '': $got"
 
+# The same through a card's steps and the missing-price check (1M input, 1M cached and 1M output each): a
+# claude-opus-5.5 step costs what a claude-opus-5-5 one does ($4 + $0.20 + $20) and Needs you does not list it;
+# claude-opus-9.9, a dotted ID whose dashed ID has no row, stays unpriced and listed. Bugs caught: a dotted Claude
+# step with no cost and listed as a model with no price; a dotted ID priced though no row prices its dashed ID.
+got=$(python3 -c "import sys, json; sys.path.insert(0, '${LIM%/*}'); import dashboard_limit as d
+u = {'input': 1000000, 'read': 1000000, 'output': 1000000}
+s = d.card_costs({'cards': [{'steps': [{'step': 'build', 'time': '2026-11-30T00:00:00Z', 'model': m, 'usage': u}
+  for m in ('claude-opus-5.5', 'claude-opus-5-5', 'claude-opus-9.9')]}]})['cards'][0]['steps']
+print(json.dumps([[x.get('usd'), x.get('pricedAs')] for x in s] + [d.unpriced({'models': ['claude-opus-5.5', 'claude-opus-9.9', 'claude-haiku-4.5']})]))")
+[ "$got" = '[[24.2, "claude-opus-5-5"], [24.2, "claude-opus-5-5"], [null, null], ["claude-opus-9.9"]]' ] \
+  || fail "card_costs() of claude-opus-5.5, claude-opus-5-5 and claude-opus-9.9 steps, and unpriced() of claude-opus-5.5, claude-opus-9.9 and claude-haiku-4.5: $got"
+
 # A price the pack sets for a model with a dated change is one rate on every day: an override wins over both of
 # Google's rates. Its own process, as an override stays put in the one it ran in. Bug caught: a step after the
 # change day priced at the built-in new rate over the pack's.
