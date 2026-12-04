@@ -583,8 +583,10 @@
     if (again) again.focus(); else { const p = docked(); p.el.tabIndex = -1; p.el.focus({ preventScroll: true }); }
   }
   // The panel's groups under the mockup's sections (CT.dockSections, M6850-6862): each section's head, its title and
-  // count, before its groups. A group's own title shows under System & Queue Alerts alone (ct-shell.css). The nodes move
-  // only when their order is wrong: a node moved loses the focus in it.
+  // count, before its groups. A group's own title shows under System & Queue Alerts alone (ct-shell.css). Each section is
+  // one bordered deck (ct-shell.css): its head opens it, each of its groups carries its key (data-dock-in), and its last
+  // group shown closes it (data-dock-end). The groups stay children of the panel's body, where panels/needs.js finds
+  // them. The nodes move only when their order is wrong: a node moved loses the focus in it.
   function drawSections(counts) {
     const p = docked(), groups = Array.from(p.body.querySelectorAll('section.group[data-group]')), box = groups.length ? groups[0].parentElement : p.body;
     const heads = new Map(Array.from(box.querySelectorAll(':scope > .dock-sec'), (x) => [x.dataset.dockSec, x])), want = [];
@@ -595,7 +597,12 @@
       if (keyed(head, [s.title, s.n, s.tone])) head.replaceChildren(h('span', null, s.title), app.chip(String(s.n), s.tone));
       app.setHidden(head, gs.every((g) => g.hidden));
       app.setAttr(head, 'data-dock-off', CT.dockShows(dock.filter, s.key) ? null : '');
-      gs.forEach((g) => app.setAttr(g, 'data-dock-alert', s.key === 'alerts' ? '' : null));
+      const end = gs.filter((g) => !g.hidden).pop();
+      gs.forEach((g) => {
+        app.setAttr(g, 'data-dock-alert', s.key === 'alerts' ? '' : null);
+        app.setAttr(g, 'data-dock-in', s.key);
+        app.setAttr(g, 'data-dock-end', g === end ? '' : null);
+      });
       want.push(head, ...gs);
     });
     heads.forEach((x) => x.remove());

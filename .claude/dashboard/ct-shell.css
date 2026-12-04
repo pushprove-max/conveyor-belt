@@ -137,6 +137,13 @@
 /* Each section's head, its title and count (the mockup's M6850-6862), over its groups: a group's own title shows under
    System & Queue Alerts alone, where the section holds more than one kind. */
 .dock-sec { display: flex; align-items: center; gap: 7px; margin: 4px 0 0; font-size: 12.5px; font-weight: 700; }
+/* Each section is one bordered deck (parts/ct-shell.js drawSections): the head opens it, its groups (data-dock-in) are
+   its sides, and its last group shown (data-dock-end) closes it. */
+.action-dock .dock-sec { margin: 12px 0 0; padding: 8px 12px; border: 1px solid var(--border); border-bottom: 0;
+  border-radius: 8px 8px 0 0; background: var(--surface-2); }
+.action-dock .dock-sec:first-child { margin-top: 0; }
+.action-dock .group[data-dock-in] { margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-width: 0 1px; }
+.action-dock .group[data-dock-in][data-dock-end] { border-bottom-width: 1px; border-radius: 0 0 8px 8px; }
 .action-dock .group:not([data-dock-alert]) > .group-title { display: none; }
 /* 3D View full screen is over the strip and every part of the page; the Action Dock is under it, and hidden. */
 .ct .panel.b3-fill { z-index: 65; }

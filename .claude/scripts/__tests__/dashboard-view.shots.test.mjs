@@ -109,6 +109,24 @@ test('Needs you v2: a pair image opens Compare, and a refresh that drops the scr
   assert.equal($(w, '#shot-compare'), null, 'the dialog of stale screenshots is gone');
   assert.ok($(w, '#overlay-bg').hidden, 'and the overlay slot is free');
 });
+// Bug (review F2): on v2.html a click on a single screenshot (one with no pair) opened the raw image in a new tab, not
+// the mockup's in-page dialog (M6652-6666) with the card's issue and project, the caption and Done.
+test('Needs you v2: a single screenshot opens its dialog with the issue, project and caption; Done closes it', () => {
+  const w = v2({ tab: 'overview' });
+  deliver(w, data(A));
+  const item = w.document.querySelector('li[data-key="waiting:c1-12"] .yes-shots li.shot');
+  assert.equal(item.querySelector('a'), null, 'not a link that opens the image in a new tab');
+  const open = item.querySelector('button.shot-thumb');
+  open.click();
+  const dlg = $(w, '#shot-compare');
+  assert.ok(dlg && !dlg.hidden, 'the dialog is open in the page');
+  assert.equal(dlg.getAttribute('aria-label'), 'Screenshot: pay/button.png');
+  assert.deepEqual([dlg.querySelector('.issue').textContent, dlg.querySelector('.shot-head').textContent.includes('sample')], ['#12', true], 'the issue and the project');
+  assert.equal(dlg.querySelector('img').getAttribute('src'), `shot?repo=sample&card=c1-12&file=${PNG}`);
+  assert.equal(dlg.querySelector('code.shot-name').textContent, 'pay/button.png', 'the caption');
+  button(dlg, 'Done').click();
+  assert.ok(dlg.hidden && w.document.activeElement === open, 'Done closes it and gives the focus back to the screenshot');
+});
 // Bug: on a page with no overlay slot (index.html), Compare opened a view that said it was modal but let the focus
 // leave it. There, a pair has no Compare and each image stays a link to the image.
 test('Needs you: with no overlay slot, a pair has no Compare and its images are links', () => {

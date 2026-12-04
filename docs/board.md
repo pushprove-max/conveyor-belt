@@ -534,8 +534,8 @@ first click on **Restart feed**, so you can give the second click.
 The **Needs you** dock is on the right of each view, and it is open when the page opens. It holds the Needs you
 panel, with the same rows and buttons. Its sections are **Issues from others**, **Active Asks**, **Open Decisions**,
 **Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you** and
-**System & Queue Alerts**, each with its count. **System & Queue Alerts** holds each other kind, each under its own
-title. Its head shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
+**System & Queue Alerts**, each with its count. Each section has a border around its head and its groups.
+**System & Queue Alerts** holds each other kind, each under its own title. Its head shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
 wider, and **Compact** makes it narrow again. **Close**, the **Needs you** button of the strip, the
 **Needs you** tile and `n` hide the dock and show it again. Under the head, the filters **All**, **Asks &
 Decisions**, **Approvals**, **Blocked**, **External** and **Alerts** each show their count and the groups of that
@@ -705,8 +705,9 @@ When the data does not come, they say why.
   [Control Tower v2 page](#control-tower-v2-preview), click **Compare** or one of the two images to open the pair in
   a large view. In it, click **Curtain slider** to show the After image over the Before image, and move the slider to
   change how much of each shows. Click **Side by side** to go back, and **Done** to close the view. The view closes
-  when the Board no longer shows the pair. On the other Board, each image opens alone in a new tab. A file that has
-  no pair shows alone. The images stay on the machines of the Board and Conveyor. Conveyor does not take
+  when the Board no longer shows the pair. A file that has no pair shows alone. On the Control Tower v2 page, click
+  it to open it in a large view, with the issue, the project and the file name. Click **Done** to close the view. On
+  the other Board, each image opens alone in a new tab. The images stay on the machines of the Board and Conveyor. Conveyor does not take
   screenshots of the change, so a project without them shows none.
 - **Queue and Close.** Each entry under "Pipeline changes held for you" has a **Queue** button, which releases
   the issue (`conveyor.sh control release`), and a **Close** button.
