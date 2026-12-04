@@ -25,8 +25,8 @@
     benchmarks: window.DASH_BENCH_PAGES.map(([k, label]) => [k, label, null]),  // panels/index.js: the panel's own pages
     telemetry: [['health', 'Health Status', ['health']], ['perf', 'Performance (8 charts)', ['health']], ['tuning', 'Machine Tuning', ['health']],
       ['metrics', 'Metrics & Projections', ['metrics']], ['cost', 'Cost & Judge Replay', ['cost']], ['projects', 'Projects & Foremen', ['machine']]],
-    rules: [['projects', 'All projects', ['machine-all']], ['rules', 'Rules', ['rules']], ['presets', 'Presets', ['rules-presets']],
-      ['setup', 'Setup Wizard', []], ['prices', 'Model Prices', ['rules-prices']]],
+    rules: [['projects', 'All projects', ['machine-all']], ['rules', 'Rules (7 groups)', ['rules']], ['lanes', 'Lanes', ['rules']],
+      ['presets', 'Presets', ['rules-presets']], ['setup', 'Setup Wizard', []], ['prices', 'Model Prices', ['rules-prices']]],
   };
   // The destinations whose page part picks the view when the address names none (Rules: Setup or Rules; Benchmarks:
   // the Live Run while a run goes, else the Scoreboard).
@@ -127,7 +127,7 @@
   // The figure on each view's tab of dest, {key: text} (no key: none). x: {count(id): the count panel id's head shows,
   // or null; read(id): part id's data for the project in view, or null; rules(k): the count Rules' own bar gives view k,
   // or null; faults: Health's faults; money(usd): a dollar figure; one: the project the page is filtered to, or null}.
-  // Benchmarks' Live Run says LIVE or Idle. Push & Checks counts the commits landed and not pushed of the project in
+  // Benchmarks' Live Run says LIVE or Idle; Rules' Lanes, the cards at once in force. Push & Checks counts the commits landed and not pushed of the project in
   // view; Lanes, the lanes set up (Fast and Research) of each project, or of the one the page is filtered to.
   const lanesOf = (r) => (obj(r.fast) ? 1 : 0) + (obj(r.research) ? 1 : 0);
   const FIGURES = {
@@ -153,6 +153,8 @@
     rules: {
       projects: (x) => { const m = obj(x.read('machine')); return !m ? null : num(m.dayUsd) && m.dayUsd > 0 ? x.money(m.dayUsd) : 'Off'; },
       rules: (x) => x.rules('rules'), presets: (x) => x.rules('presets'), setup: (x) => x.rules('setup'), prices: (x) => x.rules('prices'),
+      // Lanes: Cards at once in force (each card at once is a lane), as the mockup says it: "3 cards".
+      lanes: (x) => { const n = x.rules('lanes'); return n === null ? null : `${n} ${n === '1' ? 'card' : 'cards'}`; },
     },
   };
   function subFigures(dest, x) {
@@ -187,11 +189,10 @@
     try { const r = read(scoped); return obj(r) && num(r.value) ? r.value : null; } catch { return null; }
   }
   // The command palette's entries (parts/ct-overlays.js): each view of each destination ("Tests › Diff Scan"; a
-  // destination with no views by its name), the Lanes rule on Rules' Rules view, and the actions. Group: the chip.
+  // destination with no views by its name), and the actions. Group: the chip.
   const GROUPS = { live: 'Operate', queue: 'Operate', belt3d: 'Operate', tests: 'Verify', selfheals: 'Verify', benchmarks: 'Verify', telemetry: 'Observe', rules: 'Configure' };
   const PALETTE = Object.freeze([
     ...DESTS.flatMap(([k, name]) => (subsOf(k).length ? subsOf(k).map(([s, label]) => ({ label: `${name} › ${label}`, group: GROUPS[k], dest: k, sub: s })) : [{ label: name, group: GROUPS[k], dest: k, sub: null }])),
-    { label: 'Rules › Lanes', group: 'Configure', dest: 'rules', sub: 'rules', rule: 'lanes' },
     { label: 'Toggle Dark / Light Theme', group: 'Prefs', act: 'theme' },
     { label: 'Toggle Comfortable / Compact Density', group: 'Prefs', act: 'density' },
     { label: 'Account & Security (Users / MFA)', group: 'Admin', act: 'account' },

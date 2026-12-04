@@ -27,7 +27,8 @@ held, and the decision opens again with no recommended option. Auto mode does no
 
 ## Cards with no GitHub issue
 
-The Rules tab has five switches in **Automation & Foreman**, part **Skip GitHub issues for**. Each is Off by
+The Rules tab has five switches of Skip GitHub issues for in **Automation & Foreman**, part **Foreman acts without
+asking & Skip GitHub issues**. Each is Off by
 default. Off, that kind of card files a GitHub issue, and the belt builds the issue. On, the kind starts its card at
 once with no GitHub issue. Its record is only in Conveyor. The five kinds:
 

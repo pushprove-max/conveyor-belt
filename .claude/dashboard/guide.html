@@ -1047,7 +1047,7 @@ footer {
           </tr>
           <tr>
             <td><strong>Testing &amp; checks</strong></td>
-            <td><strong>Card checks</strong>: <strong>Lint check</strong>, the test step switches and <strong>Mutation checks</strong>. <strong>Release test suite</strong>: <strong>Release suite mode</strong> (<strong>One by one</strong> or <strong>In parallel</strong>), <strong>Test files at once</strong> (parallel release limit, default 2) and <strong>Release suite runs on</strong> (<strong>This machine</strong>, <strong>Namespace Devbox</strong> or <strong>Linux box over ssh</strong>).</td>
+            <td><strong>Card checks</strong>: <strong>Lint check</strong> and the test step switches. <strong>Mutation testing</strong>: <strong>Mutation checks</strong>. <strong>Release test suite</strong>: <strong>Release suite mode</strong> (<strong>One by one</strong> or <strong>In parallel</strong>), <strong>Test files at once</strong> (parallel release limit, default 2) and <strong>Release suite runs on</strong> (<strong>This machine</strong>, <strong>Namespace Devbox</strong> or <strong>Linux box over ssh</strong>).</td>
           </tr>
           <tr>
             <td><strong>Landing &amp; push</strong></td>
@@ -1055,11 +1055,11 @@ footer {
           </tr>
           <tr>
             <td><strong>Spend &amp; limits</strong></td>
-            <td><strong>Usage guardrails</strong>: <strong>Pause at the weekly Claude limit</strong>. <strong>Dollar budgets</strong>: <strong>Card dollar limit</strong>, <strong>Issue dollar limit</strong> and <strong>Project daily dollar limit</strong>.</td>
+            <td><strong>Usage &amp; dollar guards</strong>: <strong>Pause at the weekly Claude limit</strong>, <strong>Card dollar limit</strong>, <strong>Issue dollar limit</strong> and <strong>Project daily dollar limit</strong>.</td>
           </tr>
           <tr>
             <td><strong>Automation &amp; Foreman</strong></td>
-            <td><strong>Foreman acts without asking</strong>: the five standing approval switches (<strong>Requested fix</strong>, <strong>Review follow-up</strong>, <strong>Release check</strong>, <strong>Fixed block</strong>, <strong>Auto-retry review findings</strong>). <strong>Skip GitHub issues for</strong>: five switches (<strong>Tests page actions</strong>, <strong>Foreman orders</strong>, <strong>Review follow-ups</strong>, <strong>Release fix cards</strong>, <strong>Split parts</strong>). <strong>Self-heals &amp; maintenance</strong>: <strong>Self-heals expiry</strong>, <strong>Auto-file docs sweeps</strong> and <strong>Auto-file harm batches</strong>.</td>
+            <td><strong>Foreman acts without asking &amp; Skip GitHub issues</strong>: the five standing approval switches (<strong>Requested fix</strong>, <strong>Review follow-up</strong>, <strong>Release check</strong>, <strong>Fixed block</strong>, <strong>Auto-retry review findings</strong>), then the five switches of <strong>Skip GitHub issues for</strong> (<strong>Tests page actions</strong>, <strong>Foreman orders</strong>, <strong>Review follow-ups</strong>, <strong>Release fix cards</strong>, <strong>Split parts</strong>). <strong>Self-heals &amp; maintenance</strong>: <strong>Self-heals expiry</strong>, <strong>Auto-file docs sweeps</strong> and <strong>Auto-file harm batches</strong>.</td>
           </tr>
         </tbody>
       </table>
@@ -1068,7 +1068,7 @@ footer {
     <p>Below the Rules panel, <strong>Model prices</strong> shows per-million-token prices for every seat, models used in the last 30 days, and other models by provider family. You can override prices, map aliases with <strong>This is…</strong>, edit <code>:fast</code> prices, or add custom models. Changes save in your pack's <code>prices</code> field.</p>
 
     <h3>Lanes on the Rules tab</h3>
-    <p>When <strong>Cards at once</strong> is more than 1, each card slot becomes a lane (<strong>Card 1</strong>, <strong>Card 2</strong>, and so on, up to 100) under <strong>Belt &amp; lanes</strong> on the Rules tab. With 1 card at once, the single lane stays open.</p>
+    <p>When <strong>Cards at once</strong> is more than 1, each card slot becomes a lane (<strong>Card 1</strong>, <strong>Card 2</strong>, and so on, up to 100) in the <strong>Lanes</strong> view of the Rules tab. <strong>Belt &amp; lanes</strong> shows the lanes in short, with <strong>Open the Lanes view</strong>. With 1 card at once, the single lane stays open.</p>
 
     <p>Assign each lane the kinds of card it starts in priority order, or leave it open (no kinds set) to start any kind. By default, every lane is open. You can also apply a starting shape across the visible lanes.</p>
 
@@ -1154,7 +1154,7 @@ footer {
     </div>
 
     <h3>Cards with no GitHub issue</h3>
-    <p>On the Rules tab under <strong>Automation &amp; Foreman</strong>, <strong>Skip GitHub issues for</strong> offers five switches so internal work runs without creating GitHub issues: <strong>Tests page actions</strong>, <strong>Foreman orders</strong>, <strong>Review follow-ups</strong>, <strong>Release fix cards</strong> and <strong>Split parts</strong>. Held no-issue cards appear in <strong>Held and queued issues</strong> and <strong>Queue forecast</strong>. After a no-issue card lands, its row in <strong>Landed today</strong> keeps its title and <strong>Card text</strong>, and offers <strong>File on GitHub</strong> to file and immediately close a linked issue pointing to the commit. See <a href="#rules-lanes-and-limits">Rules, lanes and cost limits</a> for dollar limits on cards, issues and project days.</p>
+    <p>On the Rules tab under <strong>Automation &amp; Foreman</strong>, in <strong>Foreman acts without asking &amp; Skip GitHub issues</strong>, <strong>Skip GitHub issues for</strong> offers five switches so internal work runs without creating GitHub issues: <strong>Tests page actions</strong>, <strong>Foreman orders</strong>, <strong>Review follow-ups</strong>, <strong>Release fix cards</strong> and <strong>Split parts</strong>. Held no-issue cards appear in <strong>Held and queued issues</strong> and <strong>Queue forecast</strong>. After a no-issue card lands, its row in <strong>Landed today</strong> keeps its title and <strong>Card text</strong>, and offers <strong>File on GitHub</strong> to file and immediately close a linked issue pointing to the commit. See <a href="#rules-lanes-and-limits">Rules, lanes and cost limits</a> for dollar limits on cards, issues and project days.</p>
 
     <h2 id="reviews-and-judge">Reviews, the judge, declined findings and follow-ups</h2>
     <p>A second model (Codex by default, or Claude if Codex is not configured) reviews every card for up to three rounds. One extra round runs after fixing a privacy hit on the last review, a P1 on the last review, or a lint finding at the landing gate.</p>

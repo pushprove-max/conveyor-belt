@@ -40,7 +40,7 @@ test('Rules views: each button shows its view in #grid[data-rules-view] and ?vie
   assert.ok(bar(w).compareDocumentPosition(grid(w)) & w.Node.DOCUMENT_POSITION_FOLLOWING, 'the bar is above #grid');
   assert.equal(bar(w).hidden, false);
   assert.deepEqual(Array.from(bar(w).querySelectorAll('.rules-subnav-views button'), (b) => b.dataset.act),
-    ['rules-view-rules', 'rules-view-presets', 'rules-view-setup', 'rules-view-prices', 'rules-view-projects']);
+    ['rules-view-rules', 'rules-view-lanes', 'rules-view-presets', 'rules-view-setup', 'rules-view-prices', 'rules-view-projects']);
   assert.equal(view(w), 'rules', 'a set-up project opens on Rules');
   assert.equal(address(w, 'view'), null, 'the default is not written to the address');
   const modified = /\((\d+)\)/.exec(act(rulesP(w), 'rules-modified').textContent)[1];

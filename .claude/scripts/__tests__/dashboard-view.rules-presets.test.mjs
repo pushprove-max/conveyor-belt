@@ -176,18 +176,18 @@ test('Presets: the editor steps Cards at once and takes a combined run at a UTC 
   // order, each rule under the heading of its part (the Tests seat, with no Rules row, under its group's first part).
   // Bug (#2535 review): the check read the headings only, so a rule drawn under another part's heading passed; it reads
   // the rules under each heading. #2553: the 18 settings a preset holds since are each under their Rules tab row's part;
-  // the fix seats and Blocked cards in a row, with no row, under their group's first part.
+  // the fix seats and Blocked cards in a row, with no row, under their group's first part. The parts: the 16 cards (2789).
   assert.deepEqual(Array.from(ed().querySelectorAll('.rules-group[data-set]'), (g) => [g.dataset.set, g.querySelector('h5').textContent, rulesByPart(g, 'h6')]), [
     ['queue', 'Queue & intake', [['Issue filtering', ['P0', 'P1', 'P2', 'P3', 'followups', 'blockrun', 'never', 'depGuard', 'followupdepth']],
       ['Where new issues start', ['start', 'startCollaborator', 'flakyheld']], ['Large issue splitting', ['split']]]],
     ['models', 'Models & AI', [['Card seats', ['model', 'tests', 'fix', 'testFix', 'reviewer', 'judge', 'judgeOn', 'judgeRare', 'judgeAlways']], ['Automatic model routing', ['pick']],
       ['Accounts & code search', ['account', 'reviewAccount', 'serena']]]],
     ['belt', 'Belt & lanes', [['Belt concurrency', ['cap', 'lanes', 'laneLend']]]],
-    ['testing', 'Testing & checks', [['Card checks', ['lint', 'testskip', 'teststep', 'teststeponly', 'failfast', 'mutwhen', 'mutmin']],
+    ['testing', 'Testing & checks', [['Card checks', ['lint', 'testskip', 'teststep', 'teststeponly', 'failfast']], ['Mutation testing', ['mutwhen', 'mutmin']],
       ['Release test suite', ['suiteMode', 'suiteAtOnce', 'suiteMachine']]]],
     ['landing', 'Landing & push', [['Approvals & publishing', ['visible', 'push', 'landAs', 'prMerge']], ['Pre-push verification', ['pushCheck', 'pushbatch', 'pushbatchwhen', 'pushbatchtests']]]],
-    ['spend', 'Spend & limits', [['Usage guardrails', ['guard']], ['Dollar budgets', ['cardusd', 'issueusd', 'dayusd']]]],
-    ['automation', 'Automation & Foreman', [['Skip GitHub issues for', ['testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues']],
+    ['spend', 'Spend & limits', [['Usage & dollar guards', ['guard', 'cardusd', 'issueusd', 'dayusd']]]],
+    ['automation', 'Automation & Foreman', [['Foreman acts without asking & Skip GitHub issues', ['testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues']],
       ['Self-heals & maintenance', ['healsdays', 'docsweeps', 'harmbatch']]]]]);
   // Bug (#2536 follow-up): each row showed its rule key (`pick` under Auto-pick models by card group) in place of what
   // the rule does; a row from the Rules tab's ROWCOPY and a row with its own words both show the description, no key.

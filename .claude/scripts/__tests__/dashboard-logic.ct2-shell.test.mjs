@@ -167,6 +167,8 @@ test('figures: each view\'s figure from its panel\'s count, its part\'s data or 
   assert.deepEqual(CT.subFigures('telemetry', x({ faults: 2 })), { health: '2', projects: '3' });
   assert.deepEqual(CT.subFigures('rules', x()), { projects: '$25.00', prices: '2' });
   assert.equal(CT.subFigures('rules', x({ read: () => ({ dayUsd: 0 }) })).projects, 'Off', 'no limit');
+  // Rules › Lanes says the cards at once its bar counts (issue 2789), one card as one.
+  assert.deepEqual(['3', '1'].map((n) => CT.subFigures('rules', x({ rules: (k) => (k === 'lanes' ? n : null) })).lanes), ['3 cards', '1 card']);
   assert.deepEqual(CT.subFigures('live', x({ count: () => { throw new Error('x'); } })), {}, 'a reader that throws');
   assert.deepEqual(CT.subFigures('belt3d', x()), {}, 'a destination with no views');
 });

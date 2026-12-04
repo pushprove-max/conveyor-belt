@@ -202,20 +202,16 @@
     account: () => byId('btn-account').click(),
   };
   // Entry e of the palette: the palette closes (the focus back to its opener), then the view opens or the action runs.
-  // A rule (e.rule) opens Rules at its group by the address's ?rule=, as Needs you's View in Lanes does (read at the
-  // Rules panel's next draw, so it is drawn again when going there drew nothing); a group (e.set) at that group
-  // (parts/rules-studio.js); then the rule's row or the card's (e.card: "repo:card") scrolls into view.
+  // A group (e.set) opens Rules at that group (parts/rules-studio.js); then the card's row (e.card: "repo:card")
+  // scrolls into view.
   function run(e) {
     if (!e) return;
     close(true);
     if (e.act) { ACTS[e.act](); return; }
-    const app = env.app, groups = window.DASH_APP.ruleGroups, p = app.panels.get('rules');
-    if (e.rule) app.params({ rule: e.rule });
+    const groups = window.DASH_APP.ruleGroups;
     env.go(e.dest, e.sub);
-    if (e.rule && app.param('rule') !== null && p && p.ctx) p.ctx.redraw();
     if (e.set && groups) groups.show(e.set);
-    const want = e.rule ? ['rule', e.rule] : e.card ? ['key', e.card] : null;
-    const row = want && Array.from(document.querySelectorAll(`#grid [data-${want[0]}]`)).find((x) => x.dataset[want[0]] === want[1]);
+    const row = e.card && Array.from(document.querySelectorAll('#grid [data-key]')).find((x) => x.dataset.key === e.card);
     if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'center' });
   }
   function onPaletteKey(e) {

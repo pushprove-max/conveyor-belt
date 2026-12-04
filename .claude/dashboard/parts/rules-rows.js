@@ -8,7 +8,7 @@
   let KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
     num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend;
+    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend;
 
   // ---- left: one row a rule ----
   // A role: its CLI (one of those installed on the loop's host, s.clis; the judge's the reviewer's too), then a model
@@ -506,7 +506,7 @@
         : splitAt === 'off' ? offLine(false, 'no issue is checked') : null));
   }
   function rulesTestIssues(el, r) {
-    // The switches of Automation & Foreman's part Skip GitHub issues for (#1330, #1346, #1347): On starts the card
+    // The Skip GitHub issues switches, in Automation & Foreman under Foreman acts without asking (#1330, #1346, #1347): On starts the card
     // of that kind at once with no GitHub issue, the record's rule for it false; Off (the default, the rule true) files a
     // GitHub issue for it. The last (held), Flaky-test issues start held, is On for rules.flakyheld true. An engine whose
     // record has no such rule is sent neither choice for it.
@@ -785,14 +785,14 @@
       none.hidden = any;
       none.textContent = any ? '' : !mod ? `No rule matches "${typed}".` : typed ? `No rule that differs from the preset in force matches "${typed}".` : 'No rule differs from the preset in force.';
     }
-    return el;
+    return lanesIndex(el);  // then Rules › Lanes, or the Lanes row in short (parts/rules-lanes.js)
   }
   window.DASH_APP.part('rules-rows', function (shared) {
     ({ KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
       num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
-      relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend } = shared);
+      relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend } = shared);
     // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies only
     // the models allowed here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js).
     return { rules, index, pickModels, capOf, roleInForce, accountCtl, ACCOUNT_DFLT, neverCtl };

@@ -15,7 +15,8 @@
 (() => {
   'use strict';
   // Each view: key, name, the panel it shows (null: the setup's box), and what its count counts.
-  const VIEWS = [['rules', 'Rules', 'rules', 'rules differ from the preset in force'], ['presets', 'Presets', 'rules-presets', 'presets'],
+  // Lanes shows the Rules panel with its Belt concurrency card alone (lanesIndex, parts/rules-lanes.js).
+  const VIEWS = [['rules', 'Rules', 'rules', 'rules differ from the preset in force'], ['lanes', 'Lanes', 'rules', 'cards at once, each a lane'], ['presets', 'Presets', 'rules-presets', 'presets'],
     ['setup', 'Onboarding & Setup', null, 'rules to review'], ['prices', 'Model prices', 'rules-prices', 'models have no price'], ['projects', 'Projects', 'machine', 'projects']];
   const ALL = 'machine-all';  // the panel the Projects view shows above its own
   const KEYS = VIEWS.map(([k]) => k);
@@ -39,6 +40,7 @@
   function count(k) {
     const S = sh.S, c = record();
     if (k === 'rules') { const p = sh.presetNow(); return p ? p.drift : null; }
+    if (k === 'lanes') return c ? sh.capOf(S.d, c) : null;
     if (k === 'presets') return sh.PANELS.find((x) => x[0] === 'rules-presets')[4](S.d);
     if (k === 'setup') return c ? sh.onbTodo(c).length : null;
     if (k === 'prices') return S.d.prices && typeof S.d.prices === 'object' ? sh.priceFacts(S.d.prices).unpriced.length : null;
@@ -206,6 +208,10 @@
     N.setupFor = setupFor;
     if (!on) { N.shown = null; return; }
     if (at) sh.placed(N.nav, () => parts(v), () => {}, at.ctx); else N.nav.replaceChildren(...parts(v));
+    // Into or out of Lanes: the Rules panel shows its rows for the view now (index() ends with lanesIndex), as a view
+    // picked does not draw the panel again.
+    const side = (N.shown === 'lanes') !== (v === 'lanes') && document.querySelector('#panel-rules .rules-indexed');
+    if (side) sh.index(side.closest('.rules-side'));
     if (N.shown !== v && at) at.ctx.relength();  // another view: the tab is laid out with its panels only
     // Projects opens Projects and Foremen when it starts collapsed, once each time the view is picked.
     if (v === 'projects' && N.shown !== 'projects') ctx.expand('machine');

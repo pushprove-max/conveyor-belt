@@ -309,7 +309,8 @@
   // The count a panel's head shows (app-feed.js putCount()), or null.
   const panelCount = (id) => { const p = app.panels.get(id); return p && p.count && !p.count.hidden && p.count.textContent !== '' ? p.count.textContent : null; };
   // The count Rules' own bar gives view k (parts/rules-studio.js, its buttons hidden here: ct-shell.css), or null.
-  const rulesCount = (k) => { const c = document.querySelector(`#rules-view-${k} .panel-count`); return c && c.textContent !== '' ? c.textContent : null; };
+  // Its buttons are named by data-act: they have no id (a lookup by #rules-view-<k> found none, so no Rules view had a figure).
+  const rulesCount = (k) => { const c = document.querySelector(`#rules-subnav [data-act="rules-view-${k}"] > .panel-count`); return c && c.textContent !== '' ? c.textContent : null; };
   function drawSub() {
     const el = byId('subribbon'), subs = subsOf(cur.dest), repos = app.repoNames(), one = app.projectOnly(), m = app.machinePart();
     // Rules with no view in the address: the view parts/rules-studio.js shows.

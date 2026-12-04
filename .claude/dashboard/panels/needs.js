@@ -474,7 +474,8 @@ window.DASH_APP.panel({
     // which draws every panel again, so the Rules tab drawn before for another project shows this one's. rule: the rule whose
     // group the Rules panel opens (?rule=, read once there: rules-rows.js), put in the address before that draw.
     const rulesLink = (x, id, act, text, rule) => {
-      const view = id === 'rules-prices' ? 'prices' : 'rules';  // the Rules tab's view that shows the panel (?view=, parts/rules-studio.js)
+      // The Rules tab's view that shows the panel (?view=, parts/rules-studio.js): the Lanes row's planner shows only in Lanes.
+      const view = id === 'rules-prices' ? 'prices' : rule === 'lanes' ? 'lanes' : 'rules';
       const a = h('a', 'needs-rules-link', text), q = `&project=${encodeURIComponent(x.repo)}&repo=${encodeURIComponent(x.repo)}&view=${view}${rule ? `&rule=${rule}` : ''}#`;
       a.href = ctx.panelHref(id).replace('#', q); a.dataset.act = act;
       a.addEventListener('click', (e) => { if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; e.preventDefault(); ctx.params(rule ? { rule, view } : { view }); ctx.pickRepo(x.repo); ctx.goTo(id); });

@@ -490,7 +490,9 @@ destination counts what to look at there:
 
 The ribbon under the tiles holds the views of the destination, each with its count where it has one. **Push &
 Checks** counts the commits that landed and are not pushed. **Lanes** counts the lanes set up, of the project that
-**Show** picks or of all projects. **Live Run** on Benchmarks says **LIVE** or **Idle**. On its right, the ribbon
+**Show** picks or of all projects. **Live Run** on Benchmarks says **LIVE** or **Idle**. Rules has six views: **All
+projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard** and **Model Prices**. Its **Lanes** view
+says how many cards run at once, and shows the lanes of the project (Rules tab, **Belt & lanes**). On its right, the ribbon
 names the projects on the machine and the machine. **Projects & Foremen** is a view of Telemetry, and it opens its
 panel. Telemetry's **Health Status**, **Performance** and **Machine Tuning** views show the three tabs of the Health
 panel, with no tab bar of the panel's own. Performance and Machine Tuning read their own data, also when Health has
@@ -724,8 +726,8 @@ When the data does not come, they say why.
   **View in Model prices** shows only that project on the Board and opens its list on the Rules tab, where you add
   each price ([Models](configuration.md#models)).
 - **Kinds no lane takes.** One line for each kind of queued card that no lane takes, with a **No lane** chip and the
-  number of its cards in the queue. No lane starts these cards. **View in Lanes** opens the group of the Rules tab
-  that holds Lanes, where you give a lane that kind. [Lanes](configuration.md#lanes) tells when such a card starts on
+  number of its cards in the queue. No lane starts these cards. **View in Lanes** opens the Lanes view of the Rules
+  tab, where you give a lane that kind. [Lanes](configuration.md#lanes) tells when such a card starts on
   no lane.
 - **Engine stopped.** When a stop signal has held a project's engine for more than a minute (state T in `ps`), the
   engine starts no card. One line says so and gives the command that resumes the engine and each stopped process
@@ -993,15 +995,17 @@ command, the product paths and the owner stay with `/conveyor-belt:setup`.
 Until you set up the project, the Rules tab opens on its **Onboarding & Setup** view
 ([Set up a new repository](#set-up-a-new-repository)).
 
-A bar at the top of the Rules tab shows one view at a time: **Rules**, **Presets**, **Onboarding & Setup**, **Model
-prices** and **Projects**. Each button shows a count: the rules that differ from the preset in force, the presets, the
+A bar at the top of the Rules tab shows one view at a time: **Rules**, **Lanes**, **Presets**, **Onboarding & Setup**,
+**Model prices** and **Projects**. Each button shows a count: the rules that differ from the preset in force, the
+cards at once, the presets, the
 rules to review in the setup (**<n> new** for a project set up before), the models with no price, and the projects that
 **Projects and Foremen** shows (one when **Show** names a project). The view you choose stays in the address (`?view=`),
 so a reload or a link opens it again. Another tab removes `?view=` from the address. A link to a rule (`?rule=`) opens the Rules view at the group of that rule, and
 opens the Rules panel if it is closed. A link to a group (`?group=`, for example `?group=automation`) does the same at
 that group. `?view=settings` is a second name of the Rules view. **Onboarding & Setup** opens the setup, also when the project has new rules to
 review.
-**Set up later** and **Finish** show the Rules view. **Projects** opens **Projects and Foremen**. On the right of the
+**Set up later** and **Finish** show the Rules view. **Projects** opens **Projects and Foremen**. The **Lanes** view
+shows the lanes of the project (**Belt & lanes**, below). On the right of the
 bar, type in **Search any rule** to go to the Rules view and show only the rules that match, from all the rules, also
 when **Modified from preset** was on. This box and the search box in the Rules panel show the same text. The chip
 beside the search box shows the preset in force. The counts and the chip change when you make a change. When you show all
@@ -1093,8 +1097,13 @@ one control, and the value in force is the selected part.
 3. **Belt & lanes**
    - **Belt concurrency**: **Cards at once**. It counts every card on the belt, in any step, a card that waits too. A
      card that lands or pushes, or has landed or pushed, does not count. The machine's test slots limit tests. The
-     **Cards building** tile of the head line gives the same count. Under it, **Lanes** shows one lane for each card
-     at once, up to 100, with the kinds of card that each lane can start ([Lanes](configuration.md#lanes)). The lanes
+     **Cards building** tile of the head line gives the same count. Under it, **Lanes** shows the lanes in short: the
+     starting shape they are, or **Custom**, and the kinds of each lane, such as **Card 1: 2 kinds · Card 2: open**
+     (the first six lanes, then how many more). Click **Open the Lanes view** to change them.
+
+     The **Lanes** view shows **Cards at once** and **Lanes** alone. **Lanes** there shows one
+     lane for each card at once, up to 100, with the kinds of card that each lane can start
+     ([Lanes](configuration.md#lanes)). The lanes
      fill a row and go on to a new row when they do not fit. A change on Lanes, and its Undo, changes only the lanes
      it changes on the screen. Each other lane keeps the kinds the project holds for it: a lane past those shown, if
      the project holds more lanes than Cards at once (`conveyor.sh control lanes`), and a lane given kinds after the
@@ -1129,7 +1138,8 @@ one control, and the value in force is the selected part.
      button of **Skip Test step at 1 card at once** are off. While **Run the Test step** is Off, or **Skip Test step
      at 1 card at once** is On, the **On** button of **Run tests in the Test step only** is off. The row of such a
      button says which rule stops it, and the pointer on the button shows Conveyor's reason. A project whose Conveyor does not have the rule shows the row with no
-     choice selected and both buttons off, with "needs a newer Conveyor". **Mutation checks** sets the rule Mutation
+     choice selected and both buttons off, with "needs a newer Conveyor".
+   - **Mutation testing**: **Mutation checks** sets the rule Mutation
      checks ([Mutation checks](../conveyor/README.md#mutation-checks)): **Off**, **Test step**, **Builder and fixer**
      or **Both**. Each choice adds mutation runs of a card's changed test files to those steps. When the choice is not
      **Off**, the row also shows the minimum score: **50%**, **60%**, **70%**, **80%** or **90%**, and the project's
@@ -1165,9 +1175,9 @@ one control, and the value in force is the selected part.
      **Merge pull request**.
    - **Pre-push verification**: **Test before a push** and **Batch pushes after combined tests**.
 6. **Spend & limits**
-   - **Usage guardrails**: **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude
-     use reaches this percent. The use now is beside it.
-   - **Dollar budgets**: **Card dollar limit**, **Issue dollar limit** and **Project daily dollar limit** ([Dollar
+   - **Usage & dollar guards**: **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude
+     use reaches this percent. The use now is beside it. Then **Card dollar limit**, **Issue dollar limit** and
+     **Project daily dollar limit** ([Dollar
      limits](configuration.md#dollar-limits)). The card and issue limits are Off, $5, $10, $20, $50 or $100. The daily
      limit is Off, $50, $100, $200, $500 or $1000: near it, no new card starts until the next day, or until you raise
      the limit or set it to Off. A different limit in force shows as one more choice. To set a different limit, click
@@ -1175,10 +1185,10 @@ one control, and the value in force is the selected part.
      value, and shows the range. A click on Off or on an amount closes the field. On a phone, the field and **Set**
      show under the choices.
 7. **Automation & Foreman**
-   - **Foreman acts without asking**: **Requested fix**, **Review follow-up**, **Release check**, **Fixed block** and
-     **Auto-retry review findings**, each On or Off.
-   - **Skip GitHub issues for**: **Tests page actions** and the other switches for cards with no GitHub issue, each On
-     or Off.
+   - **Foreman acts without asking & Skip GitHub issues**: the rules of Foreman acts without asking, **Requested
+     fix**, **Review follow-up**, **Release check**, **Fixed block** and **Auto-retry review findings**, each On or
+     Off. Then the switches of Skip GitHub issues for, **Tests page actions** and the other switches for cards with
+     no GitHub issue, each On or Off.
    - **Self-heals & maintenance**: **Self-heals expiry** (the days an entry of the Self-heals list can go unfixed and
      unseen before it leaves the list. A **Real bug** never leaves), **Auto-file docs sweeps** (On or Off: `conveyor.sh control rules
      docsweeps=on|off`) and **Auto-file harm batches** (On or Off: `conveyor.sh control rules harmbatch=on|off`. On, the loop
@@ -1363,7 +1373,8 @@ All are Off until you turn them on. **Auto-retry review findings** On: the Forem
 issue, a card that its review blocked because a fix did not hold, and the Foreman gets no wake for it. A retry that fails still wakes the Foreman, with the
 reason.
 
-The part **Skip GitHub issues for**, under **Automation & Foreman**, has five switches, one per kind of card and
+The part **Foreman acts without asking & Skip GitHub issues**, under **Automation & Foreman**, has five switches of
+Skip GitHub issues for, one per kind of card and
 per project: **Tests page actions**, **Foreman orders**, **Review follow-ups**, **Release fix cards** and **Split
 parts**. Each is Off by default. Off, that kind of card files a GitHub issue. On, it starts its card at once, with no
 GitHub issue ([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). The first switch is described here: Off, an action on the Tests page that makes a card files a GitHub issue, and the belt
@@ -2280,7 +2291,7 @@ An issue that you file from the Tests page goes to the queue. When the Rules tab
 issue is held. `conveyor.sh testissue <test file> <title> <body>` files the same issue from a shell. A Foreman
 session runs it as `foreman.sh ask <project> testissue`: the issue is held too, and the command says so.
 
-When the Rules tab's **Tests page actions** (under **Skip GitHub issues for**) is On, these buttons show no preview
+When the Rules tab's **Tests page actions** (under **Foreman acts without asking & Skip GitHub issues**) is On, these buttons show no preview
 and file no issue. A click starts the card at once, with the title and text that the preview would show, and the row
 says "Card queued with no GitHub issue". Optimize on the selected files does the same for each file. The loop picks
 such a card before the queue. On the belt the card shows as "Tests page: <file>", with its title. `conveyor.sh

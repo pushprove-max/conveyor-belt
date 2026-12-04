@@ -152,7 +152,7 @@ test('v2 page: the ribbon\'s figures, and Rules\' views in the ribbon showing Ru
   assert.equal($(w, '#sub-run .sub-count').textContent, 'Idle');
   nav(w, 'rules');
   assert.equal($(w, '#subribbon').hidden, false);
-  assert.deepEqual(Array.from(w.document.querySelectorAll('#subribbon [data-sub]'), (b) => b.dataset.sub), ['projects', 'rules', 'presets', 'setup', 'prices']);
+  assert.deepEqual(Array.from(w.document.querySelectorAll('#subribbon [data-sub]'), (b) => b.dataset.sub), ['projects', 'rules', 'lanes', 'presets', 'setup', 'prices']);
   assert.match($(w, '#subribbon .sub-fleet').textContent, /^Fleet: sample/);
   $(w, '#sub-prices').click();
   assert.deepEqual([query(w).get('view'), $(w, '#panel-rules-prices').hasAttribute('data-view-off'), $(w, '#panel-rules').dataset.viewOff], ['prices', false, 'true']);
