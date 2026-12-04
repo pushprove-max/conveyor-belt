@@ -452,7 +452,8 @@ const beltCard = (over: object, w = 62) => section(tableText(board({ belt: [{ ..
 const beltOf = (text: string) => { const l = text.split('\n'); return l.slice(l.findIndex(x => x.startsWith('ON THE BELT')), l.findIndex(x => x.startsWith('QUEUE')) - 1) }
 
 // four lines a card, and a blank line between cards. The step line (#2866): the step's name and its place in the
-// card's steps, with the review round the card records; the pane draws it as a spinner and a bar.
+// card's steps, with the review round the card records, then a 10-cell bar of the steps done (#2877: the text answer
+// drew no bar, so it did not show what the pane shows); the pane draws the text after a spinner while the step runs.
 test('ON THE BELT gives each card four lines: its title, start, overall time and cost; its step line; its six steps; its reviews and time in the step', () => {
   const part = beltOf(tableText(board({ belt: [
     { ...BELT[0], ...TIMES, title: 'Measure everything', usd: 7.06, reading: true, track: track('++>...', 'fix after review 1', { since: ago(2) }), reviews: [{ round: 1, verdict: 'NO-GO', counts: counts(0, 4, 6, 0), sec: 60, fixed: true }] },
@@ -464,19 +465,19 @@ test('ON THE BELT gives each card four lines: its title, start, overall time and
   expect(part).toEqual([
     'ON THE BELT (3)',
     expect.stringMatching(new RegExp(`^ #3863 Measure everything +${clockOf(NOW - 40 * 60_000)} · 40m · \\$7\\.06$`)),
-    ' Fix · step 3 of 6',
+    ' Fix · step 3 of 6  ▰▰▰▱▱▱▱▱▱▱',
     // What was measured fits at 62 columns on these two: the times of the done steps, and the round of a review.
     ' ✓ Build 30s ━━ ✓ Review 31s ━━ ▶ Fix ── Test ── Land ── Push',
     expect.stringMatching(/^ round 1 of 3 · NO-GO 4 P1 6 P2 +fixing 2m$/),
     '',
     // A follow-up: its short title (never the raw "[P2] path:line" one) gives way to the figures, then where it came from.
     expect.stringMatching(/^ #3864 Board: Board shows a s… ↳ #3874 +\S+ [AP]M · 40m · \$2\.34$/),
-    ' Review · step 2 of 6 · round 2',
+    ' Review · step 2 of 6 · round 2  ▰▰▱▱▱▱▱▱▱▱',
     ' ✓ Build 30s ━━ ▶ Review 3 of 3 ── Fix ── Test ── Land ── Push',
     expect.stringMatching(/^ round 3 of 3 · R1 NO-GO 1 P2 · R2 NO-GO 1 P2 +reviewing 3m$/),
     '',
     expect.stringMatching(/^ #3899 Board: rule-skipped cards +\S+ [AP]M · 40m · \$1\.10$/),
-    ' Push · step 6 of 6 · round 2',
+    ' Push · step 6 of 6 · round 2  ▰▰▰▰▰▰▰▰▱▱',
     ' ✓ Build 30s━✓ Review 31s━– Fix━✓ Test 33s━✓ Land 34s━▶ Push',
     expect.stringMatching(/^ GO +pushing 51s$/),
   ])

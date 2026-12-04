@@ -149,8 +149,9 @@ right-aligned and the title is what gives way.
      When a step has no price, the cost is the dollars that are known and the gap: `$4.10 + 1 step not priced`. When
      the line has no room for that, the cost shows as `$4.10+`, and the dollars and the gap go on a line under it.
   2. The step line: the step that runs and where the card is in its steps, with its review round when it has one
-     (`Review · step 2 of 6 · round 1`). A project with the rule "Skip the Test step" on counts 5 steps. The pane
-     draws this line as a spinner and a bar (see "The pane" below).
+     (`Review · step 2 of 6 · round 1`), then a bar of 10 cells for the steps done: `▰` for done, `▱` for to come.
+     A project with the rule "Skip the Test step" on counts 5 steps. The pane shows a spinner before this line
+     while the step runs (see "The pane" below).
   3. The six steps Build, Review, Fix, Test, Land, Push as one track: done `✓` with a filled join `━━`, the step in
      progress lit `▶`, to come dim, skipped `–` (Fix after a GO), failed `✗` in red. Where the width has room, a
      done step adds the time it took (`✓ Build 16m`) and a step that ran more than once its count (`Review 2 of 3`,
@@ -294,12 +295,14 @@ A word wider than the pane breaks between whole characters.
   the test map line and the weekly limit.
 - The old-engine line and the whole-suite line, when there is one (while it runs, a second line with its counts, or the progress of the pass that runs failed cases again, when it has some), and the cards that need you, one line each. Then `FOREMAN HAS IT`, one line for each card that the Foreman works on, with its note. `NEEDS YOU` in the count band does not count these cards.
 - **ON THE BELT**: the same head as in `/units`, then two lines for each card: its title line, as in `/units`, and
-  under it a spinner with the name of the step that runs (`Review`). Beside the spinner is a bar of the steps done,
-  with the text `step 2 of 6`, and ` · round 1` when the card has a review round. A project with the rule "Skip the
-  Test step" on counts 5 steps. The steps done are the steps the track marks done or skipped. A card that waits for
-  your decision or for another card, or whose Push failed, shows the step's name with no spinner. When the step has run 10 minutes or more, the spinner and the bar show in the warning
-  colour, so a card that is slow or stuck stands out. In the Code tab of Claude Desktop, the spinner is Desktop's
-  running mark and the bar is a native bar. With no card on the belt, the line under the head is `the belt is empty`.
+  under it the step line on one line: a spinner, the name of the step that runs and where the card is in its steps
+  (`Review · step 2 of 6 · round 1`), then a bar of 10 cells for the steps done (`▰▰▱▱▱▱▱▱▱▱`). A project with the
+  rule "Skip the Test step" on counts 5 steps. The steps done are the steps the track marks done or skipped. A card
+  that waits for your decision or for another card, or whose Push failed, shows the same text with no spinner. In a
+  narrow pane the text is cut with `…` first, and the bar shows only when it fits whole beside the step's name.
+  When the step has run 10 minutes or more, the line shows in the warning colour, so a card that is slow or stuck
+  stands out. In the Code tab of Claude Desktop, the step line is one native bar of the steps done, with the step's
+  name and `step 2 of 6`. With no card on the belt, the line under the head is `the belt is empty`.
 - **BUILD MATRIX**: on the right, the project and its slots in use against the builder cap (`bookstore · 3/4
   slots`; the same count as the `ON THE BELT` head). When cards on the belt wait and do
   no work (for another card, for main to change, for the machine's hold or for their CLI to come back), the number of these cards comes after the slots: `bookstore · 4/4

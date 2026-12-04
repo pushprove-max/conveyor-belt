@@ -1293,14 +1293,19 @@ const liveLine = (b: Belt, now: number, w: number): Line[] => {
   return [fitWidth([{ t: `    ${parts.join(' · ')}`, d: true }], w)]
 }
 
-// The step line: a Progress with no value labelled with the step's name (a spinner), and one with the steps done of the
-// card's steps (6, or 5 when its project skips Test: loop testSkip, stepShown, as BUILD MATRIX), `step 2 of 6 · round
-// 1`. The steps done are those the track (statesOf, as BUILD MATRIX) marks done or skipped, never every step before the
-// current one: a Test before the first Review leaves Review and Fix to come. Both in the warning colour when the step
-// has run 10 minutes or more by stepAt (the card record's time, never a proof's start). The spinner only while the step
-// runs (its state now and no waitsOn): a card that waits for your decision, for another card, or whose Push failed
-// shows the step's name as text. None for a step the card does not name.
+// The step line, one line a card: `Review · step 2 of 6 · round 1`, the step's name once and where the card is in its
+// steps (6, or 5 when its project skips Test: loop testSkip, stepShown, as BUILD MATRIX), then two spaces and a 10-cell
+// bar of the steps done (gauge, as WORKER ACTIVITY draws its bar). The steps done are those the track (statesOf, as
+// BUILD MATRIX) marks done or skipped, never every step before the current one: a Test before the first Review leaves
+// Review and Fix to come. All in the warning colour when the step has run 10 minutes or more by stepAt (the card
+// record's time, never a proof's start). While the step runs (its state now and no waitsOn) the text is the label of a
+// Progress with no value (a spinner before it); a card that waits for your decision, for another card, or whose Push
+// failed shows it as plain text. The text is cut to the width first; the bar shows only whole, and only while the step's
+// name still fits beside it. On Desktop (desk, onDesktop) the line is one Progress with a value: label the step's name,
+// valueText `step 2 of 6 · round 1`, and no text bar. None for a step the card does not name.
 const SLOW_STEP_MS = 10 * 60_000
+// The columns the terminal's spinner and its gap add to a Progress label, past the run's leading space.
+const SPIN_COLS = 2
 const stepBars = (b: Belt, snap: Snap, now: number, w: number): Line[] => {
   const at = b.track && b.track.at !== null ? b.track.at : STEP_AT[b.step]
   if (at === undefined || !STEP_NAMES[at]) return []
@@ -1313,11 +1318,13 @@ const stepBars = (b: Belt, snap: Snap, now: number, w: number): Line[] => {
   const c = b.stepAt !== null && now - b.stepAt >= SLOW_STEP_MS ? C.you : undefined
   const label = STEP_NAMES[at]
   const runs = states[at] === 'now' && !b.waitsOn
-  // The text form is cut to the width run by run: fitWidth on the whole line would copy the cut run's Progress onto
-  // its `…`, and draw that Progress twice.
-  const lead = plain(fitWidth([{ t: ` ${label}` }], w)), room = w - cols(lead)
-  const bar = room > 0 ? plain(fitWidth([{ t: ` · ${valueText}` }], room)) : ''
-  return [[{ t: lead, c, ...(runs ? { p: { label } } : {}) }, { t: bar, c, p: { label, value: done, max, valueText } }]]
+  const text = ` ${label} · ${valueText}`, room = w - (runs ? SPIN_COLS : 0)
+  const bar: Seg[] = [{ t: '  ' }, ...gauge(max ? (100 * done) / max : 0)].map(x => ({ ...x, ...(c ? { c } : {}), desk: null }))
+  const withBar = room - cols(plain(bar)) >= cols(` ${label}…`)
+  // The text is cut on its own: fitWidth on the whole line would copy the Progress onto its `…`, and draw it twice.
+  const lead = plain(fitWidth([{ t: text }], withBar ? room - cols(plain(bar)) : room))
+  const desk = { label, value: done, max, valueText }
+  return [[{ t: lead, c, ...(runs ? { p: { label: lead.slice(1) } } : {}), desk }, ...(withBar ? bar : [])]]
 }
 // ON THE BELT: four lines a card and a blank line between cards. 1: the issue and its short title
 // in bold, then when it was picked up, its overall time so far and its cost, right-aligned. 2: the step line
