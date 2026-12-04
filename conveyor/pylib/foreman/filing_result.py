@@ -178,9 +178,12 @@ def _may_name(word, path, under=False):
     """Whether the word word of a command (its quotes taken off) can name the path path that an error line shows, or
     with under a file under it: each shell expansion in it (EXPANDS: `$PWD`, `${x}`, a glob, a brace, `~`) can stand
     for any text, as the shell, not the word, gives the path. A word with a `}`, `)` or backquote outside them holds
-    an expansion that EXPANDS did not read whole (a nested one: `${x:-${y:-a}}`), so it can stand for any text too."""
-    parts = plan.EXPANDS.split(word.rstrip("/") if under else word)
-    if len(parts) > 1 and any(c in s for s in parts for c in "})`"):
+    an expansion that EXPANDS did not read whole (a nested one: `${x:-${y:-a}}`), so it can stand for any text too.
+    So can a word with a bare `$` (no name after it): shlex reads `$'\\047a\\047'` and `$"a"` as `$` and the text, but
+    Bash decodes the escapes of one (`'a'`) and may translate the other."""
+    w = word.rstrip("/") if under else word
+    parts = plan.EXPANDS.split(w)
+    if len(parts) > 1 and any(c in s for s in parts for c in "})`") or "$" in plan.EXPANDS.findall(w):
         return True
     rx = "[^\n]*".join(re.escape(s) for s in parts)
     return re.fullmatch(rx + ("(?:/[^\n]*)?" if under else ""), path) is not None

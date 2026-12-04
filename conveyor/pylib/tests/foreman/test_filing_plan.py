@@ -345,6 +345,10 @@ class MockupLeft(unittest.TestCase):
                          # did not count as one that can be `'big.html'`, and the line was read as naming big.html.
                          ("grep -F needle big.html ${missing:-${also_missing:-\"'big.html'\"}}",
                           "Exit code 2\ngrep: 'big.html': No such file or directory"),
+                         # Bug this would catch: an operand that Bash decodes to `'big.html'` (`$'\047'` is an
+                         # apostrophe) had its escapes read as literal text, and the line was read as naming big.html.
+                         ("grep -F needle big.html $'\\047big.html\\047'",
+                          "Exit code 2\ngrep: 'big.html': No such file or directory"),
                          # Bug this would catch: any assignment before a grep passed as one that keeps its errors in
                          # English, so a translated error on another file read as a stop before big.html.
                          ("LANG=de_DE.UTF-8 grep -n x big.html missing.txt",
