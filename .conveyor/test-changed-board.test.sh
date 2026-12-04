@@ -116,7 +116,7 @@ for t in "$D/dashboard-view.rules-index.test.mjs" "$D/dashboard-server-plugin.te
   grep -qxF "$t" <<<"$ran" || no "a card's list (listcmd()) for a change to docs/board.md alone leaves out $t, which reads it: $(tr '\n' ' ' <<<"$ran")"
 done
 # Bug: a card's run of docs/board.md ran only its links, none of the tests that read the page and are not linked. A
-# test that names the page only in a fixture (dashboard-view.declined-heals.test.mjs) does not count: a reader of
+# test that names the page only in a fixture (dashboard-view.ct2-declined.test.mjs) does not count: a reader of
 # the page calls guide('board.md'), which reads docs/board.md.
 grep -vxF -f <(jq -r '.["docs/board.md"][]' "$R/.conveyor/test-links.json") <<<"$ran" | grep "^$D/" \
   | (cd "$ROOT" && xargs -r grep -lF "guide('board.md')" --) | grep -q . \

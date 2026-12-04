@@ -1,23 +1,63 @@
 // SPDX-License-Identifier: Apache-2.0
-// A refresh of a panel leaves in place what did not change (issue 2012): Cost's rows sort by the week's dollars, so
-// they change places while cards run, and a moved row that kept the `enter` class ran its fade from blank again; each
-// changed draw also took the help lines off and put them back. Shared setup: dashboard-view.helpers.mjs.
+// Cost on Control Tower v2's page (v2.html), at Telemetry's Cost & Judge Replay: its first-review GO line, and a
+// refresh that leaves in place what did not change (issue 2012), in Cost and in Live Floor's On the Belt. Shared
+// setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, expand, tick, full, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, deliver, tick, full, cases } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
+// v2's page at Telemetry's Cost & Judge Replay, the view that shows Cost.
+const COST = '?tab=overview&view=cost';
 
 const test = cases(import.meta.url);
 
+// Cost shows firstGo, the share of the reviewed landings of the 7 days whose first review was GO: the measure of how
+// often a card needs no fix round. Cost, fed the cost part's cards with over set on it.
+function firstGo(over) {
+  const w = v2({ query: COST });
+  const data = full();
+  Object.assign(data.panels.cost.data.cards, over);
+  deliver(w, data);
+  return shown(w, 'cost').querySelector('[data-figure="firstGo"]');
+}
+
+// Bug: the snapshot measured firstGo and the Board showed it nowhere.
+test('Cost shows the first-review GO share and how many reviewed landings it is over', () => {
+  const line = firstGo({ firstGo: 0.667, firstGoCount: 2, firstGoOf: 3 });
+  assert.ok(line, 'Cost has no firstGo line for 2 of 3');
+  assert.equal(line.textContent, 'First review GO: 67% of 3 reviewed cards that landed in the last 7 days.');
+});
+
+// Bug: the Board rebuilt the GOs from the share to 3 places: 0.125 of 1004 is 125.5, so 125 of 1004 (62 of 502 and
+// 63 of 502 in two projects, or one project's) said 13%, not 12%. The percent is of the whole count.
+test('Cost shows the first-review GO percent of the whole count, not of the rounded share', () => {
+  assert.equal(firstGo({ firstGo: 0.125, firstGoCount: 125, firstGoOf: 1004 })?.textContent,
+    'First review GO: 12% of 1004 reviewed cards that landed in the last 7 days.', 'firstGo 0.125, 125 of 1004');
+});
+
+// Bug: 0.145 * 100 is below 14.5 in floating point, so 29 of 200 said 14%, not the 15% it rounds to.
+test('Cost rounds the first-review GO percent of a half-way count up', () => {
+  assert.equal(firstGo({ firstGo: 0.145, firstGoCount: 29, firstGoOf: 200 })?.textContent,
+    'First review GO: 15% of 200 reviewed cards that landed in the last 7 days.', 'firstGo 0.145, 29 of 200');
+});
+
+// A host from before firstGo, or a week with no reviewed landing, gives no share: no line says 0%.
+test('Cost shows no first-review line without a share', () => {
+  assert.equal(firstGo({ firstGo: null, firstGoCount: null, firstGoOf: 0 }), null, 'Cost drew a firstGo line for firstGo null of 0');
+});
+
+// A refresh: Cost's rows sort by the week's dollars, so they change places while cards run, and a moved row that kept
+// the `enter` class ran its fade from blank again; each changed draw also took the help lines off and put them back.
 const P = 'https://github.com/example/sample/issues';
 const card = (issue, weekUsd) => ({ repo: 'sample', card: `c1-${issue}`, issue, title: `Card ${issue}`, url: `${P}/${issue}`, todayUsd: 0, weekUsd, state: 'landed' });
-// Panel id open, fed a first snapshot whose part data set(d) changed; send(set) gives it a new part, its data a copy
-// of the first one that set(d) changed.
-function feed(id, set) {
-  const w = boot({ feed: true });
+// Panel id shown at the view query, fed a first snapshot whose part data set(d) changed; send(set) gives it a new
+// part, its data a copy of the first one that set(d) changed.
+function feed(id, query, set) {
+  const w = v2({ feed: true, query });
   const es = w.sources[0], data = full();
   set(data.panels[id].data);
   es.readyState = 1; es.emit('open');
   es.emit('snapshot', data);
-  const p = expand(w, id);
+  const p = shown(w, id);
   const send = (change) => {
     const part = clone(data.panels[id]);
     change(part.data);
@@ -28,10 +68,11 @@ function feed(id, set) {
   return { w, p, body: p.querySelector('.panel-body'), send };
 }
 const costOpen = (rows) => {
-  const f = feed('cost', (d) => { d.cards.perCard = rows; });
+  const f = feed('cost', COST, (d) => { d.cards.perCard = rows; });
   return { ...f, send: (xs) => f.send((d) => { d.cards.perCard = xs; }) };
 };
-const rowsOf = (body) => Array.from(body.querySelectorAll('li.row'));
+// v2 draws Cost's per-card rows as a table, a row a card.
+const rowsOf = (body) => Array.from(body.querySelectorAll('table.per-card tbody > tr.row'));
 const issueOf = (li) => li.querySelector('.issue').textContent;
 const issues = (body) => rowsOf(body).map(issueOf).join(' ');
 // The help lines the page put (helpLines, parts/app-feed.js) that the mutations ms took off (removedNodes) or put in.
@@ -82,7 +123,7 @@ test('two changed draws of Cost in a row neither take off nor add its help line'
 // Bug it catches: a changed draw that keeps every help line could keep one whose part is gone: Cost's line stayed
 // over the "No spend in the last 7 days" state once a refresh found no spend.
 test('a changed draw of Cost to no spend takes its help line off', () => {
-  const { p, send } = feed('cost', (d) => { d.cards.perCard = [card(1, 3)]; });
+  const { p, send } = feed('cost', COST, (d) => { d.cards.perCard = [card(1, 3)]; });
   assert.ok(p.querySelector('.help-line[data-help]'), 'Cost shows its help line');
   send((d) => { d.cards.perCard = []; d.cards.todayUsd = 0; d.cards.weekUsd = 0; d.sessions.todayUsd = 0; d.sessions.weekUsd = 0; });
   assert.equal(p.dataset.state, 'empty', 'Cost shows no spend');
@@ -93,7 +134,7 @@ test('a changed draw of Cost to no spend takes its help line off', () => {
 // them back after, so a kept row with one (On the belt's judged review) changed at each refresh.
 test('a changed draw of On the belt keeps the judge help line in the review row it keeps', () => {
   const judged = (d) => { d.cards[0].reviews[0].judge = { ran: true, accepted: 1, declined: 1 }; };
-  const { w, p, send } = feed('belt', judged);
+  const { w, p, send } = feed('belt', '?tab=overview&view=active', judged);
   const line = Array.from(p.querySelectorAll('.help-line[data-help]')).find((x) => x.previousElementSibling && x.previousElementSibling.matches('.judged'));
   assert.ok(line, 'the judged review has its help line');
   const seen = [], obs = new w.MutationObserver((ms) => seen.push(...ms));
