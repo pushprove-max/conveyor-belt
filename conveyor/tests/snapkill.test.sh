@@ -71,6 +71,8 @@ PY
 # {since: the kept snapshot's time, error: "timed out after <limit> s"} as snapfailed writes it, and the lag line has
 # that record as snapshotFailed. The next build within the limit gives a snapshot line with its snap, which ends the
 # reader's rebuilding note (dashboard_stream.py take()).
+# Bug it catches too: a build killed at the limit got no line in snapshot.json.times (its shell never reaches its
+# own), so the times left out the slowest builds of all; the feed's record adds it.
 # Odd data: an empty kept snapshot, or none, gives since null; a state folder that is gone records nothing.
 t_snapkillfiles() {
   local d=$T/$CASE/files q
@@ -132,6 +134,12 @@ with open(os.path.join(st, 'snapshot.json.failed')) as f:
 want = '{"since":"%s","error":"timed out after 1 s"}\n' % watch.iso(os.stat(kept).st_mtime)
 if rec != want:
     sys.exit('the snapshot killed at its limit recorded %r, not %r' % (rec, want))
+# With no times file yet, the feed's record adds the one failed line, its total from the start to the kill.
+with open(os.path.join(st, 'snapshot.json.times')) as f:
+    tl = [json.loads(x) for x in f.read().splitlines()]
+if len(tl) != 1 or {k: tl[0].get(k) for k in ('fresh', 'ok', 'why')} != {'fresh': False, 'ok': False, 'why': 'timed out after 1 s'} \
+        or list(tl[0].get('s', {})) != ['total'] or tl[0]['s']['total'] < 1:
+    sys.exit('the snapshot killed at its limit gave the times lines %s, not one failed line with its total of 1 s or more' % tl)
 if 'snap' in snaps()[0] or not isinstance(snaps()[0].get('lag'), int):
     sys.exit('the killed snapshot gave %s, not a line with its lag' % snaps()[0])
 # The lag line carries the record: the next build removes snapshot.json.failed before the reader can read it again.

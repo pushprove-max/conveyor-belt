@@ -36,7 +36,9 @@ The keys, each <key>=<value>, as the shell has them:
                               the build's own PATH
   quiet                      SNAPQUIET (snapkeep, commands/snapshot.sh): 1 when the caller's stderr is /dev/null, so
                               records.qsay() marks no note said, as the build's own stderr (a pipe to KEPT.err) cannot
-                              tell; empty for no"""
+                              tell; empty for no
+  times                       1 when the build gives its stage times on its snaptimes line of stderr (assemble.run(),
+                              snappy, commands/snapshot.sh); empty or left out for no"""
 import json
 import os
 import re
@@ -51,7 +53,7 @@ NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobene
           "lanekinds", "nowmax", "cardidre", "models0", "clinames", "clibin", "clittl", "limitcmd", "bwhy")
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
         "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
-        "suitetag", "snaphook", "path", "quiet")
+        "suitetag", "snaphook", "path", "quiet", "times")
 # What the Rules presets need beside presets0 (presetlist(), parts.py): with presets0 given, each one of these.
 PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",
@@ -93,8 +95,8 @@ def value(k, v, a):
         if not re.fullmatch("[0-9]{1,9}", v):
             raise Refused(f"pylib.snapshot: {k} is not a whole number: {v}")
         return int(v)
-    if k == "quiet" and v not in ("", "1"):
-        raise Refused(f"pylib.snapshot: quiet is not 1 or empty: {a}")
+    if k in ("quiet", "times") and v not in ("", "1"):
+        raise Refused(f"pylib.snapshot: {k} is not 1 or empty: {a}")
     if k in JSONS:
         try:
             v = json.loads(v)
@@ -411,5 +413,33 @@ def writeatomic(path, text):
         return False
 
 
+# The stage times of the snapshot builds that ended, one JSON line a build, and the lines kept: commands/snapshot.sh's
+# SNAPTIMES (snapshot.json.times) and SNAPTIMESKEEP, which its snaptimesadd writes as times_add does.
+TIMESKEEP = 500
+
+
+def times_add(state, line):
+    """Appends line (one JSON object, no newline) to snapshot.json.times in <state>, as snaptimesadd does: the line that
+    would be TIMESKEEP + 1 cuts the file to its last TIMESKEEP lines, written whole (writeatomic). The caller holds the
+    build lock (snapshot.json.lock): the feed's timeout record (snapshot_timed_out, pylib/watch.py). False when the file
+    cannot be read or written."""
+    path = os.path.join(state, "snapshot.json.times")
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        lines = []
+    except (OSError, ValueError):
+        return False
+    if len(lines) >= TIMESKEEP:
+        return writeatomic(path, "\n".join((lines + [line])[-TIMESKEEP:]) + "\n")
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        return False
+    return True
+
+
 __all__ = ["CODE", "Facts", "JqError", "PackError", "Refused", "jsonlines", "lastline", "parse", "readjson", "readtext",
-           "writeatomic"]
+           "times_add", "writeatomic"]

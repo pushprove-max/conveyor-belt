@@ -32,6 +32,11 @@
 # call asks at a time (SNAPGH.lock), and a call asks nothing when another one asked after it began (--fresh) or after
 # the kept snapshot's build began (the writer): two calls for one rebuild ask GitHub once.
 KEPT=$ST/snapshot.json SNAPOLD=30 SNAPGAP=5 SNAPIDLE=300 SNAPGH=$ST/snapgh KEPTREAD=$ST/snapshot.json.records
+# The stage times of each build that ends (snaptimesadd): one JSON line a build in SNAPTIMES, its last SNAPTIMESKEEP kept.
+# A build the live feed kills at its limit gets its line from the feed (times_add and TIMESKEEP, pylib/snapshot/facts.py).
+# SNAPT holds this build's stages in microseconds, SNAPT0 when it began (EPOCHREALTIME, its decimal mark taken out).
+SNAPTIMES=$KEPT.times SNAPTIMESKEEP=500 SNAPT0=''
+declare -A SNAPT=()
 # The Foreman's notes on blocked cards (snapprint); NOTELEASE is the same as commands/foreman-note.sh's.
 NOTES=$ST/foreman-notes NOTELEASE=300
 SNAPLIBS='slots prompts control preset views snapshot issues pick testrun push flaky fulltest relskip testaction testdebug suiteplan patternscan testfiles testrules survey lane run machine install setup'
@@ -151,13 +156,59 @@ snapfailed() { # <rc>
   { while IFS= read -r l; do
       case $l in *[![:space:]]*) ;; *) continue ;; esac
       case $l in 'conveyor: the snapshot is being made '*'from the whole card records '*'; this one takes longer' \
-        | 'conveyor: a set-aside record of card '* | 'conveyor: cannot write '*'; the history the Board reads is the last one written') continue ;; esac
+        | 'conveyor: a set-aside record of card '* | 'conveyor: cannot write '*'; the history the Board reads is the last one written' \
+        | 'snaptimes '*) continue ;; esac
       e=$l; break
     done < "$KEPT.err"; } 2>/dev/null
   [ -n "$e" ] || e="the snapshot build exited $1 with no error message"
+  SNAPWHY=$e
   [ ! -s "$KEPT" ] || { read -r k _ < <(p_mtimes "$KEPT") && since=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "${k%%[.,]*}"); }
   jq -nc --arg s "$since" --arg e "$e" '{since: (if $s == "" then null else $s end), error: $e}' > "$SNAPFAIL.new" \
     && mv -f "$SNAPFAIL.new" "$SNAPFAIL" || rm -f "$SNAPFAIL.new"
+}
+# snaptime <stage> <since>: adds the time from <since> (microseconds, as SNAPT0) to now to that stage of SNAPT.
+snaptime() { local n=${EPOCHREALTIME/[.,]/}; SNAPT[$1]=$((${SNAPT[$1]:-0} + 10#$n - 10#$2)); }
+# The Python build's stages (pylib/snapshot/assemble.py run(), with the fact times=1), from its one line of KEPT.err
+# `snaptimes <stage>=<seconds, 3 decimals>...`, into snaptimesadd's py. Only those stages, each once, in that shape: any
+# other line that starts so, or a second one, is said on stderr with its file and line, and no Python stage is kept.
+# SNAPPYSTAGES: assemble.py's STAGES, the stages that line may give.
+SNAPPYSTAGES=' records rows archive tests pricing history parts write '
+snappytimes() {
+  local l n=0 w ws at='' bad=''; local -A got=()
+  { while IFS= read -r l; do
+      n=$((n + 1)); [[ $l == 'snaptimes '* ]] || continue
+      if [ -n "$at" ]; then bad="a second snaptimes line (the first is line $at)"; break; fi
+      at=$n; read -ra ws <<<"${l#snaptimes }"
+      for w in "${ws[@]}"; do
+        [[ $w =~ ^([a-z]+)=([0-9]+\.[0-9]{3})$ ]] && [[ $SNAPPYSTAGES == *" ${BASH_REMATCH[1]} "* ]] && [ -z "${got[${BASH_REMATCH[1]}]:-}" ] \
+          || { bad="not snaptimes <stage>=<seconds> of the stages$SNAPPYSTAGES each once: $w"; break 2; }
+        got[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
+      done
+    done < "$KEPT.err"; } 2>/dev/null
+  if [ -n "$bad" ]; then echo "conveyor: $KEPT.err line $n is $bad; the build's Python stage times are left out" >&2; return 0; fi
+  for w in "${!got[@]}"; do py[$w]=${got[$w]}; done
+}
+# Appends this build's stage times to SNAPTIMES, under the build lock (snapkeep): {at (when it ended, UTC), pid, fresh,
+# ok, why (the failure's reason, as snapfailed recorded it; null when ok), s: {<stage>: seconds}}, each stage in its
+# order and only a stage that ran. total runs from SNAPT0 (the call's, or the writer's turn's, start) to now. The line
+# that would be SNAPTIMESKEEP + 1 cuts the file to its last SNAPTIMESKEEP lines (written whole and renamed into place).
+snaptimesadd() { # <rc>
+  local k s='' l v a=() at pid=$BASHPID; local -A py=()
+  snappytimes
+  snaptime total "${SNAPT0:-${EPOCHREALTIME/[.,]/}}"
+  for k in lockWait gap github facts records python rows archive tests pricing history parts write publish total; do
+    if [ -n "${py[$k]:-}" ]; then v=${py[$k]}
+    elif [ -n "${SNAPT[$k]:-}" ]; then printf -v v '%d.%03d' $((SNAPT[$k] / 1000000)) $((SNAPT[$k] % 1000000 / 1000))
+    else continue; fi
+    s+="${s:+,}\"$k\":$v"
+  done
+  at=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)
+  l=$(jq -nc --arg at "$at" --argjson pid "$pid" --argjson fresh "$([ -n "$fresh" ] && echo true || echo false)" \
+    --argjson ok "$([ "$1" = 0 ] && echo true || echo false)" --arg why "${SNAPWHY:-}" --argjson s "{$s}" \
+    '{at: $at, pid: $pid, fresh: $fresh, ok: $ok, why: (if $ok then null else $why end), s: $s}') || return 0
+  { mapfile -t a < "$SNAPTIMES"; } 2>/dev/null
+  if [ "${#a[@]}" -lt "$SNAPTIMESKEEP" ]; then printf '%s\n' "$l" >> "$SNAPTIMES" || :
+  else a+=("$l"); printf '%s\n' "${a[@]: -$SNAPTIMESKEEP}" > "$SNAPTIMES.new" && mv -f "$SNAPTIMES.new" "$SNAPTIMES" || rm -f "$SNAPTIMES.new"; fi
 }
 # pylib.snapshot's build (pylib/snapshot/assemble.py) on SNAPARGS (snapfacts(), lib/snapshot.sh): the daemon's (its
 # module snapshot) with CONVEYOR_STDB_SOCK set and CONVEYOR_STDB_DIRECT not, as stdb() asks it (lib/records.sh); else,
@@ -169,14 +220,17 @@ snapfailed() { # <rc>
 snappy() {
   local rc
   if [ -n "${CONVEYOR_STDB_SOCK:-}" ] && [ -z "${CONVEYOR_STDB_DIRECT:-}" ]; then
-    stdbrpc snapshot "$CONVEYOR_STDB_SOCK" "$ST" "${SNAPARGS[@]}" < /dev/null; rc=$?
+    stdbrpc snapshot "$CONVEYOR_STDB_SOCK" "$ST" "${SNAPARGS[@]}" times=1 < /dev/null; rc=$?
     [ "$rc" = 69 ] || return "$rc"
   fi
-  (PYTHONPATH="$HERE" exec python3 -S -c "$PYMOD" pylib.snapshot.__main__ "$ST" "${SNAPARGS[@]}" < /dev/null)
+  (PYTHONPATH="$HERE" exec python3 -S -c "$PYMOD" pylib.snapshot.__main__ "$ST" "${SNAPARGS[@]}" times=1 < /dev/null)
 }
-# The snapshot build: pylib.snapshot's (snappy), on the facts snapfacts() (lib/snapshot.sh) gives it.
+# The snapshot build: pylib.snapshot's (snappy), on the facts snapfacts() (lib/snapshot.sh) gives it. Each step's time
+# goes to its stage (facts, python) of SNAPT; with times=1 the Python build gives its own stages on its snaptimes line.
 snapbuild() {
-  snapfacts && snappy
+  local t=${EPOCHREALTIME/[.,]/} rc
+  snapfacts; rc=$?; snaptime facts "$t"; [ "$rc" = 0 ] || return "$rc"
+  t=${EPOCHREALTIME/[.,]/}; snappy; rc=$?; snaptime python "$t"; return "$rc"
 }
 snapkeep() {
   local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.$BASHPID g had=() e ep q
@@ -192,16 +246,18 @@ snapkeep() {
   # the bash build gives it on fd SNAPSAY, the caller's stderr; pylib.snapshot gives it on stderr, which snapfailed
   # passes over. Either way the caller sees it before the build ends (#282), and a failure never records it.
   # SNAPQUIET: the caller's stderr is /dev/null, which the build's own (the pipe) cannot show: no note is marked said.
+  # The Python build's snaptimes line (snappytimes) goes to KEPT.err alone, not to the caller's stderr.
   q=''; [ ! /dev/fd/2 -ef /dev/null ] || q=1
-  exec {e}> >(tee -- "$KEPT.err" >&2) && ep=$! || return 1
+  exec {e}> >(tee -- "$KEPT.err" | grep --line-buffered -v '^snaptimes ' >&2) && ep=$! || return 1
   { : > "$KEPT.at" && SNAPQUIET=$q SNAPSAY=4 SNAPCOUNTS=$c SNAPNOTES=$KEPT.notes snapbuild > "$n" && [ -s "$n" ] \
     && { [ -z "$feed" ] || snapfed "$feed" "${had[@]}" || { echo "conveyor: the watch feed folder $feed or a file in it was removed during the snapshot build; it was not kept" >&2; false; }; } \
-    && touch -r "$KEPT.at" "$n" && mv -f "$n" "$KEPT"; } 4>&2 2>&"$e"; rc=$?
+    && p=${EPOCHREALTIME/[.,]/} && touch -r "$KEPT.at" "$n" && mv -f "$n" "$KEPT" && snaptime publish "$p"; } 4>&2 2>&"$e"; rc=$?
   exec {e}>&-; wait "$ep" 2>/dev/null || :
   # A count that could not be taken leaves the last one, now older than the kept snapshot: recordsnow takes none.
   [ "$rc" != 0 ] || printf '%s\n' "$g" > "$KEPT.gh" || :
   if [ "$rc" = 0 ]; then [ ! -e "$c" ] || { mv -f "$c" "$KEPTREAD" && touch "$KEPTREAD"; } 2>/dev/null || :; [ ! -e "$SNAPFAIL" ] || rm -f "$SNAPFAIL"
   else rm -f "$n" "$c"; snapfailed "$rc"; fi
+  snaptimesadd "$rc"
   return "$rc"
 }
 # The background writer (libraries sourced): it builds while the kept snapshot is due, then while an input changed,
@@ -211,8 +267,11 @@ snapkeep() {
 snapwriter() {
   local due=snapdue rc
   while $due; do
+    SNAPT=() SNAPT0=${EPOCHREALTIME/[.,]/}
     snapask "$KEPT" nowait || break
-    ( flock -n 9 || exit 3
+    [ -n "$GITHUB" ] || snaptime github "$SNAPT0"
+    ( t=${EPOCHREALTIME/[.,]/}; flock -n 9 || exit 3
+      snaptime lockWait "$t"
       $due || exit 0
       # Still current (snapsame): KEPT and KEPT.at are dated when the look began (KEPT.checked), not built, so an input
       # that changes after the look is newer than KEPT. KEPTREAD, when it was the kept build's, is dated after them.
@@ -221,7 +280,7 @@ snapwriter() {
         r=; [ ! "$KEPTREAD" -nt "$KEPT" ] || r=1; : > "$KEPT.checked" || exit 1
         ! snapinputs && snapsame && touch -r "$KEPT.checked" "$KEPT.at" "$KEPT" && { [ -z "$r" ] || touch "$KEPTREAD"; exit 4; }
       fi
-      s=$(($(p_mtimes "$KEPT" | cut -d' ' -f1) + SNAPGAP - $(date +%s))); [ "$s" -le 0 ] || sleep "$s"
+      s=$(($(p_mtimes "$KEPT" | cut -d' ' -f1) + SNAPGAP - $(date +%s))); [ "$s" -le 0 ] || { t=${EPOCHREALTIME/[.,]/}; sleep "$s"; snaptime gap "$t"; }
       # A `watch` feed folder removed since the writer began (#2214): a build from it reads no GitHub answer (ghReached
       # false), so the writer ends unbuilt; a later call with no feed builds from SNAPGH.
       [ -z "$GITHUB" ] || [ -d "$GITHUB" ] || exit 4
@@ -526,9 +585,11 @@ names || exit 1
 # A `watch` feed folder that does not exist (removed with its watch, #2214) is no feed: this build asks GitHub into
 # SNAPGH and reads it, as a call with no feed does, not a missing ghreach as GitHub not reached.
 [ -z "$GITHUB" ] || [ -d "$GITHUB" ] || GITHUB=
-asked=$KEPT.$$.asked
+asked=$KEPT.$$.asked SNAPT0=${EPOCHREALTIME/[.,]/}
 : > "$asked" && snapask "$asked" || { rm -f "$asked"; exit 1; }
-( flock -w 600 9 || { echo "conveyor: another snapshot build held $KEPT.lock for 600 s" >&2; exit 1; }
+[ -n "$GITHUB" ] || snaptime github "$SNAPT0"
+( t=${EPOCHREALTIME/[.,]/}; flock -w 600 9 || { echo "conveyor: another snapshot build held $KEPT.lock for 600 s" >&2; exit 1; }
+  snaptime lockWait "$t"
   { [ -s "$KEPT" ] && { [ -z "$fresh" ] || { [ -e "$asked" ] && [ "$KEPT" -nt "$asked" ]; }; }; } || snapkeep ) 9>>"$KEPT.lock"; rc=$?
 rm -f "$asked"
 [ "$rc" = 0 ] || exit "$rc"

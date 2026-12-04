@@ -26,7 +26,7 @@ ends). Every line has `type` and `at` (when it was printed):
             A snapshot past SNAPSHOT_LIMIT gives a line with no snap: {why, lag (the whole seconds since the snapshotAt
             of the snapshot last sent or dated, or kept when the feed started)}; its reader keeps the last snapshot it got. With no kept snapshot it is an error line.
             Either way the killed build's files are removed and the timeout is recorded for the next read
-            (snapshot_timed_out); the lag line then has it too, as snapshotFailed {since, error}, and the next snapshot
+            (snapshot_timed_out), with its line in snapshot.json.times; the lag line then has it too, as snapshotFailed {since, error}, and the next snapshot
             goes as a whole snapshot line, never a same line.
   same      {why, took, snapshotAt, every}: a snapshot read whose content is the last snapshot line's: no snap, only the new
             snapshotAt (and took, as a snapshot line has it). Its reader keeps the last snapshot and its live fields,
@@ -147,7 +147,7 @@ def run_snapshot(env, state):
     SnapshotTimeout (a TimeoutExpired) is raised: a child it started (a gh or git read) does not live on and hold its pipes. When this
     process ends first, GUARD ends the group."""
     cmd = ['bash', SH, 'snapshot']
-    before = kept_key(state)
+    before, began = kept_key(state), time.monotonic()
     r, w = os.pipe()  # both ends close on exec: only GUARD, through pass_fds, gets r
     try:
         p = subprocess.Popen([sys.executable, '-I', '-c', GUARD, str(r), str(KILL_GRACE)] + cmd, stdin=subprocess.DEVNULL,
@@ -162,7 +162,7 @@ def run_snapshot(env, state):
     except subprocess.TimeoutExpired as e:
         end_group(p)
         t = SnapshotTimeout(cmd, e.timeout)  # the feed's error line names the snapshot, not GUARD's text
-        t.failed = snapshot_timed_out(state, p.pid, before)
+        t.failed = snapshot_timed_out(state, p.pid, before, time.monotonic() - began)
         raise t from None
     finally:
         os.close(w)
@@ -213,7 +213,7 @@ def clear_build_files(state, group):
     return True
 
 
-def snapshot_timed_out(state, group, before):
+def snapshot_timed_out(state, group, before, took=None):
     """After the snapshot of process group <group> was ended at SNAPSHOT_LIMIT: a build killed there removes nothing
     and records nothing, so each build file (SNAP_TEMP) in <state> whose process is gone or was of that group is
     removed (a live build of another caller keeps its own), and the failure is recorded as snapfailed (commands/
@@ -223,9 +223,12 @@ def snapshot_timed_out(state, group, before):
     snapshot is still the one of <before> (kept_key when the snapshot began): a call that waited for the lock, and
     kept a snapshot since, has a snapshot that did not fail, and a build that holds the lock records its own outcome.
     Returns the record ({since, error}), None when none was written. Bug (#2863): killed builds left 53 files on one
-    host, and a feed stayed behind for 90 minutes with nothing that said why."""
+    host, and a feed stayed behind for 90 minutes with nothing that said why.
+    With took (the seconds from the snapshot's start to its kill), the record also goes to snapshot.json.times
+    (times_add), as snaptimesadd gives a failed build's line: {at, pid (the group), fresh false, ok false, why (the
+    error), s: {total}}. The killed shell's own stage times are lost with it, so total is its one stage."""
     # Here: the feed's start does not pay for the snapshot's modules.
-    from .snapshot.facts import writeatomic
+    from .snapshot.facts import times_add, writeatomic
 
     if not clear_build_files(state, group):
         return None
@@ -251,6 +254,9 @@ def snapshot_timed_out(state, group, before):
         if not writeatomic(failed, json.dumps(rec, separators=(',', ':')) + '\n'):
             print(f'conveyor: {failed} could not be written', file=sys.stderr)
             return None
+        if took is not None and not times_add(state, f'{{"at":{json.dumps(iso())},"pid":{group},"fresh":false,"ok":false,'
+                                                     f'"why":{json.dumps(rec["error"])},"s":{{"total":{took:.3f}}}}}'):
+            print(f'conveyor: {state}/snapshot.json.times could not be written; the timeout has no times line', file=sys.stderr)
         return rec
     finally:
         os.close(lock)

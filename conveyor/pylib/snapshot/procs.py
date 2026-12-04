@@ -118,6 +118,21 @@ def snaphook(f, point):
             subprocess.run([h, point], stdout=subprocess.DEVNULL, check=False)
 
 
+# The stage times of the build that runs now (one at a time: assemble.LOCK), in seconds by stage: assemble.run() empties
+# it before the build and gives it on its snaptimes line (with the fact times=1).
+TIMES = {}
+
+
+@contextlib.contextmanager
+def stage(name):
+    """Adds the time.monotonic() time the block takes, raise or not, to that stage of TIMES."""
+    t = time.monotonic()
+    try:
+        yield
+    finally:
+        TIMES[name] = TIMES.get(name, 0.0) + time.monotonic() - t
+
+
 def ncpu():
     return os.cpu_count() or 1
 
