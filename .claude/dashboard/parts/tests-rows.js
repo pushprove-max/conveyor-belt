@@ -384,11 +384,13 @@
     if (!shownFiles.length) { const tr = h('tr', 'tests-none'), td = h('td', 'board-from', 'No test file matches'); td.colSpan = COLS.length; tr.append(td); body.append(tr); }
     // A page of rows, then each open file past it (a Health link opens one), then the shared Show more and Show all (ctx.more, #2628: all drawn froze the page); the search, filters
     // and sort read every file. A click draws both panels again (rows are drawn in place, PLACE); ctx.more then focuses the first row added (an open file's detail row: data-detail).
-    // The box on the page is given as kept: PLACE keeps its node, and its buttons must act on this draw's files.
+    // The box on the page is given as kept: PLACE keeps its node, and its buttons must act on this draw's files. ctx.more
+    // shows this draw in the kept box itself, so the new copy holds a copy of it: the box stays where it is on the page.
     let drawn = false;
+    const kept = S.el && S.el.querySelector('.tests-files > .show-more');
     const more = S.ctxs.tests.more('files', shownFiles, (part) => { if (drawn) { draw(); return; } drawn = true;
-      part.concat(shownFiles.slice(part.length).filter((f) => S.open.has(f.file))).forEach((f) => body.append(...fileRow(f, q, any))); }, ROWS, S.el && S.el.querySelector('.tests-files > .show-more'));
-    t.append(thead, body); const wrap = h('div', 'tests-scroll'); wrap.append(t); el.append(find, bar, sortPick(shownFiles, col), wrap, more);
+      part.concat(shownFiles.slice(part.length).filter((f) => S.open.has(f.file))).forEach((f) => body.append(...fileRow(f, q, any))); }, ROWS, kept);
+    t.append(thead, body); const wrap = h('div', 'tests-scroll'); wrap.append(t); el.append(find, bar, sortPick(shownFiles, col), wrap, more === kept ? more.cloneNode(true) : more);
     return el;
   }
   // The filter chips over the table (table): All, and each status with its count of files.

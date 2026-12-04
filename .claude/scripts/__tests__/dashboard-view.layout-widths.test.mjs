@@ -5,7 +5,7 @@
 // app.css that match a window of the given width, unwrapped, and drops the others; each case then reads the computed
 // styles of the drawn page. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, cssAt, deliver, full, cases } from './dashboard-view.helpers.mjs';
+import { boot, cssAt, deliver, full, openEvery, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -92,6 +92,8 @@ test('at 1440px a long path in a Health row breaks onto more lines inside the pa
     Object.assign(d.panels.health.data.records[0], { repoUrl: 'https://github.com/example/sample',
       flaky: [{ case: `${LONG}: one`, count: 2, cards: 0, issue: null, files: [LONG] }] });
   });
+  // Show output builds its lines only once opened (#2628): opened as a reader does.
+  openEvery(w, w.document.querySelector('#panel-health details.output:has(> ul.flaky-list)'));
   const text = Array.from(w.document.querySelectorAll('#panel-health .finding-text')).find((el) => el.textContent === LONG);
   assert.ok(text, `the Health row names ${LONG}`);
   assert.deepEqual([w.getComputedStyle(text).whiteSpace, w.getComputedStyle(text).overflowWrap], ['normal', 'anywhere'], `the row of ${LONG} wraps`);

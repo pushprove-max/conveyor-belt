@@ -32,7 +32,11 @@ test('Tests: a snapshot with 3 files gives 3 rows with now, median and change; t
   assert.deepEqual(cells(rowOf(w, MERGE)).slice(5, 7), ['2.5×', '7']);
   assert.match(rowOf(w, MERGE).querySelector('.tests-status .rules-marks').textContent, /^Slower than usual.*Waits.*Flaky.*Fails often.*#480$/);
   assert.doesNotMatch(cells(rowOf(w, 'conveyor/tests/e2e.test.sh')).at(-1), /Slower than usual/, 'slow on purpose: not "Slower than usual"');
-  assert.doesNotMatch(tp(w).textContent, /budget/i, 'no row, figure or chip names a budget');
+  // The Suite speed box's Target (min) line (.tests-speed-budget, 2faf6c860) names the machine's CPU budget, not a
+  // file's: that line alone is left out.
+  const page = tp(w).cloneNode(true);
+  page.querySelectorAll('.tests-speed-budget').forEach((x) => x.remove());
+  assert.doesNotMatch(page.textContent, /budget/i, 'no row, figure or chip names a budget');
   assert.match(cells(rowOf(w, 'conveyor/tests/e2e.test.sh')).at(-1), /Slow on purpose/);
   assert.match(cells(rows(w)[2]).at(-1), /Faster/);
   assert.equal(rowOf(w, MERGE).querySelector('.tests-bars').getAttribute('aria-label'), 'Last runs, oldest first: 11.0, 11.5, 12.0 CPU s');

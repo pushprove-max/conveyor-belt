@@ -27,11 +27,13 @@ function two() {
 
 // The Overview's panels of one project at a time; its others list the rows of every project.
 const ONE = ['board-loop', 'board', 'rules-issues', 'board-push', 'rules-produce'];
-// What each panel the tab shows (but the machine's, which lists every project, and on Overview the panels that list
-// every project's rows) has in its body: the choice and nothing else, so no project's controls, rows or "Reading the
-// runs…" sit beside it.
+// The panels whose modules set projects (holdsOne() in parts/app-tabs.js), which hold no one project and draw no
+// choice: Projects and Foremen, All projects (Rules) and Diff Scan (Tests).
+const EACH = ['machine', 'machine-all', 'release-diffscan'];
+// What each panel the tab shows (but those of EACH, and on Overview the panels that list every project's rows) has in
+// its body: the choice and nothing else, so no project's controls, rows or "Reading the runs…" sit beside it.
 function onlyChoice(w, where) {
-  const ids = order(w).filter((id) => id !== 'machine' && (where !== 'overview' || ONE.includes(id)));
+  const ids = order(w).filter((id) => !EACH.includes(id) && (where !== 'overview' || ONE.includes(id)));
   assert.ok(ids.length, `${where}: the tab shows panels`);
   for (const id of ids) {
     const body = expand(w, id).querySelector('.panel-body');  // opened: a collapsed panel is drawn only when open

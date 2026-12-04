@@ -3,7 +3,7 @@
 // board-held file holds the rest of what was dashboard-view.board.test.mjs, split so the runner runs the two side by
 // side. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, state, deliver, next, tick, later, settle, key, P, CONTROL, full, tabBtn, panel, board, loopP, pushP, bcard, column, inCol, act, note, record, dragTo, ruled, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, boot, state, deliver, next, tick, later, settle, key, P, CONTROL, full, tabBtn, panel, board, loopP, pushP, bcard, column, inCol, act, note, record, dragTo, ruled, queueCards, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -183,11 +183,12 @@ test('the Board: the Queue shows a pinned card id as text, at its place among th
   const w = boot({ tab: 'control' });
   const d = full(), id = 'c20261101T000001-sample-0';
   d.panels.board.data.control.order = [id, 20];
-  deliver(w, d);
+  deliver(w, queueCards(d, [id]));
   const rows = Array.from(w.document.querySelectorAll('.board-col[data-col="queue"] .board-cards > li'), (x) => x.dataset.card || x.dataset.issue);
   assert.deepEqual(rows, [id, '20', '21', '22'], `order [${id}, 20], queue #20 #21 #22: the Queue's rows`);
-  assert.equal(w.document.querySelector(`.board-col[data-col="queue"] [data-card="${id}"] code`).textContent, id, `order [${id}, 20]: the card id is not shown as its text`);
-  const acts = Array.from(w.document.querySelectorAll(`.board-col[data-col="queue"] [data-card="${id}"] button`), (b) => b.dataset.act);
+  // The queued card also has its own row in the Queue's card group (with Start now): these read the pin's row.
+  assert.equal(w.document.querySelector(`.board-col[data-col="queue"] .board-pin[data-card="${id}"] code`).textContent, id, `order [${id}, 20]: the card id is not shown as its text`);
+  const acts = Array.from(w.document.querySelectorAll(`.board-col[data-col="queue"] .board-pin[data-card="${id}"] button`), (b) => b.dataset.act);
   assert.deepEqual(acts, ['pin-down', 'unpin'], `order [${id}, 20]: the first row has no Move up, and Move down past #20`);
 });
 
@@ -197,8 +198,8 @@ test('the Board: Move up of a pinned card id moves it past the pinned issue abov
   const w = boot({ tab: 'control' });
   const d = full(), id = 'c20261101T000001-sample-0';
   d.panels.board.data.control.order = [20, id];
-  deliver(w, d);
-  act(w.document.querySelector(`.board-col[data-col="queue"] [data-card="${id}"]`), 'pin-up').click();
+  deliver(w, queueCards(d, [id]));
+  act(w.document.querySelector(`.board-col[data-col="queue"] .board-pin[data-card="${id}"]`), 'pin-up').click();
   await settle();
   assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'order', args: ['--was', JSON.stringify(['20', id]), id, '20'], repo: 'sample' } }, `Move up of ${id} in order [20, ${id}]`);
 });

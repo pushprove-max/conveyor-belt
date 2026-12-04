@@ -8,13 +8,14 @@ import { VIEW, clone, iso, T0, boot, bootOpen, deliver, full, panel, state, orde
 
 const test = cases(import.meta.url);
 
-// The panels docs/board.md names for a tab, in its order: "- **Rules**: the panels **A**, **B** and **C**."
+// The panels docs/board.md names for a tab, in its order: "- **Rules**: the panels **A**, **B** and **C**.", or with
+// a panel first: "- **Rules**: **F** first, <where it shows>, then the panels **A**, **B** and **C**."
 const DOCS = path.join(VIEW, '..', '..', 'docs');
 function documented(tab) {
   const doc = fs.readFileSync(path.join(DOCS, 'board.md'), 'utf8').replace(/\n {2}/g, ' ');
-  const m = doc.match(new RegExp(`^- \\*\\*${tab}\\*\\*: the panels (.+?)\\.(?: |$)`, 'm'));
+  const m = doc.match(new RegExp(`^- \\*\\*${tab}\\*\\*: (?:\\*\\*([^*]+)\\*\\* first, .+?, then )?the panels (.+?)\\.(?: |$)`, 'm'));
   assert.ok(m, `docs/board.md names the panels of ${tab}`);
-  return Array.from(m[1].matchAll(/\*\*(.+?)\*\*/g), (x) => x[1]);
+  return (m[1] ? [m[1]] : []).concat(Array.from(m[2].matchAll(/\*\*(.+?)\*\*/g), (x) => x[1]));
 }
 // The tab's panel titles match the docs where the docs are: a copy of the Board without a docs/ folder has no page to
 // match, so there only the panels themselves are checked. A checkout with docs/ but no board.md still fails.
@@ -35,16 +36,16 @@ const framed = (w) => order(w).map((id) => {
 // Redesign B: Rules holds each thing set once, Rules and Projects and Foremen first; what the rules produce and the
 // open issues are on Overview. Bug (#1885): the presets were four panels below the rules; they are one, Presets, first.
 const RULES_PART = ['rules-presets', 'rules', 'rules-prices'];
-test('Rules: the tab is four panels in the order the docs give, Model prices its own, each with its own section', () => {
+test('Rules: the tab is five panels in the order the docs give, All projects first, Model prices its own, each with its own section', () => {
   const w = bootOpen('rules');  // each panel opened: a collapsed one (Projects and Foremen) is not drawn until it opens (#1973)
   const d = full();
   d.panels.rules.data.prices = { builtIn: [{ model: 'claude-opus-5-5', input: 4, output: 20, cacheRead: 0.2 }], overrides: {} };
   deliver(w, d);
   matchesDocs(framed(w), 'Rules');
-  assert.deepEqual(order(w), ['rules-presets', 'rules', 'machine', 'rules-prices']);
+  assert.deepEqual(order(w), ['machine-all', 'rules-presets', 'rules', 'machine', 'rules-prices']);
   for (const id of order(w)) assert.equal(state(w, id), 'ready', `${id} is drawn`);
-  // Each section is in its panel and in no other.
-  const home = { '.rules-row': 'rules', '.rules-prices': 'rules-prices', '.projects': 'machine' };
+  // Each section is in its panel and in no other. All projects draws its own rows as rules rows too (.allp).
+  const home = { '.rules-row:not(.allp > .rules-row)': 'rules', '.allp': 'machine-all', '.rules-prices': 'rules-prices', '.projects': 'machine' };
   for (const [sel, id] of Object.entries(home)) {
     assert.deepEqual(order(w).filter((x) => panel(w, x).querySelector(sel)), [id], `${sel} is in ${id} alone`);
   }
