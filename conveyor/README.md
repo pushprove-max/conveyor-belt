@@ -2395,9 +2395,9 @@ only when the branch has moved since its last run. With `test.mainAt` set in the
 the machine's local time), it runs once a day instead: the first time the loop looks after that time, when the branch
 has moved since its last run.
 
-When it fails, Conveyor runs each failed case again alone, 3 times, on the same commit (an engine case or a case of a
+When it fails, Conveyor runs each failed case again alone, one time, on the same commit (an engine case or a case of a
 node test file runs by itself; a Python or other shell test file runs whole, and after a suite timeout the whole suite
-runs). A case that passes all 3 times goes to the flaky-test record (Flaky tests, above) and files nothing. For the
+runs). A case that passes that one rerun goes to the flaky-test record (Flaky tests, above) and files nothing. For the
 cases that fail alone, Conveyor files one issue of the pack's second priority that names them, their failure lines and
 the commits since the last pass, and the Board lists it under Needs you until a run passes. When that text is longer
 than GitHub accepts, its end is cut, so a long list of cases can push the failure lines and the commits out of it. A

@@ -57,8 +57,8 @@
 # tested nothing, and a failure GitHub did not take reached no one, so the same commit is tried again when the next run
 # is due (an hour on; with test.mainAt, the next day).
 # Each failed case of a red run (testfails(); "<file>: <case>", or the case alone when the run's logs name no file: a
-# case of the same name in another file is another case, with its own issue) is run alone MAIN_ALONE times on the
-# same commit (fullalone(), lib/fulltest.sh). A case that passes every time alone is flaky: an entry of the flaky-test
+# case of the same name in another file is another case, with its own issue) is run alone one time on the
+# same commit (fullalone(), lib/fulltest.sh). A case that passes that one rerun is flaky: an entry of the flaky-test
 # record (flaky()), its source "main test <commit>", and it files nothing. A red run whose failed cases were all
 # flaky, with no file that failed naming no case and no timeout, counts as a pass. The cases that failed alone file
 # one issue of the pack's second priority (its last, when it has one) that names them, their failure lines and the
@@ -70,10 +70,10 @@
 . "$HERE/lib/fufile.sh" || exit 1 # fufile(): one follow-up of followups()
 . "$HERE/lib/alreadyfix.sh" || exit 1 # alreadyfix(): the one rebuild of an ALREADY-DONE line the reviewer refused (nochange())
 . "$HERE/lib/outsidehold.sh" || exit 1 # outsidenums(), outsideholds(): the issues outsidefacts() gives, and their holds
-MAIN_TEST_EVERY=3600 MAIN_ALONE=3
+MAIN_TEST_EVERY=3600
 mainput() { printf '%s\n' "$1" > "$MAINTEST.new" && mv -f "$MAINTEST.new" "$MAINTEST" || { rm -f "$MAINTEST.new"; return 1; }; } # <the record>
 maintest() {
-  local cmd daily due=null sha was at wt=$CARDS/maintest/wt lock rc out f cases='[]' lines='[]' u r x ok pass n state='' prio title body told=true ran full short='' tail a
+  local cmd daily due=null sha was at wt=$CARDS/maintest/wt lock rc out f cases='[]' lines='[]' u r pass n state=''prio title body told=true ran full short='' tail a
   packget test.main cmd test.mainAt daily && [ -n "$cmd" ] || return 0
   mkdir -p "${wt%/*}" && { exec {lock}>>"$MAINTEST.lock"; } 2>/dev/null && flock -n "$lock" || return 0
   sha=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") && at=$(clock) || return 0
@@ -106,19 +106,18 @@ maintest() {
   else
     mapstop "$wt" "the whole test on main failed"
     f=$(testfails "$wt.test" "$rc" test.main) || f='{"files":[]}'
-    # Each named case alone, MAIN_ALONE times: one that passes every time is flaky; the others are the failure.
+    # Each named case alone, one time: one that passes is flaky; the others are the failure.
     while IFS= read -r u; do
-      ok=0; for ((x = 0; x < MAIN_ALONE; x++)); do r=$(fullalone "$wt" "$f" "$u" test.main) && [ "$r" = passed ] && ok=$((ok + 1)); done
-      if [ "$ok" = "$MAIN_ALONE" ]; then
-        flaky "main test ${sha:0:12}" "$(jq -c --arg n "failed in the whole test on main, passed alone $MAIN_ALONE of $MAIN_ALONE" '[{case: .name, note: $n}]' <<<"$u")" >/dev/null \
-          || echo "conveyor: the whole test on main: $(jq -r .name <<<"$u") passed alone; the flaky-test record could not be written" >&2
+      if r=$(fullalone "$wt" "$f" "$u" test.main) && [ "$r" = passed ]; then
+        flaky "main test ${sha:0:12}" "$(jq -c --arg n "failed in the whole test on main, passed its one rerun" '[{case: .name, note: $n}]' <<<"$u")" >/dev/null \
+          || echo "conveyor: the whole test on main: $(jq -r .name <<<"$u") passed its one rerun; the flaky-test record could not be written" >&2
       else
         cases=$(jq -c --argjson u "$u" '. + [$u.name]' <<<"$cases")
-        lines=$(jq -c --argjson u "$u" --arg r "passed alone $ok of $MAIN_ALONE" '. + ["\($u.name): \($u.line // "failed") (\($r))"]' <<<"$lines")
+        lines=$(jq -c --argjson u "$u" '. + ["\($u.name): \($u.line // "failed") (failed its one rerun)"]' <<<"$lines")
       fi
     done < <(jq -c --arg cmd "$cmd" '[.files[] | .file as $f | .cases[] | {file: $f, case: .name, line,
       name: (if $f == $cmd or $f == "" then .name else "\($f): \(.name)" end)}] | unique_by(.name)[]' <<<"$f")
-    # Every failure named a case, and each passed alone every time: a pass.
+    # Every failure named a case, and each passed its one rerun: a pass.
     if [ "$cases" = '[]' ] && jq -e '(.files | length) > 0 and all(.files[]; .cases != []) and .timeout == null' <<<"$f" >/dev/null; then
       git worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt".*
       mainput "$(jq -c --arg s "$sha" '. + {sha: $s, pass: $s, fail: null}' <<<"$was")"; return
@@ -141,7 +140,7 @@ $tail
 
 Failing cases:
 $(jq -r 'if . == [] then "the run named none" else .[] | "- " + . end' <<<"$cases")
-$([ "$lines" = '[]' ] || jq -r '"\nTheir failure lines, each case run alone '"$MAIN_ALONE"' times:", (.[] | "- " + .)' <<<"$lines")
+$([ "$lines" = '[]' ] || jq -r '"\nTheir failure lines, each case run alone one time:", (.[] | "- " + .)' <<<"$lines")
 "
   fi
   body="$body

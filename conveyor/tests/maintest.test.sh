@@ -161,7 +161,7 @@ t_maintestgh() {
 # Bug it catches: the failure of many cases with long names (here 60 of 2,409 bytes, 144 KB) was given to gh as one
 # --body argument, and to the snapshot's jq as one --argjson argument, each past the system's limit on one argument
 # (128 KiB on Linux): gh did not start, so no issue was filed, and no snapshot was made. From a pass at A, maintest() is
-# called as `main-test` calls it, each case's runs alone stubbed as failed (fullalone()): 180 runs alone would cost the
+# called as `main-test` calls it, each case's runs alone stubbed as failed (fullalone()): 60 runs alone would cost the
 # case its CPU time. The issue is filed with the body cut at GitHub's limit, and the snapshot names all 60 cases.
 t_maintestlong() {
   maintest_start; local L
@@ -235,27 +235,29 @@ t_maintestdaily() {
   mt $((D + 86400 + 3599)); [ "$(runs)" = 1 ] || fail "the daily whole test ran before its time the next day"
   mt $((D + 86400 + 3600)); [ "$(runs)" = 2 ] || fail "the daily whole test did not run the next day: $(runs) runs, $(rec .)"
 }
-# Each failed case is run alone 3 times: a case that fails alone is a break in the code and files one issue with its
-# failure line and the commits; one that passes every time alone is flaky, goes to the flaky-test record, and files
+# Each failed case is run alone one time: a case that fails alone is a break in the code and files one issue with its
+# failure line and the commits; one that passes its one rerun is flaky, goes to the flaky-test record, and files
 # nothing (else a flaky case would send the owner a break to chase each night).
+# Bug it catches: a failed case ran alone 3 times, not once, so a red main test spent 3 reruns a case.
 t_maintestalone() {
   maintest_start; local B C
   maintest_pass $T0
   # A run whose every failed case passes alone is a pass: no issue, and main's commit is the last pass.
   echo 'echo "x$CONVEYOR_TEST_RERUN" >> "$STUB/mains"; [ -n "$CONVEYOR_TEST_RERUN" ] && exit 0; echo "FAIL [shaky]: too slow"; exit 1' > "$STUB/main-cmd"
   B=$(move "move b"); mt $((T0 + 3600))
-  [ ! -e "$STUB/filed" ] && [ "$(rec '[.pass, .fail]')" = "[\"$B\",null]" ] && [ "$(jq -c '[.entries[] | [.case, .source]]' "$ST/flaky.json" 2>&1)" = "[[\"shaky\",\"main test ${B:0:12}\"]]" ] \
-    || fail "a run whose only failure passed alone was not a pass with a flaky entry: $(rec .), $(cat "$STUB/filed" 2>&1)"
+  [ ! -e "$STUB/filed" ] && [ "$(rec '[.pass, .fail]')" = "[\"$B\",null]" ] && [ "$(jq -c '[.entries[] | [.case, .source, .note]]' "$ST/flaky.json" 2>&1)" = "[[\"shaky\",\"main test ${B:0:12}\",\"failed in the whole test on main, passed its one rerun\"]]" ] \
+    && [ "$(grep -cv '^x$' "$STUB/mains")" = 1 ] \
+    || fail "a run whose only failure passed its one rerun was not a pass with a flaky entry, after exactly one rerun: $(rec .), $(cat "$STUB/filed" 2>&1), $(cat "$STUB/mains")"
   # A case that fails alone files its issue; the one that passes alone beside it does not.
   : > "$STUB/mains"
   echo 'echo "x$CONVEYOR_TEST_RERUN" >> "$STUB/mains"; if [ -n "$CONVEYOR_TEST_RERUN" ] && grep -q shaky "$CONVEYOR_TEST_RERUN"; then exit 0; fi
     echo "FAIL [solid]: expected 1, got 2"; [ -n "$CONVEYOR_TEST_RERUN" ] || echo "FAIL [shaky]: too slow"; exit 1' > "$STUB/main-cmd"
   C=$(move "move c"); mt $((T0 + 7200))
-  [ "$(runs)" = 1 ] && [ "$(grep -cv '^x$' "$STUB/mains")" = 6 ] || fail "each failed case was not run alone 3 times: $(cat "$STUB/mains")"
+  [ "$(runs)" = 1 ] && [ "$(grep -cv '^x$' "$STUB/mains")" = 2 ] || fail "each failed case was not run alone exactly one time: $(cat "$STUB/mains")"
   [ "$(jq -cs 'map([.number, .title, (.labels | map(.name))])' "$STUB/filed")" = '[[100101,"The whole test fails on main: solid",["bug","P1"]]]' ] \
     || fail "the case that failed alone did not file one P1 issue of its own: $(cat "$STUB/filed" 2>&1)"
   jq -e --arg r "${B:0:12}..${C:0:12}" --arg c "- $(git -C "$R" log -1 --format=%h "$C") move c" \
-      '.body | (contains("- solid: FAIL [solid]: expected 1, got 2 (passed alone 0 of 3)") and contains($r) and contains($c) and (contains("shaky") | not))' "$STUB/filed" >/dev/null \
+      '.body | (contains("- solid: FAIL [solid]: expected 1, got 2 (failed its one rerun)") and contains($r) and contains($c) and (contains("shaky") | not))' "$STUB/filed" >/dev/null \
     || fail "the issue does not name the case, its failure line and the commits since the flaky run's pass, or names the flaky case: $(jq -r .body "$STUB/filed")"
   [ "$(jq -c '[.entries[] | [.case, .source]]' "$ST/flaky.json" 2>&1)" = "[[\"shaky\",\"main test ${B:0:12}\"],[\"shaky\",\"main test ${C:0:12}\"]]" ] \
     || fail "the case that passed alone was not added to the flaky-test record: $(cat "$ST/flaky.json" 2>&1)"
