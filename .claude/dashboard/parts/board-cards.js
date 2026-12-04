@@ -659,9 +659,9 @@
         `It let ${named ? item.gaveWay.replace(/`/g, '') : `#${item.gaveWay}`} land first. While it waits, it ${item.gaveWayFixing ? 'fixes its failed tests' : 'fits its change onto main'}.`));
       el.append(p);
     }
-    // Start now on a card with no issue: the mark names it by its card id, as `control now <card id>` took it.
-    const byId = item.beyond === 'control now' && !(num(item.issue) > 0) && typeof item.card === 'string' && item.card ? ` ${item.card}` : '';
-    if (typeof item.beyond === 'string' && item.beyond) el.append(ctx.chip(`beyond the cap: ${item.beyond}${byId}`, 'warn'));
+    // Start now on a card with no issue: the mark names it by its card id (BELT_RULES.beyondText, parts/belt-rules.js).
+    const beyond = window.BELT_RULES.beyondText(item);
+    if (beyond) el.append(ctx.chip(beyond, 'warn'));
     return el;
   }
   // After each draw of this part: when what the rows' lines are drawn from changed (a card's check, step or time, its
@@ -767,13 +767,11 @@
   }
   // What the rule Split large issues made of the card's issue (split {result, slices, filed, cards}): with the rule On,
   // the follow-ups it was split into (issues filed, or cards with no issue under Split parts); in shadow, how many
-  // slices the judge would have made. A kept issue shows nothing.
+  // slices the judge would have made (BELT_RULES.splitText, parts/belt-rules.js). A kept issue, or a shadow split with
+  // no slice count, shows nothing.
   function splitNote(el, item) {
-    const s = item.split, n = num(s && s.slices);
-    if (!s || s.result !== 'split') return;
-    const f = issues(s.filed).filter((x) => num(x) !== null).map((x) => `#${x}`);
-    const parts = f.length ? f : issues(s.cards).filter((x) => typeof x === 'string' && x);
-    el.append(S.ctx.h('p', 'board-from board-split', parts.length ? `Split into ${parts.join(', ')}` : `Would have split into ${n}`));
+    const t = window.BELT_RULES.splitText(item.split);
+    if (t) el.append(S.ctx.h('p', 'board-from board-split', t));
   }
   // A card with no Settings (a landed one, or one of another project) that the rule Pick settings picked (seats, from
   // pickjudge(), lib/modelpick.sh) shows the same list of its seats (seatList(), above), with no buttons. A card the
