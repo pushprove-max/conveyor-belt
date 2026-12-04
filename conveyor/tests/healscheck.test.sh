@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases: `conveyor.sh heals check` and `heals check stop` (healscheck(), lib/healscheck.sh), the check of each
+# open self-heals entry against main that drops the fixed ones. Each case runs the command itself: the check is a
+# runner in the background that the command starts, and what is under test is that runner's steps, record and marks.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/heals.sh"
+pagesays_healscheck() { tr '\n' ' ' < "$SRC/../$1" | tr -s ' ' | grep -qF -- "$2" || fail "$1 does not say \"$2\": $3"; } # <page> <text> <what the run showed>
+
+# Main with src/d.txt and .claude/settings.json committed on 2026-01-01, and six open entries h-a to h-f, each naming
+# src/<x>.txt, all listed on 2026-02-01 but h-d, listed at <time of h-d>. The stub claude answers each entry its prompt
+# names from $STUB/<haiku | sonnet>.answers: Haiku calls h-a, h-b and h-c OPEN, h-d and h-e FIXED and h-f UNSURE;
+# Sonnet calls h-d FIXED and h-e and h-f OPEN. Each prompt is kept as $STUB/asked.<model>.<pid>, and a copy that holds
+# .claude/settings.json is noted in $STUB/settings-seen. With $STUB/hold.<model>, a call of that model signals the
+# event up and waits on that pipe, which nothing writes, until it is ended. With $STUB/fail.<model>, a call of that
+# model gives an error result with its usage (a limit reached) and exits 1.
+hcsetup() { # <time of h-d>
+  local x
+  setup '[]'
+  mkdir -p "$R/src" "$R/.claude" && echo d > "$R/src/d.txt" && echo '{}' > "$R/.claude/settings.json" && git -C "$R" add -f src/d.txt .claude/settings.json \
+    && GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z git -C "$R" commit -qm 'd' || fail "main's src/d.txt could not be committed"
+  for x in a b c d e f; do
+    jq -cn --arg x "$x" --arg t "$1" '{id: "h-\($x)", time: (if $x == "d" then $t else "2026-02-01T00:00:00Z" end), card: "c1-7", issue: 7, repo: "r", area: null,
+      finding: "[P2] src/\($x).txt:1 the \($x) count is off", why: "w", effect: "self-heals", from: "review"}'
+  done > "$ST/selfheals.jsonl"
+  printf '%s\n' 'h-a OPEN: src/a.txt:1 still adds one.' 'h-b OPEN: src/b.txt:1 still adds one.' 'h-c OPEN: src/c.txt:1 still adds one.' \
+    'h-d FIXED: src/d.txt:1 counts once now.' 'h-e FIXED: src/e.txt:1 looks fixed.' 'h-f UNSURE: src/f.txt:1 is unclear.' > "$STUB/haiku.answers"
+  printf '%s\n' 'h-d FIXED: src/d.txt:1 counts each line once (Sonnet).' 'h-e OPEN: src/e.txt:1 still adds one (Sonnet).' 'h-f OPEN: src/f.txt:1 still adds one (Sonnet).' > "$STUB/sonnet.answers"
+  # stub: a claude session that answers by entry id, as the check's prompt names them, so each verdict is known
+  cat > "$STUB/build" <<'EOF'
+case " $* " in *" --model claude-haiku-5-5 "*) m=haiku ;; *" --model claude-sonnet-5-5 "*) m=sonnet ;; *) exit 9 ;; esac
+cp "$STUB/brief" "$STUB/asked.$m.$$"
+[ ! -e .claude/settings.json ] || echo "$m" >> "$STUB/settings-seen"
+[ ! -p "$STUB/hold.$m" ] || { echo up > "$STUB/up"; read -r _ < "$STUB/hold.$m"; }
+[ ! -e "$STUB/fail.$m" ] || { jq -cn '{type: "result", is_error: true, result: "limit reached", usage: {input_tokens: 2000000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 100000}}'; exit 1; }
+a=$(grep -oE '^h-[a-z]+' "$STUB/brief" | while read -r i; do grep "^$i " "$STUB/$m.answers"; done)
+jq -cn --arg r "$a" '{type: "result", is_error: false, result: $r, usage: {input_tokens: 2000000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 100000}}'
+exit 0
+EOF
+}
+hcasked() { cat "$STUB"/asked."$1".* 2>/dev/null | grep -oE '^h-[a-z]+' | sort | paste -sd' ' -; } # <model>: the entries its calls were asked about
+hcrun() { # the check, and its runner's end: it holds the check's lock until it has written its record
+  loop heals check > "$T/$CASE/run.out" 2>&1; RC=$?
+  [ "$RC" = 0 ] || fail "heals check did not start (exit $RC): $(cat "$T/$CASE/run.out")"
+  flock -w 60 "$ST/healscheck.lock" true || fail "the check's runner did not end within 60 s: $(cat "$ST/healscheck.log" 2>&1)"
+}
+
+# The Done-when case. Bug it catches: Haiku's FIXED alone dropped an entry, Sonnet was asked about an entry Haiku
+# called OPEN, the entry Sonnet called fixed and whose file changed stayed on the list or left it without its check's
+# why, the others got no verdict, or the copy the models read held the project's settings file.
+t_healscheck() {
+  local rec
+  hcsetup 2025-12-01T00:00:00Z
+  hcrun
+  [ "$(hcasked haiku)" = 'h-a h-b h-c h-d h-e h-f' ] && [ "$(hcasked sonnet)" = 'h-d h-e h-f' ] \
+    || fail "Haiku was not asked about h-a to h-f, and Sonnet about h-d, h-e and h-f alone: haiku $(hcasked haiku), sonnet $(hcasked sonnet)"
+  [ "$(heals '[.id, .check.verdict, .check.by] | join(":")' | paste -sd' ' -)" = 'h-a:open:haiku h-b:open:haiku h-c:open:haiku h-e:open:sonnet h-f:open:sonnet' ] \
+    || fail "the list after the check is not h-a to h-c open by Haiku and h-e and h-f open by Sonnet: $(cat "$ST/selfheals.jsonl"); the record: $(cat "$ST/healscheck.json" "$ST/healscheck.log" 2>&1)"
+  [ "$(jq -c 'select(.id == "h-d") | [.dropped.why, .check.why, (.check | has("verdict"))]' "$ST/healsdropped.jsonl" 2>&1)" = '["fixed","src/d.txt:1 counts each line once (Sonnet).",false]' ] \
+    || fail "h-d, Sonnet's fixed with its file changed after it was listed, is not dropped as fixed with Sonnet's why: $(cat "$ST/healsdropped.jsonl" 2>&1)"
+  rec=$(jq -c --arg h "$(git -C "$R" rev-parse HEAD)" '[.state, .sha == $h, .counts, .models.haiku.entries, .models.sonnet.entries, [.steps[] | [.name, .done, .of]],
+    (.usd | numbers > 0), (.models.haiku.usd | numbers > 0), (.models.sonnet.usd | numbers > 0), has("pid")]' "$ST/healscheck.json" 2>&1)
+  [ "$rec" = '["done",true,{"fixedDropped":1,"fixedUnchanged":0,"open":5,"unsure":0},6,3,[["haiku",6,6],["sonnet",3,3],["files",1,1]],true,true,true,false]' ] \
+    || fail "the check's record is not done on main's head with its counts, steps and dollars: $rec, of $(cat "$ST/healscheck.json")"
+  grep -cF -- '-p --model claude-sonnet-5-5 --permission-mode default --tools Read,Grep,Glob --setting-sources  --strict-mcp-config --no-session-persistence --output-format json' "$STUB/sessions" | grep -qx 1 \
+    || fail "Sonnet was not called once, read-only with no settings and JSON output: $(cat "$STUB/sessions")"
+  [ ! -e "$STUB/settings-seen" ] || fail "the copy of main the models read held .claude/settings.json: $(cat "$STUB/settings-seen")"
+  pagesays_healscheck docs/cards.md 'Haiku alone never drops an entry.' "h-e, which Haiku called fixed and Sonnet open, stayed on the list"
+}
+
+# The same answers, with h-d's file unchanged since it was listed. Bug it catches: a fixed entry whose file did not
+# change was dropped, or stayed with no mark for the owner to read.
+t_healscheckunchanged() {
+  hcsetup 2026-06-01T00:00:00Z
+  hcrun
+  [ "$(heals 'select(.id == "h-d") | [.check.verdict, .check.file, .check.why, .check.sha == "'"$(git -C "$R" rev-parse HEAD)"'"]' 2>&1)" = '["fixed-unchanged","src/d.txt","src/d.txt:1 counts each line once (Sonnet).",true]' ] \
+    && ! grep -q '"h-d"' "$ST/healsdropped.jsonl" 2>/dev/null \
+    || fail "h-d, Sonnet's fixed with its file unchanged since it was listed, is not on the list marked fixed-unchanged: $(cat "$ST/selfheals.jsonl")"
+  [ "$(jq -c .counts "$ST/healscheck.json")" = '{"fixedDropped":0,"fixedUnchanged":1,"open":5,"unsure":0}' ] \
+    || fail "the check's counts are not 1 fixed-unchanged and 5 open: $(cat "$ST/healscheck.json")"
+  pagesays_healscheck docs/commands.md 'A fixed entry whose file did not change stays on the list, marked `fixed-unchanged`' "h-d stayed marked fixed-unchanged"
+}
+
+# A stop while Haiku reads. Bug it catches: a second check started while one ran (two checks writing the one list), its
+# refusal did not say when the running one started, or the stop dropped or marked entries, called Sonnet, or left the
+# record running.
+t_healscheckstop() {
+  local evp was
+  hcsetup 2025-12-01T00:00:00Z
+  mkfifo "$STUB/hold.haiku" && ev_pipe up && ln -s "$evp" "$STUB/up" || fail "the stub's pipes could not be made"
+  was=$(cat "$ST/selfheals.jsonl")
+  loop heals check > "$T/$CASE/run.out" 2>&1; RC=$?
+  [ "$RC" = 0 ] && ev_wait up 60 || fail "heals check did not start Haiku's call (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$ST/healscheck.log" 2>&1)"
+  loop heals check > "$T/$CASE/again.out" 2>&1; RC=$?
+  [ "$RC" = 2 ] && grep -qF "a self-heals check is running, started $(jq -r .started "$ST/healscheck.json")" "$T/$CASE/again.out" \
+    || fail "a second heals check while one runs was not refused (exit 2) with the running one's start time (exit $RC): $(cat "$T/$CASE/again.out")"
+  pagesays_healscheck docs/commands.md 'a second `heals check` exits 2 and gives the start time of the check that runs' "the second start exited 2 with the start time"
+  loop heals check stop > "$T/$CASE/stop.out" 2>&1; RC=$?
+  [ "$RC" = 0 ] && [ "$(jq -c '[.state, (.ended | type), has("pid")]' "$ST/healscheck.json")" = '["stopped","string",false]' ] \
+    || fail "heals check stop during Haiku's call did not leave the record stopped (exit $RC): $(cat "$T/$CASE/stop.out") $(cat "$ST/healscheck.json")"
+  [ "$(cat "$ST/selfheals.jsonl")" = "$was" ] && [ ! -s "$ST/healsdropped.jsonl" ] && [ -z "$(hcasked sonnet)" ] \
+    || fail "the stopped check changed the list, dropped an entry or asked Sonnet: $(cat "$ST/selfheals.jsonl") $(cat "$ST/healsdropped.jsonl" 2>&1) sonnet: $(hcasked sonnet)"
+}
+
+# Thirteen entries, so Haiku reads two groups; its answer gives h-k no line and h-l two (OPEN and FIXED), and Sonnet's
+# gives h-l none, and h-m `FIXED` with no sentence (src/m.txt is not on main, so a fixed h-m would leave the list).
+# Bug it catches: a group past the first was not asked, an entry with no verdict or two from Haiku kept Haiku's or was
+# not sent to Sonnet, one Sonnet gave none for was dropped or left with no mark, or a verdict with no evidence dropped
+# h-m.
+t_healscheckgroups() {
+  local x
+  hcsetup 2026-02-01T00:00:00Z
+  for x in g h i j k l m; do heals 'select(.id == "h-a")' | jq -c --arg x "$x" '.id = "h-\($x)" | .finding = "[P2] src/\($x).txt:1 the \($x) count is off"'; done >> "$ST/selfheals.jsonl"
+  for x in a b c d e f g h i j l; do echo "h-$x OPEN: src/$x.txt:1 still adds one."; done > "$STUB/haiku.answers"
+  printf '%s\n' 'h-l FIXED: src/l.txt:1 looks fixed.' 'h-m FIXED: src/m.txt:1 looks fixed.' >> "$STUB/haiku.answers"
+  printf '%s\n' 'h-k UNSURE: src/k.txt:1 is unclear (Sonnet).' 'h-m FIXED' > "$STUB/sonnet.answers"
+  hcrun
+  [ "$(grep -c -- '--model claude-haiku-5-5' "$STUB/sessions")" = 2 ] && [ "$(hcasked sonnet)" = 'h-k h-l h-m' ] \
+    || fail "Haiku was not called twice for 13 entries, or Sonnet not asked about h-k, h-l and h-m alone: $(cat "$STUB/sessions"); sonnet $(hcasked sonnet)"
+  [ "$(heals 'select(.id | IN("h-j", "h-k", "h-l", "h-m")) | [.id, .check.verdict, .check.by, .check.why] | join(":")' | paste -sd'|' -)" \
+    = 'h-j:open:haiku:src/j.txt:1 still adds one.|h-k:unsure:sonnet:src/k.txt:1 is unclear (Sonnet).|h-l:unsure:sonnet:Sonnet gave no verdict|h-m:unsure:sonnet:Sonnet gave no verdict' ] \
+    && [ "$(jq -c '[.counts, [.steps[] | [.done, .of]]]' "$ST/healscheck.json")" = '[{"fixedDropped":0,"fixedUnchanged":0,"open":10,"unsure":3},[[13,13],[3,3],[0,0]]]' ] \
+    || fail "h-j, h-k, h-l and h-m are not open by Haiku, unsure by Sonnet and unsure with no verdict (twice), with 10 open and 3 unsure: $(cat "$ST/selfheals.jsonl" "$ST/healscheck.json")"
+}
+
+# Main's .claude is a link to a folder outside the repository that holds settings files. Bug it catches: the copy of
+# main was made by removing its settings files after the archive was unpacked, which removed them through the link.
+t_healscheckclaudelink() {
+  local d=$T/$CASE/outside
+  hcsetup 2026-02-01T00:00:00Z
+  mkdir -p "$d" && echo '{"a": 1}' > "$d/settings.json" && echo '{"b": 1}' > "$d/settings.local.json" \
+    && git -C "$R" rm -rq .claude && ln -s "$d" "$R/.claude" && git -C "$R" add -f .claude && git -C "$R" commit -qm 'link' \
+    || fail "main's .claude could not be made a link"
+  hcrun
+  [ "$(cat "$d/settings.json" "$d/settings.local.json" 2>&1)" = $'{"a": 1}\n{"b": 1}' ] && [ "$(jq -r .state "$ST/healscheck.json")" = 'done' ] \
+    || fail "the check with main's .claude a link to $d removed the settings files there, or did not end done: $(ls -A "$d") $(cat "$ST/healscheck.json")"
+}
+
+# Bash 5.1 can take a call that ended off its job table before the check's `wait -n` sees it: that wait then returns
+# 127 with its variable unset. The runner here (through BASH_ENV, read before conveyor.sh's code) has a `wait` that,
+# at its first `wait -n`, lets each call end and be reaped and then returns as bash 5.1 does, as this host's bash may
+# be later than 5.1. Bug it catches: the unset variable ended the runner (set -u) with its record left running, or
+# the reaped call's verdicts were lost.
+t_healschecklate() {
+  local d=$T/$CASE
+  hcsetup 2025-12-01T00:00:00Z
+  printf '%s\n' "${BASH_ENV:+. '$BASH_ENV'}" "hclate='$d/late'" '[ "${0##*/}" != conveyor.sh ] || [ "${1:-}" != heals ] || wait() {' \
+    '  if [ "${1:-}" = -n ] && [ ! -e "$hclate" ]; then : > "$hclate"; local x; for x in "${@:4}"; do builtin wait "$x"; done; unset "$3"; return 127; fi' \
+    '  builtin wait "$@"' '}' > "$d/late.sh"
+  BASH_ENV=$d/late.sh hcrun
+  [ -e "$d/late" ] || fail "the check's runner did not call wait -n through the stand-in: $(cat "$ST/healscheck.log" 2>&1)"
+  [ "$(jq -c '[.state, .counts, [.steps[] | .done]]' "$ST/healscheck.json")" = '["done",{"fixedDropped":1,"fixedUnchanged":0,"open":5,"unsure":0},[6,3,1]]' ] \
+    || fail "a call taken off the job table before wait -n saw it did not leave the check done with all its verdicts: $(cat "$ST/healscheck.json" "$ST/healscheck.log" 2>&1)"
+}
+
+# A running record whose pid is now another live process (the machine restarted, and the pid was used again).
+# Bug it catches: `heals check stop` took the live pid for the check's runner and sent that process TERM.
+t_healscheckstoppid() {
+  local s
+  setup '[]'
+  sleep 300 & s=$! # sleep: a stand-in for the process that now holds the old runner's pid; ended below
+  jq -cn --argjson p "$s" '{id: "old", state: "running", pid: $p, pidStarted: "Thu Jan  1 00:00:00 2026", started: "2026-11-01T00:00:00Z"}' > "$ST/healscheck.json"
+  loop heals check stop > "$T/$CASE/stop.out" 2>&1; RC=$?
+  kill -0 "$s" 2>/dev/null && [ "$RC" = 2 ] || { kill "$s" 2>/dev/null; wait "$s" 2>/dev/null; fail "heals check stop sent TERM to pid $s, which started after the record's runner (exit $RC): $(cat "$T/$CASE/stop.out")"; }
+  kill "$s"; wait "$s" 2>/dev/null; return 0
+}
+
+# Haiku's call gives an error result with its usage (a limit reached). Bug it catches: the failed call's cost was
+# left out of the record's dollars, or the failed check changed the list.
+t_healscheckerror() {
+  local was
+  hcsetup 2025-12-01T00:00:00Z
+  : > "$STUB/fail.haiku"; was=$(cat "$ST/selfheals.jsonl")
+  hcrun
+  [ "$(jq -c '[.state, (.reason | test("haiku call of group 1 of 1")), (.models.haiku.usd | numbers > 0), (.usd | numbers > 0)]' "$ST/healscheck.json" 2>&1)" = '["failed",true,true,true]' ] \
+    || fail "the check whose Haiku call failed with usage is not failed with that call's dollars: $(cat "$ST/healscheck.json")"
+  [ "$(cat "$ST/selfheals.jsonl")" = "$was" ] && [ ! -s "$ST/healsdropped.jsonl" ] || fail "the failed check changed the list: $(cat "$ST/selfheals.jsonl")"
+}
+
+# No list at all, and the record of an earlier check that says running though its runner is gone (the machine
+# restarted). Bug it catches: the stale record refused the start, or an empty list called a model or did not end done.
+t_healscheckempty() {
+  hcsetup 2026-02-01T00:00:00Z
+  rm -f "$ST/selfheals.jsonl"
+  echo '{"id": "old", "state": "running", "pid": 999999999, "started": "2026-11-01T00:00:00Z"}' > "$ST/healscheck.json"
+  hcrun
+  [ ! -e "$STUB/sessions" ] && [ ! -e "$ST/selfheals.jsonl" ] && [ "$(jq -c '[.state, (.id != "old"), .counts.open, [.steps[].of]]' "$ST/healscheck.json")" = '["done",true,0,[0,0,0]]' ] \
+    || fail "a check of no list after a stale running record did not end done with no call and no list made: $(cat "$ST/healscheck.json" "$STUB/sessions" 2>&1)"
+}

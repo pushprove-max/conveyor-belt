@@ -217,6 +217,11 @@ HEALSHEALED=${STATE%/*}/selfheals.healed HEALSHEALTRY=${STATE%/*}/selfheals.heal
 # a pass failed (no pass within the hour after its time); HEALSFIXEDLOCK its lock, so one pass runs at a time.
 # shellcheck disable=SC2034 # read by lib/healsrejudge.sh, which conveyor.sh sources beside this file
 HEALSFIXEDMARK=${STATE%/*}/selfheals.fixedmark HEALSFIXEDTRY=${STATE%/*}/selfheals.fixedtry HEALSFIXEDLOCK=${STATE%/*}/selfheals.fixed.lock
+# `conveyor.sh heals check` (healscheck(), lib/healscheck.sh): HEALSCHECK the record of the last check (the snapshot's
+# selfheals.check, pylib/snapshot/heals.py), HEALSCHECKLOCK the lock its runner holds while it runs (one check at a
+# time), HEALSCHECKLOG its runner's output.
+# shellcheck disable=SC2034 # read by lib/healscheck.sh, which commands/heals.sh sources beside this file
+HEALSCHECK=${STATE%/*}/healscheck.json HEALSCHECKLOCK=${STATE%/*}/healscheck.lock HEALSCHECKLOG=${STATE%/*}/healscheck.log
 # The entries that left the self-heals list because nobody fixed or saw them again for the rules.healsdays days
 # (healsexpire(), lib/heals.sh), or that the owner dropped or moved up to harm (healsdiscard(), healsharm()): each is its
 # list line with dropped: {time, why: expired, dropped or harm, and filed (the card a harm one was filed as)}. An entry of the self-heals

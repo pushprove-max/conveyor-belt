@@ -905,7 +905,15 @@ Proof quotes. Otherwise the judge says whether main still has the problem. A fix
 When a batch card lands, or closes for a reason other than a shut, its entries leave the list at the next loop turn.
 They show under "Dropped entries" as "fixed on main by" and the id of that batch card. An entry of a blocked batch card
 stays on the list.
-Nothing on the list needs you until a batch card is filed: you file it, or the loop files it for `harm` entries when
+`conveyor.sh heals check` checks all the open entries against main as it is now, in the background. Haiku reads each
+entry in a read-only copy of main. Sonnet reads again each entry that Haiku did not call open, and its verdict counts:
+Haiku alone never drops an entry. When Sonnet calls an entry fixed, and main changed the first file of its finding
+after the entry was listed, the entry leaves the list as fixed. It shows under "Dropped entries" with the reason of
+Sonnet. A fixed entry whose file did not change stays on the list, marked `fixed-unchanged`, for you to read. Each other
+entry stays, marked `open` or `unsure`. An entry that a batch card holds is not checked, and the docs list is not
+checked. The check costs about $0.02 for each entry at list price. `conveyor.sh heals check stop` stops it, and a
+stopped check changes nothing on the list ([Commands](commands.md)).
+Other than an entry that the check marks `fixed-unchanged`, nothing on the list needs you until a batch card is filed: you file it, or the loop files it for `harm` entries when
 the rule below is on. The Foreman's status gives the count and does not report the list as something to do.
 With the rule `rules.harmbatch` on (`conveyor.sh control rules harmbatch=on`), the loop files the parked `harm`
 entries for you: at a turn that has a free slot, it files one harm batch card for each area that has `harm` entries

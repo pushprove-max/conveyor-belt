@@ -177,7 +177,7 @@ cmd github github.sh -
 cmd main-test main-test.sh -
 cmd survey survey.sh -
 cmd declined declined.sh -
-cmd heals heals.sh 'heals sort | heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same] | heals harm <id>... | heals drop <id>... | heals areas'
+cmd heals heals.sh 'heals sort | heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same] | heals harm <id>... | heals drop <id>... | heals areas | heals check [stop]'
 cmd testmap testmap.sh 'testmap [build | update | stop]'
 cmd pitfalls pitfalls.sh 'pitfalls'
 cmd tuning tuning.sh 'tuning --json'
