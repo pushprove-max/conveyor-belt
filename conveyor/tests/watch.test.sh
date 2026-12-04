@@ -526,7 +526,7 @@ t_watchgoneend() {
   python3 -I - "$SRC" "$d" "$(loadlimit 30)" <<'PY' || fail "the snapshot of a watch killed as the Board kills it lived on (above)"
 import os, signal, subprocess, sys, time
 src, d, limit = sys.argv[1], sys.argv[2], float(sys.argv[3])
-feed = ('import os, sys, threading\nsys.path.insert(0, %r)\nimport watch\nwatch.KILL_GRACE = 1\nwatch.SH = %r\n'
+feed = ('import os, sys, threading\nsys.path.insert(0, %r)\nimport pylib.watch as watch\nwatch.KILL_GRACE = 1\nwatch.SH = %r\n'
         's = watch.Stream(%r, %r, %r)\nthreading.Thread(target=s.snapshots, daemon=True).start()\ns.ask("start")\n'
         'threading.Event().wait()\n') % (src, os.path.join(d, 'conveyor.sh'), *(os.path.join(d, x) for x in ('state', 'cards', 'main')))
 def read(name):

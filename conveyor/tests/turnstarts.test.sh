@@ -293,9 +293,11 @@ t_turncap() {
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 " ] \
     || fail "a turn whose cap was set to 2 after its first start (#1 and #2 then on the belt) started other than #2 alone: started $(started); $(cat "$T/$CASE/run.out")"
 }
-# A review follow-up (a card with no GitHub issue) that testpick() gives once, at the first pick of the turn, ahead of
-# the queue as pick() asks it; cardrun notes its issue, 0. Its entry list only has to be there for pick() to ask.
-turnfollowup='mkdir -p "${TACARDS%/*}" && echo "[]" > "$TACARDS"; testpick() { [ ! -e "$T/$CASE/fu" ] || return 0; : > "$T/$CASE/fu"; echo "c9-fu 0 false"; }'
+# A review follow-up (a card with no GitHub issue) that the pick's commit takes once, at the first pick of the turn,
+# ahead of the queue as pick() asks it; cardrun notes its issue, 0. The commit takes it from the plan's reading
+# (tcplanned(), lib/pickplan.sh), not from testpick(), so that is the stand-in; a look (TCPROBE) gets none. Its entry
+# list only has to be there for pick() to ask.
+turnfollowup='mkdir -p "${TACARDS%/*}" && echo "[]" > "$TACARDS"; tcplanned() { [ -z "${TCPROBE:-}" ] && [ ! -e "$T/$CASE/fu" ] || return 0; : > "$T/$CASE/fu"; echo "c9-fu 0 false"; }'
 # Bug (issue 2031): a follow-up started in a turn took one off the count of judged issues (OVLN, overlap()), which it
 # was never one of, so with one issue queued the turn started the follow-up and no issue though the belt had room. With
 # room for 2 cards (#1 in flight, cap 3), one turn starts the follow-up and #2.

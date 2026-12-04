@@ -458,11 +458,16 @@ def checkrun(f):
 
 def progress(f, cmd):
     """The progress command's answer, run in main for 5 s at most. Its output goes to files, not pipes: a child it
-    leaves in the background keeps a pipe open past the 5 s, and reading the pipe to its end waited for that child."""
+    leaves in the background keeps a pipe open past the 5 s, and reading the pipe to its end waited for that child.
+    It runs on the snapshot's main, cards folder and PATH, not on the process's own: in the state daemon (pylib/daemon.py)
+    those are the daemon's, so a conveyor command it ran read another checkout's state, and the daemon's in-memory
+    database (CONVEYOR_STDB_MEM) is not the command's."""
+    env = {k: v for k, v in os.environ.items() if k != "CONVEYOR_STDB_MEM"}
+    env.update(CONVEYOR_MAIN=f.main, CONVEYOR_CARDS=f.cards, PATH=f.binpath)
     try:
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
             try:
-                r = subprocess.run(["bash", "-c", cmd], cwd=f.main, stdout=out, stderr=err, stdin=subprocess.DEVNULL, timeout=5, check=False)
+                r = subprocess.run(["bash", "-c", cmd], cwd=f.main, env=env, stdout=out, stderr=err, stdin=subprocess.DEVNULL, timeout=5, check=False)
             except subprocess.TimeoutExpired:
                 return {"error": "it took over 5 s"}
             out.seek(0)

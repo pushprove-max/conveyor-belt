@@ -37,6 +37,9 @@ sfclaim() {
 # gone <issue> [<change>]: card <issue> landed: its change (or <change>, made in main's checkout, as a session fitted
 # it there) committed on main, its landed line written, its claim gone with it.
 gone() {
+  # setup() copies main with no git run, so its index keeps the fixture's file stats until a refresh, and apply --index
+  # refuses a file whose stats do not match ("does not match index").
+  git -C "$R" update-index -q --refresh > /dev/null || :
   if [ -n "${2:-}" ]; then (cd "$R" && eval "$2") && git -C "$R" add -A; else git -C "$CARDS/c$1-$1" diff --cached --binary | git -C "$R" apply --index; fi \
     && git -C "$R" commit -qm "title $1 (#$1)" || fail "the change of card $1 could not land"
   landed "$1" | jq -c --arg c "c$1-$1" '.card = $c' >> "$ST/cards.jsonl"; rm -f "$CARDS/c$1-$1.claim" "$CARDS/c$1-$1.cpatch"
