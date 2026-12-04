@@ -1302,7 +1302,8 @@ A card with no GitHub issue builds, is reviewed, is tested and lands as other ca
 steps and its result, and **Card text** shows the text that it came from, formatted: headings, lists, bold, code and
 code blocks. A code block shows its language and its number of lines above the code, and a number on each line. Click
 **Wrap** to wrap the long lines, and **No wrap** to scroll them again. **Copy** copies the code without the line
-numbers. Other markup in the text shows as typed. When Conveyor has no text for the card, **Card text** shows
+numbers. A **Likely** or **Uncertain** chip marks what the session did not verify, and a finding's level and ID at
+the start of a line show as chips too. Other markup in the text shows as typed. When Conveyor has no text for the card, **Card text** shows
 "no text". **File on GitHub** files an issue with the title and text of the
 card, as written. Conveyor closes that issue at once with a comment that names the commit, because the work
 is already on main. The row then links the issue. A card that shows **Already fixed** landed no commit, so its row has

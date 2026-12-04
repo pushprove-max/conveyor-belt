@@ -185,6 +185,13 @@ html.b3-filling .action-dock { display: none; }
 .diff-split > .d-row:not(.d-gap):not(.d-add):not(.d-del) { background: var(--surface-2); }
 .diff-split > .diff-pane-head + .diff-pane-head + .d-row, .diff-split > .diff-pane-head + .diff-pane-head + .d-row + .d-row { padding-top: 8px; }
 .diff-split > .d-row:nth-last-child(-n+2) { border-bottom-width: 1px; border-radius: 0 0 var(--radius-sm) var(--radius-sm); padding-bottom: 8px; }
+/* A phone (720 px or less): one column, the right head and cells ordered after every left one, so the two panes
+   stack whole, "At your yes" over "Now"; each pane's last row is still the last of its pane. */
+@media (max-width: 720px) {
+  .diff-split { grid-template-columns: minmax(0, 1fr); }
+  .diff-split > .diff-pane-head + .diff-pane-head, .diff-split > .d-row[data-side="right"] { order: 1; }
+  .diff-split > .diff-pane-head + .diff-pane-head { margin-top: 8px; }
+}
 .diff-pane { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); overflow: hidden; min-width: 0; }
 .diff-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 9px;
   background: var(--surface); border-bottom: 1px solid var(--border); font-size: 11px; font-weight: 700; color: var(--muted); }

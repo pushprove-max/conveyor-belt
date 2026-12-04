@@ -104,6 +104,22 @@ test('ctx.md: a ``` block in Landed today\'s Card text is a numbered code box wi
   assert.deepEqual(got, ['make <all>\n  run --now'], 'Copy puts the code alone on the clipboard, no line number');
 });
 
+// Bug it catches: ctx.md's inline text drew "[likely]", "[uncertain]" and a line's leading "[E3]" as bracketed text, not
+// as the chips the Board's shared tag parts (tagged) draw elsewhere. A quoted "[E3]" inside a sentence stays text.
+test('ctx.md: [likely], [uncertain] and a leading [E3] in Landed today\'s Card text are chips', () => {
+  const w = boot({ tab: 'overview', open: ['landed'] }), data = full();
+  data.panels.landed.data.cards.unshift({ repo: 'sample', card: 'c20261109T100000-sample-0', issue: 0, title: 'A card with no issue', url: null, step: 'landed',
+    time: data.panels.landed.data.cards[0].time, tookSec: 600, usd: 1, reviews: 1, followups: [], sha: 'abd', pushed: true,
+    body: ['The result is [likely].', '', '- [E3] a mark, **[Uncertain] in bold**', '', 'A quoted [E3] stays text.'].join('\n'), filed: null, filedUrl: null });
+  deliver(w, data);
+  const md = panel(w, 'landed').querySelector('.tests-md');
+  assert.ok(md, 'the card text is drawn by ctx.md');
+  assert.deepEqual(Array.from(md.querySelectorAll('.chip'), (c) => [c.dataset.tag, c.textContent, c.parentElement.tagName]),
+    [['likely', 'Likely', 'P'], ['E3', 'E3', 'LI'], ['Uncertain', 'Uncertain', 'STRONG']], `each tag is a chip: ${md.innerHTML}`);
+  assert.deepEqual(Array.from(md.children, (x) => x.textContent), ['The result is Likely.', 'E3 a mark, Uncertain in bold', 'A quoted [E3] stays text.'],
+    'the words around each chip are kept; a quoted [E3] inside a sentence stays text');
+});
+
 // Bugs it catches: the side-by-side diff put each text in its pane whole, so a line put in on one side moved every line
 // under it down one row, and the lines that were the same no longer faced each other; and with each side its own
 // pane, a line that wrapped on one side pushed that side's later rows lower than the other's.
@@ -119,10 +135,14 @@ test('sideDiff: same lines face each other, a changed line faces its change, a l
   assert.deepEqual(side('left'), [['d-row d-ctx', '1', 'a'], ['d-row d-del', '2', 'b'], ['d-row d-ctx', '3', 'c'], ['d-row d-gap', '', ''], ['d-row d-ctx', '4', 'd']]);
   assert.deepEqual(side('right'), [['d-row d-ctx', '1', 'a'], ['d-row d-add', '2', 'B'], ['d-row d-ctx', '3', 'c'], ['d-row d-add', '4', 'x'], ['d-row d-ctx', '5', 'd']]);
   assert.deepEqual(Array.from(split.querySelectorAll('.diff-pane-title'), (x) => x.textContent), ['At your yes', 'Now']);
-  // The grid's two columns, at every width: a rule that stacked them would put a right cell under its left one.
+  // A source check, as jsdom has no layout: the grid has two columns, and at 720 px or less (the mockup's phone
+  // width) one, with the right head and the right cells ordered after every left one, so the two panes stack whole.
+  // Bug it catches: the stacked rule was removed and a phone got two cramped half-width panes.
   const css = readFileSync(new URL('../../dashboard/ct-shell.css', import.meta.url), 'utf8');
   assert.match(css, /\.diff-split \{ display: grid; grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\);/, 'the split is a two-column grid');
-  assert.doesNotMatch(css, /\.diff-split \{ grid-template-columns: 1fr; \}/, 'no width stacks the two columns');
+  const phone = /@media \(max-width: 720px\) \{([^@]*?)\n\}/.exec(css)?.[1] ?? '';
+  assert.match(phone, /\.diff-split \{ grid-template-columns: minmax\(0, 1fr\); \}/, `at 720 px or less the split is one column: ${phone}`);
+  assert.match(phone, /\.diff-split > \.diff-pane-head \+ \.diff-pane-head, \.diff-split > \.d-row\[data-side="right"\] \{ order: 1;/, 'the right pane goes after the left one');
   // Odd data: two empty texts are one empty row each; a side with no lines left faces the other's rows.
   assert.deepEqual(Array.from(T.alignLines([''], ['']), (x) => x.kind), ['same']);
   assert.deepEqual(Array.from(T.alignLines(['a'], ['a', 'b', 'c']), (x) => [x.kind, x.left && x.left.n, x.right && x.right.n]), [['same', 1, 1], ['add', null, 2], ['add', null, 3]]);

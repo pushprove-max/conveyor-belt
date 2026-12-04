@@ -405,16 +405,19 @@
   // Text as formatted text (#74), for panels as ctx.md: the Tests tab's judge and explain texts and Debug report, and
   // Landed today's Card text. Paragraphs, headings ("# " to "###### ", drawn as .board-head), **bold**, `code`, lists
   // ("- ", "* ", "1. ") and ``` code blocks (codeBox, app-format.js: numbered lines, Wrap and Copy, titled with the
-  // block's language). It builds nodes and never sets HTML from the text: any other markup shows as typed.
-  function inline(s) {
+  // block's language). It builds nodes and never sets HTML from the text: any other markup shows as typed. A tag in
+  // the text is a chip as tagged draws it: [likely] and [uncertain] anywhere, an [E<n>] or [P<n>] at the start of a
+  // line or item (lead: s starts one) only.
+  function inline(s, lead = true) {
     const out = [], re = /\*\*(\S(?:[^*\n]*?\S)?)\*\*|`([^`\n]+)`/g;
+    const text = (from, to) => tagged(s.slice(from, to), lead && from === 0, (t) => out.push(document.createTextNode(t)), (c) => out.push(c));
     let at = 0, m;
     while ((m = re.exec(s))) {
-      if (m.index > at) out.push(document.createTextNode(s.slice(at, m.index)));
-      if (m[1] !== undefined) { const b = h('strong'); b.append(...inline(m[1])); out.push(b); } else out.push(h('code', null, m[2]));
+      if (m.index > at) text(at, m.index);
+      if (m[1] !== undefined) { const b = h('strong'); b.append(...inline(m[1], lead && m.index === 0)); out.push(b); } else out.push(h('code', null, m[2]));
       at = re.lastIndex;
     }
-    if (at < s.length) out.push(document.createTextNode(s.slice(at)));
+    if (at < s.length) text(at, s.length);
     return out;
   }
   function md(text) {
