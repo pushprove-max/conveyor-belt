@@ -21,13 +21,13 @@ ifform() {
     || fail "$1 filed no body that issueform passes with the line '$2' in its Done-when section (exit ${RC:-}): $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/run.out" 2>&1)"
 }
 # Bug caught: gh_write filed an issue with no "## Done when" section, so no card of it checked a reply. The refusal
-# comes before the privacy check: the body refused holds a home path, which a public pack's privacy check refuses
+# comes before the privacy check: the body refused holds a home path, which a public repository's privacy check refuses
 # (exit 3) and keeps the text of; neither happens here.
 t_issueformgate() {
   local H=/home; export XDG_CONFIG_HOME=$T/$CASE/config # the home path is put together here, so this file holds none itself; no host file
   local no="Fix $H/user/notes.txt."$'\n\nDone when: it works.' ok=$'Fix it.\n\n## Done when\n- x' bare=$'Fix it.\n\n## Done when\n\n## Notes\n- x'
   local fenced=$'Fix it.\n\n- ~~~\n  ## Done when\n  - x\n  ~~~' # a section quoted in a list item's fenced block is none
-  setup '[]';tune '.privacy.mode = "public"'
+  setup '[]'; echo PUBLIC > "$STUB/visibility"
   fx_in "gh_write issue create --title t --body $(printf %q "$no")"
   [ "$RC" = 1 ] && grep -qxF "$ISSUEFORM_WHY" "$T/$CASE/run.out" && [ ! -e "$STUB/filed" ] && [ -z "$(ls "$ST/privacy" 2>/dev/null)" ] \
     || fail "gh_write issue create --body '$no' was not refused with ISSUEFORM_WHY before the privacy check (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$STUB/filed" 2>&1) $(ls "$ST/privacy" 2>&1)"

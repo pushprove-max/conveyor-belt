@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-. "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # issueform(), which gh_write() asks of each issue it files
+. "${BASH_SOURCE[0]%/*}/issueform.sh" && . "${BASH_SOURCE[0]%/*}/privmode.sh" || return 1 # issueform(), which gh_write() asks of each issue it files; privmode()
 # The state folders other than ST that an older engine may have written this checkout's card records to, each that
 # holds card records, one a line: the checkout's own conveyor/state when the host file names another state folder for
 # it, and /conveyor/state, where an engine whose project path came out empty wrote (`//conveyor`). This belt reads
@@ -516,7 +516,7 @@ PRIVROW='def row: [., ('"$UNESCAPE"')] | map(gsub("[\\n\\r]"; " ")) | join(" ");
 # <x>, --field=<x>, --input=<x>, --notes-file=<x>; - is standard input; and all of it again with its string escapes
 # decoded) is checked by privacy/check.sh, with the terms file the host file names (terms; ~/ is the user's home); a
 # file that cannot be read posts nothing. The terms file is optional: with no host file, or one that names none, the
-# check runs with no word list. With the pack's privacy.mode public, a hit, or a terms file named and not readable (or a
+# check runs with no word list. In a public repository (privmode()), a hit, or a terms file named and not readable (or a
 # host file that does not read, which may name one), posts nothing: the text is kept in <state>/privacy/, the reason
 # goes to stderr, and it returns 3. With private, a hit is a warning on the engine's own stderr (LOGFD, which a caller's
 # redirection does not hide), and the text is posted. Before that check, an `issue create` whose last --body, -b or
@@ -563,7 +563,7 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
   local a st d h mode terms hits rc pre src v fld i c k w want='' n=0 args=() val cmd ended='' GHGATEFD='' body='' repo=-
   val=$(ghvalue "$@"); cmd=$(ghcmd "$@")
   st=${STATE%/*}; d=$st/privacy; h=$d/$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM.txt
-  mkdir -p "$d" && : > "$h" && packget privacy.mode mode || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
+  mkdir -p "$d" && : > "$h" && mode=$(privmode) || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
   for a; do
     pre='' src='' v='' fld=''; n=$((n + 1)); w=${ended:-$want}; want=''
     case $w in # what the argument before left this one to be
@@ -611,7 +611,7 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
     rm -f "$h".body.*; echo "conveyor: privacy: nothing posted; the text is kept at <state>/privacy/${h##*/}: $hits" >&2; return 3
   fi
   [ -z "${GHGATE:-}" ] || "$GHGATE" || { [ -z "$GHGATEFD" ] || exec {GHGATEFD}>&-; rm -f "$h" "$h".body.*; return 1; }
-  [ -z "$hits" ] || echo "conveyor: privacy warning (the pack's privacy.mode is private, so it was posted): gh ${args[*]:0:3}: $hits" >&"$LOGFD"
+  [ -z "$hits" ] || echo "conveyor: privacy warning (the repository is private on GitHub, so it was posted): gh ${args[*]:0:3}: $hits" >&"$LOGFD"
   if [ -n "$GHGATEFD" ]; then timeout 60 gh "${args[@]}" {GHGATEFD}>&-; rc=$?; exec {GHGATEFD}>&-; else timeout 60 gh "${args[@]}"; rc=$?; fi; rm -f "$h" "$h".body.*; return $rc
 }
 # <file> [<terms file>]: each "<line> <name>" the check finds in the file (privwords(), prtext()); fails if not made.
@@ -667,7 +667,7 @@ privwords() {
 # <text>: the text as gh_write posts it, with each word the privacy check flags (privwords()) written as a neutral
 # mark of what it is (<home path>, <email>, <private term>), and a whole private key as one <token>. Fails when the
 # check could not be made (privwords() fails too when the host file names a terms file that cannot be read, as its
-# terms are unknown; gh_write posts nothing then either). Only a public pack masks (its callers).
+# terms are unknown; gh_write posts nothing then either). Only a public repository masks (its callers, privmode()).
 privmask() {
   local w a
   w=$(privwords "$1") || return 1

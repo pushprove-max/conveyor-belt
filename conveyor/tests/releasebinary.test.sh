@@ -17,7 +17,7 @@
 # binary file were never checked: an email in it (commit h, removed in the next commit) was no hit.
 t_relbinary() {
   local h out AT=@; cutsetup true
-  tune '.privacy.mode = "public"' || fail "the fixture could not be made"
+  echo PUBLIC > "$STUB/visibility" || fail "the fixture could not be made"
   printf 'PNG\0\1\2\nask someone%sgmail.com\n' "$AT" > "$R/pic.bin" && git -C "$R" add pic.bin && git -C "$R" commit -qm 'add a picture' \
     && h=$(git -C "$R" rev-parse HEAD) && git -C "$R" rm -q pic.bin && git -C "$R" commit -qm 'remove the picture' \
     && printf 'PNG\0\3\4\n' > "$R/logo.bin" && git -C "$R" add logo.bin && git -C "$R" commit -qm 'add a logo' \
@@ -36,7 +36,7 @@ t_relbinary() {
 # file's own text, found nothing there. Commit d adds the decorator and is no hit; commit h adds a real address and is.
 t_relplusat() {
   local d h out AT=@; cutsetup true
-  tune '.privacy.mode = "public"' || fail "the fixture could not be made"
+  echo PUBLIC > "$STUB/visibility" || fail "the fixture could not be made"
   printf 'import contextlib\n%scontextlib.contextmanager\ndef f():\n    yield\n' "$AT" > "$R/deco.py" && git -C "$R" add deco.py \
     && git -C "$R" commit -qm 'add a decorator' && d=$(git -C "$R" rev-parse HEAD) \
     && printf 'ask someone%sgmail.com\n' "$AT" > "$R/mail.txt" && git -C "$R" add mail.txt && git -C "$R" commit -qm 'add a mail' \

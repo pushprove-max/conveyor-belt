@@ -259,11 +259,11 @@ t_filefail() {
 
 # A private key header, put together the same way: a hit of several words, which no one word of it makes.
 KX="-----BEGIN PRIVATE"" KEY-----"
-# Bug: with the pack's privacy.mode public, a last finding that quotes a home path (here also as an escaped string)
+# Bug: in a public repository, a last finding that quotes a home path (here also as an escaped string)
 # could not be filed, as the privacy check refused its text, so the whole card was blocked; one that quotes a private
 # key header still was, as each of its words passes the check alone.
 t_privmask() {
-  setup "[$(issue 7 2026-01-01)]"; tune '.privacy.mode = "public"'
+  setup "[$(issue 7 2026-01-01)]"; echo PUBLIC > "$STUB/visibility"
   printf '%s\n' "[P2] b.txt:3 reads $HX/notes, and ${HX//\//\\/} and $KX too" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/r.review"
   fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[100101]' ] || fail "the follow-up was not filed: $(cat "$T/$CASE/run.out")"

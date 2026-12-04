@@ -196,7 +196,7 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    - the notes break a rule of the style that the style check reads,
    - the privacy check finds something in the notes in the state folder, in the tracked files or in a commit since the last tag (for a commit that is
      already on GitHub, see [Pushed commits the privacy check finds](#pushed-commits-the-privacy-check-finds)). When
-     the pack's `privacy.mode` is `private`, the check does not read the tracked files or the commits, as they are not
+     the repository is private on GitHub, the check does not read the tracked files or the commits, as they are not
      published. It still reads the release notes,
    - the whole test suite does not pass on the commit. When the newest `conveyor/release-suite` status on the commit
      is a pass (step 4), the suite does not run again. Otherwise the command runs it as step 4 does, with the passes
@@ -430,8 +430,8 @@ button for that version is on.
 
 ## Pushed commits the privacy check finds
 
-The privacy check reads the message and the added lines of each commit since the last tag, unless the pack's
-`privacy.mode` is `private`. GitHub's bot sign-off address `support@github.com` (as in the
+The privacy check reads the message and the added lines of each commit since the last tag, unless the
+repository is private on GitHub. GitHub's bot sign-off address `support@github.com` (as in the
 `Signed-off-by` line of a Dependabot commit) is not a hit, so you do not name that commit. A commit that is already
 on `main` on GitHub stays in its history. Only a history rewrite and a force push can remove it. When the owner
 decides to keep that history, run:

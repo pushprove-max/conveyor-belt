@@ -160,7 +160,7 @@ t_relskipstale() {
 t_relskipallow() {
   local O RUN out a b AT=@
   relskipnotes 9.9.9; RUN=$T/$CASE/cards/release/run.json
-  tune 'del(.privacy)' || fail "the fixture could not be made"
+  tune 'del(.privacy)' && echo PUBLIC > "$STUB/visibility" || fail "the fixture could not be made"
   a=$(git -C "$R" commit -q --allow-empty -m "fix: ask someone${AT}gmail.com" && git -C "$R" rev-parse HEAD) \
     && b=$(git -C "$R" commit -q --allow-empty -m "fix: ask other${AT}gmail.com" && git -C "$R" rev-parse HEAD) \
     && git -C "$R" push -q origin main || fail "the fixture could not be made"

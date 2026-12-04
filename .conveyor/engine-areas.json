@@ -450,6 +450,7 @@
 {"area": "issues", "test": "heldclosed.test.sh"}
 {"area": "issues", "file": "conveyor/lib/issues.sh"}
 {"area": "issues", "file": "conveyor/lib/issueform.sh"}
+{"area": "issues", "file": "conveyor/lib/privmode.sh"}
 {"area": "issues", "file": "conveyor/pylib/foreman/plugin_issue.py"}
 {"area": "issues", "file": "conveyor/commands/plugin-issue.sh"}
 {"area": "issues", "file": "conveyor/pylib/fences.py"}

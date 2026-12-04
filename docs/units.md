@@ -541,7 +541,7 @@ The fetch is
   `lanes.research.worktree` (`conveyor.sh lane ... create` writes them; `~/` is the home folder). Of the Fast lane,
   with git: its branch, its commits ahead of the project's default branch, its tracked files changed. Its card is found as
   `conveyor.sh land-branch` names it: a branch named as a card id (`c<time>-<project>-<issue>`) lands as that issue,
-  and any other branch lands as issue 0 under its first commit's subject. When the pack's `privacy.mode` is public,
+  and any other branch lands as issue 0 under its first commit's subject. When the repository is public on GitHub,
   each part of that subject that the privacy check flags is replaced by a mark. A checkout the host file has no record of shows
   `not read: the host file has no record of this checkout`.
 

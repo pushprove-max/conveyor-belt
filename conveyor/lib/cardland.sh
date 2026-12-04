@@ -64,15 +64,15 @@ cardready() {
   # ones (R234), and so does a GO of the whole change, or of the fix alone (told the actions in force, rereview()), that
   # names none (its line's rollout is []); a NO-GO that names none keeps them. Then its Rollout trailers, each once and in the order named (ROLLOUTONCE). All go on its landed line (rollout) and, in that order, at the end of the commit message as
   # Rollout lines in place of its Rollout trailers, so the push carries each one. They are no findings: nothing here
-  # holds the card, but a check that cannot be made: with the pack's privacy.mode public, a terms file the host file names that cannot be read blocks it (privwords()). With the pack's privacy.mode public, the Rollout lines have each word the privacy check flags
+  # holds the card, but a check that cannot be made: in a public repository (privmode()), a terms file the host file names that cannot be read blocks it (privwords()). In a public repository, the Rollout lines have each word the privacy check flags
   # masked (privmask(), lib/issues.sh), as cardsubject() masks a body: they are reviewer text, and the push checks no
   # commit message. Bug: an address a review named in its ROLLOUT line was pushed in the commit message.
   rtr=$(rollouts <(printf '%s\n' "$cmsg") Rollout) && rrev=$(rollouts "$wt.review" ROLLOUT) \
     && ro=$(stdb ask card "$c" | jq -cs --argjson p "$pro" --argjson k "$rrev" --argjson t "$rtr" '[(($k | select(length > 0)) // ([.[] | select(.step == "review" and has("rollout")) | .rollout] | last) // $p)[], $t[]] | '"$ROLLOUTONCE") \
     && rmsg=$(jq -r '.[] | "Rollout: \(.action) | \(.fails) | \(.place)"' <<<"$ro") \
     || { block "$c" "$n" "$wt" "the engine could not read the rollout actions of the card, so nothing landed"; return; }
-  { [ -z "$rmsg" ] || { packget privacy.mode t && { [ "$t" != public ] || rmsg=$(privmask "$rmsg"); }; }; } \
-    || { block "$c" "$n" "$wt" "the engine could not read the pack's privacy mode, or make the privacy check of the card's rollout actions, so nothing landed"; return; }
+  { [ -z "$rmsg" ] || { t=$(privmode) && { [ "$t" != public ] || rmsg=$(privmask "$rmsg"); }; }; } \
+    || { block "$c" "$n" "$wt" "the engine could not make the privacy check of the card's rollout actions, so nothing landed"; return; }
   cmsg=$(grep -Ev "^Rollout: $ROLLOUT" <<<"$cmsg" || :); cmsg=$cmsg${cmsg:+${rmsg:+$'\n'}}$rmsg
   # A main-red fix card names its cases and main's commit, as its entry holds them now (a case added during its
   # build or a review too). A Tests page card of issue 0 (testcardissue(), lib/testaction.sh) keeps its subject

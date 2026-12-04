@@ -62,13 +62,13 @@ t_doctorsnap() {
 # A private repo needs no terms file; with no host file, that is named; with no pack, setup is the fix.
 t_doctorprivate() {
   local X out; doctordone
-  jq '.privacy.mode = "private"' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json"
+  echo PRIVATE > "$G/visibility"; find "$T/$CASE" -name privacy-visibility.json -delete # setup's public read is kept for an hour
   rm "$XDG_CONFIG_HOME/conveyor/host.json"; out=$(cd "$S" && bash "$X" doctor 2>&1)
   ! grep -q 'terms file' <<<"$out" && grep -q "^missing: the host file $XDG_CONFIG_HOME/conveyor/host.json; fix: run /conveyor-belt:setup" <<<"$out" || fail "doctor, private and no host file: $out"
 }
 t_doctorhostbad() {
   local X out; doctordone; uninstalled
-  jq '.privacy.mode = "private"' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json"
+  echo PRIVATE > "$G/visibility"; find "$T/$CASE" -name privacy-visibility.json -delete # setup's public read is kept for an hour
   echo '[' > "$XDG_CONFIG_HOME/conveyor/host.json"; out=$(cd "$S" && bash "$X" doctor 2>&1)
   grep -q '^missing: a readable host file .*; fix: make it a JSON object' <<<"$out" && grep -q '^missing: the install' <<<"$out" || fail "doctor stopped at, or passed, a host file that does not read: $out"
 }

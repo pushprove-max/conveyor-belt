@@ -1824,7 +1824,7 @@ order, and each next card builds on the last.
 At each push, Conveyor writes the pull request's body again. It lists every card in it, in the order they landed: the
 `Closes #N` line (`Refs #N` for a card that landed with Done-when items not met), the title, the card id, its
 Done-when check (how many items are met, and each `D<n>` line of the reply, met or not met), its fix rounds and the tests it ran (each file, with the cases it ran of a file it ran in part).
-When the pack's `privacy.mode` is `public`, a line of a card's report that the privacy check flags is left out of the
+When the repository is public on GitHub, a line of a card's report that the privacy check flags is left out of the
 pull request's body: it shows `(left out: the privacy check flags this line)`, and a title that the check flags shows
 `(no title)`. The card records keep the whole line, and the push does not stop.
 
@@ -2022,8 +2022,12 @@ looks for email addresses, home paths, access tokens and keys, and every word of
 file, when you have one. An address at `example.com`, `example.org` or `example.net` and a home path of the user `dev`
 are not hits: they are names kept for examples. `support@github.com`, the sign-off address that GitHub's bots
 write in a commit (`Signed-off-by: dependabot[bot] <support@github.com>`), is not a hit. Another user at `github.com`
-is still a hit. In `public` mode, the default, a hit posts nothing, and the state folder's `privacy` folder keeps the text. In
-`private` mode, a hit is only a warning and Conveyor posts the text. In `private` mode, `conveyor.sh release` does
+is still a hit. The repository's visibility on GitHub decides what a hit does: `public`, or `private` for a private or
+internal repository. The pack's `privacy.mode` is not read. Conveyor keeps the visibility in the state folder's `privacy-visibility.json` and reads GitHub again at most once
+an hour. When GitHub does not answer, the kept visibility stays in use. In a public repository, or when Conveyor has
+no visibility kept and GitHub does not answer, a hit posts nothing, and the state folder's `privacy` folder keeps the
+text. In a private repository, a hit is only a warning and Conveyor posts the text. In a private repository,
+`conveyor.sh release` does
 not check the tracked files or the commits, but a hit in the release notes still stops it. `gh-write <gh arguments>` runs a `gh` write
 through the same check. Before the privacy check, Conveyor refuses to file an issue whose body has no `## Done when`
 line at the start of a line with a `- <item>` bullet under it, or has a second such section. It posts nothing and

@@ -113,8 +113,8 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   `conveyor.sh shut <card id>` do. Retry starts the card again from its kept work. Close ends the card, and the action
   starts no card again.
 - **On landing**: its commit message has its title, the text it came from and its card id. It has no `Closes` line,
-  and a "Fixes #12" in the text goes in as "Fixes issue 12", so the push closes no issue. When the pack's
-  `privacy.mode` is public, each part of the message that the privacy check flags (a home path in test output, for
+  and a "Fixes #12" in the text goes in as "Fixes issue 12", so the push closes no issue. When the
+  repository is public on GitHub, each part of the message that the privacy check flags (a home path in test output, for
   example) goes in as a mark of what it is, such as `<home path>`. A whole private key, from its BEGIN line to its END
   line, goes in as one `<token>` mark. If the host file names a terms file that cannot be read, the check cannot be
   made, and the card is blocked. **Landed today** keeps the
@@ -769,7 +769,7 @@ reviews. If the loop ended at `repeat` or `max-reviews` and the landing gate the
 one fix session and one review, and that review is the last one. After a stop at `max-reviews`, the card has the
 maximum number of reviews plus 1.
 
-With `privacy.mode` public, a privacy hit in the card's own change never lands. With it private, a hit that the
+In a repository that is public on GitHub, a privacy hit in the card's own change never lands. In a private one, a hit that the
 review does not quote can land. If a finding of the last review is such a hit, the card gets
 another fix session and one more review. This repeats until a last review holds no such hit, and then the card lands
 as above. If the hit is still there after 3 of these fix sessions, the card does not land and does not go to Needs
@@ -987,7 +987,7 @@ card, and the judge does not read it. A later review that gives GO decides the r
 in force, and drops each one that it does not write again, for example one that a fix made obsolete. The card's commit
 message has each action in force as a `Rollout:` line, so the push carries it, and the Landed today panel shows it
 under the card. The reviewer's steps come first, then the builder's, each in
-the order it was written. When the pack's `privacy.mode` is public, each part of these lines that the privacy check
+the order it was written. When the repository is public on GitHub, each part of these lines that the privacy check
 flags goes in as a mark of what it is, such as `<home path>`. If the host file names a terms file that cannot be read,
 the check cannot be made. That blocks the card, not the action.
 
@@ -1105,7 +1105,7 @@ card's change. When the judge accepts a review finding whose own file and line a
 unlocked before the fix round, so the session can correct the test. A finding about other code that cites the test as
 proof, or an `UNPROVEN:` line, unlocks nothing.
 
-When the pack's `privacy.mode` is public, a follow-up's finding is filed with each part the privacy check flags
+When the repository is public on GitHub, a follow-up's finding is filed with each part the privacy check flags
 replaced by a mark such as `<home path>`, and the issue says the text was masked. A last finding that the privacy check
 flags in a line the card itself adds gets one more fix round instead of a follow-up.
 

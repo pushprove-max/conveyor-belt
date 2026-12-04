@@ -95,17 +95,17 @@ t_slicewithdrawlostretry() {
   [ "$RC" = 1 ] && st 'select(.card == "c8" and .step == "blocked") | .reason' | grep -qF 'this change builds their files too: #100101 (src/s1.sh, src/s2.sh)' \
     || fail "growcheck c8 7 under Off, after c7 was blocked with #100101 saved late and open: c8 not blocked naming #100101 (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
-# With the pack's privacy.mode public, slice 2 quotes a home path, so gh_write() refuses it before gh runs; no open issue
+# In a public repository, slice 2 quotes a home path, so gh_write() refuses it before gh runs; no open issue
 # shows it, and #100101 closes. Bug caught (review E1): a create that failed with no match in the open issues was taken
 # as maybe saved, so the exit was 2 and the card was blocked, though Conveyor knew nothing was sent (1: build it whole).
 t_slicewithdrawunsent() {
-  setup '[]'; touch "$STUB/list-filed"; tune '.privacy.mode = "public"'
+  setup '[]'; touch "$STUB/list-filed"; echo PUBLIC > "$STUB/visibility"
   local h=/hom"e"/x i='{"number":7,"title":"t","body":"Done when:\n- a\n- b","labels":[],"milestone":null}'
   local sl='[{"title":"s1","doneWhen":["a"],"covers":[1],"dependsOn":[]},{"title":"s2","doneWhen":["reads '"$h"'/notes"],"covers":[2],"dependsOn":[]}]'
   fx_in "splitfile c1-7 '$i' '$sl' 0"
   [ "$RC" = 1 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101]' ] \
     && [[ $(cat "$T/$CASE/run.out") == 'slice 2 was not filed: conveyor: privacy: nothing posted;'* ]] && ! grep -q 'may be open\|sent to GitHub' "$T/$CASE/run.out" \
-    || fail "splitfile c1-7 #7 '$sl', public privacy mode, slice 2 refused before gh ran and #100101 closed: the exit is not 1, #100101 not withdrawn, or the reason says slice 2 may be open (exit $RC, closed $(cat "$STUB/closed" 2>/dev/null), filed $(jq -sc 'map(.number)' "$STUB/filed" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
+    || fail "splitfile c1-7 #7 '$sl', a public repository, slice 2 refused before gh ran and #100101 closed: the exit is not 1, #100101 not withdrawn, or the reason says slice 2 may be open (exit $RC, closed $(cat "$STUB/closed" 2>/dev/null), filed $(jq -sc 'map(.number)' "$STUB/filed" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
 }
 # splitfile() files three slices #100101 to #100103, then splitplace() fails; the closes of #100101 and #100103 fail
 # while #100102 closes. Bug caught (review E2): a reason that names only the last failed close, names the closed

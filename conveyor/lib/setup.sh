@@ -1828,9 +1828,9 @@ doctor() {
       (.test.rules.list | arrays | .[] | objects | select(.measure == "budget") | "the test rule \(.name // "")")] | join(", ")' "$PACK" 2>/dev/null) || t=''
   [ -z "$t" ] || echo "note: no test file has a CPU budget, so the pack's budget settings are ignored: $t; take them out of $PACK"
   narrowwarn
-  if packget privacy.mode e && [ "$e" = public ]; then
+  if packok && [ "$(privmode)" = public ]; then
     if t=$(termsfile); then ok "the terms file $t"
-    elif termsnamed; then no "a readable terms file (the host file $HOST names one, or does not read, and the pack's privacy.mode is public)" "make the file it names readable, or take \"terms\" out of $HOST"
+    elif termsnamed; then no "a readable terms file (the host file $HOST names one, or does not read, and the repository is public on GitHub)" "make the file it names readable, or take \"terms\" out of $HOST"
     else ok "no terms file (it is optional): the privacy check runs with no word list"; fi
   fi
   ! type -P jq >/dev/null || doctordeps || bad=1

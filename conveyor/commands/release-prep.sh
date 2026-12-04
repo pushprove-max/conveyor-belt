@@ -28,7 +28,7 @@
 # - there are release notes (relnonotes(), lib/relskip.sh): those saved in <state>/release/<version>.md, else (none saved) docs/releases/<version>.md on that commit; not empty, and they pass the notes style check (tools/notes-check.sh);
 # - the privacy check (privacy/check.sh, with the host file's terms file, as gh_write() runs it) finds nothing in the
 #   tracked files, nor in the changes since the newest tag: each commit's message and added lines, so a hit a later
-#   commit removed is still one (a sign-off or co-author trailer's email that is the commit's own is not: relmessage), nor in notes saved in the state folder. With the pack's privacy.mode private, not in the tracked files or commits, which are not published, but still in the release notes.
+#   commit removed is still one (a sign-off or co-author trailer's email that is the commit's own is not: relmessage), nor in notes saved in the state folder. In a private repository (privmode()), not in the tracked files or commits, which are not published, but still in the release notes.
 #   With --allow-commit <sha> (any number) --by <who>, the owner's choice: a hit in a named commit already on the
 #   remote's default branch is passed over (printed before the release; the record's allowed is {by, commits}); a
 #   named commit not on it is refused;
@@ -629,9 +629,9 @@ release() { # <version>
     elif ! git merge-base --is-ancestor "$f" "$at"; then why+=("--allow-commit $a: ${f:0:12} is not on ${at#refs/remotes/}, so its hits are not passed over")
     else allow+=("$f"); fi
   done
-  terms=$(termsfile); packget privacy.mode pmode || why+=("the pack's privacy.mode cannot be read, so the privacy check cannot be made") # private: the tracked files and commits are not published, so they are not checked; the notes (the GitHub release's body) still are
+  terms=$(termsfile); pmode=$(privmode) # private (the repository's visibility on GitHub, privmode()): the tracked files and commits are not published, so they are not checked; the notes (the GitHub release's body) still are
   if [ -z "$terms" ] && termsnamed; then why+=("the host file's terms file cannot be read, so the privacy check cannot be made")
-  # The notes, which the GitHub release publishes: with privacy.mode private the one text checked; notes saved in the state folder are no tracked file, so in either mode.
+  # The notes, which the GitHub release publishes: in a private repository the one text checked; notes saved in the state folder are no tracked file, so in either mode.
   elif [ -n "$nt" ] && { [ "$pmode" = private ] || [ -n "$saved" ]; } && ! out=$(printf '%s\n' "$nt" | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - 2>&1); then
     why+=("the privacy check finds something in the release notes, $src, which the GitHub release publishes: $(head -n 5 <<<"$out" | paste -sd ';' -)")
   fi

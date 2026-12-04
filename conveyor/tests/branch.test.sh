@@ -395,7 +395,7 @@ t_branchslice() {
     || fail "a second land-branch $a, after slice $a landed as $c, was not refused, or took the slice (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$(nicards)")"
 }
 
-# Bug it catches: with privacy.mode public, a branch landed as a slice of no GitHub issue took its commit message from
+# Bug it catches: in a public repository, a branch landed as a slice of no GitHub issue took its commit message from
 # the slice's title (card() put it in place of cardsubject()'s masked message), so a private term in the title landed
 # and the push sent it with no privacy check. cardsubject() now makes the branch's message and masks it.
 # The case lands, through land-branch and the real card(), the branch of a registered slice (an entry splitcards()
@@ -405,17 +405,17 @@ t_branchslice() {
 t_branchprivmsg() {
   H=/home; export XDG_CONFIG_HOME=$T/$CASE/config # the home path is put together here, so this file holds none itself
   branchsetup; mkdir -p "$XDG_CONFIG_HOME/conveyor"; echo 'case:Zed' > "$STUB/terms"
-  jq -n --arg t "$STUB/terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json"; tune '.privacy.mode = "public"'
+  jq -n --arg t "$STUB/terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json"; echo PUBLIC > "$STUB/visibility"
   fx_in 'splitcards c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$(jq -cn --arg t "Slice for Zed in '"$H"'/x" "[{title: \$t, doneWhen: [\"a\"], covers: [1], dependsOn: []}]")" 1'
   local out a c; a=$(jq -r '.cards[0].id' "$(nicards)")
   [ "$RC" = 0 ] && [ -n "$a" ] && [ "$a" != null ] || fail "splitcards could not register the slice (exit $RC): $(cat "$T/$CASE/run.out")"
   lane "$a" b.txt bee 'fix(tooling): the slice'; echo "$GO" > "$STUB/review.1"
-  out=$(loop land-branch "$a") || fail "land-branch $a (a registered slice) with privacy.mode public did not land: $out"
+  out=$(loop land-branch "$a") || fail "land-branch $a (a registered slice) in a public repository did not land: $out"
   c=$(newest)
   [ "$(jq -c --arg a "$a" '.cards[] | select(.id == $a) | .card' "$(nicards)")" = "\"$c\"" ] \
     || fail "land-branch $a did not land as the registered slice $a (its entry's card is not the new card $c): $(cat "$(nicards)")"
   [ "$(git -C "$R" log -1 --format=%B main)" = "Slice for <private term> in <home path>"$'\n\n'"Conveyor card $c, branch $a" ] \
-    || fail "land-branch $a (slice title 'Slice for Zed in <home>/x') with privacy.mode public landed a commit message that is not the masked one: $(git -C "$R" log -1 --format=%B main)"
+    || fail "land-branch $a (slice title 'Slice for Zed in <home>/x') in a public repository landed a commit message that is not the masked one: $(git -C "$R" log -1 --format=%B main)"
 }
 
 # Push off: slice cOff landed a commit of the branch side, which main does not hold (as after the pack's defaultBranch

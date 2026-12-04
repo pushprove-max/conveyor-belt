@@ -223,7 +223,7 @@ healsbatchone() { # <said>
     if [ "$noissue" = 1 ]; then
       num=$(tcput "" "$title" "$body" "$held" "$kind: ${a:-no area}" "$(jq -cn '$ARGS.positional' --args ${t:+"$t"} ${prio:+"$prio"} ${la:+"$la"})") || exit 1
     else
-      pm=''; packget privacy.mode pm || { echo "conveyor: the pack's privacy mode could not be read; nothing filed" >&2; exit 1; }
+      pm=$(privmode)
       [ "$pm" != public ] || body=$(privmask "$body") || { echo "conveyor: the privacy check could not be made; nothing filed" >&2; exit 1; }
       out=$(gh_write issue create --title "$title" ${t:+--label "$t"} ${prio:+--label "$prio"} ${la:+--label "$la"} ${held:+--label "$BUILT"} --body "$body" 2>&1) \
         && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] || { echo "conveyor: the $kind card was not filed: ${out:0:400}" >&2; exit 1; }
@@ -300,7 +300,7 @@ healsharm() { # <id>...
     healslocks || exit 1
     miss=$(healsmissing "$@") || { echo "conveyor: the self-heals list could not be read; nothing filed" >&2; exit 1; }
     [ -z "$miss" ] || { echo "conveyor: the self-heals list has no open entry $miss; nothing filed" >&2; exit 2; }
-    pm=''; [ "$noissue" = 1 ] || packget privacy.mode pm || { echo "conveyor: the pack's privacy mode could not be read; nothing filed" >&2; exit 1; }
+    pm=''; [ "$noissue" = 1 ] || pm=$(privmode)
     pipe=''; packget pipelineFiles pipe || { echo "conveyor: the pack's pipeline files could not be read; nothing filed" >&2; exit 1; }
     for id; do
       e=$(jq -cn --arg id "$id" 'first(inputs | select(type == "object" and .id == $id))' "$SELFHEALS") && f=$(jq -r .finding <<<"$e") && f=${harmcap:-$f} && g=$f \
