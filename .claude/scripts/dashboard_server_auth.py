@@ -544,3 +544,25 @@ def start_session(name, epoch, trust, label, now, coded, kept=None):
         del SESSIONS[k]
     SESSIONS[sha(session)] = {'exp': now + SESSION_TTL, 'epoch': epoch, 'device': device, 'user': name}
     return cookies + [cookie('pp_session', session, SESSION_TTL)]
+
+
+def end_session(jar):
+    """POST /logout: ends the session of jar's pp_session cookie and drops the trusted device that its pp_device
+    cookie, or that session, logged in by, so no copy of either cookie logs in again. The device is found by its
+    cookie's hash, as authed() finds it, so a logout after a server restart, with no session in memory, drops it too.
+    Other sessions and devices of the user stay. A session drops its device only while it could still log in (unexpired,
+    under its user's current epoch, as authed() checks it), so a session cookie that a password change or a reset
+    ended cannot remove a device. Returns the (user, device id) pairs dropped."""
+    s = globals()['SESSIONS'].pop(sha(jar['pp_session']), None) if 'pp_session' in jar else None  # the base part's
+    h = sha(jar['pp_device']) if 'pp_device' in jar else None
+    now = globals()['time'].time()  # the server's import, as this part runs in its namespace
+
+    def drop(store):
+        u = users_of(store).get(s['user']) if s and s['device'] else None
+        ended = (s['user'], s['device']) if u is not None and now < s['exp'] and s['epoch'] == u.get('epoch') else None
+        gone = [(name, i) for name, v in users_of(store).items() for i, d in devices_of(v).items()
+                if (h is not None and isinstance(d, dict) and d.get('sha') == h) or (name, i) == ended]
+        for name, i in gone:
+            del store['users'][name]['devices'][i]
+        return gone
+    return change_store(drop) if h is not None or (s and s['device']) else []
