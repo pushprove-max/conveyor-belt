@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Needs you: the project's own screenshots of a visible change, beside its Approve (#308). Shared setup:
-// dashboard-view.helpers.mjs.
+// dashboard-view.helpers.mjs, and dashboard-view.ct2-helpers.mjs for v2.html's page, where Compare opens a modal.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, next, full, cases } from './dashboard-view.helpers.mjs';
+import { boot, panel, deliver, next, full, cases, read } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const A = 'a'.repeat(40), B = 'b'.repeat(40), PNG = `${'c'.repeat(40)}.png`;
@@ -46,4 +47,81 @@ test('Needs you: a screenshot with a Before one shows both, the Before first, an
   ], 'the Before image of the base commit, then the After one, in one item');
   const code = row(w).querySelector('.yes-shots p.row-meta code');
   assert.equal(code && code.textContent, B.slice(0, 12), 'the base commit the Before images show, as a code span');
+});
+
+// The waiting card's data with two name pairs from the project's run: pay (two images, C-sorted, After first) and
+// nav (one image as both sides).
+function pairs() {
+  const d = data(A), SAME = `${'e'.repeat(40)}.png`;
+  d.panels.needs.data.cards.waiting[0].shots.shots = [{ file: PNG, caption: 'pay.after.png' }, { file: SAME, caption: 'pay.before.png' },
+    { file: SAME, caption: 'nav.after.png' }, { file: SAME, caption: 'nav.before.png' }];
+  return d;
+}
+const button = (el, text) => [...el.querySelectorAll('button')].find((b) => b.textContent === text);
+
+// Bugs: a <name>.before/.after pair from the project's run showed as two unrelated screenshots, the After first (C
+// sort), with no name; a pair of one image did not say "No visible change"; the comparison opened in the row, not in
+// the mockup's wide Compare dialog; the curtain had no name a screen reader reads, no Before and After labels, or its
+// slider moved the line but left the After image cut where it was.
+test('Needs you v2: a name pair shows its name, Before then After, and Compare opens the Curtain slider dialog', () => {
+  const w = v2({ tab: 'overview' });
+  deliver(w, pairs());
+  const items = [...w.document.querySelectorAll('li[data-key="waiting:c1-12"] .yes-shots li.shot-pair')];
+  assert.equal(items.length, 2, 'two pairs, not four screenshots');
+  assert.deepEqual([...items[0].querySelectorAll('.shot-head > :not(button)')].map((x) => x.textContent), ['pay.png', 'Before / After']);
+  assert.deepEqual([...items[0].querySelectorAll('img')].map((i) => i.alt), ['Before: pay.before.png', 'After: pay.after.png']);
+  assert.deepEqual(items.map((li) => li.querySelector('.chip-warn')?.textContent ?? null), [null, 'No visible change']);
+  assert.equal(items[0].querySelector('input'), null, 'no slider in the row');
+  const open = button(items[0], 'Compare');
+  open.focus(); open.click();
+  const dlg = $(w, '#overlay-bg #shot-compare');
+  assert.ok(dlg && !dlg.hidden && !$(w, '#overlay-bg').hidden, 'the Compare dialog is open in the overlay slot');
+  assert.deepEqual([dlg.getAttribute('role'), dlg.getAttribute('aria-modal'), dlg.getAttribute('aria-label'), dlg.classList.contains('wide')], ['dialog', 'true', 'Before / After: pay.png', true]);
+  assert.equal(dlg.querySelector('.chip-info').textContent, 'Auto-paired (suffix (.before / .after))');
+  button(dlg, 'Curtain slider').click();
+  assert.ok(dlg.querySelector('.shot-split').hidden && !dlg.querySelector('.shot-curtain').hidden, 'the curtain view in place of the side by side one');
+  assert.deepEqual([...dlg.querySelectorAll('.shot-stage .chip')].map((x) => x.textContent), ['After', 'Before'], 'the curtain names its sides');
+  const range = dlg.querySelector('input[type="range"]');
+  assert.equal(range.getAttribute('aria-label'), 'Curtain slider', 'the slider has its name');
+  // The cuts of [Before, After]: each image shows on its own side of the slider only, so a Before image taller than
+  // the After one does not show below it at 100%.
+  const cuts = () => [...dlg.querySelectorAll('.shot-clip')].map((x) => x.style.clipPath);
+  const move = (v) => { range.value = v; range.dispatchEvent(new w.Event('input')); };
+  move('30');
+  assert.deepEqual(cuts(), ['inset(0px 0px 0px 30%)', 'inset(0px 70% 0px 0px)'], 'the After image on the left 30%, the Before one on the rest');
+  assert.deepEqual([dlg.querySelector('.shot-line').style.left, dlg.querySelector('.shot-pct').textContent], ['30%', 'After (30%)']);
+  move('100');
+  assert.deepEqual(cuts(), ['inset(0px 0px 0px 100%)', 'inset(0px 0% 0px 0px)'], 'at After 100%, no part of the Before image shows');
+  button(dlg, 'Done').click();
+  assert.ok(dlg.hidden && w.document.activeElement === open, 'Done closes it and gives the focus back to Compare');
+});
+// Bugs: a click on a pair's image opened the raw image in a new tab, not Compare (the mockup sends it to Compare); an
+// open Compare kept showing screenshots that a refresh had found stale and taken off the row.
+test('Needs you v2: a pair image opens Compare, and a refresh that drops the screenshots closes it', async () => {
+  const w = v2({ tab: 'overview' });
+  deliver(w, pairs());
+  const thumb = w.document.querySelectorAll('li[data-key="waiting:c1-12"] li.shot-pair .shot-thumb')[1];
+  assert.equal(thumb.closest('a'), null, 'not a link to the image');
+  thumb.click();
+  assert.ok(!$(w, '#shot-compare').hidden, 'the After image opens Compare');
+  next(w, data(B));
+  await Promise.resolve();
+  assert.equal($(w, '#shot-compare'), null, 'the dialog of stale screenshots is gone');
+  assert.ok($(w, '#overlay-bg').hidden, 'and the overlay slot is free');
+});
+// Bug: on a page with no overlay slot (index.html), Compare opened a view that said it was modal but let the focus
+// leave it. There, a pair has no Compare and each image stays a link to the image.
+test('Needs you: with no overlay slot, a pair has no Compare and its images are links', () => {
+  const w = boot();
+  deliver(w, pairs());
+  const item = row(w).querySelector('li.shot-pair');
+  assert.equal(button(item, 'Compare'), undefined);
+  assert.equal(item.querySelectorAll('a[href^="shot?"] > img').length, 2);
+});
+// Bug: the curtain's stage took its height from the Before image, so a taller After image was cut off at the bottom.
+// A stylesheet rule: jsdom has no layout, so the test reads the rule that puts both images in one grid cell.
+test('Needs you: the curtain stage stacks both images in one grid cell', () => {
+  const css = read('app.css');
+  assert.match(css, /^\.shot-stage \{[^}]*display: grid;/m);
+  assert.match(css, /^\.shot-stage > \.shot-clip \{ grid-area: 1 \/ 1; \}/m);
 });

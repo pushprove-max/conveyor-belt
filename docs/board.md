@@ -622,7 +622,15 @@ feed, and when a new version waits for a reload.
   Board shows only the screenshots made from the change that you approve. A screenshot made before a later change to
   the card does not show. When the pack also takes Before screenshots, each Before image shows on the left of its
   After image. A line above them gives the base commit that the Before images show. This commit can be older than
-  main is now. A Before image with no base commit does not show. The images stay on the machines of the Board and Conveyor. Conveyor does not take
+  main is now. A Before image with no base commit does not show. Your project's run can also make its own Before
+  and After pairs: name the files `<name>.before.<ext>` and `<name>.after.<ext>`, or put them in the folders
+  `before/` and `after/` with the same name. The Board shows each pair as one item with its name, Before first.
+  When the two images are the same, the item shows "No visible change". On the
+  [Control Tower v2 page](#control-tower-v2-preview), click **Compare** or one of the two images to open the pair in
+  a large view. In it, click **Curtain slider** to show the After image over the Before image, and move the slider to
+  change how much of each shows. Click **Side by side** to go back, and **Done** to close the view. The view closes
+  when the Board no longer shows the pair. On the other Board, each image opens alone in a new tab. A file that has
+  no pair shows alone. The images stay on the machines of the Board and Conveyor. Conveyor does not take
   screenshots of the change, so a project without them shows none.
 - **Queue and Close.** Each entry under "Pipeline changes held for you" has a **Queue** button, which releases
   the issue (`conveyor.sh control release`), and a **Close** button.

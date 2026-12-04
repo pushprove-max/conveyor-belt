@@ -496,6 +496,27 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .yes-shots .shot { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .yes-shots img { display: block; max-width: 240px; max-height: 180px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .yes-shots figcaption { max-width: 240px; color: var(--muted); font-family: var(--mono); overflow-wrap: anywhere; }
+.yes-shots .shot-pair { flex-direction: column; padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.shot-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.shot-name { font-family: var(--mono); overflow-wrap: anywhere; }
+.yes-shots .shot-side { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+/* The Compare dialog (parts/needs-shots.js): a .modal-card of ct-shell.css, on v2.html. */
+.shot-compare { display: flex; flex-direction: column; gap: var(--sp-2); }
+.shot-compare img { display: block; max-width: 100%; max-height: 70vh; border: 0; }
+.shot-compare .sheet-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.shot-files { font-family: var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.shot-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--sp-3); }
+.shot-card { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+/* One grid cell holds both images, so the taller image sets the height and no part of the After image is cut off. */
+.shot-stage { position: relative; display: grid; width: max-content; max-width: 100%; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.shot-stage > .shot-clip { grid-area: 1 / 1; }
+.shot-thumb { display: block; padding: 0; border: 0; background: none; cursor: pointer; }
+.shot-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--info); pointer-events: none; }
+.shot-tag-after, .shot-tag-before { position: absolute; top: var(--sp-2); pointer-events: none; }
+.shot-tag-after { left: var(--sp-2); }
+.shot-tag-before { right: var(--sp-2); }
+.shot-range { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); font-family: var(--mono); }
+.shot-range input { flex: 1; }
 /* The output a blocked card failed on, under its sentence: closed until asked for, its failures first. */
 .output { margin-top: var(--sp-1); font-size: var(--fs-sm); }
 .output > summary { cursor: pointer; color: var(--muted); }
