@@ -37,6 +37,17 @@ const go = async (w, id) => { $(w, `#acc-tab-${id}`).click(); await turn(); };
 const card = (w, name) => $(w, `#account-body [data-user="${name}"]`);
 const labels = (el) => Array.from(el.querySelectorAll('button'), (b) => b.textContent);
 const named = (el, text) => Array.from(el.querySelectorAll('button')).find((b) => b.textContent === text);
+// The next GET of path waits: it is asked of the server (w.me or w.users read) only when the returned function runs.
+function hold(w, path) {
+  const f = w.fetch;
+  let go = null;
+  w.fetch = (url, opt) => {
+    if (url !== path || opt) return f(url, opt);
+    w.fetch = f;
+    return new Promise((ok) => { go = () => ok(f(url)); });
+  };
+  return () => go();
+}
 
 // Bugs it catches: the last admin offered Make member or Remove (either leaves the Board with no admin), a guard that
 // counts admins as "1 or fewer" of the whole list rather than the admins, and your own row's Make member and Remove
@@ -62,9 +73,9 @@ test('Users: the last admin has no Make member and no Remove; your own row has t
 // Bugs it catches: a Reset password or a device's Revoke that acts on one slip of the mouse (it ends the user's
 // sessions or device, and cannot be undone); a reset whose setup link (its only copy) is not shown under its user; a
 // device line that drops its hex id or This device (the server marks it only on the signed-in user's own device), and
-// a user waiting for the link with no chip that says so. Add user's notice: a new link drawn only in the user's row,
-// which can be below the fold. A used link: a link still offered (under Add user or the user's row) after its user set
-// a password with it, which /setup then refuses.
+// a user waiting for the link with no chip that says so. The notice under Add user: a reset's new link drawn only in
+// the user's row, which can be below the fold. A used link: a link still offered (under Add user or the user's row)
+// after its user set a password with it, which /setup then refuses.
 test('Users: Reset password and a device Revoke act on a second click; the link, hex id, This device and Waiting show', async () => {
   const dev = { id: 'ab12cd34', label: 'Chrome on Mac', created: '2026-11-02T10:00:00Z', used: null, current: false };
   const mine = { id: 'ff00ee11', label: 'device', created: '2026-11-02T10:00:00Z', used: null, current: true };
@@ -79,7 +90,8 @@ test('Users: Reset password and a device Revoke act on a second click; the link,
   reset.click();
   assert.deepEqual(w.sent, [], 'the first click sends nothing');
   assert.equal(reset.textContent, 'Click again: reset the password of ann; their sessions end');
-  w.answer = () => json({ link: '/setup#tok1' });
+  w.answer = () => json({ link: '/setup#tok1', expires: 1001 });
+  w.users = { ...list, users: [list.users[0], { ...list.users[1], setupExpires: 1001 }] };
   reset.click();
   await turn();
   assert.deepEqual(w.sent, [['users', { action: 'reset', user: 'ann' }]]);
@@ -98,12 +110,32 @@ test('Users: Reset password and a device Revoke act on a second click; the link,
   assert.deepEqual([card(w, 'ann').querySelector('.acc-link'), $(w, '#account-body .acc-fresh')], [null, null], 'the used link is offered no more');
 });
 
-// Bug it catches: a read of the account that gives another user (a log out and a login as them in another tab) and
-// still shows the last user's recovery codes or the setup links that user was given.
-test('a read that gives another user drops the setup under way and the setup links', async () => {
-  const list = { me: 'max', users: [user('max', 'admin'), user('ann', 'member', { password: false })], noLoginHere: true };
+// Bug it catches: a used setup link offered again when, with no read of /users between, its user set a password with
+// it and another admin reset that password: the user waits for a link again, so "no password" cannot tell this link
+// from the new one, and /setup refuses this one.
+test('Users: a link set and reset again unseen is offered no more: the server lists another live link', async () => {
+  const list = { me: 'max', users: [user('max', 'admin'), user('ann', 'member', { password: false, setupExpires: 1001 })], noLoginHere: true };
   const w = await page(ME, list);
-  w.answer = (url, b) => json(b.action === 'mfa-setup' ? { secret: 'JBSWY3DPEHPK3PXP' } : b.action === 'mfa-on' ? { recovery: ['1111-2222-3333-4444'] } : { link: '/setup#tok2' });
+  await go(w, 'users');
+  w.answer = () => json({ link: '/setup#tok1', expires: 1001 });
+  named(card(w, 'ann'), 'Reset password').click(); named(card(w, 'ann'), 'Click again: reset the password of ann; their sessions end').click();
+  await turn();
+  assert.ok(card(w, 'ann').querySelector('.acc-link'), 'the link, while it is the live one');
+  w.users = { ...list, users: [list.users[0], user('ann', 'member', { password: false, setupExpires: 2002 })] };
+  await w.CT_ACCOUNT.open();
+  await go(w, 'users');
+  assert.match(card(w, 'ann').textContent, /Waiting for its setup link/);
+  assert.deepEqual([card(w, 'ann').querySelector('.acc-link'), $(w, '#account-body .acc-fresh')], [null, null], 'neither under ann nor under Add user');
+});
+
+// Bugs it catches: a read of the account that gives another user (a log out and a login as them in another tab) and
+// still shows the last user's recovery codes or the setup links that user was given, and a dialog that draws the last
+// user's recovery codes when it opens, before /me says who is logged in now, or when a read of max's account started
+// before the dialog was closed answers after ann has opened it.
+test('a read that gives another user drops the setup under way and the setup links', async () => {
+  const list = { me: 'max', users: [user('max', 'admin'), user('ann', 'member', { password: false, setupExpires: 1002 })], noLoginHere: true };
+  const w = await page(ME, list);
+  w.answer = (url, b) => json(b.action === 'mfa-setup' ? { secret: 'JBSWY3DPEHPK3PXP' } : b.action === 'mfa-on' ? { recovery: ['1111-2222-3333-4444'] } : { link: '/setup#tok2', expires: 1002 });
   w.me = { ...ME, mfa: true };
   named($(w, '#account-body'), 'Set up authenticator').click();
   await turn();
@@ -115,8 +147,20 @@ test('a read that gives another user drops the setup under way and the setup lin
   named(card(w, 'ann'), 'Reset password').click(); named(card(w, 'ann'), 'Click again: reset the password of ann; their sessions end').click();
   await turn();
   assert.ok(card(w, 'ann').querySelector('.acc-link'), 'the link max was given');
+  // max's dialog opens again and its /users answer is late; max logs out, ann logs in and opens the dialog, and max's
+  // late answer comes before ann's /me.
+  const late = hold(w, 'users');
+  w.CT_ACCOUNT.open();
+  await turn();
   w.me = { ...ME, user: 'ann', role: 'member' };
-  await w.CT_ACCOUNT.open();
+  const annMe = hold(w, 'me');
+  const opening = w.CT_ACCOUNT.open();
+  assert.match($(w, '#account-body').textContent, /^Reading the account…$/, 'nothing of max\'s account before /me answers');
+  late();
+  await turn();
+  assert.match($(w, '#account-body').textContent, /^Reading the account…$/, 'max\'s late read does not draw his account for ann');
+  annMe();
+  await opening;
   assert.equal($(w, '#account-body .acc-codes'), null, 'ann is not shown max\'s recovery codes');
   w.me = ME;
   await w.CT_ACCOUNT.open();
@@ -179,9 +223,10 @@ test('the authenticator setup under way stays as it is over each read of the acc
 });
 
 // Bugs it catches: no Re-enroll authenticator while the codes are on (the mockup's action, so a lost phone needs a
-// turn off and a new setup by hand), one that acts on one click, one that asks for a setup the server refuses while
-// the codes are on, and the password notes promising a new login where a trusted device stays logged in.
-test('Your account: Re-enroll authenticator turns the codes off on a second click, then starts a new setup', async () => {
+// turn off and a new setup by hand), one that acts on one click, and one that turns the codes off before the new
+// setup is verified, so its Cancel leaves the account with no codes (the old authenticator and recovery codes stop).
+// Also the password notes promising a new login where a trusted device stays logged in.
+test('Your account: Re-enroll authenticator starts a new setup on a second click, and its Cancel leaves the codes on', async () => {
   const w = await page({ ...ME, mfa: true }, { me: 'max', users: [user('max', 'admin')], noLoginHere: true });
   assert.match($(w, '#account-body .acc-notes').textContent, /A new password ends your sessions\. A trusted device stays logged in: revoke it/);
   w.answer = (url, b) => {
@@ -194,9 +239,12 @@ test('Your account: Re-enroll authenticator turns the codes off on a second clic
   assert.deepEqual(w.sent, [], 'the first click sends nothing');
   again.click();
   await turn(); await turn();
-  assert.deepEqual(w.sent, [['me', { action: 'mfa-off' }], ['me', { action: 'mfa-setup' }]], 'off first: the server starts no setup while they are on');
+  assert.deepEqual(w.sent, [['me', { action: 'mfa-setup' }]], 'a new setup alone: the codes in use stay until it is verified');
   assert.match($(w, '#account-body .acc-wiz').textContent, /JBSW Y3DP EHPK 3PXP/);
-  assert.match($(w, '#account-body .acc-facts').textContent, /MFAOff/, 'drawn from the read after the codes went off');
+  named($(w, '#account-body .acc-wiz'), 'Cancel').click();
+  await w.CT_ACCOUNT.open();
+  assert.deepEqual([w.sent.length, $(w, '#account-body .acc-wiz')], [1, null], 'Cancel sends nothing and ends the setup');
+  assert.match($(w, '#account-body .acc-facts').textContent, /MFAAuthenticator on/, 'the codes are still on');
 });
 
 // Bugs it catches: one slip of the switch that turns No login on this device off (it can lock the owner out of the
@@ -220,9 +268,10 @@ test('No login on this device: the first click snaps the switch back on with a w
   assert.deepEqual([$(w, '#acc-nologin').checked, $(w, '#account-body [role="alert"]')], [false, null], 'drawn again from the server: off');
 });
 
-// Bug it catches: Add user sending a name the server's user rule refuses (a space, a 41st character), so the admin
-// reads a server error, or a name the rule takes refused here.
-test('Add user: a name of 1 to 40 letters, digits, ., _ or - is sent; any other is not', async () => {
+// Bugs it catches: Add user sending a name the server's user rule refuses (a space, a 41st character), so the admin
+// reads a server error, or a name the rule takes refused here; and a new user's setup link (its only copy) not shown
+// under Add user, where the admin just pressed, but only in the user's row, which can be below the fold.
+test('Add user: a name of 1 to 40 letters, digits, ., _ or - is sent, and its setup link shows under Add user', async () => {
   const w = await page(ME, { me: 'max', users: [user('max', 'admin')], noLoginHere: true });
   await go(w, 'users');
   const name = $(w, '#acc-new-user');
@@ -232,8 +281,11 @@ test('Add user: a name of 1 to 40 letters, digits, ., _ or - is sent; any other 
   await add('a'.repeat(41));
   assert.deepEqual(w.sent, [], 'neither is sent');
   assert.match($(w, '#toast-stack').textContent, /A user name has 1 to 40 characters/);
+  w.answer = () => json({ link: '/setup#tok3', expires: 1003 });
+  w.users = { me: 'max', users: [user('max', 'admin'), user('ann.b_c-1', 'member', { password: false, setupExpires: 1003 })], noLoginHere: true };
   await add('ann.b_c-1');
   assert.deepEqual(w.sent, [['users', { action: 'add', user: 'ann.b_c-1', role: 'member' }]]);
+  assert.match($(w, '#account-body .acc-fresh').textContent, /^24-hour one-time setup link for ann\.b_c-1https:\/\/dash\.test\/setup#tok3CopyDismiss$/);
 });
 
 // Bug it catches: Log out that only leaves the page, so the browser's login stays good on the server.

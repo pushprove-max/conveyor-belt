@@ -73,7 +73,8 @@ three are served without a login, as the page is. MFA is each user's choice, nev
 pyotp's and the enrolment QR segno's, from the Board's own virtualenv (requirements.txt). A user turns it on from
 their account (`/me` mfa-setup, the QR at `GET /me/qr`, then mfa-on with one valid code), and gets 10 one-time
 recovery codes, shown once; only their sha256 is kept. Their secret is kept encrypted (Fernet) with the key file
-dashboard-mfa.key beside the store, mode 0600, and is never logged, nor shown once MFA is on. A login with MFA on is
+dashboard-mfa.key beside the store, mode 0600, and is never logged, nor shown once MFA is on: a re-enroll (mfa-setup with MFA on) gives a new secret, and the one in
+use, with its recovery codes, works until mfa-on verifies the new one. A login with MFA on is
 the password, then the code (POST /login {code}, within MFA_TTL): the code of this step or the one either side,
 never one already taken (each step is used once), or a recovery code, once. A wrong code counts toward the lockout as
 a wrong password does. A trusted device skips both steps until it expires. Each device keeps when it was last used

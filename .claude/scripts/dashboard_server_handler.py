@@ -251,8 +251,9 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         """GET /me: the logged-in user's own record. GET /users: every user's (admin only, 403 for a member). Never a
         hash, a salt, a device's token hash or a setup token. LOCAL's own record is its name and role alone, with
         local: true (it has no password, MFA or devices); /users carries the "No login on this device" setting. The
-        device this request logged in by (authed()'s login_device) has current: true."""
+        device this request logged in by (authed()'s login_device) has current: true. setupExpires: setup_expires()."""
         store = read_store()
+        live = globals()['setup_expires'](store)  # (from the auth part, run in this namespace)
         user = self.authed(store)
         if not user:
             return self.reply(401, 'log in to see users')
@@ -263,7 +264,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
 
         def shown(name, u):
             return {'user': name, 'role': u.get('role'), 'created': u.get('created'), 'lastLogin': u.get('lastLogin'),
-                    'mfa': bool(u.get('mfa')), 'password': bool(u.get('hash')),
+                    'mfa': bool(u.get('mfa')), 'password': bool(u.get('hash')), 'setupExpires': live.get(name),
                     'devices': sorted(({'id': i, 'label': d.get('label'), 'created': d.get('created'), 'used': d.get('used'),
                                         'current': name == user and i == here}
                                        for i, d in devices_of(u).items() if isinstance(d, dict)), key=lambda d: str(d['created']))}
@@ -339,7 +340,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             if action == 'mfa-on':
                 return {'recovery': mfa_on(users[user], body['code'], time.time())}
             token = user_action(store, action, name, role, device)
-            return {'link': '/setup#' + token} if token else {'done': action}
+            return {'link': '/setup#' + token, 'expires': globals()['setup_expires'](store)[name]} if token else {'done': action}
         try:
             shown = change_store(act)
         except Refused as e:

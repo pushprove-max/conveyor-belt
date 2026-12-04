@@ -207,9 +207,8 @@ def mfa_passes(u, code, now):
 
 def mfa_setup(u, name):
     """A new secret for u, kept (encrypted) as pending until mfa_on; it replaces any earlier pending one. Returns it, the
-    one time it is shown."""
-    if u.get('mfa'):
-        raise Refused('authenticator codes are already on: turn them off first')
+    one time it is shown. With the codes on (a re-enroll), the secret and recovery codes in use stay until mfa_on, so a
+    setup that is given up leaves them as they were."""
     secret = pyotp.random_base32()
     u['totpPending'] = mfa_key(create=True).encrypt(secret.encode()).decode()
     return {'secret': secret, 'uri': totp(secret).provisioning_uri(name=name, issuer_name=MFA_ISSUER)}
@@ -217,8 +216,8 @@ def mfa_setup(u, name):
 
 def mfa_on(u, code, now):
     """MFA on for u once code is a valid code of the pending secret; returns the recovery codes, the one time they are
-    shown. Only their sha256 is kept."""
-    if u.get('mfa') or not u.get('totpPending'):
+    shown. Only their sha256 is kept. A re-enroll's pending secret replaces the secret and recovery codes in use."""
+    if not u.get('totpPending'):
         raise Refused('no authenticator setup is under way: start it again')
     step = totp_step(mfa_key().decrypt(u['totpPending'].encode()).decode(), code, now, -1)
     if step is None:
@@ -262,11 +261,23 @@ def need(store, name):
     return u
 
 
+def live_setups(store, name=None):
+    """The setup links left in store, as a new dict: none of the user's (name), none expired. store is not changed, so
+    read_store's shared one can be read."""
+    now = globals()['time'].time()  # (imported by dashboard_server.py, whose namespace this part runs in)
+    return {k: v for k, v in store.get('setups', {}).items() if isinstance(v, dict) and v.get('user') != name
+            and isinstance(v.get('exp'), (int, float)) and v['exp'] > now}
+
+
 def drop_setups(store, name=None):
     """The setup links left: none of the user's (name), none expired."""
-    now = time.time()
-    store['setups'] = {k: v for k, v in store['setups'].items() if isinstance(v, dict) and v.get('user') != name
-                       and isinstance(v.get('exp'), (int, float)) and v['exp'] > now}
+    store['setups'] = live_setups(store, name)
+
+
+def setup_expires(store):
+    """Each user's live setup link, {user: when it ends}: an add or a reset replies it (expires), and GET /users lists
+    it (setupExpires) until the link is used, replaced by a new one or expired, so the Board offers no used link."""
+    return {v['user']: v['exp'] for v in live_setups(store).values()}
 
 
 def setup_link(store, name):

@@ -47,9 +47,11 @@
   let app = null, OV = null;
   // What the dialog shows: me (GET /me), list (GET /users, an admin's), tab, err (why the account could not be read),
   // wiz (an authenticator setup under way: {el}, kept over each read), armed (the first click that turned No login on
-  // this device off) and links (the setup links given this visit, by user: each is the only copy. No prototype: a user
-  // may be named __proto__) and fresh (the user whose link was given last: it shows under Add user too).
-  const st = { me: null, list: null, tab: null, err: '', wiz: null, armed: false, links: Object.create(null), fresh: null };
+  // this device off) and links (the setup links given this visit, by user, each {url, exp}: the only copy, and when it
+  // ends, as the server gave it. No prototype: a user may be named __proto__), fresh (the user whose link was given
+  // last: it shows under Add user too), opened (a count of the dialog's openings: a read started before the last one is
+  // dropped) and read (/me has answered since the dialog opened).
+  const st = { me: null, list: null, tab: null, err: '', wiz: null, armed: false, links: Object.create(null), fresh: null, opened: 0, read: false };
   const h = (tag, cls, text) => app.h(tag, cls, text);
   const say = (el, text) => { DA.text.fill(el, String(text), null, new Set(), 'notes'); return el; };
   const at = (t) => (t ? app.when(t) : 'never');
@@ -101,14 +103,17 @@
   }
   // Reads the account (and an admin's users) again and draws the dialog. A member's /users is never asked. A read that
   // gives another user (a log out and a new login in another tab) drops the last user's setup under way (its secret,
-  // its recovery codes) and the setup links they were given.
+  // its recovery codes) and the setup links they were given. A read started before the dialog last opened changes
+  // nothing: it can answer for the user logged in before, after another user has opened the dialog.
   function load() {
+    const opened = st.opened, now = () => opened === st.opened;
     return read('me').then((me) => (me && me.role === 'admin' ? read('users').then((list) => [me, list]) : [me, null]))
       .then(([me, list]) => {
+        if (!now()) return;
         if (st.me && (!me || me.user !== st.me.user)) Object.assign(st, { wiz: null, links: Object.create(null), fresh: null });
-        st.me = me; st.list = list; st.err = '';
-      }, (e) => { st.err = e.message; })
-      .then(draw);
+        st.me = me; st.list = list; st.err = ''; st.read = true;
+      }, (e) => { if (now()) st.err = e.message; })
+      .then(() => { if (now()) draw(); });
   }
   // A change to a user (POST /users); done(data): what it did. Whether it was done.
   function act(body, done) {
@@ -116,9 +121,9 @@
       if (!r.ok) { OV.toast(`Not done: ${r.text || 'refused'}`, 'bad'); return false; }
       OV.toast(done(r.data));
       // Your own reset ended your sessions: a read goes to /login and loses the only copy of your setup link. Your row is
-      // marked as the server now has it, with no password, so the link shows.
+      // marked as the server now has it, with no password and this link live, so the link shows.
       if (body.action === 'reset' && st.list && body.user === st.list.me) {
-        listOf(st.list.users).forEach((u) => { if (u && u.user === body.user) u.password = false; });
+        listOf(st.list.users).forEach((u) => { if (u && u.user === body.user) Object.assign(u, { password: false, setupExpires: r.data && r.data.expires }); });
         draw();
       } else load();
       return true;
@@ -137,7 +142,7 @@
   }
   function content() {
     if (st.err) return [say(h('p', 'warn-note'), `The account could not be read: ${st.err}`)];
-    if (!st.me) return [h('p', 'ct-muted', 'Reading the account…')];
+    if (!st.me || !st.read) return [h('p', 'ct-muted', 'Reading the account…')];
     st.tab = tabOf(st.me, st.tab);
     return [tabBar(), { me: paneMe, users: paneUsers, nologin: paneNoLogin }[st.tab]()];
   }
@@ -207,7 +212,7 @@
     const head = h('div', 'ct-between'), words = h('div'), acts = h('div', 'ct-row-wrap');
     words.append(h('h3', 'acc-card-title', 'Authenticator codes (MFA)'), h('p', 'ct-muted', 'TOTP 6-digit codes plus 10 one-time recovery codes.'));
     if (me.mfa) {
-      acts.append(twice('Re-enroll authenticator', 'Re-enroll your authenticator', 'final', 'Click again: your codes stop, then a new setup starts', reenroll),
+      acts.append(twice('Re-enroll authenticator', 'Re-enroll your authenticator', 'final', 'Click again: start a new setup; your codes work until it is verified', mfaStart),
         twice('Turn off authenticator codes', 'Turn off your authenticator codes', 'final', 'Click again: turn off your authenticator codes', mfaOff));
     } else if (!st.wiz) acts.append(btn('Set up authenticator', 'btn-xs', mfaStart));
     head.append(words, acts);
@@ -220,14 +225,8 @@
       load();
     });
   }
-  // A new authenticator: the server starts no setup while the codes are on (mfa-setup is refused), so the codes go off
-  // first, then the setup starts as Set up authenticator starts it.
-  function reenroll() {
-    send('me', { action: 'mfa-off' }).then((r) => {
-      if (!r.ok) { OV.toast(`Authenticator codes not changed: ${r.text || 'refused'}`, 'bad'); return null; }
-      return load().then(mfaStart);
-    });
-  }
+  // Set up authenticator, and Re-enroll authenticator with the codes on: the server keeps the codes in use until mfa-on
+  // verifies the new secret, so Cancel leaves them as they were.
   function mfaStart() {
     return send('me', { action: 'mfa-setup' }).then((r) => {
       if (!r.ok || !r.data || typeof r.data.secret !== 'string') { OV.toast(`Authenticator codes not set up: ${r.text || 'no key came back'}`, 'bad'); return; }
@@ -327,8 +326,8 @@
   function freshBox(who) {
     const box = h('div', 'acc-verdict ok acc-fresh'), words = h('div', 'acc-grow'), title = h('strong', null, '24-hour one-time setup link for ');
     title.append(h('code', null, who));
-    words.append(title, h('div', 'ct-mono setup-link-url', st.links[who]));
-    const copy = app.rawButton(st.links[who], 'Copy', 'btn-xs');
+    words.append(title, h('div', 'ct-mono setup-link-url', st.links[who].url));
+    const copy = app.rawButton(st.links[who].url, 'Copy', 'btn-xs');
     copy.setAttribute('aria-label', `Copy the setup link for ${who}`);
     const dismiss = btn('Dismiss', 'btn-xs btn-quiet', () => { st.fresh = null; draw(); });
     dismiss.setAttribute('aria-label', `Dismiss the new setup link for ${who}: it stays under their name`);
@@ -337,10 +336,11 @@
     box.append(row);
     return box;
   }
-  // A setup link given this visit that is still good: its user is still listed and has set no password with it yet.
+  // A setup link given this visit that is still good: the server lists it as its user's live link (setupExpires, the
+  // expires its add or reset gave). One used, or replaced by another admin's reset, has another or none.
   function linkFor(who) {
-    const u = listOf(st.list && st.list.users).find((x) => x && x.user === who);
-    return u && !u.password ? st.links[who] || null : null;
+    const u = listOf(st.list && st.list.users).find((x) => x && x.user === who), l = st.links[who];
+    return u && l && typeof l.exp === 'number' && u.setupExpires === l.exp ? l.url : null;
   }
   function addUser(name, role) {
     const who = name.value.trim();
@@ -348,7 +348,7 @@
     act({ action: 'add', user: who, role: role.value }, linkMade(who));
   }
   const linkMade = (who) => (d) => {
-    if (d && typeof d.link === 'string') { st.links[who] = `${window.location.origin}${d.link}`; st.fresh = who; }
+    if (d && typeof d.link === 'string') { st.links[who] = { url: `${window.location.origin}${d.link}`, exp: d.expires }; st.fresh = who; }
     return `The setup link for ${who} is under Add user and under their name.`;
   };
   function userCard(u, users) {
@@ -396,8 +396,8 @@
   // A setup link given this visit, under its user, with Copy, until it is dismissed (it is not shown again) or used.
   function linkBox(who) {
     const box = h('div', 'finding-sub proof acc-link'), words = h('span', 'acc-grow');
-    words.append(h('strong', null, '24h setup link: '), h('code', 'setup-link-url', st.links[who]));
-    const copy = app.rawButton(st.links[who], 'Copy', 'btn-xs');
+    words.append(h('strong', null, '24h setup link: '), h('code', 'setup-link-url', st.links[who].url));
+    const copy = app.rawButton(st.links[who].url, 'Copy', 'btn-xs');
     copy.setAttribute('aria-label', `Copy the setup link for ${who}`);
     const dismiss = btn('Dismiss', 'btn-xs btn-quiet', () => { delete st.links[who]; draw(); });
     dismiss.setAttribute('aria-label', `Dismiss the setup link for ${who}: it is not shown again`);
@@ -439,9 +439,10 @@
   }
 
   // ---- open ----
-  // The dialog, read again each time it opens; from: the control pressed (where Esc gives the focus back).
+  // The dialog, read again each time it opens; from: the control pressed (where Esc gives the focus back). Nothing of the
+  // last read shows until /me says who is logged in now: it can be another user, not to be shown the last one's codes.
   function open(from = null) {
-    st.tab = null; st.armed = false;
+    st.tab = null; st.armed = false; st.read = false; st.opened += 1;
     draw();
     OV.dialog(byId('account'), 'modal', null, from);
     return load();

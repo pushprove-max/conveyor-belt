@@ -63,6 +63,19 @@ class Users(unittest.TestCase):
     def status(self, jar, path='/index.html'):
         return dh.get(path, jar).status
 
+    def test_users_list_the_live_setup_link(self):
+        # Bug: no way for the Board to tell a used setup link from a new one: a user who set a password with it and
+        # was reset again by another admin waits for a link again, and the Board offered the used one, which /setup
+        # refuses. An add or a reset replies when its link ends; GET /users lists that while it is the live link.
+        def listed():
+            return next(u['setupExpires'] for u in dh.get('/users', self.adm).json()['users'] if u['user'] == 'cy')
+        first = ua(self.adm, 'add', 'cy', 'role', 'member').json()
+        self.assertEqual(listed(), first['expires'], 'users_list_the_live_setup_link')
+        self.assertEqual(setup_with(first['link'], PW3).status, 200)
+        self.assertIsNone(listed(), 'a_used_setup_link_is_listed_no_more')
+        again = ua(self.adm, 'reset', 'cy').json()
+        self.assertEqual((listed(), again['expires'] != first['expires']), (again['expires'], True), 'a_reset_lists_its_new_link_not_the_used_one')
+
     def member(self, name, password, label):
         """name added by the admin and set up through its link, then logged in trusting a browser of its own."""
         r = ua(self.adm, 'add', name, 'role', 'member')
@@ -413,6 +426,28 @@ class Mfa(unittest.TestCase):
         self.assertEqual(dh.login(password=PW2, user='mia')[0].status, 200, 'mfa_off_drops_the_secret: login')
         self.assertNotIn(secret, LOG.getvalue() + dh.read(AU) + dh.read(AUTH), 'mfa_secret_never_logged')
 
+    def test_reenroll_keeps_the_codes_until_verified(self):
+        # Bug: a re-enroll that needs the codes off first, so a setup given up (Cancel) leaves the account with no MFA
+        # and its authenticator and recovery codes dead. The setup gives a new secret; the codes in use work until
+        # mfa-on verifies it, then the new secret and new recovery codes replace them.
+        secret, _, _, recovery = self.mfa_turned_on()
+        r, mia = dh.login(password=PW2, user='mia')
+        self.assertEqual((r.status, dh.code_with(mia, recovery[0]).status), (202, 200), 'reenroll: mia logs in')
+        before = dh.store()['users']['mia']
+        r = me(mia, {'action': 'mfa-setup'})
+        new = r.json()['secret']
+        self.assertEqual((r.status, new != secret, dh.get('/me/qr', mia).status), (200, True, 200), 'reenroll_gives_a_new_secret_while_on')
+        u = dh.store()['users']['mia']
+        self.assertEqual([u['mfa'], u['totp'], u['recovery']], [True, before['totp'], before['recovery']], 'reenroll_keeps_the_codes_in_use')
+        r, mia2 = dh.login(password=PW2, user='mia')
+        self.assertEqual((r.status, dh.code_with(mia2, recovery[1]).status), (202, 200), 'reenroll_given_up_leaves_the_recovery_codes_working')
+        r = me(mia, {'action': 'mfa-on', 'code': pyotp.TOTP(new).now()})
+        self.assertEqual((r.status, len(r.json()['recovery'])), (200, 10), 'reenroll_verified_gives_new_recovery_codes')
+        u = dh.store()['users']['mia']
+        self.assertEqual([u['mfa'], u['totp'] != before['totp'], 'totpPending' in u, len(u['recovery'])], [True, True, False, 10], 'reenroll_verified_replaces_the_secret')
+        r, mia3 = dh.login(password=PW2, user='mia')
+        self.assertEqual((r.status, dh.code_with(mia3, recovery[2]).status), (202, 401), 'reenroll_verified_ends_the_old_recovery_codes')
+
     def mfa_turned_on(self):
         """mia added, and her MFA turned on from her account: (the secret, its code generator, a wrong code, the
         recovery codes)."""
@@ -446,7 +481,7 @@ class Mfa(unittest.TestCase):
         self.assertEqual([u['mfa'], 'totp' in u, 'totpPending' in u, len(u['recovery'])], [True, True, False, 10], 'mfa_on_keeps_only_hashes_and_the_encrypted_secret')
         for s in recovery + [c.replace('-', '').replace(' ', '') for c in recovery] + [secret]:
             self.assertNotIn(s, raw, 'mfa_on_keeps_only_hashes_and_the_encrypted_secret')
-        self.assertEqual((dh.get('/me/qr', mia).status, me(mia, {'action': 'mfa-setup'}).status), (404, 409), 'mfa_secret_is_not_shown_again_once_on')
+        self.assertEqual(dh.get('/me/qr', mia).status, 404, 'mfa_secret_is_not_shown_again_once_on')
         return secret, code, bad, recovery
 
     def test_no_secret_in_files(self):

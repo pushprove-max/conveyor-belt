@@ -517,11 +517,11 @@ On the right of the strip:
   action, such as the theme. Use `↑` and `↓` to move and `↵` to open. `⌘K` or `Ctrl+K` opens it from
   any place on the page.
 - **Account** opens **Account & Security**. **Your account** holds your details, **Log out**, your trusted devices,
-  the authenticator codes and **Change password**. With the codes on, **Re-enroll authenticator** turns them off and
-  starts a new setup, on a second click. An admin also has **Users (Admin)** and **No login on this
+  the authenticator codes and **Change password**. With the codes on, **Re-enroll authenticator** starts a new setup, on a
+  second click. Your codes in use work until the new setup is verified, and **Cancel** keeps them. An admin also has **Users (Admin)** and **No login on this
   device**. On the machine the Board runs on, with no login, **Users** comes first. A change to another user, such as
   **Reset password** or the **Revoke** of one of their devices, needs a second click. A new setup link shows under
-  **Add user** and under its user until the user sets a password with it. The last admin has no **Make
+  **Add user** and under its user until the user sets a password with it, or until a newer link for that user replaces it. The last admin has no **Make
   member** and no **Remove**. The first click that turns **No login on this device** off puts the switch back on and
   shows a warning: click it again to turn it off.
 - **Preferences** holds the theme, the density, the time, the date and **Open at start**. The panels have a fixed
