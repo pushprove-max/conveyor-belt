@@ -237,6 +237,12 @@ p_filekey() { stat -c '%s %.9Y %.9Z %i %n' -- "$1" 2>/dev/null; } # <file>
 # "<device> <inode>" of a file; `-` is the file open on stdin, read from it, not from a /dev/fd/N path (whose device on
 # macOS is not the file's). Fails, with no line, when the file is not there.
 p_devino() { stat -c '%d %i' -- "$1" 2>/dev/null; } # <file>
+# 0 when the open descriptor <n> is <file>: the same device and inode (p_devino), the descriptor's read from it on
+# stdin. A test of /dev/fd/<n> against the file (`-ef`) is false on macOS, where /dev/fd/<n> is no link to it.
+p_fdis() { # <descriptor> <file>
+  local a
+  [[ $1 =~ ^[0-9]+$ ]] && a=$(p_devino - 2>/dev/null <&"$1") && [ "$a" = "$(p_devino "$2")" ]
+}
 # "<owner uid> <group gid> <mode in octal>" of a file (a link itself, not its target). Fails, with no line, when it is
 # not there.
 p_owner() { stat -c '%u %g %a' -- "$1" 2>/dev/null; } # <file>

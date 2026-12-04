@@ -275,7 +275,7 @@ RELLK=''
 rellock() { # <command name>
   local d=${CONVEYOR_RELEASE_LOCK:-}
   unset CONVEYOR_RELEASE_LOCK
-  if [[ $d =~ ^[0-9]+$ ]] && [ "/dev/fd/$d" -ef "$CARDS/release/lock" ]; then RELLK=$d
+  if p_fdis "$d" "$CARDS/release/lock"; then RELLK=$d
   else mkdir -p "$CARDS/release" && { exec {RELLK}>>"$CARDS/release/lock"; } 2>/dev/null || { echo "conveyor: $1: its lock could not be made; nothing run" >&2; return 1; }
   fi
   flock -n "$RELLK" || { echo "conveyor: $1: release-prep or release is already running; this one is not started" >&2; return 2; }

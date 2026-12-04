@@ -35,3 +35,41 @@ u_ncpu() {
   if p_darwin; then [ "$n" = "$(sysctl -n hw.ncpu)" ] || fail "p_ncpu gave $n, not hw.ncpu"
   else [ "$n" = "$(nproc --all)" ] || fail "p_ncpu gave $n, not nproc --all"; fi
 }
+
+# Bug (#2804): rellock() read an inherited descriptor as the release lock by `[ /dev/fd/<n> -ef <file> ]`, false on
+# macOS for a descriptor open on that very file, so release-run's own release-prep opened the lock again and was
+# refused by it. p_fdis is true for a descriptor open on the file (written or read) and false for another file, the
+# file made again since, a closed descriptor, and no descriptor.
+u_fdis() {
+  local d w r c
+  d=$(mktemp -d) || fail "no folder"; trap 'rm -rf "$d"' EXIT
+  : > "$d/a" && : > "$d/b" && exec {w}>>"$d/a" {r}<"$d/b" {c}<"$d/a" && exec {c}<&- || fail "the fixture could not be made"
+  p_fdis "$w" "$d/a" || fail "a descriptor written to a is not read as a"
+  p_fdis "$r" "$d/b" || fail "a descriptor read from b is not read as b"
+  ! p_fdis "$w" "$d/b" || fail "a descriptor of a is read as b"
+  ! p_fdis "$w" "$d/none" || fail "a descriptor of a is read as a file that is not there"
+  ! p_fdis "$c" "$d/a" || fail "a closed descriptor is read as a"
+  ! p_fdis "" "$d/a" || fail "no descriptor is read as a"
+  ! p_fdis "${w}x" "$d/a" || fail "a descriptor that is no number is read as a"
+  rm "$d/a" && : > "$d/a" || fail "a could not be made again"
+  ! p_fdis "$w" "$d/a" || fail "a descriptor of the a removed is read as the a made since"
+}
+
+# Bug (#2804): the macOS form. With uname saying Darwin, p_fdis reads the descriptor's device and inode from it on
+# stdin (`stat -c '%d %i' -- -`, the GNU stat p_path puts first on PATH there), never from /dev/fd/<n>, which on macOS
+# is no link to the file.
+u_fdisdarwin() {
+  local d w real
+  d=$(mktemp -d) || fail "no folder"; trap 'rm -rf "$d"' EXIT
+  real=$(command -v stat) && mkdir "$d/bin" && : > "$d/a" && : > "$d/b" && exec {w}>>"$d/a" || fail "the fixture could not be made"
+  # stub: uname says macOS; stat logs its arguments, then runs the real stat
+  printf '#!/bin/sh\necho Darwin\n' > "$d/bin/uname"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/stat.log"\nexec "%s" "$@"\n' "$d" "$real" > "$d/bin/stat"
+  # shellcheck disable=SC2034 # P_OS is read by p_darwin: emptied, it asks the stub uname
+  chmod +x "$d/bin/uname" "$d/bin/stat" && PATH=$d/bin:$PATH P_OS='' || fail "the stubs could not be made"
+  p_darwin || fail "the stub uname is not read as macOS"
+  p_fdis "$w" "$d/a" || fail "on macOS a descriptor of a is not read as a: $(cat "$d/stat.log" 2>&1)"
+  ! p_fdis "$w" "$d/b" || fail "on macOS a descriptor of a is read as b"
+  grep -qx -- '-c %d %i -- -' "$d/stat.log" || fail "on macOS the descriptor was not read on stdin: $(cat "$d/stat.log" 2>&1)"
+  ! grep -q /dev/fd "$d/stat.log" || fail "on macOS the descriptor was read through /dev/fd: $(cat "$d/stat.log")"
+}
