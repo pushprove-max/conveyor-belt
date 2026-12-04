@@ -166,9 +166,13 @@ test('a collapsed Declined, alone of the four on the tab, asks for no history un
   assert.equal(w.historyAsks, 1, 'expanded, it asks');
 });
 
-// Bug: a history read before midnight laid yesterday's cards into today's Landed and Cost.
+// Bug: a history read before midnight laid yesterday's cards into today's Landed and Cost (each panel's older()
+// took a history of another day).
 test("Landed and Cost leave out a history of another day", async () => {
   const w = v2();
+  // Collapsed, Landed and Cost draw no rows, and the checks below would pass with either day rule gone: each is
+  // opened before the first draw, and each must draw today's live card.
+  ['landed', 'cost'].forEach((id) => expand(w, id));
   const h = clone(full().panels);
   h.landed.data.day = '2026-11-08';
   h.landed.data.cards.push({ ...h.landed.data.cards[0], card: 'c1-2', title: 'Yesterday' });
@@ -178,8 +182,11 @@ test("Landed and Cost leave out a history of another day", async () => {
   deliver(w, full());
   await settle(); await settle();
   assert.equal(w.historyAsks, 1);
-  assert.ok(!rows(w, 'landed').includes('Yesterday'));
-  assert.ok(!rows(w, 'cost').includes('Yesterday'));
+  ['landed', 'cost'].forEach((id) => {
+    const t = rows(w, id);
+    assert.ok(t.length > 0, `${id} draws today's rows`);
+    assert.ok(!t.includes('Yesterday'), `${id} leaves out yesterday's card: ${JSON.stringify(t)}`);
+  });
 });
 
 // Bug (#2626): each minute's read after a card landed fetched the whole history again (tens of MB), as its ETag had
