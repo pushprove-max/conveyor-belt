@@ -6,12 +6,10 @@
 // dashboard-inplace.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { deliver, next, settle, P, CONTROL, full, bcard, column, act, record, cases, queueCards } from './dashboard-view.helpers.mjs';
-import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
+import { shown, queue } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const key = (w, el, k) => el.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true }));
-// v2's page on Queue, at Held & Queued; q: more of the address.
-const queue = (q = '') => v2({ query: `?tab=overview&view=board${q}` });
 // Each panel in the view that shows it (shown()): Held & Queued shows only the Board, the loop bar is Live Floor's On
 // the Belt and Push and tests its Push & Checks. Bug it catches: a check that read or clicked a hidden panel.
 const board = (w) => shown(w, 'board'), loopP = (w) => shown(w, 'board-loop'), pushP = (w) => shown(w, 'board-push');

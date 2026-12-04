@@ -136,9 +136,9 @@ mockupranges() { # <where> <last line of the mockup> <line>
 # read by mockupranges. Each mockup line that draws a control (MOCKUPCTL) must be in a range of one of them. Prints each
 # `Mockup not built:` line of the plan when all are; else prints the first 50 lines that are not, each with its line
 # number and its first 100 characters with each run of white space made one space, and the count, on stderr, and
-# returns 1. A mockup or a range it refuses returns 2. Nothing is filed by it. A mockup file `-` is read from stdin, as
-# `conveyor.sh mockup <issue> -` reads it: the Foreman's ask sends its own file so (pylib/foreman/main.py ask_cmd), which
-# reaches the build machine over ssh too.
+# returns 1. A mockup or a range it refuses, or a check whose awk fails, returns 2. Nothing is filed by it. A mockup
+# file `-` is read from stdin, as `conveyor.sh mockup <issue> -` reads it: the Foreman's ask sends its own file so
+# (pylib/foreman/main.py ask_cmd), which reaches the build machine over ssh too.
 mockupcover() { # <mockup file | -> <plan> <body>...
   [ "$1" = - ] || { mockupfile "$1" "$1" "${@:2}"; return; }
   local tmp rc=0
@@ -150,7 +150,7 @@ mockupcover() { # <mockup file | -> <plan> <body>...
   return "$rc"
 }
 mockupfile() { # <mockup file> <its name in a reason> <plan> <body>...: mockupcover of a file
-  local mk=$1 name=${2//[[:cntrl:]]/?} plan=$3 why last k=0 n l r ranges='' nb='' miss
+  local mk=$1 name=${2//[[:cntrl:]]/?} plan=$3 why last k=0 n l r ranges='' nb='' miss err rc
   shift 3
   [ -f "$mk" ] && [ -r "$mk" ] || { echo "conveyor: planissues: the mockup $name is not a file that can be read; nothing filed" >&2; return 2; }
   why=$(mockupnot "$mk") || { echo "conveyor: planissues: the mockup $name $why; nothing filed" >&2; return 2; }
@@ -163,11 +163,18 @@ mockupfile() { # <mockup file> <its name in a reason> <plan> <body>...: mockupco
   while IFS=$'\t' read -r n l; do
     r=$(mockupranges "plan line $n" "$last" "$l") && ranges+=$r$'\n' nb+=$l$'\n' || return 2
   done < <(LC_ALL=C awk '/^Mockup not built:/ { printf "%d\t%s\n", NR, $0 }' <<<"$plan")
-  miss=$(LC_ALL=C awk -v r="$ranges" -v ctl="$MOCKUPCTL" '
-    BEGIN { n = split(r, w, "\n"); for (i = 1; i <= n; i++) if (split(w[i], p, " ") == 2) { lo[i] = p[1] + 0; hi[i] = p[2] + 0 } }
+  # The ranges, a line each, reach awk through the environment: the awk of macOS refuses a newline in a -v value.
+  # Its stderr goes to a file, so a failed check is named as one and not read as a list of missing lines.
+  err=$(mktemp) || { echo "conveyor: planissues: no temporary file for the mockup check; nothing filed" >&2; return 2; }
+  miss=$(MOCKUP_RANGES=$ranges LC_ALL=C awk -v ctl="$MOCKUPCTL" '
+    BEGIN { n = split(ENVIRON["MOCKUP_RANGES"], w, "\n"); for (i = 1; i <= n; i++) if (split(w[i], p, " ") == 2) { lo[i] = p[1] + 0; hi[i] = p[2] + 0 } }
     tolower($0) ~ ctl { for (i in lo) if (NR >= lo[i] && NR <= hi[i]) next
       if (++m <= 50) { t = $0; gsub(/[[:space:]]+/, " ", t); sub(/^ /, "", t); printf "%d\t%s\n", NR, t } }
-    END { print m + 0 }' "$mk")
+    END { print m + 0 }' "$mk" 2> "$err") || {
+    rc=$? why=$(tr -s '\n\t' '  ' < "$err"); rm -f "$err"; why=${why% } why=${why:0:300}
+    echo "conveyor: planissues: the mockup check failed: ${why:-awk exited $rc with no message}; nothing filed" >&2; return 2
+  }
+  rm -f "$err"
   [ "${miss##*$'\n'}" != 0 ] || { printf '%s' "$nb"; return 0; }
   while IFS=$'\t' read -r n l; do echo "conveyor: mockup line $n: ${l:0:100}" >&2; done <<<"${miss%$'\n'*}"
   echo "conveyor: planissues: ${miss##*$'\n'} line(s) of the mockup $name draw a control and are in no body's \"Mockup lines:\" range and not on the plan's \"Mockup not built:\" line; nothing filed. Add each to the \"Mockup lines:\" line of the issue that builds it, or ask the owner to put it on a \"Mockup not built:\" line of the plan" >&2

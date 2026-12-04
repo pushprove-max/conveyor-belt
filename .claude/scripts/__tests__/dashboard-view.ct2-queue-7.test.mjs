@@ -1,25 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 // Issue 409, the pause controls made clear: the pause controls named by scope and cost, and a paused loop saying who
 // paused it and how to resume (UX10); a dependency's title beside its number and a cycle refused in plain words
-// (UX19); one filter row, and a column the filter empties saying so with Clear (UX20).
-// Shared setup: dashboard-view.helpers.mjs.
+// (UX19); one filter row, and a column the filter empties saying so with Clear (UX20). On Control Tower v2's page
+// (v2.html), at Queue's view Held & Queued. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, deliver, next, settle, panel, expand, P, CONTROL, full, board, loopP, bcard, column, inCol, act, note, cases, record, rulesP } from './dashboard-view.helpers.mjs';
+import { T0, deliver, next, settle, P, CONTROL, full, bcard, column, inCol, act, note, cases, record, ruled } from './dashboard-view.helpers.mjs';
+import { $, shown, queue } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-const head = (w) => w.document.getElementById('machine-head');
-// Projects and Foremen is on the Rules tab, Pause and stop on Overview: each is read on its own tab.
-const on = (w, t) => { const b = w.document.getElementById(`tab-${t}`); if (b.getAttribute('aria-selected') !== 'true') b.click(); };
-// Projects and Foremen starts collapsed: it is opened (expand) before it is read.
-const project = (w) => { on(w, 'rules'); return expand(w, 'machine').querySelector('.project[data-project="sample"]'); };
-const loop = (w) => { on(w, 'overview'); return loopP(w); };
+// The machine head, in Machine Pulse opened as a user opens it (its pill on the strip). Throws when it stays hidden,
+// so a check never reads the Pause or Resume of a closed popover.
+const head = (w) => {
+  if ($(w, '#pulse-pop').hidden) $(w, '#pill-pulse').click();
+  const h = $(w, '#machine-head');
+  if ($(w, '#pulse-pop').hidden || h.hidden) throw new Error('Machine Pulse does not open on its pill, or its machine head stays hidden');
+  return h;
+};
+// Each panel in the view that shows it (shown()): Projects and Foremen at Telemetry's Projects & Foremen, Pause and
+// stop (the loop bar) at Live Floor's On the Belt.
+const project = (w) => shown(w, 'machine').querySelector('.project[data-project="sample"]');
+const loop = (w) => shown(w, 'board-loop');
+// Rules, its view Rules, as a user opens it (its views are rules-studio's own, so shown() does not reach them).
+const rulesV = (w) => { $(w, '#nav-rules').click(); $(w, '#sub-rules').click(); return ruled(w); };
 const said = (ok, text) => ({ ok, status: ok ? 200 : 409, text: () => Promise.resolve(text), headers: { get: () => null } });
 
 // Bug: five stop controls on one screen ("Pause the machine", "Pause <project>", "Pause after current", "Stop now")
 // did not say what each stops, Stop now hid its cost (the cards it sends back) in hover text, and a paused loop did
 // not say who paused it or how to start it again. Redesign B: a project's one pause is Pause and stop's.
 test('UX10: the machine and the Board name what each pause stops; Stop now carries how many cards it requeues', () => {
-  const w = boot();
+  const w = queue();
   deliver(w, full());
   assert.equal(act(head(w), 'machine-pause').textContent, 'Pause all projects');
   assert.equal(act(loop(w), 'pause').textContent, 'Pause sample after current');
@@ -53,7 +62,7 @@ test('UX10: paused, paused by the guard or stopped, each says in one line who di
     Object.assign(p, { state, mode, guard });
     return d;
   };
-  const w = boot();
+  const w = queue();
   deliver(w, at('paused', 'pause'));
   const line = 'Paused by you (Pause sample). Resume sample to pick again.';
   assert.equal(loop(w).querySelector('.board-paused').textContent, line);
@@ -64,7 +73,7 @@ test('UX10: paused, paused by the guard or stopped, each says in one line who di
   // Bug it catches: at 97% with the guard at 90%, the Board and Projects said any raise of the guard resumes picks, but
   // a guard of 95% still holds them (state(), lib/control.sh). The Board shows health's guard.said (guardhold()), the
   // engine's one line, never its own copy; Projects, with no reading, says to set the guard above the reading.
-  const g = boot(), gd = at('paused by guard', 'run', 90);
+  const g = queue(), gd = at('paused by guard', 'run', 90);
   const gsaid = 'picks held by the usage guard: 97% of 90%; picks resume when the weekly reading falls under 90%, or the guard is set above 97% or turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules)';
   gd.panels.board.data.guard = { ...gd.panels.board.data.guard, at: 90, reading: 97, said: gsaid };
   deliver(g, gd);
@@ -74,9 +83,8 @@ test('UX10: paused, paused by the guard or stopped, each says in one line who di
     'Projects line at guard 90, no reading');
   // The finding's proof: select 95% in Rules. Until the next snapshot, guard.said still speaks of 90%, so the Board says
   // the guard in force with the reading it must go above; it never says the raise to 95% resumes picks.
-  on(g, 'rules');
   g.reply = record({ guard: 95 });
-  act(rulesP(g), 'guard-95').click();
+  act(rulesV(g), 'guard-95').click();
   await settle();
   assert.deepEqual(g.posts.splice(0).map((p) => p.body), [{ action: 'guard', args: ['95'], repo: 'sample' }], 'Rules saves 95%');
   const held95 = 'Paused by the weekly-limit guard at 95%: the weekly reading is 97%. Picks resume when the weekly reading falls under 95%, or when you set "Pause at the weekly Claude limit" in Rules above 97%, or turn it off.';
@@ -90,11 +98,11 @@ test('UX10: paused, paused by the guard or stopped, each says in one line who di
   g95.panels.board.data.guard = { ...g95.panels.board.data.guard, said: null };
   next(g, g95);
   assert.equal(loop(g).querySelector('.board-paused').textContent, held95, 'Board line at reading 97, guard 95, guard.said null');
-  const s = boot();
+  const s = queue();
   deliver(s, at('stopped', 'stop'));
   assert.match(loop(s).querySelector('.board-paused').textContent, /^Stopped by Stop now: the cards in progress went back to the queue\. Resume sample to pick again\.$/);
   // The machine paused for every project.
-  const m = boot(), d = full();
+  const m = queue(), d = full();
   d.panels.machine.data.state = 'paused';
   deliver(m, d);
   assert.equal(act(head(m), 'machine-resume').textContent, 'Resume all projects');
@@ -112,7 +120,7 @@ test('paused by the daily limit: a warn pill "Paused by daily limit" and a line 
     return d;
   };
   const pill = (el, sel) => { const c = el.querySelector(sel); return [c.textContent, c.className]; };
-  const w = boot();
+  const w = queue();
   deliver(w, day(9.2, 10));
   const line = 'Paused: today\'s spend $9.20 reached 90% of the $10.00 daily limit. Raise or turn off the limit on the Rules tab, or wait for midnight.';
   assert.deepEqual(pill(loop(w), '.board-state .chip'), ['Paused by daily limit', 'chip chip-warn'], 'This project, spend 9.2 of 10');
@@ -147,7 +155,7 @@ test('a loop paused by a sign-in failure shows that reason, not a pause by you',
   const d = full(), b = d.panels.board.data, p = d.panels.machine.data.projects[0];
   Object.assign(b, { state: 'paused', reason: why, control: { ...CONTROL, mode: 'pause' } });
   Object.assign(p, { state: 'paused', reason: why, mode: 'pause' });
-  const w = boot();
+  const w = queue();
   deliver(w, d);
   const line = 'Paused by Conveyor for the reason shown. Fix it, then Resume sample to pick again.';
   assert.equal(loop(w).querySelector('.board-from').textContent, why);
@@ -162,7 +170,7 @@ test('UX19: each number typed into "Depends on…", and each dependency set, sho
   const d = full();
   d.panels.board.data.open = { count: 3, split: { queued: 3, you: 0, labelOrRule: 0, belt: 0 }, held: [],
     issues: [{ issue: 20, title: 'Next up', dependsOn: [21] }, { issue: 21, title: 'Later', dependsOn: [] }, { issue: 22, title: 'Last', dependsOn: [] }] };
-  const w = boot();
+  const w = queue();
   deliver(w, d);
   act(bcard(w, 20), 'depends').click();
   await settle();
@@ -192,9 +200,9 @@ test('UX19: the Queue forecast\'s waiting list shows each dependency\'s title an
   const d = full(), r = d.panels.rules.data;
   r.waits = [{ repo: 'sample', card: null, issue: 24, title: 'Second half', url: `${P}/24`, priority: 'P2', waitsFor: [20] }];
   r.open = { ...(r.open || {}), issues: [{ issue: 24, title: 'Second half', dependsOn: [20] }, { issue: 20, title: 'Next up', dependsOn: [] }, { issue: 21, title: 'Later', dependsOn: [] }] };
-  const w = boot();
+  const w = queue();
   deliver(w, d);
-  const produce = expand(w, 'rules-produce');  // Queue forecast starts collapsed
+  const produce = shown(w, 'rules-produce');  // at Queue's view Queue Forecast
   act(produce, 'waits-open').click();
   await settle();
   const row = () => produce.querySelector('.rules-wait[data-issue="24"]');
@@ -212,7 +220,7 @@ test('UX19: the Queue forecast\'s waiting list shows each dependency\'s title an
 
 // Bug: a filter left on emptied a column, which then read "The queue is empty." as if the queue were empty.
 test('UX20: a column the filter empties says "Nothing queued matches the filter · Clear", and Clear shows every card again', () => {
-  const w = boot({ query: '?tab=overview&bprio=P0' });
+  const w = queue('&bprio=P0');
   deliver(w, full());
   assert.equal(column(w, 'queue').querySelector('.board-unmatched').textContent, 'Nothing queued matches the filter · Clear');
   assert.equal(column(w, 'queue').querySelector('.board-head .panel-count').textContent, '0 of 3', 'the count says the filter hides them');
@@ -220,14 +228,14 @@ test('UX20: a column the filter empties says "Nothing queued matches the filter 
   act(column(w, 'queue'), 'filter-clear').click();
   assert.deepEqual(inCol(w, 'queue'), [20, 21, 22]);
   assert.equal(new URL(w.location.href).searchParams.get('bprio'), null, 'the address drops the filter');
-  assert.equal(board(w).querySelector('[data-act="bprio"]').value, '');
+  assert.equal(shown(w, 'board').querySelector('[data-act="bprio"]').value, '');
   // A column that is empty with no filter on, or empty before the filter, still says it is empty.
-  const e = boot({ query: '?tab=overview&bprio=P0' }), d = full();
+  const e = queue('&bprio=P0'), d = full();
   d.panels.board.data.queue = [];
   deliver(e, d);
   assert.match(column(e, 'queue').querySelector('.board-empty').textContent, /^Nothing queued/);
   assert.doesNotMatch(column(e, 'queue').textContent, /matches the filter/, 'not said as the filter\'s');
   // One row: the text filter is in it, and no column has filters of its own.
-  assert.ok(board(e).querySelector('.board-viewbar [data-filter="text"]'));
-  assert.equal(board(e).querySelectorAll('.board-col select, .board-col input').length, 0);
+  assert.ok(shown(e, 'board').querySelector('.board-viewbar [data-filter="text"]'));
+  assert.equal(shown(e, 'board').querySelectorAll('.board-col select, .board-col input').length, 0);
 });

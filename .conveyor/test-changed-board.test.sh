@@ -4,6 +4,7 @@
 # (dashboard-view.helpers.mjs) selects every Board test file that imports it, and a change to a panel file every one
 # that draws that panel, both read from the test files. Bug it catches: #310 changed the landed fixture in the helpers
 # and #403 changed panels/declined.js, neither selected dashboard-view.cards-needs.test.mjs, and main went red for it.
+# Its checks are now in dashboard-view.ct2-dock-4.test.mjs, the file the cases below name.
 # The scratch repo holds this checkout's Board tests and panels, so the files named below are the real ones.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P); ROOT=$(dirname "$HERE")
@@ -53,7 +54,7 @@ has() { grep -qxF "$D/$2" <<<"$1"; }
 got=$(listed "$D/dashboard-view.helpers.mjs"); n=$(grep -c . <<<"$got")
 importers=$(cd "$R" && grep -lE "from '[.]/dashboard-view[.]helpers[.]mjs'" "$D"/*.test.*)
 missing=$(grep -vxF -f <(printf '%s\n' "$got") <<<"$importers")
-[ -z "$missing" ] && has "$got" dashboard-view.cards-needs.test.mjs && has "$got" zz-new.test.mjs \
+[ -z "$missing" ] && has "$got" dashboard-view.ct2-dock-4.test.mjs && has "$got" zz-new.test.mjs \
   || no "a change to dashboard-view.helpers.mjs does not list every test file that imports it; $(grep -c . <<<"$missing") missing: $(head -3 <<<"$missing" | tr '\n' ' ')"
 ! has "$got" zz-names.test.mjs || no "a test that only names dashboard-view.helpers.mjs was listed"
 [ "$n" -lt "$total" ] || no "a change to dashboard-view.helpers.mjs lists $n files, not fewer than the $total Board test files"
@@ -62,7 +63,7 @@ missing=$(grep -vxF -f <(printf '%s\n' "$got") <<<"$importers")
 # ended the pick before the panel rule ran).
 got=$(listed .claude/dashboard/panels/landed.js 'The Board could not read the landed cards' 'Landed cards are unavailable')
 n=$(grep -c . <<<"$got")
-has "$got" dashboard-view.cards-needs.test.mjs && has "$got" zz-new.test.mjs \
+has "$got" dashboard-view.ct2-dock-4.test.mjs && has "$got" zz-new.test.mjs \
   || no "a text-only change to panels/landed.js does not list the tests that draw Landed: $(tr '\n' ' ' <<<"$got")"
 ! has "$got" zz-names.test.mjs || no "a test that only names panels/landed.js, or reads panels.landedx, was listed"
 [ "$n" -lt "$total" ] || no "a change to panels/landed.js lists $n files, not fewer than the $total Board test files"
@@ -70,7 +71,7 @@ has "$got" dashboard-view.cards-needs.test.mjs && has "$got" zz-new.test.mjs \
 # A change to a panel's default length: page-panels checks every panel's length through the helpers' list, page-states
 # draws each panel through panelState; neither names the panel in a way the other rules read.
 got=$(listed .claude/dashboard/panels/declined.js 'rows: 5,' 'rows: 6,'); n=$(grep -c . <<<"$got")
-for t in cards-needs declined page-panels page-states; do
+for t in ct2-dock-4 declined page-panels page-states; do
   has "$got" "dashboard-view.$t.test.mjs" || no "a change to panels/declined.js does not list dashboard-view.$t.test.mjs: $(tr '\n' ' ' <<<"$got")"
 done
 [ "$n" -lt "$total" ] || no "a change to panels/declined.js lists $n files, not fewer than the $total Board test files"
@@ -115,7 +116,7 @@ for t in "$D/dashboard-view.rules-index.test.mjs" "$D/dashboard-server-plugin.te
   grep -qxF "$t" <<<"$ran" || no "a card's list (listcmd()) for a change to docs/board.md alone leaves out $t, which reads it: $(tr '\n' ' ' <<<"$ran")"
 done
 # Bug: a card's run of docs/board.md ran only its links, none of the tests that read the page and are not linked. A
-# test that names the page only in a fixture (dashboard-view.declined-heals.test.mjs) does not count: a reader of
+# test that names the page only in a fixture (dashboard-view.ct2-declined.test.mjs) does not count: a reader of
 # the page calls guide('board.md'), which reads docs/board.md.
 grep -vxF -f <(jq -r '.["docs/board.md"][]' "$R/.conveyor/test-links.json") <<<"$ran" | grep "^$D/" \
   | (cd "$ROOT" && xargs -r grep -lF "guide('board.md')" --) | grep -q . \
@@ -144,11 +145,11 @@ git -C "$R" rm -q -f -- "$pj"
 got=$(cat "$T/list" 2>/dev/null)
 has "$got" dashboard-view.belt3d-scene.test.mjs && grep -qxF "$D/dashboard-view.belt3d-scene.test.mjs" "$T/also" \
   || no "an added $pj with {\"type\":\"commonjs\"}: the list ($(tr '\n' ' ' <<<"$got")) or the file of CONVEYOR_TEST_ALSO ($(paste -sd ' ' "$T/also" 2>&1)) does not name dashboard-view.belt3d-scene.test.mjs"
-! has "$got" dashboard-view.cards-needs.test.mjs || no "an added $pj listed dashboard-view.cards-needs.test.mjs, which loads no page script through node"
+! has "$got" dashboard-view.ct2-dock-4.test.mjs || no "an added $pj listed dashboard-view.ct2-dock-4.test.mjs, which loads no page script through node"
 
 # Card 1798: the lines on record. The engine's state folder (a stub conveyor.sh names it) holds a pass of two tests
 # that draw Landed, and of zz-new the lines it ran of panels/landed.js: line 1 alone. A line added at the panel's end
-# does not list zz-new, and lists cards-needs, which has no lines on record; with every line on record as run, or
+# does not list zz-new, and lists ct2-dock-4, which has no lines on record; with every line on record as run, or
 # with the blob of its lines gone, zz-new is listed. Bug it catches: a change to one function of a panel listed each
 # test that draws the panel (about 40 of the Board's test files for a change to the undo of a move, which 2 run).
 # Each record is of a run on HEAD's tree (ht), as the engine keeps it; one of a run on a tree (ot) with another
@@ -161,11 +162,11 @@ mkdir -p "$R/conveyor/jq" "$T/state" && cp "$ROOT/conveyor/jq/ranlines.jq" "$R/c
 b=$(git -C "$R" rev-parse "HEAD:$P"); pn=$(wc -l < "$R/$P"); ht=$(git -C "$R" rev-parse "HEAD^{tree}")
 ot=$(cd "$R" && x=$(echo 'another zz-new' | git hash-object -w --stdin) && export GIT_INDEX_FILE=$T/other.index && git read-tree HEAD \
   && git update-index --cacheinfo "100644,$x,$D/zz-new.test.mjs" && git write-tree) || no "the tree of another zz-new.test.mjs could not be made"
-printf 'h%s\tc0\t%s\t%s\n' 1 "$D/zz-new.test.mjs" "$P" 2 "$D/dashboard-view.cards-needs.test.mjs" "$P" > "$T/state/testpasses.tsv"
+printf 'h%s\tc0\t%s\t%s\n' 1 "$D/zz-new.test.mjs" "$P" 2 "$D/dashboard-view.ct2-dock-4.test.mjs" "$P" > "$T/state/testpasses.tsv"
 printf '%s\t%s\t%s\t1\t1\t%s\n' "$D/zz-new.test.mjs" "$P" "$b" "$ht" > "$T/state/testlines.tsv"
 got=$(listed "$P")
-! has "$got" zz-new.test.mjs && has "$got" dashboard-view.cards-needs.test.mjs \
-  || no "a line added at the end of panels/landed.js, of which zz-new ran line 1 alone, did not list cards-needs without zz-new: $(tr '\n' ' ' <<<"$got")"
+! has "$got" zz-new.test.mjs && has "$got" dashboard-view.ct2-dock-4.test.mjs \
+  || no "a line added at the end of panels/landed.js, of which zz-new ran line 1 alone, did not list ct2-dock-4 without zz-new: $(tr '\n' ' ' <<<"$got")"
 printf '%s\t%s\t%s\t1\t1\t%s\n' "$D/zz-new.test.mjs" "$P" "$b" "$ot" > "$T/state/testlines.tsv"
 got=$(listed "$P"); has "$got" zz-new.test.mjs || no "with zz-new's record of line 1 alone from a run on another zz-new.test.mjs, a line added at the end of panels/landed.js did not list it: $(tr '\n' ' ' <<<"$got")"
 printf '%s\t%s\t%s\t1-%s\t1-%s\t%s\n' "$D/zz-new.test.mjs" "$P" "$b" "$pn" "$pn" "$ht" > "$T/state/testlines.tsv"

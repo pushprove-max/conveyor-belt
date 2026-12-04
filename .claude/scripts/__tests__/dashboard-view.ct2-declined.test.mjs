@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Declined panel: how a reason is drawn; what an F<n> of the judge's reason means; when a line leaves the panel; "Dismiss all shown (n)" and "Dismiss all (n)".
-// Shared setup: dashboard-view.helpers.mjs.
+// The Declined panel on Control Tower v2's page (v2.html), at Live Floor's Declined Findings: how a reason is drawn;
+// what an F<n> of the judge's reason means; when a line leaves the panel; "Dismiss all shown (n)" and "Dismiss all
+// (n)"; the views between the open lines, every line and one card's lines; and the self-heals lists it leaves to the
+// Self-heals page. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, next, settle, full, tick, P, cases, act, moreText } from './dashboard-view.helpers.mjs';
-// Each case opens Declined, which starts collapsed on Overview: a collapsed panel is not drawn (app-feed.js, draw()).
+import { T0, iso, deliver, next, settle, full, tick, P, cases, act, moreText } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
+// v2's page at Live Floor's Declined Findings, the view that shows Declined.
+const DECL = '?tab=overview&view=declined';
+// A panel as a user shows it on v2: shown() opens the view that shows it, or throws when none does.
+const panel = shown;
 
 const test = cases(import.meta.url);
 const FINDINGS = [{ n: 1, finding: '[P1] a.txt:2 reads the old word. Proof: a.txt:2 still says it' }, { n: 2, finding: '[P1] a.txt:2 the old word again. Proof: none new' }];
@@ -15,7 +21,7 @@ const rowOf = (w, finding) => Array.from(panel(w, 'declined').querySelectorAll('
 // Bug: the judge's "this is F1 again" names a finding by its place in the review, and nothing on the panel says which
 // finding that is or which review it was in.
 test("Declined: an F1 in the judge's reason shows the card's first finding of that review, with its round, on hover and on click", () => {
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   const data = full();
   data.panels.declined.data.lines = [line()];
   deliver(w, data);
@@ -43,7 +49,7 @@ test("Declined: an F1 in the judge's reason shows the card's first finding of th
 // double backticks round a command with single backticks in it showed stray backticks, drew the command as text, and a
 // "Proof:" inside the span was taken as the start of the proof. The Self-heals page draws through the same fill().
 test('Declined: code in double backticks, with single backticks in it, is one code span in the reason and the finding', () => {
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   const data = full();
   const span = 'rm -r `x` Proof: y';
   data.panels.declined.data.lines = [line({ finding: `[P2] a.txt:2 It runs \`\` ${span} \`\` once. Proof: a.txt:2 runs it`,
@@ -63,7 +69,7 @@ test('Declined: code in double backticks, with single backticks in it, is one co
 });
 
 test('Declined: an F<n> with no matching finding is shown as written, with "finding not found" on hover', () => {
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   const data = full();
   data.panels.declined.data.lines = [line({ why: 'F3 said it first; F1 is another', findings: FINDINGS }),
     line({ id: 'd00000000000b', finding: '[P2] b.txt:1 lost round', why: 'this is F1 again', round: null, findings: null }),
@@ -88,7 +94,7 @@ test('Declined: an F<n> with no matching finding is shown as written, with "find
 // Bug: a reason was one plain paragraph after "Why: ", its backticks shown as raw text, its file and line not linked,
 // and nothing said whether the judge or the code declined it.
 test("Declined: a reason is its own block, led by who declined it, a line a sentence, backticked text as code, a file and line linked", () => {
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   const data = full();
   const why = 'In `t_stackfixround`, #7 is away. The remaining point repeats the declined finding at `conveyor/lib/claim.sh:99`.';
   data.panels.declined.data.lines = [
@@ -117,7 +123,7 @@ test("Declined: a reason is its own block, led by who declined it, a line a sent
 // `issues.sh:636` linked the repository root's issues.sh, not the conveyor/lib/issues.sh the findings name; when two
 // declined findings start at the same file:line, hover named only the first one found, which can be the wrong one.
 test('Declined: a reason links a file:line on a main-red fix card, finds the full path of a short one, and names the findings of another card', () => {
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   const data = full();
   data.panels.declined.data.lines = [
     line({ why: 'This repeats the declined finding at `conveyor/lib/claim.sh:99`. Also `issues.sh:636` and `nowhere.sh:3`.',
@@ -156,7 +162,7 @@ test('Declined: a reason links a file:line on a main-red fix card, finds the ful
 // neither place, in the finding's proof (the shared fill) or in the judge's reason (this panel's own loop), linked to
 // its line on GitHub.
 test('Declined: each place of a code span that lists two places links to its own line, in the proof and in the reason', () => {
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   const data = full();
   const two = '`conveyor/lib/a.sh:5, conveyor/tests/b.test.sh:9-12`';
   const finding = `[P2] conveyor/lib/a.sh:5 the poll reads late. Proof: ${two} both read the list first`;
@@ -178,7 +184,7 @@ test('Declined: each place of a code span that lists two places links to its own
 // command holding a backtick in double backticks showed the outer backticks raw and cut the code at the inner one;
 // and a "Proof:" inside such a span was taken for the finding's proof.
 test('Declined: a span in double backticks is one code span with its inner backticks, and its "Proof:" is not the proof', () => {
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   const data = full();
   const finding = '[P2] a.txt:3 It runs ``echo `Proof: x` | sh`` twice. Proof: Run it.';
   data.panels.declined.data.lines = [line({ finding, why: 'The command ``a `b` c`` and `` `d` `` are code.', by: 'owner', round: null, findings: null })];
@@ -208,7 +214,7 @@ const BOTH = '[P3][cleanup] [E3] lib/a.sh:2 The third check is redundant. Proof:
 // One case, so one Board render: cases share no state, as the runner (dashboard-view.helpers.mjs) gives each case to
 // whichever of its workers is free, and these checks only read the rows.
 test('Declined: a finding and its reason draw a level badge, a file link, a bold claim, a Proof label, and code and paths as code', () => {
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   const data = full();
   data.panels.declined.data.lines = [line({ finding: LONG, why: LONG_WHY, by: 'owner', round: null, findings: null }),
     line({ id: 'd00000000000b', finding: TAGGED, why: 'not worth it', by: 'owner', round: null, findings: null }),
@@ -281,7 +287,7 @@ test('Declined: a finding and its reason draw a level badge, a file link, a bold
 // only after it had gone. An open line with 2 days or less left says when it goes; one with more, or one dismissed or
 // filed (it has already left), says nothing of it.
 test('Declined: an open line with 2 days or less left says "Expires in …" before it leaves the panel; others do not', () => {
-  const w = boot({ query: '?declined=all', open: ['declined'] });
+  const w = v2({ query: `${DECL}&declined=all` });
   const data = full();
   const DAY = 86400000;
   data.panels.declined.data.lines = [line({ id: 'd00000000001a', finding: '[P2] soon.txt:1 going', time: iso(T0 - 5.5 * DAY) }),
@@ -300,7 +306,7 @@ test('Declined: an open line with 2 days or less left says "Expires in …" befo
 // an unchanged part, so a line that crossed into its last 2 days with the page open never said it was going, and a
 // note shown counted nothing down. The clock alone, with no new snapshot, brings the note in and moves it on.
 test('Declined: the clock brings in "Expires in …" when a line comes within 2 days of leaving, and counts it down', () => {
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   const data = full();
   const DAY = 86400000, HOUR = 3600000;
   data.panels.declined.data.lines = [line({ id: 'd00000000003a', finding: '[P2] later.txt:1 going later', time: iso(T0 - 4.5 * DAY) })];
@@ -318,7 +324,7 @@ test('Declined: the clock brings in "Expires in …" when a line comes within 2 
 // on a second click; a click armed for some lines never sends others: when a snapshot brings a new line between the
 // two clicks, the button disarms and names the new count, and sends nothing until clicked twice again.
 test('Declined: "Dismiss all shown (n)" sits in the heading as a warning, asks once, and never dismisses lines its count did not name', async () => {
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   const data = full();
   deliver(w, data);
   const all = () => panel(w, 'declined').querySelector('.panel-head button[data-act="dismiss-all"]');
@@ -348,7 +354,7 @@ test('Declined: "Dismiss all shown (n)" sits in the heading as a warning, asks o
 // Bug it catches: "File as issue" kept its own armed state with no time limit, so a first click left it armed for
 // good and a stray click minutes later filed the finding (a build). Through ctx.twice, as Dismiss, it disarms after 5 s.
 test('Declined: with a fake clock, "File as issue" disarms 5 s after its first click, and the next click only arms it again', async () => {
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   deliver(w, full());
   const b = panel(w, 'declined').querySelector('.rows > .row button[data-act="build"]');
   assert.equal(b.dataset.guard, 'spend', 'it is guarded as a cost, by the shared rule');
@@ -373,7 +379,7 @@ test('Declined: with a fake clock, "File as issue" disarms 5 s after its first c
 // Issue 141. Bug: a main-red fix card has no issue (issue 0), so its declined lines, opened from its declined count,
 // said "Showing the line of #0 only"; the note and the line's head show the card's name.
 test('Declined: a main-red fix card\'s lines are shown by its name, never as "#0"', () => {
-  const w = boot({ query: '?declined=c9-mainred', open: ['declined'] });
+  const w = v2({ query: `${DECL}&declined=c9-mainred` });
   const data = full();
   data.panels.declined.data.lines = [line({ card: 'c9-mainred', issue: 0, name: 'Main is red (0123456789ab)', url: null })];
   deliver(w, data);
@@ -391,7 +397,7 @@ const count = (w) => w.document.querySelector('#panel-declined .panel-count').te
 
 // Bug: the only bulk button dismissed the lines drawn (5 at Small), so a panel of 111 took one click a screenful.
 test('Declined: "Dismiss all (n)" sends every open line, drawn or not, in one request, and the count drops to 0', async () => {
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   const data = full();
   data.panels.declined.data.lines = many(12);
   deliver(w, data);
@@ -413,7 +419,7 @@ test('Declined: "Dismiss all (n)" sends every open line, drawn or not, in one re
 // The host takes at most 400 ids in one dismiss (dashboard_server.py control_ok). Bug: 401 lines in one request are
 // refused whole, and none is dismissed.
 test('Declined: "Dismiss all (n)" over 401 lines sends them 400 at most a request, each id once', async () => {
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   const data = full();
   data.panels.declined.data.lines = many(401);
   deliver(w, data);
@@ -427,7 +433,7 @@ test('Declined: "Dismiss all (n)" over 401 lines sends them 400 at most a reques
 
 // Bug: a line that arrives between the two clicks is dismissed though the count the owner confirmed did not name it.
 test('Declined: "Dismiss all (n)" never dismisses a line that arrived between its two clicks', async () => {
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   const data = full();
   data.panels.declined.data.lines = many(8);
   deliver(w, data);
@@ -446,7 +452,7 @@ test('Declined: "Dismiss all (n)" never dismisses a line that arrived between it
 // Bug: "Show 5 more" drew every shown row again, so an F-number explanation the owner had opened closed, and the rows
 // were new nodes.
 test('Declined: with 12 lines, Show 5 more keeps the first 5 rows as the same nodes, an open F1 open, and focuses the first new row', () => {
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   const data = full();
   data.panels.declined.data.lines = Array.from({ length: 12 }, (_, i) => line({ id: `d${i.toString(16).padStart(12, '0')}`, time: iso(T0 - (i + 1) * 60000), finding: `[P3] f${i}.txt:1 a nit` }));
   deliver(w, data);
@@ -468,7 +474,7 @@ test('Declined: with 12 lines, Show 5 more keeps the first 5 rows as the same no
 // Bug: the shared list's "Show all (58)" and the panel foot's own Show all were both drawn, and the foot counted the
 // rows drawn ("6 of 10"), never the 58 lines.
 test('Declined: with 58 lines it shows one Show all control, and the count says 58', () => {
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   const data = full();
   data.panels.declined.data.lines = many(58);
   deliver(w, data);
@@ -492,7 +498,7 @@ test('Declined: with lines of two projects, each row\'s F-number and file links 
   const F = [{ n: 1, finding: '[P1] a.txt:2 reads the old word. Proof: a.txt:2 still says it' }, { n: 2, finding: '[P2] lib/b.sh:9 drops the code. Proof: none' }];
   const mk = (i, repo, url, over) => line({ repo, repoUrl: url, id: `d0000000000${i.toString(16)}`, time: iso(T0 - (20 - i) * 60000), card: `c${i}-${60 + i}`, issue: 60 + i, url: `${P}/${60 + i}`,
     finding: `[P2] lib/b.sh:${i} finding ${i}. Proof: none`, why: 'F1 again', findings: F, ...over });
-  const w = boot({ open: ['declined'] });
+  const w = v2({ query: DECL });
   const data = full();
   data.panels.declined.data.lines = [
     mk(1, 'sample', A, { finding: '[P1] lib/b.sh:9 first at nine. Proof: x' }),
@@ -554,4 +560,107 @@ test('Declined: with lines of two projects, each row\'s F-number and file links 
       ['F1', null, 'F1, review round 2: [P1] a.txt:2 reads the old word.'],
     ]],
   ]);
+});
+
+// The panel's views (panels/declined.js): the panel's open lines, every line, one card's lines; the buttons between
+// them and what "Dismiss all shown (n)" takes in each. Two open lines (the collector's lines) and, in the rest, one
+// dismissed and one 8 days old, never built or dismissed.
+function views() {
+  const d = full(), x = d.panels.declined.data;
+  const at = (id, days, card, over = {}) => ({ repo: 'sample', id, time: iso(T0 - days * 86400000 - 60000), card, issue: 4, url: `${P}/4`,
+    finding: `[P3] ${id}.txt:1 a word`, by: 'judge', why: 'taste', built: null, dismissed: null, ...over });
+  x.lines = [at('d0000000000a1', 0, 'c2-4'), at('d0000000000a2', 1, 'c3-5')];
+  x.rest = [at('d0000000000b1', 2, 'c2-4', { dismissed: { time: iso(T0 - 3600000), by: 'Board user owner' } }), at('d0000000000b2', 8, 'c2-4')];
+  return d;
+}
+const button = (w, a) => panel(w, 'declined').querySelector(`button[data-act="${a}"]`);
+
+// Bug it catches: the buttons between the views kept old words ("Show the panel's lines", "Show every line" with no
+// count, "Back to the list"), not the names the mockup gives them: "Open ≤7d (n)", "Show every line (n)", "Show all cards".
+test('Declined: the views are named Open ≤7d (n), Show every line (n) and Show all cards', () => {
+  const w = v2({ query: `${DECL}&declined=c2-4` });
+  deliver(w, views());
+  assert.equal(button(w, 'declined-all').textContent, 'Show every line (4)', 'one card\'s view: 2 lines + 2 in the rest');
+  assert.equal(button(w, 'declined-list').textContent, 'Show all cards');
+  button(w, 'declined-list').click();
+  assert.equal(button(w, 'declined-all').textContent, 'Show every line (4)', 'the panel\'s view');
+  assert.equal(button(w, 'declined-list'), null, 'the panel\'s view shows every card already');
+  button(w, 'declined-all').click();
+  assert.equal(button(w, 'declined-panel').textContent, 'Open ≤7d (2)', 'every line\'s view: the 2 open lines');
+});
+
+// Bug it catches: in Show every line, "Dismiss all shown" counted and sent a line more than 7 days old (Expired), which
+// is not open: it is to send only the open lines shown.
+test('Declined: Dismiss all shown in Show every line sends the open lines shown, not one more than 7 days old', async () => {
+  const w = v2({ query: `${DECL}&declined=all` });
+  deliver(w, views());
+  assert.equal(button(w, 'dismiss-all').textContent, 'Dismiss all shown (2)', '2 open, 1 dismissed, 1 expired');
+  button(w, 'dismiss-all').click();
+  button(w, 'dismiss-all').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'dismiss', args: ['d0000000000a1', 'd0000000000a2'], repo: 'sample' } }]);
+});
+
+// Bug it catches: a line was old only once a snapshot put it in the rest, so a line in the snapshot's lines that turned
+// 7 days old before the next snapshot stayed open: Dismiss all shown still sent it, and Open ≤7d still counted it.
+test('Declined: a line that turns 7 days old after the snapshot leaves Dismiss all shown and Open ≤7d', async () => {
+  const w = v2({ query: `${DECL}&declined=all` });
+  const d = views();
+  d.panels.declined.data.lines[1].time = iso(T0 - 7 * 86400000 + 30000); // 30 s before it turns 7 days old
+  deliver(w, d);
+  assert.equal(button(w, 'dismiss-all').textContent, 'Dismiss all shown (2)', 'both lines open at the snapshot');
+  tick(w, 60000); // the clock passes its 7 days; no new snapshot
+  assert.equal(button(w, 'dismiss-all').textContent, 'Dismiss all shown (1)', 'the expired line is no longer open');
+  assert.equal(button(w, 'declined-panel').textContent, 'Open ≤7d (1)', 'the expired line is not counted');
+  button(w, 'dismiss-all').click();
+  button(w, 'dismiss-all').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'dismiss', args: ['d0000000000a1'], repo: 'sample' } }]);
+});
+
+// The self-heals lists (issue 1694): the part holds each project's self-heals, docs and dropped lists for the
+// Self-heals page, and the panel draws none of them.
+const entry = (over) => ({ repo: 'sample', repoUrl: REPO, id: 'h00000000000a', time: iso(T0 - 600000), card: 'c3-63', issue: 63, url: `${P}/63`, area: 'area:engine',
+  finding: '[P2] lib/a.sh:3 the poll waits one turn more. Proof: lib/a.sh:3', why: 'a slower turn, no wrong result', effect: 'self-heals', ...over });
+const heals = () => [{ repo: 'sample', repoUrl: REPO, sorted: { time: iso(T0 - 3600000), ended: iso(T0 - 3500000), items: 3, moved: 2 },
+  areas: [{ area: 'area:engine', count: 1 }], entries: [entry()],
+  docs: { areas: [{ area: 'area:board', count: 1 }], entries: [entry({ id: 'd00000000000a', area: 'area:board', effect: 'docs drift', finding: '[P3] docs/board.md:9 omits the tab' })] },
+  dropped: [entry({ id: 'h0000000000dd', finding: '[P2] lib/c.sh:9 an old wait', dropped: { time: iso(T0 - 86400000), why: 'expired' }, left: iso(T0 - 86400000) })] }];
+
+// Bugs it catches: the panel opened with the Self-heals list, the Docs list and "Expired from the list" (each entry as
+// its raw text, with batch buttons) above its first declined finding, though the Self-heals page shows them; a project
+// with self-heals entries and no declined line showed the panel as ready, with no declined finding in it. It also
+// catches a removal that took the lists or the sort line off the Self-heals page too.
+test('Declined: with self-heals, docs and dropped entries, the panel draws its declined findings and none of those lists; the Self-heals page draws them', () => {
+  const w = v2({ query: DECL });
+  const data = full();
+  data.panels.declined.data.heals = heals();
+  deliver(w, data);
+  const el = panel(w, 'declined');
+  assert.equal(el.querySelectorAll('.rows > .row').length, 1, 'the declined line is drawn');
+  assert.match(el.querySelector('.rows > .row').textContent, /no mark here/);
+  const said = el.textContent;
+  for (const s of ['Self-heals list', 'Docs list', 'Expired from the list', 'the poll waits one turn more', 'omits the tab', 'an old wait', 'The sort of the queued follow-ups'])
+    assert.equal(said.includes(s), false, `the panel shows "${s}"`);
+  assert.equal(el.querySelector('[data-act="heals-batch"], [data-act="heals-docs"], [data-part="heals"], [data-part="docs"], .heals-dropped'), null, 'no list, heading or batch button of the self-heals');
+  // The same sample on the Self-heals page: the lists the panel no longer draws are still drawn there, with the sort line.
+  const t = v2({ tab: 'selfheals' });
+  deliver(t, data);
+  const tab = panel(t, 'selfheals'), all = (sel) => Array.from(tab.querySelectorAll(sel));
+  assert.equal(tab.dataset.state, 'ready');
+  assert.equal(tab.querySelector('.sh-tile[data-tile="on"] .sh-tile-n').textContent, '1', 'the tile of the entries on the list');
+  assert.deepEqual(all('.sh-area').map((c) => c.dataset.area), ['area:engine'], 'the area cards');
+  assert.deepEqual(all('.sh-entries .sh-row').map((r) => r.dataset.key), ['sample:h00000000000a'], 'the entries');
+  assert.match(tab.querySelector('.sh-docs').textContent, /omits the tab/, 'the Docs list');
+  assert.match(tab.querySelector('.sh-sorted').textContent, /^The sort of the queued follow-ups ran .+ ago, and moved 2 of 3 to the lists\.$/, 'the sort line');
+  // The dropped entry h0000000000dd is still drawn on the page: Dropped entries counts it and opens it, expired.
+  const drop = tab.querySelector('.sh-dropped-link');
+  assert.equal(drop && drop.textContent, 'Dropped entries (1) ›', 'the Dropped entries button');
+  drop.click();
+  assert.deepEqual(all('.sh-dropped li').map((li) => [li.querySelector('.sh-row-title').textContent, li.querySelector('.sh-gone-why').textContent]),
+    [['an old wait', 'expired']], 'the dropped entry h0000000000dd, opened from Dropped entries');
+  data.panels.declined.data.lines = [];
+  data.panels.declined.data.rest = [];
+  next(w, data);
+  assert.equal(panel(w, 'declined').dataset.state, 'empty', 'with no declined line the panel is empty, self-heals or not');
 });

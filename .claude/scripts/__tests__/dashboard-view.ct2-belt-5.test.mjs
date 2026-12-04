@@ -1,20 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
-// The dashboard page's cards, how a card moves along its steps: its row and track as its step changes, its Test step,
-// its times, the step in progress, and its steps as bars on one time axis. The other cards-* files hold the rest of
-// what was dashboard-view.cards.test.mjs, split so the runner runs them side by side. Shared setup:
-// dashboard-view.helpers.mjs.
+// A card on Control Tower v2's page (v2.html), how it moves along its steps: its row and track as its step changes,
+// its Test step, its times, the step in progress, and its steps as bars on one time axis, at Live Floor's On the Belt
+// and Landed Today. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { css, read, LIST, T0, iso, clone, boot, panel, deliver, next, tick, P, STEPS, DETAIL, trackOf, timesOf, counts, full, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { css, T0, iso, clone, deliver, next, tick, P, STEPS, DETAIL, trackOf, timesOf, counts, full, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { v2, $, shown, CT } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// The track the snapshot sends for a card blocked after its Test step failed, from the snapshot's own track() on such
+// a card's log (conveyor/pylib/snapshot/track.py): one python3 start, as only the real code gives the shape it sends.
+const blockedAfterTest = () => JSON.parse(execFileSync('python3', ['-I', '-c', `import sys, json
+sys.path.insert(0, ${JSON.stringify(fileURLToPath(new URL('../../../conveyor', import.meta.url)))})
+from pylib.snapshot import track
+L = lambda step, t, **k: {"step": step, "time": "2026-12-04T" + t + "Z", **k}
+print(json.dumps(track.track({"card": "c2-13", "issue": 13, "step": "blocked", "result": "blocked", "x": {"log": [
+  L("picked", "10:00:00"), L("worktree", "10:01:00", took=5), L("deps", "10:02:00", took=2), L("brief", "10:03:00", took=1),
+  L("start", "10:03:01", of="build"), L("build", "10:20:00", took=900), L("review", "10:25:00", took=200, verdict="GO", round=1),
+  L("start", "10:25:01", of="test"), L("test", "10:30:00", took=280, result="fail"), L("blocked", "10:30:01", took=1)]}}, 3, None)))`], { encoding: 'utf8' }));
 // The page's waiting frames, run in order: a beat puts its class back two frames after the tick (belt.js).
 const frames = (w) => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.frames.splice(0).forEach((f) => f()); };
 
 // ---- motion: a card moves along its steps, numbers count, a new item draws the eye once ----
 test('a card keeps its row and each step of its track as its step changes, so only what changed is redrawn', () => {
-  const w = boot();
+  const w = v2();
   deliver(w, full());
-  const row = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
+  const row = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
   const track = row.querySelector('ol.track6'), steps = Array.from(track.children);
   const marks = () => Array.from(track.children, (s) => ({ done: '+', now: '>', skipped: '-', failed: '!', todo: '.' }[s.dataset.state])).join('');
   const names = () => Array.from(track.children, (s) => s.querySelector('.step-name').textContent);
@@ -35,7 +47,7 @@ test('a card keeps its row and each step of its track as its step changes, so on
     const data = full();
     data.panels.belt.data.cards[0].track = trackOf(m, label, over);
     next(w, data);
-    const again = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
+    const again = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
     assert.equal(again, row, `the card's row is the same element at ${label}`);
     assert.deepEqual(Array.from(track.children), steps, 'and so is each of its steps');
     assert.equal(marks(), m, `the track at ${label}`);
@@ -67,28 +79,28 @@ test('a card keeps its row and each step of its track as its step changes, so on
   const data = full();
   data.panels.belt.data.cards.push({ repo: 'sample', card: 'c7-9', issue: 9, title: 'New card', url: `${P}/9`, step: 'odd-step', review: null, of: 3, stepAt: iso(T0), model: null, tokens: { claude: 0, codex: 0 }, usd: null, reading: true });
   next(w, data);
-  const added = panel(w, 'belt').querySelector('li[data-key="sample:c7-9"]');
+  const added = shown(w, 'belt').querySelector('li[data-key="sample:c7-9"]');
   assert.ok(added.classList.contains('enter'), 'a card that joins the belt comes in with motion');
   assert.equal(added.querySelector('.track6').hidden, true, 'a card whose snapshot gives no track shows none, and no step of the page\'s own guessing');
   assert.match(added.textContent, /Step: odd-step.*no AI model in this step.*not priced/);
   // A card in the Test step runs no model by design: its line says so, and does not read as an error.
   data.panels.belt.data.cards.push({ repo: 'sample', card: 'c8-10', issue: 10, title: 'Testing card', url: `${P}/10`, step: 'tests', review: null, of: 3, stepAt: iso(T0), model: null, tokens: { claude: 0, codex: 0 }, usd: null, reading: true });
   next(w, data);
-  const testing = panel(w, 'belt').querySelector('li[data-key="sample:c8-10"]');
+  const testing = shown(w, 'belt').querySelector('li[data-key="sample:c8-10"]');
   assert.match(testing.querySelector('.row-meta').textContent, /running tests/);
-  assert.doesNotMatch(panel(w, 'belt').textContent, /no model for this step/, 'no card reads as if its step lacked a model');
+  assert.doesNotMatch(shown(w, 'belt').textContent, /no model for this step/, 'no card reads as if its step lacked a model');
   data.panels.belt.data.cards.pop();
   data.panels.belt.data.cards.shift();
   next(w, data);
-  assert.equal(panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]'), null, 'a card that left the belt leaves the list');
+  assert.equal(shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]'), null, 'a card that left the belt leaves the list');
 });
 
 // Issue 650: a fix the Done-when check on the build's reply started runs before the first review. Bug: the strip read
 // Build ✓, Review 1 of 3 (running), Fix ✓, as if the fix came after the review. Its tracks are track.jq's for build,
 // fix 1 (reply check), review 1 (running); the fix running; and build, review 1 (NO-GO), fix 1 (review findings), review 2.
 test('a reply-check fix shows on the Build step, and Fix is ticked only for a fix after a review', () => {
-  const w = boot();
-  const row = () => panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
+  const w = v2();
+  const row = () => shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
   const strip = () => Array.from(row().querySelector('ol.track6').children, (s) => [s.querySelector('.step-mark').textContent, s.querySelector('.step-name').textContent]);
   const show = (marks, label, at, build, n) => {
     const data = full(), t = trackOf(marks, label, { at });
@@ -109,8 +121,8 @@ test('a reply-check fix shows on the Build step, and Fix is ticked only for a fi
 // Issue 261 (track.jq lintFix). Bugs: the review gate's lint fix after the build read as a Fix round before the first
 // review, and the landing gate's as a bare "Fix 2", so a lint fix could not be told from a review's.
 test('a lint fix shows on Build at the review gate and as "Fix N: lint findings" at the landing gate', () => {
-  const w = boot();
-  const row = () => panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
+  const w = v2();
+  const row = () => shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
   const strip = () => Array.from(row().querySelector('ol.track6').children, (s) => [s.querySelector('.step-mark').textContent, s.querySelector('.step-name').textContent]);
   const show = (marks, label, at, set, n) => {
     const data = full(), t = trackOf(marks, label, { at });
@@ -160,14 +172,14 @@ test('a lint fix shows on Build at the review gate and as "Fix N: lint findings"
 // and a run of one test file with 205 cases read "0 of 1" until it ended. Its live line and its "Every step" say how
 // many tests have run of how many and how many failed (track.tests); with no case count, its test files (track.files).
 test('a card in its Test step shows its tests run of how many and those failed, else its test files, and no turns', () => {
-  const w = boot();
+  const w = v2();
   const data = full(), c = data.panels.belt.data.cards[0];
   Object.assign(c, { step: 'tests', model: null, live: { turns: 4, lastOutputAt: iso(T0 - 4000), action: null } });
   c.track = trackOf('++-+..', 'tests', { at: 3, files: { run: 3, of: 6 }, tests: { done: 3, of: 5, failed: 1 } });
   c.track.steps[3].state = 'now';
   c.track.detail[11].state = 'now'; c.track.detailAt = 11;
   deliver(w, data);
-  const row = () => panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
+  const row = () => shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
   openEvery(w, row().querySelector('details.track-detail'));
   const live = () => row().querySelector('.track-now').textContent;
   const detail = () => Array.from(row().querySelectorAll('.track-detail .tl-tests'), (p) => p.textContent);
@@ -209,13 +221,13 @@ test('a card in its Test step shows its tests run of how many and those failed, 
 // gives that card as conveyor/tests/snapshot.test.sh t_snapproof checks: step proof, no review, its track on Build,
 // labelled "proof run", with the run's files; the card says that step, its count and that tests run, not a review.
 test("a bug card's proof run shows as its own step with its files run, not as a review", () => {
-  const w = boot();
+  const w = v2();
   const data = full(), c = data.panels.belt.data.cards[0];
   Object.assign(c, { step: 'proof', review: null, of: 3, model: null, live: null });
   c.track = trackOf('>.....', 'proof run', { at: 0, files: { run: 297, of: 1161 }, tests: null });
   c.track.detail[5].state = 'now'; c.track.detailAt = 5;
   deliver(w, data);
-  const row = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
+  const row = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
   const head = row.querySelector('.row-main').textContent, live = row.querySelector('.track-now').textContent;
   assert.match(head, /Proof run/, `the card names its step: ${head}`);
   assert.doesNotMatch(head, /Review/, `no review is named while none runs: ${head}`);
@@ -227,7 +239,7 @@ test("a bug card's proof run shows as its own step with its files run, not as a 
   wc.live = { turns: 0, lastOutputAt: null, action: 'waiting for a test slot (2 of 2 in use)', at: iso(T0 - 4000) };
   wc.track.files = { run: 0, of: null };
   next(w, wait);
-  const waiting = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
+  const waiting = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
   assert.match(waiting.querySelector('.track-now').textContent, /now: waiting for a test slot \(2 of 2 in use\)/, 'the card says it waits for a slot');
   assert.doesNotMatch(waiting.querySelector('.row-meta').textContent, /running tests/, `no tests run while it waits: ${waiting.querySelector('.row-meta').textContent}`);
 });
@@ -236,13 +248,13 @@ test("a bug card's proof run shows as its own step with its files run, not as a 
 // did not say which, so a 20-minute step read as stuck. The live line gives the list the run was given (track.list:
 // "changed: 7 files", "whole suite") and how many test files ran.
 test('a card in its Test step shows whether it runs the changed tests or the whole suite, and how many files ran', () => {
-  const w = boot();
+  const w = v2();
   const data = full(), c = data.panels.belt.data.cards[0];
   Object.assign(c, { step: 'tests', model: null, live: { turns: 0, lastOutputAt: iso(T0 - 4000), action: null } });
   c.track = trackOf('++-+..', 'tests', { at: 3, files: { run: 2, of: null }, tests: null, list: { mode: 'changed', files: 7 } });
   c.track.steps[3].state = 'now';
   deliver(w, data);
-  const live = () => panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] .track-now').textContent;
+  const live = () => shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] .track-now').textContent;
   assert.match(live(), /changed: 7 files · 2 test files/, `the mode and the files run: ${live()}`);
   const whole = clone(data);
   whole.panels.belt.data.cards[0].track.list = { mode: 'whole', why: 'package.json: shared setup or config' };
@@ -254,13 +266,13 @@ test('a card in its Test step shows whether it runs the changed tests or the who
 // Bug it catches (#150): the Board did not say whether a card's tests came from the test map or were guessed by name,
 // nor how old the map was, so a card that ran too few tests read like any other. The list's by and age say so.
 test('a card in its Test step says whether its tests came from the test map or by name, and the map\'s age', () => {
-  const w = boot();
+  const w = v2();
   const data = full(), c = data.panels.belt.data.cards[0];
   Object.assign(c, { step: 'tests', model: null, live: { turns: 0, lastOutputAt: iso(T0 - 4000), action: null } });
   c.track = trackOf('++-+..', 'tests', { at: 3, files: { run: 2, of: null }, tests: null, list: { mode: 'changed', files: 3, by: 'map', age: 12 } });
   c.track.steps[3].state = 'now';
   deliver(w, data);
-  const live = () => panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] .track-now').textContent;
+  const live = () => shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] .track-now').textContent;
   assert.match(live(), /changed: 3 files \(map\) · map 12 commits old · 2 test files/, `from the map, with its age: ${live()}`);
   const byName = clone(data);
   byName.panels.belt.data.cards[0].track.list = { mode: 'changed', files: 1, by: 'name' };
@@ -271,17 +283,21 @@ test('a card in its Test step says whether its tests came from the test map or b
 
 // Bug: the running card's "now:" text wrapped onto a second and third line as the action streamed, so the card, the
 // panel and the page grew and shrank under the reader. The line is one line high and cuts the text (app.css,
-// .track-now): the cut text must still be readable in full, on hover, and the rule that keeps it to one line must hold.
-test('the "now:" text carries its full action as its title and the step line never wraps', () => {
-  const w = boot();
+// .track-now): the cut text must still be readable in full, in Live Activity, and the rule that keeps it to one line
+// must hold.
+test('the "now:" text opens its full action in Live Activity and the step line never wraps', () => {
+  const w = v2();
   const data = full(), action = `Reading ${'.claude/dashboard/panels/belt.js and app.css, '.repeat(9)}to the end`.slice(0, 400);
   data.panels.belt.data.cards[0].live = { turns: 4, lastOutputAt: iso(T0 - 4000), action };
   data.panels.belt.data.cards[0].track.reason = 'pre-push hook refused';
   deliver(w, data);
-  const line = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] .track-now');
+  const line = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] .track-now');
   const now = line.querySelector('.live-action');
   assert.equal(now.textContent, `now: ${action}`);
-  assert.equal(now.title, action, 'the hover title holds the whole action, not the cut text');
+  // On v2 a press opens Live Activity (parts/belt-inspect.js), whose terminal box holds the whole action, not the cut
+  // text; it puts the line's number, 1, before the line.
+  now.click();
+  assert.equal($(w, '#live-activity .term-body').textContent, `1${action}`, 'Live Activity holds the whole action, not the cut text');
   assert.equal(line.querySelector('.failed').title, 'Push failed: pre-push hook refused', 'a push failure, cut the same way, keeps its full text too');
   const rule = (sel) => (css.match(new RegExp(`(?:^|\\n)${sel.replace(/[.>]/g, (m) => `\\${m}`)}[^{]*\\{([^}]*)\\}`)) || [])[1] || '';
   assert.match(rule('.track-now'), /flex-wrap: nowrap/, 'the line\'s parts never wrap onto a second line');
@@ -293,12 +309,12 @@ test('the "now:" text carries its full action as its title and the step line nev
 // say how long a card waited for a slot. A card's Test step shows the two apart where it shows the step's time; a
 // track whose test lines give no split (recorded before it was) shows the one time as before.
 test("a card's test time is drawn as its wait for a test slot and its run, apart", () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   data.panels.belt.data.cards[0].track = trackOf('++-+>.', 'landing', {});
   Object.assign(data.panels.belt.data.cards[0].track.steps[3], { sec: 350, wait: 300, run: 45 });
   deliver(w, data);
-  const step = () => panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] ol.track6').children[3];
+  const step = () => shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] ol.track6').children[3];
   assert.equal(step().querySelector('.step-time').textContent, 'wait 5 min · run 45 s');
   assert.equal(step().getAttribute('aria-label'), 'Test: done, wait 5 min · run 45 s','a screen reader hears the two apart too');
   const old = full();
@@ -312,15 +328,24 @@ test("a card's test time is drawn as its wait for a test slot and its run, apart
 // usual" (#520) is no estimate: it compares a test file's measured runs with its own measured median. That median is
 // the engine's "usual" (lib/testfiles.sh, the usual measure of lib/testrules.sh): the Tests page reads it as f.usual,
 // sends it as 'usual' and names it "its usual" (#521). A card's usual time, or a bare "usual", still fails.
-// Every tab is drawn, with a card hours into its step (one an estimate would call late): no panel prints an
-// estimate, and no card's row fills a bar against a usual time.
+// Every tab of v2's destinations (CT.DESTS) is drawn, with a card hours into its step (one an estimate would call
+// late): no panel prints an estimate, and no card's row fills a bar against a usual time. Needs you (CT.DOCKED) is
+// in the Action Dock, not the grid: bug it catches, an estimate or a meter on a blocked card in the dock.
 test('no view prints an estimate of time, on any tab, for a card long in its step', () => {
   const data = full();
   data.panels.belt.data.cards[0].track = trackOf('+++>..', 'tests', { since: iso(T0 - 5 * 3600000) });
-  for (const tab of ['overview', 'control', 'rules', 'belt3d', 'tests']) {
-    const w = boot({ tab });
+  // full() gives blocked card #13 no track, so the dock drew no .track6 and its meter check never ran. Its track is the
+  // snapshot's own track() of a card blocked after Test failed, not a hand-made copy that can miss a field the Board gets.
+  data.panels.needs.data.cards.blocked[0].track = blockedAfterTest();
+  const { steps: [, , , testStep], at } = data.panels.needs.data.cards.blocked[0].track;
+  assert.deepEqual([testStep.state, typeof testStep.sec, at], ['failed', 'number', null], 'the log gives a card blocked after Test failed');
+  for (const tab of new Set(CT.DESTS.map((d) => d[2]))) {
+    const w = v2({ tab });
     deliver(w, data);
-    for (const el of w.document.querySelectorAll('#grid > [data-panel]')) {
+    const panels = [...w.document.querySelectorAll(`#grid > [data-panel], #action-dock [data-panel="${CT.DOCKED}"]`)];
+    assert.ok(panels.some((el) => el.dataset.panel === CT.DOCKED), `${tab}: Needs you, in the Action Dock, is checked too`);
+    assert.ok(panels.some((el) => el.dataset.panel === CT.DOCKED && el.querySelector('.track6')), `${tab}: the blocked card's track is drawn in the dock, so its meter check runs`);
+    for (const el of panels) {
       // Only the Tests page may say "usual": a test file's "slower than usual" and "its usual", its measured median.
       const estimate = el.dataset.panel === 'tests' ? /(?<![Ss]lower than |its )usual|to landing|no estimate yet/ : /usual|to landing|no estimate yet/;
       assert.doesNotMatch(el.textContent, estimate, `${el.dataset.panel} prints no estimate`);
@@ -330,12 +355,12 @@ test('no view prints an estimate of time, on any tab, for a card long in its ste
 });
 
 test('a card shows its time in the step, its start and its overall time so far', () => {
-  const w = boot({ open: ['landed'] });  // Landed today starts collapsed, and is drawn only when open (#1973)
+  const w = v2({ open: ['landed'] });  // Landed today starts collapsed, and is drawn only when open (#1973)
   const data = full();
   data.panels.belt.data.cards[0].track.files = { run: 3, of: 12 };
   deliver(w, data);
-  const row = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
-  assert.doesNotMatch(panel(w, 'belt').textContent, /usual|to landing|estimate/);
+  const row = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
+  assert.doesNotMatch(shown(w, 'belt').textContent, /usual|to landing|estimate/);
   assert.equal(row.querySelector('.meter'), null, 'no bar fills against a usual time');
   assert.equal(row.querySelector('.track-now').textContent, '5 min in this step3 of 12 test files');
   assert.equal(row.querySelector('.card-times').textContent, 'started 11:20 AM · 40 min overall', 'in its head line: when it was picked up and its overall time');
@@ -354,19 +379,19 @@ test('a card shows its time in the step, its start and its overall time so far',
   const after = full();
   Object.assign(after.panels.belt.data.cards[0], { landed: true, step: 'push', model: null, track: trackOf('++-++>', 'pushing') });
   next(w, after);
-  assert.equal(panel(w, 'belt').querySelector('.panel-count').textContent.trim(), '1 of 3');
-  assert.equal(panel(w, 'belt').querySelectorAll('li.belt-card').length, 2, 'the landed card is still shown');
+  assert.equal(shown(w, 'belt').querySelector('.panel-count').textContent.trim(), '1 of 3');
+  assert.equal(shown(w, 'belt').querySelectorAll('li.belt-card').length, 2, 'the landed card is still shown');
   // A landed card shows its start and its overall time from pick-up to landing.
-  assert.match(panel(w, 'landed').querySelector('li').textContent, /started 10:30 AM.*30 min overall.*landed 11:00 AM/);
+  assert.match(shown(w, 'landed').querySelector('li').textContent, /started 10:30 AM.*30 min overall.*landed 11:00 AM/);
 });
 
 test('the step in progress beats now and then with motion on, and never under reduced motion', () => {
   for (const [reducedMotion, beats] of [[false, true], [true, false]]) {
-    const w = boot({ reducedMotion });
+    const w = v2({ reducedMotion });
     deliver(w, full());
     tick(w, 5000);
     frames(w);
-    const now = panel(w, 'belt').querySelector('.step6[data-state="now"] .step-chip');
+    const now = shown(w, 'belt').querySelector('.step6[data-state="now"] .step-chip');
     assert.equal(now.classList.contains('beat'), beats);
   }
   assert.match(css, /\.step-chip\.beat \{ animation: beat 260ms/);
@@ -389,12 +414,12 @@ test("a card's steps are bars in order on one time axis, the set-up folded, a re
   ];
   const open = [...steps, { name: 'tests again', state: 'now', sec: null }];
   for (const [reducedMotion, beats] of [[false, true], [true, false]]) {
-    const w = boot({ reducedMotion });
+    const w = v2({ reducedMotion });
     const data = full();
     data.panels.belt.data.cards[0].track = trackOf('++++>.', 'tests again', { since: at(2040), records: open });
     deliver(w, data);
-    openEvery(w, panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
-    const items = Array.from(panel(w, 'belt').querySelectorAll('li[data-key="sample:c3-63"] details.track-detail .timeline > li.tl-item'));
+    openEvery(w, shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
+    const items = Array.from(shown(w, 'belt').querySelectorAll('li[data-key="sample:c3-63"] details.track-detail .timeline > li.tl-item'));
     assert.deepEqual(items.map((li) => li.querySelector('.tl-label').firstChild.textContent),
       ['Setup', 'Build', 'Review 1', 'Fix 1: review findings', 'Review 2', 'Fix 2: review findings', 'Review 3', 'Tests', 'Fix 3: tests failed', 'Review 4', 'Tests again'], 'in order, the queue not among them');
     // Each bar as long as its step ran, on an axis from the pick-up to now (3600 s) and a tenth more for the running
@@ -412,7 +437,7 @@ test("a card's steps are bars in order on one time axis, the set-up folded, a re
     assert.equal(items[1].querySelector(':scope > .tl-dur').textContent, '10 min', "a short bar's time is in its column");
     assert.ok(items.every((li) => !li.querySelector('.tl-lane .tl-dur, .tl-bar .tl-dur')), 'no time is drawn on a bar or in its lane');
     assert.equal(items[1].querySelector('.tl-tip').textContent, 'Build: done, 10 min, 11:01 AM to 11:11 AM', 'clock times in local time');
-    assert.equal(panel(w, 'belt').querySelector('.tl-total').textContent, '1 h 00 min from 11:00 AM to now · waited 30 min in the queue before',
+    assert.equal(shown(w, 'belt').querySelector('.tl-total').textContent, '1 h 00 min from 11:00 AM to now · waited 30 min in the queue before',
       'the wait is said apart from the axis');
     // The set-up is one bar that opens to its four steps.
     assert.deepEqual(Array.from(items[0].querySelectorAll('.tl-parts li'), (li) => li.textContent), ['picked: done', 'worktree ready: done, 10 s', 'dependencies linked: done, 5 s', 'brief written: done, 45 s']);
@@ -438,7 +463,7 @@ test("a card's steps are bars in order on one time axis, the set-up folded, a re
     assert.equal(items[10].querySelector('.tl-dur').textContent, '27 min');
     assert.equal(items[1].querySelector('.tl-bar').style.width, `${((600 / 3960) * 100).toFixed(2)}%`);
     // A redraw (the tokens counted on) keeps the set-up open and the keyboard on the bar it was on.
-    const row = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
+    const row = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
     row.querySelector('details.track-detail').open = true;
     row.querySelector('.tl-parts').open = true;
     row.querySelectorAll('.tl-item')[2].focus();
@@ -452,28 +477,28 @@ test("a card's steps are bars in order on one time axis, the set-up folded, a re
   assert.match(css, /\.tl-item\[data-state="failed"\] \.tl-bar \{ background: var\(--bad\); \}/);
   // A landed card: its steps end at its landing, and none pulses. Its tests began 10 minutes after its last review
   // ended (a pause, as when a review is restarted): the pause is a gap on the axis, never a step stretched over it.
-  const w = boot({ open: ['landed'] });  // Landed today starts collapsed, and is drawn only when open (#1973)
+  const w = v2({ open: ['landed'] });  // Landed today starts collapsed, and is drawn only when open (#1973)
   const data = full();
   const done = [...steps, { name: 'tests passed', state: 'done', sec: 120, at: at(2760) }, { name: 'landing', state: 'done', sec: 30, at: at(2790) }, { name: 'pushed', state: 'done', sec: 5, at: at(2795) },
     { name: 'issue not closed', state: 'failed', sec: 5, at: at(2800), why: 'permission denied' }, { name: 'follow-ups filed', state: 'done', sec: 9, at: at(2809), n: 4 }];
   data.panels.landed.data.cards[0].track = trackOf('++++++', '', { at: null, since: null, records: done });
   deliver(w, data);
-  const landed = Array.from(openEvery(w, panel(w, 'landed').querySelector('details.track-detail')).querySelectorAll('.timeline > li.tl-item'));
+  const landed = Array.from(openEvery(w, shown(w, 'landed').querySelector('details.track-detail')).querySelectorAll('.timeline > li.tl-item'));
   assert.deepEqual(landed.slice(-5).map((li) => li.querySelector('.tl-label').textContent), ['Tests', 'Land', 'Push', 'Issue not closed', 'Follow-ups filed (4)'], 'the filing with its count');
   assert.equal(landed[landed.length - 2].querySelector('.tl-tip').textContent, 'Issue not closed: failed, 5 s, 11:46 AM to 11:46 AM: permission denied', 'the failed close with its reason');
   assert.ok(landed.every((li) => li.dataset.state !== 'now' && !li.hasAttribute('aria-current')), 'a landed card has no step in progress');
   assert.ok(Math.abs(parseFloat(landed[landed.length - 1].querySelector('.tl-bar').style.width) - (9 / 2809) * 100) < 0.01, 'its axis ends at its end');
   assert.ok(Math.abs(parseFloat(landed[landed.length - 5].querySelector('.tl-bar').style.left) - (2640 / 2809) * 100) < 0.01, 'the tests start after the pause');
-  assert.equal(panel(w, 'landed').querySelector('.tl-total').textContent, '46 min from 11:00 AM to 11:46 AM, 36 min of it in steps · waited 30 min in the queue before');
+  assert.equal(shown(w, 'landed').querySelector('.tl-total').textContent, '46 min from 11:00 AM to 11:46 AM, 36 min of it in steps · waited 30 min in the queue before');
   // A push that failed after the landing: its red bar says the push's error, and every bar keeps its clock times and
   // the pause (one bar without a time once put them all end to end, with no clock times).
-  const w2 = boot();
+  const w2 = v2();
   const data2 = full();
   const pushfail = [...done.slice(0, -3), { name: 'push failed; it is tried again', state: 'failed', sec: null, at: at(2790), why: 'pre-push hook refused' }];
   data2.panels.belt.data.cards[0].track = trackOf('+++++!', 'push failed; it is tried again', { since: at(2790), records: pushfail });
   deliver(w2, data2);
-  openEvery(w2, panel(w2, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
-  const failed =Array.from(panel(w2, 'belt').querySelectorAll('li[data-key="sample:c3-63"] .timeline > li.tl-item'));
+  openEvery(w2, shown(w2, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
+  const failed =Array.from(shown(w2, 'belt').querySelectorAll('li[data-key="sample:c3-63"] .timeline > li.tl-item'));
   // The push has no seconds recorded: it shows no time and no bar, and its words name no time.
   assert.equal(failed[failed.length - 1].querySelector('.tl-tip').textContent, 'Push failed; it is tried again: failed, 11:46 AM to 11:46 AM: pre-push hook refused');
   assert.equal(failed[failed.length - 1].querySelector('.tl-bar').hidden, true);
@@ -490,26 +515,26 @@ test("a judge's bar shows the judge's own seconds, and the time in steps counts 
     { name: 'building', state: 'done', sec: 600, at: at(610) }, { name: 'judge', state: 'done', sec: 290, at: at(910) },
     { name: 'review 1 (GO)', state: 'done', sec: 300, at: at(910), counts: counts(0, 0, 0, 0) },
     { name: 'tests passed', state: 'done', sec: 60, at: at(1150) }, { name: 'landing', state: 'done', sec: 30, at: at(1180) }];
-  const w = boot({ open: ['landed'] });  // Landed today starts collapsed, and is drawn only when open (#1973)
+  const w = v2({ open: ['landed'] });  // Landed today starts collapsed, and is drawn only when open (#1973)
   const data = full();
   data.panels.landed.data.cards[0].track = trackOf('++++++', '', { at: null, since: null, records });
   deliver(w, data);
-  const judge = Array.from(openEvery(w, panel(w, 'landed').querySelector('details.track-detail')).querySelectorAll('.timeline > li.tl-item')).find((li) => li.querySelector('.tl-label').textContent.startsWith('Judge'));
+  const judge = Array.from(openEvery(w, shown(w, 'landed').querySelector('details.track-detail')).querySelectorAll('.timeline > li.tl-item')).find((li) => li.querySelector('.tl-label').textContent.startsWith('Judge'));
   assert.equal(judge.querySelector('.tl-dur').textContent, '4 min', 'the judge bar of a judge record with sec 290');
   // 1180 s from the pick-up to the landing, 1000 s of it in steps (the judge's 290 s within the review's 300 s).
-  assert.equal(panel(w, 'landed').querySelector('.tl-total').textContent, '19 min from 11:00 AM to 11:19 AM, 16 min of it in steps', 'the total of a judge with sec 290 inside a review of 300');
+  assert.equal(shown(w, 'landed').querySelector('.tl-total').textContent, '19 min from 11:00 AM to 11:19 AM, 16 min of it in steps', 'the total of a judge with sec 290 inside a review of 300');
 });
 
 // Bug (#545): a retried card's overall time counted its earlier card's seconds, but "Every step" showed only its own
 // steps, so the two did not add up and nothing said why. The earlier attempt is a closed line above its steps, with
 // its times and why it ended, opening to its own steps; the overall time says on hover that it includes it.
 test('a card with an earlier attempt shows it above its steps, and its overall time is both attempts added', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   const prior = { card: 'c3-60', start: iso(T0 - 3600000), end: iso(T0 - 2400000), sec: 1200, reason: 'a follow-up could not be held, so nothing landed', track: trackOf('++++!.', '', { at: null, since: null }) };
   Object.assign(data.panels.belt.data.cards[0], timesOf(T0, 1200), { earlier: [prior] });
   deliver(w, data);
-  const row = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
+  const row = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
   const all = row.querySelector('.card-times time');
   assert.equal(all.textContent, '1 h 00 min overall', 'the overall time is the earlier 20 min and the 40 min since its own pick-up');
   assert.match(all.title, /^Includes the earlier attempt/);
@@ -535,19 +560,19 @@ test('a card with an earlier attempt shows it above its steps, and its overall t
 // and drew "Every step" and its earlier attempts closed: the card got shorter under the reader. The new row takes what
 // was open from the row of its earlier card id.
 test('a retried card keeps "Every step" and its earlier attempt open when its card id changes', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   const card = data.panels.belt.data.cards[0];
   const first = { card: 'c3-60', start: iso(T0 - 3600000), end: iso(T0 - 2400000), sec: 1200, reason: 'tests failed', track: trackOf('++++!.', '', { at: null, since: null }) };
   Object.assign(card, timesOf(T0, 1200), { earlier: [first] });
   deliver(w, data);
-  const det = openEvery(w, panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
+  const det = openEvery(w, shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
   det.querySelector(':scope > details.tl-earlier').open = true;
   const second = { card: 'c3-63', start: iso(T0 - 2400000), end: iso(T0 - 600000), sec: 1800, reason: 'review said NO-GO', track: trackOf('++!...', '', { at: null, since: null }) };
   Object.assign(card, { card: 'c3-64', earlier: [first, second] });
   next(w, data);
-  assert.equal(panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]'), null, 'the old row is gone');
-  const now = panel(w, 'belt').querySelector('li[data-key="sample:c3-64"] details.track-detail');
+  assert.equal(shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]'), null, 'the old row is gone');
+  const now = shown(w, 'belt').querySelector('li[data-key="sample:c3-64"] details.track-detail');
   assert.equal(now.open, true, '"Every step" is still open');
   const [a, b] = now.querySelectorAll(':scope > details.tl-earlier');
   assert.equal(a.dataset.card, 'c3-60');
@@ -560,7 +585,7 @@ test('a retried card keeps "Every step" and its earlier attempt open when its ca
 // the middle of its sentence ("... did not"), so what happened and when did not read at a glance. The line is short
 // ("blocked: the fix did not hold after 1 round"); the finding opens under it, with its file as a link.
 test('an earlier attempt blocked by a long finding says how it ended in short text and keeps the finding readable', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   const claim = 'A card still frees a slot while it reruns checks after main moves.';
   // The reason as card.sh writes it: the finding cut to its first 300 characters, here inside the code span `cardtest()`,
@@ -573,7 +598,7 @@ test('an earlier attempt blocked by a long finding says how it ended in short te
   const prior = { card: 'c3-60', start: iso(T0 - 3600000), end: iso(T0 - 2400000), sec: 2640, reason, track: trackOf('++++!.', '', { at: null, since: null }) };
   Object.assign(data.panels.belt.data.cards[0], timesOf(T0, 2640), { earlier: [prior] });
   deliver(w, data);
-  const det = openEvery(w, panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
+  const det = openEvery(w, shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
   const old = det.querySelector(':scope > details.tl-earlier');
   assert.equal(old.querySelector('summary').textContent, 'Earlier attempt: 11:00 AM to 11:20 AM, 44 min, blocked: the fix did not hold after 1 round');
   const why = old.querySelector(':scope > .why-block');
@@ -594,7 +619,7 @@ test('an earlier attempt blocked by a long finding says how it ended in short te
   assert.equal([...spaced].length, 300, 'the engine cut after a space inside the open code span');
   Object.assign(prior, { reason: `the fix for ${spaced} did not hold after 1 round` });
   next(w, data);
-  const open = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier > .why-block');
+  const open = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier > .why-block');
   assert.ok(open.querySelector('.finding-proof-text').textContent.endsWith('x…'), open.textContent);
   assert.doesNotMatch(open.textContent, /`|cardtest/, 'no open backtick, no part of the open span');
   // Bug (review of #1540): a finding whose 300th character closes a code span lost that whole span and its link.
@@ -602,7 +627,7 @@ test('an earlier attempt blocked by a long finding says how it ended in short te
   assert.equal([...closed].length, 300, 'the engine cut right after a closed code span');
   Object.assign(prior, { reason: `the fix for ${closed} did not hold after 1 round` });
   next(w, data);
-  const kept = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier > .why-block .finding-proof-text');
+  const kept = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier > .why-block .finding-proof-text');
   assert.ok(kept.textContent.endsWith('conveyor/tests/a.test.sh:75…'), `the closed span stays: ${kept.textContent.slice(-40)}`);
   const keptLink = kept.querySelector('a');
   assert.ok(kept.querySelector('a code, code a'), 'its code span is drawn as code with a link');
@@ -611,7 +636,7 @@ test('an earlier attempt blocked by a long finding says how it ended in short te
   // files no follow-up: [P0] ...") took the long form: the closed line held the finding and its raw backticks.
   Object.assign(prior, { reason: `review 2 is the last review and still holds a P0 finding, so it files no follow-up: [P0] conveyor/lib/a.sh:622 \`--again\` overwrites the earlier result. Proof: Run \`a --again\`.` });
   next(w, data);
-  const lastRev = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier');
+  const lastRev = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier');
   assert.equal(lastRev.querySelector('summary').textContent, 'Earlier attempt: 11:00 AM to 11:20 AM, 44 min, blocked: the last review still holds a P0 finding');
   assert.equal(lastRev.querySelector(':scope > .why-block .finding-at a').textContent, 'conveyor/lib/a.sh:622');
   assert.ok(lastRev.querySelector(':scope > .why-block .finding-claim code'), 'the finding is under the line, its backticks drawn as code');
@@ -620,7 +645,7 @@ test('an earlier attempt blocked by a long finding says how it ended in short te
   // line stay; the note is under them.
   Object.assign(prior, { reason: `${reason} [the review's findings not posted on the issue: GitHub said no]` });
   next(w, data);
-  const noted = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier');
+  const noted = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier');
   assert.equal(noted.querySelector('summary').textContent, 'Earlier attempt: 11:00 AM to 11:20 AM, 44 min, blocked: the fix did not hold after 1 round');
   assert.equal(noted.querySelector(':scope > .why-block .finding-claim').textContent, claim);
   assert.match(noted.querySelector(':scope > .why-block').textContent, /GitHub said no\]$/);
@@ -633,7 +658,7 @@ test('an earlier attempt blocked by a long finding says how it ended in short te
   const lastCut = `review 2 is the last review and still holds a P1 finding after its one fix round, so it files no follow-up: ${prose}`;
   Object.assign(prior, { reason: lastCut, retried: 'retried once with its kept work' });
   next(w, data);
-  const retried = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier');
+  const retried = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier');
   assert.equal(retried.querySelector('summary').textContent, 'Earlier attempt: 11:00 AM to 11:20 AM, 44 min, blocked: the last review still holds a P1 finding after its one fix round', lastCut);
   const proof = retried.querySelector(':scope > .why-block .finding-proof-text').textContent;
   assert.ok(proof.endsWith('x x If…'),`the cut word is gone (${proof.slice(-20)}): ${lastCut}`);
@@ -641,14 +666,14 @@ test('an earlier attempt blocked by a long finding says how it ended in short te
   assert.match(retried.querySelector(':scope > .why-block').textContent, /…retried once with its kept work$/, lastCut);
   Object.assign(prior, { reason, retried: 'retried once with its kept work' });
   next(w, data);
-  const retriedFix = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier');
+  const retriedFix = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier');
   assert.equal(retriedFix.querySelector('summary').textContent, 'Earlier attempt: 11:00 AM to 11:20 AM, 44 min, blocked: the fix did not hold after 1 round', reason);
   assert.match(retriedFix.querySelector(':scope > .why-block').textContent, /more…retried once with its kept work$/, reason);
   delete prior.retried;
   // A reason with no review finding in it, too long for one line, is cut at a sentence; the whole reason is under it.
   Object.assign(prior, { reason: `tests failed in the second run. ${'x '.repeat(100)}end` });
   next(w, data);
-  const again = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier');
+  const again = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier');
   assert.equal(again.querySelector('summary .earlier-reason').textContent, 'tests failed in the second run.', again.querySelector('summary').textContent);
   assert.match(again.querySelector(':scope > .why-block').textContent, /end$/);
 });
@@ -657,7 +682,7 @@ test('an earlier attempt blocked by a long finding says how it ended in short te
 // was whole, so the Board dropped a whole word in both forms ("The same…" for a cut before " accepts", and "calls"
 // before " the finding"). The attempt's review record holds each finding whole: what follows the cut there decides.
 test('an earlier attempt blocked by a cut finding keeps the last word its review wrote whole', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   const line = (head, tail) => `${head} Proof: ${'x '.repeat(150)}`.slice(0, 300 - tail.length - 1).trimEnd().padEnd(299 - tail.length, 'x') + ` ${tail}`;
   const check = line('[P1] [E1] conveyor/bench/a.sh:584 A running session meets the wait check.', 'The same check'), calls = line('[P0] conveyor/lib/a.sh:12 The rule fires.', 'the reason calls');
@@ -672,8 +697,8 @@ test('an earlier attempt blocked by a cut finding keeps the last word its review
   const prior = { card: 'c3-60', start: iso(T0 - 3600000), end: iso(T0 - 2400000), sec: 2640, reason: `the fix for ${check} did not hold after 1 round`, track: trackOf('++++!.', '', { at: null, since: null, records }) };
   Object.assign(data.panels.belt.data.cards[0], timesOf(T0, 2640), { earlier: [prior] });
   deliver(w, data);
-  openEvery(w, panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
-  const proof = () => panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier > .why-block .finding-proof-text').textContent;
+  openEvery(w, shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
+  const proof = () => shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier > .why-block .finding-proof-text').textContent;
   assert.ok(proof().endsWith('x The same check…'), `the "the fix for" form keeps "check": ${proof().slice(-30)} for ${prior.reason}`);
   prior.reason = `review 2 is the last review and still holds a P0 finding, so it files no follow-up: ${calls}`;
   next(w, data);

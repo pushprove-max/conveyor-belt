@@ -150,6 +150,42 @@ t_planmockupfiles() {
     || fail "planissues --mockup did not print its Plan filed: line and the plan's Mockup not built: line: $(cat "$T/$CASE/out")"
 }
 
+# An awk stub in $STUB (first on the case's PATH, setup) that runs the real awk unless <test> holds on the value of one
+# of its `-v` options; then it prints <error> on stderr and exits 2.
+pi_awk() { # <bash test on "$a", the value of one -v option> <error>
+  local real
+  real=$(command -v awk) || fail "no awk on PATH"
+  # stub: awk is not a program the shared stubs replace; this one stands for another awk, the real one runs otherwise.
+  printf '#!/usr/bin/env bash\np=\nfor a; do if [ "$p" = -v ] && %s; then printf %%s\\\\n %q >&2; exit 2; fi; p=$a; done\nexec %q "$@"\n' "$1" "$2" "$real" > "$STUB/awk" \
+    && chmod +x "$STUB/awk" || fail "the awk stub could not be written"
+}
+
+# D1, D3: the awk of macOS refuses a newline in a -v value ("awk: newline in string"), and the check passed its ranges
+# (a line each) so. Bug caught: on macOS the check never ran its program, and a plan whose bodies have "Mockup lines:"
+# lines was refused with an empty list of missing lines. With an awk that refuses so, three ranges (M3-4, M5–6, and
+# the plan's M7) cover each control line, and the three issues are filed.
+t_planmockupmacawk() {
+  setup "[$(issue 10 2026-11-01)]"
+  mockplan "$T/$CASE/plan.md" && mockfile "$T/$CASE/mock.html"
+  pi_awk '[[ $a == *$'\''\n'\''* ]]' 'awk: newline in string 3 4'
+  loop planissues "$T/$CASE/plan.md" --mockup "$T/$CASE/mock.html" 'One' "$PI_B1"$'\nMockup lines: M3-4' 'Two' "$PI_B2"$'\nMockup lines: M5–6' 'Three' "$PI_B3" > "$T/$CASE/out" 2>&1; RC=$?
+  [ "$RC" = 0 ] && [ "$(jq -s length "$STUB/filed")" = 3 ] && grep -q '^Plan filed: ' "$T/$CASE/out" \
+    || fail "planissues --mockup, with an awk that refuses a newline in a -v value, did not file the three issues (exit $RC): $(cat "$T/$CASE/out") $(cat "$STUB/filed" 2>&1)"
+}
+
+# D2: an awk that fails in the mockup check. Bug caught: its exit was not read, and its empty output was taken as a
+# list of missing mockup lines with an empty count. The command now names the check and awk's error, exits 2 and
+# files nothing.
+t_planmockupawkfail() {
+  setup "[$(issue 10 2026-11-01)]"
+  mockplan "$T/$CASE/plan.md" && mockfile "$T/$CASE/mock.html"
+  pi_awk '[[ $a == ctl=* ]]' 'awk: out of memory'
+  loop planissues "$T/$CASE/plan.md" --mockup "$T/$CASE/mock.html" 'One' "$PI_B1"$'\nMockup lines: M3-4' 'Two' "$PI_B2"$'\nMockup lines: M5–6' 'Three' "$PI_B3" > "$T/$CASE/out" 2>&1; RC=$?
+  [ "$RC" = 2 ] && [ ! -s "$STUB/filed" ] && grep -qF 'conveyor: planissues: the mockup check failed: awk: out of memory; nothing filed' "$T/$CASE/out" \
+    && ! grep -q 'mockup line\|line(s) of the mockup' "$T/$CASE/out" \
+    || fail "planissues --mockup, with an awk that exits 2 in the mockup check, did not exit 2 with nothing filed and awk's error named (exit $RC): $(cat "$T/$CASE/out") $(cat "$STUB/filed" 2>&1)"
+}
+
 # Each refusal of the mockup check files nothing. Bugs caught: a plan that names its mockup was filed with no
 # --mockup, so no check ran; a range past the mockup's last line, below line 1 or backwards, a body with two "Mockup
 # lines:" lines or a range in another form passed, so a body named lines it cannot build; a mockup that is not an

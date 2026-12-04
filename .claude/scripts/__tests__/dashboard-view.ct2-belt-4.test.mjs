@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// The dashboard page's cards, the lines a card shows: what started a fix, its reviews, its cost so far, what it waits
-// on, and cards that landed in one batch. Shared setup: dashboard-view.helpers.mjs.
+// A card's lines on Control Tower v2's page (v2.html), at Live Floor's On the Belt and Landed Today: what started a
+// fix, its reviews, its cost so far, what it waits on, and cards that landed in one batch. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, next, P, trackOf, counts, full, bcard, cases, openEvery } from './dashboard-view.helpers.mjs';
-// Each case opens Landed today, which starts collapsed: a collapsed panel is not drawn (app-feed.js, draw()).
+import { deliver, next, P, trackOf, counts, full, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
+// v2's page at Live Floor's On the Belt; shown() opens the view that shows each panel a check reads.
+const ACTIVE = '?tab=overview&view=active';
 
 const test = cases(import.meta.url);
 
@@ -17,7 +20,7 @@ test('a fix session is labelled with what started it, its reason on hover, never
   const recs = [...start, { name: 'fix 1', state: 'done', sec: 60, reason: DW }, { name: 'review 1 (NO-GO)', state: 'done', sec: 120 }, { name: 'fix 2', state: 'done', sec: 300 },
     { name: 'review 2 (GO)', state: 'done', sec: 60 }, { name: 'fix 3', state: 'done', sec: 200, reason: MOVED }, { name: 'review 3 (GO)', state: 'done', sec: 60 },
     { name: 'tests failed', state: 'failed', sec: 90, why: 'exit 1' }, { name: 'fix 4', state: 'done', sec: 100 }];
-  const w = boot({ open: ['landed'] });
+  const w = v2({ query: ACTIVE });
   const data = full();
   // The landing gate's lint fix (lintgate(), lib/lint.sh) after main moved under tests that passed: its line's reason
   // names it, never "main changed under it" from the tests before it.
@@ -25,7 +28,7 @@ test('a fix session is labelled with what started it, its reason on hover, never
   data.panels.landed.data.cards[0].track = trackOf('++++++', '', { at: null, since: null, records: [...recs, { name: 'tests passed', state: 'done', sec: 60 }, lint,
     { name: 'fix 5', state: 'done', sec: 60, reason: LINT }, { name: 'review 4 (GO)', state: 'done', sec: 60 }] });
   deliver(w, data);
-  const fixes = Array.from(openEvery(w, panel(w, 'landed').querySelector('details.track-detail')).querySelectorAll('.timeline > li.tl-item .tl-label')).filter((l) => /^(Fix|Build ·)/.test(l.textContent));
+  const fixes = Array.from(openEvery(w, shown(w, 'landed').querySelector('details.track-detail')).querySelectorAll('.timeline > li.tl-item .tl-label')).filter((l) => /^(Fix|Build ·)/.test(l.textContent));
   assert.deepEqual(fixes.map((l) => l.textContent), ['Build · reply check fix', 'Fix 1: review findings', 'Fix 2: main changed under it', 'Fix 3: tests failed', 'Fix 4: lint findings'],
     'each fix names what started it, numbered by its Fix round as the strip numbers it (issue 1110): the reply check is Build\'s');
   assert.equal(fixes[4].title, LINT, 'the lint fix: its full reason on hover');
@@ -38,8 +41,8 @@ test('a fix session is labelled with what started it, its reason on hover, never
     const d = full();
     d.panels.belt.data.cards[0].track = trackOf('++>...', label, { records: [...before, { name: label, state: 'now', sec: null }] });
     next(w, d);
-    openEvery(w, panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
-    const row = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]'), bars =row.querySelectorAll('.timeline > li.tl-item .tl-label');
+    openEvery(w, shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
+    const row = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]'), bars =row.querySelectorAll('.timeline > li.tl-item .tl-label');
     const pill = row.querySelector('.row-main .chip');
     assert.equal(bars[bars.length - 1].textContent, pill.textContent, 'the pill and the bar in progress say the same');
     return [pill.textContent, pill.title];
@@ -69,16 +72,16 @@ test('a fix session is labelled with what started it, its reason on hover, never
   // A lint gate's fix in progress: the step before it is the gate's lint line, whatever came before that.
   assert.deepEqual(pillOf([...recs, { name: 'tests passed', state: 'done', sec: 60 }, lint], 'fix after review 3'), ['Fix 4: lint findings', 'the lint commands found findings in the change'],
     'just after a lint line: lint findings, not main moved');
-  assert.ok(!/fix after review/i.test(panel(w, 'belt').textContent + panel(w, 'landed').textContent), 'no fix label reads "Fix after review"');
+  assert.ok(!/fix after review/i.test(shown(w, 'belt').textContent + shown(w, 'landed').textContent), 'no fix label reads "Fix after review"');
 });
 
 test('a card shows one line a finished review: none, one, three, and one recorded before findings were counted', () => {
-  const w = boot({ open: ['landed'] });
+  const w = v2({ query: ACTIVE });
   const lines = (reviews) => {
     const data = full();
     data.panels.belt.data.cards[0].reviews = reviews;
     next(w, data);
-    const ul = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] .reviews');
+    const ul = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] .reviews');
     // Each line is the summary of its review's fold (parts/belt-reviews.js).
     return ul.hidden ? null : Array.from(ul.children, (li) => Array.from(li.querySelector(':scope > details > summary').children, (n) => n.textContent).join(' ').trim());
   };
@@ -90,7 +93,7 @@ test('a card shows one line a finished review: none, one, three, and one recorde
   // A review recorded with no counts shows its verdict alone.
   assert.deepEqual(lines([r(1, 'NO-GO', counts(1, 0, 2, 1)), r(2, 'NO-GO', null), r(3, 'GO', null)]),
     ['Review 1: changes asked 1 P0, 2 P2, 1 P3', 'Review 2: changes asked', 'Review 3: passed']);
-  assert.doesNotMatch(panel(w, 'belt').textContent, /counts not recorded/);
+  assert.doesNotMatch(shown(w, 'belt').textContent, /counts not recorded/);
   // Issue 306: a finding that came back after its fix rounds (the review's survived) showed as one more finding.
   const back = { ...r(3, 'NO-GO', counts(0, 1, 0, 0)), survived: [{ id: 'E2', rounds: 2 }] };
   assert.deepEqual(lines([back]), ['Review 3: changes asked 1 P1 E2 came back after 2 fix rounds']);
@@ -109,32 +112,32 @@ test('a card shows one line a finished review: none, one, three, and one recorde
   Object.assign(data.panels.landed.data.cards[0], { reviews: 3, followups: [31, 32], rounds: [r(1, 'NO-GO', counts(0, 2, 0, 0)), r(2, 'NO-GO', null), { ...r(3, 'NO-GO', counts(0, 1, 1, 0)), survived: [{ id: 'E1', rounds: 2 }], loopEnd: { stop: 'max-reviews', own: 3, rounds: 0 } }],
     track: trackOf('+++++!', '', { reason: 'GitHub did not close the issue' }) });
   next(w, data);
-  const text = Array.from(panel(w, 'landed').querySelector('li').querySelectorAll('.row-meta span'), (n) => n.textContent).join(' | ');
+  const text = Array.from(shown(w, 'landed').querySelector('li').querySelectorAll('.row-meta span'), (n) => n.textContent).join(' | ');
   assert.ok(text.includes('Review 1: changes asked, 2 P1 | Review 2: changes asked | Review 3: changes asked, 1 P1, 1 P2, E1 came back after 2 fix rounds, Fix loop ended: review limit reached (3 reviews) | 2 became follow-ups'), text);
-  assert.ok(panel(w, 'landed').querySelector('li').textContent.includes('Issue still open'));
-  assert.doesNotMatch(panel(w, 'landed').textContent, /counts not recorded/);
-  assert.ok(!panel(w, 'landed').querySelectorAll('li')[1].textContent.includes('Review 1'), 'a landed card with no review listed shows none');
+  assert.ok(shown(w, 'landed').querySelector('li').textContent.includes('Issue still open'));
+  assert.doesNotMatch(shown(w, 'landed').textContent, /counts not recorded/);
+  assert.ok(!shown(w, 'landed').querySelectorAll('li')[1].textContent.includes('Review 1'), 'a landed card with no review listed shows none');
 });
 
 // The owner read a landed card shown "pushing", with push off and nothing pushed, as Conveyor pushing against the rule.
 // With push off the snapshot gives it no running step (at null) and the label of what it waits for.
 test('with push off a landed, unpushed card says it waits for Push landed, with no running Push step', () => {
-  const w = boot({ open: ['landed'] });
+  const w = v2({ query: ACTIVE });
   const data = full();
   Object.assign(data.panels.landed.data.cards[0], { pushed: false, track: trackOf('+++++.', 'Landed, waiting for Push landed') });
   next(w, data);
-  const li = panel(w, 'landed').querySelector('li');
+  const li = shown(w, 'landed').querySelector('li');
   assert.ok(li.textContent.includes('Landed, waiting for Push landed'), li.textContent);
   assert.doesNotMatch(li.textContent, /Pushing|not pushed yet/, 'its Push step is not shown running');
 });
 
 test('a card with no token read yet says no reading yet, never $0; one with a reading shows its dollars so far', () => {
-  const w = boot({ open: ['landed'] });
+  const w = v2({ query: ACTIVE });
   const cost = (over) => {
     const data = full();
     Object.assign(data.panels.belt.data.cards[0], over);
     next(w, data);
-    return panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] .row-meta').lastChild.textContent;
+    return shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] .row-meta').lastChild.textContent;
   };
   deliver(w, full());
   assert.equal(cost({}), '$1.25 · 412k tokens so far');
@@ -151,26 +154,26 @@ test('a card with no token read yet says no reading yet, never $0; one with a re
 // Bug: a card waiting on a same-file card showed as a running review on the belt, though no reviewer ran and the card
 // it waited on was blocked or queued, so a deadlocked belt looked busy.
 test('a card waiting on a same-file card reads "waiting on #N (state)" on the belt, never review', () => {
-  const w = boot({ open: ['landed'] });
+  const w = v2({ query: ACTIVE });
   const data = full();
   // The belt card keeps the review track it waits to begin.
   Object.assign(data.panels.belt.data.cards[0], { step: 'waiting', waitsOn: { card: 'c1-55', issue: 55, state: 'queued' } });
   deliver(w, data);
-  const chip = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] .row-main .chip').textContent;
+  const chip = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] .row-main .chip').textContent;
   assert.ok(chip.includes('Waiting on #55 (queued)') && !/Review/.test(chip), `the belt chip: ${chip}`);
 });
 
 // Same-file cards that are ready land in batches, on one test run: the owner reads a batch as one landing, its cards
 // listed in it, never as cards that each landed on their own.
 test('cards that landed in one batch are one landing in Landed today, with each of its cards listed', () => {
-  const w = boot({ open: ['landed'] });
+  const w = v2({ query: ACTIVE });
   const data = full();
   const cards = data.panels.landed.data.cards;
   const batch = ['c5-7', 'c9-9'];
   cards.splice(1, 0, { ...cards[0], card: 'c9-9', issue: 9, title: 'Batch mate', url: `${P}/9`, followups: [], batch });
   cards[0].batch = batch;
   deliver(w, data);
-  const top = Array.from(panel(w, 'landed').querySelectorAll('ul.rows > li')).filter((li) => !li.parentElement.closest('li'));
+  const top = Array.from(shown(w, 'landed').querySelectorAll('ul.rows > li')).filter((li) => !li.parentElement.closest('li'));
   assert.equal(top.length, 2, 'one landing for the batch and one row for the card that closed on its own');
   assert.ok(top[0].querySelector('.row-main').textContent.includes('One landing of 2 cards'), top[0].textContent);
   const inside = Array.from(top[0].querySelectorAll('li.row')).map((li) => li.querySelector('.title').textContent);
@@ -181,7 +184,7 @@ test('cards that landed in one batch are one landing in Landed today, with each 
 // A batch of 8 is one landing of 8 cards: the list's first page (5) never cuts it short, and two repos whose batches
 // name the same card ids are two landings, never one.
 test('a batch larger than a page lists all its cards, and batches of two repos stay apart', () => {
-  const w = boot({ open: ['landed'] });
+  const w = v2({ query: ACTIVE });
   const data = full();
   const first = data.panels.landed.data.cards[0];
   const eight = Array.from({ length: 8 }, (_, i) => `c${i}-${20 + i}`);
@@ -190,7 +193,7 @@ test('a batch larger than a page lists all its cards, and batches of two repos s
   const two = ['alpha', 'beta'].flatMap((repo) => pair.map((card, i) => ({ ...first, repo, card, issue: 40 + i, title: `${repo} ${i}`, url: `${P}/${40 + i}`, followups: [], batch: pair })));
   data.panels.landed.data.cards = [...big, ...two];
   deliver(w, data);
-  const top = Array.from(panel(w, 'landed').querySelectorAll('ul.rows > li')).filter((li) => !li.parentElement.closest('li'));
+  const top = Array.from(shown(w, 'landed').querySelectorAll('ul.rows > li')).filter((li) => !li.parentElement.closest('li'));
   assert.equal(top.length, 3, 'one landing for the batch of 8 and one for each repo\'s batch of 2');
   assert.equal(top[0].querySelectorAll('li.row').length, 8, `the batch of 8 lists all 8 cards: ${top[0].textContent}`);
   [1, 2].forEach((i) => {
