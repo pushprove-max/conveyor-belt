@@ -66,18 +66,34 @@ snapcap() { # <CONVEYOR_NOW> <[held, startSeen] expected> <what happened>
   [ "$(jq -c '[.held, .startSeen]' "$ST/control.json")" = "$2" ] || fail "$3: held and startSeen are $(jq -c '[.held, .startSeen]' "$ST/control.json"), not $2"
 }
 
+# Runs `control <args>`, each in turn at <CONVEYOR_NOW>, inside the next snapshot's read of the open issues: the gh
+# stub sources $STUB/list-cmd in `gh issue list --state open`, after openissues() (lib/issues.sh) dated the read and
+# before the snapshot adopts. So the writer acts while the real reader is in flight. inflightran checks they ran there.
+inflight() { # <CONVEYOR_NOW> <control args> [<control args> ...]
+  local now=$1 a cmd=; shift
+  for a; do cmd+=" && CONVEYOR_NOW=$now CONVEYOR_MAIN=${R@Q} CONVEYOR_CARDS=${T@Q}/${CASE@Q}/cards bash ${SRC@Q}/conveyor.sh control $a"; done
+  rm -f "$STUB/inflight.rc"
+  echo "[ \"\$4\" != open ] || { rm -f \"\$STUB/list-cmd\"; { true$cmd; } > \"\$STUB/inflight.out\" 2>&1; echo \$? > \"\$STUB/inflight.rc\"; }" > "$STUB/list-cmd"
+}
+inflightran() { # <what ran>
+  [ ! -e "$STUB/list-cmd" ] && [ "$(cat "$STUB/inflight.rc" 2>&1)" = 0 ] \
+    || fail "$1 did not run inside the snapshot's read of the open issues (exit $(cat "$STUB/inflight.rc" 2>&1)): $(cat "$STUB/inflight.out" 2>&1)"
+}
+
 # Bug caught (E1): a write to the record after the list was read that holds and releases nothing (`control cap 2`)
 # made the snapshot keep a closed #5 in startSeen, as for a hold or release, so #5 reopened before the next read showed
 # queued. Only #7 is open. #5 is released at 2001-09-09T01:46:40Z, with no snapshot after it; the list is read a
-# minute later, and `control cap 2` (now) writes the record after that read. The snapshot drops #5 from startSeen; once
-# reopened, #5 is held again.
+# minute later, and `control cap 2` writes the record during that snapshot, after its read began (inflight). The
+# snapshot drops #5 from startSeen and keeps the cap; once reopened, #5 is held again.
 t_heldclosedcap() {
   local out
   setup "[$(issue 7 2026-01-01)]"
   heldrec '.held = [5] | .startSeen = []'
   out=$(CONVEYOR_NOW=1000000000 loop control release 5 2>&1) || fail "control release 5 failed: $out"
-  out=$(loop control cap 2 2>&1) || fail "control cap 2 failed: $out"
-  snapcap 1000000060 '[[],[]]' "after control cap 2, a snapshot from a list read after the release kept the closed #5"
+  inflight 1000000060 'cap 2'
+  snapcap 1000000060 '[[],[]]' "after control cap 2 during the snapshot, a snapshot from a list read after the release kept the closed #5"
+  inflightran "control cap 2"
+  [ "$(jq -c .cap "$ST/control.json")" = 2 ] || fail "the snapshot lost the cap written during its read: $(jq -c .cap "$ST/control.json")"
   jq -c ". + [$(issue 5 2026-01-01) + {stateReason: \"REOPENED\"}]" "$STUB/issues.json" > "$STUB/i.new" \
     && mv "$STUB/i.new" "$STUB/issues.json" || fail "#5 could not be reopened"
   snapcap 1000000120 '[[5],[5]]' "a snapshot after #5 was reopened did not hold it again"
@@ -85,17 +101,17 @@ t_heldclosedcap() {
 
 # Bug caught (E2): a release then a hold after the list was read put held, startSeen and released back as a snapshot
 # before the read had seen them, and the snapshot took the list as fresh and dropped the hold. #5 is held and in
-# startSeen, with no release; a snapshot at 2001-09-09T01:45:40Z reads #5 and #7 open. #5 closes; `control release 5`
-# and `control hold 5` run at 01:47:10Z, after the list the next snapshot reads at 01:46:40Z (#7 alone): #5 stays held.
+# startSeen, with no release; a snapshot at 2001-09-09T01:45:40Z reads #5 and #7 open. #5 closes; the next snapshot
+# reads the list at 01:46:40Z (#7 alone), and during it, after its read began (inflight), `control release 5` and
+# `control hold 5` run at 01:47:10Z: #5 stays held.
 t_heldclosedrehold() {
-  local out
   setup "[$(issue 5 2026-01-01), $(issue 7 2026-01-01)]"
   heldrec '.held = [5] | .startSeen = [5] | del(.released)'
   snapcap 999999940 '[[5],[5]]' "a snapshot with #5 open dropped it"
   jq -c 'map(select(.number != 5))' "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json" || fail "#5 could not be closed"
-  out=$(CONVEYOR_NOW=1000000030 loop control release 5 2>&1) || fail "control release 5 failed: $out"
-  out=$(CONVEYOR_NOW=1000000030 loop control hold 5 2>&1) || fail "control hold 5 failed: $out"
+  inflight 1000000030 'release 5' 'hold 5'
   snapcap 1000000000 '[[5],[5]]' "a snapshot from a list read before control release 5 and hold 5 dropped the hold"
+  inflightran "control release 5 and hold 5"
 }
 
 # Bug caught: the engine's own writes (ctlput()) of held, startSeen or released left no time beside the record, so the
