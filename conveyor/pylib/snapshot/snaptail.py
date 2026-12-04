@@ -37,6 +37,7 @@ from .jqv import (
 )
 from .release import cksum
 from .rowsio import judgedline
+from .snapcost import reviewstops
 from .tests import testactions
 
 KINDS_OTHER = ("you", "rule")
@@ -374,6 +375,7 @@ def tail(f, r, k, saw, pr, archjudged, err=sys.stderr, tp=None, sp=None):
     dec = declined(f, k.declined, jrec, jold, archjudged)
     rr = reviewerrates(f, k.declined, jrec + jold)
     r = full(f, r, dec, rr, healssnap(f, k.cards, k.ended), pr, mv, tp, sp)
+    r["reviewStops"] = reviewstops([*archjudged, *jold, *jrec])
     with procs.stage("history"):
         hs = history(f, r, err)
     return cuts(f, r, hs, lanekeys(f))

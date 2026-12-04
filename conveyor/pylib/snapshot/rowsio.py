@@ -140,7 +140,9 @@ def archpush(lines):
 
 
 def judgedline(lines):
-    """JUDGEDLINE: each review line, and each picked line of a main-red fix card, as the Declined part reads them."""
+    """JUDGEDLINE: each review line, and each picked line of a main-red fix card, as the Declined part reads them; a
+    review line also keeps its stop (why the card's reviews ended, when they did), for reviewStops
+    (snapcost.reviewstops())."""
     out = []
     for x in lines:
         if x == "":
@@ -156,6 +158,8 @@ def judgedline(lines):
                 j = o.get("judge")
                 b.update(time=o.get("time"), model=o.get("model"), effort=o.get("effort"),
                          judge={k: j.get(k) for k in ("accepted", "declined", "outside", "selfheals")} if isinstance(j, dict) else j)
+                if isinstance(o.get("stop"), str):
+                    b["stop"] = o["stop"]
             out.append(b)
     return out
 

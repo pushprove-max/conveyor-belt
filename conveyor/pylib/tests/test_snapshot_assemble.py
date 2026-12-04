@@ -320,6 +320,38 @@ def run_in(st, args):
     return rc, out.getvalue(), err.getvalue()
 
 
+def ended(card, issue, t, stop, res="NO-GO"):
+    """A card's review line; with stop, the one that ended its reviews (loopstop(), lib/card.sh)."""
+    return line(card, issue, "review", t, result=res, **({"stop": stop, "pass": 1, "rounds": 0} if stop else {}))
+
+
+class ReviewStops(unittest.TestCase):
+
+    def setUp(self):
+        putback(self)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        self.st, self.args = fixture(d)
+
+    def test_last_review_line_of_the_last_fifty_cards(self):
+        """Bug caught: the record's reviewStops counts more or other cards than the last 50 that ended their reviews
+        (the oldest, c400's max-reviews, is the 52nd), counts a card by a review line other than its last (c410 ended
+        on new-p2 and was reviewed again, c1's first review had no stop), counts landed cards alone (none of these
+        landed), or orders two lines of one second by card id, not by the order they were written: c501's repeat is
+        written before c500's go, both at 05:00:00, so c500's is the newer and c501's falls out of the 50."""
+        cards = [line("c20261110T040000-ex-400", 400, "picked", "04:00:00"), ended("c20261110T040000-ex-400", 400, "04:00:30", "max-reviews"),
+                 ended("c20261110T090000-ex-501", 501, "05:00:00", "repeat"), ended("c20261110T080000-ex-500", 500, "05:00:00", "go", "GO")]
+        for i in range(1, 50):
+            c, t = f"c20261110T0{5 + i // 60}{i % 60:02d}00-ex-{i}", f"0{5 + i // 60}:{i % 60:02d}:30"
+            cards += [line(c, i, "picked", t), ended(c, i, t, "go", "GO")]
+        cards += [ended("c20261110T050100-ex-1", 1, "05:00:40", None),  # c1's first review: a fix round followed
+                  ended("c20261110T064000-ex-410", 410, "06:40:00", "new-p2"), ended("c20261110T064000-ex-410", 410, "06:41:00", None)]
+        write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in CARDS + cards))
+        rc, out, err = run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["reviewStops"], {"go": 50, "newP2": 0, "maxReviews": 0, "repeat": 0, "other": 0})
+
+
 class Reads(unittest.TestCase):
     def test_landed_list_and_test_cards(self):
         """Bug caught: the landed list (landedall(), as upread() maps it) or the cards with no GitHub issue (TACARDS, as
