@@ -341,6 +341,19 @@ export function bootFiles(w, failing = []) {
   }
 }
 
+// Page file `page` in page `w` (app.js and head.js ran): its body and root class, then each of its own script tags in
+// its order, boot.js as bootFiles() runs it (its files, then the start).
+function loadPage(w, page, failing) {
+  const src = read(page);
+  w.document.documentElement.className = (/<html[^>]*\sclass="([^"]*)"/.exec(src) || [])[1] || '';
+  w.document.body.innerHTML = /<body>([\s\S]*)<\/body>/.exec(src)[1].replace(/<script\b[\s\S]*?<\/script>/g, '');
+  for (const [, f] of src.matchAll(/<script src="([^"]+)"><\/script>/g)) {
+    if (f === 'boot.js') bootFiles(w, failing);
+    else if (f !== 'app.js' && f !== 'head.js') w.eval(read(f));
+  }
+  return w;
+}
+
 // jsdom has no ResizeObserver, and arrange() measures a panel again only when one says its head or body resized
 // (#1972). Given to boot() as `extra` (run before the page starts), this stub one keeps each observer in
 // window.observers ({fn, on: the elements it watches}); a test fires one (o.fn([])) where a browser would.
@@ -356,8 +369,9 @@ export const STUB_RO = 'window.observers = []; window.ResizeObserver = class { c
 // parts/<name>.js) to the change a test makes to its text before the page runs it, as a later version of that part
 // would be. `channel`: the page's BroadcastChannel (jsdom has none), one class two pages share as two tabs do.
 // `open`: the panels the owner opens (expand) before any data, for a case that reads one that starts collapsed: a
-// collapsed panel is not drawn (app-feed.js, draw()).
-export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null, patch = {}, channel = null, open = [] } = {}) {
+// collapsed panel is not drawn (app-feed.js, draw()). `page` (with `loader`): the page file (v2.html) whose body and
+// root class the page takes and whose own scripts then run in its order (loadPage()).
+export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null, patch = {}, channel = null, open = [], page = null } = {}) {
   const { JSDOM, VirtualConsole } = dom();
   const virtualConsole = new VirtualConsole();
   const w = new JSDOM(html, { url: `https://dash.test/index.html${tab ? `?tab=${tab}` : query}`, runScripts: 'outside-only', virtualConsole }).window;
@@ -523,6 +537,7 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
   }
   w.eval(read('app.js'));
   w.eval(read('head.js'));
+  if (loader && page) return loadPage(w, page, failing);
   if (loader) {
     w.eval(read('panels/index.js'));
     bootFiles(w, failing);

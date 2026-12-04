@@ -454,6 +454,45 @@ sets **Show** to that project, the
 same as picking it in the machine bar. **Projects and Foremen** on Rules lists every project's rows, so it stays as it
 is.
 
+## Control Tower v2 preview
+
+The Control Tower v2 page is a preview of the new Board. To open it, add `?ui=v2` to the Board's address, or open
+`v2.html`. The Board you know stays on its own address until the new page takes its place.
+
+The top strip has eight destinations: **Live Floor**, **Queue**, **3D View**, **Tests**, **Self-heals**,
+**Benchmarks**, **Telemetry** and **Rules**. The keys `1` to `8` open them in this order. A badge on a
+destination counts what to look at there:
+
+- **Live Floor**: the projects that are not running, and one more while the machine is paused.
+- **Tests**: the test files that are flaky or slower than usual.
+- **Self-heals**: the entries on its list.
+- **Telemetry**: the faults that Health shows.
+- **Rules**: what the Rules panels say needs you.
+
+The ribbon under the tiles holds the views of the destination, each with its count where it has one. **Live Run** on
+Benchmarks says **LIVE** or **Idle**. On its right, the ribbon names the projects on the machine and the machine.
+**Projects & Foremen** is a view of Telemetry. The address keeps the destination and its view, so a reload or a link
+opens the same view.
+
+On the right of the strip:
+
+- **Show** (only with two or more projects) filters the whole page to one project, and sorts every list of more than
+  one project by project.
+- **Machine Pulse** shows the machine's state, the machine slots in use and today's cost of every project. Click it for
+  **Pause all projects**, a **Pause** or **Resume** for each project, the all-projects daily dollar limit, the weekly
+  Claude limit against its project's guard, and **Restart feed**, which asks for a second click.
+- **Needs you** goes to the Needs you panel.
+- **Preferences** holds the theme, the density, the time, the date and **Open at start**. The panels have a fixed
+  order and width on this page. A change here does not change the layout that you keep on the Board you know.
+
+With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show
+it in those panels. The rest of the page still shows every project. **Filter whole Board to** sets **Show** to that
+project.
+
+The alert strip under the top strip shows while the machine is paused, while the all-projects daily dollar limit holds
+the picks, while the page reads its data with no live feed (**Polling**) or has a feed fault, after a restart of the
+feed, and when a new version waits for a reload.
+
 ## Needs you
 
 - **A card whose title is a finding.** When a card's title is a review finding, such as `[P1] lib/claim.sh:99 A claim

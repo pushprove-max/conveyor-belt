@@ -986,6 +986,16 @@ footer {
       </table>
     </div>
 
+    <h3>The Control Tower v2 preview</h3>
+    <p>The Control Tower v2 page is a preview of the new Board. To open it, add <code>?ui=v2</code> to the Board's address, or open <code>v2.html</code>. The Board you know stays on its own address until the new page takes its place.</p>
+    <ul>
+      <li>The top strip has eight destinations: <strong>Live Floor</strong>, <strong>Queue</strong>, <strong>3D View</strong>, <strong>Tests</strong>, <strong>Self-heals</strong>, <strong>Benchmarks</strong>, <strong>Telemetry</strong> and <strong>Rules</strong>. Press <span class="kbd">1</span> to <span class="kbd">8</span> to open them. A badge counts what to look at there: on <strong>Live Floor</strong>, the projects that are not running (and one more while the machine is paused); on <strong>Tests</strong>, the flaky or slower test files.</li>
+      <li>The ribbon under the tiles holds the views of the destination, each with its count where it has one. <strong>Projects &amp; Foremen</strong> is a view of <strong>Telemetry</strong>.</li>
+      <li><strong>Show</strong> filters the whole page to one project. <strong>Machine Pulse</strong> holds <strong>Pause all projects</strong>, a pause for each project, the all-projects daily dollar limit, the weekly limit and <strong>Restart feed</strong>.</li>
+      <li>With <strong>Show</strong> at all projects, the steering bar picks the project of the panels that hold one project. The rest of the page still shows every project. <strong>Filter whole Board to</strong> sets <strong>Show</strong> to it.</li>
+      <li><strong>Preferences</strong> holds the theme, the density, the time, the date and <strong>Open at start</strong>. The panels have a fixed layout on this page, and a change here does not change the layout you keep on the Board you know.</li>
+    </ul>
+
     <h3>Metrics and Queue forecast on Overview</h3>
     <p>The <strong>Metrics</strong> panel tracks pace, spend, cycle time and review quality across two tabs: <strong>7 days</strong> (shown first: today and the previous 6 days, by day) and <strong>24 hours</strong> (the current hour and the previous 23 hours, by hour). Every rate is per running hour, meaning a clock hour where a step ran or a card landed. Idle hours show grey in the trend charts and hourly grid.</p>
     <p>Metrics shows six rate tiles compared against the previous period, including <strong>Passed first review</strong> (which counts <code>GO</code>, plus <code>NO-GO</code> when the judge accepted no finding). Two trend charts plot cards landed and cost per running hour. Below them come <strong>Cost by step</strong>, <strong>Time in each step, per landed card</strong>, <strong>Per landed card, by model</strong>, <strong>By project</strong>, <strong>Reviews to land</strong>, <strong>Quality and rework</strong>, and the <strong>Slots in use today, by hour</strong> grid. <strong>Projection</strong> uses the last 24 hours' rates to estimate when the queue empties, the day's spend at midnight, the weekly Claude limit at reset, and cards before reset, with a chart of weekly limit use since the last reset. <strong>Most costly cards in the period</strong>, <strong>All numbers</strong> and <strong>Recent cards</strong> follow. A <code>~</code> before dollars marks an estimate.</p>

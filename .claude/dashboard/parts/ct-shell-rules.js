@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: Apache-2.0
+// Control Tower v2's rules (v2.html, until the swap puts it on index.html): the destination an address opens, a
+// destination's address, the panels each view shows, the destinations' badges, the views' figures, the weekly meter,
+// the project the steering bar steers and the KPI tiles' links. Each takes data and gives data, with no page:
+// window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
+(() => {
+  'use strict';
+  const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  const obj = (v) => (v && typeof v === 'object' ? v : null);
+  // Each destination: its key, its name and the app.js tab it shows (the server's PART_TABS name that tab's parts).
+  const DESTS = [['live', 'Live Floor', 'overview'], ['queue', 'Queue', 'overview'], ['belt3d', '3D View', 'belt3d'], ['tests', 'Tests', 'tests'],
+    ['selfheals', 'Self-heals', 'selfheals'], ['benchmarks', 'Benchmarks', 'bench'], ['telemetry', 'Telemetry', 'overview'], ['rules', 'Rules', 'rules']];
+  // Each destination's views, its ?view=: [key, label, the panels it shows (null: each panel of its tab)]. Projects &
+  // Foremen shows the machine's projects panel, which v2.html puts on the Overview tab (parts/ct-shell.js). Rules'
+  // views are parts/rules-studio.js's own: it shows their panels, and picks the view when the address names none.
+  const SUBS = {
+    live: [['active', 'On the Belt', ['board-loop', 'needs', 'belt']], ['push', 'Push & Checks', ['board-push']], ['release', 'Release', ['release']],
+      ['landed', 'Landed Today', ['landed']], ['declined', 'Declined Findings', ['declined']], ['lanes', 'Lanes', ['lanes']]],
+    queue: [['board', 'Held & Queued', ['board']], ['issues', 'All Open Issues', ['rules-issues']], ['umbrellas', 'Umbrellas', ['board']],
+      ['forecast', 'Queue Forecast', ['rules-produce']]],
+    tests: [['explorer', 'File Explorer', ['tests']], ['patterns', 'Commit Patterns', ['tests']], ['diffscan', 'Diff Scan', ['release-diffscan']],
+      ['map', 'Test Map & Suite Speed', ['tests']], ['history', 'Edits, Removed & Actions', ['tests']], ['settings', 'Test Settings & Auto-file', ['tests-settings']]],
+    benchmarks: [['score', 'Scoreboard', null], ['versions', 'Versions & Drift', null], ['compare', 'Compare', null], ['run', 'Live Run', null],
+      ['task', 'Task', null], ['map', 'Task Map', null], ['plan', 'Plan a Run', null]],
+    telemetry: [['health', 'Health Status', ['health']], ['perf', 'Performance (8 charts)', ['health']], ['tuning', 'Machine Tuning', ['health']],
+      ['metrics', 'Metrics & Projections', ['metrics']], ['cost', 'Cost & Judge Replay', ['cost']], ['projects', 'Projects & Foremen', ['machine']]],
+    rules: [['projects', 'All projects', ['machine-all']], ['rules', 'Rules', ['rules']], ['presets', 'Presets', ['rules-presets']],
+      ['setup', 'Setup Wizard', []], ['prices', 'Model Prices', ['rules-prices']]],
+  };
+  // The destinations whose page part picks the view when the address names none (Rules: Setup or Rules).
+  const OWN = new Set(['rules']);
+  const subsOf = (dest) => SUBS[dest] || [];
+  const subOf = (dest, key) => subsOf(dest).find((s) => s[0] === key) || null;
+  const destOf = (key) => DESTS.find((d) => d[0] === key) || null;
+  const firstSub = (dest) => (OWN.has(dest) || !subsOf(dest).length ? null : subsOf(dest)[0][0]);
+
+  // The destination and view an address opens: tab, the app.js tab in view; view, the address's ?view=; hash, its
+  // hash with no #; has, which of its other parameters it has ({notesOf, notes, declined}). A view no destination of
+  // the tab has opens the tab's first destination, but Release's notes and a card's declined findings, on Live Floor.
+  function route(tab, view, hash, has = {}) {
+    const dests = DESTS.filter((d) => d[2] === tab);
+    if (!dests.length) return { dest: 'live', sub: firstSub('live') };
+    const hit = dests.find(([d]) => subOf(d, view));
+    if (hit) return { dest: hit[0], sub: view };
+    if (tab === 'overview' && (hash === 'release-notes' || has.notesOf || has.notes)) return { dest: 'live', sub: 'release' };
+    if (tab === 'overview' && has.declined) return { dest: 'live', sub: 'declined' };
+    return { dest: dests[0][0], sub: firstSub(dests[0][0]) };
+  }
+  // The address of destination dest at view sub, made from address href: the tab and the view (?view=; Rules keeps
+  // its own while it stays on Rules). Every other parameter stays. The hash goes, but #release-notes on Release. A
+  // destination that is not one gives href as it was.
+  function addressOf(href, dest, sub) {
+    const u = new URL(href), d = destOf(dest);
+    if (!d) return u.toString();
+    const stays = u.searchParams.get('tab') === d[2];
+    u.searchParams.set('tab', d[2]);
+    if (subOf(dest, sub)) u.searchParams.set('view', sub);
+    else if (!(stays && OWN.has(dest))) u.searchParams.delete('view');
+    if (!(dest === 'live' && sub === 'release' && u.hash === '#release-notes')) u.hash = '';
+    return u.toString();
+  }
+  // The panels of ids (the panels of dest's tab, in order) that view sub of dest shows. A panel that no view of its tab
+  // names shows on the first view of the tab's first destination: a new panel is never left out of every view.
+  function shownPanels(dest, sub, ids) {
+    const d = destOf(dest), s = subOf(dest, sub);
+    if (!d || !s || !Array.isArray(s[2])) return ids.slice();
+    const mates = DESTS.filter((x) => x[2] === d[2]).map((x) => x[0]);
+    const named = new Set(mates.flatMap((k) => subsOf(k).flatMap((x) => (Array.isArray(x[2]) ? x[2] : []))));
+    const home = mates[0] === dest && firstSub(dest) === sub;
+    return ids.filter((id) => s[2].includes(id) || (home && !named.has(id)));
+  }
+  // Where a jump to panel id (of tab, whose panels are ids) lands: the first view that shows it, or null.
+  function landing(id, tab, ids) {
+    for (const [d, , t] of DESTS) {
+      if (t !== tab) continue;
+      if (!subsOf(d).length) return { dest: d, sub: null };
+      const s = subsOf(d).find((x) => shownPanels(d, x[0], ids).includes(id));
+      if (s) return { dest: d, sub: s[0] };
+    }
+    return null;
+  }
+  // A KPI tile's link (a click with a key held opens it): v2's address of the view that shows panel id, from href,
+  // with the panel's anchor. at: landing() of the panel; none gives the address of the tab alone.
+  function tileHref(href, id, tab, at) {
+    const u = new URL(at ? addressOf(href, at.dest, at.sub) : href);
+    if (!at) { u.searchParams.set('tab', tab); u.searchParams.delete('view'); }
+    u.hash = `panel-${id}`;
+    return u.toString();
+  }
+
+  // Each destination's badge, {key: [count, tone]} (no key: none), as the mockup counts them: Live Floor, the loops
+  // paused (each project not running, and one for the machine paused by you or by the all-projects daily limit); Tests,
+  // the test files flaky or slower than usual; Self-heals, the entries on its list; Telemetry, Health's faults; Rules,
+  // what its panels say needs you. f: {projects (the machine part's), paused, files (the Tests part's), heals, faults, rules}.
+  function badges(f) {
+    const out = {}, put = (k, n, tone) => { if (num(n) && n > 0) out[k] = [n, tone]; };
+    const projects = Array.isArray(f.projects) ? f.projects.filter((p) => obj(p)) : [];
+    const files = Array.isArray(f.files) ? f.files.filter((x) => obj(x) && ((num(x.flaky) && x.flaky > 0) || x.slower === true)) : [];
+    put('live', projects.filter((p) => p.state !== 'running').length + (f.paused ? 1 : 0), 'warn');
+    put('tests', files.length, 'warn');
+    put('selfheals', f.heals, 'info');
+    put('telemetry', f.faults, 'bad');
+    put('rules', f.rules, 'warn');
+    return out;
+  }
+  // The figure on each view's tab of dest, {key: text} (no key: none). x: {count(id): the count panel id's head shows,
+  // or null; read(id): part id's data for the project in view, or null; rules(k): the count Rules' own bar gives view k,
+  // or null; faults: Health's faults; money(usd): a dollar figure}. Benchmarks' Live Run says LIVE or Idle.
+  const FIGURES = {
+    live: { active: (x) => x.count('belt'), landed: (x) => x.count('landed'), declined: (x) => x.count('declined') },
+    queue: {
+      board: (x) => { const b = obj(x.read('board')); return b && Array.isArray(b.queue) && Array.isArray(b.held) ? b.queue.length + b.held.length : null; },
+      issues: (x) => { const o = obj(obj(x.read('rules')) && x.read('rules').open); return o && num(o.count) ? o.count : null; },
+    },
+    tests: {
+      explorer: (x) => { const t = obj(obj(x.read('tests')) && x.read('tests').tests); return t && Array.isArray(t.files) ? t.files.length : null; },
+      history: (x) => { const t = obj(obj(x.read('tests')) && x.read('tests').tests); return t && Array.isArray(t.edits) ? t.edits.length : null; },
+    },
+    benchmarks: { run: (x) => { const b = obj(x.read('bench')); if (!b) return null; const l = obj(obj(b.bench) && b.bench.live); return l && l.state === 'running' ? 'LIVE' : 'Idle'; } },
+    telemetry: { health: (x) => (num(x.faults) && x.faults > 0 ? x.faults : null), projects: (x) => x.count('machine') },
+    rules: {
+      projects: (x) => { const m = obj(x.read('machine')); return !m ? null : num(m.dayUsd) && m.dayUsd > 0 ? x.money(m.dayUsd) : 'Off'; },
+      rules: (x) => x.rules('rules'), presets: (x) => x.rules('presets'), setup: (x) => x.rules('setup'), prices: (x) => x.rules('prices'),
+    },
+  };
+  function subFigures(dest, x) {
+    const out = {};
+    Object.entries(FIGURES[dest] || {}).forEach(([k, fn]) => {
+      let v;
+      try { v = fn(x); } catch { v = null; }
+      if (v !== null && v !== undefined && v !== '') out[k] = String(v);
+    });
+    return out;
+  }
+  // The weekly meter of Machine Pulse: the first weekly-limit reading of the Health part (limits) and the weekly-limit
+  // guard of that reading's own project (the machine part's projects), never another project's. null: none read.
+  function weekly(limits, projects) {
+    const lim = Array.isArray(limits) ? limits.find((l) => obj(l) && num(l.pct)) : null;
+    if (!lim) return null;
+    const p = Array.isArray(projects) ? projects.find((x) => obj(x) && typeof x.repo === 'string' && x.repo === lim.repo) : null;
+    return { pct: Math.round(lim.pct), guard: p && num(p.guard) ? p.guard : null, repo: typeof lim.repo === 'string' ? lim.repo : null };
+  }
+  // The project the steering bar steers, of repos (the host's projects): the address's ?repo= (want) when it is one,
+  // else the one the panels' part holds (held: the project the server steers for none), else the first.
+  function steered(want, repos, held) {
+    const list = Array.isArray(repos) ? repos.filter((r) => typeof r === 'string') : [];
+    if (list.includes(want)) return want;
+    return list.includes(held) ? held : (list[0] || null);
+  }
+  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, shownPanels, landing, tileHref, badges, subFigures, weekly, steered };
+})();

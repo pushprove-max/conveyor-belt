@@ -1,0 +1,162 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Control Tower v2's shell (v2.html only, loaded after app.css): the 56px Top Telemetry Strip, the alert strip, the
+   KPI ribbon, the view ribbon, the steering bar, the popovers and the fixed layout of the panels, in the approved
+   mockup's design. The colours are app.css's own, so the light, dark and system themes and their contrast hold. The
+   3D View's .b3-* and --b3-* rules stay app.css's. */
+.ct { --ct-top-h: 56px; --ct-gap: 14px; }
+.ct body { background: var(--bg); }
+
+/* ---- the Top Telemetry Strip (56px) ---- */
+.topbar { position: sticky; top: 0; z-index: 40; height: var(--ct-top-h); display: flex; align-items: center; gap: 10px; padding: 0 14px;
+  background: var(--surface); border-bottom: 1px solid var(--border); }
+.ct-brand { display: flex; align-items: center; gap: 8px; flex-shrink: 0; color: var(--text); text-decoration: none; }
+.ct-brand-svg { width: 28px; height: 28px; flex-shrink: 0; }
+.ct-brand-name { font-weight: 700; font-size: 14px; letter-spacing: -0.02em; white-space: nowrap; }
+.ct-brand-sub { font-size: 11px; color: var(--muted); font-weight: 500; }
+.top-nav { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 3px; overflow-x: auto; scrollbar-width: none;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; }
+.top-nav::-webkit-scrollbar { display: none; }
+.nav-btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border: 0; border-radius: 6px; background: transparent;
+  color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.nav-btn:hover { background: var(--surface); color: var(--text); }
+.nav-btn.active { background: var(--surface); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.nav-badge { font-family: var(--mono); font-size: 10.5px; font-weight: 700; padding: 1px 5px; border-radius: 999px; border: 1px solid transparent;
+  background: var(--quiet-bg); color: var(--quiet); }
+.nav-badge[hidden] { display: none; }
+.nav-badge.bad { background: var(--bad-bg); color: var(--bad); border-color: var(--bad); }
+.nav-badge.warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+.nav-badge.info { background: var(--info-bg); color: var(--info); border-color: var(--info); }
+.top-right { margin-left: auto; display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
+.inst-pill, .needs-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 10px; border-radius: 8px;
+  font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.inst-pill { border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
+.inst-pill[hidden] { display: none; }
+.inst-pill:hover, .inst-pill[aria-expanded="true"] { border-color: var(--accent); }
+.pulse-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.pulse-dot.ok { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-bg); }
+.pulse-dot.warn { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-bg); }
+.pulse-dot.bad { background: var(--bad); box-shadow: 0 0 0 3px var(--bad-bg); }
+.pulse-word { text-transform: uppercase; }
+.pulse-left { display: inline-flex; color: var(--warn); }
+.needs-pill { border: 1px solid var(--bad); background: var(--bad-bg); color: var(--bad); font-weight: 700; }
+.needs-pill.zero { border-color: var(--ok); background: var(--ok-bg); color: var(--ok); }
+.needs-pill.unread { border-color: var(--border); background: var(--surface-2); color: var(--muted); }
+.icon-btn, .cmdk-trigger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; border-radius: 7px;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); cursor: pointer; text-decoration: none; }
+.icon-btn { width: 32px; }
+.cmdk-trigger { padding: 0 8px; font-size: 11px; }
+.icon-btn:hover, .cmdk-trigger:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
+.cmdk-trigger:disabled { opacity: .6; cursor: default; }
+.topbar .ico { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
+#btn-mobile-menu { display: none; }
+
+/* ---- the alert strip and the KPI ribbon ---- */
+.alert-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 7px 16px; font-size: 12.5px;
+  border-bottom: 1px solid var(--warn); background: var(--warn-bg); color: var(--text); }
+.alert-strip[hidden] { display: none; }
+.alert-strip[data-tone="bad"] { border-bottom-color: var(--bad); background: var(--bad-bg); }
+.alert-strip[data-tone="info"] { border-bottom-color: var(--info); background: var(--info-bg); }
+.ct-alerts, .ct-feed { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.ct-alerts:empty { display: none; }
+.ct-feed { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.alert-strip .banner { margin: 0; padding: 0; background: none; }
+.alert-strip .note:empty { display: none; }
+.kpi-strip { display: flex; align-items: center; gap: 6px; padding: 6px 16px; overflow-x: auto; scrollbar-width: none;
+  background: var(--surface); border-bottom: 1px solid var(--border); }
+.kpi-strip::-webkit-scrollbar { display: none; }
+.kpi-strip .stats { justify-content: flex-start; overflow: visible; }
+.kpi-strip .stat { flex-direction: row-reverse; justify-content: flex-end; align-items: baseline; gap: 6px; padding: 4px 10px; border-radius: 6px; }
+.kpi-strip .stat + .stat { border-left: 0; box-shadow: -1px 0 0 var(--border); }
+.kpi-strip .stat-label { font-size: 11px; font-weight: 500; text-transform: none; letter-spacing: 0; }
+.kpi-strip .stat-fig { font-family: var(--mono); font-size: 13px; }
+.kpi-strip .stat-sub { font-family: var(--mono); font-size: 11px; }
+.kpi-strip-meta { margin-left: auto; display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: nowrap; }
+
+/* ---- the view ribbon and the steering bar ---- */
+.subribbon { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 16px;
+  background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.subribbon[hidden] { display: none; }
+.sub-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.sub-tab { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 6px; border: 1px solid transparent;
+  background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.sub-tab:hover { color: var(--text); background: var(--surface); }
+.sub-tab.active { color: var(--text); background: var(--surface); border-color: var(--border); box-shadow: var(--shadow); }
+.sub-count { font-family: var(--mono); font-size: 10.5px; font-weight: 700; padding: 0 5px; border-radius: 999px; background: var(--surface-2);
+  border: 1px solid var(--border); color: var(--muted); }
+/* Rules' views are the ribbon's tabs here: parts/rules-studio.js's own buttons are hidden (its search and tiles stay). */
+.ct .rules-subnav-views { display: none; }
+.sub-fleet { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted); }
+.repo-steer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 14px;
+  border-radius: var(--radius-sm); background: var(--info-bg); border: 1px solid var(--info); }
+.repo-steer[hidden] { display: none; }
+/* The shell's own small parts, named ct-*: app.css and the panels have a .row, .col, .meter and .mono of their own. */
+.ct-row, .ct-row-wrap, .ct-between { display: flex; align-items: center; gap: 8px; }
+.ct-row-wrap, .ct-between { flex-wrap: wrap; }
+.ct-between { justify-content: space-between; gap: 10px; }
+.ct-col { display: flex; flex-direction: column; gap: 6px; }
+.ct-seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.ct-seg button { padding: 3px 9px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.ct-seg button:hover { color: var(--text); background: var(--surface); }
+.ct-seg button.active { color: var(--accent); background: var(--surface); box-shadow: inset 0 0 0 1px var(--accent); }
+.ct-fw6 { font-weight: 600; }
+.ct-fw7 { font-weight: 700; }
+.ct-mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.ct-muted { color: var(--muted); }
+.ct-dim { color: var(--muted); opacity: .7; }
+
+/* ---- the workspace: the panels in a fixed layout, one under the other ---- */
+.workspace { display: flex; position: relative; min-height: calc(100vh - var(--ct-top-h) - 42px); }
+.main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--ct-gap); padding: 16px 18px 40px; }
+/* app.js packs the panels in columns for index.html (its inline grid places); here each takes the whole width, in order. */
+.ct .main-col > .grid, .ct .main-col > .grid[data-cols] { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; row-gap: var(--ct-gap); padding: 0; }
+.ct .main-col > .grid > .panel { grid-column: 1 / -1 !important; grid-row: auto !important; min-height: 0 !important; }
+.ct .main-col > .grid > .panel[data-ct-off] { display: none; }
+/* No per-panel layout: no drag, width, move or length control. Collapse and a panel's own tools (3D's Full screen) stay. */
+.ct .panel-head .drag, .ct .panel-tools .tool.size, .ct .panel-tools .move, .ct .panel-length { display: none; }
+.action-dock { width: 420px; flex-shrink: 0; position: sticky; top: var(--ct-top-h); z-index: 38; max-height: calc(100vh - var(--ct-top-h));
+  border-left: 1px solid var(--border); background: var(--surface); }
+.action-dock[hidden] { display: none; }
+/* 3D View full screen is over the strip and every part of the page; the Action Dock is under it, and hidden. */
+.ct .panel.b3-fill { z-index: 65; }
+html.b3-filling .action-dock { display: none; }
+
+/* ---- the popovers: Scope, Machine Pulse, Menu, Preferences and Keys ---- */
+.ct-pop { position: fixed; top: calc(var(--ct-top-h) + 6px); right: 12px; z-index: 60; width: min(410px, calc(100vw - 24px));
+  max-height: calc(100vh - var(--ct-top-h) - 24px); overflow-y: auto; padding: 0; background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow); }
+.ct-pop[hidden] { display: none; }
+.ct-pop .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; padding: 12px 16px;
+  background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.ct-pop .sheet-head h2 { margin: 0; font-size: var(--fs-md); }
+.ct-pop .sheet-body, .ct-pop #customize-body, .ct-pop #pulse-more { display: flex; flex-direction: column; gap: 12px; padding: 12px; }
+.ct-pop > .sheet-note, .ct-pop > .keys-list { margin: 12px 16px 0; }
+.pop-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; }
+.pop-sort { padding-top: 8px; border-top: 1px solid var(--border); font-size: 12.5px; cursor: pointer; }
+.pulse-block { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+.pulse-block:first-child { padding-top: 0; border-top: 0; }
+.pulse-project { padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.pulse-note:empty { display: none; }
+.ct-meter { position: relative; height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.ct-meter-fill { height: 100%; border-radius: 999px; background: var(--accent); }
+.ct-meter-fill.ok { background: var(--ok); }
+.ct-meter-fill.warn { background: var(--warn); }
+.ct-meter-fill.bad { background: var(--bad); }
+.ct-meter-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--warn); }
+/* The machine head (head.js) whole in Machine Pulse, at every width; its Show and Sort are Scope's. */
+#pulse-pop .machine { padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+#pulse-pop .machine > * { display: inline-flex; }
+#pulse-pop .machine > .machine-fold, #pulse-pop .machine > .machine-filter, #pulse-pop .machine > .machine-sort, #pulse-pop .machine > .phone-note { display: none; }
+#pulse-pop .machine[hidden] { display: none; }
+/* Preferences holds the look and the times; Customize's panel list and its layout restore are index.html's. */
+.ct-prefs #customize-body > fieldset:first-child, .ct-prefs .sheet-restore { display: none; }
+
+/* ---- a phone: the utilities are in Menu ---- */
+@media (max-width: 700px) {
+  .topbar { gap: 6px; padding: 0 8px; }
+  .ct-brand-name { display: none; }
+  .top-right .util-collapse { display: none; }
+  #btn-mobile-menu { display: inline-flex; }
+  .inst-pill .ct-mono:not(.pulse-word), .inst-pill .ct-dim { display: none; }
+  .main-col { padding: 12px 8px 32px; }
+  .action-dock { position: fixed; right: 0; top: var(--ct-top-h); bottom: 0; width: min(440px, 95vw); box-shadow: var(--shadow); }
+}
