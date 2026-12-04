@@ -101,6 +101,7 @@
     if (edits.has(at)) {
       const box = h('textarea', 'field release-notes-edit');
       box.value = edits.get(at); box.setAttribute('aria-label', `Release notes of ${v}`);
+      box.dataset.edit = 'true';  // cleared, it is still an edit: a new copy of the page waits for it (parts/app-feed.js)
       box.addEventListener('input', () => edits.set(at, box.value));
       const saving = !!sv && sv.state === 'saving';
       const save = button(h, 'Save', 'notes-save', `Save the notes as ${v}.md in the state folder. The release writes them into its release commit.`);

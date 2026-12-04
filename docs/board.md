@@ -421,12 +421,14 @@ When you come back to the Board's browser tab, the new data shows in the same wa
 Click the button, then click it again. The text next to the button shows that the feed restarts, and then the result.
 
 When the Board gets a new version, an open page loads it again by itself if you are not using the page. You are
-using it when a field has the cursor, a field has text that you typed (also on another tab), a button or a question
+using it when a field has the cursor, a field has text that you typed (also on another tab), the release notes box
+has an edit (also when you cleared the text), a button or a question
 waits for you to confirm, or a request has no answer yet. The read of **Open at start** is the one request that does
 not count, as the new version reads it again as it loads. While you use the page, it shows **New version.** and a
 **Reload** button next to the status mark, and keeps what you did. The page loads again by itself when you finish, for example when you clear the
 field, or when you go to another browser tab. Click **Reload** to load the new version at once when nothing is lost.
-While a field has text that you typed, a button waits for you to confirm, or a request has no answer yet, **Reload**
+While a field has text that you typed, the release notes box has an edit, a button waits for you to confirm, or a
+request has no answer yet, **Reload**
 does not load the page, and the notice says that it loads when you finish.
 A new version also removes each page file that it no longer has, so an old page does not stay at its address. The
 Board's data stays.

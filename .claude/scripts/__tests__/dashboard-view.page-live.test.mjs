@@ -445,6 +445,33 @@ test('a typed field cleared no longer holds a new copy, though another field has
   assert.equal(w.navigations, 1, 'nothing typed is left');
 });
 
+// Bug it catches: busy() counted a typed field only while it had text, so release notes opened for an edit and cleared
+// were lost to the notice's Reload (its click takes the focus off the box).
+test('the notice\'s Reload waits while an edit of saved release notes is cleared', async () => {
+  const w = boot({ list: ['release'], open: ['release'] });  // collapsed, it is not drawn until it opens
+  w.notesBody = () => ({ source: 'main', text: '## Fixed\n- A fix.\n' });
+  const d = full();
+  d.panels.release.data.records = [releaseRec('plugin')];
+  deliver(w, d);
+  await settle(); await settle();
+  act(panel(w, 'release').querySelector('#release-notes'), 'notes-edit').click();
+  await settle(); await settle(); await settle();
+  const box = () => panel(w, 'release').querySelector('#release-notes textarea');
+  assert.equal(box().value, '## Fixed\n- A fix.\n', 'Edit opened the saved notes');
+  box().focus();
+  type(w, box(), '');
+  newCopy(w);
+  const button = w.document.querySelector('#new-view button');
+  button.focus();
+  button.click();
+  tick(w, 1000);
+  assert.equal(w.navigations, 0, 'the cleared notes are not lost to the click');
+  assert.equal(box().value, '', 'the box still holds the edit');
+  act(panel(w, 'release').querySelector('#release-notes'), 'notes-cancel').click();
+  tick(w, 1000);
+  assert.equal(w.navigations, 1, 'once the edit is dropped, the new copy loads');
+});
+
 // Bug: only the fields in the page were looked at: a Needs you draft left on Overview while the owner looked at
 // another tab was lost to a reload.
 test('a new copy waits while a draft has text in a panel of another tab', async () => {
