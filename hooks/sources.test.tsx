@@ -444,12 +444,16 @@ const track = (marks: string, label: string, over: object = {}) => ({
 })
 const counts = (P0: number, P1: number, P2: number, P3: number) => ({ P0, P1, P2, P3 })
 const TIMES = { start: ago(40), pickedAt: ago(40), priorSec: 0, totalSec: null }
+// A card's lines on the belt without its step line (`Fix · step 3 of 6`, under the title: the step line's own cases are
+// the ON THE BELT layout case below and units.test.tsx's), so card[1] is its track.
 const beltCard = (over: object, w = 62) => section(tableText(board({ belt: [{ ...BELT[1], ...TIMES, ...over }] }), w), 'ON THE BELT').split('\n').slice(1)
+  .filter(l => !/^ (Build|Review|Fix|Test|Land|Push) · step \d/.test(l))
 // The belt's lines: its cards are parted by a blank line, so it is cut from the text up to the QUEUE heading.
 const beltOf = (text: string) => { const l = text.split('\n'); return l.slice(l.findIndex(x => x.startsWith('ON THE BELT')), l.findIndex(x => x.startsWith('QUEUE')) - 1) }
 
-// three lines a card, and a blank line between cards.
-test('ON THE BELT gives each card three lines: its title, start, overall time and cost; its six steps; its reviews and time in the step', () => {
+// four lines a card, and a blank line between cards. The step line (#2866): the step's name and its place in the
+// card's steps, with the review round the card records; the pane draws it as a spinner and a bar.
+test('ON THE BELT gives each card four lines: its title, start, overall time and cost; its step line; its six steps; its reviews and time in the step', () => {
   const part = beltOf(tableText(board({ belt: [
     { ...BELT[0], ...TIMES, title: 'Measure everything', usd: 7.06, reading: true, track: track('++>...', 'fix after review 1', { since: ago(2) }), reviews: [{ round: 1, verdict: 'NO-GO', counts: counts(0, 4, 6, 0), sec: 60, fixed: true }] },
     { ...BELT[1], ...TIMES, parent: 3874, title: '[P2] .claude/dashboard/panels/board.js:40 The board shows a stale snapshot after an answer', usd: 2.34,
@@ -460,16 +464,19 @@ test('ON THE BELT gives each card three lines: its title, start, overall time an
   expect(part).toEqual([
     'ON THE BELT (3)',
     expect.stringMatching(new RegExp(`^ #3863 Measure everything +${clockOf(NOW - 40 * 60_000)} · 40m · \\$7\\.06$`)),
+    ' Fix · step 3 of 6',
     // What was measured fits at 62 columns on these two: the times of the done steps, and the round of a review.
     ' ✓ Build 30s ━━ ✓ Review 31s ━━ ▶ Fix ── Test ── Land ── Push',
     expect.stringMatching(/^ round 1 of 3 · NO-GO 4 P1 6 P2 +fixing 2m$/),
     '',
     // A follow-up: its short title (never the raw "[P2] path:line" one) gives way to the figures, then where it came from.
     expect.stringMatching(/^ #3864 Board: Board shows a s… ↳ #3874 +\S+ [AP]M · 40m · \$2\.34$/),
+    ' Review · step 2 of 6 · round 2',
     ' ✓ Build 30s ━━ ▶ Review 3 of 3 ── Fix ── Test ── Land ── Push',
     expect.stringMatching(/^ round 3 of 3 · R1 NO-GO 1 P2 · R2 NO-GO 1 P2 +reviewing 3m$/),
     '',
     expect.stringMatching(/^ #3899 Board: rule-skipped cards +\S+ [AP]M · 40m · \$1\.10$/),
+    ' Push · step 6 of 6 · round 2',
     ' ✓ Build 30s━✓ Review 31s━– Fix━✓ Test 33s━✓ Land 34s━▶ Push',
     expect.stringMatching(/^ GO +pushing 51s$/),
   ])
@@ -1407,8 +1414,10 @@ test('the pane at 24 columns: a card\'s estimated dollars, on the belt and lande
   const est = { usd: 4.12, usdKnown: 4.12, notPriced: 0, estimate: true }
   const lines = paneModel(board({ belt: [{ ...BELT[1], ...est }], landed: [{ ...LANDED[0], ...est }] }), 24, 0).map(plain)
   for (const l of lines) expect(cols(l), `line "${l}" at 24 columns`).toBeLessThanOrEqual(24)
+  // The rows of BUILD MATRIX and LANDED TODAY: the pane's ON THE BELT, above them, names #3864 first.
+  const matrix = lines.findIndex(l => l.startsWith('BUILD MATRIX'))
   for (const id of ['#3864', '#3862']) {
-    const at = lines.findIndex(l => l.includes(id))
+    const at = lines.findIndex((l, i) => i > matrix && l.includes(id))
     expect(lines[at + 1], `the line under the row of ${id}: ${lines.join(' | ')}`).toMatch(/^ +~\$4\.12$/)
   }
 })

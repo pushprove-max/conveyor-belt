@@ -139,7 +139,7 @@ right-aligned and the title is what gives way.
   the note ends or loses the role, the note goes away within five minutes, and a card that is still blocked shows
   under `NEEDS YOU` again. With no such card, the heading does not show.
 - **ON THE BELT**: under the heading, the same count against the builder cap as the head, when the loop gives it; then
-  three lines a card and a blank line between cards.
+  four lines a card and a blank line between cards.
   1. The issue and its short title in bold (a follow-up: what it fixes and the issue it came from, `Board: … ↳ #12`,
      never the raw `[P2] path:line …` title), then right-aligned when the card was picked up (local time, with the date
      when it is not today), its overall time so far (from its pick-up, never the time it sat queued; a card resumed
@@ -148,7 +148,10 @@ right-aligned and the title is what gives way.
      use until the step ends). A `~` before the dollars (`~$4.12`) marks an estimate (see "Estimates and gaps" below).
      When a step has no price, the cost is the dollars that are known and the gap: `$4.10 + 1 step not priced`. When
      the line has no room for that, the cost shows as `$4.10+`, and the dollars and the gap go on a line under it.
-  2. The six steps Build, Review, Fix, Test, Land, Push as one track: done `✓` with a filled join `━━`, the step in
+  2. The step line: the step that runs and where the card is in its steps, with its review round when it has one
+     (`Review · step 2 of 6 · round 1`). A project with the rule "Skip the Test step" on counts 5 steps. The pane
+     draws this line as a spinner and a bar (see "The pane" below).
+  3. The six steps Build, Review, Fix, Test, Land, Push as one track: done `✓` with a filled join `━━`, the step in
      progress lit `▶`, to come dim, skipped `–` (Fix after a GO), failed `✗` in red. Where the width has room, a
      done step adds the time it took (`✓ Build 16m`) and a step that ran more than once its count (`Review 2 of 3`,
      `Fix 2`); the times give way first, then the counts, and what gave way is on a dim line under the track
@@ -156,13 +159,13 @@ right-aligned and the title is what gives way.
      on Build: `▶ Build · lint fix` while it runs, then `✓ Build 16m · lint fixed`. A lint fix before the landing,
      or before a review after a fix, is a Fix step: `▶ Fix 2: lint findings`. A lint fix before a review after a
      rebuild is on Land: `▶ Land · lint fix`.
-  3. The round (`round 1 of 3`), each finished round's verdict with its counts by level, and, right-aligned, the
+  4. The round (`round 1 of 3`), each finished round's verdict with its counts by level, and, right-aligned, the
      measured time in the step it is in (`fixing 2m`, `pushing 51s`, `push failed 3m`).
   A card that has landed stays on the belt, Push in progress, until main is pushed and its issue closed. With the
   rule "Push on landing" Off, a landed card that is not pushed is not on the belt: LANDED TODAY shows it. A card
   whose build session asked you a decision has no step lit, and its step reads `waiting for your decision` until
   you answer. A Push
-  that failed adds a fourth line, `✗` and the reason (the push's error, or that GitHub kept the issue open), cut to
+  that failed adds a fifth line, `✗` and the reason (the push's error, or that GitHub kept the issue open), cut to
   the width. From the live feed, while a step runs, a dim line follows: what it is doing now, its turns and the
   seconds since its last output (`now Bash: npm test · 3 turns · last output 6s ago`). The Test step runs no model,
   so in place of its turns it shows how far the tests are: `142 of 205 tests · 2 failed · last output 23s ago`; while
@@ -287,6 +290,13 @@ A word wider than the pane breaks between whole characters.
   It shows the session that has the Foreman role, the waiter and the watchers, the link to the plugin problems file,
   the test map line and the weekly limit.
 - The old-engine line and the whole-suite line, when there is one (while it runs, a second line with its counts, or the progress of the pass that runs failed cases again, when it has some), and the cards that need you, one line each. Then `FOREMAN HAS IT`, one line for each card that the Foreman works on, with its note. `NEEDS YOU` in the count band does not count these cards.
+- **ON THE BELT**: the same head as in `/units`, then two lines for each card: its title line, as in `/units`, and
+  under it a spinner with the name of the step that runs (`Review`). Beside the spinner is a bar of the steps done,
+  with the text `step 2 of 6`, and ` · round 1` when the card has a review round. A project with the rule "Skip the
+  Test step" on counts 5 steps. The steps done are the steps the track marks done or skipped. A card that waits for
+  your decision or for another card, or whose Push failed, shows the step's name with no spinner. When the step has run 10 minutes or more, the spinner and the bar show in the warning
+  colour, so a card that is slow or stuck stands out. In the Code tab of Claude Desktop, the spinner is Desktop's
+  running mark and the bar is a native bar. With no card on the belt, the line under the head is `the belt is empty`.
 - **BUILD MATRIX**: on the right, the project and its slots in use against the builder cap (`bookstore · 3/4
   slots`; the same count as the `ON THE BELT` head). When cards on the belt wait and do
   no work (for another card, for main to change, for the machine's hold or for their CLI to come back), the number of these cards comes after the slots: `bookstore · 4/4

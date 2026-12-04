@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
-import { register as loadAgain } from './units'
+import { draw as drawLine, register as loadAgain } from './units'
 import { rowLines } from './units-actions'
-import { OLD_MAP_FETCH } from './sources'
+import { OLD_MAP_FETCH, boardOf, paneParts, parseFetch } from './sources'
+import type { State } from './sources'
 import { TWO_PROJECTS } from './fixtures/units-two-projects'
 // The Board's actions.json and the FIXES of its panels/needs.js, as those files are (units-actions-fixture.test.sh).
 import { ACTIONS, NEEDS_FIXES } from './fixtures/units-actions'
@@ -143,7 +144,7 @@ test('/units prints the header, the four sections and the two lanes from one fet
   const text = await units($)
   expect(text).toMatch(/^CONVEYOR +today \$7\.00  ● buildbox\nweekly limit 34% · resets 5h 0m +1 on belt · 1 queued\n/)
   expect(text).toMatch(/\nNEEDS YOU \(1\)\n◆ #3861 Fast lane +12m\n    your yes: Staff land a lane change as a card\.\n/)
-  expect(text).toMatch(/\nON THE BELT \(1\)\n #3863 Rebuild the dashboard +no reading yet\n ◐ build\n/)
+  expect(text).toMatch(/\nON THE BELT \(1\)\n #3863 Rebuild the dashboard +no reading yet\n Build · step 1 of 6\n ◐ build\n/)
   expect(text).toMatch(/\nQUEUE  1\n 1 #3900 Next up +P1\n/)
   expect(text).toMatch(/\nLANDED TODAY  1 · \$7\.00\n \S+ [AP]M ✓ #3862 One snapshot record +2 reviews  \$4\.20\n/)
   expect(text).toMatch(/\nFAST LANE      nothing open\nRESEARCH LANE  working · last activity 1m ago$/)
@@ -294,6 +295,76 @@ test('the pane draws at the width it is given, over 72 too, from bodyColumns or 
   expect(narrow).not.toContain(title)
   expect(narrow).toContain('✓ ✓ ▶ · · ·')
   expect(narrow.match(/^.*?DAY SPEND \$\d+\.\d\d/)?.[0]).toHaveLength(56)
+})
+
+// The Progress props the pane's Board tab draws for a snapshot, in pane order: its lines (paneParts) through the pane's
+// own draw. The kit's mounted tree draws each Progress as Box and Text, and a spinner's colour is not in that tree,
+// so the case reads the parts the mod hands the engine.
+const progressOf = (snap: string) => {
+  const s: State = { now: NOW, ...boardOf(parseFetch(answer(snap))), limit: null, fast: { state: 'unread' }, research: { state: 'none' } }
+  const Text = (p: object) => ({ type: 'Text', props: p })
+  const Progress = (p: object) => ({ type: 'Progress', props: p })
+  const parts = paneParts(s, 72, 0).rest.flatMap((l, i) => drawLine(Text, l, `p${i}`, undefined, undefined, Progress) as any[])
+  return parts.filter(x => x.type === Progress || x.type === 'Progress').map(x => { const { key: _k, children: _c, ...p } = x.props ?? {}; return p })
+}
+// Bug it catches (#2866): a belt card drew its step as still text, so a card that works and a stuck one looked alike.
+// Each card now draws a spinner (a Progress with no value) labelled with its step and a bar of its steps done, both in
+// the warning colour once the step has run 10 minutes (the slow card: 11); a card whose step the snapshot does not
+// name draws neither.
+test('a belt card draws a step spinner and a step bar, in the warning colour after 10 minutes in its step', () => {
+  const review = { ...BELT, card: 'c4-3864', issue: 3864, step: 'review', review: 1, stepAt: ago(2) }
+  const slow = { ...BELT, stepAt: ago(11) }
+  const unknown = { ...BELT, card: 'c6-3866', issue: 3866, step: '', stepAt: null }
+  expect(progressOf(snapshot({ belt: [review, slow, unknown] }))).toEqual([
+    { label: 'Review' }, { label: 'Review', value: 1, max: 6, valueText: 'step 2 of 6 · round 1' },
+    { label: 'Build', color: 'warning' }, { label: 'Build', value: 0, max: 6, valueText: 'step 1 of 6', color: 'warning' },
+  ])
+})
+
+// A snapshot track of the six steps from their states, at the step given; since: when the step's live part (a proof) began.
+const beltTrack = (states: string[], at: number, since: string) => ({ steps: ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'].map((name, i) => ({ name, state: states[i], sec: null })), at, label: 'testing', since, reason: null, files: null })
+// Bugs it catches: the bar counted every step before the current one as done, so a Test that runs before the first
+// Review (Review and Fix still to come) read step 4 of 6, not step 2; and the colour went by the track's since (a proof
+// that began 1 minute ago) in place of stepAt (11 minutes ago), so a slow step showed no warning.
+test('a belt card\'s step bar counts only the steps its track marks done, and its colour goes by stepAt', () => {
+  const card = { ...BELT, step: 'tests', stepAt: ago(11), track: beltTrack(['done', 'todo', 'todo', 'now', 'todo', 'todo'], 3, ago(1)) }
+  expect(progressOf(snapshot({ belt: [card] }))).toEqual([
+    { label: 'Test', color: 'warning' }, { label: 'Test', value: 1, max: 6, valueText: 'step 2 of 6', color: 'warning' },
+  ])
+})
+
+// Bug it catches: a card that waits for your decision (its step todo), for another card to land (waitsOn), or whose
+// Push failed drew a running spinner, so it looked like a card that works. Each draws its bar and no spinner.
+test('a belt card that waits or whose Push failed draws its step bar and no spinner', () => {
+  const decision = { ...BELT, stepAt: ago(1), track: beltTrack(['todo', 'todo', 'todo', 'todo', 'todo', 'todo'], 0, ago(1)) }
+  const waits = { ...BELT, card: 'c4-3864', issue: 3864, step: 'landing', stepAt: ago(1), waitsOn: { card: 'c5-3865', issue: 3865 } }
+  const failed = { ...BELT, card: 'c6-3866', issue: 3866, step: 'push', stepAt: ago(1), track: beltTrack(['done', 'done', 'skipped', 'done', 'done', 'failed'], 5, ago(1)) }
+  expect(progressOf(snapshot({ belt: [decision, waits, failed] }))).toEqual([
+    { label: 'Build', value: 0, max: 6, valueText: 'step 1 of 6' },
+    { label: 'Land', value: 4, max: 6, valueText: 'step 5 of 6' },
+    { label: 'Push', value: 5, max: 6, valueText: 'step 6 of 6' },
+  ])
+})
+
+// Bug it catches: a card of a project with the rule Skip the Test step on counted six steps, a Test step it never runs.
+test('a belt card of a project that skips Test counts five steps in its step bar', () => {
+  expect(progressOf(snapshot({ testSkip: true, belt: [{ ...BELT, step: 'landing', stepAt: ago(1) }] })))
+    .toEqual([{ label: 'Land' }, { label: 'Land', value: 3, max: 5, valueText: 'step 4 of 5' }])
+})
+
+// Bug it catches: the pane drew no ON THE BELT, so the step parts never reached a surface. Mounted on the terminal and
+// on Desktop, each surface draws the spinner (`Running…`, the engine's text for a Progress with no value) and the bar's
+// text under the card's title line, above BUILD MATRIX.
+test('the pane draws ON THE BELT with each card\'s step spinner and bar, above BUILD MATRIX, on the terminal and on Desktop', async ($, on) => {
+  world(on, 'main', answer(snapshot({ belt: [{ ...BELT, step: 'review', review: 1 }] })))
+  await start($, 'main')
+  await units($)
+  for (const surface of ['terminal', 'desktop']) {
+    const ui = await ($ as any).ui.mount({ plugin: 'conveyor-belt', surface, component: 'Pane', requestId: 'units', props: { title: 'Conveyor', isFocused: false, bodyColumns: 72, placement: 'dock' } })
+    const text = ((await ui.findAll({ type: 'Text' })) as { text: string }[]).map(t => t.text).join('\n')
+    await ui.unmount()
+    expect(text, `the ${surface} pane`).toMatch(/ON THE BELT[^]*#3863[^]*Rebuild the dashboard[^]*Review Running…[^]*Review step 2 of 6 · round 1[^]*BUILD MATRIX/)
+  }
 })
 
 // Issue 1461 (O381). Bug it catches: Claude Code keeps a dock 33 columns wide (body 32), but the pane drew at 40

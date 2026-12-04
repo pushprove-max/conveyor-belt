@@ -2,7 +2,10 @@
 // What every /units view is drawn with: styled text runs, theme colours, widths in terminal cells and the few formats
 // (dollars, ages, clock times, model names) the sections share. Nothing here knows the snapshot.
 // i: drawn inverse (a filled label). k: the run is a Button with that address (the pane's Machine details toggle).
-export type Seg = { t: string; c?: string; b?: boolean; d?: boolean; i?: boolean; k?: string }
+// p: the pane draws the run as a Progress with these props and the colour c (with no value, a spinner; with a value
+// and max, a bar); t is its text where no Progress is drawn (the /units text and a surface with no Progress).
+export type Bar = { label: string; value?: number; max?: number; valueText?: string }
+export type Seg = { t: string; c?: string; b?: boolean; d?: boolean; i?: boolean; k?: string; p?: Bar }
 export type Line = Seg[]
 
 // Claude Code theme keys, never raw colours, so a light or colour-blind theme recolours every view. `you`: what needs
