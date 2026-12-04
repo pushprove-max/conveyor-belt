@@ -98,13 +98,14 @@ esac
 # multi-line commit message whole. A `;` or `&&` inside a string cannot
 # manufacture a segment either. A heredoc fed to a shell (`bash <<EOF`) is
 # read as data too; that is an accepted gap.
-# The strip walks the command a character at a time; only a `--test` can match
+# The strip walks the command's unquoted text a character at a time; only a `--test` can match
 # (quote and backslash characters dropped first, so `--te''st` is still seen).
 # A quoted span that is one word stays the word node gets (`node "--test"`,
 # a quoted heap flag); a span holding a space is prose and reads as QUOTED, so
 # a cap inside a multi-word quoted NODE_OPTIONS value is not seen and blocks.
 HQ=$'\x01'
-HEAP_CMD=""; P=${CMD//[\'\"\\]/}; case "$P" in *--test*) HEAP_CMD=$(strip_quoted "$CMD" "$HQ" | sed -E "s/${HQ}([;&|()[:space:]]|\$)/QUOTED\1/g; s/${HQ}//g") ;; esac
+# The quote and backslash bytes are dropped in a C locale: in a UTF-8 one the replace took 0.5 s on a 45 KB command.
+HEAP_CMD=""; P=$(LC_ALL=C; printf '%s' "${CMD//[\'\"\\]/}"); case "$P" in *--test*) HEAP_CMD=$(strip_quoted "$CMD" "$HQ" | sed -E "s/${HQ}([;&|()[:space:]]|\$)/QUOTED\1/g; s/${HQ}//g") ;; esac
 
 # With no --test there is nothing to read: an empty segment never holds a node call (four programs a call saved).
 HEAP_FIX=''
@@ -526,8 +527,13 @@ xargs_feed() {
 # across calls, so `node -e "x('<<EOF')"` declares nothing, even over lines.
 HQ=""
 heredoc_delim() { # $1 = a segment
-  local T=$1 I C
+  local T=$1 I C RUN
   for ((I=0; I<${#T}; I++)); do
+    # Inside a quote, the text up to its next stop is one step, as in split_search_segments (shell-words.sh).
+    if [ -n "$HQ" ]; then
+      RUN=${T:I}; if [ "$HQ" = "'" ]; then RUN=${RUN%%\'*}; else RUN=${RUN%%[\\\"]*}; fi
+      I=$((I+${#RUN})); [ "$I" -lt "${#T}" ] || break
+    fi
     C=${T:I:1}
     if [ "$C" = '\' ] && [ "$HQ" != "'" ]; then I=$((I+1)); continue; fi
     if [ -n "$HQ" ]; then [ "$C" = "$HQ" ] && HQ=""; continue; fi
@@ -841,9 +847,16 @@ search_text() {
     *'$(('*) TEXT=$(sed -E 's/\$\(\([A-Za-z0-9_ +*\/%()<>-]*\)\)/0/g' <<<"$TEXT") ;;
     *) while [[ $TEXT == *$'\n' ]]; do TEXT=${TEXT%$'\n'}; done ;;
   esac
-  local OUT="" PEND="" MODE=code NL=$'\n' C N I J T R D=0 LS=0 TAG="" TQ="" DASH="" NOTE=0 BODY="" BQ="" BASE=0 BD=0
+  local OUT="" PEND="" MODE=code NL=$'\n' C N I J T R D=0 LS=0 TAG="" TQ="" DASH="" NOTE=0 BODY="" BQ="" BASE=0 BD=0 RUN
   local -a BUF=() RET=() DEP=() KIND=() HELD=()
   for ((I=0; I<${#TEXT}; I++)); do
+    # Text up to the next character its mode acts on (a line end in each) is one step, as in strip_quoted.
+    RUN=""; [ "$MODE" = code ] || RUN=${TEXT:I}
+    case "$MODE" in
+      sq) RUN=${RUN%%[\'$NL]*} ;; asq) RUN=${RUN%%[\\\'$NL]*} ;; dq) RUN=${RUN%%[\\\"\$\`$NL]*} ;;
+      sbody) RUN=${RUN%%[\\\'\"\$\`$NL]*} ;; nbody) RUN=${RUN%%[\\\$\`$NL]*} ;; comment) RUN=${RUN%%$NL*} ;; *) RUN="" ;;
+    esac
+    case "$MODE" in nbody|comment) ;; *) OUT+=$RUN ;; esac; I=$((I+${#RUN}))
     C=${TEXT:I:1}; N=${TEXT:I+1:1}
     if [ "$C" = "$NL" ]; then
       # A body ends where bash ends it, whatever its text left open.
