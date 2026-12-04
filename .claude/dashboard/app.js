@@ -450,7 +450,7 @@
         return (el) => { el.focus({ preventScroll: true }); if (!open) app.closeTip(); };
       },
       get retry() { return retryText(); }, restartButton: restartHere, faults: panelFaults, get machine() { return machineWord(); }, machineState: () => machineState(), get answerer() { return answerer(); }, details, since, parse, clock, when, stamp, dur, took, cap,money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, trackDetail, trackShell, filedOf, earlierTip, testProgress, fixNow,
-      param, params, pickRepo, project, now, tag, behind, setTab, restart, goTo, panelHref: (id) => panelHref(id), failure, failureLine, failureShort, splitNotBuilt, twice, undoLine, text: findingText,
+      param, params, pickRepo, project, askProject: (r, then) => app.askProject(r, then), now, tag, behind, setTab, restart, goTo, panelHref: (id) => panelHref(id), failure, failureLine, failureShort, splitNotBuilt, twice, undoLine, text: findingText,
       pausedSaid, refusal, depPicked, setText: (...a) => app.setText(...a), marked: (...a) => app.marked(...a), renew: (...a) => app.renew(...a), patch: (...a) => app.patch(...a), patchRow: (...a) => app.patchRow(...a),setAttr: (...a) => app.setAttr(...a), setHidden: (...a) => app.setHidden(...a), toggle: (...a) => app.toggleClass(...a), copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
       // Whether the lists are sorted by project (the machine head's sort): a panel that orders a list itself keeps each
       // project's rows together then.

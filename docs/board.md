@@ -542,8 +542,9 @@ feed, and when a new version waits for a reload.
 ### On the Belt
 
 **On the Belt** is the first view of Live Floor. Its heading has the count of cards building of the **Cards at once**
-limit of the project that **Show** picks, the follow-up cards on the belt, and the toggle **List** and **Stages**. The
-view opens at **List**. The count and the toggle also show when no card is on the belt.
+limit of the project that **Show** picks, and the toggle **List** and **Stages**. A chip such as "2 follow-ups" counts
+the review follow-ups of those projects that are queued or held, as the head of **Queue (builds next)** counts them.
+A follow-up on the belt is not counted. The view opens at **List**. The count and the toggle also show when no card is on the belt.
 
 - **List** shows a row for each card. After the card's times, chips show its notes: "Stalled once", "Waiting behind
   #N", why it took a slot beyond the cap, for example "beyond the cap: main is red", and the split of its issue, for
@@ -553,7 +554,8 @@ view opens at **List**. The count and the toggle also show when no card is on th
   step in work. It shows its time in the step, its cost and tokens, its model and effort, and **now:**. Click a card
   or its **Inspect** to open its Card Inspector. A column with no card says "Idle".
 - The **Push** column has a box for each project that **Show** picks. Its heading counts the landed commits that are
-  not pushed. A box shows "N unpushed" with each card and its commit, or "All pushed". It also shows the state of
+  not pushed. A box shows "N unpushed" with each card and its commit, or "All pushed" with the time of the last push,
+  for example "Last push 38 min ago". With no push recorded, it says "No push recorded". It also shows the state of
   the full test suite, the open Landing PR and the check run. Click the box, or its **Push & Checks**, to open that
   view for the project of the box.
 
@@ -578,6 +580,11 @@ issue, lane, step and chips, and its title. It has four tabs. The arrow keys mov
   models by card group is in Shadow, for a trial seat and for the weekly limit guard. **Pick for me** asks the judge for the seats. **Apply**
   sets them with one click. The card's buttons, such as **Stop, keep work**, are under the seats. Each acts on the
   second click. When the card leaves the belt, the Card Inspector says so and shows no buttons.
+
+These two tabs also work for a card of a project that the Board does not steer. **Pick for me**, **Settings** and
+**Apply** then act on the card's own project, and the Board keeps the project it steers. When the page does not have
+the data of that project yet, it gets the data, and the two tabs say "Reading the Board data of" and the project.
+When the data does not come, they say why.
 
 ## Needs you
 

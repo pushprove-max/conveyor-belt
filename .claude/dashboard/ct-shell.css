@@ -299,7 +299,7 @@ html.b3-filling .action-dock { display: none; }
 .pcard { cursor: pointer; }
 .pcard:hover { border-color: var(--info); }
 .pcard-top, .pcard-chips, .belt-notes, .insp-top, .insp-judge, .pcard-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.pcard-ref, .pcard-model, .pcard-refs, .pcard-facts, .pcard-run-head { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.pcard-ref, .pcard-model, .pcard-refs, .pcard-last, .pcard-facts, .pcard-run-head { font-family: var(--mono); font-size: 11px; color: var(--muted); }
 .pcard-facts, .pcard-run-head { display: flex; justify-content: space-between; gap: 6px; }
 .pcard-run { display: flex; flex-direction: column; gap: 3px; padding-top: 3px; border-top: 1px solid var(--border); }
 .pcard-acts .live-action { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }

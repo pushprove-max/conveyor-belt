@@ -5,8 +5,8 @@
 // merge control. The rules they draw from are tested with no page in dashboard-logic.ct2-belt.test.mjs. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { T0, iso, deliver, next, settle, full, panel, trackOf, timesOf, counts, cases, pushP, act } from './dashboard-view.helpers.mjs';
-import { v2, $, key } from './dashboard-view.ct2-helpers.mjs';
+import { T0, iso, deliver, next, settle, full, clone, panel, trackOf, timesOf, counts, cases, pushP, act } from './dashboard-view.helpers.mjs';
+import { v2, live, snap, $, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 async function settled() { for (let i = 0; i < 6; i += 1) await settle(); }
@@ -41,9 +41,12 @@ function data() {
   // Each project's cap (the Belt part's byRepo) and push facts (pushes): sample has nothing to push; widgetshop has two
   // landed commits origin lacks, c8-8's and one of a card no longer on the belt.
   Object.assign(d.panels.belt.data, { cap: 5, byRepo: { sample: { cap: 2, building: null }, widgetshop: { cap: 3, building: null } }, pushes: [
-    { repo: 'sample', unpushed: [], suite: 'passed', landingPr: { number: 12, url: 'https://example.com/pr/12' }, checkRun: null },
+    { repo: 'sample', lastPushAt: iso(T0 - 38 * 60000), unpushed: [], suite: 'passed', landingPr: { number: 12, url: 'https://example.com/pr/12' }, checkRun: null },
     { repo: 'widgetshop', unpushed: [{ card: 'c8-8', issue: 8, sha: 'abc1234def' }, { card: 'c6-6', issue: 6, sha: 'f00ba12' }], suite: 'running', landingPr: null,
-      checkRun: { name: 'nightly', done: 4, all: 10, failed: 1 } }] });
+      checkRun: { name: 'nightly', done: 4, all: 10, failed: 1 } }],
+  // Each project's queued and held follow-ups: sample holds one follow-up card; widgetshop has a follow-up issue queued.
+  followups: [{ repo: 'sample', cards: [{ card: 'c9-h', cardKind: 'followup', held: true, waitsFor: [], rule: null, release: null }], queue: [] },
+    { repo: 'widgetshop', cards: [], queue: [{ issue: 41, followup: true }] }] });
   return d;
 }
 function page(query = '') {
@@ -103,6 +106,18 @@ test('Stages: the Push terminus has a box a project in scope, with its unpushed 
   assert.ok(head(w).hasAttribute('data-ct-off'), 'On the Belt is off the page: Push & Checks shows');
 });
 
+// Bug it catches: a project with everything pushed showed "All pushed" with no last push time (Health shows the same
+// record's lastPushAt), as the mockup's Push box does; and a box with commits to push that showed one too.
+test('Stages: an all-pushed box says when the project last pushed, or that no push is recorded', () => {
+  const w = page(), last = (repo) => stagesOf(w).querySelector(`.pcard-push[data-repo="${repo}"] .pcard-last`);
+  assert.deepEqual([last('sample').hidden, last('sample').textContent], [false, 'Last push 38 min ago']);
+  assert.equal(last('widgetshop').hidden, true, 'a box with unpushed commits lists them, with no last push line');
+  const d = data();
+  d.panels.belt.data.pushes[0].lastPushAt = null;
+  next(w, d);
+  assert.deepEqual([last('sample').hidden, last('sample').textContent], [false, 'No push recorded']);
+});
+
 // Bugs it catches: a Stages card with no `now:` control to its Live Activity, or no time, cost, tokens or effort; a
 // card rebuilt by each snapshot, so the Inspect button its Inspector was opened from left the page (Esc then put the
 // focus nowhere); and a lane chip that names the wrong one of the 7 LANE_KINDS.
@@ -130,18 +145,20 @@ test('Stages: a card has its time, cost, tokens, effort and `now:` to Live Activ
   assert.deepEqual(seen, Object.values(kinds).map((n) => `Card 2: ${n}`));
 });
 
-// Bugs it catches: a count of the cap not cut to the project Show picks, or follow-ups counted from every project;
-// and an idle project shown as the empty state with no count, no List | Stages toggle and no Push column.
+// Bugs it catches: a count of the cap not cut to the project Show picks, or follow-ups counted from every project, or
+// from the follow-up cards on the belt in place of those queued and held (sample's c3-63 on the belt is not one: its
+// held c9-h is); and an idle project shown as the empty state with no count, no List | Stages toggle and no Push column.
 test('the count and follow-ups are of the project shown; an idle project keeps its count, toggle and Push column', () => {
+  assert.match(head(page()).textContent, /2 follow-ups/, 'every project: sample\'s held card and widgetshop\'s queued issue');
   const one = page('project=sample');
   assert.match(head(one).querySelector('.panel-count').textContent, /^1 of 2$/);
-  assert.match(head(one).textContent, /1 follow-up/);
+  assert.match(head(one).textContent, /1 follow-up(?!s)/);
   // sample goes idle: its one card leaves the belt, widgetshop's stay.
   const d = data();
   d.panels.belt.data.cards.splice(0, 1);
   next(one, d);
-  assert.deepEqual([head(one).querySelector('.panel-count').textContent, Boolean(head(one).querySelector('.belt-view')), /follow-up/.test(head(one).textContent)],
-    ['0 of 2', true, false]);
+  assert.deepEqual([head(one).querySelector('.panel-count').textContent, Boolean(head(one).querySelector('.belt-view')), /1 follow-up(?!s)/.test(head(one).textContent)],
+    ['0 of 2', true, true], 'the held follow-up is still counted with the belt empty');
   assert.equal(belt(one).querySelector('.state-empty:not([hidden]) .state-title').textContent, 'The belt is empty');
   assert.deepEqual(Array.from(stagesOf(one).querySelectorAll('.stage-push .pcard-push'), (b) => b.dataset.repo), ['sample']);
 });
@@ -261,6 +278,84 @@ test('Done when has its count; Seats & Actions has the Judge, Clamped, Shadow, t
   stop.click();
   await settled();
   assert.deepEqual(w.posts.map((p) => p.body), [{ action: 'stop-card', args: ['c3-63'], repo: 'sample' }]);
+});
+
+// widgetshop's own Board part (as data.js holds it under others; repos: every project): its running c4-5 (issue 5)
+// with a Done-when check and the seats the rule Pick settings gave it; sample's part lists its own cards alone.
+const WSEATS = { mode: 'on', builder: { model: 'claude-opus-5-5', effort: 'high', why: 'A plugin change.' }, run: { builder: { model: 'claude-opus-5-5', effort: 'high', by: 'judge' } } };
+function widgetshop(d) {
+  const b = d.panels.board.data, c = b.building.find((x) => x.card === 'c4-5');
+  b.building = b.building.filter((x) => x.repo === 'sample');
+  d.panels.belt.data.cards.find((x) => x.card === 'c4-5').doneWhen = { items: 2, met: 1 };
+  const part = { ...clone(b), repo: 'widgetshop', repoUrl: 'https://example.com/widgetshop', control: { ...clone(b.control), cards: {} },
+    building: [{ ...c, doneWhen: { items: 2, met: 1, failed: ['D2: the `x` check fails'] }, seats: WSEATS }], review: [], waiting: [], blocked: [], landed: [] };
+  delete part.others;
+  return Object.assign(b, { repos: ['sample', 'widgetshop'], others: { widgetshop: part } });
+}
+const JUDGE = { builder: { model: 'claude-opus-5-5', effort: 'high', why: 'Wide.' }, reviewer: { model: 'gpt-6.1-sol', effort: 'low', why: 'Small.' }, judge: { model: 'claude-sonnet-5-5', effort: 'medium', why: 'Few.' } };
+const inspectWidget = (w) => row(w, 'widgetshop:c4-5').querySelector('[data-act="inspect"]').click();
+
+// Bug it catches (F3's proof): with every project shown and sample steered, the Inspector of a running widgetshop
+// issue searched sample's cards alone, so Done when showed only its count and Seats & Actions had no Pick for me or
+// Apply; or its pick and Apply went to sample, the project steered.
+test('Inspector: a card of another project has its Done-when items, and its Pick for me and Apply act on that project', async () => {
+  const d = data();
+  widgetshop(d);
+  const w = v2({ tab: 'overview' });
+  deliver(w, d);
+  inspectWidget(w);
+  tabTo(w, 'donewhen');
+  const dw = insp(w).querySelector('.insp-body > details.board-donewhen');
+  assert.equal(dw.querySelector('summary').textContent, 'Done when: 1 of 2 met, 1 failed');
+  w.donewhenReply = { ok: true, status: 200, json: () => Promise.resolve({ card: 'c4-5', items: [
+    { n: 1, text: 'the widget case', builder: 'D1 met: the case runs', reviewer: null },
+    { n: 2, text: 'the second widget thing', builder: null, reviewer: null }] }) };
+  open(w, dw);
+  await settled();
+  assert.deepEqual(w.donewhenAsks, ['donewhen?repo=widgetshop&card=c4-5'], 'the items are read from the card\'s own project');
+  // The items themselves show in the Inspector, not only the request or an error after it.
+  assert.deepEqual(Array.from(insp(w).querySelectorAll('.insp-body .board-donewhen-items > li .dw-text'), (t) => t.textContent).filter((t) => /widget/.test(t)),
+    ['the widget case', 'the second widget thing'], 'the Inspector shows widgetshop\'s Done-when items');
+  tabTo(w, 'seats');
+  const body = insp(w).querySelector('.insp-body');
+  assert.equal(body.querySelector('.board-seat[data-seat="builder"] .board-seat-by').textContent, "Judge's pick");
+  w.posts.splice(0);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(JUDGE)) };
+  body.querySelector('[data-act="seats-pick"]').click();
+  await settled();
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('set') };
+  insp(w).querySelector('[data-act="seats-apply"]').click();
+  await settled();
+  assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.args.slice(0, 2), p.body.repo]),
+    [['card', ['5', 'pick'], 'widgetshop'], ['card', ['5', 'builder'], 'widgetshop'], ['card', ['5', 'reviewer'], 'widgetshop'], ['card', ['5', 'judge'], 'widgetshop']]);
+  assert.equal(new URL(w.location.href).searchParams.get('repo'), null, 'acting on widgetshop does not steer it');
+});
+
+// Bug it catches: on a live feed, whose snapshot holds the steered project's Board part alone, the Inspector of
+// another project's card never asked for that project's part (so never showed its seats), asked again at each draw
+// after the ask failed, or said nothing while it waited.
+test('Inspector: on a live feed, a card of another project asks for that project\'s Board part once, and says why it did not come', async () => {
+  const whole = data(), REPOS = ['sample', 'widgetshop'], part = widgetshop(whole).others.widgetshop;
+  const cutOf = () => { const c = clone(whole); c.panels.board.data.others = {}; c.revs = Object.fromEntries(Object.keys(c.panels).map((k) => [k, 1])); c.revsRun = 'run-1'; return c; };
+  const w = live({ tab: 'overview' }, cutOf());
+  w.partBody = () => null;
+  w.partError = 'the build machine did not answer';
+  await settled();
+  inspectWidget(w);
+  tabTo(w, 'seats');
+  await settled();
+  const asked = () => (w.partAsks || []).filter((u) => u === 'part?repo=widgetshop&tab=overview').length;
+  assert.equal(insp(w).querySelector('.board-reading').textContent, 'The Board data of widgetshop did not come: the build machine did not answer');
+  tabTo(w, 'donewhen');
+  tabTo(w, 'seats');
+  await settled();
+  assert.equal(asked(), 1, 'a failed ask is not sent again before the next snapshot');
+  w.partBody = (url) => ({ panels: Object.fromEntries(['board', 'rules'].map((k) => [k, { error: null, data: k === 'board' ? { ...part, repos: REPOS, others: {} } : { ...whole.panels.rules.data, repo: 'widgetshop', repos: REPOS, others: {} } }])) });
+  snap(w, cutOf());
+  await settled();
+  assert.equal(asked(), 2, 'the next snapshot asks again');
+  assert.ok(insp(w).querySelector('.insp-body [data-act="seats-pick"]'), 'once it comes, Pick for me shows');
+  assert.equal(insp(w).querySelector('.board-reading'), null);
 });
 
 // Bug it catches: the Inspector of a card that left the belt went on as if the card was there (its Stop, keep work,

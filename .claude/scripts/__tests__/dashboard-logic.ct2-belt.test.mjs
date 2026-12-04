@@ -8,7 +8,10 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 
 const SRC = fs.readFileSync(new URL('../../dashboard/parts/belt-rules.js', import.meta.url), 'utf8');
-const R = (() => { const win = {}; new Function('window', SRC)(win); return win.BELT_RULES; })();
+// queuedFollowups counts with DASH_FOLLOWUPS (parts/app-followups.js), which the page loads first: given here on the
+// same window, so no global is left set.
+const FU = fs.readFileSync(new URL('../../dashboard/parts/app-followups.js', import.meta.url), 'utf8');
+const R = (() => { const win = {}; new Function('globalThis', FU)(win); new Function('window', SRC)(win); return win.BELT_RULES; })();
 const STEPS = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'];
 // A track whose steps are marks (+ done, > now, ! failed, . todo), one a step.
 const track = (marks) => ({ steps: STEPS.map((name, i) => ({ name, state: { '+': 'done', '>': 'now', '!': 'failed', '.': 'todo' }[marks[i]] })) });
@@ -49,11 +52,34 @@ test('pushBoxes: a box a project in scope, with its unpushed commits, suite, Lan
     { repo: 'z', unpushed: null, suite: null },
     { repo: '' }, null]);
   assert.deepEqual(boxes, [
-    { repo: 'x', unpushed: [{ ref: '#7', sha: 'abcdef0' }, { ref: 'fix `lint`', sha: 'f00' }], suite: ['Suite red', 'bad'], pr: 12, run: { name: 'nightly', done: 4, all: 10, failed: 1 } },
-    { repo: 'y', unpushed: [], suite: ['Suite green', 'ok'], pr: null, run: null },
-    { repo: 'z', unpushed: [], suite: null, pr: null, run: null }]);
+    { repo: 'x', unpushed: [{ ref: '#7', sha: 'abcdef0' }, { ref: 'fix `lint`', sha: 'f00' }], suite: ['Suite red', 'bad'], pr: 12, run: { name: 'nightly', done: 4, all: 10, failed: 1 }, lastPushAt: null },
+    { repo: 'y', unpushed: [], suite: ['Suite green', 'ok'], pr: null, run: null, lastPushAt: null },
+    { repo: 'z', unpushed: [], suite: null, pr: null, run: null, lastPushAt: null }]);
   assert.deepEqual(['running', 'flaky'].map((s) => R.pushBoxes([{ repo: 'x', suite: s }])[0].suite), [['Suite running', 'info'], ['Suite flaky', 'warn']]);
   assert.deepEqual(R.pushBoxes(null), []);
+});
+
+// Bug it catches: a project with everything pushed showed "All pushed" with no last push time, where Health shows the
+// same record's lastPushAt; or odd data (missing, empty, not a time, not a string) given on as a time.
+test('pushBoxes: each box carries its project\'s last push time, else null', () => {
+  const at = '2026-01-01T00:00:00Z';
+  assert.deepEqual(R.pushBoxes([{ repo: 'a', lastPushAt: at }, { repo: 'b' }, { repo: 'c', lastPushAt: '' }, { repo: 'd', lastPushAt: 'soon' }, { repo: 'e', lastPushAt: 5 }])
+    .map((b) => [b.repo, b.lastPushAt]), [['a', at], ['b', null], ['c', null], ['d', null], ['e', null]]);
+});
+
+// Bug it catches: the follow-up count measured the follow-up cards on the belt, so a held follow-up beside an ordinary
+// card building showed no count; or it counted a card on the belt the queue still lists, one a rule skips or that
+// waits, merged two projects' issue numbers, or threw on odd data.
+test('queuedFollowups: the follow-ups queued and held in scope, each project on its own', () => {
+  const fu = (card, over = {}) => ({ card, cardKind: 'followup', held: false, waitsFor: [], rule: null, ...over });
+  const building = [{ repo: 'sample', card: 'c1', issue: 4, followup: false }];
+  assert.equal(R.queuedFollowups([{ repo: 'sample', cards: [fu('c9', { held: true })], queue: [] }], building), 1, 'the proof: a held follow-up, an ordinary card building');
+  assert.equal(R.queuedFollowups([{ repo: 'sample', cards: [], queue: [] }], [{ repo: 'sample', card: 'c2', followup: true }]), 0, 'a follow-up on the belt is not queued');
+  assert.equal(R.queuedFollowups([{ repo: 'sample', cards: [fu('c2'), fu('c3', { rule: 'area:infra' }), fu('c4', { waitsFor: [20] }), fu('c5', { release: '1.2.0' }), { card: 'c6', cardKind: 'test' }], queue: [] }],
+    [{ repo: 'sample', card: 'c2', followup: true }]), 0, 'one on the belt the queue still lists, a skipped one, waiting ones and another kind');
+  assert.equal(R.queuedFollowups([{ repo: 'sample', cards: [fu('c2')], queue: [{ issue: 7, followup: true }] }, { repo: 'widgetshop', cards: [fu('c2')], queue: [{ issue: 7, followup: true }] }], []), 4,
+    'two projects with the same card id and issue number count apart');
+  assert.deepEqual([R.queuedFollowups(null, null), R.queuedFollowups([], []), R.queuedFollowups([null, { repo: '' }, { repo: 'x' }, { repo: 'y', cards: 'no', queue: [null] }], undefined)], [0, 0, 0]);
 });
 
 // Bug it catches: the "Waiting behind" chip with no word of what the card does while it waits (fits its change onto

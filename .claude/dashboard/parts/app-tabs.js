@@ -294,20 +294,45 @@
     // counts its list, which the snapshot leaves out, so each page asks for it whatever tab is in view. The other tabs
     // count the project in view, which the snapshot holds. A page that shows a panel on every tab (v2.html's Action Dock)
     // names its tab in app.alsoAsks: its parts are asked for whatever tab is in view.
-    Array.from(new Set([app.tab, ...(Array.isArray(app.alsoAsks) ? app.alsoAsks : []), 'selfheals'])).flatMap(partsNeeded).forEach(([tab, repo]) => {
-      const k = `${tab} ${repo}`, from = app.last;
-      if (partOut.get(k) === from) return;
-      partOut.set(k, from); partFailed.delete(k);
-      const done = (why) => {
-        if (partOut.get(k) !== from) return;
-        partOut.delete(k);
-        if (app.last !== from) return;  // a newer snapshot: it asks again for what it lacks
-        if (why) partFailed.set(k, why);
-        redrawParts(PARTS_OF[tab]);
-      };
-      window.fetch(`part?repo=${encodeURIComponent(repo)}&tab=${tab}`).then((r) => (r.ok ? r.json() : r.text().then((t) => { throw new Error(String(t).trim() || `the Board answered ${r.status}`); })))
-        .then((x) => done(app.last === from ? keepPart(x, tab, repo) : ''), (e) => done(String((e && e.message) || e)));
-    });
+    Array.from(new Set([app.tab, ...(Array.isArray(app.alsoAsks) ? app.alsoAsks : []), 'selfheals'])).flatMap(partsNeeded).forEach(([tab, repo]) => askOne(tab, repo));
+    projectWanted.forEach((repo) => askProject(repo));
+  }
+  // One ask: the server's tab's parts of project repo, once for each snapshot.
+  function askOne(tab, repo) {
+    const k = `${tab} ${repo}`, from = app.last;
+    if (partOut.get(k) === from) return;
+    partOut.set(k, from); partFailed.delete(k);
+    const done = (why) => {
+      if (partOut.get(k) !== from) return;
+      partOut.delete(k);
+      if (app.last !== from) return;  // a newer snapshot: it asks again for what it lacks
+      if (why) partFailed.set(k, why);
+      redrawParts(PARTS_OF[tab]);
+      const then = projectThen.get(k);
+      projectThen.delete(k);
+      if (then) then();
+    };
+    window.fetch(`part?repo=${encodeURIComponent(repo)}&tab=${tab}`).then((r) => (r.ok ? r.json() : r.text().then((t) => { throw new Error(String(t).trim() || `the Board answered ${r.status}`); })))
+      .then((x) => done(app.last === from ? keepPart(x, tab, repo) : ''), (e) => done(String((e && e.message) || e)));
+  }
+  // The Board's and Rules' parts of project repo, for a card of it that a panel shows while another project is steered
+  // (the Card Inspector, through the Board's cardFoot): asked for as askParts() asks, whatever tab is in view, once a
+  // snapshot, so a failed ask is not sent again before the next one; askParts() asks again at each snapshot until the
+  // page holds them (projectWanted). Gives back '' while they are asked for (the
+  // Board's panels are drawn again with the answer), why the last ask failed, or null with nothing to wait for (the page
+  // holds them, the host has no such project, or the page cannot ask: data.js holds every project's). then: called once
+  // the ask out ends, as a failed ask changes no part (the caller's own panel is then drawn again).
+  const projectAsked = new Map(), projectThen = new Map();  // each ask's key, with the snapshot it was asked at; with its then
+  const projectWanted = new Set();  // the projects asked for that the page does not hold yet
+  function askProject(repo, then) {
+    if (typeof repo !== 'string' || !repo || !app.last || !app.last.cut || !/^https?:$/.test(window.location.protocol) || typeof window.fetch !== 'function') return null;
+    if (PARTS_OF.overview.every((id) => holds(partData(id), repo))) { projectWanted.delete(repo); return null; }
+    projectWanted.add(repo);
+    const k = `overview ${repo}`;
+    if (typeof then === 'function') projectThen.set(k, then);
+    if (projectAsked.get(k) !== app.last) { projectAsked.set(k, app.last); askOne('overview', repo); }
+    if (!partOut.has(k)) projectThen.delete(k);
+    return partFailed.get(k) || '';
   }
   // Draws again, whole, the panels of the parts ids an ask's answer changed (or that waited for it), and the tabs' marks
   // and the head: a panel of another part is left as it was, so the Self-heals answer leaves the Belt card's issue link
@@ -598,7 +623,7 @@
     return { params, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, placeTip, attention, countOnly, countTab, countSaid, repoNames, machinePart, partData, holdsOne,
       setTab, pickRepo, project, projectSort, tag, behind, tool, skeleton, machineWord, machineState, answerer, retryText,
       restartHere, panelFaults, details, unread, stateBlock, withOlder, shownData, needsPick, pickKey, pickBlock, remote, faultsChanged, setProject,
-      setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, waiting, keepAsked, lacks, feedAsk, refollow,
+      setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, askProject, waiting, keepAsked, lacks, feedAsk, refollow,
       get histVer() { return histVer; } };
   });
 })();

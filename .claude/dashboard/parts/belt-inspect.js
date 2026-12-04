@@ -87,19 +87,23 @@
     const h = ctx.h, el = h('div', 'pcard pcard-push'), link = pushLink(ctx, repo);
     el.dataset.repo = repo;
     el.addEventListener('click', (e) => { if (!e.target.closest('a')) link.click(); });
-    el.append(h('span', 'pcard-top'), h('span', 'pcard-refs'), h('span', 'pcard-chips'), h('div', 'pcard-run'), link);
+    el.append(h('span', 'pcard-top'), h('span', 'pcard-refs'), h('span', 'pcard-last'), h('span', 'pcard-chips'), h('div', 'pcard-run'), link);
     return el;
   }
-  // The project's unpushed commits (each card's reference and short sha) or "All pushed", its suite, its Landing PR and
-  // its check run's lanes done of all.
+  // The project's unpushed commits (each card's reference and short sha) or "All pushed" with its last push time (as
+  // Health shows it: "Last push 38m ago", or "No push recorded"), its suite, its Landing PR and its check run's lanes
+  // done of all.
   function drawPushBox(ctx, el, b) {
     const json = JSON.stringify(b);
     if (el.json === json && !ctx.whole) return;
     el.json = json;
-    const h = ctx.h, [top, refs, chips, run] = el.children, n = b.unpushed.length;
+    const h = ctx.h, [top, refs, last, chips, run] = el.children, n = b.unpushed.length;
     top.replaceChildren(ctx.tag(b.repo), ctx.chip(n ? `${n} unpushed` : 'All pushed', n ? 'warn' : 'ok'));
     refs.replaceChildren(...b.unpushed.flatMap((u, i) => [...(i ? [h('span', null, ', ')] : []), h('span', 'pcard-ref', u.ref), ...(u.sha ? [' ', h('code', null, u.sha)] : [])]));
     refs.hidden = !n;
+    // The time ticks by itself (ctx.since), so an unchanged box is not drawn again for it.
+    last.replaceChildren(...(n ? [] : b.lastPushAt ? ['Last push ', ctx.since(b.lastPushAt, ' ago')] : ['No push recorded']));
+    last.hidden = Boolean(n);
     chips.replaceChildren(...(b.suite ? [ctx.chip(b.suite[0], b.suite[1])] : []), ...(b.pr !== null ? [ctx.chip(`PR #${b.pr}`, 'info')] : []));
     run.hidden = !b.run;
     if (!b.run) { run.replaceChildren(); return; }
@@ -310,19 +314,21 @@
   // Done when and Seats & Actions: the card's own lines from the Board (DASH_APP.cardFoot) cut between the two tabs:
   // its Done-when check on Done when; its seats, stalls, split, slot and the note of a change on Seats & Actions,
   // with the card's buttons (acts). A card that left the belt (S.gone) shows its lines with no button: none of them
-  // can act on it now.
+  // can act on it now. A card of a project the steered one is not has them too, from that project's part: while the
+  // page reads that part, both tabs say so (.board-reading).
   function own(ctx, c, tab) {
     const h = ctx.h, holder = h('div');
     if (window.DASH_APP.cardFoot) window.DASH_APP.cardFoot(holder, 'inspect', c, () => { S.json = null; if (shown()) draw(); }, !c.landed && !S.gone, ctx);
     const foot = holder.querySelector(':scope > .board-foot'), dw = foot && foot.querySelector(':scope > .board-donewhen');
+    const reading = foot && foot.querySelector(':scope > .board-reading');
     if (tab === 'donewhen') {
       if (dw) return [dw];
       const d = R().doneCount(c.doneWhen);
-      return [h('p', 'board-from', d ? `Done when: ${d.replace('/', ' of ')} met. Pick this card's project to open its items.` : 'No Done-when check of this card is on record yet.')];
+      return [h('p', 'board-from', d ? `Done when: ${d.replace('/', ' of ')} met.` : 'No Done-when check of this card is on record yet.'), ...(reading ? [reading] : [])];
     }
     if (dw) dw.remove();
     const out = foot ? Array.from(foot.childNodes) : [];
-    if (!foot || !foot.querySelector('.board-seats')) out.push(h('p', 'board-from', "The seats show when the Board shows this card's project."));
+    if (!reading && (!foot || !foot.querySelector('.board-seats'))) out.push(h('p', 'board-from', "The seats show when the Board shows this card's project."));
     if (S.gone) {
       S.actsBox = null;
       S.actsKey = null;

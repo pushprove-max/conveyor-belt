@@ -33,7 +33,7 @@
 // on #N." until the next snapshot shows it. A cycle the host refuses is said as "#12 cannot wait on #15: #15 already
 // waits on #12".
 // Every card in Held and Queue shows its builder, reviewer and judge, each its own, the
-// Judge's pick or the project's, and has Settings and Pick for me (seats(), parts/board-cards.js). The rows of
+// Judge's pick or the project's, and has Settings and Pick for me (seats(), parts/board-seats.js). The rows of
 // Overview's On the belt, Needs you and Landed today show a card's own lines from this part (DASH_APP.cardFoot: its
 // Done-when check, stalls, split and seats, and on the belt "Waiting behind #N" and the slot beyond the cap, foot() in
 // parts/board-cards.js): a blocked card's seats are set before its Retry.
@@ -754,7 +754,7 @@
   const shared = { STEP, KINDS, S, DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, lanes, kinds,
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
     draw, LONG };
-  ['board-rows', 'board-filters', 'board-drawers', 'board-push', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
+  ['board-rows', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { pushTest, agedMark, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built,
     rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinCount, pickState, nowSaid } = shared;

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // On the belt: each card being built and where it is. Its part: {cards, cap, building (the loop's count now
 // while a snapshot is behind the card records, else null), behind ([{repo, at}]: ctx.behind), pushes (each project's
-// unpushed commits, suite, Landing PR and check run, for v2's Push column: dashboard_panels.sh)}; a card is {repo, card,
+// unpushed commits, suite, Landing PR and check run, for v2's Push column: dashboard_panels.sh), followups (each
+// project's queued and held follow-ups, for v2's follow-up count: dashboard_panels.sh)}; a card is {repo, card,
 // issue, title, url, parent, step, review, of, stepAt, landed, model, tokens, usd, reading, atEnd, live ({turns, lastOutputAt,
 // action} | null), reviews, track, start, pickedAt, priorSec, earlier, totalSec, fromRecords, lane (the card at once it
 // started on, 1 for Card 1, else null), cardKind (its kind: lib/cardlanes.sh), followup (a review follow-up, with or without a GitHub issue), testSkipped (its last test line was
@@ -257,12 +258,13 @@
     },
     render(el, d, ctx) {
       const h = ctx.h;
-      // After the count, the follow-up cards on the belt (followup: with or without a GitHub issue), each once, but one
-      // that landed and waits for its push or for its issue to close, as the count leaves it out: "2 follow-ups". None
-      // with none.
-      const fu = new Set(d.cards.filter((c) => c && c.followup === true && !c.landed).map((c) => `${c.repo}:${c.card}`)).size;
-      // On v2, the List | Stages toggle follows (viewToggle): the list or the Stages board shows (parts/belt-inspect.js).
+      // After the count, the follow-ups: on v2, those queued and held in scope (followups, BELT_RULES.queuedFollowups);
+      // else the follow-up cards on the belt (followup: with or without a GitHub issue), each once, but one that landed
+      // and waits for its push or for its issue to close, as the count leaves it out: "2 follow-ups". None with none.
       const ct = v2(), was = el.ownerDocument.activeElement, toggled = Boolean(was && was.dataset && was.dataset.beltView);
+      const fu = ct ? window.BELT_RULES.queuedFollowups(d.followups, d.cards)
+        : new Set(d.cards.filter((c) => c && c.followup === true && !c.landed).map((c) => `${c.repo}:${c.card}`)).size;
+      // On v2, the List | Stages toggle follows (viewToggle): the list or the Stages board shows (parts/belt-inspect.js).
       const toggle = ct ? viewToggle(ctx) : null;
       ctx.headActs(...(fu ? [ctx.chip(`${fu} ${fu === 1 ? 'follow-up' : 'follow-ups'}`, 'info')] : []), ...(toggle ? [toggle] : []));
       if (toggled && toggle) toggle.querySelector(`[data-belt-view="${was.dataset.beltView}"]`).focus({ preventScroll: true });

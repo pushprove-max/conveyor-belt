@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: Apache-2.0
+// A card's own builder, reviewer and judge on the Board, of the project steered or of another one. Part of
+// panels/board.js, which asks for it by name (DASH_APP.use) and gives it what it uses; boot.js loads it before the
+// panels. parts/board-cards.js draws them under a card (seats, seatsNote) for the project projectOf() gives.
+(() => {
+  'use strict';
+  // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end). later:
+  // the Board's shared names, read when called: drawn is of parts/board-cards.js, a later part.
+  let S, num, issues, ctl, say, send, button, later;
+  const drawn = () => later.drawn();
+
+  // Settings: the card's (or queued issue's) builder, reviewer and judge, each its own (the control record's cards,
+  // `conveyor.sh control card`) or the project's (modelSettings); one of its own is marked. Opened, each seat has a
+  // model (Project's, or one the pack allows the seat) and an effort (Project's, or one that model's CLI takes); Save
+  // sends one POST control card a changed seat. Pick for me asks the project's judge (POST control card <issue> pick):
+  // its settings and a reason each are shown, and change nothing until Apply sends them; Discard drops them.
+  // Each of them acts on the card's own project (P, projectOf()), the one steered or another: Settings and Pick for me
+  // are kept by that project and issue (seatKey), and each change goes to that project.
+  const SEATS = [['builder', 'Builder'], ['reviewer', 'Reviewer'], ['judge', 'Judge']];
+  // The Board part of project repo as the page holds it: the whole part (S.raw[0]: the host's main project), or one of
+  // its others (askProject asks for it on a live feed); null when it holds none.
+  function partOf(repo) {
+    const whole = S.raw && S.raw[0] && typeof S.raw[0] === 'object' ? S.raw[0] : S.d;
+    if (typeof repo === 'string' && repo && whole.repo === repo) return whole;
+    const o = whole.others && typeof whole.others === 'object' && Object.hasOwn(whole.others, repo) ? whole.others[repo] : null;
+    return o && typeof o === 'object' ? o : null;
+  }
+  // The control record of another project (d: its part): the last answer sent to that project (S.kept, until a
+  // snapshot read at or after that answer), else its part's.
+  function ctlOf(repo, d) {
+    const k = S.kept.get(repo), read = typeof d.readAt === 'string' ? Date.parse(d.readAt) : NaN;
+    const kept = k && k.ctl && typeof k.ctl === 'object' && !(num(k.ctlAt) !== null && Number.isFinite(read) && read >= k.ctlAt) ? k.ctl : null;
+    return kept || (d.control && typeof d.control === 'object' ? d.control : null);
+  }
+  // The project of a card's own lines, P = {repo, d: its Board part, ctl: its control record | null}: the project
+  // steered (S.d and ctl()), else another project's part (partOf, ctlOf); null when the page holds no part of repo.
+  function projectOf(repo) {
+    if (!S.d) return null;
+    if (repo === S.d.repo) return { repo, d: S.d, ctl: ctl() };
+    const d = partOf(repo);
+    return d ? { repo, d, ctl: ctlOf(repo, d) } : null;
+  }
+  const seatKey = (P, n) => `${P.repo}#${n}`;
+  const ownSeats = (n, P) => { const c = P.ctl, o = c && c.cards && typeof c.cards === 'object' ? c.cards[String(n)] : null; return o && typeof o === 'object' ? o : {}; };
+  const projSeat = (k, P) => { const m = P.d.modelSettings, s = m && typeof m === 'object' ? m[k] : null; return s && typeof s === 'object' ? s : null; };
+  // The efforts a model's CLI takes in the seat: the CLI that the pack lists the model under (allowed).
+  function effortsOf(k, model, P) {
+    const s = projSeat(k, P);
+    if (!s || !model) return [];
+    const bare = model.replace(/^opencode:/, '');
+    const cli = Object.keys(s.allowed || {}).find((c) => issues(s.allowed[c]).includes(bare));
+    const e = cli && s.clis && s.clis[cli] ? s.clis[cli].efforts : null;
+    return issues(e).filter((x) => typeof x === 'string');
+  }
+  // The effort a card's own seat with no effort of its own runs at, as the engine works it out (cardfit, lib/control.sh):
+  // the project's, else medium when the model's CLI does not take it; none when the CLI takes none (an OpenCode builder).
+  function ownEffort(k, model, pe, P) {
+    const e = effortsOf(k, model, P);
+    return !pe || !e.length ? null : e.includes(pe) ? pe : 'medium';
+  }
+  const seatText = (x) => `${S.ctx.modelName(x.model)}${x.effort ? ` at ${x.effort}` : ''}`;
+  // Who set a seat the card runs on (seats.run's by, from the snapshot's seatsof()), as its row says it.
+  const SEATBY = { card: 'this card', judge: "Judge's pick", trial: 'trial', promoted: 'promoted' };
+  // One list of the seats the card runs on: a row a seat, its name as a label, the model and effort, and who chose it
+  // (the owner's, "this card", always wins; then the seat the rule set, seats.run: the Judge's pick, a trial or a
+  // promoted seat; else the project's). Under the row, a callout holds the Judge's reason for the seat and what a limit
+  // clamped (seats.builder and the rest: its pick's asked), and, when the card does not run on the Judge's seat, which
+  // one the Judge chose. A failed pick, or the guard, says why the card runs on the project's seats in a callout under
+  // the list. P: the card's project (projectOf()), so its own and the project's seats are known; with none (a project
+  // the page holds no part of), only the seats the rule set.
+  function seatList(item, P) {
+    const h = S.ctx.h, own = P ? ownSeats(item.issue, P) : {}, s = item.seats && typeof item.seats === 'object' ? item.seats : null;
+    const run = s && s.run && typeof s.run === 'object' ? s.run : {};
+    const list = h('div', 'board-seats-line');
+    SEATS.forEach(([k, name]) => list.append(seatRow(k, name, P, own, run, s)));
+    const back = s && typeof s === 'object' ? (typeof s.failed === 'string' ? `The Judge's pick failed: ${s.failed}` : typeof s.guard === 'string' ? s.guard : null) : null;
+    if (back) list.append(seatCallout('code', "Why the card runs on the project's seats", [back]));
+    return list;
+  }
+  const seatStr = (v) => (typeof v === 'string' && v ? v : null);
+  const seatNamed = (x) => `${S.ctx.modelName(x.model)}${seatStr(x.effort) ? ` · ${x.effort}` : ''}`;
+  function seatCallout(by, label, lines) {
+    const h = S.ctx.h, box = h('div', 'why-block board-seat-why');
+    box.dataset.by = by;
+    box.append(h('strong', 'why-label', label));
+    lines.forEach((t) => box.append(h('span', 'why-line', t)));
+    return box;
+  }
+  // The card's own seat o, or null when it has none or its model is not one the pack allows the seat (p: the project's
+  // seat): the engine passes over such a seat (percard, lib/control.sh), and the form marks it stale.
+  function ownSeat(o, p) {
+    const mine = o && typeof o.model === 'string' ? o : null;
+    return mine && !(p && Array.isArray(p.choices) && !p.choices.includes(mine.model)) ? mine : null;
+  }
+  // The seat k a card runs on (seatList): o, the owner's own seat, or null; x, its model and effort, or null; by, who
+  // chose it (SEATBY), or null for the project's. own: the card's own seats; run: the seats the rule set.
+  function seatRun(k, P, own, run) {
+    const p = P ? projSeat(k, P) : null, o = ownSeat(own[k], p);
+    // On a card of a project the page holds (P), the owner's seat is the control record's as it is now (own), not the
+    // pick's record of it: a seat the owner cleared since runs on the project's.
+    const q = !o && run[k] && typeof run[k].model === 'string' && SEATBY[run[k].by] && !(P && run[k].by === 'card') ? run[k] : null;
+    const x = o ? { model: o.model, effort: o.effort || ownEffort(k, o.model, p && p.effort, P) }
+      : q ? { model: q.model, effort: seatStr(q.effort) } : p && p.model ? p : null;
+    return { o, x, by: o ? 'card' : q ? q.by : null };
+  }
+  // The Judge's answer for seat k (s: the card's seats), as the lines of its callout (a clamp with no model: the pack
+  // allowed it none, so the project's stands); the card does not run on it only when it is another model or effort
+  // than the row's (x, chosen by `by`).
+  function judgeWhy(s, k, x, by) {
+    const a = s && s[k] && typeof s[k] === 'object' ? s[k] : null, am = a && seatStr(a.model) ? a : null;
+    const other = am && by !== 'judge' && !(x && x.model === am.model && seatStr(x.effort) === seatStr(am.effort));
+    return a ? [].concat(other ? [`The Judge chose ${seatNamed(am)}; the card does not run on it${s.mode === 'shadow' ? ', as the rule Auto-pick models by card group is in Shadow' : ''}.`] : [],
+      seatStr(a.why) ? [a.why] : am ? ['no reason given'] : [], seatStr(a.clamp) ? [`Clamped: ${a.clamp}`] : []) : [];
+  }
+  // The row of seat k (its name) in seatList.
+  function seatRow(k, name, P, own, run, s) {
+    const h = S.ctx.h, { o, x, by } = seatRun(k, P, own, run);
+    const row = h('div', o ? 'board-seat is-own' : 'board-seat');
+    row.dataset.seat = k;
+    const line = h('p', 'board-seat-line');
+    line.append(h('span', 'board-seat-name', name),
+      h('span', 'board-seat-model', x ? seatNamed(x) : P ? 'not set' : ''),
+      h('span', 'board-seat-by', by ? SEATBY[by] : "project's"));
+    row.append(line);
+    const why = judgeWhy(s, k, x, by);
+    if (why.length) row.append(seatCallout('judge', 'Why the Judge chose it', why));
+    return row;
+  }
+  function seats(el, item, P) {
+    const h = S.ctx.h, n = item.issue, own = ownSeats(n, P), t = `#${n}`, key = seatKey(P, n);
+    const box = h('div', 'board-seats');
+    const line = seatList(item, P);
+    const open = S.seats && S.seats.issue === n && S.seats.repo === P.repo;
+    const b = button('Settings', 'btn-quiet', 'seats', `The builder, reviewer and judge of ${t}`, () => {
+      // base: the seats as the form opened, so Save sends only a seat changed in the form, not one that changed since
+      // (an Apply while the form is open).
+      const at = () => Object.fromEntries(SEATS.map(([k]) => [k, { model: own[k] ? own[k].model : '', effort: own[k] && own[k].effort ? own[k].effort : '' }]));
+      S.seats = open ? null : { issue: n, repo: P.repo, draft: at(), base: at() };
+      drawn();
+    });
+    b.setAttribute('aria-expanded', String(!!open));
+    const pk = S.picks.get(key);
+    const ask = button('Pick for me', 'btn-quiet', 'seats-pick', `Ask the project's judge to pick the settings of ${t}`, () => pick(item, P));
+    ask.disabled = !!(pk && pk.busy);
+    const acts = h('div', 'board-acts');
+    acts.append(b, ask);
+    box.append(line, acts);
+    if (open) box.append(seatsForm(item, P));
+    if (pk) box.append(picked(item, pk, key));
+    el.append(box);
+  }
+  function seatsForm(item, P) {
+    const h = S.ctx.h, n = item.issue, d = S.seats.draft, f = h('div', 'board-seats-form');
+    const s = item.seats && typeof item.seats === 'object' ? item.seats : null, run = s && s.run && typeof s.run === 'object' ? s.run : {};
+    SEATS.forEach(([k, name]) => {
+      const p = projSeat(k, P), row = h('div', 'board-seat-row');
+      // What the seat runs on with no seat of the card's own: the seat the rule set (the Judge's pick, a trial or a
+      // promoted one: seats.run), else the project's (seatRun with no own seat).
+      const { x, by } = seatRun(k, P, {}, run), whose = by ? `${SEATBY[by].charAt(0).toUpperCase()}${SEATBY[by].slice(1)}` : 'Project\'s';
+      row.dataset.seat = k;
+      const m = h('select', null), e = h('select', null), eff = h('label', 'board-seat-effort'), same = h('span', 'board-seat-same', by ? 'the effort it names' : 'the project\'s effort');
+      m.dataset.act = `seat-model-${k}`; e.dataset.act = `seat-effort-${k}`;
+      m.setAttribute('aria-label', `${name} model of #${n}`); e.setAttribute('aria-label', `${name} effort of #${n}`);
+      const opt = (v, text) => { const o = h('option', null, text); o.value = v; return o; };
+      m.append(opt('', `${whose}: ${x && x.model ? seatText(x) : 'not set'}`), ...issues(p && p.choices).map((c) => opt(c, S.ctx.modelName(c))));
+      m.value = d[k].model;
+      // A saved model no longer in the allowed list matches no option: show the project's. The seat is marked stale
+      // until the model menu changes, so Save does not read this as an edit and clear the saved setting; the base keeps
+      // the saved model, so a later explicit choice of Project's still clears it.
+      if (m.selectedIndex < 0) { m.value = ''; d[k].model = ''; d[k].stale = true; }
+      m.title = m.options[m.selectedIndex].textContent;
+      const fill = () => {
+        e.replaceChildren(opt('', 'Project\'s effort'), ...effortsOf(k, d[k].model, P).map((x) => opt(x, x)));
+        // With the project's model there is no effort to pick: say so, in place of a greyed menu with no reason.
+        eff.hidden = !d[k].model; same.hidden = !!d[k].model;
+        if (!effortsOf(k, d[k].model, P).includes(d[k].effort)) d[k].effort = '';
+        e.value = d[k].effort;
+      };
+      fill();
+      m.addEventListener('change', () => { d[k].model = m.value; d[k].stale = false; m.title = m.options[m.selectedIndex].textContent; fill(); });
+      e.addEventListener('change', () => { d[k].effort = e.value; });
+      eff.append(h('span', 'board-label', 'Effort'), e);
+      row.append(h('span', 'board-label', name), m, eff, same);
+      f.append(row);
+    });
+    f.append(button('Save', 'btn-quiet', 'seats-save', `Save the settings of #${n}`, () => {
+      const was = S.seats.base;
+      const changes = SEATS.map(([k]) => k).filter((k) => !d[k].stale && (d[k].model !== was[k].model ||(d[k].model && d[k].effort !== was[k].effort)))
+        .map((k) => (d[k].model ? [String(n), k, d[k].model].concat(d[k].effort ? [d[k].effort] : []) : [String(n), k, 'clear']));
+      if (!changes.length) { say('Nothing changed.'); return; }
+      sendAll(changes, S.seats.repo).then((ok) => { if (ok) { S.seats = null; drawn(); } });
+    }));
+    return f;
+  }
+  // One POST control card after another to the project the settings were opened or picked in (repo), each once the
+  // one before it was done; stops at the first refused.
+  const sendAll = (list, repo) => list.reduce((p, args) => p.then((ok) => ok && send('card', args, undefined, repo)), Promise.resolve(true));
+  // Pick for me: one judge call on the build machine, which can take minutes; the rest of the Board stays usable.
+  // Its answer is kept, by the card's project and issue, only while the project steered is still the same: a switch
+  // drops every pick (render()).
+  function pick(item, P) {
+    const n = item.issue, repo = P.repo, key = seatKey(P, n), ask = { busy: true, repo };
+    S.picks.set(key, ask);
+    drawn();
+    const keep = (v) => { if (S.picks.get(key) === ask) S.picks.set(key, { ...v, repo }); };
+    S.ctx.post('control', { action: 'card', args: [String(n), 'pick'], repo }).then((r) => r.text().then((t) => {
+      const said = String(t).trim();
+      let x = null;
+      try { x = JSON.parse(said); } catch { x = null; }
+      const ok = r.ok && x && typeof x === 'object' && SEATS.every(([k]) => x[k] && typeof x[k].model === 'string' && typeof x[k].why === 'string');
+      keep(ok ? { data: x } : { error: r.ok ? 'the judge gave no settings that the Board can read' : (said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`) });
+    })).catch(() => { keep({ error: 'the build machine did not answer. Make sure that it is on. Then try again' }); })
+      .then(() => { if (S.picks.has(key)) drawn(); });
+  }
+  // key: the pick's (seatKey).
+  function picked(item, pk, key) {
+    const h = S.ctx.h, n = item.issue, box = h('div', 'board-seats-picked');
+    box.setAttribute('role', 'status');
+    if (pk.busy) { box.append(h('p', 'board-from', 'Asking the judge…')); return box; }
+    if (pk.error) {
+      box.append(h('p', 'board-from', `Not picked: ${pk.error}.`), button('Close', 'btn-quiet', 'seats-discard', 'Close this line', () => { S.picks.delete(key); drawn(); }));
+      return box;
+    }
+    const x = pk.data;
+    box.append(h('p', 'board-label', 'The judge picked these. Nothing changed yet.'));
+    SEATS.forEach(([k, name]) => {
+      const p = h('p', 'board-seat-pick', `${name}: ${seatText(x[k])}. ${x[k].why}`);
+      p.dataset.seat = k;
+      box.append(p);
+    });
+    const acts = h('div', 'board-acts');
+    acts.append(button('Apply', 'btn-quiet', 'seats-apply', `Apply the picked settings to #${n}`, () => {
+      sendAll(SEATS.map(([k]) => [String(n), k, x[k].model].concat(x[k].effort ? [x[k].effort] : [])), pk.repo).then((ok) => { if (ok) { S.picks.delete(key); drawn(); } });
+    }), button('Discard', 'btn-quiet', 'seats-discard', 'Discard the picked settings', () => { S.picks.delete(key); drawn(); }));
+    box.append(acts);
+    return box;
+  }
+  // A card with no Settings (a landed one, or one of a project the page holds no part of) that the rule Pick settings
+  // picked (seats, from pickjudge(), lib/modelpick.sh) shows the same list of its seats (seatList(), above; P: its
+  // project, projectOf(), or null), with no buttons. A card the rule did not pick shows nothing.
+  function seatsNote(el, item, P) {
+    if (!item.seats || typeof item.seats !== 'object') return;
+    const box = S.ctx.h('div', 'board-seats');
+    box.append(seatList(item, P));
+    el.append(box);
+  }
+  window.DASH_APP.part('board-seats', function (shared) {
+    ({ S, num, issues, ctl, say, send, button } = shared);
+    later = shared;
+    return { projectOf, seats, seatsNote };
+  });
+})();
