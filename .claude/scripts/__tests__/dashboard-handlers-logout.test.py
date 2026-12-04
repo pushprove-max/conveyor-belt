@@ -3,6 +3,7 @@
 ends on the server and the trusted device it logged in by leaves the store, so a copy of either cookie kept from
 before the logout lets no one in. Other logins of the same user stay."""
 import json
+import os
 import unittest
 
 import dashboard_handlers as dh
@@ -51,6 +52,34 @@ class Logout(unittest.TestCase):
         self.assertEqual(dh.post('/logout', {}, stolen).status, 200)
         self.assertIsNotNone(dh.device_id('phone'), 'logout_ended_session: an ended session dropped the trusted device')
         self.assertEqual(self.me(jar.only('pp_device')), 200, "logout_ended_session: the owner's device no longer logs in")
+
+    def test_session_past_its_device_cannot_drop_device(self):
+        # Bug caught: a session made on a trusted device near its end outlives the device; /me refuses it, but a copied
+        # pp_session still removed the expired device's record through POST /logout.
+        jar = dh.login(trust=True, label='phone')[1]
+        stolen = jar.only('pp_session')
+        made = dh.ds.stamp(dh.ds.time.time() - dh.ds.DEVICE_TTL - 60)
+
+        def expire(store):
+            store['users']['max']['devices'][dh.device_id('phone')]['created'] = made
+        dh.edit_store(expire)
+        self.assertEqual(self.me(stolen), 401, 'the session of an expired device still logs in')
+        self.assertEqual(dh.post('/logout', {}, stolen).status, 200)
+        self.assertIsNotNone(dh.device_id('phone'), 'logout_device_expired: a session /me refuses dropped the device record')
+
+    @unittest.skipIf(os.geteuid() == 0, 'root reads a file of mode 000')
+    def test_unreadable_store_is_not_wiped(self):
+        # Bug caught: change_store read an unreadable login store as {} and wrote that back, so a logout with no
+        # login and a stale pp_device erased every user, setup link and the no-login-here setting.
+        dh.login(trust=True, label='phone')
+        before = dh.store()
+        os.chmod(dh.AUTH, 0o000)
+        try:
+            r = dh.post('/logout', {}, dh.Jar(pp_device='stale'))
+        finally:
+            os.chmod(dh.AUTH, 0o600)
+        self.assertEqual(r.status, 503, f'logout_unreadable_store: POST /logout answered {r!r}')
+        self.assertEqual(dh.store(), before, 'logout_unreadable_store: the login store was replaced')
 
     def test_logout_keeps_other_logins(self):
         # Bug caught: a logout that ends every session or drops every device of the user, not this browser's alone.

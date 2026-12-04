@@ -205,7 +205,11 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         if not length.isdigit() or int(length) > g['MAX_LOGIN_BODY']:
             return self.send_error(413)
         self.rfile.read(int(length))
-        for name, device in g['end_session'](g['own_cookies'](self.headers.get('Cookie', ''))):
+        try:
+            dropped = g['end_session'](g['own_cookies'](self.headers.get('Cookie', '')))
+        except OSError:
+            return self.reply(503, 'the login store cannot be read: no trusted device was removed')
+        for name, device in dropped:
             g['audit'](name, 'logout', name, device=device)
         self.logged_in([g['cookie']('pp_session', '', 0), g['cookie']('pp_device', '', 0)])
 
