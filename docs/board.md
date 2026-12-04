@@ -489,6 +489,10 @@ is.
 The Control Tower v2 page is a preview of the new Board. To open it, add `?ui=v2` to the Board's address, or open
 `v2.html`. The Board you know stays on its own address until the new page takes its place.
 
+The top left shows the Conveyor logo and the name **Conveyor** on its moving belt, as on the Board you know. Click it
+to open **Live Floor**. On a phone, only the name and its belt show. When your system asks for less motion, the belt
+stands still.
+
 The top strip has eight destinations: **Live Floor**, **Queue**, **3D View**, **Tests**, **Self-heals**,
 **Benchmarks**, **Telemetry** and **Rules**. The keys `1` to `8` open them in this order. A badge on a
 destination counts what to look at there:
