@@ -12,8 +12,8 @@
 
 # Bugs: the snapshot leaves out one of the fields the Conveyor views show, names a card's step differently
 # from `cards`, prices a card from a table of its own, counts a card closed long ago in today's or the week's
-# figures, lists an issue pick would not take (or in another order), or gives no record at all when gh is down, or
-# when the price table cannot be run; its parts read the records at different moments, so a card recorded while it
+# figures, lists an issue pick would not take (or in another order), or gives no record at all when gh is down (a
+# price table that cannot be run: test_snapshot_parts.py Priced); its parts read the records at different moments, so a card recorded while it
 # is built is in one part and not another; a retried card's spend drops out of the totals.
 # Each snapshot case below starts from snapshotstart's records and issues (helpers/views.sh).
 t_snapshot() { snapshotstart
@@ -41,8 +41,9 @@ t_snapshot() { snapshotstart
   # No open issue names a dependency in another repository: farDeps is an empty list (t_fardepsfail holds one), and
   # no issue waits on one whose card was shut: shutDeps is an empty list (deps.test.sh t_depsshut holds one).
   # No Pick settings decision is due: pick is an empty list. No card was picked by that rule: its seats are null (#1047).
-  # Issue 8 is open, so the blocked c8 says who opened it (by); issue 7 is not, so the waiting c7 has no by.
-  [ "$(q '.needsYou | del(.before, .pipeline, .engine, .testRules, .prices, .stopped) | map_values(map(del(.reviews, .track, .metrics, .parent, .start, .pickedAt, .priorSec, .totalSec, .earlier)))')" = "{\"waiting\":[{\"card\":\"c7\",\"issue\":7,\"title\":\"T7\",\"sentence\":\"a new button\",\"since\":\"${d}T00:05:00Z\",\"doneWhen\":null,\"split\":null,\"seats\":null,\"stalls\":0,\"files\":{\"count\":null,\"paths\":null},\"patch\":null,\"shots\":null}],\"blocked\":[{\"card\":\"c8\",\"issue\":8,\"title\":\"T8\",\"reason\":\"review 1: no answer\",\"tail\":\"\",\"since\":\"${d}T00:04:00Z\",\"doneWhen\":null,\"split\":null,\"seats\":null,\"stalls\":0,\"waitsOn\":null,\"by\":{\"login\":\"o\",\"role\":\"you\",\"pastContributor\":false}}],\"pick\":[],\"farDeps\":[],\"shutDeps\":[]}" ] \
+  # Issue 8 is open, so the blocked c8 says who opened it (by); issue 7 is not, so the waiting c7 has no by. No card
+  # asks the owner a decision: asks is an empty list (dashboard-view.needs-ask.test.mjs holds one that asks).
+  [ "$(q '.needsYou | del(.before, .pipeline, .engine, .testRules, .prices, .stopped) | map_values(map(del(.reviews, .track, .metrics, .parent, .start, .pickedAt, .priorSec, .totalSec, .earlier)))')" = "{\"asks\":[],\"waiting\":[{\"card\":\"c7\",\"issue\":7,\"title\":\"T7\",\"sentence\":\"a new button\",\"since\":\"${d}T00:05:00Z\",\"doneWhen\":null,\"split\":null,\"seats\":null,\"stalls\":0,\"files\":{\"count\":null,\"paths\":null},\"patch\":null,\"shots\":null}],\"blocked\":[{\"card\":\"c8\",\"issue\":8,\"title\":\"T8\",\"reason\":\"review 1: no answer\",\"tail\":\"\",\"since\":\"${d}T00:04:00Z\",\"doneWhen\":null,\"split\":null,\"seats\":null,\"stalls\":0,\"waitsOn\":null,\"by\":{\"login\":\"o\",\"role\":\"you\",\"pastContributor\":false}}],\"pick\":[],\"farDeps\":[],\"shutDeps\":[]}" ] \
     || fail "needsYou: $(q .needsYou)"
   [ "$(q '.belt | map("\(.card) \(.issue) \(.title) \(.step) \(.review) \(.of) \(.stepAt[14:16]) \(.model) \(.tokens.claude) \(.tokens.codex) \(.usd) \(.reading)") | join(", ")')" \
     = '"c1 1 T1 brief null 3 00 null 0 0 null false, c2 2 T2 build null 3 02 claude-sonnet-5-5 0 0 null false, c3 3 T3 review 1 3 03 gpt-6.1-sol 1000000 0 2 true, c4 4 T4 fix null 3 04 claude-sonnet-5-5 1000000 500000 3 true, c5 5 T5 tests null 3 04 null 1000000 500000 3 true, c6 6 T6 landing null 3 05 null 1000000 500000 3 true, c10 10 T10 push null 3 10 null 3000000 1500000 9 true"' ] \
@@ -155,13 +156,8 @@ t_snapshotprice() { snapshotstart
     || fail "unpriced steps or a failed issue list: $(q '[.cost, .belt[3]]')"
   [ "$(q '.cost.unpriced | map("\(.card) \(.step) \(.why)") | sort | join(", ")')" = '"c4 build no model recorded, c4 review no model recorded, c6 build no price for its model: m"' ] \
     || fail "the unpriced steps do not say why: $(q .cost.unpriced)"
-  cp "$STUB/cards.priced" "$S/cards.jsonl"
-  # The price table cannot be run at all: the same record, with no dollars anywhere. Only the price table fails: the
-  # engine's own state helper (state.py) runs on Python too.
-  mkdir "$STUB/nopy"; printf '#!/bin/sh\ncase "$*" in *dashboard_limit.py*) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v python3)" > "$STUB/nopy/python3"; chmod +x "$STUB/nopy/python3"
-  out=$(PATH=$STUB/nopy:$PATH loop snapshot --fresh 2>/dev/null) || fail "snapshot exited non-zero when the price table could not be run"
-  [ "$(q '[.cost.today, .cost.week, .cost.perLanded, .belt[2].usd, (.belt | length), (.landed | map(.usd)), .landed[0].pushed]')" = '[null,null,null,null,7,[null,null,null],false]' ] \
-    || fail "the price table could not be run: $out"
+  # A price table that cannot be run at all is test_snapshot_parts.py's Priced case: the snapshot loads it in its own
+  # process, so no stub on PATH can stop it here.
 }
 # The cases below go on with GitHub's issue list failing, as the case above leaves it, and card 5's landing ($STUB/late).
 latestart() {

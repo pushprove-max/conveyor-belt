@@ -72,8 +72,8 @@ grep -q '^unit: 3 cases of 1 unit files, 2 failed' "$T/out" && echo "ok - a modu
   || no "unit.sh conveyor/pylib/stray.py, named by no unit file: exit $(cat "$T/rc"): $(cat "$T/out")"
 
 # Bug: a change to this runner alone runs no unit case, so a broken runner lands untested. It must run every unit file,
-# the Python ones too.
-all=$(($(find "$HERE" -maxdepth 1 -name '*.unit.sh' | wc -l) + $(find "${HERE%/unit}/pylib/tests" -maxdepth 1 -name 'test_*.py' | wc -l)))
+# the Python ones too, the Foreman's under pylib/tests/foreman/ among them.
+all=$(($(find "$HERE" -maxdepth 1 -name '*.unit.sh' | wc -l) + $(find "${HERE%/unit}/pylib/tests" "${HERE%/unit}/pylib/tests/foreman" -maxdepth 1 -name 'test_*.py' | wc -l)))
 unit conveyor/unit/unit.sh
 grep -q "^unit: [1-9][0-9]* cases of $all unit files, 0 failed" "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
   && echo "ok - a change to unit.sh runs every unit file's cases" \

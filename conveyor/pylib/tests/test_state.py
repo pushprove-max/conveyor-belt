@@ -224,7 +224,7 @@ FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens"
             "noIssue", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
-            "dependsOn", "offService"}
+            "dependsOn", "offService", "excerpt"}
 
 
 class Folder(unittest.TestCase):
