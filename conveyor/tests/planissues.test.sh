@@ -4,7 +4,8 @@
 # Engine cases: `conveyor.sh planissues <plan-file> <title> <body>...` (planissues() and heldissues(),
 # commands/parts.sh), the Foreman's filing of the issues of an approved plan, on the stub gh of the parts tests ($STUB/filed,
 # a line per issue filed, numbered from 100101). The bug they catch: the Foreman filed a plan's issues one at a time,
-# and no step compared the bodies with the plan, so issues that dropped items of the approved plan were filed.
+# and no step compared the bodies with the plan, so issues that dropped items of the approved plan were filed. With
+# `--mockup <file>` it also checks that the bodies' `Mockup lines:` ranges build each control the mockup draws.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -62,17 +63,17 @@ t_planfiles() {
 # a `## Not filed` bullet with a reworded item hid that item; a plan with no item, over 1 MiB, or
 # missing passed every check; more than 40 issues were filed; a plan with 51 missing items printed every one, or no
 # count.
+pi_refused() { # <exit> <text in the output> <what> <planissues arguments...>
+  local rc want=$1 txt=$2 what=$3
+  shift 3
+  loop planissues "$@" > "$T/$CASE/out" 2>&1; rc=$?
+  [ "$rc" = "$want" ] && [ ! -s "$STUB/filed" ] && grep -qF -- "$txt" "$T/$CASE/out" \
+    || fail "planissues with $what did not exit $want with nothing filed and \"$txt\" (exit $rc): $(head -c 600 "$T/$CASE/out") $(cat "$STUB/filed" 2>&1)"
+}
 t_planrefuse() {
   local p=$T/$CASE/plan.md i a=()
   setup "[$(issue 10 2026-11-01)]"
   planfile "$p"
-  pi_refused() { # <exit> <text in the output> <what> <planissues arguments...>
-    local rc want=$1 txt=$2 what=$3
-    shift 3
-    loop planissues "$@" > "$T/$CASE/out" 2>&1; rc=$?
-    [ "$rc" = "$want" ] && [ ! -s "$STUB/filed" ] && grep -qF -- "$txt" "$T/$CASE/out" \
-      || fail "planissues with $what did not exit $want with nothing filed and \"$txt\" (exit $rc): $(head -c 600 "$T/$CASE/out") $(cat "$STUB/filed" 2>&1)"
-  }
   pi_refused 2 'issue 2: the line "Depends on: @2" names @2' 'body 2 naming @2' "$p" 'One' "$PI_B1" 'Two' "${PI_B2/@1/@2}" 'Three' "$PI_B3"
   pi_refused 2 'issue 2: the line "Depends on: @1oops" is not a list of @<k> and #N' 'body 2 naming @1oops' "$p" 'One' "$PI_B1" 'Two' "${PI_B2/@1/@1oops}" 'Three' "$PI_B3"
   printf '%s\n' '- Sort the list by date, reworded' >> "$p"
@@ -96,5 +97,89 @@ t_planrefuse() {
   mkdir -p "$i" && planfile "$i/plan.md"
   pi_refused 2 'is not a plan file that can be read' 'a plan in a folder whose name holds a line break' "$i/plan.md" 'One' "$PI_B1" 'Two' "$PI_B2" 'Three' "$PI_B3"
   ! grep -q '^Plan filed:' "$T/$CASE/out" || fail "planissues of a plan in a folder whose name holds a line break printed a Plan filed: line: $(head -c 600 "$T/$CASE/out")"
-  unset -f pi_refused
+}
+
+# The mockup: 9 lines, those that draw a control 3 (nav), 4 (a button with runs of spaces), 6 (an <a> in a script's
+# template string) and 7 (role="tab"); not 2 (<html>, <body>) nor 8 (<abbr>, which only starts with <a). The plan names
+# it, and its "Mockup not built:" line gives line 7.
+mockfile() { # <path>
+  printf '%s\n' '<!doctype html>' '<html><body>' '<NAV class="top">' '  <button   id="save">Save</button>' '<p>Text</p>' \
+    '<script>const v = `<a href="#x">Go</a>`;</script>' '<div role="tab">Tab</div>' '<abbr>Not a control</abbr>' '</body></html>' > "$1"
+}
+mockplan() { # <path>
+  planfile "$1"
+  printf '%s\n' 'The mockup: mock.html' 'Mockup not built: M7' >> "$1"
+}
+
+# D1: the mockup's line 4 is in no body's range (body one has M3, body two M6). Bug caught: a mockup part that no issue
+# builds was found only after its cards landed. The command files nothing, exits 1 and names line 4 with its text, its
+# runs of white space made one space; the covered lines 3 and 6 and the not-built line 7 are not named.
+t_planmockupmiss() {
+  setup "[$(issue 10 2026-11-01)]"
+  mockplan "$T/$CASE/plan.md" && mockfile "$T/$CASE/mock.html"
+  loop planissues "$T/$CASE/plan.md" --mockup "$T/$CASE/mock.html" 'One' "$PI_B1"$'\nMockup lines: M3' 'Two' "$PI_B2"$'\nMockup lines: M6' 'Three' "$PI_B3" > "$T/$CASE/out" 2>&1; RC=$?
+  [ "$RC" = 1 ] && [ ! -s "$STUB/filed" ] && grep -qxF 'conveyor: mockup line 4: <button id="save">Save</button>' "$T/$CASE/out" \
+    && grep -qF 'planissues: 1 line(s) of the mockup' "$T/$CASE/out" && [ "$(grep -c '^conveyor: mockup line ' "$T/$CASE/out")" = 1 ] \
+    || fail "planissues --mockup with mockup line 4 in no range did not exit 1 with nothing filed and only line 4 named (exit $RC): $(cat "$T/$CASE/out") $(cat "$STUB/filed" 2>&1)"
+}
+
+# `--mockup -`: the mockup comes on stdin, as the Foreman's ask sends a file of its own machine to a project run over
+# ssh. Bug caught: planissues took `-` for a file name and refused the mockup the Foreman saved on its own machine, so
+# the documented filing failed. The mockup on stdin is checked as a file is: line 4 is named, nothing filed.
+t_planmockupstdin() {
+  setup "[$(issue 10 2026-11-01)]"
+  mockplan "$T/$CASE/plan.md" && mockfile "$T/$CASE/mock.html"
+  loop planissues "$T/$CASE/plan.md" --mockup - 'One' "$PI_B1"$'\nMockup lines: M3' 'Two' "$PI_B2"$'\nMockup lines: M6' 'Three' "$PI_B3" < "$T/$CASE/mock.html" > "$T/$CASE/out" 2>&1; RC=$?
+  [ "$RC" = 1 ] && [ ! -s "$STUB/filed" ] && grep -qxF 'conveyor: mockup line 4: <button id="save">Save</button>' "$T/$CASE/out" \
+    && grep -qF 'planissues: 1 line(s) of the mockup on stdin draw a control' "$T/$CASE/out" \
+    || fail "planissues --mockup - with the mockup on stdin and line 4 in no range did not exit 1 with nothing filed and line 4 named (exit $RC): $(cat "$T/$CASE/out") $(cat "$STUB/filed" 2>&1)"
+}
+
+# D2: each control line is in a body's range (M3-4, and M5–6 with an en dash) or on "Mockup not built:". Bug caught:
+# the option kept a valid plan from being filed, filed it in another way, or did not give the owner the parts the plan
+# leaves out. The issues are filed as without the option, each body keeping its "Mockup lines:" line for the card.
+t_planmockupfiles() {
+  setup "[$(issue 10 2026-11-01)]"
+  mockplan "$T/$CASE/plan.md" && mockfile "$T/$CASE/mock.html"
+  loop planissues "$T/$CASE/plan.md" --mockup "$T/$CASE/mock.html" 'One' "$PI_B1"$'\nMockup lines: M3-4' 'Two' "$PI_B2"$'\nMockup lines: M5–6' 'Three' "$PI_B3" > "$T/$CASE/out" 2>&1; RC=$?
+  [ "$RC" = 0 ] || fail "planissues --mockup with each control line covered failed (exit $RC): $(cat "$T/$CASE/out")"
+  [ "$(jq -sc 'map([.number, .title, ([.body | scan("Mockup lines: [^\n]*")] | join(","))])' "$STUB/filed")" \
+    = '[[100101,"One","Mockup lines: M3-4"],[100102,"Two","Mockup lines: M5–6"],[100103,"Three",""]]' ] \
+    || fail "planissues --mockup did not file the three issues in order, each with its Mockup lines: line: $(cat "$STUB/filed")"
+  grep -q '^Plan filed: ' "$T/$CASE/out" && grep -qxF 'conveyor: mockup not built, as the plan says (tell the owner): Mockup not built: M7' "$T/$CASE/out" \
+    || fail "planissues --mockup did not print its Plan filed: line and the plan's Mockup not built: line: $(cat "$T/$CASE/out")"
+}
+
+# Each refusal of the mockup check files nothing. Bugs caught: a plan that names its mockup was filed with no
+# --mockup, so no check ran; a range past the mockup's last line, below line 1 or backwards, a body with two "Mockup
+# lines:" lines or a range in another form passed, so a body named lines it cannot build; a mockup that is not an
+# HTML document, or is not there, passed; a plan's "Mockup not built:" line was not checked as a body's is; a mockup of
+# 51 uncovered lines printed every one, a whole long line, or no count.
+t_planmockuprefuse() {
+  local p=$T/$CASE/plan.md k=$T/$CASE/mock.html i
+  setup "[$(issue 10 2026-11-01)]"
+  mockplan "$p" && mockfile "$k"
+  pi_refused 2 'plan line 19 names an HTML file, so the plan has a mockup: give it with --mockup <file>' 'a plan that names mock.html and no --mockup' "$p" 'One' "$PI_B1" 'Two' "$PI_B2" 'Three' "$PI_B3"
+  pi_refused 2 'issue 2: "Mockup lines: M6-10": the range M6-10 is not within lines 1 to 9 of the mockup' 'a range past the last line' "$p" --mockup "$k" 'One' "$PI_B1" 'Two' "$PI_B2"$'\nMockup lines: M6-10' 'Three' "$PI_B3"
+  pi_refused 2 'the range M0-3 is not within lines 1 to 9' 'a range from line 0' "$p" --mockup "$k" 'One' "$PI_B1"$'\nMockup lines: M0-3' 'Two' "$PI_B2" 'Three' "$PI_B3"
+  pi_refused 2 'the range M4-3 is not within lines 1 to 9' 'a backwards range' "$p" --mockup "$k" 'One' "$PI_B1"$'\nMockup lines: M4-3' 'Two' "$PI_B2" 'Three' "$PI_B3"
+  pi_refused 2 '"3 to 4" is not M<a>-<b> or M<a>' 'a range with no M' "$p" --mockup "$k" 'One' "$PI_B1"$'\nMockup lines: M1, 3 to 4' 'Two' "$PI_B2" 'Three' "$PI_B3"
+  pi_refused 2 '"Mockup lines: M3," is not a comma-separated list' 'a list that ends in a comma' "$p" --mockup "$k" 'One' "$PI_B1"$'\nMockup lines: M3,' 'Two' "$PI_B2" 'Three' "$PI_B3"
+  pi_refused 2 'issue 1 has 2 lines that start with "Mockup lines:", not one' 'two Mockup lines: lines in a body' "$p" --mockup "$k" 'One' "$PI_B1"$'\nMockup lines: M3\nMockup lines: M4' 'Two' "$PI_B2" 'Three' "$PI_B3"
+  printf '%s\n' 'Mockup not built: M7-12' >> "$p"
+  pi_refused 2 'plan line 21: "Mockup not built: M7-12": the range M7-12 is not within lines 1 to 9' "a plan's Mockup not built: range past the last line" "$p" --mockup "$k" 'One' "$PI_B1"$'\nMockup lines: M3-6' 'Two' "$PI_B2" 'Three' "$PI_B3"
+  mockplan "$p"
+  pi_refused 2 'is not a file that can be read' 'a mockup that is not there' "$p" --mockup "$T/$CASE/none.html" 'One' "$PI_B1" 'Two' "$PI_B2" 'Three' "$PI_B3"
+  printf 'Not HTML\n<button>\n' > "$T/$CASE/text.html"
+  pi_refused 2 'so it is not an HTML document' 'a mockup that is no HTML document' "$p" --mockup "$T/$CASE/text.html" 'One' "$PI_B1" 'Two' "$PI_B2" 'Three' "$PI_B3"
+  planfile "$p" # no "Mockup not built:" line: each control line of the mockups below is uncovered
+  { echo '<html>'; for i in $(seq 50); do echo "<button>$i</button>"; done; printf '<h2>%s</h2>\n' "$(printf 'x%.0s' $(seq 150))"; } > "$k"
+  pi_refused 1 'planissues: 51 line(s) of the mockup' 'a mockup of 51 uncovered control lines' "$p" --mockup "$k" 'One' "$PI_B1" 'Two' "$PI_B2" 'Three' "$PI_B3"
+  [ "$(grep -c '^conveyor: mockup line ' "$T/$CASE/out")" = 50 ] && grep -qxF 'conveyor: mockup line 51: <button>50</button>' "$T/$CASE/out" \
+    && ! grep -q 'mockup line 52' "$T/$CASE/out" \
+    || fail "planissues --mockup with 51 uncovered lines did not print the first 50 with their line numbers: $(head -c 600 "$T/$CASE/out")"
+  printf '<html>\n<h2>%s</h2>\n' "$(printf 'x%.0s' $(seq 150))" > "$k"
+  pi_refused 1 'planissues: 1 line(s) of the mockup' 'a mockup of one long uncovered line' "$p" --mockup "$k" 'One' "$PI_B1" 'Two' "$PI_B2" 'Three' "$PI_B3"
+  grep -qxF "conveyor: mockup line 2: <h2>$(printf 'x%.0s' $(seq 96))" "$T/$CASE/out" \
+    || fail "planissues --mockup did not cut a long uncovered line to its first 100 characters: $(head -c 600 "$T/$CASE/out")"
 }

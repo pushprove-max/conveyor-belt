@@ -5,10 +5,21 @@
 # stdin, so it reaches the build machine over ssh too. A second store for the same issue replaces the file. Refused,
 # with a reason line, exit 1 and nothing stored: a file over MOCKUP_MAX bytes, or one that does not start with `<`
 # after any blank space (not an HTML document). A card of the issue gets a copy as it starts (cardmockup(), lib/mockup.sh).
-# Sourced by conveyor.sh. .claude/scripts/mockup-diff.mjs reads its file limit from the MOCKUP_MAX line below (limitOf()).
+# Sourced by conveyor.sh, and by commands/parts.sh for mockupnot() alone (only `conveyor.sh mockup` stores a file).
+# .claude/scripts/mockup-diff.mjs reads its file limit from the MOCKUP_MAX line below (limitOf()).
 MOCKUP_MAX=$((5 * 1024 * 1024))
+# mockupnot <file>: why the file is no mockup that mockupput stores (over MOCKUP_MAX bytes, or no HTML document), as the
+# rest of a sentence that starts with its name, and exit 1; nothing and exit 0 when it is one. planissues --mockup
+# (commands/parts.sh) applies the same limits.
+mockupnot() { # <file>
+  local n c
+  n=$(wc -c < "$1") n=${n//[[:space:]]/}
+  [ "$n" -le "$MOCKUP_MAX" ] || { echo "is larger than $MOCKUP_MAX bytes (5 MB)"; return 1; }
+  c=$(LC_ALL=C awk '{ sub(/^[[:space:]]+/, "") } $0 != "" { print substr($0, 1, 1); exit }' "$1")
+  [ "$c" = '<' ] || { echo "does not start with < after its blank space, so it is not an HTML document"; return 1; }
+}
 mockupput() { # <issue> <file | ->
-  local tmp n c f=$2
+  local tmp c f=$2
   [ $# = 2 ] && [[ $1 =~ ^[1-9][0-9]{0,8}$ ]] || { echo "usage: conveyor.sh mockup <issue> <file | ->" >&2; return 2; }
   # conveyor.sh has moved to the main checkout by now: a relative path is of the folder it was called from (CALLED).
   [ "$f" = - ] || [[ $f == /* ]] || f=$CALLED/$f
@@ -17,15 +28,10 @@ mockupput() { # <issue> <file | ->
   # One byte over the limit is read, so a larger file shows as larger without reading all of it.
   if [ "$2" = - ]; then head -c $((MOCKUP_MAX + 1)) > "$tmp"; else head -c $((MOCKUP_MAX + 1)) -- "$f" > "$tmp"; fi \
     || { rm -f "$tmp"; echo "conveyor: mockup: $2 could not be read: nothing stored" >&2; return 1; }
-  n=$(wc -c < "$tmp") n=${n//[[:space:]]/}
-  if [ "$n" -gt "$MOCKUP_MAX" ]; then
-    rm -f "$tmp"; echo "conveyor: mockup: $2 is larger than $MOCKUP_MAX bytes (5 MB): nothing stored" >&2; return 1
-  fi
-  c=$(LC_ALL=C awk '{ sub(/^[[:space:]]+/, "") } $0 != "" { print substr($0, 1, 1); exit }' "$tmp")
-  if [ "$c" != '<' ]; then
-    rm -f "$tmp"; echo "conveyor: mockup: $2 does not start with < after its blank space, so it is not an HTML document: nothing stored" >&2; return 1
+  if ! c=$(mockupnot "$tmp"); then
+    rm -f "$tmp"; echo "conveyor: mockup: $2 $c: nothing stored" >&2; return 1
   fi
   mv -f "$tmp" "$MOCKUPS/$1.html" || { rm -f "$tmp"; echo "conveyor: mockup: $MOCKUPS/$1.html could not be written: nothing stored" >&2; return 1; }
   echo "conveyor: the mockup of issue $1 is stored: $MOCKUPS/$1.html"
 }
-mockupput "${@:2}"
+[ "${1-}" != mockup ] || mockupput "${@:2}"

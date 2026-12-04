@@ -10,7 +10,7 @@ import sys
 import time
 
 from ..snapshot.jqv import todate
-from . import common
+from . import common, filing_plan
 from .filing_donewhen import issueform
 
 SF: str = ""  # the folder of filings, beside the host file
@@ -74,7 +74,8 @@ def _bodies(args):
             return None
         return 0
     k, w = 0, "part" if args[0] == "parts" else "issue"
-    for b in args[4::2] if args[0] == "parts" else args[3::2]:
+    # `planissues <plan file> --mockup <file> <title> <body>...`: the two words of the mockup come before the first title.
+    for b in args[4::2] if args[0] == "parts" else args[5::2] if args[2:3] == ("--mockup",) else args[3::2]:
         if not benefit_line(b):
             return None
         k += 1
@@ -89,8 +90,9 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     """lib.sh ask: one Conveyor command of a record, where the record is (common.ask), reading the file ASK_IN names
     (else nothing). Its stdout is this process's own, or comes back with capture (stderr with it with merge, else to
     err: this process's own by default). An issue it files (card, testissue, parts <parent> --new, planissues) is refused (exit
-    2, nothing filed) when a body has no benefit line (benefit_line) or does not pass issueform, then runs as
-    askfiling. (exit, stdout)."""
+    2, nothing filed) when a body has no benefit line (benefit_line) or does not pass issueform, and a planissues with no
+    `--mockup <file>` when the session has opened a mockup (filing_plan.mockup_left), then runs as askfiling. (exit,
+    stdout)."""
     e = dict(os.environ, **(envs or {}))
     infile = e.get("ASK_IN") or None
     lim = _limit(limit if limit is not None else e.get("ASK_LIMIT") or "45")
@@ -102,6 +104,10 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
         return 1, ""
     k = _bodies(args)
     if k is None:
+        return 2, ""
+    why = filing_plan.mockup_left(args)
+    if why:
+        print(f"foreman: not filed: {why}", file=sys.stderr)
         return 2, ""
     cmd = common.ask_line(main, args, e)
     if args[0] in ("parts", "planissues") and k == 0:  # no body: nothing is filed, so it runs as any other ask

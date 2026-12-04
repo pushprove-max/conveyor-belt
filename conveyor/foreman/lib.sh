@@ -192,7 +192,7 @@ waiter_state() {
 # and its arguments, space-separated) set (the tests' seam).
 # A card or testissue, an issue the Foreman files, is refused (exit 2, nothing filed) when its body (the last argument)
 # has no line `Benefit: <text>` or `Guards: <text>` (benefit_line): the benefit hold reads why the issue is worth building.
-# A split, `parts <parent> --new <title> <body>...`, or a plan's issues, `planissues <plan file> <title> <body>...`, is
+# A split, `parts <parent> --new <title> <body>...`, or a plan's issues, `planissues <plan file> [--mockup <file>] <title> <body>...`, is
 # refused so when any of its bodies has none. Each of those bodies is
 # then refused so when it has no `## Done when` section with a `- <text>` bullet (issueform, lib/issueform.sh).
 host_ssh() { # the host file's ssh target, empty when it names none (or one that is not a plain host name)
@@ -215,8 +215,9 @@ ask() {
   if [ "$3" = parts ] && [ "${5:-}" = --new ]; then # parts <parent> --new <title> <body>...: each body is an issue's
     for ((i = 7; i <= $#; i += 2)); do benefit_line "${!i}" || return 2; k=$((k + 1)); w=$(issueform "${!i}") || { echo "foreman: not filed: part $k: $w" >&2; return 2; }; done
   fi
-  if [ "$3" = planissues ]; then # planissues <plan file> <title> <body>...: each body is an issue's
-    for ((i = 6; i <= $#; i += 2)); do benefit_line "${!i}" || return 2; k=$((k + 1)); w=$(issueform "${!i}") || { echo "foreman: not filed: issue $k: $w" >&2; return 2; }; done
+  if [ "$3" = planissues ]; then # planissues <plan file> [--mockup <file>] <title> <body>...: each body is an issue's
+    i=6; [ "${5:-}" != --mockup ] || i=8
+    for ((; i <= $#; i += 2)); do benefit_line "${!i}" || return 2; k=$((k + 1)); w=$(issueform "${!i}") || { echo "foreman: not filed: issue $k: $w" >&2; return 2; }; done
   fi
   printf -v cmd '%s && %sCONVEYOR_MAIN=%q bash "$e"' "$(engine_at "$2")" "$fm" "$2"
   printf -v cmd '%s%s' "$cmd" "$(printf ' %q' "${@:3}")"

@@ -505,6 +505,22 @@ A plan can have a `## Not filed` section. Each bullet there gives an item by its
 need a body. When the command files the issues, it shows each of these items, so the Foreman tells you about them. A
 bullet there that gives no item of the plan stops the command.
 
+A plan made from a mockup gives the mockup's HTML file with `--mockup <file>` after the plan file:
+`foreman.sh ask <project> planissues <plan-file> --mockup <file> <title 1> <body 1>...`. The mockup file is on the
+Foreman's machine, and the command sends it to the project's machine. Each body that builds a part
+of the mockup names its mockup lines on one line, `Mockup lines: M<a>-<b>, M<c>`, with `-` or `–` in a range. A line
+of the mockup draws a control when it holds `<button`, `<h1` to `<h6`, `<a`, `<select`, `<summary`, `<nav` or
+`role="tab"`, in any letter case, also in a script. When such a line is in no body's range, the command files nothing
+and ends with exit 1. It shows each of those lines with its line number and its first 100 characters (at most 50
+lines), then how many there are. A part that you agreed not to build goes on a line of the plan that starts with
+`Mockup not built:`, with the same ranges. When the command files the issues, it shows each of these lines, so the
+Foreman tells you about them. A range past the mockup's last line, and a mockup over 5 MB or not an HTML document,
+stop the command before it files an issue. Without `--mockup`, the command refuses a plan that names a `.html` file,
+and `foreman.sh ask` refuses the run when the Foreman's session opened an HTML file over 100 KiB. A file counts by the
+larger of its size now and the part of it that the session saw, and a file removed since counts too. Each refusal names
+`--mockup <file>`. The Foreman still stores the mockup with `ask <project> mockup` for each filed issue with a
+`Mockup lines:` line.
+
 A body can write `Depends on: @<k>` for the k-th issue of the same command, where k is lower than the body's own
 position. The command writes the issue's number in its place. A `Depends on:` line with an `@` holds only `@<k>` and
 `#N` items, with a comma or a space between them. Any other such line, or an `@<k>` that is not an earlier issue, stops

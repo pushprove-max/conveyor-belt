@@ -340,6 +340,16 @@ t_askfilinglimit() {
   [ "$got" = $'lim 4845\nlim 7245\nlim 165' ] \
     || fail "lib.sh askfiling at ASK_LIMIT 45 (a 40-issue plan, a 40-part split, one card) did not give the limits 4845, 7245 and 165: $got"
 }
+# The Bash twin's body count of `planissues <plan> --mockup <file> <title> <body>...` (ask(), foreman/lib.sh). Bug this
+# catches: it read the bodies from the third word on, so the mockup's path was checked as a body (no Benefit line) and a
+# valid plan was refused, or the filing limit was given for the wrong number of issues. askfiling stands in to print
+# the number of issues it is given.
+t_askplanmockup() {
+  local b=$'Benefit: the plan lands.\n## Done when\n- It lands.' got
+  got=$( (unset CONVEYOR_FOREMAN_ASK; . "$SRC/foreman/lib.sh" && askfiling() { echo "issues $ASKPARTS"; } \
+    && ask alpha "$T" planissues plan.md --mockup mock.html 'One' "$b" 'Two' "$b") 2>&1)
+  [ "$got" = 'issues 2' ] || fail "lib.sh ask alpha planissues plan.md --mockup mock.html with two bodies did not reach askfiling with 2 issues: $got"
+}
 # The loop's pick at each part's hold (#1786 review). What must stay true: the loop never picks the parent of a split
 # while its parts are filed. The other reader is the loop: the hold wakes it, and it builds a parent with no sub-issue
 # (upnext.jq). Bug this catches: the parts were attached only once all were filed, so the pick that the first hold woke

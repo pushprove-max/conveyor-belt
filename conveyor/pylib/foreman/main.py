@@ -304,6 +304,12 @@ def ask_cmd(args):
             _err(f"foreman: ask: mockup: {rest[2]} is not a file that can be read: nothing stored")
             return 1
         return common_filing.ask(repo, main, "mockup", rest[1], "-", envs={"ASK_IN": rest[2]})[0]
+    # `planissues <plan file> --mockup <file> ...`: the mockup is on this machine too, so it goes the same way.
+    if rest[0] == "planissues" and len(rest) >= 4 and rest[2] == "--mockup" and rest[3] != "-":
+        if not (os.path.isfile(rest[3]) and os.access(rest[3], os.R_OK)):
+            _err(f"foreman: ask: planissues: the mockup {rest[3]} is not a file that can be read: nothing filed")
+            return 1
+        return common_filing.ask(repo, main, *rest[:3], "-", *rest[4:], envs={"ASK_IN": rest[3]})[0]
     return common_filing.ask(repo, main, *rest)[0]
 
 

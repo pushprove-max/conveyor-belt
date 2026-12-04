@@ -28,7 +28,11 @@ rulings.jsonl (the log .claude/hooks/ruling-log.sh writes of the owner's picker 
 the session it runs in (common.cc_pid, note.session_of), logged after the time of the transcript entry that first opened
 the plan, that is a picker answer (source ask) whose question holds the plan's file name and whose answer starts with
 `Drop`, any letter case, or a typed message (source prompt) that holds the file name and the word `drop`. A row's utc
-is whole seconds, so a row of the same second as that entry does not count. It writes nothing."""
+is whole seconds, so a row of the same second as that entry does not count. It writes nothing.
+
+The same transcript reading also serves the Foreman's `ask <project> planissues` (mockup_left, common_filing.ask): a run
+with no `--mockup <file>` after its plan file is refused while the session has opened, as above, an `.html` or `.htm`
+file now over 100 KiB."""
 import glob
 import hashlib
 import json
@@ -90,6 +94,17 @@ NOYES = ('plan-drop: refused, nothing changed: %s holds no row of session %s log
          'opened %s) that is a picker answer ("source": "ask") whose question names %s and whose answer starts with '
          '"Drop", or a typed message ("source": "prompt") that holds %s and the word "drop". Ask the owner by the picker '
          'whether to drop the plan, naming %s in the question, then run plan-drop again.')
+# HTML: the name of a file the session opened that can be a mockup; MOCKUP_MIN: the size in bytes over which such a
+# file, opened, makes a planissues run need --mockup (mockup_left).
+HTML = re.compile(r"\.html?\Z", re.IGNORECASE)
+MOCKUP_MIN = 100 * 1024
+NO_MOCKUP = ('this session opened the HTML file %s, of over 100 KiB or not there now, so the plan was made from a '
+             'mockup, and this planissues run gives none. Give the mockup with --mockup <file> after the plan file, and put in each '
+             'body a line "Mockup lines: M<a>-<b>, M<c>" of the mockup lines it builds: ask <project> planissues '
+             '<plan-file> --mockup <file> <title 1> <body 1> <title 2> <body 2>...')
+NO_MOCKUP_UNREAD = ('the Foreman cannot read this session\'s transcript (%s), so it cannot tell whether the session '
+                    'opened a mockup, and a planissues run with no --mockup <file> is refused. Give the mockup with '
+                    '--mockup <file> after the plan file, or tell the owner.')
 UNREAD = ('Not run: the filing hook could not read this session\'s transcript (%s), so it cannot tell whether the '
           'session opened a plan that ask <project> planissues has not filed, and a feature issue is refused. A fix issue '
           '(a body with a "## What happens now" section) still goes through. Tell the owner.')
@@ -173,9 +188,9 @@ def _words(cmd):
         return c.split()
 
 
-def _opened(cmd):
-    """The Markdown paths, as written, that the Bash command cmd names as an argument of an OPENERS word (a cp: its
-    sources, not its last argument), a redirection's target not counted. The word counts anywhere in the command, not
+def _opened(cmd, kind=MARKDOWN):
+    """The paths, as written, whose name kind matches (Markdown by default) that the Bash command cmd names as an
+    argument of an OPENERS word (a cp: its sources, not its last argument), a redirection's target not counted. The word counts anywhere in the command, not
     only at its start: after a prefix (`LC_ALL=C sed`, `env cat`, `xargs cat`, `timeout 5 cat`) it still opens the
     file, and a word that only looks like one makes the gate refuse more, never less."""
     out, w, i = [], _words(cmd), 0
@@ -193,7 +208,7 @@ def _opened(cmd):
                 continue
             args.append(w[i].rstrip(")`"))
             i += 1
-        out += [a for a in (args[:-1] if head == "cp" else args) if not a.startswith("-") and MARKDOWN.search(a)]
+        out += [a for a in (args[:-1] if head == "cp" else args) if not a.startswith("-") and kind.search(a)]
     return out
 
 
@@ -316,15 +331,16 @@ def is_plan(path):
     return len(DONE_WHEN.findall(text)) >= 2
 
 
-def _first(calls):
-    """{absolute path: index of the entry that first opened it}, in the order first opened, of the calls (_calls)."""
+def _first(calls, kind=MARKDOWN):
+    """{absolute path: index of the entry that first opened it}, in the order first opened, of the calls (_calls), each
+    a path whose name kind matches (Markdown by default)."""
     first = {}
     for k, cwd, name, inp, _cid in calls:
         cmd = inp.get("command")
-        if name == "Read" and isinstance(inp.get("file_path"), str) and MARKDOWN.search(inp["file_path"]):
+        if name == "Read" and isinstance(inp.get("file_path"), str) and kind.search(inp["file_path"]):
             first.setdefault(_abs(inp["file_path"], cwd), k)
         elif name == "Bash" and isinstance(cmd, str):
-            for p in _opened(cmd):
+            for p in _opened(cmd, kind):
                 first.setdefault(_abs(p, cwd), k)
     return first
 
@@ -417,21 +433,93 @@ def yes(row, sid, name, after):
     return row.get("source") == "prompt" and _names(a, name) and DROP_WORD.search(a) is not None
 
 
+def _session():
+    """(the id of the Claude Code session this runs in, the paths of its transcripts in run.cc()/projects); ("", [])
+    when no Claude Code session runs this (common.cc_pid, note.session_of)."""
+    from . import note, run
+
+    pid = common.cc_pid()
+    sid = note.session_of(pid) if pid else ""
+    if not sid:
+        return "", []
+    return sid, glob.glob(glob.escape(run.cc()) + "/projects/*/" + glob.escape(sid) + ".jsonl")
+
+
+# READ_PREFIX: the line number and tab (or arrow) that a Read result puts before each line of the file.
+READ_PREFIX = re.compile(r"(?m)^ *[0-9]+(?:\t|→)")
+
+
+def _shown(calls, results, kind=HTML):
+    """{absolute path: the most bytes of it the session was shown} of each file whose name kind matches that a call
+    opened with no error (a call with no result counts as one): a Read of it, its line prefixes (READ_PREFIX) not
+    counted, or a Bash command that opened it alone (_opened). Of a Bash command that opened two or more, 0 each."""
+    shown = {}
+    for _k, cwd, name, inp, cid in calls:
+        cmd = inp.get("command")
+        if name == "Read" and isinstance(inp.get("file_path"), str) and kind.search(inp["file_path"]):
+            ps = [inp["file_path"]]
+        elif name == "Bash" and isinstance(cmd, str):
+            ps = _opened(cmd, kind)
+        else:
+            continue
+        err, text = results.get(cid, (False, ""))
+        if err:
+            continue
+        n = len((READ_PREFIX.sub("", text) if name == "Read" else text).encode("utf-8", "surrogatepass")) \
+            if len(ps) == 1 else 0
+        for p in ps:
+            a = _abs(p, cwd)
+            shown[a] = max(shown.get(a, 0), n)
+    return shown
+
+
+def _size(path):
+    """The size in bytes of the file at path now; None when it is not there or is no file (its size is not known)."""
+    try:
+        return os.path.getsize(path) if os.path.isfile(path) else None
+    except OSError:
+        return None
+
+
+def mockup_left(args):
+    """The refusal text of an ask of args that is `planissues` with no `--mockup <file>` after its plan file while the
+    session this runs in (_session) has opened an HTML file (_shown) of over MOCKUP_MIN bytes: by its size now or by
+    the bytes the transcript shows the session got from it, the larger, so a file made smaller since still counts. One
+    that is no file now (removed since) counts too, as its size when opened is not known. Such a session worked from a
+    mockup, which the plan's bodies must then build (commands/parts.sh planissues). "" for any other ask, and with no
+    Claude Code session, as none opened a file. A session whose transcript is not found or cannot be read refuses
+    (fail closed)."""
+    if args[:1] != ("planissues",) or args[2:3] == ("--mockup",):
+        return ""
+    sid, trs = _session()
+    if not sid:
+        return ""
+    try:
+        if not trs:
+            raise Unread(f"no transcript of session {sid}")
+        calls, results = _calls(_entries(max(trs, key=os.path.getmtime)))
+    except (Unread, OSError) as e:
+        return NO_MOCKUP_UNREAD % e
+    big = [p for p, n in _shown(calls, results).items() if (s := _size(p)) is None or max(s, n) > MOCKUP_MIN]
+    if not big:
+        return ""
+    more = f" (and {len(big) - 3} more)" if len(big) > 3 else ""
+    return NO_MOCKUP % (", ".join(big[:3]) + more)
+
+
 def drop(args):
     """foreman.sh plan-drop <path>: exit 0, saying so, when this Foreman's rulings.jsonl holds the owner's yes (yes) to
     drop the plan at path, of the session this runs in, logged after its transcript first opened the plan; else 1, with
     what it looked for on stderr. Writes nothing."""
-    from . import note, run
+    from . import run
     from .watch_idle import stamp
 
     path = _abs(args[0], os.getcwd())
     name = os.path.basename(path)
-    pid = common.cc_pid()
-    sid = note.session_of(pid) if pid else ""
+    sid, trs = _session()
     if not sid:
         print("plan-drop: refused: no Claude Code session runs this command; run it in your own session", file=sys.stderr)
         return 1
-    trs = glob.glob(glob.escape(run.cc()) + "/projects/*/" + glob.escape(sid) + ".jsonl")
     if not trs:
         print(f"plan-drop: refused: no transcript of session {sid} in {run.cc()}/projects", file=sys.stderr)
         return 1
