@@ -618,7 +618,7 @@
     }));
     if (!was) return;
     const again = box.querySelector(`[data-dock-filter="${was}"]`) || box.querySelector('[aria-pressed="true"]');
-    if (again) again.focus(); else { const p = docked(); p.el.tabIndex = -1; p.el.focus({ preventScroll: true }); }
+    if (again) again.focus({ preventScroll: true }); else { const p = docked(); p.el.tabIndex = -1; p.el.focus({ preventScroll: true }); }
   }
   // The panel's groups under the mockup's sections (CT.dockSections, M6850-6862): each section's head, its title and
   // count, before its groups. A group's own title shows under System & Queue Alerts alone (ct-shell.css). Each section is

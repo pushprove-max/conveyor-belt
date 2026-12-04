@@ -444,12 +444,16 @@ const track = (marks: string, label: string, over: object = {}) => ({
 })
 const counts = (P0: number, P1: number, P2: number, P3: number) => ({ P0, P1, P2, P3 })
 const TIMES = { start: ago(40), pickedAt: ago(40), priorSec: 0, totalSec: null }
+// A card's lines on the belt without its step line (`Fix · step 3 of 6`, under the title: the step line's own cases are
+// the ON THE BELT layout case below and units.test.tsx's), so card[1] is its track.
 const beltCard = (over: object, w = 62) => section(tableText(board({ belt: [{ ...BELT[1], ...TIMES, ...over }] }), w), 'ON THE BELT').split('\n').slice(1)
+  .filter(l => !/^ (Build|Review|Fix|Test|Land|Push) · step \d/.test(l))
 // The belt's lines: its cards are parted by a blank line, so it is cut from the text up to the QUEUE heading.
 const beltOf = (text: string) => { const l = text.split('\n'); return l.slice(l.findIndex(x => x.startsWith('ON THE BELT')), l.findIndex(x => x.startsWith('QUEUE')) - 1) }
 
-// three lines a card, and a blank line between cards.
-test('ON THE BELT gives each card three lines: its title, start, overall time and cost; its six steps; its reviews and time in the step', () => {
+// four lines a card, and a blank line between cards. The step line (#2866): the step's name and its place in the
+// card's steps, with the review round the card records; the pane draws it as a spinner and a bar.
+test('ON THE BELT gives each card four lines: its title, start, overall time and cost; its step line; its six steps; its reviews and time in the step', () => {
   const part = beltOf(tableText(board({ belt: [
     { ...BELT[0], ...TIMES, title: 'Measure everything', usd: 7.06, reading: true, track: track('++>...', 'fix after review 1', { since: ago(2) }), reviews: [{ round: 1, verdict: 'NO-GO', counts: counts(0, 4, 6, 0), sec: 60, fixed: true }] },
     { ...BELT[1], ...TIMES, parent: 3874, title: '[P2] .claude/dashboard/panels/board.js:40 The board shows a stale snapshot after an answer', usd: 2.34,
@@ -460,16 +464,19 @@ test('ON THE BELT gives each card three lines: its title, start, overall time an
   expect(part).toEqual([
     'ON THE BELT (3)',
     expect.stringMatching(new RegExp(`^ #3863 Measure everything +${clockOf(NOW - 40 * 60_000)} · 40m · \\$7\\.06$`)),
+    ' Fix · step 3 of 6',
     // What was measured fits at 62 columns on these two: the times of the done steps, and the round of a review.
     ' ✓ Build 30s ━━ ✓ Review 31s ━━ ▶ Fix ── Test ── Land ── Push',
     expect.stringMatching(/^ round 1 of 3 · NO-GO 4 P1 6 P2 +fixing 2m$/),
     '',
     // A follow-up: its short title (never the raw "[P2] path:line" one) gives way to the figures, then where it came from.
     expect.stringMatching(/^ #3864 Board: Board shows a s… ↳ #3874 +\S+ [AP]M · 40m · \$2\.34$/),
+    ' Review · step 2 of 6 · round 2',
     ' ✓ Build 30s ━━ ▶ Review 3 of 3 ── Fix ── Test ── Land ── Push',
     expect.stringMatching(/^ round 3 of 3 · R1 NO-GO 1 P2 · R2 NO-GO 1 P2 +reviewing 3m$/),
     '',
     expect.stringMatching(/^ #3899 Board: rule-skipped cards +\S+ [AP]M · 40m · \$1\.10$/),
+    ' Push · step 6 of 6 · round 2',
     ' ✓ Build 30s━✓ Review 31s━– Fix━✓ Test 33s━✓ Land 34s━▶ Push',
     expect.stringMatching(/^ GO +pushing 51s$/),
   ])
@@ -1320,9 +1327,9 @@ test('the pane at 60 columns: no line wider than the pane, and each matrix row e
   const matrix = section(text, 'BUILD MATRIX').split('\n')
   expect(matrix[1]).toMatch(/^ID +B R F T L P +Age +Cost  Title$/)
   // The long title is cut with … at the pane's edge; the short one is whole. Each starts two columns after its Cost.
-  expect(matrix[2]).toMatch(/^#3863 +▶ · · · · · +\S+ +–  Rebuild the workflow[^]*…$/)
+  expect(matrix[2]).toMatch(/^#3863 +◐ · · · · · +\S+ +–  Rebuild the workflow[^]*…$/)
   expect(cols(matrix[2])).toBe(60)
-  expect(matrix[3]).toMatch(/^#3864 +✓ ▶ · · · · +\S+ +\$1\.25  Rebuild \/units for Conveyor$/)
+  expect(matrix[3]).toMatch(/^#3864 +✓ ◐ · · · · +\S+ +\$1\.25  Rebuild \/units for Conveyor$/)
   expect(text).toMatch(/\n◆ #3861 Fast lane lands thro… · your yes: Staff land F… +12m\n✗ #3850 Logo upload · blocked: review 3 was NO-GO: … +1h 30m\n/)
   expect(text).toMatch(/\nPICK ORDER +next 5 of 10\+\n( \d #39\d\d Issue \d +P2\n){5}  nothing waiting\nheld back: 3 dormant\n/)
   expect(text).toMatch(/\nLANDED TODAY · 7 +5 most recent of 7\nLanded +Issue +Verdict +Total +Cost\n(\S+ [AP]M +#380\d +2 reviews +– +\$4\.21\n){5}/)
@@ -1407,8 +1414,10 @@ test('the pane at 24 columns: a card\'s estimated dollars, on the belt and lande
   const est = { usd: 4.12, usdKnown: 4.12, notPriced: 0, estimate: true }
   const lines = paneModel(board({ belt: [{ ...BELT[1], ...est }], landed: [{ ...LANDED[0], ...est }] }), 24, 0).map(plain)
   for (const l of lines) expect(cols(l), `line "${l}" at 24 columns`).toBeLessThanOrEqual(24)
+  // The rows of BUILD MATRIX and LANDED TODAY: the pane's ON THE BELT, above them, names #3864 first.
+  const matrix = lines.findIndex(l => l.startsWith('BUILD MATRIX'))
   for (const id of ['#3864', '#3862']) {
-    const at = lines.findIndex(l => l.includes(id))
+    const at = lines.findIndex((l, i) => i > matrix && l.includes(id))
     expect(lines[at + 1], `the line under the row of ${id}: ${lines.join(' | ')}`).toMatch(/^ +~\$4\.12$/)
   }
 })
@@ -1462,15 +1471,15 @@ test('the matrix title fills the free width after Cost at 100 columns, and is le
   const s = board({ belt: [long, BELT[1]] })
   const wide = section(paneModel(s, 100, 0).map(plain).join('\n'), 'BUILD MATRIX').split('\n')
   expect(wide[1]).toMatch(/^ID +B R F T L P +Age +Cost  Title$/)
-  expect(wide[2]).toMatch(/^#3863 +▶ · · · · · +\S+ +–  Rebuild the workflow dashboard for Conveyor so[^]*…$/)
+  expect(wide[2]).toMatch(/^#3863 +◐ · · · · · +\S+ +–  Rebuild the workflow dashboard for Conveyor so[^]*…$/)
   expect(cols(wide[2])).toBe(100)
   expect(wide[3]).toMatch(/\$1\.25  Rebuild \/units for Conveyor$/)
   // The width that leaves 5 columns after Cost and its two-column gap: Age is still there, the title is not.
   const w = cols(wide[1]) - cols('  Title') + 2 + 5
   const narrow = section(paneModel(s, w, 0).map(plain).join('\n'), 'BUILD MATRIX').split('\n')
   expect(narrow[1]).toMatch(/^ID +B R F T L P +Age +Cost$/)
-  expect(narrow[2]).toMatch(/^#3863 +▶ · · · · · +\S+ +–$/)
-  expect(narrow[3]).toMatch(/^#3864 +✓ ▶ · · · · +\S+ +\$1\.25$/)
+  expect(narrow[2]).toMatch(/^#3863 +◐ · · · · · +\S+ +–$/)
+  expect(narrow[3]).toMatch(/^#3864 +✓ ◐ · · · · +\S+ +\$1\.25$/)
   // One column more leaves 6, and the title is back.
   expect(section(paneModel(s, w + 1, 0).map(plain).join('\n'), 'BUILD MATRIX').split('\n')[1]).toMatch(/Cost  Title$/)
 })
@@ -1492,13 +1501,13 @@ test('a card with no issue has a short ID in every table, its whole name moves t
     expect(idW, `ID column width at ${w} columns`).toBeLessThanOrEqual(12)
     const [redRow = '', otherRow = '', issueRow = ''] = rows.slice(2, 5)
     expect(redRow.slice(0, idW).trim(), `main-red ID at ${w} columns`).toBe('red fedcba9')
-    expect(redRow, `main-red row at ${w} columns`).toMatch(/^red fedcba9 +✓ ▶ · · · · +\S+ +\$1\.25  Main is red \(fedcba98/)
+    expect(redRow, `main-red row at ${w} columns`).toMatch(/^red fedcba9 +✓ ◐ · · · · +\S+ +\$1\.25  Main is red \(fedcba98/)
     // The title is cut to fit as any title is: whole at 100 columns.
     if (w === 100) expect(redRow, 'main-red name whole at 100 columns').toContain('Main is red (fedcba9876543210)')
-    expect(otherRow, `other row at ${w} columns`).toMatch(/^card 77 +▶ · · · · · +\S+ +–  Tidy the logo copy/)
+    expect(otherRow, `other row at ${w} columns`).toMatch(/^card 77 +◐ · · · · · +\S+ +–  Tidy the logo copy/)
     expect(issueRow.startsWith('#3863'), `issue row at ${w} columns`).toBe(true)
     // Every step column of every row sits at the head's column, whole and in its own place.
-    for (const r of [redRow, otherRow, issueRow]) expect(r.slice(idW + 2, idW + 13), `steps of "${r}"`).toMatch(/^[✓▶✗·] [✓▶✗·] [✓▶✗·] [✓▶✗·] [✓▶✗·] [✓▶✗·]$/)
+    for (const r of [redRow, otherRow, issueRow]) expect(r.slice(idW + 2, idW + 13), `steps of "${r}"`).toMatch(/^[✓◐✗·] [✓◐✗·] [✓◐✗·] [✓◐✗·] [✓◐✗·] [✓◐✗·]$/)
     for (const l of rows) expect(l.startsWith('bookstore'), `matrix line "${l}" repeats the project name`).toBe(false)
   }
   const wide = section(paneModel(s, 100, 0).map(plain).join('\n'), 'BUILD MATRIX')
@@ -1602,10 +1611,10 @@ test('the pane from two projects with 4 cards building, 5 waiting and 20 landed:
   expect(text).toContain('\n4 ON BELT · 0 READY · 5 WAITING · 0 NEEDS YOU\n')
   expect(text).toMatch(/\nBUILD MATRIX +bookstore · 3\/4 slots\n/)
   expect(text).toMatch(/\nBUILD MATRIX +gadgetlab · 1\/4 slots\n/)
-  // One row a card, ▶ in the Build column (the first of the six marks).
+  // One row a card, ◐ in the Build column (the first of the six marks).
   const rows = lines.filter(l => /^#\d+ /.test(l) && l.includes('Card '))
   expect(rows.map(l => l.split(/ +/)[0])).toEqual(['#485', '#486', '#487', '#7'])
-  for (const l of rows) expect(l).toMatch(/ ▶ · · · · · /)
+  for (const l of rows) expect(l).toMatch(/ ◐ · · · · · /)
   expect(text).toMatch(/\nPICK ORDER +0 ready\nWaiting +Requires\n#489 +#485 +#486 +#487 +#488\n#490 +#489\n/)
   expect(text).toMatch(/\nLANDED TODAY · 20 +5 most recent of 20\n[^]*\n\S+ [AP]M +#400 +✓ GO r2 +\S+ +\$4\.21\n/)
 })
@@ -1623,18 +1632,18 @@ const sixCards = (waits: boolean) => [4100, 4101, 4102, 4103, 4104, 4105].map((n
     : { step: ['build', 'review', 'fix', 'tests', 'build', 'build'][i] }) }))
 const rowOf = (m: string[], n: number) => m.find(l => l.startsWith(`#${n} `)) ?? ''
 const rowsOf = (m: string[]) => m.filter(l => l.startsWith('#'))
-test('/units marks the current step of a waiting card ‖, not ▶, and gives the waiting count after the slots', () => {
+test('/units marks the current step of a waiting card ‖, not ◐, and gives the waiting count after the slots', () => {
   const health = { loop: true, state: 'running', building: 6, waitingCount: 2, builderCap: 6 }
   const idle = snapshot({ health: { loop: true, state: 'running', building: 0, waitingCount: 1, builderCap: 2 } })
   const m = matrixOf(sixCards(true), health, [['gadgetlab', idle]])
   const feed = 'feed: 4 working cards (#4100-#4103), 2 at step "waiting" with a track and waitsOn (#4104 in Land, #4105 in Build), health {building 6, waitingCount 2, builderCap 6}; idle gadgetlab waitingCount 1'
   expect(m[0], feed).toMatch(/^BUILD MATRIX +bookstore · 6\/6 slots · 2 waiting$/)
   expect(rowsOf(m), feed).toHaveLength(6)
-  for (const n of [4100, 4101, 4102, 4103]) expect(rowOf(m, n), `${feed}: row #${n}`).toMatch(/ ▶ /)
+  for (const n of [4100, 4101, 4102, 4103]) expect(rowOf(m, n), `${feed}: row #${n}`).toMatch(/ ◐ /)
   expect(rowOf(m, 4104), `${feed}: row #4104`).toMatch(/^#\d+ +✓ ✓ ✓ ✓ ‖ · /)
   expect(rowOf(m, 4105), `${feed}: row #4105`).toMatch(/^#\d+ +‖ · · · · · /)
-  for (const n of [4104, 4105]) expect(rowOf(m, n), `${feed}: row #${n}`).not.toContain('▶')
-  expect(m, feed).toContain('▶ running ‖ waiting · pending ✓ done ✗ failed')
+  for (const n of [4104, 4105]) expect(rowOf(m, n), `${feed}: row #${n}`).not.toContain('◐')
+  expect(m, feed).toContain('◐ running ‖ waiting · pending ✓ done ✗ failed')
   expect(m, feed).toContain('  gadgetlab 0/2 slots · 1 waiting')
 })
 // Issue 1965. With Land as pr, a card pushed into the open landing pull request waits there until the owner merges it.
@@ -1690,12 +1699,12 @@ test('/units draws no card as waiting for a landing pull request that is not ope
 })
 // Bug it catches (review of issue 1965): a card on the belt in Push, which still owes its push, drawn as waiting for
 // the open pull request, though merging it cannot land that card; and a push that runs drawn as waiting.
-test('/units still draws ▶ in the P cell of a card in Push while a landing pull request is open', () => {
+test('/units still draws ◐ in the P cell of a card in Push while a landing pull request is open', () => {
   const pushing = { since: ago(1), sha: 'f1d6', stage: 'push', pid: 4242, log: '', line: '', sec: 60, stale: false }
   for (const [what, health] of [['no push runs', prHealth()], ['health.pushing set (a push runs)', prHealth({ pushing })]] as [string, object][]) {
     const feed = `feed: #4203 on the belt at step push (Push now), health {landingPr {number 1962}}, ${what}`
     const s = board({ ...PR_SNAP, health })
-    expect(rowOf(prMatrix(s), 4203), `${feed}: row #4203`).toMatch(/^#\d+ +✓ ✓ ✓ ✓ ✓ ▶ /)
+    expect(rowOf(prMatrix(s), 4203), `${feed}: row #4203`).toMatch(/^#\d+ +✓ ✓ ✓ ✓ ✓ ◐ /)
   }
 })
 // Bug it catches: the header gave no count of the cards that wait for the pull request, or counted them as building,
@@ -1728,7 +1737,7 @@ test('/units leaves out the waiting parts that do not fit, so the project, its s
   const feed = 'feed at 40 columns: bookstore-shop health {building 6, waitingCount 2, builderCap 6} (38 columns with the count); idle gadgetlab-toolbox waitingCount 1 (41 with it)'
   expect(m[0], feed).toMatch(/ bookstore-shop · 6\/6 slots$/)
   expect(m, feed).toContain('  gadgetlab-toolbox 0/2 slots')
-  expect(m, feed).toContain('▶ running · pending ✓ done ✗ failed')
+  expect(m, feed).toContain('◐ running · pending ✓ done ✗ failed')
   expect(rowOf(m, 4105), `${feed}: row #4105`).toMatch(/^#\d+ +‖ /)
 })
 // Bug it catches: while the snapshot is behind, the header took the slots from the loop's count now (recordsNow) but
@@ -1749,7 +1758,7 @@ test('/units shows the matrix as before when no card waits', () => {
   const feed = 'feed: 6 cards with no waitsOn, health {building 6, waitingCount 0, builderCap 6}'
   expect(m[0], feed).toMatch(/^BUILD MATRIX +bookstore · 6\/6 slots$/)
   expect(rowsOf(m), feed).toHaveLength(6)
-  for (const l of rowsOf(m)) expect(l, feed).toMatch(/ ▶ /)
+  for (const l of rowsOf(m)) expect(l, feed).toMatch(/ ◐ /)
   expect(rowsOf(m).join('\n'), feed).not.toContain('‖')
 })
 // Bug it catches: a snapshot of an older engine (no waitsOn, no waitingCount) drew a waiting count nobody knows.
@@ -1758,7 +1767,7 @@ test('/units shows the matrix as before for a snapshot with no waitsOn and no wa
   const feed = 'feed: 6 cards with no waitsOn, health {building 6, builderCap 6} with no waitingCount'
   expect(m[0], feed).toMatch(/^BUILD MATRIX +bookstore · 6\/6 slots$/)
   expect(rowsOf(m), feed).toHaveLength(6)
-  for (const l of rowsOf(m)) expect(l, feed).toMatch(/ ▶ /)
+  for (const l of rowsOf(m)) expect(l, feed).toMatch(/ ◐ /)
 })
 
 // Issue 830. Bug it catches: the snapshot keeps only the newest 20 landed rows (and older ones still on the belt), and
@@ -1813,7 +1822,7 @@ test('a parent with three parts, one done, one in flight and one waiting, is one
   const text = paneModel(s, 72, 0).map(plain).join('\n')
   expect(text).toMatch(/\nPICK ORDER +0 ready\nParent +Parts\n#647 +1 of 3 done · #636 in flight  Parts of a large piece of work\nWaiting +Requires\n#700 +#699\n#701 +#700\n\n/)
   expect(text).not.toMatch(/\n#637 /)
-  expect(text).toMatch(/\nBUILD MATRIX [^]*\n#636 of #647  ▶ /)
+  expect(text).toMatch(/\nBUILD MATRIX [^]*\n#636 of #647  ◐ /)
   expect(text).toMatch(/\nWORKER ACTIVITY\n\S+ #636 of #647  build/)
 })
 
@@ -1829,9 +1838,9 @@ test('the parts of one parent count as one in READY, and not in WAITING while a 
 
 // Issue 497. Bug it catches: a card's step marks did not follow its track: a done step, a skipped one and the one running.
 // The engine's track gives Fix as skipped once Test runs after a GO (conveyor/jq/track.jq), and the matrix showed a dash.
-test('a card with Build and Review done and Test running shows ✓ ✓ · ▶ in Build, Review, Fix and Test', () => {
+test('a card with Build and Review done and Test running shows ✓ ✓ · ◐ in Build, Review, Fix and Test', () => {
   const s = board({ belt: [{ ...BELT[0], ...TIMES, track: track('++->..', 'testing') }] })
-  expect(paneModel(s, 72, 0).map(plain).find(l => l.startsWith('#3863'))).toMatch(/ ✓ ✓ · ▶ · · /)
+  expect(paneModel(s, 72, 0).map(plain).find(l => l.startsWith('#3863'))).toMatch(/ ✓ ✓ · ◐ · · /)
 })
 
 // Issue 497. Bug it catches: the live command showed the whole machine path of the card's worktree ("now Bash: cd

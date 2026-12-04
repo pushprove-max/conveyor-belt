@@ -22,7 +22,7 @@ found and where.
 - `flock` (on Linux, from util-linux).
 - Python 3 with its `venv` module (on Debian or Ubuntu, the `python3-venv` package), for the Board's virtualenv.
 - The GitHub CLI, `gh`, signed in. When it is not signed in, setup starts `gh auth login`.
-- The Claude Code CLI, 2.1.322 or newer, signed in (`npm install -g @anthropic-ai/claude-code`). When it is not
+- The Claude Code CLI, 2.1.337 or newer, signed in (`npm install -g @anthropic-ai/claude-code`). When it is not
   signed in, setup starts `claude auth login`. The card's guard hooks need Claude Code 2.1.329 or newer. On those
   versions, a guard that fails to run (it crashes, times out or is missing) blocks the call. An older version lets
   the call through, and `conveyor.sh doctor` says that the card guards need 2.1.329 or later.

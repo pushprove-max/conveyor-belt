@@ -139,7 +139,7 @@ right-aligned and the title is what gives way.
   the note ends or loses the role, the note goes away within five minutes, and a card that is still blocked shows
   under `NEEDS YOU` again. With no such card, the heading does not show.
 - **ON THE BELT**: under the heading, the same count against the builder cap as the head, when the loop gives it; then
-  three lines a card and a blank line between cards.
+  four lines a card and a blank line between cards.
   1. The issue and its short title in bold (a follow-up: what it fixes and the issue it came from, `Board: … ↳ #12`,
      never the raw `[P2] path:line …` title), then right-aligned when the card was picked up (local time, with the date
      when it is not today), its overall time so far (from its pick-up, never the time it sat queued; a card resumed
@@ -148,7 +148,10 @@ right-aligned and the title is what gives way.
      use until the step ends). A `~` before the dollars (`~$4.12`) marks an estimate (see "Estimates and gaps" below).
      When a step has no price, the cost is the dollars that are known and the gap: `$4.10 + 1 step not priced`. When
      the line has no room for that, the cost shows as `$4.10+`, and the dollars and the gap go on a line under it.
-  2. The six steps Build, Review, Fix, Test, Land, Push as one track: done `✓` with a filled join `━━`, the step in
+  2. The step line: the step that runs and where the card is in its steps, with its review round when it has one
+     (`Review · step 2 of 6 · round 1`). A project with the rule "Skip the Test step" on counts 5 steps. The pane
+     draws this line as a spinner and a bar (see "The pane" below).
+  3. The six steps Build, Review, Fix, Test, Land, Push as one track: done `✓` with a filled join `━━`, the step in
      progress lit `▶`, to come dim, skipped `–` (Fix after a GO), failed `✗` in red. Where the width has room, a
      done step adds the time it took (`✓ Build 16m`) and a step that ran more than once its count (`Review 2 of 3`,
      `Fix 2`); the times give way first, then the counts, and what gave way is on a dim line under the track
@@ -156,13 +159,13 @@ right-aligned and the title is what gives way.
      on Build: `▶ Build · lint fix` while it runs, then `✓ Build 16m · lint fixed`. A lint fix before the landing,
      or before a review after a fix, is a Fix step: `▶ Fix 2: lint findings`. A lint fix before a review after a
      rebuild is on Land: `▶ Land · lint fix`.
-  3. The round (`round 1 of 3`), each finished round's verdict with its counts by level, and, right-aligned, the
+  4. The round (`round 1 of 3`), each finished round's verdict with its counts by level, and, right-aligned, the
      measured time in the step it is in (`fixing 2m`, `pushing 51s`, `push failed 3m`).
   A card that has landed stays on the belt, Push in progress, until main is pushed and its issue closed. With the
   rule "Push on landing" Off, a landed card that is not pushed is not on the belt: LANDED TODAY shows it. A card
   whose build session asked you a decision has no step lit, and its step reads `waiting for your decision` until
   you answer. A Push
-  that failed adds a fourth line, `✗` and the reason (the push's error, or that GitHub kept the issue open), cut to
+  that failed adds a fifth line, `✗` and the reason (the push's error, or that GitHub kept the issue open), cut to
   the width. From the live feed, while a step runs, a dim line follows: what it is doing now, its turns and the
   seconds since its last output (`now Bash: npm test · 3 turns · last output 6s ago`). The Test step runs no model,
   so in place of its turns it shows how far the tests are: `142 of 205 tests · 2 failed · last output 23s ago`; while
@@ -279,6 +282,9 @@ A word wider than the pane breaks between whole characters.
   do not fit on one line, each goes on a line of its own. When a tab's key does not fit next to it, the key goes on
   the line under it. Board shows the parts below. The actions tab shows the
   parts in [The actions tab](#the-actions-tab).
+  In the terminal, the head, the count band and the tabs stay at the top of the pane. The part under the tabs
+  scrolls: press PgUp or PgDn while the pane has the focus. Each tab keeps its scroll place when you go to the other
+  tab and back. In the Code tab of Claude Desktop, the whole pane scrolls, with the head and the tabs.
 - **The status line**: the Foreman's state (`Foreman listening`, or `Foreman not listening` with the reason), a loop
   that is not picking (`shop paused`), and on the right `! 2 plugin problems` when the Foreman noted some. The count
   holds only the problems that are not filed yet. When the Foreman says that a problem was filed (`filed as #<n>`),
@@ -287,6 +293,13 @@ A word wider than the pane breaks between whole characters.
   It shows the session that has the Foreman role, the waiter and the watchers, the link to the plugin problems file,
   the test map line and the weekly limit.
 - The old-engine line and the whole-suite line, when there is one (while it runs, a second line with its counts, or the progress of the pass that runs failed cases again, when it has some), and the cards that need you, one line each. Then `FOREMAN HAS IT`, one line for each card that the Foreman works on, with its note. `NEEDS YOU` in the count band does not count these cards.
+- **ON THE BELT**: the same head as in `/units`, then two lines for each card: its title line, as in `/units`, and
+  under it a spinner with the name of the step that runs (`Review`). Beside the spinner is a bar of the steps done,
+  with the text `step 2 of 6`, and ` · round 1` when the card has a review round. A project with the rule "Skip the
+  Test step" on counts 5 steps. The steps done are the steps the track marks done or skipped. A card that waits for
+  your decision or for another card, or whose Push failed, shows the step's name with no spinner. When the step has run 10 minutes or more, the spinner and the bar show in the warning
+  colour, so a card that is slow or stuck stands out. In the Code tab of Claude Desktop, the spinner is Desktop's
+  running mark and the bar is a native bar. With no card on the belt, the line under the head is `the belt is empty`.
 - **BUILD MATRIX**: on the right, the project and its slots in use against the builder cap (`bookstore · 3/4
   slots`; the same count as the `ON THE BELT` head). When cards on the belt wait and do
   no work (for another card, for main to change, for the machine's hold or for their CLI to come back), the number of these cards comes after the slots: `bookstore · 4/4
@@ -301,12 +314,13 @@ A word wider than the pane breaks between whole characters.
   the parent issue, below),
   LANDED TODAY, the lists of cards that need you and the toasts. After the ID: one column for each step (`B R F T L P`: Build,
   Review, Fix, Test, Land, Push; a project with the rule Skip the Test step on has no `T` column), its overall time (`Age`), its cost and, last, its short title (`Title`; a review follow-up shows its finding there, as the file's name and line and the finding's text, with no `[P1]` or `[E2]` tag; a fix card of a red main shows its name, `Main is red (<commit>)`). The title
-  uses the remaining width of the row, and a title that is too long ends in `…`. A step shows `▶` while it runs,
+  uses the remaining width of the row, and a title that is too long ends in `…`. A step shows a spinner while it runs
+  (`◐`, which turns `◐ ◓ ◑ ◒` once a second with `motion` on, as the WORKER ACTIVITY mark does),
   `‖` while the card waits for another card, `✓` when it is done, `✗` when it failed and `·` when the card did not get to it (Fix after a GO, too). A dim
   legend is under the table. With the rule Land as set to `pr`, a card in the open landing pull request is off the
   belt and has no row, until the pull request is merged. This includes a card that the pull request took over from one
   closed unmerged. A card on the belt in Push has not been pushed yet, and keeps its
-  row with `▶`. The header counts the cards in the pull request after the slots,
+  row with the spinner. The header counts the cards in the pull request after the slots,
   `bookstore · 1/4 slots · 21 wait for PR #1962`, and does not count them as building. Each project with cards on the belt has its own matrix. Each other project of the
   machine has one dim line with its name, its slots and its waiting count. `Cost` is shown when the ID, the steps and
   `Cost` fit in the row, and `Age` only when the row has room for it after that. A row too narrow for `Cost` shows
@@ -484,7 +498,8 @@ Homebrew folders of the GNU tools to that `PATH` when they are not on it. Run th
 these variables.
 
 The Code tab of Claude Desktop runs the plugin itself, with `/units` and the pane, the same as Claude Code. It does
-not need this file. A session keeps the plugin version it started with. After a plugin update, run `/reload-plugins`,
+not need this file. In the Code tab, the whole pane scrolls, and the head and the tabs do not stay at the top
+([The pane](#the-pane)). A session keeps the plugin version it started with. After a plugin update, run `/reload-plugins`,
 then `/clear`, to get the `/units` and the pane of the new version. When a newer version is installed than the one
 the session runs, the session start tells you to do this.
 
@@ -506,7 +521,8 @@ The toasts go with the pane: with the pane on, a toast shows when a card newly n
 With `pane` on, the pane opens when a session starts. Claude Code places a pane that opens by itself only in a wide
 terminal. In a narrower one the pane waits, not drawn, and the session shows one line with the reason Claude Code gives
 and says that `/units pane on` tries again. `/units pane on` places the pane at any width. `motion` (`off` by default, or `on`) turns the mark
-of each card in the pane's WORKER ACTIVITY `◐ ◓ ◑ ◒` once a second; off, the mark stands still.
+of each card in the pane's WORKER ACTIVITY, and the cell of each running step in BUILD MATRIX, `◐ ◓ ◑ ◒` once a
+second; off, the mark stands still.
 
 ## What it reads
 
@@ -566,7 +582,10 @@ asks no host for the snapshots, nor for the test map when the feed has it (below
 `units: the live stream is down (<why>); the board is as <host> was at <time>`. That note is only for a feed or ssh
 that is down. When a project's snapshot takes too long to make again, the stream stays live, and while the snapshot is
 more than a minute behind a note says `units: the <repo> snapshot is rebuilding (<n>m behind; counts are live)`, also
-when the feed of another project is down. The note goes away when the next snapshot comes. After a snapshot is stopped
+when the feed of another project is down. In the pane, while the snapshot says that project's loop builds a card (its
+building count, the live one while the snapshot is behind, is more than its waiting count), the note shows as a spinner with the note's
+text: Claude Desktop's Code tab shows its running mark. While no card builds, the note is still text in the warning
+colour, with no spinner: a note that stays still means no build runs. The note goes away when the next snapshot comes. After a snapshot is stopped
 at its time limit, the Board's Health panel says `the snapshot could not be made since <time>: timed out after <n> s`
 until a new snapshot is made. With no
 fresh file the fetch reads the snapshot as above.

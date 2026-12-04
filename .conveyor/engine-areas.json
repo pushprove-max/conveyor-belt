@@ -1456,6 +1456,7 @@
 {"area": "watch", "test": "zerousage.test.sh"}
 {"area": "watch", "test": "snapkill.test.sh"}
 {"area": "watch", "file": "conveyor/pylib/watch.py"}
+{"area": "watch", "file": "conveyor/pylib/watchloop.py"}
 {"area": "kept", "test": "kept.test.sh"}
 {"area": "kept", "file": "conveyor/tools/kept-gate.sh"}
 {"area": "testtime", "test": "testtime.test.sh"}

@@ -192,5 +192,46 @@ class RunAsks(Base):
         self.assertTrue(got, f'c1 in its build, REFRESH 0.2 s and IDLE_REFRESH 600 s: run() asked {asked} in 10 s, no refresh')
 
 
+class LoopNow(Base):
+    # Bug it catches: a rebuild past its limit sent a lag line with no counts, so the reader kept the last snapshot's
+    # health.loop and building as live, and the pane's rebuilding note spun after the card ended (hooks/sources.ts
+    # paneNote). The lag line and the loop lines after it carry what loop.json says now (its odd shapes:
+    # test_watchloop.py).
+    def loop_json(self, text):
+        with open(os.path.join(self.state, 'loop.json'), 'w') as f:
+            f.write(text)
+
+    def test_a_timed_out_rebuild_s_lag_line_has_loop_json_s_counts_now(self):
+        s = self.stream()
+        s.loop, s.sent_at, s.pending = True, time.time() - 90, 'refresh'
+        self.loop_json('{"pid": 1, "building": 0, "waiting": 0}')  # the card of the last snapshot's building 1 ended
+
+        def timeout(*_):
+            raise watch.SnapshotTimeout(['snapshot'], 120)
+
+        def send(kind, **_):
+            if kind == 'snapshot':
+                raise Stop  # snapshots() loops for ever: it ends at its first line
+        self.send.side_effect = send
+        with mock.patch.object(watch, 'run_snapshot', timeout), self.assertRaises(Stop):
+            s.snapshots()
+        self.assertEqual(self.send.call_args.kwargs.get('loopNow'), {'loop': True, 'building': 0, 'waitingCount': 0},
+                         f'loop.json {{"building": 0, "waiting": 0}}: the lag line was {self.send.call_args}')
+
+    def test_each_look_at_the_loop_sends_a_loop_line_when_loop_json_s_counts_changed(self):
+        s = self.stream()
+        s.started, s.loop = True, True
+        s.loop_runs = lambda ask_ps: True  # its process runs: no ps
+        steps = [('{"pid": 1, "building": 1, "waiting": 0}', [{'loop': True, 'building': 1, 'waitingCount': 0}]),
+                 ('{"pid": 1, "building": 1, "waiting": 0}', []),  # unchanged: no line
+                 ('{"pid": 1, "building": 0, "waiting": 0}', [{'loop': True, 'building': 0, 'waitingCount': 0}])]  # the card ended
+        for text, want in steps:
+            self.send.reset_mock()
+            self.loop_json(text)
+            s.check_loop(False)
+            got = [c.kwargs['loopNow'] for c in self.send.call_args_list if c.args == ('loop',)]
+            self.assertEqual(got, want, f'loop.json {text}: the loop lines were {got}')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -26,12 +26,12 @@ req_names() {
 req_desc() {
   case $1 in
     bash) echo "bash 5.1 or newer" ;; jq) echo "jq 1.8 or newer" ;; python3) echo "Python 3 with venv" ;;
-    gh) echo "gh, the GitHub CLI" ;; claude) echo "the Claude Code CLI (claude) 2.1.322 or newer" ;;
+    gh) echo "gh, the GitHub CLI" ;; claude) echo "the Claude Code CLI (claude) 2.1.337 or newer" ;;
     codex) echo "the Codex CLI (codex)" ;; openssl) echo "openssl, with -addext" ;;
     coreutils|findutils|gnu-sed|grep) echo "Homebrew's $1" ;; *) echo "$1" ;;
   esac
 }
-req_min() { case $1 in bash) echo 5.1 ;; jq) echo 1.8 ;; claude) echo 2.1.322 ;; esac; }
+req_min() { case $1 in bash) echo 5.1 ;; jq) echo 1.8 ;; claude) echo 2.1.337 ;; esac; }
 # 0 when the dotted version <a> is <b> or newer.
 req_vge() { # <a> <b>
   local IFS=. a b i=0

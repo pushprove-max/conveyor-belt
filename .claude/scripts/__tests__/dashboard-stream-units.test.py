@@ -203,6 +203,43 @@ class SameLine(unittest.TestCase):
                 self.assertIn(f'a same line it cannot take: {json.dumps(bad, sort_keys=True)}', doc['stream']['error'], f'after {bad}')
                 self.assertEqual(doc['records'][0]['snap']['snapshotAt'], ds.iso(self.T), f'{bad} changed the date')
 
+    # Bug it catches: a lag line kept the last snapshot's health.loop and building as live, so with a snapshot of
+    # health.loop true and building 1 the pane's rebuilding note (hooks/sources.ts paneNote) spun after the card
+    # ended, and stayed still when one began. Each lag and loop line's loopNow goes over the kept snapshot's counts,
+    # as the recordsNow paneNote reads while the snapshot is behind, until a same or snapshot line comes.
+    def test_the_proof_a_kept_snapshot_s_counts_are_loop_json_s_after_a_lag_line(self):
+        def now(loop, building, waiting=0):
+            return {'loop': loop, 'building': building, 'waitingCount': waiting}
+
+        def counts(doc):
+            snap = ds.units_doc(doc)['records'][0]['snap']
+            return snap['health'].get('loop'), snap.get('recordsNow')
+        first = {'type': 'snapshot', 'snap': {'snapshotAt': ds.iso(self.T), 'health': {'loop': True, 'building': 1}}, 'took': 0}
+        steps = [({'type': 'loop', 'loopNow': now(True, 0)}, (True, None)),  # not rebuilding: the snapshot's own counts
+                 ({'type': 'snapshot', 'lag': 90, 'loopNow': now(True, 0)}, (True, {'building': 0, 'waitingCount': 0})),  # the card ended
+                 ({'type': 'loop', 'loopNow': now(True, 2, 1)}, (True, {'building': 2, 'waitingCount': 1})),  # two began, one waits
+                 ({'type': 'loop', 'loopNow': now(False, None, None)}, (False, {'building': None, 'waitingCount': None})),
+                 ({'type': 'same', 'took': 0, 'snapshotAt': ds.iso(self.T + 300)}, (True, None)),
+                 ({'type': 'snapshot', 'lag': 90}, (True, None))]  # a lag line with none: the last ones were before the same line's read
+        lines = [first]
+        self.take(first)
+        for ev, want in steps:
+            lines.append(ev)
+            self.assertEqual(counts(self.take(ev)), want, f'after the lines {lines}')
+        self.take(first, {'type': 'snapshot', 'lag': 90, 'loopNow': now(True, 1)}, first, {'type': 'snapshot', 'lag': 90})
+        self.assertEqual(counts(self.feed.doc()), (True, None), 'a snapshot line did not end the loopNow of the lag line before it')
+
+    def test_a_lag_or_loop_line_whose_loopNow_it_cannot_read_is_refused_with_the_line_named(self):
+        ok = {'loop': True, 'building': 1, 'waitingCount': 0}
+        bads = [None, 'x', {}, {'loop': True, 'building': 1}, dict(ok, more=1), dict(ok, loop=1), dict(ok, loop=None),
+                dict(ok, building=-1), dict(ok, building=True), dict(ok, building=1.5), dict(ok, waitingCount=10 ** 6)]
+        for ev in [{'type': 'loop'}] + [{'type': t, 'loopNow': b, **({'lag': 90} if t == 'snapshot' else {})} for b in bads for t in ('snapshot', 'loop')]:
+            with self.subTest(ev=ev):
+                doc = self.take(self.first(), {'type': 'snapshot', 'lag': 90}, ev)
+                name = 'lag' if ev['type'] == 'snapshot' else 'loop'
+                self.assertIn(f'a {name} line it cannot take: {json.dumps(ev, sort_keys=True)[:200]}', doc['stream']['error'], f'after {ev}')
+                self.assertNotIn('recordsNow', doc['records'][0]['snap'], f'{ev} put counts on the board')
+
     # Bug it catches: the host reads an unchanged project only every `every` seconds (300 with an empty belt), and
     # Health showed the snapshot as Old 60 s after each read. The record's snapshot keeps the last line's every as
     # snapshotEvery, which Health waits for; a value that is not seconds over 0 and under a day is None (a minute).

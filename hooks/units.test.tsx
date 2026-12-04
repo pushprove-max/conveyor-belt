@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
-import { register as loadAgain } from './units'
+import { draw as drawLine, register as loadAgain } from './units'
 import { rowLines } from './units-actions'
-import { OLD_MAP_FETCH } from './sources'
+import { OLD_MAP_FETCH, boardOf, paneParts, parseFetch, rebuildingNote } from './sources'
+import type { State } from './sources'
 import { TWO_PROJECTS } from './fixtures/units-two-projects'
 // The Board's actions.json and the FIXES of its panels/needs.js, as those files are (units-actions-fixture.test.sh).
 import { ACTIONS, NEEDS_FIXES } from './fixtures/units-actions'
@@ -143,7 +144,7 @@ test('/units prints the header, the four sections and the two lanes from one fet
   const text = await units($)
   expect(text).toMatch(/^CONVEYOR +today \$7\.00  ● buildbox\nweekly limit 34% · resets 5h 0m +1 on belt · 1 queued\n/)
   expect(text).toMatch(/\nNEEDS YOU \(1\)\n◆ #3861 Fast lane +12m\n    your yes: Staff land a lane change as a card\.\n/)
-  expect(text).toMatch(/\nON THE BELT \(1\)\n #3863 Rebuild the dashboard +no reading yet\n ◐ build\n/)
+  expect(text).toMatch(/\nON THE BELT \(1\)\n #3863 Rebuild the dashboard +no reading yet\n Build · step 1 of 6\n ◐ build\n/)
   expect(text).toMatch(/\nQUEUE  1\n 1 #3900 Next up +P1\n/)
   expect(text).toMatch(/\nLANDED TODAY  1 · \$7\.00\n \S+ [AP]M ✓ #3862 One snapshot record +2 reviews  \$4\.20\n/)
   expect(text).toMatch(/\nFAST LANE      nothing open\nRESEARCH LANE  working · last activity 1m ago$/)
@@ -195,15 +196,15 @@ test('the BUILD MATRIX of a project that skips the Test step has no T column; on
   await start($, 'main')
   await units($)
   const [, bakery, gadgetlab, toolshed] = (await draw($, 'Pane')).split('BUILD MATRIX')
-  // bakery (testSkip true): no T in the head, and five marks in its card's row, Build's ▶ and four pending.
+  // bakery (testSkip true): no T in the head, and five marks in its card's row, Build's ◐ and four pending.
   expect(bakery).toContain('bakery · 1 building')
   expect(bakery).toContain('ID   B R F L P  Age  Cost  Title')
-  expect(bakery).toContain('#12  ▶ · · · ·    –     –  Bread oven timer')
+  expect(bakery).toContain('#12  ◐ · · · ·    –     –  Bread oven timer')
   // gadgetlab (testSkip false) and toolshed (none): the six columns, toolshed's Test step done.
   expect(gadgetlab).toContain('ID  B R F T L P  Age  Cost  Title')
-  expect(gadgetlab).toContain('#7  ✓ ▶ · · · ·    –     –  Gear ratio chart')
+  expect(gadgetlab).toContain('#7  ✓ ◐ · · · ·    –     –  Gear ratio chart')
   expect(toolshed).toContain('ID  B R F T L P  Age  Cost  Title')
-  expect(toolshed).toContain('#4  ✓ ✓ ✓ ✓ ▶ ·    –     –  Saw guard')
+  expect(toolshed).toContain('#4  ✓ ✓ ✓ ✓ ◐ ·    –     –  Saw guard')
 })
 
 test('an empty board prints every section with its empty line, a missing data file says so, and a lane with no worktree is left out', async ($, on) => {
@@ -284,7 +285,7 @@ test('the pane draws at the width it is given, over 72 too, from bodyColumns or 
   const at = (size: object) => draw($, 'Pane', { title: 'Conveyor', isFocused: false, placement: 'dock', ...size })
   for (const wide of [await at({ bodyColumns: 120 }), await at({ viewport: { columns: 120, rows: 40 } })]) {
     expect(wide).toContain(title)
-    expect(wide).toContain('✓ ✓ ▶ · · ·')
+    expect(wide).toContain('✓ ✓ ◐ · · ·')
     // The head row is padded to the pane width and ends at the day's spend: its length is the width the pane drew at.
     expect(wide.match(/^.*?DAY SPEND \$\d+\.\d\d/)?.[0]).toHaveLength(120)
   }
@@ -292,8 +293,164 @@ test('the pane draws at the width it is given, over 72 too, from bodyColumns or 
   const narrow = await at({})
   expect(narrow).toMatch(/ +– +–  Benchmark: run[^…]*…/)
   expect(narrow).not.toContain(title)
-  expect(narrow).toContain('✓ ✓ ▶ · · ·')
+  expect(narrow).toContain('✓ ✓ ◐ · · ·')
   expect(narrow.match(/^.*?DAY SPEND \$\d+\.\d\d/)?.[0]).toHaveLength(56)
+})
+
+// The pane's Board tab for a snapshot (with these notes added) at a width, in pane order: its lines (paneParts)
+// through the pane's own draw, as each Progress's props and each Text's text and colour. The kit's mounted tree draws
+// each Progress as Box and Text, and a spinner's colour is not in that tree, so the case reads the parts the mod hands
+// the engine.
+const paneDrawn = (snap: string, w: number, notes: string[] = []) => {
+  const b = boardOf(parseFetch(answer(snap)))
+  const s: State = { now: NOW, ...b, notes: [...b.notes, ...notes], limit: null, fast: { state: 'unread' }, research: { state: 'none' } }
+  const Text = (p: object) => ({ type: 'Text', props: p })
+  const Progress = (p: object) => ({ type: 'Progress', props: p })
+  const parts = paneParts(s, w, 0).rest.flatMap((l, i) => drawLine(Text, l, `p${i}`, undefined, undefined, Progress) as any[])
+  return {
+    progress: parts.filter(x => x.type === Progress || x.type === 'Progress').map(x => { const { key: _k, children: _c, ...p } = x.props ?? {}; return p }),
+    texts: parts.filter(x => x.type === Text || x.type === 'Text').map(x => ({ text: [x.props.children].flat().join(''), color: x.props.color })),
+  }
+}
+const progressOf = (snap: string) => paneDrawn(snap, 72).progress
+// Bug it catches (#2866): a belt card drew its step as still text, so a card that works and a stuck one looked alike.
+// Each card now draws a spinner (a Progress with no value) labelled with its step and a bar of its steps done, both in
+// the warning colour once the step has run 10 minutes (the slow card: 11); a card whose step the snapshot does not
+// name draws neither.
+test('a belt card draws a step spinner and a step bar, in the warning colour after 10 minutes in its step', () => {
+  const review = { ...BELT, card: 'c4-3864', issue: 3864, step: 'review', review: 1, stepAt: ago(2) }
+  const slow = { ...BELT, stepAt: ago(11) }
+  const unknown = { ...BELT, card: 'c6-3866', issue: 3866, step: '', stepAt: null }
+  expect(progressOf(snapshot({ belt: [review, slow, unknown] }))).toEqual([
+    { label: 'Review' }, { label: 'Review', value: 1, max: 6, valueText: 'step 2 of 6 · round 1' },
+    { label: 'Build', color: 'warning' }, { label: 'Build', value: 0, max: 6, valueText: 'step 1 of 6', color: 'warning' },
+  ])
+})
+
+// A snapshot track of the six steps from their states, at the step given; since: when the step's live part (a proof) began.
+const beltTrack = (states: string[], at: number, since: string) => ({ steps: ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'].map((name, i) => ({ name, state: states[i], sec: null })), at, label: 'testing', since, reason: null, files: null })
+// Bugs it catches: the bar counted every step before the current one as done, so a Test that runs before the first
+// Review (Review and Fix still to come) read step 4 of 6, not step 2; and the colour went by the track's since (a proof
+// that began 1 minute ago) in place of stepAt (11 minutes ago), so a slow step showed no warning.
+test('a belt card\'s step bar counts only the steps its track marks done, and its colour goes by stepAt', () => {
+  const card = { ...BELT, step: 'tests', stepAt: ago(11), track: beltTrack(['done', 'todo', 'todo', 'now', 'todo', 'todo'], 3, ago(1)) }
+  expect(progressOf(snapshot({ belt: [card] }))).toEqual([
+    { label: 'Test', color: 'warning' }, { label: 'Test', value: 1, max: 6, valueText: 'step 2 of 6', color: 'warning' },
+  ])
+})
+
+// Bug it catches: a card that waits for your decision (its step todo), for another card to land (waitsOn), or whose
+// Push failed drew a running spinner, so it looked like a card that works. Each draws its bar and no spinner.
+test('a belt card that waits or whose Push failed draws its step bar and no spinner', () => {
+  const decision = { ...BELT, stepAt: ago(1), track: beltTrack(['todo', 'todo', 'todo', 'todo', 'todo', 'todo'], 0, ago(1)) }
+  const waits = { ...BELT, card: 'c4-3864', issue: 3864, step: 'landing', stepAt: ago(1), waitsOn: { card: 'c5-3865', issue: 3865 } }
+  const failed = { ...BELT, card: 'c6-3866', issue: 3866, step: 'push', stepAt: ago(1), track: beltTrack(['done', 'done', 'skipped', 'done', 'done', 'failed'], 5, ago(1)) }
+  expect(progressOf(snapshot({ belt: [decision, waits, failed] }))).toEqual([
+    { label: 'Build', value: 0, max: 6, valueText: 'step 1 of 6' },
+    { label: 'Land', value: 4, max: 6, valueText: 'step 5 of 6' },
+    { label: 'Push', value: 5, max: 6, valueText: 'step 6 of 6' },
+  ])
+})
+
+// Bug it catches: a card of a project with the rule Skip the Test step on counted six steps, a Test step it never runs.
+test('a belt card of a project that skips Test counts five steps in its step bar', () => {
+  expect(progressOf(snapshot({ testSkip: true, belt: [{ ...BELT, step: 'landing', stepAt: ago(1) }] })))
+    .toEqual([{ label: 'Land' }, { label: 'Land', value: 3, max: 5, valueText: 'step 4 of 5' }])
+})
+
+// Bugs it catches (#2866): the rebuilding note looked the same while a build ran and while none ran (a stuck rebuild),
+// so the reader could not tell the two apart; and a card that only waited (for its CLI seat or another card), which
+// the loop counts in building and in waitingCount, made the note spin with no card at work. While the note's
+// project's loop builds (health.building, or recordsNow's count while the snapshot is behind: the note says counts are
+// live, less the waiting count) it is a Progress with no value labelled with its text; with no build, only waiting
+// cards, a stopped loop, or a note of a project with no loop in the snapshot, it is the note's text in the warning
+// colour and no Progress. The pane is 100 columns, so no note wraps.
+test('the rebuilding note is a Progress while a build runs and plain warning text with no Progress while none runs', () => {
+  const note = rebuildingNote('bookstore', 27 * 60), other = rebuildingNote('bakery', 5 * 60)
+  const drawn = (over: object) => paneDrawn(snapshot(over), 100, [note, other])
+  const plainNote = (d: ReturnType<typeof paneDrawn>, n: string) => d.texts.some(t => t.text === n && t.color === 'warning')
+  for (const [why, over] of [['health.building 1', { health: { loop: true, building: 1 } }], ['recordsNow 2 while behind', { health: { loop: true, building: 0 }, recordsNow: { building: 2 } }],
+    ['building 2, 1 of them waiting', { health: { loop: true, building: 2, waitingCount: 1 } }]] as const) {
+    const d = drawn(over)
+    expect(d.progress, why).toEqual([{ label: note }])
+    expect(plainNote(d, note), `${why}: the note drawn as text too`).toBe(false)
+    expect(plainNote(d, other), `${why}: the note of a project with no loop`).toBe(true)
+  }
+  for (const [why, over] of [['health.building 0', { health: { loop: true, building: 0 } }], ['recordsNow 0 while behind, the kept snapshot 2', { health: { loop: true, building: 2 }, recordsNow: { building: 0 } }],
+    ['the one card building waits for its CLI seat', { health: { loop: true, building: 1, waitingCount: 1 } }],
+    ['recordsNow 1 while behind, that card waiting', { health: { loop: true, building: 0 }, recordsNow: { building: 1, waitingCount: 1 } }],
+    ['a stopped loop', { health: { loop: false, building: 1 } }], ['no health', {}]] as const) {
+    const d = drawn(over)
+    expect(d.progress, why).toEqual([])
+    expect(plainNote(d, note), why).toBe(true)
+    expect(plainNote(d, other), why).toBe(true)
+  }
+})
+
+// Bug it catches: the pane drew no ON THE BELT, so the step parts never reached a surface. Mounted on the terminal and
+// on Desktop, each surface draws the spinner (`Running…`, the engine's text for a Progress with no value) and the bar's
+// text under the card's title line, above BUILD MATRIX.
+test('the pane draws ON THE BELT with each card\'s step spinner and bar, above BUILD MATRIX, on the terminal and on Desktop', async ($, on) => {
+  world(on, 'main', answer(snapshot({ belt: [{ ...BELT, step: 'review', review: 1 }] })))
+  await start($, 'main')
+  await units($)
+  for (const surface of ['terminal', 'desktop']) {
+    const ui = await ($ as any).ui.mount({ plugin: 'conveyor-belt', surface, component: 'Pane', requestId: 'units', props: { title: 'Conveyor', isFocused: false, bodyColumns: 72, placement: 'dock' } })
+    const text = ((await ui.findAll({ type: 'Text' })) as { text: string }[]).map(t => t.text).join('\n')
+    await ui.unmount()
+    expect(text, `the ${surface} pane`).toMatch(/ON THE BELT[^]*#3863[^]*Rebuild the dashboard[^]*Review Running…[^]*Review step 2 of 6 · round 1[^]*BUILD MATRIX/)
+  }
+})
+
+// A node of the mounted pane's tree, as findAll gives it: `children` are its nested nodes, with their keys in props.
+type PaneNode = { type?: string; props?: Record<string, unknown>; children?: unknown[] }
+type PaneBox = PaneNode & { key: string | undefined; text: string }
+const kids = (n: PaneNode) => (n.children ?? []).filter((c): c is PaneNode => typeof c === 'object' && c !== null)
+// A node's type, key and flexDirection, and its children's down to <depth> more levels, overflowY left out.
+const shape = (n: PaneNode, depth: number): unknown => [n.type, n.props?.key, n.props?.flexDirection, depth ? kids(n).map(c => shape(c, depth - 1)) : null]
+const loadFull = async ($: any, on: On) => {
+  world(on, 'main', answer(FULL))
+  await start($, 'main')
+  await units($)
+}
+// The pane on one surface: its outer column Box (root), the Box keyed body and each Box that carries overflowY.
+const paneBoxes = async ($: any, surface: 'terminal' | 'desktop') => {
+  const ui = await $.ui.mount({ plugin: 'conveyor-belt', surface, component: 'Pane', requestId: 'units', props: { title: 'Conveyor', isFocused: false, bodyColumns: 72, placement: 'dock' } })
+  const boxes = (await ui.findAll({ type: 'Box' })) as PaneBox[]
+  await ui.unmount()
+  const [root] = boxes
+  if (!root) throw new Error(`the ${surface} pane drew no Box`)
+  return { root, body: boxes.find(b => b.key === 'body'), scrolls: boxes.filter(b => 'overflowY' in (b.props ?? {})) }
+}
+
+// Bug it catches: on the terminal the pane was one column with no part that scrolls, so the last rows of a Board tab
+// longer than the window never showed. The head and the tab row stay put; all under them is one overflowY Box.
+test('on the terminal the part under the tab row is one Box with overflowY="scroll"', async ($, on) => {
+  await loadFull($, on)
+  const { root, body, scrolls } = await paneBoxes($, 'terminal')
+  expect(scrolls.map(b => [b.key, b.props?.overflowY]), 'the Boxes with overflowY on the terminal').toEqual([['body', 'scroll']])
+  // The outer column's own children: the head rows, then the tab row, then the scroll Box last, so the head and the
+  // tabs sit outside the part that scrolls and nothing follows it.
+  const top = kids(root)
+  const last = top[top.length - 1]
+  const tabs = top[top.length - 2]
+  expect(top.slice(0, -2).map(c => String(c.props?.key)), 'the head rows above the tabs').toEqual(top.slice(0, -2).map((_, i) => `t${i}`))
+  expect(top.length > 2 && JSON.stringify(tabs).includes('tab-actions'), 'the tab row is the child before the scroll Box').toBe(true)
+  expect([last?.props?.key, last?.props?.overflowY], 'the last child of the pane').toEqual(['body', 'scroll'])
+  expect(body?.text, 'the scroll Box holds the Board tab').toMatch(/ON THE BELT[^]*BUILD MATRIX[^]*LANDED TODAY/)
+})
+
+// Bug it catches: the Desktop Code tab got overflowY, which is terminal only (Desktop scrolls the whole pane), or a
+// tree other than the terminal's (a Box more or less, or the body Box in another place).
+test('on Desktop the pane draws the same tree with no overflowY', async ($, on) => {
+  await loadFull($, on)
+  const desk = await paneBoxes($, 'desktop')
+  const term = await paneBoxes($, 'terminal')
+  expect(desk.scrolls.map(b => b.key), 'the Boxes with overflowY on Desktop').toEqual([])
+  // The outer column's children and theirs (the head rows' runs, the tabs, the body's rows): a row's own parts (a
+  // Progress is drawn in each surface's own way) are not compared.
+  expect(kids(desk.root).map(c => shape(c, 1)), 'the Desktop tree against the terminal tree').toEqual(kids(term.root).map(c => shape(c, 1)))
+  expect(desk.body?.text, 'the body Box holds the Board tab').toMatch(/ON THE BELT[^]*BUILD MATRIX[^]*LANDED TODAY/)
 })
 
 // Issue 1461 (O381). Bug it catches: Claude Code keeps a dock 33 columns wide (body 32), but the pane drew at 40
@@ -764,6 +921,21 @@ test('with motion on, the mark of a card on the belt turns once a second, and st
   const before = frames()
   await w.clock.advance(3000)
   expect(frames(), 'frame writes after the belt emptied: a timer kept turning the frame').toBe(before)
+})
+
+// Bug it catches (#2866): the BUILD MATRIX drew a still ▶ in the cell of the step that runs, so a card that works and a
+// stuck one looked alike. The cell turns with the frame atom (◐ ◓ ◑ ◒, a step a second with motion on), and the done
+// cells of both cards (#3863 at Review, #3864 at Push) stay ✓ at every frame.
+test('with motion on, the BUILD MATRIX cell of the running step turns with each frame, and done cells stay ✓', { options: { motion: 'on' } }, async ($, on) => {
+  const w = world(on, 'main', answer(snapshot({ belt: [{ ...BELT, step: 'review' }, { ...BELT, card: 'c4-3864', issue: 3864, step: 'push' }] })))
+  await start($, 'main')
+  await w.clock.settle()
+  for (const mark of ['◐', '◓', '◑', '◒', '◐']) {
+    const pane = await draw($, 'Pane')
+    expect(pane, `frame ${mark}`).toContain(`#3863  ✓ ${mark} · · · ·`)
+    expect(pane, `frame ${mark}`).toContain(`#3864  ✓ ✓ ✓ ✓ ✓ ${mark}`)
+    await w.clock.advance(1000)
+  }
 })
 
 // Issue 497. Bug it catches: Worker activity and Landed today always wrote AM or PM, with the Time set to 24-hour.

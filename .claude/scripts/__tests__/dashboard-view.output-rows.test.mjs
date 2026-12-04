@@ -21,7 +21,7 @@ test('Health: each flaky case is one row with its name, count chip and issue lin
   const w = boot();
   deliver(w, data);
   openEvery(w, dd(w, 'Flaky tests').querySelector(':scope > details.output'));  // its lines are built once it opens (#2628)
-  // One line a test file, each with its cases under it (the file lines: dashboard-view.health-flaky).
+  // One line a test file, each with its cases under it (the file lines: dashboard-view.ct2-telemetry).
   const files = Array.from(dd(w, 'Flaky tests').querySelectorAll(':scope > details.output > ul > li.output-finding'));
   const flaky = files.flatMap((li) => Array.from(li.querySelectorAll(':scope > ul > li.output-finding')));
   assert.deepEqual(flaky.map(row), [['flaky', '3 times', `${P}/16`], ['other', '1 time', null], ['No case named: the run named the file only', '1 time', null]]);

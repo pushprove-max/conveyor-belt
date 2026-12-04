@@ -10,9 +10,8 @@
 .topbar { position: sticky; top: 0; z-index: 40; height: var(--ct-top-h); display: flex; align-items: center; gap: 10px; padding: 0 14px;
   background: var(--surface); border-bottom: 1px solid var(--border); }
 .ct-brand { display: flex; align-items: center; gap: 8px; flex-shrink: 0; color: var(--text); text-decoration: none; }
-.ct-brand-svg { width: 28px; height: 28px; flex-shrink: 0; }
-.ct-brand-name { font-weight: 700; font-size: 14px; letter-spacing: -0.02em; white-space: nowrap; }
-.ct-brand-sub { font-size: 11px; color: var(--muted); font-weight: 500; }
+/* The name on its belt: app.css's .brand rules draw the logo, the belt and the parcel, and hide the logo on a phone. */
+.ct-brand .word { font-weight: 700; font-size: 14px; letter-spacing: -0.02em; white-space: nowrap; }
 .top-nav { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 3px; overflow-x: auto; scrollbar-width: none;
   background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; }
 .top-nav::-webkit-scrollbar { display: none; }
@@ -367,7 +366,6 @@ html.b3-filling .action-dock { display: none; }
 /* ---- a phone: the utilities are in Menu ---- */
 @media (max-width: 700px) {
   .topbar { gap: 6px; padding: 0 8px; }
-  .ct-brand-name { display: none; }
   .top-right .util-collapse { display: none; }
   #btn-mobile-menu { display: inline-flex; }
   .inst-pill .ct-mono:not(.pulse-word), .inst-pill .ct-dim { display: none; }

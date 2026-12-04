@@ -165,7 +165,7 @@
     const had = body.contains(document.activeElement) ? document.activeElement.id : '';
     body.replaceChildren(...content());
     const back = had ? byId(had) : null;
-    if (back) back.focus();
+    if (back) back.focus({ preventScroll: true });
   }
   function content() {
     if (st.err) return [say(h('p', 'warn-note'), `The account could not be read: ${st.err}`)];

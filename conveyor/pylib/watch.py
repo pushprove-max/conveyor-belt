@@ -24,10 +24,10 @@ ends). Every line has `type` and `at` (when it was printed):
             differs from the last line's; the reader keeps the last one it got (a same line dates it). The first one of
             a stream (each connection is a stream of its own) is always sent.
             A snapshot past SNAPSHOT_LIMIT gives a line with no snap: {why, lag (the whole seconds since the snapshotAt
-            of the snapshot last sent or dated, or kept when the feed started)}; its reader keeps the last snapshot it got. With no kept snapshot it is an error line.
-            Either way the killed build's files are removed and the timeout is recorded for the next read
-            (snapshot_timed_out), with its line in snapshot.json.times; the lag line then has it too, as snapshotFailed {since, error}, and the next snapshot
-            goes as a whole snapshot line, never a same line.
+            of the snapshot last sent or dated, or kept when the feed started), loopNow (as a loop line has it; none when it cannot be read)}; its reader
+            keeps the last snapshot it got, with loopNow's counts over its own. With no kept snapshot it is an error line. Either way the killed build's
+            files are removed and the timeout is recorded for the next read (snapshot_timed_out), with its line in snapshot.json.times; the lag line then has
+            it too, as snapshotFailed {since, error}, and the next snapshot goes as a whole snapshot line, never a same line.
   same      {why, took, snapshotAt, every}: a snapshot read whose content is the last snapshot line's: no snap, only the new
             snapshotAt (and took, as a snapshot line has it). Its reader keeps the last snapshot and its live fields,
             dated by this snapshotAt, so a current one does not show as old, nor as behind after a lag line.
@@ -40,6 +40,7 @@ ends). Every line has `type` and `at` (when it was printed):
             Every card with a running step is in it; one whose step ended is left out. At most one a second, and only
             when something in it changed, and one right after every snapshot (its reader drops the live fields with
             each snapshot, which holds them as they were when it began).
+  loop      {loopNow: {loop, building, waitingCount}}: what loop.json says now, when that changed since the last loop or lag line (watchloop.py).
   retried   {cards: [{card, issue, at, held}]}: the blocked cards `retry` gave back, the newest RETRIED_KEEP of
             retried.jsonl's last RETRIED_TAIL bytes (at: retriedAt, null when not recorded); held: true for one whose
             issue the control record holds: Hold gives a card back as retry does, and a held issue waits for its
@@ -78,6 +79,8 @@ import sys
 import tempfile
 import threading
 import time
+
+from .watchloop import LoopLines
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')  # the engine folder: pylib's parent
 SH = os.path.join(HERE, 'conveyor.sh')
@@ -384,6 +387,7 @@ class Stream:
         self.first_github = threading.Event()  # GitHub's first answer is in (or failed)
         self.loop_pid = None  # the pid of loop.json whose start time ps last confirmed
         self.loop = self.loop_runs(True)  # whether the loop's process ran when last looked
+        self.loops = LoopLines(state)  # the loopNow of the last loop or lag line
         self.snapped = time.monotonic()  # when the last snapshot began: REFRESH counts from it
         self.sent_at = self.kept_at()  # the snapshotAt of the snapshot the reader has (kept_lag)
         self.sent_hash = None  # the content of the last snapshot line sent (content): None, so the first always goes
@@ -441,6 +445,9 @@ class Stream:
             self.loop = runs
             if self.started:
                 self.ask('loop')
+        with self.emit:  # a loop line when what loop.json says changed since the last loop or lag line (watchloop.py)
+            if self.started and (now := self.loops.changed(self.loop)) is not None:
+                Out.send('loop', loopNow=now)
 
     def snapshots(self):
         while True:
@@ -459,15 +466,12 @@ class Stream:
                 # far the kept one is behind (lag). With no kept snapshot there is none to be behind: an error line.
                 # The failure it recorded goes with the line (snapshotFailed), as a later build can remove that
                 # record before the reader reads again; the next snapshot then goes whole (no same line), and its
-                # snap, with no snapshotFailed, replaces the reader's.
+                # snap, with no snapshotFailed, replaces the reader's. The kept counts are as old: loopNow goes with it.
                 lag, failed = self.kept_lag(), e.failed if isinstance(e, SnapshotTimeout) else None
                 if lag is not None:
-                    if failed is None:
-                        Out.send('snapshot', why=why, lag=lag)
-                    else:
-                        with self.emit:
-                            self.sent_hash = None
-                        Out.send('snapshot', why=why, lag=lag, snapshotFailed=failed)
+                    with self.emit:
+                        self.sent_hash = self.sent_hash if failed is None else None
+                        Out.send('snapshot', why=why, lag=lag, **({} if failed is None else {'snapshotFailed': failed}), **self.loops.lag(self.loop))
                     continue
                 run, snap = None, None
                 err = str(e)

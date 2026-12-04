@@ -685,7 +685,7 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     void ensureBegun($)
     const s = (await read($, state)) as State | null
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Progress } = $.ui.resolve(e)
     // The pane's own width, with no upper or lower limit: the terminal gives it as `bodyColumns` (a dock can be as
     // narrow as 24 columns); a surface that leaves that out gives the pane's size as `viewport`. 56 only when neither
     // is given: a width wider than the dock's wraps every row.
@@ -696,24 +696,31 @@ export const register: Register = (on, options) => {
     const flip = () => { void update($, details, v => !v).catch(() => undefined) }
     const now = await drawnAt($, s)
     const { top, rest } = paneParts(now, w, f, open)
-    const lines = (ls: Line[], k: string) => ls.map((l, i) => <Box key={`${k}${i}`} flexDirection="row">{l.length ? draw(Text, l, `${k}${i}`, Button, flip) : <Text> </Text>}</Box>)
+    const lines = (ls: Line[], k: string) => ls.map((l, i) => <Box key={`${k}${i}`} flexDirection="row">{l.length ? draw(Text, l, `${k}${i}`, Button, flip, Progress) : <Text> </Text>}</Box>)
     // The tabs, under the count band, only with a board: with no snapshot there is no count band and nothing to act on.
     const snap = now.snap
     const cur = snap ? await read($, tab) : 'board'
     const pick = (t: Tab) => { void update($, tab, () => t).catch(() => undefined) }
     const ctx = { main: main ?? '', fetch: () => fetchPath($, main ?? '') }
+    // The head and the tab row stay put; everything under them is one Box. On the terminal it scrolls (PgUp, PgDn, and
+    // each tab keeps its place); Desktop scrolls the whole pane, and its Box takes no overflowY.
+    const scroll = e.surface === 'terminal' ? { overflowY: 'scroll' as const } : {}
     return (
       <Box flexDirection="column">
         {lines(top, 't')}
         {snap ? tabsEl({ Box, Text, Button }, snap, cur, w, pick) : null}
-        {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctx, now.boardUrl ?? '') : lines(rest, 'p')}
+        <Box key="body" flexDirection="column" {...scroll}>
+          {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctx, now.boardUrl ?? '') : lines(rest, 'p')}
+        </Box>
       </Box>
     )
   }).catch(($, e, next) => next(e))
 }
 
 // Each styled run is its own Text, so one line carries several colours. A run with an address (k) is a Button: the
-// terminal draws its label as `[ label ]`, the run's own text.
-const draw = (Text: any, line: Line, key: string, Button?: any, press?: () => void) => line.map((x, i) => (x.k && Button
+// terminal draws its label as `[ label ]`, the run's own text. A run with Progress props (p) is a Progress: the
+// terminal draws a spinner or a bar, Desktop its running mark or a native bar; a surface with no Progress gets its text.
+export const draw = (Text: any, line: Line, key: string, Button?: any, press?: () => void, Progress?: any) => line.map((x, i) => (x.k && Button
   ? <Button key={x.k} label={x.t.replace(/^\[ | \]$/g, '')} hotkey="m" onPress={press} />
+  : x.p && Progress ? <Progress key={`${key}-${i}`} {...x.p} {...(x.c ? { color: x.c } : {})} />
   : <Text key={`${key}-${i}`} color={x.c} bold={x.b} dimColor={x.d} inverse={x.i}>{x.t}</Text>))

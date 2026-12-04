@@ -48,6 +48,6 @@
     }
   },
   "engines": {
-    "claude-code": ">=2.1.322"
+    "claude-code": ">=2.1.337"
   }
 }

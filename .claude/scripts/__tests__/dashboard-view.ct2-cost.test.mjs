@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Cost on Control Tower v2's page (v2.html), at Telemetry's Cost & Judge Replay: its first-review GO line, and a
-// refresh that leaves in place what did not change (issue 2012), in Cost and in Live Floor's On the Belt. Shared
-// setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
+// refresh that leaves in place what did not change (issue 2012), in Cost and in Live Floor's On the Belt; and the ~ of
+// an estimated cost wherever v2 shows one (#1585). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, deliver, tick, full, cases } from './dashboard-view.helpers.mjs';
-import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
+import { T0, iso, clone, deliver, next, tick, settle, full, fig, cases } from './dashboard-view.helpers.mjs';
+import { v2, shown, flat } from './dashboard-view.ct2-helpers.mjs';
 // v2's page at Telemetry's Cost & Judge Replay, the view that shows Cost.
 const COST = '?tab=overview&view=cost';
 
@@ -145,4 +145,103 @@ test('a changed draw of On the belt keeps the judge help line in the review row 
   assert.deepEqual(helpIn(seen, 'removedNodes').map((n) => n.textContent), [], 'a help line was taken off');
   assert.deepEqual(helpIn(seen, 'addedNodes').map((n) => n.textContent), [], 'a help line was added');
   assert.ok(line.isConnected && line.previousElementSibling.matches('.judged'), 'the judge help line stays under its line');
+});
+
+// A cost that holds a step priced as an estimate (#1585: its usage was read in part, or not at all) is shown with `~`
+// before the dollars wherever the page shows it, never as exact dollars.
+
+// Bug it catches: the head tiles, the machine head, Cost (its figures, card rows and Pick rows), Metrics (its tiles,
+// summary, model chart and its tooltip, comparison with the machine's row, card rows and "this run"), Landed (its cards
+// and total) and the Belt showed an estimated cost as exact dollars, a head tile whose cost became an estimate with
+// its dollars the same kept the exact figure, and "this run" took its mark from the issue's cost, not the run's own.
+test('v2 marks an estimated cost with ~ in the head tiles, the machine head, Cost, Metrics, Landed and the Belt', () => {
+  const w = v2({ query: COST });
+  deliver(w, full());
+  assert.deepEqual(['today', 'week', 'per'].map((k) => fig(w, k)), ['$4.25', '$14.00', '$1.00'], 'no estimate: exact dollars');
+  const data = full();
+  const c = data.panels.cost.data.cards;
+  Object.assign(c, { todayEstimate: 1, weekEstimate: 2, perLandedEstimate: 1 });
+  Object.assign(c.perCard[0], { todayEstimate: 1, weekEstimate: 1 });
+  c.picks = [{ repo: 'sample', group: 'small docs', model: 'claude-sonnet-5-5', effort: 'medium', cards: 3, landed: 2, usd: 10, firstTry: 1, reviews: 4, open: 1, estimate: 1 },
+    { repo: 'sample', group: 'small code', model: 'claude-sonnet-5-5', effort: 'medium', cards: 2, landed: 1, usd: 3, firstTry: 1, reviews: 1, open: 1, estimate: 0 }];
+  data.panels.machine.data.todayEstimate = 1;
+  data.panels.landed.data.cards[0].estimate = true;
+  data.panels.belt.data.cards[0].estimate = true;
+  const m = data.panels.metrics.data.cards[0];
+  m.metrics = clone(m.metrics);
+  m.metrics.estimate = true;
+  m.metrics.timeline[1].estimate = 'the tokens it counted, at its model\'s price';
+  // Its own run is exact although its issue's cost is an estimate; the other card's run is an estimate, its issue's not.
+  const run = { usd: 0.8, tokens: 400000, runSec: 600, buildSec: 200, reviewSec: 400, reviews: 1, fixes: 0, testRuns: 1 };
+  Object.assign(m.metrics, { runs: 2, runSec: 1860, thisRun: { ...run, estimate: false } });
+  const old = data.panels.metrics.data.cards[1];
+  old.metrics = { ...old.metrics, estimate: false, runs: 2, runSec: 1860, thisRun: { ...run, estimate: true } };
+  // The week's cost per landed card and its one model's are estimates; today's, the same figures, stay exact.
+  const rec = data.panels.metrics.data.records[0];
+  rec.week = clone(rec.week);
+  rec.week.perLanded.estimate = 1;
+  rec.week.perLanded.byModel['claude-sonnet-5-5'].estimate = 1;
+  // The machine's cost holds the estimated project's, so it is an estimate too; the other project's stays exact.
+  data.panels.metrics.data.compare = { projects: [{ repo: 'sample', landed: 7, leadSec: 7110, usd: 14, usdEstimate: 1 }, { repo: 'other', landed: 1, leadSec: 600, usd: 6, usdEstimate: 0 }],
+    machine: { landed: 8, leadSec: 7110, usd: 20, usdEstimate: 1 } };
+  next(w, data);
+  assert.deepEqual(['today', 'week', 'per'].map((k) => fig(w, k)), ['~$4.25', '~$14.00', '~$1.00'], 'the same dollars, now an estimate: each tile has ~');
+  const cost = shown(w, 'cost');
+  assert.deepEqual(['today', 'week', 'per'].map((k) => cost.querySelector(`[data-figure="${k}"] .num`).textContent), ['~$4.25', '~$14.00', '~$1.00'], 'Cost\'s three figures');
+  // A row's Today and 7 days cells.
+  const row = (n) => Array.from(Array.from(cost.querySelectorAll('table.per-card tr.row')).find((tr) => tr.querySelector('.issue').textContent === `#${n}`).cells, flat).slice(3);
+  assert.deepEqual(row(63), ['~$1.25', '~$1.25'], 'a card row with an estimated step');
+  assert.deepEqual(row(7), ['$2.50', '$2.50'], 'a card row with none stays exact');
+  const pick = (g) => cost.querySelector(`table.picks tr[data-group="${g}"]`).cells[4].textContent;
+  assert.deepEqual([pick('small docs'), pick('small code')], ['~$5.00', '$3.00'], 'a Pick row with an estimated step, and one with none');
+  assert.equal(w.document.querySelector('#machine-head .machine-cost strong').textContent, '~$4.25', 'the machine head\'s cost today');
+  const landed = shown(w, 'landed');
+  assert.match(flat(landed), /landed .*~\$2\.50/, 'a Landed card with an estimated step');
+  assert.match(flat(landed.querySelector('.foot')), /^2 cards, ~\$3\.00 at list prices$/, 'the Landed total, one of its cards estimated');
+  assert.match(flat(shown(w, 'belt')), /~\$1\.25/, 'a Belt card with an estimated step');
+  const mp = shown(w, 'metrics');
+  assert.equal(mp.querySelector('[data-tile="cost"] .num').textContent, '~$4.50', 'Metrics\' cost per landed card tile');
+  const sum = (label) => Array.from(mp.querySelectorAll('table.metrics-table:not(.metrics-compare) tbody tr')).find((tr) => tr.firstChild.textContent === label);
+  assert.deepEqual(Array.from(sum('Per landed card').cells, (td) => td.textContent).slice(1).map((v) => v.split(',')[0]), ['$4.50', '~$4.50'], 'the summary: today exact, the 7 days an estimate');
+  assert.match(sum('Per landed card, by model').cells[2].textContent, /~\$3\.00, /, 'the summary\'s model figure for the 7 days');
+  const chart = mp.querySelector('[data-chart="models"]');
+  assert.equal(chart.querySelector('.tick.value').textContent, '~$3.00', 'the model chart\'s bar');
+  assert.match(chart.querySelector('svg').getAttribute('aria-label'), /~\$3\.00/, 'the model chart\'s words for a screen reader');
+  assert.match(chart.querySelector('.bar title').textContent, /: ~\$3\.00 a landed card/, 'the model chart\'s tooltip');
+  assert.deepEqual(Array.from(mp.querySelectorAll('.metrics-compare tbody tr'), (tr) => tr.children[4].textContent), ['~$14.00', '$6.00', '~$20.00'],
+    'the comparison: the estimated project, the exact one, the machine over both');
+  const metrics = flat(mp);
+  const card = (title) => flat(Array.from(mp.querySelectorAll('table.recent-cards tr.row')).find((tr) => tr.textContent.includes(title)));
+  assert.match(card('Old record'), /this run: ~\$0\.80, /, 'an estimated "this run" of a card whose issue cost is exact');
+  assert.match(card('Landed one'), /this run: \$0\.80, /, 'an exact "this run" of a card whose issue cost is an estimate');
+  assert.match(metrics, /Landed one.*~\$6\.00/, 'a Metrics card with an estimated step');
+  assert.match(metrics, /review: changes asked.*~\$1\.00 \(an estimate: the tokens it counted, at its model's price\)/, 'the estimated step itself, and how it was made');
+  assert.match(metrics, /build.*\$2\.00/, 'the exact step');
+  assert.doesNotMatch(metrics, /~\$2\.00/, 'the exact step has no ~');
+});
+
+// Bug it catches: a project's cost today showed an estimated cost as exact dollars.
+test('Telemetry\'s Projects & Foremen marks an estimated project\'s cost today with ~', () => {
+  const w = v2();
+  const data = full();
+  data.panels.machine.data.projects[0].todayEstimate = 1;
+  deliver(w, data);
+  assert.match(flat(shown(w, 'machine')), /~\$4\.25 today/, 'a project\'s cost today');
+});
+
+// Bug it catches: a Belt 3D card's details showed an estimated cost so far as exact dollars. jsdom runs no WebGL: a
+// stand-in scene takes the panel's pick, as dashboard-view.belt3d.test.mjs does with its fuller one. It is set after
+// v2's own canvas stand-in (getContext null), so the panel finds WebGL.
+test('3D View marks an estimated cost so far with ~ in a card\'s details', async () => {
+  const w = v2({ tab: 'belt3d', extra: `HTMLCanvasElement.prototype.getContext = function (k) { return /webgl/.test(k) ? {} : null; };
+    window.DASH_BELT3D_SCENE = { createScene(o) { window.scene3d = { o, frame() { return true; }, resize() {} }; return window.scene3d; } };` });
+  const data = full();
+  data.panels.belt3d.data.belt.find((c) => c.card === 'c7-9').estimate = true;
+  deliver(w, data);
+  await settle();
+  const box = w.document.querySelector('#panel-belt3d .b3-detail');
+  w.scene3d.o.pick('sample:c7-9');
+  assert.match(box.textContent, /Cost so far ~\$0\.50 · /, 'an estimated card');
+  w.scene3d.o.pick('sample:c3-63');
+  assert.match(box.textContent, /Cost so far \$1\.25 · /, 'a card with none stays exact');
 });
