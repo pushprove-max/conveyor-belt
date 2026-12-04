@@ -4,11 +4,13 @@
 // as the tab bar, and the Telemetry badge counts Health's failing checks (parts/ct-shell.js). Metrics & Projections,
 // Cost & Judge Replay and Projects & Foremen each show their panel open (panels/metrics.js, cost.js, machine.js), and
 // the machine line names the all-projects daily dollar limit and its pause. Then Health Status's Flaky tests and Lint
-// check rows. Performance's own view is dashboard-view.ct2-telemetry-2.test.mjs's. The rule of which tab a
+// check rows, the Snapshot row, the Next steps of Dependency cycles, Usage limit, Weekly spend and Stuck cards, and Work
+// now. Performance's own view is dashboard-view.ct2-telemetry-2.test.mjs's, Machine Tuning's is
+// dashboard-view.ct2-telemetry-3.test.mjs's. The rule of which tab a
 // view shows is tested with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup: dashboard-view.helpers.mjs
 // and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { deliver, full, panel, settle, later, cases, EMPTY, CARD_METRICS, iso, pending, tick, cssRule, tile, next, act, fail, clone, openEvery, TA } from './dashboard-view.helpers.mjs';
+import { deliver, full, panel, settle, later, cases, EMPTY, CARD_METRICS, T0, iso, pending, tick, cssRule, tile, next, act, fail, clone, openEvery, TA } from './dashboard-view.helpers.mjs';
 import { v2, $, live, snap, dayLimited, flat } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -609,4 +611,145 @@ test('v2 Health: the cards that landed with a skipped lint command are counted o
   assert.equal(row.nextElementSibling.querySelector(':scope > .chip').textContent, '2 unchecked');
   assert.match(row.nextElementSibling.textContent, /2 cards landed with a lint command skipped for a missing tool/);
   assert.equal(at(0), null, 'no card landed unchecked: no row');
+});
+
+const SNAPSHOT = 'Snapshot (state record of Conveyor)';
+const snapRow = (w) => el(w).querySelector(`dt[data-check="${SNAPSHOT}"]`);
+
+// Bug it catches (#2609): every snapshot build failed for an hour, and the Board showed the last good snapshot, which
+// said the belt was paused, with no reason. While the failure stands, the row says when the last snapshot was made
+// and the error, as `foreman status` says it; once a build is kept again, the failure is gone and so is the row.
+test('v2 Health: a snapshot that cannot be made says since when and its error, and the row goes once one is made', () => {
+  const data = full(), r = data.panels.health.data.records[0];
+  r.snapshotAt = new Date().toISOString();
+  r.snapshotFailed = { since: '2026-12-02T18:47:00Z', error: 'conveyor/lib/snapshot.sh: line 1348: /usr/bin/jq: Argument list too long' };
+  const w = page('health', data);
+  const dt = snapRow(w);
+  assert.ok(dt, 'no Snapshot row while snapshotFailed is set');
+  const said = dt.nextElementSibling.textContent;
+  assert.match(said, /^Failing/, said);
+  assert.ok(said.includes('the snapshot could not be made since 2026-12-02T18:47:00Z: conveyor/lib/snapshot.sh: line 1348: /usr/bin/jq: Argument list too long'), said);
+  // The same page that shows the row gets the next data: a refresh must remove the row it drew.
+  const fine = full();
+  fine.panels.health.data.records[0].snapshotAt = new Date().toISOString();
+  fine.panels.health.data.records[0].snapshotFailed = null;
+  next(w, fine);
+  assert.equal(snapRow(w), null, 'the Snapshot row stays after data with snapshotFailed null and a new snapshot');
+});
+
+// Bug it catches: the live feed reads an unchanged project only every snapshotEvery seconds (300 with an empty belt),
+// and each read dates the kept snapshot again (a same line). Health marked it Old a minute after each read, so a
+// current snapshot showed as Old for most of the time between two reads. It stays quiet until its next read is late
+// (snapshotEvery plus 30 s), and then shows Old on a tick with no new data.
+test('v2 Health: a snapshot read again every 300 s shows Old only once its next read is late', () => {
+  const data = full(), r = data.panels.health.data.records[0];
+  r.snapshotAt = iso(T0 - 30000);
+  r.snapshotEvery = 300;
+  const w = page('health', data);
+  tick(w, 270000);
+  assert.equal(snapRow(w), null, 'a Snapshot row 300 s after a read with snapshotEvery 300: its next read is not late');
+  tick(w, 31000);
+  assert.ok(snapRow(w), 'no Snapshot row 331 s after a read with snapshotEvery 300: its next read is late');
+  assert.match(snapRow(w).nextElementSibling.textContent, /^Old.*made.*5 min.*ago/);
+});
+
+// Bug it catches: a snapshotEvery the page does not understand (here a string, not a number of seconds) put off the
+// Old row for ever, or by its text. It keeps the one minute that a feed with no snapshotEvery has.
+test('v2 Health: a snapshotEvery that is not a number keeps the one minute before Old', () => {
+  const data = full(), r = data.panels.health.data.records[0];
+  r.snapshotAt = iso(T0 - 90000);
+  r.snapshotEvery = '300';
+  assert.ok(snapRow(page('health', data)), 'no Snapshot row for a snapshot 90 s old with snapshotEvery "300"');
+});
+
+// A Health row gets a /control button in its Next step only when its data fixes the whole effect of the action
+// (parts/health-steps.js): Dependency cycles, Usage limit and Weekly spend keep their steps as text.
+const checkNext = (w, label) => el(w).querySelector(`dt[data-check="${label}"]`).nextElementSibling.querySelector('.check-next');
+
+// Bug this guards: a Dependency cycles button sent `depends 60 remove 100101` for the cycle [60, 100101], though #60's
+// line names #50 and only #50's follow-up #100101 waits on #60: the host refused and the cycle stayed. A cycle is a set
+// of issues that reach each other through follow-ups too, so no cycle names the line to change: none gets a button,
+// a cycle of two, of one (an issue that waits on itself) or of three alike.
+test('v2 Health: a dependency cycle has no button that names a Depends on: line, and the row says to change it on GitHub', () => {
+  const d = full();
+  d.panels.health.data.records[0].cycles = [[60, 100101], [6], [50, 51, 52]];
+  const nx = checkNext(page('health', d), 'Dependency cycles');
+  assert.equal(nx.querySelector('button'), null);
+  assert.match(nx.textContent, /take one issue off another's Depends on: line on GitHub\.$/);
+});
+
+// Bug this guards: Usage limit and Weekly spend had a button that sent `cap <the cap read, less one> keep`. `cap` takes
+// a new cap, not "one lower", so with Health showing a cap of 4 and the Rules tab in another window setting it to 2, a
+// click sent `cap 3 keep` and raised it. Both rows keep the step as text, a cap above 1 read or not.
+test('v2 Health: Usage limit nearly used up and Weekly spend over pace send the owner to the Rules tab, with no cap button', () => {
+  const d = full(), hd = d.panels.health.data;
+  hd.limit = { usedPct: null, billing: 'api', reading: 'missing', api: { limitUsd: 1000, spentUsd: 600, goalUsd: 430, underUsd: -170, paceSec: 1, timeLeftSec: 259200, complete: true } };
+  hd.limits[0].pct = 95;
+  hd.records[0].builderCap = 4;
+  hd.records[0].steered = true;
+  const w = page('health', d);
+  for (const label of ['Usage limit', 'Weekly spend']) {
+    const nx = checkNext(w, label);
+    assert.equal(nx.querySelector('button'), null, `${label} has no button`);
+    assert.match(nx.textContent, /lower cards at once on the Rules tab to slow it\.$/, `${label} says where to lower the cap`);
+  }
+});
+
+// Bug it guards (issue 1430): health lists a card at once when its engine (or its own process) is stopped by a signal,
+// but the Stuck cards row said Conveyor stops the session and retries it by itself; nothing retries a stopped process,
+// it needs a SIGCONT. Also: the command named the engine's pid alone, and left the stopped wrapper under it
+// (engineStopped.pids, 4322) holding the card.
+test('v2 Health: a card stuck because its engine is stopped by a signal says so and names the SIGCONT, not a retry', () => {
+  const data = full();
+  data.panels.health.data.records[0].engineStopped = { pid: 4321, since: '2026-11-09T16:55:00Z', pids: [4321, 4322, 4400] };
+  data.panels.health.data.records[0].stuck = [
+    { card: 'c1-12', issue: 12, step: 'build', since: '2026-11-09T16:50:00Z', stopped: { pid: 4321, of: 'engine', since: '2026-11-09T16:55:00Z', own: { pid: 4400, since: '2026-11-09T16:55:00Z', pids: [4400, 4401] } } },
+    { card: 'c2-13', issue: 13, step: 'review', since: '2026-11-09T16:40:00Z' }];
+  const said = checkNext(page('health', data), 'Stuck cards').textContent;
+  assert.match(said, /#12: Conveyor's engine is stopped by a signal, and nothing retries it\. Send it SIGCONT: kill -CONT 4321 4322 4400 4401\./, said);
+  assert.match(said, /tries it again by itself/, 'the card stuck for another reason keeps the retry sentence');
+});
+
+// Health Status's Work now (#197): what keeps the Conveyor host busy now, read from the page server (GET work) when
+// the owner opens it.
+const WORK = { host: 'devbox', groups: [
+  { card: 'c20261117T000001-sample-5', issue: 5, project: 'sample', step: 'test', closed: false, cpu: 90, stop: null, processes: [{ pid: 300, cpu: 90, command: 'node --test a.test.js' }] },
+  { card: 'c20261117T000002-sample-6', issue: 6, project: 'sample', step: null, closed: true, cpu: 80, stop: 'kill 400 401', processes: [{ pid: 400, cpu: 80, command: 'node leftover.js' }] }],
+  other: [{ pid: 500, cpu: 60, command: 'firefox' }, { pid: 501, cpu: 20, command: 'node stray.js' }] };
+const workNow = (w) => el(w).querySelector('details.work-now');
+
+// Bugs: the Board could not show what slows the machine; the view read the host with every draw of the live feed; a
+// leftover of a closed card was not told from a live card's work, nor given the command that stops it; work no card
+// owns was left out; the view closed, or lost what it read, when the live feed drew the panel again.
+test('v2 Health: Work now reads the host when opened, lists busy work by card and step, marks a closed card\'s leftovers with their stop command, and the work no card owns', async () => {
+  const w = page('health');
+  w.workReply = { ok: true, status: 200, json: () => Promise.resolve(WORK) };
+  assert.ok(workNow(w) && !workNow(w).open, 'Work now is there, closed');
+  assert.equal(w.workAsks || 0, 0, 'nothing is read before the owner opens it');
+  workNow(w).open = true;
+  workNow(w).dispatchEvent(new w.Event('toggle'));
+  await settled();
+  assert.equal(w.workAsks, 1, 'opening it reads the host once');
+  assert.deepEqual(Array.from(workNow(w).querySelectorAll('.work-head'), (p) => p.textContent),
+    ['Card #5 (sample), test step: 90% of a core', 'Card #6 (sample), closed: left over: 80% of a core', 'No card owns']);
+  const left = workNow(w).querySelector('.work-left');
+  assert.equal(left.querySelector('.work-stop code').textContent, 'kill 400 401', 'the leftovers name the command that stops them');
+  assert.deepEqual(Array.from(workNow(w).querySelectorAll('.work-other li'), (li) => li.textContent),
+    ['60% of a core  500  firefox', '20% of a core  501  node stray.js']);
+  const moved = full();
+  moved.panels.health.data.host.error = 'ssh: connection timed out';
+  const before = el(w).dataset.renders;
+  next(w, moved); // the live feed draws the panel again
+  assert.notEqual(el(w).dataset.renders, before, 'the panel was drawn again');
+  assert.ok(workNow(w).open && workNow(w).querySelectorAll('.work-group').length === 3, 'a redraw keeps it open with what it read');
+  assert.equal(w.workAsks, 1, 'a redraw does not read the host again');
+  workNow(w).querySelector('button').click();
+  await settled();
+  assert.equal(w.workAsks, 2, 'Read again reads the host again');
+  w.workReply = { ok: false, status: 502, text: () => Promise.resolve('dashboard: devbox gave no work reading') };
+  workNow(w).querySelector('button').click();
+  await settled();
+  assert.equal(workNow(w).querySelector('.work-state').textContent, 'The Board could not read the work now: dashboard: devbox gave no work reading',
+    'a failed reading says so, and shows no machine as idle');
+  assert.equal(workNow(w).querySelectorAll('.work-group').length, 0);
 });
