@@ -281,7 +281,7 @@ t_privswebench() {
   local c=$SRC/privacy/check.sh d=$T/$CASE k; mkdir -p "$d"; k="sk-$(printf 'a%.0s' $(seq 24))"
   printf '%s\n' "act(bp(w), 'task-django__django-15347')" 'astropy__astropy-12907' "$k" "KEY=$k" "\"$k\"" > "$d/f"
   [ "$("$c" "$d/f")" = "$(printf '%s\n' "$d/f:3: token" "$d/f:4: token" "$d/f:5: token")" ] || fail "task IDs and keys: $("$c" "$d/f")"
-  "$c" "$SRC/../.claude/scripts/__tests__/dashboard-view.bench-pages.test.mjs" || fail "the Benchmarks tab test is a hit"
+  "$c" "$SRC/../.claude/scripts/__tests__/dashboard-view.ct2-bench-4.test.mjs" || fail "the Benchmarks tab test is a hit"
 }
 
 # Bug: the release was refused on docs that name git${AT}github.com, a git SSH address, not a person's email. A git SSH

@@ -1142,7 +1142,7 @@ export const TA = (() => {
     reply: (text) => ({ ok: true, status: 200, text: () => Promise.resolve(text) }) };
 })();
 
-// The Benchmarks tab (#1177; dashboard-view.bench, bench-pages and bench-runs): what GET bench gives, in three sets.
+// The Benchmarks tab (#1177; dashboard-view.bench and the dashboard-view.ct2-bench files): what GET bench gives, in three sets.
 // BH.study(): the mockup's Sample view, a 50-task study of 7 arms in one run (STUDY), resolving 37, 35, 31, 30, 29, 25
 // and 22 of the 50 (task i resolved by an arm when i is under its count), with each result's grade, measures and a
 // Conveyor arm's steps; the Conveyor arm's older versions v1.4.0 to v1.8.0 each in a run of its own (v1.8.0 resolves
