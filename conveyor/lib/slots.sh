@@ -106,7 +106,7 @@ slot_pool() {
   case $fd in ''|*[!0-9]*) return 0 ;; esac
   # Only slots 1 to SLOT_N: a numbered file of the folder beyond them (a slot of a larger pool, since cut) is no slot.
   for ((f = 1; f <= SLOT_N; f++)); do
-    if [ "/dev/fd/$fd" -ef "$SLOT_DIR/$f" ] && flock -n "$fd" 2>/dev/null; then SLOT_HOME=$fd; SLOT_HOME_K=$f; break; fi
+    if p_fdis "$fd" "$SLOT_DIR/$f" && flock -n "$fd" 2>/dev/null; then SLOT_HOME=$fd; SLOT_HOME_K=$f; break; fi
   done
 }
 
@@ -331,7 +331,7 @@ slot_whole() {
   local d=$SLOT_DIR/whole l n t s on first early held later yield gave='' gk='' waited='' at=$SECONDS fd=${CONVEYOR_TEST_WHOLE:-}
   mkdir -p "$d" || { echo "conveyor: the whole-suite turns folder $d cannot be made: no whole-suite run can take a turn" >&2; return 1; }
   case $fd in ''|*[!0-9]*) ;; *)
-    for t in "$d"/[0-9]*; do [ "/dev/fd/$fd" -ef "$t" ] && flock -n "$fd" 2>/dev/null && return 0; done ;;
+    for t in "$d"/[0-9]*; do p_fdis "$fd" "$t" && flock -n "$fd" 2>/dev/null && return 0; done ;;
   esac
   # A run in a card's session with no slot yet waits for a permit of its session's (slot_session) before it asks for
   # a turn: a ticket left empty while it waits for a permit would make every run that asked after it, the check on

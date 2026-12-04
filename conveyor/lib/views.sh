@@ -102,7 +102,7 @@ putback() {
 # at each read): its line's cksum then goes in $QUARANTINE.said, under that file's lock; to /dev/null, not. To fd SNAPSAY (snapkeep) when set.
 qsay() { # <split>
   local w e m k said f=/dev/null
-  [[ $'\n'$1 != *$'\n'moved$'\t'* ]] || [ "/dev/fd/${SNAPSAY:-2}" -ef /dev/null ] || ! { : >> "$QUARANTINE.said"; } 2> /dev/null || f=$QUARANTINE.said
+  [[ $'\n'$1 != *$'\n'moved$'\t'* ]] || p_fdis "${SNAPSAY:-2}" /dev/null || ! { : >> "$QUARANTINE.said"; } 2> /dev/null || f=$QUARANTINE.said
   { [ "$f" = /dev/null ] || { flock 7 && said=$(cat -- "$f"); } || f=/dev/null
     while IFS=$'\t' read -r w e m; do
       [ "$w" != moved ] || [ "$f" = /dev/null ] || { k=$(printf '%s\n' "$e" | cksum) && [[ $'\n'$said$'\n' != *$'\n'$k$'\n'* ]] || continue; printf '%s\n' "$k" >&7; said+=$'\n'$k; }
