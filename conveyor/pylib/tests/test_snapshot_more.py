@@ -313,6 +313,34 @@ def inputs(cards, waits):
             "ww": 10, "ts": None, "cr": {}, "soff": [], "acts": {}, "allp": {}, "shots": {}, "onm": []}
 
 
+class PushTail(unittest.TestCase):
+    def test_pushing_gives_the_logs_last_lines(self):
+        # Bug it catches: the push in progress gave only its log's newest line (or last "N/M passed"), so the Board
+        # showed one line of a pre-push hook that wrote many. The log has colour codes, a carriage return, blank lines,
+        # a line over 300 characters and 25 more lines: tail is its last 20 lines that are not blank, each cut at 300;
+        # a log that is empty, or a record that names none, gives an empty tail.
+        with tempfile.TemporaryDirectory() as d:
+            rec, log = os.path.join(d, "pushing"), os.path.join(d, "push.log")
+            f = mock.Mock()
+            f.path.side_effect = lambda k: rec if k == "PUSHING" else None
+            lines = [f"line {i}" for i in range(25)]
+            with open(log, "w", encoding="utf-8") as w:
+                w.write("\x1b[32mstart\x1b[0m\r" + "x" * 400 + "\n\n   \n" + "\n".join(lines) + "\n\n")
+            for name, body, want in [("a log of many lines", log, lines[-20:]), ("an empty log", None, []), ("no log", "", [])]:
+                if body is None:
+                    log2 = os.path.join(d, "empty.log")
+                    open(log2, "w", encoding="utf-8").close()
+                    body = log2
+                with open(rec, "w", encoding="utf-8") as w:
+                    w.write(json.dumps({"pid": os.getpid(), "since": "2026-01-01T00:00:00Z", "sha": "a" * 40, "log": body or None}) + "\n")
+                self.assertEqual(healthin.pushing(f, 1767225660)["tail"], want, name)
+            with open(log, "w", encoding="utf-8") as w:
+                w.write("\x1b[32mstart\x1b[0m\r" + "x" * 400 + "\n\n1/3 passed\n")
+            with open(rec, "w", encoding="utf-8") as w:
+                w.write(json.dumps({"pid": os.getpid(), "since": "2026-01-01T00:00:00Z", "log": log}) + "\n")
+            self.assertEqual(healthin.pushing(f, 1767225660)["tail"], ["start", "x" * 300, "1/3 passed"], "a short log, colour codes off, a long line cut")
+
+
 class Record(unittest.TestCase):
     def setUp(self):
         # Today and a card's day are the local day (the snapshot's TZ): the fixtures' times are UTC.

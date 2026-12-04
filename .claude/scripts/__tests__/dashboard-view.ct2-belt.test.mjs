@@ -420,6 +420,120 @@ test('Push & Checks: a running push shows its stage, PID, time, cards, log and c
   assert.deepEqual([act(pushP(w), 'push-landed').disabled, act(pushP(w), 'push-now').disabled], [false, false], 'a stale push holds nothing: both buttons work');
 });
 
+// Bug it catches (F1's proof): a running push whose pre-push hook wrote several lines showed only the snapshot's newest
+// line and the log's path, so the other lines could not be read in the panel; a tail item that is not text is left out,
+// and the newest line is not drawn twice when the log's lines hold it.
+test('Push & Checks: a running push shows each of the last lines of its log', () => {
+  const w = pushPage({ pushing: { ...PUSHING, tail: ['lint ok', 'a.test ok', 7, '3/9 passed'] } });
+  const st = ctl(w, 'landed').querySelector('.board-push-state');
+  assert.deepEqual(Array.from(st.querySelectorAll('.term-box .term-body > .t-line .t-txt'), (x) => x.textContent), ['lint ok', 'a.test ok', '3/9 passed']);
+  assert.equal(st.querySelector('.board-push-line'), null, 'the newest line is in the log box once');
+  assert.ok(flat(st).includes('Log: logs/push-1.log'), 'the log path still shows');
+});
+
+// Bug it catches (F2's proof): with every project shown and two projects with landed cards not pushed, Push & Checks
+// drew the controls of the project steered alone; or a click in the other project's controls went to the project
+// steered, or armed its button; an ok Merge of its pull request left its Merge to click again (send's done is the
+// project steered's alone). Once widgetshop has nothing to push or check, only sample's controls show.
+test('Push & Checks: with every project shown, each project with landed cards has its own controls, and they act on it', async () => {
+  const two = (un, pr = null) => {
+    const d = pushData({ pushing: null }), b = d.panels.board.data;
+    const ws = { ...clone(b), repo: 'widgetshop', unpushed: un, fullTest: { command: true, why: null, running: null, last: null }, landingPr: pr, pushLast: null };
+    delete ws.others;
+    Object.assign(b, { repos: ['sample', 'widgetshop'], others: { widgetshop: ws } });
+    return d;
+  };
+  const w = v2({ query: '?tab=overview&view=push' });
+  deliver(w, two([{ card: 'c2-9', issue: 9, since: iso(T0 - 60000) }]));
+  const secs = () => Array.from(pushP(w).querySelectorAll('.board-pushes > .board-push'));
+  assert.deepEqual(secs().map((s) => [s.dataset.repo, s.querySelector('.project-tag').textContent, s.querySelector('[data-push="landed"] .board-value').textContent]),
+    [['sample', 'sample', '1 landed, not pushed'], ['widgetshop', 'widgetshop', '1 landed, not pushed']]);
+  act(secs()[1], 'push-now').click();
+  assert.equal(act(secs()[0], 'push-now').getAttribute('aria-pressed'), 'false', 'a first click in widgetshop\'s controls does not arm sample\'s');
+  act(secs()[1], 'push-now').click();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'push-now', args: [], repo: 'widgetshop' }]);
+  await settled();
+  next(w, two([{ card: 'c2-9', issue: 9, since: iso(T0 - 60000) }], { number: 12, url: 'https://example.com/pr/12', cards: 1 }));
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('merged pull request #12'), headers: { get: () => null } };
+  act(secs()[1], 'merge-pr').click();
+  act(secs()[1], 'merge-pr').click();
+  await settled();
+  assert.deepEqual(w.posts.splice(0).map((p) => [p.body.action, p.body.repo]), [['merge-pr', 'widgetshop']]);
+  assert.equal(act(secs()[1], 'merge-pr'), null, 'an ok Merge of widgetshop\'s pull request takes its Merge off');
+  next(w, two([]));
+  assert.deepEqual(secs().map((s) => s.dataset.repo), ['sample'], 'a project with nothing to push or check has no controls while another has');
+});
+
+// sample (with landed cards unless un is []) and widgetshop (1 landed card) on the host; others: widgetshop's record
+// in the part (false: a live feed's snapshot, which holds the steered project's alone); over: more of sample's record.
+function twoPush(un, others = true, over = {}) {
+  const d = pushData({ pushing: null, unpushed: un, fullTest: { command: true, why: null, running: null, last: null }, landingPr: null, checkRuns: [], ...over }), b = d.panels.board.data;
+  const ws = { ...clone(b), repo: 'widgetshop', unpushed: [{ card: 'c2-9', issue: 9, since: iso(T0 - 60000) }] };
+  delete ws.others;
+  Object.assign(b, { repos: ['sample', 'widgetshop'], others: others ? { widgetshop: ws } : {} });
+  d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  return d;
+}
+
+// Bugs it catches: a button kept by the in-place redraw sent to the project of its first draw, so after steering
+// widgetshop, Push now, Run full test suite, Push anyway or Merge under sample's name acted on widgetshop; and the
+// only project with something to push, under another project steered, showed its controls with no name, so they
+// read as the steered project's.
+test('Push & Checks: after steering, each button acts on its own section\'s project, and a lone section of another project is named', async () => {
+  const w = v2({ query: '?tab=overview&view=push' }), secs = () => Array.from(pushP(w).querySelectorAll('.board-pushes > .board-push'));
+  const red = { command: true, why: null, running: null, last: { time: iso(T0 - 60000), id: '0123456789ab', kind: 'run', sha: SHA, state: 'failed', cases: VERDICTS } };
+  deliver(w, twoPush([{ card: 'c1-7', issue: 7, since: iso(T0 - 600000) }], true, { fullTest: red, landingPr: { number: 12, url: 'https://example.com/pr/12', cards: 1 } }));
+  const steer = (r) => $(w, `#steer [data-project="${r}"]`).click();
+  steer('widgetshop');
+  await settled();
+  assert.deepEqual(secs().map((s) => s.dataset.repo), ['sample', 'widgetshop']);
+  for (const a of ['push-now', 'full-test', 'push-anyway', 'merge-pr']) {
+    act(secs()[0], a).click();
+    act(secs()[0], a).click();
+    await settled();
+  }
+  assert.deepEqual(w.posts.splice(0).map((p) => [p.body.action, p.body.args[0], p.body.repo]),
+    [['push-now', undefined, 'sample'], ['full-test', undefined, 'sample'], ['full-test', 'anyway', 'sample'], ['merge-pr', '12', 'sample']]);
+  steer('sample');
+  next(w, twoPush([]));
+  await settled();
+  assert.deepEqual(secs().map((s) => [s.dataset.repo, s.querySelector('.project-tag')?.textContent]), [['widgetshop', 'widgetshop']]);
+});
+
+// Bug it catches: on a live feed, On the Belt drew Push & Checks while it was hidden (no ask for a project it lacks);
+// a click on Push & Checks showed that drawing with no new draw, so it never asked for widgetshop's record.
+test('Push & Checks: shown from On the Belt on a live feed, it asks at once for a project it lacks', async () => {
+  const cut = twoPush([{ card: 'c1-7', issue: 7, since: iso(T0 - 600000) }], false);
+  cut.revs = Object.fromEntries(Object.keys(cut.panels).map((k) => [k, 1])); cut.revsRun = 'run-1';
+  const w = live({ query: '?tab=overview&view=active' }, cut), asked = () => (w.partAsks || []).filter((u) => u === 'part?repo=widgetshop&tab=overview').length;
+  w.partBody = () => null;
+  w.partError = 'the build machine did not answer';
+  await settled();
+  assert.equal(asked(), 0, 'hidden, it asks for nothing');
+  $(w, '#subribbon [data-sub="push"]').click();
+  await settled();
+  assert.equal(asked(), 1);
+  assert.match(pushP(w).textContent, /did not send the push controls of widgetshop/);
+});
+
+// Bug it catches: on a live feed with widgetshop steered and its Board data not come, showing Push & Checks drew the
+// Board's last record (sample's) over the panel's load error, so Push now under Show widgetshop pushed sample.
+test('Push & Checks: shown while the steered project\'s data did not come, it keeps the error and offers no button', async () => {
+  const cut = twoPush([{ card: 'c1-7', issue: 7, since: iso(T0 - 600000) }], false);
+  cut.revs = Object.fromEntries(Object.keys(cut.panels).map((k) => [k, 1])); cut.revsRun = 'run-1';
+  const w = live({ query: '?tab=overview&view=active' }, cut);
+  w.partBody = () => null;
+  w.partError = 'the build machine did not answer';
+  await settled();
+  $(w, '#steer [data-project="widgetshop"]').click();
+  await settled();
+  const was = pushP(w).dataset.state;
+  $(w, '#subribbon [data-sub="push"]').click();
+  await settled();
+  assert.equal(pushP(w).querySelector('.board-push'), null, 'no project\'s push controls');
+  assert.deepEqual([was, pushP(w).dataset.state], ['error', 'error']);
+});
+
 // Bugs it catches: a suite case verdict drawn as "not judged" (or the flaky one without its one rerun), a red run with
 // no reuse scope or yield wait, an error run over 24 hours old still shown with its chip, Push anyway that pushes on
 // one click or does not name the failed cases, and a check run that lists every lane at once in place of 5 at a time.

@@ -1632,7 +1632,12 @@ yet stays in the count "N landed, not pushed". When its GitHub issue is still op
 queued issues shows that issue as **Landed, not pushed**. With the rule On, a landed card stays
 on the belt as "pushing" until Conveyor pushes it.
 
-**Push landed** and **Run full test suite** are in Push and tests, on the Overview tab, which shows "N landed, not pushed". Push landed runs
+**Push landed** and **Run full test suite** are in Push and tests, on the Overview tab, which shows "N landed, not pushed".
+On the Control Tower v2 page, with every project shown, **Push & Checks** shows these controls for each
+project that has something to push or check: landed cards not pushed, a push under way, a full test run under way or
+red, an open Landing PR, or a check run. Each project's name is above its controls, and each button acts on that
+project. When no project has something to push or check, each project shows its controls. While the Board asks the
+build machine for another project's data, a line says so. Push landed runs
 the project's full test suite, the `test.full` of the pack (the project's settings, `.conveyor/project.json`), on main.
 Setup sets `test.full` to your test command in a new pack. Green, it pushes the landed commits that the run tested. Red,
 it runs each failed case again one time, at once, and judges it. Only an engine case or a case of a node test file runs by itself: a Python
@@ -1675,8 +1680,10 @@ the suite is green, or when each failed case passes its rerun.
 Under the buttons, the Board shows the push. While it runs: the commit, what runs ("Tests before the push running",
 "Getting the push ready (worktree, dependencies, test slot)", "Pre-push hook running", "Push running with no pre-push
 hook", "git push ended, finishing the push", or "Pushed, waiting for GitHub") and since when, its process, the time it
-has run and the newest line of the pre-push hook's output. Below that are the cards in the push and when the push
-started, with the time since then, also for a hook that writes nothing. A push whose process is gone and that did not end shows as
+has run. Below that are the cards in the push and when the push
+started, with the time since then, also for a hook that writes nothing. Then the **Push log** box shows the last 20
+lines of the push's log that are not blank, so you can read each line the pre-push hook writes. When the newest
+"N/M passed" line of a test run is older than those lines, it shows above the box. A push whose process is gone and that did not end shows as
 stale, with the path of its log. After the push: passed, or failed with the failed test and the path of its log, or
 "started no push" and why. "Main is still N commits ahead of the remote" shows when it is, also while a push runs. Each push has its own log in
 the state folder ([Push](cards.md#push)).
