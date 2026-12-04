@@ -383,8 +383,8 @@ CLIs again for the two minutes, and then blocks the card with that reason. The c
 A build, fix or review session can end with no turn and no token. Its CLI then stopped before any work. The card's
 reason names the cause from the CLI's own error output: not logged in, a model the account does not have, a settings
 error, or a CLI that is not installed. The reason also says what to do. Under it are the last lines of that output,
-each cut short. Conveyor writes your home folder as `~`. It leaves out text that looks like a credential, and each
-line that the privacy check's patterns find.
+each cut short. Conveyor writes your home folder as `~`. It leaves out text that looks like a credential. When the
+repository is public on GitHub, it also leaves out each line that the privacy check's patterns find.
 
 Sometimes the shell loses the exit status of a build or fix session that ended. If the session's result says that it
 finished, the card goes on to review. If the session failed, the reason `session failed (exit <n>)` (on Antigravity,
@@ -769,8 +769,8 @@ reviews. If the loop ended at `repeat` or `max-reviews` and the landing gate the
 one fix session and one review, and that review is the last one. After a stop at `max-reviews`, the card has the
 maximum number of reviews plus 1.
 
-In a repository that is public on GitHub, a privacy hit in the card's own change never lands. In a private one, a hit that the
-review does not quote can land. If a finding of the last review is such a hit, the card gets
+In a repository that is public on GitHub, a privacy hit in the card's own change never lands. In a private one, the
+privacy check does not stop the card, and such a finding lands as any other. In a public repository, if a finding of the last review is such a hit, the card gets
 another fix session and one more review. This repeats until a last review holds no such hit, and then the card lands
 as above. If the hit is still there after 3 of these fix sessions, the card does not land and does not go to Needs
 you: the engine shuts it with its work kept, and the hit goes on the self-heals list as a possible false hit of the privacy

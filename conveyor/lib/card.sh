@@ -216,7 +216,7 @@ afterreview() {
   hard=$(harmonly "$wt" <<<"$rep" | jq -rs 'map(select(.level == "P0" or .level == "P1")) | first // empty | .line[:300]')
   # A last NO-GO with a finding that is a privacy hit in the card's own change (privown(), lib/followups.sh) gets
   # another fix round, up to PRIVFIXES of them (privfix counts them), and lands only once a last review finds no such hit: a
-  # follow-up would land the hit on main. A hit still there after them shuts the card (after priv, cardfix()). Bugs: it was filed as a follow-up the privacy check refused; after its round, a new hit landed.
+  # follow-up would land the hit on main. A hit still there after them shuts the card (after priv, cardfix()). Bugs: it was filed as a follow-up the privacy check refused; after its round, a new hit landed. Only in a public repository (privmode()): a private one's main is not published, so there such a hit lands as any finding.
   # stop: why this review ends the loop (loopstop()), empty when a fix round follows.
   # last0: the first P0 finding of a last NO-GO (one that ends the loop): the card lands at once with it filed, no P1 fix round first.
   # p1: the first P1 finding of a last NO-GO with no P0, no repeat, no privacy hit and no lint-only fix before it (lintfixed: that P1 is filed as a follow-up) (one still there here has had its
@@ -228,7 +228,7 @@ afterreview() {
     stop=$(loopstop "$res" "$((pass + rounds))" "$rebased" "$([ "${tfix:-0}" -le "${pretfix:-0}" ] || echo "$tfix")" "$lfix" "$mode" "$rep" "$wt.review") # a test fix before the first review (pretest(), lib/cardland.sh: pretfix) makes no review a last one
     [ "$stop" != new-p2 ] || { d=$(fudepth "$issue") && [ "$d" -lt "$MAX_DEPTH" ]; } || stop='' # a card at the follow-up depth cap files none: it gets the fix round (bug: its P2s landed, declined)
   fi
-  [ -z "$stop" ] || [ "$res" = GO ] || ! priv=$(privown "$wt") || [ -z "$priv" ] || [ "${privfix:-0}" -ge "$PRIVFIXES" ] || stop=''
+  [ -z "$stop" ] || [ "$res" = GO ] || [ "$(privmode)" != public ] || ! priv=$(privown "$wt") || [ -z "$priv" ] || [ "${privfix:-0}" -ge "$PRIVFIXES" ] || stop=''
   [ -z "$stop" ] || [ "$res" = GO ] || last0=$(findings "$wt.review" | harmonly "$wt" | jq -rs 'map(select(.level == "P0")) | first // empty | .line[:300]')
   [ -z "$stop" ] || [ "$res" = GO ] || [ -n "$hard$last0$priv${lintfixed:-}" ] || { [ "$mode" = land ] && [ -n "${rland:-}${tland:-}" ]; } || p1=$(findings "$wt.review" | harmonly "$wt" | jq -rs 'map(select(.level == "P1")) | first // empty | .line[:300]'); [ -z "$p1" ] || [ -n "$p1fix" ] || stop=''
   ended=$(jq -cn --arg s "$stop" --argjson p "$pass" --argjson r "$rounds" 'if $s == "" then {} else {stop: $s, pass: $p, rounds: $r} end') # the review line, and the filed line after it, say why the loop ended: stop, with pass and rounds as they are here

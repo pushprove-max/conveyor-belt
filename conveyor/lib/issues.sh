@@ -518,8 +518,8 @@ PRIVROW='def row: [., ('"$UNESCAPE"')] | map(gsub("[\\n\\r]"; " ")) | join(" ");
 # file that cannot be read posts nothing. The terms file is optional: with no host file, or one that names none, the
 # check runs with no word list. In a public repository (privmode()), a hit, or a terms file named and not readable (or a
 # host file that does not read, which may name one), posts nothing: the text is kept in <state>/privacy/, the reason
-# goes to stderr, and it returns 3. With private, a hit is a warning on the engine's own stderr (LOGFD, which a caller's
-# redirection does not hide), and the text is posted. Before that check, an `issue create` whose last --body, -b or
+# goes to stderr, and it returns 3. With private, the check does not run and the text is posted, with no warning.
+# Before that check, an `issue create` whose last --body, -b or
 # --body-file text fails issueform() posts nothing: it prints ISSUEFORM_WHY on stderr and returns 1; so does one about Conveyor itself in a host project (pluginissue(), lib/issueform.sh, given its --repo). The argument after
 # one of GHVALUE (a gh option that takes the next argument as its value) is that value, never a flag. GHVALUE holds the
 # options that take a value in every gh write command; ghvalue adds those whose name is a switch in another command (pr
@@ -604,14 +604,14 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
   jq -Rrs "$UNESCAPE" "$h" > "$h.body.dec" && cat "$h.body.dec" >> "$h" \
     || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; rm -f "$h".body.*; return 3; }
   terms=$(termsfile)
-  if [ "$mode" = public ] && [ -z "$terms" ] && termsnamed; then hits="the host file's terms file cannot be read"
+  if [ "$mode" != public ]; then hits='' # a private repository's text is posted with no check, and no warning
+  elif [ -z "$terms" ] && termsnamed; then hits="the host file's terms file cannot be read"
   else hits=$("$HERE/privacy/check.sh" ${terms:+--terms "$terms"} "$h"); [ $? -le 1 ] || hits="the privacy check failed"; hits=${hits//"$h:"/line }; fi
   hits=${hits//$'\n'/; }
   if [ -n "$hits" ] && [ "$mode" = public ]; then
     rm -f "$h".body.*; echo "conveyor: privacy: nothing posted; the text is kept at <state>/privacy/${h##*/}: $hits" >&2; return 3
   fi
   [ -z "${GHGATE:-}" ] || "$GHGATE" || { [ -z "$GHGATEFD" ] || exec {GHGATEFD}>&-; rm -f "$h" "$h".body.*; return 1; }
-  [ -z "$hits" ] || echo "conveyor: privacy warning (the repository is private on GitHub, so it was posted): gh ${args[*]:0:3}: $hits" >&"$LOGFD"
   if [ -n "$GHGATEFD" ]; then timeout 60 gh "${args[@]}" {GHGATEFD}>&-; rc=$?; exec {GHGATEFD}>&-; else timeout 60 gh "${args[@]}"; rc=$?; fi; rm -f "$h" "$h".body.*; return $rc
 }
 # <file> [<terms file>]: each "<line> <name>" the check finds in the file (privwords(), prtext()); fails if not made.

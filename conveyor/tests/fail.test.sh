@@ -514,7 +514,7 @@ nsagain() { fx_in 'startagain "[{\"number\": 7}]"'; }
 # nsback: signinback() under the lock, as `control resume` calls it (control(), lib/control.sh).
 nsback() { fx_in 'locked signinback'; }
 t_nostart() {
-  setup "[$(issue 7 2026-01-01)]"; tune '.tunables.apiPause = 0'; C=$T/$CASE/cards; mkdir -p "$C"
+  setup "[$(issue 7 2026-01-01)]"; tune '.tunables.apiPause = 0'; C=$T/$CASE/cards; mkdir -p "$C"; echo PUBLIC > "$STUB/visibility" # public: the address's line is left out there alone (privmode())
   # A credential and an address, made here so that this file holds neither.
   printf 'sk-ant-oat01-%s\n' "$(printf 'Ab9x%.0s' {1..10})" > "$STUB/secret"; echo "contact: ops${AT}corp-mail.test" > "$STUB/mail"
   # A check session fails while not logged in.

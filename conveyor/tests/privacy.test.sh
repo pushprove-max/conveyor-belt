@@ -203,8 +203,8 @@ t_privkeptnone() {
   [ "$(privbuild "$x" | jq -c '{doneWhen, doneLines, doneWhenItems, reason}')" = "$(jq -c . <<<"$x")" ] || fail "a reply with no term was not kept as written: $(privbuild "$x")"
 }
 
-# A private repository (the gh stub's visibility when a case sets none): the finding t_privacy holds is posted and filed, with a warning that names no
-# matched text.
+# A private repository (the gh stub's visibility when a case sets none): the finding t_privacy holds is posted and
+# filed. Bug (#2814): the gh write logged a privacy warning there too, though the check is for public text alone.
 t_privprivate() {
   local H=/home; local f="[P2] a.txt:1 reads $H/user/notes.txt" # the home path is put together here, as AT is
   setup "[$(issue 7 2026-01-01)]"; for i in 1 2 3; do printf '%s\nUSER-VISIBLE: no\nVERDICT: NO-GO\n' "$(moved "${i/3/}" "$f")" > "$STUB/review.$i"; done
@@ -212,7 +212,19 @@ t_privprivate() {
   # loop: only a whole card files its review's findings as follow-ups when its loop ends, the warning in its output
   out=$(loop run 2>&1) || fail "run exited non-zero: $out"
   grep -q "reads $H/user/notes.txt" "$STUB/filed" && [ "$(st 'select(.step == "landed") | .issue')" = 7 ] || fail "a private repo's follow-up was not filed: $(cat "$STUB/filed" 2>&1)"
-  grep -q 'privacy warning .*line [0-9]*: home path' <<<"$out" && ! grep -q 'privacy warning.*notes\.txt' <<<"$out" || fail "no privacy warning, or it names the match: $out"
+  ! grep -q 'privacy' <<<"$out" || fail "a gh write in a private repository logged a privacy line: $out"
+}
+# Bug (#2814): cliwords() left out each line the privacy check hits in a private repository too, whose words are not
+# published. The credential mask stays in every repository; in a public one the address's line is still left out.
+t_privcliwords() {
+  setup '[]'; printf 'Authorization: Bearer %s\ncontact: ops%scorp-mail.test\n' "$(printf 'Ab9x%.0s' {1..10})" "$AT" > "$T/$CASE/err"
+  [ ! -e "$STUB/visibility" ] || fail "the case's repository is not the gh stub's default, private"
+  fx_in 'cliwords "$(cat "$T/$CASE/err")"; echo ---; echo PUBLIC > "$STUB/visibility"; rm -f "$PRIVVIS"; cliwords "$(cat "$T/$CASE/err")"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "Authorization: Bearer [left out]
+contact: ops${AT}corp-mail.test
+---
+Authorization: Bearer [left out]
+[a line left out: email]" ] || fail "cliwords on a bearer token and an address, private then public, did not mask the token in both and the address in public alone (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # The privacy check (P4): every generic pattern and a term is found by file and line and named, never printed; a
