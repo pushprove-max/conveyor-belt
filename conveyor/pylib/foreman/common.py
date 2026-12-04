@@ -420,9 +420,10 @@ def ask_limit():
 
 
 def files_issue(args):
-    """Whether the ask's arguments file an issue (card, testissue, parts <parent> --new), which the issue's form is
-    checked for first (common_filing.ask)."""
-    return args[0] in ("card", "testissue") or args[:1] == ("parts",) and len(args) > 2 and args[2] == "--new"
+    """Whether the ask's arguments file an issue (card, testissue, parts <parent> --new, planissues), which the
+    issue's form is checked for first (common_filing.ask)."""
+    return (args[0] in ("card", "testissue", "planissues")
+            or args[:1] == ("parts",) and len(args) > 2 and args[2] == "--new")
 
 
 def ask_line(main, args, e):

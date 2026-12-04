@@ -359,7 +359,8 @@ checkout.
 
 When the Foreman files an issue with `gh issue create`, it writes the body to a temporary file first. Then it files
 the issue with `gh issue create ... --body-file <path>`. This does not apply to the parts of an approved split: the
-Foreman files those with `ask <project> parts <parent> --new`. Before it files, it can check the file with
+Foreman files those with `ask <project> parts <parent> --new`. It does not apply to the issues of an approved plan
+either: see [Filing a plan](#filing-a-plan). Before it files, it can check the file with
 `conveyor.sh foreman check-issue <path> [--kind fix|feat]`. This command reads the file as the checks below read a body
 file. A section in a fenced code block does not count as that section. Conveyor does not read the code fences of a
 body that has a carriage return (CR) not in a CRLF line end, or a line that starts an HTML block or comment (such as
@@ -430,7 +431,8 @@ indent of the section's own bullets, or a `#` or `##` line before one of them. T
 file, or from the body of `foreman.sh ask <project> testissue`. If the
 body has no such section, the filing command does not run, and the Foreman is told to add the section and file the
 issue again. This check comes after the `Benefit:` check. It also covers `foreman.sh ask <project> card`,
-`foreman.sh ask <project> testissue` and each body of `foreman.sh ask <project> parts <parent> --new`: the ask ends
+`foreman.sh ask <project> testissue`, each body of `foreman.sh ask <project> parts <parent> --new` and each body of
+`foreman.sh ask <project> planissues`: the ask ends
 with exit 2 and files nothing.
 
 The Foreman can also file an issue about a test file with `foreman.sh ask <project> testissue`, which runs
@@ -485,6 +487,30 @@ which runs before and after each Bash command, the session marks (`marks.sh`), t
 (`pollwait.sh`, the Board's own wait) and the shared functions they use (`lib.sh`).
 
 A card that moves from one step to the next, as from build to review, gives no wake.
+
+### Filing a plan
+
+When you approve a plan, the Foreman files all of its issues with one command:
+`foreman.sh ask <project> planissues <plan-file> <title 1> <body 1> <title 2> <body 2>...` (`conveyor.sh
+planissues`). It files at most 40 issues, held, in the order given. The plan file is read on the machine of the
+project's record, and it can be at most 1 MiB.
+
+Before it files an issue, the command finds each item of the plan in the bodies. An item is a line outside a fenced
+code block that starts with `- `, `* ` or `<n>. `, after any indent. A table row and a heading are not items. The
+item's text must be in a body. Runs of white space count as one space, but case and punctuation count, so a reworded
+item is a missing item. When an item is in no body, the command files nothing and ends with exit 1. It shows each
+missing item with its plan line number (at most 50 of them), then how many there are.
+
+A plan can have a `## Not filed` section. Each bullet there gives an item by its exact text, and that item does not
+need a body. When the command files the issues, it shows each of these items, so the Foreman tells you about them. A
+bullet there that gives no item of the plan stops the command.
+
+A body can write `Depends on: @<k>` for the k-th issue of the same command, where k is lower than the body's own
+position. The command writes the issue's number in its place. A `Depends on:` line with an `@` holds only `@<k>` and
+`#N` items, with a comma or a space between them. Any other such line, or an `@<k>` that is not an earlier issue, stops
+the command before it files an issue. Each body gets the checks of `foreman.sh ask <project> parts <parent> --new`, and
+ends with the line `Plan: <plan file name> <first 12 hex of the plan's sha256>`. When the command fails after it filed
+some issues, it names them.
 
 ### A blocked card that the Foreman takes
 

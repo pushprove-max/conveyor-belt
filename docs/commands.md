@@ -318,6 +318,7 @@ The loop:
 Cards:
 
 - `parts <parent> <issue>...` attaches the issues as GitHub sub-issues of the parent. `parts <parent> --new <title> <body>...` files the parts in order, each held and each waiting on the one before it, and attaches them ([Issues](#issues)).
+- `planissues <plan-file> <title> <body> [<title> <body>]...` files the issues of an approved plan, held, in the order given. It files nothing when an item of the plan is in no body and not in the plan's `## Not filed` section ([Foreman](foreman.md#filing-a-plan)).
 - `retry <issue>` gives a blocked card back; with `--fresh`, its next card builds from nothing. `shut <issue>` stops an open card and shuts it, or shuts a blocked card, with the reason "shut by the owner": the loop does not pick the issue again until you run `retry <issue>`. The Board's Close closes the issue, then runs `shut <issue> --closed`: the loop picks the issue again after it is opened again, unless the control record still holds it. Close leaves a held issue held, so when you open it again, also release it with `control release <issue>`. `unblock <issue> --hold` holds a
   blocked card's issue and keeps its work. A main-red fix
   card has no issue. It shows as "Main is red (<commit>)". A card from the Tests page with the Rules tab's Tests page

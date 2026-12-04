@@ -58,8 +58,9 @@ def _limit(lim):
 
 def _bodies(args):
     """The check of a filing ask's bodies: each must have a benefit line and pass issueform. The number of a split's
-    parts (`parts <parent> --new <title> <body>...`), 0 for one issue; None, said on stderr, when one fails."""
-    if args[0] != "parts":
+    parts (`parts <parent> --new <title> <body>...`) or of a plan's issues (`planissues <plan file> <title> <body>...`),
+    0 for one issue; None, said on stderr, when one fails."""
+    if args[0] not in ("parts", "planissues"):
         if not benefit_line(args[-1]):
             return None
         ok, why, _ = issueform(args[-1])
@@ -67,14 +68,14 @@ def _bodies(args):
             print(f"foreman: not filed: {why}", file=sys.stderr)
             return None
         return 0
-    k = 0
-    for b in args[4::2]:
+    k, w = 0, "part" if args[0] == "parts" else "issue"
+    for b in args[4::2] if args[0] == "parts" else args[3::2]:
         if not benefit_line(b):
             return None
         k += 1
         ok, why, _ = issueform(b)
         if not ok:
-            print(f"foreman: not filed: part {k}: {why}", file=sys.stderr)
+            print(f"foreman: not filed: {w} {k}: {why}", file=sys.stderr)
             return None
     return k
 
@@ -82,7 +83,7 @@ def _bodies(args):
 def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.INHERIT, envs=None):
     """lib.sh ask: one Conveyor command of a record, where the record is (common.ask), reading the file ASK_IN names
     (else nothing). Its stdout is this process's own, or comes back with capture (stderr with it with merge, else to
-    err: this process's own by default). An issue it files (card, testissue, parts <parent> --new) is refused (exit
+    err: this process's own by default). An issue it files (card, testissue, parts <parent> --new, planissues) is refused (exit
     2, nothing filed) when a body has no benefit line (benefit_line) or does not pass issueform, then runs as
     askfiling. (exit, stdout)."""
     e = dict(os.environ, **(envs or {}))
@@ -98,15 +99,30 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     if k is None:
         return 2, ""
     cmd = common.ask_line(main, args, e)
-    if args[0] == "parts" and k == 0:  # no body: nothing is filed, so it runs as any other ask
+    if args[0] in ("parts", "planissues") and k == 0:  # no body: nothing is filed, so it runs as any other ask
         return common.askrun(cmd, lim, err=common.INHERIT, infile=infile, inherit=True)
-    return askfiling(repo, cmd, lim, k, infile), ""
+    return askfiling(repo, cmd, lim, k, infile, args[0] == "planissues"), ""
 
 
-def askfiling(repo, cmd, limit, parts, infile):
+def _planfailed(repo, how, rc, links):
+    """askfiling of a `planissues` that failed (rc): the issues filed before it stopped (links) stay, and only the
+    rest are owed. Says which were filed, or, stopped or cut off before a link, to look for them; rc."""
+    u = " ".join("#" + x.rsplit("/", 1)[1] for x in links)
+    if u:
+        print(f"foreman: the plan's filing {how} after it filed {u}: do not file those again. Check each is held, "
+              "and tell the owner which issues of the plan are not filed: a second planissues run checks the plan "
+              "against its own bodies only", file=sys.stderr)
+    elif rc in (124, 137, 255):
+        print(f"foreman: the plan's filing {how} before it printed an issue link: look for its issues in {repo} "
+              "before you file them again", file=sys.stderr)
+    return rc
+
+
+def askfiling(repo, cmd, limit, parts, infile, plan=False):
     """lib.sh askfiling: a filing ask, stopped at the ask limit and GHWAIT more for each part (parts: a split's
-    number of parts, 0 for one issue). It prints the command's output; failed after the issue's link (or a split's
-    parts), it says what was filed and must not be filed again."""
+    number of parts, or a plan's number of issues with plan, 0 for one issue). It prints the command's output; failed
+    after the issue's link (or a split's parts, or a plan's issues), it says what was filed and must not be filed
+    again."""
     lim = limit + GHWAIT * (parts or 1)
     rc, out = common.askrun(cmd, lim, err=common.INHERIT, infile=infile)
     out = out.rstrip("\n")
@@ -117,6 +133,8 @@ def askfiling(repo, cmd, limit, parts, infile):
     how = {124: f"was stopped at its {lim}-second limit", 137: f"was stopped at its {lim}-second limit",
            255: "lost its connection to the host"}.get(rc, f"ended {rc}")
     links = [x for x in out.split("\n") if LINK.fullmatch(x)] if out else []
+    if parts and plan:
+        return _planfailed(repo, how, rc, links)
     if parts:  # `parts --new`: the parts filed before it stopped stay; only the rest are owed
         u = " ".join("#" + x.rsplit("/", 1)[1] for x in links)
         if u:

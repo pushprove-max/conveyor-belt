@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases: the Foreman's filing ask (`foreman.sh ask <project> card`, `testissue`, `suite-plan file` or `parts <parent> --new`: ask()
+# Engine cases: the Foreman's filing ask (`foreman.sh ask <project> card`, `testissue`, `suite-plan file`, `parts <parent> --new` or `planissues`: ask()
 # and askfiling(), foreman/lib.sh) on the real engine's cardnew() and testissue() (lib/testaction.sh) and newparts()
 # (commands/parts.sh), and any other ask stopped at its limit (t_askstopped). Its fixture is
 # and askfiling(), pylib/foreman/common_filing.py) on the real engine's cardnew() and testissue() (lib/testaction.sh) and newparts()
@@ -292,6 +292,26 @@ t_askpartshalf() {
   [ "$rc" = 1 ] && grep -qF 'the split ended 1 after it filed #100101: do not file those again' "$STUB/ask.err" \
     && [ "$(jq -s length "$STUB/filed")" = 1 ] && [ "$(cat "$STUB/subs")" = '7 100101' ] \
     || fail "ask alpha ${a[*]:0:3}, part two refused by gh, did not end 1 naming the filed part #100101 (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" "$STUB/subs" 2>&1)"
+}
+# A plan's filing (`ask alpha planissues`) on the real engine. Bugs this catches: the ask ran planissues as any other
+# command, so a body with no Benefit line went to the engine and was filed, the filing had the plain ask limit (10
+# here) and not GHWAIT (7) more for each issue, so a long plan was stopped partway, and when gh refused issue two the
+# ask said nothing of issue one, which the Foreman then filed again.
+t_askplan() {
+  local b=$'Benefit: the plan lands.\n## Cause\nThe plan item one.\n## Done when\n- It lands.' p
+  tasetup
+  p=$T/$CASE/plan.md
+  printf '%s\n' '- The plan item one' > "$p"
+  taask 10 7 - planissues "$p" 'Issue one' "$b" 'Issue two' "${b/Benefit: the plan lands./}"
+  [ "$rc" = 2 ] && grep -qF 'not filed: the body has no line "Benefit: ' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
+    || fail "ask alpha planissues, issue two with no Benefit line, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
+  # The stub gh's create hook: the second issue is refused, as GitHub refusing it would be.
+  echo '[ ! -s "$STUB/filed" ] || { echo "HTTP 502" >&2; exit 1; }' > "$STUB/create-cmd"
+  : > "$STUB/limits"
+  taask 10 7 - planissues "$p" 'Issue one' "$b" 'Issue two' "$b"
+  [ "$rc" = 1 ] && grep -qF "the plan's filing ended 1 after it filed #100101: do not file those again" "$STUB/ask.err" \
+    && [ "$(jq -s length "$STUB/filed")" = 1 ] && [ "$(cat "$STUB/limits")" = 'ask 24' ] \
+    || fail "ask alpha planissues, issue two refused by gh, did not end 1 naming #100101 with the limit 10 + 7 an issue (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" "$STUB/limits" 2>&1)"
 }
 # The loop's pick at each part's hold (#1786 review). What must stay true: the loop never picks the parent of a split
 # while its parts are filed. The other reader is the loop: the hold wakes it, and it builds a parent with no sub-issue

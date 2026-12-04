@@ -1082,6 +1082,7 @@
 {"area": "slices", "test": "slicesdone.test.sh"}
 {"area": "cmd-parts", "file": "conveyor/commands/parts.sh"}
 {"area": "cmd-parts", "test": "parts.test.sh"}
+{"area": "cmd-parts", "test": "planissues.test.sh"}
 {"area": "cmd-part", "file": "conveyor/commands/part.sh"}
 {"area": "cmd-part", "test": "partamend.test.sh"}
 {"area": "testaction", "test": "partamend.test.sh"}
