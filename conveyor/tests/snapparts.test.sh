@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the kept Tests page parts of the snapshot (pylib/snapshot/testkeys.py keys(), parts.py keptpart()): a build whose
+# Engine cases: the kept Tests page parts of the snapshot (pylib/snapshot/testkeys.py keys(), parts.py keyed()): a build whose
 # inputs did not change takes the kept tests, testMap and owners parts, and a change to an input they read computes them
 # again.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -37,9 +37,10 @@ snapparts_row() { jq -c --arg f "$2" '.tests.files[] | select(.file == $f)' "$T/
 
 # Bug: each build computed the tests part, the test owners and the test map again, 7 to 16 s, though nothing they read
 # had changed. A build with every input as it was takes the kept parts (the kept files are not written again) and
-# gives the same tests and testMap parts as the full build A. Nor does it read a record line again: the running
-# summaries of the card records it reads (linesum.kept(), which writes its summary again, by a rename, only when it
-# parsed new lines) keep their inodes.
+# gives the same tests and testMap parts as the full build A. The running summaries of the card records (linesum(),
+# which writes its summary again, by a rename, only when it parsed new lines) are not written again: they keep their
+# inodes. That the Tests parts parse no test line again is checked directly in Kept of
+# conveyor/pylib/tests/test_snapshot_tests.py.
 t_snappartssame() {
   local i t o s
   snapparts_setup
@@ -49,7 +50,7 @@ t_snappartssame() {
   [ "$(snapparts_ino tests)" = "$i" ] && [ "$(snapparts_ino testMap)" = "$t" ] && [ "$(snapparts_ino owners)" = "$o" ] \
     || fail "a build with no input changed computed the Tests parts again: tests $i to $(snapparts_ino tests), testMap $t to $(snapparts_ino testMap), owners $o to $(snapparts_ino owners)"
   [ "$(ls -di "$ST/cards.jsonl.tests.copy" "$ST/cards.jsonl.health.copy" | awk '{print $1}' | paste -sd ' ' -)" = "$s" ] \
-    || fail "a build with no input changed read record lines again: the summaries' inodes $s became $(ls -di "$ST/cards.jsonl.tests.copy" "$ST/cards.jsonl.health.copy" 2>&1)"
+    || fail "a build with no input changed wrote the records' summaries again: their inodes $s became $(ls -di "$ST/cards.jsonl.tests.copy" "$ST/cards.jsonl.health.copy" 2>&1)"
   [ "$(jq -cS '{tests, testMap}' "$T/$CASE/B.json")" = "$(jq -cS '{tests, testMap}' "$T/$CASE/A.json")" ] \
     || fail "the kept parts differ from the full build's: $(diff <(jq -S '{tests, testMap}' "$T/$CASE/A.json") <(jq -S '{tests, testMap}' "$T/$CASE/B.json"))"
   jq -e '.tests.files | any(.file == "a.test.sh")' "$T/$CASE/B.json" > /dev/null || fail "the kept tests part does not list a.test.sh: $(jq -c .tests "$T/$CASE/B.json")"
@@ -196,13 +197,13 @@ t_snappartsmappid() {
 # written while the part is computed is never shown. What must stay true: the kept part's key is read before the part
 # reads the flaky record; the other writer is flaky() (lib/flaky.sh, what `conveyor.sh flaky add` and a card's test
 # step call). The build is the real snapshot command; at its pause point tests (CONVEYOR_SNAP_HOOK,
-# procs.snaphook() of pylib/snapshot/procs.py), just after the part read the record and before keptpart() keeps it
+# procs.snaphook() of pylib/snapshot/procs.py), just after the part read the record and before keyed() keeps it
 # (the weak point), the hook runs the real writer, `conveyor.sh flaky add`, and the build waits for it.
 t_snappartsrace() {
   local hook=$T/$CASE/hook
   snapparts_setup
   # No input changed since A, so B would take A's kept part and never read: a kept file that is not there is a miss.
-  rm -f -- "$ST/snapparts/tests"
+  rm -f -- "$ST/snapparts/tests.json" "$ST/snapparts/tests.key"
   printf '#!/usr/bin/env bash\n[ "$1" = tests ] || exit 0\nCONVEYOR_MAIN=%q CONVEYOR_CARDS=%q CONVEYOR_NOW=%q bash %q flaky add %q c9 note > /dev/null && : > %q\n' \
     "$R" "$T/$CASE/cards" "$CONVEYOR_NOW" "$SRC/conveyor.sh" 'a.test.sh: one' "$T/$CASE/wrote" > "$hook" && chmod +x "$hook" || fail "the hook could not be written"
   CONVEYOR_SNAP_HOOK=$hook snapparts_build B

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The keys of the Tests page's kept parts (the shell's snapkeys()): the tests part (tests.testspart()), the Test map
 part (testmap.mapboard()) and the test owners they read (testfiles.testowners()) are each kept in <state>/snapparts
-(parts.keptpart()) under a key made of what that part reads. A build whose key of a part is the same takes the kept
+(parts.keyed()) under a key made of what that part reads. A build whose key of a part is the same takes the kept
 part and computes nothing; another key computes the part and keeps it. Each part read every input again on every
 build, 7 to 16 seconds of it, though nothing it read had changed.
 

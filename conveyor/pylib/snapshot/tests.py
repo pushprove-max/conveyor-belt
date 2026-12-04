@@ -31,7 +31,7 @@ from .jqv import (
 )
 from .metrics import med as median
 from .metrics import r3
-from .parts import git, keptpart
+from .parts import git, keyed
 from .testfiles import testtracked
 from .testhist import (
     Owners,
@@ -339,7 +339,7 @@ def parts(f, ks, ctl, since, defs, refs):
         t = testspart(f, ks.lines, ctl, since, defs, refs)
         procs.snaphook(f, "tests")
         return t
-    return keptpart(f, "tests", ks.tests, made), keptpart(f, "testmap", ks.map, lambda: mapboard(f)), testacts(f.st)
+    return keyed(f, "tests", ks.tests, made), keyed(f, "testMap", ks.map, lambda: mapboard(f)), testacts(f.st)
 
 
 def testactions(f, r, acts):

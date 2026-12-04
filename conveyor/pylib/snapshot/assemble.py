@@ -333,7 +333,7 @@ def inputs(f, err):
     # The keys of the kept Tests parts, read before any of them reads its inputs (testkeys.py); the test owners, kept
     # under theirs: the tests part and the flaky list read them.
     ks = testkeys.keys(f, k, c, since)
-    defs, refs = parts.keptpart(f, "owners", ks.owners, lambda: list(testowners(f)))
+    defs, refs = parts.keyed(f, "owners", ks.owners, lambda: list(testowners(f)))
     np_, pnm = parts.noprice(f)
     pn, nf = parts.notes(f, pnm)
     if f.o.get("notes"):
