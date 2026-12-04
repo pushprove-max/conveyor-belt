@@ -58,6 +58,20 @@ t_decidekept() {
     || fail "the brief of card $c2 after decide $DKC 2 and retry does not hold option 2 alone as the owner's decision: $out"
 }
 
+# #2861. Bug it catches: a decision kept for the next build that asks for an issue to be filed reached a build that
+# cannot file one, and nothing told the owner. decide keeps it and puts the Needs-you item file-<card>-<n> in the ledger.
+# The decision is in words that start with the FILE: mark (ASKFILING), as the owner gives one; the item names the kept
+# question, or an answer such as "FILE: file it as its own card" does not say what to file.
+t_decidekeptfile() {
+  export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
+  dkask; local out
+  out=$(loop decide "$DKC" 'FILE: Put two in a.txt, and file the long line as its own issue' 2>&1) \
+    || fail "decide $DKC with a decision in words that asks for a filing failed: $out"
+  jq -se --arg id "file-$DKC-" 'map(select((.id | startswith($id)) and .answer == null and (.question | contains("file the long line")
+      and contains("The question: Which line goes in a.txt?")))) | length == 1' "$CONVEYOR_LEDGER" >/dev/null 2>&1 \
+    || fail "the ledger holds no open Needs-you item file-$DKC-<n> that names the kept question after the kept decision in words: $(cat "$CONVEYOR_LEDGER" 2>&1) $out"
+}
+
 # D2 of #2721. Bug it catches: a number that is no option of the kept question was kept as the decision text, or
 # answered another option. decide 5 names the 3 options and changes nothing. Also refused with nothing changed: a kept
 # question of another shape (named) and an answer not the owner's (CONVEYOR_DECIDEBY, as the decision is kept as the

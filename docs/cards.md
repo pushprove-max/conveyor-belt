@@ -442,6 +442,14 @@ An option that starts with `WONT-FIX: ` ends the card with no change. The card's
 as `wontfix`. When you choose it and the session changes nothing, the card closes, and Conveyor closes its issue as not planned, with your answer as the comment. The card is
 not blocked, and the belt does not pick the issue again. When the answer is not yours (`auto decide` or the Foreman
 gave it in the ledger), the `wontfix` value, the closed line and the comment say so and do not name you.
+A card cannot file an issue or a card. The session marks an option that asks for one to be filed: the option starts
+with `FILE: `, or with `WONT-FIX: FILE: `. Conveyor reads only this mark, not the other words of the option. When you
+choose a marked option, nothing files the issue. Needs you then shows an open decision `file-<card id>-<number>`, one
+for each marked option you choose. It names the card, the question and the option, so that you can file the issue
+yourself. `auto decide` leaves it to you. When Conveyor cannot add
+that decision, the answer blocks the card, and the reason names the option. For a card that was blocked already,
+`decide` keeps your decision, names the option and exits with status 1. A decision in your own words that starts with
+`FILE: ` gets the same open decision.
 `conveyor.sh decide` refuses to run inside a card's own process, and the `decided-write-guard.sh` hook refuses a card
 session's Edit, Write or MultiEdit of a `<card id>.decided` file. These guards do not stop a session's shell command
 that writes that file, or that runs `conveyor.sh decide` with the card's mark removed from its environment.

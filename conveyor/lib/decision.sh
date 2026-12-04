@@ -16,6 +16,9 @@ ASKMAX=2 ASKQMAX=2000 ASKOMAX=497
 # ASKWONTFIX: the start of an option that ends the card with no change (won't fix, rules/card-core.md). askowner()
 # puts such an answer on the build line (wontfix), and wontfix() closes the card on it when its session changes nothing.
 ASKWONTFIX='WONT-FIX: '
+# ASKFILING: the start of an option that asks for an issue or a card to be filed (rules/card-core.md), after
+# ASKWONTFIX when it has both; askfiling() asks the owner to file it.
+ASKFILING='FILE: '
 # ASKNOTOWNER: the start of the build line's wontfix when the answer was not the owner's (CONVEYOR_DECIDEBY decision,
 # decideanswer()): wontclose() then credits that answer, never the owner.
 ASKNOTOWNER="an answer not the owner's, "
@@ -58,6 +61,29 @@ askoption() { # <card> <question json> <option number>
   [ -n "$o" ] || { echo "conveyor: card $1 asked a decision of $(jq '.options | length' <<<"$2") options: give the number of one, 1 to $(jq '.options | length' <<<"$2"), not $(printf '%q' "$3"); nothing changed" >&2; return 1; }
   printf '%s\n' "$o"
 }
+# ASKFILEDO: the options of the Needs-you item of askfiling().
+ASKFILEDO='["I filed it", "It is not needed"]'
+# Bug it fixes: an owner's chosen option that promised to file an issue or a card landed with nothing filed and
+# nothing said, as a card session has no step that files one. The engine reads no promise from an option's words (a
+# word list misses "open a ticket" and takes "do not file an issue"): the asking session marks such an option with
+# ASKFILING at its start, or just after ASKWONTFIX (rules/card-core.md). When <option>, the option of <card> that was
+# chosen (askowner(), decidekept()), has the mark, the owner's decision ledger gets a Needs-you item that names the
+# card, <question> (an option such as "FILE: file it as its own card" names the work only through it) and the option,
+# id file-<card>-<the cksum of the question and the option>: a second promise of the card (another option, or the same
+# words to another question) is an item of its own, as the ledger shows one row an id. Nothing files the issue: the owner does. Its default is none, so auto decide leaves it to the owner. --reask:
+# the same option chosen again asks again, and a like question of another card is no repeat. Prints nothing for any
+# other option; fails, with the reason on stdout naming the option not done, when the item is not added.
+askfiling() { # <card> <option> [<question>]
+  local o q e id
+  o=${2#"$ASKWONTFIX"}; [[ $o == "$ASKFILING"* ]] || return 0
+  o=${2//[[:cntrl:]]/ }; o=${o:0:500}; q=${3:-}; q=${q//[[:cntrl:]]/ }
+  id=file-$1-$(printf '%s\n%s' "$q" "$o" | cksum | cut -d' ' -f1)
+  e=$(CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" add "$id" \
+    "Card $1: the chosen option asks for an issue or a card to be filed. A card cannot file one, so nothing filed it. File it by hand.${q:+ The question: $q} The option: $o" \
+    none "conveyor engine: card $1 answered" --options "$ASKFILEDO" --reask "card $1 has a new answer" 2>&1 >/dev/null) \
+    || { echo "nothing filed the issue or card that the chosen option asks for, so the owner must file it by hand. The option: $o. The decision ledger did not take the item that tells the owner: ${e//$'\n'/ }"; return 1; }
+  echo "conveyor: card $1: the chosen option asks for an issue or a card to be filed; nothing filed it, so the owner is asked to, in decision $id" >&2
+}
 # One build session of <card> (each one cardbuild(), lib/card.sh, runs): session() with ASKOK, then askall(). Prints
 # the fields of the step's line; fails with the reason the card is blocked with.
 buildsession() { # <card> <issue> <worktree> <prompt>
@@ -85,7 +111,8 @@ askall() { # <card> <issue> <worktree> <fields>
 # the reason the card is blocked with, the file removed and the asking session's fields in <worktree>.spent
 # (askspent()), so the blocked line prices it: a request past ASKMAX, a file of another shape, a session that is not a
 # Claude build session (no id to resume: only a Claude Code build may ask, rules/card-core.md), an answer that could
-# not be kept, or a resumed session that did not start or failed.
+# not be kept, an option that promises a filing whose Needs-you item was not added (askfiling()), or a resumed session
+# that did not start or failed.
 askowner() { # <card> <issue> <worktree> <the asking session's fields>
   local c=$1 wt=$3 k q id a o f s m ch w='' who=''
   rm -f "$wt.spent"
@@ -114,6 +141,7 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   ch=$(jq -rn --arg a "$a" --arg o "$o" --arg w "$who" '"\(if $w == "" then "The owner" else ($w | .[0:1] | ascii_upcase) + ($w | .[1:]) end) chose option \($a): \($o)"') \
     && f=$(askkeep "$c" "$2" "$(jq -r '"The build session asked: \(.question)"' <<<"$q")"$'\n'"$ch" 2>&1) \
     || { askspent "$wt" "$4"; echo "the answer to its decision could not be kept for its review and fix sessions: ${f:0:400}"; return 1; }
+  f=$(askfiling "$c" "$o" "$(jq -r .question <<<"$q")") || { askspent "$wt" "$4"; echo "$f"; return 1; }
   # On stderr, the log's: what began() says (switchcode(): a card that takes a newer commit) is no part of the fields
   # this prints, which the build line is written from (dwfields(), lib/donewhen.sh).
   began "$c" "$2" build >&2
@@ -248,17 +276,23 @@ decideanswer() { # <card> <option number> [--asked <time>]
 # carddecide() (lib/testcardact.sh), on a card of a GitHub issue by decideissue(); `retry` then starts a new build with
 # it in its brief, and no session is resumed. Exit 2 and a line, nothing changed, for a number that is no option (it
 # names how many there are), a kept file of another shape (named), a blank decision, and an answer that is not the
-# owner's (CONVEYOR_DECIDEBY: the decision is kept as the owner's). Else the keeper's own exit and lines.
+# owner's (CONVEYOR_DECIDEBY: the decision is kept as the owner's). Else the keeper's own exit and lines; then, for a
+# kept option (or words) that starts ASKFILING, askfiling()'s item, exit 1 and a line when it is not added.
 decidekept() { # <card> <option number | decision>
-  local q o=$2
+  local q o=$2 e
   if [[ $2 =~ ^[0-9]+$ ]]; then
     q=$(askread "" "$(askkept "$1")") || { echo "conveyor: card $1 kept the question its build asked, but $q; nothing changed" >&2; return 2; }
     o=$(askoption "$1" "$q" "$2") || return 2
+  else
+    # Words too: askfiling() names the work through the question. A kept file that does not read gives none, as the
+    # words need no option of it.
+    q=$(askread "" "$(askkept "$1")") || q=''
   fi
   [[ -n ${o//[[:space:]]/} ]] || { echo "usage: conveyor.sh decide <card id> <decision>" >&2; return 2; }
   [ -z "${CONVEYOR_DECIDEBY:-}" ] || { echo "conveyor: an answer to the question card $1 kept is kept as the owner's decision for its next build, so it is the owner's alone, not one of CONVEYOR_DECIDEBY $(printf '%q' "$CONVEYOR_DECIDEBY"); nothing changed" >&2; return 2; }
   # carddecide() takes the records' lock itself for a card with no GitHub issue: a second flock on it waits for ever.
-  if [[ $1 =~ -0$ ]]; then carddecide "$1" "$o"; else locked decideissue "$1" "$o"; fi
+  if [[ $1 =~ -0$ ]]; then carddecide "$1" "$o"; else locked decideissue "$1" "$o"; fi || return
+  e=$(askfiling "$1" "$o" "${q:+$(jq -r .question <<<"$q")}") || { echo "conveyor: card $1 keeps the decision, but $e" >&2; return 1; }
 }
 # The owner's decision <decision> on <card> of a GitHub issue, whose build on another CLI asked (decidekept()), under
 # the lock: added to the issue's kept decisions (issuedecided()), under DECIDEHEAD with the scope line
