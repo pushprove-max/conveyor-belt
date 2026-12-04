@@ -642,8 +642,8 @@ cardland() {
     reading fresh >/dev/null 2>&1 # the after reading of the landed line, asked for outside the lock
     extra=$(landextra "$left" "$yesfrom" "$ro"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
     if [ ${#mates[@]} != 0 ]; then mapfile -d '' t5 < <(fives "$c" "$n" "$wt" "$cmsg" "$extra"); else t5=("$c" "$n" "$wt" "$cmsg" "$extra"); fi
-    # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()).
-    t=$(locked land "${t5[@]}") && { landfile || return; go=landed; return; }
+    # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()). A card alone that finds main moved lands in one landing turn when it can (landturn(), lib/claim.sh).
+    if [ ${#mates[@]} = 0 ]; then landturn "${me:-}" "${t5[@]}"; else t=$(locked land "${t5[@]}"); fi; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || { landfile || return; go=landed; return; }
     # Not landed (main moved, a release run or a landing turn, a conflict): it lands no more now, so the loop counts it against
     # the cap again (capmark(), lib/run.sh) while it waits, rebuilds or runs its lint and checks again, until its next step begins.
     # Cards the loop started while it landed stay; before it works again (its lint, checks, tests or a session) it
@@ -667,18 +667,18 @@ cardland() {
       ! grep -qxF -e "$cb" <<<"$cland" || { go=out; return; }
       cland+=$cb$'\n'
     else
-      [ "$t" = "$PASSED" ] || [ "$t" = "$STALE" ] || [ "$t" = "$RELHELD" ] || [ "$t" = "$TURNHELD" ] || { go=out; return; }
+      [ "$t" = "$PASSED" ] || [ "$t" = "$STALE" ] || [ "$t" = "$REFITNO" ] || [ "$t" = "$RELHELD" ] || [ "$t" = "$TURNHELD" ] || { go=out; return; }
     fi
     # Passed, or main moved, or a release run began, or another card took the landing turn, while it went to land: it
     # filed no follow-up yet (landfile() files them once it lands). A release run or a landing turn: it waits for
     # its end above, a batch kept. Main moved: it is fitted
-    # onto main as it is now and its checks run again there, its tests only when the fitted change is not the one that passed.
+    # onto main as it is now and its checks run again there, its tests only when the fitted change is not the one that passed. A check that failed in its landing turn (REFITNO, landturn()): its landing gate and checks run again and deal with it.
     left=''; dec=''; fileup=''
-    # Main moved, or the contract check refused it: it is fitted again and runs its checks, or goes to a fix session,
+    # Main moved, a check failed in its landing turn, or the contract check refused it: it is fitted again and runs its checks, or goes to a fix session,
     # so it waits for room first. Else (a card went past it, a
     # release run or another card's landing turn) it waits for room once it is found passed (above), which it may be
     # only after its wait for the run or the turn.
-    [ "$t" != "$STALE" ] && [[ $t != "contract: "* ]] || { caphold "$c" "$n" "$wt" land; go=again; return; }
+    [ "$t" != "$STALE" ] && [ "$t" != "$REFITNO" ] && [[ $t != "contract: "* ]] || { caphold "$c" "$n" "$wt" land; go=again; return; }
     capdue=1
   done
 }

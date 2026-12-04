@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases: one landing turn (issue 2747; landturn() and landone(), lib/claim.sh, from cardland(), lib/cardland.sh):
+# a card whose tests passed on main at X, refused as main moved to X+1, lands in one landing turn when its tested change
+# still fits, its lint, product checks and project's checks run once there; else it takes the path of a refusal as before.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Card B (c7, fx_wt) makes BCHANGE (else: adds line 7 to a.txt) on main at X; card A (c8) makes ACHANGE (else: adds
+# b.txt) on X. The pack's lint command is the stub linter $STUB/lint on *.txt, its product check $STUB/check and its
+# project's checks (test.checkCommand) $STUB/cc: each notes its run in $STUB/ran as "<lint|check|cc> <fitted|old>"
+# (fitted: A's b.txt is in the tree), then runs its body: <linter>, <check>, CC (else exit 0). B's claim is held by
+# this shell, as card()'s is (turnon() counts a turn only then). B's ready file: <ready> "untested" (its tests have not
+# run), else its tests passed there (tested()), that jq filter applied after. A lands in B's first landwait(), as
+# cardland() calls it, so main is at X+1 as B goes to land. In one shell of the engine: <before>; B's step, BSTEP (else
+# cardland), then "c7 <go>: <land()'s answer>" on run.out after A's "c8 landed"; "turn held" when a card still has the
+# landing turn; <after>.
+turnland() { # <linter> <check> <ready> <before> <after>
+  setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02),$(issue 9 2026-01-03)]"; fx_wt "${BCHANGE:-echo seven >> a.txt}" a.txt $'one\ntwo\nthree\nfour\nfive\nsix'
+  git -C "$R" worktree add -q --detach "$T/$CASE/cards/c8" main && (cd "$T/$CASE/cards/c8" && eval "${ACHANGE:-echo eight > b.txt}") \
+    && git -C "$T/$CASE/cards/c8" add -A || fail "A's change could not be staged"
+  local n body; for n in lint check cc; do
+    case $n in lint) body=$1 ;; check) body=$2 ;; cc) body=${CC:-exit 0} ;; esac
+    # shellcheck disable=SC2016 # expanded by the stub, which runs with the case's STUB
+    printf '%s\n' 'echo "'"$n"' $([ -e b.txt ] && echo fitted || echo old)" >> "$STUB/ran"' "$body" > "$STUB/$n" || fail "the stub $n"
+  done
+  tune --arg l "bash $STUB/lint {files}" --arg k "$STUB/check" --arg cc "bash $STUB/cc" \
+    '.lint = {commands: [{files: ["*.txt"], run: $l}]} | .checks = [$k] | .test.checkCommand = $cc'
+  printf '%s\n' "$3" > "$STUB/ready"
+  # cardland()'s variables, as card() sets them (lib/card.sh); its waits, the reading and the room under the cap are
+  # stand-ins, as in fitrecord.test.sh: no release run and no cap here. A lands in B's first wait for the turn.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 9
+    releasewait() { :; }; redbrief() { :; }; began() { :; }; landextra() { :; }; caphold() { :; }; reading() { :; }
+    landwait() { [ "$c" = c7 ] && [ ! -e "$STUB/a-landed" ] || return 0; : > "$STUB/a-landed"
+      ( c=c8 n=8 wt=${FXWT%/*}/c8 cmsg=$'"'"'title 8 (#8)\n\nCloses #8'"'"'; cardland; echo "c8 $go" ); }
+    go="" br="" sprompt="" issue="" last="" ups="" left="" dec="" yesfrom="" ro="[]" mates=() tskip="" cland="" parsecheck="" fileup="" me=$BASHPID
+    echo "{\"pid\":$me,\"paths\":[\"a.txt\"]}" > "$FXWT.claim" && echo "{\"issue\": 7, \"msg\": \"title 7 (#7)\", \"extra\": {}}" > "$FXWT.ready" || exit 3
+    [ "$(cat "$STUB/ready")" = untested ] || { tested "$FXWT" && readyput "$FXWT" "$(cat "$STUB/ready")"; } || exit 3
+    '"$4"'
+    c=c7 n=7 wt=$FXWT cmsg=$'"'"'title 7 (#7)\n\nCloses #7'"'"'; '"${BSTEP:-cardland}"'; echo "c7 $go: $t"
+    ! turnon > /dev/null || echo "turn held"
+    '"$5"
+  [ "$RC" = 0 ] || fail "the landings could not run (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ ! -e "$T/$CASE/cards/land.turn" ] || fail "the landing turn was not given back: $(cat "$T/$CASE/cards/land.turn")"
+}
+# The land refused and fit lines of card <card>, "<step> <result> <reason or kind>" each, joined by commas.
+landfits() { st "select(.card == \"$1\" and ((.step == \"land\" and .result == \"refused\") or .step == \"fit\")) | \"\(.step) \(.result) \(if .step == \"fit\" then .fitKind else .reason end)\"" | tr '\n' ,; }
+# The runs of the stub checks and tests ($STUB/ran), joined by commas.
+turnruns() { tr '\n' , < "$STUB/ran" 2>/dev/null; }
+
+# D1. Bug it catches: B, refused as STALE (main moved to X+1 on another file), went back through its whole gate and
+# tried again, and main could move again meanwhile (10 tries for one card). B goes through its Test step and landing as
+# card() runs them (cardlanding(): its gates before the tests are stand-ins): its tests run once on X, A lands, then B
+# lands in one landing turn: no land refused line, one fit line, its lint, product check and project's checks run once
+# on the fitted tree, one test line. While B's checks run, card C (c9) tries to land: land() refuses it (TURNHELD) and
+# main does not get C's file; once B landed, land() no longer refuses C for the turn (only as main moved).
+t_landturnone() {
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  BSTEP=cardlanding turnland 'exit 0' 'exit 0' untested \
+    'git -C "$R" worktree add -q --detach "${FXWT%/*}/c9" main && echo nine > "${FXWT%/*}/c9/c.txt" && git -C "${FXWT%/*}/c9" add -A || exit 3
+    land9() { locked land c9 9 "${FXWT%/*}/c9" "title 9 (#9)" "{}"; }
+    eval "realchecks () $(declare -f checks | sed 1d)"
+    checks() { [ ! -e "$1/b.txt" ] || { echo "c9 in the turn of $(jq -r .card "$CARDS/land.turn"): $(land9)"; git -C "$R" cat-file -e main:c.txt 2>/dev/null && echo "c9 landed in the turn"; } >> "$STUB/inturn"; realchecks "$@"; }
+    lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }
+    stepwait() { :; }; mutstep() { return 0; }; slowtests() { :; }; tests() { echo "tests $([ -e "$1/b.txt" ] && echo fitted || echo old)" >> "$STUB/ran"; }
+    caught="" trc="" sec="" waitsec=0 behind="[]" ph="" vl="" docpass="" away="" apart="" queued="" tmain="" mk="" pfix="" kept=""' \
+    'echo "c9 after: $(land9)"'
+  [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = "c8 landed c7 landed:  c9 after: main moved since its checks and tests ran; nothing was landed " ] \
+    || fail "A did not land, then B in one turn, then C found the turn free: $(cat "$T/$CASE/run.out")"
+  [ "$(git -C "$R" show main:a.txt | tail -n 1)" = seven ] && [ "$(git -C "$R" show main:b.txt)" = eight ] \
+    || fail "main does not hold both changes: $(git -C "$R" log --oneline)"
+  [ "$(landfits c7)" = "fit ok clean," ] || fail "B's records do not hold one fit line and no land refused line: $(landfits c7)"
+  [ "$(turnruns)" = "check old,cc old,tests old,lint fitted,check fitted,cc fitted," ] \
+    || fail "B's tests did not run once before A landed, or its lint and checks not once each on the fitted tree: $(turnruns)"
+  [ "$(st 'select(.card == "c7" and .step == "lint") | "\(.result) \(.lint.gate)"' | paste -sd,)" = 'pass land' ] \
+    || fail "B's lint line in its turn: $(st 'select(.card == "c7" and .step == "lint")')"
+  [ "$(st 'select(.card == "c7" and .step == "test") | .result' | paste -sd,)" = pass ] || fail "B's records hold more than its one test line: $(st 'select(.card == "c7" and .step == "test")')"
+  [ "$(cat "$STUB/inturn")" = "c9 in the turn of c7: another card has the landing turn, as its batch lands first; nothing was landed" ] \
+    || fail "C was not refused while B held the landing turn: $(cat "$STUB/inturn" 2>&1)"
+}
+
+# D2. Bug it catches: a check that fails on the fitted tree let the card land, or held the landing turn after it. The
+# linter finds the card's own line 7 of a.txt on the fitted tree alone. B does not land; it goes back (again) to its
+# landing gate with land()'s answer REFITNO, no land refused line (no STALE refusal), no other check run and the turn
+# given back. That gate, run next as cardtest() runs it, runs the lint again (its pass was taken away) and gives the
+# findings their fix session.
+t_landturnlint() {
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  turnland '[ ! -e b.txt ] || { echo "a.txt:7: E1 the line is wrong"; exit 1; }' 'exit 0' '.' '' \
+    'session() { printf "%s\n" "$2" > "$STUB/fixprompt"; return 1; }; lintgate c7 7 "$FXWT" "{}" prompt br land; echo "gate $?"'
+  [ "$(sed -n 2p "$T/$CASE/run.out")" = "c7 again: a check failed on its change fitted onto main in its landing turn; nothing was landed" ] \
+    && ! grep -qx 'turn held' "$T/$CASE/run.out" || fail "B was not sent back to its landing gate, the turn given back, on the failed lint: $(cat "$T/$CASE/run.out")"
+  [ "$(git -C "$R" show main:a.txt | tail -n 1)" = six ] || fail "B landed though its lint failed on the fitted tree"
+  [ "$(landfits c7)" = "fit ok clean," ] || fail "B's records hold a land refused line, or no fit: $(landfits c7)"
+  [ "$(turnruns)" = "lint fitted,lint fitted," ] && grep -q '^# Lint findings' "$STUB/fixprompt" \
+    || fail "the lint did not fail in the turn, then run again at the landing gate with a fix session: $(turnruns) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: the turn ran the lint and the product checks but not the project's checks (test.checkCommand), so a
+# change that fails them on main as it is now (two cards that each add a helper of one name) landed. They fail on the
+# fitted tree alone: B does not land and goes back to its landing gate (REFITNO), with no land refused line.
+t_landturncc() {
+  CC='[ ! -e b.txt ] || { echo "two helpers of one name"; exit 1; }' turnland 'exit 0' 'exit 0' '.' '' ''
+  [ "$(sed -n 2p "$T/$CASE/run.out")" = "c7 again: a check failed on its change fitted onto main in its landing turn; nothing was landed" ] \
+    || fail "B was not sent back to its landing gate on the failed project's checks: $(cat "$T/$CASE/run.out")"
+  [ "$(git -C "$R" show main:a.txt | tail -n 1)" = six ] || fail "B landed though the project's checks failed on the fitted tree"
+  [ "$(turnruns)" = "lint fitted,check fitted,cc fitted," ] && [ "$(landfits c7)" = "fit ok clean," ] || fail "B's checks in the turn, or its records: $(turnruns) $(landfits c7)"
+}
+
+# D3. Bug it catches: a change whose fit onto main gives another patch-id landed in the turn with no test run. A has
+# added B's line 7 to a.txt already, so B's change on main is only its c.txt. land() refuses it as a conflict (its
+# three-way merge does not leave the card's own change): no turn and no check in a turn. Its fit (landconflict(), as
+# card() calls it next; the session that fits it a stand-in) and its Test step (cardtest(), its gates stand-ins, the
+# real testedhere()) run its tests again.
+t_landturnfit() {
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  ACHANGE='echo seven >> a.txt && echo eight > b.txt' BCHANGE='echo seven >> a.txt && echo nine > c.txt' turnland 'exit 0' 'exit 0' '.' '' \
+    'session() { (cd "$1" && echo nine > c.txt && git add -A) && echo "{}"; }; checked() { :; }; rebased="" ported="" docpass=""
+    landconflict; echo "fit $go $(git -C "$FXWT" diff --cached --name-only HEAD | paste -sd,)"
+    lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; treecheck() { :; }; locked() { :; }
+    ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; stepwait() { :; }; mutstep() { return 0; }; slowtests() { :; }
+    tests() { echo "tests $([ -e "$1/b.txt" ] && echo fitted || echo old)" >> "$STUB/ran"; }; tmain="" away="" apart="" back=""; go=end; cardtest; echo "test rc $rc"'
+  [[ $(sed -n 2p "$T/$CASE/run.out") == "c7 out: rebase onto main conflicts: "* ]] && grep -q "does not leave the card's own change" "$T/$CASE/run.out" \
+    && [ "$(tail -n 2 "$T/$CASE/run.out" | tr '\n' ' ')" = "fit next c.txt test rc 0 " ] || fail "B was not refused as a conflict, then fitted and tested: $(cat "$T/$CASE/run.out")"
+  [ "$(turnruns)" = "tests fitted," ] || fail "B's tests did not run again on its fitted change, or a check ran in a landing turn: $(turnruns)"
+  [ -z "$(landfits c7)" ] || fail "B's records hold a fit or land refused line from a landing turn: $(landfits c7)"
+}
+
+# Bug it catches: a change whose patch-id is not the one that passed its tests (a session changed it since) landed in
+# the turn with no test run. B's ready file names another change as the one that passed. B takes the refusal as
+# before: land refused stale, no turn, no check in a turn; then settle() fits it, as card() calls it next, and its Test
+# step (cardtest(), its gates stand-ins, the real testedhere()) runs its tests again.
+t_landturnother() {
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  turnland 'exit 0' 'exit 0' '.patch = "another change"' '' \
+    'caught="" trc="" sec="" waitsec=0 behind="[]" ph="" vl=""; settle c7 7 "$FXWT" "Build the issue." land "{}"; echo "settle $?"
+    mergeparse() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; treecheck() { :; }; locked() { :; }
+    ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; stepwait() { :; }; mutstep() { return 0; }; slowtests() { :; }
+    tests() { echo "tests $([ -e "$1/b.txt" ] && echo fitted || echo old)" >> "$STUB/ran"; }; tmain="" away="" apart="" back=""; go=end; cardtest; echo "test rc $rc"'
+  [ "$(sed -n '2,4p' "$T/$CASE/run.out" | tr '\n' ' ')" = "c7 again: main moved since its checks and tests ran; nothing was landed settle 0 test rc 0 " ] \
+    || fail "B was not refused as STALE, with no turn, then fitted and tested: $(cat "$T/$CASE/run.out")"
+  [[ $(landfits c7) =~ ^'land refused stale,fit ok '(clean|threeway),$ ]] || fail "B's records do not hold land refused stale, then its fit: $(landfits c7)"
+  [ "$(turnruns)" = "tests fitted," ] || fail "B's tests did not run again, or a check ran in a landing turn: $(turnruns)"
+}
+
+# Bug it catches: checks that ran on in the turn held it, and every other card's landing, for as long as they ran. With
+# the limit at 1 second and a product check that blocks (it opens a FIFO no one writes), B's check is stopped, it gives
+# the turn back and takes the path of a refusal as STALE once: land refused stale after its fit, nothing landed.
+t_landturnlate() {
+  # shellcheck disable=SC2016 # expanded by the check, which runs with the case's STUB
+  turnland 'exit 0' 'read -r _ < "$STUB/fifo"' '.' 'mkfifo "$STUB/fifo" || exit 3; TURNCHECKSEC=1' ''
+  grep -qx "c7 again: main moved since its checks and tests ran; nothing was landed" "$T/$CASE/run.out" \
+    && grep -q '^conveyor: card c7: its checks on main as it is now ran past 1s in its landing turn' "$T/$CASE/run.out" \
+    && ! grep -qx 'turn held' "$T/$CASE/run.out" || fail "B did not give the turn back after its checks ran past the limit: $(cat "$T/$CASE/run.out")"
+  [ "$(landfits c7)" = "fit ok clean,land refused stale," ] || fail "B's records do not hold its fit, then land refused stale: $(landfits c7)"
+  [ "$(git -C "$R" show main:a.txt | tail -n 1)" = six ] || fail "B landed though its checks ran past the limit"
+}

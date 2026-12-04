@@ -1112,6 +1112,11 @@ PASSED="an ordered or ready card went past it since its claim; nothing was lande
 # stand. A change that does not apply to main, nor merge onto it three-way with no conflict left, is the rebase conflict
 # first; one that merges so is only this (settle() fits it with the same merge).
 STALE="main moved since its checks and tests ran; nothing was landed"
+# What land() prints in place of STALE for a card landturn() lands, its turn taken (landone()); what landturn() leaves
+# when a check fails on the fitted tree: cardland() sends it to its landing gate, as for STALE, with no refused line.
+REFIT="main moved since its checks ran, and its tested change fits main: it took the landing turn to run them there; nothing was landed"
+REFITNO="a check failed on its change fitted onto main in its landing turn; nothing was landed"
+TURNCHECKSEC=120 # the seconds landturn()'s checks may hold the landing turn
 NOTWORK="the main checkout is not a working checkout (core.bare is true): set core.bare to false" # what land() prints for that
 # What land() prints while a release run is under way (relhold(), lib/push.sh): card() waits for it to end (releasewait()).
 RELHELD="a release run is under way, so no card lands on main until it ends; nothing was landed"
@@ -1147,6 +1152,61 @@ landrefused() { # <land()'s answer> <SECONDS at the land step's start> <land()'s
     record "${a[i]}" "${a[i + 1]}" land refused "$(jq -cn --arg r "$r" --argjson s "$((SECONDS - $2))" '{reason: $r, sec: $s}')"
     [ $r != passed ] && [ $r != contract ] || break
   done
+}
+# One landing turn (issue 2747; cardland(), lib/cardland.sh): a card alone that land() refused as main moved, its tests
+# passed on the change it holds and that change fitting main's tip (REFIT: it has the landing turn, so no other card
+# lands meanwhile), lands in that turn. Its change goes onto main as settle() moves it (pylib/claim/settle.py move: as
+# it is, or a clean three-way merge that leaves the same change), with its fit line (fitrec()). Its lint (lintstands(),
+# else a run with its lint line, gate land), the parse check after a three-way merge (parses()), its product checks
+# (checks()) and the project's checks (treecheck()) run on that tree (turnchecks()), within TURNCHECKSEC seconds; then
+# it lands, its tests not run again. Else the turn ends and t says why: STALE (main moved again, or the checks ran past
+# the limit: card() takes the path of a refusal as STALE once, its checks run again outside the turn) or REFITNO (a check failed: its landing gate, its parse
+# check, its product checks and the project's checks run again and fix or block it, cardtest(), lib/cardland.sh). A move that did not
+# fit puts the change back on the commit it was on (STALE). Sets card()'s t (land()'s answer) and, after a three-way
+# merge, parsecheck. 0: landed; 1: not landed; 2: blocked (the change could not be put back). refitpid, the card's pid,
+# tells landone() of its first land() to take the turn (REFIT); its second land() takes none.
+landturn() { # <the card's pid, or empty: land() alone> <land()'s arguments>
+  local wt=$4 old fs o rc pid tm k refitpid=$1
+  t=$(locked land "${@:2}") && return 0
+  refitpid=''; [ "$t" = "$REFIT" ] || return 1
+  old=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || { locked turnfree "$2"; t=$STALE; return 1; }
+  fs=$SECONDS; o=$(claimpy move "$wt" "refs/heads/$BRANCH" "$old" "" 2>&1); rc=$?
+  case $rc in
+    0) fitrec "$2" "$3" ok clean "$fs" ;;
+    3) parsecheck=1; fitrec "$2" "$3" ok threeway "$fs" ;;
+    *) locked turnfree "$2"; t=$STALE
+      o=$(git -C "$wt" reset -q --hard "$old" 2>&1 && git -C "$wt" apply --index "$wt.patch" 2>&1) && { rm -f "$wt.base"; return 1; }
+      block "$2" "$3" "$wt" "land: the engine could not put the change of the card back in the worktree:${o:0:300}"; return 2 ;;
+  esac
+  # The checks in the background, beside a timer of TURNCHECKSEC: the first to end decides. A bash before 5.3 takes a
+  # job that ended off its job table, and `wait -n` then waits for the other: each wait first looks that both run.
+  ( turnchecks "$2" "$3" "$wt" "$rc" ) < /dev/null > /dev/null 2>&1 8>&- & pid=$!
+  sleep "$TURNCHECKSEC" > /dev/null 8>&- & tm=$!
+  while kill -0 "$pid" 2>/dev/null && kill -0 "$tm" 2>/dev/null; do wait -n "$pid" "$tm" 2>/dev/null || :; done
+  if kill -0 "$pid" 2>/dev/null; then
+    mapfile -t k < <(tree "$pid"); kill "${k[@]}" 2>/dev/null; wait "$pid" 2>/dev/null; rc=late
+    echo "conveyor: card $2: its checks on main as it is now ran past ${TURNCHECKSEC}s in its landing turn: it gives the turn back and runs them again"
+  else wait "$pid"; rc=$?; fi
+  kill "$tm" 2>/dev/null; wait "$tm" 2>/dev/null
+  [ "$rc" = 0 ] || { locked turnfree "$2"; if [ "$rc" = late ]; then t=$STALE; else t=$REFITNO; fi; return 1; }
+  t=$(locked land "${@:2}") && return 0
+  locked turnfree "$2"; return 1
+}
+# landturn()'s checks on the fitted change at <worktree>: 0 when each passed or stands. A lint run that does not pass
+# takes away <worktree>.linted, as lintwait() does, so the landing gate runs it again.
+turnchecks() { # <card> <issue> <worktree> <the move's exit: 3 after a three-way merge>
+  local l o base rc
+  if lintrule; then
+    packget lint l || return 1
+    if [ -n "$l" ] && ! lintstands "$3" "$l"; then
+      base=$(git -C "$3" rev-parse -q --verify HEAD) && o=$(mktemp) || return 1
+      lintrun "$3" "$base" "$1" "$o"; rc=$?; lintline "$1" "$2" "$o" $rc land; rm -f "$o"
+      [ $rc = 0 ] || { rm -f "$3.linted"; return 1; }
+      lintpassed "$3" "$base" "$l"
+    fi
+  fi
+  [ "$4" != 3 ] || parses "$3" > /dev/null || return 1
+  checks "$3" > /dev/null && treecheck "$3" > /dev/null
 }
 # A ready card (readysince(); not one that files follow-ups) that claim() lets go on, with batches on: it takes the
 # landing turn, or, while another card has it, waits on that card. Prints that wait ({on, paths: [], turn: true}: no
@@ -1255,7 +1315,10 @@ landone() { # <the arguments of land()>
       || { echo "rebase onto main conflicts: ${want:0:600}"; return 1; }
     want=${want##*$'\n'} # the tree id alone: what git apply printed on success (a new blank line at EOF, a clean three-way merge) comes first
     h=$3; [ ! -e "$3.batch" ] || h=$CARDS/$(jq -r .by "$3.batch" 2>/dev/null)
-    [ "$(git -C "$h" rev-parse HEAD 2>/dev/null)" = "$base" ] || { echo "$STALE"; return 1; }
+    # Main moved since its checks and tests ran. A card alone that landturn() lands (refitpid), its tests passed on the
+    # change it holds (testedhere()), which fits main's tip (want, above): it takes the landing turn here, under the
+    # same lock, so main stays where that fit was made (REFIT). Any other: STALE.
+    [ "$(git -C "$h" rev-parse HEAD 2>/dev/null)" = "$base" ] || { if [ -n "${refitpid:-}" ] && [ ${#a[@]} = 5 ] && [ "$h" = "$3" ] && testedhere "$3" && turntake "$1" "$refitpid"; then echo "$REFIT"; else echo "$STALE"; fi; return 1; }
     # Exit 1 with nothing on stderr is a change; any other failure is git's own error, never read as a change.
     err=$(git diff --quiet "$base" -- "${paths[@]}" 2>&1); h=$?
     [ $h = 0 ] || { if [ $h = 1 ] && [ -z "$err" ]; then echo "main checkout has changes of its own to the card's files"
