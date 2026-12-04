@@ -112,9 +112,30 @@
 .ct .main-col > .grid > .panel[data-ct-off] { display: none; }
 /* No per-panel layout: no drag, width, move or length control. Collapse and a panel's own tools (3D's Full screen) stay. */
 .ct .panel-head .drag, .ct .panel-tools .tool.size, .ct .panel-tools .move, .ct .panel-length { display: none; }
+/* The Needs you Action Dock (the mockup's M300-318, M977-989): 420px, Expand widens it (parts/ct-shell.js). */
 .action-dock { width: 420px; flex-shrink: 0; position: sticky; top: var(--ct-top-h); z-index: 38; max-height: calc(100vh - var(--ct-top-h));
-  border-left: 1px solid var(--border); background: var(--surface); }
+  display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--surface); transition: width 180ms var(--ease); }
+.action-dock.expanded { width: min(760px, 68vw); }
 .action-dock[hidden] { display: none; }
+.dock-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--surface-2); flex-shrink: 0; }
+.dock-title { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; }
+.dock-name { font-size: 13.5px; font-weight: 700; white-space: nowrap; }
+.dock-acts { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.dock-filters { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 7px 14px; border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2) 65%, var(--surface)); }
+.dock-filters[hidden] { display: none; }
+.dock-fbtn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border);
+  background: transparent; color: var(--muted); font-size: 11px; font-weight: 600; cursor: pointer; transition: background 120ms, color 120ms, border-color 120ms; }
+.dock-fbtn:hover { background: var(--surface-2); color: var(--text); }
+.dock-fbtn.active { background: var(--info-bg); border-color: var(--info); color: var(--info); }
+.dock-body { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+/* The panel in the dock (its own head hidden: parts/ct-shell.js), and a filter hides the groups of other kinds. */
+.action-dock .panel { margin: 0; border: 0; box-shadow: none; background: transparent; }
+.action-dock .group[data-dock-off], .action-dock .dock-sec[data-dock-off], .dock-sec[hidden] { display: none; }
+/* Each section's head, its title and count (the mockup's M6850-6862), over its groups: a group's own title shows under
+   System & Queue Alerts alone, where the section holds more than one kind. */
+.dock-sec { display: flex; align-items: center; gap: 7px; margin: 4px 0 0; font-size: 12.5px; font-weight: 700; }
+.action-dock .group:not([data-dock-alert]) > .group-title { display: none; }
 /* 3D View full screen is over the strip and every part of the page; the Action Dock is under it, and hidden. */
 .ct .panel.b3-fill { z-index: 65; }
 html.b3-filling .action-dock { display: none; }
@@ -298,5 +319,8 @@ html.b3-filling .action-dock { display: none; }
   #btn-mobile-menu { display: inline-flex; }
   .inst-pill .ct-mono:not(.pulse-word), .inst-pill .ct-dim { display: none; }
   .main-col { padding: 12px 8px 32px; }
-  .action-dock { position: fixed; right: 0; top: var(--ct-top-h); bottom: 0; width: min(440px, 95vw); box-shadow: var(--shadow); }
+}
+/* A phone or a narrow window (the mockup's M353): the dock is over the page, compact or expanded; its Expand stays. */
+@media (max-width: 860px) {
+  .action-dock, .action-dock.expanded { position: fixed; right: 0; top: var(--ct-top-h); bottom: 0; z-index: 38; width: min(440px, 95vw); box-shadow: var(--shadow); }
 }

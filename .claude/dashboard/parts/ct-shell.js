@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's shell (v2.html, until the swap puts it on index.html): the Top Telemetry Strip (the 8
 // destinations, Scope, Machine Pulse, Needs you and the utilities), the alert strip, the sub-view ribbon, the
-// steering bar and the fixed layout of the panels. It draws round app.js and does not change it: the panels, the live
+// steering bar, the Needs you Action Dock and the fixed layout of the panels. It draws round app.js and does not change it: the panels, the live
 // feed, the head's 7 tiles (head.js, in the KPI ribbon), the machine head (in Machine Pulse) and Preferences are
 // app.js's own, drawn from the same data as on index.html. v2.html loads this file after panels/index.js,
 // parts/ct-shell-rules.js and parts/ct-overlays.js, and before boot.js; boot.js calls DASH_APP.start() once every file is in, and the start
@@ -20,7 +20,8 @@
   const h = (...a) => app.h(...a);
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const fig = (v) => (num(v) ? String(v) : '—');
-  const idsOn = (tab) => app.idsOf(tab);
+  // The panels of tab in the grid: Needs you is in the Action Dock (CT.DOCKED), in no view and out of the layout.
+  const idsOn = (tab) => app.idsOf(tab).filter((id) => id !== CT.DOCKED);
   // Part id's data for the project in view (the one steered, or the one the page is filtered to), or null.
   const read = (id) => { const d = app.partData(id); return d ? app.project(d) : null; };
 
@@ -105,7 +106,8 @@
         apply();
         draw();
       },
-      goTo(id) { if (started && app.modules.has(id)) jump(id, () => base.goTo(id)); else base.goTo(id); },
+      // A jump to the panel of the Action Dock shows the dock, and leaves the view as it is.
+      goTo(id) { if (started && id === CT.DOCKED && docked()) showDock(true); else if (started && app.modules.has(id)) jump(id, () => base.goTo(id)); else base.goTo(id); },
       drawTabs() { base.drawTabs(); if (started) { base.drawHead(); draw(); } },
       tick() { base.tick(); if (started) { drawSub(); drawAlerts(); menuRestart(); } },
     };
@@ -120,6 +122,8 @@
     if (!t || !plain(e) || !app.modules.has(t.panel)) return;
     const gap = a.querySelector('.stat-gap'), says = a.dataset.known === 'false' || a.classList.contains('stat-partial');
     if (says && gap && gap.hidden) return;
+    // The Needs you tile hides or shows the Action Dock (the mockup's: M5983), in place of app-feed.js's jump.
+    if (t.panel === CT.DOCKED && docked()) { e.preventDefault(); e.stopPropagation(); showDock(!dock.open); return; }
     const tab = app.tabOf(t.panel), at = landing(t.panel, tab, idsOn(tab)), was = app.tab;
     if (!at) return;
     tiling = true;
@@ -325,7 +329,7 @@
     el.replaceChildren(row, all);
   }
   function draw() {
-    drawNav(); drawScope(); drawPulse(); drawNeeds(); drawSub(); drawSteer(); drawAlerts(); tileLinks();
+    drawNav(); drawScope(); drawPulse(); drawNeeds(); drawDock(); drawSub(); drawSteer(); drawAlerts(); tileLinks();
     if (OV.shows(byId('pulse-pop')) && !byId('pulse-more').contains(document.activeElement)) drawPulseMore();
   }
 
@@ -475,6 +479,139 @@
     if (r) r.hidden = byId('restart').hidden;
   }
 
+  // ---- the Needs you Action Dock (the mockup's: M7350-7425) ----
+  // The dock holds the Needs you panel (CT.DOCKED) on every view, beside the panels of the view, under its own head:
+  // its count, Expand (420px to min(760px, 68vw): ct-shell.css) and Close. It opens at the start; Close, the Needs you
+  // pill, the Needs you tile and n hide and show it, and a jump to the panel (app.goTo) shows it. Its filters show the
+  // panel's groups of one kind (CT.dockShows), under the mockup's sections (CT.dockSections); the panel draws its
+  // groups, rows and answers as on index.html.
+  const dock = { open: true, wide: false, filter: 'all' };
+  const FOOT_PART = 'board';  // the part DASH_APP.cardFoot reads (panels/board.js)
+  const docked = () => app.panels.get(CT.DOCKED) || null;
+  function mountDock() {
+    const p = docked(), el = byId('action-dock');
+    if (!p || !el) return;
+    const btn = (id, fn) => { const b = h('button', 'btn btn-sm btn-quiet'); b.type = 'button'; b.id = id; b.addEventListener('click', fn); return b; };
+    const head = h('div', 'dock-head'), title = h('div', 'dock-title'), acts = h('div', 'dock-acts'), body = h('div', 'dock-body');
+    const close = btn('dock-close-btn', () => showDock(false));
+    close.title = 'Close Needs You dock'; close.setAttribute('aria-label', 'Close Needs You dock');
+    close.append(app.icon('close'), ' Close');
+    title.append(h('span', 'dock-name', 'Needs you'), h('span', 'dock-count'), h('span', 'dock-scope'));
+    acts.append(btn('dock-expand-btn', () => { dock.wide = !dock.wide; drawDock(); }), close);
+    head.append(title, acts);
+    const filters = h('div', 'dock-filters');
+    filters.setAttribute('role', 'group'); filters.setAttribute('aria-label', 'Filter Needs You categories');
+    filters.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-dock-filter]');
+      if (!b) return;
+      dock.filter = b.dataset.dockFilter;
+      drawDock();
+      body.scrollTop = 0;
+    });
+    // The dock's head is the panel's head. A layout index.html keeps can have the panel collapsed; the dock has no
+    // collapse, so the panel opens here.
+    p.el.querySelector(':scope > .panel-head').hidden = true;
+    p.el.dataset.collapsed = 'false';
+    if (p.dirty) app.draw(p, p.later, true);
+    p.body.hidden = false;
+    body.append(p.el);
+    el.replaceChildren(head, filters, body);
+    // The panel calls it at the end of each of its draws, and after a walk-through's step (Read them, Later, Next, Stop),
+    // which draws its group alone: the dock's count, filters and sections follow at once.
+    DA.needsDrawn = drawDockState;
+  }
+  // Each group's count (panels/needs.js counts()) from the panel's part as it shows it (the project Scope filters to),
+  // or null when not read.
+  function groupCounts() {
+    const mod = app.modules.get(CT.DOCKED), d = app.partData(CT.DOCKED);
+    try { return d && typeof mod.counts === 'function' ? mod.counts(app.shownData(mod, d)) : null; } catch { return null; }
+  }
+  // Its count, the project Scope shows (none at every project: the mockup's M7374), and Expand or Compact.
+  function drawDockHead(el, c) {
+    const n = c ? c.all : null, count = el.querySelector('.dock-count'), wide = el.querySelector('#dock-expand-btn');
+    const scope = el.querySelector('.dock-scope'), one = app.projectOnly();
+    if (keyed(count, [n])) count.replaceChildren(app.chip(fig(n), n === null ? 'quiet' : n ? 'bad' : 'ok'));
+    if (keyed(scope, [one])) scope.replaceChildren(...(one ? [app.tag(one)] : []));
+    if (keyed(wide, [dock.wide])) {
+      wide.title = dock.wide ? 'Switch to 420px compact dock' : 'Expand to 760px triage view';
+      wide.setAttribute('aria-label', dock.wide ? 'Compact dock' : 'Expand dock');
+      wide.replaceChildren(app.icon(dock.wide ? 'shrink' : 'expand'), dock.wide ? ' Compact' : ' Expand');
+    }
+  }
+  // All, then each filter that counts something; none while nothing needs you. The focus stays on the filter it was on;
+  // when that filter is gone (its last item answered), on the filter shown now (All), and with no filter, on the panel.
+  function drawFilters(el, c) {
+    const box = el.querySelector('.dock-filters'), on = CT.DOCK_FILTERS.filter(([k]) => c && c.all > 0 && (k === 'all' || c[k] > 0));
+    box.hidden = !on.length;
+    if (!keyed(box, [on, c, dock.filter])) return;
+    const was = box.contains(document.activeElement) ? document.activeElement.dataset.dockFilter : null;
+    box.replaceChildren(...on.map(([k, label]) => {
+      const b = h('button', `dock-fbtn${dock.filter === k ? ' active' : ''}`);
+      b.type = 'button'; b.dataset.dockFilter = k; b.setAttribute('aria-pressed', String(dock.filter === k));
+      b.append(h('span', null, label), h('span', 'ct-mono', String(c[k])));
+      return b;
+    }));
+    if (!was) return;
+    const again = box.querySelector(`[data-dock-filter="${was}"]`) || box.querySelector('[aria-pressed="true"]');
+    if (again) again.focus(); else { const p = docked(); p.el.tabIndex = -1; p.el.focus({ preventScroll: true }); }
+  }
+  // The panel's groups under the mockup's sections (CT.dockSections, M6850-6862): each section's head, its title and
+  // count, before its groups. A group's own title shows under System & Queue Alerts alone (ct-shell.css). The nodes move
+  // only when their order is wrong: a node moved loses the focus in it.
+  function drawSections(counts) {
+    const p = docked(), groups = Array.from(p.body.querySelectorAll('section.group[data-group]')), box = groups.length ? groups[0].parentElement : p.body;
+    const heads = new Map(Array.from(box.querySelectorAll(':scope > .dock-sec'), (x) => [x.dataset.dockSec, x])), want = [];
+    CT.dockSections(groups.map((g) => g.dataset.group), counts).forEach((s) => {
+      const head = heads.get(s.key) || h('h3', 'dock-sec'), gs = s.groups.map((k) => groups.find((g) => g.dataset.group === k));
+      heads.delete(s.key);
+      head.dataset.dockSec = s.key;
+      if (keyed(head, [s.title, s.n, s.tone])) head.replaceChildren(h('span', null, s.title), app.chip(String(s.n), s.tone));
+      app.setHidden(head, gs.every((g) => g.hidden));
+      app.setAttr(head, 'data-dock-off', CT.dockShows(dock.filter, s.key) ? null : '');
+      gs.forEach((g) => app.setAttr(g, 'data-dock-alert', s.key === 'alerts' ? '' : null));
+      want.push(head, ...gs);
+    });
+    heads.forEach((x) => x.remove());
+    const now = Array.from(box.children).filter((x) => want.includes(x));
+    if (now.length !== want.length || now.some((x, i) => x !== want[i])) box.append(...want);
+  }
+  function drawDock() {
+    const el = byId('action-dock'), p = docked();
+    if (!p || !el.contains(p.el)) return;
+    el.hidden = !dock.open;
+    el.classList.toggle('expanded', dock.wide);
+    app.setAttr(byId('pill-needs'), 'aria-expanded', String(dock.open));
+    // app.js draws the panels of the tab in view alone: on another tab the dock draws its panel from the part held, after
+    // an open panel of the Board's part, which its cards' seats, steps and Done when come from (DASH_APP.cardFoot). The
+    // page asks for that part of the project in view on every tab (app.alsoAsks, set in DA.start).
+    if (dock.open && app.last && app.tabOf(CT.DOCKED) !== app.tab) {
+      const feed = Array.from(app.panels.values()).find((q) => app.partOf(q.mod.id) === FOOT_PART && !q.body.hidden);
+      [feed, p].forEach((q) => { if (q) app.draw(q, app.last.panels[app.partOf(q.mod.id)]); });
+    }
+    drawDockState();
+  }
+  // The dock's head, filters and sections, and the groups its filter shows, from the panel as it is drawn now.
+  function drawDockState() {
+    const el = byId('action-dock'), p = docked();
+    if (!p || !el.contains(p.el)) return;
+    const counts = groupCounts(), c = CT.dockCounts(counts);
+    dock.filter = CT.dockFilter(dock.filter, c);
+    drawDockHead(el, c);
+    drawFilters(el, c);
+    drawSections(counts);
+    p.body.querySelectorAll('section.group[data-group]').forEach((g) => app.setAttr(g, 'data-dock-off', CT.dockShows(dock.filter, g.dataset.group) ? null : ''));
+  }
+  // Shows (on) or hides the dock. Shown, the panel takes the focus; hidden with the focus in it, the pill takes it.
+  function showDock(on) {
+    const el = byId('action-dock'), p = docked();
+    if (!p) return;
+    const inside = el.contains(document.activeElement);
+    dock.open = on;
+    drawDock();
+    if (on) { p.el.tabIndex = -1; p.el.focus({ preventScroll: true }); } else if (inside) byId('pill-needs').focus();
+    app.say(on ? 'Needs you shown' : 'Needs you hidden');
+  }
+
   // ---- the page's clicks and keys ----
   const plain = (e) => !(e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey);
   function onNav(e) {
@@ -502,6 +639,8 @@
   function onKey(e) {
     if (e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+    // n hides or shows the Action Dock; app.js's own n (a jump to the panel) then does nothing.
+    if (e.key === 'n') { e.preventDefault(); showDock(!dock.open); return; }
     const n = '12345678'.indexOf(e.key);
     if (e.key.length !== 1 || n < 0) return;
     e.preventDefault();
@@ -529,7 +668,7 @@
     byId('subribbon').addEventListener('click', (e) => { const b = e.target.closest('[data-sub]'); if (b) pickSub(b.dataset.sub); });
     byId('subribbon').addEventListener('keydown', onSubKey);
     Object.keys(POPS).forEach((id) => byId(id).addEventListener('click', () => toggle(id)));
-    byId('pill-needs').addEventListener('click', () => app.goTo('needs'));
+    byId('pill-needs').addEventListener('click', () => showDock(!dock.open));
     byId('btn-keys').addEventListener('click', () => OV.keys(byId('btn-keys')));
     // After app.js's own click, which shows or hides Preferences.
     byId('customize-open').addEventListener('click', () => OV.follow(byId('customize'), byId('customize-open'), byId('customize-open')));
@@ -547,12 +686,16 @@
     DA.core(wraps);
     app.steers = true;
     app.fixedLayout = true;
+    // The Action Dock shows Needs you on every tab, with its cards' lines from the Board's part (drawDock): the page
+    // asks for the parts of that panel's tab too, for the project in view (app-tabs.js askParts).
+    app.alsoAsks = app.modules.has(CT.DOCKED) ? [app.tabOf(CT.DOCKED)] : [];
     const machine = app.modules.get('machine');
     if (machine) machine.tab = 'overview';
     try { start0(); } finally { if (app.grid && byId('top-nav') && !started) shell(); }
   };
   function shell() {
     fixLayout();
+    mountDock();
     buildNav();
     cur = fromAddress();
     write(false);

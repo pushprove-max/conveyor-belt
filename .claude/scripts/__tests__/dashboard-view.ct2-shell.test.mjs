@@ -42,7 +42,7 @@ test('v2.html: its own scripts, in its order, start the page with the shell roun
   assert.deepEqual(w.scriptErrors, []);
   deliver(w, full());
   assert.deepEqual(Array.from(w.document.querySelectorAll('#top-nav [data-nav]'), (b) => b.dataset.nav), CT.DESTS.map((d) => d[0]));
-  assert.deepEqual([current(w), shown(w)], [['live'], ['board-loop', 'needs', 'belt']]);
+  assert.deepEqual([current(w), shown(w)], [['live'], ['board-loop', 'belt']]);
   // The stylesheets' order is not run in jsdom (it lays nothing out): the page's links are what can be checked.
   assert.deepEqual(Array.from(V2.matchAll(/<link rel="stylesheet" href="([^"]+)"/g), (m) => m[1]), ['app.css', 'ct-shell.css']);
 });
@@ -53,8 +53,8 @@ test('v2 page: each of the 8 buttons opens its destination on ?tab= and ?view= w
   const w = v2({ tab: 'overview' });
   deliver(w, full());
   assert.deepEqual(current(w), ['live']);
-  assert.deepEqual(shown(w), ['board-loop', 'needs', 'belt'], 'Live Floor: On the Belt');
-  const want = { live: ['board-loop', 'needs', 'belt'], queue: ['board'], telemetry: ['health'] };
+  assert.deepEqual(shown(w), ['board-loop', 'belt'], 'Live Floor: On the Belt');
+  const want = { live: ['board-loop', 'belt'], queue: ['board'], telemetry: ['health'] };
   for (const [k] of CT.DESTS) {
     nav(w, k);
     assert.deepEqual([current(w), w.DASH_APP.tab, query(w).get('tab')], [[k], TABS[k], TABS[k]], `${k}: ${w.location.href}`);
@@ -87,10 +87,10 @@ test('v2 page: #release-notes at start opens Live Floor\'s Release with the Rele
   assert.deepEqual([current(w), shown(w), query(w).get('view'), w.location.hash], [['live'], ['release'], 'release', '#release-notes']);
 });
 
-// Bugs it catches: a jump to a panel of another destination (a KPI tile, Needs you) that focused a panel the
+// Bugs it catches: a jump to a panel of another destination (a KPI tile) that focused a panel the
 // destination in view hid, so nothing moved; one that took no place in Back; and a tile's first tap, which only says
-// why its figure is a dash, moving the destination.
-test('v2 page: a KPI tile and the Needs you pill open the destination of their panel, with the panel shown and focused', async () => {
+// why its figure is a dash, moving the destination. The Needs you pill: dashboard-view.ct2-dock.test.mjs.
+test('v2 page: a KPI tile opens the destination of its panel, with the panel shown and focused', async () => {
   const w = v2({ tab: 'overview' });
   deliver(w, full());
   const tile = $(w, '#stats a[data-stat="queued"]');
@@ -103,10 +103,7 @@ test('v2 page: a KPI tile and the Needs you pill open the destination of their p
   const back = new Promise((ok) => w.addEventListener('popstate', ok, { once: true }));
   w.history.back();
   await back;
-  assert.deepEqual([current(w), shown(w)], [['live'], ['board-loop', 'needs', 'belt']], 'Back returns to Live Floor');
-  nav(w, 'tests');
-  $(w, '#pill-needs').click();
-  assert.deepEqual([current(w), w.DASH_APP.tab, w.document.activeElement], [['live'], 'overview', $(w, '#panel-needs')]);
+  assert.deepEqual([current(w), shown(w)], [['live'], ['board-loop', 'belt']], 'Back returns to Live Floor');
 });
 
 // Bug it catches: a KPI tile opened with a key held (a new tab) going to index.html's address, the old Board, in place

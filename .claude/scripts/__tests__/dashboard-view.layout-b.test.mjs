@@ -252,6 +252,8 @@ test('Held and queued issues: at 720 px or less, Show the change stacks the text
   // The proof's page: /v2.html at 700 px, its Action Dock closed.
   const w = v2({ width: 700 });
   deliver(w, d);
+  // The dock opens at the start (the mockup's dockOpen): the proof closes it with its Close.
+  w.document.getElementById('dock-close-btn').click();
   assert.equal(w.document.getElementById('action-dock').hidden, true, 'the Action Dock is closed');
   // jsdom applies no @media rule: the page gets the sheets v2.html loads, in its order, then the body of each of their
   // 720 px rules, as at 700 px.

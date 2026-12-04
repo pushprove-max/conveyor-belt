@@ -292,8 +292,9 @@
     if (!/^https?:$/.test(window.location.protocol) || typeof window.fetch !== 'function') return;
     // Every page counts every tab from the same data (the Board on each tab, and a page with the head alone): Self-heals
     // counts its list, which the snapshot leaves out, so each page asks for it whatever tab is in view. The other tabs
-    // count the project in view, which the snapshot holds.
-    (app.tab === 'selfheals' ? [app.tab] : [app.tab, 'selfheals']).flatMap(partsNeeded).forEach(([tab, repo]) => {
+    // count the project in view, which the snapshot holds. A page that shows a panel on every tab (v2.html's Action Dock)
+    // names its tab in app.alsoAsks: its parts are asked for whatever tab is in view.
+    Array.from(new Set([app.tab, ...(Array.isArray(app.alsoAsks) ? app.alsoAsks : []), 'selfheals'])).flatMap(partsNeeded).forEach(([tab, repo]) => {
       const k = `${tab} ${repo}`, from = app.last;
       if (partOut.get(k) === from) return;
       partOut.set(k, from); partFailed.delete(k);

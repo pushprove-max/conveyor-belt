@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's rules (v2.html, until the swap puts it on index.html): the destination an address opens, a
 // destination's address, the panels each view shows, the destinations' badges, the views' figures, the weekly meter,
-// the project the steering bar steers, the KPI tiles' links, the Needs you count in Scope, and the command palette's
-// entries and matches. Each takes data and gives data, with no page:
+// the project the steering bar steers, the KPI tiles' links, the Needs you count in Scope, the command palette's
+// entries and matches, and the Action Dock's filters and sections. Each takes data and gives data, with no page:
 // window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
 (() => {
   'use strict';
@@ -14,8 +14,9 @@
   // Each destination's views, its ?view=: [key, label, the panels it shows (null: each panel of its tab)]. Projects &
   // Foremen shows the machine's projects panel, which v2.html puts on the Overview tab (parts/ct-shell.js). Rules'
   // views are parts/rules-studio.js's own: it shows their panels, and picks the view when the address names none.
+  // Needs you is in the Action Dock on every view (DOCKED, below), in no view.
   const SUBS = {
-    live: [['active', 'On the Belt', ['board-loop', 'needs', 'belt']], ['push', 'Push & Checks', ['board-push']], ['release', 'Release', ['release']],
+    live: [['active', 'On the Belt', ['board-loop', 'belt']], ['push', 'Push & Checks', ['board-push']], ['release', 'Release', ['release']],
       ['landed', 'Landed Today', ['landed']], ['declined', 'Declined Findings', ['declined']], ['lanes', 'Lanes', ['lanes']]],
     queue: [['board', 'Held & Queued', ['board']], ['issues', 'All Open Issues', ['rules-issues']], ['umbrellas', 'Umbrellas', ['board']],
       ['forecast', 'Queue Forecast', ['rules-produce']]],
@@ -199,6 +200,45 @@
   // The t and d keys: the Theme and the Density they change to from now (Theme: dark and light in turn, System to dark).
   const TOGGLES = { theme: ['dark', 'light'], density: ['comfortable', 'compact'] };
   const toggled = (name, now) => { const [a, b] = TOGGLES[name]; return now === a ? b : a; };
+  // The Needs you Action Dock (the mockup's: M7350-7367): the panel it holds on every view (DOCKED: in no view's list)
+  // and its filters, each [key, label]. Each group of the panel (its data-group: a kind of
+  // .claude/scripts/dashboard_needs.json, decisions or opened) is under one filter: asks and decisions under Asks &
+  // Decisions; waiting, before and pipeline under Approvals; blocked under Blocked; opened under External; each other
+  // kind, one added to that list later too, under Alerts.
+  const DOCKED = 'needs';
+  const DOCK_FILTERS = Object.freeze([['all', 'All'], ['asks', 'Asks & Decisions'], ['approvals', 'Approvals'], ['blocked', 'Blocked'], ['external', 'External'], ['alerts', 'Alerts']]);
+  const DOCK_OF = Object.freeze({ asks: 'asks', decisions: 'asks', waiting: 'approvals', before: 'approvals', pipeline: 'approvals', blocked: 'blocked', opened: 'external' });
+  const dockFilterOf = (group) => (Object.prototype.hasOwnProperty.call(DOCK_OF, group) ? DOCK_OF[group] : 'alerts');
+  // Each filter's count ({all, asks, approvals, blocked, external, alerts}) of counts ({group: n}, panels/needs.js
+  // counts()). A count that is not a whole number above 0 counts nothing; counts not read (null) give null.
+  function dockCounts(counts) {
+    if (!obj(counts)) return null;
+    const c = Object.fromEntries(DOCK_FILTERS.map(([k]) => [k, 0]));
+    Object.entries(counts).forEach(([g, n]) => { if (Number.isInteger(n) && n > 0) { c[dockFilterOf(g)] += n; c.all += n; } });
+    return c;
+  }
+  // The filter the dock shows: want while it is a filter that counts something (c: dockCounts()), else All, so a
+  // filter whose last item was answered goes back to All.
+  const dockFilter = (want, c) => (want !== 'all' && DOCK_FILTERS.some(([k]) => k === want) && obj(c) && c[want] > 0 ? want : 'all');
+  // Whether filter f shows the panel's group, or the dock's section of that key (DOCK_SECTIONS).
+  const dockShows = (f, group) => f === 'all' || dockFilterOf(group) === f;
+  // The dock's sections, in the mockup's order (M7401-7408), each [key, title, the tone of its count]: each section
+  // holds the panel's group of its key, and System & Queue Alerts holds each other group (each kind with no section
+  // here, one added to the list later too). The mockup's indigo and violet counts are info here: app.chip() has no such tone.
+  const DOCK_SECTIONS = Object.freeze([['opened', 'Issues from others', 'info'], ['asks', 'Active Asks', 'warn'], ['decisions', 'Open Decisions', 'info'],
+    ['waiting', 'Approve visible change', 'info'], ['before', 'Approve before build', 'info'], ['blocked', 'Blocked cards', 'bad'],
+    ['pipeline', 'Pipeline changes held for you', 'warn'], ['alerts', 'System & Queue Alerts', 'bad']]);
+  const dockSectionOf = (group) => (DOCK_SECTIONS.some(([k]) => k === group) ? group : 'alerts');
+  // The sections of the panel's groups (their keys, in the panel's order) with each one's count (counts: {group: n},
+  // panels/needs.js counts(); a count that is not a whole number above 0 counts nothing): [{key, title, tone, n,
+  // groups}], in the mockup's order, each with its groups in the panel's order; a section with no group is left out.
+  function dockSections(groups, counts) {
+    const c = obj(counts) || {}, gs = Array.isArray(groups) ? groups.filter((g) => typeof g === 'string' && g) : [];
+    return DOCK_SECTIONS.map(([key, title, tone]) => {
+      const own = gs.filter((g) => dockSectionOf(g) === key);
+      return { key, title, tone, n: own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0), groups: own };
+    }).filter((s) => s.groups.length);
+  }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, shownPanels, landing, tileHref, badges, subFigures, weekly, steered,
-    needsCount, PALETTE, paletteHits, paletteEntries, toggled };
+    needsCount, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections };
 })();

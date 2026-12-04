@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's rules (parts/ct-shell-rules.js, window.CT_SHELL), with no page: the destination an address
 // opens, a destination's address, the panels each view shows, the badges, the views' figures, the weekly meter, the
-// project steered, the KPI tiles' links, the Needs you count in Scope and the command palette. What v2.html does with
+// project steered, the KPI tiles' links, the Needs you count in Scope, the command palette and the Action Dock's
+// filters. What v2.html does with
 // them: dashboard-view.ct2-shell.test.mjs and dashboard-view.ct2-overlays.test.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -228,6 +229,45 @@ test('paletteEntries: the entries, then each card on the belt, then each Rules g
   assert.deepEqual(CT.paletteEntries(null, [], {}, ref), [], 'empty');
   assert.deepEqual(CT.paletteHits(out, '#5 ').map((e) => e.card), ['sample:c1-57', 'shop:c4-5'], 'found by its # number');
   assert.deepEqual(CT.paletteHits(out, 'main is red').map((e) => e.card), ['sample:c5-0'], 'found by its snapshot name');
+});
+
+// ---- the Action Dock's filters ----
+
+// Bugs it catches: a group of Needs you counted under no filter (a kind added to dashboard_needs.json later, so All
+// is more than the filters' sum), decisions or before counted under the wrong filter, and an odd count (a string, a
+// negative, a fraction) added in.
+test('dockCounts: each group under one filter, a new kind under Alerts, All the sum; odd counts count nothing', () => {
+  const c = CT.dockCounts({ asks: 2, decisions: 1, waiting: 1, before: 1, pipeline: 3, blocked: 4, opened: 2, tests: 1, unserved: 1, someNewKind: 2 });
+  assert.deepEqual(c, { all: 18, asks: 3, approvals: 5, blocked: 4, external: 2, alerts: 4 });
+  assert.deepEqual(CT.dockCounts({ blocked: '3', waiting: -1, asks: 1.5, opened: null, decisions: 0 }), { all: 0, asks: 0, approvals: 0, blocked: 0, external: 0, alerts: 0 });
+  assert.deepEqual(CT.dockCounts({}), { all: 0, asks: 0, approvals: 0, blocked: 0, external: 0, alerts: 0 }, 'empty');
+  assert.equal(CT.dockCounts(null), null, 'not read');
+  assert.deepEqual(CT.DOCK_FILTERS.map(([k]) => k), Object.keys(c), 'one count for each filter the dock draws');
+});
+
+// Bugs it catches: a filter whose last item was answered left on (the dock then shows no group at all), a filter that
+// is not one kept, and a filter that hides a group of its own kind or shows another's.
+test('dockFilter and dockShows: a filter stays while it counts something, else All; it shows its own groups alone', () => {
+  const c = CT.dockCounts({ blocked: 1, decisions: 1 });
+  assert.deepEqual(['blocked', 'asks', 'approvals', 'all', 'toString', undefined].map((f) => CT.dockFilter(f, c)), ['blocked', 'asks', 'all', 'all', 'all', 'all']);
+  assert.equal(CT.dockFilter('blocked', null), 'all', 'counts not read');
+  assert.deepEqual(['blocked', 'waiting', 'decisions', 'opened', 'stopped'].map((g) => CT.dockShows('blocked', g)), [true, false, false, false, false]);
+  assert.deepEqual(['blocked', 'decisions', 'stopped'].map((g) => CT.dockShows('all', g)), [true, true, true]);
+  assert.deepEqual(['stopped', 'farDeps', 'asks'].map((g) => CT.dockShows('alerts', g)), [true, true, false]);
+});
+
+// Bugs it catches (review E1): the dock's sections not in the mockup's order (M7401-7408) or with their own titles
+// left out; each alert kind as a section of its own, or a new kind in none; and a count that sums odd counts.
+test('dockSections: the mockup\'s sections in its order, each with its groups and count; every other kind under the alerts', () => {
+  const s = CT.dockSections(['stopped', 'blocked', 'waiting', 'someNewKind', 'asks', 'decisions', 'opened', 'tests'],
+    { stopped: 1, blocked: 2, waiting: '1', someNewKind: 3, asks: 1.5, decisions: 1, opened: 1, tests: -1 });
+  assert.deepEqual(s.map((x) => [x.key, x.title, x.n, x.groups]), [['opened', 'Issues from others', 1, ['opened']], ['asks', 'Active Asks', 0, ['asks']],
+    ['decisions', 'Open Decisions', 1, ['decisions']], ['waiting', 'Approve visible change', 0, ['waiting']], ['blocked', 'Blocked cards', 2, ['blocked']],
+    ['alerts', 'System & Queue Alerts', 4, ['stopped', 'someNewKind', 'tests']]]);
+  assert.deepEqual(CT.dockSections(['blocked', 'blocked'], null).map((x) => [x.key, x.n, x.groups]), [['blocked', 0, ['blocked', 'blocked']]], 'counts not read: 0');
+  assert.deepEqual(CT.dockSections([], { blocked: 1 }), [], 'no group, no section');
+  assert.deepEqual(CT.dockSections(null, null), [], 'no groups read');
+  assert.deepEqual(CT.dockSections([null, '', 7, 'pipeline'], {}).map((x) => x.key), ['pipeline'], 'a group with no key is left out');
 });
 
 // Bug it catches: t on the System theme (the first start) doing nothing, and d or t that change to a value Preferences

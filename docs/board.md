@@ -500,8 +500,8 @@ On the right of the strip:
 - **Machine Pulse** shows the machine's state, the machine slots in use and today's cost of every project. Click it for
   **Pause all projects**, a **Pause** or **Resume** for each project, the all-projects daily dollar limit, the weekly
   Claude limit against its project's guard, and **Restart feed**, which asks for a second click.
-- **Needs you** goes to the Needs you panel. Its count is of the project that **Show** filters to, or of every
-  project when **Show** is at all projects.
+- **Needs you** shows or hides the **Needs you** dock on the right of the page. Its count is of the project that
+  **Show** filters to, or of every project when **Show** is at all projects.
 - **⌘K** opens the command palette. Type a few words to find a view, such as **Tests › Diff Scan** or **Rules ›
   Lanes**, a card on the belt by its label on the Board (its `#` number, or a name such as **Main is red** for a card
   with no issue) or its title, a Rules group, such as **Rule Group: Belt & lanes**, or an
@@ -509,7 +509,7 @@ On the right of the strip:
   any place on the page.
 - **Preferences** holds the theme, the density, the time, the date and **Open at start**. The panels have a fixed
   order and width on this page. A change here does not change the layout that you keep on the Board you know.
-- **Keys** lists the keys of the page: `1` to `8`, `n` (Needs you), `/` (the Queue filter), `⌘K`, `t` (Dark or Light
+- **Keys** lists the keys of the page: `1` to `8`, `n` (show or hide the Needs you dock), `/` (the Queue filter), `⌘K`, `t` (Dark or Light
   theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note at the bottom right says what `t` or
   `d` changed.
 
@@ -519,6 +519,17 @@ under a button of the strip does not do this. `Esc` closes what is open, and the
 opened it. On a phone (700 pixels wide or less), **Menu** holds the command palette, **Account and security**,
 **Preferences**, the keys and the user guide, and **Restart feed** during a feed fault. Menu stays open after the
 first click on **Restart feed**, so you can give the second click.
+
+The **Needs you** dock is on the right of each view, and it is open when the page opens. It holds the Needs you
+panel, with the same rows and buttons. Its sections are **Issues from others**, **Active Asks**, **Open Decisions**,
+**Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you** and
+**System & Queue Alerts**, each with its count. **System & Queue Alerts** holds each other kind, each under its own
+title. Its head shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
+wider, and **Compact** makes it narrow again. **Close**, the **Needs you** button of the strip, the
+**Needs you** tile and `n` hide the dock and show it again. Under the head, the filters **All**, **Asks &
+Decisions**, **Approvals**, **Blocked**, **External** and **Alerts** each show their count and the groups of that
+kind. A filter shows only when it has something. On a phone or a narrow window, the dock is over the page, at most 440
+pixels wide. In **3D View** full screen, the dock is hidden.
 
 With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show
 it in those panels. The rest of the page still shows every project. **Filter whole Board to** sets **Show** to that

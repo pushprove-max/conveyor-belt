@@ -32,7 +32,7 @@
   <div class="top-right">
     <button type="button" id="pill-scope" class="inst-pill" aria-haspopup="dialog" aria-expanded="false" aria-controls="scope-pop" title="Filter projects and sort by project" hidden></button>
     <button type="button" id="pill-pulse" class="inst-pill" aria-haspopup="dialog" aria-expanded="false" aria-controls="pulse-pop" title="Machine-wide pause, slots, all-projects daily limit, weekly limit and feed"></button>
-    <button type="button" id="pill-needs" class="needs-pill" title="Go to Needs you (n)"></button>
+    <button type="button" id="pill-needs" class="needs-pill" aria-controls="action-dock" aria-expanded="true" title="Show or hide Needs you (n)"></button>
     <button type="button" id="btn-cmdk" class="cmdk-trigger util-collapse" title="Open Command Palette (⌘K)" aria-label="Command Palette" aria-haspopup="dialog">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-3.5-3.5"/></svg>
       <kbd>⌘K</kbd>
@@ -85,7 +85,7 @@
     <!-- The panels of the destination in view, in a fixed order (parts/ct-shell.js). -->
     <div id="grid" class="grid" aria-busy="true"></div>
   </main>
-  <!-- The Needs you Action Dock: its own card fills and opens it. -->
+  <!-- The Needs you Action Dock: parts/ct-shell.js puts the Needs you panel in it, under its head and filters. -->
   <aside id="action-dock" class="action-dock" aria-label="Needs you Action Dock" hidden></aside>
 </div>
 
@@ -133,7 +133,7 @@
       <h3 class="keys-head">Navigation</h3>
       <dl class="keys-list">
         <dt><kbd>1</kbd> – <kbd>8</kbd></dt><dd>Open Live Floor, Queue, 3D View, Tests, Self-heals, Benchmarks, Telemetry or Rules</dd>
-        <dt><kbd>n</kbd></dt><dd>Go to Needs you</dd>
+        <dt><kbd>n</kbd></dt><dd>Show or hide the Needs you dock</dd>
         <dt><kbd>/</kbd></dt><dd>Go to the Queue filter</dd>
         <dt><kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd></dt><dd>Open the Command Palette</dd>
         <dt><kbd>t</kbd> / <kbd>d</kbd></dt><dd>Change the theme (Dark or Light) · the density (Comfortable or Compact)</dd>

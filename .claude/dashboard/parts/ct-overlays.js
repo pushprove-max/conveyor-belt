@@ -14,7 +14,7 @@
   const FIELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
   // What a modal or a drawer makes inert (the mockup's): the Top Telemetry Strip stays, as its controls open popovers.
   const BEHIND = ['workspace', 'kpi-strip', 'subribbon'];
-  // The page's one-key shortcuts: the shell's 1 to 8, app.js's n and /, and ?, t and d here.
+  // The page's one-key shortcuts: the shell's 1 to 8 and n, app.js's /, and ?, t and d here.
   const KEYS = new Set(['1', '2', '3', '4', '5', '6', '7', '8', 'n', '/', '?', 't', 'd']);
   // How long a toast stays (the mockup's): one with Undo stays for the time to press it.
   const TOAST_MS = 4200, UNDO_MS = 7000;
