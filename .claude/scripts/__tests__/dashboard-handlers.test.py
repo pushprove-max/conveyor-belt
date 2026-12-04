@@ -178,18 +178,20 @@ class Basics(Case):
             os.remove(path)
 
     def test_login_page(self):
-        # The login page is the Board's: its stylesheet and icon, its title, and no host project's name. A browser with
-        # no login loads those files and the page's script, and nothing else.
+        # The login page is the Board's: its own stylesheet, the Board's icon, its title, and no host project's name. A
+        # browser with no login loads those files and the page's script, and nothing else: the old Board's app.css,
+        # which the page no longer loads, is behind the login like every other file. Bugs: a file the page loads left
+        # out of LOGIN_FILES is a 302 to /login, so the page shows unstyled; one left in is public for no use.
         r = dh.get('/login')
-        for want in ('<link rel="stylesheet" href="app.css">', '<link rel="icon" type="image/svg+xml" href="icon.svg">',
+        for want in ('<link rel="stylesheet" href="login.css">', '<link rel="icon" type="image/svg+xml" href="icon.svg">',
                      '<title>Conveyor Board</title>', '<script src="login.js"></script>'):
-            self.assertIn(want, r.text, 'login_page_uses_the_boards_style: GET /login')
+            self.assertIn(want, r.text, 'login_page_uses_its_own_style: GET /login')
         host = 'push' 'prove'  # the name split, so this file does not name it either
         self.assertNotIn(host, r.text.lower() + dh.read(os.path.join(dh.VIEW, 'login.js')).lower(), 'login_page_names_no_host_project')
-        for f in ('app.css', 'icon.svg', 'login.js'):
+        for f in ('login.css', 'icon.svg', 'login.js'):
             r = dh.get('/' + f)
             self.assertEqual((r.status, r.text), (200, dh.read(os.path.join(OUT, f))), f'login_files_are_public: GET /{f}')
-        for p in ('/login.html', '/account.js'):
+        for p in ('/login.html', '/account.js', '/app.css'):
             self.assertEqual(dh.get(p).status, 302, f'only_the_login_files_are_public: GET {p}')
 
 

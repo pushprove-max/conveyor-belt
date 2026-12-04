@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { read, css } from './dashboard-view.helpers.mjs';
+import { read } from './dashboard-view.helpers.mjs';
 
 const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom');
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -11,7 +11,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 // ---- the login page (login.html, login.js) ----
 // Every field labelled; the password, then, when the server asks for it (202), the code step on the same page; a
 // refusal is the server's words in the alert line, focus on the field. The page's title, stylesheet and icon, and no
-// host project's name, are checked on the served page (dashboard-handlers.test.py, login_page_uses_the_boards_style).
+// host project's name, are checked on the served page (dashboard-handlers.test.py, login_page_uses_its_own_style).
 test('the login page: Board style, labelled fields, the code step on the same page, a refusal in the alert line', async () => {
   const dom = new JSDOM(read('login.html'), { url: 'https://dash.test/login', runScripts: 'outside-only' });
   const w = dom.window, d = w.document, byId = (id) => d.getElementById(id);
@@ -35,14 +35,17 @@ test('the login page: Board style, labelled fields, the code step on the same pa
   assert.ok(byId('login-password').hidden && !byId('login-code').hidden, 'the code step replaces the password step');
   assert.equal(d.activeElement, byId('login-code-input'));
   assert.equal(byId('login-secret').value, '', 'the password is not kept in the page');
-  byId('login-code-input').value = ' 123456 ';
+  // Typed as the field's placeholder groups it. Bug: "123 456" was sent with its space, and the server refused it.
+  byId('login-code-input').value = ' 123 456 ';
   byId('login-code').dispatchEvent(new w.Event('submit', { cancelable: true }));
   await settle();
   assert.deepEqual(posts[1], ['/login', { code: '123456' }]);
   assert.ok(!byId('login-error').hidden && byId('login-error').textContent === 'wrong code', 'the refusal is shown');
   assert.ok(!byId('login-code').hidden, 'a wrong code keeps the code step');
+  assert.equal(byId('login-error').nextElementSibling, d.querySelector('#login-code > .login-foot'), 'the refusal is in the code step, above Back and Log in');
   assert.equal(d.activeElement, byId('login-code-input'));
-  assert.match(css, /\.login-error \{[^}]*background: var\(--bad-bg\); color: var\(--bad\)/, 'the error line is in the Board\'s alert colours');
+  // Read from the stylesheet: jsdom computes no colour from it.
+  assert.match(read('login.css'), /\.login-error \{[^}]*color: var\(--bad\)/, 'the error line is in the alert colour');
 });
 
 // login(ua) -- the login page with login.js run on it in a browser whose user agent is ua; every POST is kept in posts
@@ -115,9 +118,24 @@ test('the login page: Show and Hide on the password', () => {
   assert.equal(w.document.querySelectorAll('#login-password input').length, 4, 'user, password, trust, device name: no new field');
 });
 
+// Back from the code step masks the password again. Bug: a password shown with Show before the code step stayed in
+// clear text after Back, so the password typed there next was on the screen for anyone to read.
+test('the login page: Back from the code step masks the password again', async () => {
+  const { byId, submit } = login(CHROME_MAC, [{ status: 202, text: 'enter the code from your authenticator app' }]);
+  const show = byId('login-show'), secret = byId('login-secret');
+  byId('login-user').value = 'ana'; secret.value = 'a long password';
+  show.click();
+  submit('login-password');
+  await settle();
+  byId('login-back').click();
+  assert.deepEqual([secret.type, show.textContent, show.getAttribute('aria-label')], ['password', 'Show', 'Show password']);
+  assert.equal(byId('login-error').nextElementSibling, byId('login-password').querySelector('.login-go'), 'the alert line is back in the password step');
+});
+
 // The code step: the app's code on the number keypad, and "Use a recovery code" switches the field to the full
-// keyboard (and back); its buttons are "Log in" and "Back". Bug: recovery codes were asked for in a field that gives a
-// phone the number keypad, and the step's buttons read "Verify" and "Start again".
+// keyboard (and back); it names the user it signs in, and its foot has "Back" and "Log in", as the mockup draws it.
+// Bugs: recovery codes were asked for in a field that gives a phone the number keypad, the step's buttons read
+// "Verify" and "Start again", and the step did not say which user it was for.
 test('the login page: the code step\'s buttons, and "Use a recovery code" switching to the full keyboard', async () => {
   const ask = { status: 202, text: 'enter the code from your authenticator app' };
   const { d, byId, posts, submit } = login(SAFARI_IPHONE, [ask, { status: 401, text: 'wrong code' }, ask]);
@@ -125,13 +143,16 @@ test('the login page: the code step\'s buttons, and "Use a recovery code" switch
   submit('login-password');
   await settle();
   const code = byId('login-code'), input = byId('login-code-input');
-  assert.deepEqual(Array.from(code.querySelectorAll('button'), (b) => b.textContent), ['Log in', 'Use a recovery code', 'Back']);
-  assert.deepEqual([input.inputMode, input.autocomplete, byId('login-code-label').textContent], ['numeric', 'one-time-code', 'Authenticator code']);
-  assert.match(byId('login-code-hint').textContent, /6-digit code your authenticator app shows/);
+  assert.equal(code.querySelector('.login-as').textContent, 'Signing in as ana');
+  assert.deepEqual(Array.from(code.querySelectorAll('button'), (b) => b.textContent), ['Use a recovery code', 'Back', 'Log in']);
+  assert.deepEqual(Array.from(code.querySelectorAll('.login-foot > button'), (b) => b.textContent), ['Back', 'Log in']);
+  assert.deepEqual([input.inputMode, input.autocomplete, input.placeholder, byId('login-code-label').textContent],
+    ['numeric', 'one-time-code', '000 000', 'Authenticator code']);
+  assert.match(byId('login-code-hint').textContent, /Open your authenticator app and enter the 6-digit code/);
   byId('login-recovery').click();
-  assert.deepEqual([input.inputMode, input.autocomplete, byId('login-code-label').textContent, byId('login-recovery').textContent],
-    ['text', 'off', 'Recovery code', 'Use a code from the app']);
-  assert.match(byId('login-code-hint').textContent, /one of your recovery codes/);
+  assert.deepEqual([input.inputMode, input.autocomplete, input.placeholder, byId('login-code-label').textContent, byId('login-recovery').textContent],
+    ['text', 'off', '0000-0000-0000-0000', 'Recovery code', 'Use a code from the app']);
+  assert.match(byId('login-code-hint').textContent, /one of your one-time recovery codes/);
   assert.equal(d.activeElement, input, 'the focus is back on the field, so the phone opens the full keyboard');
   input.value = '1234-5678-9012-3456';
   submit('login-code');

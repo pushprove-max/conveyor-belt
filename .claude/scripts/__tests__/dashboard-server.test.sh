@@ -60,7 +60,7 @@ fresh() {
   CERT=$A/dashboard-tls/cert.pem JAR=$A/jar
   mkdir -p "$T/out" && echo page > "$T/out/index.html" && echo secret > "$T/outside"
   # The login page and the files it loads, as dashboard.sh copies them into the served folder.
-  cp "$HERE"/../../dashboard/{login.html,login.js,app.css,icon.svg} "$T/out/"
+  cp "$HERE"/../../dashboard/{login.html,login.js,login.css,icon.svg} "$T/out/"
   # An orca-ide stub on PATH records every call in sends: an answer is recorded in the ledger and the ruling log and
   # sent to no pane.
   F=$M/fake; mkdir -p "$F" "$M/bin" "$M/ws/Chief-of-Staff"

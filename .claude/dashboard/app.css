@@ -1759,28 +1759,9 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .rules-ask { display: grid; gap: var(--sp-2); margin: 0 var(--sp-2) var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn); font-size: var(--fs-sm); }
 .rules-ask-acts, .rules-check { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 
-/* The login page (login.html): one panel in the middle of the page, its fields one under another, phone-wide on a phone.
-   The MFA setup on the account page shares its QR and code styles. */
-.login { min-height: 100vh; display: grid; place-items: center; padding: var(--sp-5) var(--sp-4); }
-.login-card { width: min(400px, 100%); }
-.login-head { gap: var(--sp-3); padding: var(--sp-4); }
-.login-head .brand-mark { display: block; }
-.login-head h1 { font-size: var(--fs-xl); white-space: normal; }
-.login-machine { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
-.login-form { display: grid; gap: var(--sp-2); }
-.login-label { margin-top: var(--sp-1); font-size: var(--fs-sm); font-weight: 650; }
-.login-optional { font-weight: 400; color: var(--muted); }
-.login-form .field { min-height: 44px; font-size: var(--fs-md); }
-.login-form .foot { margin-top: 0; }
-.login-form .choice-item { margin-top: var(--sp-2); min-height: 44px; }
-.login-go { justify-content: center; min-height: 44px; margin-top: var(--sp-3); font-size: var(--fs-md); }
-.login-go:disabled { opacity: .6; cursor: progress; }
-.login-secret { display: flex; gap: var(--sp-2); }
-.login-show { min-height: 44px; min-width: 7ch; justify-content: center; }
-.login-link { justify-content: center; text-decoration: underline; }
-.login-say { font-size: var(--fs-sm); color: var(--muted); }
-.login-error { margin-bottom: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-sm); background: var(--bad-bg); color: var(--bad); font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
-.login-code-input, .mfa-key, .mfa-codes { font-family: var(--mono); letter-spacing: .08em; }
+/* The MFA setup on the account page: its key and recovery codes in the mono font. The login page has its own
+   stylesheet, login.css. */
+.mfa-key, .mfa-codes { font-family: var(--mono); letter-spacing: .08em; }
 /* The account page's fields, each with its name above it; a setup link in its own box under its user, kept to dismissed. */
 .field-label { display: grid; gap: 2px; flex: 1 1 14ch; min-width: 0; font-size: var(--fs-sm); font-weight: 650; color: var(--text); }
 .field-label .field { width: 100%; font-weight: 400; }
@@ -1790,9 +1771,6 @@ form.row-meta { align-items: end; }
 .setup-link-url { flex: 1 1 24ch; min-width: 0; font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: anywhere; user-select: all; }
 .mfa-qr { display: block; width: 216px; height: 216px; margin-top: var(--sp-2); border-radius: var(--radius-sm); }  /* the QR brings its own white ground */
 .mfa-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(24ch, 1fr)); gap: var(--sp-1) var(--sp-3); margin: var(--sp-2) 0 var(--sp-3); font-size: var(--fs-sm); white-space: nowrap; }
-@media (max-width: 420px) {
-  .login { padding: var(--sp-3) var(--sp-2); place-items: start center; }
-}
 
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes ring { from { opacity: .9; transform: scale(.98); } to { opacity: 0; transform: scale(1.03); } }

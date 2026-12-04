@@ -67,7 +67,7 @@ admin made a member.
 "No login on this device" (the store's noLoginHere; no value reads as on, an admin sets it at /users): a request from
 the machine the Board runs on (a loopback peer, from the socket, and a Host of localhost or a loopback address on this
 port) needs no login and acts as an admin named "this device" (LOCAL), which has no account of its own at /me.
-The login page is login.html of the served folder, with the Board's app.css, icon.svg and its login.js: those
+The login page is login.html of the served folder, with its login.css and login.js and the Board's icon.svg: those
 three are served without a login, as the page is. MFA is each user's choice, never required: TOTP per RFC 6238
 (SHA-1, 6 digits, 30 s steps), which Google Authenticator and every other authenticator app read; the codes are
 pyotp's and the enrolment QR segno's, from the Board's own virtualenv (requirements.txt). A user turns it on from
