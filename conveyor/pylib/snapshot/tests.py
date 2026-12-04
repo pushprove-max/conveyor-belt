@@ -3,7 +3,8 @@
 each test file's figures, the test settings and the totals (testspart(), lib/testfiles.sh, whose comments say what
 each field holds), the Test map part (mapboard(), testmap.py) and the test actions (testacts(), testmap.py, with the
 Tests seat and the limits of a debug run). tests is None when the pack cannot be read or the shell's jq stops on a
-value. Its settings.survey, suitePlan and suiteNow are suite.py's, put in by snaptail.py."""
+value. Its settings.survey, suitePlan and suiteNow are suite.py's, put in by snaptail.py. The tests, testMap and
+owners parts are kept between builds under keys of what they read (keys(), parts.keyed())."""
 import os
 
 from . import procs
@@ -70,13 +71,17 @@ def first(path, none=None):
     return vs[0] if vs else none
 
 
+def inglob(d, end):
+    """`<d>/*<end>`: the paths of such files of the folder d, in the glob's order; none when d cannot be listed."""
+    try:
+        return [os.path.join(d, n) for n in sorted(n for n in os.listdir(d) if n.endswith(end) and not n.startswith("."))]
+    except OSError:
+        return []
+
+
 def globbed(d, end):
     """`cat <d>/*<end>`: the text of each such file of the folder d, joined in the glob's order."""
-    try:
-        ns = sorted(n for n in os.listdir(d) if n.endswith(end) and not n.startswith("."))
-    except OSError:
-        return ""
-    return "".join(readtext(os.path.join(d, n)) or "" for n in ns)
+    return "".join(readtext(p) or "" for p in inglob(d, end))
 
 
 def stream(text):
@@ -174,7 +179,8 @@ def nums(xs):
 
 
 class Part:
-    """testspart()'s program: its inputs read once, then each file's row (row()) and the part (make())."""
+    """testspart()'s program: its inputs read once, then each file's row (row()) and the part (make()). lines: the
+    record lines it reads (testlines(), read once and sorted by time by keys())."""
 
     def __init__(self, f, lines, ctl, since, defs, refs):
         for x in PACKED:

@@ -533,8 +533,9 @@ redheld() { # <file> <command> [<arg>...]
 
 # The snapshot build's pause points, for the test cases: with CONVEYOR_SNAP_HOOK set, the program it names is run with
 # the point's name as its one argument, and waited for: copied (just after the copy of the card records is read), rows
-# (just before the rows), health (just before health reads the free disk) and cardruns (just before the card runs are
-# read) (snapshot(), lib/snapshot.sh, and health() below). Its output is not the snapshot's, and its exit is not read.
+# (just before the rows), health (just before health reads the free disk), cardruns (just before the card runs are
+# read) and tests (just after the tests part is made, before it is kept; not when the kept part is taken)
+# (snapshot(), lib/snapshot.sh, and health() below). Its output is not the snapshot's, and its exit is not read.
 # With it not set, nothing runs. The Python build calls the same points (snaphook(), pylib/snapshot/procs.py), with
 # CONVEYOR_SNAP_HOOK given as its fact snaphook (snapfacts(), lib/snapshot.sh): the daemon's build has not this
 # environment.

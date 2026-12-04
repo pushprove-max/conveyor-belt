@@ -410,3 +410,28 @@ def keptpart(f, name, key, make):
             os.makedirs(os.path.dirname(p), exist_ok=True)
             writeatomic(p, f"{len(key)}\n{key}{enc(v)}\n")
     return v
+
+
+def keyed(f, name, key, make):
+    """The Tests page's part name (tests, testMap, owners) kept in STATE's snapparts folder as <name>.json, under the
+    key in <name>.key: the kept part when its key is key, else make()'s, kept when it is not None and key is not
+    empty. What must stay true: a kept part is never read under another part's key. The writer drops the key, writes
+    the part and then the key; the reader reads the key, the part, then the key again, and takes the part only when
+    both reads of the key are key (a writer between them dropped it)."""
+    d = os.path.join(f.st, PARTS)
+    pj, pk_ = os.path.join(d, f"{name}.json"), os.path.join(d, f"{name}.key")
+    if key and readtext(pk_) == key:
+        t = readtext(pj)
+        if t is not None and readtext(pk_) == key:
+            with contextlib.suppress(ValueError):
+                return loads(t)
+    v = make()
+    if key and v is not None:
+        # UnicodeError: a key or part with a name that is no UTF-8 is not kept (made again next time).
+        with contextlib.suppress(OSError, UnicodeError):
+            os.makedirs(d, exist_ok=True)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(pk_)
+            if writeatomic(pj, enc(v) + "\n"):
+                writeatomic(pk_, key)
+    return v

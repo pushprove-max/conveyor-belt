@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the kept Tests page parts of the snapshot (pylib/snapshot/testkeys.py keys(), parts.py keptpart()): a build whose
-# inputs did not change takes the kept tests and testMap parts, and a change to an input they read computes them again.
+# inputs did not change takes the kept tests, testMap and owners parts, and a change to an input they read computes them
+# again.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -23,24 +24,32 @@ snapparts_setup() {
   setup '[]'; mkdir -p "$ST"
   snapparts_line c1 1 picked ok 00 '{"title": "one"}' > "$ST/cards.jsonl"
   snapparts_build A
-  [ -s "$ST/snapparts/tests" ] && [ -s "$ST/snapparts/testmap" ] && [ -s "$ST/snapparts/owners" ] \
-    || fail "the first build kept no part: $(ls "$ST/snapparts" 2>&1)"
+  local p
+  for p in tests testMap owners; do
+    [ -s "$ST/snapparts/$p.json" ] && [ -s "$ST/snapparts/$p.key" ] || fail "the first build kept no part $p and its key: $(ls "$ST/snapparts" 2>&1)"
+  done
 }
-# The inode of the kept part <name>: a part computed again is kept by a rename, as a new file.
-snapparts_ino() { ls -i "$ST/snapparts/$1" | awk '{print $1}'; }
+# The inodes of the kept part <name> and its key (<name>.json, <name>.key): a part computed again is kept by a rename,
+# as new files.
+snapparts_ino() { ls -di "$ST/snapparts/$1.json" "$ST/snapparts/$1.key" | awk '{print $1}' | paste -sd ' ' -; }
 # The test file <file>'s row of the tests part of the build <name>, as compact JSON; empty when it has none.
 snapparts_row() { jq -c --arg f "$2" '.tests.files[] | select(.file == $f)' "$T/$CASE/$1.json"; }
 
 # Bug: each build computed the tests part, the test owners and the test map again, 7 to 16 s, though nothing they read
 # had changed. A build with every input as it was takes the kept parts (the kept files are not written again) and
-# gives the same tests and testMap parts as the full build A.
+# gives the same tests and testMap parts as the full build A. Nor does it read a record line again: the running
+# summaries of the card records it reads (linesum.kept(), which writes its summary again, by a rename, only when it
+# parsed new lines) keep their inodes.
 t_snappartssame() {
-  local i t o
+  local i t o s
   snapparts_setup
-  i=$(snapparts_ino tests) t=$(snapparts_ino testmap) o=$(snapparts_ino owners)
+  i=$(snapparts_ino tests) t=$(snapparts_ino testMap) o=$(snapparts_ino owners)
+  s=$(ls -di "$ST/cards.jsonl.tests.copy" "$ST/cards.jsonl.health.copy" | awk '{print $1}' | paste -sd ' ' -)
   snapparts_build B
-  [ "$(snapparts_ino tests)" = "$i" ] && [ "$(snapparts_ino testmap)" = "$t" ] && [ "$(snapparts_ino owners)" = "$o" ] \
-    || fail "a build with no input changed computed the Tests parts again: tests $i to $(snapparts_ino tests), testmap $t to $(snapparts_ino testmap), owners $o to $(snapparts_ino owners)"
+  [ "$(snapparts_ino tests)" = "$i" ] && [ "$(snapparts_ino testMap)" = "$t" ] && [ "$(snapparts_ino owners)" = "$o" ] \
+    || fail "a build with no input changed computed the Tests parts again: tests $i to $(snapparts_ino tests), testMap $t to $(snapparts_ino testMap), owners $o to $(snapparts_ino owners)"
+  [ "$(ls -di "$ST/cards.jsonl.tests.copy" "$ST/cards.jsonl.health.copy" | awk '{print $1}' | paste -sd ' ' -)" = "$s" ] \
+    || fail "a build with no input changed read record lines again: the summaries' inodes $s became $(ls -di "$ST/cards.jsonl.tests.copy" "$ST/cards.jsonl.health.copy" 2>&1)"
   [ "$(jq -cS '{tests, testMap}' "$T/$CASE/B.json")" = "$(jq -cS '{tests, testMap}' "$T/$CASE/A.json")" ] \
     || fail "the kept parts differ from the full build's: $(diff <(jq -S '{tests, testMap}' "$T/$CASE/A.json") <(jq -S '{tests, testMap}' "$T/$CASE/B.json"))"
   jq -e '.tests.files | any(.file == "a.test.sh")' "$T/$CASE/B.json" > /dev/null || fail "the kept tests part does not list a.test.sh: $(jq -c .tests "$T/$CASE/B.json")"
@@ -117,12 +126,12 @@ t_snappartspackother() {
   snapparts_setup
   git -C "$R" add -f .conveyor/project.json && git -C "$R" commit -qm pack || fail "the pack could not be committed"
   snapparts_build B
-  i=$(snapparts_ino tests) t=$(snapparts_ino testmap) o=$(snapparts_ino owners)
+  i=$(snapparts_ino tests) t=$(snapparts_ino testMap) o=$(snapparts_ino owners)
   tune '.tunables.poll = 3'
   [ -n "$(git -C "$R" diff HEAD -- .conveyor/project.json)" ] || fail "the pack edit is not in main's diff"
   snapparts_build C
-  [ "$(snapparts_ino tests)" = "$i" ] && [ "$(snapparts_ino testmap)" = "$t" ] && [ "$(snapparts_ino owners)" = "$o" ] \
-    || fail "an edit of tunables.poll, which no part reads, computed the Tests parts again: tests $i to $(snapparts_ino tests), testmap $t to $(snapparts_ino testmap), owners $o to $(snapparts_ino owners)"
+  [ "$(snapparts_ino tests)" = "$i" ] && [ "$(snapparts_ino testMap)" = "$t" ] && [ "$(snapparts_ino owners)" = "$o" ] \
+    || fail "an edit of tunables.poll, which no part reads, computed the Tests parts again: tests $i to $(snapparts_ino tests), testMap $t to $(snapparts_ino testMap), owners $o to $(snapparts_ino owners)"
 }
 # Bug: a part kept past a staged deletion of a test file keeps its row: main's diff from HEAD is the same before and
 # after `git add`, but the tracked files (testtracked(): git ls-files) drop it. The list of tracked files is in the key.

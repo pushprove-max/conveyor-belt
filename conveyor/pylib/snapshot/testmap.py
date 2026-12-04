@@ -94,8 +94,8 @@ def mapstate(f, m):
 
 
 def maptool(f, lang):
-    """maptool(): (the coverage tool, why there is none), as the caller's PATH finds it (f.which(), f.binpath: a
-    build in the daemon has not the caller's PATH)."""
+    """maptool(): (the coverage tool, why there is none), each looked for and run on the caller's PATH (f.which(),
+    f.binpath): a build in the daemon has not the caller's PATH."""
     main = f.main
     if lang == "node":
         return ("V8 coverage", "") if f.which("node") else ("", "node is not installed")
@@ -106,9 +106,10 @@ def maptool(f, lang):
     if lang in ("rust", "ruby"):
         cmd = ["cargo", "llvm-cov", "--version"] if lang == "rust" else \
             (["bundle", "exec"] if os.path.exists(os.path.join(main, "Gemfile")) else []) + ["ruby", "-e", 'require "simplecov"']
+        exe = f.which(cmd[0])
         try:
-            ok = subprocess.run(cmd, cwd=main, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=False,
-                                env={**os.environ, "PATH": f.binpath}).returncode == 0
+            ok = exe is not None and subprocess.run([exe, *cmd[1:]], cwd=main, stdin=subprocess.DEVNULL, capture_output=True, timeout=120,
+                                                    check=False, env={**os.environ, "PATH": f.binpath}).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             ok = False
         return ("cargo llvm-cov", "") if lang == "rust" and ok else ("SimpleCov", "") if ok else \
