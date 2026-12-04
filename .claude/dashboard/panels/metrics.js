@@ -279,7 +279,7 @@
       function table(r) {
         const t = h('table', 'metrics-table');
         const head = h('tr');
-        head.append(h('th', null, ''), h('th', null, 'Today'), h('th', null, 'Last 7 days'));
+        head.append(h('th', null, 'Metric'), h('th', null, 'Today'), h('th', null, 'Last 7 days'));
         const thead = h('thead'); thead.append(head);
         const body = h('tbody');
         ROWS.forEach(([label, f, tip]) => {
@@ -305,7 +305,8 @@
       function reviewers(r) {
         const t = h('table', 'metrics-table metrics-reviewers'), thead = h('thead'), body = h('tbody'), top = h('tr');
         const COLS = ['Reviewer', 'Reviews', 'Findings', 'Accepted', 'Declined', 'Outside', 'Declined share', 'Declined by kind'];
-        t.append(h('caption', 'group-title', 'Reviewers, last 30 days, archived cards left out: what the judge did with their findings'));
+        // The mockup's title; its footnote says what the figures are and that an archived card is left out of them.
+        t.append(h('caption', 'group-title', 'Reviewers (30 days)'));
         COLS.forEach((x, i) => top.append(h('th', i > 0 && i < 7 ? 'r' : null, x)));
         thead.append(top);
         const list = r.reviewerRates.filter((x) => x && typeof x === 'object' && typeof x.key === 'string');
@@ -322,7 +323,9 @@
             cell(num(x.declinedPct) ? `${x.declinedPct}%` : NONE, 6, 'r'), cell(kinds.length ? kinds.map(([k, n]) => `${k} ${n}`).join(', ') : NONE, 7, 'rr-kinds'));
           body.append(tr);
         });
-        t.append(thead, body);
+        const foot = h('tfoot'), fr = h('tr'), fd = h('td', 'foot', 'What the judge did with the findings of each reviewer. Archived cards are left out.');
+        fd.colSpan = COLS.length; fr.append(fd); foot.append(fr);
+        t.append(thead, body, foot);
         return t;
       }
 

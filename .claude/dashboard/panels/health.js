@@ -26,8 +26,8 @@ window.DASH_APP.panel({
   rows: 'all',  // a figures panel: every check shows
   rowSelector: '.checks > dt',
   isEmpty: (d) => !d.host.name && !d.records && !d.limit,
-  empty(el, ctx) { el.append(ctx.state('empty', 'No health reading yet', 'This checkout names no Conveyor host, and the Board read no usage limit.')); },
-  error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read Health', message)); },
+  empty(el, ctx) { window.DASH_APP.use('health-tuning', {}).bare(ctx, el, ctx.state('empty', 'No health reading yet', 'This checkout names no Conveyor host, and the Board read no usage limit.')); },
+  error(el, message, ctx) { window.DASH_APP.use('health-tuning', {}).bare(ctx, el, ctx.state('error', 'The Board could not read Health', message)); },
   render(el, d, ctx) {
     const h = ctx.h, rows = [], steps = window.DASH_APP.use('health-steps', {});  // a Next step's buttons (parts/health-steps.js)
     // A project's Last push row: Push landed and Push now as the Dashboard code row has them (below), armed apart from that row's and another project's.
@@ -468,8 +468,8 @@ window.DASH_APP.panel({
       out.push(keyed(det, 'fine'));
     }
     out.push(keyed(healthWorkView(ctx), 'work'));
-    // Under the Status, Performance and Machine tuning tabs (parts/health-tuning.js): out is the Status tab's.
-    ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el));
+    // Under the Status, Performance and Machine tuning tabs (parts/health-tuning.js): out is the Status tab's. The checks failing (faults and warnings) are v2's Telemetry badge (parts/ct-shell.js healthFaults).
+    ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el)); el.dataset.faults = String(rows.filter((r) => rank(r) < 2).length);
     // The Data row kept reads the stream of this draw when tick draws its age (dataRow).
     const live = Array.from(el.querySelectorAll('dd')).find((x) => x.dataset.key === data.dd.dataset.key);
     if (live && live !== data.dd) live.stream = data.dd.stream;

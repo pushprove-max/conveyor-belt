@@ -223,7 +223,9 @@
     sel.dataset.act = `cmp-${which}`; sel.setAttribute('aria-label', which === 'a' ? 'The first arm' : 'The second arm');
     opts.forEach((o) => { const x = h('option', null, o.label); x.value = o.id; sel.append(x); });
     sel.value = K.B.cmp[which];
-    sel.addEventListener('change', () => { K.B.cmp[which] = sel.value; K.B.cmp.n += 1; K.draw(); });
+    // Drawn through K.go, which keeps the sides in the address: the sides as Compare shows them (defaults(): the second
+    // picked the same as the first is another), never one side twice.
+    sel.addEventListener('change', () => { K.B.cmp[which] = sel.value; K.B.cmp.n += 1; defaults(opts); K.go('compare'); });
     return sel;
   }
   function defaults(opts) {

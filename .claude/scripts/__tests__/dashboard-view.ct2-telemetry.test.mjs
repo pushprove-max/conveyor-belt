@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: Apache-2.0
+// Telemetry on Control Tower v2 (v2.html) in jsdom: the Health Status, Performance and Machine Tuning views each show
+// their tab of the Health panel (panels/health.js, parts/health-tuning.js, parts/health-perf.js) with the view ribbon
+// as the tab bar, and the Telemetry badge counts Health's failing checks (parts/ct-shell.js). Metrics & Projections,
+// Cost & Judge Replay and Projects & Foremen each show their panel open (panels/metrics.js, cost.js, machine.js). The rule of which tab a
+// view shows is tested with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup: dashboard-view.helpers.mjs
+// and dashboard-view.ct2-helpers.mjs (v2.html's page).
+import assert from 'node:assert/strict';
+import { deliver, full, panel, settle, later, cases, EMPTY, CARD_METRICS } from './dashboard-view.helpers.mjs';
+import { v2, $, live, snap } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+const settled = async () => { for (let i = 0; i < 4; i += 1) await settle(); };
+const reply = (body) => ({ ok: true, status: 200, json: () => Promise.resolve(body) });
+// A reading as `conveyor.sh perf --range <range> --json` gives it (lib/perf.sh), with both CLIs and a busy CPU.
+const PERF = (range, more = {}) => ({ target: 'host', localAvailable: true, host: 'devbox', command: 'conveyor.sh perf', time: '2026-12-02T06:00:00Z', os: 'Linux', lookSec: 1,
+  range, since: '2026-12-02T05:55:00Z', cpu: { user: 90, sys: 5, iowait: 2 }, forksPerSec: 120, ramGB: { used: 12.3, total: 32 }, swapGB: { used: 0, total: 8 },
+  tmpfsGB: { used: 1.5, total: 16 }, disk: { readMBps: 3, writeMBps: 7, freePct: 41 },
+  ai: { claude: { sessions: 3, ttftSec: 1.25, outputTokPerSec: 55.5, retries: { 429: 0, 529: 0 }, cacheHitPct: 91.2, peakContextTokens: 120000, autoCompactions: 1 },
+    codex: { sessions: 1, ttftSec: 2, outputTokPerSec: 40, retries: { 429: 0, 529: 0 }, cacheHitPct: 80, peakContextTokens: 90000, autoCompactions: 0 } },
+  pipeline: { activeCards: 2, cardCap: 4, testSlots: { active: 1, max: 3 }, slotWaitSec: 4, hookMs: 35.5 },
+  trend: { stepSec: 60, points: [], tuning: [] }, series: { stepSec: 60, points: [] }, top: { groups: [], other: [] }, ...more });
+const TUNING = { target: 'local', localAvailable: true, host: 'devbox', os: 'macos', summary: '1 change can make this machine faster.', scannedMs: 900,
+  command: 'bash conveyor/conveyor.sh tuning --json --target local', fine: [],
+  items: [{ id: 'spotlight', group: 'macos', title: 'Spotlight indexes the worktrees', found: 'Found.', benefit: 'Benefit.', risk: 'Risk.', badges: [], defaultChecked: true, promptStep: 'Run `mdutil`.' }] };
+// The page at Telemetry's view (more: the rest of its address), with the server's answers to GET perf and GET tuning by address.
+function page(view, data = full(), more = '') {
+  const w = v2({ query: `?tab=overview&view=${view}${more}` });
+  w.perfReplies = { 'perf?range=5m': reply(PERF('5m')), 'perf?range=1h': reply(PERF('1h')), 'perf?range=5m&target=local': reply(PERF('5m', { target: 'local' })) };
+  w.tuningReplies = { 'tuning?target=local': reply(TUNING) };
+  deliver(w, data);
+  return w;
+}
+const el = (w) => panel(w, 'health');
+const sub = async (w, k) => { $(w, `#sub-${k}`).click(); await settled(); };
+const perfAsks = (w) => w.perfAsks || [];
+// ms pass on the page's clock: only the timers set to run within ms run (later() runs each, whatever its time), so a
+// read set further off stays queued.
+function pass(w, ms) {
+  w.clock += ms;
+  const due = w.timeouts.filter((t) => t.ms <= ms);
+  w.timeouts = w.timeouts.filter((t) => t.ms > ms);
+  due.forEach((t) => t.fn());
+}
+// Health's data with the build host down: a failing check.
+const down = () => { const d = full(); d.panels.health.data.host = { name: 'buildhost', reachable: false, error: 'ssh: connect to host buildhost port 22: Connection refused' }; return d; };
+const tileLines = (w, key) => Array.from(el(w).querySelectorAll(`.perf-tile[data-tile="${key}"] .tile-sub`), (x) => x.textContent);
+const healthBar = (w) => el(w).querySelector('.metrics-tabs[aria-label="Health"]');
+const badge = (w) => { const b = $(w, '#nav-telemetry .nav-badge'); return b.hidden ? null : [b.textContent, b.classList.contains('bad') ? 'bad' : b.className]; };
+// The checks Health shows as failing: each row of its list out of the "checks fine" fold with a fault or warning chip.
+const failing = (w) => Array.from(el(w).querySelectorAll('.checks > dd'))
+  .filter((dd) => !dd.closest('.checks-fine') && dd.querySelector(':scope > .chip-bad, :scope > .chip-warn')).length;
+
+// Bugs it catches: each Telemetry view showed the Health panel on its own Status tab, so Performance and Machine Tuning
+// showed the checks and not their views, under a second tab bar; Performance's live reads kept running after its view
+// was left.
+test('v2 Telemetry: Health Status, Performance and Machine Tuning each show their tab, and leaving Performance stops its reads', async () => {
+  const w = page('health');
+  assert.equal(healthBar(w), null, 'the view ribbon is the tab bar: the panel draws none of its own');
+  assert.ok(el(w).querySelector('.checks-fine, .checks'), 'Health Status shows the checks');
+  assert.equal(el(w).querySelector('.perf'), null);
+  assert.deepEqual(perfAsks(w), [], 'nothing is read for a view not open');
+  await sub(w, 'perf');
+  assert.equal(new URL(w.location.href).searchParams.get('view'), 'perf');
+  assert.equal(el(w).querySelector('.checks'), null, 'Performance shows its view, not the checks');
+  assert.deepEqual(perfAsks(w), ['perf?range=5m']);
+  assert.deepEqual(tileLines(w, 'ai'), ['Claude: 55.5 tok/s, TTFT 1.3 s, retries 429: 0, 529: 0', 'Codex: 40 tok/s, TTFT 2 s, retries 429: 0, 529: 0'], 'a line for each CLI');
+  assert.deepEqual(tileLines(w, 'mem'), ['/tmp 1.5 / 16 GB']);
+  assert.equal(el(w).querySelector('.perf-pause').disabled, false, 'Pause works on Live');
+  pass(w, 2499); await settled();
+  assert.equal(perfAsks(w).length, 1, 'Live does not read again before 2.5 s');
+  pass(w, 2500); await settled();
+  assert.equal(perfAsks(w).length, 2, 'Live reads again 2.5 s after its last read while its view is open');
+  await sub(w, 'tuning');
+  assert.ok(el(w).querySelector('.tuning'), 'Machine Tuning shows its view');
+  later(w); await settled();
+  assert.equal(perfAsks(w).length, 2, 'no Live read after its view was left');
+  await sub(w, 'health');
+  assert.ok(el(w).querySelector('.checks-fine, .checks'));
+  assert.equal(el(w).querySelector('.tuning'), null);
+});
+
+// Bugs it catches: Pause stayed a working button on a range read once (it pauses Live alone), a range read once kept
+// reading as Live does, and the anomaly
+// callout's Open Machine tuning set a tab the view then put back to Performance, or lost the machine read, so Machine
+// Tuning read the build machine when the callout was of this machine.
+test('v2 Telemetry: Pause is off on another range; the callout opens Machine Tuning on the machine read, with its summary, Copy and Preview prompt', async () => {
+  const w = page('perf');
+  el(w).querySelector('.metrics-tab[data-tab="1h"]').click(); await settled();
+  assert.equal(el(w).querySelector('.perf-pause').disabled, true, 'Pause is Live\'s alone');
+  const asked = perfAsks(w).length;
+  assert.equal(perfAsks(w)[asked - 1], 'perf?range=1h', 'the range picked is read once');
+  later(w); await settled();
+  assert.equal(perfAsks(w).length, asked, 'no read again on a range other than Live');
+  el(w).querySelector('.metrics-tab[data-tab="5m"]').click(); await settled();
+  el(w).querySelector('.metrics-tabs[aria-label="Machine"] .metrics-tab[data-tab="local"]').click(); await settled();
+  const callout = el(w).querySelector('.perf-callout[data-kind="host"]');
+  assert.equal(callout.querySelector('.why-label').textContent, 'This machine is a bottleneck', 'anomalies show below the tiles');
+  callout.querySelector('button').click(); await settled();
+  assert.equal(new URL(w.location.href).searchParams.get('view'), 'tuning');
+  assert.equal(w.document.activeElement, $(w, '#sub-tuning'), 'the focus goes to the view picked');
+  assert.deepEqual(w.tuningAsks, ['tuning?target=local'], 'the machine of the callout is read');
+  assert.equal(el(w).querySelector('.tuning > p.row-meta').textContent, TUNING.summary);
+  assert.equal(el(w).querySelector('.tuning-preview > summary').textContent, 'Preview prompt');
+  assert.equal(el(w).querySelector('.tuning-preview').open, false, 'the prompt is folded');
+  const copy = () => el(w).querySelector('.tuning .output-copy');
+  assert.equal(copy().disabled, false);
+  Array.from(el(w).querySelectorAll('.tuning-acts button')).find((b) => b.textContent === 'Clear').click(); await settled();
+  assert.equal(copy().disabled, true, 'nothing to copy with no item checked');
+});
+
+// Bugs it catches: the Telemetry badge never showed (it counted a Health attention() that the panel does not have),
+// and a count of Health's faults put in the Overview count or Needs you would ask the owner for what is no card of theirs.
+test('v2 Telemetry: the badge is red with Health\'s failing checks, and Needs you and the page title do not count them', async () => {
+  const fine = page('health');
+  const needs = $(fine, '#pill-needs').textContent, title = fine.document.title;
+  assert.equal(badge(fine), null, 'no badge with no check failing');
+  const w = page('health', down());
+  const n = failing(w);
+  assert.ok(n >= 1, 'the unreachable host is a failing check');
+  assert.deepEqual(badge(w), [String(n), 'bad']);
+  assert.equal($(w, '#nav-telemetry').getAttribute('aria-label'), `Telemetry: ${n} Health ${n === 1 ? 'fault' : 'faults'}`);
+  assert.equal($(w, '#sub-health .sub-count').textContent, String(n), 'Health Status\'s figure is the same count');
+  assert.equal($(w, '#pill-needs').textContent, needs, 'Needs you counts no Health fault');
+  assert.equal(w.document.title, title, 'nor does the page title');
+});
+
+// Bugs it catches: the badge counted Health only as app.js drew it, which is only on its tab and only open, so a Board
+// opened on Tests showed no badge with the host down, and the count stayed as it was when the host went down or came
+// back while Tests was open or Health was collapsed.
+test('v2 Telemetry: the badge follows each snapshot while Health is on another tab or collapsed', async () => {
+  const w = live({ query: '?tab=tests', reducedMotion: true }, down());
+  await settled();
+  assert.equal($(w, '#nav-tests').getAttribute('aria-current'), 'page', 'the Board is open on Tests');
+  const first = badge(w);  // Health is not on the page with Tests: its count is checked on Telemetry, below
+  assert.ok(first && Number(first[0]) >= 1 && first[1] === 'bad', `opened on Tests, the badge is red with the host down (got ${first})`);
+  snap(w, full()); await settled();
+  assert.equal(badge(w), null, 'the host came back while Tests is open');
+  $(w, '#nav-telemetry').click(); await settled();
+  el(w).querySelector('.tool.collapse').click(); await settled();
+  assert.equal(el(w).querySelector('.panel-body').hidden, true, 'Health is collapsed');
+  snap(w, down()); await settled();
+  assert.deepEqual(badge(w), first, 'the host went down while Health is collapsed');
+  assert.equal(first[0], String(failing(w)), 'the count is of Health\'s failing checks');
+});
+
+// Bug it catches: Performance and Machine Tuning were drawn only with a Health reading, so with none (no host set up,
+// no record, no usage limit) neither view showed or read its own data.
+test('v2 Telemetry: Performance and Machine Tuning show and read their data with no Health reading', async () => {
+  const d = full();
+  d.panels.health = { error: null, data: { ...EMPTY.health } };
+  const w = page('perf', d);
+  await settled();
+  assert.ok(el(w).querySelector('.perf'), 'Performance shows its view');
+  assert.deepEqual(perfAsks(w), ['perf?range=5m']);
+  await sub(w, 'tuning');
+  assert.ok(el(w).querySelector('.tuning'), 'Machine Tuning shows its view');
+  assert.deepEqual(w.tuningAsks, ['tuning'], 'Machine Tuning reads the build machine');
+  await sub(w, 'health');
+  assert.ok(el(w).textContent.includes('No health reading yet'), 'Health Status says it has no reading');
+});
+
+// Bug it catches: the same with a Health part that could not be read: Performance showed Health's error, not its view.
+test('v2 Telemetry: Performance shows and reads its data when Health could not be read', async () => {
+  const d = full();
+  d.panels.health = { error: 'the health reading failed', data: null };
+  const w = page('perf', d);
+  await settled();
+  assert.ok(el(w).querySelector('.perf'), 'Performance shows its view');
+  assert.deepEqual(perfAsks(w), ['perf?range=5m']);
+  await sub(w, 'health');
+  assert.ok(el(w).textContent.includes('The Board could not read Health'), 'Health Status says it could not read');
+});
+
+const texts = (root, sel) => Array.from(root.querySelectorAll(sel), (x) => x.textContent.replace(/\s+/g, ' ').trim());
+const opened = (w, id) => $(w, `#panel-${id}`).dataset.collapsed !== 'true';
+
+// Bugs it catches: Metrics & Projections without the mockup's titles (M24403-24423: the Reviewers table titled with a
+// sentence, All numbers with no head over its first column), or without a part of the live data: a tab of each
+// project, the side-by-side table with the machine's row, or a recent card's 22 figures and its step timeline.
+test('v2 Telemetry: Metrics & Projections shows its project tabs, Reviewers (30 days), All numbers, the side by side table and Recent cards', async () => {
+  const d = full(), m = d.panels.metrics.data;
+  m.records[0].reviewerRates = [{ key: 'claude-opus-5-5/high', model: 'claude-opus-5-5', effort: 'high', reviews: 2, findings: 6, accepted: 3, declined: 2, outside: 1, declinedPct: 33, byKind: { 'claim wrong': 2 } }];
+  m.records.push({ ...m.records[0], repo: 'other' });
+  m.compare = { projects: [{ repo: 'sample', landed: 7, leadSec: 5760, usd: 14 }, { repo: 'other', landed: 1, leadSec: null, usd: 2 }], machine: { landed: 8, leadSec: 5000, usd: 16 } };
+  const w = page('metrics', d);
+  await settled();
+  const p = panel(w, 'metrics');
+  assert.ok(opened(w, 'metrics'), 'the view opens its panel');
+  assert.deepEqual(texts(p, '.metrics-tabs[aria-label="Conveyor"] .metrics-tab'), ['sample', 'other'], 'a tab for each project');
+  const rev = p.querySelector('table.metrics-reviewers');
+  assert.equal(rev.querySelector('caption').textContent, 'Reviewers (30 days)');
+  assert.equal(rev.querySelectorAll('thead th').length, 8, 'the 8 columns of the mockup');
+  const all = p.querySelector('details.metrics-all');
+  assert.equal(all.querySelector('summary').textContent, 'All numbers');
+  assert.deepEqual(texts(all, 'thead th'), ['Metric', 'Today', 'Last 7 days']);
+  assert.deepEqual(Array.from(all.querySelectorAll('tbody tr'), (tr) => tr.children.length), Array(17).fill(3), '17 rows of 3 cells');
+  const side = p.querySelector('table.metrics-compare');
+  assert.equal(side.querySelector('caption').textContent, 'Last 7 days, side by side');
+  assert.deepEqual(Array.from(side.querySelectorAll('tbody tr'), (tr) => tr.dataset.key), ['project:sample', 'project:other', 'machine'], 'the machine\'s row last');
+  assert.equal(side.querySelector('tr[data-key="machine"] th').textContent, 'Build machine');
+  assert.ok(texts(p, 'h3.group-title').includes('Recent cards'));
+  const card = p.querySelector('ul.recent-cards > li');
+  const meta = texts(card, '.row-meta > span');
+  assert.ok(meta[0].startsWith('lead ') && meta[11] === '2 files, +30 −4' && meta[21] === '0 follow-ups', `22 figures in order: ${meta.join(' | ')}`);
+  assert.equal(card.querySelectorAll('ol.timeline > li').length, CARD_METRICS.timeline.length, 'a step timeline line for each step');
+});
+
+// Bugs it catches: Cost & Judge Replay without a part of the live data: a Judge replay box for each project of
+// replays[], each with the efforts of the model picked, the cards sorted by project five at a time, or the cost of
+// every session in this limit week.
+test('v2 Telemetry: Cost & Judge Replay shows a replay box for each project, its efforts by model, the cards by project five at a time and this limit week', async () => {
+  const d = full(), c = d.panels.cost.data.cards;
+  const judge = { choices: ['claude-opus-5-5', 'gpt-6.1-sol'], allowed: { claude: ['claude-opus-5-5'], codex: ['gpt-6.1-sol'] },
+    clis: { claude: { efforts: ['low', 'medium', 'high'] }, codex: { efforts: ['minimal', 'high'] } } };
+  c.replays = [{ repo: 'sample', last: null, judge }, { repo: 'other', last: null, judge }];
+  c.perCard.push(...['c7-1', 'c8-2', 'c9-3'].map((card, i) => ({ repo: 'other', card, issue: 90 + i, title: `Other ${i}`, url: 'https://example.com/other', todayUsd: 0, weekUsd: 20 + i, state: 'landed' })));
+  const w = page('cost', d, '&psort=1');
+  await settled();
+  const p = panel(w, 'cost');
+  assert.ok(opened(w, 'cost'), 'the view opens its panel, which starts collapsed');
+  assert.deepEqual(Array.from(p.querySelectorAll('.replay'), (x) => x.dataset.repo), ['other', 'sample'], 'a replay box for each project, sorted by project');
+  const box = p.querySelector('.replay[data-repo="sample"]');
+  assert.deepEqual(texts(box, '[data-act="replay-effort"] option'), ['low', 'medium', 'high'], 'the efforts of the first model');
+  const model = box.querySelector('[data-act="replay-model"]');
+  model.value = 'gpt-6.1-sol'; model.dispatchEvent(new w.Event('change')); await settled();
+  assert.deepEqual(texts(p.querySelector('.replay[data-repo="sample"]'), '[data-act="replay-effort"] option'), ['minimal', 'high'], 'the efforts of the model picked');
+  const rows = texts(p, 'ul.per-card > li');
+  assert.equal(rows.length, 5, 'five cards at a time');
+  assert.ok(rows.slice(0, 3).every((t) => t.includes('Other')) && rows.slice(3).every((t) => !t.includes('Other')), `sorted by project, other first: ${rows.join(' | ')}`);
+  assert.ok(p.textContent.includes(' this limit week.'), 'the sessions of this limit week');
+});
+
+// Bugs it catches: Projects & Foremen without a part of the live data: the Foremen of a project not filtered to, a
+// last note or "never woken yet", what waits on a Foreman, the pause said, or the chip of the all-projects daily limit.
+test('v2 Telemetry: Projects & Foremen filters the Foremen to the project shown, with their notes, waits, pause and limit chips', async () => {
+  const d = full(), m = d.panels.machine.data;
+  m.repos = ['sample', 'other', 'docs'];
+  const idle = { needs: [], belt: [], queue: [], held: [], landedToday: 0, todayUsd: 0 };
+  // other: paused with every project by the all-projects limit (its chip, as the mockup's M24861); docs: by its own
+  // daily limit (the mockup's pausedSaid, M1850).
+  m.projects.push({ ...m.projects[0], ...idle, repo: 'other', state: 'paused by all-projects daily limit' }, { ...m.projects[0], ...idle, repo: 'docs', state: 'paused by daily limit' });
+  m.foremen[0].lastNoteAt = m.foremen[0].since;
+  m.foremen.push({ projects: ['other'], group: false, held: false, since: null, lastWakeAt: null, lastNoteAt: null, waiting: [] });
+  const w = page('projects', d);
+  await settled();
+  const p = panel(w, 'machine');
+  assert.ok(opened(w, 'machine'), 'the view opens its panel');
+  const other = p.querySelector('.project[data-project="other"]');
+  assert.equal(other.querySelector('.chip').textContent, 'Paused by the all-projects daily limit');
+  assert.match(p.querySelector('.project[data-project="docs"] .project-paused').textContent, /^Paused: today's spend .* daily limit\. Raise or turn off/, 'how to resume');
+  const fm = (x) => p.querySelector(`.foreman[data-projects="${x}"]`);
+  assert.ok(texts(fm('other'), '.chip').includes('Paused by the all-projects daily limit'), 'the Foreman of a limited project has its chip');
+  assert.deepEqual(texts(fm('other'), '.row-meta > span').slice(-2), ['never woken yet', 'nothing waiting on it']);
+  assert.ok(texts(fm('sample'), '.row-meta > span').some((t) => t.startsWith('last note ')), 'its last note');
+  assert.deepEqual(texts(fm('sample'), '.foreman-waiting > li'), ['Conveyor: sample: blocked: #13'], 'what waits on it');
+  const f = page('projects', d, '&project=sample');
+  await settled();
+  assert.deepEqual(Array.from(panel(f, 'machine').querySelectorAll('.foreman'), (x) => x.dataset.projects), ['sample'], 'filtered to one project, its Foreman only');
+});

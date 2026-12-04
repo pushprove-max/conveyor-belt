@@ -37,9 +37,9 @@
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-3.5-3.5"/></svg>
       <kbd>⌘K</kbd>
     </button>
-    <a id="btn-account" class="icon-btn util-collapse" href="account.html" title="Account and security" aria-label="Account">
+    <button type="button" id="btn-account" class="icon-btn util-collapse" title="Account &amp; Security" aria-label="Account" aria-haspopup="dialog">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4 20a8 8 0 0116 0"/></svg>
-    </a>
+    </button>
     <!-- Preferences: app.js opens and closes it (#customize, wireCustomize) and draws its choices (drawCustomize). -->
     <button type="button" id="customize-open" class="icon-btn util-collapse" aria-expanded="false" aria-controls="customize" title="Preferences (theme, density, time, date, open at start)" aria-label="Preferences">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"/></svg>
@@ -123,6 +123,14 @@
       <span id="cmdk-count" class="ct-mono ct-muted"></span>
     </footer>
   </div>
+  <!-- Account & Security: the Account button, Menu or the palette opens it (parts/ct-account.js draws its body). -->
+  <div id="account" class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="account-title" hidden>
+    <header class="sheet-head">
+      <h2 id="account-title">Account &amp; Security</h2>
+      <button type="button" class="btn btn-quiet" data-close-overlay>Close</button>
+    </header>
+    <div id="account-body" class="sheet-body"></div>
+  </div>
   <!-- The page's keys: ? or the Keys button opens this list. -->
   <div id="keys" class="modal-card" role="dialog" aria-modal="true" aria-label="Keyboard Shortcuts" hidden>
     <header class="sheet-head">
@@ -154,6 +162,7 @@
 <script src="panels/index.js"></script>
 <script src="parts/ct-shell-rules.js"></script>
 <script src="parts/ct-overlays.js"></script>
+<script src="parts/ct-account.js"></script>
 <script src="parts/ct-shell.js"></script>
 <script src="boot.js"></script>
 </body>

@@ -22,15 +22,15 @@
       ['forecast', 'Queue Forecast', ['rules-produce']]],
     tests: [['explorer', 'File Explorer', ['tests']], ['patterns', 'Commit Patterns', ['tests']], ['diffscan', 'Diff Scan', ['release-diffscan']],
       ['map', 'Test Map & Suite Speed', ['tests']], ['history', 'Edits, Removed & Actions', ['tests']], ['settings', 'Test Settings & Auto-file', ['tests-settings']]],
-    benchmarks: [['score', 'Scoreboard', null], ['versions', 'Versions & Drift', null], ['compare', 'Compare', null], ['run', 'Live Run', null],
-      ['task', 'Task', null], ['map', 'Task Map', null], ['plan', 'Plan a Run', null]],
+    benchmarks: window.DASH_BENCH_PAGES.map(([k, label]) => [k, label, null]),  // panels/index.js: the panel's own pages
     telemetry: [['health', 'Health Status', ['health']], ['perf', 'Performance (8 charts)', ['health']], ['tuning', 'Machine Tuning', ['health']],
       ['metrics', 'Metrics & Projections', ['metrics']], ['cost', 'Cost & Judge Replay', ['cost']], ['projects', 'Projects & Foremen', ['machine']]],
     rules: [['projects', 'All projects', ['machine-all']], ['rules', 'Rules', ['rules']], ['presets', 'Presets', ['rules-presets']],
       ['setup', 'Setup Wizard', []], ['prices', 'Model Prices', ['rules-prices']]],
   };
-  // The destinations whose page part picks the view when the address names none (Rules: Setup or Rules).
-  const OWN = new Set(['rules']);
+  // The destinations whose page part picks the view when the address names none (Rules: Setup or Rules; Benchmarks:
+  // the Live Run while a run goes, else the Scoreboard).
+  const OWN = new Set(['rules', 'benchmarks']);
   const subsOf = (dest) => SUBS[dest] || [];
   const subOf = (dest, key) => subsOf(dest).find((s) => s[0] === key) || null;
   const destOf = (key) => DESTS.find((d) => d[0] === key) || null;
@@ -48,8 +48,8 @@
     if (tab === 'overview' && has.declined) return { dest: 'live', sub: 'declined' };
     return { dest: dests[0][0], sub: firstSub(dests[0][0]) };
   }
-  // The address of destination dest at view sub, made from address href: the tab and the view (?view=; Rules keeps
-  // its own while it stays on Rules). Every other parameter stays. The hash goes, but #release-notes on Release. A
+  // The address of destination dest at view sub, made from address href: the tab and the view (?view=; Rules and
+  // Benchmarks keep their own while they stay on it: OWN). Every other parameter stays. The hash goes, but #release-notes on Release. A
   // destination that is not one gives href as it was.
   function addressOf(href, dest, sub) {
     const u = new URL(href), d = destOf(dest);
@@ -71,6 +71,13 @@
     const home = mates[0] === dest && firstSub(dest) === sub;
     return ids.filter((id) => s[2].includes(id) || (home && !named.has(id)));
   }
+  // The tab of the Health panel (parts/health-tuning.js) that view sub of dest shows: Telemetry's Performance and
+  // Machine Tuning views show those tabs, and every other view (Health Status, or a view where the panel is hidden)
+  // shows Status, so Performance's live reads stop when its view is left.
+  const healthTab = (dest, sub) => (dest === 'telemetry' && (sub === 'perf' || sub === 'tuning') ? sub : 'status');
+  // The part of the Tests panel (parts/tests-rows.js) that view sub of dest shows: Tests' Commit Patterns view shows
+  // the Commit patterns box alone (parts/tests-patterns.js), and every other view shows the panel without it.
+  const testsPart = (dest, sub) => (dest === 'tests' && sub === 'patterns' ? 'patterns' : 'files');
   // Where a jump to panel id (of tab, whose panels are ids) lands: the first view that shows it, or null.
   function landing(id, tab, ids) {
     for (const [d, , t] of DESTS) {
@@ -239,6 +246,6 @@
       return { key, title, tone, n: own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0), groups: own };
     }).filter((s) => s.groups.length);
   }
-  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, shownPanels, landing, tileHref, badges, subFigures, weekly, steered,
+  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, shownPanels, healthTab, testsPart, landing, tileHref, badges, subFigures, weekly, steered,
     needsCount, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections };
 })();

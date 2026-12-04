@@ -14,11 +14,13 @@
 //   Plan a run (parts/bench-plan.js): the question first, then the arms, the tasks and the cost; Start.
 // This file holds what the pages share: the reads, the actions (POST control {action: bench}, an admin's: the server
 // refuses a member), the study (studyOf), the figures of a cell and the page's building blocks. A figure a result has
-// not kept (one kept before the grade's report was, #1176) shows "not kept", never 0. The tab opens on the Live run
-// when a run goes, else on the Scoreboard, each time it is shown.
+// not kept (one kept before the grade's report was, #1176) shows "not kept", never 0. The page shown, the task of the
+// Task page and Compare's two sides are kept in the address (?view=, ?task=, ?cmpa=, ?cmpb=), so a reload, a link,
+// Back and a return to the tab show them again. With no page in the address, the tab opens on the Live Run when a run
+// goes, else on the Scoreboard. The page names are the mockup's (Control Tower v2's view ribbon names them too).
 (function () {
   'use strict';
-  const PAGES = [['score', 'Scoreboard'], ['versions', 'Versions'], ['compare', 'Compare'], ['run', 'Live run'], ['task', 'Task'], ['map', 'Task map'], ['plan', 'Plan a run']];
+  const PAGES = window.DASH_BENCH_PAGES;  // panels/index.js: [key, label] a page, which the v2 ribbon shows too
   const B = {
     el: null, ctx: null, d: null, repo: undefined,
     page: 'score',
@@ -26,7 +28,7 @@
     runs: new Map(),    // each run's tasks read, by `${repo}|${id}`: {stamp, busy, data, error}
     task: null,         // the task the Task page shows (null: the first shared task)
     sel: [],            // the runs ticked in the run history
-    cmp: { a: '', b: '', n: 0 },   // Compare's two sides, and how many times they changed (a diff that failed is asked again once after a change)
+    cmp: { a: '', b: '', n: 0 },   // Compare's two sides, and how many times they changed (a diff that failed is asked again once after a change); at: the address's sides last read (fromAddr)
     diffs: new Map(),   // each pair of results keys' diff (`bench swe diff`), asked once while the Board is open and again when a later run adds a flipped task, all asked again once a run is deleted (parts/bench-versions.js)
     plan: null,         // Plan a run: the question, the tasks and the arms ticked
     by: 'all',          // what the Task map is coloured by
@@ -34,6 +36,7 @@
     busy: false, held: false, late: false, keep: null,
     checks: false,      // a check was sent and no read of the arms has answered since: the arms are read again until one does
     landed: false,      // the page the tab opens on was chosen for this showing of the tab
+    seen: null,         // the address's view, task and sides as this panel last read or wrote them (addrNow)
     said: new Map(),    // each action's answer, by its key: {text, tone}, shown beside that action (saidAt)
   };
   function planNew() { return { q: 'better', n: 50, arms: null }; }
@@ -263,7 +266,34 @@
   }
   // The mockup has no line of receipt under Start, Check the arms first or Stop: only a refusal shows, so a failed action is not silent.
   function refusedAt(key) { const p = saidAt(key); return p && p.classList.contains('bench-said-bad') ? p : ''; }
-  const go = (page) => { B.page = page; draw(); };
+  // The page, the task and Compare's two sides, put in the address (each empty one taken out of it). push: a new place
+  // in Back (a page, a task or a side the owner opened), when the address changes; else in place of the one there.
+  const ADDR = ['view', 'task', 'cmpa', 'cmpb'];
+  const addrNow = () => ADDR.map((k) => B.ctx.param(k) || '').join('|');
+  function keepAddr(push) {
+    const set = { view: B.page, task: B.task, cmpa: B.cmp.a, cmpb: B.cmp.b };
+    // A copy of the place there first, which params() then changes in place: Back gives the place before again.
+    if (push && ADDR.some((k) => (B.ctx.param(k) || '') !== (set[k] || ''))) {
+      try { window.history.pushState(window.history.state, '', window.location.href); } catch { /* as params(): a page opened from a file */ }
+    }
+    B.ctx.params(set);
+    B.seen = addrNow();
+  }
+  // The address's page, task and Compare's sides, read at each whole draw (a reload, a link, Back, a view picked from
+  // the ribbon). A page the address names is the page chosen for this showing of the tab; a task or a side it does not
+  // name is none (the Task page's first shared task; Compare's own pick), as a reload of that address shows. The sides
+  // are read when the address's changed since the last read (B.cmp.at), so Compare's own choice in place of a side it
+  // does not have (bench-versions.js defaults()) stays; a side that changed asks for Compare's diff again (B.cmp.n).
+  function fromAddr() {
+    const p = (k) => B.ctx.param(k), v = p('view'), at = `${p('cmpa')}|${p('cmpb')}`;
+    if (PAGES.some(([k]) => k === v)) Object.assign(B, { page: v, landed: true });
+    B.task = p('task') || null;
+    if (at === B.cmp.at) return;
+    const a = p('cmpa') || '', b = p('cmpb') || '';
+    B.cmp.at = at;
+    if (a !== B.cmp.a || b !== B.cmp.b) Object.assign(B.cmp, { a, b, n: B.cmp.n + 1 });
+  }
+  const go = (page) => { B.page = page; keepAddr(true); draw(); };
   const openTask = (id) => { B.task = id; go('task'); };
 
   // ---- reads from the page server ----
@@ -550,16 +580,23 @@
     if (B.repo !== undefined && view.repo !== B.repo) {
       Object.assign(B, { sel: [], task: null, cmp: { a: '', b: '', n: 0 }, diffs: new Map(), plan: planNew(), landed: false });
       B.runs.clear();
+      // The page, the task and the sides the address has still as the panel left them (B.seen) were the other
+      // project's (the project steered in place, or on another tab before): the page is chosen again. Others came
+      // with the project (Back, Forward, a link): they are its own, and stay.
+      if (addrNow() === B.seen) ctx.params({ view: null, task: null, cmpa: null, cmpb: null });
     }
     Object.assign(B, { el, ctx, d: view, repo: view.repo });
     watchOut();
-    // The tab opens on the work that needs attention, each time it is shown: the Live run while a run goes, else the
-    // Scoreboard. A run that starts while the tab is shown does not move the page.
+    fromAddr();
+    // With no page in the address, the tab opens on the work that needs attention, each time it is shown: the Live Run
+    // while a run goes, else the Scoreboard. A run that starts while the tab is shown does not move the page.
     if (!B.landed && typeof view.repo === 'string') {
       B.landed = true;
       const l = live();
       B.page = l && l.state === 'running' && typeof l.id === 'string' ? 'run' : 'score';
+      keepAddr(false);
     }
+    B.seen = addrNow();
     if (B.held) { B.late = true; return; }
     draw();
   }

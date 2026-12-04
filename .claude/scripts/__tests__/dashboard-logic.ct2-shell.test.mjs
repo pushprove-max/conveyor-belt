@@ -9,7 +9,9 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 
 const SRC = fs.readFileSync(new URL('../../dashboard/parts/ct-shell-rules.js', import.meta.url), 'utf8');
-const CT = (() => { const win = {}; new Function('window', SRC)(win); return win.CT_SHELL; })();
+// panels/index.js first, as the page loads it: the Benchmarks views are its list (DASH_BENCH_PAGES).
+const LISTS = fs.readFileSync(new URL('../../dashboard/panels/index.js', import.meta.url), 'utf8');
+const CT = (() => { const win = {}; new Function('window', LISTS)(win); new Function('window', SRC)(win); return win.CT_SHELL; })();
 const TABS = { live: 'overview', queue: 'overview', belt3d: 'belt3d', tests: 'tests', selfheals: 'selfheals', benchmarks: 'bench', telemetry: 'overview', rules: 'rules' };
 // The Overview tab's panels on v2.html, in their order: the machine's projects panel is among them there.
 const OVERVIEW = ['machine', 'board-loop', 'board', 'board-push', 'rules-issues', 'rules-produce', 'needs', 'belt', 'landed', 'release', 'declined', 'health', 'lanes', 'cost', 'metrics'];
@@ -47,7 +49,9 @@ test('routes: old addresses and odd views open the view that shows what they nam
   assert.deepEqual(r('rules', null), { dest: 'rules', sub: null }, 'Rules with no view: its own part picks it');
   assert.deepEqual(r('rules', 'board'), { dest: 'rules', sub: null }, 'another destination\'s view on Rules');
   assert.deepEqual(r('rules', 'prices'), { dest: 'rules', sub: 'prices' });
-  assert.deepEqual(r('bench', null), { dest: 'benchmarks', sub: 'score' }, 'tab=bench');
+  // #2786: with sub score the shell wrote ?view=score, so the panel never opened on the Live Run of a run going.
+  assert.deepEqual(r('bench', null), { dest: 'benchmarks', sub: null }, 'tab=bench with no view: panels/bench.js picks it');
+  assert.deepEqual(r('bench', 'compare'), { dest: 'benchmarks', sub: 'compare' }, 'tab=bench&view=compare');
   assert.deepEqual(r('nonsense', 'board'), { dest: 'live', sub: 'active' }, 'a tab app.js does not have');
 });
 
@@ -87,6 +91,23 @@ test('panels: each view shows its own panels, a jump lands on the view that show
   assert.deepEqual(CT.landing('machine-all', 'rules', ['machine-all', 'rules', 'rules-prices']), { dest: 'rules', sub: 'projects' }, 'the limit is on All projects');
   assert.deepEqual(CT.landing('x', 'selfheals', ['x']), { dest: 'selfheals', sub: null }, 'a destination with no views');
   assert.equal(CT.landing('x', 'nope', []), null, 'a tab with no destination');
+});
+
+// Bugs it catches: Telemetry's Performance and Machine Tuning views showing the Health panel's Status tab, and a view
+// where the panel is hidden keeping Performance open, so its live reads ran on with no one to see them.
+test('healthTab: Performance and Machine Tuning show their tabs of Health; every other view shows Status', () => {
+  assert.deepEqual(['health', 'perf', 'tuning', 'projects'].map((s) => CT.healthTab('telemetry', s)), ['status', 'perf', 'tuning', 'status']);
+  assert.equal(CT.healthTab('live', 'perf'), 'status', 'a view of the same key on another destination');
+  assert.equal(CT.healthTab('telemetry', null), 'status', 'no view');
+  assert.equal(CT.healthTab(undefined, undefined), 'status', 'nothing read');
+});
+
+// Bugs it catches: Tests' Commit Patterns view drawing the whole Tests panel, not the Commit patterns box alone, and
+// another view (File Explorer, Test Map, the first view with none named) drawing the box too.
+test('testsPart: Commit Patterns shows the box alone; every other view shows the panel without it', () => {
+  assert.deepEqual(['explorer', 'patterns', 'map', 'history', '', null].map((s) => CT.testsPart('tests', s)), ['files', 'patterns', 'files', 'files', 'files', 'files']);
+  assert.equal(CT.testsPart('rules', 'patterns'), 'files', 'a view of the same key on another destination');
+  assert.equal(CT.testsPart(undefined, undefined), 'files', 'nothing read');
 });
 
 // Bug it catches: a KPI tile opened with a key held (a new tab) going to index.html, the old Board, in place of v2's

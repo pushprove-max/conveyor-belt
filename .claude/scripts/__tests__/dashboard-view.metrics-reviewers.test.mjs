@@ -30,10 +30,11 @@ test('metrics: the Reviewers table has a row for each reviewer model with the fi
   const w = boot();
   deliver(w, data(TWO));
   assert.ok(table(w), `no Reviewers table in the Metrics panel for reviewerRates ${JSON.stringify(TWO)}`);
-  // Bug it catches: a populated table whose caption no longer says archived cards are left out of its figures
-  // (reviewerrates() reads the live records only), so a user reads them as all-time counts.
-  assert.equal(text(table(w).querySelector('caption')), 'Reviewers, last 30 days, archived cards left out: what the judge did with their findings',
-    `the Reviewers caption for reviewerRates ${JSON.stringify(TWO)}`);
+  // Bugs it catches: a title other than the mockup's, and a populated table that no longer says archived cards are
+  // left out of its figures (reviewerrates() reads the live records only), so a user reads them as all-time counts.
+  assert.equal(text(table(w).querySelector('caption')), 'Reviewers (30 days)', `the Reviewers caption for reviewerRates ${JSON.stringify(TWO)}`);
+  assert.equal(text(table(w).querySelector('tfoot')), 'What the judge did with the findings of each reviewer. Archived cards are left out.',
+    `the Reviewers footnote for reviewerRates ${JSON.stringify(TWO)}`);
   assert.deepEqual(Array.from(table(w).querySelectorAll('thead th'), text),
     ['Reviewer', 'Reviews', 'Findings', 'Accepted', 'Declined', 'Outside', 'Declined share', 'Declined by kind']);
   const rows = rowsOf(w);

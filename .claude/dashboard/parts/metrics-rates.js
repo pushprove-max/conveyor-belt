@@ -230,7 +230,7 @@
   function models(W) {
     const title = 'Per landed card, by model', rows = READ().models(W);
     if (!rows.length) return figure('models', title, none('not enough cards yet'));
-    return figure('models', title, table(['Model', 'Dollars', 'Tokens', 'Share'], rows.map((x) => {
+    return figure('models', title, table(['Model + steps', 'Dollars', 'Tokens', 'Share'], rows.map((x) => {
       const th = document.createDocumentFragment();
       th.append(x.id === null ? 'other' : C.modelName(x.id), h('br'), h('span', 'tile-sub', x.steps.join(', ') || K.NONE));
       return [th, money(x.usd, x.estimate), K.tokens(x.tokens), x.share === null ? K.NONE : K.pct(x.share)];

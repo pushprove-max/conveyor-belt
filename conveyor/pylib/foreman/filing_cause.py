@@ -19,8 +19,8 @@ reader of common.py (sections()), in this order, the first that fails giving the
 - issue_no_benefit: no line `Benefit: <text>` or `Guards: <text>`, as lib.sh benefit_line asks of `ask <project> card`
   and `testissue`: a direct `gh issue create` goes through no ask.
 - filing_donewhen.issue_no_donewhen: the body does not pass its issueform, the Python twin of gh_write's (lib/issueform.sh).
-- filing_plan.gate: a feature issue while the session has opened a plan that planissues has not filed. It also reads
-  `foreman.sh ask <project> card [--release <version>] <title> <body>` (card_words), and gives a card no other check.
+- It also reads `foreman.sh ask <project> card [--release <version>] <title> <body>` (card_words), and gives a card no
+  check: the plan gate (filing_plan) is off (owner 2026-12-04).
 check_issue.py (`conveyor.sh foreman check-issue`) reads a body file with the same body_read and checks (all
 but PLAN); filing_target.py reads the command with the same filing_shape."""
 import json
@@ -31,7 +31,7 @@ import subprocess
 import sys
 
 from .. import fences
-from . import common, filing_donewhen, filing_exceptions, filing_plan
+from . import common, filing_donewhen, filing_exceptions
 
 NO_CAUSE = ('Not run: a fix issue needs a "## Cause" section, and this one has none. Name the source of the problem, not '
             'only what the reader sees. The section holds three things. First, where the bad data or behaviour comes from '
@@ -634,9 +634,8 @@ def main(argv):
     f = filing_read(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
     if f is None:
         return 3
-    # A card gets the plan gate alone: its other checks are the ask's own (lib.sh ask), and one the gate lets through
-    # with a command the hook cannot read is run as before.
-    why = filing_plan.gate(f, f.hi) if f.card else verdict(f) or filing_plan.gate(f, f.hi)
+    # A card gets no check here: its checks are the ask's own (lib.sh ask). The plan gate is off (owner 2026-12-04).
+    why = "" if f.card else verdict(f)
     if why:
         sys.stdout.buffer.write(why.encode("utf-8", "surrogateescape") + b"\n")
     return 0

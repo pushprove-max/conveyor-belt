@@ -152,7 +152,10 @@ q '.panels | all(.[]; has("error") and has("data"))' "every part is {error, data
 [ -z "$(find "$OUT" -maxdepth 1 \( -name '.run.*' -o -name '.data.js.*' \) | head -n 1)" ] || fail "a collect leaves no temporary file beside data.js: $(ls -A "$OUT")"
 
 # --- a host with nothing on it: every list is a measured empty list, never null ---
-q '.panels.belt == {error: null, data: {cards: [], cap: 6, building: null, behind: [], byRepo: {sample: {cap: 3, building: null}, widgetshop: {cap: 3, building: null}}}}' "an empty belt is an empty list, with the builder slots of both records and each record's own"
+q '.panels.belt == {error: null, data: {cards: [], cap: 6, building: null, behind: [],
+  pushes: [{repo: "sample", lastPushAt: (1794000000 | todate), unpushed: [], suite: null, landingPr: null, checkRun: null}, {repo: "widgetshop", lastPushAt: null, unpushed: [], suite: null, landingPr: null, checkRun: null}],
+  followups: [{repo: "sample", cards: [], queue: []}, {repo: "widgetshop", cards: [], queue: []}],
+  byRepo: {sample: {cap: 3, building: null}, widgetshop: {cap: 3, building: null}}}}' "an empty belt is an empty list, with the builder slots of both records and each record's own"
 # Its deck's cap is `slots` in dashboard_panels.sh, as the machine bar's is; the head's "On the belt" reads the Belt
 # part's cap, `cardcap`. With no machine cap set, as here, both are the records' builder caps together: 6.
 # Issue 413: the deck read the host's test-slot pool, "2/16 FREE" with 5 cards running, beside the tile's "5 of 13".
@@ -172,6 +175,8 @@ q '.panels.cost.data.cards | .todayUsd == 0 and .weekUsd == 0 and .perLandedUsd 
 q '.panels.declined == {error: null, data: {lines: [], rest: [], heals: []}}' "no declined finding and no self-heals list (a snapshot from before it carried them, too) is an empty list, not a failed part"
 q '.panels.health.data | .host == {name: "devbox", local: false, reachable: true, error: null} and (.records | length) == 2 and (has("cpuCap") | not)' "the host answered: reachable, both records, and no CPU cap (dropped)"
 q '.panels.health.data.records | .[0].lastPushAt == (1794000000 | todate) and .[1].lastPushAt == null and all(.[]; .loop == true and .gh == true)' "each record carries its last push; none recorded is null"
+# Bug it catches: v2's Push column had no last push time, so an all-pushed box could not say when it last pushed.
+q '(.panels.belt.data.pushes | map([.repo, .lastPushAt])) == [["sample", (1794000000 | todate)], ["widgetshop", null]]' "the Belt part's push facts carry each record's last push"
 # Issue 410. Bug it catches: the collector dropped ghReached, so the Board showed no warning when gh was signed in and
 # GitHub was not reached.
 q '.panels.health.data.records | all(.[]; .ghReached == false)' "a record's GitHub not reached (ghReached false) reaches the Board"

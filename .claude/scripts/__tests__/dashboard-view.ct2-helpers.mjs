@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's page in jsdom, shared by the dashboard-view.ct2-*.test.mjs files: v2.html's body, its scripts
 // left out (boot() runs app.js, head.js and the panel files as the page loads them), then the files v2.html loads
-// after panels/index.js and before boot.js starts the page, in its order: ct-shell-rules.js, ct-overlays.js and
-// ct-shell.js. jsdom here runs no canvas.
+// after panels/index.js and before boot.js starts the page, in its order: ct-shell-rules.js, ct-overlays.js,
+// ct-account.js and ct-shell.js. jsdom here runs no canvas.
 import { read, boot, full } from './dashboard-view.helpers.mjs';
 
 export const V2 = read('v2.html');
 export const RULES = read('parts/ct-shell-rules.js');
 const OVERLAYS = read('parts/ct-overlays.js');
+const ACCOUNT = read('parts/ct-account.js');
 const SHELL = read('parts/ct-shell.js');
 // window.CT_SHELL, for the destinations' list, views and palette.
-export const CT = (() => { const win = {}; new Function('window', RULES)(win); return win.CT_SHELL; })();
+// panels/index.js first, as the page loads it: the Benchmarks views are its list.
+export const CT = (() => { const win = {}; new Function('window', read('panels/index.js'))(win); new Function('window', RULES)(win); return win.CT_SHELL; })();
 const BODY = /<body>([\s\S]*)<\/body>/.exec(V2)[1].replace(/<script\b[\s\S]*?<\/script>/g, '');
 const PAGE = `HTMLCanvasElement.prototype.getContext = () => null;
 document.documentElement.className = 'ct'; document.body.innerHTML = ${JSON.stringify(BODY)};
 ${RULES}
 ${OVERLAYS}
+${ACCOUNT}
 ${SHELL}`;
 // o: boot()'s options; o.before runs before the page's files, o.extra after them.
 export const v2 = (o = {}) => boot({ ...o, extra: `${o.before || ''}\n${PAGE}\n${o.extra || ''}` });

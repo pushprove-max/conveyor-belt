@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // On the belt's rules on Control Tower v2 (panels/belt.js, parts/belt-inspect.js, parts/belt-reviews.js), with no
-// page: the Stages column a card is in, the columns, the Push column's box of each project, the words of a card's
+// page: the Stages column a card is in, the columns, the Push column's box of each project, the follow-ups queued
+// and held in scope, the words of a card's
 // split, of its slot beyond the cap and of what it does while it waits behind another card, its Done-when count, the judge's full breakdown of a review, what came of a finding's fix and the Card Inspector's tabs.
 // Each takes data and gives data: window.BELT_RULES holds them. dashboard-logic.ct2-belt.test.mjs tests them.
 (() => {
@@ -26,8 +27,8 @@
   const columns = (cards) => STAGES.map((name) => ({ name, cards: list(cards).filter((c) => c && typeof c === 'object' && stageOf(c) === name) }));
   // The Push column's boxes, one a project in scope (pushes: the belt part's, dashboard_panels.sh), in its order:
   // {repo, unpushed: [{ref, sha}] (the landed commits origin lacks; [] when all are pushed or none were read), suite:
-  // [label, tone] | null, pr (the Landing PR's number) | null, run: {name, done, all, failed} | null}. A pushed card
-  // whose issue is still open is no unpushed commit.
+  // [label, tone] | null, pr (the Landing PR's number) | null, run: {name, done, all, failed} | null, lastPushAt (when
+  // the project last pushed, the time Health shows) | null}. A pushed card whose issue is still open is no unpushed commit.
   const SUITES = { running: ['Suite running', 'info'], passed: ['Suite green', 'ok'], flaky: ['Suite flaky', 'warn'] };
   function pushBoxes(pushes) {
     return list(pushes).filter((p) => p && typeof p.repo === 'string' && p.repo).map((p) => {
@@ -37,8 +38,19 @@
       const suite = typeof p.suite === 'string' && p.suite ? (SUITES[p.suite] || ['Suite red', 'bad']) : null;
       const pr = p.landingPr && Number.isInteger(p.landingPr.number) ? p.landingPr.number : null;
       const r = p.checkRun, run = r && num(r.done) && num(r.all) ? { name: typeof r.name === 'string' && r.name ? r.name : 'Check run', done: r.done, all: r.all, failed: num(r.failed) ? r.failed : 0 } : null;
-      return { repo: p.repo, unpushed, suite, pr, run };
+      const lastPushAt = typeof p.lastPushAt === 'string' && !Number.isNaN(Date.parse(p.lastPushAt)) ? p.lastPushAt : null;
+      return { repo: p.repo, unpushed, suite, pr, run, lastPushAt };
     });
+  }
+  // How many follow-ups are queued and held in scope (followups: the belt part's, one a project, dashboard_panels.sh;
+  // cards: the belt's), as the Board's Queue head counts them (DASH_FOLLOWUPS.followups, parts/app-followups.js), each
+  // project on its own, as its issue numbers and card ids are its own: a card on the belt that the queue still lists is
+  // not counted, nor one that a rule skips or that waits.
+  function queuedFollowups(followups, cards) {
+    return list(followups).filter((r) => r && typeof r.repo === 'string' && r.repo).reduce((n, r) => {
+      const f = window.DASH_FOLLOWUPS.followups({ belt: list(cards).filter((c) => c && c.repo === r.repo), cards: r.cards, queue: r.queue });
+      return n + f.next.length + f.held.length + f.issues.length;
+    }, 0);
   }
   // What the rule Split large issues made of the card's issue (split {result, slices, filed, cards}): with the rule On,
   // the follow-ups it was split into (issues filed, or cards with no issue under Split parts); in shadow, how many
@@ -96,5 +108,5 @@
     const n = list(c && c.reviews).length, d = doneCount(c && c.doneWhen);
     return [['steps', 'Steps & Timeline'], ['reviews', `Reviews (${n})`], ['donewhen', d ? `Done when (${d})` : 'Done when'], ['seats', 'Seats & Actions']];
   }
-  window.BELT_RULES = { STAGES, FIXES, stageOf, columns, pushBoxes, splitText, beyondText, gaveWayTip, doneCount, breakdown, fixOutcome, tabs };
+  window.BELT_RULES = { STAGES, FIXES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, fixOutcome, tabs };
 })();

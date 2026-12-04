@@ -78,8 +78,11 @@
       return f;
     };
     ul.append(...pairShots(list).map((g) => {
-      if (!g.pair) { const item = h('li', 'shot'); item.append(fig(g.shot.file, g.shot.caption, '')); return item; }
-      return pairEl(h, g, fig, srcOf, box);
+      if (g.pair) return pairEl(h, g, fig, srcOf, box);
+      const item = h('li', 'shot');
+      // On a page with an overlay slot (v2.html) a single screenshot opens its dialog (view()), as the mockup draws it.
+      item.append(window.CT_OVERLAYS ? thumb(h, srcOf(g.shot.file), g.shot.caption, (b) => view(h, c, ctx, g.shot, srcOf, box, b)) : fig(g.shot.file, g.shot.caption, ''));
+      return item;
     }));
     box.append(ul);
     li.querySelector(':scope > .yes').before(box);
@@ -94,32 +97,59 @@
     if (g.same) head.append(h('span', 'chip chip-warn', 'No visible change'));
     item.append(head, side);
     if (!window.CT_OVERLAYS) { side.append(fig(g.before.file, g.before.caption, 'Before'), fig(g.after.file, g.after.caption, 'After')); return item; }
-    const opener = (b) => { b.type = 'button'; b.setAttribute('aria-haspopup', 'dialog'); b.addEventListener('click', () => compare(h, g, srcOf, box, b)); return b; };
-    head.append(opener(h('button', 'btn btn-quiet', 'Compare')));
-    for (const [label, s] of [['Before', g.before], ['After', g.after]]) {
-      const f = h('figure'), b = opener(h('button', 'shot-thumb')), img = h('img');
-      img.src = srcOf(s.file); img.alt = `${label}: ${s.caption}`; img.loading = 'lazy';
-      b.append(img);
-      f.append(b, h('figcaption', null, `${label}: ${s.caption}`));
-      side.append(f);
-    }
+    const opener = (b) => compare(h, g, srcOf, box, b);
+    const open = h('button', 'btn btn-quiet', 'Compare');
+    open.type = 'button'; open.setAttribute('aria-haspopup', 'dialog'); open.addEventListener('click', () => opener(open));
+    head.append(open);
+    for (const [label, s] of [['Before', g.before], ['After', g.after]]) side.append(thumb(h, srcOf(s.file), `${label}: ${s.caption}`, opener));
     return item;
   }
-  // The Compare dialog of pair g, wide, one at a time (#shot-compare), in the page's one overlay slot
-  // (CT_OVERLAYS.dialog: Esc and Done close it and give the focus back to the control that opened it). It shows the
-  // screenshots of the row's screenshot box: once that box leaves the page (a refresh found them stale, or the card
-  // left Needs you), the dialog closes and goes. Side by side shows the two images; Curtain slider the curtain view.
-  function compare(h, g, srcOf, box, from) {
+  // A screenshot as a button that opens a dialog (open(button)), its text under it.
+  function thumb(h, src, text, open) {
+    const f = h('figure'), b = h('button', 'shot-thumb'), img = h('img');
+    b.type = 'button'; b.setAttribute('aria-haspopup', 'dialog'); b.addEventListener('click', () => open(b));
+    img.src = src; img.alt = text; img.loading = 'lazy';
+    b.append(img);
+    f.append(b, h('figcaption', null, text));
+    return f;
+  }
+  // A dialog of the row's screenshots, wide, one at a time (#shot-compare), in the page's one overlay slot
+  // (CT_OVERLAYS.dialog: Esc and Done close it and give the focus back to the control that opened it), with its title
+  // (label names it), its body and its files above Done. Once the row's screenshot box leaves the page (a refresh found
+  // them stale, or the card left Needs you), the dialog closes and goes.
+  function sheet(h, box, from, title, label, body, files) {
     const OV = window.CT_OVERLAYS, doc = box.ownerDocument, was = doc.getElementById('shot-compare');
     if (was) was.remove();
-    const card = h('div', 'modal-card wide shot-compare'), head = h('header', 'sheet-head'), body = h('div', 'sheet-body'), foot = h('footer', 'sheet-foot');
+    const card = h('div', 'modal-card wide shot-compare'), head = h('header', 'sheet-head'), foot = h('footer', 'sheet-foot');
     card.id = 'shot-compare';
-    card.setAttribute('role', 'dialog'); card.setAttribute('aria-modal', 'true'); card.setAttribute('aria-label', `Before / After: ${g.name}`);
+    card.setAttribute('role', 'dialog'); card.setAttribute('aria-modal', 'true'); card.setAttribute('aria-label', label);
     const done = h('button', 'btn btn-quiet', 'Done');
     done.type = 'button';
     done.addEventListener('click', () => OV.close(true));
-    head.append(h('h2', null, 'Before / After'));
-    foot.append(h('span', 'shot-files', `${g.before.file} → ${g.after.file}`), done);
+    head.append(h('h2', null, title));
+    foot.append(h('span', 'shot-files', files), done);
+    card.append(head, body, foot);
+    OV.dialog(card, 'modal', null, from);
+    const watch = new window.MutationObserver(() => {
+      if (box.isConnected && card.isConnected && !card.hidden) return;
+      watch.disconnect();
+      if (OV.shows(card)) OV.close(false);
+      card.remove();
+    });
+    watch.observe(doc.body, { childList: true, subtree: true });
+  }
+  // The dialog of a single screenshot s of card c (the mockup's M6652-6666): the card's issue and project, the image
+  // and its caption.
+  function view(h, c, ctx, s, srcOf, box, from) {
+    const body = h('div', 'sheet-body'), tags = h('div', 'shot-head'), img = h('img');
+    tags.append(ctx.issueLink(c), ctx.tag(c.repo));
+    img.src = srcOf(s.file); img.alt = s.caption;
+    body.append(tags, img, h('code', 'shot-name', s.caption));
+    sheet(h, box, from, 'Screenshot', `Screenshot: ${s.caption}`, body, s.file);
+  }
+  // The Compare dialog of pair g (sheet()): Side by side shows the two images; Curtain slider the curtain view.
+  function compare(h, g, srcOf, box, from) {
+    const body = h('div', 'sheet-body');
     const tags = h('div', 'shot-head'), modes = h('div', 'rules-seg'), split = splitOf(h, g, srcOf), curtain = h('div', 'shot-curtain');
     tags.append(h('code', 'shot-name', g.name), h('span', 'chip chip-info', `Auto-paired (${g.via})`));
     if (g.same) tags.append(h('span', 'chip chip-warn', 'No visible change'));
@@ -137,15 +167,7 @@
     modes.append(btn('Side by side', false), btn('Curtain slider', true));
     tags.append(modes);
     body.append(tags, split, curtain);
-    card.append(head, body, foot);
-    OV.dialog(card, 'modal', null, from);
-    const watch = new window.MutationObserver(() => {
-      if (box.isConnected && card.isConnected && !card.hidden) return;
-      watch.disconnect();
-      if (OV.shows(card)) OV.close(false);
-      card.remove();
-    });
-    watch.observe(doc.body, { childList: true, subtree: true });
+    sheet(h, box, from, 'Before / After', `Before / After: ${g.name}`, body, `${g.before.file} → ${g.after.file}`);
   }
   // The side by side view of pair g: each image under its Before or After chip and its path.
   function splitOf(h, g, srcOf) {

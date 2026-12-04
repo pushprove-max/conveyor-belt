@@ -29,7 +29,8 @@ async function opened(set, p) {
 test('Scoreboard, 7 arms on 50 tasks: the mockup\'s sections in its order, with the figures of the study', async () => {
   const w = await opened(BH.study());
   assert.equal(pages(w).find(([, c]) => c === 'true')[0], 'Scoreboard', 'with no run going the tab opens on the Scoreboard');
-  assert.deepEqual(pages(w).map(([p]) => p), ['Scoreboard', 'Versions', 'Compare', 'Live run', 'Task', 'Task map', 'Plan a run']);
+  // The page names are the mockup's (#2786: Versions was not Versions & Drift).
+  assert.deepEqual(pages(w).map(([p]) => p), ['Scoreboard', 'Versions & Drift', 'Compare', 'Live Run', 'Task', 'Task Map', 'Plan a Run']);
   assert.equal(text(q(w, '.bench-answers')), 'This page answers: Which way of building a change resolves the most real issues, at what cost, and how sure can you be?');
   assert.deepEqual(heads(w), ['Verdict on the 50 shared tasks', 'Leaderboard', 'Value: resolve rate against cost', 'Hidden tests', 'Patch quality', 'Lines of code',
     'Effort and steadiness', 'Where Conveyor loses tasks', 'What it agrees on', 'Next run to make', 'Run history (7 runs, 1 archived)']);
@@ -262,13 +263,13 @@ test('Versions: with too few cards in the drift watch, the verdict says no figur
 // run while a run goes, else on the Scoreboard, each time it is shown.
 test('The tab opens on the Live run while a run goes, else on the Scoreboard, each time it is shown', async () => {
   const w = await opened(BH.live());
-  assert.equal(pages(w).find(([, c]) => c === 'true')[0], 'Live run');
+  assert.equal(pages(w).find(([, c]) => c === 'true')[0], 'Live Run');
   BH.go(w, 'map');
   tabBtn(w, 'overview').click();
   await settle();
   tabBtn(w, 'bench').click();
   await settle();
-  assert.equal(pages(w).find(([, c]) => c === 'true')[0], 'Live run', 'shown again, it opens on the run going');
+  assert.equal(pages(w).find(([, c]) => c === 'true')[0], 'Live Run', 'shown again, it opens on the run going');
   const v = await opened(BH.study(), 'plan');
   tabBtn(v, 'overview').click();
   await settle();
@@ -287,15 +288,15 @@ test('Page buttons, 2 runs of 1 task: a tablist of 7 tabs, and aria-selected fol
   assert.deepEqual(pages(w).filter(([, c]) => c === 'true').map(([p]) => p), ['Scoreboard'], 'only the page shown is selected');
   BH.go(w, 'map');
   await settle();
-  assert.deepEqual(pages(w).map(([p, c]) => [p, c]), [['Scoreboard', 'false'], ['Versions', 'false'], ['Compare', 'false'], ['Live run', 'false'], ['Task', 'false'], ['Task map', 'true'], ['Plan a run', 'false']],
-    'after a click on Task map, it alone is selected');
+  assert.deepEqual(pages(w).map(([p, c]) => [p, c]), [['Scoreboard', 'false'], ['Versions & Drift', 'false'], ['Compare', 'false'], ['Live Run', 'false'], ['Task', 'false'], ['Task Map', 'true'], ['Plan a Run', 'false']],
+    'after a click on Task Map, it alone is selected');
   // Bug it guards: the tabs took no arrow key, Home or End, and Tab stopped on all 7, where Health and Metrics take
   // the keys and Tab stops on the selected tab alone.
   const key = async (k) => { w.document.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true })); await settle(); };
   const now = () => [w.document.activeElement.textContent, pages(w).filter(([, c]) => c === 'true').map(([p]) => p),
     Array.from(bp(w).querySelectorAll('.bench-pnav button')).filter((b) => b.tabIndex === 0).map((b) => b.textContent)];
   act(bp(w), 'page-map').focus();
-  for (const [k, to] of [['ArrowRight', 'Plan a run'], ['ArrowRight', 'Scoreboard'], ['ArrowLeft', 'Plan a run'], ['Home', 'Scoreboard'], ['ArrowRight', 'Versions'], ['End', 'Plan a run']]) {
+  for (const [k, to] of [['ArrowRight', 'Plan a Run'], ['ArrowRight', 'Scoreboard'], ['ArrowLeft', 'Plan a Run'], ['Home', 'Scoreboard'], ['ArrowRight', 'Versions & Drift'], ['End', 'Plan a Run']]) {
     await key(k);
     assert.deepEqual(now(), [to, [to], [to]], `${k}: ${to} has the focus, is selected and is the one Tab stop`);
   }

@@ -65,8 +65,8 @@
   // A device's name in a sentence: "<label> (<id>)", or its id alone when it was given no label (the server then labels
   // it "device"). Every name ends in the device's own id, which no other device of the user has and which is hex (so
   // never holds a parenthesis): no label, typed or made at login ("Chrome on Windows"), makes two devices read alike,
-  // and a Revoke does not say "the device device".
-  const unnamed = (d) => !d.label || d.label.toLowerCase() === 'device';
+  // and a Revoke does not say "the device device". unnamed: the Board v2 dialog's rule (parts/ct-account.js, loaded first).
+  const unnamed = window.CT_ACCOUNT.rules.unnamed;
   const deviceName = (d) => (unnamed(d) ? d.id : `${d.label} (${d.id})`);
   // Trusted devices, one a line: its name (the device in use marked "This device"), when it was trusted and last used,
   // and its own Revoke. With ask (another user's device), Revoke acts on a second click whose words are ask(device).

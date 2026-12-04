@@ -1,0 +1,456 @@
+// SPDX-License-Identifier: Apache-2.0
+// Control Tower v2's Account & Security dialog (v2.html, #account): the strip's Account button, Menu's Account and
+// security and the palette's entry open it, in the one overlay slot (parts/ct-overlays.js). It reads GET /me and, for
+// an admin, GET /users, and writes with POST /me, POST /users and POST /logout, as account.html does. Its tabs follow
+// who is logged in (rules.tabsOf): a member has Your account alone, and /users is never asked; an admin has Your
+// account, Users (Admin) and No login on this device; "this device" (no login, on the machine the Board runs on) has
+// Users first. Make member and Remove are not offered on the last admin and are off on your own row (rules.guardOf).
+// Each change to another user or to one of their devices acts on a second click (app.twice), never a browser dialog.
+// The first click that turns No login on this device off snaps the switch back on, with a warning. An authenticator
+// setup under way (its QR and code, then its recovery codes) stays as it is while the dialog reads the account again.
+// Everything the server sent reaches the page as text, never as markup. v2.html loads this file after
+// parts/ct-overlays.js and before parts/ct-shell.js, whose start calls CT_ACCOUNT.start.
+(() => {
+  'use strict';
+  // ---- the rules, with no page ----
+  // A user name the server takes (dashboard_server_base.py USER).
+  const USER = /^[A-Za-z0-9._-]{1,40}$/;
+  const nameOk = (s) => typeof s === 'string' && USER.test(s);
+  // The tabs, [id, title], of the account GET /me gave: an admin's own account first, "this device" (local) with Users
+  // first, and any other (a member, or an answer with no admin role) its own account alone.
+  function tabsOf(me) {
+    const m = me && typeof me === 'object' ? me : {};
+    if (m.role !== 'admin') return [['me', 'Your account']];
+    if (m.local === true) return [['users', 'Users'], ['nologin', 'No login on this device'], ['me', 'Your account']];
+    return [['me', 'Your account'], ['users', 'Users (Admin)'], ['nologin', 'No login on this device']];
+  }
+  // The tab shown: want when the account has it, else its first.
+  function tabOf(me, want) {
+    const tabs = tabsOf(me);
+    return tabs.some(([id]) => id === want) ? want : tabs[0][0];
+  }
+  // What guards user u's row of users (GET /users): last, u is the one admin (Make member and Remove are not offered:
+  // either leaves no admin); self, u is the user logged in, me (both are off: either shuts them out).
+  function guardOf(u, users, me) {
+    const admins = Array.isArray(users) ? users.filter((x) => x && x.role === 'admin').length : 0;
+    return { last: Boolean(u && u.role === 'admin' && admins === 1), self: Boolean(u && typeof me === 'string' && u.user === me) };
+  }
+  // A device given no label (the server then labels it "device"). account.js reads it here too.
+  const unnamed = (d) => !d.label || String(d.label).toLowerCase() === 'device';
+  const rules = { nameOk, tabsOf, tabOf, guardOf, unnamed };
+  window.CT_ACCOUNT = { rules };
+  const DA = window.DASH_APP;
+  if (!DA || typeof document === 'undefined') return;
+
+  // ---- the page ----
+  const byId = (id) => document.getElementById(id);
+  let app = null, OV = null;
+  // What the dialog shows: me (GET /me), list (GET /users, an admin's), tab, err (why the account could not be read),
+  // wiz (an authenticator setup under way: {el}, kept over each read), armed (the first click that turned No login on
+  // this device off) and links (the setup links given this visit, by user: each is the only copy. No prototype: a user
+  // may be named __proto__) and fresh (the user whose link was given last: it shows under Add user too).
+  const st = { me: null, list: null, tab: null, err: '', wiz: null, armed: false, links: Object.create(null), fresh: null };
+  const h = (tag, cls, text) => app.h(tag, cls, text);
+  const say = (el, text) => { DA.text.fill(el, String(text), null, new Set(), 'notes'); return el; };
+  const at = (t) => (t ? app.when(t) : 'never');
+  const roleChip = (role) => (role === 'admin' ? app.chip('Admin', 'info') : app.chip('Member', 'quiet'));
+  function btn(text, cls, fn) {
+    const b = h('button', `btn ${cls}`, text);
+    b.type = 'button';
+    if (fn) b.addEventListener('click', fn);
+    return b;
+  }
+  // A button that acts on a second click (app.twice, tier 'final' or 'spend'); ask: the words of its first click.
+  function twice(text, label, tier, ask, go) {
+    const b = btn(text, 'btn-xs', null);
+    b.setAttribute('aria-label', label);
+    return app.twice(b, tier, ask, go);
+  }
+  function card(title, ...kids) {
+    const c = h('section', 'finding-card acc-card');
+    if (title) c.append(h('h3', 'acc-card-title', title));
+    c.append(...kids.filter(Boolean));
+    return c;
+  }
+  function labelled(text, input) {
+    const l = h('label', 'field-label');
+    l.append(h('span', null, text), input);
+    return l;
+  }
+  function field(id, type, auto, hint) {
+    const f = h('input', 'field');
+    f.id = id; f.type = type; f.autocomplete = auto; f.placeholder = hint;
+    return f;
+  }
+  // A device's name: its label, or "device" when it was given none (rules.unnamed); in a sentence its hex id follows,
+  // which no other device of the user has.
+  const devName = (d) => (unnamed(d) ? 'device' : String(d.label));
+  const devSaid = (d) => `${devName(d)} (${d.id})`;
+  const listOf = (a) => (Array.isArray(a) ? a : []);
+
+  // ---- the server ----
+  function read(path) {
+    return window.fetch(path).then(app.goLogin)
+      .then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(new Error(t.trim() || `the server answered ${r.status}`)))));
+  }
+  // A write: {ok, data, text}, the server's answer.
+  function send(path, body) {
+    return app.post(path, body)
+      .then((r) => (/json/.test(r.headers.get('Content-Type') || '') ? r.json().then((d) => ({ ok: r.ok, data: d, text: '' })) : r.text().then((t) => ({ ok: r.ok, data: null, text: t.trim() }))))
+      .catch(() => ({ ok: false, data: null, text: 'the server did not answer' }));
+  }
+  // Reads the account (and an admin's users) again and draws the dialog. A member's /users is never asked. A read that
+  // gives another user (a log out and a new login in another tab) drops the last user's setup under way (its secret,
+  // its recovery codes) and the setup links they were given.
+  function load() {
+    return read('me').then((me) => (me && me.role === 'admin' ? read('users').then((list) => [me, list]) : [me, null]))
+      .then(([me, list]) => {
+        if (st.me && (!me || me.user !== st.me.user)) Object.assign(st, { wiz: null, links: Object.create(null), fresh: null });
+        st.me = me; st.list = list; st.err = '';
+      }, (e) => { st.err = e.message; })
+      .then(draw);
+  }
+  // A change to a user (POST /users); done(data): what it did. Whether it was done.
+  function act(body, done) {
+    return send('users', body).then((r) => {
+      if (!r.ok) { OV.toast(`Not done: ${r.text || 'refused'}`, 'bad'); return false; }
+      OV.toast(done(r.data));
+      // Your own reset ended your sessions: a read goes to /login and loses the only copy of your setup link. Your row is
+      // marked as the server now has it, with no password, so the link shows.
+      if (body.action === 'reset' && st.list && body.user === st.list.me) {
+        listOf(st.list.users).forEach((u) => { if (u && u.user === body.user) u.password = false; });
+        draw();
+      } else load();
+      return true;
+    });
+  }
+
+  // ---- the dialog ----
+  // The dialog drawn again from st; the control with the focus (by its id) keeps it.
+  function draw() {
+    const body = byId('account-body');
+    if (!body) return;
+    const had = body.contains(document.activeElement) ? document.activeElement.id : '';
+    body.replaceChildren(...content());
+    const back = had ? byId(had) : null;
+    if (back) back.focus();
+  }
+  function content() {
+    if (st.err) return [say(h('p', 'warn-note'), `The account could not be read: ${st.err}`)];
+    if (!st.me) return [h('p', 'ct-muted', 'Reading the account…')];
+    st.tab = tabOf(st.me, st.tab);
+    return [tabBar(), { me: paneMe, users: paneUsers, nologin: paneNoLogin }[st.tab]()];
+  }
+  function tabBar() {
+    const bar = h('div', 'seg acc-tabs');
+    bar.setAttribute('role', 'tablist'); bar.setAttribute('aria-label', 'Account sections');
+    tabsOf(st.me).forEach(([id, title]) => {
+      const b = h('button', id === st.tab ? 'active' : null, title);
+      b.type = 'button'; b.id = `acc-tab-${id}`; b.dataset.accTab = id;
+      b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(id === st.tab));
+      b.addEventListener('click', () => { st.tab = id; st.armed = false; draw(); });
+      bar.append(b);
+    });
+    return bar;
+  }
+
+  // ---- Your account ----
+  function paneMe() {
+    const me = st.me;
+    if (me.local === true) {
+      const head = h('div', 'ct-row-wrap');
+      head.append(h('strong', 'ct-mono', me.user), app.chip('Admin', 'info'));
+      return card(null, head, h('p', 'ct-muted', 'Opened on the machine the Board runs on: no login is needed here.'));
+    }
+    const pane = h('div', 'acc-pane'), two = h('div', 'acc-grid2'), devs = listOf(me.devices);
+    two.append(details(me), card(`Trusted devices (${devs.length})`, ownDevices(devs)));
+    pane.append(two, mfaCard(me), passwordCard());
+    return pane;
+  }
+  function details(me) {
+    const dl = h('dl', 'acc-facts');
+    const row = (k, v) => { const dd = h('dd'); dd.append(v); dl.append(h('dt', null, k), dd); };
+    row('User', h('strong', 'ct-mono', me.user));
+    row('Role', roleChip(me.role));
+    row('Created', at(me.created));
+    row('Last login', at(me.lastLogin));
+    row('MFA', me.mfa ? app.chip('Authenticator on', 'ok') : app.chip('Off', 'warn'));
+    const foot = h('div', 'acc-foot');
+    foot.append(btn('Log out', 'btn-sm btn-final', logout));
+    return card('Account details', dl, foot);
+  }
+  // POST /logout ends this browser's login; the login page follows.
+  function logout() {
+    send('logout', {}).then((r) => { if (r.ok) window.location.assign('/login'); else OV.toast(`Not logged out: ${r.text || 'refused'}`, 'bad'); });
+  }
+  // Your trusted devices, one a line, each with its own Revoke (one click: it is your own).
+  function ownDevices(devs) {
+    if (!devs.length) return h('p', 'ct-muted', 'No trusted devices.');
+    const box = h('div', 'acc-pane');
+    devs.forEach((d) => {
+      const line = h('div', 'ct-between acc-dev-row'), left = h('div'), name = h('div', 'ct-row-wrap');
+      name.append(say(h('span', 'acc-dev-name'), devName(d)));
+      if (d.current) name.append(app.chip('This device', 'info'));
+      name.append(h('code', 'ct-mono ct-muted', d.id));
+      left.append(name, h('div', 'ct-muted acc-when', `trusted ${at(d.created)}, last used ${d.used ? at(d.used) : 'not recorded'}`));
+      const b = btn('Revoke', 'btn-xs btn-quiet', () => send('me', { action: 'revoke', device: d.id }).then((r) => {
+        OV.toast(r.ok ? 'Device revoked.' : `Not revoked: ${r.text || 'refused'}`, r.ok ? 'ok' : 'bad');
+        load();
+      }));
+      b.setAttribute('aria-label', `Revoke the device ${devSaid(d)}`);
+      line.append(left, b);
+      box.append(line);
+    });
+    return box;
+  }
+  function mfaCard(me) {
+    const head = h('div', 'ct-between'), words = h('div'), acts = h('div', 'ct-row-wrap');
+    words.append(h('h3', 'acc-card-title', 'Authenticator codes (MFA)'), h('p', 'ct-muted', 'TOTP 6-digit codes plus 10 one-time recovery codes.'));
+    if (me.mfa) {
+      acts.append(twice('Re-enroll authenticator', 'Re-enroll your authenticator', 'final', 'Click again: your codes stop, then a new setup starts', reenroll),
+        twice('Turn off authenticator codes', 'Turn off your authenticator codes', 'final', 'Click again: turn off your authenticator codes', mfaOff));
+    } else if (!st.wiz) acts.append(btn('Set up authenticator', 'btn-xs', mfaStart));
+    head.append(words, acts);
+    // The setup under way is the same node at each draw: a read of the account keeps its code and its recovery codes.
+    return card(null, head, st.wiz && st.wiz.el);
+  }
+  function mfaOff() {
+    send('me', { action: 'mfa-off' }).then((r) => {
+      OV.toast(r.ok ? 'Authenticator codes are off.' : `Authenticator codes not changed: ${r.text || 'refused'}`, r.ok ? 'warn' : 'bad');
+      load();
+    });
+  }
+  // A new authenticator: the server starts no setup while the codes are on (mfa-setup is refused), so the codes go off
+  // first, then the setup starts as Set up authenticator starts it.
+  function reenroll() {
+    send('me', { action: 'mfa-off' }).then((r) => {
+      if (!r.ok) { OV.toast(`Authenticator codes not changed: ${r.text || 'refused'}`, 'bad'); return null; }
+      return load().then(mfaStart);
+    });
+  }
+  function mfaStart() {
+    return send('me', { action: 'mfa-setup' }).then((r) => {
+      if (!r.ok || !r.data || typeof r.data.secret !== 'string') { OV.toast(`Authenticator codes not set up: ${r.text || 'no key came back'}`, 'bad'); return; }
+      st.wiz = { el: qrStep(r.data.secret) };
+      draw();
+      byId('acc-mfa-code').focus();
+    });
+  }
+  // Step 1: the QR of the new secret (GET /me/qr, an image of this host) and the secret as text; one code from the app
+  // turns the codes on.
+  function qrStep(secret) {
+    const box = h('div', 'acc-wiz'), qr = h('img', 'mfa-qr'), col = h('div', 'acc-wiz-col'), key = h('div', 'ct-row-wrap');
+    qr.src = `me/qr?t=${Date.now()}`; qr.alt = 'QR code for your authenticator app'; qr.width = 126; qr.height = 126;
+    key.append(h('code', 'mfa-key', secret.replace(/(.{4})/g, '$1 ').trim()), app.rawButton(secret, 'Copy key', 'btn-xs'));
+    const form = h('form', 'ct-row-wrap'), code = field('acc-mfa-code', 'text', 'one-time-code', '000000');
+    code.classList.add('ct-mono', 'acc-code'); code.inputMode = 'numeric'; code.maxLength = 6;
+    code.setAttribute('aria-label', 'Code from the app');
+    const ok = h('button', 'btn btn-xs btn-primary', 'Verify & enable');
+    ok.type = 'submit';
+    form.append(code, ok, btn('Cancel', 'btn-xs btn-quiet', () => { st.wiz = null; draw(); }));
+    form.addEventListener('submit', (e) => { e.preventDefault(); mfaOn(code); });
+    col.append(h('p', 'acc-step', '1. Scan the QR code or enter this secret key:'), key, h('p', 'acc-step', '2. Enter the 6-digit code from your app:'), form);
+    box.append(qr, col);
+    return box;
+  }
+  function mfaOn(code) {
+    const v = code.value.replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(v)) { OV.toast('Enter the 6-digit code from your app.', 'bad'); code.focus(); return; }
+    send('me', { action: 'mfa-on', code: v }).then((r) => {
+      if (!r.ok || !r.data || !Array.isArray(r.data.recovery)) {
+        OV.toast(`Authenticator codes not turned on: ${r.text || 'no recovery codes came back'}`, 'bad');
+        code.value = ''; code.focus();
+        return;
+      }
+      st.wiz = { el: codesStep(r.data.recovery.map(String)) };
+      load();
+    });
+  }
+  // Step 2: the recovery codes, shown this once; Done ends the setup.
+  function codesStep(codes) {
+    const box = h('div', 'acc-wiz acc-wiz-codes'), list = h('ul', 'mfa-codes acc-codes'), foot = h('div', 'ct-between'), note = h('p', 'acc-verdict ok');
+    codes.forEach((c) => list.append(h('li', null, c)));
+    note.append(h('strong', null, `Save these ${codes.length} one-time recovery codes now.`), ' Each code works once if you lose your authenticator app. They are not shown again.');
+    const done = btn('Done', 'btn-sm btn-primary', () => { st.wiz = null; draw(); });
+    done.id = 'acc-mfa-done';
+    foot.append(app.rawButton(codes.join('\n'), `Copy all ${codes.length} codes`, 'btn-xs'), done);
+    box.append(note, list, foot);
+    return box;
+  }
+  function passwordCard() {
+    const form = h('form', 'acc-pw'), err = h('p', 'acc-err'), save = h('button', 'btn btn-sm btn-primary', 'Update password');
+    const cur = field('acc-pw-cur', 'password', 'current-password', '••••••••');
+    const nw = field('acc-pw-new', 'password', 'new-password', 'Min 8 characters');
+    const again = field('acc-pw-cfm', 'password', 'new-password', 'Repeat new password');
+    err.setAttribute('role', 'alert'); err.hidden = true; save.type = 'submit';
+    form.append(labelled('Current password', cur), labelled('New password (min 8 chars)', nw), labelled('Confirm new password', again), err, save);
+    form.addEventListener('submit', (e) => { e.preventDefault(); changePassword(cur, nw, again, err); });
+    const notes = h('div', 'acc-notes');
+    notes.append(h('strong', null, 'Password notes'), h('span', null, '• Minimum 8 characters; passphrases work well.'),
+      h('span', null, '• Kept as a salted hash on the machine the Board runs on.'),
+      h('span', null, '• A new password ends your sessions. A trusted device stays logged in: revoke it to make it ask for the new password.'));
+    const row = h('div', 'acc-pw-row');
+    row.append(form, notes);
+    return card('Change password', row);
+  }
+  function changePassword(cur, nw, again, err) {
+    const fail = (t) => { err.textContent = t; err.hidden = false; };
+    if (!cur.value) fail('Enter your current password.');
+    else if (nw.value.length < 8) fail('The new password needs at least 8 characters.');
+    else if (nw.value !== again.value) fail('The new password and its confirmation differ.');
+    else {
+      err.hidden = true;
+      // A new password ends this user's sessions, this one too: /login asks for it, or, on a trusted device, opens the Board.
+      send('me', { action: 'password', old: cur.value, new: nw.value }).then((r) => { if (r.ok) window.location.assign('/login'); else fail(`Password not changed: ${r.text || 'refused'}`); });
+    }
+  }
+
+  // ---- Users (an admin's) ----
+  function paneUsers() {
+    const pane = h('div', 'acc-pane'), list = h('div', 'acc-pane'), users = listOf(st.list && st.list.users);
+    users.forEach((u) => list.append(userCard(u, users)));
+    pane.append(addCard(), list);
+    return pane;
+  }
+  function addCard() {
+    const form = h('form', 'acc-add'), name = field('acc-new-user', 'text', 'off', 'A-Z, a-z, 0-9, ., _, -'), role = h('select', 'field');
+    name.classList.add('ct-mono'); name.maxLength = 40; name.pattern = '[A-Za-z0-9._\\-]{1,40}';
+    [['member', 'Member'], ['admin', 'Admin']].forEach(([v, t]) => { const o = h('option', null, t); o.value = v; role.append(o); });
+    const go = h('button', 'btn btn-sm btn-primary', 'Create user & 24h setup link');
+    go.type = 'submit';
+    form.append(labelled('Username', name), labelled('Role', role), go);
+    form.addEventListener('submit', (e) => { e.preventDefault(); addUser(name, role); });
+    return card('Add user', form, st.fresh && linkFor(st.fresh) ? freshBox(st.fresh) : null,
+      h('p', 'ct-muted', 'They get a one-time setup link, for 24 hours, to set their own password.'));
+  }
+  // The link given last (Add user or Reset password), under the form, with Copy and Dismiss (it stays under its user).
+  function freshBox(who) {
+    const box = h('div', 'acc-verdict ok acc-fresh'), words = h('div', 'acc-grow'), title = h('strong', null, '24-hour one-time setup link for ');
+    title.append(h('code', null, who));
+    words.append(title, h('div', 'ct-mono setup-link-url', st.links[who]));
+    const copy = app.rawButton(st.links[who], 'Copy', 'btn-xs');
+    copy.setAttribute('aria-label', `Copy the setup link for ${who}`);
+    const dismiss = btn('Dismiss', 'btn-xs btn-quiet', () => { st.fresh = null; draw(); });
+    dismiss.setAttribute('aria-label', `Dismiss the new setup link for ${who}: it stays under their name`);
+    const row = h('div', 'ct-between');
+    row.append(words, copy, dismiss);
+    box.append(row);
+    return box;
+  }
+  // A setup link given this visit that is still good: its user is still listed and has set no password with it yet.
+  function linkFor(who) {
+    const u = listOf(st.list && st.list.users).find((x) => x && x.user === who);
+    return u && !u.password ? st.links[who] || null : null;
+  }
+  function addUser(name, role) {
+    const who = name.value.trim();
+    if (!nameOk(who)) { OV.toast('A user name has 1 to 40 characters: letters, digits, ., _ or -.', 'bad'); name.focus(); return; }
+    act({ action: 'add', user: who, role: role.value }, linkMade(who));
+  }
+  const linkMade = (who) => (d) => {
+    if (d && typeof d.link === 'string') { st.links[who] = `${window.location.origin}${d.link}`; st.fresh = who; }
+    return `The setup link for ${who} is under Add user and under their name.`;
+  };
+  function userCard(u, users) {
+    const g = guardOf(u, users, st.list.me), devs = listOf(u.devices);
+    const head = h('div', 'ct-between'), who = h('div', 'ct-row-wrap'), tools = h('div', 'ct-row-wrap');
+    who.append(h('strong', 'ct-mono', u.user));
+    if (g.self) who.append(app.chip('you', 'info'));
+    who.append(roleChip(u.role));
+    if (!u.password) who.append(app.chip('Waiting for its setup link', 'warn'));
+    who.append(u.mfa ? app.chip('MFA on', 'ok') : app.chip('No MFA', 'quiet'), h('span', 'ct-muted acc-when', `Created ${at(u.created)} · Last login ${at(u.lastLogin)}`));
+    tools.append(...userTools(u, g, devs));
+    head.append(who, tools);
+    const c = card(null, head);
+    c.dataset.user = u.user;
+    if (g.last) c.append(h('p', 'ct-muted acc-when', 'Last admin account: Make member and Remove are not offered, so the Board keeps an admin.'));
+    if (devs.length) c.append(userDevices(u, devs));
+    if (linkFor(u.user)) c.append(linkBox(u.user));
+    return c;
+  }
+  // A user's tools. Your own row has Make and Remove off; the last admin's has neither.
+  function userTools(u, g, devs) {
+    const out = [], who = u.user, other = u.role === 'admin' ? 'member' : 'admin';
+    const own = (b) => { if (g.self) { b.disabled = true; b.title = 'Not on your own account: it can shut you out.'; } return b; };
+    if (!g.last) out.push(own(twice(`Make ${other}`, `Make ${who} ${other}`, 'spend', `Click again: make ${who} ${other}; their sessions end`, () => act({ action: 'role', user: who, role: other }, () => `${who} is now ${other}.`))));
+    out.push(twice('Reset password', `Reset the password of ${who}`, 'final', `Click again: reset the password of ${who}; their sessions end`, () => act({ action: 'reset', user: who }, linkMade(who))));
+    if (u.mfa) out.push(twice('Turn off authenticator codes', `Turn off the authenticator codes of ${who}`, 'final', `Click again: turn off the authenticator codes of ${who}`, () => act({ action: 'mfa-off', user: who }, () => `Authenticator codes are off for ${who}.`)));
+    if (devs.length) out.push(twice(`Revoke devices (${devs.length})`, `Revoke every device of ${who}`, 'final', `Click again: revoke every trusted device of ${who}`, () => act({ action: 'revoke', user: who, device: 'all' }, () => `Every device of ${who} is revoked.`)));
+    if (!g.last) out.push(own(twice('Remove', `Remove ${who}`, 'final', `Click again: remove ${who}; their sessions and devices end at once`, () => act({ action: 'remove', user: who }, () => `${who} is removed.`))));
+    return out;
+  }
+  // A user's trusted devices: each its name, hex id, "This device" and its own Revoke, on a second click.
+  function userDevices(u, devs) {
+    const box = h('div', 'acc-pane acc-devs'), row = h('div', 'ct-row-wrap');
+    devs.forEach((d) => {
+      const one = h('span', 'acc-dev'), said = devSaid(d);
+      one.append(say(h('span'), devName(d)), h('code', 'ct-mono ct-muted', d.id));
+      if (d.current) one.append(app.chip('This device', 'info'));
+      one.append(twice('Revoke', `Revoke the device ${said} of ${u.user}`, 'final', `Click again: revoke the device ${said} of ${u.user}`,
+        () => act({ action: 'revoke', user: u.user, device: d.id }, () => `The device ${said} of ${u.user} is revoked.`)));
+      row.append(one);
+    });
+    box.append(h('span', 'ct-muted acc-when', 'Trusted devices:'), row);
+    return box;
+  }
+  // A setup link given this visit, under its user, with Copy, until it is dismissed (it is not shown again) or used.
+  function linkBox(who) {
+    const box = h('div', 'finding-sub proof acc-link'), words = h('span', 'acc-grow');
+    words.append(h('strong', null, '24h setup link: '), h('code', 'setup-link-url', st.links[who]));
+    const copy = app.rawButton(st.links[who], 'Copy', 'btn-xs');
+    copy.setAttribute('aria-label', `Copy the setup link for ${who}`);
+    const dismiss = btn('Dismiss', 'btn-xs btn-quiet', () => { delete st.links[who]; draw(); });
+    dismiss.setAttribute('aria-label', `Dismiss the setup link for ${who}: it is not shown again`);
+    box.append(words, copy, dismiss);
+    return box;
+  }
+
+  // ---- No login on this device ----
+  // On unless the server says false. Turning it off takes a second click: the first snaps it back on with a warning.
+  function paneNoLogin() {
+    const on = !(st.list && st.list.noLoginHere === false), sw = h('input', 'ct-switch'), label = h('label', 'acc-switch-name', 'No login on this device');
+    sw.type = 'checkbox'; sw.id = 'acc-nologin'; sw.checked = on; sw.dataset.guard = 'final';
+    sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', String(on));
+    if (st.armed) sw.dataset.armed = '';
+    label.htmlFor = 'acc-nologin';
+    sw.addEventListener('change', () => flip(sw, on));
+    const head = h('div', 'ct-between'), left = h('div', 'acc-grow'), right = h('div', 'ct-row');
+    left.append(label, say(h('p', 'ct-muted'), 'A connection from `127.0.0.1` or `::1` (the machine the Board runs on) opens the Board with no login. It is on by default.'));
+    right.append(app.chip(on ? 'ON' : 'OFF', on ? 'ok' : 'warn'), sw);
+    head.append(left, right);
+    return card(null, head, lockout(on), h('p', 'ct-muted acc-when acc-rule', 'Turn it off when a tunnel or a proxy on the same machine serves the Board: its requests come from a loopback address.'));
+  }
+  function lockout(on) {
+    const tone = on ? (st.armed ? 'bad' : 'warn') : 'ok', v = h('div', `acc-verdict ${tone}`);
+    if (on && st.armed) {
+      v.setAttribute('role', 'alert');
+      v.append(h('strong', null, 'Lockout warning: the switch snapped back ON.'), ' With it off, the machine the Board runs on asks for a user name and a password too, and an authenticator code from a user with codes on. Click the switch again to turn it off.');
+    } else if (on) v.append(h('strong', null, 'Turning this OFF can lock you out'), ' if you do not have your password ready, and your authenticator codes when they are on.');
+    else v.append('A login is needed on the machine the Board runs on too. Turn the switch ON again at any time for no login there.');
+    return v;
+  }
+  function flip(sw, on) {
+    if (on && !sw.checked && !st.armed) { st.armed = true; draw(); return; }
+    st.armed = false;
+    const to = sw.checked;
+    // Turned off from this device, the read that follows is a 401, and the page goes to /login.
+    act({ action: 'no-login-here', on: to }, () => (to ? 'This device opens the Board with no login.' : 'This device now logs in like any other.'))
+      .then((done) => { if (!done) draw(); });
+  }
+
+  // ---- open ----
+  // The dialog, read again each time it opens; from: the control pressed (where Esc gives the focus back).
+  function open(from = null) {
+    st.tab = null; st.armed = false;
+    draw();
+    OV.dialog(byId('account'), 'modal', null, from);
+    return load();
+  }
+  // a: app.js's names (parts/ct-shell.js start); overlays: window.CT_OVERLAYS.
+  function start(a, overlays) {
+    app = a; OV = overlays;
+    const b = byId('btn-account');
+    if (b) b.addEventListener('click', (e) => { e.preventDefault(); open(b); });
+  }
+  window.CT_ACCOUNT = { rules, start, open };
+})();

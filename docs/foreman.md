@@ -533,53 +533,9 @@ refusal names `ask <project> planissues`. Once all the issues are filed, the com
 path is read in the project's main checkout. A plan whose full path holds a control character, such as a line break,
 stops the command before it files an issue.
 
-When the Foreman's session has opened a plan file, the filing hook refuses each feature issue that the session files
-in another way (`gh issue create`, `foreman.sh ask <project> card` or `foreman.sh ask <project> testissue`). The
-refusal names the plan's path and `ask <project> planissues`. A fix issue, a body with a `## What happens now`
-section, still goes through. The hook reads the session's transcript:
-
-- The session opened a file when it read the file with the Read tool, or ran a Bash command that names the file's
-  path after `cat`, `sed`, `head`, `tail`, `less`, `awk`, `grep`, `egrep`, `fgrep` or `rg`, or as the source of
-  `cp`, anywhere in the command (`LC_ALL=C sed ...` counts too), or that gives the file to a command on standard input
-  (`head < plan.md`). The pattern of `grep` or `rg` is not a file, but a pattern file given with `-f` or `--file`
-  is. A quoted `<` or `>` is text, not a redirection. A search that finds nothing still opened the file. For a mockup,
-  a command that fails leaves out only the files its own error names, or all of its files when a bad search pattern
-  stops it.
-  Only a Markdown file (`.md` or `.markdown`) counts.
-- The file is a plan when it has at least 2 lines that hold `Done when` as a heading or a bold label (`## Done when`,
-  `**Done when:**`), in any letter case. A path that is no longer there counts as a plan.
-- The plan is filed when a later `ask <project> planissues` run ended with exit 0 and showed the `Plan filed:` line
-  with the same file, and the plan's sha256 now starts with the 12 hex of that line. When the plan changed after that
-  run, the filings are refused again until the plan is filed again.
-- The run counts only when it is one plain command with the `foreman.sh` path that the Foreman's start gives: nothing
-  before or after it (no pipe, `;`, `&&` or redirection), and each body as text or `"$(cat <file>)"`, with the
-  file's path bare or in quotes (`"$(cat '/tmp/issue body.md')"`) and with no control character, such as a line
-  break, in it. Output of any
-  other command does not file the plan.
-- The hook reads all of the transcript, so a file opened early in a long session still counts. When it cannot read
-  the transcript, it refuses the feature issue and says so.
-- `/clear` starts a new transcript, and the hook then reads only what the new session opened.
-
-A plan that you decide not to file needs your yes and `foreman.sh plan-drop <plan-file>`. The Foreman cannot drop a
-plan alone. `plan-drop` ends with exit 0 only when the Foreman's `rulings.jsonl` has one of these rows from the
-Foreman's own session, logged after the session first opened the plan:
-
-- Your answer to a picker whose question names the plan's file name, where the answer starts with `Drop` (in any letter
-  case).
-- A message that you typed, which holds the plan's file name and the word `drop`.
-
-The file name counts only when it stands alone: a space, an opening bracket, or the start of the text comes before
-it. After it come only closing marks, such as `.`, `?` or `)`, and then a space or the end of the text. In quotes or
-backticks, straight or curly, the file name counts only when it is all the text between them. A run of backticks
-closes only at the next run of the same length, so a single-backtick name inside a double-backtick one does not count.
-When the text holds a quote mark that does not close, a kind of quote other than these, or a backslash, the file name
-does not count. An apostrophe inside a word, as in `let's`, is not a quote mark. Thus `Please drop plan.md.` and `drop "plan.md"` name
-`plan.md`, but `old/plan.md`, `plan.md.bak`, `other-plan.md`, `drop "plan.md draft.md"`,
-`drop “draft plan.md notes.md”` and `drop «draft "plan.md" notes.md»` do not.
-
-Without such a row, `plan-drop` refuses, says what it looked for and changes nothing. After a later `plan-drop` run of
-the plan's path that ended with exit 0, the hook counts the plan as done, and feature filings go through again. That
-run counts only as one plain command with the `foreman.sh` path that the Foreman's start gives.
+The filing hook does not hold back a feature issue when the Foreman's session has opened a plan file. The Foreman
+can still file a plan's issues one at a time with `gh issue create` or `foreman.sh ask <project> card`.
+`foreman.sh plan-drop <plan-file>` still runs, but no filing waits for it.
 
 ### A blocked card that the Foreman takes
 

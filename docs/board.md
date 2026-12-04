@@ -192,7 +192,7 @@ the note under **Pause all projects** say what the button does, at each width.
     cards), `childUsd` (the spend of the slice cards), `usd` (both) and `leftOut`.
     `conveyor.sh snapshot` gives `blockedSpend` and `splitOutcome` under `metrics`, and `conveyor.sh history` gives
     them as `metrics.blockedSpend` and `metrics.splitOutcome`.
-  - **Metrics** has a **Reviewers** table above **Recent cards**. It has one row for each reviewer model and effort
+  - **Metrics** has a **Reviewers (30 days)** table above **Recent cards**. It has one row for each reviewer model and effort
     of the last 30 days. Each row shows the reviews, the findings, and how many findings the judge accepted, declined
     and found outside the card's change. A finding that the judge sends to the self-heals list or the docs list
     counts as accepted, or as outside when the judge found it outside the change. The row also shows the declined
@@ -484,14 +484,19 @@ destination counts what to look at there:
 - **Live Floor**: the projects that are not running, and one more while the machine is paused.
 - **Tests**: the test files that are flaky or slower than usual.
 - **Self-heals**: the entries on its list.
-- **Telemetry**: the faults that Health shows.
+- **Telemetry**: the Health checks that show a fault or a warning. The badge is red. These checks do not go into
+  **Needs you**.
 - **Rules**: what the Rules panels say needs you.
 
 The ribbon under the tiles holds the views of the destination, each with its count where it has one. **Push &
 Checks** counts the commits that landed and are not pushed. **Lanes** counts the lanes set up, of the project that
 **Show** picks or of all projects. **Live Run** on Benchmarks says **LIVE** or **Idle**. On its right, the ribbon
 names the projects on the machine and the machine. **Projects & Foremen** is a view of Telemetry, and it opens its
-panel. The address keeps the destination and its view, so a reload or a link opens the same view.
+panel. Telemetry's **Health Status**, **Performance** and **Machine Tuning** views show the three tabs of the Health
+panel, with no tab bar of the panel's own. Performance and Machine Tuning read their own data, also when Health has
+no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. The **Commit Patterns** view
+of Tests shows the [Commit patterns box](#tests-page) alone. The other views of Tests do not show this box. The
+**Diff Scan** view shows the [Diff Scan](#diff-scan) panel. The address keeps the destination and its view, so a reload or a link opens the same view.
 
 On the right of the strip:
 
@@ -507,6 +512,14 @@ On the right of the strip:
   with no issue) or its title, a Rules group, such as **Rule Group: Belt & lanes**, or an
   action, such as the theme. Use `↑` and `↓` to move and `↵` to open. `⌘K` or `Ctrl+K` opens it from
   any place on the page.
+- **Account** opens **Account & Security**. **Your account** holds your details, **Log out**, your trusted devices,
+  the authenticator codes and **Change password**. With the codes on, **Re-enroll authenticator** turns them off and
+  starts a new setup, on a second click. An admin also has **Users (Admin)** and **No login on this
+  device**. On the machine the Board runs on, with no login, **Users** comes first. A change to another user, such as
+  **Reset password** or the **Revoke** of one of their devices, needs a second click. A new setup link shows under
+  **Add user** and under its user until the user sets a password with it. The last admin has no **Make
+  member** and no **Remove**. The first click that turns **No login on this device** off puts the switch back on and
+  shows a warning: click it again to turn it off.
 - **Preferences** holds the theme, the density, the time, the date and **Open at start**. The panels have a fixed
   order and width on this page. A change here does not change the layout that you keep on the Board you know.
 - **Keys** lists the keys of the page: `1` to `8`, `n` (show or hide the Needs you dock), `/` (the Queue filter), `⌘K`, `t` (Dark or Light
@@ -523,8 +536,8 @@ first click on **Restart feed**, so you can give the second click.
 The **Needs you** dock is on the right of each view, and it is open when the page opens. It holds the Needs you
 panel, with the same rows and buttons. Its sections are **Issues from others**, **Active Asks**, **Open Decisions**,
 **Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you** and
-**System & Queue Alerts**, each with its count. **System & Queue Alerts** holds each other kind, each under its own
-title. Its head shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
+**System & Queue Alerts**, each with its count. Each section has a border around its head and its groups.
+**System & Queue Alerts** holds each other kind, each under its own title. Its head shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
 wider, and **Compact** makes it narrow again. **Close**, the **Needs you** button of the strip, the
 **Needs you** tile and `n` hide the dock and show it again. Under the head, the filters **All**, **Asks &
 Decisions**, **Approvals**, **Blocked**, **External** and **Alerts** each show their count and the groups of that
@@ -542,8 +555,9 @@ feed, and when a new version waits for a reload.
 ### On the Belt
 
 **On the Belt** is the first view of Live Floor. Its heading has the count of cards building of the **Cards at once**
-limit of the project that **Show** picks, the follow-up cards on the belt, and the toggle **List** and **Stages**. The
-view opens at **List**. The count and the toggle also show when no card is on the belt.
+limit of the project that **Show** picks, and the toggle **List** and **Stages**. A chip such as "2 follow-ups" counts
+the review follow-ups of those projects that are queued or held, as the head of **Queue (builds next)** counts them.
+A follow-up on the belt is not counted. The view opens at **List**. The count and the toggle also show when no card is on the belt.
 
 - **List** shows a row for each card. After the card's times, chips show its notes: "Stalled once", "Waiting behind
   #N", why it took a slot beyond the cap, for example "beyond the cap: main is red", and the split of its issue, for
@@ -553,7 +567,8 @@ view opens at **List**. The count and the toggle also show when no card is on th
   step in work. It shows its time in the step, its cost and tokens, its model and effort, and **now:**. Click a card
   or its **Inspect** to open its Card Inspector. A column with no card says "Idle".
 - The **Push** column has a box for each project that **Show** picks. Its heading counts the landed commits that are
-  not pushed. A box shows "N unpushed" with each card and its commit, or "All pushed". It also shows the state of
+  not pushed. A box shows "N unpushed" with each card and its commit, or "All pushed" with the time of the last push,
+  for example "Last push 38 min ago". With no push recorded, it says "No push recorded". It also shows the state of
   the full test suite, the open Landing PR and the check run. Click the box, or its **Push & Checks**, to open that
   view for the project of the box.
 
@@ -578,6 +593,11 @@ issue, lane, step and chips, and its title. It has four tabs. The arrow keys mov
   models by card group is in Shadow, for a trial seat and for the weekly limit guard. **Pick for me** asks the judge for the seats. **Apply**
   sets them with one click. The card's buttons, such as **Stop, keep work**, are under the seats. Each acts on the
   second click. When the card leaves the belt, the Card Inspector says so and shows no buttons.
+
+These two tabs also work for a card of a project that the Board does not steer. **Pick for me**, **Settings** and
+**Apply** then act on the card's own project, and the Board keeps the project it steers. When the page does not have
+the data of that project yet, it gets the data, and the two tabs say "Reading the Board data of" and the project.
+When the data does not come, they say why.
 
 ## Needs you
 
@@ -687,8 +707,9 @@ issue, lane, step and chips, and its title. It has four tabs. The arrow keys mov
   [Control Tower v2 page](#control-tower-v2-preview), click **Compare** or one of the two images to open the pair in
   a large view. In it, click **Curtain slider** to show the After image over the Before image, and move the slider to
   change how much of each shows. Click **Side by side** to go back, and **Done** to close the view. The view closes
-  when the Board no longer shows the pair. On the other Board, each image opens alone in a new tab. A file that has
-  no pair shows alone. The images stay on the machines of the Board and Conveyor. Conveyor does not take
+  when the Board no longer shows the pair. A file that has no pair shows alone. On the Control Tower v2 page, click
+  it to open it in a large view, with the issue, the project and the file name. Click **Done** to close the view. On
+  the other Board, each image opens alone in a new tab. The images stay on the machines of the Board and Conveyor. Conveyor does not take
   screenshots of the change, so a project without them shows none.
 - **Queue and Close.** Each entry under "Pipeline changes held for you" has a **Queue** button, which releases
   the issue (`conveyor.sh control release`), and a **Close** button.
@@ -2413,8 +2434,9 @@ panel's **Diff scan warnings** box opens this panel.
 ## Benchmarks tab
 
 The Benchmarks tab shows the [SWE-bench Verified](benchmarks.md) runs of the project and their arms. A row of buttons
-at its top opens its seven pages (the left and right arrow keys, Home and End also move between them): **Scoreboard**, **Versions**, **Compare**, **Live run**, **Task**, **Task map** and
-**Plan a run**. Each page starts with the question that it answers, then a verdict: one sentence that answers the
+at its top opens its seven pages (the left and right arrow keys, Home and End also move between them): **Scoreboard**, **Versions & Drift**, **Compare**, **Live Run**, **Task**, **Task Map** and
+**Plan a Run**. On the Control Tower page (`v2.html`), the view ribbon under the destinations opens these pages, in
+place of that row. Each page starts with the question that it answers, then a verdict: one sentence that answers the
 question from the figures, and the reason. The tab reads the runs from the build machine when you open it, and again
 when a run moves on. The Board keeps the runs that it read for some minutes: until a run moves on, a run is archived, restored or
 deleted, or a button of the Board changes something, it shows them again at once. Only an admin can start, stop, check, archive or delete a run. The Board refuses these buttons to
@@ -2422,17 +2444,22 @@ a member. The answer to **Archive**, **Restore** and **Delete** shows in the run
 click again. A refusal of **Start the run** or **Check the arms first** shows under the two buttons. **Stop the run**
 shows no answer when it works, and shows a refusal beside the button.
 
-Two pages load what they show with no click: the commits on **Versions** and the readings on **Compare**. Each comes
+Two pages load what they show with no click: the commits on **Versions & Drift** and the readings on **Compare**. Each comes
 from `bench swe diff`, which calls the model for each flipped task that has no saved reading. So the page asks for
 the diff of a pair of results once while the Board is open. A redraw, or a return to the page, uses the answer that it
-has. A new pair asks once more: a new version on **Versions**, or a changed picker on **Compare**. A pair also asks
+has. A new pair asks once more: a new version on **Versions & Drift**, or a changed picker on **Compare**. A pair also asks
 once more when a later run adds a flipped task that its diff does not have, also after an ask that did not come. When a run is
 deleted, from the Board or on the build machine, each page asks for its diffs again. A diff or a
-reading that did not come is not asked for again by itself. **Versions** shows a dash in **Changed steps**, and
+reading that did not come is not asked for again by itself. **Versions & Drift** shows a dash in **Changed steps**, and
 **Compare** shows "not kept". **Compare** asks once more when you change a picker, and every page asks
 again when the Board starts again.
 
-Each time you open the tab, it opens on **Live run** while a run goes. When no run goes, it opens on **Scoreboard**.
+The address keeps the page (`?view=`), the task that **Task** shows (`?task=`) and the two sides of **Compare**
+(`?cmpa=` and `?cmpb=`). A reload, a link or **Back** opens them again. Each page, task or side that you open is a
+new step for **Back**. On the Control Tower page, a return to Benchmarks from another destination also opens the
+page that you left. When you pick another project, the address loses them. **Back** to the project before opens its
+page, task and sides again. When the address names no page, the tab opens on **Live Run** while a run goes. When no run goes, it
+opens on **Scoreboard**.
 
 A difference between two arms is real only when it is larger than the noise. With n shared tasks, a difference under
 about the square root of 2n tasks can come from chance (see [What the numbers mean](benchmarks.md#what-the-numbers-mean)).
@@ -2441,7 +2468,7 @@ has the same colour on every page. With fewer than 3 shared tasks, the pages say
 show what the runs have. A figure that a result did not keep shows "not kept", never 0. For example, a result kept
 before the harness report was kept has no hidden tests, lint or size. A cost that cannot be priced shows "not priced".
 Where a page has no data at all, it shows its section with "not kept" in place of the figure, and says nothing more.
-When **Versions**, **Compare**, **Live run** or **Task** has nothing to show, its verdict says what is missing, never
+When **Versions & Drift**, **Compare**, **Live Run** or **Task** has nothing to show, its verdict says what is missing, never
 "not kept". With no run at all, it says "No runs yet.". When each run is archived, it says "Every run is archived.".
 
 **Scoreboard** reads the results of each arm from the runs that ended. The newest run of an arm sets its results key.
@@ -2475,7 +2502,7 @@ map** read the arms in the same way. An archived run is not in it.
   build, a review, a fix round, the test step, or a block. With no Conveyor arm in the runs, this box does not show.
 - **What it agrees on**: the shared tasks by how many arms resolve them.
 - **Next run to make**: the run that answers the biggest open question, with its cost and machine time ("not kept"
-  where a result did not keep one), and each arm that did not always fire. **Plan this run** opens **Plan a run** with that run set.
+  where a result did not keep one), and each arm that did not always fire. **Plan this run** opens **Plan a Run** with that run set.
 - **Run history**: folded at the foot of the page. Each run, newest first, with what ran, its tasks, its state, its
   start and its cost. A run that you stopped shows "stopped at" and the number of tasks it reached, for example
   "stopped at 31". An archived run shows "archived". Tick runs to **Archive**, **Restore** or **Delete** them. With
@@ -2483,7 +2510,7 @@ map** read the arms in the same way. An archived run is not in it.
   the patches says "All five made the same one-line fix" when every arm changed the same code files by the same
   lines, and shows "not kept" for the cost of the next run when a result did not keep it.
 
-**Versions** compares the versions of the Conveyor arm in the order of their releases. A version named by a commit
+**Versions & Drift** compares the versions of the Conveyor arm in the order of their releases. A version named by a commit
 comes after the releases. Each version reads its runs as **Scoreboard** reads an arm. The verdict judges the newest
 version against the version before it, on the tasks that both versions ran. With fewer than 3 such tasks, no change
 is past the noise, so the verdict says "inside the noise" and the table says "noise". With no such task, both say
@@ -2516,7 +2543,7 @@ or gave no reading, the task shows "not kept" in place of the reading. Click a f
 **Cost and time** shows the cost, the cost for each resolved task, the machine time, the tokens and the sessions of the
 two side by side. With fewer than 3 shared tasks it shows only the tokens, the minutes and the sessions.
 
-**Live run** shows the run that goes now. The verdict says whether the run is on time and on budget against its
+**Live Run** shows the run that goes now. The verdict says whether the run is on time and on budget against its
 estimate, with the tasks done, the time left at this pace, the cost so far and the usage guard: the share of the week
 that the guard has left, and the share that the rest of the run needs at the pace of its tasks so far. Both are "not
 kept" for a run from before the engine kept them. A result that the run
@@ -2529,13 +2556,13 @@ graded, with its 95% range. A task that an arm did not run is left out for every
 whole run: the work in progress and the tasks that it did not reach yet. Finished results stay. After you click it,
 the button stays off until the build machine has ended the run and its containers. The page shows no answer to it, only a refusal. A
 Stop names its run, so a late Stop never stops a newer run.
-**Live run** in the page row shows the run that goes, or else the last run. When no run
+**Live Run** in the page row shows the run that goes, or else the last run. When no run
 goes, the page shows the last run: how it ended, and each arm's result, sessions, tokens, minutes and cost. A task
 that has no grade shows "not kept", never unresolved. When the run did not start, or its process ended with no end
 recorded, the verdict shows "not kept" for the end, and the run history shows its state ("did not start" or
 "interrupted"). A run with no estimate to judge it by, or a figure that is not known, shows "not kept" in that place.
 
-**Task** shows one task across every arm. Open it from **Compare**, **Versions**, **Task map** or **Live run**. The
+**Task** shows one task across every arm. Open it from **Compare**, **Versions & Drift**, **Task Map** or **Live Run**. The
 verdict gives how many arms resolve the task, and what that says: no arm resolves it (look at the task first), every
 arm does (it tells the arms apart only on cost and time), or some do. A table gives each arm's result, minutes, hidden
 tests (for example "2 of 2 fail-to-pass · 41 of 41 pass-to-pass") and a note: the step where a Conveyor arm went wrong, or "did not fire" for another arm that did not fire.
@@ -2547,8 +2574,9 @@ the size. Three buttons are under the facts:
 
 - **Open the patch** shows the files of one patch, with the lines each file adds and removes: the Conveyor arm's, or
   the first arm's that kept one. Click it again to close it.
-- **Open the logs** shows the end of the log that each arm kept for the task: the output of its run on the task. An
-  arm that kept no log is left out. Click it again to close it.
+- **Open the logs** shows the end of the log that each arm kept for the task: the output of its run on the task, in
+  a terminal box with numbered lines, **Copy** and **Wrap**, and its failure lines on top. An arm that kept no log is
+  left out. Click it again to close it.
 - **Run this task again** queues a run of this one task on the arms that ran it, on the engine that they ran, as
   **Start the run** does, and shows no line when it starts. The run keeps its results apart from the saved
   ones, and does not replace them. When it ends, the Board reads its result of the task as the newest of each arm, so
@@ -2564,11 +2592,11 @@ the size. Three buttons are under the facts:
 
   Only an admin can use it.
 
-**Task map** shows all the tasks of SWE-bench Verified, grouped by repository, a square for each task. A square is
+**Task Map** shows all the tasks of SWE-bench Verified, grouped by repository, a square for each task. A square is
 coloured by how many arms resolve the task, or by the result of one arm that you pick in **Colour by**. A grey square
 has not run yet. Point at a square to see the task. Click a square to open the task on **Task**.
 
-**Plan a run** starts with the question: **Does it work at all?** (5 tasks, the Conveyor arm), **Is one better than
+**Plan a Run** starts with the question: **Does it work at all?** (5 tasks, the Conveyor arm), **Is one better than
 another?** (50 tasks, Conveyor and Claude alone) or **Which arm gives the most per dollar?** (30 tasks, up to 6 ready
 arms). The question sets the tasks and the arms. You can change both after that. **Arms** gives each arm's state
 (**ready**, **changed**, **expired**, **checking** or **unchecked**), its

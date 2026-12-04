@@ -296,9 +296,20 @@
     if (lo) {
       const logs = arms.filter((a) => typeof a.cells.get(id).log === 'string' && a.cells.get(id).log);
       if (!logs.length) out.push(h('p', 'bench-small bench-log', K.NOT_KEPT));
-      logs.forEach((a) => out.push(K.add(h('div', 'bench-small bench-log'), [h('b', null, a.label), h('pre', null, a.cells.get(id).log)])));
+      logs.forEach((a) => out.push(logBox(a, id)));
     }
     return out.filter(Boolean);
+  }
+  // Arm a's log of task id in the Board's terminal box (numbered lines, failures on top, Copy and Wrap), titled as the
+  // mockup's. The same log at a redraw is the node shown (outputText: patch() keeps it whole), so its Wrap and Copy act
+  // on the box in view; another log is a new box, with Wrap as the reader left it (was).
+  function logBox(a, id) {
+    const key = `${a.arm}|${id}`, log = a.cells.get(id).log, title = `${a.label} — ${id}`;
+    const was = Array.from(K.B.el ? K.B.el.querySelectorAll('.bench-log') : []).find((x) => x.dataset.log === key);
+    const box = K.add(h('div', 'bench-log'), [K.B.ctx.text.termBox(log, { title, was: was ? was.querySelector(':scope > .term-box') : null })]);
+    box.dataset.log = key;
+    box.outputText = `${title}\n${log}`;
+    return box;
   }
   function task() {
     const top = K.answers('What happened on one task, arm by arm, and is the task itself the problem?');

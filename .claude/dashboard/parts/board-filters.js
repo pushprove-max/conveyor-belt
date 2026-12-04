@@ -111,11 +111,14 @@
   // Every list of cards before the filter: Held and Queue, and the cards being built, in review, that need the owner
   // or landed today, which no column draws but a parent's parts and a split's slices read (parts/board-push.js).
   function unshaped() {
-    const d = S.d, l = lanes();
+    const l = lanes();
     const queue = l.queue === null ? null : l.queue.map((x, i) => Object.assign({}, x, { next: i + 1 })).concat(l.waits);
-    return { held: l.held, queue, building: issues(d.building), review: issues(d.review),
-      needs: issues(d.waiting).map((x) => Object.assign({ waiting: true }, x)).concat(issues(d.blocked)), landed: issues(d.landed) };
+    return Object.assign({ held: l.held, queue }, ownCols(S.d));
   }
+  // The cards of Board part d that no column draws: building, in review, that need the owner and landed today (the
+  // part of the project steered, or another project's, for its card's own lines: parts/board-cards.js).
+  const ownCols = (d) => ({ building: issues(d.building), review: issues(d.review),
+    needs: issues(d.waiting).map((x) => Object.assign({ waiting: true }, x)).concat(issues(d.blocked)), landed: issues(d.landed) });
   // The group of a held card: its first reason; a label is a group of its own.
   // Conveyor's own standing rules and an issue not picked for a reason named are skipped by a rule too: one group.
   // The hold a split puts on its umbrella (split: true, lib/snapshot.sh) is no hold of yours: it goes with its closed card.
@@ -184,7 +187,7 @@
   window.DASH_APP.part('board-filters', function (shared) {
     ({ KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG } = shared);
     later = shared;
-    return { filtering, sorted, shape, clearFilters, viewParts, EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf,
+    return { filtering, sorted, shape, clearFilters, viewParts, EMPTY, UNMATCHED, queueEmpty, unshaped, ownCols, groupOf,
       groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built };
   });
 })();

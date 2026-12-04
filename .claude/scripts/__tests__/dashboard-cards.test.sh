@@ -473,7 +473,7 @@ q '[.panels.health.data.records[] | .state] == ["paused", null]' "each record's 
 # a held issue with a Depends on line left the Held bay and showed under "Waiting on a card", as if queued; or, out of
 # waiting, sat in Held with nothing saying what it waits on, or (the rule-skipped #35) was in no bay at all.
 answer "$(jq -c '.queue.holding += [{issue: 34, title: "Held and waits", waitsFor: [20]}] | .queue.skipped += [{issue: 35, title: "Skipped and waits", rule: "area:infra"}]
-  | .control.held += [34]
+  | .control.held += [34] | .queue.cards += [{card: "c9-f", kind: "Review follow-up of #17", cardKind: "followup", held: true, waitsFor: [], rule: null}]
   | .open.held += [{issue: 34, title: "Held and waits", reasons: [{kind: "you"}, {kind: "waits", waitsFor: [20]}]}, {issue: 35, title: "Skipped and waits", reasons: [{kind: "rule", rule: "area:infra"}, {kind: "waits", waitsFor: [20]}]},
     {issue: 37, title: "Landed, not pushed", reasons: [{kind: "card", step: "landed", card: "c9-37", notPushed: true}]}]' <<<"$P")" \
   "$P_URL" 1794000000 "$C" "$C_URL" 0
@@ -482,6 +482,18 @@ q '.panels.belt3d.data.queue | (.waiting | map([.issue, .waitsFor])) == [[32, [2
   "Belt 3D keeps a held or rule-skipped issue with a Depends on line in Held with what it waits on, never under Waiting on a card"
 q '.panels.rules.data.waits | map([.issue, .waitsFor]) == [[32, [20]], [34, [20]], [35, [20]]]' \
   "the Rules waiting list still has the held and the skipped issue that wait, which the snapshot's waiting leaves out"
+# Bug it catches: v2's On the Belt counted only the follow-ups on the belt, as its part had no queued or held one:
+# sample's held follow-up card c9-f and its queued follow-up issue #20 reach it; its Docs sweep card, the held #30 and
+# #34 (no follow-ups) and widgetshop's queue.next (not the pick order) do not.
+q '.panels.belt.data.followups == [{repo: "sample", cards: [{card: "c9-f", cardKind: "followup", held: true, rule: null, waitsFor: [], release: null}], queue: [{issue: 20, followup: true}]},
+  {repo: "widgetshop", cards: [], queue: []}]' "the Belt part gives each project's queued and held follow-ups"
+# Bug it catches: the part dropped cardKind, which the shared count (DASH_FOLLOWUPS.followups) reads, so the held
+# follow-up card counted 0 although the part listed it. The Board's own rule runs on the collected part: the held c9-f
+# and the queued #20 make 2.
+FU=$(json | jq -c '.panels.belt.data | {followups, cards}' | node -e 'globalThis.window = globalThis;
+  for (const f of ["app-followups.js", "belt-rules.js"]) eval(require("fs").readFileSync(process.argv[1] + "/" + f, "utf8"));
+  const d = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(window.BELT_RULES.queuedFollowups(d.followups, d.cards));' "$SOURCE/.claude/dashboard/parts")
+[ "$FU" = 2 ] || fail "On the Belt counts the held follow-up card and the queued follow-up issue of the collected part: got $FU"
 ) & started cards
 
 # The collect of the cards above, which the machine's first checks read.
@@ -997,6 +1009,9 @@ run
 # (dashboard-view.output-review.test.mjs draws that link).
 q '[.panels.belt.data.cards[] | select(.issue == 0) | [.card, .url, .repoUrl]] == [["c0-red", null, "'"${PU%/issues}"'"]]' "a belt row of a card with no GitHub issue carries its record's repository address"
 q '.panels.board.data | (.building | map([.issue, .step, .gaveWay])) == [[9, "fix", 92]] and (.review | map(select(.issue == 10) | .gaveWay)) == [92]' "a card that gave way is in Building or Review with the issue it gave way to"
+# Bug: an umbrella part in Review opens the building drawer (board-push.js beltState) with its Review card, whose
+# Started fact (board-drawers.js) is its pickedAt: the Review column dropped it, so the drawer had no start time.
+q '.panels.board.data.review | map(select(.issue == 10) | .pickedAt) == ["'"$PICKED"'"]' "a card in Review carries its pick-up time"
 q '.panels.board.data | (.building | map(.gaveWayFixing)) == [true] and (.review | map(select(.issue == 10) | .gaveWayFixing)) == [false]' "a card that gave way for the fix of its failed tests says so, and one that gave way for another reason does not"
 # Bug (#2004): the Board's Building and Review rows dropped whether the card is a review follow-up (the snapshot's
 # followup), so the Board could not count the follow-up cards on the belt; a row whose record has none has false.

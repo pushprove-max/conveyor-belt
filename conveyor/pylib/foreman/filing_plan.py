@@ -94,13 +94,6 @@ FILED_LINE = re.compile(r"^Plan filed: (/.*) ([0-9a-f]{12})[ \t]*$", re.MULTILIN
 # (macOS prints a line break as it is), which would put a line of the path's own in the run's output; BRACE: `${NAME}`.
 CATSUB = re.compile(r"""\$\(cat (?:[A-Za-z0-9_./~+@%:,=-]+|'[^'\x00-\x1f\x7f]+'|"[^"$`\\\x00-\x1f\x7f]+")\)""")
 BRACE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
-GATE = ('Not run: this session opened the plan file %s, and ask <project> planissues has not filed it. While a plan the '
-        'session opened is not filed, a feature issue is filed only with ask <project> planissues <plan-file> <title 1> '
-        '<body 1> <title 2> <body 2>..., which checks that each item of the plan is in a body: file the plan that way, '
-        'as one plain command with the foreman.sh path the start gives and each body as text or "$(cat <file>)". '
-        'A plan changed since its planissues run needs that run again. A plan the owner decides not to file needs the '
-        'owner\'s yes by the picker, then plan-drop <plan-file> with that foreman.sh path. A fix issue (a body with a '
-        '"## What happens now" section) still goes through.')
 DROP_WORD = re.compile(r"\bdrop\b", re.IGNORECASE)
 # DROPPED_LINE: the line plan-drop (drop) prints when it ends with exit 0, after it read the owner's yes: the plan's
 # absolute path. A Bash result with no such line (a background launch's) is no proof that plan-drop ended.
@@ -534,22 +527,6 @@ def unfiled(transcript):
         if not ok:
             out.append(path)
     return out
-
-
-def gate(f, hi):
-    """The refusal text of the Filing f (filing_cause.filing_read), of the hook input hi, by the plan gate; "" for a fix
-    issue (a body read, with a `## What happens now` section) and when the session has no plan open that is not
-    filed."""
-    if not f.refuse and common.has_heading(f.text, "What happens now"):
-        return ""
-    try:
-        plans = unfiled(hi.get("transcript_path"))
-    except Unread as e:
-        return UNREAD % e
-    if not plans:
-        return ""
-    more = f" (and {len(plans) - 3} more)" if len(plans) > 3 else ""
-    return GATE % (", ".join(plans[:3]) + more)
 
 
 def _names(text, name):

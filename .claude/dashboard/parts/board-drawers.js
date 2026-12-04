@@ -6,7 +6,7 @@
 // Loaded before parts/board-push.js, whose parents() adds the button to each such part.
 (() => {
   'use strict';
-  // SHARED: the Board's shared names, read when a drawer opens: seatsNote is of parts/board-cards.js, a later part.
+  // SHARED: the Board's shared names, read when a drawer opens: seatsNote and projectOf are of parts/board-seats.js, a later part.
   let S, num, send, SHARED;
   // By the part's state: the drawer's title word, the panel its foot button opens (ctx.goTo), that button's words and
   // the note before it (null: none).
@@ -81,8 +81,8 @@
     body.append(row, window.DASH_APP.text.fill(h('p', 'board-drawer-title'), c.title || 'untitled', null, new Set(), 'title'));
     if (p.state === 'blocked') blockedBody(body, c);
     if (dl.firstChild) body.append(dl);
-    // The seats a card being built runs on, as its Board card lists them (seatsNote, parts/board-cards.js).
-    if (p.state === 'building') SHARED.seatsNote(body, c, repo === S.d.repo);
+    // The seats a card being built runs on, as its Board card lists them (seatsNote, parts/board-seats.js).
+    if (p.state === 'building') SHARED.seatsNote(body, c, repo === S.d.repo ? SHARED.projectOf(repo) : null);
     const foot = h('footer', 'sheet-foot');
     if (note) foot.append(h('span', 'board-from', note));
     const jump = h('button', 'btn btn-primary', go);

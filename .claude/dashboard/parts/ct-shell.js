@@ -50,11 +50,42 @@
     });
     if (cur.sub) last[cur.dest] = cur.sub;
     document.documentElement.dataset.ctDest = cur.dest;
+    document.documentElement.dataset.ctSub = cur.sub || '';
+    healthView();
+    testsView();
     app.arrangeSoon();
   }
-  // A view of Rules picked while Rules is in view (was: the tab before): parts/rules-studio.js reads the view from the
-  // address at its draw, and app.js draws no panel for a tab that stays.
-  function viewChanged(was) { if (was === 'rules' && app.tab === 'rules') app.redrawAll(); }
+  // The Tests panel draws the part of the view in view (CT.testsPart; parts/tests-patterns.js reads the view from the
+  // page's root): it is drawn again when that part changes, so Commit Patterns shows its box alone at once.
+  let testsWas = null;
+  function testsView() {
+    const now = CT.testsPart(cur.dest, cur.sub), p = app.panels.get('tests');
+    if (now === testsWas) return;
+    testsWas = now;
+    if (p && p.ctx) p.ctx.redraw();
+  }
+  // The Health panel shows the tab of the view in view (CT.healthTab; parts/health-tuning.js reads the view from the
+  // page's root): it is drawn again when that tab changes, so Performance's live reads stop when its view is left.
+  let healthWas = null;
+  function healthView() {
+    const now = CT.healthTab(cur.dest, cur.sub), p = app.panels.get('health');
+    if (now === healthWas) return;
+    healthWas = now;
+    // Drawn in its every state: with no Health reading, or one that failed, Performance and Machine Tuning still read
+    // their own data (panels/health.js empty and error draw the tabs too).
+    if (p && p.ctx) p.ctx.redraw();
+  }
+  // The Telemetry badge counts the checks of the Health panel as drawn last (healthFaults), but app.js draws only the
+  // panels of the tab in view, and a collapsed panel at its expand: each snapshot and part draws Health here too when
+  // it is on another tab or collapsed, from the part the page holds (a part drawn already draws nothing again).
+  function keepHealth() {
+    const p = app.panels.get('health');
+    if (!p || !app.last || (app.tabOf('health') === app.tab && !p.body.hidden)) return;
+    app.draw(p, app.last.panels[app.partOf('health')], true);
+  }
+  // A view of Rules or Benchmarks picked while it is in view (was: the tab before): parts/rules-studio.js and
+  // panels/bench.js read the view from the address at their draw, and app.js draws no panel for a tab that stays.
+  function viewChanged(was) { if ((was === 'rules' || was === 'bench') && app.tab === was) app.redrawAll(); }
   function go(dest, sub, push = true) {
     const d = destOf(dest), was = app.tab;
     if (!d) return;
@@ -108,8 +139,9 @@
       },
       // A jump to the panel of the Action Dock shows the dock, and leaves the view as it is.
       goTo(id) { if (started && id === CT.DOCKED && docked()) showDock(true); else if (started && app.modules.has(id)) jump(id, () => base.goTo(id)); else base.goTo(id); },
-      drawTabs() { base.drawTabs(); if (started) { base.drawHead(); draw(); } },
-      tick() { base.tick(); if (started) { drawSub(); drawAlerts(); menuRestart(); } },
+      drawTabs() { base.drawTabs(); if (started) { keepHealth(); base.drawHead(); draw(); } },
+      // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages).
+      tick() { base.tick(); if (started) { drawNav(); drawSub(); drawAlerts(); menuRestart(); } },
     };
   }
   // A tile of the KPI ribbon (its own click, in app-feed.js, opens its panel): the address of the panel's view is
@@ -160,8 +192,13 @@
       return b;
     }));
   }
-  // What Health's panel says needs you: Telemetry's badge and its Health Status figure.
-  const healthFaults = () => app.attention('overview', (id) => id === 'health');
+  // Telemetry's badge and its Health Status figure: the checks failing (a fault or a warning) in the Health panel as it
+  // was drawn last (panels/health.js keeps the count on its body), as the mockup counts them. It is no module
+  // attention(), which would add them to the Overview tab's count and the page's title, and never to Needs you.
+  const healthFaults = () => {
+    const p = app.panels.get('health'), n = p && p.state === 'ready' ? Number(p.body.dataset.faults) : 0;
+    return Number.isInteger(n) && n > 0 ? n : 0;
+  };
   // The spoken words of a badge that does not count what needs you (the others: app-tabs.js countSaid()).
   const SAID = { live: (n) => `${n} paused`, tests: (n) => `${n} test ${n === 1 ? 'file' : 'files'} flaky or slower than usual`, telemetry: (n) => `${n} Health ${n === 1 ? 'fault' : 'faults'}` };
   function drawNav() {
@@ -461,7 +498,7 @@
     const link = (label, href, blank) => { const a = h('a', 'btn btn-quiet pop-row', label); a.href = href; if (blank) { a.target = '_blank'; a.rel = 'noopener'; } return a; };
     const cmdk = item('Command Palette', () => OV.palette()), menu = byId('btn-mobile-menu');
     cmdk.append(h('kbd', null, '⌘K'));
-    body.append(cmdk, link('Account and security', 'account.html', false));
+    body.append(cmdk, item('Account and security', () => window.CT_ACCOUNT.open(menu)));
     // A feed fault's Restart (app.js status() shows #restart): a click in Menu leaves it open, for the second click.
     // Shown only during a fault (menuRestart).
     const r = item('Restart feed', () => {});
@@ -556,8 +593,10 @@
     if (again) again.focus(); else { const p = docked(); p.el.tabIndex = -1; p.el.focus({ preventScroll: true }); }
   }
   // The panel's groups under the mockup's sections (CT.dockSections, M6850-6862): each section's head, its title and
-  // count, before its groups. A group's own title shows under System & Queue Alerts alone (ct-shell.css). The nodes move
-  // only when their order is wrong: a node moved loses the focus in it.
+  // count, before its groups. A group's own title shows under System & Queue Alerts alone (ct-shell.css). Each section is
+  // one bordered deck (ct-shell.css): its head opens it, each of its groups carries its key (data-dock-in), and its last
+  // group shown closes it (data-dock-end). The groups stay children of the panel's body, where panels/needs.js finds
+  // them. The nodes move only when their order is wrong: a node moved loses the focus in it.
   function drawSections(counts) {
     const p = docked(), groups = Array.from(p.body.querySelectorAll('section.group[data-group]')), box = groups.length ? groups[0].parentElement : p.body;
     const heads = new Map(Array.from(box.querySelectorAll(':scope > .dock-sec'), (x) => [x.dataset.dockSec, x])), want = [];
@@ -568,7 +607,12 @@
       if (keyed(head, [s.title, s.n, s.tone])) head.replaceChildren(h('span', null, s.title), app.chip(String(s.n), s.tone));
       app.setHidden(head, gs.every((g) => g.hidden));
       app.setAttr(head, 'data-dock-off', CT.dockShows(dock.filter, s.key) ? null : '');
-      gs.forEach((g) => app.setAttr(g, 'data-dock-alert', s.key === 'alerts' ? '' : null));
+      const end = gs.filter((g) => !g.hidden).pop();
+      gs.forEach((g) => {
+        app.setAttr(g, 'data-dock-alert', s.key === 'alerts' ? '' : null);
+        app.setAttr(g, 'data-dock-in', s.key);
+        app.setAttr(g, 'data-dock-end', g === end ? '' : null);
+      });
       want.push(head, ...gs);
     });
     heads.forEach((x) => x.remove());
@@ -703,6 +747,7 @@
     openOne();
     // The overlays' keys first (capture, in this order): a modal's or a drawer's stop the shell's.
     OV.start({ app, go });
+    window.CT_ACCOUNT.start(app, OV);
     wire();
     started = true;
     draw();

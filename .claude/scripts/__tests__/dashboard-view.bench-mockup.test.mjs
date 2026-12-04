@@ -202,9 +202,11 @@ test('Task, 7 arms on the third task of the study: Open the logs shows the kept 
   assert.equal(page(w).querySelectorAll('.bench-log').length, 0, 'the logs are shut');
   act(bp(w), 'open-logs').click();
   assert.equal(act(bp(w), 'open-logs').getAttribute('aria-expanded'), 'true');
+  // #2786: each log is the Board's terminal box (termBox), titled with its arm and the task, with no raw <pre> dump.
   const logs = Array.from(page(w).querySelectorAll('.bench-log'));
-  assert.deepEqual(logs.map((l) => [text(l.querySelector('b')), l.querySelector('pre').textContent]),
-    [['Conveyor v1.9.0', 'loop output 0\nlast line 0'], ['Conveyor, Codex builds v1.9.0', 'loop output 1\nlast line 1']], 'the 2 arms with a kept log, each as saved; the 5 with none are left out');
+  assert.deepEqual(logs.map((l) => [text(l.querySelector('.term-title')), Array.from(l.querySelectorAll('.t-txt'), (x) => x.textContent).join('\n')]),
+    [[`Conveyor v1.9.0 — ${id}`, 'loop output 0\nlast line 0'], [`Conveyor, Codex builds v1.9.0 — ${id}`, 'loop output 1\nlast line 1']], 'the 2 arms with a kept log, each as saved; the 5 with none are left out');
+  assert.equal(page(w).querySelectorAll('pre').length, 0, 'no raw <pre> dump of a log');
   act(bp(w), 'open-logs').click();
   assert.equal(page(w).querySelectorAll('.bench-log').length, 0, 'the same button shuts them');
   w.reply = BH.reply('conveyor: run r20261109T170000-9 started');

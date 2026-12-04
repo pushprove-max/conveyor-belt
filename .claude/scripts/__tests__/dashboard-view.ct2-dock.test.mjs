@@ -158,6 +158,33 @@ test('v2 page: the dock draws the mockup\'s sections, in order, each with its co
   assert.deepEqual(heads, ['alerts'], 'a filter hides the heads of the other sections');
 });
 
+// Bug it catches (review F1): with an active ask, a waiting card and two alert kinds, the dock drew each section's head
+// as a loose line beside its groups, not each section as one bordered deck (M6850-6862), with one deck for both alert
+// kinds; and a deck left open, or closed early, once its last group was gone.
+test('v2 page: each dock section is one deck from its head to its last group shown, the alerts in one', () => {
+  const w = v2({ tab: 'overview' }), d = full(), n = d.panels.needs.data;
+  n.cards.asks = [{ repo: 'sample', card: 'c7-14', issue: 14, name: null, title: 'Export page', question: 'Which format?', options: ['CSV', 'JSON'], since: iso(T0 - 300000) }];
+  n.cards.blocked = []; n.decisions = [];
+  n.entries = { shutDeps: [{ repo: 'sample', issue: 4, title: 'Waits on a shut issue', reason: '#3 is closed' }],
+    pick: [{ repo: 'sample', issue: 5, title: 'No pick', reason: 'no judge' }] };
+  deliver(w, d);
+  const body = dock(w).querySelector('#panel-needs .panel-body');
+  // Each shown deck as [its section, the groups in it, the group that closes it].
+  const decks = () => Array.from(body.querySelectorAll(':scope > .dock-sec')).filter((x) => !x.hidden).map((x) => {
+    const gs = Array.from(body.querySelectorAll(`:scope > section.group[data-dock-in="${x.dataset.dockSec}"]`)).filter((g) => !g.hidden);
+    return [x.dataset.dockSec, gs.map((g) => g.dataset.group), gs.filter((g) => g.hasAttribute('data-dock-end')).map((g) => g.dataset.group)];
+  });
+  assert.deepEqual(decks(), [['asks', ['asks'], ['asks']], ['waiting', ['waiting'], ['waiting']], ['alerts', ['shutDeps', 'pick'], ['pick']]]);
+  d.panels.needs.data.entries = { shutDeps: n.entries.shutDeps };
+  next(w, d);
+  assert.deepEqual(decks().at(-1), ['alerts', ['shutDeps'], ['shutDeps']], 'the last alert kind gone: the deck closes on the one left');
+  // jsdom lays nothing out: the deck's borders are stylesheet rules, so the rules are what can be checked.
+  const css = read('ct-shell.css');
+  assert.match(css, /\.action-dock \.dock-sec \{[^}]*border: 1px solid var\(--border\); border-bottom: 0;/, 'the head opens the deck');
+  assert.match(css, /\.action-dock \.group\[data-dock-in\] \{[^}]*border-width: 0 1px;/, 'its groups are its sides');
+  assert.match(css, /\.action-dock \.group\[data-dock-in\]\[data-dock-end\] \{ border-bottom-width: 1px;/, 'its last group closes it');
+});
+
 // Bug it catches (review E4): Later draws the Issues from others group alone, so the External filter still counted
 // the project put off and stayed on over an empty dock body until the next snapshot.
 test('v2 page: Later counts External again at once, and the filter goes back to All', () => {

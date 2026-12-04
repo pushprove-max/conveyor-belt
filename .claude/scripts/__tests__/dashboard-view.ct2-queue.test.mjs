@@ -268,20 +268,23 @@ test('v2 All Open Issues: Hold needs !mine, Queue needs mine and not split, Orde
 // with its facts: the building card's start and seats, the blocked card's failed step and command output, the landed
 // card's overall time, and a part split again said as Split, not built, never Already fixed. And Retry sent to the
 // project shown when it is confirmed, not the one the drawer was opened for (Back to another project in between).
+// And a part in Review opening the building drawer with no Started fact (the Board's Review card had no pickedAt).
 test('v2 Umbrellas: a part being built says its step, and Show its card opens the building, blocked and landed drawers', async () => {
   const d = snap(), b = d.panels.board.data;
   const six = { at: 3, steps: ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'].map((name, i) => ({ name, state: i < 3 ? 'done' : i === 3 ? 'failed' : 'todo' })) };
   Object.assign(b, { building: [{ repo: 'sample', card: 'c9-90', issue: 90, title: 'First `slice`', step: 'tests', stepAt: '2026-11-09T11:50:00Z', pickedAt: '2026-11-09T11:20:00Z', usd: 0.5,
     seats: { run: { builder: { model: 'claude-opus-5-5', effort: 'high', by: 'judge' }, reviewer: null, judge: null } } }],
-  review: [], blocked: [{ repo: 'sample', card: 'c2-13', issue: 13, title: 'Broken build', reason: 'tests failed in `x.sh`', since: '2026-11-09T11:00:00Z', track: six, tail: 'not ok 1 - x.sh\nexit 1' }],
+  // #92 is in Review: its card is the Review column's, with the pick-up time (pickedAt) the Board's review list carries.
+  review: [{ repo: 'sample', card: 'c9-92', issue: 92, title: 'Second slice', review: 2, of: 3, stepAt: '2026-11-09T11:55:00Z', pickedAt: '2026-11-09T11:10:00Z', usd: 0.4 }],
+  blocked: [{ repo: 'sample', card: 'c2-13', issue: 13, title: 'Broken build', reason: 'tests failed in `x.sh`', since: '2026-11-09T11:00:00Z', track: six, tail: 'not ok 1 - x.sh\nexit 1' }],
   landed: [{ repo: 'sample', card: 'c5-7', issue: 7, title: 'Landed one', step: 'landed', time: '2026-11-09T11:00:00Z', start: '2026-11-09T10:30:00Z', tookSec: 1800, usd: 2.5, reviews: 2 },
     { repo: 'sample', card: 'c5-8', issue: 8, title: 'Split again', step: 'closed', time: '2026-11-09T11:10:00Z', usd: 0.2, reviews: 0, split: { result: 'split', filed: [81, 82] } }] });
   // The same Board for a second project, which the address can show (?repo=widgetshop).
   Object.assign(b, { repos: ['sample', 'widgetshop'], others: { widgetshop: { ...clone(b), repo: 'widgetshop' } } });
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
   // #90 (being built) and #13 (blocked) are open; #7 landed and #8 was split again, so their issues are closed.
-  b.open.umbrellas = [{ issue: 60, title: 'Big work', url: `${P}/60`, parts: ['#90', '#13', '#7', '#8'], closed: ['#7', '#8'], all: 4, done: 2 }];
-  b.open.issues = b.open.issues.concat([{ issue: 90, title: 'First slice', labels: [] }, { issue: 13, title: 'Broken build', labels: [] }]);
+  b.open.umbrellas = [{ issue: 60, title: 'Big work', url: `${P}/60`, parts: ['#90', '#92', '#13', '#7', '#8'], closed: ['#7', '#8'], all: 5, done: 2 }];
+  b.open.issues = b.open.issues.concat([{ issue: 90, title: 'First slice', labels: [] }, { issue: 92, title: 'Second slice', labels: [] }, { issue: 13, title: 'Broken build', labels: [] }]);
   const w = page(d, 'umbrellas');
   assert.equal(bcard(w, 50).querySelector('.board-slice[data-slice="90"]').textContent, '#90 building: testing', 'the split umbrella #50');
   const part = (n) => board(w).querySelector(`.board-parent[data-issue="60"] .board-part[data-part="#${n}"]`);
@@ -327,6 +330,10 @@ test('v2 Umbrellas: a part being built says its step, and Show its card opens th
   assert.equal(w.document.activeElement, act(part(7), 'part-drawer'), 'Esc gives the focus back to Show its card');
   el = show(8);
   assert.equal(el.querySelector('.board-drawer-row .chip').textContent, 'Split, not built', 'a part split again is not Already fixed');
+  key(w, 'Escape', el);
+  el = show(92);
+  assert.deepEqual([el.dataset.state, ...facts(el).map((f) => f.split(': ')[0])], ['building', 'Step', 'Started', 'At this step since', 'Cost'], 'a part in Review shows when it started');
+  assert.deepEqual(facts(el).filter((f) => /^(Step|Cost)/.test(f)), ['Step: review 2 of 3', 'Cost: $0.40']);
 });
 
 // Bug it catches: the edited held issue's change drawn as two plain lists, not the mockup's side-by-side diff of

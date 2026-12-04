@@ -74,6 +74,8 @@ window.DASH_APP.panel({
     const keyOf = (c) => `${c.repo}/${c.card}`;
     // A split part shut as done on main (`conveyor.sh shut <card> --done`): landed, with no commit to push or file.
     const onMain = (c) => c.step === 'landed' && c.sha === '';
+    // A card that landed a commit: its landed line names one (the only card `conveyor.sh cardissue` files for).
+    const committed = (c) => c.step === 'landed' && typeof c.sha === 'string' && c.sha !== '';
     // The umbrella of a split, closed with its parts still to land: not already fixed (ctx.splitNotBuilt, app-track.js).
     const split = ctx.splitNotBuilt;
     // The record of a card with no GitHub issue (body: the words it came from): its text, folded and formatted (ctx.md:
@@ -84,8 +86,9 @@ window.DASH_APP.panel({
       text.append(h('summary', null, 'Card text'), typeof c.body === 'string' && c.body.trim() ? ctx.md(c.body) : h('p', 'row-body-text', 'no text'));
       box.append(text);
       // A card closed as already fixed landed nothing, nor did a split part shut as done on main (`shut <card> --done`:
-      // a landed line with no commit), and `cardissue` files only for a card that landed a commit: no button.
-      if (c.step === 'closed' || onMain(c)) return box;
+      // a landed line with no commit), nor a row with no sha read, and `cardissue` files only for a card that landed a
+      // commit (a landed line with a sha): no button.
+      if (!committed(c)) return box;
       if (typeof c.filedUrl === 'string' && c.filedUrl) {
         const a = h('a', 'issue-link', typeof c.filed === 'number' ? `Filed as #${c.filed}` : 'Filed on GitHub');
         a.href = c.filedUrl; a.target = '_blank'; a.rel = 'noopener';

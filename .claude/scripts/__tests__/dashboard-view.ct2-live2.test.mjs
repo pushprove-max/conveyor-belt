@@ -3,9 +3,11 @@
 // (panels/release.js and its parts release-scan.js, release-notes.js and release-skip.js) as v2.html draws it: the
 // Diff Scan warnings and their shortcut to Tests > Diff Scan, Draft notes and the typed version's checks, the notes'
 // Edit | Preview switch, Release without tests, the changes 10 at a time, the /units link's address, and the run's
-// states the panel keeps. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// states the panel keeps. Part 2: the Landed Today view (panels/landed.js) and the Declined Findings view
+// (panels/declined.js) as v2.html draws them. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
+// (v2.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, full, panel, act, settle, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, full, panel, act, settle, cases, iso, T0, P, trackOf, openEvery } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -178,4 +180,120 @@ test('v2 Release: a devbox run that did not start says to run devbox login, and 
     { kind: 'devbox', size: 'XL', tag: 'conveyor-suite-plugin', idleStop: '15m' }));
   assert.equal(card(w).querySelector('[data-figure="machine-fix"]').textContent, 'Run devbox login once in a terminal on the build machine, then press Run suite again.');
   assert.deepEqual([label(w, 'run-here'), label(w, 'release-prep')], ['Run on this machine instead', 'Run suite again']);
+});
+
+// Landed Today: a landed card of the sample project, as the snapshot's landed part gives it.
+const landedCard = (card, over = {}) => ({ repo: 'sample', card, issue: 7, title: card, url: `${P}/7`, step: 'landed', time: iso(T0 - 3600000),
+  start: iso(T0 - 5400000), tookSec: 1800, usd: 1, reviews: 1, followups: [], sha: 'abc', pushed: true, ...over });
+function landedData(cards, count = cards.length) { const d = full(); d.panels.landed.data = { day: '2026-11-09', count, cards }; return d; }
+const showLanded = (d) => show(d, '?tab=overview&view=landed');
+const landedRow = (w, card) => panel(w, 'landed').querySelector(`li[data-key="sample/${card}"]`);
+
+// Bugs it catches: a v2 Landed Today row with made-up figures in place of the card's record: no steps to open, no
+// review rounds, an overall time that does not say it holds an earlier attempt, no Done-when line or seats (the
+// Board part's), or a start and overall time drawn for a card whose record has none.
+test('v2 Landed Today: a row shows the card\'s own steps, reviews, earlier attempt, Done-when and seats, and no time it did not read', () => {
+  const records = ['building', 'review 1 (GO)', 'landing'].map((name, i) => ({ name, state: 'done', sec: 60, at: iso(T0 - 1800000 + i * 60000) }));
+  const d = landedData([
+    landedCard('c5-7', { track: trackOf('++++++', '', { at: null, since: null, records }), rounds: [{ round: 1, verdict: 'GO' }],
+      earlier: [{ card: 'c4-7', start: iso(T0 - 9000000), end: iso(T0 - 7200000), sec: 1800, reason: 'the rebase failed', track: { records } }] }),
+    landedCard('c9-9', { issue: 9, url: `${P}/9`, start: null, tookSec: null }),
+  ]);
+  d.panels.board.data.landed = [{ ...d.panels.board.data.landed[0], card: 'c5-7', doneWhen: { items: 2, met: 2, failed: [] },
+    seats: { builder: { model: 'claude-opus-5-5', by: 'judge' } } }];
+  const w = showLanded(d), row = landedRow(w, 'c5-7');
+  assert.equal(panel(w, 'landed').hidden, false, 'Landed Today shows');
+  const det = openEvery(w, row.querySelector('details.track-detail'));
+  assert.ok(det.querySelector('ol.timeline'), `its steps open from its record: ${det.outerHTML}`);
+  assert.match(row.querySelector('div.row-meta').textContent, /^Review 1: /, 'its review round');
+  assert.ok(Array.from(row.querySelectorAll('[title]')).some((x) => /^Includes the earlier attempt/.test(x.title)), 'its overall time says it holds the earlier attempt');
+  assert.ok(row.querySelector('summary[data-act="donewhen"]'), 'its Done-when line, from the Board part');
+  assert.ok(row.querySelector('.board-seats-line'), 'its seats, from the Board part');
+  assert.match(landedRow(w, 'c9-9').textContent, /start not read.*overall time not read/, 'no start or time is made up');
+});
+
+// Bugs it catches: the umbrella of a split (Split, not built: it landed nothing) counted in the day's cards or cost; a
+// shut part not marked Already on main; a push that left the issue open not marked so; a sum not at list prices.
+test('v2 Landed Today: Split, not built stays out of the totals; Already on main and Issue still open show', () => {
+  const failed = trackOf('+++++!', '', { at: 5, reason: 'GitHub did not close the issue #8 after the push' });
+  const w = showLanded(landedData([
+    landedCard('c5-7', { usd: 2.5 }),
+    landedCard('c6-8', { issue: 8, url: `${P}/8`, sha: '', pushed: null, usd: 0.5 }),
+    landedCard('c7-9', { issue: 9, url: `${P}/9`, pushed: false, track: failed, usd: 0 }),
+    landedCard('c8-10', { issue: 10, url: `${P}/10`, step: 'closed', sha: '', pushed: null, usd: 4, split: { result: 'split', filed: [11, 12] } }),
+  ], 3));
+  assert.equal(panel(w, 'landed').querySelector('p.foot').textContent, '3 cards, $3.00 at list prices');
+  assert.match(landedRow(w, 'c8-10').textContent, /Split, not built/);
+  assert.match(landedRow(w, 'c6-8').textContent, /Already on main/);
+  assert.match(landedRow(w, 'c7-9').textContent, /Issue still open/);
+});
+
+// Bugs it catches: File on GitHub offered on a card with no landed commit (no sha read: `conveyor.sh cardissue`
+// refuses it) or on a card that has an issue; a card with no issue that lost its Card text.
+test('v2 Landed Today: File on GitHub shows only on a committed card with no issue, under its Card text', () => {
+  const w = showLanded(landedData([
+    landedCard('c1-0', { issue: 0, url: null, sha: 'abd', body: 'Make **it** cheaper.' }),
+    landedCard('c2-0', { issue: 0, url: null, sha: null, body: 'No commit read.' }),
+    landedCard('c5-7'),
+  ]));
+  const filer = (card) => act(landedRow(w, card), 'card-issue');
+  assert.deepEqual(['c1-0', 'c2-0', 'c5-7'].map((c) => Boolean(filer(c))), [true, false, false], 'only the committed card with issue 0');
+  const text = landedRow(w, 'c1-0').querySelector('details.row-body');
+  assert.equal(text.querySelector('summary').textContent, 'Card text');
+  assert.equal(text.querySelector('strong').textContent, 'it', 'its text is formatted (ctx.md)');
+});
+
+// Bug it catches: Landed Today drawn whole, or paged by row and not by landing (a batch cut in two).
+test('v2 Landed Today: the list shows 5 landings at a time, a batch as one', () => {
+  const batch = ['c1-1', 'c2-2'];
+  const cards = Array.from({ length: 8 }, (_, i) => landedCard(`c${i + 1}-${i + 1}`, { issue: i + 1, time: iso(T0 - (i + 1) * 60000), batch: i < 2 ? batch : null }));
+  const w = showLanded(landedData(cards));
+  const tops = () => panel(w, 'landed').querySelector('ul.rows').querySelectorAll(':scope > li').length;
+  assert.equal(tops(), 5, 'the batch and 4 cards');
+  act(panel(w, 'landed'), 'list-more').click();
+  assert.equal(tops(), 7, 'the last page holds the 2 left');
+});
+
+// Declined Findings: lines of the sample project, newest first, as the snapshot's declined part gives them.
+const declLine = (n, over = {}) => ({ repo: 'sample', repoUrl: 'https://github.com/example/sample-project', id: `d${String(n).padStart(12, '0')}`, time: iso(T0 - n * 60000), card: `c${n}-${n}`, issue: n,
+  url: `${P}/${n}`, finding: `[P2] a${n}.txt:1 wrong word ${n}`, by: 'judge', why: 'not in scope', built: null, dismissed: null, ...over });
+function declData(lines, rest = []) { const d = full(); d.panels.declined.data = { ...d.panels.declined.data, lines, rest }; return d; }
+const showDecl = (d, more = '') => show(d, `?tab=overview&view=declined${more}`);
+const bulk = (w) => ['dismiss-all', 'dismiss-every'].filter((a) => act(panel(w, 'declined'), a));
+
+// Bug it catches (the safety fix): Dismiss all, which dismisses every line the panel counts, offered in the Show every
+// line view or on one card's lines, where the owner sees other lines than the ones it would dismiss.
+test('v2 Declined Findings: Dismiss all shows only on the open list with no card filter', () => {
+  const d = declData([declLine(1), declLine(2)]);
+  let w = showDecl(d);
+  assert.deepEqual(bulk(w), ['dismiss-all', 'dismiss-every'], 'the open list');
+  assert.equal(act(panel(w, 'declined'), 'dismiss-every').textContent, 'Dismiss all (2)');
+  w = showDecl(d, '&declined=all');
+  assert.deepEqual(bulk(w), ['dismiss-all'], '?declined=all');
+  w = showDecl(d, '&declined=c1-1');
+  assert.deepEqual(bulk(w), ['dismiss-all'], '?declined=c1-1');
+});
+
+// Bugs it catches: a reason's `file:line` that did not name the finding another card declined there (kin); a
+// dismissed line with no Dismissed by <who> <ago>; the row's buttons not named as the mockup names them.
+test('v2 Declined Findings: a file:line names its kin, a dismissed line says who and when, the buttons keep their labels', () => {
+  const kin = declLine(50, { finding: '[P2] lib/x.sh:9 slow loop. Proof: none' });
+  const gone = declLine(60, { dismissed: { by: 'the owner', time: iso(T0 - 7200000) } });
+  const w = showDecl(declData([declLine(1, { why: 'This repeats the declined finding at `lib/x.sh:9`.' })], [kin, gone]), '&declined=all');
+  const rowOf = (n) => Array.from(panel(w, 'declined').querySelectorAll('li.row')).find((li) => li.textContent.includes(`a${n}.txt:1`));
+  const at = rowOf(1).querySelector('a.why-at');
+  assert.equal(at.title, 'Declined on #50: [P2] lib/x.sh:9 slow loop.');
+  at.click();
+  assert.equal(rowOf(1).querySelector('.finding-said').textContent, 'Declined on #50: [P2] lib/x.sh:9 slow loop.', 'a click opens it under the reason');
+  assert.deepEqual(Array.from(rowOf(60).querySelector('.mark').children, (x) => x.textContent), ['Dismissed by the owner', '2 h 00 min ago']);
+  assert.deepEqual(['build', 'dismiss'].map((a) => act(rowOf(1), a).textContent), ['Build this finding (costs a build)', 'Dismiss (do not build)']);
+});
+
+// Bug it catches: Declined Findings drawn whole, or a Show more that did not add 5 rows at a time.
+test('v2 Declined Findings: the list shows 5 rows at a time', () => {
+  const w = showDecl(declData(Array.from({ length: 12 }, (_, i) => declLine(i + 1))));
+  const rows = () => panel(w, 'declined').querySelector('ul.rows').querySelectorAll(':scope > li').length;
+  assert.equal(rows(), 5);
+  act(panel(w, 'declined'), 'list-more').click();
+  assert.equal(rows(), 10);
 });
