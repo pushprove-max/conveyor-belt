@@ -2471,7 +2471,8 @@ The address keeps the page (`?view=`), the task that **Task** shows (`?task=`) a
 new step for **Back**. On the Control Tower page, a return to Benchmarks from another destination also opens the
 page that you left. When you pick another project, the address loses them. **Back** to the project before opens its
 page, task and sides again. When the address names no page, the tab opens on **Live Run** while a run goes. When no run goes, it
-opens on **Scoreboard**.
+opens on **Scoreboard**. On the Control Tower page, a link can also name the destination in the tab, for example
+`?tab=benchmarks&view=compare`.
 
 A difference between two arms is real only when it is larger than the noise. With n shared tasks, a difference under
 about the square root of 2n tasks can come from chance (see [What the numbers mean](benchmarks.md#what-the-numbers-mean)).
@@ -2493,6 +2494,8 @@ map** read the arms in the same way. An archived run is not in it.
   results, there is nothing to judge it against, and the verdict shows "not kept".
 - Four figures: the most tasks resolved, with the change from the version before; the Conveyor arm's cost for each
   resolved task; its median minutes for each task; and the tasks that no arm resolves.
+- **Jump to**: a button for each section below. A click scrolls to that section. **Run History** also opens the run
+  history.
 - **Leaderboard**: the arms in tiers. An arm is in the same tier as the leader of its tier when the difference is
   under the noise. Each row shows the resolved tasks, the 95% range of the resolve rate, the clean fixes, the tasks
   where the patch broke other tests, the cost for each resolved task, the median minutes and how often the arm fired.
@@ -2564,7 +2567,7 @@ with `--again` reuses no result, so they count each of its tasks. Four figures g
 time left at this pace, the cost spent so far, and **Not run**, the number of task runs that did not run. When there are
 some, **Not run** has a chip with their causes and "tried again next run". **Tasks by arm** has a row for each task and a column for each arm: resolved, unresolved, not run, waiting, or
 the step and minutes of the work now. **Score so far** gives each arm's resolved count on the tasks that every arm
-graded, with its 95% range. A task that an arm did not run is left out for every arm. **Events** gives the last events of the run, newest first. **Stop the run** stops the
+graded, with its 95% range. A task that an arm did not run is left out for every arm. **Events tail**, under the two boxes, is a terminal box with the last events of the run, newest first: a line for each event, with its time, arm, task and result. **Stop the run** stops the
 whole run: the work in progress and the tasks that it did not reach yet. Finished results stay. After you click it,
 the button stays off until the build machine has ended the run and its containers. The page shows no answer to it, only a refusal. A
 Stop names its run, so a late Stop never stops a newer run.
@@ -2582,7 +2585,8 @@ tests (for example "2 of 2 fail-to-pass · 41 of 41 pass-to-pass") and a note: t
 not kept" when the steps keep no time). **The review, in full** is folded. **This task over time** has a dot for each
 run of the Conveyor arm on the task, by version. The facts give the repository, the difficulty, the size of the
 reference fix and the task image, for example "4.1 GB, kept", or "not kept" for a result from before the engine kept
-the size. Three buttons are under the facts:
+the size. Under the facts, **Back to** opens the page that you opened the task from, or **Scoreboard** when you open
+the task from a link. After the browser's Back or Forward, it names the page of the task shown. **Switch task** opens another shared task. Three more buttons follow:
 
 - **Open the patch** shows the files of one patch, with the lines each file adds and removes: the Conveyor arm's, or
   the first arm's that kept one. Click it again to close it.

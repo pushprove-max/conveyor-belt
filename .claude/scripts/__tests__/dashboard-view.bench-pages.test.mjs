@@ -226,7 +226,7 @@ test('Compare, 2 runs of 1 task: nothing can be told yet, and only cost and time
 test('Live run, 7 arms on 50 tasks going: the verdict, the figures, the grid with the working step, the score so far, the events and Stop', async () => {
   const w = await opened(BH.live());
   assert.equal(text(q(w, '.bench-answers')), 'This page answers: What is the run doing now, will it finish in time, and is it on budget?');
-  assert.deepEqual(heads(w), [`${BH.LIVE} · 50 tasks × 7 arms`, 'Tasks by arm', 'Score so far', 'Events']);
+  assert.deepEqual(heads(w), [`${BH.LIVE} · 50 tasks × 7 arms`, 'Tasks by arm', 'Score so far']);
   assert.equal(text(q(w, '.bench-vv')), 'On time and on budget. 73 of 350 task runs done; about 7.6 h left.');
   assert.equal(text(q(w, '.bench-vw')), 'Spent $61.24 of the $293 estimate. The usage guard\'s week left: not kept.');
   assert.deepEqual(stats(w).map((s) => s.slice(0, 2)), [['73/350', 'Task runs done'], ['7.6 h', 'Left, at this pace'], ['$61.24', 'Spent so far'], ['0', 'Not run']]);
@@ -241,7 +241,10 @@ test('Live run, 7 arms on 50 tasks going: the verdict, the figures, the grid wit
   assert.deepEqual(Array.from(box(w, 'Score so far').querySelectorAll('.bench-lrow'), text).slice(0, 2), ['Conveyor v1.9.010 of 10', 'Conveyor, Codex builds v1.9.010 of 10']);
   // The engine's noise of 10 tasks (SWE_NOISED): sqrt(20) = 4.5, rounded up to 5; rounded to 4, a difference of 4 read as shown.
   assert.equal(text(box(w, 'Score so far').querySelector('.bench-note')), '10 tasks: only a difference of 5 or more shows.');
-  assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-tail li'), (li) => text(li).replace(/^\S+ \S+ /, '')),
+  // The events are the mockup's terminal box, Events tail (bench-run.js tail()): a line an event, the newest first. Bug
+  // it catches: a list of up to seven entries under Score so far in place of that terminal.
+  assert.equal(text(q(w, '.bench-tail .term-title')), 'Events tail');
+  assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-tail .t-txt'), (x) => text(x).replace(/^\S+ \S+ · /, '')),
     [`Codex alone · ${LT[10]} · Running agent`, `Claude, then a review · ${LT[10]} · Unresolved`, `Conveyor v1.9.0 · ${LT[10]} · Resolved`], 'the newest event first');
   act(bp(w), 'stop-run').click();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['stop', BH.LIVE]]);

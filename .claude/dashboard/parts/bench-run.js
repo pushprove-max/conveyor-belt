@@ -116,23 +116,28 @@
     s.append(K.note(`${K.plural(shared.length, 'task')}: only a difference of ${K.noiseSaid(shared.length)} or more shows.`));
     return s;
   }
+  // The run's event tail (the engine keeps its last events) as the mockup's terminal box, Events tail: a line an event,
+  // the newest first. The same lines at a redraw are the box shown (outputText: patch() keeps it whole), so its Wrap and
+  // Copy act on the box in view; other lines are a new box, with Wrap as the reader left it (termBox's was). With no
+  // event, no box (the mockup has no line for none).
   function tail(data, cols) {
-    const ul = h('ul', 'bench-list bench-small bench-tail');
-    K.list(data.tail).filter(K.obj).slice(-7).reverse().forEach((e) => {
-      const c = cols.find((x) => x.arm === e.arm), ev = String(e.event || ''), li = h('li');
-      li.append(h('span', 'bench-muted', K.B.ctx.clock(e.at)), ` ${e.arm ? (c ? K.colName(c) : String(e.arm)) : 'Run'}${e.task ? ' · ' : ''}`, e.task ? h('span', 'mono', String(e.task)) : '', ' · ',
-        /^Resolved/.test(ev) ? K.chip(ev, 'ok') : /^Unresolved/.test(ev) ? K.chip(ev, 'bad') : ev);
-      ul.append(li);
+    const lines = K.list(data.tail).filter(K.obj).slice().reverse().map((e) => {
+      const c = cols.find((x) => x.arm === e.arm);
+      return [K.B.ctx.clock(e.at), e.arm ? (c ? K.colName(c) : String(e.arm)) : 'Run', ...(e.task ? [String(e.task)] : []), String(e.event || '')].join(' · ');
     });
-    return ul;
+    if (!lines.length) return '';
+    const was = K.B.el ? K.B.el.querySelector('.bench-tail > .term-box') : null;
+    const box = K.add(h('div', 'bench-tail'), [K.B.ctx.text.termBox(lines.join('\n'), { title: 'Events tail', was })]);
+    box.outputText = lines.join('\n');
+    return box;
   }
   function going(data) {
     const r = data.run, cols = K.paint(K.colsOf(r).map((c) => ({ ...c }))), p = pace(r, cols, data), leg = h('div', 'bench-legend');
     LEGEND.forEach(([c, l]) => leg.append(K.add(h('span'), [h('i', c), l])));
     const grid = K.add(K.box('Tasks by arm', 'One row a task, one column an arm. Green resolved, red unresolved, blue working now, grey waiting.'), [cellGrid(data, cols), leg]);
-    const side = K.add(K.box('Score so far', 'Tasks that every arm finished.'), [scoreSoFar(data, cols), h('h3', 'bench-h', 'Events'), tail(data, cols),
+    const side = K.add(K.box('Score so far', 'Tasks that every arm finished.'), [scoreSoFar(data, cols),
       K.add(h('div', 'bench-row'), [K.stopRun(r.id, typeof r.stopping === 'string'), h('span', 'bench-note', 'Keeps the finished tasks.')]), K.refusedAt(`stop-${r.id}`)]);
-    return [liveVerdict(r, cols, p, data), liveStats(cols, p, data), K.grid('main', grid, side)];
+    return [liveVerdict(r, cols, p, data), liveStats(cols, p, data), K.grid('main', grid, side), tail(data, cols)].filter(Boolean);
   }
   // The mockup's line: when the last run ended, after how long. A run that did not start, or has no end recorded, has neither.
   function lastLine(r, took) {
@@ -284,8 +289,19 @@
     b.title = off || `Runs this task alone on ${K.plural(names.length, 'arm')}, and keeps the results apart.`;
     return [b, off ? h('p', 'bench-small bench-muted bench-again-why', off) : '', K.refusedAt(`again-${id}`)];
   }
-  function tools(id, arms) {
-    const pk = `patch-${id}`, lk = `logs-${id}`, row = h('div', 'bench-row bench-tools'), [btn, ...why] = again(id, arms), out = [row, ...why];
+  // The mockup's Back to the page the task was opened from (the Scoreboard when that is not known: a reload, a link),
+  // and Switch task: the study's shared tasks, and the task shown when it is not one of them.
+  function taskNav(id, st) {
+    const from = K.PAGES.find(([k]) => k === K.B.from && k !== 'task') || K.PAGES[0], label = `← Back to ${from[1]}`;
+    const sel = h('select', 'field'), ids = st.shared.includes(id) ? st.shared : [id, ...st.shared];
+    sel.dataset.act = 'task-switch'; sel.setAttribute('aria-label', 'Switch task');
+    ids.forEach((t) => { const o = h('option', null, t); o.value = t; sel.append(o); });
+    sel.value = id;
+    sel.addEventListener('change', () => K.openTask(sel.value));
+    return K.add(h('div', 'bench-row bench-tasknav'), [K.button(label, 'btn-quiet', 'task-back', label, () => K.go(from[0])), K.add(h('label', 'bench-row'), [h('span', 'bench-muted', 'Switch task:'), sel])]);
+  }
+  function tools(id, arms, st) {
+    const pk = `patch-${id}`, lk = `logs-${id}`, row = h('div', 'bench-row bench-tools'), [btn, ...why] = again(id, arms), out = [taskNav(id, st), row, ...why];
     const po = K.B.folds.has(pk), lo = K.B.folds.has(lk);
     row.append(toggle('Open the patch', 'open-patch', pk, po), toggle('Open the logs', 'open-logs', lk, lo), btn);
     if (po) {
@@ -324,7 +340,7 @@
     const v = K.verdict(n === m && m ? 'ok' : n === 0 ? 'bad' : 'warn', `${repoOf(id)} · ${id}`, title || id, m ? `${n} of ${m} arms resolve it. ${what}` : K.NOT_KEPT);
     if (!m) return [top, v];
     const left = K.add(eachArm(id, arms), cardSteps(id, arms));
-    const right = K.add(K.box('This task over time', 'Each dot is one run of the Conveyor arm on this task.'), [overTime(id), facts(id, arms, n), ...tools(id, arms)]);
+    const right = K.add(K.box('This task over time', 'Each dot is one run of the Conveyor arm on this task.'), [overTime(id), facts(id, arms, n), ...tools(id, arms, st)]);
     return [top, v, K.grid('main', left, right)];
   }
 

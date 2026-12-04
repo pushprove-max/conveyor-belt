@@ -72,6 +72,21 @@ test('routes: a destination\'s address keeps every other parameter, drops a stal
   assert.equal(CT.addressOf(rules, 'nowhere', 'x'), rules, 'not a destination: the address as it was');
 });
 
+// Bug it catches: a link with a destination's key for its tab (?tab=benchmarks, ?tab=queue) opened Live Floor, as
+// app.js has no tab of that name; and such a link with a view the destination has not kept it, or lost the other
+// parameters.
+test('routes: a destination\'s key in ?tab= gives that destination\'s own address, which opens it; any other tab gives none', () => {
+  const at = (q) => CT.destAddress(`https://dash.test/v2.html${q}`);
+  const opens = (href) => { const u = new URL(href); return CT.route(u.searchParams.get('tab'), u.searchParams.get('view'), '', {}); };
+  const cmp = new URL(at('?tab=benchmarks&view=compare&repo=sample'));
+  assert.deepEqual([cmp.searchParams.get('tab'), cmp.searchParams.get('view'), cmp.searchParams.get('repo')], ['bench', 'compare', 'sample'], String(cmp));
+  assert.deepEqual(opens(cmp), { dest: 'benchmarks', sub: 'compare' });
+  assert.equal(new URL(at('?tab=benchmarks&view=prices')).searchParams.has('view'), false, 'a view of another destination: none, the panel picks');
+  assert.deepEqual(opens(at('?tab=queue')), { dest: 'queue', sub: CT.firstSub('queue') }, 'Queue, not Live Floor');
+  assert.deepEqual(opens(at('?tab=telemetry&view=cost')), { dest: 'telemetry', sub: 'cost' });
+  for (const q of ['', '?tab=', '?tab=bench&view=compare', '?tab=rules', '?tab=nowhere', '?tab=__proto__']) assert.equal(at(q), null, q);
+});
+
 // Bugs it catches: a panel that no view names (one a later version adds to Overview) shown in no view at all, and a
 // jump (Manage limit, a KPI tile) that lands on a view whose panels leave the panel out.
 test('panels: each view shows its own panels, a jump lands on the view that shows the panel, and a new panel shows on Live Floor', () => {

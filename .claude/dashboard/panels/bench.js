@@ -27,6 +27,7 @@
     hist: null,         // the history read: {repo, stamp, busy, data, error, read (when it ended, by the Board's clock)}
     runs: new Map(),    // each run's tasks read, by `${repo}|${id}`: {stamp, busy, data, error}
     task: null,         // the task the Task page shows (null: the first shared task)
+    from: null,         // the page the task was opened from, which the Task page's Back button opens (null: the Scoreboard)
     sel: [],            // the runs ticked in the run history
     cmp: { a: '', b: '', n: 0 },   // Compare's two sides, and how many times they changed (a diff that failed is asked again once after a change); at: the address's sides last read (fromAddr)
     diffs: new Map(),   // each pair of results keys' diff (`bench swe diff`), asked once while the Board is open and again when a later run adds a flipped task, all asked again once a run is deleted (parts/bench-versions.js)
@@ -36,7 +37,7 @@
     busy: false, held: false, late: false, keep: null,
     checks: false,      // a check was sent and no read of the arms has answered since: the arms are read again until one does
     landed: false,      // the page the tab opens on was chosen for this showing of the tab
-    seen: null,         // the address's view, task and sides as this panel last read or wrote them (addrNow)
+    seen: null,         // the address's place in Back, view, task and sides as this panel last read or wrote them (seenNow)
     said: new Map(),    // each action's answer, by its key: {text, tone}, shown beside that action (saidAt)
   };
   function planNew() { return { q: 'better', n: 50, arms: null }; }
@@ -270,14 +271,34 @@
   // in Back (a page, a task or a side the owner opened), when the address changes; else in place of the one there.
   const ADDR = ['view', 'task', 'cmpa', 'cmpb'];
   const addrNow = () => ADDR.map((k) => B.ctx.param(k) || '').join('|');
+  // Each place in Back the panel reads or writes has a mark of its own in its history state (bench), which params()
+  // keeps: an address of the same page at a place in Back with another mark (Back, Forward) is not the one the panel
+  // left. A place with no mark is one the panel did not see (a return from another destination or tab). Each marked
+  // place also keeps the page its task was opened from (benchFrom: B.from), so Back gives that task's own Back button.
+  let marks = 0;
+  const freshMark = () => `${Date.now().toString(36)}.${++marks}`;
+  const markOf = () => { const s = obj(window.history.state); return s && typeof s.bench === 'string' ? s.bench : null; };
+  function seenNow() {
+    let m = markOf();
+    if (m === null) {
+      m = freshMark();
+      try { window.history.replaceState({ ...obj(window.history.state), bench: m, benchFrom: B.from }, '', window.location.href); } catch { /* as params() */ }
+    }
+    return { mark: m, addr: addrNow() };
+  }
+  const leftHere = () => { const s = B.seen, m = markOf(); return Boolean(s) && s.addr === addrNow() && (m === null || m === s.mark); };
+  // Compare's two sides as the address has them (fromAddr), so a side written to it is not read as a change again.
+  const cmpAt = () => `${B.ctx.param('cmpa')}|${B.ctx.param('cmpb')}`;
   function keepAddr(push) {
     const set = { view: B.page, task: B.task, cmpa: B.cmp.a, cmpb: B.cmp.b };
     // A copy of the place there first, which params() then changes in place: Back gives the place before again.
     if (push && ADDR.some((k) => (B.ctx.param(k) || '') !== (set[k] || ''))) {
-      try { window.history.pushState(window.history.state, '', window.location.href); } catch { /* as params(): a page opened from a file */ }
+      try { window.history.pushState({ ...obj(window.history.state), bench: freshMark() }, '', window.location.href); } catch { /* as params(): a page opened from a file */ }
     }
     B.ctx.params(set);
-    B.seen = addrNow();
+    try { window.history.replaceState({ ...obj(window.history.state), benchFrom: B.from }, '', window.location.href); } catch { /* as params() */ }
+    B.cmp.at = cmpAt();
+    B.seen = seenNow();
   }
   // The address's page, task and Compare's sides, read at each whole draw (a reload, a link, Back, a view picked from
   // the ribbon). A page the address names is the page chosen for this showing of the tab; a task or a side it does not
@@ -285,16 +306,19 @@
   // are read when the address's changed since the last read (B.cmp.at), so Compare's own choice in place of a side it
   // does not have (bench-versions.js defaults()) stays; a side that changed asks for Compare's diff again (B.cmp.n).
   function fromAddr() {
-    const p = (k) => B.ctx.param(k), v = p('view'), at = `${p('cmpa')}|${p('cmpb')}`;
+    const p = (k) => B.ctx.param(k), v = p('view'), at = cmpAt();
     if (PAGES.some(([k]) => k === v)) Object.assign(B, { page: v, landed: true });
     B.task = p('task') || null;
+    // A marked place (Back, Forward, a reload) gives its own task's origin; an unmarked one keeps the last.
+    const s = obj(window.history.state);
+    if (s && typeof s.bench === 'string') B.from = PAGES.some(([k]) => k === s.benchFrom) ? s.benchFrom : null;
     if (at === B.cmp.at) return;
     const a = p('cmpa') || '', b = p('cmpb') || '';
     B.cmp.at = at;
     if (a !== B.cmp.a || b !== B.cmp.b) Object.assign(B.cmp, { a, b, n: B.cmp.n + 1 });
   }
   const go = (page) => { B.page = page; keepAddr(true); draw(); };
-  const openTask = (id) => { B.task = id; go('task'); };
+  const openTask = (id) => { B.task = id; if (B.page !== 'task') B.from = B.page; go('task'); };
 
   // ---- reads from the page server ----
   const live = () => obj(obj(B.d && B.d.bench) && B.d.bench.live);
@@ -578,12 +602,12 @@
     const view = ctx.project(d);
     ctx.title(Array.isArray(view.repos) && view.repos.length > 1 && view.repo ? `Benchmarks: ${view.repo}` : null);
     if (B.repo !== undefined && view.repo !== B.repo) {
-      Object.assign(B, { sel: [], task: null, cmp: { a: '', b: '', n: 0 }, diffs: new Map(), plan: planNew(), landed: false });
+      Object.assign(B, { sel: [], task: null, from: null, cmp: { a: '', b: '', n: 0 }, diffs: new Map(), plan: planNew(), landed: false });
       B.runs.clear();
-      // The page, the task and the sides the address has still as the panel left them (B.seen) were the other
-      // project's (the project steered in place, or on another tab before): the page is chosen again. Others came
-      // with the project (Back, Forward, a link): they are its own, and stay.
-      if (addrNow() === B.seen) ctx.params({ view: null, task: null, cmpa: null, cmpb: null });
+      // The page, the task and the sides the address has still as the panel left them (B.seen), at no other place in
+      // Back, were the other project's (the project steered in place, or on another tab before): the page is chosen
+      // again. Others came with the project (Back, Forward, a link), even of the same page: they are its own, and stay.
+      if (leftHere()) ctx.params({ view: null, task: null, cmpa: null, cmpb: null });
     }
     Object.assign(B, { el, ctx, d: view, repo: view.repo });
     watchOut();
@@ -596,7 +620,7 @@
       B.page = l && l.state === 'running' && typeof l.id === 'string' ? 'run' : 'score';
       keepAddr(false);
     }
-    B.seen = addrNow();
+    B.seen = seenNow();
     if (B.held) { B.late = true; return; }
     draw();
   }

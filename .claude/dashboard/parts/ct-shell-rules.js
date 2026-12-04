@@ -61,6 +61,15 @@
     if (!(dest === 'live' && sub === 'release' && u.hash === '#release-notes')) u.hash = '';
     return u.toString();
   }
+  // An address that names a destination by its key in ?tab= where its app.js tab has another name (a link at
+  // ?tab=benchmarks&view=compare): the destination's own address (addressOf), at the address's view when the
+  // destination has that view, else at its first. null for every other address (an app.js tab, or no destination).
+  function destAddress(href) {
+    const u = new URL(href), d = destOf(u.searchParams.get('tab'));
+    if (!d || d[0] === d[2]) return null;
+    const view = u.searchParams.get('view');
+    return addressOf(href, d[0], subOf(d[0], view) ? view : firstSub(d[0]));
+  }
   // The panels of ids (the panels of dest's tab, in order) that view sub of dest shows. A panel that no view of its tab
   // names shows on the first view of the tab's first destination: a new panel is never left out of every view.
   function shownPanels(dest, sub, ids) {
@@ -249,6 +258,6 @@
       return { key, title, tone, n: own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0), groups: own };
     }).filter((s) => s.groups.length);
   }
-  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, steered,
+  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, steered,
     needsCount, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections };
 })();

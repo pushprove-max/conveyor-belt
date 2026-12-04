@@ -397,9 +397,27 @@
     // The history is the only place Archive, Restore and Delete are, so the page keeps it, folded.
     return [fewVerdict(st, rows), fewStats(st, rows), K.grid('main', fewBoard(rows), fewNext()), historyFold()];
   }
+  // The mockup's Jump to row: a button a section of the page, in the page's order, which scrolls to that section (and
+  // opens Run history). The section is found at the press, in the page shown: a page drawn in place keeps its nodes.
+  const JUMPS = [['leaderboard', 'Leaderboard'], ['value', 'Value & Pareto'], ['hidden', 'Hidden Tests'], ['patch', 'Patch Quality'], ['loc', 'LOC & Effort'], ['losses', 'Losses & Agreement'], ['history', 'Run History']];
+  const jumpAt = (k, el) => { if (el) el.dataset.jump = k; return el; };
+  function jumpTo(e, k) {
+    const to = e.currentTarget.closest('.bench-page')?.querySelector(`[data-jump="${k}"]`);
+    if (!to) return;
+    if (to.tagName === 'DETAILS' && !to.open) { to.open = true; K.B.folds.add('history'); }
+    if (typeof to.scrollIntoView === 'function') to.scrollIntoView({ block: 'start' });
+  }
+  function jumps(L) {
+    const nav = h('nav', 'bench-box bench-row bench-jumps');
+    nav.setAttribute('aria-label', 'Scoreboard quick jump');
+    nav.append(h('b', 'bench-muted', 'Jump to'), ...JUMPS.map(([k, label]) => K.button(label, 'btn-quiet btn-sm', `jump-${k}`, `Jump to ${label}`, (e) => jumpTo(e, k))),
+      h('span', 'bench-muted bench-jumps-n', `${K.plural(L.n, 'shared task')} · ${K.plural(L.rows.length, 'arm')}`));
+    return nav;
+  }
   function fullPage(st) {
     const L = boardOf(st);
-    return [verdictOf(L), stats(L), K.grid('main', leaderboard(L), value(L)), K.grid('2', hidden(L), quality(L)), K.grid('2', loc(L), effort(L)), K.grid('3', losses(L), agree(L), nextRun(L)), historyFold()];
+    return [verdictOf(L), stats(L), jumps(L), K.grid('main', jumpAt('leaderboard', leaderboard(L)), jumpAt('value', value(L))), K.grid('2', jumpAt('hidden', hidden(L)), jumpAt('patch', quality(L))),
+      jumpAt('loc', K.grid('2', loc(L), effort(L))), jumpAt('losses', K.grid('3', losses(L), agree(L), nextRun(L))), jumpAt('history', historyFold())];
   }
   function score() {
     const top = K.answers(Q);

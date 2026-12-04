@@ -1520,6 +1520,7 @@ strong.text-pill { font-weight: 700; }
 .bench-s7 { background: var(--series-7); }
 .bench-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .bench-space { justify-content: space-between; }
+.bench-jumps-n { margin-left: auto; }
 .bench-nowrap { flex-wrap: nowrap; gap: 6px; }
 /* The 95% range of a resolve rate: the band, and the rate as a mark on it. */
 .bench-ci { position: relative; min-width: 140px; height: 14px; border-radius: 7px; background: var(--surface-2); }
@@ -1600,7 +1601,6 @@ strong.text-pill { font-weight: 700; }
 .bench-g-work { background: var(--accent); }
 .bench-g-nr { background: var(--warn); }
 .bench-g-wait { background: var(--surface-2); }
-.bench-tail li { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 /* Task: the card's steps, each as wide as its time. */
 .bench-swim { position: relative; height: 26px; margin: 4px 0 10px; border-radius: 6px; background: var(--surface-2); }
 .bench-swim span { position: absolute; top: 0; display: flex; align-items: center; height: 26px; padding: 0 6px; overflow: hidden; border-radius: 6px; font-size: var(--fs-xs); color: var(--bg); white-space: nowrap; }

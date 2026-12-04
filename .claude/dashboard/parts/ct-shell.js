@@ -736,6 +736,9 @@
     app.alsoAsks = app.modules.has(CT.DOCKED) ? [app.tabOf(CT.DOCKED)] : [];
     const machine = app.modules.get('machine');
     if (machine) machine.tab = 'overview';
+    // A link with a destination's key for its tab (?tab=benchmarks) is put in that destination's own address first,
+    // which app.js's start reads (CT.destAddress).
+    try { const to = CT.destAddress(window.location.href); if (to) window.history.replaceState(window.history.state, '', to); } catch { /* a page opened from a file */ }
     try { start0(); } finally { if (app.grid && byId('top-nav') && !started) shell(); }
   };
   function shell() {
