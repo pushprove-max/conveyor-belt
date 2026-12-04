@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-// The dashboard page's Board, on the Control tab: the loop steered from the page, one POST control a change. The
-// board-held file holds the rest of what was dashboard-view.board.test.mjs, split so the runner runs the two side by
-// side. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Queue, its view Held & Queued (the Board panel), with the loop bar at Live Floor's On the Belt and
+// Push and tests at its Push & Checks, on v2.html's page: the loop steered from the page, one POST control a change. dashboard-view.ct2-queue-3.test.mjs holds the rest,
+// split so the runner runs the two side by side. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, state, deliver, next, tick, later, settle, key, P, CONTROL, full, tabBtn, panel, board, loopP, pushP, bcard, column, inCol, act, note, record, dragTo, ruled, queueCards, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, state, deliver, next, tick, later, settle, key, P, CONTROL, full, bcard, column, inCol, act, note, record, dragTo, ruled, queueCards, cases } from './dashboard-view.helpers.mjs';
+import { v2, $, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// v2's page on Queue, at Held & Queued.
+const queue = () => v2({ query: '?tab=overview&view=board' });
+// Each panel in the view that shows it (shown()): Held & Queued shows only the Board, the loop bar is Live Floor's On
+// the Belt and Push and tests its Push & Checks. Bug it catches: a check that read or clicked a hidden panel.
+const board = (w) => shown(w, 'board'), loopP = (w) => shown(w, 'board-loop'), pushP = (w) => shown(w, 'board-push');
 
 // Redesign B: On the belt, Needs you and Landed today show the cards being built, in review, that need the owner and
 // that landed today, so Held and queued issues draws Held and Queue only. Bug it catches: a column Building, Review,
 // Needs you or Landed today drawn again, or one of those cards shown in this panel, for a snapshot with a card in each.
 test('the Board: Held and Queue only, with their cards, each one empty, and the queue when GitHub did not list the issues', () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   const data = full(), b = data.panels.board.data;
   assert.ok(b.building.length && b.review.length && b.waiting.length && b.blocked.length && b.landed.length, 'the snapshot has a card in each state');
   deliver(w, data);
@@ -35,6 +42,7 @@ test('the Board: Held and Queue only, with their cards, each one empty, and the 
   const unlisted = clone(data);
   Object.assign(unlisted.panels.board.data, { held: null, queue: null, skipped: null, issuesError: 'GitHub did not list the open issues on buildhost.' });
   next(w, unlisted);
+  shown(w, 'board');
   for (const k of ['held', 'queue']) {
     assert.equal(column(w, k).querySelector('.warn-note').textContent, 'GitHub did not list the open issues on buildhost.', `${k} says why it is not listed`);
     assert.equal(column(w, k).querySelector('.board-empty'), null, `${k} is never shown as empty`);
@@ -43,7 +51,7 @@ test('the Board: Held and Queue only, with their cards, each one empty, and the 
 
 // A long check run holds the loop paused: without its tile the Board looks as if nothing runs.
 test('the Board: a check run shows its counts, failed and running lanes, every lane five at a time, and the loop paused for it', () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   const data = full();
   const lane = (name, st, more = {}) => ({ name, state: st, started: null, sec: null, ...more });
   const lanes = [lane('p0', 'passed', { sec: 60 }), lane('p1', 'passed', { sec: 60 }), lane('p2', 'passed', { sec: 60 }), lane('broken-0', 'failed', { sec: 120 }),
@@ -76,6 +84,7 @@ test('the Board: a check run shows its counts, failed and running lanes, every l
   const bad = clone(data); bad.panels.board.data.checkRuns = [{ repo: 'sample', error: 'check run: progress unreadable: jq: parse error' }];
   next(w, bad);
   assert.ok(tile().textContent.includes('check run: progress unreadable: jq: parse error'), 'an unreadable run is said');
+  shown(w, 'board');
   assert.deepEqual(inCol(w, 'queue'), [20, 21, 22], 'the rest of the Board still draws');
   assert.match(loopP(w).querySelector('.board-state .chip').textContent, /Paused$/,'paused, and not for a run it cannot read');
   // A record the Board does not steer: its run is drawn, named by its repo, and the loop is not paused for it.
@@ -96,7 +105,7 @@ test('the Board: a check run shows its counts, failed and running lanes, every l
 });
 
 test('the Board: a card dragged between Held and Queue, or onto a queued card, sends that one change', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, full());
   assert.equal(dragTo(w, bcard(w, 21), column(w, 'held')), true, 'Held takes a queued card');
   await settle();
@@ -140,7 +149,7 @@ test('the Board: a card dragged between Held and Queue, or onto a queued card, s
 // Bug it catches (#1798): with no pins before a move in the queue, its Undo sent `control order` with no issues, which
 // the engine refuses (it would clear the list), so the move could not be undone; Undo unpins what the move pinned.
 test('the Board: Undo of a move in the queue, with no pins before, unpins the issues the move pinned', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, full());
   dragTo(w, bcard(w, 22), bcard(w, 20));
   await settle();
@@ -153,7 +162,7 @@ test('the Board: Undo of a move in the queue, with no pins before, unpins the is
 // Bug (#1558): a pin of an issue filed after the open list was read (#90, above every listed number) is kept by the
 // engine, but a move in the queue sent the order without it, and the host replaced the saved order, so #90 lost its pin.
 test('the Board: a move in the queue keeps the pin of an issue newer than the open list', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   const d = full();
   d.panels.board.data.control.order = [90, 21];
   d.panels.board.data.open = { issues: [20, 21, 22].map((issue) => ({ issue })) };
@@ -166,7 +175,7 @@ test('the Board: a move in the queue keeps the pin of an issue newer than the op
 // Bug it catches: a pinned card id (`control order` takes card ids) is in no issue queue, so a move in the queue sent
 // the order without it, and the host saved the order with the card's pin lost.
 test('the Board: a move in the queue keeps a pinned card id', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   const d = full(), id = 'c20261101T000001-sample-0';
   d.panels.board.data.control.order = [id, 21];
   d.panels.board.data.open = { issues: [20, 21, 22].map((issue) => ({ issue })) };
@@ -180,7 +189,7 @@ test('the Board: a move in the queue keeps a pinned card id', async () => {
 // Board. Bug it catches too: the card pins were drawn after all the pinned issues, so with order [C, 20] #20 showed
 // first, though pick() takes ordered issues and cards by their place in the order.
 test('the Board: the Queue shows a pinned card id as text, at its place among the pinned issues', () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   const d = full(), id = 'c20261101T000001-sample-0';
   d.panels.board.data.control.order = [id, 20];
   deliver(w, queueCards(d, [id]));
@@ -195,7 +204,7 @@ test('the Board: the Queue shows a pinned card id as text, at its place among th
 // Bug it catches: Move up and Move down of a card pin swapped it only with another card pin, so with order [20, C]
 // the card could never go ahead of #20, though pick() would take it first.
 test('the Board: Move up of a pinned card id moves it past the pinned issue above it', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   const d = full(), id = 'c20261101T000001-sample-0';
   d.panels.board.data.control.order = [20, id];
   deliver(w, queueCards(d, [id]));
@@ -207,7 +216,7 @@ test('the Board: Move up of a pinned card id moves it past the pinned issue abov
 // Bug: the newer pin was put at the front of the order sent, so with saved order [20, 90, 21] a drag of #22 onto #21
 // sent 90 20 22 21, and the host saved #90 ahead of #20, against the order the user set.
 test('the Board: a move in the queue keeps a newer pin behind the pins that were above it', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   const d = full();
   d.panels.board.data.control.order = [20, 90, 21];
   d.panels.board.data.open = { issues: [20, 21, 22].map((issue) => ({ issue })) };
@@ -220,7 +229,7 @@ test('the Board: a move in the queue keeps a newer pin behind the pins that were
 // Bug: the newer pin went just after the pin the record had above it even when that pin was the issue moved, so with
 // saved order [20, 21, 90] a drag of #21 onto #20 sent 21 90 20, and the host saved #90 ahead of #20.
 test('the Board: a move in the queue keeps a newer pin behind a pin the moved issue moves past', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   const d = full();
   d.panels.board.data.control.order = [20, 21, 90];
   d.panels.board.data.open = { issues: [20, 21, 22].map((issue) => ({ issue })) };
@@ -233,7 +242,7 @@ test('the Board: a move in the queue keeps a newer pin behind a pin the moved is
 // Bug: the issue moved was never taken as a pin above the newer one, so with saved order [20, 90, 21] a drag of #20
 // onto #21, which leaves the Queue as it was, sent 90 20 21, and the host saved #90 ahead of #20.
 test('the Board: a move in the queue that keeps the moved issue in place keeps a newer pin behind it', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   const d = full();
   d.panels.board.data.control.order = [20, 90, 21];
   d.panels.board.data.open = { issues: [20, 21, 22].map((issue) => ({ issue })) };
@@ -246,7 +255,7 @@ test('the Board: a move in the queue that keeps the moved issue in place keeps a
 // Bug: the newer pin followed the issue moved even when it moved down past a pin the record had below the newer pin,
 // so with saved order [20, 90, 21, 22] a drag of #20 onto #22 sent 21 20 90 22, and the host saved #90 below #21.
 test('the Board: a move down in the queue keeps a newer pin above a pin that was below it', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   const d = full();
   d.panels.board.data.control.order = [20, 90, 21, 22];
   d.panels.board.data.open = { issues: [20, 21, 22].map((issue) => ({ issue })) };
@@ -257,7 +266,7 @@ test('the Board: a move down in the queue keeps a newer pin above a pin that was
 });
 
 test('the Board at phone width: Hold, Release, Move up and Move down on each card, and the arrow keys', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, full());
   const cases = [
     [() => act(bcard(w, 20), 'hold').click(), { action: 'hold', args: ['20'] }],
@@ -287,7 +296,7 @@ test('the Board at phone width: Hold, Release, Move up and Move down on each car
 });
 
 test('the Board: a rule-skipped card is in Held with its rule, shown once, and a drag does not queue it', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, full());
   assert.deepEqual([inCol(w, 'held'), inCol(w, 'queue')], [[76, 23], [20, 21, 22]], 'it is not queued, so it is held');
   assert.ok(bcard(w, 23).textContent.includes('Skipped by a rule: area:infra'));
@@ -313,7 +322,7 @@ test('the Board: a rule-skipped card is in Held with its rule, shown once, and a
 
 test('the Board: a card released with no place in the order goes where pick puts it, not first', async () => {
   const released = async (priority, followup, over, dates) => {
-    const w = boot({ tab: 'control' }), d = full();
+    const w = queue(), d = full();
     Object.assign(d.panels.board.data.held[0], { priority, followup, retried: false });
     d.panels.board.data.queue[0].priority = 'P0';
     if (dates) [d.panels.board.data.held[0], ...d.panels.board.data.queue].forEach((x, i) => { x.created = dates[i]; });
@@ -334,7 +343,7 @@ test('the Board: a card released with no place in the order goes where pick puts
 });
 
 test('the Board: Stop now asks for a second click, and forgets the first after a while', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, full());
   act(loopP(w), 'stop').focus();
   act(loopP(w), 'stop').click();
@@ -360,7 +369,7 @@ test('the Board: Stop now asks for a second click, and forgets the first after a
 // open issue (the engine refuses both), or missing on a card control force sent past its wait (the engine takes it) or
 // on a Held card; a refusal that hides the engine's words.
 test('the Board: Start now sends now only on the second click, and is not on an umbrella or a card that waits', async () => {
-  const w = boot({ tab: 'control' }), d = full(), b = d.panels.board.data;
+  const w = queue(), d = full(), b = d.panels.board.data;
   b.held[0].umbrella = [90, 91];
   Object.assign(b.queue[1], { waitsFor: [99], forced: true });
   b.held.push({ repo: 'sample', card: null, issue: 77, title: 'Waits on one', url: `${P}/77`, reasons: [{ kind: 'you' }, { kind: 'waits', waitsFor: [99] }] },
@@ -392,7 +401,7 @@ test('the Board: Start now sends now only on the second click, and is not on an 
 // Bug it catches: Depends on… added an open issue to a ready card, the card said "Now waits on", and Start now stayed
 // on it until the next snapshot, for a start the engine refuses.
 test('the Board: Start now goes from a card once Depends on… adds an issue to it', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, full());
   assert.ok(act(bcard(w, 20), 'now'), 'Start now on ready #20');
   act(bcard(w, 20), 'depends').click();
@@ -417,7 +426,7 @@ for (const [name, over, said] of [
   ['every project paused', { machine: 'paused' }, /^#20 does not start yet\. Every project paused by you \(Pause all projects\)\. Resume all projects to pick again\. Then #20 starts/],
 ]) {
   test(`the Board: Start now's line says what stops the pick: ${name}`, async () => {
-    const w = boot({ tab: 'control' }), d = full(), b = d.panels.board.data;
+    const w = queue(), d = full(), b = d.panels.board.data;
     if (over.state) b.state = over.state;
     if (over.machine) d.panels.machine.data.state = over.machine;
     if (over.loop === false) b.loop = false;
@@ -440,7 +449,7 @@ for (const [name, over, said] of [
   ['weekly-limit guard', { reading: 95 }, /^#20 does not start yet\. .*Then #20 starts at the next pick/],
 ]) {
   test(`the Board: Start now's line on a project resumed while over its ${name}, before a snapshot shows the resume`, async () => {
-    const w = boot({ tab: 'control' }), d = full(), b = d.panels.board.data;
+    const w = queue(), d = full(), b = d.panels.board.data;
     Object.assign(b, { state: 'paused', todayUsd: over.todayUsd ?? 0, todayEstimate: 0 });
     b.guard.reading = over.reading ?? 44;
     b.control.mode = 'pause';
@@ -459,7 +468,7 @@ for (const [name, over, said] of [
 // starts at the next pick (machineState read the snapshot alone) while the picker refused every card. An Undo the host
 // took (Resume all projects) puts the line back to the start.
 test('the Board: Start now\'s line after Pause all projects that no snapshot shows yet, and after its Undo', async () => {
-  const w = boot({ tab: 'control' }), d = full();
+  const w = queue(), d = full();
   d.panels.board.data.control.mode = 'run';
   deliver(w, d);
   const head = w.document.getElementById('machine-head');
@@ -485,7 +494,7 @@ test('the Board: Start now\'s line after Pause all projects that no snapshot sho
 // Bug it catches: an Undo of Pause all projects that the host refused (the machine stays paused) made Start now say
 // the issue starts at the next pick, as if the resume had gone through.
 test('the Board: Start now\'s line after Pause all projects and an Undo the host refused', async () => {
-  const w = boot({ tab: 'control' }), d = full();
+  const w = queue(), d = full();
   d.panels.board.data.control.mode = 'run';
   deliver(w, d);
   const head = w.document.getElementById('machine-head');
@@ -509,16 +518,16 @@ test('the Board: Start now\'s line after Pause all projects and an Undo the host
 // now and what it reads: the loop's state with its two buttons and the weekly limit. Redesign B: today's landed count
 // and cost are the machine head's tiles, so the bar has no Today part. Bugs it catches: a press on Pause after current
 // sent twice or not at all, or the bar not showing the mode the host answered with; the Today part drawn again.
-test('the Board: the bar pauses and starts the loop and shows the weekly limit, with no Today part; the settings are on the Rules tab only', async () => {
-  const w = boot({ tab: 'control' });
+test('the Board: the bar pauses and starts the loop and shows the weekly limit, with no Today part; the settings are on Rules only', async () => {
+  const w = queue();
   deliver(w, full());
   const sends = async (fn, body) => { fn(); await settle(); assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { ...body, repo: 'sample' } }]); };
   const SETTINGS = ['cards at once-up', 'cards at once-down', 'cap-off', 'guard-up', 'guard-down', 'guard-off', 'guard-on', 'builder-model', 'builder-effort',
     'reviewer-model', 'reviewer-effort', 'judge-on', 'judge-off', 'judge-model', 'judge-effort', 'judge-kind'];
   const bar = () => loopP(w).querySelector('.board-bar');
-  // A control anywhere on the Board part's three panels.
-  const onTab = (a) => [loopP(w), pushP(w), board(w)].map((p) => act(p, a)).find(Boolean) || null;
-  for (const a of SETTINGS) assert.equal(onTab(a), null, `the Overview draws no ${a}`);
+  // A control anywhere on the Board part's three panels, each read in the view that shows it.
+  const onTab = (a) => [loopP, pushP, board].map((p) => act(p(w), a)).find(Boolean) || null;
+  for (const a of SETTINGS) assert.equal(onTab(a), null, `Queue draws no ${a}`);
   assert.equal(bar().querySelector('.board-stepper, .board-models, .board-model, [data-role]'), null, 'no stepper, and no Build, Review or Judge row');
   assert.doesNotMatch(bar().textContent, /At once|Pause at|pause at/, 'neither cards at once nor pause at is named');
   assert.ok(bar().querySelector('.board-state').textContent.includes('Running'), 'the loop state');
@@ -532,12 +541,13 @@ test('the Board: the bar pauses and starts the loop and shows the weekly limit, 
   assert.equal(loopP(w).querySelector('[data-figure="limit"] .board-value').textContent, '44%', 'the weekly limit with its percentage');
   assert.equal(loopP(w).querySelector('.board-today, [data-figure="today"]'), null, 'Pause and stop has no Today part');
   assert.doesNotMatch(bar().textContent, /Today|landed/, 'nor today\'s landed count');
-  // The Rules tab still draws every one of them.
-  tabBtn(w, 'rules').click();
+  // Rules, its view Rules, still draws every one of them.
+  $(w, '#nav-rules').click();
+  $(w, '#sub-rules').click();
   for (const a of ['cards at once-up', 'cards at once-down', 'guard-off', 'guard-90', 'guard-95', 'guard-98', 'builder-model', 'builder-effort', 'reviewer-model', 'reviewer-effort',
-    'judge-on', 'judge-off', 'judge-model', 'judge-effort', 'judge-kind', 'rule-P0', 'rule-P1', 'rule-P2', 'rule-P3', 'rule-followups']) assert.ok(act(ruled(w), a), `the Rules tab draws ${a}`);
-  for (const k of ['build', 'cap', 'guard', 'builder', 'reviewer', 'judge']) assert.ok(ruled(w).querySelector(`[data-rule="${k}"]`), `the Rules tab has its ${k} row`);
-  tabBtn(w, 'overview').click();
+    'judge-on', 'judge-off', 'judge-model', 'judge-effort', 'judge-kind', 'rule-P0', 'rule-P1', 'rule-P2', 'rule-P3', 'rule-followups']) assert.ok(act(ruled(w), a), `Rules draws ${a}`);
+  for (const k of ['build', 'cap', 'guard', 'builder', 'reviewer', 'judge']) assert.ok(ruled(w).querySelector(`[data-rule="${k}"]`), `Rules has its ${k} row`);
+  $(w, '#nav-queue').click();
   w.reply = record({ mode: 'pause' });
   await sends(() => act(loopP(w), 'pause').click(), { action: 'pause', args: [] });
   assert.ok(loopP(w).querySelector('.board-state').textContent.includes('Paused'), 'the host\'s answer shows at once');
@@ -551,7 +561,7 @@ test('the Board: the bar pauses and starts the loop and shows the weekly limit, 
   assert.ok(loopP(w).textContent.includes('Paused by guard') && loopP(w).textContent.includes('no automatic pause set'));
   assert.equal(loopP(w).querySelector('.board-guard'), null);
   assert.equal(loopP(w).querySelector('[data-figure="limit"] .board-value').textContent, '92%');
-  for (const a of SETTINGS) assert.equal(onTab(a), null, `with no guard set either, the Control tab draws no ${a}`);
+  for (const a of SETTINGS) assert.equal(onTab(a), null, `with no guard set either, Queue draws no ${a}`);
 });
 
 // #1865: the live feed dates a read after the pause while the record in it was read before, so the bar showed
@@ -564,7 +574,7 @@ const paused = async (w) => {
 };
 const stateOf = (w) => loopP(w).querySelector('.board-state').textContent;
 test('the Board: after a pause, a later read whose record still says run keeps the bar paused until one says pause', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, full());
   await paused(w);
   next(w, full(T0 + 60000));
@@ -578,7 +588,7 @@ test('the Board: after a pause, a later read whose record still says run keeps t
 });
 
 test('the Board: after a pause that no read shows for 3 minutes, a read with mode run shows Running', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, full());
   await paused(w);
   w.clock = T0 + 180000;
@@ -587,7 +597,7 @@ test('the Board: after a pause that no read shows for 3 minutes, a read with mod
 });
 
 test('the Board: while a change is out its controls are off, and a second click sends nothing', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, full());
   let answer;
   w.reply = { ok: true, status: 200, text: () => new Promise((r) => { answer = r; }) };
@@ -599,11 +609,12 @@ test('the Board: while a change is out its controls are off, and a second click 
   const off = [...loopP(w).querySelectorAll('.board-top button, .board-top select'), ...board(w).querySelectorAll('.board-cards button')];
   assert.ok(off.length > 2, 'the bar\'s controls and the cards\' are there');
   for (const b of off) assert.equal(b.disabled, true, `${b.dataset.act} is off while the change is out`);
-  act(loopP(w), 'pause').click();
   key(w, bcard(w, 20), 'ArrowLeft');
   await settle();
-  assert.deepEqual(w.posts, [], 'nothing more is sent until the host answers');
   assert.match(note(w), /^Wait/);
+  act(loopP(w), 'pause').click();
+  await settle();
+  assert.deepEqual(w.posts, [], 'nothing more is sent until the host answers');
   answer(JSON.stringify(CONTROL));
   await settle();
   assert.equal(act(loopP(w), 'pause').disabled, false, 'the answer turns the controls back on');

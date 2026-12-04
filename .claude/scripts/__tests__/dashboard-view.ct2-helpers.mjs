@@ -54,3 +54,17 @@ export function dayLimited(state) {
     projects: [p, { ...p, repo: 'widgetshop', state: 'running', todayUsd: 60.5, rules: { P0: true } }] });
   return d;
 }
+// The panel id (#panel-<id>), shown as a user shows it: when the view in view hides it, the button of the first
+// destination whose view shows it (CT.SUBS), then that view on the ribbon. The loop bar (board-loop) is Live Floor's
+// On the Belt, Push and tests (board-push) its Push & Checks, the Board Queue's Held & Queued. Throws when no view
+// shows it or the clicks leave it hidden, so a check never reads or clicks a hidden panel.
+export function shown(w, id) {
+  const p = w.document.getElementById(`panel-${id}`), off = () => !p || p.hasAttribute('data-ct-off');
+  if (!off()) return p;
+  const at = Object.entries(CT.SUBS).flatMap(([d, vs]) => vs.filter((v) => (v[2] || []).includes(id)).map((v) => [d, v[0]]))[0];
+  if (!at) throw new Error(`no view of v2 shows the panel ${id}`);
+  $(w, `#nav-${at[0]}`).click();
+  $(w, `#subribbon [data-sub="${at[1]}"]`).click();
+  if (off()) throw new Error(`the view ${at[0]}/${at[1]} leaves the panel ${id} hidden`);
+  return p;
+}

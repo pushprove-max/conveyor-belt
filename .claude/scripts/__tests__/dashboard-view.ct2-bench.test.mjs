@@ -4,8 +4,8 @@
 // so a reload, Back and a return to the destination show them again, and the views drawn in place; the moves within a
 // view (Jump to, the Task page's Back and Switch task, the Events tail through a redraw); and Archive, Restore and
 // Delete of runs in the Scoreboard's run history, with the diffs Compare and Versions ask for again after them. The
-// views' figures, gating and states are dashboard-view.ct2-bench-2.test.mjs's to dashboard-view.ct2-bench-4.test.mjs's,
-// dashboard-view.ct2-bench-plan.test.mjs's and dashboard-view.bench.test.mjs's. Shared setup: dashboard-view.helpers.mjs
+// views' figures, gating and states are dashboard-view.ct2-bench-2.test.mjs's to dashboard-view.ct2-bench-5.test.mjs's
+// and dashboard-view.ct2-bench-plan.test.mjs's. Shared setup: dashboard-view.helpers.mjs
 // (BH) and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { settle, act, cases, next, full, refresh, clone, read, BH } from './dashboard-view.helpers.mjs';

@@ -1,24 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Benchmarks tab's Scoreboard and Versions (#1177, the owner's approved mockup): each page's sections in the
-// mockup's order with its headings and the fixture's figures, in the mockup's Sample view (BH.study(), 7 arms on 50
-// tasks) and its "Your data now" view (BH.few(), 2 runs of 1 task kept before the grade's report); the Scoreboard's
-// tiers by the noise of sqrt(2n) tasks; and the page the tab opens on. The runs come from GET bench, not the snapshot.
-// Shared setup: dashboard-view.helpers.mjs (BH).
+// Control Tower v2's Benchmarks workspace at Scoreboard and Versions (#1177, the owner's approved mockup): each view's
+// sections in the mockup's order with its headings and the fixture's figures, in the mockup's Sample view (BH.study(),
+// 7 arms on 50 tasks) and its "Your data now" view (BH.few(), 2 runs of 1 task kept before the grade's report); the
+// Scoreboard's tiers by the noise of sqrt(2n) tasks; and the view ribbon as a tablist. The runs come from GET bench,
+// not the snapshot. Each view is picked from v2.html's view ribbon. Shared setup: dashboard-view.helpers.mjs (BH) and
+// dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, settle, act, cases, BH, tabBtn, T0, iso } from './dashboard-view.helpers.mjs';
+import { settle, act, cases, BH, T0, iso } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-const { bp, page, heads, pages, TASKS, OLDS } = BH;
+const { bp, page, heads, TASKS, OLDS } = BH;
+// Each view of the ribbon: its label and its aria-selected. The label is the tab's first text: a view's figure
+// (Live Run's Idle or LIVE) follows it in a span of its own.
+const pages = (w) => Array.from(w.document.querySelectorAll('#subribbon [data-sub]'), (b) => [b.firstChild.textContent, b.getAttribute('aria-selected')]);
+// The view p (a key of DASH_BENCH_PAGES) picked from the view ribbon.
+const go = (w, p) => $(w, `#sub-${p}`).click();
 const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 const q = (w, s) => page(w).querySelector(s);
 const rows = (el) => Array.from(el.querySelectorAll('tbody tr'), (r) => Array.from(r.children, text));
 const stats = (w) => Array.from(page(w).querySelectorAll('.bench-stat'), (s) => Array.from(s.children, text));
 const box = (w, title) => Array.from(page(w).querySelectorAll('.bench-box')).find((b) => b.querySelector('.bench-h') && b.querySelector('.bench-h').firstChild.textContent.trim() === title);
+// v2.html at Benchmarks with set served (BH.open), its reads answered; at the view p when given.
 async function opened(set, p) {
-  const w = boot({ tab: 'bench' });
+  const w = v2({ query: '?tab=bench' });
   BH.open(w, set);
   await settle(); await settle();
-  if (p) { BH.go(w, p); await settle(); await settle(); }
+  if (p) { go(w, p); await settle(); await settle(); }
   return w;
 }
 
@@ -28,7 +36,7 @@ async function opened(set, p) {
 // history folded at its foot, each with the fixture's figures.
 test('Scoreboard, 7 arms on 50 tasks: the mockup\'s sections in its order, with the figures of the study', async () => {
   const w = await opened(BH.study());
-  assert.equal(pages(w).find(([, c]) => c === 'true')[0], 'Scoreboard', 'with no run going the tab opens on the Scoreboard');
+  assert.equal(pages(w).find(([, c]) => c === 'true')[0], 'Scoreboard', 'with no run going, Benchmarks opens on the Scoreboard');
   // The page names are the mockup's (#2786: Versions was not Versions & Drift).
   assert.deepEqual(pages(w).map(([p]) => p), ['Scoreboard', 'Versions & Drift', 'Compare', 'Live Run', 'Task', 'Task Map', 'Plan a Run']);
   assert.equal(text(q(w, '.bench-answers')), 'This page answers: Which way of building a change resolves the most real issues, at what cost, and how sure can you be?');
@@ -132,9 +140,9 @@ test('Scoreboard, 2 runs of 1 task: nothing can be told yet, and what the result
   // series 4, on the Scoreboard and on Plan a run alike; by place they took 3 and 2.
   const dots = (el) => Object.fromEntries(Array.from(el.querySelectorAll('tbody tr'), (r) => [text(r).split(/\d/)[0], r.querySelector('.bench-dot').className]));
   assert.deepEqual([dots(lead)['Claude + Ponytail'], dots(lead)['Claude alone']], ['bench-dot bench-s5', 'bench-dot bench-s4']);
-  BH.go(w, 'plan');
+  go(w, 'plan');
   assert.equal(page(w).querySelector('.bench-planarms tr[data-arm="solo"] .bench-dot').className, 'bench-dot bench-s4');
-  BH.go(w, 'score');
+  go(w, 'score');
   assert.deepEqual(rows(page(w).querySelectorAll('.bench-t')[1]), [['Conveyor, Codex builds v1.7.0', '+1 −1', '+7', '2'], ['Claude + Ponytail', 'not kept', 'not kept', 'not kept'], ['Claude, then a review', '+1 −1', 'none', '1'],
     ['Claude alone', '+1 −1', 'none', '1'], ['Conveyor v1.7.0', '+1 −1', '+7', '2']], 'the lines come from the patches kept; a patch not kept is not kept, never 0');
   assert.match(text(q(w, '.bench-callout-warn')), /^Every arm passed the task's hidden tests: that is all the results keep\. The run records resolved yes or no and the patch, and the harness report with each fail-to-pass and pass-to-pass test is removed\./);
@@ -150,7 +158,7 @@ test('Versions, 6 versions of the Conveyor arm: the verdict, the trend, the tabl
   const set = BH.study();
   // v1.9.0's result of TASKS[36] is one a run with --again kept apart (show's again): the diff reads only the kept one.
   set.shows[BH.STUDY].tasks[36].cells.find((c) => c.arm === 'conveyor').again = BH.STUDY;
-  const w = boot({ tab: 'bench' });
+  const w = v2({ query: '?tab=bench' });
   BH.open(w, set);
   await settle(); await settle();
   // The diff of TASKS[35] read v1.9.0
@@ -162,7 +170,7 @@ test('Versions, 6 versions of the Conveyor arm: the verdict, the trend, the tabl
     { task: TASKS[36], apart: 'fix', a: { resolved: false }, b: { resolved: true }, changes: [{ commit: 'fed9876', title: 'the kept trial' }] }, { task: TASKS[37], apart: 'review', a: { resolved: true }, b: { resolved: false }, changes: [] }],
   steps: ['review'] }, { flipped: [], steps: ['test'] }, { flipped: [], steps: [] }, { flipped: [], steps: null }, { flipped: [], steps: ['build', 'review'] }];
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(ans.shift())) };
-  BH.go(w, 'versions');
+  go(w, 'versions');
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['diff', key('v1.8.0'), key('v1.9.0'), '--json']], 'the page asks for the newest pair by itself, and for one at a time');
   assert.equal(text(q(w, '.bench-answers')), 'This page answers: Did a change to the engine make Conveyor better or worse? Two sources: benchmark runs of each version, and the cards the belt builds anyway (the drift watch, at no cost).');
   assert.deepEqual(heads(w), ['v1.9.0 against v1.8.0', 'Resolve rate by engine version', 'Drift watch: the belt\'s own cards', 'Tasks that flipped from v1.8.0 to v1.9.0']);
@@ -188,8 +196,8 @@ test('Versions, 6 versions of the Conveyor arm: the verdict, the trend, the tabl
     'the two versions\' results keys of each older pair, one request each');
   assert.deepEqual(flips().map((r) => r[3]), ['abc1234 the review reads the test step', 'not kept', 'not kept', 'not kept']);
   assert.deepEqual(table().map((r) => r[4]), ['—', 'build, review', '—', '—', 'test', 'review'], 'the steps whose files changed, once read, for each version after the first; a dash for none or not known');
-  BH.go(w, 'score');
-  BH.go(w, 'versions');
+  go(w, 'score');
+  go(w, 'versions');
   await settle(); await settle();
   assert.deepEqual(w.posts.splice(0), [], 'a redraw, or a return to the page, asks for no diff again: each reading is a model call');
   page(w).querySelector(`.bench-flips tr[data-task="${TASKS[37]}"]`).click();
@@ -232,7 +240,7 @@ test('A short run after the study keeps the arms\' other tasks on the Scoreboard
   set.shows[id] = { run: line, tasks: [{ ...show.tasks[0], cells: show.tasks[0].cells.filter((c) => two.includes(c.arm)) }], tail: [] };
   const w = await opened(set);
   assert.equal(text(q(w, '.bench-vk')), 'Verdict on the 50 shared tasks');
-  BH.go(w, 'map');
+  go(w, 'map');
   const s = act(bp(w), 'map-by');
   s.value = 'solo'; s.dispatchEvent(new w.Event('change'));
   assert.equal(page(w).querySelectorAll('button.bench-sq').length, 50, 'Claude alone has a result on each of the 50 tasks');
@@ -259,44 +267,26 @@ test('Versions: with too few cards in the drift watch, the verdict says no figur
   assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-drow .chip'), text), Array(6).fill('not kept'));
 });
 
-// Bug it guards (#646): the tab opened on the page left last, so a run going was a click away. It opens on the Live
-// run while a run goes, else on the Scoreboard, each time it is shown.
-test('The tab opens on the Live run while a run goes, else on the Scoreboard, each time it is shown', async () => {
-  const w = await opened(BH.live());
-  assert.equal(pages(w).find(([, c]) => c === 'true')[0], 'Live Run');
-  BH.go(w, 'map');
-  tabBtn(w, 'overview').click();
-  await settle();
-  tabBtn(w, 'bench').click();
-  await settle();
-  assert.equal(pages(w).find(([, c]) => c === 'true')[0], 'Live Run', 'shown again, it opens on the run going');
-  const v = await opened(BH.study(), 'plan');
-  tabBtn(v, 'overview').click();
-  await settle();
-  tabBtn(v, 'bench').click();
-  await settle();
-  assert.equal(pages(v).find(([, c]) => c === 'true')[0], 'Scoreboard');
-});
-
-// Bug it guards (issue 2630): the 7 page buttons were plain buttons, with no tablist, no tab role and no aria-selected,
-// so a screen reader did not say which page is shown, where the Health and Metrics tabs do.
-test('Page buttons, 2 runs of 1 task: a tablist of 7 tabs, and aria-selected follows the page shown', async () => {
+// Bug it guards (issue 2630): the 7 view buttons were plain buttons, with no tablist, no tab role and no aria-selected,
+// so a screen reader did not say which view is shown. On v2 the view ribbon is the one row of views (the panel's own
+// page buttons are hidden: dashboard-view.ct2-bench.test.mjs).
+test('View ribbon, 2 runs of 1 task: a tablist of 7 tabs, and aria-selected follows the view shown', async () => {
   const w = await opened(BH.few());
-  const nav = bp(w).querySelector('.bench-pnav'), tabs = () => Array.from(nav.querySelectorAll('button'));
-  assert.equal(nav.getAttribute('role'), 'tablist', 'the row of page buttons is a tablist');
-  assert.deepEqual(tabs().map((b) => b.getAttribute('role')), Array(7).fill('tab'), 'each page button is a tab');
-  assert.deepEqual(pages(w).filter(([, c]) => c === 'true').map(([p]) => p), ['Scoreboard'], 'only the page shown is selected');
-  BH.go(w, 'map');
+  const nav = () => $(w, '#subribbon [role="tablist"]'), tabs = () => Array.from(nav().querySelectorAll('button'));
+  assert.ok(nav(), 'the row of views is a tablist');
+  assert.deepEqual(tabs().map((b) => b.getAttribute('role')), Array(7).fill('tab'), 'each view button is a tab');
+  assert.deepEqual(pages(w).filter(([, c]) => c === 'true').map(([p]) => p), ['Scoreboard'], 'only the view shown is selected');
+  go(w, 'map');
   await settle();
-  assert.deepEqual(pages(w).map(([p, c]) => [p, c]), [['Scoreboard', 'false'], ['Versions & Drift', 'false'], ['Compare', 'false'], ['Live Run', 'false'], ['Task', 'false'], ['Task Map', 'true'], ['Plan a Run', 'false']],
+  assert.deepEqual(pages(w), [['Scoreboard', 'false'], ['Versions & Drift', 'false'], ['Compare', 'false'], ['Live Run', 'false'], ['Task', 'false'], ['Task Map', 'true'], ['Plan a Run', 'false']],
     'after a click on Task Map, it alone is selected');
-  // Bug it guards: the tabs took no arrow key, Home or End, and Tab stopped on all 7, where Health and Metrics take
-  // the keys and Tab stops on the selected tab alone.
+  // Bug it guards: the tabs took no arrow key, and Tab stopped on all 7, where Tab stops on the selected tab alone.
+  // The ribbon takes the left and right arrows, and each wraps at the ends.
   const key = async (k) => { w.document.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true })); await settle(); };
-  const now = () => [w.document.activeElement.textContent, pages(w).filter(([, c]) => c === 'true').map(([p]) => p),
-    Array.from(bp(w).querySelectorAll('.bench-pnav button')).filter((b) => b.tabIndex === 0).map((b) => b.textContent)];
-  act(bp(w), 'page-map').focus();
-  for (const [k, to] of [['ArrowRight', 'Plan a Run'], ['ArrowRight', 'Scoreboard'], ['ArrowLeft', 'Plan a Run'], ['Home', 'Scoreboard'], ['ArrowRight', 'Versions & Drift'], ['End', 'Plan a Run']]) {
+  const now = () => [w.document.activeElement.firstChild.textContent, pages(w).filter(([, c]) => c === 'true').map(([p]) => p),
+    tabs().filter((b) => b.tabIndex === 0).map((b) => b.firstChild.textContent)];
+  $(w, '#sub-map').focus();
+  for (const [k, to] of [['ArrowRight', 'Plan a Run'], ['ArrowRight', 'Scoreboard'], ['ArrowLeft', 'Plan a Run'], ['ArrowLeft', 'Task Map']]) {
     await key(k);
     assert.deepEqual(now(), [to, [to], [to]], `${k}: ${to} has the focus, is selected and is the one Tab stop`);
   }

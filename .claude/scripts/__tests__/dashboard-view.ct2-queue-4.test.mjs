@@ -1,11 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
-// The open follow-up cards on the Overview: their count on the heads of On the belt and of the Queue column, the
-// queued follow-up cards with no GitHub issue in Queue's two groups, and their split line under the line of open
-// issues (parts/board-followups.js). Shared setup: dashboard-view.helpers.mjs.
+// The open follow-up cards on Control Tower v2's page (v2.html), at Queue's view Held & Queued: their count on the head
+// of the Queue column, the queued follow-up cards with no GitHub issue in Queue's two groups, and
+// their split line under the line of open issues (parts/board-followups.js). Shared setup: dashboard-view.helpers.mjs
+// and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, boot, deliver, next, settle, full, act, record, note, panel, board, column, cases } from './dashboard-view.helpers.mjs';
+import { T0, deliver, next, settle, full, act, record, note, panel, board, column, cases } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// v2's page on Queue, at Held & Queued.
+const heldQueued = () => v2({ query: '?tab=overview&view=board' });
+// The On the belt panel, which v2 draws at Live Floor's On the Belt: the page goes there first.
+const onBelt = (w) => shown(w, 'belt');
+// The belt part's follow-ups (followups, one record a project): the cards and queue the Board has, and the belt's
+// c9-a in sample as the Board's building has it (snapshot() copies it from a widgetshop card), so the belt head counts
+// the follow-ups queued and held that the Queue head counts, c9-a once, on the belt.
+const beltFollowups = (d) => {
+  const b = d.panels.board.data, a = d.panels.belt.data.cards.find((c) => c.card === 'c9-a');
+  if (a) a.repo = 'sample';
+  d.panels.belt.data.followups = [{ repo: 'sample', cards: b.cards, queue: b.queue }];
+};
 
 const FINDING = '[P1] [E1] conveyor/lib/x.sh:12 The `a b` check fails.';
 const fu = (card, title, over = {}) => ({ card, title, kind: 'Review follow-up of #17', cardKind: 'followup', priority: 'P2', created: '2026-11-09T10:00:00Z', held: false, waitsFor: [], rule: null, ...over });
@@ -36,16 +50,16 @@ const groups = (w) => Array.from(column(w, 'queue').querySelectorAll('details.qu
 const splits = (w) => Array.from(board(w).querySelectorAll('.board-counts .board-split'));
 
 // Bug it catches: no view added up the follow-up cards, and Overview listed no queued follow-up card with no issue
-// (#2004): the heads showed no follow-up count, Queue had no group of them and the Board no line that splits them.
-// Bugs it catches too: a follow-up issue on the belt (cardKind issue) was not counted there; and c9-r and c9-w, that
-// cannot start, were listed and counted as to build next; and c9-h, held and skipped by a rule, was listed and counted
-// as held.
+// (#2004): the head showed no follow-up count, Queue had no group of them and the Board no line that splits them.
+// Bugs it catches too: a follow-up issue on the belt (cardKind issue) was not counted on the belt in the split line;
+// and c9-r and c9-w, that cannot start, were listed and counted as to build next; and c9-h, held and skipped by a rule,
+// was listed and counted as held. Bug it catches too: On the belt's head with no follow-up chip, or one with no icon.
+// (v2's On the belt head counts the follow-ups queued and held: the count's rule is dashboard-logic.ct2-belt.test.mjs,
+// queuedFollowups.)
 test('follow-ups: the belt and Queue heads count them, Queue lists the queued ones in pick order, and the split line adds them up', () => {
-  const w = boot({ tab: 'overview' }), d = snapshot();
+  const w = heldQueued(), d = snapshot();
+  beltFollowups(d);
   deliver(w, d);
-  const acts = panel(w, 'belt').querySelector('.panel-acts');
-  assert.deepEqual(chipsIn(acts), ['2 follow-ups'], `On the belt's head, for the belt cards ${JSON.stringify(d.panels.belt.data.cards.map((c) => [c.card, c.cardKind, c.landed]))}`);
-  assert.ok(acts.querySelector('.chip-info svg.ico'), 'its chip has its icon');
   const head = column(w, 'queue').querySelector('.board-head');
   assert.deepEqual(chipsIn(head), ['4 follow-ups, 1 held'], `the Queue head, for the cards ${JSON.stringify(d.panels.board.data.cards.map((c) => c.card))} and #20`);
   assert.ok(head.querySelector('.chip-info svg.ico'), 'the Queue chip has its icon');
@@ -55,11 +69,14 @@ test('follow-ups: the belt and Queue heads count them, Queue lists the queued on
   const lines = splits(w);
   assert.equal(lines.length, 2, 'the line of open issues, then the line of follow-ups');
   assert.deepEqual(Array.from(lines[1].children, (s) => s.textContent), ['6 follow-up cards', '2 on the belt', '2 queued', '1 held', '1 follow-up issues queued']);
+  const acts = onBelt(w).querySelector('.panel-acts');
+  assert.deepEqual(chipsIn(acts), ['4 follow-ups'], `On the belt's head, for the follow-ups ${JSON.stringify(d.panels.belt.data.followups[0].cards.map((c) => c.card))} and #20`);
+  assert.ok(acts.querySelector('.chip-info svg.ico'), 'its chip has its icon');
 });
 
 // Bug it catches: a follow-up's title drawn as the raw finding ("[P1] [E1] conveyor/lib/x.sh:12 …"), its backticks shown.
 test('follow-ups: a queued card draws its finding as a level chip, its words and its place at the end, with the kind, project and chips under it', () => {
-  const w = boot({ tab: 'overview' });
+  const w = heldQueued();
   deliver(w, snapshot());
   const [soon, held] = groups(w), row = soon.querySelector('li[data-card="c9-x"]'), title = row.querySelector('.board-title');
   const lead = title.firstElementChild;
@@ -81,7 +98,7 @@ test('follow-ups: a queued card draws its finding as a level chip, its words and
 // Bug it catches (E3): Unpin in Queue redraws the Board from its answer, not from a snapshot, and the reordered group
 // showed the raw finding ("[P2] y.sh:2 …") with no level chip.
 test('follow-ups: after Unpin in Queue, the reordered group still draws each title as a finding', async () => {
-  const w = boot({ tab: 'overview' });
+  const w = heldQueued();
   deliver(w, snapshot());
   w.reply = record({ order: [] });
   act(panel(w, 'board').querySelector('.board-pin[data-card="c9-y"]'), 'unpin').click();
@@ -97,7 +114,7 @@ test('follow-ups: after Unpin in Queue, the reordered group still draws each tit
 // Bug it catches (E4): the Board's filter, which filters every column, left the follow-up rows in Queue shown when
 // they did not match it. The heads and the split line count every follow-up still.
 test('follow-ups: the Board filter hides the follow-up rows it does not keep', () => {
-  const w = boot({ tab: 'overview' });
+  const w = heldQueued();
   deliver(w, snapshot());
   const text = board(w).querySelector('.board-viewbar [data-filter="text"]');
   text.value = 'pinned'; text.dispatchEvent(new w.Event('input'));
@@ -110,7 +127,7 @@ test('follow-ups: the Board filter hides the follow-up rows it does not keep', (
 // Bug it catches (E5): with no issue queued, Queue said "Nothing queued" above the follow-up card it lists to build next.
 test('follow-ups: with no issue queued, Queue does not say "Nothing queued" over a follow-up card to build next', () => {
   // No pin: a pinned card's row takes the place of the empty line (withPins).
-  const w = boot({ tab: 'overview' }), d = snapshot();
+  const w = heldQueued(), d = snapshot();
   // No test fix c9-t: its cards-next group also hides the empty line, so a Queue that ignores followups-next passed.
   d.panels.board.data.cards = d.panels.board.data.cards.filter((x) => x.cardKind !== 'test');
   d.panels.board.data.queue = [];
@@ -132,7 +149,7 @@ test('follow-ups: with no issue queued, Queue does not say "Nothing queued" over
 // "Nothing queued", while its head still counts those cards. One case a group: with cards in both, a count that left
 // out fu.next or fu.held alone (board.js, listed) still passed, as the other group kept it above zero.
 const filterHides = (group, held) => test(`follow-ups: with no issue queued and only ${group} cards, a filter that hides them says nothing queued matches it`, () => {
-  const w = boot({ tab: 'overview' }), d = snapshot();
+  const w = heldQueued(), d = snapshot();
   // No test fix c9-t: it alone made the filter-empty count nonzero. No follow-up card of the other group.
   d.panels.board.data.cards = d.panels.board.data.cards.filter((x) => x.cardKind !== 'test' && x.held === held);
   d.panels.board.data.queue = [];
@@ -151,22 +168,23 @@ filterHides('followups-held', true);
 
 // Bug it catches: a follow-up chip, group or line drawn (as "0 follow-ups") for a snapshot with no follow-up card.
 test('follow-ups: with none open, no chip, group or split line', () => {
-  const w = boot({ tab: 'overview' }), d = snapshot(), b = d.panels.board.data;
+  const w = heldQueued(), d = snapshot(), b = d.panels.board.data;
   b.queue = b.queue.map((x) => ({ ...x, followup: false }));
   b.cards = b.cards.filter((x) => x.cardKind !== 'followup');
   [b.building, b.review, d.panels.belt.data.cards].forEach((l) => l.forEach((x) => { x.followup = false; }));
+  beltFollowups(d);
   deliver(w, d);
-  assert.deepEqual(chipsIn(panel(w, 'belt').querySelector('.panel-acts')), [], 'no chip on the belt head');
   assert.deepEqual(chipsIn(column(w, 'queue').querySelector('.board-head')), [], 'no chip on the Queue head');
   assert.deepEqual(groups(w).map((g) => g.dataset.group), ['cards-next'], 'no follow-up group: the test fix c9-t alone, in the group of cards with no issue');
   assert.equal(splits(w).length, 1, 'the line of open issues alone');
+  assert.deepEqual(chipsIn(onBelt(w).querySelector('.panel-acts')), [], 'no chip on the belt head');
 });
 
 // Bugs it catches: a card with no GitHub issue had no Start now in Held or Queue, so only `conveyor.sh control now
 // <card id>` on the host could start it; Start now on such a card that waits on an open issue (the engine refuses it);
 // its line or the belt's "beyond the cap: control now" mark named no card (a "#" with no number).
 test('follow-ups: Start now on a card with no issue in Held and Queue sends now with its card id, and the belt names it', async () => {
-  const w = boot({ tab: 'control' }), d = snapshot(), b = d.panels.board.data;
+  const w = heldQueued(), d = snapshot(), b = d.panels.board.data;
   b.cards.push(fu('c9-q', '[P2] q.sh:1 Held and waiting.', { held: true, waitsFor: [20] }));
   // c9-a (no issue) and c9-41 (#41) took a slot beyond the cap by Start now: in the belt's rows, of the project shown,
   // and in the Board's building and review, which draw their lines (foot).
@@ -191,7 +209,7 @@ test('follow-ups: Start now on a card with no issue in Held and Queue sends now 
   start(held, 'c9-z').click();
   await settle();
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'now', args: ['c9-z'], repo: 'sample' } }], 'two clicks on Start now of held c9-z in Held send now c9-z');
-  const row = (key) => panel(w, 'belt').querySelector(`li[data-key="${key}"]`).textContent;
+  const rows = onBelt(w), row = (key) => rows.querySelector(`li[data-key="${key}"]`).textContent;
   assert.ok(row('sample:c9-a').includes('beyond the cap: control now c9-a'), `c9-a, no issue, beyond "control now": ${row('sample:c9-a')}`);
   assert.ok(/beyond the cap: control now(?! c9)/.test(row('sample:c9-41')), `c9-41, issue #41, beyond "control now": ${row('sample:c9-41')}`);
 });
@@ -201,7 +219,7 @@ test('follow-ups: Start now on a card with no issue in Held and Queue sends now 
 // Its later slice waits on it, a held slice stays in Held only, and a slice already on the belt and a second copy of
 // one id are not drawn again; the test fix c9-t, which pick can start, is listed too.
 test('cards with no issue: Queue lists the ready ones of any kind with Start now, and Start now sends now with the card id', async () => {
-  const w = boot({ tab: 'control' }), d = snapshot(), b = d.panels.board.data;
+  const w = heldQueued(), d = snapshot(), b = d.panels.board.data;
   const slice = (card, title, over) => fu(card, title, { cardKind: 'issue', kind: 'Split part of #30', ...over });
   b.cards.push(slice('c9-s1', 'Slice one'), slice('c9-s2', 'Slice two', { waitsFor: ['c9-s1'] }), slice('c9-s3', 'Slice three', { held: true }),
     slice('c9-s1', 'Slice one again'), slice('c9-a', 'On the belt'));
@@ -226,7 +244,7 @@ test('cards with no issue: Queue lists the ready ones of any kind with Start now
 
 // Bug it catches: with no issue and no follow-up card queued, Queue said "Nothing queued" over a ready slice it lists.
 test('cards with no issue: with no issue queued, Queue does not say "Nothing queued" over a card to build next', () => {
-  const w = boot({ tab: 'overview' }), d = snapshot(), b = d.panels.board.data;
+  const w = heldQueued(), d = snapshot(), b = d.panels.board.data;
   b.queue = []; b.control.order = [];
   b.cards = [fu('c9-s1', 'Slice one', { cardKind: 'issue', kind: 'Split part of #30' })];
   deliver(w, d);
@@ -240,7 +258,7 @@ const filterBy = (w, words) => { const t = board(w).querySelector('.board-viewba
 // Bug it catches: with no issue queued and a filter that keeps the ready slice, Queue said "Nothing queued matches the
 // filter" above the slice it still showed.
 test('cards with no issue: a filter that keeps a slice to build next does not say nothing matches it', () => {
-  const w = boot({ tab: 'overview' }), d = snapshot(), b = d.panels.board.data;
+  const w = heldQueued(), d = snapshot(), b = d.panels.board.data;
   b.queue = []; b.control.order = [];
   b.cards = [fu('c9-s1', 'Slice one', { cardKind: 'issue', kind: 'Split part of #30' })];
   deliver(w, d);
@@ -253,7 +271,7 @@ test('cards with no issue: a filter that keeps a slice to build next does not sa
 // Bug it catches: the control record keeps the pin of a card that landed (adopted(), lib/control.sh), and Queue drew
 // it as a pinned card under an empty queue, with Move up past it; a pinned card that the filter does not keep showed too.
 test('pinned card ids: Queue draws the pin only of a queued card that the filter keeps', () => {
-  const w = boot({ tab: 'overview' }), d = snapshot(), b = d.panels.board.data;
+  const w = heldQueued(), d = snapshot(), b = d.panels.board.data;
   b.queue = []; b.control.order = ['c9-gone', 'c9-s1'];
   b.cards = [fu('c9-s1', 'Slice one', { cardKind: 'issue', kind: 'Split part of #30' })];
   deliver(w, d);
@@ -275,7 +293,7 @@ test('pinned card ids: Queue draws the pin only of a queued card that the filter
 // Bug it catches: a snapshot with no queue record (cards null: no testactions/cards.json) drew every pinned card id,
 // so a landed card stayed pinned in Queue, under any filter.
 test('pinned card ids: with no queue record, Queue draws no pin and counts none', () => {
-  const w = boot({ tab: 'overview' }), d = snapshot(), b = d.panels.board.data;
+  const w = heldQueued(), d = snapshot(), b = d.panels.board.data;
   b.queue = []; b.control.order = ['c9-gone']; b.cards = null;
   deliver(w, d);
   const col = column(w, 'queue');

@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
-// The dashboard page's Board, on the Overview tab: the host's answer against the snapshots, and every open issue in its
-// column, Held with its reasons and filters, and a long column. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Queue, its view Held & Queued (the Board panel; the loop bar and Push and tests at their Live
+// Floor views), on v2.html's page: the host's answer against the
+// snapshots, and every open issue in its column, Held with its reasons and filters, and a long column. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, deliver, next, later, settle, P, CONTROL, full, board, loopP, pushP, bcard, column, inCol, act, note, record, dragTo, OPEN, withOpen, moreText, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, deliver, next, later, settle, P, CONTROL, full, bcard, column, inCol, act, note, record, dragTo, OPEN, withOpen, moreText, cases } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// v2's page on Queue, at Held & Queued; q: more of the address, o: more of boot()'s options.
+const queue = (q = '', o = {}) => v2({ ...o, query: `?tab=overview&view=board${q}` });
+// Each panel in the view that shows it (shown()): Held & Queued shows only the Board, the loop bar is Live Floor's On
+// the Belt and Push and tests its Push & Checks. Bug it catches: a check that read or clicked a hidden panel.
+const board = (w) => shown(w, 'board'), loopP = (w) => shown(w, 'board-loop'), pushP = (w) => shown(w, 'board-push');
 
 // The loop's state as the bar shows it: running, or what the host's answer set.
 const loopShown = (w) => loopP(w).querySelector('.board-state').dataset.state;
 const pausedAt = (t) => { const d = full(t); Object.assign(d.panels.board.data, { state: 'paused', control: { ...CONTROL, mode: 'pause' } }); return d; };
 
 test('the Board: a snapshot collected before the host answered does not take the answer back', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, full());
   w.reply = record({ mode: 'pause' });
   act(loopP(w), 'pause').click();
@@ -57,7 +65,7 @@ test('the Board: a snapshot collected before the host answered does not take the
 });
 
 test('the Board: a fresh snapshot whose part equals one it turned away still settles the answer', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, full());
   const at = (t) => { const d = full(t); d.panels.board.data.landed.pop(); return d; };
   w.reply = record({ mode: 'pause' });
@@ -90,7 +98,7 @@ test('the Board: a fresh snapshot whose part equals one it turned away still set
 
 test('the Board: cards glide to their new place, transform only; never under reduced motion', async () => {
   for (const reducedMotion of [false, true]) {
-    const w = boot({ rects: true, reducedMotion, tab: 'control' });
+    const w = queue('', { rects: true, reducedMotion });
     deliver(w, full());
     w.reply = record({ held: [76, 20] });
     act(bcard(w, 20), 'hold').click();
@@ -110,7 +118,7 @@ test('the Board: cards glide to their new place, transform only; never under red
 // Issue 558: every card glided on each refresh when anything above the cards changed height, so the Board moved
 // under the reader. A card's box: its column across, and down by the push test's height plus its index in the column.
 test('the Board: a refresh where only the push test above the cards grows moves no card', () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   w.Element.prototype.getBoundingClientRect = function () {
     const col = this.closest('.board-col'), above = 60 + 40 * this.ownerDocument.querySelectorAll('.board-push-item').length;
     if (!col || !this.classList.contains('bcard')) return { left: 0, top: 0, right: 300, bottom: 90, width: 300, height: 90 };
@@ -127,7 +135,7 @@ test('the Board: a refresh where only the push test above the cards grows moves 
 
 // ---- the Board shows every open issue ----
 test('the Board: an open issue with a held-back label is in Held with that label as its reason; the head says how the open issues split', () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, withOpen());
   // Issue 415: a rule and a standing rule of Conveyor's own are one state, Skipped by a rule, in one group.
   assert.deepEqual(inCol(w, 'held'), [76, 40, 41, 42, 23], 'grouped by reason: you, each label, the rules');
@@ -142,7 +150,7 @@ test('the Board: an open issue with a held-back label is in Held with that label
 });
 
 test('the Board: a held-back card is not queued by a drag; "Remove the label and queue it" asks once, then removes the label and releases it', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, withOpen());
   dragTo(w, bcard(w, 40), column(w, 'queue'));
   dragTo(w, bcard(w, 40), bcard(w, 20));
@@ -169,7 +177,7 @@ test('the Board: a held-back card is not queued by a drag; "Remove the label and
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'unlabel', args: ['41', 'backlog', 'ux-change'], repo: 'sample' } }]);
   // The first click is forgotten after a while.
   act(bcard(w, 76), 'release');
-  const fresh = boot({ tab: 'control' });
+  const fresh = queue();
   deliver(fresh, withOpen());
   act(bcard(fresh, 40), 'unlabel').click();
   later(fresh);
@@ -177,7 +185,7 @@ test('the Board: a held-back card is not queued by a drag; "Remove the label and
 });
 
 test('the Board: a card excluded by a standing rule with no label says so and is not queued from the Board; one held only by you is released', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, withOpen());
   const card42 = bcard(w, 42);
   assert.equal(act(card42, 'unlabel'), null);
@@ -196,7 +204,7 @@ test('the Board: a card excluded by a standing rule with no label says so and is
 // owner could not tell it from one they held themselves. Its chip says why, and Queue releases it as before.
 test('the Board: an issue opened by someone outside the project says so in Held, and Queue releases it', async () => {
   const held = clone(OPEN.held); held[0].reasons = [{ kind: 'you', outside: true }];
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, withOpen({ held }));
   assert.deepEqual(Array.from(bcard(w, 76).querySelectorAll('.chip[data-reason]'), (c) => c.textContent),
     ['Opened by someone outside the project: release it to build it']);
@@ -209,7 +217,7 @@ test('the Board: an issue opened by someone outside the project says so in Held,
 // its Held card said only that someone outside opened it, as before your release, not that its text changed.
 test('the Board: an issue held again after an edit names who changed it in Held', () => {
   const held = clone(OPEN.held); held[0].reasons = [{ kind: 'you', outside: true, changed: 'kim' }];
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, withOpen({ held }));
   assert.deepEqual(Array.from(bcard(w, 76).querySelectorAll('.chip[data-reason]'), (c) => [c.textContent, c.className]),
     [['Changed by @kim after your yes: read it again to build it', 'chip chip-warn']]);
@@ -227,7 +235,7 @@ test('the Board: the umbrella of a split into cards with no GitHub issue is held
   // umbrella still waits for (state shut) keeps its marker. Bug: the chip listed the ended one and dropped the marker.
   held[0].sliceCards = [{ card: 'c20261124T230045-sample-0', state: 'landed' }, { card: 'c20261124T230046-sample-0', state: 'shut' }, { card: 'c20261124T230047-sample-0', state: 'waiting' },
     { card: 'c20261124T230048-sample-0', state: 'ended' }];
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, withOpen({ held }));
   // Every chip, not only `you`: while the split's hold is there, the closed card's chip must not repeat the slice list.
   assert.deepEqual(Array.from(bcard(w, 76).querySelectorAll('.chip[data-reason]'), (c) => c.textContent),
@@ -260,7 +268,7 @@ test('the Board: the umbrella of a split into cards with no GitHub issue is held
 
 test('the Board: an issue held only by an issue it waits on is in Held, counted there, and can still be held by you', async () => {
   const wait = { repo: 'sample', issue: 44, title: 'Second half', url: `${P}/44`, priority: 'P2', labels: [], reasons: [{ kind: 'waits', waitsFor: [20] }] };
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, withOpen({ count: 10, split: { ...OPEN.split, labelOrRule: 4 }, held: clone(OPEN.held).concat([wait]) }));
   assert.ok(inCol(w, 'held').includes(44) && !inCol(w, 'queue').includes(44), 'in Held, not in the queue');
   assert.equal(board(w).querySelector('[data-figure="split"]').textContent, '10 open3 queued1 held by you4 held by a label or skipped by a rule2 on the belt');
@@ -278,7 +286,7 @@ test('the Board: an issue held only by an issue it waits on is in Held, counted 
 // one screen. The one row filters Held too; Held has none of its own.
 test('the Board: the one filter row filters Held by text, label and priority; a group opens and closes, and a long one starts closed', () => {
   const many = Array.from({ length: 30 }, (_, i) => ({ repo: 'sample', issue: 500 + i, title: `Dormant ${i}`, url: null, priority: i % 2 ? 'P2' : 'P3', labels: ['dormant'], reasons: [{ kind: 'label', label: 'dormant' }] }));
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, withOpen({ held: OPEN.held.concat(many) }));
   const group = (k) => column(w, 'held').querySelector(`.board-group[data-group="${k}"]`);
   assert.equal(group('label:dormant').open, false, '30 cards start closed, so they do not flood the page');
@@ -301,10 +309,10 @@ test('the Board: the one filter row filters Held by text, label and priority; a 
   assert.equal(inCol(w, 'held').length, 34, 'Clear shows every held card again');
   assert.equal(board(w).querySelector('.board-viewbar [data-filter="text"]').value, '', 'and empties the text');
   // The row's label and priority, as the address keeps them.
-  const l = boot({ query: '?tab=control&blabel=backlog' });
+  const l = queue('&blabel=backlog');
   deliver(l, withOpen({ held: OPEN.held.concat(many) }));
   assert.deepEqual(inCol(l, 'held'), [40, 41]);
-  const p = boot({ query: '?tab=control&blabel=backlog&bprio=P1' });
+  const p = queue('&blabel=backlog&bprio=P1');
   deliver(p, withOpen({ held: OPEN.held.concat(many) }));
   assert.deepEqual(inCol(p, 'held'), [41]);
 });
@@ -313,7 +321,7 @@ test('the Board: the one filter row filters Held by text, label and priority; a 
 // row could clip above every card while it claimed "1 of N".
 test('the Board: the cards of a closed Held group are not counted as its rows', () => {
   const many = Array.from({ length: 30 }, (_, i) => ({ repo: 'sample', issue: 500 + i, title: `Dormant ${i}`, url: null, priority: 'P3', labels: ['dormant'], reasons: [{ kind: 'label', label: 'dormant' }] }));
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, withOpen({ held: OPEN.held.concat(many) }));
   const group = column(w, 'held').querySelector('.board-group[data-group="label:dormant"]');
   assert.equal(group.open, false);
@@ -334,7 +342,7 @@ const queueOfBoard = (k) => {
 const colCount = (w, k) => column(w, k).querySelector('.board-head .panel-count').textContent;
 
 test('the Board: a column of 30 shows 30; one of 279 shows 100, then 200, then all, with its count 279 throughout', () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, queueOfBoard(30));
   assert.equal(inCol(w, 'queue').length, 30);
   assert.deepEqual(moreText(column(w, 'queue')), [], 'no control under 100');
@@ -361,7 +369,7 @@ test('the Board: a column of 30 shows 30; one of 279 shows 100, then 200, then a
 
 test('the Board: the Held filter searches every held issue, not only the 100 shown', () => {
   const many = Array.from({ length: 275 }, (_, i) => ({ repo: 'example', issue: 1000 + i, title: `Dormant ${i}`, url: null, priority: 'P3', labels: ['dormant'], reasons: [{ kind: 'label', label: 'dormant' }] }));
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, withOpen({ held: OPEN.held.concat(many) }));
   const total = colCount(w, 'held');
   assert.ok(Number(total) > 275, `every held issue is counted: ${total}`);
@@ -378,11 +386,12 @@ test('the Board: a page shown while a change is out has its controls off', async
   const many = Array.from({ length: 275 }, (_, i) => ({ repo: 'example', issue: 1000 + i, title: `Dormant ${i}`, url: null, priority: 'P3', labels: ['dormant'], reasons: [{ kind: 'label', label: 'dormant' }] }));
   const d = withOpen({ held: OPEN.held.concat(many) });
   d.panels.board.data.queue = queueOfBoard(279).panels.board.data.queue;
-  const w = boot();
+  const w = queue();
   deliver(w, d);
   w.reply = { ok: true, status: 200, text: () => new Promise(() => {}) };
   act(loopP(w), 'pause').click();
   await settle();
+  shown(w, 'board');
   for (const k of ['queue', 'held']) {
     act(column(w, k), 'list-more').click();
     const on = Array.from(column(w, k).querySelectorAll('.bcard button')).filter((b) => !b.disabled);
@@ -394,7 +403,7 @@ test('the Board: a page shown while a change is out has its controls off', async
 // update built after the answer but still carrying the record read before it took the pin back: Held and queued
 // issues showed the old order, and the next move sent an order without #22.
 test('the Board: a live update that still carries the record read before a pin keeps the pin', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   deliver(w, full());
   w.reply = record({ order: [22] });
   dragTo(w, bcard(w, 22), bcard(w, 20));
@@ -422,7 +431,7 @@ test('the Board: a live update that still carries the record read before a pin k
 // Bug it catches: each live update gives the Board part a new readAt; drawn again for it, Held and queued issues
 // replaced its filters, and a select the user had open closed, for the same content.
 test('the Board: a part that differs only in readAt draws nothing while no answer waits', () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   const d = full(); d.panels.board.data.readAt = iso(T0 - 25000);
   deliver(w, d);
   const sel = board(w).querySelector('.board-viewbar select');
