@@ -406,8 +406,10 @@ test('the pane draws ON THE BELT with each card\'s step spinner and bar, above B
 type PaneNode = { type?: string; props?: Record<string, unknown>; children?: unknown[] }
 type PaneBox = PaneNode & { key: string | undefined; text: string }
 const kids = (n: PaneNode) => (n.children ?? []).filter((c): c is PaneNode => typeof c === 'object' && c !== null)
-// A node's type, key and flexDirection, and its children's down to <depth> more levels, overflowY left out.
-const shape = (n: PaneNode, depth: number): unknown => [n.type, n.props?.key, n.props?.flexDirection, depth ? kids(n).map(c => shape(c, depth - 1)) : null]
+// A node's type, key and flexDirection, and all its children's down to each run, overflowY left out. A Text and a
+// Progress are both a 'run' with its own parts left out: a run with Progress props is a Progress on the terminal and
+// a Text holding its mark on Desktop. A Box sits in no Text, so every Box of the tree is compared.
+const shape = (n: PaneNode): unknown => n.type === 'Text' || n.type === 'Progress' ? ['run', n.props?.key] : [n.type, n.props?.key, n.props?.flexDirection, kids(n).map(shape)]
 const loadFull = async ($: any, on: On) => {
   world(on, 'main', answer(FULL))
   await start($, 'main')
@@ -441,15 +443,16 @@ test('on the terminal the part under the tab row is one Box with overflowY="scro
 })
 
 // Bug it catches: the Desktop Code tab got overflowY, which is terminal only (Desktop scrolls the whole pane), or a
-// tree other than the terminal's (a Box more or less, or the body Box in another place).
+// tree other than the terminal's (a Box more or less at any depth, such as an empty Box in a Board row, the body Box
+// in another place, or a root that is a row and lays the head, the tabs and the body side by side).
 test('on Desktop the pane draws the same tree with no overflowY', async ($, on) => {
   await loadFull($, on)
   const desk = await paneBoxes($, 'desktop')
   const term = await paneBoxes($, 'terminal')
   expect(desk.scrolls.map(b => b.key), 'the Boxes with overflowY on Desktop').toEqual([])
-  // The outer column's children and theirs (the head rows' runs, the tabs, the body's rows): a row's own parts (a
-  // Progress is drawn in each surface's own way) are not compared.
-  expect(kids(desk.root).map(c => shape(c, 1)), 'the Desktop tree against the terminal tree').toEqual(kids(term.root).map(c => shape(c, 1)))
+  expect([desk.root.type, desk.root.props?.flexDirection], 'the Desktop pane root').toEqual(['Box', 'column'])
+  // The whole tree, from the outer column to each run of each row: a Box more or less at any depth is a difference.
+  expect(shape(desk.root), 'the Desktop tree against the terminal tree').toEqual(shape(term.root))
   expect(desk.body?.text, 'the body Box holds the Board tab').toMatch(/ON THE BELT[^]*BUILD MATRIX[^]*LANDED TODAY/)
 })
 
