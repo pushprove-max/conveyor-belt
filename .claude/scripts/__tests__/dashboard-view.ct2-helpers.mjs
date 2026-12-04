@@ -35,6 +35,8 @@ export function live(o, data) {
   return w;
 }
 export const $ = (w, sel) => w.document.querySelector(sel);
+// The drawer in the overlay slot (parts/ct-overlays.js), such as Self-heals' Batch Composer.
+export const drawer = (w) => $(w, '#overlay-bg > .sh-drawer');
 // An element's text on one line: each run of white space one space, none at either end.
 export const flat = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 // A key pressed on target (the page's body when none), with Ctrl, Shift or Meta when mods name them.

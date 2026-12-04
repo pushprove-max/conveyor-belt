@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Health panel's Performance tab (parts/health-perf.js): GET perf?range=<range> drawn as six tiles with
-// sparklines, read again every 2.5 s on Live (5m) only while the tab is open, the panel in view, the page visible and
-// Pause off. Shared setup: dashboard-view.helpers.mjs (its timers run only when a case says so: later, tick).
+// Telemetry's Performance view on Control Tower v2 (v2.html) in jsdom (parts/health-perf.js): GET perf?range=<range>
+// drawn as six tiles with sparklines, read again every 2.5 s on Live (5m) only while the view is open, the page
+// visible and Pause off; the wall-clock bar, the charts under a lens, the top consumers and the callouts. The view
+// ribbon is the tab bar (dashboard-view.ct2-telemetry.test.mjs). Shared setup: dashboard-view.helpers.mjs (its timers
+// run only when a case says so: later, tick) and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, full, settle, cases, later, seen, tick, css, cssRule } from './dashboard-view.helpers.mjs';
+import { panel, deliver, full, settle, cases, later, seen, tick, css, cssRule } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const EVERY = 2500; // health-perf.js EVERY: the wait between two Live reads
@@ -16,15 +19,18 @@ const PERF = (range, more = {}) => ({ target: 'host', localAvailable: false, hos
   pipeline: { activeCards: 2, cardCap: 4, testSlots: { active: 1, max: 3 }, slotWaitSec: 4, hookMs: 35.5 },
   trend: { stepSec: 60, points: [point(60, 10, 11, 2), point(120, 20, 12, 5), point(180, 15, 12.5, 4)], tuning: [] }, series: { stepSec: 60, points: [] }, ...more });
 const reply = (body) => ({ ok: true, status: 200, json: () => Promise.resolve(body) });
+// The page at Telemetry's Health Status view, with the server's answers to GET perf by address.
 function page(replies) {
-  const w = boot({ list: ['health'] });
+  const w = v2({ query: '?tab=overview&view=health' });
   w.perfReplies = replies;
   deliver(w, full());
   return w;
 }
 const el = (w) => panel(w, 'health');
+// The view ribbon's buttons (the tab bar of index.html's Health panel): Health Status, Performance, Machine Tuning.
+const VIEW = { Status: 'health', Performance: 'perf', 'Machine tuning': 'tuning' };
 const tabs = (w, label) => Array.from(el(w).querySelectorAll(`.metrics-tabs[aria-label="${label}"] .metrics-tab`));
-const tab = (w, label, said) => tabs(w, label).find((b) => b.textContent === said);
+const tab = (w, label, said) => (label === 'Health' ? $(w, `#sub-${VIEW[said]}`) : tabs(w, label).find((b) => b.textContent === said));
 const asks = (w) => w.perfAsks || [];
 const pause = (w) => el(w).querySelector('.perf-head .perf-pause');
 const waits = (w, ms) => w.timeouts.filter((t) => t.ms === ms).length;
@@ -38,14 +44,13 @@ const due = async (w) => { later(w); await settled(); };
 const tile = (w, key) => el(w).querySelector(`.perf-tile[data-tile="${key}"]`);
 const lines = (t) => Array.from(t.querySelectorAll('.tile-sub')).map((x) => x.textContent);
 
-// Bugs: Health had no Performance tab, or put it out of order; the tab drew no range or Pause; a tile left out a
-// reading, drew no sparkline, or showed a reading the reply does not have as a number.
-test('Health Performance: Status | Performance | Machine tuning; ranges, Pause, and six tiles with sparklines', async () => {
+// Bugs: the view drew no range or Pause; a tile left out a reading, drew no sparkline, or showed a reading the reply
+// does not have as a number.
+test('v2 Performance: ranges, Pause, and six tiles with sparklines', async () => {
   const w = page({ 'perf?range=5m': reply(PERF('5m', { tmpfsGB: undefined, disk: { readMBps: 3 } })) });
-  assert.deepEqual(tabs(w, 'Health').map((b) => b.textContent), ['Status', 'Performance', 'Machine tuning']);
-  assert.deepEqual(asks(w), [], 'nothing is read before the owner opens the tab');
+  assert.deepEqual(asks(w), [], 'nothing is read before the owner opens the view');
   await click(tab(w, 'Health', 'Performance'));
-  assert.deepEqual(asks(w), ['perf?range=5m'], 'opening the tab reads Live (5m) once');
+  assert.deepEqual(asks(w), ['perf?range=5m'], 'opening the view reads Live (5m) once');
   assert.deepEqual(tabs(w, 'Time range').map((b) => [b.textContent, b.getAttribute('aria-selected')]),
     [['Live (5m)', 'true'], ['1 hour', 'false'], ['24 hours', 'false'], ['7 days', 'false']]);
   assert.equal(pause(w).textContent, 'Pause');
@@ -74,7 +79,7 @@ test('Health Performance: Status | Performance | Machine tuning; ranges, Pause, 
 
 // Bug: on 1 hour, 24 hours and 7 days, which are read once, the AI Provider Speed, Cache & Context and Hooks & Test
 // Slots sparklines drew only the one reading got, so their SVGs stayed blank; they draw the reply's series.
-test('Health Performance: on 1 hour, 24 hours and 7 days the AI, cache and hook sparklines draw the series, read once', async () => {
+test('v2 Performance: on 1 hour, 24 hours and 7 days the AI, cache and hook sparklines draw the series, read once', async () => {
   const sp = (t, tok, hit, ms) => ({ t, ai: { claude: { sessions: 1, outputTokPerSec: tok, cacheHitPct: hit } }, pipeline: { hookMs: ms } });
   const series = { stepSec: 60, points: [sp(60, 40, 80, 20), sp(120, 50, 85, 30), sp(180, 45, 90, 25)] };
   const w = page(Object.fromEntries(['5m', '1h', '24h', '7d'].map((r) => [`perf?range=${r}`, reply(PERF(r, { series }))])));
@@ -93,7 +98,7 @@ test('Health Performance: on 1 hour, 24 hours and 7 days the AI, cache and hook 
 // Bug: the series sends a step for any reading, so with AI and cache readings in steps 1 and 3 and hook timings in
 // steps 2 and 4, each sparkline got two numbers with a gap between them, lifted the pen at the gap and drew two moves
 // and no line. A step with no reading of a tile's metric is left out of that tile's sparkline.
-test('Health Performance: on 1 hour, sparklines whose readings fall in alternating steps still draw a line', async () => {
+test('v2 Performance: on 1 hour, sparklines whose readings fall in alternating steps still draw a line', async () => {
   const ai = (t, tok, hit) => ({ t, ai: { claude: { sessions: 1, outputTokPerSec: tok, cacheHitPct: hit } }, pipeline: {} });
   const hook = (t, ms) => ({ t, ai: {}, pipeline: { hookMs: ms } });
   const series = { stepSec: 60, points: [ai(60, 40, 80), hook(120, 20), ai(180, 45, 90), hook(240, 30)] };
@@ -107,10 +112,10 @@ test('Health Performance: on 1 hour, sparklines whose readings fall in alternati
   }
 });
 
-// Bugs: Live read on after the owner left the tab, paused, or hid the page (a read already waiting ran all the same),
+// Bugs: Live read on after the owner left the view, paused, or hid the page (a read already waiting ran all the same),
 // or did not start again when they came back; Live waited 2.5 s after each reply, so with the 1 s host sample the
 // reads were 3.5 s apart.
-test('Health Performance: Live reads every 2.5 s only while the tab is open, the page visible and Pause off', async () => {
+test('v2 Performance: Live reads every 2.5 s only while the view is open, the page visible and Pause off', async () => {
   const w = page({});
   w.perfReplies['perf?range=5m'] = slow(w, PERF('5m'));
   await click(tab(w, 'Health', 'Performance'));
@@ -126,10 +131,10 @@ test('Health Performance: Live reads every 2.5 s only while the tab is open, the
   assert.equal(asks(w).length, 3, 'Resume reads again');
   await click(tab(w, 'Health', 'Status'));
   await due(w);
-  assert.equal(asks(w).length, 3, 'leaving the tab stops the read that waited');
+  assert.equal(asks(w).length, 3, 'leaving the view stops the read that waited');
   await click(tab(w, 'Health', 'Performance'));
   await due(w);
-  assert.equal(asks(w).length, 4, 'opening the tab again reads again');
+  assert.equal(asks(w).length, 4, 'opening the view again reads again');
   seen(w, false);
   await due(w);
   assert.equal(asks(w).length, 4, 'a hidden page stops the read that waited');
@@ -141,7 +146,7 @@ test('Health Performance: Live reads every 2.5 s only while the tab is open, the
 // Bugs: a Live reply that came back after the owner picked 1 hour was drawn as the 1 hour reading; 1 hour was read
 // again after a good reading; the AI tiles took their figure from a CLI that ran fewer sessions, or left out the other
 // CLI's line.
-test('Health Performance: a reply for a range no longer picked is dropped; the AI tiles lead with the CLI of the most sessions', async () => {
+test('v2 Performance: a reply for a range no longer picked is dropped; the AI tiles lead with the CLI of the most sessions', async () => {
   const codex = { sessions: 5, ttftSec: 2, outputTokPerSec: 80, retries: { 429: 0, 529: 1 }, cacheHitPct: 60, peakContextTokens: 90000, autoCompactions: 0 };
   const w = page({ 'perf?range=5m': reply(PERF('5m')), 'perf?range=1h': reply(PERF('1h', { cpu: { user: 70, sys: 5, iowait: 0 }, ai: { ...PERF('1h').ai, codex } })) });
   tab(w, 'Health', 'Performance').click(); // the Live read is still out
@@ -157,7 +162,7 @@ test('Health Performance: a reply for a range no longer picked is dropped; the A
 
 // Bugs: picking Live (5m) again while paused read it all the same; Live picked while another range's read was out was
 // read when that reply came back, after the page was hidden.
-test('Health Performance: Live picked while paused waits for Resume; a hidden page reads no Live picked before', async () => {
+test('v2 Performance: Live picked while paused waits for Resume; a hidden page reads no Live picked before', async () => {
   const w = page({ 'perf?range=5m': reply(PERF('5m')), 'perf?range=1h': reply(PERF('1h')) });
   await click(tab(w, 'Health', 'Performance'));
   await click(pause(w));
@@ -179,8 +184,8 @@ test('Health Performance: Live picked while paused waits for Resume; a hidden pa
 });
 
 // Bugs: a range other than Live was read again and again; a reply of another range or shape was drawn as a reading;
-// Live read on while the panel was off the page (another Board tab), or did not start again when it came back.
-test('Health Performance: another range is read once; a reply that is no reading is said; the Board tab in view gates Live', async () => {
+// Live read on while the panel was off the page (another place of the rail), or did not start again when it came back.
+test('v2 Performance: another range is read once; a reply that is no reading is said; the place in view gates Live', async () => {
   const w = page({ 'perf?range=5m': reply(PERF('5m')), 'perf?range=1h': reply(PERF('5m')) });
   await click(tab(w, 'Health', 'Performance'));
   await click(tab(w, 'Time range', '1 hour'));
@@ -192,24 +197,15 @@ test('Health Performance: another range is read once; a reply that is no reading
   assert.equal(asks(w).length, 2, '1 hour is not read again');
   await click(tab(w, 'Time range', 'Live (5m)'));
   assert.equal(asks(w).length, 3);
-  w.document.getElementById('tab-tests').click();
+  $(w, '#nav-live').click();
   await due(w);
   assert.equal(asks(w).length, 3, 'a panel off the page does not read');
-  w.document.getElementById('tab-overview').click();
+  $(w, '#nav-telemetry').click();
   await settled();
   tick(w, 1000); // the panel's tick: Live starts again when the panel is back in view
   await due(w);
   assert.equal(asks(w).length, 4, 'the panel back in view reads again');
-  // Bug: collapsed with motion on, the body stays shown while it fades, so the Live read already waiting ran.
-  el(w).querySelector('.tool.collapse').click();
-  assert.equal(el(w).dataset.collapsed, 'true');
-  await due(w);
-  assert.equal(asks(w).length, 4, 'a Live read that waits does nothing once the panel is collapsed');
-  el(w).querySelector('.tool.collapse').click();
-  await settled();
-  tick(w, 1000);
-  await due(w);
-  assert.equal(asks(w).length, 5, 'the panel opened again reads Live again');});
+});
 
 const texts = (w, sel) => Array.from(el(w).querySelectorAll(sel)).map((x) => x.textContent);
 const charts = (w) => Array.from(el(w).querySelectorAll('.perf-chart')).map((f) => f.dataset.chart);
@@ -222,7 +218,7 @@ const hovers = (f) => Array.from(f.querySelectorAll('circle.perf-pt > title')).m
 // long command ran on with no cut; the table showed — for RAM, disk I/O and context though the reading gives them
 // (busy_work --json: ramMB, ioMBps, a card's context), or a number for one it does not give; Live points read seconds
 // apart had the same hover time.
-test('Health Performance: the wall-clock bar, eight charts under a lens with hover texts and tuning marks, and the top consumers', async () => {
+test('v2 Performance: the wall-clock bar, eight charts under a lens with hover texts and tuning marks, and the top consumers', async () => {
   const top = { groups: [{ card: 'c1', issue: 12, project: 'demo', step: 'build', cpu: 150.5, ramMB: 812.4, ioMBps: 3.25, context: { tokens: 120500, cacheHitPct: 91.5 }, processes: [] },
     { card: 'c2', project: 'demo', step: 'test', closed: true, cpu: 5, ramMB: null, ioMBps: null, context: null }],
     other: [{ pid: 42, cpu: 20, ramMB: 64, ioMBps: 0, command: 'x'.repeat(250) }, { pid: 43, cpu: 1, command: 'sleep 9' }] };
@@ -262,9 +258,9 @@ test('Health Performance: the wall-clock bar, eight charts under a lens with hov
 });
 
 // Bugs: on a range read once (1 hour), the AI and pipeline charts and tile sparklines had one reading only, as they
-// drew the readings the tab got, not the reading's series (perf_series: one point for each step); a tuning change in
+// drew the readings the view got, not the reading's series (perf_series: one point for each step); a tuning change in
 // the newest step was not marked, as the step's point is at its start; a reply with no series was drawn.
-test('Health Performance: on a range read once, the AI and pipeline charts draw the series, with the newest step\'s tuning mark', async () => {
+test('v2 Performance: on a range read once, the AI and pipeline charts draw the series, with the newest step\'s tuning mark', async () => {
   const ai = (tok) => ({ claude: { sessions: 1, outputTokPerSec: tok, ttftSec: 1, cacheHitPct: 80 } });
   const series = { stepSec: 60, points: [{ t: 60, ai: ai(40), pipeline: { hookMs: 20 } }, { t: 120, ai: {}, pipeline: { hookMs: 30, slotWaitSec: 2 } },
     { t: 180, ai: ai(50), pipeline: {} }, { t: 'x', ai: ai(99), pipeline: {} }, { t: 240, pipeline: {} }] };
@@ -285,8 +281,8 @@ test('Health Performance: on a range read once, the AI and pipeline charts draw 
   assert.match(el(w).querySelector('.perf .work-state').textContent, /not a performance reading/, 'a reply with no series is no reading');
 });
 
-// Bugs: a reading with no card time, no process list or no samples drew an empty bar, table or chart, or broke the tab.
-test('Health Performance: a reading with no card time, no processes and no samples says so', async () => {
+// Bugs: a reading with no card time, no process list or no samples drew an empty bar, table or chart, or broke the view.
+test('v2 Performance: a reading with no card time, no processes and no samples says so', async () => {
   // No samples: no trend point, and a Live reading with no CPU, memory or disk figure (a reading that has them draws
   // them: the Live charts case below).
   const w = page({ 'perf?range=5m': reply(PERF('5m', { trend: { stepSec: 60, points: [], tuning: [] }, cpu: undefined, ramGB: undefined, disk: undefined })) });
@@ -305,7 +301,7 @@ test('Health Performance: a reading with no card time, no processes and no sampl
 
 // Bug (#2627): on Live the CPU, Memory used and Disk I/O charts drew the ring's trend alone, so with no sample in it yet
 // they said No readings yet under tiles that showed the Live CPU, memory and disk figures.
-test('Health Performance: Live draws the CPU, Memory used and Disk I/O charts from its readings when the trend has none', async () => {
+test('v2 Performance: Live draws the CPU, Memory used and Disk I/O charts from its readings when the trend has none', async () => {
   const live = (time, user, used, readMBps) => reply(PERF('5m', { time, cpu: { user, sys: 5 }, ramGB: { used, total: 32 }, disk: { readMBps, writeMBps: 1 }, trend: { stepSec: 60, points: [], tuning: [] } }));
   const w = page({ 'perf?range=5m': live('2026-12-02T06:00:00Z', 10, 12, 2) });
   await click(tab(w, 'Health', 'Performance'));
@@ -315,7 +311,7 @@ test('Health Performance: Live draws the CPU, Memory used and Disk I/O charts fr
     assert.equal(chart(w, key).querySelector('.unknown'), null, `the ${key} chart says no No readings yet with two Live readings`);
     assert.deepEqual(hovers(chart(w, key)).map((t) => t.replace(/^.*: /, '')), vals, `the ${key} chart draws each Live reading`);
   }
-  // Bug (#2627 review): a reading got more than Live's 5 minutes before the one drawn (the tab left and opened again
+  // Bug (#2627 review): a reading got more than Live's 5 minutes before the one drawn (the view left and opened again
   // later) stayed on the machine charts and sparklines, so they spanned more than Live. 06:05:02 drops 06:00:00.
   w.perfReplies['perf?range=5m'] = live('2026-12-02T06:05:02Z', 30, 14, 6);
   await due(w);
@@ -327,7 +323,7 @@ test('Health Performance: Live draws the CPU, Memory used and Disk I/O charts fr
 
 // Bug (#2627): a range picked while Live's read was in flight left that read running; it held up the new range's
 // read until it came back (the server took seconds a read). The read left is cancelled, and its late reply not drawn.
-test('Health Performance: a range picked cancels the read in flight and reads the new range at once', async () => {
+test('v2 Performance: a range picked cancels the read in flight and reads the new range at once', async () => {
   const w = page({ 'perf?range=1h': reply(PERF('1h', { cpu: { user: 50, sys: 1 } })) });
   const plain = w.fetch, held = [];
   // The Live read never answers on its own: it ends only when its signal is aborted.
@@ -347,7 +343,7 @@ test('Health Performance: a range picked cancels the read in flight and reads th
 
 // Bugs: the machine switcher showed with no build machine named, or did not change the machine read: Live and another
 // range still read the build machine, or a build machine's reply that came back late was drawn as this machine's.
-test('Health Performance: the machine switcher shows only when localAvailable is true and changes the machine read', async () => {
+test('v2 Performance: the machine switcher shows only when localAvailable is true and changes the machine read', async () => {
   const w = page({ 'perf?range=5m': reply(PERF('5m')) });
   await click(tab(w, 'Health', 'Performance'));
   assert.deepEqual(tabs(w, 'Machine'), [], 'no switcher when the host file names no build machine');
@@ -377,13 +373,13 @@ test('Health Performance: the machine switcher shows only when localAvailable is
   w.perfReplies['perf?range=1h&target=local'] = reply(PERF('1h', { target: 'local', localAvailable: false }));
   w.perfReplies['perf?range=1h'] = reply(PERF('1h'));
   await click(tab(w, 'Machine', 'This machine'));
-  assert.deepEqual(asks(w).slice(-2), ['perf?range=1h&target=local', 'perf?range=1h'], 'a reading with localAvailable false takes the tab back to the build machine');
+  assert.deepEqual(asks(w).slice(-2), ['perf?range=1h&target=local', 'perf?range=1h'], 'a reading with localAvailable false takes the view back to the build machine');
   assert.deepEqual(tabs(w, 'Machine'), [], 'and the switcher goes');
 });
 
 // Bug: with a build machine named and SSH down, the first read failed with no localAvailable, so the switcher stayed
 // hidden and This machine, whose read needs no SSH, could not be picked.
-test('Health Performance: a failed first read of the build machine still offers This machine', async () => {
+test('v2 Performance: a failed first read of the build machine still offers This machine', async () => {
   const down = { ok: false, status: 502, text: () => Promise.resolve('dashboard: devbox gave no perf reading: ssh: connect to host devbox port 22: Connection refused') };
   const w = page({ 'perf?range=5m': down, 'perf?range=5m&target=local': reply(PERF('5m', { target: 'local', localAvailable: true, host: 'this machine', cpu: { user: 1, sys: 1, iowait: 0 } })) });
   await click(tab(w, 'Health', 'Performance'));
@@ -401,7 +397,7 @@ const said = (b) => Array.from(b.querySelectorAll('.why-line')).map((x) => x.tex
 // Bugs: an AI provider's 429/529 retries or slow first token were not told apart from the machine's own bottlenecks,
 // or had a Machine tuning button that cannot help them; a callout was drawn for a reading with no anomaly, or for odd
 // fields (no retries, a memory total of 0, a figure given as a string).
-test('Health Performance: an AI provider callout says the machine is not the cause and has no Machine tuning button', async () => {
+test('v2 Performance: an AI provider callout says the machine is not the cause and has no Machine tuning button', async () => {
   const codex = { sessions: 1, ttftSec: 12, outputTokPerSec: 9, retries: { 429: 0, 529: 3 } };
   const odd = { cpu: { user: '95', sys: 1, iowait: null }, ramGB: { used: 30, total: 0 }, disk: {}, ai: { claude: { sessions: 1, ttftSec: 1, retries: null } },
     pipeline: { ...PERF('1h').pipeline, hookMs: '900' } };
@@ -420,7 +416,7 @@ test('Health Performance: an AI provider callout says the machine is not the cau
 
 // Bugs it catches: a reading with no bottleneck had no Open Machine tuning, which the mockup keeps in a healthy
 // callout; a /tmp (tmpfs) 40% full or more was no bottleneck when the other readings were normal.
-test('Health Performance: a healthy reading keeps Open Machine tuning, and a /tmp 40% full is a bottleneck', async () => {
+test('v2 Performance: a healthy reading keeps Open Machine tuning, and a /tmp 40% full is a bottleneck', async () => {
   const calm = { ai: { claude: { sessions: 1, ttftSec: 1, retries: { 429: 0, 529: 0 } } } };
   const w = page({ 'perf?range=5m': reply(PERF('5m', calm)), 'perf?range=1h': reply(PERF('1h', { ...calm, tmpfsGB: { used: 6.4, total: 16 } })) });
   await click(tab(w, 'Health', 'Performance'));
@@ -433,12 +429,14 @@ test('Health Performance: a healthy reading keeps Open Machine tuning, and a /tm
   assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['host']);
   assert.deepEqual(said(callouts(w)[0]), ['/tmp is 40% full (6.4 / 16 GB).']);
   await click(callouts(w)[0].querySelector('button'));
-  assert.equal(tab(w, 'Health', 'Machine tuning').getAttribute('aria-selected'), 'true', 'the button opens Machine tuning');
+  assert.equal(new URL(w.location.href).searchParams.get('view'), 'tuning', 'the button opens Machine tuning');
+  assert.equal(tab(w, 'Health', 'Machine tuning').getAttribute('aria-selected'), 'true', 'the ribbon marks Machine tuning selected');
+  assert.ok(el(w).querySelector('.tuning'), 'Machine tuning shows its view');
 });
 
 // Bug it catches: with no bottleneck, the callout said CPU, memory, /tmp, disk and hook times were all under their
 // limits, also when the reading had none of one (macOS reads no /tmp) or had no host reading at all.
-test('Health Performance: a healthy callout names a missing reading as not read, not as under its limit', async () => {
+test('v2 Performance: a healthy callout names a missing reading as not read, not as under its limit', async () => {
   const calm = { ai: { claude: { sessions: 1, ttftSec: 1, retries: { 429: 0, 529: 0 } } } };
   const none = { ...calm, cpu: {}, ramGB: null, tmpfsGB: undefined, disk: {}, pipeline: { ...PERF('1h').pipeline, hookMs: null } };
   const w = page({ 'perf?range=5m': reply(PERF('5m', { ...calm, tmpfsGB: undefined })), 'perf?range=1h': reply(PERF('1h', none)) });
@@ -452,9 +450,9 @@ test('Health Performance: a healthy callout names a missing reading as not read,
   assert.ok(callouts(w)[0].querySelector('button'), 'Open Machine tuning stays');
 });
 
-// Bugs: a local bottleneck had no way to the Machine tuning tab; its button opened Machine tuning on the other machine
-// than the one the callout read, or left Live reading the Performance tab.
-test('Health Performance: a local bottleneck callout opens Machine tuning on the machine read', async () => {
+// Bugs: a local bottleneck had no way to Machine tuning; its button opened Machine tuning on the other machine than
+// the one the callout read, or left Live reading the Performance view.
+test('v2 Performance: a local bottleneck callout opens Machine tuning on the machine read', async () => {
   const slow = { target: 'local', localAvailable: true, cpu: { user: 85, sys: 6, iowait: 25 }, ramGB: { used: 30, total: 32 }, disk: { readMBps: 1, writeMBps: 1, freePct: 5 },
     ai: { claude: { sessions: 1, ttftSec: 1, retries: { 429: 0, 529: 0 } } }, pipeline: { ...PERF('5m').pipeline, hookMs: 800 } };
   const w = page({ 'perf?range=5m': reply(PERF('5m', { ...slow, target: 'host' })), 'perf?range=5m&target=local': reply(PERF('5m', slow)) });
@@ -471,9 +469,10 @@ test('Health Performance: a local bottleneck callout opens Machine tuning on the
   assert.equal(go.textContent, 'Open Machine tuning');
   const n = asks(w).length;
   await click(go);
-  assert.equal(tab(w, 'Health', 'Machine tuning').getAttribute('aria-selected'), 'true', 'the button opens the Machine tuning tab');
+  assert.equal(new URL(w.location.href).searchParams.get('view'), 'tuning', 'the button opens Machine tuning');
+  assert.equal(tab(w, 'Health', 'Machine tuning').getAttribute('aria-selected'), 'true', 'the ribbon marks Machine tuning selected');
   // Bug: the redraw removed the focused button and the keyboard focus fell to the page body.
-  assert.equal(w.document.activeElement, tab(w, 'Health', 'Machine tuning'), 'the Machine tuning tab has the focus after the callout opens it');
+  assert.equal(w.document.activeElement, tab(w, 'Health', 'Machine tuning'), 'Machine tuning has the focus after the callout opens it');
   assert.deepEqual(w.tuningAsks, ['tuning?target=local'], 'Machine tuning reads the machine the callout read');
   await due(w);
   assert.equal(asks(w).length, n, 'Live stops when Machine tuning opens');
@@ -481,7 +480,7 @@ test('Health Performance: a local bottleneck callout opens Machine tuning on the
 
 // Bug: a reading with both an AI provider retry and a full disk showed one callout only (the host check made an
 // else-if of the AI provider one), so a disk warning was hidden while the AI provider retried.
-test('Health Performance: one reading with an AI provider retry and a full disk shows both callouts', async () => {
+test('v2 Performance: one reading with an AI provider retry and a full disk shows both callouts', async () => {
   const both = { disk: { readMBps: 1, writeMBps: 1, freePct: 5 }, ai: { claude: { sessions: 1, ttftSec: 1, retries: { 429: 2, 529: 0 } } } };
   const w = page({ 'perf?range=5m': reply(PERF('5m', both)) });
   await click(tab(w, 'Health', 'Performance'));
@@ -492,7 +491,7 @@ test('Health Performance: one reading with an AI provider retry and a full disk 
 // jsdom draws no layout or theme, so only the stylesheet can show that the new parts take each colour from the theme:
 // each colour that draws them (a line's stroke, a point's fill, a segment's background) is in their rule, and is a
 // theme variable that the light and the dark theme both set. Bug: a rule that lost its stroke or fill drew nothing.
-test('Health Performance: the bar, charts, marks and table take their colours from variables both themes set', () => {
+test('v2 Performance: the bar, charts, marks and table take their colours from variables both themes set', () => {
   const block = (sel) => css.slice(css.indexOf(`${sel} {`)).split('}')[0];
   const light = block(':root'), dark = block(':root[data-theme="dark"]');
   const need = { '.perf-chart': ['--perf'], '.perf-chart[data-lens="ai"]': ['--perf'], '.perf-chart[data-lens="pipe"]': ['--perf'],

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Self-heals page's tiles as filters (issue 1691): a click on Seen again or Leave in 7 days shows the entries the
-// tile counts, pressed and named above the rows, with a clear control; a click on Moved up to harm shows its entries in
-// the rows the same way (issue 2616). Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Self-heals page (v2.html) in jsdom, its tiles as filters (issue 1691): a click on Seen again or
+// Leave in 7 days shows the entries the tile counts, pressed and named above the rows, with a clear control; a click on
+// Moved up to harm shows its entries in the rows the same way (issue 2616). The page's other parts are
+// dashboard-view.ct2-heals.test.mjs's, its Batch Composer dashboard-view.ct2-heals-2.test.mjs's. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, next, full, P, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, panel, deliver, next, full, P, cases } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const REPO = 'https://github.com/example/sample-project';
@@ -39,16 +42,18 @@ const harmTitles = (w) => rowItems(w).map((li) => (li.classList.contains('sh-har
 const tile = (w, k) => q(w, `.sh-tile[data-tile="${k}"]`);
 const pressed = (w) => qa(w, '.sh-tile[aria-pressed="true"]').map((t) => t.dataset.tile);
 const filterSaid = (w) => { const f = q(w, '.sh-filter'); return f.hidden ? null : f.textContent; };
-function open() {
-  const w = boot({ tab: 'selfheals' });
-  deliver(w, data());
+// The page on Self-heals with the list above, after edit(d) changes it.
+function open(edit = () => {}) {
+  const w = v2({ tab: 'selfheals' }), d = data();
+  edit(d.panels.declined.data.heals[0]);
+  deliver(w, d);
   return w;
 }
 
 // Bugs: the tiles were numbers only, so nothing showed which entries a tile counts; a filter that read another test
 // than the count would show entries the tile does not count (s3's old sighting, s4 with no sighting date); a redraw
 // dropped the pressed tile; the tile filter replaced the kind chip or the search instead of working with them.
-test('Self-heals tiles: Seen again shows the entries it counts, pressed and named, with the kind chip, the search and a redraw', () => {
+test('v2 Self-heals tiles: Seen again shows the entries it counts, pressed and named, with the kind chip, the search and a redraw', () => {
   const w = open();
   assert.deepEqual(rowIds(w), ALL);
   assert.deepEqual(qa(w, 'button.sh-tile').map((t) => t.dataset.tile), ['seen', 'leaving', 'harm', 'unchanged'], 'the four tiles are buttons (Fixed, file unchanged: #2741); On the list and Ready to batch are not');
@@ -91,7 +96,7 @@ test('Self-heals tiles: Seen again shows the entries it counts, pressed and name
 // Bugs: the leave tile counted the entries with 7 days or less left, but nothing showed them; an entry with no days
 // left (n1, no date) would get through a filter that read "not more than 7" from a missing number; the filter had no way out;
 // the clear control, removed with the filter line, took the keyboard focus with it.
-test('Self-heals tiles: Leave in 7 days shows the entries it counts, and its clear control shows all again', () => {
+test('v2 Self-heals tiles: Leave in 7 days shows the entries it counts, and its clear control shows all again', () => {
   const w = open();
   tile(w, 'leaving').click();
   q(w, '.sh-filter-clear').focus();
@@ -110,11 +115,8 @@ test('Self-heals tiles: Leave in 7 days shows the entries it counts, and its cle
 
 // Bug: with only dropped entries left, a zero-count tile said "No entry is on the list now." and not that no entry
 // matches its filter.
-test('Self-heals tiles: a list tile with no entries on the list says that no entry matches', () => {
-  const w = boot({ tab: 'selfheals' });
-  const d = data();
-  d.panels.declined.data.heals[0].entries = [];
-  deliver(w, d);
+test('v2 Self-heals tiles: a list tile with no entries on the list says that no entry matches', () => {
+  const w = open((l) => { l.entries = []; });
   assert.equal(q(w, '.sh-none').textContent, 'No entry is on the list now.', 'with no tile pressed');
   tile(w, 'seen').click();
   assert.equal(tile(w, 'seen').querySelector('.sh-tile-n').textContent, '0');
@@ -123,13 +125,9 @@ test('Self-heals tiles: a list tile with no entries on the list says that no ent
 
 // Bugs: a zero-count tile left the entries it does not count on the list; the harm tile with no harm move to show
 // showed nothing, with no word that no entry matches.
-test('Self-heals tiles: a zero-count tile hides the entries on the list, and a zero-count harm tile says that no entry matches', () => {
-  const w = boot({ tab: 'selfheals' });
-  const d = data();
+test('v2 Self-heals tiles: a zero-count tile hides the entries on the list, and a zero-count harm tile says that no entry matches', () => {
   // l1 and n1 are not seen again; d2 moved up to harm out of the 30 days and d3 expired, so both tiles count 0.
-  d.panels.declined.data.heals[0].entries = ENTRIES.filter((e) => /l1$|n1$/.test(e.id));
-  d.panels.declined.data.heals[0].dropped = DROPPED.filter((e) => /d2$|d3$/.test(e.id));
-  deliver(w, d);
+  const w = open((l) => { l.entries = ENTRIES.filter((e) => /l1$|n1$/.test(e.id)); l.dropped = DROPPED.filter((e) => /d2$|d3$/.test(e.id)); });
   assert.deepEqual(rowIds(w), ['l1', 'n1']);
   tile(w, 'seen').click();
   assert.equal(tile(w, 'seen').querySelector('.sh-tile-n').textContent, '0');
@@ -144,13 +142,12 @@ test('Self-heals tiles: a zero-count tile hides the entries on the list, and a z
 
 // Bug (issue 2616): a click on Moved up to harm left every list entry in the rows and put its entries only in the
 // Dropped entries at the foot of the page, under every row, so the owner saw no change where the rows are.
-test('Self-heals tiles: Moved up to harm shows its entries in the rows, and the Dropped entries stay closed', () => {
-  const w = boot({ tab: 'selfheals' });
-  const d = data();
-  d.panels.declined.data.heals[0].entries = ENTRIES.filter((e) => /s1$|s2$|l1$/.test(e.id));
-  d.panels.declined.data.heals[0].dropped = [DROPPED[0], entry('h00000000000d5', { time: iso(T0 - 12 * DAY), effect: 'self-heals', why: 'w',
-    finding: '[P2] late.js:1 found in a record', dropped: { time: iso(T0 - 5 * DAY), why: 'harm', filed: 814 } })];
-  deliver(w, d);
+test('v2 Self-heals tiles: Moved up to harm shows its entries in the rows, and the Dropped entries stay closed', () => {
+  const w = open((l) => {
+    l.entries = ENTRIES.filter((e) => /s1$|s2$|l1$/.test(e.id));
+    l.dropped = [DROPPED[0], entry('h00000000000d5', { time: iso(T0 - 12 * DAY), effect: 'self-heals', why: 'w',
+      finding: '[P2] late.js:1 found in a record', dropped: { time: iso(T0 - 5 * DAY), why: 'harm', filed: 814 } })];
+  });
   const LISTED = ['l1', 's2', 's1'];
   assert.deepEqual(rowIds(w), LISTED);
   tile(w, 'harm').click();
@@ -182,14 +179,13 @@ test('Self-heals tiles: Moved up to harm shows its entries in the rows, and the 
 
 // Bug (issue 2619): the harm tile counted and showed every move up to harm of the 30 days, also those whose card had
 // landed or closed (ended on the mark), so finished work looked open: 70 on the tile when 6 were open.
-test('Self-heals tiles: Moved up to harm leaves out a move whose card ended, which stays in the Dropped entries', () => {
-  const w = boot({ tab: 'selfheals' });
-  const d = data();
-  d.panels.declined.data.heals[0].entries = [];
-  d.panels.declined.data.heals[0].dropped = [{ ...DROPPED[0], dropped: { ...DROPPED[0].dropped, ended: false } },
-    entry('h00000000000d5', { time: iso(T0 - 12 * DAY), effect: 'self-heals', why: 'w', finding: '[P2] late.js:1 its card landed',
-      dropped: { time: iso(T0 - 2 * DAY), why: 'harm', filed: 814, ended: true } })];
-  deliver(w, d);
+test('v2 Self-heals tiles: Moved up to harm leaves out a move whose card ended, which stays in the Dropped entries', () => {
+  const w = open((l) => {
+    l.entries = [];
+    l.dropped = [{ ...DROPPED[0], dropped: { ...DROPPED[0].dropped, ended: false } },
+      entry('h00000000000d5', { time: iso(T0 - 12 * DAY), effect: 'self-heals', why: 'w', finding: '[P2] late.js:1 its card landed',
+        dropped: { time: iso(T0 - 2 * DAY), why: 'harm', filed: 814, ended: true } })];
+  });
   assert.equal(tile(w, 'harm').querySelector('.sh-tile-n').textContent, '1', 'the tile counts the open move up alone');
   tile(w, 'harm').click();
   assert.deepEqual(harmTitles(w), ['seen in the logs'], 'a click shows the one open move up, not the one whose card landed');
@@ -201,7 +197,7 @@ test('Self-heals tiles: Moved up to harm leaves out a move whose card ended, whi
 
 // Bug: the harm tile would show the expired entry or the move up to harm of 40 days ago, which it does not count, or
 // miss the entry a review listed again after its move (s3).
-test('Self-heals tiles: Moved up to harm shows the harm moves of the last 30 days alone', () => {
+test('v2 Self-heals tiles: Moved up to harm shows the harm moves of the last 30 days alone', () => {
   const w = open();
   tile(w, 'harm').click();
   assert.equal(tile(w, 'harm').querySelector('.sh-tile-n').textContent, '2');
@@ -213,24 +209,20 @@ test('Self-heals tiles: Moved up to harm shows the harm moves of the last 30 day
 
 // Bug: an entry moved up to harm that a review listed again, and that then left the list again (Drop now, or expiry),
 // keeps its move only in its expired mark; the tile read the dropped mark alone, so it stopped counting that move.
-test('Self-heals tiles: Moved up to harm counts a move kept in the expired mark of an entry dropped again', () => {
-  const w = boot({ tab: 'selfheals' });
-  const d = data();
-  d.panels.declined.data.heals[0].entries = ENTRIES.filter((e) => !/s3$/.test(e.id));
-  d.panels.declined.data.heals[0].dropped = [entry('h00000000000d4', { time: iso(T0 - 9 * DAY), effect: 'self-heals', why: 'w', finding: '[P2] again.js:1 dropped after its move',
-    expired: { time: iso(T0 - 5 * DAY), why: 'harm', filed: 813 }, dropped: { time: iso(T0 - DAY), why: 'dropped' } })];
-  deliver(w, d);
+test('v2 Self-heals tiles: Moved up to harm counts a move kept in the expired mark of an entry dropped again', () => {
+  const w = open((l) => {
+    l.entries = ENTRIES.filter((e) => !/s3$/.test(e.id));
+    l.dropped = [entry('h00000000000d4', { time: iso(T0 - 9 * DAY), effect: 'self-heals', why: 'w', finding: '[P2] again.js:1 dropped after its move',
+      expired: { time: iso(T0 - 5 * DAY), why: 'harm', filed: 813 }, dropped: { time: iso(T0 - DAY), why: 'dropped' } })];
+  });
   assert.equal(tile(w, 'harm').querySelector('.sh-tile-n').textContent, '1');
   tile(w, 'harm').click();
   assert.deepEqual(qa(w, '.sh-list > .sh-rows .sh-gone-why').map((t) => t.textContent), ['moved up to harm as #813'], 'the move is shown with the card it was filed as');
 });
 
 // Bug: with no dropped entries, the harm tile showed nothing of the entry a review listed again after its move (s3).
-test('Self-heals tiles: with no dropped entries, the harm tile shows the entry a review listed again', () => {
-  const w = boot({ tab: 'selfheals' });
-  const d = data();
-  d.panels.declined.data.heals[0].dropped = [];
-  deliver(w, d);
+test('v2 Self-heals tiles: with no dropped entries, the harm tile shows the entry a review listed again', () => {
+  const w = open((l) => { l.dropped = []; });
   tile(w, 'harm').click();
   assert.deepEqual(harmTitles(w), ['an old sighting']);
   assert.equal(q(w, '.sh-dropped-link'), null, 'no Dropped entries button with no dropped entries');
@@ -240,20 +232,19 @@ test('Self-heals tiles: with no dropped entries, the harm tile shows the entry a
 // harm each row shows (list A, then B; move B, then A: B came first, with Leaves soonest and with Newest alike); and no
 // case changed the sort or picked a kind chip with the harm tile pressed, so a harm row list that kept one sort or
 // obeyed the kind chip passed.
-test('Self-heals tiles: harm rows sort by their move up to harm, follow the sort, and ignore the kind chip', () => {
-  const w = boot({ tab: 'selfheals' });
-  const d = data();
+test('v2 Self-heals tiles: harm rows sort by their move up to harm, follow the sort, and ignore the kind chip', () => {
   // A: listed first, moved up last, seen once, waits. B: listed after A, moved up before A, seen 3 times, runs again.
   // B is sent before A (self-heals list h35d9e87aebe0): sent as A, B, the expected order, a sort that gave every harm row
   // the same time kept it and passed; sent as B, A, only a sort by the move time puts A first.
-  d.panels.declined.data.heals[0].dropped = [
-    entry('h00000000000dB', { time: iso(T0 - 5 * DAY), sightings: 3, effect: 'self-heals', why: 'w', heal: 'again', finding: '[P2] b.js:1 listed second',
-      dropped: { time: iso(T0 - 4 * DAY), why: 'harm', filed: 821 } }),
-    entry('h00000000000dA', { time: iso(T0 - 9 * DAY), sightings: 1, effect: 'self-heals', why: 'w', heal: 'wait', finding: '[P2] a.js:1 listed first',
-      dropped: { time: iso(T0 - 2 * DAY), why: 'harm', filed: 820 } }),
-  ];
-  d.panels.declined.data.heals[0].entries = ENTRIES.filter((e) => !/s3$/.test(e.id));
-  deliver(w, d);
+  const w = open((l) => {
+    l.dropped = [
+      entry('h00000000000dB', { time: iso(T0 - 5 * DAY), sightings: 3, effect: 'self-heals', why: 'w', heal: 'again', finding: '[P2] b.js:1 listed second',
+        dropped: { time: iso(T0 - 4 * DAY), why: 'harm', filed: 821 } }),
+      entry('h00000000000dA', { time: iso(T0 - 9 * DAY), sightings: 1, effect: 'self-heals', why: 'w', heal: 'wait', finding: '[P2] a.js:1 listed first',
+        dropped: { time: iso(T0 - 2 * DAY), why: 'harm', filed: 820 } }),
+    ];
+    l.entries = ENTRIES.filter((e) => !/s3$/.test(e.id));
+  });
   tile(w, 'harm').click();
   const BY_MOVE = ['listed first', 'listed second'];
   assert.deepEqual(harmTitles(w), BY_MOVE, 'Leaves soonest: the latest move up to harm first, not the latest listing');
@@ -271,7 +262,7 @@ test('Self-heals tiles: harm rows sort by their move up to harm, follow the sort
 
 // Bug (F3 of the review of issue 2616): no case opened the Dropped entries with the harm tile pressed, so a list that
 // held only the harm moves then, or a close that cleared the tile, passed.
-test('Self-heals tiles: the Dropped entries opened and closed with the harm tile pressed hold every dropped entry and keep the tile', () => {
+test('v2 Self-heals tiles: the Dropped entries opened and closed with the harm tile pressed hold every dropped entry and keep the tile', () => {
   const w = open();
   tile(w, 'harm').click();
   q(w, '.sh-dropped-link').click();

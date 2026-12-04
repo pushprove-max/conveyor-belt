@@ -3,11 +3,12 @@
 // their tab of the Health panel (panels/health.js, parts/health-tuning.js, parts/health-perf.js) with the view ribbon
 // as the tab bar, and the Telemetry badge counts Health's failing checks (parts/ct-shell.js). Metrics & Projections,
 // Cost & Judge Replay and Projects & Foremen each show their panel open (panels/metrics.js, cost.js, machine.js), and
-// the machine line names the all-projects daily dollar limit and its pause. The rule of which tab a
+// the machine line names the all-projects daily dollar limit and its pause. Then Health Status's Flaky tests and Lint
+// check rows. Performance's own view is dashboard-view.ct2-telemetry-2.test.mjs's. The rule of which tab a
 // view shows is tested with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup: dashboard-view.helpers.mjs
 // and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { deliver, full, panel, settle, later, cases, EMPTY, CARD_METRICS, iso, pending, tick, cssRule, tile } from './dashboard-view.helpers.mjs';
+import { deliver, full, panel, settle, later, cases, EMPTY, CARD_METRICS, iso, pending, tick, cssRule, tile, next, act, fail, clone, openEvery, TA } from './dashboard-view.helpers.mjs';
 import { v2, $, live, snap, dayLimited, flat } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -422,4 +423,190 @@ test('v2 Telemetry: paused by the all-projects daily limit: the chip, the link t
   assert.equal($(w, '#nav-rules').getAttribute('aria-current'), 'page', 'the link opens Rules');
   assert.equal(w.document.activeElement, panel(w, 'machine-all'), 'and takes the focus to All projects');
   assert.deepEqual([new URL(w.location.href).searchParams.get('view'), panel(w, 'machine-all').hasAttribute('data-view-off')], ['projects', false], 'in the Projects view, where it shows');
+});
+
+// ---- Health Status's Flaky tests row: one line a test file with Fix failures, its cases under it with Keep this case
+// off and their issue links, and a link to the Tests page with only its Flaky files shown. TA.snap(): the Tests part's
+// files with the Tests model; fail(): one failed test step (dashboard-view.helpers.mjs). ----
+const { MERGE, X, tp } = TA;
+const RUNNER = 'conveyor/conveyor.test.sh';
+// Two flaky cases of merge.test.sh (one with its issue) and one of x.test.mjs; merge.test.sh has a flaky failure on
+// record from a card's test step (cards: 1), so the Tests page has a Fix failures preview for it; x.test.mjs's case
+// came from a push only (cards: 0). edit(d) changes the snapshot before it is sent.
+function flaky(edit = () => {}) {
+  const d = TA.snap(), files = d.panels.tests.data.tests.files;
+  files.find((x) => x.file === MERGE).failures = [fail(435, 3, 'flaky', ['mergeclean'])];
+  d.panels.health.data.records[0].flaky = [
+    { case: `${MERGE}: mergeclean`, count: 3, cards: 1, issue: 16, url: 'https://github.com/example/sample/issues/16', files: [MERGE] },
+    { case: `${MERGE}: mergewait`, count: 1, cards: 0, issue: null, files: [MERGE] },
+    { case: `${X}: one`, count: 2, cards: 0, issue: null, files: [X] }];
+  edit(d);
+  return page('health', d);
+}
+const flakyRow = (w) => el(w).querySelector('dt[data-check="Flaky tests"]').nextElementSibling;
+// The row's Show output, opened as a reader does: its lines are built only once it opens (#2628).
+const flakyOut = (w) => flakyRow(w).querySelector(':scope > details.output');
+const flakyShown = (w) => { if (!flakyOut(w).open) openEvery(w, flakyOut(w)); return flakyRow(w); };
+const fileLines = (w) => Array.from(flakyShown(w).querySelectorAll('details.output > ul.flaky-list > li'));
+const fileLine = (w, file) => fileLines(w).find((li) => li.querySelector('.finding-text').textContent === file);
+const caseLine = (w, name) => Array.from(flakyShown(w).querySelectorAll('ul.flaky-list ul.flaky-list > li')).find((li) => li.querySelector('.finding-text').textContent === name);
+const address = (w) => new URL(w.location.href).searchParams;
+const preview = (w, file) => { const more = TA.opened(w, file); return more && act(more, 'issue-title'); };
+
+// Bug it guards: the row listed each case on a line of its own, with nothing to do from it but read; a file's cases
+// were not together, and no line could ask for a fix or keep a case off. Fix failures shows only on a file with a
+// card's failed step (cards): a file flaky only in a push's hook has no failure the Tests page can preview a fix for.
+test('v2 Health flaky: one line a file with its cases, and the case with an issue links it', () => {
+  const w = flaky(), lines = fileLines(w);
+  assert.deepEqual(lines.map((li) => li.querySelector('.finding-text').textContent), [MERGE, X], 'one line a file, each named once');
+  assert.deepEqual(lines.map((li) => li.querySelectorAll(':scope > ul > li').length), [2, 1], 'each file line holds its own cases');
+  assert.deepEqual(lines.map((li) => !!act(li, 'flaky-fix')), [true, false], 'Fix failures on the file with a card\'s failure only');
+  const link = caseLine(w, 'mergeclean').querySelector('.issue');
+  assert.ok(link, 'the case with an issue shows its link');
+  assert.match(link.getAttribute('href') || link.querySelector('a')?.getAttribute('href') || '', /\/issues\/16$/);
+  assert.equal(caseLine(w, 'mergewait').querySelector('.issue'), null, 'a case with no issue shows none');
+});
+
+// Bug it guards: a runner's case (recorded under conveyor.test.sh) showed under the runner alone, though the snapshot
+// names the case file that defines it (files), whose Tests row is the one with the case's failures.
+test('v2 Health flaky: a runner\'s case shows under each file the snapshot names for it', () => {
+  const w = flaky((d) => {
+    d.panels.health.data.records[0].flaky = [{ case: `${RUNNER}: mergetogether`, count: 1, cards: 1, issue: null, files: [RUNNER, MERGE] }];
+  });
+  assert.deepEqual(fileLines(w).map((li) => li.querySelector('.finding-text').textContent), [RUNNER, MERGE]);
+  for (const file of [RUNNER, MERGE]) {
+    const li = fileLine(w, file);
+    assert.deepEqual(Array.from(li.querySelectorAll(':scope > ul > li .finding-text'), (p) => p.textContent), ['mergetogether'], `${file} holds the case`);
+    assert.ok(act(li, 'flaky-fix'), `${file} has Fix failures`);
+  }
+});
+
+// Bug it guards: there was no way from Health to keep a flaky case off card test steps; the button must send the
+// Tests page's flaky-off with that case, not the file or another case of it.
+test('v2 Health flaky: Keep this case off posts flaky-off with that case', async () => {
+  const w = flaky();
+  act(caseLine(w, 'mergewait'), 'flaky-off').click();
+  await settle();
+  const sent = w.posts.splice(0);
+  assert.equal(sent.length, 1, JSON.stringify(sent));
+  assert.equal(sent[0].url, 'control');
+  assert.equal(sent[0].body.action, 'flaky-off');
+  assert.equal(sent[0].body.repo, 'sample');
+  assert.equal(sent[0].body.args[0], `${MERGE}: mergewait`, `the case sent: ${JSON.stringify(sent[0].body)}`);
+});
+
+// Bug it guards: Fix failures must open the Tests page's own preview of that file (its row opened, the Fix failures
+// draft in it), not a copy of the draft made on Health.
+test('v2 Health flaky: Fix failures opens the Tests page preview of that file', () => {
+  const w = flaky();
+  act(fileLine(w, MERGE), 'flaky-fix').click();
+  assert.equal(address(w).get('tab'), 'tests');
+  const more = TA.opened(w, MERGE);
+  assert.ok(more, 'the file\'s row is open on the Tests page');
+  assert.equal(act(more, 'issue-title').value, `Fix the failures of the test file ${MERGE}`);
+  assert.match(act(more, 'issue-body').value, /^Make this test file succeed reliably/);
+  assert.equal(address(w).get('fixfails'), null, 'the ask is read once, then cleared from the address');
+});
+
+// Bug it guards: Health wrote the ask in Telemetry's address before it opened Tests, so Back, then Tests, read the ask
+// again and replaced the draft the user had edited.
+test('v2 Health flaky: Back after Fix failures, then Tests, keeps the edited draft', async () => {
+  const w = flaky();
+  act(fileLine(w, MERGE), 'flaky-fix').click();
+  const title = preview(w, MERGE);
+  title.value = 'My own title';
+  title.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const back = new Promise((ok) => w.addEventListener('popstate', ok, { once: true }));
+  w.history.back();
+  await back;
+  assert.equal(address(w).get('view'), 'health', 'Back returns to Health Status');
+  assert.equal(address(w).get('fixfails'), null, `Health's address holds no ask: ${w.location.href}`);
+  $(w, '#nav-tests').click();
+  assert.equal(preview(w, MERGE)?.value, 'My own title', 'Tests keeps the edited draft');
+});
+
+// Bug it guards: back on a Tests page drawn before from the same part, the Board skipped the draw, and the ask in the
+// address was never read: the click went to Tests and opened nothing.
+test('v2 Health flaky: Fix failures opens the preview on a Tests page already drawn from the same part', () => {
+  const w = flaky();
+  $(w, '#nav-tests').click();
+  assert.ok(tp(w).querySelector('.tests-row'), 'the Tests page is drawn');
+  assert.equal(preview(w, MERGE) ?? null, null, 'no preview before the ask');
+  $(w, '#nav-telemetry').click();
+  act(fileLine(w, MERGE), 'flaky-fix').click();
+  assert.ok(preview(w, MERGE), 'the Tests page opened the file\'s preview');
+});
+
+// Bug it guards: with Cards with no GitHub issue On, the ask in the address went to askIssue(), which posts test-issue
+// and starts a card with no press: an address (a link, a reload) must never start a card.
+test('v2 Health flaky: with Cards with no GitHub issue On, Fix failures opens the row and starts no card', async () => {
+  const w = flaky((d) => { const t = d.panels.tests.data; t.control = { ...t.control, rules: { testissues: false } }; });
+  act(fileLine(w, MERGE), 'flaky-fix').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [], 'nothing is sent');
+  const more = TA.opened(w, MERGE);
+  assert.ok(more, 'the file\'s row is open on the Tests page');
+  assert.equal(act(more, 'issue-title'), null, 'no preview opens');
+  const row = Array.from(tp(w).querySelectorAll('.tests-row')).find((r) => r.dataset.file === MERGE);
+  assert.ok(act(row, 'fix-failures') || act(more, 'fix-failures'), 'the row keeps its own Fix failures, the one press that starts the card');
+});
+
+// Bug it guards: with more than one project and Show at every project, the click named the project in ?repo= only,
+// and Tests showed the project choice in place of the file's preview.
+test('v2 Health flaky: Fix failures picks the record\'s project on a Board with two projects', () => {
+  const w = flaky((d) => {
+    d.panels.machine.data.repos = ['sample', 'widgetshop'];
+    const t = d.panels.tests.data;
+    Object.assign(t, { repos: ['sample', 'widgetshop'], others: { widgetshop: { ...clone(t), repo: 'widgetshop' } } });
+  });
+  act(fileLine(w, MERGE), 'flaky-fix').click();
+  assert.equal(address(w).get('project'), 'sample');
+  assert.ok(preview(w, MERGE), 'the Tests page shows the file\'s preview, not the project choice');
+});
+
+// Bug it guards: the Tests page ignored ?filter=, so the row's link could not show the Flaky files only.
+test('v2 Health flaky: the Tests link opens the Tests page with only Flaky files shown', () => {
+  const w = flaky(), a = act(flakyRow(w), 'flaky-tests');
+  assert.equal(a.textContent, 'Show the flaky files on the Tests page');
+  assert.equal(new URL(a.href, w.location.href).searchParams.get('filter'), 'flaky');
+  a.click();
+  assert.equal(address(w).get('tab'), 'tests');
+  const pressed = Array.from(tp(w).querySelectorAll('[data-act="filter"][aria-pressed="true"]'), (b) => b.dataset.filter);
+  assert.deepEqual(pressed, ['flaky'], 'the Flaky filter is the one on');
+  const rows = Array.from(tp(w).querySelectorAll('.tests-row'), (r) => r.dataset.file);
+  assert.ok(rows.length, 'some file shows');
+  const want = TA.snap().panels.tests.data.tests.files.filter((f) => f.flaky > 0).map((f) => f.file);
+  assert.deepEqual(rows.sort(), want.sort(), 'only the files with the Flaky status show');
+});
+
+// Bug it guards (#2628): the closed Show output built every file and case line at each draw, thousands of nodes no one
+// saw that froze the page. Closed, it holds none; opened, its lines are built, and a refresh while it is open draws
+// them from the new snapshot (a draw that left it empty would close the list on the reader).
+test('v2 Health flaky: Show output builds its lines only once opened, and a refresh keeps them while open', () => {
+  let d;
+  const w = flaky((x) => { d = x; });
+  assert.equal(flakyOut(w).open, false, 'Show output starts closed');
+  assert.equal(flakyOut(w).querySelectorAll('li').length, 0, `closed, it holds no file or case line: ${flakyOut(w).textContent}`);
+  assert.deepEqual(fileLines(w).map((li) => li.querySelector('.finding-text').textContent), [MERGE, X], 'opened, each file line is built');
+  const more = clone(d);
+  more.panels.health.data.records[0].flaky.pop();
+  next(w, more);
+  assert.equal(flakyOut(w).open, true, 'it stays open through the refresh');
+  assert.deepEqual(Array.from(flakyOut(w).querySelectorAll(':scope > ul.flaky-list > li .finding-text'), (p) => p.textContent).filter((t) => t === MERGE || t === X), [MERGE],
+    'the refresh draws the lines of the new snapshot in the open box');
+});
+
+// Bug: a card that landed with a lint command skipped (its tool missing) landed unchecked, and Health did not say so.
+// The row counts them; a record with none shows no row.
+test('v2 Health: the cards that landed with a skipped lint command are counted on a Lint check row', () => {
+  const at = (n) => {
+    const d = full();
+    d.panels.health.data.records[0].unchecked = n;
+    return el(page('health', d)).querySelector('dt[data-check="Lint check"]');
+  };
+  const row = at(2);
+  assert.ok(row, 'two unchecked cards show the row');
+  assert.equal(row.nextElementSibling.querySelector(':scope > .chip').textContent, '2 unchecked');
+  assert.match(row.nextElementSibling.textContent, /2 cards landed with a lint command skipped for a missing tool/);
+  assert.equal(at(0), null, 'no card landed unchecked: no row');
 });

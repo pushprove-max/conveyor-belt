@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Self-heals workspace (issue 2783) on its page, in jsdom: the live page's parts (parts/heals-page.js,
 // heals-audit.js, heals-check.js) as v2.html draws them, and the Batch Composer (parts/heals-sheet.js) as a drawer in
-// the overlay slot (parts/ct-overlays.js) over the page, whose address Back and a reload follow. index.html's sheet,
-// drawn in place of the page, is dashboard-view.heals-sheet.test.mjs's. Then the page's entry rows a page at a time,
+// the overlay slot (parts/ct-overlays.js) over the page, whose address Back and a reload follow. What the composer
+// holds and files is dashboard-view.ct2-heals-2.test.mjs's, the tiles as filters ct2-heals-3's. Then the page's entry rows a page at a time,
 // its harm entries, its area cards' kind pills and Check which are fixed. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { T0, iso, deliver, next, settle, full, panel, act, cssAt, cssRule, P, cases } from './dashboard-view.helpers.mjs';
-import { v2, $, key, showAt } from './dashboard-view.ct2-helpers.mjs';
+import { v2, $, key, showAt, drawer } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const CSS = readFileSync(new URL('../../dashboard/app.css', import.meta.url), 'utf8');
@@ -31,7 +31,6 @@ const q = (w, sel) => page(w).querySelector(sel);
 const qa = (w, sel) => Array.from(page(w).querySelectorAll(sel));
 const words = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 const sheetOf = (w) => w.location.search && new URL(w.location.href).searchParams.get('sheet');
-const drawer = (w) => $(w, '#overlay-bg > .sh-drawer');
 const sheetRows = (w) => Array.from(drawer(w).querySelectorAll('.sh-sheet-row'), (r) => r.dataset.key);
 // The page on Self-heals with the entries above, or d (o: v2()'s options). The build machine's answer to the sheet's card
 // count (`heals batch <area> --count <id>...`) is w.count(ids), 1 by default; each ask's args go to w.counts.
