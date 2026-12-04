@@ -136,9 +136,6 @@
     ".claude/scripts/__tests__/dashboard.test.sh",
     "conveyor/tests/snapexec.test.sh"
   ],
-  ".claude/scripts/__tests__/dashboard-view.cards-needs.test.mjs": [
-    "conveyor/tests/snapexec.test.sh"
-  ],
   ".claude/scripts/__tests__/dashboard-view.health.test.mjs": [
     "conveyor/tests/snapexec.test.sh"
   ],

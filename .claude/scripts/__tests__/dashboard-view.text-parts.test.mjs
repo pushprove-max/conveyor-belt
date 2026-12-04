@@ -2,7 +2,7 @@
 // Runs of text a panel draws as one string, drawn again as parts (textParts, parts/app-parts.js): a long text of two
 // sentences or more as one list item a sentence, a card title that is a finding as its level, sentence and place, a
 // long Metrics step line as one small item a part, and a long code span as its own code block. The earlier attempt's
-// parts are in dashboard-view.cards-track. Shared setup: dashboard-view.helpers.mjs.
+// parts are in dashboard-view.ct2-belt-5. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { boot, panel, deliver, full, cases, iso, T0, act, ruled, settle, refresh } from './dashboard-view.helpers.mjs';
 

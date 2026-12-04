@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Rules destination, part 1 (issue 2789) on its page, in jsdom: the six views of its ribbon, the
-// Rules view's seven groups in 16 cards, and Rules › Lanes (parts/rules-lanes.js lanesShort, lanesIndex), the view of
+// Rules view's seven groups in 16 cards and its Reserved cores row, and Rules › Lanes (parts/rules-lanes.js lanesShort, lanesIndex), the view of
 // the Belt concurrency card alone, which the Lanes row in the Rules view links to, and All projects (the all-projects
 // daily dollar limit: the host file's dayUsd, the machine part's dayUsd and state) first in the Projects view, with its
 // three rows and Save. The lanes planner's own sends are dashboard-view.rules-lanes.test.mjs's.
@@ -146,6 +146,22 @@ test('v2 Rules: Back after the link to Rules › Lanes gives the Rules view agai
   // jsdom moves back and fires popstate in a later task: the event is the barrier.
   await new Promise((go) => { w.addEventListener('popstate', go, { once: true }); w.history.back(); });
   assert.deepEqual([view(w), active(w), planner(w).hidden, short(w).hidden], ['rules', 'rules', true, false]);
+});
+
+// Issue 196, the Rules view's "Reserved cores": the machine's reserveCores, shown with the test slots left. Bugs this
+// guards: the Board did not show which cores card work leaves to the user, nor how many test slots the cores left
+// hold; on macOS the setting read as in force where no core can be kept.
+test('Rules: Reserved cores names the kept cores and the slots left, or why this machine cannot keep cores', () => {
+  const cores = (c) => { const d = full(); if (c) d.panels.rules.data.cores = c; return d; };
+  const w = show('?tab=rules&view=rules', cores({ reserved: [14, 15], slots: 14, unavailable: null }));
+  const text = () => ruled(w).querySelector('[data-rule="cores"]').textContent;
+  assert.match(text(), /Cores 14, 15 · 14 test slots left/);
+  next(w, cores({ reserved: [], slots: 4, unavailable: 'macOS lets no program keep a process off a core' }));
+  assert.match(text(), /Not available on this machine: macOS lets no program keep a process off a core/);
+  next(w, cores({ reserved: [], slots: 16, unavailable: null }));
+  assert.match(text(), /None · 16 test slots/);
+  next(w, cores(null));
+  assert.match(text(), /needs a newer Conveyor/, 'an engine that does not say');
 });
 
 // ---- All projects: the all-projects daily dollar limit ----

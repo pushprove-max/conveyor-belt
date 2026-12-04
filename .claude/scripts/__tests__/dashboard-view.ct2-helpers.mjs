@@ -23,6 +23,8 @@ ${SHELL}`;
 // o: boot()'s options; o.before runs before the page's files, o.extra after them. The document is v2.html's, not the
 // old Board's index.html.
 export const v2 = (o = {}) => boot({ ...o, doc: V2, extra: `${o.before || ''}\n${PAGE}\n${o.extra || ''}` });
+// v2's page on Queue, at Held & Queued; q: more of the address.
+export const queue = (q = '') => v2({ query: `?tab=overview&view=board${q}` });
 // The page with its live feed open and data from it, so the feed's mark is Live (with none, it is Polling, which the
 // strip says); snap() sends the feed's next snapshot.
 export const snap = (w, data) => w.sources[0].emit('snapshot', data);
@@ -59,14 +61,15 @@ export const showAt = (w, repo) => { $(w, '#pill-scope').click(); $(w, `#scope-p
 // The panel id (#panel-<id>), shown as a user shows it: when the view in view hides it, the button of the first
 // destination whose view shows it (CT.SUBS), then that view on the ribbon. The loop bar (board-loop) is Live Floor's
 // On the Belt, Push and tests (board-push) its Push & Checks, the Board Queue's Held & Queued. Throws when no view
-// shows it or the clicks leave it hidden, so a check never reads or clicks a hidden panel.
+// shows it or the clicks leave it hidden, so a check never reads or clicks a hidden panel. The panel is found again
+// after the clicks: a tab that is not in view (Rules) has none of another tab's panels in the page.
 export function shown(w, id) {
-  const p = w.document.getElementById(`panel-${id}`), off = () => !p || p.hasAttribute('data-ct-off');
-  if (!off()) return p;
+  const get = () => w.document.getElementById(`panel-${id}`), off = () => !get() || get().hasAttribute('data-ct-off');
+  if (!off()) return get();
   const at = Object.entries(CT.SUBS).flatMap(([d, vs]) => vs.filter((v) => (v[2] || []).includes(id)).map((v) => [d, v[0]]))[0];
   if (!at) throw new Error(`no view of v2 shows the panel ${id}`);
   $(w, `#nav-${at[0]}`).click();
   $(w, `#subribbon [data-sub="${at[1]}"]`).click();
   if (off()) throw new Error(`the view ${at[0]}/${at[1]} leaves the panel ${id} hidden`);
-  return p;
+  return get();
 }
