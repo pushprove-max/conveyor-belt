@@ -63,10 +63,10 @@
 #           heals: each record's self-heals list, {repo, repoUrl, sorted (its last sort of the queued follow-ups, or null), areas
 #           ([{area, count}]), days (its rules.healsdays, or null), entries (each with repo, repoUrl, id, time, card, issue, url,
 #           area, finding, why, effect, from, seen, sightings, expired (the dropped mark it had before a sighting took it
-#           back to the list), file (the file its finding names, as the batch groups it; null for none); docs entries
-#           without the last five),
-#           docs (its docs list, {areas, entries} alike), dropped (the entries that left the list, each with dropped
-#           {time, why}, expired as above and left, the time it left)}, as its selfheals gives it.
+#           back to the list), file (the file its finding names, as the batch groups it; null for none), check (the mark of the last
+#           `heals check`, else null); docs entries without the last six), docs (its docs list, {areas, entries} alike), dropped (the
+#           entries that left the list, each with dropped {time, why}, expired as above, left, the time it left, and check as above),
+#           check (the record of the last `heals check`, else null)}, as its selfheals gives it.
 #   health  host {name, reachable, error}, records (each record's steered (the host answer's), repoUrl (its repository's https
 #           address, else null), snapshotAt (when the build of its kept snapshot began, by this machine's clock: the
 #           record's readAt; null from a snapshot without it), snapshotEvery (the stream's seconds to its next read, else null), snapshotFailed ({since, error} while the builds since it fail, else null), loop, state (running, paused, stopped, as
@@ -469,11 +469,11 @@ PANELS_JQ='
         # days: the rules.healsdays of the record, the days an entry stays unseen before it leaves the list (null when it has none).
         # dropped: the entries that left the list (its dropped record), each with its issue link (url) and left, the time it left.
         + {heals: [$R[] | . as $r | .snap.selfheals | objects | {repo: $r.repo, repoUrl: ($r.repoUrl // null), sorted: (.sorted // null), areas: (.areas // []),
-            days: ($r.snap.control.rules.healsdays // null),
+            days: ($r.snap.control.rules.healsdays // null), check: (.check // null),
             entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null),
-              from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null)}],
+              from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null), check: (.check // null)}],
             docs: (.docs | objects | {areas: (.areas // []), entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null)}]}) // {areas: [], entries: []},
-            dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), expired: (.expired // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null)}]}]}} end),
+            dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), expired: (.expired // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null), check: (.check // null)}]}]}} end),
    # Belt 3D: the belt, Needs you, the queue (next, held, waiting) and the landings of Landed today (a split umbrella landed
    # nothing, as landedCount and panels/landed.js LANDING), each card with what its lane, bay and details show.
    belt3d: (if $R == null then {error: $cerr, data: null} else

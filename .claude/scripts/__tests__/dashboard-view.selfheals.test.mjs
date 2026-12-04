@@ -57,7 +57,7 @@ test('Self-heals: the tab before Benchmarks draws the title line, the tiles, the
   const tiles = Object.fromEntries(qa(w, '.sh-tile').map((t) => [t.dataset.tile, [t.querySelector('.sh-tile-n').textContent, t.querySelector('.sh-tile-sub').textContent]]));
   assert.deepEqual(tiles, {
     on: ['5', 'from 3 issues and 1 audit'], ready: ['0', 'areas with 10 or more entries'], seen: ['1', 'a sighting resets its 30 days'],
-    leaving: ['1', 'kept in Dropped, never erased'], harm: ['2', 'seen in real logs'],
+    leaving: ['1', 'kept in Dropped, never erased'], harm: ['2', 'seen in real logs'], unchanged: ['0', 'the check says fixed; read these'],
   }, 'bugs: an entry of a card with no GitHub issue counted an issue #0; a move up to harm that a review listed again was not counted');
   // The group is shown over the name only when it is another word (issue 2641: "BOARD" over "board" said it twice): ''
   // for none.

@@ -51,7 +51,7 @@ function open() {
 test('Self-heals tiles: Seen again shows the entries it counts, pressed and named, with the kind chip, the search and a redraw', () => {
   const w = open();
   assert.deepEqual(rowIds(w), ALL);
-  assert.deepEqual(qa(w, 'button.sh-tile').map((t) => t.dataset.tile), ['seen', 'leaving', 'harm'], 'the three tiles are buttons; On the list and Ready to batch are not');
+  assert.deepEqual(qa(w, 'button.sh-tile').map((t) => t.dataset.tile), ['seen', 'leaving', 'harm', 'unchanged'], 'the four tiles are buttons (Fixed, file unchanged: #2741); On the list and Ready to batch are not');
   assert.equal(filterSaid(w), null, 'no filter line with no tile pressed');
   tile(w, 'seen').focus(); tile(w, 'seen').click();
   assert.equal(tile(w, 'seen').querySelector('.sh-tile-n').textContent, '2');

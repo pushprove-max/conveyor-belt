@@ -2171,6 +2171,15 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
 .sh-tile.is-bad .sh-tile-n { color: var(--bad); }
 button.sh-tile { font: inherit; color: var(--text); text-align: left; cursor: pointer; }
 button.sh-tile[aria-pressed="true"] { border-color: var(--accent); background: var(--info-bg); }
+/* Check which are fixed (parts/heals-check.js): its box under the tiles, three step cards side by side (stacked at phone
+   and tablet width, below), its result tiles (they wrap as .sh-tiles do) and the detail panel's Last check. */
+.sh-chk { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); }
+.sh-chk-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.sh-chk-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); }
+.sh-chk-step { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.sh-chk-step-name { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-sm); }
+.sh-chk-step-what { font-size: var(--fs-xs); color: var(--muted); }
+.sh-last-check { display: flex; flex-direction: column; gap: var(--sp-2); }
 .sh-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 .sh-area-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-3); }
 .sh-area { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
@@ -2293,8 +2302,10 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-how { padding: var(--sp-3); border-radius: var(--radius-sm); background: var(--info-bg); color: var(--text); font-size: var(--fs-sm); }
 .sh-how .sh-label { color: var(--info); }
 .sh-how ul { display: flex; flex-direction: column; gap: 2px; padding-left: var(--sp-4); list-style: disc; }
-/* At phone width the detail panel stacks under the list (it follows the list in the page). */
+/* At phone and tablet width the detail panel stacks under the list (it follows the list in the page), and the check's
+   step cards stack. */
 @media (max-width: 900px) {
   .sh-split { grid-template-columns: minmax(0, 1fr); }
+  .sh-chk-steps { grid-template-columns: minmax(0, 1fr); }
   .sh-detail { position: static; max-height: none; overflow-y: visible; }
 }

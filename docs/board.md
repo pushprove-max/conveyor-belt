@@ -2468,7 +2468,15 @@ With no entry, the tab says what the list is for.
   **Audit self-heal patterns** starts a pattern scan of the Self-heals list alone, for the project that the tab shows:
   click it, then click it again. The Tests tab of that project then opens, and its Commit patterns box shows the scan
   ([Tests page](#tests-page)). When the tab shows more than one project, the button is off: pick one project in
-  **Show**. When the build machine refuses the scan, the note above the rows says why. Entries of
+  **Show**. When the build machine refuses the scan, the note above the rows says why.
+  **Check which are fixed** checks each open entry against main as it is now, and drops the fixed entries whose file
+  main changed (`conveyor.sh heals check`, [Harm or self-heals](cards.md#harm-or-self-heals)). A fixed entry whose
+  file did not change stays on the list, marked for you to read. Click it, and it says "Click again
+  to check N entries (about $X)". The cost is that of the last check for each entry it read, or $0.02 for each entry
+  when no check ran yet. Click again to start the check. While a check runs, the button is **Stop check**: click it,
+  then click it again. A stopped check drops nothing and marks nothing. When the tab shows more than one project, the
+  button is off, as **Audit self-heal patterns** is. When the build machine refuses, the note above the rows says why.
+  After a check, the line "last check <date> <time>, N fixed of M" shows under the button. Entries of
   kind harm (**Real bug**) do not expire: they stay on the list however long nobody sees them. Under them,
   the time when the Board read the list. When a read fails, the tab keeps the last list and that time. Under it, for
   each project, when the sort of the queued follow-ups last ran and how many findings it moved to the lists, or that it
@@ -2483,6 +2491,15 @@ With no entry, the tab says what the list is for.
   pressed, and a line above the rows names the filter. Click **× clear** on that line, or click the tile again, to
   remove the tile filter. The search and the kind chip stay as they are. The tile filter works with the search, the sort and the kind chips. Click **Moved up to harm** to
   show only the entries that the tile counts in the rows, with the same filter line. Each row shows its finding, why it left the list and when. A row has no check box, as these entries are not on the list. The search and the sort apply to them; the kind chips do not.
+  **Fixed, file unchanged**: the entries that the last check calls fixed, but whose file main did not change after
+  the entry. Read these. Click the tile to show only them.
+- **Check which are fixed** box: under the tiles, after a check started. It shows the state (**Running** and its
+  minutes, **Done** with its date, time and duration, **Stopped** or **Failed**), main's commit and the cost (so far,
+  while it runs). Until the check is done, three step cards show how far each step is, with "done / of" and a bar:
+  **1. Haiku reads each entry**, **2. Sonnet reads again** (each entry that Haiku did not call open) and **3. Did the
+  file change?** (for each fixed entry). When it is done, four tiles give the result: **Fixed on main, dropped**,
+  **Fixed, file unchanged**, **Still open** (how many Haiku and how many Sonnet called open) and **Unsure**. Under
+  them, the entries that Haiku and Sonnet read with their cost, and the cost for each entry.
 - **By area**: a card for each area, with the area's group and name, its count, and an age bar in three parts of the
   days. The legend gives each part's days. A screen reader reads the count of each part. The card also shows the
   kinds of its entries with their counts, "Ready to batch" at 10 entries or more, else "N more to batch", and
@@ -2501,12 +2518,18 @@ With no entry, the tab says what the list is for.
   the list, **Show 100 more** and **Show all (N)** when more than 100 rows match (the search, the chips, the tiles
   and the sort use all the entries), "Showing N of M" (the N rows on the page, of the M entries) and **Dropped entries (M)**, which opens the M entries that left the list, each with its
   file and line, why it left (expired after the days unseen, dropped by you, or moved up to harm), the judge's reason
-  and the proof.
+  and the proof. An entry that a check dropped shows "Fixed on main · check of <date>" and Sonnet's reason.
+  Before the kind of a checked entry, a chip gives the check's mark: "Check: fixed, file unchanged", or "Check: open"
+  or "Check: unsure" with the date of the check.
 - **Detail panel**: click a row to show it beside the list. In a wide window, it stays in view while you scroll the
   list, and a panel taller than the window scrolls in itself. On a phone the panel is under the list. It shows the
   level, the kind, the days left, the area, the review that found it, the file (a link to the line), how often it
   was seen again, the judge's reason (**Why it self-heals**), the guard for an Already guarded entry (**Guarded by**),
-  the **Proof** and the entry's history.
+  the **Proof** and the entry's history. For a checked entry, **Last check** gives the verdict, who read it ("Haiku,
+  then Sonnet" or "Haiku", the date and main's commit), why, and for a fixed entry its file with "no change since the
+  entry". A **Fixed, file unchanged** entry has two buttons. **Drop as fixed** (click it, then click it again) moves
+  it to the dropped entries as fixed (`conveyor.sh heals fixed`). **Keep (clear the mark)** keeps it on the list and
+  clears the mark (`conveyor.sh heals check keep`).
 - **Move up to harm**: use it when the finding shows up in real logs or records. Click it, then click it again. The
   entry gets its own follow-up card at once and leaves the list. A card whose finding names a pipeline file is held
   for your yes, as a review follow-up is. **Drop now** takes the entry off the list now, and it
