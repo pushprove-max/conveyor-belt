@@ -189,8 +189,45 @@
       status.append(ul);
     }
     el.append(status, btns);
-    if (asking('many')) el.append(manyPreview());
+    if (asking('many') && !window.CT_OVERLAYS) el.append(manyPreview());
     return el;
+  }
+  // On v2.html Optimize's preview is a modal in the middle of the page, in the one overlay slot (parts/ct-overlays.js),
+  // as the mockup draws it; on index.html, which has no slot, the bar draws it (selBar). The modal is filled when
+  // Optimize asks for the preview, not at each refresh, so a refresh keeps what is typed in it; each draw of the Tests
+  // panel calls this. Esc, Close or another overlay closes it, which ends the preview as Cancel does.
+  let modal = null;
+  function manyModal() {
+    const OV = window.CT_OVERLAYS, a = asking('many') ? S.ask : null;
+    if (!OV) return;
+    if (!modal) {
+      modal = S.ctx.h('div', 'modal-card wide tests-optimize-modal');
+      modal.hidden = true;
+      modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true'); modal.setAttribute('aria-label', 'Bulk Optimize');
+    }
+    // While File N issues is on its way, the modal shows its progress and keeps its controls off: Esc does not close a
+    // busy overlay (parts/ct-overlays.js), and a closing by another overlay ends no preview (the answer ends it).
+    const busy = Boolean(S.answers && S.answers.what === 'Optimize' && S.answers.pending);
+    if (a && modal.ask === a && modal.hidden) { modal.ask = null; if (!busy) { S.ask = null; say('Closed. Nothing was filed.'); } return; }
+    if (!a) { modal.ask = null; if (OV.shows(modal)) OV.close(true); return; }
+    if (modal.ask !== a) {
+      const h = S.ctx.h, head = h('header', 'sheet-head'), body = h('div', 'sheet-body'), close = button('Close', 'btn-quiet', 'bulk-close', 'Close: file nothing', null);
+      close.dataset.closeOverlay = '';
+      head.append(h('h2', null, 'Bulk Optimize'), close);
+      body.append(manyPreview(), h('p', 'tests-sending'), h('p', 'tests-refused'));
+      modal.replaceChildren(head, body);
+      modal.ask = a;
+      OV.dialog(modal, 'modal', modal.querySelector('[data-act="many-title"]'), S.el.querySelector('[data-act="bulk-optimize"]'));
+    }
+    // Why the last File N issues filed nothing, or which files it could not file: the bar that says it is behind the modal.
+    const x = S.answers && S.answers.what === 'Optimize' && !S.answers.pending ? S.answers : null, note = modal.querySelector('.sheet-body > .tests-refused');
+    note.textContent = x ? [x.note, x.said, ...x.lines.filter((l) => !l.ok).map((l) => `${l.file}: ${l.text}`)].filter(Boolean).join(' ') : '';
+    note.hidden = !note.textContent;
+    const wait = modal.querySelector('.sheet-body > .tests-sending'), n = a.items.length;
+    wait.replaceChildren(...(busy ? [progress(`Filing ${n} ${n === 1 ? 'issue' : 'issues'}`), ` Filing ${n} ${n === 1 ? 'issue' : 'issues'}: ${SENDING}`] : []));
+    wait.hidden = !busy;
+    modal.setAttribute('aria-busy', String(busy));
+    modal.querySelectorAll('button, input, textarea').forEach((x) => { x.disabled = busy || (x.dataset.act === 'bulk-file' && !n); });
   }
   // Optimize's preview for the files selected: one issue a file, its title and body editable; "File N issues" sends
   // them all in one test-issue, and Cancel files nothing.
@@ -201,18 +238,28 @@
     a.items.forEach((it) => {
       const item = h('div', 'tests-preview');
       item.dataset.file = it.file;
-      item.append(h('p', 'board-label', it.file),
+      // Remove: this file's issue is not filed; the preview is drawn again in place, its count and File N issues with it.
+      const rm = button('Remove', 'btn-quiet', 'many-remove', `Remove the issue about ${it.file}: it is not filed`, () => {
+        a.items = a.items.filter((x) => x !== it);
+        const now = manyPreview();
+        el.replaceWith(now);
+        now.querySelector('[data-act="many-title"], [data-act="bulk-cancel"]').focus();
+        say(`The issue about ${it.file} is removed. ${a.items.length} ready to file.`);
+      });
+      item.append(h('p', 'board-label', it.file), rm,
         field('many-title', `Title of the issue about ${it.file}`, it.title, (v) => { it.title = v; }, { max: TITLE_MAX }),
         field('many-body', `Text of the issue about ${it.file}`, it.body, (v) => { it.body = v; }, { area: true, max: BODY_MAX }));
       el.append(item);
     });
     a.left.forEach((l) => el.append(h('p', 'tests-why', `Left out: ${l.file}: ${l.why}`)));
-    el.append(button(`File ${n} ${n === 1 ? 'issue' : 'issues'}`, 'btn-primary', 'bulk-file', `File ${n} ${n === 1 ? 'issue' : 'issues'}`, () => {
+    const file = button(`File ${n} ${n === 1 ? 'issue' : 'issues'}`, 'btn-primary', 'bulk-file', `File ${n} ${n === 1 ? 'issue' : 'issues'}`, () => {
       const bad = a.items.find((it) => !it.title.trim() || /[\r\n]/.test(it.title.trim()) || !it.body.trim());
       // The bar shows why, by the button clicked; the preview already names the files left out.
       if (bad) { const why = `Type a title of one line and a text for the issue about ${bad.file} first.`; S.answers = { what: 'Optimize', lines: [], left: [], note: why }; draw(); say(why); return; }
       bulk('Optimize', 'test-issue', a.items.flatMap((it) => [it.file, it.title.trim(), it.body.trim()]), a.items.map((it) => it.file), a.left, () => { S.ask = null; });
-    }), button('Cancel', 'btn-quiet', 'bulk-cancel', 'Cancel: file nothing', () => { S.ask = null; draw(); say('Cancelled. Nothing was filed.'); }));
+    });
+    file.disabled = !n;  // each issue removed: nothing to file
+    el.append(file, button('Cancel', 'btn-quiet', 'bulk-cancel', 'Cancel: file nothing', () => { S.ask = null; draw(); say('Cancelled. Nothing was filed.'); }));
     return el;
   }
   // ---- Optimize: each issue the Board filed for a file, and each Tests page card of no issue (issue null, with its
@@ -550,7 +597,7 @@
       ta, ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send,
       copy, actArgs, stop, result, running, queued, live, queuedSaid, actNow, draftIssue, shows, asking, field,
       anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix, control } = shared);
-    return { actionsHead, selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
+    return { actionsHead, selBar, manyModal, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, fromAddress, seatSelect };
   });
 })();

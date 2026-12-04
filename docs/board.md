@@ -2346,7 +2346,9 @@ Each row has a checkbox. The checkbox in the heading selects every file that the
 file or more selected, a bar at the bottom of the screen shows how many, with Judge, Optimize, Run, Mutation check and
 Clear. Judge, Run and Mutation check ask for all the selected files at once. After Mutation check, the rows show
 "queued", and the bar says that a check starts only when no card needs a test slot. Optimize shows one issue for each file, each with a title and a text that
-you can edit, and "File N issues" files them. Cancel files nothing. When you click an action, the bar shows a bar and
+you can edit, and "File N issues" files them. Remove takes one issue out, and N goes down by one. Cancel files nothing. On the Control Tower v2 page, these issues show
+in a **Bulk Optimize** window in the middle of the screen. Esc or Close closes it and files nothing. While the Board
+files the issues, the window shows a bar, and its buttons, Close and Esc do not work until the build machine replies. When you click an action, the bar shows a bar and
 "sent to the build machine" until the Board replies. Then it shows the reply for each file, and each file
 that it left out, with the reason: Optimize leaves out a file that runs other test files, and Judge needs a model for
 the test actions. For each Judge and Run that started, the bar shows its state: queued with how many are before it,

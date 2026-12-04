@@ -106,7 +106,8 @@
     const s = current();
     // Esc that closes an overlay goes no further: the page behind does not act on it too (a lane kind Rules holds, the
     // 3D View's full window).
-    if (e.key === 'Escape') { if (s) { e.preventDefault(); e.stopImmediatePropagation(); close(true); } return; }
+    // An overlay busy with a request it cannot stop (aria-busy="true": Bulk Optimize filing) stays open.
+    if (e.key === 'Escape') { if (s) { e.preventDefault(); e.stopImmediatePropagation(); if (s.el.getAttribute('aria-busy') !== 'true') close(true); } return; }
     if (s && s.kind !== 'popover') {
       // A shortcut is a default no other handler acts on (app.js's keys and the shell's skip a key with it).
       if (e.key === 'Tab') trap(e, s.el);
