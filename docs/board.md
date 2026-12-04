@@ -889,6 +889,11 @@ When the data does not come, they say why.
   as **(no step recorded)**. One more line shows the cache write tokens of those 24 hours that no card step accounts
   for, such as your own sessions.
   The alert shows what was written. It does not say that a write is waste.
+- In **Lanes**, each lane is a card. It shows the project's tag, the lane, its branch, and how many commits are ahead
+  of main and how many files are not committed, each as its own count. Under them is the command for the lane now,
+  with **Copy**: `conveyor.sh lane fast land`, `conveyor.sh lane fast reset` after its card landed, or the `create`
+  command of a lane that has no worktree. A project with no lane shows `conveyor.sh lane fast create` with **Copy**.
+  The landing of the Fast lane shows the card that lands it, and code in its reason shows as code.
 - A blocked landing in the Fast lane shows its reason on one line. Its log is under **Show output**, one row for each
   line, with **Copy the raw text**.
 

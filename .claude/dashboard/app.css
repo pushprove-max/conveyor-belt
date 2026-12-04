@@ -443,6 +443,12 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .rows.numbered .row { counter-increment: n; padding-left: calc(var(--sp-5) + var(--sp-3)); }
 .rows.numbered .row::before { content: counter(n); position: absolute; left: var(--sp-3); top: var(--sp-3); color: var(--muted); font-size: var(--fs-sm); font-weight: 700; font-variant-numeric: tabular-nums; }
 .row.enter { animation: rise var(--motion) var(--ease); }
+/* Lanes (panels/lanes.js): a card a lane, side by side where the panel is wide, its command in a code box with Copy. */
+.rows.lane-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 30ch), 1fr)); }
+.lane-cmd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1) var(--sp-2); margin-top: var(--sp-1); padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); font-size: var(--fs-sm); }
+.lane-cmd > code { font-family: var(--mono); overflow-wrap: anywhere; }
+.lane-cmd .output-acts { margin-top: 0; }
+.lane-landing { margin-top: var(--sp-1); }
 .row-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); }
 .row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin-top: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
 .issue { font-family: var(--mono); font-size: var(--fs-sm); font-weight: 700; }

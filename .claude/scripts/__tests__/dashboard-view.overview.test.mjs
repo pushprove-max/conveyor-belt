@@ -368,13 +368,14 @@ test('lanes are shown per project: a project with no lanes says "No lanes set up
   const rows = Array.from(panel(w, 'lanes').querySelectorAll('li.row'), (li) => [li.dataset.repo, li.dataset.lane || null]);
   assert.deepEqual(rows, [['sample', 'Fast lane'], ['sample', 'Research lane'], ['widgetshop', null]]);
   const text = panel(w, 'lanes').textContent;
-  assert.match(text, /Fast lane \(sample\).*Research lane \(sample\)/, 'with two projects, each lane names its project');
-  assert.match(panel(w, 'lanes').querySelector('li[data-repo="widgetshop"]').textContent, /Lanes \(widgetshop\).*No lanes set up.*conveyor\.sh lane fast create/);
+  const heads = Array.from(panel(w, 'lanes').querySelectorAll('li.row > .row-main'), (m) => [m.querySelector('.project-tag').textContent, m.querySelector('.title')?.textContent ?? null]);
+  assert.deepEqual(heads, [['sample', 'Fast lane'], ['sample', 'Research lane'], ['widgetshop', null]], 'with two projects, each lane names its project in its tag');
+  assert.match(panel(w, 'lanes').querySelector('li[data-repo="widgetshop"]').textContent, /^widgetshopNo lanes set up.*conveyor\.sh lane fast create/);
   assert.ok(!text.includes('could not read'), text);
   // A project that names one lane shows that lane alone; a named folder that is not there says so.
   data.panels.lanes.data.records[1] = { repo: 'widgetshop', fast: null, research: { present: false } };
   next(w, data);
-  assert.match(panel(w, 'lanes').querySelector('li[data-repo="widgetshop"]').textContent, /Research lane \(widgetshop\).*No worktree/);
+  assert.match(panel(w, 'lanes').querySelector('li[data-repo="widgetshop"]').textContent, /^widgetshopResearch laneNo worktree/);
   assert.equal(panel(w, 'lanes').querySelectorAll('li[data-repo="widgetshop"]').length, 1);
 });
 
