@@ -257,14 +257,16 @@ t_fullanyway() {
 }
 
 # Bug this guards: while a red run's failed case ran alone, the snapshot counted that run's new log folder, so the
-# suite's counts (done 3, failed 1, its case) dropped to nothing until the run ended.
+# suite's counts (done 3, failed 1, its case) dropped to nothing until the run ended. The failed case's mark names its
+# file, a.txt (tracked by setup): the judge runs a failed case again only under its known file (fullown()).
 t_fullredprog() {
   setup '[]'
   local s
   tune '.test.full = ". \"$STUB/full-cmd\""'
   wait_fn > "$STUB/full-cmd"; cat >> "$STUB/full-cmd" <<'EOF'
-C=$CONVEYOR_TEST_LOG/cases; mkdir -p "$C/ok" "$C/failed"
+C=$CONVEYOR_TEST_LOG/cases; mkdir -p "$C/ok" "$C/failed" "$CONVEYOR_TEST_LOG/results"
 if [ -n "${CONVEYOR_TEST_RERUN:-}" ]; then : > "$STUB/alone"; wait_poll [ -e "$STUB/go" ]; exit 1; fi
+echo '{"file": "a.txt", "case": "three", "result": "fail"}' > "$CONVEYOR_TEST_LOG/results/three"
 : > "$C/ok/one"; : > "$C/ok/two"; : > "$C/failed/three"; echo "FAIL [three]: no"; exit 1
 EOF
   loop full-test > /dev/null || fail "the full test did not start"
@@ -523,13 +525,14 @@ t_fullalonefile() {
 
 # Bug caught (#344): fullrun() gave the judged cases to jq as one argument, which Linux refuses over 128 KiB ("Argument
 # list too long"), so a red run with many failed cases wrote no line to the full test's record. The suite fails and
-# its judge (stubbed, as are the run and its worktree's setup) gives 1000 cases of long names, about 250 KB.
+# its judge (stubbed, as are the run and its worktree's setup) gives 1000 cases of long names, about 250 KB. The run's
+# failures name a file, a.test: the judge runs only for a failed case of a known file (fullown(), lib/fulllimit.sh).
 t_fullbigcases() {
   setup '[]'; mkdir -p "$T/$CASE"
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null \
       && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names || exit 1
     deps() { :; }; slot_pool() { :; }; suitereuse() { return 1; }; tests() { return 1; }; suiterec() { :; }; suitekeep() { return 1; }
-    testfails() { echo '{"files":[]}'; }
+    testfails() { echo '{"files":[{"file":"a.test","cases":[]}]}'; }
     fulljudge() { jq -cn '[range(1000) | {case: ("a.test: case-\(.)-" + ("x" * 200)), verdict: "fix", runs: ["failed"]}]'; }
     fullrun run "$(git rev-parse HEAD)" 'bash full' '' ) > "$T/$CASE/run.out" 2>&1
   [ "$(ftl '[.state, (.cases | length)]')" = '["failed",1000]' ] \
