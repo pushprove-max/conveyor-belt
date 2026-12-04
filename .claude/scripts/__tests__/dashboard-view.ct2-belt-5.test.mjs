@@ -3,10 +3,22 @@
 // its Test step, its times, the step in progress, and its steps as bars on one time axis, at Live Floor's On the Belt
 // and Landed Today. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { css, T0, iso, clone, deliver, next, tick, P, STEPS, DETAIL, trackOf, timesOf, counts, full, cases, openEvery } from './dashboard-view.helpers.mjs';
 import { v2, $, shown, CT } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// The track the snapshot sends for a card blocked after its Test step failed, from the snapshot's own track() on such
+// a card's log (conveyor/pylib/snapshot/track.py): one python3 start, as only the real code gives the shape it sends.
+const blockedAfterTest = () => JSON.parse(execFileSync('python3', ['-I', '-c', `import sys, json
+sys.path.insert(0, ${JSON.stringify(fileURLToPath(new URL('../../../conveyor', import.meta.url)))})
+from pylib.snapshot import track
+L = lambda step, t, **k: {"step": step, "time": "2026-12-04T" + t + "Z", **k}
+print(json.dumps(track.track({"card": "c2-13", "issue": 13, "step": "blocked", "result": "blocked", "x": {"log": [
+  L("picked", "10:00:00"), L("worktree", "10:01:00", took=5), L("deps", "10:02:00", took=2), L("brief", "10:03:00", took=1),
+  L("start", "10:03:01", of="build"), L("build", "10:20:00", took=900), L("review", "10:25:00", took=200, verdict="GO", round=1),
+  L("start", "10:25:01", of="test"), L("test", "10:30:00", took=280, result="fail"), L("blocked", "10:30:01", took=1)]}}, 3, None)))`], { encoding: 'utf8' }));
 // The page's waiting frames, run in order: a beat puts its class back two frames after the tick (belt.js).
 const frames = (w) => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.frames.splice(0).forEach((f) => f()); };
 
@@ -322,11 +334,17 @@ test("a card's test time is drawn as its wait for a test slot and its run, apart
 test('no view prints an estimate of time, on any tab, for a card long in its step', () => {
   const data = full();
   data.panels.belt.data.cards[0].track = trackOf('+++>..', 'tests', { since: iso(T0 - 5 * 3600000) });
+  // full() gives blocked card #13 no track, so the dock drew no .track6 and its meter check never ran. Its track is the
+  // snapshot's own track() of a card blocked after Test failed, not a hand-made copy that can miss a field the Board gets.
+  data.panels.needs.data.cards.blocked[0].track = blockedAfterTest();
+  const { steps: [, , , testStep], at } = data.panels.needs.data.cards.blocked[0].track;
+  assert.deepEqual([testStep.state, typeof testStep.sec, at], ['failed', 'number', null], 'the log gives a card blocked after Test failed');
   for (const tab of new Set(CT.DESTS.map((d) => d[2]))) {
     const w = v2({ tab });
     deliver(w, data);
     const panels = [...w.document.querySelectorAll(`#grid > [data-panel], #action-dock [data-panel="${CT.DOCKED}"]`)];
     assert.ok(panels.some((el) => el.dataset.panel === CT.DOCKED), `${tab}: Needs you, in the Action Dock, is checked too`);
+    assert.ok(panels.some((el) => el.dataset.panel === CT.DOCKED && el.querySelector('.track6')), `${tab}: the blocked card's track is drawn in the dock, so its meter check runs`);
     for (const el of panels) {
       // Only the Tests page may say "usual": a test file's "slower than usual" and "its usual", its measured median.
       const estimate = el.dataset.panel === 'tests' ? /(?<![Ss]lower than |its )usual|to landing|no estimate yet/ : /usual|to landing|no estimate yet/;
