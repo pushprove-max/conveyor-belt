@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Telemetry on Control Tower v2 (v2.html) in jsdom: the Health Status, Performance and Machine Tuning views each show
 // their tab of the Health panel (panels/health.js, parts/health-tuning.js, parts/health-perf.js) with the view ribbon
-// as the tab bar, and the Telemetry badge counts Health's failing checks (parts/ct-shell.js). The rule of which tab a
+// as the tab bar, and the Telemetry badge counts Health's failing checks (parts/ct-shell.js). Metrics & Projections,
+// Cost & Judge Replay and Projects & Foremen each show their panel open (panels/metrics.js, cost.js, machine.js). The rule of which tab a
 // view shows is tested with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup: dashboard-view.helpers.mjs
 // and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { deliver, full, panel, settle, later, cases, EMPTY } from './dashboard-view.helpers.mjs';
+import { deliver, full, panel, settle, later, cases, EMPTY, CARD_METRICS } from './dashboard-view.helpers.mjs';
 import { v2, $, live, snap } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -22,9 +23,9 @@ const PERF = (range, more = {}) => ({ target: 'host', localAvailable: true, host
 const TUNING = { target: 'local', localAvailable: true, host: 'devbox', os: 'macos', summary: '1 change can make this machine faster.', scannedMs: 900,
   command: 'bash conveyor/conveyor.sh tuning --json --target local', fine: [],
   items: [{ id: 'spotlight', group: 'macos', title: 'Spotlight indexes the worktrees', found: 'Found.', benefit: 'Benefit.', risk: 'Risk.', badges: [], defaultChecked: true, promptStep: 'Run `mdutil`.' }] };
-// The page at Telemetry's view, with the server's answers to GET perf and GET tuning by address.
-function page(view, data = full()) {
-  const w = v2({ query: `?tab=overview&view=${view}` });
+// The page at Telemetry's view (more: the rest of its address), with the server's answers to GET perf and GET tuning by address.
+function page(view, data = full(), more = '') {
+  const w = v2({ query: `?tab=overview&view=${view}${more}` });
   w.perfReplies = { 'perf?range=5m': reply(PERF('5m')), 'perf?range=1h': reply(PERF('1h')), 'perf?range=5m&target=local': reply(PERF('5m', { target: 'local' })) };
   w.tuningReplies = { 'tuning?target=local': reply(TUNING) };
   deliver(w, data);
@@ -169,4 +170,91 @@ test('v2 Telemetry: Performance shows and reads its data when Health could not b
   assert.deepEqual(perfAsks(w), ['perf?range=5m']);
   await sub(w, 'health');
   assert.ok(el(w).textContent.includes('The Board could not read Health'), 'Health Status says it could not read');
+});
+
+const texts = (root, sel) => Array.from(root.querySelectorAll(sel), (x) => x.textContent.replace(/\s+/g, ' ').trim());
+const opened = (w, id) => $(w, `#panel-${id}`).dataset.collapsed !== 'true';
+
+// Bugs it catches: Metrics & Projections without the mockup's titles (M24403-24423: the Reviewers table titled with a
+// sentence, All numbers with no head over its first column), or without a part of the live data: a tab of each
+// project, the side-by-side table with the machine's row, or a recent card's 22 figures and its step timeline.
+test('v2 Telemetry: Metrics & Projections shows its project tabs, Reviewers (30 days), All numbers, the side by side table and Recent cards', async () => {
+  const d = full(), m = d.panels.metrics.data;
+  m.records[0].reviewerRates = [{ key: 'claude-opus-5-5/high', model: 'claude-opus-5-5', effort: 'high', reviews: 2, findings: 6, accepted: 3, declined: 2, outside: 1, declinedPct: 33, byKind: { 'claim wrong': 2 } }];
+  m.records.push({ ...m.records[0], repo: 'other' });
+  m.compare = { projects: [{ repo: 'sample', landed: 7, leadSec: 5760, usd: 14 }, { repo: 'other', landed: 1, leadSec: null, usd: 2 }], machine: { landed: 8, leadSec: 5000, usd: 16 } };
+  const w = page('metrics', d);
+  await settled();
+  const p = panel(w, 'metrics');
+  assert.ok(opened(w, 'metrics'), 'the view opens its panel');
+  assert.deepEqual(texts(p, '.metrics-tabs[aria-label="Conveyor"] .metrics-tab'), ['sample', 'other'], 'a tab for each project');
+  const rev = p.querySelector('table.metrics-reviewers');
+  assert.equal(rev.querySelector('caption').textContent, 'Reviewers (30 days)');
+  assert.equal(rev.querySelectorAll('thead th').length, 8, 'the 8 columns of the mockup');
+  const all = p.querySelector('details.metrics-all');
+  assert.equal(all.querySelector('summary').textContent, 'All numbers');
+  assert.deepEqual(texts(all, 'thead th'), ['Metric', 'Today', 'Last 7 days']);
+  assert.deepEqual(Array.from(all.querySelectorAll('tbody tr'), (tr) => tr.children.length), Array(17).fill(3), '17 rows of 3 cells');
+  const side = p.querySelector('table.metrics-compare');
+  assert.equal(side.querySelector('caption').textContent, 'Last 7 days, side by side');
+  assert.deepEqual(Array.from(side.querySelectorAll('tbody tr'), (tr) => tr.dataset.key), ['project:sample', 'project:other', 'machine'], 'the machine\'s row last');
+  assert.equal(side.querySelector('tr[data-key="machine"] th').textContent, 'Build machine');
+  assert.ok(texts(p, 'h3.group-title').includes('Recent cards'));
+  const card = p.querySelector('ul.recent-cards > li');
+  const meta = texts(card, '.row-meta > span');
+  assert.ok(meta[0].startsWith('lead ') && meta[11] === '2 files, +30 −4' && meta[21] === '0 follow-ups', `22 figures in order: ${meta.join(' | ')}`);
+  assert.equal(card.querySelectorAll('ol.timeline > li').length, CARD_METRICS.timeline.length, 'a step timeline line for each step');
+});
+
+// Bugs it catches: Cost & Judge Replay without a part of the live data: a Judge replay box for each project of
+// replays[], each with the efforts of the model picked, the cards sorted by project five at a time, or the cost of
+// every session in this limit week.
+test('v2 Telemetry: Cost & Judge Replay shows a replay box for each project, its efforts by model, the cards by project five at a time and this limit week', async () => {
+  const d = full(), c = d.panels.cost.data.cards;
+  const judge = { choices: ['claude-opus-5-5', 'gpt-6.1-sol'], allowed: { claude: ['claude-opus-5-5'], codex: ['gpt-6.1-sol'] },
+    clis: { claude: { efforts: ['low', 'medium', 'high'] }, codex: { efforts: ['minimal', 'high'] } } };
+  c.replays = [{ repo: 'sample', last: null, judge }, { repo: 'other', last: null, judge }];
+  c.perCard.push(...['c7-1', 'c8-2', 'c9-3'].map((card, i) => ({ repo: 'other', card, issue: 90 + i, title: `Other ${i}`, url: 'https://example.com/other', todayUsd: 0, weekUsd: 20 + i, state: 'landed' })));
+  const w = page('cost', d, '&psort=1');
+  await settled();
+  const p = panel(w, 'cost');
+  assert.ok(opened(w, 'cost'), 'the view opens its panel, which starts collapsed');
+  assert.deepEqual(Array.from(p.querySelectorAll('.replay'), (x) => x.dataset.repo), ['other', 'sample'], 'a replay box for each project, sorted by project');
+  const box = p.querySelector('.replay[data-repo="sample"]');
+  assert.deepEqual(texts(box, '[data-act="replay-effort"] option'), ['low', 'medium', 'high'], 'the efforts of the first model');
+  const model = box.querySelector('[data-act="replay-model"]');
+  model.value = 'gpt-6.1-sol'; model.dispatchEvent(new w.Event('change')); await settled();
+  assert.deepEqual(texts(p.querySelector('.replay[data-repo="sample"]'), '[data-act="replay-effort"] option'), ['minimal', 'high'], 'the efforts of the model picked');
+  const rows = texts(p, 'ul.per-card > li');
+  assert.equal(rows.length, 5, 'five cards at a time');
+  assert.ok(rows.slice(0, 3).every((t) => t.includes('Other')) && rows.slice(3).every((t) => !t.includes('Other')), `sorted by project, other first: ${rows.join(' | ')}`);
+  assert.ok(p.textContent.includes(' this limit week.'), 'the sessions of this limit week');
+});
+
+// Bugs it catches: Projects & Foremen without a part of the live data: the Foremen of a project not filtered to, a
+// last note or "never woken yet", what waits on a Foreman, the pause said, or the chip of the all-projects daily limit.
+test('v2 Telemetry: Projects & Foremen filters the Foremen to the project shown, with their notes, waits, pause and limit chips', async () => {
+  const d = full(), m = d.panels.machine.data;
+  m.repos = ['sample', 'other', 'docs'];
+  const idle = { needs: [], belt: [], queue: [], held: [], landedToday: 0, todayUsd: 0 };
+  // other: paused with every project by the all-projects limit (its chip, as the mockup's M24861); docs: by its own
+  // daily limit (the mockup's pausedSaid, M1850).
+  m.projects.push({ ...m.projects[0], ...idle, repo: 'other', state: 'paused by all-projects daily limit' }, { ...m.projects[0], ...idle, repo: 'docs', state: 'paused by daily limit' });
+  m.foremen[0].lastNoteAt = m.foremen[0].since;
+  m.foremen.push({ projects: ['other'], group: false, held: false, since: null, lastWakeAt: null, lastNoteAt: null, waiting: [] });
+  const w = page('projects', d);
+  await settled();
+  const p = panel(w, 'machine');
+  assert.ok(opened(w, 'machine'), 'the view opens its panel');
+  const other = p.querySelector('.project[data-project="other"]');
+  assert.equal(other.querySelector('.chip').textContent, 'Paused by the all-projects daily limit');
+  assert.match(p.querySelector('.project[data-project="docs"] .project-paused').textContent, /^Paused: today's spend .* daily limit\. Raise or turn off/, 'how to resume');
+  const fm = (x) => p.querySelector(`.foreman[data-projects="${x}"]`);
+  assert.ok(texts(fm('other'), '.chip').includes('Paused by the all-projects daily limit'), 'the Foreman of a limited project has its chip');
+  assert.deepEqual(texts(fm('other'), '.row-meta > span').slice(-2), ['never woken yet', 'nothing waiting on it']);
+  assert.ok(texts(fm('sample'), '.row-meta > span').some((t) => t.startsWith('last note ')), 'its last note');
+  assert.deepEqual(texts(fm('sample'), '.foreman-waiting > li'), ['Conveyor: sample: blocked: #13'], 'what waits on it');
+  const f = page('projects', d, '&project=sample');
+  await settled();
+  assert.deepEqual(Array.from(panel(f, 'machine').querySelectorAll('.foreman'), (x) => x.dataset.projects), ['sample'], 'filtered to one project, its Foreman only');
 });

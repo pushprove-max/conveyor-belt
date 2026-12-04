@@ -342,6 +342,9 @@ test('metrics by running hour: Previous period gives each figure beside its figu
   assert.deepEqual(Array.from(chartOf(w, 'times').querySelectorAll('.hbar'), text).slice(0, 2), ['Slot wait2 min · 10 min', 'Build15 min · 30 min']);
   assert.deepEqual(rowsOf(w, 'models').map((r) => r.slice(1)), [['$4.00', '1.5M', '80%'], ['$1.00', '400k', '20%']]);
   assert.deepEqual(Array.from(chartOf(w, 'models').querySelectorAll('tbody th .tile-sub'), text), ['build, fix', 'review'], 'each model\'s steps');
+  // Bug it catches: By model and By project with heads other than the mockup's (M24206, M24225).
+  assert.deepEqual(Array.from(chartOf(w, 'models').querySelectorAll('thead th'), text), ['Model + steps', 'Dollars', 'Tokens', 'Share']);
+  assert.deepEqual(Array.from(chartOf(w, 'projects').querySelectorAll('thead th'), text), ['Project', 'Cards / run h', 'Cost / run h', 'Per card']);
   assert.deepEqual(rowsOf(w, 'projects'), [['sample', '0.50', '$2.50', '$5.00']]);
 });
 

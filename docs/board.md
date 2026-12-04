@@ -192,7 +192,7 @@ the note under **Pause all projects** say what the button does, at each width.
     cards), `childUsd` (the spend of the slice cards), `usd` (both) and `leftOut`.
     `conveyor.sh snapshot` gives `blockedSpend` and `splitOutcome` under `metrics`, and `conveyor.sh history` gives
     them as `metrics.blockedSpend` and `metrics.splitOutcome`.
-  - **Metrics** has a **Reviewers** table above **Recent cards**. It has one row for each reviewer model and effort
+  - **Metrics** has a **Reviewers (30 days)** table above **Recent cards**. It has one row for each reviewer model and effort
     of the last 30 days. Each row shows the reviews, the findings, and how many findings the judge accepted, declined
     and found outside the card's change. A finding that the judge sends to the self-heals list or the docs list
     counts as accepted, or as outside when the judge found it outside the change. The row also shows the declined
