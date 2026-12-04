@@ -74,19 +74,28 @@ t_cardgitstale() {
 # card's work was gone. Here the rebuild changes nothing and that add -A never ends: the card is blocked with a reason
 # that names it, the hung git is gone, and the reviewed patch stays beside the worktree that is left.
 t_cardgitempty() {
-  local g
+  local g p
   rebasesetup 12; tune '.tunables.stuck = 2'; echo ': > "$STUB/rebuilt"' > "$STUB/rebuild"
   g=$(command -v git) || fail "git is not on PATH"; mkdir -p "$T/$CASE/bin"
   # The stand-in hangs the first `git -C <card worktree> add -A` run under a time limit (cardgit()'s, its parent
-  # timeout) after the rebuild ran ($STUB/rebuilt), keeping its pid; every other git call is the real git's.
+  # timeout, by the basename of its command) after the rebuild ran ($STUB/rebuilt), keeping its pid; every other git
+  # call is the real git's.
   { echo '#!/usr/bin/env bash'; cat <<'EOF'
 if [ $# = 4 ] && [ "$1" = -C ] && [[ $2 == "$CONVEYOR_CARDS"/* ]] && [ "$3 $4" = 'add -A' ] && [ -e "$STUB/rebuilt" ] && [ ! -e "$STUB/hung" ] \
-  && [ "$(ps -o comm= -p "$PPID" 2>/dev/null)" = timeout ]; then
+  && c=$(ps -o comm= -p "$PPID" 2>/dev/null) && [ "${c##*/}" = timeout ]; then
   echo "$$" > "$STUB/hung"
   exec sleep 30 # sleep: an add -A that hangs, stopped by cardgit()'s time limit
 fi
 EOF
     printf 'exec %q "$@"\n' "$g"; } > "$T/$CASE/bin/git" && chmod +x "$T/$CASE/bin/git" || fail "the git stand-in could not be written"
+  # Bug it catches: macOS's `ps -o comm=` prints the path of the executable (Homebrew's timeout, which p_path() puts
+  # first), not its bare name, so a stand-in that compared the bare name never hung there. This ps prints that path
+  # form on every host; the engine itself reads no `ps -o comm=`.
+  p=$(command -v ps) || fail "ps is not on PATH"
+  { echo '#!/usr/bin/env bash'; printf 'c=$(%q "$@") || exit\n' "$p"; cat <<'EOF'
+if [ "$1 $2" = '-o comm=' ] && [[ $c != */* ]] && w=$(command -v "$c"); then echo "$w"; else echo "$c"; fi
+EOF
+  } > "$T/$CASE/bin/ps" && chmod +x "$T/$CASE/bin/ps" || fail "the ps stand-in could not be written"
   export PATH=$T/$CASE/bin:$PATH
   conflicted 12 'land1; go=end; landconflict'
   [ -s "$STUB/hung" ] || fail "no git add -A ran in the card's worktree after the rebuild: $(cat "$T/$CASE/run.out")"
