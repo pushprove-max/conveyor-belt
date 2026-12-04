@@ -8,6 +8,11 @@ Your last session changed nothing and ended with an ALREADY-DONE line. A reviewe
 says main does not do what the issue asks. This worktree is main as it stands. Make the change the issue asks for: fix
 each finding below, and add each test or check the issue asks for that main does not have. Change nothing only if
 each finding is wrong, and then end with an ALREADY-DONE line that says why: a second NO-GO blocks the card.'
+# The start of the reason of a block after the rebuild (nochange(), lib/followups.sh), in place of "the session". A
+# repeat note counts reasons by their start (repeats.sh repeatsig()), and the blocks of a first NO-GO that the engine
+# wrote before the rebuild existed must not count with it. Bug (#2805): those old blocks made a repeat note.
+# shellcheck disable=SC2034 # read in lib/followups.sh
+ADWHO="the second session, told the reviewer's findings,"
 # Bug (issue 2727): a build session said ALREADY-DONE, the reviewer said main does not do what the issue asks, and the
 # card blocked at once, with no fix round, though a session told the findings could make the change. What must stay
 # true: a change reaches review only through the build step's checks (cardbuild(), lib/card.sh: a bug card's proof,

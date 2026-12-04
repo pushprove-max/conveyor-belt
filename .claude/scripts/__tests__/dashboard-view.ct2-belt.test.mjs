@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: Apache-2.0
+// Live Floor's On the Belt on Control Tower v2 (panels/belt.js, parts/belt-inspect.js, parts/belt-reviews.js) in
+// jsdom: the List | Stages toggle and the Stages board with its Push terminus, the card's note chips, the 4-tab Card
+// Inspector (Steps & Timeline, Reviews, Done when, Seats & Actions), Live Activity, and the Landing PR line with its
+// merge control. The rules they draw from are tested with no page in dashboard-logic.ct2-belt.test.mjs. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+import assert from 'node:assert/strict';
+import { T0, iso, deliver, next, settle, full, panel, trackOf, timesOf, counts, cases, pushP, act } from './dashboard-view.helpers.mjs';
+import { v2, $, key } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+async function settled() { for (let i = 0; i < 6; i += 1) await settle(); }
+const at = (s) => iso(T0 - 1000000 + s * 1000);
+const R1 = '2026-01-01T00:01:00Z', R2 = '2026-01-01T00:02:00Z';
+const A = '[P1] lib/a.sh:3 The guard skips an empty list. Proof: The loop reads `$1` unset.';
+const B = '[P1] lib/b.sh:9 The lock is never freed. Proof: No trap removes it.';
+// The seats the rule Pick settings gave c3-63: the Judge's pick in Shadow (the card runs on the project's), a clamp on
+// the builder, a trial reviewer, and the weekly-limit guard's reason.
+const SEATS = { mode: 'shadow', guard: 'The weekly limit guard holds the project\'s seats at 90% of the week.',
+  builder: { model: 'claude-fable-5-2', effort: 'high', why: 'A wide change.', clamp: 'xhigh is over the project ceiling: high' },
+  run: { reviewer: { model: 'gpt-6-astra', effort: 'low', by: 'trial' } } };
+
+// The snapshot: c3-63 (sample) in its Land step after a lint run, a failed test run and a test step with its wait and
+// run, a follow-up on lane 2 that took a slot beyond the cap and that the rule Split large issues would split in
+// two; c4-5 (widgetshop) in Build; c8-8 (widgetshop) landed and waiting for its push.
+function data() {
+  const d = full(), cards = d.panels.belt.data.cards, c = cards[0], b = d.panels.board.data;
+  Object.assign(c, { step: 'landing', lane: 2, cardKind: 'followup', followup: true, acts: ['shut'], doneWhen: { items: 3, met: 2 },
+    split: { result: 'split', slices: 2 }, beyond: 'main is red', stalls: 1, live: { action: 'Bash: npm test -- --grep `belt`', turns: 3, lastOutputAt: iso(T0 - 6000) },
+    reviews: [{ round: 1, verdict: 'NO-GO', counts: counts(0, 2, 0, 0), judge: { ran: true, accepted: 2, declined: 1, outside: 1, selfheals: 0 }, survived: [{ id: 'E1', rounds: 1 }] },
+      { round: 2, verdict: 'NO-GO', counts: counts(0, 1, 0, 0) }] });
+  c.track = trackOf('++++>.', 'landing', { records: [{ name: 'picked', state: 'done', sec: null, at: at(0) },
+    { name: 'lint', state: 'done', sec: 5, at: at(10), lint: [{ n: 1, run: 'bash .conveyor/lint-shell.sh {files}', result: 'findings', sec: 4, findings: 2 }] },
+    { name: 'tests failed', state: 'failed', sec: 60, at: at(20), failures: { of: 5, timeout: { sec: 60, file: 'tests/slow.test.sh' }, files: [
+      { file: 'n.test.mjs', sec: 3, cases: [{ name: 'adds', line: 'not ok 1 - adds', expected: '3', actual: '7' }] }, { file: 'tests/slow.test.sh', cases: [] }] } },
+    { name: 'landing', state: 'now', sec: null }] });
+  Object.assign(c.track.steps[3], { wait: 40, run: 60 });
+  cards.push({ ...cards[1], card: 'c8-8', issue: 8, title: 'Pushed one', step: 'push', landed: true, acts: [], ...timesOf(),
+    reviews: [{ round: 1, verdict: 'GO', counts: counts(0, 1, 0, 0) }], track: trackOf('+++++>', 'pushing') });
+  Object.assign(b.review[0], { doneWhen: { items: 3, met: 2, failed: [] }, seats: SEATS });
+  // Each project's cap (the Belt part's byRepo) and push facts (pushes): sample has nothing to push; widgetshop has two
+  // landed commits origin lacks, c8-8's and one of a card no longer on the belt.
+  Object.assign(d.panels.belt.data, { cap: 5, byRepo: { sample: { cap: 2, building: null }, widgetshop: { cap: 3, building: null } }, pushes: [
+    { repo: 'sample', unpushed: [], suite: 'passed', landingPr: { number: 12, url: 'https://example.com/pr/12' }, checkRun: null },
+    { repo: 'widgetshop', unpushed: [{ card: 'c8-8', issue: 8, sha: 'abc1234def' }, { card: 'c6-6', issue: 6, sha: 'f00ba12' }], suite: 'running', landingPr: null,
+      checkRun: { name: 'nightly', done: 4, all: 10, failed: 1 } }] });
+  return d;
+}
+function page(query = '') {
+  const w = v2(query ? { query: `?tab=overview&${query}` } : { tab: 'overview' });
+  deliver(w, data());
+  return w;
+}
+const belt = (w) => panel(w, 'belt');
+const row = (w, key) => belt(w).querySelector(`li[data-key="${key}"]`);
+const insp = (w) => $(w, '#card-inspect');
+const tabs = (w) => Array.from(insp(w).querySelectorAll('.insp-tabs [role="tab"]'), (b) => [b.textContent, b.getAttribute('aria-selected')]);
+// A fold opened as a reader opens it, with the toggle the browser fires then (jsdom fires it on a later turn).
+const open = (w, det) => { det.open = true; det.dispatchEvent(new w.Event('toggle')); };
+const tabTo = (w, k) => insp(w).querySelector(`.insp-tabs [data-tab="${k}"]`).click();
+
+const head = (w) => belt(w).closest('.panel');
+const stagesOf = (w) => { head(w).querySelector('[data-belt-view="stages"]').click(); return belt(w).querySelector('.belt-stages'); };
+
+// Bugs it catches: On the Belt on v2 opened in Stages (or with no toggle), a toggle that does not move the view, a
+// Stages board with a column missing, a card in the wrong column; the row's beyondCap and splitNote (and its stalls)
+// left as lines under the row (with Done when and seats, which v2 shows in the Inspector) in place of chips, and a
+// "Waiting behind" chip that does not say what the card does while it waits.
+test('List is the default; Stages shows the six columns; the row notes are chips', () => {
+  const d = data();
+  d.panels.belt.data.cards[1].gaveWay = 8;
+  const w = v2({ tab: 'overview' });
+  deliver(w, d);
+  const seg = head(w).querySelector('.belt-view');
+  assert.deepEqual(Array.from(seg.querySelectorAll('button'), (b) => [b.textContent, b.getAttribute('aria-pressed')]), [['List', 'true'], ['Stages', 'false']]);
+  assert.deepEqual([belt(w).querySelector('.rows.belt').hidden, belt(w).querySelector('.belt-stages').hidden], [false, true]);
+  const notes = Array.from(row(w, 'sample:c3-63').querySelectorAll('.belt-notes .chip'), (x) => [x.dataset.note || '', x.textContent]);
+  assert.deepEqual(notes, [['', 'Stalled once'], ['beyond', 'beyond the cap: main is red'], ['split', 'Would have split into 2']]);
+  const wait = row(w, 'widgetshop:c4-5').querySelector('.belt-notes [data-note="gaveway"]');
+  assert.deepEqual([wait.textContent, wait.dataset.tip], ['Waiting behind #8', 'It let #8 land first. While it waits, it fits its change onto main.']);
+  assert.equal(belt(w).querySelector('.board-foot'), null, 'no Done when or seats under a v2 row: they are in the Inspector');
+  const board = stagesOf(w);
+  assert.deepEqual([belt(w).querySelector('.rows.belt').hidden, board.hidden], [true, false]);
+  assert.deepEqual(Array.from(board.querySelectorAll('.stage-col'), (col) => [col.dataset.stage, Array.from(col.querySelectorAll('.pcard[data-key]:not(.pcard-push)'), (p) => p.dataset.key)]),
+    [['Build', ['widgetshop:c4-5']], ['Review', []], ['Fix', []], ['Test', []], ['Land', ['sample:c3-63']], ['Push', []]]);
+  assert.match(board.querySelector('[data-stage="Land"] .pcard').textContent, /Card 2.*beyond the cap: main is red.*Would have split into 2/);
+});
+
+// Bugs it catches: the Push terminus counted the belt's landed rows in place of the commits origin lacks, left out a
+// project with nothing to push (and its suite, Landing PR and check run), and its link opened Push & Checks on the
+// project already steered, not the one clicked.
+test('Stages: the Push terminus has a box a project in scope, with its unpushed commits, suite, Landing PR and check run; its link steers that project', () => {
+  const w = page(), push = stagesOf(w).querySelector('.stage-push');
+  assert.equal(push.querySelector('.stage-n').textContent, '2', 'the commits origin lacks, not the 1 landed card on the belt');
+  const box = (repo) => push.querySelector(`.pcard-push[data-repo="${repo}"]`), chips = (repo) => Array.from(box(repo).querySelectorAll('.chip'), (c) => c.textContent);
+  assert.deepEqual(chips('sample'), ['All pushed', 'Suite green', 'PR #12']);
+  assert.deepEqual(chips('widgetshop'), ['2 unpushed', 'Suite running']);
+  assert.equal(box('widgetshop').querySelector('.pcard-refs').textContent, '#8 abc1234, #6 f00ba12');
+  assert.deepEqual([box('widgetshop').querySelector('.pcard-run-head').textContent, box('sample').querySelector('.pcard-run').hidden], ['nightly4/10', true]);
+  box('widgetshop').querySelector('a.pcard-link').click();
+  const at = new URL(w.location.href).searchParams;
+  assert.deepEqual([at.get('view'), at.get('repo')], ['push', 'widgetshop'], 'Push & Checks of the project clicked is in the address');
+  assert.ok(head(w).hasAttribute('data-ct-off'), 'On the Belt is off the page: Push & Checks shows');
+});
+
+// Bugs it catches: a Stages card with no `now:` control to its Live Activity, or no time, cost, tokens or effort; a
+// card rebuilt by each snapshot, so the Inspect button its Inspector was opened from left the page (Esc then put the
+// focus nowhere); and a lane chip that names the wrong one of the 7 LANE_KINDS.
+test('Stages: a card has its time, cost, tokens, effort and `now:` to Live Activity, stays the same node, and names its lane\'s kind', () => {
+  const w = page(), land = () => stagesOf(w).querySelector('[data-stage="Land"] .pcard');
+  const card = land();
+  assert.match(card.querySelector('.pcard-facts').textContent, /in this step.*412k tokens/);
+  const go = card.querySelector('[data-act="inspect"]');
+  go.focus();
+  go.click();
+  next(w, data());
+  assert.equal(land(), card, 'a new snapshot keeps the card');
+  key(w, 'Escape', w.document.activeElement);
+  assert.equal(w.document.activeElement, go, 'Esc gives the focus back to the Inspect pressed');
+  card.querySelector('[data-act="live-activity"]').click();
+  assert.equal($(w, '#live-activity h2').textContent, 'Live Activity: #63 (sample)');
+  key(w, 'Escape', w.document.activeElement);
+  const kinds = { issue: 'GitHub issues', followup: 'Review follow-ups', test: 'Test fixes', red: 'Main-red fixes', release: 'Release fixes', hand: 'Hand branches', heal: 'Self-heals' };
+  const seen = Object.keys(kinds).map((k) => {
+    const d = data();
+    d.panels.belt.data.cards[0].cardKind = k;
+    next(w, d);
+    return land().querySelector(`.lane-chip.lk-${k}`).getAttribute('aria-label');
+  });
+  assert.deepEqual(seen, Object.values(kinds).map((n) => `Card 2: ${n}`));
+});
+
+// Bugs it catches: a count of the cap not cut to the project Show picks, or follow-ups counted from every project;
+// and an idle project shown as the empty state with no count, no List | Stages toggle and no Push column.
+test('the count and follow-ups are of the project shown; an idle project keeps its count, toggle and Push column', () => {
+  const one = page('project=sample');
+  assert.match(head(one).querySelector('.panel-count').textContent, /^1 of 2$/);
+  assert.match(head(one).textContent, /1 follow-up/);
+  // sample goes idle: its one card leaves the belt, widgetshop's stay.
+  const d = data();
+  d.panels.belt.data.cards.splice(0, 1);
+  next(one, d);
+  assert.deepEqual([head(one).querySelector('.panel-count').textContent, Boolean(head(one).querySelector('.belt-view')), /follow-up/.test(head(one).textContent)],
+    ['0 of 2', true, false]);
+  assert.equal(belt(one).querySelector('.state-empty:not([hidden]) .state-title').textContent, 'The belt is empty');
+  assert.deepEqual(Array.from(stagesOf(one).querySelectorAll('.stage-push .pcard-push'), (b) => b.dataset.repo), ['sample']);
+});
+
+// Bugs it catches: no Inspector on v2, one with a tab missing or with no count, a Steps & Timeline with no Lint
+// command fold, no failing Test file fold (Expected, Got, Timed out) or no wait · run split, tabs the arrow keys do not
+// move, and Esc that leaves the focus nowhere. Live Activity: a `now:` line with no way to its raw command.
+test('Inspect opens the 4 tabs; Steps & Timeline has the lint and test folds and wait · run; Live Activity shows the raw command', () => {
+  const w = page();
+  const go = row(w, 'sample:c3-63').querySelector('[data-act="inspect"]');
+  go.focus();
+  go.click();
+  assert.equal(w.CT_OVERLAYS.kind(), 'drawer');
+  assert.deepEqual(tabs(w), [['Steps & Timeline', 'true'], ['Reviews (2)', 'false'], ['Done when (2/3)', 'false'], ['Seats & Actions', 'false']]);
+  const body = insp(w).querySelector('.insp-body');
+  assert.ok(body.querySelector('ol.track6 .step6'), 'the step track');
+  assert.match(body.querySelector('ol.track6').textContent, /✓Testwait 40 s · run 1 min▶Land/, 'the Test step\'s wait · run split');
+  assert.ok(body.querySelector('details.track-detail[open] .lint-fold .lint-cmd'), 'a Lint command fold');
+  const files = Array.from(body.querySelectorAll('.test-fails .test-files > li .test-file-head'), (x) => Array.from(x.children, (y) => y.textContent.trim()).slice(0, 2));
+  assert.deepEqual(files, [['n.test.mjs', 'Failed'], ['tests/slow.test.sh', 'Timed out']]);
+  assert.deepEqual(Array.from(body.querySelectorAll('.test-fails .finding-part'), (p) => p.dataset.part).slice(0, 3), ['Case', 'Expected', 'Got']);
+  key(w, 'ArrowRight', insp(w).querySelector('.insp-tabs [data-tab="steps"]'));
+  assert.equal(tabs(w)[1][1], 'true', 'the arrow key moves to Reviews');
+  assert.equal(w.document.activeElement.dataset.tab, 'reviews');
+  key(w, 'Escape', w.document.activeElement);
+  assert.deepEqual([insp(w).hidden, w.document.activeElement], [true, go], 'Esc closes it, the focus back on Inspect');
+  const now = row(w, 'sample:c3-63').querySelector('[data-act="live-activity"]');
+  assert.equal(now.textContent, 'now: running a command');
+  now.click();
+  const live = $(w, '#live-activity');
+  assert.deepEqual([w.CT_OVERLAYS.kind(), live.querySelector('h2').textContent], ['modal', 'Live Activity: #63 (sample)']);
+  assert.match(live.querySelector('.term-body').textContent, /Bash: npm test -- --grep belt/, 'the raw action, in the terminal box');
+  live.querySelector('[data-act="open-inspector"]').click();
+  assert.deepEqual([w.CT_OVERLAYS.kind(), insp(w).hidden], ['drawer', false], 'Open Card Inspector opens it in the slot');
+});
+
+// Bugs it catches: the Reviews tab without the judge's full breakdown (a zero left out), without the findings that
+// came back (r.survived), or with a finding's Fix row that says the wrong one of the 7 outcomes, or nothing, to the
+// reader; a finding with no Reviewed lines fold, one that does not read GET /excerpts when opened, or one a new
+// snapshot (a new token count) closes.
+test('Reviews: the full judge breakdown, r.survived, all 7 Fix outcomes and Reviewed lines from GET /excerpts', async () => {
+  const w = page();
+  const reply = (card, reviews) => ({ ok: true, status: 200, json: () => Promise.resolve({ card, reviews }) });
+  w.excerptsReply = { ok: true, json: () => Promise.resolve({ excerpts: [{ review: R1, at: 'lib/a.sh:3', side: 'new', from: 3, lines: ['for x in $1'] }] }) };
+  // What the Fix row of each finding of card's reviews says to the reader (GET reviews answers reviews), each fold
+  // opened in its Reviews tab.
+  const outcomes = async (card, reviews) => {
+    w.reviewsReply = reply(card, reviews);
+    row(w, card).querySelector('[data-act="inspect"]').click();
+    tabTo(w, 'reviews');
+    insp(w).querySelectorAll('details.review-fold').forEach((f) => open(w, f));
+    await settled();
+    return Array.from(insp(w).querySelectorAll('.dw-row[data-row="Fix"]'), (r) => r.textContent.replace(/^Fix/, '').trim());
+  };
+  assert.deepEqual(await outcomes('sample:c3-63', [
+    { round: 1, time: R1, findings: [{ text: A, sort: 'accepted' }, { text: B, sort: 'accepted' }, { text: '[P2] lib/c.sh:1 A slow loop.', sort: 'declined', reason: 'not this change' },
+      { text: '[P2] lib/d.sh:2 Another file leaks.', sort: 'outside', reason: 'not in the change' }, { text: '[P3] docs/x.md:4 A typo.', sort: 'selfheals', effect: 'docs', reason: 'a doc fix' }] },
+    { round: 2, time: R2, findings: [{ text: '[P1] lib/e.sh:5 A new bug.', sort: 'accepted' }],
+      answers: [{ id: 'E1', answer: 'holds', first: { round: 1, line: A } }, { id: 'E2', answer: 'The lock is still held.', first: { round: 1, line: B } }] }]),
+  ['✓ Fix holdsFix round 1 fixed it. Review 2 says the fix holds.', '⚠ Came backReview 2 found it again.', 'None: the judge declined it.',
+    'The judge found it outside the change. To be filed as a follow-up.', 'The judge sent it to the self-heals list.', 'Waiting for the next review.'],
+  'round 1, then round 2 of a card still running');
+  const blocks = insp(w).querySelectorAll('.insp-review');
+  assert.deepEqual(Array.from(blocks[0].querySelectorAll('.insp-judge .chip'), (c) => c.textContent), ['Accepted 2', 'Declined 1', 'Outside 1', 'Self-heals 0']);
+  assert.equal(blocks[1].querySelector('.insp-judge'), null, 'a review the judge did not read has no breakdown');
+  assert.equal(blocks[0].querySelector('.survived').textContent, 'E1 came back after 1 fix round');
+  const lines = blocks[0].querySelector('details.finding-lines');
+  open(w, lines);
+  await settled();
+  assert.deepEqual(w.excerptsAsks, ['excerpts?repo=sample&card=c3-63']);
+  assert.match(lines.querySelector('code.finding-lines-text').textContent, /3 for x in \$1/);
+  const tokens = data();
+  tokens.panels.belt.data.cards[0].tokens = { claude: 500000, codex: 0 };
+  next(w, tokens);
+  await settled();
+  assert.deepEqual([lines.isConnected, lines.open], [true, true], 'a new token count keeps Reviewed lines open');
+  key(w, 'Escape', w.document.activeElement);
+  assert.deepEqual(await outcomes('widgetshop:c8-8', [{ round: 1, time: R1, findings: [{ text: '[P1] lib/f.sh:6 Never fixed.', sort: 'accepted' }] }]),
+    ['⚠ Not fixedNo fix round came after this review.'], 'a landed card\'s last review: no fix round came');
+});
+
+// Bugs it catches: the Done when tab with no count or no check; Seats & Actions without the per-seat Judge's reason,
+// Clamped:, the Shadow, trial and guard callouts; Pick for me whose Apply needs a second click (or a Save); a Stop,
+// keep work that acts on one press.
+test('Done when has its count; Seats & Actions has the Judge, Clamped, Shadow, trial and guard lines, a 1-click Apply and the final Stop guard', async () => {
+  const w = page();
+  row(w, 'sample:c3-63').querySelector('[data-act="inspect"]').click();
+  tabTo(w, 'donewhen');
+  assert.equal(insp(w).querySelector('.insp-body > details.board-donewhen > summary').textContent, 'Done when: 2 of 3 met');
+  tabTo(w, 'seats');
+  const body = insp(w).querySelector('.insp-body'), seat = (k) => body.querySelector(`.board-seat[data-seat="${k}"]`);
+  const builder = Array.from(seat('builder').querySelectorAll('.why-line'), (l) => l.textContent);
+  assert.deepEqual(builder, ['The Judge chose claude-fable-5-2 · high; the card does not run on it, as the rule Auto-pick models by card group is in Shadow.',
+    'A wide change.', 'Clamped: xhigh is over the project ceiling: high']);
+  assert.equal(seat('reviewer').querySelector('.board-seat-by').textContent, 'trial');
+  assert.match(body.querySelector('.board-seats-line > .why-block[data-by="code"]').textContent, /weekly limit guard/);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ builder: { model: 'claude-opus-5-5', effort: 'high', why: 'Wide.' },
+    reviewer: { model: 'gpt-6.1-sol', effort: 'low', why: 'Small.' }, judge: { model: 'claude-sonnet-5-5', effort: 'medium', why: 'Few.' } })) };
+  body.querySelector('[data-act="seats-pick"]').click();
+  await settled();
+  w.posts.splice(0);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('set') };
+  insp(w).querySelector('[data-act="seats-apply"]').click();
+  await settled();
+  assert.deepEqual(w.posts.map((p) => p.body.args.slice(0, 2)), [['63', 'builder'], ['63', 'reviewer'], ['63', 'judge']], 'Apply sends the three seats on one click');
+  const stop = insp(w).querySelector('.card-acts [data-act="stop-card"]');
+  assert.equal(stop.dataset.guard, 'final');
+  w.posts.splice(0);
+  stop.click();
+  await settled();
+  assert.deepEqual(w.posts, [], 'the first press of Stop, keep work only asks');
+  // Bug it catches: each snapshot drew the Inspector's buttons anew, so the armed Stop lost its first press.
+  const costs = data();
+  costs.panels.belt.data.cards[0].usd = 9.5;
+  next(w, costs);
+  assert.equal(insp(w).querySelector('.card-acts [data-act="stop-card"]'), stop, 'a new cost keeps the armed button');
+  stop.click();
+  await settled();
+  assert.deepEqual(w.posts.map((p) => p.body), [{ action: 'stop-card', args: ['c3-63'], repo: 'sample' }]);
+});
+
+// Bug it catches: the Inspector of a card that left the belt went on as if the card was there (its Stop, keep work,
+// Start over and seat buttons still offered against the card that left), also when it was the last card, or a new
+// snapshot with the card still on the belt said it left.
+test('the Inspector says when its card left the belt, and offers no button for it', () => {
+  const w = page();
+  row(w, 'sample:c3-63').querySelector('[data-act="inspect"]').click();
+  tabTo(w, 'seats');
+  next(w, data());
+  assert.deepEqual([insp(w).hidden, insp(w).querySelector('.insp-gone')], [false, null], 'still on the belt: no note');
+  assert.ok(insp(w).querySelector('.card-acts [data-act="stop-card"]'), 'Stop, keep work while it is on the belt');
+  const gone = data();
+  gone.panels.belt.data.cards = [];
+  next(w, gone);
+  assert.equal(insp(w).querySelector('.insp-gone').textContent, 'This card left the belt. What shows here is as it was then.');
+  assert.deepEqual(Array.from(insp(w).querySelectorAll('.insp-body button'), (b) => b.textContent), [], 'no button acts on a card that left');
+  assert.ok(insp(w).querySelector('.insp-body .board-seat'), 'its seats still show');
+});
+
+// Push & Checks (?view=push): the Board's push panel (parts/board-push.js) and its check runs, on v2. The snapshot:
+// one landed card not pushed, a push in progress on it at its pre-push hook, main 3 commits ahead of the remote, and a
+// red full test run with one case of each of the 4 verdicts, a reuse scope and a wait for a test slot.
+const SHA = 'a'.repeat(40);
+const VERDICTS = [{ case: 'code.test: breaks', verdict: 'fix', issue: 101 }, { case: 'flaky.test: flips', verdict: 'flaky' },
+  { case: 'net.test: fetch', verdict: 'declined', why: 'outside the code: ECONNREFUSED' }, { case: 'old.test: old', verdict: 'unconfirmed', why: 'it fails at origin too' }];
+const PUSHING = { pid: 42, stage: 'hook', since: iso(T0 - 30000), started: iso(T0 - 90000), sha: SHA, log: 'logs/push-1.log', line: '3/9 passed', stale: false, cards: [{ card: 'c1-7', issue: 7 }] };
+function pushData(over = {}) {
+  const d = full();
+  Object.assign(d.panels.board.data, { unpushed: [{ card: 'c1-7', issue: 7, since: iso(T0 - 600000) }],
+    fullTest: { command: true, why: null, running: null, last: { time: iso(T0 - 60000), id: '0123456789ab', kind: 'run', sha: SHA, state: 'failed', yieldSec: 90,
+      reused: { ran: ['x.test.mjs'], kept: 4, sha: SHA }, unconfirmed: [{ case: 'old.test: old' }], cases: VERDICTS } },
+    pushing: PUSHING, pushLast: { time: iso(T0 - 3600000), by: 'now', started: true, sha: SHA, ok: true, ahead: 3 }, ...over });
+  return d;
+}
+function pushPage(over) {
+  const w = v2({ query: '?tab=overview&view=push' });
+  deliver(w, pushData(over));
+  return w;
+}
+const ctl = (w, k) => pushP(w).querySelector(`[data-push="${k}"]`);
+const flat = (el) => el.textContent.replace(/\s+/g, ' ');
+
+// Bugs it catches: a push in progress that drops main's commits ahead of the remote (drawn only after a push ended),
+// and Push landed and Push now left on while a push holds the push lock (the host then starts no push), with no
+// Cannot work now line or Auto-push note; a stale push that keeps them off, or says nothing of its process.
+test('Push & Checks: a running push shows its stage, PID, time, cards, log and commits ahead, and turns the push buttons off; a stale one says so', () => {
+  const w = pushPage();
+  assert.ok(!pushP(w).closest('.panel').hasAttribute('data-ct-off'), 'Push & Checks shows the push panel');
+  const st = ctl(w, 'landed').querySelector('.board-push-state');
+  assert.equal(st.dataset.state, 'running');
+  for (const s of ['Pre-push hook running on aaaaaaaaaaaa since ', ' · pid 42 · under a minute', 'Cards in this push: #7 · Push started ', '3/9 passed', 'Log: logs/push-1.log',
+    'Main is still 3 commits ahead of the remote.']) assert.ok(flat(st).includes(s), `the push says ${s}: ${flat(st)}`);
+  assert.deepEqual([act(pushP(w), 'push-landed').disabled, act(pushP(w), 'push-now').disabled], [true, true]);
+  const why = ctl(w, 'landed').querySelector('.board-push-why');
+  assert.equal(why.textContent, 'Cannot work now: a push is under way for this project.');
+  assert.match(why.nextElementSibling.textContent, /^With the rule Auto-push landed cards On/, 'the Auto-push note is under the reason');
+  next(w, pushData({ pushing: { ...PUSHING, stale: true } }));
+  const stale = ctl(w, 'landed').querySelector('.board-push-state');
+  assert.equal(stale.dataset.state, 'stale');
+  assert.equal(flat(stale), 'The push on aaaaaaaaaaaa is stale: its process (pid 42) is gone and the push did not end.Log: logs/push-1.logMain is still 3 commits ahead of the remote.');
+  assert.deepEqual([act(pushP(w), 'push-landed').disabled, act(pushP(w), 'push-now').disabled], [false, false], 'a stale push holds nothing: both buttons work');
+});
+
+// Bugs it catches: a suite case verdict drawn as "not judged" (or the flaky one without its one rerun), a red run with
+// no reuse scope or yield wait, an error run over 24 hours old still shown with its chip, Push anyway that pushes on
+// one click or does not name the failed cases, and a check run that lists every lane at once in place of 5 at a time.
+test('Push & Checks: the 4 suite verdicts, reuse scope, yield wait, old-error aging, Push anyway\'s confirm and Check Runs paging', () => {
+  const lanes = Array.from({ length: 12 }, (_, i) => ({ name: `l${i}`, state: 'passed', started: null, sec: 5 }));
+  const w = pushPage({ pushing: null, checkRuns: [{ repo: 'sample', name: 'nightly', sha: '0123456789ab', started: iso(T0 - 60000), ended: null, lanes,
+    counts: { passed: 12, failed: 0, running: 0, queued: 0, reused: 0 }, done: 12, all: 12 }] });
+  const last = ctl(w, 'full-test').querySelector('.board-push-last');
+  assert.deepEqual(Array.from(last.querySelectorAll('.board-push-case'), (x) => [x.dataset.verdict, x.lastChild.textContent]), [
+    ['fix', 'fix card #101'], ['flaky', 'flaky: passed its one rerun'], ['declined', 'declined: outside the code: ECONNREFUSED'],
+    ['unconfirmed', 'not confirmed as a code bug, no issue filed: it fails at origin too']]);
+  assert.equal(last.querySelector('[data-figure="suite-scope"]').textContent, 'Reran 1 file, reused 4 passed files from aaaaaaaaaaaa');
+  assert.equal(last.querySelector('[data-figure="yield"]').textContent, 'Waited 1 min for card test runs to get a test slot');
+  const anyway = () => act(pushP(w), 'push-anyway');
+  anyway().click();
+  assert.equal(w.posts.length, 0, 'the first click of Push anyway sends nothing');
+  assert.equal(anyway().textContent, 'Click again: push 1 landed card over a red suite, with no new run. These cases failed: code.test: breaks, flaky.test: flips, net.test: fetch, old.test: old.');
+  const tile = () => pushP(w).querySelector('[data-figure="checkrun"]');
+  open(w, tile().querySelector('.board-check-lanes'));
+  assert.equal(tile().querySelectorAll('.board-check-list li').length, 5, 'Check Runs shows 5 lanes first');
+  act(tile(), 'lanes-more').click();
+  assert.equal(tile().querySelectorAll('.board-check-list li').length, 10, 'and 5 more on Show more');
+  const old = pushData({ pushing: null });
+  old.panels.board.data.fullTest.last = { time: iso(T0 - 2 * 86400000 - 60000), kind: 'run', sha: SHA, state: 'error', reason: 'the runner was killed' };
+  next(w, old);
+  const aged = ctl(w, 'full-test').querySelector('.board-push-last');
+  assert.deepEqual([aged.querySelector('.chip'), aged.textContent], [null, 'The last full test, 2 days ago, ended without a result: the runner was killed']);
+});

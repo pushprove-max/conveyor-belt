@@ -7,7 +7,9 @@
 # the list's length}; a part given back by `retry` keeps its place. It holds:
 # needsYou: waiting (the cards blocked for the owner's yes to a visible change or a lint policy change: card, issue, title, sentence: the
 #   reviewer's, with the lint policy files it changes, or the policy files alone for a lint policy stop, since, files: {count, paths: the first 200 its blocked line names, or null}, shots: the project's own
-#   screenshots it kept, {patch: the hash of the patch they were kept for, shots: [{file, caption}]}, and patch: the
+#   screenshots it kept, {patch: the hash of the patch they were kept for, shots: [{file, caption, beforeFile: its
+#   Before screenshot, when one was taken}], baseCommit: the commit of the Before screenshots, or beforeError: why
+#   none were taken (beforeshots(), lib/push.sh)}, and patch: the
 #   hash of its kept patch now; both null when it kept none) and blocked
 #   (every other blocked card: card, issue, title, reason: the sentence, onMain: true on a land-branch card whose
 #   branch's change is already on main (it can be shut), tail: the end of the output that failed, with its

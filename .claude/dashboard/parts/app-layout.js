@@ -71,8 +71,11 @@
     try { window.localStorage.setItem(TIME_SENT_KEY, '1'); } catch { /* then a kept 24-hour is sent again on the next visit */ }
     post('time', { time: app.prefs.time }).catch(() => {});
   }
+  // A page with a fixed layout (v2.html: parts/ct-shell.js sets app.fixedLayout) saves its preferences alone: the
+  // layout index.html keeps (each tab's order, hidden panels, lengths and collapsed ones) stays as it was saved.
   function save() {
-    try { window.localStorage.setItem(STORE_KEY, JSON.stringify({ tabs: app.layouts, ...app.prefs })); } catch { /* the layout then lasts for this visit */ }
+    const keep = app.fixedLayout ? stored() : { tabs: app.layouts };
+    try { window.localStorage.setItem(STORE_KEY, JSON.stringify({ ...keep, ...app.prefs })); } catch { /* the layout then lasts for this visit */ }
   }
   const lay = () => app.layouts[app.tab];
   const shown = () => lay().order.filter((id) => !lay().hidden.includes(id));

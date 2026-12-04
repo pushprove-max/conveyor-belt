@@ -29,7 +29,7 @@
 #           A card that has landed stays here (landed true) until it is pushed and its issue is closed (with the rule
 #           "Push when a card lands" off, the snapshot leaves an unpushed one out: Landed today shows it). cap: the card
 #           cap (every project's own cap together; null when none is known), never the machine's cap: the cards counted
-#           against it are the loop's own count, not the machine's.
+#           against it are the loop's own count, not the machine's. pushes (v2's Push column): a record each, repo, unpushed (board's, with sha), suite ("running", else the last run's state | null), landingPr {number, url} and checkRun {name, done, all, failed} | null.
 #   belt3d  the Belt 3D panel, cut from the parts above and nothing else: repos, belt (each belt card's repo, card,
 #           issue, title, url, step, stepAt, landed, waitsOn, usd, turns (its live record's), its reviews (round,
 #           verdict, counts) and its track's steps, at, since, tests and files, and its records' name and at, and
@@ -114,7 +114,7 @@
 #           slot beyond the cap, else null; a building card also files and tests, a running test run's progress as its
 #           track has it), waiting
 #           and blocked (Needs you; a blocked card with its track and reviews), landed (today: the newest the snapshot
-#           keeps; today is {landed, usd}, every card of the day counted and its usd added up, null when one has none), each card with doneWhen (its last Done-when check, {items, met,
+#           keeps, each with its start and tookSec as landed's; today is {landed, usd}, every card of the day counted and its usd added up, null when one has none), each card with doneWhen (its last Done-when check, {items, met,
 #           failed}, or null), split (what the rule Split large issues made of its issue, {result, slices, filed}, or
 #           null), seats (the seats the rule Pick settings gave it, the pick's asked with its mode and run, the seats the card runs on that the rule set, or null) and stalls (how many times a step of it made no progress and was ended; 0 for none), and open (every open issue, as the snapshot's open: count,
 #           split {queued, you, labelOrRule, belt}, held, each with its reasons, and issues, every open issue with its
@@ -213,6 +213,9 @@ PANELS_JQ='
   # testSkip): true, false, or null when the snapshot does not say (from an older engine).
   def skips($r): . + {testSkip: ($r.snap.testSkip | if type == "boolean" then . else null end)};
   def few($r): map(tag($r) | {repo, card, issue, title, url} + .);
+  # From the first pick-up of the work of the card to its landing: totalSec of the snapshot, else the time in its card id.
+  def took: (.totalSec | numbers) // (try ((.card | capture("^c(?<d>[0-9]{8}T[0-9]{6})-").d | strptime("%Y%m%dT%H%M%S") | mktime) as $s
+    | ((.time | fromdate) - $s) | select(. >= 0)) catch null) // null;
   # A card the live feed says its host gave back (retried) has no Foreman note: the retry ended it before the next snapshot comes.
   def given($r): .card | IN($r.retried | arrays | .[] | objects | .card);
   # The weekly limit at its reset, at the pace of the last 24 hours (the limit is the machine one, so every record
@@ -330,7 +333,7 @@ PANELS_JQ='
        # Its track and reviews too: the card leads with why it failed (the tests that failed, the NO-GO reviews), as in Needs you, and the note of the Foreman on it (foreman: {note, ask, since}, conveyor.sh snapshot), none on a card given back (given).
        blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, reason, tail, since,
          foreman: (if given($r) then null else .foreman // null end), track: (.track // null), reviews: (.reviews // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
-       landed: [$s.landed[] | {card, issue, name: (.name // null), title, step, time, usd, estimate: (.estimate == true), reviews, batch: (.batch // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
+       landed: [$s.landed[] | {card, issue, name: (.name // null), title, step, time, start: (.start // null), tookSec: took, usd, estimate: (.estimate == true), reviews, batch: (.batch // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
        today: {landed: $s.landedCount, usd: $s.landedUsd, estimate: (($s.landedEstimate // 0) > 0)}, cards: ($s.queue.cards // null), laneBusy: ($s.queue.laneBusy | arrays // []),
        awaitingDeploy: ($s.awaitingDeploy | if . == null then null else few($r) end),
        unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), since}) | few($r) end), fullTest: ($s.fullTest // null),
@@ -355,9 +358,6 @@ PANELS_JQ='
        splitting: [$s.belt[] | select(.landed != true and sliced) | .issue],
        blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, since}] | few($r), forecast: ($s.forecast // null),
        prices: ($s.prices | if type == "object" then . + {missing: [$s.needsYou.prices.models | arrays | .[] | strings]} else null end), standing: ($s.standing // null), pushCheck: ($s.pushCheck | if type == "boolean" then . else null end), lintCommands: ($s.lintCommands | if type == "array" then . else null end), serena: ($s.serena | if type == "object" then . else null end), open: openOf($r), readAt: ($r.readAt // null)};
-  # From the first pick-up of the work of the card to its landing: totalSec of the snapshot, else the time in its card id.
-  def took: (.totalSec | numbers) // (try ((.card | capture("^c(?<d>[0-9]{8}T[0-9]{6})-").d | strptime("%Y%m%dT%H%M%S") | mktime) as $s
-    | ((.time | fromdate) - $s) | select(. >= 0)) catch null) // null;
   $conv.records as $R | $conv.error as $cerr
   | ($R // [] | map(. as $r | .snap.belt[] | tag($r) | skips($r))) as $belt
   | ($R // [] | map(. as $r | .snap.landed[] | tag($r) | skips($r) | . + {tookSec: took}) | sort_by(.time) | reverse) as $landed
@@ -452,7 +452,7 @@ PANELS_JQ='
         # a record that is not. behind: those records.
         building: (if $behind != [] then [$R[] | . as $r | first($behind[] | select(.repo == $r.repo) | .building | numbers)
             // ([$belt[] | select(.repo == $r.repo and counted)] | length)] | add else null end),
-        behind: [$behind[] | {repo, at}],
+        behind: [$behind[] | {repo, at}], pushes: [$R[] | . as $r | .snap as $s | {repo, unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), sha: (.sha // null), since}) | few($r) end), suite: ($s.fullTest // null | if . == null then null elif .running != null then "running" else (.last.state // null) end), landingPr: ($s.health.landingPr // null | if (.number | type) == "number" then {number, url: (.url // null)} else null end), checkRun: ($s.checkRun // null | if (.done | type) == "number" and (.all | type) == "number" then {name: (.name // null), done, all, failed: (.counts.failed // 0)} else null end)}],
         byRepo: ($R | map(.repo as $p | {key: .repo, value: {cap: (.snap.health.builderCap | if type == "number" then . else null end),
           building: (first($behind[] | select(.repo == $p) | .building | numbers) // null)}}) | from_entries)}} end),
    landed: (if $R == null then {error: $cerr, data: null} else {error: null, data: {day: $R[0].snap.day, cards: $landed,
@@ -460,11 +460,11 @@ PANELS_JQ='
    # Release: the main of each record as its Release panel shows it, and its whole-suite runs (release and suites of
    # the snapshot; null from a snapshot from before them), with the address of its repository for the issue links.
    release: (if $R == null then {error: $cerr, data: null} else {error: null, data: {records: ($R | map({repo, url: .repoUrl, release: (.snap.release // null), suites: (.snap.suites // null), suiteMachine: (.snap.control.suiteMachine // null), suiteMode: (.snap.control.suiteMode // null)}))}} end),
-   # Declined: the declined list of every record (lines: the declined of its snapshot; rest: its declinedRest; none from
-   # a snapshot from before it carried them), newest first.
+   # Declined: the declined list of every record (lines: the declined of its snapshot; rest: its declinedRest; none from an
+   # older snapshot), newest first; review: the time of the review a line was declined in (its Reviewed lines fold).
    declined: (if $R == null then {error: $cerr, data: null} else {error: null, data: ({lines: "declined", rest: "declinedRest"} | map_values(. as $k
         | $R | map(. as $r | .snap[$k] | arrays | .[] | objects | tag($r)
-        | {repo, repoUrl: ($r.repoUrl // null), id, time, card, issue, name: (.name // null), url, finding, by, why, built: (.built // null), dismissed: (.dismissed // null), round: (.round // null), findings: (.findings // null)}) | sort_by(.time) | reverse))
+        | {repo, repoUrl: ($r.repoUrl // null), id, time, card, issue, name: (.name // null), url, finding, by, why, built: (.built // null), dismissed: (.dismissed // null), round: (.round // null), findings: (.findings // null), review: (.review | strings // null)}) | sort_by(.time) | reverse))
         # heals: the self-heals list of each record that has one (the snapshot'"'"'s selfheals), its entries tagged; live and docs entries keep heal (healof).
         # days: the rules.healsdays of the record, the days an entry stays unseen before it leaves the list (null when it has none).
         # dropped: the entries that left the list (its dropped record), each with its issue link (url) and left, the time it left.

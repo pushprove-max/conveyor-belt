@@ -6,7 +6,7 @@
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
   let S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
     unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, unshaped,
-    draw, guarded;
+    draw, guarded, sorted;
 
   // ---- the cards ----
   // Your hold put back by the pick after someone changed the issue's text since your release (the you reason's
@@ -38,9 +38,10 @@
   }
   // An umbrella is never picked: a release would clear the hold and build nothing, so it has no Queue. A card that
   // waits on another issue is not in the pick order: it can be held, not moved. One held only by that wait is in Held
-  // and can still be held by you, so it is not picked once the issue it waits on closes.
+  // and can still be held by you, so it is not picked once the issue it waits on closes. Under a sort (sorted(),
+  // board-filters.js) the Queue does not show the pick order, so it moves a card only in Column order.
   const movesOf = (item, col) => ({ mine: col === 'held' && kinds(item).includes('you') && !slicesOf(item).length && !splitHold(item),
-    ordered: col === 'queue' && !waiting(item), heldWait: col === 'held' && waitsOnly(item) });
+    ordered: col === 'queue' && !waiting(item) && !sorted('queue'), heldWait: col === 'held' && waitsOnly(item) });
   // Start now (`control now <issue>`, or `control now <card id>` for a card with no GitHub issue), on each card of Held
   // and Queue: Conveyor releases the card and builds it at the next pick, ahead of the order
   // and beyond the cap when no slot is free. It spends a card's cost, so it acts on the second click (guarded). Not on
@@ -106,14 +107,18 @@
     const open = S.dep === item.issue;
     const dep = button('Depends on…', 'btn-quiet', 'depends', `Set the issues ${t} depends on`, () => { S.dep = open ? null : item.issue; S.depText = ''; draw(); });
     dep.setAttribute('aria-expanded', String(open));
-    acts.append(dep);
-    // Start now has no drag in its place, so it is on the card at every width, not in the moves (phone width only).
+    // Start now and Depends on… have no drag in their place, so they are on the card at every width, not in the moves
+    // (app.css shows .board-moves at phone width only).
     if (startable(item)) card.append(startNow(item));
-    card.append(acts);
+    const own = h('div', 'board-acts');
+    own.append(dep);
+    card.append(own, acts);
     if (open) card.append(depForm(item));
     card.tabIndex = 0;
-    card.setAttribute('aria-label', `${t} ${item.title || ''}: ${col === 'held' ? `held (${chipsOf(item).join(', ')})${mine ? '; the right arrow queues it' : heldWait ?'; the left arrow holds it' : ''}` : ordered ? 'queued; the up and down arrows move it, the left arrow holds it' : 'waits for another issue; the left arrow holds it'}`);
+    card.setAttribute('aria-label', `${t} ${item.title || ''}: ${col === 'held' ? `held (${chipsOf(item).join(', ')})${mine ? '; the right arrow queues it' : heldWait ?'; the left arrow holds it' : ''}` : ordered ? 'queued; the up and down arrows move it, the left arrow holds it' : waiting(item) ? 'waits for another issue; the left arrow holds it' : 'queued; the left arrow holds it'}`);
+    // Only a key on the card itself moves it: an arrow in a control on the card (a seat's select, a field) is that control's.
     card.addEventListener('keydown', (e) => {
+      if (e.target !== card) return;
       const it = card.item || item, m = movesOf(it, col);
       const fn = col === 'held' ? (m.mine ? { ArrowRight: () => release(it) }[e.key] : m.heldWait ? { ArrowLeft: () => hold(it) }[e.key] : null)
         : m.ordered ? { ArrowUp: () => shift(it, -1), ArrowDown: () => shift(it, 1), ArrowLeft: () => hold(it) }[e.key]
@@ -501,8 +506,9 @@
     el.append(h('p', 'board-from board-umbrella', `Split into ${um.map((x) => `#${x}`).join(', ')}; closes when they land`));
     const ul = h('ul', 'board-slices'), raw = unshaped();
     um.forEach((n) => {
-      const st = sliceState(n, raw), li = h('li', 'board-slice', `#${n} ${st}`);
-      li.dataset.slice = String(n); li.dataset.state = st;
+      // A slice being built names its step, as the umbrella's part does (parts/board-push.js parents()).
+      const st = sliceState(n, raw), li = h('li', 'board-slice', `#${n} ${st.state === 'building' ? `building: ${st.step}` : st.state}`);
+      li.dataset.slice = String(n); li.dataset.state = st.state;
       ul.append(li);
     });
     el.append(ul);
@@ -544,11 +550,16 @@
     acts.append(b);
     el.append(acts);
     if (!open) return;
-    // Each side one row a line, with Copy for its raw text (textRows): no raw text block.
-    const side = (label, text) => { const p = h('div', 'rules-change-side'); p.append(h('p', 'reason', label), S.ctx.textRows(text, 'seen', 'Copy the text')); return p; };
+    const before = typeof c.before === 'string' ? c.before : 'Not kept: the text at your yes was not saved', now = typeof c.now === 'string' ? c.now : '';
     const box = h('div', 'rules-change');
-    box.append(side('At your yes', typeof c.before === 'string' ? c.before : 'Not kept: the text at your yes was not saved'),
-      side('Now', typeof c.now === 'string' ? c.now : ''));
+    // v2.html (html.ct: its ct-shell.css draws .diff-split) draws the mockup's side-by-side diff (sideDiff,
+    // parts/app-format.js): each line beside its line, a changed line marked, and who edited it on the side Now.
+    if (document.documentElement.classList.contains('ct')) box.append(S.ctx.text.sideDiff('At your yes', before, `Now (edited by @${c.by})`, now));
+    else {
+      // Each side one row a line, with Copy for its raw text (textRows): no raw text block.
+      const side = (label, text) => { const p = h('div', 'rules-change-side'); p.append(h('p', 'reason', label), S.ctx.textRows(text, 'seen', 'Copy the text')); return p; };
+      box.append(side('At your yes', before), side('Now', now));
+    }
     el.append(box);
   }
   // What a card has under its own lines (card): its seats. A main-red fix card has no issue to keep settings by. A
@@ -648,9 +659,9 @@
         `It let ${named ? item.gaveWay.replace(/`/g, '') : `#${item.gaveWay}`} land first. While it waits, it ${item.gaveWayFixing ? 'fixes its failed tests' : 'fits its change onto main'}.`));
       el.append(p);
     }
-    // Start now on a card with no issue: the mark names it by its card id, as `control now <card id>` took it.
-    const byId = item.beyond === 'control now' && !(num(item.issue) > 0) && typeof item.card === 'string' && item.card ? ` ${item.card}` : '';
-    if (typeof item.beyond === 'string' && item.beyond) el.append(ctx.chip(`beyond the cap: ${item.beyond}${byId}`, 'warn'));
+    // Start now on a card with no issue: the mark names it by its card id (BELT_RULES.beyondText, parts/belt-rules.js).
+    const beyond = window.BELT_RULES.beyondText(item);
+    if (beyond) el.append(ctx.chip(beyond, 'warn'));
     return el;
   }
   // After each draw of this part: when what the rows' lines are drawn from changed (a card's check, step or time, its
@@ -756,13 +767,11 @@
   }
   // What the rule Split large issues made of the card's issue (split {result, slices, filed, cards}): with the rule On,
   // the follow-ups it was split into (issues filed, or cards with no issue under Split parts); in shadow, how many
-  // slices the judge would have made. A kept issue shows nothing.
+  // slices the judge would have made (BELT_RULES.splitText, parts/belt-rules.js). A kept issue, or a shadow split with
+  // no slice count, shows nothing.
   function splitNote(el, item) {
-    const s = item.split, n = num(s && s.slices);
-    if (!s || s.result !== 'split') return;
-    const f = issues(s.filed).filter((x) => num(x) !== null).map((x) => `#${x}`);
-    const parts = f.length ? f : issues(s.cards).filter((x) => typeof x === 'string' && x);
-    el.append(S.ctx.h('p', 'board-from board-split', parts.length ? `Split into ${parts.join(', ')}` : `Would have split into ${n}`));
+    const t = window.BELT_RULES.splitText(item.split);
+    if (t) el.append(S.ctx.h('p', 'board-from board-split', t));
   }
   // A card with no Settings (a landed one, or one of another project) that the rule Pick settings picked (seats, from
   // pickjudge(), lib/modelpick.sh) shows the same list of its seats (seatList(), above), with no buttons. A card the
@@ -776,7 +785,7 @@
   window.DASH_APP.part('board-cards', function (shared) {
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, unshaped,
-      draw, guarded } = shared);
-    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid, startOn, laneWait };
+      draw, guarded, sorted } = shared);
+    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid, startOn, laneWait, seatsNote };
   });
 })();

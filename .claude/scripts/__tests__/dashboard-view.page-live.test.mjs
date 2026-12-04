@@ -324,12 +324,34 @@ test('a new copy that waits on a typed answer reloads once the page is hidden', 
   assert.equal(w.navigations, 1, 'a hidden page is not being read');
 });
 
-test('the notice\'s Reload button reloads the page', () => {
+// Bug it catches: the notice's Reload, clicked while a Needs you answer holds a typed draft, reloaded the page at once
+// and lost the draft.
+test('the notice\'s Reload button waits while a typed draft would be lost, and says so', async () => {
   const w = boot({ list: ['needs'] });
   deliver(w, full());
+  await settle();  // the history read is answered: the draft alone holds the reload
   type(w, answerField(w), 'Ship on Monday');
   newCopy(w);
-  w.document.querySelector('#new-view button').click();
+  const button = w.document.querySelector('#new-view button');
+  button.focus();
+  button.click();
+  assert.equal(w.navigations, 0, 'the typed answer is not lost to the click');
+  assert.equal(w.document.getElementById('new-view').textContent, 'New version. It loads once you finish. Reload');
+  assert.equal(w.document.getElementById('announce').textContent, 'New version. It loads once you finish. ');
+  assert.equal(answerField(w).value, 'Ship on Monday');
+});
+
+// Bug it catches: a Reload that waits on busy() never loading, as its own click is what took the focus off the field.
+test('the notice\'s Reload button reloads the page when only the focus in a field held it', async () => {
+  const w = boot({ list: ['needs'] });
+  deliver(w, full());
+  await settle();
+  answerField(w).focus();
+  newCopy(w);
+  assert.equal(w.navigations, 0, 'a focused field holds the reload by itself');
+  const button = w.document.querySelector('#new-view button');
+  button.focus();  // jsdom's click() moves no focus, as a browser's press does
+  button.click();
   assert.equal(w.navigations, 1);
 });
 
@@ -421,6 +443,62 @@ test('a typed field cleared no longer holds a new copy, though another field has
   assert.equal(versions(w)[2].value, '1.0.0', 'the third project shows its own version, untouched');
   tick(w, 1000);
   assert.equal(w.navigations, 1, 'nothing typed is left');
+});
+
+// Bug it catches: busy() counted a typed field only while it had text, so release notes opened for an edit and cleared
+// were lost to the notice's Reload (its click takes the focus off the box).
+test('the notice\'s Reload waits while an edit of saved release notes is cleared', async () => {
+  const w = boot({ list: ['release'], open: ['release'] });  // collapsed, it is not drawn until it opens
+  w.notesBody = () => ({ source: 'main', text: '## Fixed\n- A fix.\n' });
+  const d = full();
+  d.panels.release.data.records = [releaseRec('plugin')];
+  deliver(w, d);
+  await settle(); await settle();
+  act(panel(w, 'release').querySelector('#release-notes'), 'notes-edit').click();
+  await settle(); await settle(); await settle();
+  const box = () => panel(w, 'release').querySelector('#release-notes textarea');
+  assert.equal(box().value, '## Fixed\n- A fix.\n', 'Edit opened the saved notes');
+  box().focus();
+  type(w, box(), '');
+  newCopy(w);
+  const button = w.document.querySelector('#new-view button');
+  button.focus();
+  button.click();
+  tick(w, 1000);
+  assert.equal(w.navigations, 0, 'the cleared notes are not lost to the click');
+  assert.equal(box().value, '', 'the box still holds the edit');
+  act(panel(w, 'release').querySelector('#release-notes'), 'notes-cancel').click();
+  tick(w, 1000);
+  assert.equal(w.navigations, 1, 'once the edit is dropped, the new copy loads');
+});
+
+// Bug it catches: a typed field was known by its place among the panel's fields of its label, and the notes boxes of
+// two projects at one version share a label: Cancel on the first moved the second's cleared edit to the first place,
+// so it no longer counted as typed and the notice's Reload lost it.
+test('the notice\'s Reload waits for cleared release notes after another project\'s notes box at that version closes', async () => {
+  const w = boot({ list: ['release'], open: ['release'] });  // collapsed, it is not drawn until it opens
+  w.notesBody = () => ({ source: 'main', text: '## Fixed\n- A fix.\n' });
+  const d = full();
+  d.panels.release.data.records = [releaseRec('plugin'), releaseRec('widgets')];
+  deliver(w, d);
+  await settle(); await settle();
+  const parts = () => Array.from(panel(w, 'release').querySelectorAll('.release-notes'));
+  assert.equal(parts().length, 2, 'each project shows its notes');
+  for (const p of parts()) act(p, 'notes-edit').click();
+  await settle(); await settle(); await settle();
+  const boxes = () => Array.from(panel(w, 'release').querySelectorAll('.release-notes textarea'));
+  assert.equal(boxes().length, 2, 'both boxes are open');
+  type(w, boxes()[1], '');
+  act(parts()[0], 'notes-cancel').click();
+  assert.equal(boxes().length, 1, 'the first project\'s box closed');
+  boxes()[0].focus();
+  newCopy(w);
+  const button = w.document.querySelector('#new-view button');
+  button.focus();
+  button.click();
+  tick(w, 1000);
+  assert.equal(w.navigations, 0, 'the second project\'s cleared notes are not lost to the click');
+  assert.equal(boxes()[0].value, '', 'the box still holds the edit');
 });
 
 // Bug: only the fields in the page were looked at: a Needs you draft left on Overview while the owner looked at

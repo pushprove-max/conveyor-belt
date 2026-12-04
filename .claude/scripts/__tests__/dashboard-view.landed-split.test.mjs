@@ -47,3 +47,20 @@ test('Landed today: the split note names the parts made, issues or cards, and ag
   assert.equal(note(92), 'Split into c9-92-1, c9-92-2', 'split {filed: null, cards: [c9-92-1, c9-92-2]}: the note names the cards made');
   assert.equal(note(93), 'Would have split into 3', 'split {filed: null, cards: null} (shadow): the note says what it would have made');
 });
+
+// Bug it catches: the split note under a row built its own text, so a shadow split with no slice count (missing, null
+// or not a number) read "Would have split into undefined" (or "null"). The note follows BELT_RULES.splitText: none.
+test('Landed today: a shadow split with no slice count shows no split note', () => {
+  const w = boot({ tab: 'overview', open: ['landed'] });
+  const d = full();
+  const SPLITS = [[96, { result: 'split', filed: null, cards: null }], [97, { result: 'split', slices: null, filed: [], cards: [] }],
+    [98, { result: 'split', slices: 'x', filed: null, cards: null }]];
+  d.panels.landed.data.cards.unshift(...SPLITS.map(([n, s]) => closed(n, s)));
+  d.panels.board.data.landed = [...(d.panels.board.data.landed || []), ...SPLITS.map(([n, s]) => closed(n, s))];
+  deliver(w, d);
+  for (const [n, s] of SPLITS) {
+    const row = panel(w, 'landed').querySelector(`li[data-key="sample/c9-${n}"]`);
+    assert.ok(row, `card c9-${n} (split ${JSON.stringify(s)}) has its row`);
+    assert.equal(row.querySelector('.board-split'), null, `card c9-${n} (split ${JSON.stringify(s)}) shows no split note: ${row.textContent}`);
+  }
+});

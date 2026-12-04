@@ -10,7 +10,7 @@
     proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, notCard, kindSaid, casesSaid, plural,
     failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions, actionsHead,
-    selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns, optRunSaid, recent,
+    selBar, manyModal, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns, optRunSaid, recent,
     removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, headRow, sortPick, draw, placed;
 
   // ---- the figures ----
@@ -311,7 +311,8 @@
     const mut = mutationPane(f);
     // The tabs, each tied to its pane; only the open one's pane shows. Left and right arrows move between them.
     const panes = { overview: ov, timeline: timeline(f, all, opt, any), judge: judgePane(f), mutation: mut };
-    const bar = h('div', 'tests-tabs'), id = `tests-row-${S.uid += 1}`;
+    if (!S.uid.has(dk(file))) S.uid.set(dk(file), `tests-row-${S.uid.size + 1}`);
+    const bar = h('div', 'tests-tabs'), id = S.uid.get(dk(file));
     bar.setAttribute('role', 'tablist'); bar.setAttribute('aria-label', `${file}: views`);
     el.append(bar);
     TABS.forEach(([k, words], i) => {
@@ -730,11 +731,15 @@
       : [h('p', 'warn-note', 'Conveyor could not read the test settings of this project. Its pack does not read, or the build machine runs an older Conveyor.')]);
     placed(rootOf(el, 'tests tests-set'), parts, still, S.ctx, PLACE);
   }
+  // The table's empty state: no card with file times ran its tests on this project yet.
+  const noTimes = () => S.ctx.state('empty', 'No file times for this project',
+    'Conveyor records the times of each test file from the test runner\'s own report (the pack\'s test.report), or when the test command prints a "TESTRUN sec" line for it. The helper conveyor/tools/testtime.sh prints this line. The table starts when the first card with file times runs its tests.');
   function drawTests() {
     const el = S.el, h = S.ctx.h;
     hook(el, 'tests');
     if (S.d.repo === null) {
       el.replaceChildren(S.ctx.state('empty', 'No tests to show', 'Conveyor did not run on this project on the build machine yet. Pick a project under Show, above the tabs.'));
+      manyModal();
       return;
     }
     const t = tests(), every = list(t && t.files).filter((f) => obj(f) && typeof f.file === 'string');
@@ -743,6 +748,7 @@
     // A file selected that the snapshot no longer lists is no longer selected; with none selected, the bar's answers go.
     S.sel.forEach((x) => { if (!files.some((f) => f.file === x)) S.sel.delete(x); });
     if (!S.sel.size) { S.answers = null; if (asking('many')) S.ask = null; }
+    manyModal();  // on v2.html, Optimize's preview: opened, filled or closed (parts/tests-actions.js)
     const wasRecent = el.querySelector('.tests-results');
     if (wasRecent) S.recentOpen = wasRecent.open;
     // Drawn inside placed() (a function, not the parts): it keeps the handlers the draw adds to a field (heard): the
@@ -758,8 +764,7 @@
       const counts = countsOf(files);
       if (S.filter !== 'all' && !counts[S.filter]) S.filter = 'all';
       parts.push(figures(files, counts));
-      parts.push(files.length ? table(files, counts) : S.ctx.state('empty', 'No file times for this project',
-        'Conveyor records the times of each test file from the test runner\'s own report (the pack\'s test.report), or when the test command prints a "TESTRUN sec" line for it. The helper conveyor/tools/testtime.sh prints this line. The table starts when the first card with file times runs its tests.'));
+      parts.push(files.length ? table(files, counts) : noTimes());
       parts.push(editsSection(files));
       if (gone.length) parts.push(removed(gone));
       if (S.sel.size) parts.push(selBar(files));
@@ -785,7 +790,7 @@
       proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, notCard, kindSaid, casesSaid, plural,
       failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box,
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions,
-      actionsHead, selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
+      actionsHead, selBar, manyModal, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl,
       COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, headRow, sortPick, draw } = shared);
     ({ placed } = window.DASH_APP.use('rules-place'));

@@ -57,6 +57,8 @@ The address that opens in the browser is always `https://localhost:<port>/`. Whe
 
 The Board is behind a login over HTTPS. Each user is an admin or a member. An admin adds users, who set their own
 password from a one-time link. Each user can turn on codes from an authenticator app, with one-time recovery codes.
+The login page asks for the user and the password first. For a user with codes on, it then asks for the code, under
+"Signing in as" and the user's name. **Back** goes to the password again, with the password hidden.
 
 **No login on this device** is on by default. The Board opened on the machine it runs on then needs no login, and acts
 as an admin named "this device". This device is a connection from a loopback address (`127.0.0.0/8` or `::1`, as the
@@ -215,7 +217,13 @@ the note under **Pause all projects** say what the button does, at each width.
     "beyond the cap" and why. These two show with every project shown too. Above the
     columns, each open parent issue is one row: its title, its parts done of all with a bar, and each part being built
     with its step. Open the row to see each part as landed, building, waiting or blocked. A part in Held or Queue has
-    **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)).
+    **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)). In the Control Tower
+    (`v2.html`), a part that is building, blocked or landed has **Show its card** too. It opens the card in a drawer
+    at the right: **Card #N** with its step, start time, cost and seats and **Open on Live Floor**; **Blocked #N**
+    with the step that failed, its failure, the command output, **Open Needs you** and **Retry #N** (click it two
+    times; it retries the card in the project that the drawer names); or **Landed #N** with its start time, landing
+    time, overall time, reviews and cost and **Open Landed Today**. A part that was split again shows **Split, not
+    built**. Press Esc or **Close** to close the drawer.
   - Review lines: in **On the belt** and **Landed today**, each finished review of a card has one line, for example
     "Review 1: changes asked, 2 P1". Open the line to see the findings of that review, each in its own block. The top
     of the block shows the priority, the ID (such as E1) when a review named the finding, the judge's kind, the
@@ -343,6 +351,10 @@ them, marked Dismissed.
 The Declined panel shows declined findings only. The Self-heals list, the Docs list and the dropped entries are on the
 [Self-heals tab](#self-heals-tab).
 
+A finding that the judge declined has **Reviewed lines** under its file and line. Open it to read the lines that the
+finding names, as the review that declined it read them. A finding that you or a check declined has no **Reviewed
+lines**.
+
 **Build this finding (costs a build)** on a Declined line files the finding as an issue, and Conveyor builds it in its turn. Click it, then
 click it again. If you do not click it again in 5 s, it shows **Build this finding (costs a build)** again and the next click only asks
 again.
@@ -421,11 +433,17 @@ When you come back to the Board's browser tab, the new data shows in the same wa
 Click the button, then click it again. The text next to the button shows that the feed restarts, and then the result.
 
 When the Board gets a new version, an open page loads it again by itself if you are not using the page. You are
-using it when a field has the cursor, a field has text that you typed (also on another tab), a button or a question
+using it when a field has the cursor, a field has text that you typed (also on another tab), the release notes box
+has an edit (also when you cleared the text), a button or a question
 waits for you to confirm, or a request has no answer yet. The read of **Open at start** is the one request that does
 not count, as the new version reads it again as it loads. While you use the page, it shows **New version.** and a
 **Reload** button next to the status mark, and keeps what you did. The page loads again by itself when you finish, for example when you clear the
-field, or when you go to another browser tab. Click **Reload** to load the new version at once.
+field, or when you go to another browser tab. Click **Reload** to load the new version at once when nothing is lost.
+While a field has text that you typed, the release notes box has an edit, a button waits for you to confirm, or a
+request has no answer yet, **Reload**
+does not load the page, and the notice says that it loads when you finish.
+A new version also removes each page file that it no longer has, so an old page does not stay at its address. The
+Board's data stays.
 
 When a script file that the whole page needs does not load, the page shows "The page could not load all of its files."
 and a **Reload** button in place of the panels. Click **Reload** to try again. This holds for the files that
@@ -453,6 +471,113 @@ test files on Tests and benchmark runs on Benchmarks. Each of these panels lists
 sets **Show** to that project, the
 same as picking it in the machine bar. **Projects and Foremen** on Rules lists every project's rows, so it stays as it
 is.
+
+## Control Tower v2 preview
+
+The Control Tower v2 page is a preview of the new Board. To open it, add `?ui=v2` to the Board's address, or open
+`v2.html`. The Board you know stays on its own address until the new page takes its place.
+
+The top strip has eight destinations: **Live Floor**, **Queue**, **3D View**, **Tests**, **Self-heals**,
+**Benchmarks**, **Telemetry** and **Rules**. The keys `1` to `8` open them in this order. A badge on a
+destination counts what to look at there:
+
+- **Live Floor**: the projects that are not running, and one more while the machine is paused.
+- **Tests**: the test files that are flaky or slower than usual.
+- **Self-heals**: the entries on its list.
+- **Telemetry**: the faults that Health shows.
+- **Rules**: what the Rules panels say needs you.
+
+The ribbon under the tiles holds the views of the destination, each with its count where it has one. **Push &
+Checks** counts the commits that landed and are not pushed. **Lanes** counts the lanes set up, of the project that
+**Show** picks or of all projects. **Live Run** on Benchmarks says **LIVE** or **Idle**. On its right, the ribbon
+names the projects on the machine and the machine. **Projects & Foremen** is a view of Telemetry, and it opens its
+panel. The address keeps the destination and its view, so a reload or a link opens the same view.
+
+On the right of the strip:
+
+- **Show** (only with two or more projects) filters the whole page to one project, and sorts every list of more than
+  one project by project.
+- **Machine Pulse** shows the machine's state, the machine slots in use and today's cost of every project. Click it for
+  **Pause all projects**, a **Pause** or **Resume** for each project, the all-projects daily dollar limit, the weekly
+  Claude limit against its project's guard, and **Restart feed**, which asks for a second click.
+- **Needs you** shows or hides the **Needs you** dock on the right of the page. Its count is of the project that
+  **Show** filters to, or of every project when **Show** is at all projects.
+- **⌘K** opens the command palette. Type a few words to find a view, such as **Tests › Diff Scan** or **Rules ›
+  Lanes**, a card on the belt by its label on the Board (its `#` number, or a name such as **Main is red** for a card
+  with no issue) or its title, a Rules group, such as **Rule Group: Belt & lanes**, or an
+  action, such as the theme. Use `↑` and `↓` to move and `↵` to open. `⌘K` or `Ctrl+K` opens it from
+  any place on the page.
+- **Preferences** holds the theme, the density, the time, the date and **Open at start**. The panels have a fixed
+  order and width on this page. A change here does not change the layout that you keep on the Board you know.
+- **Keys** lists the keys of the page: `1` to `8`, `n` (show or hide the Needs you dock), `/` (the Queue filter), `⌘K`, `t` (Dark or Light
+  theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note at the bottom right says what `t` or
+  `d` changed.
+
+One popover, modal or drawer shows at a time: the one you open closes the one before it. While a modal or a drawer
+is open, `Tab` stays in it, the page behind it does not take a click, and the keys of the page do nothing. A popover
+under a button of the strip does not do this. `Esc` closes what is open, and the focus goes back to the button that
+opened it. On a phone (700 pixels wide or less), **Menu** holds the command palette, **Account and security**,
+**Preferences**, the keys and the user guide, and **Restart feed** during a feed fault. Menu stays open after the
+first click on **Restart feed**, so you can give the second click.
+
+The **Needs you** dock is on the right of each view, and it is open when the page opens. It holds the Needs you
+panel, with the same rows and buttons. Its sections are **Issues from others**, **Active Asks**, **Open Decisions**,
+**Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you** and
+**System & Queue Alerts**, each with its count. **System & Queue Alerts** holds each other kind, each under its own
+title. Its head shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
+wider, and **Compact** makes it narrow again. **Close**, the **Needs you** button of the strip, the
+**Needs you** tile and `n` hide the dock and show it again. Under the head, the filters **All**, **Asks &
+Decisions**, **Approvals**, **Blocked**, **External** and **Alerts** each show their count and the groups of that
+kind. A filter shows only when it has something. On a phone or a narrow window, the dock is over the page, at most 440
+pixels wide. In **3D View** full screen, the dock is hidden.
+
+With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show
+it in those panels. The rest of the page still shows every project. **Filter whole Board to** sets **Show** to that
+project.
+
+The alert strip under the top strip shows while the machine is paused, while the all-projects daily dollar limit holds
+the picks, while the page reads its data with no live feed (**Polling**) or has a feed fault, after a restart of the
+feed, and when a new version waits for a reload.
+
+### On the Belt
+
+**On the Belt** is the first view of Live Floor. Its heading has the count of cards building of the **Cards at once**
+limit of the project that **Show** picks, the follow-up cards on the belt, and the toggle **List** and **Stages**. The
+view opens at **List**. The count and the toggle also show when no card is on the belt.
+
+- **List** shows a row for each card. After the card's times, chips show its notes: "Stalled once", "Waiting behind
+  #N", why it took a slot beyond the cap, for example "beyond the cap: main is red", and the split of its issue, for
+  example "Would have split into 2". Hover over "Waiting behind #N" or tap it to see what the card does while it
+  waits. Under its steps are its buttons and **Inspect**. With no card, the list says "The belt is empty".
+- **Stages** shows a column for each step: Build, Review, Fix, Test, Land and Push. A card is in the column of its
+  step in work. It shows its time in the step, its cost and tokens, its model and effort, and **now:**. Click a card
+  or its **Inspect** to open its Card Inspector. A column with no card says "Idle".
+- The **Push** column has a box for each project that **Show** picks. Its heading counts the landed commits that are
+  not pushed. A box shows "N unpushed" with each card and its commit, or "All pushed". It also shows the state of
+  the full test suite, the open Landing PR and the check run. Click the box, or its **Push & Checks**, to open that
+  view for the project of the box.
+
+Click **now:** on a row or a Stages card to open **Live Activity**. It shows the card's title, what the card does now and the raw
+command or action in a terminal box. **Open Card Inspector** opens the Card Inspector of the card.
+
+**Inspect** opens the **Card Inspector** of the card at the right of the page. Its head shows the card's project,
+issue, lane, step and chips, and its title. It has four tabs. The arrow keys move between the tabs.
+
+- **Steps & Timeline**: the steps of the card and every recorded step. A test step shows its wait and its run, for
+  example "wait 40 s · run 1 min". A lint step has a fold for each lint command. A failed test step has a fold for
+  each failing test file, with "Timed out" for a file its time limit stopped, and each case with its **Expected** and
+  **Got** values.
+- **Reviews (N)**: a block for each finished review. Its line **Judge breakdown** shows how many findings the judge
+  accepted, declined, put outside the change and sent to the self-heals or docs list, a zero too. Open the review's
+  line to see its findings. The **Fix** row of a finding says what came of its fix: the fix holds, it came back, it
+  is not fixed, it is outside the change, it went to the self-heals or docs list, it waits for the next review, or
+  none because the judge declined it. Open **Reviewed lines** to see the lines that the review read.
+- **Done when (met/items)**: the card's last Done-when check. Open it to see each item.
+- The last tab, of the seats and the card's buttons: the builder, the reviewer and the judge of the card, with the
+  Judge's reason for each seat, "Clamped:" when a limit changed the Judge's choice, and a note when the rule Auto-pick
+  models by card group is in Shadow, for a trial seat and for the weekly limit guard. **Pick for me** asks the judge for the seats. **Apply**
+  sets them with one click. The card's buttons, such as **Stop, keep work**, are under the seats. Each acts on the
+  second click. When the card leaves the belt, the Card Inspector says so and shows no buttons.
 
 ## Needs you
 
@@ -524,7 +649,8 @@ is.
   - A review asked for changes again, the changed tests failed again, or the card's process ended without a result:
     "Retry: a new session gets the open finding (or the failing tests) and starts from the kept work." Retry is the
     fix. You do not have to do anything first.
-  - A review that says main does not do what the issue asks, after the card made no change: "Retry: a new session
+  - A review that says main does not do what the issue asks, after the card made no change (also after its second
+    session, told the reviewer's findings): "Retry: a new session
     gets the reviewer's finding and builds the issue."
   - A landing conflict: "Retry: a new session brings the kept change onto main as it is now. If the issue's section
     of what customers or staff will see changed since the review, and the kept change no longer applies to main, the
@@ -552,8 +678,18 @@ is.
 - **Screenshots.** When the pack sets `review.screenshots` ([Configuration](configuration.md#the-pack)), a card that
   waits for your yes shows the screenshots that your project's own run made of its change, above **Approve**. The
   Board shows only the screenshots made from the change that you approve. A screenshot made before a later change to
-  the card does not show. The images stay on the machines of the Board and Conveyor. Conveyor does not take
-  screenshots, so a project without them shows none.
+  the card does not show. When the pack also takes Before screenshots, each Before image shows on the left of its
+  After image. A line above them gives the base commit that the Before images show. This commit can be older than
+  main is now. A Before image with no base commit does not show. Your project's run can also make its own Before
+  and After pairs: name the files `<name>.before.<ext>` and `<name>.after.<ext>`, or put them in the folders
+  `before/` and `after/` with the same name. The Board shows each pair as one item with its name, Before first.
+  When the two images are the same, the item shows "No visible change". On the
+  [Control Tower v2 page](#control-tower-v2-preview), click **Compare** or one of the two images to open the pair in
+  a large view. In it, click **Curtain slider** to show the After image over the Before image, and move the slider to
+  change how much of each shows. Click **Side by side** to go back, and **Done** to close the view. The view closes
+  when the Board no longer shows the pair. On the other Board, each image opens alone in a new tab. A file that has
+  no pair shows alone. The images stay on the machines of the Board and Conveyor. Conveyor does not take
+  screenshots of the change, so a project without them shows none.
 - **Queue and Close.** Each entry under "Pipeline changes held for you" has a **Queue** button, which releases
   the issue (`conveyor.sh control release`), and a **Close** button.
 - **Dependencies that cannot land.** An issue that waits for another issue whose card was shut shows here. No card
@@ -1031,7 +1167,9 @@ Queue column also shows each pinned card ID at its place in the pinned order, wi
 started or landed does not show there. The Queue count includes the pinned card IDs, and shows "N of M" when the
 filter hides some. **Move up** and **Move down** move it past the pinned issue or card ID next to it. A pinned issue that
 waits on another issue shows after the issues that are not pinned. When you sort the columns, the issues keep the
-sort, and the pinned card IDs show first and move only past each other.
+sort and have no **Move up**, **Move down** or drag: choose **Column order** to move them. A card you drag from Held
+onto the sorted Queue is queued, but it gets no place in the order. The pinned card IDs show
+first and move only past each other.
 Each of these moves, and **Order first** in **All open issues**, sends all the pins of the order that the Board has with
 the new order, also the pins that it does not show, for example of a card that landed. If the build machine has other pins, for example a pin set in another tab that the Board does not show yet, it
 refuses the move and changes nothing: the line says "the pins changed since this order was worked out". Move the issue
@@ -1231,7 +1369,10 @@ held (`conveyor.sh control start held`), it starts held as any new issue does. F
 A card with no GitHub issue builds, is reviewed, is tested and lands as other cards do
 ([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). In **Landed today**, its row keeps its title, its
 steps and its result, and **Card text** shows the text that it came from, formatted: headings, lists, bold, code and
-code blocks. Other markup in the text shows as typed. When Conveyor has no text for the card, **Card text** shows
+code blocks. A code block shows its language and its number of lines above the code, and a number on each line. Click
+**Wrap** to wrap the long lines, and **No wrap** to scroll them again. **Copy** copies the code without the line
+numbers. A **Likely** or **Uncertain** chip marks what the session did not verify, and a finding's level and ID at
+the start of a line show as chips too. Other markup in the text shows as typed. When Conveyor has no text for the card, **Card text** shows
 "no text". **File on GitHub** files an issue with the title and text of the
 card, as written. Conveyor closes that issue at once with a comment that names the commit, because the work
 is already on main. The row then links the issue. A card that shows **Already fixed** landed no commit, so its row has
@@ -1369,7 +1510,10 @@ your yes: read it again to build it** ([Held again after an edit](configuration.
 
 A card that Conveyor held again after an edit shows the warning chip **Changed by @login after your yes: read it again
 to build it** in the Held column and a **Show the change** button. The button shows the text at your release (**At
-your yes**) beside the text now (**Now**), each one row for each line, with **Copy the text**. Click it again (**Hide the change**) to close them. Read the new text, then
+your yes**) beside the text now (**Now**), each one row for each line, with **Copy the text**. On a phone, **At your
+yes** is above **Now**. In the Control Tower (`v2.html`), the two texts show side by side as a diff: each line is
+beside its line, a changed line is marked, and the right side is **Now (edited by @login)**. Click it again (**Hide
+the change**) to close them. Read the new text, then
 use **Queue** to release the issue again.
 
 **All open issues** on the Overview tab has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
@@ -1384,7 +1528,8 @@ starts at **Ascending**.
 
 An issue that [Split large issues](configuration.md#split-large-issues) split is the umbrella of its slices. It stays
 in Held until each slice lands, and then Conveyor closes it. Its card says "Split into #a, #b; closes when they land"
-and lists each slice with its state: landed, building, blocked, waiting or held. The umbrella has no **Queue**, and
+and lists each slice with its state: landed, building with its step (for example "building: testing"), blocked,
+waiting or held. The umbrella has no **Queue**, and
 a drag to Queue does not release it: queue its slices, which keep their own **Queue**. An issue that waits on an umbrella says so, as "Waiting on #12 (its slices
 #20, #21)". When the slices are cards with no GitHub issue, the umbrella shows "Held as the umbrella of a split: waits
 for <card ids>" in place of **Held by you**, and has no **Queue**. The card ids are the slices that the umbrella
@@ -1499,7 +1644,8 @@ When Batch pushes after combined tests is On and has `pushbatchtests` set to `al
 place of the linked ones, except the runners of the whole suite.
 Then the push goes through the project's pre-push hook. If a test file or the hook fails, nothing is pushed and the
 card shows in Needs you with the failed check. It is greyed while a full test run is under way, or when nothing waits
-for a push. Use Push now for a small change that the card's own tests and the pre-push hook cover. Use Push landed when you want the whole suite to run before the push: it pushes when
+for a push. Push landed and Push now are both greyed while a push is under way, as one push runs at a time. A stale
+push does not grey them. Use Push now for a small change that the card's own tests and the pre-push hook cover. Use Push landed when you want the whole suite to run before the push: it pushes when
 the suite is green, or when each failed case passes its rerun.
 
 Under the buttons, the Board shows the push. While it runs: the commit, what runs ("Tests before the push running",
@@ -1508,11 +1654,12 @@ hook", "git push ended, finishing the push", or "Pushed, waiting for GitHub") an
 has run and the newest line of the pre-push hook's output. Below that are the cards in the push and when the push
 started, with the time since then, also for a hook that writes nothing. A push whose process is gone and that did not end shows as
 stale, with the path of its log. After the push: passed, or failed with the failed test and the path of its log, or
-"started no push" and why; and "Main is still N commits ahead of the remote" when it is. Each push has its own log in
+"started no push" and why. "Main is still N commits ahead of the remote" shows when it is, also while a push runs. Each push has its own log in
 the state folder ([Push](cards.md#push)).
 
-**Merge the pull request** shows while the pull request of Send landed cards to `pr` is open, whatever the rule Merge pull request says. Beside it are the
-pull request's number, as a link to it on GitHub, and how many cards it holds. Click it, then click again: Conveyor
+**Merge the pull request** shows while the pull request of Send landed cards to `pr` is open, whatever the rule Merge pull request says. Its line
+**Landing PR** names the pull request, for example "PR #12" as a link to it on GitHub, and how many landed cards it
+holds, for example "(3 landed cards)". Click it, then click again: Conveyor
 merges the pull request at once, with a merge commit. While the merge runs, the button is off. When GitHub merges
 it, or it was merged already, the pull request and its button go from Push and tests at once, and the line under them
 shows Conveyor's reply. They do not come back while the Board's data still names that pull request. When GitHub refuses the merge (a failed check, a conflict), the
@@ -2200,7 +2347,9 @@ Each row has a checkbox. The checkbox in the heading selects every file that the
 file or more selected, a bar at the bottom of the screen shows how many, with Judge, Optimize, Run, Mutation check and
 Clear. Judge, Run and Mutation check ask for all the selected files at once. After Mutation check, the rows show
 "queued", and the bar says that a check starts only when no card needs a test slot. Optimize shows one issue for each file, each with a title and a text that
-you can edit, and "File N issues" files them. Cancel files nothing. When you click an action, the bar shows a bar and
+you can edit, and "File N issues" files them. Remove takes one issue out, and N goes down by one. Cancel files nothing. On the Control Tower v2 page, these issues show
+in a **Bulk Optimize** window in the middle of the screen. Esc or Close closes it and files nothing. While the Board
+files the issues, the window shows a bar, and its buttons, Close and Esc do not work until the build machine replies. When you click an action, the bar shows a bar and
 "sent to the build machine" until the Board replies. Then it shows the reply for each file, and each file
 that it left out, with the reason: Optimize leaves out a file that runs other test files, and Judge needs a model for
 the test actions. For each Judge and Run that started, the bar shows its state: queued with how many are before it,
@@ -2546,9 +2695,11 @@ With no entry, the tab says what the list is for.
 
 ### Batch sheet
 
-The batch sheet files one card that fixes many entries together. It opens in place of the page from an area card's
+The batch sheet files one card that fixes many entries together. It opens from an area card's
 **Review batch**, from **File a batch card** in the "N selected" bar, from **Add to the <area> batch** in the detail
-panel and from **File docs sweep card** in the Docs section. From the bar, the sheet holds the rows you checked. It
+panel and from **File docs sweep card** in the Docs section. On Control Tower v2 it opens in a drawer at the right, over
+the list, and the list keeps its scroll. The address names the open sheet: **Back** or **Esc** closes it, and
+**Forward** or a reload opens it again with the same entries. A link to it opens it with the entries of its area. On the other Board it opens in place of the page. From the bar, the sheet holds the rows you checked. It
 has the label of the area with most of them, and the card you file gets that area. When No area has the most of them,
 the sheet shows No area, and the card gets the area of the file that its first entry names, else the map's
 `other` area. When you check rows of two projects, **File a batch card** is off, and

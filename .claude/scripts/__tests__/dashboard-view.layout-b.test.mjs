@@ -5,7 +5,8 @@
 // the Held column; the setup's line is on the Rules tab only. The tab bar and the keys are in
 // dashboard-view.page-tabs.test.mjs. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, STORE, OVERVIEW_IDS, OVERVIEW_CLOSED, boot, deliver, full, withOpen, panel, expand, order, tabBtn, column, settle, cases, css, queueCards } from './dashboard-view.helpers.mjs';
+import { T0, STORE, OVERVIEW_IDS, OVERVIEW_CLOSED, boot, deliver, full, withOpen, panel, expand, order, tabBtn, column, settle, cases, css, queueCards, read } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -241,6 +242,29 @@ test('Held and queued issues: a card held again after an edit shows the text at 
   const sides = Array.from(card().querySelectorAll('.rules-change-side'), (x) => [x.querySelector('.reason').textContent, Array.from(x.querySelectorAll('.text-row'), (r) => r.textContent).join('\n')]);
   assert.deepEqual(sides, [['At your yes', 'Split it in two.'], ['Now', 'Split it in three.']]);
   assert.equal(card().querySelector('[data-act="show-change"]').textContent, 'Hide the change');
+});
+
+// Bug it catches: at 700 px Show the change's .rules-change grid (auto-fit, 16rem columns) still fit two columns, so
+// "At your yes" and "Now" stayed side by side where the diff (.diff-split) stacks them, at 720 px or less.
+test('Held and queued issues: at 720 px or less, Show the change stacks the text at your yes over the text now', () => {
+  const d = withOpen();
+  Object.assign(d.panels.board.data.open.held[0], { reasons: [{ kind: 'you', changed: 'someone' }], changed: { by: 'someone', before: 'Split it in two.', now: 'Split it in three.' } });
+  // The proof's page: /v2.html at 700 px, its Action Dock closed.
+  const w = v2({ width: 700 });
+  deliver(w, d);
+  // The dock opens at the start (the mockup's dockOpen): the proof closes it with its Close.
+  w.document.getElementById('dock-close-btn').click();
+  assert.equal(w.document.getElementById('action-dock').hidden, true, 'the Action Dock is closed');
+  // jsdom applies no @media rule: the page gets the sheets v2.html loads, in its order, then the body of each of their
+  // 720 px rules, as at 700 px.
+  const sheets = [css, read('ct-shell.css')];
+  const phone = sheets.flatMap((s) => Array.from(s.matchAll(/^@media \(max-width: 720px\) \{(?: (.*) \}$|\n([\s\S]*?)^\})/gm), (m) => m[1] ?? m[2])).join('\n');
+  for (const text of [...sheets, phone]) w.document.head.append(Object.assign(w.document.createElement('style'), { textContent: text }));
+  column(w, 'held').querySelector('.bcard[data-issue="76"] [data-act="show-change"]').click();
+  // On v2.html the change is the side-by-side diff (.diff-split, as the mockup draws it): its own grid stacks the sides.
+  const box = column(w, 'held').querySelector('.bcard[data-issue="76"] .rules-change .diff-split');
+  assert.ok(box, 'Show the change of held #76 is open');
+  assert.equal(w.getComputedStyle(box).gridTemplateColumns, 'minmax(0px, 1fr)', 'one column at 700 px: At your yes over Now');
 });
 
 // Bug it catches: with the Queue panel gone, the issues built and waiting for a PROD deploy (never picked, so in no

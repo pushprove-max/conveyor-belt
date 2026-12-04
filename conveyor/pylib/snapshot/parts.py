@@ -106,14 +106,17 @@ def yespaths(f, yes):
 
 
 def yesshots(f, yes):
-    """shots: each such card's kept screenshots and the hash of its kept patch now."""
+    """shots: each such card's kept screenshots and the hash of its kept patch now, with the base commit of their
+    Before screenshots (baseCommit) or why none were taken (beforeError), when its pack asks for them."""
     out = {}
     for c, k in yes:
         s = readjson(os.path.join(k, "shots", "shots.json"))
         if not isinstance(s, dict):
             continue
         h = (git(f, "hash-object", "--", os.path.join(k, f"{c}.patch")) or "").strip()
-        out[c] = {"patch": h or None, "shots": {"patch": s.get("patch"), "shots": s.get("shots")}}
+        kept = {"patch": s.get("patch"), "shots": s.get("shots")}
+        kept.update({x: s[x] for x in ("baseCommit", "beforeError") if isinstance(s.get(x), str)})
+        out[c] = {"patch": h or None, "shots": kept}
     return out
 
 

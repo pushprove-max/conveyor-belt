@@ -79,8 +79,8 @@ test('Board: an umbrella of a split shows its slices with their state and no Que
   const card = (n) => panel(w, 'board').querySelector(`.board-col[data-col="held"] .bcard[data-issue="${n}"]`);
   assert.match(card(9).querySelector('.board-umbrella').textContent, /^Split into #7, #63, #21, #76, #77, #99; closes when they land$/);
   assert.deepEqual(Array.from(card(9).querySelectorAll('.board-slice'), (x) => x.textContent),
-    ['#7 landed', '#63 building', '#21 waiting', '#76 held', '#77 waiting', '#99 landed'],
-    'each slice with its state; one in Held only for a wait is waiting, not held');
+    ['#7 landed', '#63 building: review 2 of 3', '#21 waiting', '#76 held', '#77 waiting', '#99 landed'],
+    'each slice with its state (one being built with its step); one in Held only for a wait is waiting, not held');
   assert.equal(act(card(9), 'release'), null, 'an umbrella has no Queue');
   assert.ok(act(card(76), 'release'), 'a held issue that is no umbrella (here one of its slices) keeps its Queue');
   // Dragged to Queue, the umbrella is not released: the Board says to queue its slices.

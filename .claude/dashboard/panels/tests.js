@@ -185,7 +185,7 @@
     tabs: new Map(),     // the tab open on an opened row, by dk(file): overview (with none), timeline, judge or mutation
     tl: new Map(),       // the filter of an opened row's Timeline, by dk(file): all (with none), runs, optimize, edits or judge
     older: new Map(),    // a file's older runs and test edits, by dk(file), read when its Timeline is opened: {stamp, busy, data, error}
-    uid: 0,              // a counter for the ids that tie a row's tabs to their panes
+    uid: new Map(),      // an opened row's id, by dk(file), made at its first draw: it ties the row's tabs to their panes, the same id at each refresh
     setEl: null, ctxs: {},  // the Test settings panel's body, once drawn; each panel's own ctx, by tests or set
     from: 'tests' };     // the panel whose control was used last (tests or set): its note says what it did
 

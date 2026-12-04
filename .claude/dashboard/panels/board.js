@@ -328,7 +328,7 @@
   }
   function shift(item, by) {
     const q = lanes().queue || [], i = q.findIndex((x) => x.issue === item.issue), to = i + by;
-    if (i < 0 || to < 0 || to >= q.length) return;
+    if (sorted('queue') || i < 0 || to < 0 || to >= q.length) return;
     place(item, by < 0 ? q[to] : q[to + 1] || null);
   }
 
@@ -582,8 +582,8 @@
         const on = e.target && e.target.closest ? e.target.closest('.bcard') : null;
         const target = on && on.dataset.col === 'queue' && Number(on.dataset.issue) !== drag.item.issue ? (lanes().queue || []).find((x) => String(x.issue) === on.dataset.issue) : null;
         if (key === 'held' && drag.col === 'queue') hold(drag.item);
-        else if (key === 'queue' && drag.col === 'held') dropOnQueue(drag.item, target);
-        else if (key === 'queue' && drag.col === 'queue' && target && !waiting(drag.item)) place(drag.item, target);
+        else if (key === 'queue' && drag.col === 'held') dropOnQueue(drag.item, sorted('queue') ? null : target);
+        else if (key === 'queue' && drag.col === 'queue' && target && !waiting(drag.item) && !sorted('queue')) place(drag.item, target);
       });
     }
     return col;
@@ -754,7 +754,7 @@
   const shared = { STEP, KINDS, S, DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, lanes, kinds,
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
     draw, LONG };
-  ['board-rows', 'board-filters', 'board-push', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
+  ['board-rows', 'board-filters', 'board-drawers', 'board-push', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { pushTest, agedMark, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built,
     rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinCount, pickState, nowSaid } = shared;

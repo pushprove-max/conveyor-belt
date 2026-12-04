@@ -149,6 +149,25 @@ t_relpartstopboxlock() {
     || fail "release-run stop of a run on a box did not send the box its stop once, holding the release lock (exit $RC; lock as the stop ran: $(cat "$STUB/hostssh" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
 }
 
+# Bug (#2804): rellock() read the descriptor release-run hands down (CONVEYOR_RELEASE_LOCK) as the release lock by
+# `[ /dev/fd/<n> -ef <lock> ]`, false on macOS, so release-run's own release-prep opened the lock again and was refused
+# by its parent's lock. It reads it through p_fdis (true on either system: u_fdis, u_fdisdarwin in
+# unit/portable.unit.sh): the release-prep release-run starts takes the lock it holds, and a second one beside it is
+# still refused.
+t_relpartlockfd() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in the run's shell
+  partrun 'mkdir -p "$CARDS/release" && exec {lk}>>"$CARDS/release/lock" && flock -n "$lk" || exit 8' \
+    'eval "p_fdis0() $(declare -f p_fdis | tail -n +2)"; p_fdis() { echo "p_fdis $1 ${2#"$CARDS"/}" >> "$STUB/fdis"; p_fdis0 "$@"; }' \
+    '( CONVEYOR_RELEASE_LOCK=$lk; rellock release-prep && [ "$RELLK" = "$lk" ] && echo "release-run'\''s release-prep took the lock" )' \
+    '( rellock release-prep; echo "second rc=$?" )' 'echo "lk=$lk"'
+  local lk; lk=$(sed -n 's/^lk=//p' "$T/$CASE/run.out")
+  grep -qx "release-run's release-prep took the lock" "$T/$CASE/run.out" && [ "$(head -n 1 "$STUB/fdis" 2>&1)" = "p_fdis $lk release/lock" ] \
+    || fail "release-prep started with release-run's lock descriptor $lk did not take it through p_fdis: $(cat "$T/$CASE/run.out" "$STUB/fdis" 2>&1)"
+  grep -qx 'second rc=2' "$T/$CASE/run.out" && grep -q 'release-prep or release is already running; this one is not started' "$T/$CASE/run.out" \
+    || fail "a second release-prep beside the run was not refused at the lock: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug (R179): a stop whose release lock could not be opened (here the lock's path is a folder) ended on bash's "lk:
 # unbound variable", as conveyor.sh runs with set -u, and not with its own message.
 t_relpartstoplock() {

@@ -186,9 +186,9 @@ P=$(snap '{"needsYou": {"waiting": [{"card": "c1-12", "issue": 12, "title": "But
     {"card": "c5-3", "issue": 3, "metrics": {"buildSec": 400}}], "prev": {"cards": 2, "landed": 1}, "days": [{"day": "2026-11-09", "landed": 1, "blocked": 0}],
     "slots": [{"hour": 9, "slots": 1.5, "cap": 3}],
     "steps": [{"card": "c5-9", "issue": 9, "steps": [{"step": "review", "time": "2026-11-09T09:00:00Z", "judgeWrites": {"model": "claude-haiku-5-5", "write": 40, "write1h": 0}}]}]},
-  "declined": [{"id": "d0123456789ab", "time": "'"$TODAY_ISO"'T08:40:00Z", "card": "c3-801", "issue": 801, "finding": "[P1] b.txt:2 no mark here", "by": "judge", "why": "its proof needs a stub built to misbehave", "repo": "sample"}],
-  "declinedRest": [{"id": "dba9876543210", "time": "'"$TODAY_ISO"'T07:10:00Z", "card": "c0-6", "issue": 6, "finding": "[P2] a.txt:1 wrong word", "by": "code", "why": "follow-up of a follow-up", "repo": "sample", "built": 90},
-    {"id": "d0000000000dd", "time": "'"$TODAY_ISO"'T08:50:00Z", "card": "c3-801", "issue": 801, "finding": "[P3] d.txt:4 a word", "by": "judge", "why": "taste", "repo": "sample", "dismissed": {"time": "'"$TODAY_ISO"'T09:00:00Z", "by": "Board user owner"}}],
+  "declined": [{"id": "d0123456789ab", "time": "'"$TODAY_ISO"'T08:40:00Z", "card": "c3-801", "issue": 801, "finding": "[P1] b.txt:2 no mark here", "by": "judge", "why": "its proof needs a stub built to misbehave", "repo": "sample", "review": "'"$TODAY_ISO"'T08:35:00Z"}],
+  "declinedRest": [{"id": "dba9876543210", "time": "'"$TODAY_ISO"'T07:10:00Z", "card": "c0-6", "issue": 6, "finding": "[P2] a.txt:1 wrong word", "by": "code", "why": "follow-up of a follow-up", "repo": "sample", "built": 90, "review": 5},
+    {"id": "d0000000000dd", "time": "'"$TODAY_ISO"'T08:50:00Z", "card": "c3-801", "issue": 801, "finding": "[P3] d.txt:4 a word", "by": "judge", "why": "taste", "repo": "sample", "review": "'"$TODAY_ISO"'T08:45:00Z", "dismissed": {"time": "'"$TODAY_ISO"'T09:00:00Z", "by": "Board user owner"}}],
   "selfheals": {"entries": [{"id": "h0123456789ab", "time": "'"$TODAY_ISO"'T08:30:00Z", "card": "c3-801", "issue": 801, "repo": "sample", "area": "area:engine",
     "finding": "[P2] a.sh:3 a slow poll", "why": "the next turn picks it up", "effect": "self-heals", "heal": "again", "from": "review", "seen": "'"$TODAY_ISO"'T08:45:00Z", "sightings": 2,
     "expired": {"time": "2026-11-02T00:00:00Z", "why": "harm", "filed": 812},
@@ -323,6 +323,10 @@ q '.panels.declined.data.lines | map([.repo, .repoUrl, .id, .issue, .name, .url,
   "the declined findings the panel shows, of every record, newest first, each with who declined it and why"
 q '.panels.declined.data.rest | map([.repo, .id, .url, .built, .dismissed]) == [["sample", "d0000000000dd", "'"$PU"'/801", null, {time: "'"$TODAY_ISO"'T09:00:00Z", by: "Board user owner"}],
   ["sample", "dba9876543210", "'"$PU"'/6", 90, null]]' "the rest, newest first: the dismissed line with who dismissed it and when, and the built line with its issue"
+# Bug: the collector kept no review time of a declined line, live or in the rest, so findingEl() drew no "Reviewed
+# lines" fold on the live Board. A line with no review (widgetshop's), or one whose review is no text, has null.
+q '[.panels.declined.data.lines, .panels.declined.data.rest] | map(map([.id, .review])) == [[["d0123456789ab", "'"$TODAY_ISO"'T08:35:00Z"], ["d00000000000c", null]],
+  [["d0000000000dd", "'"$TODAY_ISO"'T08:45:00Z"], ["dba9876543210", null]]]' "each declined line keeps the time of the review it was declined in"
 # Issue 1559: the self-heals list of each record that has one reaches the Declined part, its entries with their
 # repository and issue link, so the Board shows them and files an area's batch card on the right record.
 q '.panels.declined.data.heals | map([.repo, .repoUrl, .areas, .sorted.moved, (.entries | map([.id, .url, .area, .finding, .why, .effect]))]) == [["sample", "https://github.com/example/sample-project",
@@ -424,6 +428,11 @@ q '.panels.rules.data.packLandAs == "pr"' "the Rules part gives the pack's push.
 # them the Rules tab shows Button for a pack that merges when idle, and Merge never shows.
 q '.panels.rules.data.packPrMerge == "idle" and .panels.board.data.landingPr == {number: 12, url: "https://github.com/o/r/pull/12", cards: 2, merge: null}
   and .panels.board.data.others.widgetshop.landingPr == null' "the Rules part gives the pack's push.prMerge, and the Board part the open pull request"
+# Bug: the Stages board's Push column counted the belt's landed rows, a pushed card whose issue is still open too,
+# and left out a project with nothing to push. Its pushes: every record, with its unpushed commits, suite and Landing PR.
+q '.panels.belt.data.pushes | map([.repo, (.unpushed | map([.issue, .sha])), .suite, .landingPr, .checkRun])
+  == [["sample", [[7, "abc"]], "failed", {number: 12, url: "https://github.com/o/r/pull/12"}, null], ["widgetshop", [[2, "def"]], null, null, null]]' \
+  "the Belt part gives each project's unpushed commits, suite state and Landing PR for the Push column"
 # The push in progress and the last push (issue 1078): without them the Control tab cannot tell a slow push from a stuck one.
 q '.panels.board.data | .pushing.line == "3/9 passed" and .pushLast.ahead == 1 and .others.widgetshop.pushing == null and .others.widgetshop.pushLast == null' \
   "the Board part gives the push in progress and the last push"
@@ -965,6 +974,8 @@ answer "$(jq -c --argjson b "$B" '.landed |= (map(. + {batch: $b}) + [.[0] + {ca
 run
 q '.panels.board.data.landed | map([.issue, .batch]) == [[7, '"$B"'], [8, '"$B"']]' "the Board's Landed today carries each card's batch, the cards it landed with"
 q '.panels.board.data.others.widgetshop.landed | map(.batch) == [null]' "a card that landed alone has no batch on the Board"
+# Bug: an umbrella part's Landed drawer had no start or overall time: the Board dropped the snapshot's start, totalSec.
+q '.panels.board.data.landed | map([.issue, .start, .tookSec]) == [[7, "'"$TODAY_ISO"'T07:00:00Z", 2400], [8, "'"$TODAY_ISO"'T07:00:00Z", 2400]]' "the Board's landed card carries its start and its overall time (tookSec)"
 ) & PIECES+=($!)
 ( setup machine-4; cards_fixture
 # A card waiting on a same-file card is in Building with the card it waits on and where that card is, never in Review.
@@ -1025,6 +1036,8 @@ answer "$(jq -c --argjson c "$CR" '.checkRun = $c' <<<"$P")" "$P_URL" 1794000000
 run
 q '.panels.board.data.checkRuns | length == 1 and (.[0] | .repo == "sample" and .name == "nightly" and .counts == {passed: 3, failed: 1, running: 2, queued: 4, reused: 0} and .done == 4 and .all == 10 and .leftSec == 225
   and ([.lanes[] | select(.state == "failed") | .name] == ["broken-0"]) and ([.lanes[] | select(.state == "running")] | length) == 2)' "the Board has the check run: its counts, its failed lane and its running lanes"
+# The Push column's check run line (Bug: it showed no check run): its name, done of all and failed count, null for a record with none.
+q '.panels.belt.data.pushes | map(.checkRun) == [{name: "nightly", done: 4, all: 10, failed: 1}, null]' "the Belt part gives each project's check run counts for the Push column"
 # A record the Board does not steer runs checks too: its run is on the Board, named by its repo.
 answer "$P" "$P_URL" 1794000000 "$(jq -c --argjson c "$CR" '.checkRun = $c' <<<"$C")" "$C_URL" 0
 run

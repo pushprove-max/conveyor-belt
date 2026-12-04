@@ -194,6 +194,25 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.mfa_qr()
         return super().do_GET()
 
+    def logout(self):
+        """POST /logout: ends this browser's login on the server (end_session) and clears its cookies; each device
+        dropped is audited. Same origin check as /login; a body is read and not used. A browser with no login gets
+        the same 200, so a second logout is no error."""
+        g = globals()  # the base and auth parts', as this part runs in the server's namespace
+        if not self.own_page():
+            return self.send_error(403)
+        length = self.headers.get('Content-Length', '0')
+        if not length.isdigit() or int(length) > g['MAX_LOGIN_BODY']:
+            return self.send_error(413)
+        self.rfile.read(int(length))
+        try:
+            dropped = g['end_session'](g['own_cookies'](self.headers.get('Cookie', '')))
+        except OSError:
+            return self.reply(503, 'the login store cannot be read: no trusted device was removed')
+        for name, device in dropped:
+            g['audit'](name, 'logout', name, device=device)
+        self.logged_in([g['cookie']('pp_session', '', 0), g['cookie']('pp_device', '', 0)])
+
     def json_reply(self, code, data, headers=None):
         Handler.send_json(self, code, globals()['json'].dumps(data).encode(), headers)
 
@@ -694,6 +713,8 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
     def do_POST(self):
         if self.path == '/login':
             return self.login()
+        if self.path == '/logout':
+            return self.logout()
         if self.path == '/setup':
             return self.setup_password()
         if self.path == '/restart':

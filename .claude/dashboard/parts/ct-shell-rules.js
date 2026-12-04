@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: Apache-2.0
+// Control Tower v2's rules (v2.html, until the swap puts it on index.html): the destination an address opens, a
+// destination's address, the panels each view shows, the destinations' badges, the views' figures, the weekly meter,
+// the project the steering bar steers, the KPI tiles' links, the Needs you count in Scope, the command palette's
+// entries and matches, and the Action Dock's filters and sections. Each takes data and gives data, with no page:
+// window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
+(() => {
+  'use strict';
+  const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  const obj = (v) => (v && typeof v === 'object' ? v : null);
+  // Each destination: its key, its name and the app.js tab it shows (the server's PART_TABS name that tab's parts).
+  const DESTS = [['live', 'Live Floor', 'overview'], ['queue', 'Queue', 'overview'], ['belt3d', '3D View', 'belt3d'], ['tests', 'Tests', 'tests'],
+    ['selfheals', 'Self-heals', 'selfheals'], ['benchmarks', 'Benchmarks', 'bench'], ['telemetry', 'Telemetry', 'overview'], ['rules', 'Rules', 'rules']];
+  // Each destination's views, its ?view=: [key, label, the panels it shows (null: each panel of its tab)]. Projects &
+  // Foremen shows the machine's projects panel, which v2.html puts on the Overview tab (parts/ct-shell.js). Rules'
+  // views are parts/rules-studio.js's own: it shows their panels, and picks the view when the address names none.
+  // Needs you is in the Action Dock on every view (DOCKED, below), in no view.
+  const SUBS = {
+    live: [['active', 'On the Belt', ['board-loop', 'belt']], ['push', 'Push & Checks', ['board-push']], ['release', 'Release', ['release']],
+      ['landed', 'Landed Today', ['landed']], ['declined', 'Declined Findings', ['declined']], ['lanes', 'Lanes', ['lanes']]],
+    queue: [['board', 'Held & Queued', ['board']], ['issues', 'All Open Issues', ['rules-issues']], ['umbrellas', 'Umbrellas', ['board']],
+      ['forecast', 'Queue Forecast', ['rules-produce']]],
+    tests: [['explorer', 'File Explorer', ['tests']], ['patterns', 'Commit Patterns', ['tests']], ['diffscan', 'Diff Scan', ['release-diffscan']],
+      ['map', 'Test Map & Suite Speed', ['tests']], ['history', 'Edits, Removed & Actions', ['tests']], ['settings', 'Test Settings & Auto-file', ['tests-settings']]],
+    benchmarks: [['score', 'Scoreboard', null], ['versions', 'Versions & Drift', null], ['compare', 'Compare', null], ['run', 'Live Run', null],
+      ['task', 'Task', null], ['map', 'Task Map', null], ['plan', 'Plan a Run', null]],
+    telemetry: [['health', 'Health Status', ['health']], ['perf', 'Performance (8 charts)', ['health']], ['tuning', 'Machine Tuning', ['health']],
+      ['metrics', 'Metrics & Projections', ['metrics']], ['cost', 'Cost & Judge Replay', ['cost']], ['projects', 'Projects & Foremen', ['machine']]],
+    rules: [['projects', 'All projects', ['machine-all']], ['rules', 'Rules', ['rules']], ['presets', 'Presets', ['rules-presets']],
+      ['setup', 'Setup Wizard', []], ['prices', 'Model Prices', ['rules-prices']]],
+  };
+  // The destinations whose page part picks the view when the address names none (Rules: Setup or Rules).
+  const OWN = new Set(['rules']);
+  const subsOf = (dest) => SUBS[dest] || [];
+  const subOf = (dest, key) => subsOf(dest).find((s) => s[0] === key) || null;
+  const destOf = (key) => DESTS.find((d) => d[0] === key) || null;
+  const firstSub = (dest) => (OWN.has(dest) || !subsOf(dest).length ? null : subsOf(dest)[0][0]);
+
+  // The destination and view an address opens: tab, the app.js tab in view; view, the address's ?view=; hash, its
+  // hash with no #; has, which of its other parameters it has ({notesOf, notes, declined}). A view no destination of
+  // the tab has opens the tab's first destination, but Release's notes and a card's declined findings, on Live Floor.
+  function route(tab, view, hash, has = {}) {
+    const dests = DESTS.filter((d) => d[2] === tab);
+    if (!dests.length) return { dest: 'live', sub: firstSub('live') };
+    const hit = dests.find(([d]) => subOf(d, view));
+    if (hit) return { dest: hit[0], sub: view };
+    if (tab === 'overview' && (hash === 'release-notes' || has.notesOf || has.notes)) return { dest: 'live', sub: 'release' };
+    if (tab === 'overview' && has.declined) return { dest: 'live', sub: 'declined' };
+    return { dest: dests[0][0], sub: firstSub(dests[0][0]) };
+  }
+  // The address of destination dest at view sub, made from address href: the tab and the view (?view=; Rules keeps
+  // its own while it stays on Rules). Every other parameter stays. The hash goes, but #release-notes on Release. A
+  // destination that is not one gives href as it was.
+  function addressOf(href, dest, sub) {
+    const u = new URL(href), d = destOf(dest);
+    if (!d) return u.toString();
+    const stays = u.searchParams.get('tab') === d[2];
+    u.searchParams.set('tab', d[2]);
+    if (subOf(dest, sub)) u.searchParams.set('view', sub);
+    else if (!(stays && OWN.has(dest))) u.searchParams.delete('view');
+    if (!(dest === 'live' && sub === 'release' && u.hash === '#release-notes')) u.hash = '';
+    return u.toString();
+  }
+  // The panels of ids (the panels of dest's tab, in order) that view sub of dest shows. A panel that no view of its tab
+  // names shows on the first view of the tab's first destination: a new panel is never left out of every view.
+  function shownPanels(dest, sub, ids) {
+    const d = destOf(dest), s = subOf(dest, sub);
+    if (!d || !s || !Array.isArray(s[2])) return ids.slice();
+    const mates = DESTS.filter((x) => x[2] === d[2]).map((x) => x[0]);
+    const named = new Set(mates.flatMap((k) => subsOf(k).flatMap((x) => (Array.isArray(x[2]) ? x[2] : []))));
+    const home = mates[0] === dest && firstSub(dest) === sub;
+    return ids.filter((id) => s[2].includes(id) || (home && !named.has(id)));
+  }
+  // Where a jump to panel id (of tab, whose panels are ids) lands: the first view that shows it, or null.
+  function landing(id, tab, ids) {
+    for (const [d, , t] of DESTS) {
+      if (t !== tab) continue;
+      if (!subsOf(d).length) return { dest: d, sub: null };
+      const s = subsOf(d).find((x) => shownPanels(d, x[0], ids).includes(id));
+      if (s) return { dest: d, sub: s[0] };
+    }
+    return null;
+  }
+  // A KPI tile's link (a click with a key held opens it): v2's address of the view that shows panel id, from href,
+  // with the panel's anchor. at: landing() of the panel; none gives the address of the tab alone.
+  function tileHref(href, id, tab, at) {
+    const u = new URL(at ? addressOf(href, at.dest, at.sub) : href);
+    if (!at) { u.searchParams.set('tab', tab); u.searchParams.delete('view'); }
+    u.hash = `panel-${id}`;
+    return u.toString();
+  }
+
+  // Each destination's badge, {key: [count, tone]} (no key: none), as the mockup counts them: Live Floor, the loops
+  // paused (each project not running, and one for the machine paused by you or by the all-projects daily limit); Tests,
+  // the test files flaky or slower than usual; Self-heals, the entries on its list; Telemetry, Health's faults; Rules,
+  // what its panels say needs you. f: {projects (the machine part's), paused, files (the Tests part's), heals, faults, rules}.
+  function badges(f) {
+    const out = {}, put = (k, n, tone) => { if (num(n) && n > 0) out[k] = [n, tone]; };
+    const projects = Array.isArray(f.projects) ? f.projects.filter((p) => obj(p)) : [];
+    const files = Array.isArray(f.files) ? f.files.filter((x) => obj(x) && ((num(x.flaky) && x.flaky > 0) || x.slower === true)) : [];
+    put('live', projects.filter((p) => p.state !== 'running').length + (f.paused ? 1 : 0), 'warn');
+    put('tests', files.length, 'warn');
+    put('selfheals', f.heals, 'info');
+    put('telemetry', f.faults, 'bad');
+    put('rules', f.rules, 'warn');
+    return out;
+  }
+  // The figure on each view's tab of dest, {key: text} (no key: none). x: {count(id): the count panel id's head shows,
+  // or null; read(id): part id's data for the project in view, or null; rules(k): the count Rules' own bar gives view k,
+  // or null; faults: Health's faults; money(usd): a dollar figure; one: the project the page is filtered to, or null}.
+  // Benchmarks' Live Run says LIVE or Idle. Push & Checks counts the commits landed and not pushed of the project in
+  // view; Lanes, the lanes set up (Fast and Research) of each project, or of the one the page is filtered to.
+  const lanesOf = (r) => (obj(r.fast) ? 1 : 0) + (obj(r.research) ? 1 : 0);
+  const FIGURES = {
+    live: {
+      active: (x) => x.count('belt'), landed: (x) => x.count('landed'), declined: (x) => x.count('declined'),
+      push: (x) => { const b = obj(x.read('board')); return b && Array.isArray(b.unpushed) ? b.unpushed.length : null; },
+      lanes: (x) => {
+        const l = obj(x.read('lanes'));
+        if (!l || !Array.isArray(l.records)) return null;
+        return l.records.filter((r) => obj(r) && (!x.one || r.repo === x.one)).reduce((n, r) => n + lanesOf(r), 0);
+      },
+    },
+    queue: {
+      board: (x) => { const b = obj(x.read('board')); return b && Array.isArray(b.queue) && Array.isArray(b.held) ? b.queue.length + b.held.length : null; },
+      issues: (x) => { const o = obj(obj(x.read('rules')) && x.read('rules').open); return o && num(o.count) ? o.count : null; },
+    },
+    tests: {
+      explorer: (x) => { const t = obj(obj(x.read('tests')) && x.read('tests').tests); return t && Array.isArray(t.files) ? t.files.length : null; },
+      history: (x) => { const t = obj(obj(x.read('tests')) && x.read('tests').tests); return t && Array.isArray(t.edits) ? t.edits.length : null; },
+    },
+    benchmarks: { run: (x) => { const b = obj(x.read('bench')); if (!b) return null; const l = obj(obj(b.bench) && b.bench.live); return l && l.state === 'running' ? 'LIVE' : 'Idle'; } },
+    telemetry: { health: (x) => (num(x.faults) && x.faults > 0 ? x.faults : null), projects: (x) => x.count('machine') },
+    rules: {
+      projects: (x) => { const m = obj(x.read('machine')); return !m ? null : num(m.dayUsd) && m.dayUsd > 0 ? x.money(m.dayUsd) : 'Off'; },
+      rules: (x) => x.rules('rules'), presets: (x) => x.rules('presets'), setup: (x) => x.rules('setup'), prices: (x) => x.rules('prices'),
+    },
+  };
+  function subFigures(dest, x) {
+    const out = {};
+    Object.entries(FIGURES[dest] || {}).forEach(([k, fn]) => {
+      let v;
+      try { v = fn(x); } catch { v = null; }
+      if (v !== null && v !== undefined && v !== '') out[k] = String(v);
+    });
+    return out;
+  }
+  // The weekly meter of Machine Pulse: the first weekly-limit reading of the Health part (limits) and the weekly-limit
+  // guard of that reading's own project (the machine part's projects), never another project's. null: none read.
+  function weekly(limits, projects) {
+    const lim = Array.isArray(limits) ? limits.find((l) => obj(l) && num(l.pct)) : null;
+    if (!lim) return null;
+    const p = Array.isArray(projects) ? projects.find((x) => obj(x) && typeof x.repo === 'string' && x.repo === lim.repo) : null;
+    return { pct: Math.round(lim.pct), guard: p && num(p.guard) ? p.guard : null, repo: typeof lim.repo === 'string' ? lim.repo : null };
+  }
+  // The project the steering bar steers, of repos (the host's projects): the address's ?repo= (want) when it is one,
+  // else the one the panels' part holds (held: the project the server steers for none), else the first.
+  function steered(want, repos, held) {
+    const list = Array.isArray(repos) ? repos.filter((r) => typeof r === 'string') : [];
+    if (list.includes(want)) return want;
+    return list.includes(held) ? held : (list[0] || null);
+  }
+  // The Needs you count of the project Scope shows (issue 2776): head.js's Needs you tile (read) over each part as its
+  // panel shows it (shown(id, data): the part cut to the project Scope filters to, app-tabs.js shownData), so a card of
+  // a project Scope leaves out is not counted. null when the tile reads no count.
+  function needsCount(read, part, shown) {
+    const scoped = (id) => { const d = part(id); return obj(d) ? shown(id, d) : d; };
+    try { const r = read(scoped); return obj(r) && num(r.value) ? r.value : null; } catch { return null; }
+  }
+  // The command palette's entries (parts/ct-overlays.js): each view of each destination ("Tests › Diff Scan"; a
+  // destination with no views by its name), the Lanes rule on Rules' Rules view, and the actions. Group: the chip.
+  const GROUPS = { live: 'Operate', queue: 'Operate', belt3d: 'Operate', tests: 'Verify', selfheals: 'Verify', benchmarks: 'Verify', telemetry: 'Observe', rules: 'Configure' };
+  const PALETTE = Object.freeze([
+    ...DESTS.flatMap(([k, name]) => (subsOf(k).length ? subsOf(k).map(([s, label]) => ({ label: `${name} › ${label}`, group: GROUPS[k], dest: k, sub: s })) : [{ label: name, group: GROUPS[k], dest: k, sub: null }])),
+    { label: 'Rules › Lanes', group: 'Configure', dest: 'rules', sub: 'rules', rule: 'lanes' },
+    { label: 'Toggle Dark / Light Theme', group: 'Prefs', act: 'theme' },
+    { label: 'Toggle Comfortable / Compact Density', group: 'Prefs', act: 'density' },
+    { label: 'Account & Security (Users / MFA)', group: 'Admin', act: 'account' },
+  ].map((e) => Object.freeze(e)));
+  // The entries whose label or group holds the words typed (q; any case), the first max of them in the list's order.
+  // A label is read as the palette shows it: a `code` span's backticks are not shown (ct-overlays.js paint), so a
+  // search across one finds it.
+  function paletteHits(entries, q, max = 16) {
+    const want = String(q || '').trim().toLowerCase();
+    return (Array.isArray(entries) ? entries : []).filter((e) => obj(e) && typeof e.label === 'string' && (!want || e.label.replace(/`/g, '').toLowerCase().includes(want) || String(e.group || '').toLowerCase().includes(want))).slice(0, max);
+  }
+  // The palette's entries now (the mockup's: M5885-5887): base (PALETTE), then each card on the belt (cards: the Belt
+  // part's, {repo, card, issue, title}) at Live Floor › On the Belt, then each Rules group (groups: panels/rules.js's,
+  // {key, name}) at Rules › Rules. A card or a group of any other shape is left out. ref(card): the Board's label of a
+  // card (parts/app-text.js issueLabel: "#57", or an issue-0 card's snapshot name); a card's entry keeps it and its
+  // title apart (ref, title), and its label is the two, which the search reads.
+  function paletteEntries(base, cards, groups, ref) {
+    const str = (v) => typeof v === 'string' && v !== '';
+    const belt = (Array.isArray(cards) ? cards : []).filter((c) => obj(c) && Number.isInteger(c.issue) && c.issue >= 0 && str(c.title) && str(c.repo) && str(c.card))
+      .map((c) => { const r = ref(c); return { label: `${r} ${c.title}`, ref: r, title: c.title, group: `On the belt · ${c.repo}`, dest: 'live', sub: 'active', card: `${c.repo}:${c.card}` }; });
+    const sets = (Array.isArray(groups) ? groups : []).filter((g) => obj(g) && str(g.key) && str(g.name))
+      .map((g) => ({ label: `Rule Group: ${g.name}`, group: 'Rules', dest: 'rules', sub: 'rules', set: g.key }));
+    return (Array.isArray(base) ? base : []).concat(belt, sets);
+  }
+  // The t and d keys: the Theme and the Density they change to from now (Theme: dark and light in turn, System to dark).
+  const TOGGLES = { theme: ['dark', 'light'], density: ['comfortable', 'compact'] };
+  const toggled = (name, now) => { const [a, b] = TOGGLES[name]; return now === a ? b : a; };
+  // The Needs you Action Dock (the mockup's: M7350-7367): the panel it holds on every view (DOCKED: in no view's list)
+  // and its filters, each [key, label]. Each group of the panel (its data-group: a kind of
+  // .claude/scripts/dashboard_needs.json, decisions or opened) is under one filter: asks and decisions under Asks &
+  // Decisions; waiting, before and pipeline under Approvals; blocked under Blocked; opened under External; each other
+  // kind, one added to that list later too, under Alerts.
+  const DOCKED = 'needs';
+  const DOCK_FILTERS = Object.freeze([['all', 'All'], ['asks', 'Asks & Decisions'], ['approvals', 'Approvals'], ['blocked', 'Blocked'], ['external', 'External'], ['alerts', 'Alerts']]);
+  const DOCK_OF = Object.freeze({ asks: 'asks', decisions: 'asks', waiting: 'approvals', before: 'approvals', pipeline: 'approvals', blocked: 'blocked', opened: 'external' });
+  const dockFilterOf = (group) => (Object.prototype.hasOwnProperty.call(DOCK_OF, group) ? DOCK_OF[group] : 'alerts');
+  // Each filter's count ({all, asks, approvals, blocked, external, alerts}) of counts ({group: n}, panels/needs.js
+  // counts()). A count that is not a whole number above 0 counts nothing; counts not read (null) give null.
+  function dockCounts(counts) {
+    if (!obj(counts)) return null;
+    const c = Object.fromEntries(DOCK_FILTERS.map(([k]) => [k, 0]));
+    Object.entries(counts).forEach(([g, n]) => { if (Number.isInteger(n) && n > 0) { c[dockFilterOf(g)] += n; c.all += n; } });
+    return c;
+  }
+  // The filter the dock shows: want while it is a filter that counts something (c: dockCounts()), else All, so a
+  // filter whose last item was answered goes back to All.
+  const dockFilter = (want, c) => (want !== 'all' && DOCK_FILTERS.some(([k]) => k === want) && obj(c) && c[want] > 0 ? want : 'all');
+  // Whether filter f shows the panel's group, or the dock's section of that key (DOCK_SECTIONS).
+  const dockShows = (f, group) => f === 'all' || dockFilterOf(group) === f;
+  // The dock's sections, in the mockup's order (M7401-7408), each [key, title, the tone of its count]: each section
+  // holds the panel's group of its key, and System & Queue Alerts holds each other group (each kind with no section
+  // here, one added to the list later too). The mockup's indigo and violet counts are info here: app.chip() has no such tone.
+  const DOCK_SECTIONS = Object.freeze([['opened', 'Issues from others', 'info'], ['asks', 'Active Asks', 'warn'], ['decisions', 'Open Decisions', 'info'],
+    ['waiting', 'Approve visible change', 'info'], ['before', 'Approve before build', 'info'], ['blocked', 'Blocked cards', 'bad'],
+    ['pipeline', 'Pipeline changes held for you', 'warn'], ['alerts', 'System & Queue Alerts', 'bad']]);
+  const dockSectionOf = (group) => (DOCK_SECTIONS.some(([k]) => k === group) ? group : 'alerts');
+  // The sections of the panel's groups (their keys, in the panel's order) with each one's count (counts: {group: n},
+  // panels/needs.js counts(); a count that is not a whole number above 0 counts nothing): [{key, title, tone, n,
+  // groups}], in the mockup's order, each with its groups in the panel's order; a section with no group is left out.
+  function dockSections(groups, counts) {
+    const c = obj(counts) || {}, gs = Array.isArray(groups) ? groups.filter((g) => typeof g === 'string' && g) : [];
+    return DOCK_SECTIONS.map(([key, title, tone]) => {
+      const own = gs.filter((g) => dockSectionOf(g) === key);
+      return { key, title, tone, n: own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0), groups: own };
+    }).filter((s) => s.groups.length);
+  }
+  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, shownPanels, landing, tileHref, badges, subFigures, weekly, steered,
+    needsCount, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections };
+})();

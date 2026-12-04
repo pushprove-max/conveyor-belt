@@ -6,7 +6,7 @@
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
   let STEP, S, num, waitsOn, issues, notPushed, waitsOnly, PART, elOf, send, button, arm, filtering,
-    clearFilters, unshaped, SHARED;
+    clearFilters, unshaped, drawerButton, SHARED;
   // ---- what landed and is not pushed, and the full test suite (the part's unpushed and fullTest) ----
   // Actions, not rules: Push landed (the full test suite on main, then, green, the push of the commit it tested), Push
   // now (the push alone, below) and Run full test suite (the suite on main by itself, pushing nothing), with the run under way and the last
@@ -158,16 +158,21 @@
   // stage, PUSH_STAGE), since when, on which commit, its process and the time it has taken, then the newest line of
   // the pre-push hook's output; stale, with its log, when its process is gone and it did not end. Else the last push
   // that ended: passed, or failed with the failed check and its log, or started no push; and main still ahead of the
-  // remote after it. null: none.
+  // remote (the last push's ahead, which health counts again from main at each read: lib/views.sh), under a push in
+  // progress too. null: none.
   function pushState() {
     const h = S.ctx.h, r = S.d.pushing && typeof S.d.pushing === 'object' ? S.d.pushing : null, l = S.d.pushLast && typeof S.d.pushLast === 'object' ? S.d.pushLast : null;
     const box = h('div', 'board-push-state');
-    if (r) return pushRunning(box, r);
+    if (r) { pushRunning(box, r); box.append(...pushAhead(l)); return box; }
     if (!l) return null;
     return pushEnded(box, l);
   }
   const pushStr = (v) => (typeof v === 'string' ? v : ''), pushOn = (sha) => (pushStr(sha) ? ` on ${short(sha)}` : '');
   const pushLog = (f) => (pushStr(f) ? [S.ctx.h('span', 'board-from', `Log: ${f}`)] : []);
+  // Main still ahead of the remote, by the last push's record l (pushState); none when l counts no commit. Its first
+  // class is its own: the in-place redraw (ctx.patch) pairs a child by its tag and first class, so a running push that
+  // turns stale would put its stale line in this node, after the log.
+  const pushAhead = (l) => (l && num(l.ahead) ? [S.ctx.h('span', 'board-push-ahead board-push-bad',`Main is still ${l.ahead} ${l.ahead === 1 ? 'commit' : 'commits'} ahead of the remote.`)] : []);
   // The push in progress r (pushState) in box: what runs and since when, or stale.
   function pushRunning(box, r) {
     const h = S.ctx.h;
@@ -197,7 +202,7 @@
   function pushEnded(box, l) {
     const h = S.ctx.h;
     const who = l.by === 'now' ? 'Push now' : l.by === 'full' ? 'Push landed' : 'The push';
-    const ahead = num(l.ahead) ? [h('span', 'board-push-bad', `Main is still ${l.ahead} ${l.ahead === 1 ? 'commit' : 'commits'} ahead of the remote.`)] : [];
+    const ahead = pushAhead(l);
     box.dataset.state = l.started === false ? 'none' : l.ok === true ? 'passed' : 'failed';
     const text = l.started === false ? `${who} started no push${pushStr(l.why) ? `: ${l.why}` : ''}.`
       : l.ok === true ? `${who}${pushOn(l.sha)} passed.` : `${who}${pushOn(l.sha)} failed${pushStr(l.check) ? `: ${l.check} failed` : ''}.`;
@@ -242,12 +247,16 @@
     const key = (k) => (at ? `${at.where}:${k}` : k);
     const go = (action, args) => () => { if (at) S.from = at.where; return send(action, args, null, at ? at.repo : undefined); };
     const push = guarded(key('push-landed'), 'spend', 'Push landed', 'Click again to run the full suite, then push', 'push-landed','Run the full test suite on main. When it is green, Conveyor pushes what landed', go('full-test', ['push']));
-    const nothing = un === null ? 'the Board does not know which landed cards wait for a push' : !un.length ? 'nothing that landed waits for a push' : null;
+    // A push in progress holds the push lock, so a second one starts no push. Not for a stale push (its process is gone),
+    // nor for Health's pair (at), whose record has no push in progress.
+    const r = at ? null : S.d.pushing;
+    const nothing = un === null ? 'the Board does not know which landed cards wait for a push' : !un.length ? 'nothing that landed waits for a push'
+      : r && typeof r === 'object' && r.stale !== true ? 'a push is under way for this project' : null;
     push.disabled = !!(off || nothing);
     // Push now: what landed, pushed as Conveyor pushes a card when the push rule is on (the test files linked to the
     // landings first, when Test before a push or Batch pushes after combined tests is on, or every test file but the
     // suite runners when pushbatchtests is all (pushtests(), lib/pushrun.sh), then the project's pre-push hook), with
-    // no full test run. It needs no suite in the pack, so only a run under way
+    // no full test run. It needs no suite in the pack, so only a run under way, a push under way
     // or nothing to push stops it.
     const nowOff = f && f.command !== true ? null : off;
     const pushNow = guarded(key('push-now'), 'final', 'Push now', 'Click again to push now, with no full suite run', 'push-now', 'Push what landed now, with no full test run. When Test before a push or Batch pushes after combined tests is on, the test files linked to the landings run first. When Batch pushes after combined tests has pushbatchtests set to all, every test file of the commit runs in their place, except the runners of the whole suite. Then the push goes through the project\'s pre-push hook', go('push-now', []));
@@ -304,7 +313,7 @@
     const pr = S.d.landingPr && typeof S.d.landingPr === 'object' && Number.isInteger(S.d.landingPr.number) ? S.d.landingPr : null;
     if (!pr) return null;
     if (S.merged && S.merged.repo === S.d.repo && S.merged.number === pr.number) return null;
-    const box = h('div', 'board-ctl'), n = Number.isInteger(pr.cards) ? pr.cards : 0, link = h('a', 'board-push-item', `#${pr.number}`);
+    const box = h('div', 'board-ctl'), n = Number.isInteger(pr.cards) ? pr.cards : 0, link = h('a', 'board-push-item', `PR #${pr.number}`);
     box.dataset.push = 'merge';
     if (typeof pr.url === 'string' && /^https:\/\//.test(pr.url)) { link.href = pr.url; link.target = '_blank'; link.rel = 'noopener'; }
     // The key names the pull request, so a first click for one never arms Merge for the next.
@@ -315,9 +324,13 @@
         send('merge-pr', [String(number), '--time', new Intl.DateTimeFormat().resolvedOptions().timeZone], (at) => { S.merged = { repo, number, at }; });
       });
     merge.dataset.pr = String(pr.number);
-    box.append(h('span', 'board-label', 'Pull request'), link, h('span', 'board-value', `${n} ${n === 1 ? 'card' : 'cards'}`), merge);
+    box.append(h('span', 'board-label', 'Landing PR'), link, h('span', 'board-value', `(${n} landed ${n === 1 ? 'card' : 'cards'})`), merge);
     const m = pr.merge && typeof pr.merge === 'object' ? pr.merge : null;
-    if (m && m.result === 'refused') box.append(h('span', 'board-from board-push-why', `GitHub refused the last merge: ${typeof m.reason === 'string' && m.reason ? m.reason : 'it gave no reason'}`));
+    // GitHub's reason can name a check in backticks: drawn as a code span (the shared fill).
+    if (m && m.result === 'refused') {
+      box.append(window.DASH_APP.text.fill(h('span', 'board-from board-push-why'), `GitHub refused the last merge: ${typeof m.reason === 'string' && m.reason ? m.reason : 'it gave no reason'}`,
+        null, new Set(), 'declined'));
+    }
     return box;
   }
 
@@ -336,8 +349,9 @@
   // The parts of each open parent (an issue with GitHub sub-issues: open.umbrellas) as one row: the parent's title,
   // its parts done of all with a bar, and its parts being built with their step. The row opens to every part with its
   // state (landed: closed, landed today, or landed and not pushed; building, with its step; blocked; waiting: any other) and, for
-  // a part whose card is in Held or Queue (a blocked part too, when Held lists it), a link to that card. Any other part
-  // has no link: its card is only in On the belt, Needs you or Landed today, which this panel does not draw.
+  // a part whose card is in Held or Queue (a blocked part too, when Held lists it), a link to that card. A part whose
+  // card is only in On the belt, Needs you or Landed today, which this panel does not draw, has Show its card on a page
+  // with drawers (v2.html: parts/board-drawers.js); else no link.
   // raw: every column's cards (unshaped); a part's card is looked up there, in the column it is in, closed or not.
   // A part's card on the belt (Building or Review), with the step it is at; null when neither column lists it.
   function beltState(of) {
@@ -368,13 +382,13 @@
   }
   // The slices of an umbrella (a split issue's, or a parent's parts: its held entry's umbrella), as numbers.
   const slicesOf = (x) => issues(x && x.umbrella).filter((n) => num(n) !== null);
-  // A slice's state on an umbrella's card: landed (closed: no longer an open issue, or its card landed), building,
-  // blocked, held (in Held for a reason other than a wait) or waiting (queued, waiting on another issue, in Queue or in
-  // Held, or waiting for a yes).
+  // A slice's state on an umbrella's card, {state, step}: landed (closed: no longer an open issue, or its card landed),
+  // building (with step: the step its card is at, as a parent's part says it), blocked, held (in Held for a reason other
+  // than a wait) or waiting (queued, waiting on another issue, in Queue or in Held, or waiting for a yes).
   function sliceState(n, raw) {
     const open = S.d.open && Array.isArray(S.d.open.issues) ? S.d.open.issues : null;
     const st = partState(`#${n}`, open && !open.some((x) => x && x.issue === n) ? [`#${n}`] : [], raw);
-    return st.state === 'waiting' && st.col === 'held' && !waitsOnly(st.card) ? 'held' : st.state;
+    return { state: st.state === 'waiting' && st.col === 'held' && !waitsOnly(st.card) ? 'held' : st.state, step: st.step };
   }
   // A link to the part's card on the Board: it brings the card into view and gives it the focus. A card the filter or
   // its column's page hides is shown first: the filter is cleared, then the column shows all its cards.
@@ -432,6 +446,8 @@
         if (title) li.append(h('span', 'board-part-title', title));
         li.append(S.ctx.chip(p.state === 'building' ? `building: ${p.step}` : p.state, { landed: 'ok', building: 'info', blocked: 'bad', waiting: 'quiet' }[p.state]));
         if (p.card && num(p.card.issue) !== null && (p.col === 'held' || p.col === 'queue')) li.append(cardLink(p.card.issue, p.col));
+        // A part being built, blocked or landed opens its card in a drawer (parts/board-drawers.js), on a page with drawers.
+        else { const b = drawerButton(p); if (b) li.append(b); }
         return li;
       }));
       det.append(sum, ul);
@@ -442,7 +458,7 @@
   window.DASH_APP.part('board-push', function (shared) {
     SHARED = shared;  // footNote (parts/board-cards.js, a later part) is read from it when Health draws
     ({ STEP, S, num, waitsOn, issues, notPushed, waitsOnly, PART, elOf, send, button, arm, filtering,
-      clearFilters, unshaped } = shared);
+      clearFilters, unshaped, drawerButton } = shared);
     window.DASH_APP.pushPair = healthPair;
     window.DASH_APP.yieldNote = yieldNote;
     return { pushTest, agedMark, armRedraw, guarded, split, slicesOf, sliceState, parents };

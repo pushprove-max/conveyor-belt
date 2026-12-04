@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: Apache-2.0
+// Control Tower v2's overlays (v2.html): one slot for the strip's popovers, the modals and the drawers, so the overlay
+// that opens closes the one before it; the command palette (⌘K or Ctrl+K), the Keys modal (?), the t and d keys and
+// the toast stack. A modal or a drawer holds the focus: Tab and Shift+Tab stay in it, the workspace, the KPI ribbon and
+// the view ribbon are inert, and the page's one-key shortcuts do nothing. An anchored popover does neither. Esc closes
+// the overlay in the slot and gives the focus back to the control that opened it. v2.html loads this file after
+// parts/ct-shell-rules.js (the palette's entries: window.CT_SHELL) and before parts/ct-shell.js, whose start calls
+// CT_OVERLAYS.start with app.js's names and the shell's go.
+(() => {
+  'use strict';
+  const CT = window.CT_SHELL;
+  if (!CT) return;
+  const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  const FIELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+  // What a modal or a drawer makes inert (the mockup's): the Top Telemetry Strip stays, as its controls open popovers.
+  const BEHIND = ['workspace', 'kpi-strip', 'subribbon'];
+  // The page's one-key shortcuts: the shell's 1 to 8 and n, app.js's /, and ?, t and d here.
+  const KEYS = new Set(['1', '2', '3', '4', '5', '6', '7', '8', 'n', '/', '?', 't', 'd']);
+  // How long a toast stays (the mockup's): one with Undo stays for the time to press it.
+  const TOAST_MS = 4200, UNDO_MS = 7000;
+  const byId = (id) => document.getElementById(id);
+  // The overlay in the slot: {kind: 'popover', 'modal' or 'drawer', el, opener: where Esc gives the focus back,
+  // button: the control whose aria-expanded says it is open}, or null.
+  let slot = null, env = null;
+  const focusables = (el) => Array.from(el.querySelectorAll(FOCUSABLE)).filter((x) => !x.closest('[hidden]'));
+
+  // ---- the slot ----
+  // The overlay in the slot, or null: one its own part hid (app.js's Preferences Close) is let go first.
+  function current() {
+    if (slot && slot.el.hidden) close(false);
+    return slot;
+  }
+  // The overlay in the slot closes; back: the focus goes back to its opener.
+  function close(back) {
+    const s = slot;
+    if (!s) return;
+    slot = null;
+    s.el.hidden = true;
+    if (s.button) s.button.setAttribute('aria-expanded', 'false');
+    if (s.kind !== 'popover') {
+      byId('overlay-bg').hidden = true;
+      BEHIND.forEach((id) => { const el = byId(id); if (el) el.removeAttribute('inert'); });
+    }
+    if (back && s.opener && s.opener.isConnected && typeof s.opener.focus === 'function') s.opener.focus();
+  }
+  function show(kind, el, opener, button) {
+    slot = { kind, el, opener, button };
+    el.hidden = false;
+    if (button) button.setAttribute('aria-expanded', 'true');
+    if (kind === 'popover') return;
+    const bg = byId('overlay-bg');
+    bg.classList.toggle('center', kind === 'modal');
+    if (el.parentElement !== bg) bg.append(el);
+    bg.hidden = false;
+    BEHIND.forEach((id) => { const x = byId(id); if (x) x.setAttribute('inert', ''); });
+  }
+  // Popover el, anchored at button: fill draws it, then the focus goes to its first control. A second press of button
+  // closes it. False when it closed.
+  function popover(button, el, fill) {
+    const was = current();
+    close(false);
+    if (was && was.el === el) return false;
+    if (fill) fill();
+    show('popover', el, button, button);
+    const f = focusables(el)[0];
+    if (f) f.focus({ preventScroll: true });
+    return true;
+  }
+  // A popover another part shows and hides itself (app.js's Preferences, from its button): held in the slot while it
+  // shows. opener: where Esc gives the focus back (Menu, when Preferences opened from it).
+  function follow(el, button, opener) {
+    if (el.hidden) { if (slot && slot.el === el) close(false); return; }
+    if (slot && slot.el === el) { slot.opener = opener; return; }
+    close(false);
+    show('popover', el, opener, button);
+    const f = focusables(el)[0];
+    if (f) f.focus({ preventScroll: true });
+  }
+  // A followed popover (el) its own part closed (Preferences' Close): the focus goes back to its opener, as on Esc.
+  function back(el) { if (slot && slot.el === el) close(true); }
+  // A modal (kind 'modal', in the middle) or a drawer ('drawer', at the right) el, in #overlay-bg: the focus goes to
+  // first (else its first control). Esc gives the focus back to from (the control pressed to open it), else to what had
+  // the focus, but for a control in the popover it closes (a Menu item, hidden): then to that popover's opener.
+  function dialog(el, kind = 'modal', first = null, from = null) {
+    const was = current(), had = document.activeElement;
+    const opener = from instanceof window.Element ? from : (was && (!had || had === document.body || was.el.contains(had)) ? was.opener : had);
+    close(false);
+    show(kind, el, opener, null);
+    const f = first || focusables(el)[0];
+    if (f) f.focus();
+    else { el.tabIndex = -1; el.focus(); }
+  }
+  const shows = (el) => { const s = current(); return Boolean(s && s.el === el); };
+  // Tab and Shift+Tab go round the controls of the modal or the drawer, and into it from outside.
+  function trap(e, el) {
+    const f = focusables(el), at = document.activeElement;
+    if (!f.length) { e.preventDefault(); return; }
+    const first = f[0], last = f[f.length - 1];
+    if (!el.contains(at)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); } else if (e.shiftKey && at === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+  }
+
+  // ---- the keys (before app.js's and the shell's own: capture) ----
+  const typing = (e) => Boolean(e.target && e.target.closest && e.target.closest(FIELD));
+  function onKey(e) {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && typeof e.key === 'string' && e.key.toLowerCase() === 'k') { e.preventDefault(); palette(); return; }
+    const s = current();
+    // Esc that closes an overlay goes no further: the page behind does not act on it too (a lane kind Rules holds, the
+    // 3D View's full window).
+    // An overlay busy with a request it cannot stop (aria-busy="true": Bulk Optimize filing) stays open.
+    if (e.key === 'Escape') { if (s) { e.preventDefault(); e.stopImmediatePropagation(); if (s.el.getAttribute('aria-busy') !== 'true') close(true); } return; }
+    if (s && s.kind !== 'popover') {
+      // A shortcut is a default no other handler acts on (app.js's keys and the shell's skip a key with it).
+      if (e.key === 'Tab') trap(e, s.el);
+      else if (KEYS.has(e.key) && !typing(e)) e.preventDefault();
+      return;
+    }
+    if (e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented || typing(e)) return;
+    const act = { '?': keys, t: () => pref('theme', 'Theme'), d: () => pref('density', 'Density') }[e.key];
+    if (!act) return;
+    e.preventDefault();
+    act();
+  }
+  // A click outside the popover in the slot and its button closes it. A click in an overlay that has just closed (a
+  // Menu item that opened another) does not.
+  function onOutside(e) {
+    const s = current(), t = e.target;
+    if (!s || s.kind !== 'popover' || !t || !t.isConnected || (t.closest && t.closest('[hidden]'))) return;
+    if (!s.el.contains(t) && !(s.button && s.button.contains(t))) close(false);
+  }
+
+  // ---- the Keys modal, the t and d keys and the toasts ----
+  // from: the control pressed to open it, if any (where Esc gives the focus back).
+  function keys(from = null) { dialog(byId('keys'), 'modal', null, from); }
+  // Theme or Density changed to the next one, as Preferences changes it (app.js's change: it saves it), and said.
+  function pref(name, said) {
+    const app = env.app, to = CT.toggled(name, app.prefs[name]);
+    app.change(() => { app.prefs[name] = to; });
+    app.drawCustomize();
+    toast(`${said}: ${to[0].toUpperCase()}${to.slice(1)}`);
+  }
+  // A toast at the bottom right, under the ones before it; undo: its Undo button's action. It goes after TOAST_MS, or
+  // UNDO_MS with Undo.
+  function toast(text, tone = 'ok', undo = null) {
+    const stack = byId('toast-stack'), h = env.app.h;
+    if (!stack) return null;
+    const el = h('div', `toast ${tone}`);
+    el.append(h('span', null, text));
+    if (typeof undo === 'function') {
+      const b = h('button', 'btn btn-quiet', 'Undo');
+      b.type = 'button';
+      b.addEventListener('click', () => { b.disabled = true; el.remove(); undo(); });
+      el.append(b);
+    }
+    stack.append(el);
+    window.setTimeout(() => { if (el.isConnected) el.remove(); }, undo ? UNDO_MS : TOAST_MS);
+    return el;
+  }
+
+  // ---- the command palette ----
+  // hits: the entries found; at: the one marked; all: every entry, read as the palette opens.
+  let hits = [], at = 0, all = CT.PALETTE;
+  // from: the control pressed to open it, if any (where Esc gives the focus back).
+  function palette(from = null) {
+    const input = byId('cmdk-in');
+    input.value = '';
+    all = entries();
+    find('');
+    dialog(byId('cmdk'), 'modal', input, from);
+  }
+  // The views and actions, each card on the belt as the Belt panel shows it (cut to the project Scope shows) and each
+  // Rules group.
+  function entries() {
+    const app = env.app, belt = app.modules.get('belt'), d = app.partData('belt'), groups = window.DASH_APP.ruleGroups;
+    const shown = belt && d ? app.shownData(belt, d) : d;
+    return CT.paletteEntries(CT.PALETTE, shown && shown.cards, groups && groups.list, app.issueLabel);
+  }
+  function find(q) { hits = CT.paletteHits(all, q); at = 0; paint(); }
+  // An entry's text is drawn by the Board's shared text part (app-text.js fill: a `code` span shows as code); a card's
+  // is its label (as issueLink draws it, with no link inside the button) and its title.
+  function paint() {
+    const { h, fill } = env.app, list = byId('cmdk-list');
+    list.replaceChildren(...hits.map((e, i) => {
+      const b = h('button', `btn btn-quiet cmdk-item${i === at ? ' cmdk-active' : ''}`), text = h('span');
+      b.type = 'button'; b.dataset.cmd = String(i);
+      if (typeof e.ref === 'string') text.append(h('span', 'issue', e.ref), ' ');
+      fill(text, typeof e.ref === 'string' ? e.title : e.label, null, new Set(), 'declined');
+      b.append(text, h('span', 'chip chip-quiet', e.group));
+      return b;
+    }));
+    if (!hits.length) list.append(h('p', 'ct-muted cmdk-none', 'No view, card, rule group or action matches.'));
+    byId('cmdk-count').textContent = `${hits.length} ${hits.length === 1 ? 'match' : 'matches'}`;
+    const on = list.querySelector('.cmdk-active');
+    if (on && typeof on.scrollIntoView === 'function') on.scrollIntoView({ block: 'nearest' });
+  }
+  function mark(i) {
+    at = i;
+    byId('cmdk-list').querySelectorAll('.cmdk-item').forEach((b, j) => b.classList.toggle('cmdk-active', j === at));
+  }
+  const ACTS = {
+    theme: () => pref('theme', 'Theme'),
+    density: () => pref('density', 'Density'),
+    account: () => byId('btn-account').click(),
+  };
+  // Entry e of the palette: the palette closes (the focus back to its opener), then the view opens or the action runs.
+  // A rule (e.rule) opens Rules at its group by the address's ?rule=, as Needs you's View in Lanes does (read at the
+  // Rules panel's next draw, so it is drawn again when going there drew nothing); a group (e.set) at that group
+  // (parts/rules-studio.js); then the rule's row or the card's (e.card: "repo:card") scrolls into view.
+  function run(e) {
+    if (!e) return;
+    close(true);
+    if (e.act) { ACTS[e.act](); return; }
+    const app = env.app, groups = window.DASH_APP.ruleGroups, p = app.panels.get('rules');
+    if (e.rule) app.params({ rule: e.rule });
+    env.go(e.dest, e.sub);
+    if (e.rule && app.param('rule') !== null && p && p.ctx) p.ctx.redraw();
+    if (e.set && groups) groups.show(e.set);
+    const want = e.rule ? ['rule', e.rule] : e.card ? ['key', e.card] : null;
+    const row = want && Array.from(document.querySelectorAll(`#grid [data-${want[0]}]`)).find((x) => x.dataset[want[0]] === want[1]);
+    if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'center' });
+  }
+  function onPaletteKey(e) {
+    const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (by) { e.preventDefault(); if (hits.length) { at = (at + by + hits.length) % hits.length; paint(); } } else if (e.key === 'Enter') { e.preventDefault(); run(hits[at]); }
+  }
+
+  // given: {app: app.js's names (DASH_APP.core), go(dest, sub): the shell's move to a view}.
+  function start(given) {
+    env = given;
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('click', onOutside);
+    byId('overlay-bg').addEventListener('click', (e) => { if (e.target.closest('[data-close-overlay]')) close(true); });
+    byId('btn-cmdk').addEventListener('click', () => palette(byId('btn-cmdk')));
+    byId('cmdk-in').addEventListener('input', () => find(byId('cmdk-in').value));
+    byId('cmdk-in').addEventListener('keydown', onPaletteKey);
+    const list = byId('cmdk-list');
+    list.addEventListener('click', (e) => { const b = e.target.closest('[data-cmd]'); if (b) run(hits[Number(b.dataset.cmd)]); });
+    list.addEventListener('mouseover', (e) => { const b = e.target.closest('[data-cmd]'); if (b && Number(b.dataset.cmd) !== at) mark(Number(b.dataset.cmd)); });
+  }
+  window.CT_OVERLAYS = { start, popover, follow, back, dialog, close, shows, keys, palette, toast, kind: () => { const s = current(); return s ? s.kind : null; } };
+})();

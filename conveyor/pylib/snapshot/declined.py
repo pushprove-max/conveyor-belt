@@ -65,7 +65,7 @@ def seen(x):
 
 def declined(f, dl, rec, old, arch):
     """{shown, rest}: the declined list's lines (dl, the text of each) newest first, a judge's with the review it was
-    declined in (round, findings)."""
+    declined in (round, findings, review: that review's time)."""
     try:
         xs = values("\n".join(dl))
         judged = [*arch, *old, *rec]
@@ -84,7 +84,11 @@ def declined(f, dl, rec, old, arch):
                     raise JqError("cannot index object with " + interp(x.get("card")))
                 r = next((r for r in rv.get(x["card"], []) if fd in r[2]), None)
                 n = None if r is None else numbered(r[1])
-                x = {**x, "round": None if n is None or r is None else r[0] + 1, "findings": n}
+                # review: the time of that review's record, which each of its kept excerpts carries (GET /excerpts):
+                # the Board's "Reviewed lines" fold shows that review's lines of the finding's place.
+                rt = None if r is None else g(r[1], "time")
+                x = {**x, "round": None if n is None or r is None else r[0] + 1, "findings": n,
+                     "review": rt if isinstance(rt, str) and rt else None}
             out.append(x)
         out = sort_by(out, lambda x: x.get("time"))[::-1]
         now = f.clock()

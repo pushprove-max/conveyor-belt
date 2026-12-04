@@ -419,7 +419,8 @@ def fresh():
     assert cli_add('max', PW) is None, 'fresh: max could not be added'
     write(os.path.join(OUT, 'index.html'), 'page\n')
     write(os.path.join(T, 'outside'), 'secret\n')
-    for f in ('login.html', 'login.js', 'app.css', 'icon.svg'):
+    # The login page's files; app.css is there too, so its 302 with no login is the guard's, not a missing file's.
+    for f in ('login.html', 'login.js', 'login.css', 'app.css', 'icon.svg'):
         shutil.copy(os.path.join(VIEW, f), OUT)
     write(os.path.join(BIN, 'orca-ide'), f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{F}/sends"\necho \'{{"ok":true}}\'\n', 0o755)
     write(os.path.join(F, 'sends'), '')

@@ -725,16 +725,16 @@
       if (typeof a.view === 'string') { if (app.view === null) app.view = a.view; else if (a.view !== app.view) { newer = true; newView(); } }
     }, () => { app.aliveOld = false; });
   }
-  // A page left open picks up a newer copy of itself, but only when the owner loses nothing by it: no focused field,
-  // no field with text the owner typed, no two-click button or question that waits for its second click, no request
-  // in flight (but for the uncounted open.json read, which the new copy does again). Until then the head says "New
-  // version. Reload" beside the status mark; the page reloads once it is idle (looked at on each tick and each
-  // keystroke) or hidden.
+  // A page left open picks up a newer copy of itself only when the owner loses nothing by it (busy()): no focused field,
+  // no typed text, no two-click button or question that waits for its second click, no request in flight (but the
+  // uncounted open.json read, which the new copy does again). Until then the head says "New version. Reload" by the
+  // status mark; the page reloads once it is idle (looked at on each tick and keystroke) or hidden. Its Reload click
+  // waits on busy() too (the click took the focus off a field), and the note then says so, as a reload loses a draft.
   let newer = false, reloading = false;
-  // A field the owner typed in, by its panel, label and place among the panel's fields of that label (each project's
-  // version in Release has the same label): a panel draws a field again (with the draft it keeps) as a new element in
-  // the same place, and the new one holds the same draft. A field typed in holds the reload only while it has text.
-  const typed = new Set();
+  // A field the owner typed in, by its panel, label and place among the panel's fields of that label (a box that
+  // can close names its project): a panel draws a field again (with its draft) as a new element in the same place. It holds
+  // the reload while it has text, or always if it edits saved text (data-edit: the Release notes box; cleared is an edit).
+  const typed = new Set(), kept = (f) => f.value.trim() !== '' || f.dataset.edit === 'true';
   const TEXT = ['text', 'search', 'email', 'url', 'tel', 'password', 'number'];
   const textField = (el) => el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT.includes(el.type));
   const fieldName = (f) => `${f.tagName}\n${f.getAttribute('aria-label') || f.name || f.placeholder || ''}`;
@@ -755,7 +755,7 @@
   function busy() {
     const a = doc.activeElement;
     if (a && a.matches('input, textarea, select')) return true;
-    if (everywhere('input, textarea').some((f) => f.value.trim() !== '' && typed.has(fieldKey(f)))) return true;
+    if (everywhere('input, textarea').some((f) => kept(f) && typed.has(fieldKey(f)))) return true;
     // Each two-click button while it waits for its second click, and each question open for a confirm, has data-armed.
     if (everywhere('[data-armed]').length) return true;
     return inFlight();
@@ -768,9 +768,9 @@
     if (note.hidden) { note.hidden = false; fitHead(); }
   }
   function watchView() {
-    byId('reload').addEventListener('click', reload);
+    byId('reload').addEventListener('click', () => { if (!busy()) { reload(); return; } const t = byId('new-view').firstChild; t.textContent = 'New version. It loads once you finish. '; app.say(t.textContent); });
     // Before the field's own handler, which may draw it again as a new element out of its panel.
-    doc.addEventListener('input', (e) => { if (textField(e.target) && e.target.value.trim() !== '') typed.add(fieldKey(e.target)); newView(); }, true);
+    doc.addEventListener('input', (e) => { if (textField(e.target) && kept(e.target)) typed.add(fieldKey(e.target)); newView(); }, true);
     doc.addEventListener('visibilitychange', newView);
   }
   // The Board's feed (the collector) restarted, from the head or a panel's button (restartHere()): what the host

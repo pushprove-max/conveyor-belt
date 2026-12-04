@@ -2,7 +2,8 @@
 // Declined: the review findings that were not built, newest first, each with who declined it (code, the judge or
 // the owner) and why. Its part: {lines, rest}; lines are the ones the panel shows (not dismissed, not built, at most 7
 // days old), rest every other (the newest the snapshot keeps, and the older ones from the history); a line is {repo, repoUrl, id, time, card, issue, name (a main-red fix card's, which has issue 0, or null), url, finding, by, why, built, dismissed}, as
-// the project's declined list holds it (conveyor.sh declined()), with round and findings (the review the judge
+// the project's declined list holds it (conveyor.sh declined()), with round, review (that review's time: its
+// "Reviewed lines" fold) and findings (the review the judge
 // declined it in and that review's findings as the judge numbered them), which turn each F<n> of the judge's reason
 // into the finding it means (why, below). "File as issue" (confirmed by a second click within 5 s: it costs a build) files the
 // finding as an ordinary issue, through POST /control build with the line's repository and id; the line is greyed in
@@ -46,8 +47,6 @@
   const open = (x) => !x.dismissed && typeof x.built !== 'number';
   // Each pattern is made once, not once a row or a reference.
   const FIRST_RE = /^.*?[.!?](?=\s|$)/;
-  const HEAD_RE = /^(\[P([0-9])\])(\s+|(?=\[))((?:\[(?:[A-Za-z]+[0-9]+|cleanup)\]\s*)*)(\S+?:[0-9]+(?:[–-][0-9]+)?)(\s+)([\s\S]*)$/;
-  const CLAIM_RE = /^\S[\s\S]*?(?:[.!?](?=\s|$)|$)\s*/;
   const FREF_RE = /\bF([0-9]+)\b/g; // matchAll works on a copy, so its lastIndex is never shared
   const SPECIAL_RE = /[.*+?^${}()|[\]\\]/g;
   // A finding's first sentence: its level, file and line lead it.
@@ -57,43 +56,18 @@
   const T = window.DASH_APP.text;
   const { sentences, pathsIn, barePaths } = T;
   const codeEl = (x, s, known, cls) => T.codeEl(x.repoUrl, s, known, `${cls}-at`);
-  const LEVELS = new Set(['0', '1', '2', '3']);
   // A finding, as "[P<n>] <file>:<line> <claim>. <more> Proof: <proof>": a head line (the level as a coloured badge,
   // the file and line as code linked to that line), the claim in bold on its own line, then the proof under a "Proof"
   // label, a sentence a line. Text in backticks and bare file paths are code. A finding of another shape is drawn as
   // its sentences. The text drawn is the finding as written, without its backticks.
-  const findingEl = (h, x, known) => {
-    const text = typeof x.finding === 'string' && x.finding ? x.finding : 'no finding';
-    const box = h('div', 'title declined-finding');
-    const fill = (el, s) => T.fill(el, s, x.repoUrl, known, 'declined');
-    // A review's id for the finding ("[E1]", "[F2]") and the "[cleanup]" mark (prompts.sh REVIEWT), when it has them,
-    // stand between the level and the file: each [E<n>] a chip (the Board's tagged), the rest as written.
-    const m = HEAD_RE.exec(text);
-    if (!m) { fill(box, text); return box; }
-    const head = h('div', 'declined-head');
-    const badge = h('span', 'declined-level', m[1]);
-    badge.dataset.level = LEVELS.has(m[2]) ? `P${m[2]}` : 'none';
-    head.append(badge, m[3]);
-    if (m[4]) {
-      const ids = h('span', 'declined-ids');
-      T.tagged(m[4], true, (t) => ids.append(t), (c) => ids.append(c));
-      head.append(ids);
-    }
-    head.append(codeEl(x, m[5], known, 'declined').el, m[6]);
-    box.append(head);
-    const rest = m[7];
-    // "Proof:" outside backticks splits the claim (and what follows it) from the proof.
-    const { at: cut, label } = T.proofAt(rest);
-    const said = cut < 0 ? rest : rest.slice(0, cut), proof = cut < 0 ? '' : rest.slice(cut + label.length);
-    const claim = CLAIM_RE.exec(said)?.[0] || said; // the first sentence, its space kept
-    if (claim) { const b = h('strong', 'declined-claim'); fill(b, claim); box.append(b); }
-    if (said.length > claim.length) { const r = h('div', 'declined-more'); fill(r, said.slice(claim.length)); box.append(r); }
-    if (cut >= 0) {
-      const p = h('div', 'declined-proof');
-      p.append(h('span', 'declined-proof-label', label));
-      fill(p, proof);
-      box.append(p);
-    }
+  // It is the Board's finding card (findingCard, parts/app-format.js), its parts' classes led by "declined". A judge's
+  // line names the review it was declined in (review: its time); its place then has a "Reviewed lines" fold of the
+  // lines that review kept (reviewedLines). A line with no review (the owner's, code's) has none.
+  const findingEl = (x, known) => {
+    const has = (s) => typeof s === 'string' && s;
+    const lines = has(x.review) && has(x.repo) && has(x.card) ? T.reviewedLines(x.repo, x.card, x.review) : null;
+    const box = T.findingCard(has(x.finding) ? x.finding : 'no finding', x.repoUrl, known, 'declined', lines);
+    box.classList.add('title', 'declined-finding');
     return box;
   };
   // The line's reason, in its own block under the finding: a tinted panel with a left rule in the colour of who
@@ -121,7 +95,7 @@
     by.forEach((es) => es.sort((a, b) => b.t - a.t));
     const ats = new Map();
     const at = (place) => {
-      // The level, then any of the tags HEAD_RE takes ([E1], [cleanup]), then the place.
+      // The level, then any of the tags a finding card's head takes ([E1], [cleanup]: HEAD_RE, parts/app-format.js), then the place.
       if (!ats.has(place)) ats.set(place, new RegExp(`^\\[P[0-9]\\](?:\\s*\\[(?:[A-Za-z]+[0-9]+|cleanup)\\])*\\s+${place.replace(SPECIAL_RE, '\\$&')}\\b(?![-–])`));
       return ats.get(place);
     };
@@ -257,7 +231,7 @@
         head.append(ctx.issueLink(x));
         if (done) head.append(h('span', 'chip chip-quiet done-tag', done));
         const ns = near(x, ix);
-        head.append(findingEl(h, x, ns.known));
+        head.append(findingEl(x, ns.known));
         const meta = h('p', 'row-meta');
         meta.append(ctx.tag(x.repo), h('span', null, `declined by ${WHO[x.by] || 'no one named'}`), ctx.since(x.time, ' ago'));
         li.append(head, meta, ...why(x, h, ns));

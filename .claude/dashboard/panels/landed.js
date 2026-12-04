@@ -74,10 +74,8 @@ window.DASH_APP.panel({
     const keyOf = (c) => `${c.repo}/${c.card}`;
     // A split part shut as done on main (`conveyor.sh shut <card> --done`): landed, with no commit to push or file.
     const onMain = (c) => c.step === 'landed' && c.sha === '';
-    // The umbrella of a split (the rule Split large issues On, splitfile(), lib/slices.sh): closed with its parts filed
-    // as issues (split.filed) or made cards with no issue (split.cards), which still have to land; not already fixed.
-    const split = (c) => c.step === 'closed' && Boolean(c.split) && c.split.result === 'split'
-      && [c.split.filed, c.split.cards].some((x) => Array.isArray(x) && x.length > 0);
+    // The umbrella of a split, closed with its parts still to land: not already fixed (ctx.splitNotBuilt, app-track.js).
+    const split = ctx.splitNotBuilt;
     // The record of a card with no GitHub issue (body: the words it came from): its text, folded and formatted (ctx.md:
     // headings, lists, bold, code), and File on GitHub, which files an issue with its title and raw body (`conveyor.sh cardissue`, closed at once: the work is on main), or,
     // once one is filed, its link. What the build machine answered shows under it (FILING) until a new part has the link.

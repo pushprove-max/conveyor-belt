@@ -31,22 +31,24 @@
   byId('login-label').placeholder = autoName;
   const trust = byId('login-trust'), labelRow = byId('login-label-row');
   trust.addEventListener('change', () => { labelRow.hidden = !trust.checked; });
-  const show = byId('login-show');
-  show.addEventListener('click', () => {
-    const secret = byId('login-secret'), shown = secret.type === 'password';
-    secret.type = shown ? 'text' : 'password';
-    show.textContent = shown ? 'Hide' : 'Show';
-    show.setAttribute('aria-label', `${shown ? 'Hide' : 'Show'} password`);
-  });
+  const show = byId('login-show'), secret = byId('login-secret');
+  // The password in clear text (on) or masked (off). Each return to the password step masks it again.
+  function clearText(on) {
+    secret.type = on ? 'text' : 'password';
+    show.textContent = on ? 'Hide' : 'Show';
+    show.setAttribute('aria-label', `${on ? 'Hide' : 'Show'} password`);
+  }
+  show.addEventListener('click', () => clearText(secret.type === 'password'));
   // The code field: the app's 6-digit code on the number keypad, or a recovery code on the full keyboard.
   function recoveryMode(on) {
     const input = byId('login-code-input');
     input.inputMode = on ? 'text' : 'numeric';
     input.autocomplete = on ? 'off' : 'one-time-code';
     input.value = '';
+    input.placeholder = on ? '0000-0000-0000-0000' : '000 000';
     byId('login-code-label').textContent = on ? 'Recovery code' : 'Authenticator code';
-    byId('login-code-hint').textContent = on ? 'Enter one of your recovery codes. Each one works once.'
-      : 'Enter the 6-digit code your authenticator app shows for Conveyor.';
+    byId('login-code-hint').textContent = on ? 'Enter one of your one-time recovery codes.'
+      : 'Open your authenticator app and enter the 6-digit code for Conveyor Board.';
     byId('login-recovery').textContent = on ? 'Use a code from the app' : 'Use a recovery code';
     code.dataset.recovery = on ? 'on' : 'off';
   }
@@ -65,14 +67,18 @@
       .catch(() => ({ status: 0, text: 'The server did not answer. Try again.' }))
       .finally(() => { go.disabled = false; });
   }
+  // The code step (on) names the user it signs in; the password step (off) has the password masked. The alert line
+  // moves into the step on screen, above its Log in.
   function codeStep(on) {
-    if (on) recoveryMode(false);
+    if (on) { recoveryMode(false); byId('login-as').textContent = byId('login-user').value; } else clearText(false);
     pw.hidden = on; code.hidden = !on;
+    const step = on ? code : pw;
+    step.insertBefore(err, step.querySelector(':scope > .login-go, :scope > .login-foot'));
     byId(on ? 'login-code-input' : 'login-secret').focus();
   }
   pw.addEventListener('submit', (e) => {
     e.preventDefault();
-    const user = byId('login-user'), secret = byId('login-secret');
+    const user = byId('login-user');
     if (!user.value || !secret.value) { say('Enter your user name and password.'); (user.value ? secret : user).focus(); return; }
     const label = byId('login-label').value.trim();
     post({ user: user.value, password: secret.value, trust: trust.checked, label: trust.checked ? label || autoName : '' }, pw).then((r) => {
@@ -85,8 +91,10 @@
   code.addEventListener('submit', (e) => {
     e.preventDefault();
     const input = byId('login-code-input');
-    if (!input.value.trim()) { say('Enter the code.'); input.focus(); return; }
-    post({ code: input.value.trim() }, code).then((r) => {
+    // The field shows the app's code as two groups ("000 000"), so a code typed that way is sent without its spaces.
+    const typed = input.value.replace(/\s+/g, '');
+    if (!typed) { say('Enter the code.'); input.focus(); return; }
+    post({ code: typed }, code).then((r) => {
       if (r.status === 200) { signedIn(); return; }
       input.value = '';
       say(r.text || `The server answered ${r.status}.`);

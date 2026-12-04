@@ -81,6 +81,12 @@
     go('rules');
     sh.draw('rules');
   }
+  // Rules at group k (a key of SETS), for the command palette (parts/ct-overlays.js): as a tile shows it once the tab
+  // has drawn; before that, the tab's first draw shows it. An unknown k changes nothing.
+  function showGroup(k) {
+    if (!sh.SETS.some((s) => s[0] === k)) return;
+    if (N.ctx) jump(k); else Object.assign(sh.S, { ruleSet: k, ruleFind: '', ruleModified: false });
+  }
   // Search any rule: the Rules view, filtered as its own search box filters it (rules-rows.js), over every rule (a
   // search here leaves Modified from preset, as a group picked does); a collapsed Rules panel takes the text at its next draw.
   function search(q) {
@@ -222,6 +228,8 @@
       go(v ? v[0] : 'rules');
     };
     sh.paintViews = paint;  // after each draw of the Rules panels (panels/rules.js draw())
+    // The command palette's Rules groups (parts/ct-overlays.js): each by its key and name, and show(k).
+    window.DASH_APP.ruleGroups = Object.freeze({ list: sh.SETS.map(([key, name]) => ({ key, name })), show: showGroup });
     window.DASH_APP.overlay({ part: 'rules', draw(d, ctx) { N.d = d; N.ctx = ctx; paint(); } });
     return {};
   });

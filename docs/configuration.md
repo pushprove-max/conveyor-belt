@@ -28,7 +28,15 @@ Some pack settings that this site names:
   `UNPROVEN:` line ([conveyor/README.md](../conveyor/README.md)).
 - `review.wording`: a file with the wording of `/conveyor-belt:review` in place of `conveyor/rules/review.md`.
 - `review.screenshots`: the folder where your project's own run writes screenshots. The Board shows them beside the
-  approval of a visible change ([Board](board.md#needs-you)). Conveyor does not take screenshots.
+  approval of a visible change ([Board](board.md#needs-you)). Conveyor does not take screenshots of the change. To
+  get Before screenshots too, set an object in place of the folder: `{"dir": "shots", "command": "npm run shots",
+  "before": true}`. When a card stops for your yes, Conveyor runs `command` in a temporary checkout of the card's
+  base commit, after it links the dependencies. It reads `command` from the pack on main, never from the card's
+  change. Each image that `command` writes at the path of a kept screenshot becomes that screenshot's Before image,
+  as `beforeFile` in the card's `shots.json`, with the base commit as `baseCommit`. The time limit is
+  `SHOTS_CMD_TIMEOUT` seconds in the environment of Conveyor, 120 when it is not set. When `command` fails or does
+  not stop in time, the card keeps its screenshots of the change alone, and `beforeError` in `shots.json` says why.
+  The temporary checkout is removed each time.
 - `owners`: the GitHub logins whose issues count as yours ([Who opened an issue](#who-opened-an-issue)). It is empty
   by default.
 - `pipelineFiles`: the files that change how cards are built, reviewed, fixed, tested, landed or pushed. A follow-up

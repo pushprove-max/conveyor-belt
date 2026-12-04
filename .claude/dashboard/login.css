@@ -1,0 +1,119 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The login page (login.html, served at /login before any login, with login.js and icon.svg): the one stylesheet it
+   loads, in the Control Tower v2 design. One card in the middle of the page: the machine's name under the Board's,
+   then the password step, then, for a user with codes on, the code step, with Back and Log in at its foot. Dark, or
+   light when the system is light, as the page follows the system. */
+:root {
+  color-scheme: dark;
+  --bg: #080a0e;
+  --bg-grid: rgba(148, 163, 184, 0.055);
+  --surface: #10141c;
+  --surface-2: #161c27;
+  --surface-3: #1d2534;
+  --surface-code: #0b0e14;
+  --border: rgba(148, 163, 184, 0.16);
+  --border-strong: rgba(148, 163, 184, 0.28);
+  --text: #edf1f7;
+  --text-2: #c5cedd;
+  --muted: #8b96aa;
+  --cyan: #38bdf8;
+  --cyan-bg: rgba(56, 189, 248, 0.12);
+  --cyan-bd: rgba(56, 189, 248, 0.34);
+  --ok: #34d399;
+  --bad: #f87171;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --r-sm: 6px;
+  --r-xs: 4px;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f3f5f9;
+    --bg-grid: rgba(15, 23, 42, 0.045);
+    --surface: #ffffff;
+    --surface-2: #f6f8fb;
+    --surface-3: #eaeef5;
+    --surface-code: #f1f5f9;
+    --border: rgba(15, 23, 42, 0.13);
+    --border-strong: rgba(15, 23, 42, 0.24);
+    --text: #111827;
+    --text-2: #334155;
+    --muted: #526074;
+    --cyan: #0369a1;
+    --cyan-bg: #e0f2fe;
+    --cyan-bd: #7dd3fc;
+    --ok: #047857;
+    --bad: #b91c1c;
+  }
+}
+
+* { box-sizing: border-box; }
+/* The steps, the device name and the alert line are shown and hidden by their hidden attribute. */
+[hidden] { display: none !important; }
+html, body {
+  margin: 0; min-height: 100%;
+  background: var(--bg);
+  background-image: radial-gradient(var(--bg-grid) 1px, transparent 1px);
+  background-size: 20px 20px;
+  color: var(--text); font-family: var(--font); font-size: 13.5px; line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+button, input { font: inherit; color: inherit; }
+
+/* The card and its head: the mark, "Conveyor Board" and the machine. */
+.login { min-height: 100vh; display: grid; place-items: center; padding: 14px; }
+.login-card { width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px;
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
+.login-head { display: flex; align-items: center; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.login-mark { flex-shrink: 0; }
+.login-mark-box { fill: var(--cyan-bg); stroke: var(--cyan-bd); stroke-width: 1.5; }
+.login-mark-belt { fill: none; stroke: var(--cyan); stroke-width: 2.2; stroke-linecap: round; }
+.login-mark-dot { fill: var(--ok); }
+.login-head h1 { margin: 0; font-size: 16px; font-weight: 700; }
+.login-machine { margin: 0; font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+
+/* The two steps: each field with its name above it. */
+.login-form { display: flex; flex-direction: column; gap: 11px; }
+.login-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.login-label { font-weight: 600; }
+.login-optional { font-weight: 400; color: var(--muted); }
+.field { width: 100%; max-width: 340px; padding: 5px 9px; border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  background: var(--surface-code); color: var(--text); font-size: 12.5px; }
+.field:focus { outline: 2px solid var(--cyan); outline-offset: 1px; border-color: var(--cyan); }
+.login-secret { display: flex; align-items: center; gap: 6px; width: 100%; max-width: 340px; }
+.login-secret .field { flex: 1; min-width: 0; }
+.login-trust { display: flex; flex-direction: column; gap: 3px; }
+.login-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; }
+.login-hint { margin: 0 0 0 22px; font-size: 11.5px; color: var(--muted); }
+.login-say { margin: 0; font-size: 12px; color: var(--muted); }
+.login-as { font-size: 12.5px; }
+.login-user { font-family: var(--mono); }
+.login-error { margin: 0; color: var(--bad); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+/* The code field: the app's 6 digits spaced wide; a recovery code is longer, so the field is wider and less spaced. */
+.login-code-input { width: 160px; text-align: center; font-family: var(--mono); font-size: 14px; letter-spacing: 0.16em; }
+.login-form[data-recovery="on"] .login-code-input { width: 210px; letter-spacing: 0.06em; }
+.login-wide { width: 100%; max-width: 340px; margin-top: 2px; }
+.login-toggle { align-self: flex-start; }
+.login-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--border); }
+
+/* The buttons. */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 11px; border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text);
+  font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background 120ms, border-color 120ms, color 120ms; }
+.btn:hover:not(:disabled) { background: var(--surface-3); border-color: var(--text-2); }
+.btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+.btn:disabled { opacity: 0.48; cursor: progress; }
+.btn-sm { padding: 4px 9px; font-size: 11.5px; }
+.btn-xs { padding: 2px 7px; font-size: 11px; border-radius: var(--r-xs); }
+.btn-primary { background: var(--cyan); color: #05131c; border-color: var(--cyan); font-weight: 700; }
+.btn-primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--cyan); border-color: var(--cyan); }
+.btn-quiet { background: transparent; border-color: var(--border); color: var(--text-2); }
+.btn-quiet:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
+@media (prefers-reduced-motion: reduce) {
+  .btn { transition: none; }
+}
+@media (max-width: 420px) {
+  .login { padding: 10px; place-items: start center; }
+}

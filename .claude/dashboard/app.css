@@ -490,11 +490,33 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .yes-files { margin-top: var(--sp-2); font-size: var(--fs-sm); }
 .yes-paths summary { cursor: pointer; color: var(--muted); }
 .yes-paths .paths { margin-top: var(--sp-1); padding-left: var(--sp-4); font-family: var(--mono); overflow-wrap: anywhere; list-style: disc; }
-/* Its project's own screenshots, above its Approve: each a thumbnail that opens whole. */
+/* Its project's own screenshots, above its Approve: each a thumbnail that opens whole, a Before one beside its After. */
 .yes-shots { margin-top: var(--sp-2); font-size: var(--fs-sm); }
 .yes-shots .shots { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-1); }
+.yes-shots .shot { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .yes-shots img { display: block; max-width: 240px; max-height: 180px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .yes-shots figcaption { max-width: 240px; color: var(--muted); font-family: var(--mono); overflow-wrap: anywhere; }
+.yes-shots .shot-pair { flex-direction: column; padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.shot-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.shot-name { font-family: var(--mono); overflow-wrap: anywhere; }
+.yes-shots .shot-side { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+/* The Compare dialog (parts/needs-shots.js): a .modal-card of ct-shell.css, on v2.html. */
+.shot-compare { display: flex; flex-direction: column; gap: var(--sp-2); }
+.shot-compare img { display: block; max-width: 100%; max-height: 70vh; border: 0; }
+.shot-compare .sheet-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.shot-files { font-family: var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.shot-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--sp-3); }
+.shot-card { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+/* One grid cell holds both images, so the taller image sets the height and no part of the After image is cut off. */
+.shot-stage { position: relative; display: grid; width: max-content; max-width: 100%; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.shot-stage > .shot-clip { grid-area: 1 / 1; }
+.shot-thumb { display: block; padding: 0; border: 0; background: none; cursor: pointer; }
+.shot-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--info); pointer-events: none; }
+.shot-tag-after, .shot-tag-before { position: absolute; top: var(--sp-2); pointer-events: none; }
+.shot-tag-after { left: var(--sp-2); }
+.shot-tag-before { right: var(--sp-2); }
+.shot-range { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); font-family: var(--mono); }
+.shot-range input { flex: 1; }
 /* The output a blocked card failed on, under its sentence: closed until asked for, its failures first. */
 .output { margin-top: var(--sp-1); font-size: var(--fs-sm); }
 .output > summary { cursor: pointer; color: var(--muted); }
@@ -1677,6 +1699,11 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .tests-md code { font-size: var(--fs-xs); }
 .tests-md .board-head code { text-transform: none; letter-spacing: normal; }
 .tests-md-code { overflow-x: auto; padding: var(--sp-1) var(--sp-2); background: var(--surface-2); border-radius: var(--radius-sm); }
+/* A ``` block's box (codeBox, parts/app-format.js) on either page: its head, Wrap, and each line's number (data-n). */
+.code-box .term-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
+.code-box .term-said, .code-box .output-acts { display: flex; align-items: center; gap: var(--sp-2); }
+.code-lines.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-lines .code-line::before { content: attr(data-n); display: inline-block; min-width: 3ch; margin-right: var(--sp-2); text-align: right; color: var(--muted); user-select: none; }
 .tests-verdict { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .tests-results > summary { cursor: pointer; }
 /* The run where a landed Optimize took effect (issue 74). */
@@ -1723,8 +1750,10 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 /* A row whose chips do not fit beside its title (a phone, 600 px) wraps them under it, never past the panel's edge. */
 .rules-issue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; padding: var(--sp-1) 0; border-top: 1px solid var(--border); }
 .rules-issue:first-child { border-top: 0; }
-/* Show the change: the text at your yes beside the text now, one under the other on a narrow screen. */
+/* Show the change: the text at your yes beside the text now; at 720 px or less (a phone, as ct-shell.css's diff
+   .diff-split) one under the other, though two 16rem columns still fit there. */
 .rules-change { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--sp-2); min-width: 0; }
+@media (max-width: 720px) { .rules-change { grid-template-columns: minmax(0, 1fr); } }
 .rules-change-side { min-width: 0; }
 .rules-issue .board-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* An issue's area, labels, age and state go to the next line when the row has no room (a phone), never past the panel. */
@@ -1753,28 +1782,9 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .rules-ask { display: grid; gap: var(--sp-2); margin: 0 var(--sp-2) var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn); font-size: var(--fs-sm); }
 .rules-ask-acts, .rules-check { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 
-/* The login page (login.html): one panel in the middle of the page, its fields one under another, phone-wide on a phone.
-   The MFA setup on the account page shares its QR and code styles. */
-.login { min-height: 100vh; display: grid; place-items: center; padding: var(--sp-5) var(--sp-4); }
-.login-card { width: min(400px, 100%); }
-.login-head { gap: var(--sp-3); padding: var(--sp-4); }
-.login-head .brand-mark { display: block; }
-.login-head h1 { font-size: var(--fs-xl); white-space: normal; }
-.login-machine { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
-.login-form { display: grid; gap: var(--sp-2); }
-.login-label { margin-top: var(--sp-1); font-size: var(--fs-sm); font-weight: 650; }
-.login-optional { font-weight: 400; color: var(--muted); }
-.login-form .field { min-height: 44px; font-size: var(--fs-md); }
-.login-form .foot { margin-top: 0; }
-.login-form .choice-item { margin-top: var(--sp-2); min-height: 44px; }
-.login-go { justify-content: center; min-height: 44px; margin-top: var(--sp-3); font-size: var(--fs-md); }
-.login-go:disabled { opacity: .6; cursor: progress; }
-.login-secret { display: flex; gap: var(--sp-2); }
-.login-show { min-height: 44px; min-width: 7ch; justify-content: center; }
-.login-link { justify-content: center; text-decoration: underline; }
-.login-say { font-size: var(--fs-sm); color: var(--muted); }
-.login-error { margin-bottom: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-sm); background: var(--bad-bg); color: var(--bad); font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
-.login-code-input, .mfa-key, .mfa-codes { font-family: var(--mono); letter-spacing: .08em; }
+/* The MFA setup on the account page: its key and recovery codes in the mono font. The login page has its own
+   stylesheet, login.css. */
+.mfa-key, .mfa-codes { font-family: var(--mono); letter-spacing: .08em; }
 /* The account page's fields, each with its name above it; a setup link in its own box under its user, kept to dismissed. */
 .field-label { display: grid; gap: 2px; flex: 1 1 14ch; min-width: 0; font-size: var(--fs-sm); font-weight: 650; color: var(--text); }
 .field-label .field { width: 100%; font-weight: 400; }
@@ -1784,9 +1794,6 @@ form.row-meta { align-items: end; }
 .setup-link-url { flex: 1 1 24ch; min-width: 0; font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: anywhere; user-select: all; }
 .mfa-qr { display: block; width: 216px; height: 216px; margin-top: var(--sp-2); border-radius: var(--radius-sm); }  /* the QR brings its own white ground */
 .mfa-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(24ch, 1fr)); gap: var(--sp-1) var(--sp-3); margin: var(--sp-2) 0 var(--sp-3); font-size: var(--fs-sm); white-space: nowrap; }
-@media (max-width: 420px) {
-  .login { padding: var(--sp-3) var(--sp-2); place-items: start center; }
-}
 
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes ring { from { opacity: .9; transform: scale(.98); } to { opacity: 0; transform: scale(1.03); } }

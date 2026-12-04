@@ -135,7 +135,25 @@ t_poolcommand() {
   done
 }
 
-ALL="required mismatch get keyword pattern effort lintsize shellaccel poolcommand"
+# Bugs: the object form of review.screenshots ({dir, command, before}, for the Before screenshots) was refused, a
+# string folder was refused once the object form came, or a wrong object (no dir, an unknown key, a before that is not
+# true or false) passed. get prints the object as JSON, which keepshots() and beforeshots() read.
+t_screenshots() {
+  local p e out
+  p=$(edited '.review.screenshots = "shots"'); pk check "$p" > /dev/null && [ "$(pk get review.screenshots "$p")" = shots ] \
+    || fail "the string form was refused or read wrong: $(pk check "$p" 2>&1)"
+  p=$(edited '.review.screenshots = {dir: "shots", command: "npm run shots", before: true}'); pk check "$p" > /dev/null \
+    && [ "$(pk get review.screenshots "$p")" = '{"dir":"shots","command":"npm run shots","before":true}' ] \
+    || fail "the object form was refused or read wrong: $(pk check "$p" 2>&1; pk get review.screenshots "$p" 2>&1)"
+  # Each is <the value>|<what its failure must name>.
+  for e in '{command: "x", before: true}|.review.screenshots.dir: missing' '{dir: "s", run: "x"}|.review.screenshots.run' \
+           '{dir: "s", before: "yes"}|.review.screenshots.before' '{dir: ""}|.review.screenshots.dir' '""|.review.screenshots' '3|.review.screenshots'; do
+    out=$(pk check "$(edited ".review.screenshots = ${e%%|*}")" 2>&1) && fail "review.screenshots ${e%%|*} passed"
+    grep -qF "${e#*|}" <<<"$out" || fail "the failure for review.screenshots ${e%%|*} does not name ${e#*|}: $out"
+  done
+}
+
+ALL="required mismatch get keyword pattern effort lintsize shellaccel poolcommand screenshots"
 SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }
 for CASE in $SEL; do case " $ALL " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac; done
 for CASE in $SEL; do ( "t_$CASE" ) || exit 1; echo "ok $CASE"; done

@@ -673,15 +673,15 @@
   }
   // An issue a Depends on: line names: #N in this project, or "owner/repo#N" (a string) in another repository.
   function depRef(n) { return typeof n === 'string' ? n : `#${n}`; }
-  // splitPart(): a split part's name, the engine's label "Split part of #<n>" (Needs you's and issueLink()'s one test). issueLink(): a card by its issue; one of issue 0 by its snapshot name ("Main is red (<commit>)"), a split part's with " (<n>/<of>)" when its row has part: {n, of}, 1 <= n <= of.
+  // splitPart(): a split part's name, the engine's label "Split part of #<n>" (Needs you's and issueLink()'s one test). issueLabel(): a card's label, by its issue; one of issue 0 by its snapshot name ("Main is red (<commit>)"), a split part's with " (<n>/<of>)" when its row has part: {n, of}, 1 <= n <= of. issueLink(): that label, a link to the issue when it has one.
   function splitPart(name) { return typeof name === 'string' && /^Split part of #[1-9][0-9]*$/.test(name); }
+  function issueLabel(item) {
+    const n = item && item.issue, p = item && item.part, at = p && Number.isInteger(p.n) && Number.isInteger(p.of) && p.n >= 1 && p.n <= p.of && splitPart(item.name) ? ` (${p.n}/${p.of})` : '';
+    return item && typeof item.name === 'string' && item.name ? item.name + at : typeof n === 'number' && n > 0 ? `#${n}` : 'branch';
+  }
   function issueLink(item) {
-    const n = item && item.issue, p = item && item.part, at = p && Number.isInteger(p.n) && Number.isInteger(p.of) && p.n >= 1 && p.n <= p.of && splitPart(item.name) ? ` (${p.n}/${p.of})` : '', label = item && typeof item.name === 'string' && item.name ? item.name + at : typeof n === 'number' && n > 0 ? `#${n}` : 'branch';
-    if (item && typeof item.url === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+$/.test(item.url)) {
-      const a = h('a', 'issue', label); a.href = item.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
-      return a;
-    }
-    return h('span', 'issue', label);
+    if (!item || typeof item.url !== 'string' || !/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+$/.test(item.url)) return h('span', 'issue', issueLabel(item));
+    const a = h('a', 'issue', issueLabel(item)); a.href = item.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a;
   }
   // Reuses the node of every item that is still there (by key), so a row keeps its focus, its typed text and the
   // position its marker moves from; new rows come in with the `enter` motion once the list has been filled once.
@@ -793,8 +793,8 @@
     app = given;
     app.bind(bindNames);
     // toggle is given as toggleClass: app.toggle is the layout's (parts/app-layout.js).
-    return { keep, PAGE, pageOf, rowsAbove, took, cap, since, list, toggleClass: toggle, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy,
+    return { keep, PAGE, pageOf, rowsAbove, took, cap, since, list, toggleClass: toggle, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy, foldLines, shownLine, FAILLINE,
       codeEl, fill, labelledPart, proofAt, pathsIn, repoOf, dur, modelName, survived, loopEnd, reviewChip, findingText, depRef,
-      issueLink, keptScope, keptGet, refusal, depPicked, namesKey, retitle };
+      issueLabel, issueLink, keptScope, keptGet, refusal, depPicked, namesKey, retitle };
   });
 })();

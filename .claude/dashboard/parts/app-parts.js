@@ -8,8 +8,8 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, chip, fill, h, labelledPart;
-  const bindNames = () => ({ chip, fill, h, labelledPart } = app);
+  let app, chip, codeBox, fill, h, labelledPart;
+  const bindNames = () => ({ chip, codeBox, fill, h, labelledPart } = app);
   // The shortest text drawn as a list of its sentences, and the shortest Metrics or Cost text drawn as its parts.
   const SENTENCES_MIN = 150, JOINED_MIN = 110;
   // A code span longer than this is drawn as its own code block (app.css .finding-code), not in the line.
@@ -404,17 +404,20 @@
   // one style property, '' (or null) takes it off. setData: one dataset key, taken off with null or undefined.
   // Text as formatted text (#74), for panels as ctx.md: the Tests tab's judge and explain texts and Debug report, and
   // Landed today's Card text. Paragraphs, headings ("# " to "###### ", drawn as .board-head), **bold**, `code`, lists
-  // ("- ", "* ", "1. ") and ``` code blocks. It builds nodes and never sets HTML from the text: any other markup shows
-  // as typed.
-  function inline(s) {
+  // ("- ", "* ", "1. ") and ``` code blocks (codeBox, app-format.js: numbered lines, Wrap and Copy, titled with the
+  // block's language). It builds nodes and never sets HTML from the text: any other markup shows as typed. A tag in
+  // the text is a chip as tagged draws it: [likely] and [uncertain] anywhere, an [E<n>] or [P<n>] at the start of a
+  // line or item (lead: s starts one) only.
+  function inline(s, lead = true) {
     const out = [], re = /\*\*(\S(?:[^*\n]*?\S)?)\*\*|`([^`\n]+)`/g;
+    const text = (from, to) => tagged(s.slice(from, to), lead && from === 0, (t) => out.push(document.createTextNode(t)), (c) => out.push(c));
     let at = 0, m;
     while ((m = re.exec(s))) {
-      if (m.index > at) out.push(document.createTextNode(s.slice(at, m.index)));
-      if (m[1] !== undefined) { const b = h('strong'); b.append(...inline(m[1])); out.push(b); } else out.push(h('code', null, m[2]));
+      if (m.index > at) text(at, m.index);
+      if (m[1] !== undefined) { const b = h('strong'); b.append(...inline(m[1], lead && m.index === 0)); out.push(b); } else out.push(h('code', null, m[2]));
       at = re.lastIndex;
     }
-    if (at < s.length) out.push(document.createTextNode(s.slice(at)));
+    if (at < s.length) text(at, s.length);
     return out;
   }
   function md(text) {
@@ -430,11 +433,9 @@
       const l = lines[i], item = /^\s*([-*]|(\d{1,4})[.)])\s+(.*)$/.exec(l), head = /^#{1,6} (.*)$/.exec(l);
       if (/^\s*```/.test(l)) {
         flush(); ul = null;
-        const code = [];
+        const code = [], lang = /^\s*```\s*(\S*)/.exec(l)[1];
         for (i += 1; i < lines.length && !/^\s*```/.test(lines[i]); i += 1) code.push(lines[i]);
-        const pre = h('pre', 'tests-md-code');
-        pre.append(h('code', null, code.join('\n')));
-        el.append(pre);
+        el.append(codeBox(code.join('\n'), lang));
       } else if (head) {
         flush(); ul = null;
         // One span: .board-head is a flex row, and each text and code node of the heading would be a flex item of its own.
@@ -471,6 +472,6 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { md, textParts, tagged, markChips, levelChip, earlierLine, marked, renew, patch, patchRow, refill, helpLine, setText, setAttr, setHidden, setStyle, setData };
+    return { md, textParts, findingTitle, tagged, markChips, levelChip, earlierLine, marked, renew, patch, patchRow, refill, helpLine, setText, setAttr, setHidden, setStyle, setData };
   });
 })();
