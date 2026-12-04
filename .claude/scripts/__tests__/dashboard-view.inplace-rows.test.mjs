@@ -106,7 +106,7 @@ test('metrics: a step line and a project row after one that left stay the nodes 
   const w = boot(), data = full();
   data.panels.metrics.data.compare = { projects: [{ repo: 'sample', landed: 2, leadSec: 60, usd: 1 }, { repo: 'widgetshop', landed: 1, leadSec: 60, usd: 1 }], machine: { landed: 3, leadSec: 60, usd: 2 } };
   deliver(w, data);
-  const body = bodyOf(w, 'metrics'), steps = () => Array.from(body.querySelectorAll('li[data-key="sample/c5-7"] ol.timeline > li'));
+  const body = bodyOf(w, 'metrics'), steps = () => Array.from(body.querySelectorAll('tr[data-key="sample/c5-7"] ol.timeline > li'));
   const rows = () => ({ step: steps().find((li) => li.textContent.startsWith('test')), project: body.querySelector('table.metrics-compare tr[data-project="widgetshop"]') });
   const was = rows();
   assert.ok(was.step && was.project, `each list draws its later row: ${Object.keys(was).filter((k) => !was[k])}`);

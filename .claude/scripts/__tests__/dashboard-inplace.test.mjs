@@ -371,11 +371,11 @@ const PANELS = [
     gone: ['sample:Research lane'], came: ['widgetshop:Fast lane'] },
   // Cost: a row a card of the last 7 days, by project and card (its Show more box kept with it).
   { id: 'cost', opts: {},
-    rows: (body) => byKey(body.querySelectorAll(':scope > ul.per-card > li'), (n) => n.dataset.key),
-    title: (row) => row.querySelector(':scope > .row-main > .title'),
+    rows: (body) => byKey(body.querySelectorAll(':scope > table.per-card > tbody > tr'), (n) => n.dataset.key),
+    title: (row) => row.querySelector(':scope > td > .row-main > .title'),
     rename: (d) => { const c = d.panels.cost.data; c.cards.perCard.forEach((x) => { x.title += RENAMED; }); c.sessions.todayComplete = false; },
     renamed: (body) => [[Array.from(body.querySelectorAll(':scope > p.foot')).pop(), /today \(the Board did not read every request\)/]],
-    parts: (row) => [row.querySelector(':scope > .row-main'), row.querySelector(':scope > .row-main > .issue')],
+    parts: (row) => [row.querySelector(':scope > td > .row-main'), row.querySelector(':scope > td > .row-main > .issue')],
     churn: (d) => { const cs = d.panels.cost.data.cards.perCard; cs.push(newCard(cs[0], 'c8-80', 80)); cs.shift(); },
     gone: ['sample/c3-63'], came: ['sample/c8-80'] },
   // Landed today: a row a card, by project and card.
@@ -407,10 +407,10 @@ const PANELS = [
     gone: ['sample:d0123456789ab'], came: ['sample:d3'] },
   // Metrics: a row a recent card, by project and card; its title is in its fold's summary, which stays open.
   { id: 'metrics', opts: {},
-    rows: (body) => byKey(body.querySelectorAll(':scope > ul.recent-cards > li'), (n) => n.dataset.key),
-    title: (row) => row.querySelector(':scope > details > summary > .title'),
+    rows: (body) => byKey(body.querySelectorAll(':scope > table.recent-cards > tbody > tr'), (n) => n.dataset.key),
+    title: (row) => row.querySelector(':scope > td > details > summary > .title'),
     rename: (d) => d.panels.metrics.data.cards.forEach((c) => { c.title += RENAMED; }),
-    parts: (row) => [row.querySelector(':scope > details.card-detail'), row.querySelector(':scope > details > summary')],
+    parts: (row) => [row.querySelector(':scope > td > details.card-detail'), row.querySelector(':scope > td > details > summary')],
     churn: (d) => { const cs = d.panels.metrics.data.cards; cs.push(newCard(cs[0], 'c9-90', 90)); cs.splice(1, 1); },
     gone: ['sample/c0-9'], came: ['sample/c9-90'] },
   // Projects and Foremen: a project's section and a Foreman's row, by project; a project's reason is its title.

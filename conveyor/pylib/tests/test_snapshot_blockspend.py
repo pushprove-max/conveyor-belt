@@ -156,8 +156,10 @@ WANT = ('{"blockedSpend":{"owner-shut":{"blocked":' + ZERO + ',"retried":{"cards
         '"d7":{"github-issue":{"cards":13,"landed":2,"blocked":6,"usd":16},"split-slice":{"cards":4,"landed":2,"blocked":0,"usd":6},'
         '"review-followup":{"cards":1,"landed":0,"blocked":1,"usd":1},"main-red":' + NONE + ',"release-fix":' + NONE + ','
         '"other":{"cards":1,"landed":0,"blocked":0,"usd":2}}}')
-HISTSUM = "3882786756-30422"
-HISTSHA, HISTSIZE = "a199dfbc44c8684ca7ec5d6e5542c762919efbaba67f9e0bde3061d27fd9758b", 31774
+# The history values are the bash snapshot's plus the one declinedRest entry's "review":null (declined.py: the time
+# of the review a declined finding came from; none here), 14 bytes.
+HISTSUM = "3632307306-30436"
+HISTSHA, HISTSIZE = "8589847d2a68e8d864461fc86fbf76f8c4f85fb2ff6339eb884957bede6ebffe", 31788
 
 
 class Same(unittest.TestCase):

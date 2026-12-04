@@ -41,7 +41,7 @@ const head = (w) => w.document.getElementById('machine-head');
 const said = (el) => el.textContent.replace(/\s+/g, ' ');
 const sections = (w) => Array.from(panel(w, 'machine').querySelectorAll('.project'));
 const section = (w, repo) => sections(w).find((s) => s.dataset.project === repo);
-const tagsOf = (w, id) => Array.from(panel(w, id).querySelectorAll('.rows .project-tag'), (t) => t.textContent);
+const tagsOf = (w, id) => Array.from(panel(w, id).querySelectorAll('.rows .project-tag, table.per-card .project-tag'), (t) => t.textContent);
 const choose = (w, el, value) => { el.value = value; el.dispatchEvent(new w.Event('change')); };
 // The project the Board shows, as its pause names it ("Pause widgetshop after current"); Show in the machine head picks it.
 const boardOf = (w) => act(panel(w, 'board-loop'), 'pause').textContent.replace(/^Pause (\S+) after current$/, '$1');
@@ -234,8 +234,11 @@ test('the machine: a group\'s Foreman is shown once with both its projects; a pr
 test('the machine: metrics show each project and the machine side by side: cards landed, time to land and cost', () => {
   const w = boot();
   deliver(w, two());
-  const rows = () => Array.from(panel(w, 'metrics').querySelectorAll('.metrics-compare tbody tr'), (tr) => Array.from(tr.children, (c) => c.textContent));
-  assert.deepEqual(Array.from(panel(w, 'metrics').querySelectorAll('.metrics-compare thead th'), (c) => c.textContent), ['Project', 'Cards landed', 'Issue opened to landed (median)', 'Cost']);
+  // Each row's project, cards landed, time to land and cost (its other columns: dashboard-view.ct2-telemetry.test.mjs).
+  const pick = (tr) => [0, 1, 9, 4].map((i) => tr.children[i].textContent);
+  const rows = () => Array.from(panel(w, 'metrics').querySelectorAll('.metrics-compare tbody tr'), pick);
+  assert.deepEqual(Array.from(panel(w, 'metrics').querySelectorAll('.metrics-compare thead th'), (c) => c.textContent),
+    ['Project', 'Landed', 'Blocked', '1st-GO %', 'Cost', 'Per landed', 'Run h', 'Cards / run h', 'Cost / run h', 'Issue opened to landed (median)']);
   assert.deepEqual(rows(), [['widgetshop', '3', '1 h 00 min', '—'], ['sample', '7', '1 h 58 min', '$14.00'], ['Build machine', '10', '1 h 36 min', '—']],
     'a cost that was not priced is a dash for the project and for the machine, never a sum of the priced part');
   // Bug: the comparison ignored the machine head's filter and sort. Sorted by project, its projects are in that
@@ -254,12 +257,12 @@ test('the machine: metrics show each project and the machine side by side: cards
   part.panels.metrics.data.compare = { projects: [{ repo: 'widgetshop', landed: 3, leadSec: 3600, usd: 5, usdLeftOut: 1 }, { repo: 'sample', landed: 7, leadSec: 7110, usd: 14, usdLeftOut: 0 }],
     machine: { landed: 10, leadSec: 5760, usd: 19, usdLeftOut: 1 } };
   const p = boot(); deliver(p, part);
-  assert.deepEqual(Array.from(panel(p, 'metrics').querySelectorAll('.metrics-compare tbody tr'), (tr) => tr.lastChild.textContent),
+  assert.deepEqual(Array.from(panel(p, 'metrics').querySelectorAll('.metrics-compare tbody tr'), (tr) => tr.children[4].textContent),
     ['$5.00 (1 step not priced, left out)', '$14.00', '$19.00 (1 step not priced, left out)']);
   const alone = full();
   alone.panels.metrics.data.compare = { projects: [{ repo: 'sample', landed: 7, leadSec: 7110, usd: 14 }], machine: { landed: 7, leadSec: 7110, usd: 14 } };
   const one = boot(); deliver(one, alone);
-  assert.deepEqual(Array.from(panel(one, 'metrics').querySelectorAll('.metrics-compare tbody tr'), (tr) => Array.from(tr.children, (c) => c.textContent)),
+  assert.deepEqual(Array.from(panel(one, 'metrics').querySelectorAll('.metrics-compare tbody tr'), pick),
     [['sample', '7', '1 h 58 min', '$14.00'], ['Build machine', '7', '1 h 58 min', '$14.00']]);
 });
 
@@ -295,7 +298,7 @@ test('the machine: Cost and Health are cut to the project filtered to, and Cost 
   const checks = () => Array.from(panel(w, 'health').querySelectorAll('.checks > dt'), (t) => t.textContent).filter((t) => /^Conveyor/.test(t));
   const blocked = () => Array.from(panel(w, 'needs').querySelectorAll('[data-group="blocked"] .rows .project-tag'), (t) => t.textContent);
   // The steps not priced are a list of their own, above the cards': each of its rows names its project too.
-  const lists = () => Array.from(panel(w, 'cost').querySelectorAll('.rows'), (l) => Array.from(l.querySelectorAll('.project-tag'), (t) => t.textContent));
+  const lists = () => Array.from(panel(w, 'cost').querySelectorAll('.rows, table.per-card'), (l) => Array.from(l.querySelectorAll('.project-tag'), (t) => t.textContent));
   assert.deepEqual(lists()[0], ['widgetshop'], 'the step not priced says whose it is');
   assert.deepEqual(lists()[1][0], 'widgetshop', 'every project, the costliest card first, each row tagged with its project');
   assert.match(figure('week'), /\$23\.00/);
@@ -304,7 +307,7 @@ test('the machine: Cost and Health are cut to the project filtered to, and Cost 
   // Sorted by project: each project's rows together, the panel's own order kept inside a project.
   act(head(w), 'psort').click();
   assert.deepEqual([...new Set(lists()[1])], ['sample', 'widgetshop'], 'the widgetshop rows come after every sample row');
-  assert.match(panel(w, 'cost').querySelector('.rows .row .num:last-child').textContent, /\$6\.25 in 7 days/, 'sample\'s costliest card is still its first');
+  assert.equal(panel(w, 'cost').querySelector('table.per-card tbody tr td:last-child').textContent, '$6.25', 'sample\'s costliest card is still its first (its 7 days)');
   assert.equal(blocked()[0], 'sample', 'a panel that orders its list itself keeps each project\'s rows together too');
   act(head(w), 'psort').click();
   // One project only: its rows, its own figures and its own checks.

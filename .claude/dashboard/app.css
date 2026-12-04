@@ -1282,7 +1282,7 @@ strong.text-pill { font-weight: 700; }
 .pre-diff .pre-check, .pre-diff .pre-arrow { width: 1%; }
 .pre-diff .pre-now { color: var(--muted); }
 .pre-arrow { color: var(--muted); padding: 0 var(--sp-1); }
-.pre-scroll { overflow-x: auto; }
+.pre-scroll, .metrics-scroll { overflow-x: auto; }
 .pre-inset { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); }
 .pre-row-off .rules-seg, .pre-row-off .rules-key { opacity: .45; }
 .pre-form { display: grid; gap: var(--sp-2); margin-bottom: var(--sp-3); }

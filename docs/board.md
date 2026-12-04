@@ -159,7 +159,12 @@ the note under **Pause all projects** say what the button does, at each width.
     same figure for the period before it; dollars that leave out a step not priced say so), the two trend charts, **Cost by step**, **Time in each step, per
     landed card** (with no card landed in the period, `Median: none · 90th percentile: none`), **Per landed card, by model**, **By project**, **Reviews to land**, **Quality and rework**, the grid
     with **Slots in use today, by hour**, **Projection** and **Most costly cards in the period**. **All numbers**, the
-    side-by-side table and **Recent cards** come under them. The panel's length counts only the rows of **Recent
+    side-by-side table and **Recent cards** come under them. The side-by-side table has a row for each project and
+    one for the machine, with the 7 days' **Landed**, **Blocked**, **1st-GO %**, **Cost**, **Per landed**, **Run h**,
+    **Cards / run h**, **Cost / run h** and the median time from an issue's opening to its landing. **Per landed** is
+    the cost per landed card that **Cost** shows. On a narrow screen, scroll the table sideways. **Recent cards** is
+    a table with a row for each card: **Card**, **Outcome**, **Builder**, **Spend**, **Lead / Run** and **Reviews /
+    Fixes**. Click a card to see all its figures and its steps. The panel's length counts only the rows of **Recent
     cards**. With no recent cards, the panel's length does not cut the sections. **24 hours** is the current hour and
     the 23 hours before it, by hour. **7 days** is today and the 6 days before it, by day. A day's rate is that day's
     sum over its running hours. The tiles and the two trend charts compare with the period before: the 24 hours or the
@@ -1375,7 +1380,8 @@ effort**, and **Save** removes its list
 card shows its seats in one list ([Settings for one card](#settings-for-one-card)). Under its figures, the **Cost** panel shows how
 many cards landed in the last 7 days after 1, 2, 3 or more reviews. Then it shows "First review GO: 50% of 4 reviewed cards that
 landed in the last 7 days": the share of those cards with a review whose first review was `GO`. With no such card, that line does not
-show. The **Cost** panel then shows **Cost by card group and builder model**: one row for each group and
+show. **Per card, last 7 days** is a table with a row for each card: **Card**, **Status**, **Runs**, **Today** and
+**7 days**. The **Cost** panel then shows **Cost by card group and builder model**: one row for each group and
 builder, with its cards, the spend per landed card, the share of cards that landed with no retry, the review rounds
 per landed card and the cards still open. The spend is all the steps of those cards, also the steps of the earlier
 blocked, stopped and retried cards of the same issue. A card is still open when it is on the belt or blocked; a card

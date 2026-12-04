@@ -421,10 +421,12 @@ def totals(cs, smp, pu, every, waits, t0, t1):
     v = [g(x, "verdict") for y in tl for x in each(y.get("verdicts"), True)]
     fs = [add(list(c["metrics"]["findings"].values())) for c in cs if isinstance(g(c, "metrics", "findings"), dict)]
     ok = [y for y in pu if y.get("step") == "pushed"]
+    fr = [x for x in (g(c, "metrics", "firstReviewOwn") for c in cs) if isinstance(x, str)]
     return {"cards": len(cs), "landed": len(ld), "blocked": len(bk),
             "leadSec": spread([g(c, "metrics", "leadSec") for c in ld if isnum(g(c, "metrics", "leadSec"))]),
             "cycleSec": spread([g(c, "metrics", "cycleSec") for c in ld if isnum(g(c, "metrics", "cycleSec"))]),
-            "firstReviewPass": share([x for x in (g(c, "metrics", "firstReviewOwn") for c in cs) if isinstance(x, str)], lambda x: x == "GO"),
+            # The share of first reviews passed, and its counts whole: a reader over many projects adds the counts.
+            "firstReviewPass": share(fr, lambda x: x == "GO"), "firstReviewGo": fr.count("GO"), "firstReviewOf": len(fr),
             "findingsPerCard": None if not fs else r3(add(fs) / len(fs)),
             "followupRate": share(ld, lambda c: jcmp(g(c, "metrics", "followups"), 0) > 0), "blockRate": share(cs, lambda c: c.get("step") == "blocked"),
             "blocks": {x[0]["metrics"]["blockClass"]: len(x) for x in group_by(bk, lambda c: g(c, "metrics", "blockClass"))},

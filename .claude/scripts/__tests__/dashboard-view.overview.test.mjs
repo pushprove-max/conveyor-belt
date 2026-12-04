@@ -186,7 +186,7 @@ test('metrics: a tab a Conveyor, each with its own tiles, charts and cards', () 
   data.panels.metrics.data.cards.push({ repo: 'widgetshop', card: 'c1-5', issue: 5, title: 'Widget card', url: `${P}/5`, state: 'landed', at: iso(T0 - 600000), metrics: CARD_METRICS });
   deliver(w, data);
   const tabs = () => Array.from(panel(w, 'metrics').querySelectorAll('[role="tab"]'));
-  const titles = () => Array.from(panel(w, 'metrics').querySelectorAll('.rows .title'), (t) => t.textContent);
+  const titles = () => Array.from(panel(w, 'metrics').querySelectorAll('.recent-cards .title'), (t) => t.textContent);
   assert.deepEqual(tabs().map((t) => [t.textContent, t.getAttribute('aria-selected')]), [['sample', 'true'], ['widgetshop', 'false']]);
   assert.equal(panel(w, 'metrics').querySelectorAll('[data-tile="landed"]').length, 1, 'one Conveyor at a time, not stacked');
   assert.equal(tileOf(w, 'landed').querySelector('.num').textContent, '2 / 7');
@@ -228,7 +228,7 @@ test('metrics: each Conveyor tab pages its own cards, starting at five', () => {
     title: `${repo} ${i}`, url: `${P}/${100 * (r + 1) + i}`, state: 'landed', at: iso(T0 - (i + 1) * 60000), metrics: CARD_METRICS })));
   deliver(w, data);
   const tabs = () => Array.from(panel(w, 'metrics').querySelectorAll('[role="tab"]'));
-  const rows = () => panel(w, 'metrics').querySelectorAll('.rows > .row');
+  const rows = () => panel(w, 'metrics').querySelectorAll('.recent-cards > tbody > .row');
   assert.equal(rows().length, 5);
   act(panel(w, 'metrics'), 'list-all').click();
   assert.equal(rows().length, 12);

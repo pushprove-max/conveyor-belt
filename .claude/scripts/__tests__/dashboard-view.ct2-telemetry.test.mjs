@@ -6,7 +6,7 @@
 // view shows is tested with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup: dashboard-view.helpers.mjs
 // and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { deliver, full, panel, settle, later, cases, EMPTY, CARD_METRICS, iso, pending, tick } from './dashboard-view.helpers.mjs';
+import { deliver, full, panel, settle, later, cases, EMPTY, CARD_METRICS, iso, pending, tick, cssRule } from './dashboard-view.helpers.mjs';
 import { v2, $, live, snap } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -244,7 +244,7 @@ test('v2 Telemetry: Metrics & Projections shows its project tabs, Reviewers (30 
   assert.deepEqual(Array.from(side.querySelectorAll('tbody tr'), (tr) => tr.dataset.key), ['project:sample', 'project:other', 'machine'], 'the machine\'s row last');
   assert.equal(side.querySelector('tr[data-key="machine"] th').textContent, 'Build machine');
   assert.ok(texts(p, 'h3.group-title').includes('Recent cards'));
-  const card = p.querySelector('ul.recent-cards > li');
+  const card = p.querySelector('table.recent-cards > tbody > tr');
   const meta = texts(card, '.row-meta > span');
   assert.ok(meta[0].startsWith('lead ') && meta[11] === '2 files, +30 −4' && meta[21] === '0 follow-ups', `22 figures in order: ${meta.join(' | ')}`);
   assert.equal(card.querySelectorAll('ol.timeline > li').length, CARD_METRICS.timeline.length, 'a step timeline line for each step');
@@ -269,10 +269,68 @@ test('v2 Telemetry: Cost & Judge Replay shows a replay box for each project, its
   const model = box.querySelector('[data-act="replay-model"]');
   model.value = 'gpt-6.1-sol'; model.dispatchEvent(new w.Event('change')); await settled();
   assert.deepEqual(texts(p.querySelector('.replay[data-repo="sample"]'), '[data-act="replay-effort"] option'), ['minimal', 'high'], 'the efforts of the model picked');
-  const rows = texts(p, 'ul.per-card > li');
+  const rows = texts(p, 'table.per-card > tbody > tr');
   assert.equal(rows.length, 5, 'five cards at a time');
   assert.ok(rows.slice(0, 3).every((t) => t.includes('Other')) && rows.slice(3).every((t) => !t.includes('Other')), `sorted by project, other first: ${rows.join(' | ')}`);
   assert.ok(p.textContent.includes(' this limit week.'), 'the sessions of this limit week');
+});
+
+const cellsOf = (tr) => Array.from(tr.children, (c) => c.textContent.replace(/\s+/g, ' ').trim());
+
+// Bug it catches: Last 7 days, side by side with four columns (Project, Cards landed, time to land, Cost), so a
+// project's blocked cards, its 1st-GO % and its run-hour figures, which the live feed carries
+// (dashboard_panels.sh compare), did not show (the mockup's nine columns, M24245-24256).
+test('v2 Telemetry: Metrics side by side shows Blocked, 1st-GO %, Per landed and the run-hour figures of each project and the machine', async () => {
+  const d = full(), m = d.panels.metrics.data;
+  // As the feed gives it for a project with seven days of measurements, and for one whose snapshot is from before the
+  // blocked, 1st-GO and run-hour figures (none given, or null).
+  m.compare = { projects: [{ repo: 'sample', landed: 7, blocked: 2, firstGo: 0.625, leadSec: 5760, usd: 14, usdLeftOut: 0, usdEstimate: 0, perLandedUsd: 2, runHours: 20, cardsPerRunH: 0.35, usdPerRunH: 0.7 },
+    { repo: 'other', landed: 0, blocked: null, leadSec: null, usd: 0, usdLeftOut: 0, usdEstimate: 0, perLandedUsd: null, cardsPerRunH: null }],
+  machine: { landed: 7, blocked: null, firstGo: 0.5, leadSec: 5760, usd: 14, usdLeftOut: 0, usdEstimate: 0, perLandedUsd: 2, runHours: null, cardsPerRunH: null, usdPerRunH: null } };
+  const w = page('metrics', d);
+  await settled();
+  const side = panel(w, 'metrics').querySelector('table.metrics-compare');
+  assert.deepEqual(texts(side, 'thead th'), ['Project', 'Landed', 'Blocked', '1st-GO %', 'Cost', 'Per landed', 'Run h', 'Cards / run h', 'Cost / run h', 'Issue opened to landed (median)']);
+  const rows = Array.from(side.querySelectorAll('tbody tr'), cellsOf);
+  assert.deepEqual(rows.map((r) => r.slice(1, 9)), [['7', '2', '62.5%', '$14.00', '$2.00', '20', '0.35', '$0.70'], ['0', '—', '—', '$0.00', '—', '—', '—', '—'],
+    ['7', '—', '50%', '$14.00', '$2.00', '—', '—', '—']], `each row's figures, a figure not given a dash, never 0: ${JSON.stringify(rows)}`);
+  // Bug it catches: the ten columns are wider than a 320 px phone, and a table with no box of its own that scrolls
+  // across was cut at the panel's edge. jsdom lays nothing out, so the box's rule is read from app.css.
+  assert.ok(side.parentElement.matches('.metrics-scroll'), `the table sits in its scroll box: ${side.parentElement.className}`);
+  assert.equal(cssRule('.metrics-scroll')['overflow-x'], 'auto', 'the box scrolls across');
+});
+
+// Bug it catches: Recent cards as a list with no Builder or Lead / Run column, and a card of one run with no run time
+// (it showed only for a card of more than one run), though the live snapshot gives runSec for every card (M24465-24493).
+test('v2 Telemetry: Recent cards is a table with Builder and Lead / Run, the run time of a card of one run too', async () => {
+  const d = full(), m = d.panels.metrics.data;
+  m.cards[0].metrics = { ...CARD_METRICS, runs: 1, runSec: 2400, fixes: 1 };
+  m.cards[1].metrics = { ...m.cards[1].metrics, runSec: 600 };
+  const w = page('metrics', d);
+  await settled();
+  const t = panel(w, 'metrics').querySelector('table.recent-cards');
+  assert.deepEqual(texts(t, 'thead th'), ['Card', 'Outcome', 'Builder', 'Spend', 'Lead / Run', 'Reviews / Fixes']);
+  const row = t.querySelector('tbody tr[data-key="sample/c5-7"]');
+  const cells = cellsOf(row);
+  assert.deepEqual(cells.slice(1), ['landed', 'claude-sonnet-5-5 at medium', '$6.00', '1 h 36 min (40 min run)', '2 / 1'], `the card's cells: ${cells.join(' | ')}`);
+  // The card with no build step and no lead time: dashes, and still its run time.
+  assert.deepEqual(cellsOf(t.querySelector('tbody tr[data-key="sample/c0-9"]')).slice(2, 5), ['—', '$6.00', '— (10 min run)']);
+  row.querySelector('summary').click(); await settled();
+  assert.ok(row.querySelector('details.card-detail').open, 'the card opens to its figures and steps');
+});
+
+// Bug it catches: Cost's per-card rows as a list that named the runs only of a card of more than one run, though the
+// live Cost feed gives runs for every card (dashboard_panels.sh perCard; M24608-24629).
+test('v2 Telemetry: Cost per card is a table with a Runs column for every card', async () => {
+  const d = full(), c = d.panels.cost.data.cards;
+  c.perCard = [{ ...c.perCard[1], runs: 1 }, { ...c.perCard[2], runs: 2 }, { ...c.perCard[3] }];
+  const w = page('cost', d);
+  await settled();
+  const t = panel(w, 'cost').querySelector('table.per-card');
+  assert.deepEqual(texts(t, 'thead th'), ['Card', 'Status', 'Runs', 'Today', '7 days']);
+  const rows = Array.from(t.querySelectorAll('tbody tr'), cellsOf);
+  assert.deepEqual(rows.map((r) => r.slice(1)), [['Landed', '2', '$0.00', '$6.25'], ['Blocked', '—', '$0.75', '$3.50'], ['Landed', '1', '$2.50', '$2.50']],
+    `the costliest first, each with its runs (a dash where the feed gave none): ${JSON.stringify(rows)}`);
 });
 
 // Bugs it catches: Projects & Foremen without a part of the live data: the Foremen of a project not filtered to, a

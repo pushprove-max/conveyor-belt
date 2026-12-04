@@ -594,7 +594,7 @@ const LONG_LISTS = {
   },
   metrics: {
     fill: (d, k) => { d.panels.metrics.data.cards = Array.from({ length: k }, (_, i) => ({ repo: 'example', card: `c${i}-${300 + i}`, issue: 300 + i, title: `Card ${i}`, url: `${P}/${300 + i}`, state: 'landed', at: iso(T0 - (k - i) * 60000), metrics: CARD_METRICS })); },
-    rows: (w) => panel(w, 'metrics').querySelectorAll('.rows > .row'), box: (w) => panel(w, 'metrics'), top: (k) => 300 + k - 1, why: 'the newest first',
+    rows: (w) => panel(w, 'metrics').querySelectorAll('.recent-cards > tbody > .row'), box: (w) => panel(w, 'metrics'), top: (k) => 300 + k - 1, why: 'the newest first',
   },
   landed: {
     fill: (d, k) => { const c = d.panels.landed.data.cards[0]; d.panels.landed.data.cards = Array.from({ length: k }, (_, i) => ({ ...clone(c), card: `c${i}-${300 + i}`, issue: 300 + i, url: `${P}/${300 + i}`, time: iso(T0 - (i + 1) * 60000) })); },
