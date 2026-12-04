@@ -5,7 +5,7 @@
 // merge control. The rules they draw from are tested with no page in dashboard-logic.ct2-belt.test.mjs. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { T0, iso, deliver, next, settle, full, panel, trackOf, timesOf, counts, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, deliver, next, settle, full, panel, trackOf, timesOf, counts, cases, pushP, act } from './dashboard-view.helpers.mjs';
 import { v2, $, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -279,4 +279,77 @@ test('the Inspector says when its card left the belt, and offers no button for i
   assert.equal(insp(w).querySelector('.insp-gone').textContent, 'This card left the belt. What shows here is as it was then.');
   assert.deepEqual(Array.from(insp(w).querySelectorAll('.insp-body button'), (b) => b.textContent), [], 'no button acts on a card that left');
   assert.ok(insp(w).querySelector('.insp-body .board-seat'), 'its seats still show');
+});
+
+// Push & Checks (?view=push): the Board's push panel (parts/board-push.js) and its check runs, on v2. The snapshot:
+// one landed card not pushed, a push in progress on it at its pre-push hook, main 3 commits ahead of the remote, and a
+// red full test run with one case of each of the 4 verdicts, a reuse scope and a wait for a test slot.
+const SHA = 'a'.repeat(40);
+const VERDICTS = [{ case: 'code.test: breaks', verdict: 'fix', issue: 101 }, { case: 'flaky.test: flips', verdict: 'flaky' },
+  { case: 'net.test: fetch', verdict: 'declined', why: 'outside the code: ECONNREFUSED' }, { case: 'old.test: old', verdict: 'unconfirmed', why: 'it fails at origin too' }];
+const PUSHING = { pid: 42, stage: 'hook', since: iso(T0 - 30000), started: iso(T0 - 90000), sha: SHA, log: 'logs/push-1.log', line: '3/9 passed', stale: false, cards: [{ card: 'c1-7', issue: 7 }] };
+function pushData(over = {}) {
+  const d = full();
+  Object.assign(d.panels.board.data, { unpushed: [{ card: 'c1-7', issue: 7, since: iso(T0 - 600000) }],
+    fullTest: { command: true, why: null, running: null, last: { time: iso(T0 - 60000), id: '0123456789ab', kind: 'run', sha: SHA, state: 'failed', yieldSec: 90,
+      reused: { ran: ['x.test.mjs'], kept: 4, sha: SHA }, unconfirmed: [{ case: 'old.test: old' }], cases: VERDICTS } },
+    pushing: PUSHING, pushLast: { time: iso(T0 - 3600000), by: 'now', started: true, sha: SHA, ok: true, ahead: 3 }, ...over });
+  return d;
+}
+function pushPage(over) {
+  const w = v2({ query: '?tab=overview&view=push' });
+  deliver(w, pushData(over));
+  return w;
+}
+const ctl = (w, k) => pushP(w).querySelector(`[data-push="${k}"]`);
+const flat = (el) => el.textContent.replace(/\s+/g, ' ');
+
+// Bugs it catches: a push in progress that drops main's commits ahead of the remote (drawn only after a push ended),
+// and Push landed and Push now left on while a push holds the push lock (the host then starts no push), with no
+// Cannot work now line or Auto-push note; a stale push that keeps them off, or says nothing of its process.
+test('Push & Checks: a running push shows its stage, PID, time, cards, log and commits ahead, and turns the push buttons off; a stale one says so', () => {
+  const w = pushPage();
+  assert.ok(!pushP(w).closest('.panel').hasAttribute('data-ct-off'), 'Push & Checks shows the push panel');
+  const st = ctl(w, 'landed').querySelector('.board-push-state');
+  assert.equal(st.dataset.state, 'running');
+  for (const s of ['Pre-push hook running on aaaaaaaaaaaa since ', ' · pid 42 · under a minute', 'Cards in this push: #7 · Push started ', '3/9 passed', 'Log: logs/push-1.log',
+    'Main is still 3 commits ahead of the remote.']) assert.ok(flat(st).includes(s), `the push says ${s}: ${flat(st)}`);
+  assert.deepEqual([act(pushP(w), 'push-landed').disabled, act(pushP(w), 'push-now').disabled], [true, true]);
+  const why = ctl(w, 'landed').querySelector('.board-push-why');
+  assert.equal(why.textContent, 'Cannot work now: a push is under way for this project.');
+  assert.match(why.nextElementSibling.textContent, /^With the rule Auto-push landed cards On/, 'the Auto-push note is under the reason');
+  next(w, pushData({ pushing: { ...PUSHING, stale: true } }));
+  const stale = ctl(w, 'landed').querySelector('.board-push-state');
+  assert.equal(stale.dataset.state, 'stale');
+  assert.equal(flat(stale), 'The push on aaaaaaaaaaaa is stale: its process (pid 42) is gone and the push did not end.Log: logs/push-1.logMain is still 3 commits ahead of the remote.');
+  assert.deepEqual([act(pushP(w), 'push-landed').disabled, act(pushP(w), 'push-now').disabled], [false, false], 'a stale push holds nothing: both buttons work');
+});
+
+// Bugs it catches: a suite case verdict drawn as "not judged" (or the flaky one without its one rerun), a red run with
+// no reuse scope or yield wait, an error run over 24 hours old still shown with its chip, Push anyway that pushes on
+// one click or does not name the failed cases, and a check run that lists every lane at once in place of 5 at a time.
+test('Push & Checks: the 4 suite verdicts, reuse scope, yield wait, old-error aging, Push anyway\'s confirm and Check Runs paging', () => {
+  const lanes = Array.from({ length: 12 }, (_, i) => ({ name: `l${i}`, state: 'passed', started: null, sec: 5 }));
+  const w = pushPage({ pushing: null, checkRuns: [{ repo: 'sample', name: 'nightly', sha: '0123456789ab', started: iso(T0 - 60000), ended: null, lanes,
+    counts: { passed: 12, failed: 0, running: 0, queued: 0, reused: 0 }, done: 12, all: 12 }] });
+  const last = ctl(w, 'full-test').querySelector('.board-push-last');
+  assert.deepEqual(Array.from(last.querySelectorAll('.board-push-case'), (x) => [x.dataset.verdict, x.lastChild.textContent]), [
+    ['fix', 'fix card #101'], ['flaky', 'flaky: passed its one rerun'], ['declined', 'declined: outside the code: ECONNREFUSED'],
+    ['unconfirmed', 'not confirmed as a code bug, no issue filed: it fails at origin too']]);
+  assert.equal(last.querySelector('[data-figure="suite-scope"]').textContent, 'Reran 1 file, reused 4 passed files from aaaaaaaaaaaa');
+  assert.equal(last.querySelector('[data-figure="yield"]').textContent, 'Waited 1 min for card test runs to get a test slot');
+  const anyway = () => act(pushP(w), 'push-anyway');
+  anyway().click();
+  assert.equal(w.posts.length, 0, 'the first click of Push anyway sends nothing');
+  assert.equal(anyway().textContent, 'Click again: push 1 landed card over a red suite, with no new run. These cases failed: code.test: breaks, flaky.test: flips, net.test: fetch, old.test: old.');
+  const tile = () => pushP(w).querySelector('[data-figure="checkrun"]');
+  open(w, tile().querySelector('.board-check-lanes'));
+  assert.equal(tile().querySelectorAll('.board-check-list li').length, 5, 'Check Runs shows 5 lanes first');
+  act(tile(), 'lanes-more').click();
+  assert.equal(tile().querySelectorAll('.board-check-list li').length, 10, 'and 5 more on Show more');
+  const old = pushData({ pushing: null });
+  old.panels.board.data.fullTest.last = { time: iso(T0 - 2 * 86400000 - 60000), kind: 'run', sha: SHA, state: 'error', reason: 'the runner was killed' };
+  next(w, old);
+  const aged = ctl(w, 'full-test').querySelector('.board-push-last');
+  assert.deepEqual([aged.querySelector('.chip'), aged.textContent], [null, 'The last full test, 2 days ago, ended without a result: the runner was killed']);
 });

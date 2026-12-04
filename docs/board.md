@@ -1643,7 +1643,8 @@ When Batch pushes after combined tests is On and has `pushbatchtests` set to `al
 place of the linked ones, except the runners of the whole suite.
 Then the push goes through the project's pre-push hook. If a test file or the hook fails, nothing is pushed and the
 card shows in Needs you with the failed check. It is greyed while a full test run is under way, or when nothing waits
-for a push. Use Push now for a small change that the card's own tests and the pre-push hook cover. Use Push landed when you want the whole suite to run before the push: it pushes when
+for a push. Push landed and Push now are both greyed while a push is under way, as one push runs at a time. A stale
+push does not grey them. Use Push now for a small change that the card's own tests and the pre-push hook cover. Use Push landed when you want the whole suite to run before the push: it pushes when
 the suite is green, or when each failed case passes its rerun.
 
 Under the buttons, the Board shows the push. While it runs: the commit, what runs ("Tests before the push running",
@@ -1652,7 +1653,7 @@ hook", "git push ended, finishing the push", or "Pushed, waiting for GitHub") an
 has run and the newest line of the pre-push hook's output. Below that are the cards in the push and when the push
 started, with the time since then, also for a hook that writes nothing. A push whose process is gone and that did not end shows as
 stale, with the path of its log. After the push: passed, or failed with the failed test and the path of its log, or
-"started no push" and why; and "Main is still N commits ahead of the remote" when it is. Each push has its own log in
+"started no push" and why. "Main is still N commits ahead of the remote" shows when it is, also while a push runs. Each push has its own log in
 the state folder ([Push](cards.md#push)).
 
 **Merge the pull request** shows while the pull request of Send landed cards to `pr` is open, whatever the rule Merge pull request says. Its line
