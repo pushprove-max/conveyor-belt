@@ -92,6 +92,31 @@ t_snaptimescut() {
   snaptimes_line; jq -e '.ok == true' <<<"$line" > /dev/null || fail "the new line is not last: $line"
 }
 
+# Bug it catches (#2865 review): the line the live feed leaves for a build it killed while another build held the lock
+# (snapshot.json.times.<group>.pending, pylib/watch.py) never reached the times, or a pending file of another shape was
+# taken in part or kept for good. 499 lines are there, and four pending files: the feed's line, one of another shape,
+# an empty one and one of two lines. One build adds the feed's line, then its own: 501 lines cut to the last 500. Each
+# odd file is said with its file and line, and no pending file is left.
+t_snaptimespending() {
+  local line p=$T/$CASE/err ok='{"at":"2026-12-04T19:58:19Z","pid":77,"fresh":false,"ok":false,"why":"timed out after 120 s","s":{"facts":3.000,"total":9.500}}'
+  setup "[$(issue 1 2026-01-01)]"; mkdir -p "$ST"
+  jq -cn 'range(1; 500) | {n: .}' > "$ST/snapshot.json.times" && printf '%s\n' "$ok" > "$ST/snapshot.json.times.77.pending" \
+    && echo '{"at":"x","pid":1}' > "$ST/snapshot.json.times.78.pending" && : > "$ST/snapshot.json.times.79.pending" \
+    && printf '%s\n' "$ok" "$ok" > "$ST/snapshot.json.times.80.pending" || fail "the times and pending files were not written"
+  loop snapshot --fresh > /dev/null 2> "$p" || fail "the snapshot exited non-zero: $(head -c 400 "$p")"
+  [ "$(wc -l < "$ST/snapshot.json.times")" = 500 ] && [ "$(head -n 1 "$ST/snapshot.json.times")" = '{"n":2}' ] \
+    && [ "$(sed -n 499p "$ST/snapshot.json.times")" = "$ok" ] \
+    || fail "the feed's pending line is not before the build's own, in the last 500: $(sed -n '1p;498,499p' "$ST/snapshot.json.times")"
+  snaptimes_line; jq -e '.ok == true' <<<"$line" > /dev/null || fail "the build's own line is not last: $line"
+  local n at
+  for n in 78:1 79:1 80:2; do at=${n#*:} n=${n%%:*}
+    grep -qF "conveyor: $ST/snapshot.json.times.$n.pending line $at is not a timed-out build's times line" "$p" \
+      || fail "the pending file $n of another shape was not said with its line $at: $(head -c 600 "$p")"
+  done
+  [ -z "$(find "$ST" -maxdepth 1 -name 'snapshot.json.times.*.pending')" ] || fail "pending files were left: $(ls "$ST")"
+  [ "$(grep -c '"pid":77,' "$ST/snapshot.json.times")" = 1 ] || fail "a refused pending line reached the times: $(grep -c '"pid":' "$ST/snapshot.json.times")"
+}
+
 # Bug it catches: a snaptimes line of another shape was read in part, so a stage not known or a time not in seconds
 # reached the file. The build (real, its own line left out) gives one with a stage not known: it is said with its file
 # and line, and the line keeps the shell's stages and none of the Python build's.

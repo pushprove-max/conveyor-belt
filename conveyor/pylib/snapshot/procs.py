@@ -12,6 +12,7 @@ import sys
 import time
 
 from ..cardruns import isnum
+from .facts import writeatomic
 
 _BOOT = None
 
@@ -121,16 +122,23 @@ def snaphook(f, point):
 # The stage times of the build that runs now (one at a time: assemble.LOCK), in seconds by stage: assemble.run() empties
 # it before the build and gives it on its snaptimes line (with the fact times=1).
 TIMES = {}
+# The fact stages (facts.py) of the build that runs now, set by assemble.run(): empty for none.
+STAGESFILE: str = ""
 
 
 @contextlib.contextmanager
 def stage(name):
-    """Adds the time.monotonic() time the block takes, raise or not, to that stage of TIMES."""
+    """Adds the time.monotonic() time the block takes, raise or not, to that stage of TIMES. With STAGESFILE, TIMES
+    then goes to that file whole (writeatomic) as one line {<stage>: seconds}: a build the live feed kills at its limit
+    gives no snaptimes line, and the feed's line for it reads the stages it finished there (killed_line). A write that
+    fails leaves them out of that line only; it is not said, as the build's stderr is its error (snapfailed)."""
     t = time.monotonic()
     try:
         yield
     finally:
         TIMES[name] = TIMES.get(name, 0.0) + time.monotonic() - t
+        if STAGESFILE:
+            writeatomic(STAGESFILE, json.dumps({k: round(v, 3) for k, v in TIMES.items()}, separators=(",", ":")) + "\n")
 
 
 def ncpu():

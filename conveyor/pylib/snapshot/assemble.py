@@ -53,7 +53,7 @@ from .upnext import upnext
 USAGE = "usage: python3 -S -m pylib.snapshot <state folder> <key>=<value>..."
 # The keys that name a path: in the daemon each is checked with its mine().
 PATHS = ("main", "cards", "host", "home", "github", "notes", "counts", "versions", "claudesettings", "codexhome", "cache", "presets0",
-         "presets", "snaphook")
+         "presets", "snaphook", "stages")
 # One snapshot at a time in a process: TZ (the tz key) is the process's own.
 LOCK = threading.Lock()
 # The build's stages on its snaptimes line (snaptimes()), in order: parts is the build's time less the others before
@@ -108,6 +108,7 @@ def run(folder, args, mine=lambda p: p, alone=False):
         stoppable(f)
     with LOCK, zone(o.get("tz", "")):
         procs.TIMES.clear()
+        procs.STAGESFILE = o.get("stages") or ""
         t = time.monotonic()
         try:
             r = build(f, sys.stderr)

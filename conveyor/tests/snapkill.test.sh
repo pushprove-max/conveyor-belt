@@ -178,6 +178,11 @@ PY
 # point, after the kill (end_group) and before the record, through the real callers: the feed's run_snapshot, and a real
 # `conveyor.sh snapshot --fresh` that keeps a snapshot; then a build that holds the kept snapshot's lock there. Neither
 # gets a record, and the real read after them shows no snapshotFailed.
+# Bug it catches too (#2865 review): the killed build's line in snapshot.json.times was written only under that same
+# lock and look, so a `snapshot --fresh` that took the lock at the kill left the killed build with no times line; and
+# a line left to a thread of the feed was lost when the feed ended before the holder let the lock go. The feed runs
+# in a process of its own that ends (os._exit, as Out.end) with the lock still held: its line is there after the kept
+# snapshot's call, and after the holder lets go and a real build runs under the lock (no pending line left).
 t_snapkillother() {
   local d=$T/$CASE/feed
   setup "[$(issue 1 2026-01-01)]"; mkdir -p "$ST" "$d" || fail "the case's folders could not be made"
@@ -199,27 +204,111 @@ def conveyor(*args):
     return json.loads(run.stdout)
 def fresh():  # the call that waited for the lock keeps its snapshot
     conveyor('--fresh')
-def hold():  # a build of another call holds the lock
-    fd = os.open(os.path.join(st, 'snapshot.json.lock'), os.O_WRONLY | os.O_APPEND | os.O_CREAT)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    held.append(fd)
+def hold():  # a build of another call holds the lock: on the file the test opened before the feed's fork, so it
+    fcntl.flock(held[0], fcntl.LOCK_EX)  # outlives the feed's process, as that build's would
 real_end = watch.end_group
-for other in (fresh, hold):
-    def end_then_other(p, other=other):
+def pending():
+    return [x for x in os.listdir(st) if x.startswith('snapshot.json.times.') and x.endswith('.pending')]
+def killed_lines():  # the feed's lines for builds killed at the limit, in snapshot.json.times
+    try:
+        with open(os.path.join(st, 'snapshot.json.times')) as f:
+            ls = [json.loads(x) for x in f.read().splitlines()]
+    except FileNotFoundError:
+        ls = []
+    return [x for x in ls if x.get('why') == 'timed out after 1 s' and x.get('ok') is False and x.get('fresh') is False]
+def feed(other):
+    """The feed's process: run_snapshot, with <other> acting after the kill, then its end as Out.end ends it
+    (os._exit): nothing of the feed lives on after it. Exit 1 with a record written."""
+    def end_then_other(p):
         real_end(p)
         other()
     watch.end_group = end_then_other
     try:
         watch.run_snapshot(env, st)
-        sys.exit('the hanging snapshot was not killed at its limit')
+        print('the hanging snapshot was not killed at its limit', file=sys.stderr)
+        return 1
     except subprocess.TimeoutExpired as e:
         if getattr(e, 'failed', None) is not None or os.path.exists(failed):
-            sys.exit('with %s at the kill, the feed recorded %s (file there: %s)' % (other.__name__, getattr(e, 'failed', None), os.path.exists(failed)))
-    for fd in held:
-        os.close(fd)
-    held.clear()
+            print('with %s at the kill, the feed recorded %s (file there: %s)' % (other.__name__, getattr(e, 'failed', None), os.path.exists(failed)), file=sys.stderr)
+            return 1
+    return 0
+for n, other in enumerate((fresh, hold), 1):
+    held[:] = [os.open(os.path.join(st, 'snapshot.json.lock'), os.O_WRONLY | os.O_APPEND | os.O_CREAT)]
+    pid = os.fork()
+    if pid == 0:
+        rc = 1
+        try:
+            rc = feed(other)
+        except SystemExit as x:
+            print(x, file=sys.stderr)
+        finally:
+            sys.stderr.flush()
+            os._exit(rc)
+    if os.waitpid(pid, 0)[1] != 0:
+        sys.exit('the feed with %s at the kill failed (above)' % other.__name__)
+    if other is hold and (len(killed_lines()) != n - 1 or len(pending()) != 1):
+        sys.exit('with the lock held at the kill, the feed wrote its times line under that lock (%s), or left no pending line (%s)' % (killed_lines(), pending()))
+    os.close(held[0])  # the build that held the lock ends; the next build under it adds the killed build's line
+    if other is hold:
+        conveyor('--fresh')
+    if pending():
+        sys.exit('with %s at the kill, the pending lines %s were not taken by the next build' % (other.__name__, pending()))
+    if len(killed_lines()) != n:
+        sys.exit('with %s at the kill, snapshot.json.times has the killed builds\' lines %s, not %d' % (other.__name__, killed_lines(), n))
     snap = conveyor()
     if 'snapshotFailed' in snap:
         sys.exit('with %s at the kill, the next read showed snapshotFailed %s' % (other.__name__, snap['snapshotFailed']))
+PY
+}
+
+# Bug (#2865 review): the feed's line for a build killed at its limit had total alone. The shell kept its stage times
+# in memory only, and the Python build gave its own only at its end, so the stages the killed build had finished
+# (github, lockWait, facts; records, inside Python) were lost with it. Here a real `conveyor.sh snapshot` with no kept
+# snapshot builds in the foreground, and its pause point rows (after records) hangs. The feed's run_snapshot kills it
+# there: the wait is ended at the hook's event, not after the whole limit. Its line has those stages before total, and
+# no python or rows stage (ones it did not finish).
+t_snapkillstages() {
+  local hook=$T/$CASE/hook hang=$T/$CASE/hang evp
+  setup "[$(issue 1 2026-01-01)]"; mkdir -p "$ST" && rm -f "$ST/snapshot.json" && mkfifo "$hang" || fail "the case's folders could not be made"
+  ev_pipe inrows || fail "the event pipe was not made"
+  # The build's pause point rows (procs.snaphook(), after its records stage ends) signals inrows, then reads a pipe
+  # that no one writes until the feed's kill; the other points go on at once.
+  printf '%s\n' '#!/usr/bin/env bash' "ev=$(printf '%q' "$evp") hang=$(printf '%q' "$hang")" \
+    '[ "$1" = rows ] || exit 0' 'echo inrows > "$ev"' 'exec cat "$hang"' > "$hook" && chmod +x "$hook" || fail "the pause hook was not made"
+  python3 -I - "$SRC" "$ST" "$R" "$T/$CASE/cards" "$hook" "$evp" <<'PY' || fail "a build killed in its Python stage lost the stages it had finished (above)"
+import json, os, select, subprocess, sys
+src, st, main, cards, hook, ev = sys.argv[1:]
+sys.path.insert(0, src)
+import pylib.watch as watch
+watch.KILL_GRACE = 0.5
+env = dict(os.environ, CONVEYOR_MAIN=main, CONVEYOR_CARDS=cards, CONVEYOR_SNAP_HOOK=hook, CONVEYOR_STDB_DIRECT='1')
+real, asked = subprocess.Popen.communicate, []
+def at_python(self, input=None, timeout=None):
+    # The feed's wait for its build ends at the limit once the build is at its rows point (the hook's event);
+    # end_group's own wait after the kill runs as it is.
+    if not asked:
+        asked.append(1)
+        fd = os.open(ev, os.O_RDWR)
+        try:
+            if not select.select([fd], [], [], 60)[0]:
+                sys.exit('the snapshot build did not reach its rows point in 60 s')
+        finally:
+            os.close(fd)
+        timeout = 0.01
+    return real(self, input, timeout)
+subprocess.Popen.communicate = at_python
+try:
+    watch.run_snapshot(env, st)
+    sys.exit('the hanging Python build was not killed')
+except subprocess.TimeoutExpired:
+    pass
+finally:
+    subprocess.Popen.communicate = real
+with open(os.path.join(st, 'snapshot.json.times')) as f:
+    lines = [json.loads(x) for x in f.read().splitlines()]
+s = lines[-1].get('s', {}) if len(lines) == 1 else {}
+if list(s) != ['lockWait', 'github', 'facts', 'records', 'total'] or not all(isinstance(v, float) and v >= 0 for v in s.values()) \
+        or s['total'] < s['facts'] + s['records']:
+    sys.exit('the killed build gave the times lines %s, not one line with lockWait, github, facts, records and total' % lines)
 PY
 }
