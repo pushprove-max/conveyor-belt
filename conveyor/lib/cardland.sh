@@ -48,12 +48,12 @@ cardready() {
   # the change or its trailers goes round to be reviewed again.
   owe=$(owing "$wt") || { block "$c" "$n" "$wt" "the engine could not read the commit trailers that the pack requires. Each when value must be a valid extended regular expression. Nothing landed"; return; }
   if [ -n "$owe" ] && [ -z "$tsess" ]; then
-    tsess=1; old=$(git -C "$wt" write-tree); cmsg=$(trailers "$wt") || { block "$c" "$n" "$wt" "the engine could not read the commit trailers of the card, so nothing landed"; return; }
+    tsess=1; old=$(cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" fix || return 0; cmsg=$(trailers "$wt") || { block "$c" "$n" "$wt" "the engine could not read the commit trailers of the card, so nothing landed"; return; }
     began "$c" "$n" fix
     redbrief "$c" "$n" "$br"; t=$(session "$wt" "$sprompt"$'\n\n# A commit trailer is missing: write it and change nothing else\nThis change adds files that need a line in '"$wt.trailers"$', and that file has none for them:'"$(jq -r '"\n- `\(.token): <text>`: \(.ask) It adds \(.paths | join(", "))."' <<<"$owe")" fix) \
       || { block "$c" "$n" "$wt" "fix: $t"; return; }
     checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "missing commit trailers: $(jq -r .token <<<"$owe" | paste -sd ' ' -)" '. + {reason: $r}' <<<"$t")" || return
-    git -C "$wt" add -A && [ "$(git -C "$wt" write-tree)" = "$old" ] && [ "$(trailers "$wt")" = "$cmsg" ] || { go=next; return; }
+    cardgit "$wt" add -A && [ "$(cardgit "$wt" write-tree)" = "$old" ] && [ "$(trailers "$wt")" = "$cmsg" ] || { ! cardhung "$c" "$n" "$wt" fix || return 0; go=next; return; }
   fi
   [ -z "$owe" ] || { block "$c" "$n" "$wt" "a commit trailer the pack requires is missing after its one fix session; nothing landed: $(jq -rs 'map("\(.token) (it adds \(.paths | join(", ")))") | join("; ")' <<<"$owe")"; return; }
   # The trailers the commit carries are these, read here where they were reviewed and checked: nothing after changes them.
@@ -744,7 +744,7 @@ landconflict() {
     # A clash in documentation alone (a README) and a rebuild that changed nothing outside it: the review and the test
     # pass stand (kept, docpass), and only the product checks run before it lands. A merge session: its files are
     # checked to parse before any test runs (parsecheck).
-    parsecheck=1; git -C "$wt" add -A 2>/dev/null; if [ -n "$docs" ] && [ "$(cardpatch "$wt" ':(exclude)*.md')" = "$docs" ]; then kept=1; else docpass=''; fi
+    parsecheck=1; cardgit "$wt" add -A || ! cardhung "$c" "$n" "$wt" rebase || return 0; if [ -n "$docs" ] && [ "$(cardpatch "$wt" ':(exclude)*.md')" = "$docs" ]; then kept=1; else docpass=''; fi
     go=next; return
   fi
   # The port `retry` would start, with no owner action: a card whose review loop finished (its one rebuild done, or a

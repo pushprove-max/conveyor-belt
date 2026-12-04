@@ -1166,8 +1166,11 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
 # as on its landed line, for the drift watch (bench/drift.sh); outside card() it has none.
 # A card that stops for the owner's yes to a visible change keeps the project's own screenshots of it (keepshots()),
 # or, retried on the same kept patch, those of the card it resumes (keptshots()).
-# BLOCKLEAVE, when set: a git command in the worktree did not end (endcard(), lib/run.sh), so none is run in it here:
+# BLOCKLEAVE, when set: a git command in the worktree did not end (endcard(), lib/run.sh; cardhung(), lib/cardgit.sh), so none is run in it here:
 # its work stays in the worktree, which is left where it is, and no patch is kept.
+# A worktree left where it is (BLOCKLEAVE, or a change that could not be staged) keeps the reviewed patch beside it
+# (<worktree>.patch and .base, the landing's), as a held one does: after a rebuild that left no change, that patch is
+# the card's only copy of its work. Bug: they were deleted with the worktree's other files.
 block() { # <card> <issue> <worktree> <reason> [post the reason on the issue whatever the review holds]
   local k=$ST/kept/$1 f kept='' left='' stay='' hold='' patch='' pfiles='' pnote='' reason=${4%%$'\n'*} tail='' shown body d size=null sp named=null err ws=null bl
   # One block of a card at a time: `retry` or `shut` (endcard(), lib/run.sh) and the loop (turnended(), revive()) can
@@ -1253,7 +1256,7 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
   done
   [ -z "$left" ] || { [ -n "$patch" ] || kept=''; reason="${reason:0:1200} [evidence not moved to $k: it is still at $3.out, .out.first, .out.first-2 and on, .outerr.first and on, .err, .dwerr, .events.first, .err.first and on, .review, .test, .testlog, .withdrawn, .body, .trailers, .rounds, .rerun, .keptat, .covered, .outside, .effects, .stabilised, .assumed]"; }
   [ -z "$stay$hold" ] || { cxlastpurge "$3"; mutclear "$3"; }; if [ -n "$hold" ]; then git worktree remove --force "$3" 2>/dev/null; rm -rf "$3".briefs "$3".deps "$3".excerpts "$3".ochome; rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".out.unpriced "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".before "$3".fastfit "$3".gitconfig "$3".turnwait # cxlastpurge: the Codex session file the record names, before the record goes (tidy() does it for its own)
-  elif [ -z "$stay" ]; then tidy "$3" ${left:+keep}; else rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".patch "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".base "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".out.unpriced "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".before "$3".gitconfig "$3".turnwait; rm -rf "$3".ochome; fi
+  elif [ -z "$stay" ]; then tidy "$3" ${left:+keep}; else rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".out.unpriced "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".before "$3".gitconfig "$3".turnwait; rm -rf "$3".ochome; fi
   # The session or review that failed: what it spent is on this line (spent, and its tokens), so it is priced.
   sp=$(jq -ce 'objects' "$3.spent" 2>/dev/null) || sp=null; rm -f "$3.spent"
   reading fresh >/dev/null 2>&1

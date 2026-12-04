@@ -790,6 +790,12 @@ after `tunables.reviewPause`. When it stops a second time, the card is blocked w
 twice at review: no progress since" and the time. A judge on Antigravity says "the judge reads the findings" from the
 start, and these limits do not apply to it.
 
+Between its steps, a card runs `git add -A` and `git write-tree` in its worktree. Each of these git calls has the
+pack's `tunables.stuck` as its time limit. A call that does not end in that time is stopped, and the card is blocked
+with a reason that names the call and the limit, for example "fix: git write-tree did not end in", the seconds, and
+"so the engine stopped it". The engine runs no more git in that worktree, so the card's work stays in its worktree.
+`conveyor.sh retry <issue> --fresh` takes the blocked card.
+
 The judge's cost is a step of its own. Each review that the judge reads leaves a `judge` step in the card's steps, right
 before the review, with the judge's model, effort, seconds and usage. A judge that fails leaves it with the result
 `failed` and the reason. A review with no finding, and a review that reuses the last one, leave none.
