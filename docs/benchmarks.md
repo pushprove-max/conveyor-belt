@@ -391,7 +391,7 @@ A run that has not ended cannot be archived or deleted. This includes a run whos
 recorded. Stop the run first. When one run of the list is refused, nothing changes.
 
 On the Benchmarks tab, Archive, Restore and Delete are in the run history at the foot of the Scoreboard: tick the
-runs, then use the buttons above the list. Archive and Delete are also on the Live run page and on Compare, for the
+runs, then use the buttons above the list. Archive and Delete are also on the Live Run page and on Compare, for the
 runs that each page shows. An archived run stays in the run history, marked archived, and is in no figure, in no
 choice of Compare and in no plan. Delete asks for a second click, which names the runs and says how many results stay
 because a run that you do not delete shows them.
@@ -521,7 +521,7 @@ between the groups does not tell you its cause: the issues of the two groups are
 
 With `--json`, each group also has `spread`: the standard deviation of each mean figure a card.
 
-The Board shows the latest drift watch of a project on the Versions page of the [Benchmarks tab](board.md#benchmarks-tab),
+The Board shows the latest drift watch of a project on the Versions & Drift page of the [Benchmarks tab](board.md#benchmarks-tab),
 under **Drift watch**. Each figure there shows one of these:
 
 - **Moved, better** or **Moved, worse**: the two means are more than two standard errors apart.

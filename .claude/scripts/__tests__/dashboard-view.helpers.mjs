@@ -552,6 +552,7 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
     w.eval(run);
   }
   w.DASH_PANELS = list.slice();
+  w.DASH_BENCH_PAGES = PAGE_LISTS.DASH_BENCH_PAGES;  // panels/index.js's list of the Benchmarks pages
   for (const id of list) if (fs.existsSync(path.join(VIEW, 'panels', `${id}.js`))) w.eval(read(`panels/${id}.js`));
   if (extra) w.eval(extra);
   w.DASH_APP.start();
@@ -900,7 +901,7 @@ export const SAYS = {
   tests: { title: 'Tests', count: '', data: ['Timed files', 'conveyor/tests/merge.test.sh', 'Slower than usual', 'Test limits', 'Files slow on purpose'],
     empty: 'No tests to show', failed: 'The Board could not read the tests' },
   // With no run going the tab opens on the Scoreboard (#1177), which reads the runs when it is shown.
-  bench: { title: 'Benchmarks', count: '', data: ['Scoreboard', 'Plan a run', 'This page answers: Which way of building a change resolves the most real issues', 'Reading the runs…'],
+  bench: { title: 'Benchmarks', count: '', data: ['Scoreboard', 'Plan a Run','This page answers: Which way of building a change resolves the most real issues', 'Reading the runs…'],
     empty: 'No benchmarks to show', failed: 'The Board could not read the benchmarks' },
   landed: { title: 'Landed today', count: '2', data: ['Landed one', '2 reviews', 'started 10:30 AM', '30 min overall', 'landed 11:00 AM', '$2.50', 'Landed and pushed', 'follow-ups #31', 'Before deploy: Run migration 0004. Without it: the new column is missing. At db/0004.sql:1', 'Fixed before', 'Already fixed', '2 cards, $3.00 at list prices'], empty: 'No card landed today', failed: 'The Board could not read the landed cards' },
   release: { title: 'Release', count: '', data: ['sample', 'Newest release v1.2.0', '2 changes since', 'Notes missing', '1.3.0.md in the state folder: missing: Draft notes writes it',

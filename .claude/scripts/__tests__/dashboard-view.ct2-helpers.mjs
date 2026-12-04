@@ -10,7 +10,8 @@ export const RULES = read('parts/ct-shell-rules.js');
 const OVERLAYS = read('parts/ct-overlays.js');
 const SHELL = read('parts/ct-shell.js');
 // window.CT_SHELL, for the destinations' list, views and palette.
-export const CT = (() => { const win = {}; new Function('window', RULES)(win); return win.CT_SHELL; })();
+// panels/index.js first, as the page loads it: the Benchmarks views are its list.
+export const CT = (() => { const win = {}; new Function('window', read('panels/index.js'))(win); new Function('window', RULES)(win); return win.CT_SHELL; })();
 const BODY = /<body>([\s\S]*)<\/body>/.exec(V2)[1].replace(/<script\b[\s\S]*?<\/script>/g, '');
 const PAGE = `HTMLCanvasElement.prototype.getContext = () => null;
 document.documentElement.className = 'ct'; document.body.innerHTML = ${JSON.stringify(BODY)};

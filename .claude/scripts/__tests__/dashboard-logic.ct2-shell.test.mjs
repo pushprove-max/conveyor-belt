@@ -9,7 +9,9 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 
 const SRC = fs.readFileSync(new URL('../../dashboard/parts/ct-shell-rules.js', import.meta.url), 'utf8');
-const CT = (() => { const win = {}; new Function('window', SRC)(win); return win.CT_SHELL; })();
+// panels/index.js first, as the page loads it: the Benchmarks views are its list (DASH_BENCH_PAGES).
+const LISTS = fs.readFileSync(new URL('../../dashboard/panels/index.js', import.meta.url), 'utf8');
+const CT = (() => { const win = {}; new Function('window', LISTS)(win); new Function('window', SRC)(win); return win.CT_SHELL; })();
 const TABS = { live: 'overview', queue: 'overview', belt3d: 'belt3d', tests: 'tests', selfheals: 'selfheals', benchmarks: 'bench', telemetry: 'overview', rules: 'rules' };
 // The Overview tab's panels on v2.html, in their order: the machine's projects panel is among them there.
 const OVERVIEW = ['machine', 'board-loop', 'board', 'board-push', 'rules-issues', 'rules-produce', 'needs', 'belt', 'landed', 'release', 'declined', 'health', 'lanes', 'cost', 'metrics'];
@@ -47,7 +49,9 @@ test('routes: old addresses and odd views open the view that shows what they nam
   assert.deepEqual(r('rules', null), { dest: 'rules', sub: null }, 'Rules with no view: its own part picks it');
   assert.deepEqual(r('rules', 'board'), { dest: 'rules', sub: null }, 'another destination\'s view on Rules');
   assert.deepEqual(r('rules', 'prices'), { dest: 'rules', sub: 'prices' });
-  assert.deepEqual(r('bench', null), { dest: 'benchmarks', sub: 'score' }, 'tab=bench');
+  // #2786: with sub score the shell wrote ?view=score, so the panel never opened on the Live Run of a run going.
+  assert.deepEqual(r('bench', null), { dest: 'benchmarks', sub: null }, 'tab=bench with no view: panels/bench.js picks it');
+  assert.deepEqual(r('bench', 'compare'), { dest: 'benchmarks', sub: 'compare' }, 'tab=bench&view=compare');
   assert.deepEqual(r('nonsense', 'board'), { dest: 'live', sub: 'active' }, 'a tab app.js does not have');
 });
 

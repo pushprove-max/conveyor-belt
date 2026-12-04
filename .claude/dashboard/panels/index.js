@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // The one list of panels, in their default order. Adding a panel is one file here, panels/<id>.js, and one entry.
 window.DASH_PANELS = ['machine', 'board','rules', 'needs', 'belt', 'belt3d', 'tests', 'bench', 'landed', 'release', 'declined', 'health', 'lanes', 'cost', 'metrics'];
+// The one list of the Benchmarks tab's pages ([key, label], its ?view=), in their order: panels/bench.js's own row of
+// pages and, on v2.html, the Benchmarks views of the view ribbon (parts/ct-shell-rules.js).
+window.DASH_BENCH_PAGES = [['score', 'Scoreboard'], ['versions', 'Versions & Drift'], ['compare', 'Compare'], ['run', 'Live Run'], ['task', 'Task'], ['map', 'Task Map'], ['plan', 'Plan a Run']];
 // The files split from the panel files (parts/), loaded after app.js's own parts (app.js, DASH_APP.parts) and before
 // the panels: each panel file's, in the order that file asks for them.
 window.DASH_PARTS = ['parts/belt-rules.js', 'parts/board-rows.js', 'parts/board-filters.js', 'parts/board-drawers.js', 'parts/board-push.js', 'parts/board-seats.js', 'parts/board-cards.js', 'parts/board-followups.js', 'parts/belt-reviews.js', 'parts/belt-inspect.js',

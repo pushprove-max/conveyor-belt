@@ -73,9 +73,9 @@
     if (!p || !app.last || (app.tabOf('health') === app.tab && !p.body.hidden)) return;
     app.draw(p, app.last.panels[app.partOf('health')], true);
   }
-  // A view of Rules picked while Rules is in view (was: the tab before): parts/rules-studio.js reads the view from the
-  // address at its draw, and app.js draws no panel for a tab that stays.
-  function viewChanged(was) { if (was === 'rules' && app.tab === 'rules') app.redrawAll(); }
+  // A view of Rules or Benchmarks picked while it is in view (was: the tab before): parts/rules-studio.js and
+  // panels/bench.js read the view from the address at their draw, and app.js draws no panel for a tab that stays.
+  function viewChanged(was) { if ((was === 'rules' || was === 'bench') && app.tab === was) app.redrawAll(); }
   function go(dest, sub, push = true) {
     const d = destOf(dest), was = app.tab;
     if (!d) return;
