@@ -13,7 +13,7 @@ filed in the plugin's own repository is refused. In a host project:
   .conveyor/ (the plugin repository's own pack) left out, written as a whole repository-relative path (PATH), as
   conveyor/lib/push.sh and shim.sh are, with or without :<line> after it; a name with no slash counts only with a dot
   in it, so a plain word such as LICENSE is not read as one. A path the host checkout has too is the host's own file;
-  a checkout on the host file's build host, not on this machine, is read there over ssh (_has).
+  the checkout is read where the record is: on the host file's ssh target when it names one, else here (_has).
 - judge (the Foreman's filings alone, after path_check passes): one call of the Judge seat's model, where the record
   is (`conveyor.sh plugin-issue --judge`, JUDGE_LIMIT seconds), answers `conveyor: <reason>` (about Conveyor itself:
   its engine, Foreman, hooks, Board or lane commands) or `project: <reason>` (the host's own code, pack or scripts).
@@ -70,19 +70,19 @@ def engine_files(root=None):
 
 
 def _has(host, paths):
-    """The paths of the list paths that the checkout host has: read here when it is a folder on this machine, else on
-    the host file's ssh target, where the record's belt runs (as common.host_slug reads its remote). Raises Unlisted
-    when that host is not named or does not answer within 10 s."""
-    if os.path.isdir(host):
-        return {p for p in paths if os.path.lexists(os.path.join(host, p))}
+    """The paths of the list paths that the checkout host has, read where the record is (common.askrun): on the host
+    file's ssh target when it names one, even when a folder of that path is on this machine too, else here. Raises
+    Unlisted when the checkout is not there, or the ssh target does not answer within 10 s."""
     if not paths:
         return set()
     t = common.host_ssh()
     if not t:
-        raise Unlisted(f"the checkout {host} is not on this machine, and the host file names no ssh target to read it on")
+        if not os.path.isdir(host):
+            raise Unlisted(f"the checkout {host} is not on this machine, and the host file names no ssh target to read it on")
+        return {p for p in paths if os.path.lexists(os.path.join(host, p))}
     c = (f"cd {shlex.quote(host)} || exit 1; for p in {' '.join(shlex.quote(p) for p in paths)}; do "
          'if [ -e "$p" ] || [ -L "$p" ]; then printf "%s\\n" "$p"; fi; done')
-    rc, out = common._limited(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", t, c], 10)
+    rc, out = common.askrun(c, 10)
     if rc != 0:
         raise Unlisted(f"the checkout {host} on {t} could not be read (ssh ended {rc})")
     return set(out.split("\n"))
@@ -108,13 +108,13 @@ def _slug(repo):
 
 def is_plugin(repo, host, root=None):
     """Whether the issue files in the plugin's own repository: repo (a gh --repo value; "" or - for the one of the host
-    checkout's remote, read on the host file's build host when the checkout is not on this machine) is the one the
-    plugin.json of the engine install root (this one's by default) names."""
+    checkout's remote, read on the host file's ssh target when it names one, else here) is the one the plugin.json of
+    the engine install root (this one's by default) names."""
     want = common.plugin_repo(root)
     if repo not in ("", "-"):
         got = _slug(repo)
     else:
-        got = (common.repo_slug(host) if os.path.isdir(host) else common.host_slug(host)) or ""
+        got = (common.host_slug(host) if common.host_ssh() else common.repo_slug(host)) or ""
     return bool(want) and got == want
 
 

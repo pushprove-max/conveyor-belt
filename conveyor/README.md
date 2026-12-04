@@ -915,7 +915,8 @@ Linux, no outbound connection on macOS), so curl and gh cannot reach GitHub from
 filing command, `lanes/research-file <title> < <body>`, whose filer the shell runs outside the sandbox. An issue filed
 that way starts held, as the Foreman's do, and is built only once the owner releases it. In a project that is not the
 plugin's own repository, an issue about Conveyor itself is refused there as the Foreman's are
-([Foreman](../docs/foreman.md)). The lane sends a message to
+([Foreman](../docs/foreman.md)). When that check does not run, the filing command prints a note below the issue's
+link. The lane sends a message to
 the project's Foreman with `lanes/research-file --tell <message>`, through the same filer ([Lanes](../docs/lanes.md)).
 
 At each session start (not after a compaction), the lane's start hook, which runs outside the sandbox, moves the lane

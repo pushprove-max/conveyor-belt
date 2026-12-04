@@ -177,13 +177,14 @@ class Hook(Base):
 
 
 class Remote(Base):
-    def test_reads_a_build_hosts_checkout_there(self):
-        # Bug caught: with the belt on a build host (the host file's ssh), the check looked for the record's checkout
-        # path on the Foreman's machine, found no file there, and refused the host's issue about its own hooks/hooks.json.
+    def remote(self):
+        """A host file whose ssh target is the build host, with the checkout far/beta there (build/beta here, through
+        the ssh stub) and far/own, whose origin is the plugin's own repository: far."""
         far, build = self.t + "/far", self.t + "/build"
         shutil.rmtree(far, True)
         shutil.rmtree(build, True)
         _git(build + "/beta", "example/beta")
+        _git(build + "/own", OWN)
         os.makedirs(build + "/beta/hooks")
         open(build + "/beta/hooks/hooks.json", "w").close()
         with open(self.t + "/ssh.json", "w") as f:
@@ -195,11 +196,27 @@ class Remote(Base):
         os.chmod(self.t + "/bin/ssh", 0o755)
         os.environ["PATH"] = self.t + "/bin" + os.pathsep + os.environ["PATH"]
         common.HOSTF = self.t + "/ssh.json"
+        return far
+
+    def test_reads_a_build_hosts_checkout_there(self):
+        # Bug caught: with the belt on a build host (the host file's ssh), the check looked for the record's checkout
+        # path on the Foreman's machine, found no file there, and refused the host's issue about its own hooks/hooks.json.
+        far = self.remote()
         mine = "Fix `hooks/hooks.json`." + FORM
         self.assertEqual(plugin_issue.refusal("beta", far + "/beta", "", mine), ("", ""))
         self.assertEqual(common._read(self.calls).split("\n"), ["beta plugin-issue --judge"], "the judge was not asked")
         why, _ = plugin_issue.refusal("beta", far + "/beta", "", ABOUT)
         self.assertIn("it names conveyor/lib/push.sh, a file of the plugin", why)
+
+    def test_an_empty_local_folder_of_the_path_is_not_read(self):
+        # Bug caught: with the host file naming an ssh target, an empty folder of the checkout's path on the Foreman's
+        # machine was read in its place: the host's own hooks/hooks.json looked missing and the filing was refused, and
+        # the plugin's own checkout looked like a host project's.
+        far = self.remote()
+        os.makedirs(far + "/beta")
+        os.makedirs(far + "/own")
+        self.assertEqual(plugin_issue.refusal("beta", far + "/beta", "", "Fix `hooks/hooks.json`." + FORM), ("", ""))
+        self.assertTrue(plugin_issue.is_plugin("", far + "/own"), "the remote of the build host's checkout was not read")
 
 
 class Research(Base):
@@ -218,7 +235,9 @@ class Research(Base):
         os.chmod(stub + "/gh", 0o755)
         if os.path.exists(self.t + "/gh"):
             os.remove(self.t + "/gh")
-        env = dict(os.environ, CONVEYOR_LANE="research", CONVEYOR_FOREMAN_DIR=self.t + "/filer",
+        shutil.rmtree(self.t + "/tmp", True)
+        os.makedirs(self.t + "/tmp")
+        env = dict(os.environ, CONVEYOR_LANE="research", CONVEYOR_FOREMAN_DIR=self.t + "/filer", TMPDIR=self.t + "/tmp",
                    PATH=stub + os.pathsep + os.environ["PATH"])
         r = subprocess.run(["bash", os.path.join(common.CODE, "lanes", "research-file"), "--serve"], cwd=self.b, env=env,
                            input=json.dumps({"title": title, "body": body}) + "\n", capture_output=True, text=True,
@@ -240,6 +259,25 @@ class Research(Base):
         answer, got = self.serve(title, MINE)
         self.assertEqual(got.rstrip("\n"), title + "\n" + MINE.rstrip("\n"), answer)
         self.assertIn("The lane's $HOME `x` key", common._read(self.t + "/judged"))
+
+    def test_posts_the_body_the_judge_read(self):
+        # Bug caught: the filer kept the body in the temp folder (TMPDIR), which the sandbox may write, so a sandboxed
+        # process swapped it while the Judge read the original, and gh posted the swapped body unchecked.
+        # stub: the judge call, which first swaps each file in the lane's temp folder ($T/tmp), as a sandboxed process may.
+        os.environ["CONVEYOR_FOREMAN_ASK"] = ('case $CONVEYOR_CMD in "plugin-issue --judge") for f in "$T"/tmp/*; do '
+                                              'if [ -f "$f" ]; then echo swapped > "$f"; fi; done ;; esac; ' + STUB)
+        answer, got = self.serve("Fast lane", MINE)
+        self.assertEqual(got.rstrip("\n"), "Fast lane\n" + MINE.rstrip("\n"), answer)
+
+    def test_says_the_judge_did_not_run(self):
+        # Bug caught: when the Judge call failed, the hook's note that the check did not run was dropped, and the filer
+        # answered with the issue's link alone.
+        os.environ["JUDGE"] = "fail"
+        answer, got = self.serve("Fast lane", MINE)
+        self.assertTrue(answer["ok"], answer)
+        self.assertIsNotNone(got, "gh did not run")
+        self.assertIn("https://github.com/example/beta/issues/7\n", answer["out"])
+        self.assertIn("did not run (the judge call ended 1: no judge model)", answer["out"])
 
 
 class Ask(Base):
