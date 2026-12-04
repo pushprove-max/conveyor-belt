@@ -22,8 +22,13 @@ CAT_NUMBER = re.compile(r"-[AbeEnstTuv]*[bn][AbeEnstTuv]*|--number(?:-nonblank)?
 # (coreutils quotes a name with a space), after `can't read ` (sed), in `cannot open '<name>' for reading` (head, tail).
 SAID = {"": re.compile(r"(.+)"), "'": re.compile(r"'([^']+)'"), "sed": re.compile(r"can't read (.+)"),
         "head": re.compile(r"cannot open '([^']+)' for reading"), "tail": re.compile(r"cannot open '([^']+)' for reading")}
-# LOCALE: a setting before a command that keeps its error lines in English, the C or POSIX locale (`LC_ALL=C grep`).
-LOCALE = re.compile(r"(?:LANG|LC_[A-Z]+)=(?:C|POSIX|C\.UTF-8|C\.utf8)")
+# LOCALE: a setting before a command that keeps its error lines in English whatever the shell set before it: LC_ALL
+# (it overrides LANG and each other LC_ variable) to C or POSIX (GNU gettext skips LANGUAGE only in the C locale, so
+# C.UTF-8 may still translate). LANG, LC_MESSAGES or LC_TIME do not: an exported LC_ALL or LANGUAGE overrides them.
+LOCALE = re.compile(r"LC_ALL=(?:C|POSIX)")
+# LOCALE_NAME: a word that names a variable which sets the language of error lines; an earlier command of the call
+# with one (`export LC_ALL=de_DE.UTF-8`) may make a later search write its errors in another language.
+LOCALE_NAME = re.compile(r"\b(?:LANG|LANGUAGE|LC_[A-Z]+)\b")
 # OUT_FAIL: a reason, anywhere in an error line, that a search could not write its output (`grep: write error: No
 # space left on device` for `>/dev/full`): it wrote, so it was past its pattern and options (stopped). A pattern
 # that only quotes one makes the gate refuse more, never less.
@@ -100,14 +105,17 @@ def named(ps, lines, words):
     return {p for p in ps if any((said(ln) & words) == {p} for ln in lines)}
 
 
-def searched_bare(words, head):
+def searched_bare(words, head, before=()):
     """Whether the command of words words runs the search word head by its bare name, first in it after a `{` and any
     LOCALE settings, so its errors start with `head:` in English: a path (`/usr/bin/grep`), another command before it
-    (`env grep`) or any other setting (a language that translates its errors) may write them in another shape."""
+    (`env grep`) or any other setting (a language that translates its errors) may write them in another shape. With no
+    LOCALE setting, no word of the commands before (the words of each command of the call before it) may name a
+    LOCALE_NAME variable, as one may have set the language its errors are written in."""
     w = words[1:] if words[:1] == ["{"] else words
+    pinned = False
     while w and LOCALE.fullmatch(w[0]):
-        w = w[1:]
-    return w[:1] == [head]
+        w, pinned = w[1:], True
+    return w[:1] == [head] and (pinned or not any(LOCALE_NAME.search(a) for c in before for a in c))
 
 
 def _numbered(words):

@@ -335,6 +335,22 @@ class MockupLeft(unittest.TestCase):
                          # Bug this would catch: any assignment before a grep passed as one that keeps its errors in
                          # English, so a translated error on another file read as a stop before big.html.
                          ("LANG=de_DE.UTF-8 grep -n x big.html missing.txt",
+                          "Exit code 2\ngrep: missing.txt: Datei oder Verzeichnis nicht gefunden"),
+                         # Bugs caught by the next four: a C setting that does not fix the language of error lines
+                         # passed as one that does: LC_TIME sets no messages, an exported LC_ALL overrides LANG and
+                         # LC_MESSAGES, and an exported LANGUAGE overrides C.UTF-8 (GNU gettext skips it only in C), so
+                         # the translated error on missing.txt read as a stop before big.html.
+                         ("LC_TIME=C grep -F needle big.html missing.txt",
+                          "Exit code 2\ngrep: missing.txt: Datei oder Verzeichnis nicht gefunden"),
+                         ("LANG=C grep -F needle big.html missing.txt",
+                          "Exit code 2\ngrep: missing.txt: Datei oder Verzeichnis nicht gefunden"),
+                         ("LC_MESSAGES=C grep -F needle big.html missing.txt",
+                          "Exit code 2\ngrep: missing.txt: Datei oder Verzeichnis nicht gefunden"),
+                         ("LC_ALL=C.UTF-8 grep -F needle big.html missing.txt",
+                          "Exit code 2\ngrep: missing.txt: Datei oder Verzeichnis nicht gefunden"),
+                         # Bug this would catch: a bare grep after a command of the same call that sets the language
+                         # (export) was still taken to write its errors in English.
+                         ("export LC_ALL=de_DE.UTF-8; grep -F needle big.html missing.txt",
                           "Exit code 2\ngrep: missing.txt: Datei oder Verzeichnis nicht gefunden")):
             self.transcript(("Bash", {"command": cmd}, (True, out)))
             self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
@@ -382,6 +398,10 @@ class MockupLeft(unittest.TestCase):
                          # Bug this would catch: a search after a C locale setting (its errors still start `grep:`)
                          # was not judged, so its stop before big.html did not count.
                          ("LC_ALL=C grep -f missing.txt big.html",
+                          "Exit code 2\ngrep: missing.txt: No such file or directory"),
+                         # Bug this would catch: an earlier language setting in the call refused a search whose own
+                         # LC_ALL=C overrides it, so its stop before big.html did not count.
+                         ("export LANG=de_DE.UTF-8; LC_ALL=C grep -f missing.txt big.html",
                           "Exit code 2\ngrep: missing.txt: No such file or directory")):
             self.transcript(("Bash", {"command": cmd}, (True, out)))
             self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)

@@ -673,7 +673,7 @@ def _unread(name, ps, text, cmd):
         i -= 1
     parts = [_reads(w) for w in cmds]
     last, gone = parts[i] if parts and not muted else None, set()
-    if last and filing_result.searched_bare(cmds[i], last[0]) and last[0] in SEARCH_KIN \
+    if last and filing_result.searched_bare(cmds[i], last[0], cmds[:i]) and last[0] in SEARCH_KIN \
             and not filing_result.silenced(last[0], cmds[i]) \
             and filing_result.stopped([ln for ln in lines if ln.startswith(SEARCH_KIN[last[0]])], last[2], last[3]):
         gone = set(last[2])
