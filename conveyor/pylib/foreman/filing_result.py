@@ -185,7 +185,12 @@ def stopped(own, ops, pats):
     (a rule file of --exclude-from) shows it went on, or is not known, so it counts as no stop. So does any line with
     an OUT_FAIL reason: the search failed to write what it found, so it read an operand; and any other line (a
     translated error on an operand, `grep: missing.txt: Datei oder Verzeichnis nicht gefunden`, from a language the
-    shell set before the call), as it is not known to be a stop."""
+    shell set before the call), as it is not known to be a stop. No search with an operand that may name a path with a
+    line break (one in the word, or any shell expansion, which can stand for any text) stops: an error on such an
+    operand is split in two lines, and its first (`grep: Unmatched [` of `$'Unmatched [\\nmissing.txt'`) may read as
+    any line above, with the reason on a line of no search."""
+    if any("\n" in o or plan.EXPANDS.search(o) for o in ops):
+        return False
     for ln in own:
         if OUT_FAIL.search(ln):
             return False

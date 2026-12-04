@@ -387,7 +387,17 @@ class MockupLeft(unittest.TestCase):
                          ("rg -n needle big.html 'error parsing flag --x: y'",
                           "Exit code 2\nrg: error parsing flag --x: y: Invalid argument (os error 22)"),
                          ("rg -n needle big.html 'unrecognized flag -x'",
-                          "Exit code 2\nrg: unrecognized flag -x: Invalid argument (os error 22)")):
+                          "Exit code 2\nrg: unrecognized flag -x: Invalid argument (os error 22)"),
+                         # Bugs caught by the next three: an operand whose name holds a line break split a translated
+                         # error on it in two, and its first line (`grep: Unmatched [`, or an English FILE_FAIL on a
+                         # pattern file) read as a stop before big.html: a name decoded by Bash or quoted.
+                         ("grep -F needle big.html $'Unmatched [\\nmissing.txt'",
+                          "Exit code 2\ngrep: Unmatched [\nmissing.txt: Datei oder Verzeichnis nicht gefunden"),
+                         ("grep -F needle big.html 'Unmatched [\nmissing.txt'",
+                          "Exit code 2\ngrep: Unmatched [\nmissing.txt: Datei oder Verzeichnis nicht gefunden"),
+                         ("grep -F -f pats.txt big.html 'pats.txt: No such file or directory\nx'",
+                          ("Exit code 2\ngrep: pats.txt: No such file or directory\nx: Datei oder Verzeichnis nicht "
+                           "gefunden"))):
             self.transcript(("Bash", {"command": cmd}, (True, out)))
             self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
 
