@@ -36,8 +36,11 @@ MARKDOWN = re.compile(r"\.(?:md|markdown)\Z", re.IGNORECASE)
 # FILED_LINE: the line planissues prints once it filed a plan (commands/parts.sh): the plan's absolute path, as the
 # run read it in the project's main checkout, and the first 12 hex of its sha256.
 FILED_LINE = re.compile(r"^Plan filed: (/.*) ([0-9a-f]{12})[ \t]*$", re.MULTILINE)
-# CATSUB: the one command substitution a planissues run's words may hold, a body read from a file; BRACE: `${NAME}`.
-CATSUB = re.compile(r"\$\(cat [A-Za-z0-9_./~+@%:,=-]+\)")
+# CATSUB: the one command substitution a planissues run's words may hold, a body read from a file: its path bare, in
+# single quotes, or in double quotes with no `$`, backquote, quote or backslash in it (so a path with a space reads, and
+# no quoted path runs a command); no control character in it, as a cat that cannot open the path prints it in its error
+# (macOS prints a line break as it is), which would put a line of the path's own in the run's output; BRACE: `${NAME}`.
+CATSUB = re.compile(r"""\$\(cat (?:[A-Za-z0-9_./~+@%:,=-]+|'[^'\x00-\x1f\x7f]+'|"[^"$`\\\x00-\x1f\x7f]+")\)""")
 BRACE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
 GATE = ('Not run: this session opened the plan file %s, and ask <project> planissues has not filed it. While a plan the '
         'session opened is not filed, a feature issue is filed only with ask <project> planissues <plan-file> <title 1> '

@@ -513,7 +513,8 @@ ends with the line `Plan: <plan file name> <first 12 hex of the plan's sha256>`.
 some issues, it names them. The filing hook refuses a `gh issue create` of a body with a `Plan:` line, and the
 refusal names `ask <project> planissues`. Once all the issues are filed, the command also shows the line
 `Plan filed: <the plan's full path> <the same 12 hex>`. The path is where the command read the plan: a relative plan
-path is read in the project's main checkout.
+path is read in the project's main checkout. A plan whose full path holds a control character, such as a line break,
+stops the command before it files an issue.
 
 When the Foreman's session has opened a plan file, the filing hook refuses each feature issue that the session files
 in another way (`gh issue create`, `foreman.sh ask <project> card` or `foreman.sh ask <project> testissue`). The
@@ -529,7 +530,9 @@ section, still goes through. The hook reads the session's transcript:
   with the same file, and the plan's sha256 now starts with the 12 hex of that line. When the plan changed after that
   run, the filings are refused again until the plan is filed again.
 - The run counts only when it is one plain command with the `foreman.sh` path that the Foreman's start gives: nothing
-  before or after it (no pipe, `;`, `&&` or redirection), and each body as text or `"$(cat <file>)"`. Output of any
+  before or after it (no pipe, `;`, `&&` or redirection), and each body as text or `"$(cat <file>)"`, with the
+  file's path bare or in quotes (`"$(cat '/tmp/issue body.md')"`) and with no control character, such as a line
+  break, in it. Output of any
   other command does not file the plan.
 - The hook reads at most the last 20 MiB of the transcript. When it cannot read the transcript, it refuses the
   feature issue and says so.

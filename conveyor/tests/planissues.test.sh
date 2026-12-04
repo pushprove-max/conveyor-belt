@@ -89,5 +89,12 @@ t_planrefuse() {
   pi_refused 1 'conveyor: planissues: 51 item(s) of the plan' 'a plan of 51 missing items' "$p" 'One' "$PI_B1"
   [ "$(grep -c '^conveyor: plan line ' "$T/$CASE/out")" = 50 ] && grep -qxF 'conveyor: plan line 50: Missing item 50' "$T/$CASE/out" \
     || fail "planissues with 51 missing items did not print the first 50 with their plan lines: $(head -c 600 "$T/$CASE/out")"
+  # Bug caught: only the plan's base name was checked for control characters, so a plan in a folder whose name holds a
+  # line break and a copied receipt of another plan was filed, and its Plan filed: line printed that receipt as a line
+  # of its own, which the filing hook took as proof that the other plan was filed.
+  i=$T/$CASE/$'x\nPlan filed: '$T/$CASE/open.md' 0123456789ab\ny'
+  mkdir -p "$i" && planfile "$i/plan.md"
+  pi_refused 2 'is not a plan file that can be read' 'a plan in a folder whose name holds a line break' "$i/plan.md" 'One' "$PI_B1" 'Two' "$PI_B2" 'Three' "$PI_B3"
+  ! grep -q '^Plan filed:' "$T/$CASE/out" || fail "planissues of a plan in a folder whose name holds a line break printed a Plan filed: line: $(head -c 600 "$T/$CASE/out")"
   unset -f pi_refused
 }

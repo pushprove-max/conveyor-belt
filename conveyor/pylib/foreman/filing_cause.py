@@ -458,6 +458,15 @@ def card_words(cmd):
     return rest[-1]
 
 
+def _is_card(cmd):
+    """Whether card_words reads the command cmd."""
+    try:
+        card_words(cmd)
+    except Refused:
+        return False
+    return True
+
+
 def _card_read(hi, cmd):
     """The Filing of an `ask <project> card` command, for the plan gate alone."""
     f = Filing()
@@ -513,6 +522,10 @@ def filing_read(raw):
         return None
     hi, cmd = got
     bare = re.sub("[\"']", "", cmd)
+    # A command that reads word for word as a card (card_words) runs that one ask and nothing else, so it is a card
+    # whatever its quoted body says: a body that quotes `ask <project> testissue` or `gh issue create` files no issue.
+    if FILING_CARD.search(bare) and _is_card(cmd):
+        return _card_read(hi, cmd)
     if not FILING_TI.search(bare) and not files(raw):
         return _card_read(hi, cmd) if FILING_CARD.search(bare) else None
     f = Filing()

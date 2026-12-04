@@ -115,15 +115,18 @@ match($0, /^[ \t]*([-*]|[0-9]+\.) /) {
 # command, run in the project's main checkout, read the plan (pylib/foreman/filing_plan.py). A `## Not filed` bullet that names
 # no item refuses the command. With an item in no body it files nothing,
 # prints the first 50 of them with their plan line numbers and the count, and returns 1. A plan over 1 MiB, one that
-# cannot be read, one the fence reader refuses or one with no item, and over 40 issues, return 2, nothing filed.
+# cannot be read or whose real path holds a control character, one the fence reader refuses or one with no item, and
+# over 40 issues, return 2, nothing filed.
 planissues() { # <plan file> <title> <body> [<title> <body>]...
-  local f=$1 use='conveyor.sh planissues <plan-file> <title 1> <body 1> [<title 2> <body 2>]...' plan m bodies='' i j b s nm
+  local f=$1 use='conveyor.sh planissues <plan-file> <title 1> <body 1> [<title 2> <body 2>]...' plan m bodies='' i j b s nm rp
   local kind ln t miss=0 shown=0 nf=() items=() lines=()
   local -A have=() named=()
   shift
   [ $# -ge 2 ] && [ $# -le 80 ] && [ $(($# % 2)) = 0 ] || { echo "usage: $use (at most 40 issues)" >&2; return 2; }
-  nm=${f##*/}
-  [ -f "$f" ] && [ -r "$f" ] && [[ $nm != *[[:cntrl:]]* ]] || { echo "conveyor: planissues: $f is not a plan file that can be read; nothing filed" >&2; return 2; }
+  nm=${f##*/} rp=$(p_realpath "$f")
+  # A control character anywhere in the plan's real path (a folder name with a line break) is refused: the Plan filed:
+  # line prints that path, and a line break in it would print a second line that the filing hook reads as a receipt.
+  [ -f "$f" ] && [ -r "$f" ] && [[ $rp != *[[:cntrl:]]* ]] || { echo "conveyor: planissues: ${f//[[:cntrl:]]/?} is not a plan file that can be read; nothing filed" >&2; return 2; }
   s=$(wc -c < "$f") && [ "$s" -le 1048576 ] || { echo "conveyor: planissues: $f is over 1 MiB (1048576 bytes); nothing filed" >&2; return 2; }
   plan=$(<"$f") || return 2
   m=$(unfenced 0 "" "$plan" 1) || { m=$(unfenced 0 "" "$plan"); echo "conveyor: planissues: the fence reader cannot read the plan $f ($m); nothing filed" >&2; return 2; }
@@ -145,7 +148,7 @@ planissues() { # <plan file> <title> <body> [<title> <body>]...
   [ $miss = 0 ] || { echo "conveyor: planissues: $miss item(s) of the plan $f are in no body and not in its \"## Not filed\" section; nothing filed. Put each in the body of its issue, or ask the owner to put it in \"## Not filed\"" >&2; return 1; }
   m="Plan: $nm $(p_sha256 < "$f" | cut -c1-12)"
   heldissues "$use" - "$m" "$@" || return
-  echo "Plan filed: $(p_realpath "$f") ${m##* }"
+  echo "Plan filed: $rp ${m##* }"
   for t in "${nf[@]}"; do echo "conveyor: not filed, as the plan's \"## Not filed\" section says (tell the owner): $t"; done
 }
 [ "$1" != planissues ] || { shift; names || exit 1; planissues "$@"; exit; }

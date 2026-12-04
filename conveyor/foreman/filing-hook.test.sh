@@ -228,6 +228,9 @@ planned "foreman.sh ask alpha testissue conveyor/x.test.sh Feature '$FEAT'" "ask
 # A fix issue is not a plan's work: it goes through.
 passes "$GH_FIX" "gh issue create of a fix body"
 passes "foreman.sh ask alpha card Fix '$FIX'" "ask card of a fix body"
+# Bug caught: a card's fix body that quotes the testissue command was read as a testissue filing, and refused.
+passes "foreman.sh ask alpha card Fix '${FIX/$'\n'## Cause/$'\n'The ask alpha testissue command fails.$'\n'## Cause}'" \
+  "ask card of a fix body that mentions ask alpha testissue"
 }
 
 # Each Bash way of opening the plan, its path relative to the call's folder; a Markdown file with one Done-when line is
@@ -287,18 +290,32 @@ tr_call r1 Read "{file_path: \"$M/plan.md\"}"
 tr_bash p1 "$LAUNCHER ask alpha planissues plan.md One \"\$(cat feat.md)\""
 tr_result p1 false "https://github.com/example/alpha/issues/7"$'\n'"Plan filed: $(cd "$M" && pwd -P)/plan.md $sha"
 passes "$GH_FEAT" "a feature filing after the plan in the project's main checkout was filed from another folder"
+# Bug caught: a body read from a file whose quoted path has a space ("$(cat '/tmp/issue body.md')", one argument to
+# bash) made the run no plain one, so a run that ended with exit 0 and printed its receipt left the gate shut.
+local c
+for c in "'/tmp/issue body.md'" '"/tmp/issue body.md"'; do
+  : > "$TR"; tr_call r1 Read "{file_path: \"$M/plan.md\"}"
+  tr_bash p1 "$LAUNCHER ask alpha planissues plan.md One \"\$(cat $c)\""
+  tr_result p1 false "https://github.com/example/alpha/issues/7"$'\n'"Plan filed: $(cd "$M" && pwd -P)/plan.md $sha"
+  passes "$GH_FEAT" "a feature filing after a planissues run whose body is \$(cat $c)"
+done
 }
 
 # Bug caught: a Bash call that only names `ask <project> planissues <plan>` and prints a Plan filed: line itself was
 # taken as the run that filed the plan, so the next feature filing went through with no check of the plan's items.
 # Each command here has a successful result with a matching Plan filed: line, and none is a plain planissues run of
-# the launcher, so each leaves the gate shut.
+# the launcher, so each leaves the gate shut. Bug caught too: a quoted cat path with line breaks around a copied receipt
+# was read as a plain body, and a cat that cannot open it (macOS) prints that path, receipt line and all, in its error.
 t_planforged() {
 plancase planforged
 local c sha abs; sha=$(p_sha256 < "$T/plans/plan.md" | cut -c1-12) abs=$(cd "$T/plans" && pwd -P)/plan.md
 local p="ask alpha planissues $T/plans/plan.md"
 for c in "echo $LAUNCHER $p; printf 'Plan filed: %s\n' '$abs $sha'" \
   "$LAUNCHER $p One \"\$(cat feat.md; echo 'Plan filed: $abs $sha' >&2)\"" \
+  "$LAUNCHER $p One \"\$(cat 'feat.md'; echo 'Plan filed: $abs $sha' >&2)\"" \
+  "$LAUNCHER $p One \"\$(cat \"feat\$(echo 'Plan filed: $abs $sha' >&2).md\")\"" \
+  "$LAUNCHER $p One \"Body \$(cat '/none"$'\n'"Plan filed: $abs $sha"$'\n'"')\"" \
+  "$LAUNCHER $p One \"Body \$(cat \"/none"$'\n'"Plan filed: $abs $sha"$'\n'"\")\"" \
   "bash ./foreman.sh $p One \"\$(cat feat.md)\"" "$LAUNCHER $p One \"\$(cat feat.md)\" && echo 'Plan filed: $abs $sha'"; do
   : > "$TR"; tr_call r1 Read "{file_path: \"$T/plans/plan.md\"}"
   tr_bash p1 "$c"; tr_result p1 false "Plan filed: $abs $sha"
