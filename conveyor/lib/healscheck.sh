@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh heals check [stop]` (docs/commands.md): a check of each open entry of the self-heals list (SELFHEALS; not
+# `conveyor.sh heals check [stop]`, `heals check keep <id>...` and `heals fixed <id>...` (docs/commands.md): a check of each open entry of the self-heals list (SELFHEALS; not
 # the docs list) against main as it is now, in the background, one at a time for each project (HEALSCHECKLOCK, which
 # its runner holds). It reads the open entries (no batch card holds them) and a copy of main at its start: `git archive`
 # of main's head in a temp folder, with no .claude/settings*.json. Step 1: Haiku reads the entries in groups of
@@ -25,12 +25,44 @@ HEALSCHECKJQ='[$e[].id] as $ids | [inputs | gsub("^([[:space:]`*-]|[0-9]+[.)])+"
     | capture("^(?<id>h[0-9A-Za-z-]{1,40})`?:?[[:space:]]+(?<v>OPEN|FIXED|UNSURE)\\b[[:space:]]*:?[[:space:]]*(?<why>.*)$") | select(.id | IN($ids[]))]
   | group_by(.id) | .[] | select(length == 1) | .[0] | {id, v, why: (.why | sub("[[:space:]]+$"; ""))} | select(.why != "")'
 
-healscheck() { # [stop]
+healscheck() { # [stop | keep <id>...]
   case ${1:-}:$# in
     :0) healscheckstart ;;
     stop:1) healscheckstop ;;
-    *) echo "usage: conveyor.sh heals check [stop]" >&2; return 2 ;;
+    keep:*) healscheckkeep "${@:2}" ;;
+    *) echo "usage: conveyor.sh heals check [stop] | heals check keep <id>..." >&2; return 2 ;;
   esac
+}
+# The ids given that are not open entries of the self-heals list marked fixed-unchanged by a check, one line; empty
+# when each is. Fails when the list cannot be read. The caller holds the list's lock.
+healscheckunmarked() { # <id>...
+  { cat "$SELFHEALS" 2>/dev/null || :; } | jq -rn '[inputs | objects | select(.batched == null and .check.verdict == "fixed-unchanged") | .id] as $have
+    | $ARGS.positional - $have | unique | join(" ")' --args "$@"
+}
+# `conveyor.sh heals fixed <id>...` (the Board's "Drop as fixed"): the owner read entries a check marked
+# fixed-unchanged and agrees main fixed them. Each leaves the list for the dropped record as fixed (healsgone(),
+# lib/heals.sh), with its check. When an id is not an open entry so marked, nothing is dropped (exit 2).
+healscheckfixed() { # <id>...
+  [ $# -ge 1 ] && ! printf '%s\n' "$@" | grep -vE '^h[0-9A-Za-z-]{1,40}$' > /dev/null || { echo "usage: conveyor.sh heals fixed <id>..." >&2; return 2; }
+  ( flock 9 || exit 1
+    miss=$(healscheckunmarked "$@") || { echo "conveyor: the self-heals list could not be read; nothing dropped" >&2; exit 1; }
+    [ -z "$miss" ] || { echo "conveyor: the self-heals list has no open entry marked fixed-unchanged $miss; nothing dropped" >&2; exit 2; }
+    ids=$(jq -cn '$ARGS.positional | unique' --args "$@") && healsgone "$ids" fixed || { echo "conveyor: the self-heals list could not be written; nothing dropped" >&2; exit 1; }
+    n=$(jq length <<<"$ids"); echo "conveyor: dropped $n fixed entr$([ "$n" = 1 ] && echo y || echo ies) from the self-heals list" ) 9>>"$SELFHEALS.lock"
+}
+# `conveyor.sh heals check keep <id>...` (the Board's "Keep (clear the mark)"): the owner read entries a check marked
+# fixed-unchanged and keeps them open: each mark becomes verdict kept, the rest of its check as it was. When an id is not
+# an open entry so marked, nothing changes (exit 2).
+healscheckkeep() { # <id>...
+  [ $# -ge 1 ] && ! printf '%s\n' "$@" | grep -vE '^h[0-9A-Za-z-]{1,40}$' > /dev/null || { echo "usage: conveyor.sh heals check keep <id>..." >&2; return 2; }
+  ( flock 9 || exit 1
+    miss=$(healscheckunmarked "$@") || { echo "conveyor: the self-heals list could not be read; nothing kept" >&2; exit 1; }
+    [ -z "$miss" ] || { echo "conveyor: the self-heals list has no open entry marked fixed-unchanged $miss; nothing kept" >&2; exit 2; }
+    ids=$(jq -cn '$ARGS.positional | unique' --args "$@") || exit 1
+    jq -c --argjson ids "$ids" 'if type == "object" and .batched == null and (.id | IN($ids[]))
+      and .check.verdict == "fixed-unchanged" then .check.verdict = "kept" else . end' "$SELFHEALS" > "$SELFHEALS.new" && mv -f "$SELFHEALS.new" "$SELFHEALS" \
+      || { rm -f "$SELFHEALS.new"; echo "conveyor: the self-heals list could not be written; nothing kept" >&2; exit 1; }
+    n=$(jq length <<<"$ids"); echo "conveyor: cleared the fixed-unchanged mark of $n entr$([ "$n" = 1 ] && echo y || echo ies) of the self-heals list" ) 9>>"$SELFHEALS.lock"
 }
 # `heals check`: the copy, the entries and the record, then the runner in the background, holding the lock this takes
 # (it lives on in the runner once this process ends). A second start while one runs is refused (exit 2) with the

@@ -72,17 +72,39 @@ t_healscheck() {
   pagesays_healscheck docs/cards.md 'Haiku alone never drops an entry.' "h-e, which Haiku called fixed and Sonnet open, stayed on the list"
 }
 
-# The same answers, with h-d's file unchanged since it was listed. Bug it catches: a fixed entry whose file did not
-# change was dropped, or stayed with no mark for the owner to read.
+# The same answers, with h-d's file unchanged since it was listed, and Sonnet calling h-e FIXED too, its src/e.txt on
+# main since before h-e was listed. Then the owner's two answers to such a mark: `heals fixed h-d` and `heals check keep
+# h-e`. Bug it catches: a fixed entry whose file did not change was dropped, or stayed with no mark for the owner to
+# read; `heals fixed` dropped an entry the check did not mark fixed-unchanged (h-a, open), left the marked one on the
+# list, or dropped it with no reason fixed or without its check; `heals check keep` left the mark, lost the check's
+# why, or marked an entry again that it had already cleared.
 t_healscheckunchanged() {
+  local h
   hcsetup 2026-06-01T00:00:00Z
+  echo e > "$R/src/e.txt" && git -C "$R" add src/e.txt && GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z git -C "$R" commit -qm 'e' \
+    && printf '%s\n' 'h-d FIXED: src/d.txt:1 counts each line once (Sonnet).' 'h-e FIXED: src/e.txt:1 counts once (Sonnet).' 'h-f OPEN: src/f.txt:1 still adds one (Sonnet).' > "$STUB/sonnet.answers" || fail "main's src/e.txt could not be committed"
+  h=$(git -C "$R" rev-parse HEAD)
   hcrun
-  [ "$(heals 'select(.id == "h-d") | [.check.verdict, .check.file, .check.why, .check.sha == "'"$(git -C "$R" rev-parse HEAD)"'"]' 2>&1)" = '["fixed-unchanged","src/d.txt","src/d.txt:1 counts each line once (Sonnet).",true]' ] \
+  [ "$(heals 'select(.id == "h-d") | [.check.verdict, .check.file, .check.why, .check.sha == "'"$h"'"]' 2>&1)" = '["fixed-unchanged","src/d.txt","src/d.txt:1 counts each line once (Sonnet).",true]' ] \
     && ! grep -q '"h-d"' "$ST/healsdropped.jsonl" 2>/dev/null \
     || fail "h-d, Sonnet's fixed with its file unchanged since it was listed, is not on the list marked fixed-unchanged: $(cat "$ST/selfheals.jsonl")"
-  [ "$(jq -c .counts "$ST/healscheck.json")" = '{"fixedDropped":0,"fixedUnchanged":1,"open":5,"unsure":0}' ] \
-    || fail "the check's counts are not 1 fixed-unchanged and 5 open: $(cat "$ST/healscheck.json")"
+  [ "$(jq -c .counts "$ST/healscheck.json")" = '{"fixedDropped":0,"fixedUnchanged":2,"open":4,"unsure":0}' ] \
+    || fail "the check's counts are not 2 fixed-unchanged and 4 open: $(cat "$ST/healscheck.json")"
   pagesays_healscheck docs/commands.md 'A fixed entry whose file did not change stays on the list, marked `fixed-unchanged`' "h-d stayed marked fixed-unchanged"
+  loop heals fixed h-d h-a > "$T/$CASE/fixed.out" 2>&1; RC=$?
+  [ "$RC" = 2 ] && grep -qF 'no open entry marked fixed-unchanged h-a; nothing dropped' "$T/$CASE/fixed.out" && [ "$(heals .id | paste -sd' ' -)" = 'h-a h-b h-c h-d h-e h-f' ] \
+    || fail "heals fixed h-d h-a, h-a open, was not refused whole (exit $RC): $(cat "$T/$CASE/fixed.out") $(cat "$ST/selfheals.jsonl")"
+  loop heals fixed h-d > "$T/$CASE/fixed.out" 2>&1; RC=$?
+  [ "$RC" = 0 ] && [ "$(jq -c 'select(.id == "h-d") | [.dropped.why, .check.verdict, .check.why, .check.file]' "$ST/healsdropped.jsonl" 2>&1)" = '["fixed","fixed-unchanged","src/d.txt:1 counts each line once (Sonnet).","src/d.txt"]' ] \
+    && [ "$(heals .id | paste -sd' ' -)" = 'h-a h-b h-c h-e h-f' ] \
+    || fail "heals fixed h-d did not move h-d to the dropped record as fixed with its check (exit $RC): $(cat "$T/$CASE/fixed.out") $(cat "$ST/healsdropped.jsonl" 2>&1)"
+  loop heals check keep h-e > "$T/$CASE/keep.out" 2>&1; RC=$?
+  [ "$RC" = 0 ] && [ "$(heals 'select(.id == "h-e") | [.check.verdict, .check.why, .check.sha == "'"$h"'"]' 2>&1)" = '["kept","src/e.txt:1 counts once (Sonnet).",true]' ] \
+    || fail "heals check keep h-e did not set h-e's verdict kept with the rest of its check (exit $RC): $(cat "$T/$CASE/keep.out") $(cat "$ST/selfheals.jsonl")"
+  loop heals check keep h-e > "$T/$CASE/keep.out" 2>&1; RC=$?
+  [ "$RC" = 2 ] && [ "$(heals 'select(.id == "h-e") | .check.verdict')" = 'kept' ] \
+    || fail "heals check keep h-e, already kept, was not refused (exit $RC): $(cat "$T/$CASE/keep.out")"
+  pagesays_healscheck docs/commands.md '`heals check keep <id>...` clears' "heals check keep h-e set kept"
 }
 
 # A stop while Haiku reads. Bug it catches: a second check started while one ran (two checks writing the one list), its

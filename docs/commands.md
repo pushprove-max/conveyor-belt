@@ -539,6 +539,13 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   a time: a second `heals check` exits 2 and gives the start time of the check that runs.
 - `heals check stop` stops the check that runs. A stopped check drops nothing and marks nothing, and its record says
   `stopped`. When no check runs, it exits 2.
+- `heals fixed <id>...` is for the entries that the check marked `fixed-unchanged`, when you agree that main fixed them.
+  Each one leaves the list as fixed, and the dropped entries keep it with the check of the model.
+- `heals check keep <id>...` clears the `fixed-unchanged` mark of entries that you keep open. Each one stays on the list,
+  and its check says `kept`.
+
+  For both commands, when an id is not an open entry with the `fixed-unchanged` mark, nothing changes and the command
+  exits 2.
 
 Findings that repeat:
 
