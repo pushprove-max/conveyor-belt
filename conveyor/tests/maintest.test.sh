@@ -281,4 +281,16 @@ t_maintestmap() {
     || fail "the whole test did not make the old map again on main's commit: $(cat "$R/.conveyor/test-map.json" "$T/$CASE/mt.out")"
   [ "$(cat "$T/$CASE/ran")" = a ] || fail "the test file did not run once, in the whole test alone: $(cat "$T/$CASE/ran" 2>&1)"
 }
+# maintest() runs inside the loop's own shell, so a name it sets that is not local overwrites the loop's own.
+# Bug it catches: the local list lost `x` (set by the daily schedule) and `prio` (set when an issue is filed), so a
+# daily run that filed an issue left both set in the caller.
+t_maintestlocal() {
+  maintest_start; export TZ=UTC
+  tune '.test.main = ". \"$STUB/main-cmd\"" | .test.mainAt = "01:00"'
+  echo 'echo "x$CONVEYOR_TEST_RERUN" >> "$STUB/mains"; echo "FAIL [alpha]: no word"; exit 1' > "$STUB/main-cmd"
+  fx_in "x=kept prio=kept; CONVEYOR_NOW=$((T0 / 86400 * 86400 + 3600)) maintest; declare -p x prio"
+  [ "$(jq -c .number "$STUB/filed" 2>/dev/null)" = 100101 ] || fail "the daily failure did not file its issue: $(cat "$T/$CASE/run.out")"
+  grep -qx 'declare -- x="kept"' "$T/$CASE/run.out" && grep -qx 'declare -- prio="kept"' "$T/$CASE/run.out" \
+    || fail "maintest() changed the caller's x or prio: $(grep '^declare' "$T/$CASE/run.out")"
+}
 
