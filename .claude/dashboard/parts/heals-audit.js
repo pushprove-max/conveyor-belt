@@ -3,7 +3,7 @@
 // name, DASH_APP.use, with what it shares). On a second click (twice(), app.js: a scan costs a model's time) it starts
 // a pattern scan of the self-heals list alone of the one project the page shows: POST control {action: pattern-scan,
 // args: [--source, selfheals]} (`conveyor.sh testaction pattern-scan --source selfheals`), then opens the Tests tab at
-// that project, whose Commit patterns box (parts/tests-patterns.js) shows the scan as it runs and its triage once done.
+// that project (on v2.html at its Commit Patterns view), whose Commit patterns box (parts/tests-patterns.js) shows the scan as it runs and its triage once done.
 // With more than one project shown it is disabled and says to show one; a refusal shows in the page's note.
 (() => {
   // The most entry ids one heals harm (a card each: HEALS_HARM_MAX, dashboard_server_base.py) or heals drop or heals
@@ -28,6 +28,8 @@
           if (!a.ok) { S.note = `Not started: ${ctx.refusal(a.said)}`; ctx.redraw(); return; }
           ctx.params({ repo });
           ctx.goTo('tests');
+          // On v2.html the jump lands on the Tests tab's first view (File Explorer): the scan shows in Commit Patterns.
+          ctx.params({ view: 'patterns' });
         });
     });
   }

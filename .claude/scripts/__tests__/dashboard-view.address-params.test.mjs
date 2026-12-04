@@ -41,20 +41,28 @@ test('a switch from ?tab=rules&view=setup to another tab takes ?view= out of the
 
 // Bugs it catches: the link was index.html?tab=rules&view=rules, so opened in a new tab it named no project (at All
 // projects in that tab, Rules showed the project choice) and no group (Rules opened on its first group, Models, with
-// the expiry setting hidden).
-test('Rules › Self-heals links to the Self-heals expiry setting and keeps the project Show picked', () => {
+// the expiry setting hidden); it was view=rules&rule=healsdays, not the Automation jump the issue asks for
+// (view=settings&group=automation), so ?view=settings was not read as the Rules view, nor ?group= as a group.
+test('Rules › Self-heals links to the Automation group, which holds the Self-heals expiry setting, and keeps the project Show picked', () => {
   const w = boot({ tab: 'selfheals' });
   deliver(w, two());
   const href = () => new URL(w.document.querySelector('.sh-rules').href);
-  const at = (u) => Object.fromEntries(['tab', 'view', 'rule', 'project', 'repo'].map((k) => [k, u.searchParams.get(k)]));
-  assert.deepEqual(at(href()), { tab: 'rules', view: 'rules', rule: 'healsdays', project: null, repo: null }, `All projects: ${href()}`);
+  const at = (u) => Object.fromEntries(['tab', 'view', 'group', 'rule', 'project', 'repo'].map((k) => [k, u.searchParams.get(k)]));
+  assert.deepEqual(at(href()), { tab: 'rules', view: 'settings', group: 'automation', rule: null, project: null, repo: null }, `All projects: ${href()}`);
   pickProject(w, 'sample');
   const u = href();
-  assert.deepEqual(at(u), { tab: 'rules', view: 'rules', rule: 'healsdays', project: 'sample', repo: 'sample' }, `Show at sample: ${u}`);
+  assert.deepEqual(at(u), { tab: 'rules', view: 'settings', group: 'automation', rule: null, project: 'sample', repo: 'sample' }, `Show at sample: ${u}`);
   assert.equal(u.hash, '#panel-rules', String(u));
   // The link opened as a new page: its Rules panel shows the group that holds the expiry setting.
   const fresh = boot({ query: u.search });
   deliver(fresh, two());
   const row = fresh.document.querySelector('.rules-row[data-rule="healsdays"]');
   assert.ok(row && !row.hidden && !row.closest('.rules-set').hidden, `the page at ${u.search} shows the Self-heals expiry setting`);
+  assert.equal(fresh.document.getElementById('grid').dataset.rulesView, 'rules', `${u.search}: settings shows the Rules view`);
+  assert.equal(query(fresh).get('group'), null, `the group is read once: ${fresh.location.href}`);
+  // A key that is not a group's leaves the address and picks no group: Rules opens on its first group.
+  const odd = boot({ query: '?tab=rules&view=settings&group=nope&project=sample&repo=sample' });
+  deliver(odd, two());
+  assert.equal(query(odd).get('group'), null, `group=nope leaves the address: ${odd.location.href}`);
+  assert.equal(odd.document.querySelector('.rules-row[data-rule="healsdays"]').closest('.rules-set').hidden, true, 'group=nope does not open Automation');
 });

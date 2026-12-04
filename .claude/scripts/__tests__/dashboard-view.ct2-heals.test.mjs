@@ -5,10 +5,12 @@
 // drawn in place of the page, is dashboard-view.heals-sheet.test.mjs's. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { T0, iso, deliver, next, settle, full, panel, P, cases } from './dashboard-view.helpers.mjs';
 import { v2, $, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+const CSS = readFileSync(new URL('../../dashboard/app.css', import.meta.url), 'utf8');
 const REPO = 'https://github.com/example/sample-project';
 const DAY = 86400000;
 const H = (x) => `h0000000000${x}`;
@@ -168,8 +170,9 @@ test('v2 Self-heals: the empty list takes a stale composer out of the address', 
 });
 
 // Bugs it catches: the docs list's File docs sweep card opened no drawer on v2.html, or drew the sheet in place of the
-// page, or the address did not name the docs sweep.
-test('v2 Self-heals: File docs sweep card opens its composer in the drawer over the list', () => {
+// page, or the address did not name the docs sweep; or its filing buttons sat in the header, not in the footer that
+// stays in view with the project and the entries kept.
+test('v2 Self-heals: File docs sweep card opens its composer in the drawer over the list, its filing in the footer', () => {
   const w = open(undefined, data({ docs: { areas: [], entries: [entry('d1', { area: 'area:docs', effect: 'docs drift' })] } }));
   q(w, '.sh-docs-area[data-area="area:docs"] [data-act="heals-docs"]').click();
   assert.ok(drawer(w) && !drawer(w).hidden, 'the docs sweep composer is a drawer in the overlay slot');
@@ -177,6 +180,11 @@ test('v2 Self-heals: File docs sweep card opens its composer in the drawer over 
   assert.deepEqual(sheetRows(w), [`sample:${H('d1')}`]);
   assert.equal(sheetOf(w), 'docs|sample|area:docs', 'the address names the docs sweep');
   assert.ok(q(w, '.sh-docs .sh-docs-area'), 'the docs list stays drawn under the drawer');
+  const sheet = drawer(w).querySelector('.sh-sheet'), foot = sheet.lastElementChild;
+  assert.ok(foot.matches('footer.sh-sheet-bar'), 'the footer is the last part of the docs sweep composer');
+  assert.deepEqual(Array.from(foot.querySelectorAll('button'), (b) => b.dataset.act), ['sheet-cancel', 'sheet-held', 'sheet-queue']);
+  assert.equal(sheet.querySelector('.sh-sheet-head button'), null, 'no filing control in the header');
+  assert.equal(words(foot.querySelector('.sh-sheet-said')), 'Project: sample · 1 entry kept', 'a docs sweep is one card: no estimate');
 });
 
 // Bugs it catches: the drawer's queue button counted the cards itself in place of `heals batch --count`'s answer, or
@@ -196,4 +204,100 @@ test('v2 Self-heals: the composer files the cards `heals batch --count` gives, t
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'heals', repo: 'sample',
     args: ['batch', 'area:board', '--queue', '--prio', 'P3', '--title', 'Self-heals batch: board (2 entries)', H('b2'), H('b1')] }]);
   assert.equal(drawer(w).hidden, true, 'filed, the drawer closes');
+});
+
+// Bugs it catches: the history entry kept the composer's entries but not which ones the owner left out, so a reload
+// checked an added entry of another area again, and filing sent an id the owner had left out.
+test('v2 Self-heals: a reload keeps an added entry the owner left out of the card out of the filing', async () => {
+  const w = open();
+  review(w);
+  drawer(w).querySelector('[data-act="sheet-more"]').click();
+  Array.from(drawer(w).querySelectorAll('.sh-sheet-more [data-act="sheet-add"]')).find((b) => b.closest('li').dataset.key === `sample:${H('u1')}`).click();
+  const box = (x) => drawer(x).querySelector(`.sh-sheet-row[data-key="sample:${H('u1')}"] .sh-check`);
+  box(w).checked = false; box(w).dispatchEvent(new w.Event('change', { bubbles: true }));
+  // A reload keeps the history entry's state: the page starts with it.
+  const x = open({ query: `?tab=selfheals&sheet=${encodeURIComponent('batch|sample|area:board')}`, before: `history.replaceState(${JSON.stringify(w.history.state)}, '', location.href);` });
+  assert.deepEqual(sheetRows(x), [`sample:${H('b2')}`, `sample:${H('b1')}`, `sample:${H('u1')}`], 'the added entry is still in the composer');
+  assert.equal(box(x).checked, false, 'the entry left out stays left out');
+  const queue = () => drawer(x).querySelector('[data-act="sheet-queue"]');
+  queue().click(); queue().click();
+  await settle(); await settle();
+  assert.deepEqual(x.posts.splice(0).map((p) => p.body.args.slice(-3)), [['Self-heals batch: board (2 entries)', H('b2'), H('b1')]], 'filing sends the kept ids alone');
+});
+
+// Bugs it catches: a composer opened from a link (its history entry names no sheet) kept no entry left out, so a reload
+// checked the entry again and filing sent its id.
+test('v2 Self-heals: a reload of a linked composer keeps the entry the owner left out out of the filing', async () => {
+  const link = `?tab=selfheals&sheet=${encodeURIComponent('batch|sample|area:board')}`, w = open({ query: link });
+  const box = (x) => drawer(x).querySelector(`.sh-sheet-row[data-key="sample:${H('b2')}"] .sh-check`);
+  box(w).checked = false; box(w).dispatchEvent(new w.Event('change', { bubbles: true }));
+  const x = open({ query: link, before: `history.replaceState(${JSON.stringify(w.history.state)}, '', location.href);` });
+  assert.equal(box(x).checked, false, 'the entry left out stays left out');
+  const queue = () => drawer(x).querySelector('[data-act="sheet-queue"]');
+  queue().click(); queue().click();
+  await settle(); await settle();
+  assert.deepEqual(x.posts.splice(0).map((p) => p.body.args.slice(-2)), [['Self-heals batch: board (1 entry)', H('b1')]], 'filing sends the kept id alone');
+});
+
+// Bugs it catches: the filing buttons sat in the composer's header, so they scrolled out of view with the entries, and
+// no footer said the project and the count of entries kept.
+test('v2 Self-heals: the filing controls sit in a footer that stays in view, with the project and the entries kept', async () => {
+  const w = open();
+  review(w);
+  await settle();
+  const sheet = drawer(w).querySelector('.sh-sheet'), foot = sheet.lastElementChild;
+  assert.ok(foot.matches('footer.sh-sheet-bar'), 'the footer is the last part of the composer');
+  assert.deepEqual(Array.from(foot.querySelectorAll('button'), (b) => b.dataset.act), ['sheet-cancel', 'sheet-held', 'sheet-queue']);
+  assert.equal(sheet.querySelector('.sh-sheet-head button'), null, 'no filing control in the header');
+  assert.equal(words(foot.querySelector('.sh-sheet-said')), 'Project: sample · 2 entries kept · 1 card estimated');
+  // jsdom has no layout, so the sticky rule that keeps the footer in view as the drawer scrolls is read from app.css.
+  assert.match(CSS, /\.sh-sheet-bar \{[^}]*position: sticky; bottom: 0;/);
+  // Likewise read from app.css (no layout): a short sheet fills the drawer and its entries take the space left, so the
+  // footer sits at the drawer's bottom, not just under the last entry.
+  assert.match(CSS, /\.sh-drawer > \.sh-sheet \{ flex: 1 0 auto; display: flex; flex-direction: column; \}/);
+  assert.match(CSS, /\.sh-drawer > \.sh-sheet > \.sh-sheet-split \{ flex-grow: 1; \}/);
+});
+
+// Bugs it catches: Harm or self-heals opened docs/cards.md on GitHub in a new tab, in place of the help dialog in the
+// Board.
+test('v2 Self-heals: Harm or self-heals opens the help dialog in the Board, and Done gives the focus back', () => {
+  const w = open();
+  q(w, '.sh-about').open = true;
+  const b = q(w, '[data-focus="about-link"]');
+  assert.equal(b.tagName, 'BUTTON', 'a button, not a link to another tab');
+  b.click();
+  const help = $(w, '#overlay-bg > #sh-help');
+  assert.ok(help && !help.hidden, 'the help dialog shows in the overlay slot');
+  assert.equal(help.getAttribute('role'), 'dialog');
+  assert.deepEqual(Array.from(help.querySelectorAll('[data-about]'), (li) => li.dataset.about), qa(w, '.sh-about [data-about]').map((li) => li.dataset.about), 'the rules of the list it opens from');
+  assert.match(help.querySelector('a').href, /docs\/cards\.md#harm-or-self-heals$/, 'the full rules stay one link away');
+  help.querySelector('[data-act="help-done"]').click();
+  assert.equal(help.hidden, true, 'Done closes it');
+  assert.equal(w.document.activeElement, b, 'the focus goes back to the button');
+});
+
+// Bugs it catches: the click's Automation jump (view=settings&group=automation) was not read by Rules, which then
+// opened on its first group (Models), or kept ?group= in the address so it held every later pick; or the click still
+// wrote the old Rules address (view=rules, no group), which the addresses the click writes show.
+test('v2 Self-heals: a click on Rules › Self-heals opens Rules at the Automation group', async () => {
+  const w = open(), seen = [];
+  ['pushState', 'replaceState'].forEach((k) => { const was = w.history[k].bind(w.history); w.history[k] = (s, t, u) => { seen.push(new URL(u, w.location.href)); return was(s, t, u); }; });
+  q(w, '.sh-rules').click();
+  await settle();
+  assert.ok(seen.some((u) => u.searchParams.get('view') === 'settings' && u.searchParams.get('group') === 'automation'), 'the click writes view=settings&group=automation');
+  const set = $(w, '#panel-rules .rules-row[data-rule="healsdays"]').closest('.rules-set');
+  assert.equal(set.hidden, false, 'the Automation group shows');
+  assert.equal(set.dataset.set, 'automation');
+  assert.equal(new URL(w.location.href).searchParams.get('group'), null, 'the group is read once');
+});
+
+// Bugs it catches: Audit self-heal patterns opened the Tests tab at its first view, File Explorer, not at Commit
+// Patterns, where the scan it started shows.
+test('v2 Self-heals: Audit self-heal patterns opens Tests at Commit Patterns', async () => {
+  const w = open();
+  q(w, '[data-act="heals-audit"]').click(); q(w, '[data-act="heals-audit"]').click();
+  await settle(); await settle();
+  const u = new URL(w.location.href);
+  assert.deepEqual([u.searchParams.get('tab'), u.searchParams.get('view'), u.searchParams.get('repo')], ['tests', 'patterns', 'sample']);
+  assert.equal($(w, '#sub-patterns').getAttribute('aria-selected'), 'true', 'Commit Patterns is the view shown');
 });

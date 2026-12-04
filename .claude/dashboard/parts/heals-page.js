@@ -2,7 +2,7 @@
 // The Self-heals tab (issue 1562): the self-heals list of each project on a page of its own, after Benchmarks, drawn
 // from the Declined part's heals (panels/declined.js registers it). Its parts, top to bottom:
 //   the title line, with the days an entry stays unseen (the Rules setting healsdays, as the record gives it) and a link
-//     to that setting, Audit self-heal patterns (parts/heals-audit.js), Check which are fixed and its box under the tiles, its row chips, Last check and dropped chip (parts/heals-check.js), when the list was read (kept through a failed read, with the list it read then), and for each
+//     to that setting's group, Audit self-heal patterns (parts/heals-audit.js), Check which are fixed and its box under the tiles, its row chips, Last check and dropped chip (parts/heals-check.js), when the list was read (kept through a failed read, with the list it read then), and for each
 //     project when the sort of the queued follow-ups last ran and how many it moved, or that it has not run; under the
 //     title, "What is a self-heal?", closed at first (aboutEl, issue 1622);
 //   six tiles: on the list, areas ready to batch (READY entries or more), seen again in the last 7 days, leaving in
@@ -33,7 +33,8 @@
   const WAYS = new Set(KINDS.slice(0, 5).map(([k]) => k));
   const SORTS = [['leaves', 'Leaves soonest'], ['newest', 'Newest'], ['seen', 'Seen most'], ['area', 'Area']];
   const NOT_READ = 'not read';
-  const CARDS_DOC = 'https://github.com/pushprove-max/conveyor-belt/blob/main/docs/cards.md#harm-or-self-heals';
+  const RULES_AT = { view: 'settings', group: 'automation' };  // where Rules › Self-heals opens (headEl, drawHead)
+  const CARDS_DOC ='https://github.com/pushprove-max/conveyor-belt/blob/main/docs/cards.md#harm-or-self-heals';
   // What the owner did here, through every redraw: the search, sort, kind chip, the row shown in the detail panel, the
   // rows checked, the entries moved or dropped here (gone: hidden until a snapshot no longer lists them), the last
   // answer of the host (note) and whether the dropped entries are open. tile: the tile pressed (seen, leaving or harm),
@@ -203,9 +204,8 @@
       ['drop', dropSaid(null)],
       ['logs', 'A finding seen in real logs or records is harm, also when it heals itself. A finding with no kind is harm.'],
     ].forEach(([k, text]) => { const li = h('li', null, text); li.dataset.about = k; ul.append(li); });
-    const more = h('p', 'sh-about-more'), a = h('a', null, 'Harm or self-heals');
-    a.href = CARDS_DOC; a.dataset.focus = 'about-link'; a.target = '_blank'; a.rel = 'noopener';
-    more.append('The full rules: ', a, ' in docs/cards.md.');
+    const more = h('p', 'sh-about-more');  // Harm or self-heals: the help dialog on v2.html (parts/heals-help.js)
+    more.append('The full rules: ', help.control(ul), ' in docs/cards.md.');
     box.append(sum, ul, more);
     return box;
   }
@@ -218,13 +218,10 @@
     const link = h('a', 'btn btn-quiet sh-rules', 'Rules › Self-heals');
     link.addEventListener('click', (ev) => {
       if (ev.button || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return; ev.preventDefault();  // a new tab or window opens it as a link
-      ctx.params({ view: 'rules' });  // the Rules tab's view that shows the Rules panel (parts/rules-studio.js)
+      // The Rules view (settings, its second name: parts/rules-studio.js) at the Automation group, which holds the
+      // expiry setting (?group=, read by rules-rows.js at the Rules panel's draw, its search cleared).
+      ctx.params(RULES_AT);
       ctx.goTo('rules');
-      // Rules shows one group at a time (Models first): the group that holds the setting is opened, its search cleared.
-      const row = document.querySelector('.rules-row[data-rule="healsdays"]'), set = row && row.closest('.rules-set');
-      const pick = set && document.querySelector(`[data-act="rules-set-${set.dataset.set}"]`);
-      if (pick) pick.click();
-      if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'center' });
     });
     side.append(pill, link, audit.button(), chk.button(), h('p', 'sh-read'), chk.readEl());  // parts/heals-audit.js, parts/heals-check.js
     box.append(title, side);
@@ -233,11 +230,11 @@
   // The title line's values: the days, when the list was read (none when not known) and each project's sort line.
   function drawHead(m) {
     const ctx = S.ctx, head = S.parts.head, days = daysSaid(m), side = head.querySelector('.sh-head-side');
-    // Rules › Self-heals opened in a new tab: the Rules view (?view=, parts/rules-studio.js) at the group that holds the
-    // expiry setting (?rule=, rules-rows.js), for the project Show picked (?project= and ?repo=, as setProject writes
+    // Rules › Self-heals opened in a new tab: the Rules view (?view=settings, parts/rules-studio.js) at the group that holds
+    // the expiry setting (?group=automation, rules-rows.js), for the project Show picked (?project= and ?repo=, as setProject writes
     // them), so it opens that project's rules, not the project choice. Written at each draw: Show may change.
     const only = ctx.param('project'), pick = only ? `&project=${encodeURIComponent(only)}&repo=${encodeURIComponent(only)}` : '';
-    ctx.setAttr(head.querySelector('.sh-rules'), 'href', ctx.panelHref('rules').replace('#', `&view=rules&rule=healsdays${pick}#`));
+    ctx.setAttr(head.querySelector('.sh-rules'), 'href', ctx.panelHref('rules').replace('#', `&view=${RULES_AT.view}&group=${RULES_AT.group}${pick}#`));
     ctx.setText(head.querySelector('.sh-pill'), days ? `An entry leaves after ${days} days unseen, a Real bug never` :`Days an entry stays: ${NOT_READ}`); audit.draw(head.querySelector('.sh-audit')); chk.draw(head);
     ctx.setText(head.querySelector('[data-about="drop"]'), dropSaid(days));
     const at = S.at === null ? null : new Date(S.at).toISOString().replace(/\.\d{3}Z$/, 'Z'), read = side.querySelector('.sh-read');
@@ -670,7 +667,7 @@
   // ---- the batch sheet (parts/heals-sheet.js, drawn from S): a drawer over the page on v2.html, else in its place ----
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept.
   const openSheet = (list, repo, area, keys) => sheet.open(list, repo, area, keys);
-  let sheet = null, audit = null, chk = null;
+  let sheet = null, audit = null, chk = null, help = null;
   function render(el, d, ctx) {
     S.ctx = ctx; S.el = el; S.at = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
     // An entry moved or dropped here is hidden until a snapshot no longer lists it; then it may come back as listed again.
@@ -771,7 +768,7 @@
     if (!countFor || countFor.d !== d || countFor.gone !== gone) countFor = { d, gone, n: liveOf(d).length };
     return countFor.n;
   }
-  window.DASH_APP.part('heals-page', () => (sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft }), audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num }), {
+  window.DASH_APP.part('heals-page', () => (sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft }), audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }), {
     id: 'selfheals',
     title: 'Self-heals',
     size: 'full',

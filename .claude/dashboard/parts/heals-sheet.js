@@ -4,7 +4,7 @@
 // under it: the list keeps its scroll. On index.html, which has no overlay slot, it is drawn in place of the page. An
 // area card's Review batch, the bar's File a batch card, the detail panel's Add to the <area> batch and a docs area's
 // File docs sweep card open it (open). The address names the open sheet (?sheet=<list>|<project>|<area>): Back closes
-// it, Forward and a reload open it again with the entries it had (a link: the area's entries). The owner keeps or leaves out each
+// it, Forward and a reload open it again with the entries it had, those left out still out (a link: the area's entries, then as it had them once one is left out or added). The owner keeps or leaves out each
 // entry (and adds entries of other areas of that project), edits the card's title and level, and files it held or
 // queued: `conveyor.sh heals batch|docs <area> --held|--queue --prio P<n> --title <t> <id>...`, the kept entries alone.
 (() => {
@@ -22,20 +22,26 @@
     try {
       const u = new URL(window.location.href);
       if (set === null) u.searchParams.delete('sheet'); else u.searchParams.set('sheet', set);
-      window.history[push ? 'pushState' : 'replaceState']({ ...(window.history.state || {}), sheet: push ? set : undefined, sheetKeys: push ? keys : undefined }, '', u.toString());
+      window.history[push ? 'pushState' : 'replaceState']({ ...(window.history.state || {}), sheet: push ? set : undefined, sheetKeys: push ? keys : undefined, sheetOff: undefined, sheetFor: undefined }, '', u.toString());
     } catch { /* a page opened from a file keeps the sheet for this visit only */ }
   }
-  // The sheet's entries changed (an entry of another area added): its history entry keeps them.
+  // The sheet's entries changed (an entry of another area added) or an entry was kept or left out: its history entry
+  // keeps them (sheetKeys) and the ones left out (sheetOff). A sheet a link opened (its entry has no sheet: its Back
+  // leaves the page, so it is not marked as the sheet's own) keeps them under sheetFor, its address.
   function remember(sh) {
-    const st = window.history.state;
-    if (st && st.sheet === addrOf(sh)) try { window.history.replaceState({ ...st, sheetKeys: sh.keys.slice() }, '', window.location.href); } catch { /* as goAddr */ }
+    const st = window.history.state || {}, at = addrOf(sh);
+    if (st.sheet !== at && S.ctx.param('sheet') !== at) return;
+    try { window.history.replaceState({ ...st, ...(st.sheet === at ? {} : { sheetFor: at }), sheetKeys: sh.keys.slice(), sheetOff: sh.keys.filter((k) => !sh.keep.has(k)) }, '', window.location.href); } catch { /* as goAddr */ }
   }
-  // The entries the history entry of address want keeps, those of the project on the list now (rows: its list's rows);
-  // null when it keeps none (a link, an address typed), or keeps a shape other than a list of keys.
+  const strs = (x) => Array.isArray(x) && x.every((k) => typeof k === 'string');
+  // The entries the history entry of address want keeps, those of the project on the list now (rows: its list's rows),
+  // and those of them left out (off; none when it names none, as a sheet just opened keeps each); null when it keeps
+  // none (a link, an address typed, before a change), or keeps a shape other than a list of keys.
   function keptKeys(want, rows, repo) {
-    const st = window.history.state, ks = st && st.sheet === want ? st.sheetKeys : null;
-    if (!Array.isArray(ks) || !ks.every((k) => typeof k === 'string')) return null;
-    return ks.filter((k) => rows.some((r) => r.key === k && r.e.repo === repo));
+    const st = window.history.state, mine = !!st && want !== null && (st.sheet === want || st.sheetFor === want);
+    const ks = mine ? st.sheetKeys : null, off = mine ? st.sheetOff : undefined;
+    if (!strs(ks) || !(off === undefined || strs(off))) return null;
+    return { keys: ks.filter((k) => rows.some((r) => r.key === k && r.e.repo === repo)), off: off || [] };
   }
   // The sheet ends: its own Back takes its address away when the sheet opened it, else the address loses it in place.
   // With no sheet (the list is empty), an address that still names one loses it too: a later entry must not open it.
@@ -46,8 +52,9 @@
     if (window.history.state && window.history.state.sheet === at) { shut = at; window.history.back(); } else goAddr(null, false);
   }
   const closeSheet = () => { leave(); S.ctx.redraw(); };
-  // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept.
-  const make = (list, repo, area, keys) => ({ list, repo, area, keys: keys.slice(), keep: new Set(keys), title: null, prio: 'P3', adding: false, note: '' });
+  // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept but those
+  // of off.
+  const make = (list, repo, area, keys, off = []) => ({ list, repo, area, keys: keys.slice(), keep: new Set(keys.filter((k) => !off.includes(k))), title: null, prio: 'P3', adding: false, note: '' });
   function open(list, repo, area, keys) {
     shut = null;
     S.sheet = make(list, repo, area, keys);
@@ -58,7 +65,7 @@
     if (t) t.focus({ preventScroll: true });
   }
   // At each draw, before the page: the sheet the address names. None (Back): the sheet ends. Another (Forward, a
-  // reload): the entries its history entry keeps (keptKeys) that are still on the list; a link: that list's entries of
+  // reload): the entries its history entry keeps (keptKeys) that are still on the list, those left out still left out; a link: that list's entries of
   // the project and area, sorted as the area card and the docs list sort them. A list other than batch or docs, or no
   // such entry now, leaves the address. The drawer of an ended sheet closes.
   function sync() {
@@ -67,8 +74,9 @@
     if (want !== have && shut === null) {
       const [list, repo, ...rest] = String(want || '').split('|'), area = rest.join('|') || null;
       const rows = want && S.m && (list === 'batch' || list === 'docs') ? (list === 'docs' ? S.m.docs : S.m.es) : [];
-      const ks = keptKeys(want, rows, repo) || areaRows(rows, repo, area).sort(list === 'docs' ? (x, y) => y.time - x.time : byLeft).map((r) => r.key);
-      S.sheet = ks.length ? make(list, repo, area, ks) : null;
+      const kept = keptKeys(want, rows, repo);
+      const ks = kept ? kept.keys : areaRows(rows, repo, area).sort(list === 'docs' ? (x, y) => y.time - x.time : byLeft).map((r) => r.key);
+      S.sheet = ks.length ? make(list, repo, area, ks, kept ? kept.off : []) : null;
       if (want !== null && !ks.length) goAddr(null, false);
     }
     if (!S.sheet) hide();
@@ -144,7 +152,7 @@
     crumb.setAttribute('aria-label', 'Where this sheet is');
     back.type = 'button'; back.addEventListener('click', closeSheet);
     crumb.append(back, ' › ', h('span', null, place.group), ' › ', h('span', null, place.name));
-    const head = h('div', 'sh-sheet-head'), main = h('div', 'sh-head-main'), acts = h('div', 'sh-acts');
+    const head = h('div', 'sh-sheet-head'), main = h('div', 'sh-head-main'), acts = h('div', 'sh-acts'), foot = h('footer', 'sh-sheet-bar');
     const title = h('h3', 'sh-title sh-sheet-title', docs ? 'File a docs sweep card' : 'File a batch card');
     title.tabIndex = -1;
     main.append(title, h('p', 'sh-lede', docs ? 'One card makes the docs match what users see, for the entries you keep here.'
@@ -157,12 +165,16 @@
       b.addEventListener('click', () => { if (b.hasAttribute('data-armed')) b.dataset.armFor = keptOf(sheetModel(S.m)); });
     });
     acts.append(cancel, held, queue);
-    head.append(main, acts);
+    head.append(main);
+    // The footer (sticky, app.css: it stays in view as the entries scroll): the project, the entries kept, the cards
+    // they make once counted, and the filing buttons.
+    const facts = [`Project: ${sh.repo}`, `${plural(v.kept.length, 'entry', 'entries')} kept`].concat(docs || n === null ? [] : [`${plural(n, 'card', 'cards')} estimated`]);
+    foot.append(h('p', 'sh-sheet-said', facts.join(' · ')), acts);
     const note = h('p', 'sh-note', sh.note);
     note.setAttribute('aria-live', 'polite');
     const split = h('div', 'sh-split sh-sheet-split');
     split.append(sheetEntries(v), sheetCard(v));
-    box.append(crumb, head, note, split);
+    box.append(crumb, head, note, split, foot);
     return box;
   }
   function sheetEntries(v) {
@@ -170,7 +182,7 @@
     const all = h('button', 'btn btn-quiet', 'Keep all'), more = h('button', 'btn btn-quiet', 'Add from other areas');
     all.type = 'button'; all.dataset.act = 'sheet-keep-all'; all.dataset.focus = 'keep-all';
     // The sheet is written in place, so each control that it keeps reads the sheet as it is now (sheetModel), not v.
-    all.addEventListener('click', () => { sheetModel(S.m).rs.forEach((r) => sh.keep.add(r.key)); drawSheet(); });
+    all.addEventListener('click', () => { sheetModel(S.m).rs.forEach((r) => sh.keep.add(r.key)); remember(sh); drawSheet(); });
     more.type = 'button'; more.dataset.act = 'sheet-more'; more.dataset.focus = 'more'; more.setAttribute('aria-expanded', String(sh.adding));
     more.addEventListener('click', () => { sh.adding = !sh.adding; drawSheet(); });
     top.append(h('strong', 'sh-sheet-n', `Entries in this card ${v.kept.length} of ${v.rs.length}`), all, more);
@@ -179,7 +191,7 @@
       const on = sh.keep.has(r.key), li = h('li', `sh-row sh-sheet-row${on ? '' : ' is-out'}`), box = h('input', 'sh-check'), main = h('div', 'sh-row-main');
       li.dataset.key = r.key;
       box.type = 'checkbox'; box.checked = on; box.dataset.focus = `keep:${r.key}`; box.setAttribute('aria-label', `Keep in the card: ${r.title}`);
-      box.addEventListener('change', () => { if (box.checked) sh.keep.add(r.key); else sh.keep.delete(r.key); drawSheet(); });
+      box.addEventListener('change', () => { if (box.checked) sh.keep.add(r.key); else sh.keep.delete(r.key); remember(sh); drawSheet(); });
       const t = h('p', 'sh-open');
       t.append(h('code', 'sh-key', r.e.id), pTag(r.level), said(h('span', 'sh-row-title'), r.title, r.e));
       const meta = h('p', 'sh-row-meta');
