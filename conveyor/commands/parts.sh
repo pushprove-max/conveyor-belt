@@ -4,6 +4,8 @@
 # closes it once its parts are all closed (umbrellas()). Sourced by conveyor.sh.
 # `conveyor.sh parts <parent> --new <title> <body> <title> <body>...`: the Foreman's split of an approved issue into
 # ordered parts (newparts()), which it runs as `foreman.sh ask <project> parts <parent> --new ...`.
+# `conveyor.sh planissues <plan-file> [--mockup <file>] <title> <body> [<title> <body>]...`: the Foreman's filing of the issues of an
+# approved plan (planissues()), which it runs as `foreman.sh ask <project> planissues ...`.
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/issues.sh" || exit 1
@@ -13,6 +15,16 @@
 . "$HERE/lib/install.sh" || exit 1
 . "$HERE/lib/slices.sh" || exit 1
 . "$HERE/lib/issueform.sh" || exit 1
+. "$HERE/commands/mockup.sh" || exit 1
+# heldissues <usage> <parent | -> <tail> <title> <body> [<title> <body>]...: the one check and filing of newparts()
+# and planissues(), as below. With <parent> `-` (a plan's issues) no issue is attached to a parent and none gets a
+# `Depends on:` line of its own; in place of that, each `@<k>` in a `Depends on:` line of a body (the line as the engine
+# reads one, upnext.jq) names the k-th issue of the command, with k lower than that body's own index, and is written as
+# `#<its number>` before the body is filed. A `Depends on:` line with an `@` must be a list of `@<k>` and `#N` alone
+# (ATDEPS), so each one is a reference the engine's reader takes (DEPS depref, lib/prompts.sh); any other such line,
+# and an `@<k>` of an issue not before the body, refuse the command before it files any issue.
+# <tail>, when not empty, is added to each body as its last line. <usage> is the usage message of a title or body that
+# is empty. The callers check the number of arguments.
 # Files each part, in the order given, as a GitHub issue whatever rules.foremanissues says (a card with no issue cannot
 # be named in a `Depends on: #N` line nor made a sub-issue), with the labels, hold and Cause check of a Foreman order
 # (cardnew(), lib/testaction.sh), and the Design check of the Foreman's filing hook (a part with a `## What to build`
@@ -25,35 +37,198 @@
 # <parent> before its hold: the hold wakes the loop, and a parent with no sub-issue yet is an issue it can pick
 # (upnext.jq). Every part is checked before the first is filed. Prints each issue's link as it is filed; when one
 # cannot be filed or attached, says which were filed and fails.
-newparts() { # <parent> <title> <body> [<title> <body>]...
-  local p=$1 i j t body h out rc u n a nums=()
-  shift
-  [ $# -ge 4 ] && [ $(($# % 2)) = 0 ] || { echo "usage: conveyor.sh parts <parent> --new <title> <body> <title> <body>..." >&2; return 2; }
+ATDEPS='^[[:space:]]*Depends on:[[:space:]]*(@[1-9][0-9]?|#[0-9]+)(([[:space:]]*,[[:space:]]*|[[:space:]]+)(@[1-9][0-9]?|#[0-9]+))*[[:space:]]*$'
+heldissues() { # <usage> <parent | -> <tail> <title> <body> [<title> <body>]...
+  local use=$1 p=$2 tail=$3 i j k t body h out rc u n a l r w=part nums=()
+  shift 3
+  [ "$p" != - ] || w=issue
   for ((i = 1; i < $#; i += 2)); do
-    t=${!i} j=$((i + 1)); body=${!j}
-    [[ -n ${t//[[:space:]]/} && $t != *$'\n'* && -n ${body//[[:space:]]/} ]] || { echo "usage: conveyor.sh parts <parent> --new <title> <body> <title> <body>... (part $(((i + 1) / 2)): a title of one line and a body)" >&2; return 2; }
+    t=${!i} j=$((i + 1)); body=${!j} k=$(((i + 1) / 2))
+    [[ -n ${t//[[:space:]]/} && $t != *$'\n'* && -n ${body//[[:space:]]/} ]] || { echo "usage: $use ($w $k: a title of one line and a body)" >&2; return 2; }
     # shellcheck disable=SC2059 # UNFENCED_WHY is the format, with one %s
-    h=$(unfenced 0 "" "$body") || { printf -v h "$UNFENCED_WHY" "$h"; echo "conveyor: part $(((i + 1) / 2)): $h Nothing filed." >&2; return 2; }
-    grep -qE '^[[:space:]]*##[[:space:]]+Cause[[:space:]]*$' <<<"$h" || { echo "conveyor: part $(((i + 1) / 2)) has no \"## Cause\" section, which its fix issue needs (it has the pack's type label, as a Foreman order's has): add it and run the command again; nothing filed" >&2; return 2; }
+    h=$(unfenced 0 "" "$body") || { printf -v h "$UNFENCED_WHY" "$h"; echo "conveyor: $w $k: $h Nothing filed." >&2; return 2; }
+    grep -qE '^[[:space:]]*##[[:space:]]+Cause[[:space:]]*$' <<<"$h" || { echo "conveyor: $w $k has no \"## Cause\" section, which its fix issue needs (it has the pack's type label, as a Foreman order's has): add it and run the command again; nothing filed" >&2; return 2; }
     ! grep -qE '^[[:space:]]*##[[:space:]]+What to build[[:space:]]*$' <<<"$h" || grep -qE '^[[:space:]]*##[[:space:]]+Design[[:space:]]*$' <<<"$h" \
-      || { echo "conveyor: part $(((i + 1) / 2)) has a \"## What to build\" section and no \"## Design\" section, which decides what it leaves open (where new data is kept and its key, each limit with its unit, the one place that reads it): add it and run the command again; nothing filed" >&2; return 2; }
-    issueform "$body" > /dev/null || { echo "conveyor: part $(((i + 1) / 2)): $ISSUEFORM_WHY Nothing filed." >&2; return 2; }
+      || { echo "conveyor: $w $k has a \"## What to build\" section and no \"## Design\" section, which decides what it leaves open (where new data is kept and its key, each limit with its unit, the one place that reads it): add it and run the command again; nothing filed" >&2; return 2; }
+    issueform "$body" > /dev/null || { echo "conveyor: $w $k: $ISSUEFORM_WHY Nothing filed." >&2; return 2; }
+    [ "$p" = - ] || continue
+    while IFS= read -r l; do
+      [[ $l =~ ^[[:space:]]*Depends\ on: && $l == *@* ]] || continue
+      r=${l%$'\r'}
+      [[ $r =~ $ATDEPS ]] || { echo "conveyor: issue $k: the line \"${l:0:200}\" is not a list of @<k> and #N, each after a comma or a space: write it so; nothing filed" >&2; return 2; }
+      while [[ $r == *@* ]]; do
+        r=${r#*@}
+        [[ $r =~ ^([1-9][0-9]?) ]] && [ "${BASH_REMATCH[1]}" -lt "$k" ] \
+          || { echo "conveyor: issue $k: the line \"${l:0:200}\" names @${BASH_REMATCH[1]:-?}, not an issue of this command before it (@1 to @$((k - 1))); nothing filed" >&2; return 2; }
+      done
+    done <<<"$body"
   done
   while [ $# -gt 0 ]; do
-    body=$2; [ ${#nums[@]} = 0 ] || body+=$'\n\nDepends on: #'"${nums[-1]}"
+    body=$2
+    if [ "$p" != - ]; then [ ${#nums[@]} = 0 ] || body+=$'\n\nDepends on: #'"${nums[-1]}"
+    else
+      out=
+      while IFS= read -r l; do
+        if [[ $l =~ ^[[:space:]]*Depends\ on: ]]; then for ((k = ${#nums[@]}; k >= 1; k--)); do l=${l//@$k/#${nums[k - 1]}}; done; fi
+        out+=$l$'\n'
+      done <<<"$body"
+      body=${out%$'\n'}
+    fi
+    [ -z "$tail" ] || body+=$'\n\n'"$tail"
     a=$(cardarea "$1" "$body") || a=''
     # Made with the built label, which the pick skips, until the hold is in the control record (as cardnew() does).
     out=$(gh_write issue create --title "${1:0:200}" --label "$TYPE" --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} --label "$BUILT" --body "$body" 2>&1); rc=$?
     u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); n=${u##*/}
-    [ -n "$n" ] || { echo "conveyor: part $((${#nums[@]} + 1)) could not be filed (gh ended $rc; when it was stopped at its time limit, look for the issue in GitHub before you file it again): ${out:0:300}" >&2; [ ${#nums[@]} = 0 ] || echo "conveyor: the parts filed before it: $(printf '#%s ' "${nums[@]}")" >&2; return 1; }
+    [ -n "$n" ] || { echo "conveyor: $w $((${#nums[@]} + 1)) could not be filed (gh ended $rc; when it was stopped at its time limit, look for the issue in GitHub before you file it again): ${out:0:300}" >&2; [ ${#nums[@]} = 0 ] || echo "conveyor: the ${w}s filed before it: $(printf '#%s ' "${nums[@]}")" >&2; return 1; }
     echo "$u" # at once: an ask stopped at its limit still has the link (askfiling(), foreman/lib.sh)
-    out=$(attachparts "$p" "$n") || { echo "conveyor: #$n is filed with the $BUILT label, but $out: attach it (conveyor.sh parts $p $n), hold it (conveyor.sh control hold $n) and take the label off" >&2; [ ${#nums[@]} = 0 ] || echo "conveyor: the parts filed and attached before it: $(printf '#%s ' "${nums[@]}")" >&2; return 1; }
+    [ "$p" = - ] || out=$(attachparts "$p" "$n") || { echo "conveyor: #$n is filed with the $BUILT label, but $out: attach it (conveyor.sh parts $p $n), hold it (conveyor.sh control hold $n) and take the label off" >&2; [ ${#nums[@]} = 0 ] || echo "conveyor: the parts filed and attached before it: $(printf '#%s ' "${nums[@]}")" >&2; return 1; }
     if ! locked control hold "$n" > /dev/null 2>&1; then echo "conveyor: #$n is filed, but could not be held: hold it (conveyor.sh control hold $n) unless the owner has said yes to it, and take the $BUILT label off it" >&2
     elif ! gh_write issue edit "$n" --remove-label "$BUILT" > /dev/null 2>&1; then echo "conveyor: #$n is held, but the $BUILT label could not be taken off it: take it off before you release it, as the belt skips an issue with it" >&2; fi
     nums+=("$n"); shift 2
   done
-  echo "conveyor: $(printf '#%s, ' "${nums[@]}" | sed 's/, $//') filed held, each after the one before it, and attached to #$p as its parts: release them (conveyor.sh control release <issue>) once the owner says yes"
+  if [ "$p" = - ]; then echo "conveyor: $(printf '#%s, ' "${nums[@]}" | sed 's/, $//') filed held, in the order given: release them (conveyor.sh control release <issue>) once the owner says yes"
+  else echo "conveyor: $(printf '#%s, ' "${nums[@]}" | sed 's/, $//') filed held, each after the one before it, and attached to #$p as its parts: release them (conveyor.sh control release <issue>) once the owner says yes"; fi
 }
+newparts() { # <parent> <title> <body> [<title> <body>]...
+  local p=$1 use='conveyor.sh parts <parent> --new <title> <body> <title> <body>...'
+  shift
+  [ $# -ge 4 ] && [ $(($# % 2)) = 0 ] || { echo "usage: $use" >&2; return 2; }
+  heldissues "$use" "$p" "" "$@"
+}
+# The items of a plan, from the plan's text with each line kept (unfenced with <mark> 1): `I<TAB><line><TAB><text>` for
+# each item and `N<TAB><line><TAB><text>` for each bullet of its `## Not filed` section. An item is a line outside a
+# fenced block that starts, after any indent, with `- `, `* ` or `<n>. `; its text is the rest of the line with each run
+# of white space made one space and the ends trimmed (a line with no text is none). The `## Not filed` section runs to
+# the next `# ` or `## ` heading. A heading, that one too, can have up to three spaces before it, as Markdown reads one.
+PLANITEMS='/^[\001\002]/ { next }
+/^ ? ? ?##?[ \t]/ { nf = ($0 ~ /^ ? ? ?##[ \t]+Not filed[ \t]*$/); next }
+match($0, /^[ \t]*([-*]|[0-9]+\.) /) {
+  t = substr($0, RLENGTH + 1); gsub(/[[:space:]]+/, " ", t); sub(/^ /, "", t); sub(/ $/, "", t)
+  if (t != "") printf "%s\t%d\t%s\n", (nf ? "N" : "I"), NR, t
+}'
+# MOCKUPCTL: a line of a mockup that draws a control, as awk reads the line after tolower(): `<button`, `<h1` to `<h6`,
+# `<a`, `<select`, `<summary` or `<nav` as a whole tag name, or `role="tab"`. A line in a script counts too: a mockup
+# often builds its views from template strings.
+MOCKUPCTL='<(button|h[1-6]|a|select|summary|nav)([^a-z0-9_]|$)|role="tab"'
+# mockupranges <where> <last line of the mockup> <line>: the ranges of a `Mockup lines:` or `Mockup not built:` line,
+# `<a> <b>` a line each. The text after the first `:` is a list, comma-separated, of `M<a>-<b>` (`-` or `–`) or `M<a>`
+# (a to a), blanks around each allowed. Any other text, an empty item, an a below 1, a b below a or a b past the
+# mockup's last line refuse it, naming <where> and the line, with exit 2.
+mockupranges() { # <where> <last line of the mockup> <line>
+  local t=${3#*:} r a b out='' rs=()
+  [[ $t =~ [^[:space:]] ]] && ! [[ $t =~ ,[[:space:]]*$ ]] && IFS=, read -ra rs <<<"$t" \
+    || { echo "conveyor: planissues: $1: \"${3:0:300}\" is not a comma-separated list of M<a>-<b> or M<a>; nothing filed" >&2; return 2; }
+  for r in "${rs[@]}"; do
+    r=${r#"${r%%[![:space:]]*}"} r=${r%"${r##*[![:space:]]}"}
+    if [[ $r =~ ^M([0-9]{1,9})$ ]]; then a=${BASH_REMATCH[1]} b=$a
+    elif [[ $r =~ ^M([0-9]{1,9})(-|–)([0-9]{1,9})$ ]]; then a=${BASH_REMATCH[1]} b=${BASH_REMATCH[3]}
+    else echo "conveyor: planissues: $1: \"${3:0:300}\": \"${r:0:100}\" is not M<a>-<b> or M<a>; nothing filed" >&2; return 2; fi
+    a=$((10#$a)) b=$((10#$b))
+    [ "$a" -ge 1 ] && [ "$b" -ge "$a" ] && [ "$b" -le "$2" ] \
+      || { echo "conveyor: planissues: $1: \"${3:0:300}\": the range ${r:0:100} is not within lines 1 to $2 of the mockup, first line first; nothing filed" >&2; return 2; }
+    out+="$a $b"$'\n'
+  done
+  printf '%s' "$out"
+}
+# mockupcover <mockup file> <plan, fences marked (unfenced with <mark> 1)> <body>...: the check of planissues --mockup.
+# The mockup has the limits of `conveyor.sh mockup` (mockupnot(), commands/mockup.sh); a body has at most one line that
+# starts with `Mockup lines:`, and the plan any number outside fenced blocks that start with `Mockup not built:`, each
+# read by mockupranges. Each mockup line that draws a control (MOCKUPCTL) must be in a range of one of them. Prints each
+# `Mockup not built:` line of the plan when all are; else prints the first 50 lines that are not, each with its line
+# number and its first 100 characters with each run of white space made one space, and the count, on stderr, and
+# returns 1. A mockup or a range it refuses returns 2. Nothing is filed by it. A mockup file `-` is read from stdin, as
+# `conveyor.sh mockup <issue> -` reads it: the Foreman's ask sends its own file so (pylib/foreman/main.py ask_cmd), which
+# reaches the build machine over ssh too.
+mockupcover() { # <mockup file | -> <plan> <body>...
+  [ "$1" = - ] || { mockupfile "$1" "$1" "${@:2}"; return; }
+  local tmp rc=0
+  tmp=$(mktemp) || { echo "conveyor: planissues: no temporary file for the mockup on stdin; nothing filed" >&2; return 2; }
+  # One byte over the limit is read, so a larger mockup shows as larger without reading all of it (as mockupput).
+  head -c $((MOCKUP_MAX + 1)) > "$tmp" || { rm -f "$tmp"; echo "conveyor: planissues: the mockup on stdin could not be read; nothing filed" >&2; return 2; }
+  mockupfile "$tmp" "on stdin" "${@:2}" || rc=$?
+  rm -f "$tmp"
+  return "$rc"
+}
+mockupfile() { # <mockup file> <its name in a reason> <plan> <body>...: mockupcover of a file
+  local mk=$1 name=${2//[[:cntrl:]]/?} plan=$3 why last k=0 n l r ranges='' nb='' miss
+  shift 3
+  [ -f "$mk" ] && [ -r "$mk" ] || { echo "conveyor: planissues: the mockup $name is not a file that can be read; nothing filed" >&2; return 2; }
+  why=$(mockupnot "$mk") || { echo "conveyor: planissues: the mockup $name $why; nothing filed" >&2; return 2; }
+  last=$(LC_ALL=C awk 'END { print NR }' "$mk")
+  for l; do
+    k=$((k + 1)) n=$(grep -c '^Mockup lines:' <<<"$l")
+    [ "$n" -le 1 ] || { echo "conveyor: planissues: issue $k has $n lines that start with \"Mockup lines:\", not one; nothing filed" >&2; return 2; }
+    [ "$n" = 0 ] || { r=$(mockupranges "issue $k" "$last" "$(grep -m 1 '^Mockup lines:' <<<"$l")") && ranges+=$r$'\n'; } || return 2
+  done
+  while IFS=$'\t' read -r n l; do
+    r=$(mockupranges "plan line $n" "$last" "$l") && ranges+=$r$'\n' nb+=$l$'\n' || return 2
+  done < <(LC_ALL=C awk '/^Mockup not built:/ { printf "%d\t%s\n", NR, $0 }' <<<"$plan")
+  miss=$(LC_ALL=C awk -v r="$ranges" -v ctl="$MOCKUPCTL" '
+    BEGIN { n = split(r, w, "\n"); for (i = 1; i <= n; i++) if (split(w[i], p, " ") == 2) { lo[i] = p[1] + 0; hi[i] = p[2] + 0 } }
+    tolower($0) ~ ctl { for (i in lo) if (NR >= lo[i] && NR <= hi[i]) next
+      if (++m <= 50) { t = $0; gsub(/[[:space:]]+/, " ", t); sub(/^ /, "", t); printf "%d\t%s\n", NR, t } }
+    END { print m + 0 }' "$mk")
+  [ "${miss##*$'\n'}" != 0 ] || { printf '%s' "$nb"; return 0; }
+  while IFS=$'\t' read -r n l; do echo "conveyor: mockup line $n: ${l:0:100}" >&2; done <<<"${miss%$'\n'*}"
+  echo "conveyor: planissues: ${miss##*$'\n'} line(s) of the mockup $name draw a control and are in no body's \"Mockup lines:\" range and not on the plan's \"Mockup not built:\" line; nothing filed. Add each to the \"Mockup lines:\" line of the issue that builds it, or ask the owner to put it on a \"Mockup not built:\" line of the plan" >&2
+  return 1
+}
+# planissues <plan file> <title> <body> [<title> <body>]...: the issues of an approved plan, filed by heldissues (held,
+# in the order given, each `@<k>` of a `Depends on:` line as its number), each body ending with the line
+# `Plan: <plan file name> <first 12 hex of the plan's sha256>`. Before it files any issue, each item of the plan
+# (PLANITEMS) must be in a body: the item's text a part of the body's with each run of white space made one space, case
+# and punctuation as they are. An item whose text a bullet of `## Not filed` gives is not needed, and is printed after
+# the filing. Once all are filed it prints the line `Plan filed: <the plan's absolute path> <the same 12 hex>`: the
+# Foreman's filing hook reads it in the session's transcript to know the plan is filed, the path being where this
+# command, run in the project's main checkout, read the plan (pylib/foreman/filing_plan.py). A `## Not filed` bullet that names
+# no item refuses the command. With an item in no body it files nothing,
+# prints the first 50 of them with their plan line numbers and the count, and returns 1. A plan over 1 MiB, one that
+# cannot be read or whose real path holds a control character, one the fence reader refuses or one with no item, and
+# over 40 issues, return 2, nothing filed.
+# With `--mockup <file>` after the plan file, the bodies must also build the mockup (mockupcover, which prints each
+# `Mockup not built:` line of the plan after the filing). Without it, a plan with a line that names a `.html` file (a
+# word that ends in `.html`, any case) is refused, exit 2, nothing filed: such a plan has a mockup to check.
+planissues() { # <plan file> [--mockup <file>] <title> <body> [<title> <body>]...
+  local f=$1 use='conveyor.sh planissues <plan-file> [--mockup <file>] <title 1> <body 1> [<title 2> <body 2>]...' plan m bodies='' i j b s nm rp
+  local kind ln t miss=0 shown=0 nf=() items=() lines=() mk='' nb='' raw=()
+  local -A have=() named=()
+  shift
+  [ "${1-}" != --mockup ] || { [ $# -ge 2 ] && [ -n "$2" ] || { echo "usage: $use" >&2; return 2; }; mk=$2; shift 2; }
+  [ $# -ge 2 ] && [ $# -le 80 ] && [ $(($# % 2)) = 0 ] || { echo "usage: $use (at most 40 issues)" >&2; return 2; }
+  nm=${f##*/} rp=$(p_realpath "$f")
+  # A control character anywhere in the plan's real path (a folder name with a line break) is refused: the Plan filed:
+  # line prints that path, and a line break in it would print a second line that the filing hook reads as a receipt.
+  [ -f "$f" ] && [ -r "$f" ] && [[ $rp != *[[:cntrl:]]* ]] || { echo "conveyor: planissues: ${f//[[:cntrl:]]/?} is not a plan file that can be read; nothing filed" >&2; return 2; }
+  s=$(wc -c < "$f") && [ "$s" -le 1048576 ] || { echo "conveyor: planissues: $f is over 1 MiB (1048576 bytes); nothing filed" >&2; return 2; }
+  plan=$(<"$f") || return 2
+  m=$(unfenced 0 "" "$plan" 1) || { m=$(unfenced 0 "" "$plan"); echo "conveyor: planissues: the fence reader cannot read the plan $f ($m); nothing filed" >&2; return 2; }
+  if [ -z "$mk" ] && t=$(LC_ALL=C grep -Eanim 1 '[^[:space:]]\.html([^A-Za-z0-9_-]|$)' <<<"$plan"); then
+    echo "conveyor: planissues: plan line ${t%%:*} names an HTML file, so the plan has a mockup: give it with --mockup <file> after the plan file; nothing filed" >&2; return 2
+  fi
+  for ((i = 2; i <= $#; i += 2)); do b=$(printf '%s' "${!i}" | LC_ALL=C tr -s '[:space:]' ' '); bodies+=$b$'\n'; raw+=("${!i}"); done
+  while IFS=$'\t' read -r kind ln t; do
+    if [ "$kind" = N ]; then nf+=("$t"); lines+=("$ln"); else items+=("$ln"$'\t'"$t"); have[$t]=1; fi
+  done < <(LC_ALL=C awk "$PLANITEMS" <<<"$m")
+  [ ${#items[@]} -gt 0 ] || { echo "conveyor: planissues: the plan $f has no item (a line that starts with \"- \", \"* \" or \"<n>. \" outside a fenced block); nothing filed" >&2; return 2; }
+  for i in "${!nf[@]}"; do
+    [ -n "${have[${nf[i]}]:-}" ] || { echo "conveyor: planissues: plan line ${lines[i]}: the \"## Not filed\" bullet \"${nf[i]:0:300}\" names no item of the plan by its exact text; nothing filed" >&2; return 2; }
+    named[${nf[i]}]=1
+  done
+  for j in "${items[@]}"; do
+    ln=${j%%$'\t'*} t=${j#*$'\t'}
+    [ -z "${named[$t]:-}" ] && [[ $bodies != *"$t"* ]] || continue
+    miss=$((miss + 1))
+    [ $shown -ge 50 ] || { echo "conveyor: plan line $ln: ${t:0:300}" >&2; shown=$((shown + 1)); }
+  done
+  [ $miss = 0 ] || { echo "conveyor: planissues: $miss item(s) of the plan $f are in no body and not in its \"## Not filed\" section; nothing filed. Put each in the body of its issue, or ask the owner to put it in \"## Not filed\"" >&2; return 1; }
+  [ -z "$mk" ] || nb=$(mockupcover "$mk" "$m" "${raw[@]}") || return
+  m="Plan: $nm $(p_sha256 < "$f" | cut -c1-12)"
+  heldissues "$use" - "$m" "$@" || return
+  echo "Plan filed: $rp ${m##* }"
+  for t in "${nf[@]}"; do echo "conveyor: not filed, as the plan's \"## Not filed\" section says (tell the owner): $t"; done
+  [ -z "$nb" ] || while IFS= read -r t; do echo "conveyor: mockup not built, as the plan says (tell the owner): $t"; done <<<"$nb"
+}
+[ "$1" != planissues ] || { shift; names || exit 1; planissues "$@"; exit; }
 shift
 [[ ${1:-} =~ ^[1-9][0-9]*$ && ${2:-} == --new ]] && { p=$1; shift 2; names || exit 1; newparts "$p" "$@"; exit; }
 [ $# -ge 2 ] && ! printf '%s\n' "$@" | grep -qvE '^[1-9][0-9]*$' || { echo "usage: conveyor.sh parts <parent> <issue>... | parts <parent> --new <title> <body> <title> <body>..." >&2; exit 2; }

@@ -192,7 +192,8 @@ waiter_state() {
 # and its arguments, space-separated) set (the tests' seam).
 # A card or testissue, an issue the Foreman files, is refused (exit 2, nothing filed) when its body (the last argument)
 # has no line `Benefit: <text>` or `Guards: <text>` (benefit_line): the benefit hold reads why the issue is worth building.
-# A split, `parts <parent> --new <title> <body>...`, is refused so when any part's body has none. Each of those bodies is
+# A split, `parts <parent> --new <title> <body>...`, or a plan's issues, `planissues <plan file> [--mockup <file>] <title> <body>...`, is
+# refused so when any of its bodies has none. Each of those bodies is
 # then refused so when it has no `## Done when` section with a `- <text>` bullet (issueform, lib/issueform.sh).
 host_ssh() { # the host file's ssh target, empty when it names none (or one that is not a plain host name)
   jq -er '.ssh | select(type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._@-]*$"))' "$HOSTF" 2>/dev/null || :
@@ -214,8 +215,13 @@ ask() {
   if [ "$3" = parts ] && [ "${5:-}" = --new ]; then # parts <parent> --new <title> <body>...: each body is an issue's
     for ((i = 7; i <= $#; i += 2)); do benefit_line "${!i}" || return 2; k=$((k + 1)); w=$(issueform "${!i}") || { echo "foreman: not filed: part $k: $w" >&2; return 2; }; done
   fi
+  if [ "$3" = planissues ]; then # planissues <plan file> [--mockup <file>] <title> <body>...: each body is an issue's
+    i=6; [ "${5:-}" != --mockup ] || i=8
+    for ((; i <= $#; i += 2)); do benefit_line "${!i}" || return 2; k=$((k + 1)); w=$(issueform "${!i}") || { echo "foreman: not filed: issue $k: $w" >&2; return 2; }; done
+  fi
   printf -v cmd '%s && %sCONVEYOR_MAIN=%q bash "$e"' "$(engine_at "$2")" "$fm" "$2"
   printf -v cmd '%s%s' "$cmd" "$(printf ' %q' "${@:3}")"
+  [ "$k" = 0 ] || [ "$3" != planissues ] || { ASKPARTS=$k ASKPLAN=1 askfiling "$1" "$cmd"; return; }
   [ "$k" = 0 ] || { ASKPARTS=$k askfiling "$1" "$cmd"; return; }
   case $3 in card | testissue) askfiling "$1" "$cmd"; return ;; esac
   # Any other command stopped at the limit says so (askfiling's words), so an empty answer is not taken for a full one.
@@ -259,20 +265,32 @@ askrun() { # <command>: run where the record is, stopped at the ask limit (exit 
 # A filing ask (card, testissue) prints its issue's link alone on a line as soon as the issue is made, before it holds it
 # in the record (cardnew(), testissue(), lib/testaction.sh), and ends 0 once it has printed it. Only such a line is the
 # filed issue: a card queued with no GitHub issue prints its title, which can name another issue's link. Its limit is
-# the ask limit and GHWAIT more, gh_write()'s own limit on gh (lib/issues.sh): stopped while gh waits on GitHub, the
+# the ask limit and GHWAIT more, gh_write()'s own limit on gh (lib/issues.sh), for each of its issue's GHWRITES gh_write()
+# calls (its create, and the edit that takes its built label off at its hold): stopped while gh waits on GitHub, the
 # issue could be made with no link printed. Failed after the link (stopped at its limit, or the ssh connection lost: 255), the issue is made: the
 # ask prints the link, says the hold may not be in, and ends 0, so the Foreman does not file it again. Failed after the
 # line "Card queued with no GitHub issue: <title>" (printed once the card is in the record), it says the card is queued
 # and ends 0, so the Foreman does not order it again. Stopped, or the connection lost, before either, it says to look
 # for the issue before it is filed again. A split (`parts <parent> --new`, ASKPARTS its number of parts) has GHWAIT
-# more for each part, and failed, it names the parts it filed and ends with the command's exit: the split is not done.
-GHWAIT=60
+# more for each of each part's GHWRITES_PART gh_write() calls (also its attach to the parent: attachparts(),
+# lib/slices.sh), and failed, it names the parts it filed and ends with the command's exit: the split is not done.
+# A plan's filing (`planissues`, ASKPARTS its number of issues and ASKPLAN set) is the same, in a plan's words, with
+# GHWRITES for each issue (no attach).
+GHWAIT=60 GHWRITES=2 GHWRITES_PART=3
 askfiling() { # <repo> <command>
-  local out rc u how lim=$((${ASK_LIMIT:-45} + GHWAIT * ${ASKPARTS:-1}))
+  local out rc u how w=$GHWRITES lim
+  [ -z "${ASKPARTS:-}" ] || [ -n "${ASKPLAN:-}" ] || w=$GHWRITES_PART
+  lim=$((${ASK_LIMIT:-45} + GHWAIT * w * ${ASKPARTS:-1}))
   out=$(ASK_LIMIT=$lim askrun "$2"); rc=$?
   [ -z "$out" ] || printf '%s\n' "$out"
   [ "$rc" != 0 ] || return 0
   case $rc in 124 | 137) how="was stopped at its $lim-second limit" ;; 255) how='lost its connection to the host' ;; *) how="ended $rc" ;; esac
+  if [ -n "${ASKPARTS:-}" ] && [ -n "${ASKPLAN:-}" ]; then # `planissues`: the issues filed before it stopped stay
+    u=$(grep -xE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | sed 's|.*/|#|' | tr '\n' ' ')
+    [ -z "$u" ] || echo "foreman: the plan's filing $how after it filed ${u% }: do not file those again. Check each is held, and tell the owner which issues of the plan are not filed: a second planissues run checks the plan against its own bodies only" >&2
+    [ -n "$u" ] || case $rc in 124 | 137 | 255) echo "foreman: the plan's filing $how before it printed an issue link: look for its issues in $1 before you file them again" >&2 ;; esac
+    return "$rc"
+  fi
   if [ -n "${ASKPARTS:-}" ]; then # `parts --new`: the parts filed before it stopped stay; only the rest are owed
     u=$(grep -xE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | sed 's|.*/|#|' | tr '\n' ' ')
     [ -z "$u" ] || echo "foreman: the split $how after it filed ${u% }: do not file those again. Check each is attached to the parent and held, file only the parts after them (each with a Depends on: line on the one before it), and attach each one you file before you hold it, with foreman.sh ask $1 parts <parent> <issue>..." >&2

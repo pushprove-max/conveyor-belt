@@ -9,6 +9,8 @@ filing_read reads a filing command by an allowlist (filing_shape): one plain com
 shape is refused whole (FS_REFUSAL), and its parts are never read. The checks then read the issue's body: the body file
 (body_read), or the testissue body word, with its fenced code taken out (pylib/fences.py unfenced()), by the section
 reader of common.py (sections()), in this order, the first that fails giving the refusal:
+- PLAN: a line that starts (after blanks) with `Plan:`. Only `ask <project> planissues` (conveyor/commands/parts.sh)
+  ends a body with it, after it finds each item of the plan in the bodies; a body filed with it by hand skips that check.
 - issue_no_cause: a fix issue with no `## Cause` section: it has a `## What happens now` section or a `bug` label
   (`--label bug`, `-l foo,bug`, `--label=bug`); `testissue` always files with the pack's type label (`bug` in this
   pack), so it counts as a fix issue too.
@@ -17,8 +19,10 @@ reader of common.py (sections()), in this order, the first that fails giving the
 - issue_no_benefit: no line `Benefit: <text>` or `Guards: <text>`, as lib.sh benefit_line asks of `ask <project> card`
   and `testissue`: a direct `gh issue create` goes through no ask.
 - filing_donewhen.issue_no_donewhen: the body does not pass its issueform, the Python twin of gh_write's (lib/issueform.sh).
-check_issue.py (`conveyor.sh foreman check-issue`) reads a body file with the same body_read and checks; filing_target.py
-reads the command with the same filing_shape."""
+- filing_plan.gate: a feature issue while the session has opened a plan that planissues has not filed. It also reads
+  `foreman.sh ask <project> card [--release <version>] <title> <body>` (card_words), and gives a card no other check.
+check_issue.py (`conveyor.sh foreman check-issue`) reads a body file with the same body_read and checks (all
+but PLAN); filing_target.py reads the command with the same filing_shape."""
 import json
 import os
 import re
@@ -27,12 +31,16 @@ import subprocess
 import sys
 
 from .. import fences
-from . import common, filing_donewhen, filing_exceptions
+from . import common, filing_donewhen, filing_exceptions, filing_plan
 
 NO_CAUSE = ('Not run: a fix issue needs a "## Cause" section, and this one has none. Name the source of the problem, not '
             'only what the reader sees. The section holds three things. First, where the bad data or behaviour comes from '
             'and why it is there at all. Second, a place in the code that already solves the same problem, or that none '
             'was found. Third, what the reader sees when the data is stale or missing. Add the section and file it again.')
+PLAN_LINE = ('Not run: this body has a "Plan:" line, and only ask <project> planissues writes that line, after it finds '
+             'each item of the plan in the bodies. File the issues of a plan with ask <project> planissues <plan-file> '
+             '<title 1> <body 1> <title 2> <body 2>... and no "Plan:" line in a body. An issue that is not part of a '
+             'plan: take the "Plan:" line out of the body and file it again.')
 NO_DESIGN = ('Not run: an issue with a "## What to build" section needs a "## Design" section, and this one has none. The '
              'section decides what "## What to build" leaves open, so the builder does not choose it. It names four '
              'things. First, where each new piece of data is kept (the file or record) and its key. Second, each limit as '
@@ -55,6 +63,12 @@ BODY_MAX = 262144
 SP = " \t\n\v\f\r"
 # FILING_TI: a `testissue` word after `ask <project>` or a conveyor.sh word, in a command with its quote marks taken out.
 FILING_TI = re.compile(rf"(?:^|[{SP};&|])(?:ask[{SP}]+[^{SP}]+|[^{SP};&|]*conveyor\.sh)[{SP}]+testissue(?:[{SP}]|\Z)")
+# FILING_CARD: a `card` word after `ask <project>`, in a command with its quote marks taken out.
+FILING_CARD = re.compile(rf"(?:^|[{SP};&|])ask[{SP}]+[^{SP}]+[{SP}]+card(?:[{SP}]|\Z)")
+# SEARCH_TOOLS: the first words of a search command, whose words are text it looks for (card_text). git grep is left
+# out: its -O option runs a shell command.
+SEARCH_TOOLS = ("rg", "grep", "egrep", "fgrep")
+PLAN = re.compile(r"^[ \t]*Plan:", re.MULTILINE)
 BENEFIT = re.compile(r"^[ \t]*(?:Benefit|Guards):[ \t]*[^" + SP + "]", re.MULTILINE)
 REPO = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
 PROJECT = re.compile(r"[A-Za-z0-9._-]+")
@@ -424,11 +438,87 @@ def _opened_again(p):
 class Filing:
     """What filing_read read: refuse (the refusal text of a command the hook does not read, of a body file it cannot
     read, or of a body the fence reader refuses), dw (the issue's body as gh is given it), text (dw with its fenced
-    blocks out), ti and bug (filing_shape)."""
+    blocks out), ti and bug (filing_shape), card (an `ask <project> card`, which only the plan gate reads) and hi (the
+    hook input)."""
 
     def __init__(self):
         self.refuse = self.dw = self.text = ""
-        self.ti = self.bug = False
+        self.ti = self.bug = self.card = False
+        self.hi = {}
+
+
+def card_words(cmd):
+    """The body of `[bash] [<path>/]foreman.sh ask <project> card [--release <version>] <title> <body>`, read word for
+    word (strict_words); raises Refused naming what was refused."""
+    sw = strict_words(cmd)
+    i = 1 if sw[:1] == ["bash"] else 0
+    at = sw[i:i + 4] + [""] * 4
+    if not ((at[0] == "foreman.sh" or at[0].endswith("/foreman.sh")) and at[1] == "ask" and at[3] == "card"):
+        raise Refused(f"a command that is not foreman.sh ask <project> card ({' '.join(sw[:i + 4])})"[:240])
+    rest = sw[i + 4:]
+    if len(rest) != (4 if rest[:1] == ["--release"] else 2):
+        raise Refused(f"a card with {len(rest)} words after it, not its title and body (after --release <version>)")
+    return rest[-1]
+
+
+def _is_card(cmd):
+    """Whether card_words reads the command cmd."""
+    try:
+        card_words(cmd)
+    except Refused:
+        return False
+    return True
+
+
+def _command_parts(cmd):
+    """The commands of cmd, cut at each `;`, `&&`, `||`, `|` and line break outside a quote; None when a part is blank
+    or a quote has no end."""
+    parts, cur, q, i, n = [], "", "", 0, len(cmd)
+    while i < n:
+        c = cmd[i]
+        if q:
+            q = "" if c == q else q
+        elif c in "'\"":
+            q = c
+        elif c in ";\n|" or cmd[i:i + 2] == "&&":
+            parts.append(cur)
+            cur, i = "", i + (2 if cmd[i:i + 2] in ("&&", "||") else 1)
+            continue
+        cur, i = cur + c, i + 1
+    parts.append(cur)
+    return None if q or not all(p.strip() for p in parts) else parts
+
+
+def card_text(cmd):
+    """The text of cmd that FILING_CARD searches: the words of its commands with each search command (SEARCH_TOOLS)
+    left out, when each command reads word for word (strict_words), as a search's words are text it looks for, never a
+    command. In any other shape (a comment, an expansion, a heredoc, a backslash), cmd with its quote marks taken out,
+    so every word is still searched. files.jq's searches is not used: it finds a search by a pattern over the text, so
+    it takes a `grep` in a comment or in a quote for a command and hides the words after it."""
+    parts = _command_parts(cmd.strip())
+    try:
+        words = [strict_words(p) for p in parts] if parts else None
+    except Refused:
+        words = None
+    if words is None:
+        return re.sub("[\"']", "", cmd)
+    return " ".join(w for ws in words if ws[0] not in SEARCH_TOOLS for w in ws)
+
+
+def _card_read(hi, cmd):
+    """The Filing of an `ask <project> card` command, for the plan gate alone."""
+    f = Filing()
+    f.card, f.hi = True, hi
+    try:
+        f.dw = card_words(cmd)
+    except Refused as e:
+        f.refuse = FS_REFUSAL % e
+        return f
+    try:
+        f.text = common.unfenced(f.dw)
+    except fences.Unparsed as e:
+        f.refuse = common.UNFENCED_WHY % e
+    return f
 
 
 def hook_command(raw):
@@ -459,7 +549,8 @@ def files(raw, strict=False):
 
 
 def filing_read(raw):
-    """The Filing of the hook input raw; None when its command files no issue (files(), and no FILING_TI). A relative
+    """The Filing of the hook input raw; None when its command files no issue (files(), and no FILING_TI) and orders no
+    card (FILING_CARD, outside a search's quoted pattern: _card_read). A relative
     body file is read from the hook input's cwd (this one's folder when it gives none). The repository body_read allows
     is CONVEYOR_MAIN, the main checkout, as in check_issue (the temp folder alone when it is not set), never the
     checkout or folder the command runs in: a linked worktree, or a folder outside git, is not the project's
@@ -468,9 +559,16 @@ def filing_read(raw):
     if got is None:
         return None
     hi, cmd = got
-    if not FILING_TI.search(re.sub("[\"']", "", cmd)) and not files(raw):
-        return None
+    bare = re.sub("[\"']", "", cmd)
+    # A command that reads word for word as a card (card_words) runs that one ask and nothing else, so it is a card
+    # whatever its quoted body says: a body that quotes `ask <project> testissue` or `gh issue create` files no issue.
+    if FILING_CARD.search(bare) and _is_card(cmd):
+        return _card_read(hi, cmd)
+    if not FILING_TI.search(bare) and not files(raw):
+        # A search's words (card_text) order no card: `grep -F 'ask alpha card' f` is no filing.
+        return _card_read(hi, cmd) if FILING_CARD.search(card_text(cmd)) else None
     f = Filing()
+    f.hi = hi
     try:
         sh = filing_shape(cmd)
     except Refused as e:
@@ -515,6 +613,8 @@ def verdict(f):
     """The refusal text of the Filing f, the first check that fails giving it; "" when the issue passes."""
     if f.refuse:
         return f.refuse
+    if PLAN.search(f.text):
+        return PLAN_LINE
     if issue_no_cause(f.text, f.ti or f.bug):
         return NO_CAUSE
     if issue_no_design(f.text):
@@ -534,7 +634,9 @@ def main(argv):
     f = filing_read(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
     if f is None:
         return 3
-    why = verdict(f)
+    # A card gets the plan gate alone: its other checks are the ask's own (lib.sh ask), and one the gate lets through
+    # with a command the hook cannot read is run as before.
+    why = filing_plan.gate(f, f.hi) if f.card else verdict(f) or filing_plan.gate(f, f.hi)
     if why:
         sys.stdout.buffer.write(why.encode("utf-8", "surrogateescape") + b"\n")
     return 0

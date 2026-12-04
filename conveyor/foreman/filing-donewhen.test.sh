@@ -3,7 +3,7 @@
 # timeout: 120
 # The Foreman refuses an issue with no `## Done when` section that holds a `- <text>` bullet: its filing hook
 # (foreman.sh filing, filing-donewhen.sh issue_no_donewhen, after issue_no_benefit) and its filing ask (foreman/lib.sh
-# ask: `card`, `testissue` and each body of `parts <parent> --new`, issueform after benefit_line).
+# ask: `card`, `testissue` and each body of `parts <parent> --new` and of `planissues`, issueform after benefit_line).
 # Bug caught: only gh_write asked for the section, after the Foreman's issue had passed every check of its own, so a
 # Foreman's `gh issue create` or `ask <project> card` with a Cause, a Benefit line and no Done-when items got no word
 # from the hook or the ask, and a card built from it had no item a test could show.
@@ -25,8 +25,10 @@ WHY='Not run: each issue you file needs one "## Done when" section'
 # hook <command>: foreman.sh filing's output for the command as the Foreman's PreToolUse hook sees it in M. The record
 # asks (control) go to the tests' seam, which answers that new issues start in the queue.
 . "$SRC/tests/hookout-helper.sh"
+# The session's transcript is empty: it opened no plan, so the plan gate (filing_plan.py) lets each filing through.
+: > "$B/transcript.jsonl"
 hook() {
-  jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' \
+  jq -cn --arg c "$1" --arg t "$B/transcript.jsonl" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", transcript_path: $t, tool_input: {command: $c}}' \
     | hook_stdout "$M" env CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; esac" bash "$SRC/foreman.sh" filing
 }
 nodonewhen() { # <command>: the hook refuses it with the Done-when refusal
@@ -87,7 +89,7 @@ case_ ask
 # stub: the main checkout's engine (engine_at runs a pack with no plugin key on its own conveyor/conveyor.sh) notes
 # that it was asked to file, so a refused ask is seen to file nothing; it is not gh, the ask is what is under test.
 mkdir -p "$M/.conveyor" "$M/conveyor" && echo '{}' > "$M/.conveyor/project.json" \
-  && printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> %q\necho https://github.com/example/alpha/issues/5\n' "$T/ran" > "$M/conveyor/conveyor.sh" \
+  && printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> %q\necho https://github.com/example/alpha/issues/5\n[ "$1" != planissues ]\n' "$T/ran" > "$M/conveyor/conveyor.sh" \
   || fail "the stub engine was not made"
 local no=$'Make it so.\nBenefit: the owner asked for the row.\n## Cause\nNo row exists.' yes
 yes=$no$'\n## Done when\n- The row shows.'
@@ -104,6 +106,18 @@ askd testissue conveyor/x.test.sh "Speed up tests" "$no"
 askd parts 7 --new "Part one" "$yes" "Part two" "$no" "Part three" "$yes"
 [ "$rc" = 2 ] && [[ $err == *"part 2: $WHY"* ]] && [ ! -e "$T/ran" ] \
   || fail "ask alpha parts 7 --new, part two with no Done-when section, did not end 2 naming part 2 with nothing filed (exit $rc): $err"
+# A plan's issues (planissues). Bug caught: the ask ran planissues as any other command, so a body with no Done-when
+# section or no Benefit line went to the engine, and a filing that failed after its first issue gave no word that it
+# must not be filed again (the stub engine ends 1 after the link of a planissues).
+askd planissues plan.md "Issue one" "$yes" "Issue two" "$no"
+[ "$rc" = 2 ] && [[ $err == *"issue 2: $WHY"* ]] && [ ! -e "$T/ran" ] \
+  || fail "ask alpha planissues plan.md, issue two with no Done-when section, did not end 2 naming issue 2 with nothing filed (exit $rc): $err"
+askd planissues plan.md "Issue one" "${yes/Benefit: the owner asked for the row./}"
+[ "$rc" = 2 ] && [[ $err == *'the body has no line "Benefit: '* ]] && [ ! -e "$T/ran" ] \
+  || fail "ask alpha planissues plan.md, a body with no Benefit line, did not end 2 with nothing filed (exit $rc): $err"
+askd planissues plan.md "Issue one" "$yes"
+[ "$rc" = 1 ] && [[ $err == *"the plan's filing ended 1 after it filed #5: do not file those again"* ]] \
+  || fail "ask alpha planissues plan.md that ended 1 after it filed #5 did not say so (exit $rc): $err"
 }
 
 # Bug caught (review F3 of the Python port): no test ran filing-donewhen.sh itself, as the hook imports its module in

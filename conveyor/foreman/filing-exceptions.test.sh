@@ -23,7 +23,9 @@ mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" && git init -q "$M" \
   && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
 # hook <command>: foreman.sh filing's output for the command as the Foreman's PreToolUse hook sees it in M.
 . "$SRC/tests/hookout-helper.sh"
-hook() { jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' | hook_stdout "$M" env CONVEYOR_FOREMAN=1 bash "$SRC/foreman.sh" filing; }
+# The session's transcript is empty: it opened no plan, so the plan gate (filing_plan.py) lets each filing through.
+: > "$B/transcript.jsonl"
+hook() { jq -cn --arg c "$1" --arg t "$B/transcript.jsonl" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", transcript_path: $t, tool_input: {command: $c}}' | hook_stdout "$M" env CONVEYOR_FOREMAN=1 bash "$SRC/foreman.sh" filing; }
 CMD='gh issue create --title x --body-file body.md'
 # body <design lines> <done-when lines> [<more>]: writes M/body.md, an issue with every other section the hook asks for.
 body() { printf '## What to build\nA check.\n## Design\n%s\n%s## Done when\n%s\n%s' "$1" 'Benefit: a live case.

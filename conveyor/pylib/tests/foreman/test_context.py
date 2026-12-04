@@ -71,6 +71,15 @@ class ManualLine(unittest.TestCase):
         self.assertEqual(common.CODE, CHECKOUT + "/conveyor")
         self.check(CHECKOUT)
 
+    def test_filing_line_names_plan_drop(self):
+        # Catches a start that does not tell the Foreman that a plan the owner decides not to file needs the owner's
+        # yes and plan-drop, by the launcher's path: with no word of it the Foreman finds no way past the plan gate
+        # but planissues of a plan the owner does not want filed (issue 2772).
+        lines = [x for x in context.context_head().splitlines() if x.startswith("# Filing: ")]
+        self.assertEqual(len(lines), 1, f"the start has {len(lines)} filing lines, not one")
+        self.assertIn(f"A plan the owner decides not to file needs the owner's yes and {context.fq()} plan-drop "
+                      "<plan file>.", lines[0])
+
 
 if __name__ == "__main__":
     unittest.main()

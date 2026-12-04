@@ -36,6 +36,11 @@
 - No browser tests, by the owner's order of 2026-11-14: no test starts a real or headless browser (Chromium, Chrome,
   playwright, puppeteer), and no Done-when asks for one. The Board's layout is not tested; its tests use jsdom.
   `.conveyor/no-browser-tests.sh` fails any test run that adds one.
+- A Board change keeps the Board's rules (counts, eligibility, order, prices, labels, guards, what a state means) in
+  functions that take data and return data, with no page, and tests them with plain unit tests in
+  `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behaviour of the page itself:
+  focus, keys, redrawing in place, scroll hold, the address bar and Back, overlays. This applies to the code a change
+  adds or changes: do not move a rule that the change does not touch, and do not change an existing test for it.
 - A Board change shows every text the Board draws (a finding, a reason, code, a Done-when item, a builder's or
   reviewer's line) through the Board's shared text parts (`DASH_APP.text.fill` in `parts/app-text.js`, `findingEl()`
   in `panels/declined.js`) and its existing parts (badges, pills, chips, `.why-block`, code spans), never as plain

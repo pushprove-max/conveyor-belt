@@ -359,7 +359,8 @@ checkout.
 
 When the Foreman files an issue with `gh issue create`, it writes the body to a temporary file first. Then it files
 the issue with `gh issue create ... --body-file <path>`. This does not apply to the parts of an approved split: the
-Foreman files those with `ask <project> parts <parent> --new`. Before it files, it can check the file with
+Foreman files those with `ask <project> parts <parent> --new`. It does not apply to the issues of an approved plan
+either: see [Filing a plan](#filing-a-plan). Before it files, it can check the file with
 `conveyor.sh foreman check-issue <path> [--kind fix|feat]`. This command reads the file as the checks below read a body
 file. A section in a fenced code block does not count as that section. Conveyor does not read the code fences of a
 body that has a carriage return (CR) not in a CRLF line end, or a line that starts an HTML block or comment (such as
@@ -430,7 +431,8 @@ indent of the section's own bullets, or a `#` or `##` line before one of them. T
 file, or from the body of `foreman.sh ask <project> testissue`. If the
 body has no such section, the filing command does not run, and the Foreman is told to add the section and file the
 issue again. This check comes after the `Benefit:` check. It also covers `foreman.sh ask <project> card`,
-`foreman.sh ask <project> testissue` and each body of `foreman.sh ask <project> parts <parent> --new`: the ask ends
+`foreman.sh ask <project> testissue`, each body of `foreman.sh ask <project> parts <parent> --new` and each body of
+`foreman.sh ask <project> planissues`: the ask ends
 with exit 2 and files nothing.
 
 The Foreman can also file an issue about a test file with `foreman.sh ask <project> testissue`, which runs
@@ -447,7 +449,7 @@ When the Rules tab's **Foreman orders** (under **Skip GitHub issues for**) is On
 you order with `foreman.sh ask <project> card <title> <body>`. The command files no issue: it starts a held card with
 no GitHub issue and says so, and `conveyor.sh control release <card id>` releases it after your yes. Off, the command
 files a fix issue and holds it, and it refuses a body with no `## Cause` section, as the filing check does for any fix
-issue. The filing check does not read the command. For the fix
+issue. The filing check reads the command only for a plan that the session opened (see "Filing a plan"). For the fix
 card of a red release suite, the Foreman runs `foreman.sh ask <project> card --release <version> <title> <body>`.
 **Release fix cards** decides the same way for it: On, the card has no GitHub issue, and Conveyor reads its
 `Release fix: <version>` line and starts the suite again once each fix card has landed and its change is in the commit
@@ -485,6 +487,99 @@ which runs before and after each Bash command, the session marks (`marks.sh`), t
 (`pollwait.sh`, the Board's own wait) and the shared functions they use (`lib.sh`).
 
 A card that moves from one step to the next, as from build to review, gives no wake.
+
+### Filing a plan
+
+When you approve a plan, the Foreman files all of its issues with one command:
+`foreman.sh ask <project> planissues <plan-file> <title 1> <body 1> <title 2> <body 2>...` (`conveyor.sh
+planissues`). It files at most 40 issues, held, in the order given. The plan file is read on the machine of the
+project's record, and it can be at most 1 MiB.
+
+Before it files an issue, the command finds each item of the plan in the bodies. An item is a line outside a fenced
+code block that starts with `- `, `* ` or `<n>. `, after any indent. A table row and a heading are not items. The
+item's text must be in a body. Runs of white space count as one space, but case and punctuation count, so a reworded
+item is a missing item. When an item is in no body, the command files nothing and ends with exit 1. It shows each
+missing item with its plan line number (at most 50 of them), then how many there are.
+
+A plan can have a `## Not filed` section. Each bullet there gives an item by its exact text, and that item does not
+need a body. When the command files the issues, it shows each of these items, so the Foreman tells you about them. A
+bullet there that gives no item of the plan stops the command.
+
+A plan made from a mockup gives the mockup's HTML file with `--mockup <file>` after the plan file:
+`foreman.sh ask <project> planissues <plan-file> --mockup <file> <title 1> <body 1>...`. The mockup file is on the
+Foreman's machine, and the command sends it to the project's machine. Each body that builds a part
+of the mockup names its mockup lines on one line, `Mockup lines: M<a>-<b>, M<c>`, with `-` or `–` in a range. A line
+of the mockup draws a control when it holds `<button`, `<h1` to `<h6`, `<a`, `<select`, `<summary`, `<nav` or
+`role="tab"`, in any letter case, also in a script. When such a line is in no body's range, the command files nothing
+and ends with exit 1. It shows each of those lines with its line number and its first 100 characters (at most 50
+lines), then how many there are. A part that you agreed not to build goes on a line of the plan that starts with
+`Mockup not built:`, with the same ranges. When the command files the issues, it shows each of these lines, so the
+Foreman tells you about them. A range past the mockup's last line, and a mockup over 5 MB or not an HTML document,
+stop the command before it files an issue. Without `--mockup`, the command refuses a plan that names a `.html` file,
+and `foreman.sh ask` refuses the run when the Foreman's session opened an HTML file over 100 KiB, opened as a plan
+file is (see the list below). A file counts by the
+larger of its size now and the part of it that the session saw, and a file removed since counts too. Each refusal names
+`--mockup <file>`. The Foreman still stores the mockup with `ask <project> mockup` for each filed issue with a
+`Mockup lines:` line.
+
+A body can write `Depends on: @<k>` for the k-th issue of the same command, where k is lower than the body's own
+position. The command writes the issue's number in its place. A `Depends on:` line with an `@` holds only `@<k>` and
+`#N` items, with a comma or a space between them. Any other such line, or an `@<k>` that is not an earlier issue, stops
+the command before it files an issue. Each body gets the checks of `foreman.sh ask <project> parts <parent> --new`, and
+ends with the line `Plan: <plan file name> <first 12 hex of the plan's sha256>`. When the command fails after it filed
+some issues, it names them. The filing hook refuses a `gh issue create` of a body with a `Plan:` line, and the
+refusal names `ask <project> planissues`. Once all the issues are filed, the command also shows the line
+`Plan filed: <the plan's full path> <the same 12 hex>`. The path is where the command read the plan: a relative plan
+path is read in the project's main checkout. A plan whose full path holds a control character, such as a line break,
+stops the command before it files an issue.
+
+When the Foreman's session has opened a plan file, the filing hook refuses each feature issue that the session files
+in another way (`gh issue create`, `foreman.sh ask <project> card` or `foreman.sh ask <project> testissue`). The
+refusal names the plan's path and `ask <project> planissues`. A fix issue, a body with a `## What happens now`
+section, still goes through. The hook reads the session's transcript:
+
+- The session opened a file when it read the file with the Read tool, or ran a Bash command that names the file's
+  path after `cat`, `sed`, `head`, `tail`, `less`, `awk`, `grep`, `egrep`, `fgrep` or `rg`, or as the source of
+  `cp`, anywhere in the command (`LC_ALL=C sed ...` counts too), or that gives the file to a command on standard input
+  (`head < plan.md`). The pattern of `grep` or `rg` is not a file, but a pattern file given with `-f` or `--file`
+  is. A quoted `<` or `>` is text, not a redirection. A search that finds nothing still opened the file. For a mockup,
+  a command that fails leaves out only the files its own error names, or all of its files when a bad search pattern
+  stops it.
+  Only a Markdown file (`.md` or `.markdown`) counts.
+- The file is a plan when it has at least 2 lines that hold `Done when` as a heading or a bold label (`## Done when`,
+  `**Done when:**`), in any letter case. A path that is no longer there counts as a plan.
+- The plan is filed when a later `ask <project> planissues` run ended with exit 0 and showed the `Plan filed:` line
+  with the same file, and the plan's sha256 now starts with the 12 hex of that line. When the plan changed after that
+  run, the filings are refused again until the plan is filed again.
+- The run counts only when it is one plain command with the `foreman.sh` path that the Foreman's start gives: nothing
+  before or after it (no pipe, `;`, `&&` or redirection), and each body as text or `"$(cat <file>)"`, with the
+  file's path bare or in quotes (`"$(cat '/tmp/issue body.md')"`) and with no control character, such as a line
+  break, in it. Output of any
+  other command does not file the plan.
+- The hook reads all of the transcript, so a file opened early in a long session still counts. When it cannot read
+  the transcript, it refuses the feature issue and says so.
+- `/clear` starts a new transcript, and the hook then reads only what the new session opened.
+
+A plan that you decide not to file needs your yes and `foreman.sh plan-drop <plan-file>`. The Foreman cannot drop a
+plan alone. `plan-drop` ends with exit 0 only when the Foreman's `rulings.jsonl` has one of these rows from the
+Foreman's own session, logged after the session first opened the plan:
+
+- Your answer to a picker whose question names the plan's file name, where the answer starts with `Drop` (in any letter
+  case).
+- A message that you typed, which holds the plan's file name and the word `drop`.
+
+The file name counts only when it stands alone: a space, an opening bracket, or the start of the text comes before
+it. After it come only closing marks, such as `.`, `?` or `)`, and then a space or the end of the text. In quotes or
+backticks, straight or curly, the file name counts only when it is all the text between them. A run of backticks
+closes only at the next run of the same length, so a single-backtick name inside a double-backtick one does not count.
+When the text holds a quote mark that does not close, a kind of quote other than these, or a backslash, the file name
+does not count. An apostrophe inside a word, as in `let's`, is not a quote mark. Thus `Please drop plan.md.` and `drop "plan.md"` name
+`plan.md`, but `old/plan.md`, `plan.md.bak`, `other-plan.md`, `drop "plan.md draft.md"`,
+`drop “draft plan.md notes.md”` and `drop «draft "plan.md" notes.md»` do not.
+
+Without such a row, `plan-drop` refuses, says what it looked for and changes nothing. After a later `plan-drop` run of
+the plan's path that ended with exit 0, the hook counts the plan as done, and feature filings go through again. That
+run counts only as one plain command with the `foreman.sh` path that the Foreman's start gives.
 
 ### A blocked card that the Foreman takes
 

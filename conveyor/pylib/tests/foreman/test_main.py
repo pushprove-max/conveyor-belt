@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""pylib/foreman/main.py: foreman.sh procedures "<section>" (issue 2751). The Foreman read all of procedures.md (12.7K
+"""pylib/foreman/main.py: foreman.sh procedures "<section>" (issue 2751), and ask planissues --mockup (AskPlanMockup,
+issue 2771). The Foreman read all of procedures.md (12.7K
 characters) at each step that needed one section of it, and each read stayed in its context. Each case calls
 main.procedures on the plugin's own procedures.md, with stdout and stderr caught, and puts them back. Run by
 conveyor/unit/unit.sh when pylib/foreman/main.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
@@ -73,6 +74,33 @@ class Procedures(unittest.TestCase):
         rc, out, err = self.run_it("filing", "an issue")
         self.assertEqual((rc, out), (2, ""))
         self.assertIn('usage: foreman.sh procedures ["<section>"]', err)
+
+
+class AskPlanMockup(unittest.TestCase):
+    """foreman.sh ask <project> planissues <plan> --mockup <file> (issue 2771): the mockup is a file of the Foreman's
+    machine, so the ask sends it on stdin (ASK_IN) and the command reads `-`, as `ask <project> mockup` does. Bug it
+    catches: the path was passed on to a project run over ssh, where the file is not, and the filing was refused."""
+
+    def ask(self, *rest):
+        calls, err = [], io.StringIO()
+        with mock.patch.object(common, "mine", return_value=[("alpha", "/main")]), \
+                mock.patch.object(main.common_filing, "ask", side_effect=lambda *a, **k: calls.append((a, k)) or (0, "")), \
+                mock.patch("sys.stderr", err):
+            rc = main.ask_cmd(["alpha", *rest])
+        return rc, calls, err.getvalue()
+
+    def test_local_mockup_goes_on_stdin(self):
+        rc, calls, _ = self.ask("planissues", "plan.md", "--mockup", PROC, "One", "body")
+        self.assertEqual((rc, calls), (0, [(("alpha", "/main", "planissues", "plan.md", "--mockup", "-", "One", "body"),
+                                            {"envs": {"ASK_IN": PROC}})]), "ask planissues --mockup <a local file>")
+
+    def test_missing_mockup_files_nothing(self):
+        # Bug it catches: a mockup path the Foreman's machine cannot read was sent on, so the refusal came from the
+        # build machine with no word of whose machine lacks it.
+        gone = PROC + ".none.html"  # beside procedures.md in the plugin, never there
+        rc, calls, err = self.ask("planissues", "plan.md", "--mockup", gone, "One", "body")
+        self.assertEqual((rc, calls), (1, []), f"ask planissues --mockup {gone}")
+        self.assertIn(f"the mockup {gone} is not a file that can be read: nothing filed", err)
 
 
 if __name__ == "__main__":
