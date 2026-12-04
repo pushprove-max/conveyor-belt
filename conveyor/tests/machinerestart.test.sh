@@ -204,6 +204,29 @@ t_servicegorelrefused() { svcrel "$(uname -s)"; }
 # The same through installservice()'s macOS branch, on any host: it stops the old loop with launchctl bootout before
 # its bootstrap. Bug it catches: a bootout before the release locks are held, the locks taken for the bootstrap alone.
 t_servicegorelrefusedmac() { svcrel Darwin; }
+# Bug it catches: on macOS install-service refused every time, naming a release run that did not exist: relfreeze()
+# reached beta's release folder twice (CARDS, and the host file's record), missed the lock it already held by a test
+# of /dev/fd/<n> against the file (false on macOS), and its second flock was refused by its own first hold. Here the
+# real installservice() runs in beta itself with no release run under way; `[` answers each /dev/fd/<n> -ef test as
+# macOS does, so the case fails on Linux too while the engine relies on that test.
+t_servicegoreltwice() {
+  relred
+  local pin; pin=$(printf 'b%.0s' {1..40})
+  export XDG_DATA_HOME=$T/$CASE/data # the installs, and the list of those in use, are the case's own
+  mkdir -p "$XDG_DATA_HOME/conveyor/versions/$pin/conveyor" && : > "$XDG_DATA_HOME/conveyor/versions/$pin/conveyor/conveyor.sh" \
+    && jq --arg c "$pin" '.plugin.commit = $c' "$R/.conveyor/project.json" > "$T/$CASE/pack.json" && mv "$T/$CASE/pack.json" "$R/.conveyor/project.json" \
+    || fail "beta's pack, or the pin's install"
+  A=$R # install-service runs in beta: its CARDS and its record name one release folder
+  mrrun '
+    # /dev/fd/<n> as on macOS, no link to the file: `[ <fd path> -ef <file> ]` is false, and with `!` in front true.
+    [() { if [[ $# == 4 && $1 == /dev/fd/* && $2 == -ef ]]; then return 1; elif [[ $# == 5 && $1 == ! && $2 == /dev/fd/* && $3 == -ef ]]; then return 0; fi; builtin [ "$@"; }
+    [ "$(uname -s)" != Darwin ] || HOME=$T/$CASE/home # the per-project agents of before: looked for in the case folder, not the host
+    installed() { :; }; machined() { :; }; hostadd() { :; }; servicecheck() { :; }; boardrenew() { :; }
+    machinecommit() { printf "a%.0s" {1..40}; }; olderthan() { :; }
+    installservice'
+  [ "$RC" = 0 ] && ! grep -qF 'is under way' "$T/$CASE/run.out" && [ -s "$T/$CASE/kicks" ] \
+    || fail "install-service in beta, whose release folder comes from CARDS and from its record, with no release run, refused or did not restart the service (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
+}
 # Bug it catches: install-service's restart (servicego()) had the same gap: an older pin's loop marked after its look
 # for a release run, and the restart of the service left the mark. The mark is made by the restart that servicego()
 # runs, through the machine's lock as installservice() calls it.
