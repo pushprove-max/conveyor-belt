@@ -204,7 +204,14 @@ class MockupLeft(unittest.TestCase):
         for cmd, out in (("cat gone.html lost.html", ("Exit code 1\ncat: gone.html: No such file or directory\n"
                                                        "cat: lost.html: No such file or directory")),
                          ("pwd && cat gone.html", f"Exit code 1\n{self.d}\ncat: gone.html: No such file or directory"),
-                         ("sed -n '1p' gone.html", "Exit code 2\nsed: can't read gone.html: No such file or directory")):
+                         ("sed -n '1p' gone.html", "Exit code 2\nsed: can't read gone.html: No such file or directory"),
+                         # Bugs caught by the next two: two real missing-file errors were not trusted, so a grep of two
+                         # files (each output line starts with its file's name, so none is a printed error) and a cat -n
+                         # (each output line starts with a number) counted both files as read.
+                         ("grep -F needle gone.html lost.html", ("Exit code 2\ngrep: gone.html: No such file or directory\n"
+                                                                 "grep: lost.html: No such file or directory")),
+                         ("cat -n gone.html lost.html", ("Exit code 1\ncat: gone.html: No such file or directory\n"
+                                                         "cat: lost.html: No such file or directory"))):
             self.transcript(("Bash", {"command": cmd}, (True, out)))
             self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
         self.transcript(("Bash", {"command": "cat big.html gone.html"},
@@ -293,7 +300,42 @@ class MockupLeft(unittest.TestCase):
                          ("head -n 5 big.html && grep -q zzz notes.txt",
                           "Exit code 1\ngrep: big.html: No such file or directory"),
                          ("rg --passthru zzz big.html", "Exit code 1\nrg: big.html: No such file or directory"),
-                         ("sed -n '/^sed:/p;$q1' big.html", "Exit code 1\nsed: can't read big.html: No such file")):
+                         ("sed -n '/^sed:/p;$q1' big.html", "Exit code 1\nsed: can't read big.html: No such file"),
+                         # Bugs this would catch: a pwd with words, which can fail (exit 2, its error no FAIL_LINE), was
+                         # dropped as a command that always exits 0; and a sed whose q comes from a script file (-f).
+                         ("head -n 1 big.html; pwd --bad",
+                          ("Exit code 2\nhead: big.html: No such file or directory\n"
+                           "bash: line 1: pwd: --: invalid option\npwd: usage: pwd [-LP]")),
+                         ("sed -n -f rules.sed big.html", "Exit code 1\nsed: can't read big.html: No such file or directory"),
+                         # Bugs this would catch: a grep run by its path had the printed mockup line, not its own error
+                         # (`/usr/bin/grep: ...`), read as its stop; and a line naming `missing big.html` named big.html.
+                         ("/usr/bin/grep -h -F 'grep:' big.html missing.txt",
+                          "Exit code 2\ngrep: Unmatched [\n/usr/bin/grep: missing.txt: No such file or directory"),
+                         ("grep -F needle big.html 'missing big.html'",
+                          "Exit code 2\ngrep: missing big.html: No such file or directory"),
+                         # Bug this would catch: `--no-mess`, which GNU grep takes as --no-messages, did not count as
+                         # hiding grep's errors, so the printed line was trusted as one.
+                         ("grep --no-mess -h -F 'grep:' big.html missing.txt",
+                          "Exit code 2\ngrep: big.html: No such file or directory"),
+                         # Bug this would catch: two grep error lines trusted when an operand's own name (`grep`) can
+                         # start a printed line like one: `grep:` and then the line of the file named grep.
+                         ("grep -F ' big.html: No' grep big.html missing.txt",
+                          ("Exit code 2\ngrep: big.html: No such file or directory\n"
+                           "grep: missing.txt: No such file or directory")),
+                         # Bug this would catch: a --group-separator, printed with no file name before it, was
+                         # trusted as grep's error when the call showed two error lines.
+                         (("grep -C 1 --group-separator='grep: big.html: No such file or directory' -F needle big.html "
+                           "missing.txt"), ("Exit code 2\nbig.html:needle\nbig.html-x\n"
+                                          "grep: big.html: No such file or directory\nbig.html-x\nbig.html:needle\n"
+                                          "grep: missing.txt: No such file or directory")),
+                         # Bug this would catch: a line about the operand `'big.html'` (its quotes part of its name,
+                         # which grep writes bare) was also read as naming big.html.
+                         ("grep -F needle big.html \"'big.html'\"",
+                          "Exit code 2\ngrep: 'big.html': No such file or directory"),
+                         # Bug this would catch: any assignment before a grep passed as one that keeps its errors in
+                         # English, so a translated error on another file read as a stop before big.html.
+                         ("LANG=de_DE.UTF-8 grep -n x big.html missing.txt",
+                          "Exit code 2\ngrep: missing.txt: Datei oder Verzeichnis nicht gefunden")):
             self.transcript(("Bash", {"command": cmd}, (True, out)))
             self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
 
@@ -336,6 +378,10 @@ class MockupLeft(unittest.TestCase):
                          ("grep -f missing.txt big.html 2>&1 >/dev/null",
                           "Exit code 2\ngrep: missing.txt: No such file or directory"),
                          ("grep -f missing.txt big.html 2>/dev/null 2>&1",
+                          "Exit code 2\ngrep: missing.txt: No such file or directory"),
+                         # Bug this would catch: a search after a C locale setting (its errors still start `grep:`)
+                         # was not judged, so its stop before big.html did not count.
+                         ("LC_ALL=C grep -f missing.txt big.html",
                           "Exit code 2\ngrep: missing.txt: No such file or directory")):
             self.transcript(("Bash", {"command": cmd}, (True, out)))
             self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)

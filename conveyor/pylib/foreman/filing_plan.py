@@ -641,9 +641,11 @@ def _shown(calls, results, kind=HTML):
 def _unread(name, ps, text, cmd):
     """Of the paths ps (as written) of a call of tool name whose result is an error, with output text, the ones its
     result shows it did not read: all of a Read (an error shows none of the file); of a Bash call, command cmd, each
-    that an error line of an OPENERS word (FAIL_LINE) names, when its lines can only be its errors
-    (filing_result.owned); and, when it exited 2 (grep's and rg's error exit), the operands of the search that
-    returned the exit, if it stopped before them (filing_result.stopped), that no other part of cmd reads: a pattern
+    that an error line of an OPENERS word (FAIL_LINE) names as its whole file name (filing_result.named), when its
+    lines can only be its errors (filing_result.owned); and, when it exited 2 (grep's and rg's error exit), the
+    operands of the search that returned the exit, run by its bare name (filing_result.searched_bare), if it stopped
+    before them
+    (filing_result.stopped), that no other part of cmd reads: a pattern
     or rule file of it, another command, an input redirection. Only the command that returned the exit is judged: the
     last that can exit 2 (filing_result.no_exit_2), as none after it can have returned the 2, whatever list mark,
     pipe or group joins them: it returned the 2, or a command before it did and Bash never ran it. An earlier command's
@@ -661,7 +663,7 @@ def _unread(name, ps, text, cmd):
         return set()
     kept, cmds, muted = _commands(cmd)
     cmds = [w for w in cmds if w]
-    named = {p for p in ps if any(re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w./-])", ln) for ln in lines)} \
+    named = filing_result.named(ps, lines, {a for w in cmds for a in w} | set(kept) | set(ps)) \
         if filing_result.owned(lines, text, cmds, muted) else set()
     m = FAILED.match(text)
     if not (lines and m and m.group(1) == "2"):
@@ -671,8 +673,9 @@ def _unread(name, ps, text, cmd):
         i -= 1
     parts = [_reads(w) for w in cmds]
     last, gone = parts[i] if parts and not muted else None, set()
-    if last and last[0] in SEARCH_KIN and not filing_result.silenced(last[0], cmds[i]) and filing_result.stopped(
-            [ln for ln in lines if ln.startswith(SEARCH_KIN[last[0]])], last[2], last[3]):
+    if last and filing_result.searched_bare(cmds[i], last[0]) and last[0] in SEARCH_KIN \
+            and not filing_result.silenced(last[0], cmds[i]) \
+            and filing_result.stopped([ln for ln in lines if ln.startswith(SEARCH_KIN[last[0]])], last[2], last[3]):
         gone = set(last[2])
     for r in filter(None, parts):
         kept += r[1] if gone and r is last else r[1] + r[2]

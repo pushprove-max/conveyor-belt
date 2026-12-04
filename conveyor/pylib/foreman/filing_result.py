@@ -10,9 +10,20 @@ from . import filing_plan as plan
 # SAYS_WHY: the OPENERS that, run by their bare name, exit other than 0 only after an error line of their own on stderr
 # (a FAIL_LINE), and print no file text when they exit 1 with no error (a search with no match) (owned): a sed only
 # with no `q` in its words (its q and Q commands set the exit), an rg only with no --passthru (it prints every line
-# and exits 1 when none matches). NO_TEXT: the commands that print no file text and always exit 0.
+# and exits 1 when none matches). PWD: the words of a pwd that always exits 0 (any other word is an error, exit 2).
 SAYS_WHY = {"cat", "head", "tail", "sed", "grep", "egrep", "fgrep", "rg"}
-NO_TEXT = {"pwd", "true", ":"}
+PWD = (["pwd"], ["pwd", "-L"], ["pwd", "-P"])
+# CAT_OPT: an option of cat that only changes how it shows text; CAT_NUMBER: one of them that starts each line of text
+# it prints with a line number (-n; -b each line that is not empty), so no line of text is a FAIL_LINE.
+CAT_OPT = re.compile(r"-[AbeEnstTuv]+|--(?:number|number-nonblank|show-all|show-ends|show-nonprinting|show-tabs"
+                     r"|squeeze-blank)")
+CAT_NUMBER = re.compile(r"-[AbeEnstTuv]*[bn][AbeEnstTuv]*|--number(?:-nonblank)?")
+# SAID: the file name, group 1, in a FILE_FAIL's file part, as each OPENERS word writes it: bare, in single quotes
+# (coreutils quotes a name with a space), after `can't read ` (sed), in `cannot open '<name>' for reading` (head, tail).
+SAID = {"": re.compile(r"(.+)"), "'": re.compile(r"'([^']+)'"), "sed": re.compile(r"can't read (.+)"),
+        "head": re.compile(r"cannot open '([^']+)' for reading"), "tail": re.compile(r"cannot open '([^']+)' for reading")}
+# LOCALE: a setting before a command that keeps its error lines in English, the C or POSIX locale (`LC_ALL=C grep`).
+LOCALE = re.compile(r"(?:LANG|LC_[A-Z]+)=(?:C|POSIX|C\.UTF-8|C\.utf8)")
 # OUT_FAIL: a reason, anywhere in an error line, that a search could not write its output (`grep: write error: No
 # space left on device` for `>/dev/full`): it wrote, so it was past its pattern and options (stopped). A pattern
 # that only quotes one makes the gate refuse more, never less.
@@ -25,7 +36,7 @@ def no_exit_2(words):
     written out and starts with no `-` (an option error, or a printf with no format, exits 2). Any other command, a
     prefix (`X=1 true`) too, may."""
     w = words[1:] if words[:1] == ["{"] else words
-    return w in ([], ["}"], ["pwd"], ["pwd", "-L"], ["pwd", "-P"]) or w[0] in ("echo", "true", ":") or (
+    return w in ([], ["}"], *PWD) or w[0] in ("echo", "true", ":") or (
         w[0] == "printf" and len(w) > 1 and not w[1].startswith("-") and not plan.EXPANDS.match(w[1]))
 
 
@@ -33,39 +44,107 @@ def owned(lines, text, cmds, muted):
     """Whether the FAIL_LINEs lines of text, the output of a failed Bash call (words of each command cmds, output
     redirected or a descriptor closed muted, as filing_plan._commands gives them), can only be the call's own errors,
     not text it printed from a file (a mockup line `grep: big.html: No such file or directory`). Its errors must reach
-    the result (not muted), and the commands other than NO_TEXT ones must be either:
+    the result (not muted), and the commands other than those that print no file text and always exit 0 (`true`, `:`
+    with any words, a PWD) must be either:
+    - each a `cat` with a CAT_NUMBER option and no option but CAT_OPT ones: each line of text it prints starts with
+      a number, so each FAIL_LINE is its error; or
     - each a bare `cat` with no option, while each line of text after the exit is a whole FILE_FAIL of cat about
       another of their operands: a cat prints each file it reads whole, so a file it read shows only such lines,
       one an operand, and that is too small for a mockup; or
-    - one SAYS_WHY command by its bare name, its errors not hidden (silenced), with one FAIL_LINE: it exits other
-      than 0 only after an error line, so a lone FAIL_LINE is that error.
+    - one SAYS_WHY command by its bare name, its errors not hidden (silenced), with one FAIL_LINE, or a grep, egrep
+      or fgrep with any number whose each line of text starts with a file name (_prefixed): it exits other than 0
+      only after an error line, so a lone FAIL_LINE is that error; a sed only with no `q` and no script file (-f).
     Any other call is not judged: with two or more lines of a search, a printed one is not told from the error (both
-    files of `grep -F 'grep:' big.html missing.txt` missing show the same); another command may exit other than 0
-    with no error (`cat f; exit 1`, an awk `exit 1`, `head f && grep -q x g`) or write its errors in another shape
-    (`/usr/bin/grep: f: ...`)."""
-    run = [w for w in cmds if w[0] not in NO_TEXT]
+    files of `grep -h -F 'grep:' big.html missing.txt` missing show the same); another command may exit other than 0
+    with no error (`cat f; exit 1`, an awk `exit 1`, `head f && grep -q x g`, `pwd --bad`) or write its errors in
+    another shape (`/usr/bin/grep: f: ...`)."""
+    run = [w for w in cmds if not (w in PWD or w[0] in ("true", ":"))]
     if muted or not lines or not run:
         return False
+    if all(w[0] == "cat" and _numbered(w[1:]) for w in run):
+        return True
     if all(w[0] == "cat" and all(a == "--" or not a.startswith("-") for a in w[1:]) for w in run):
         ops, m = [a for w in run for a in w[1:] if a != "--"], plan.FAILED.match(text)
         said = [plan.FILE_FAIL.fullmatch(ln) for ln in text[m.end():].rstrip("\n").split("\n")] if m else [None]
         files = [s.group(1) for s in said if s and s.group().startswith("cat: ")]
         if len(files) == len(said) == len(set(files)) and set(files) <= set(ops):
             return True
-    if len(lines) != 1 or len(run) != 1 or run[0][0] not in SAYS_WHY:
+    if len(run) != 1 or run[0][0] not in SAYS_WHY:
         return False
     head, words = run[0][0], run[0][1:]
-    if head == "sed":
-        return not any("q" in a.lower() for a in words)
-    if head == "rg" and any(a in ("--passthru", "--passthrough") for a in words):
+    if head in plan.SEARCH and silenced(head, words):
         return False
-    return not (head in plan.SEARCH and silenced(head, words))
+    if len(lines) != 1:
+        return head in plan.SEARCH_KIN and head != "rg" and _prefixed(words)
+    if head == "sed":
+        return not any("q" in a.lower() for a in words) and not _flagged(words, "f", ("--file",))
+    return not (head == "rg" and any(a in ("--passthru", "--passthrough") for a in words))
+
+
+def said(ln):
+    """The file names, as written in it, that the line ln says could not be read: none unless it is a whole FILE_FAIL;
+    then its file part in each shape (SAID) its OPENERS word may write it in, read whole, so `grep: missing big.html:
+    No such file or directory` names `missing big.html` and never big.html. A line may have two readings (`'big.html'`
+    bare or quoted): the caller names a file only when it is the one reading that is a word of the command (named)."""
+    m = plan.FILE_FAIL.fullmatch(ln)
+    if not m:
+        return set()
+    head = ln.split(":", 1)[0]
+    return {s.group(1) for k in ("", "'", head) if k in SAID and (s := SAID[k].fullmatch(m.group(1)))}
+
+
+def named(ps, lines, words):
+    """The paths of ps that a line of lines names (said) as its only reading among the words words of the command: a
+    line with two readings that are both words (`grep: 'big.html': ...` with operands big.html and `'big.html'`) is
+    not known to name either, so it names none."""
+    return {p for p in ps if any((said(ln) & words) == {p} for ln in lines)}
+
+
+def searched_bare(words, head):
+    """Whether the command of words words runs the search word head by its bare name, first in it after a `{` and any
+    LOCALE settings, so its errors start with `head:` in English: a path (`/usr/bin/grep`), another command before it
+    (`env grep`) or any other setting (a language that translates its errors) may write them in another shape."""
+    w = words[1:] if words[:1] == ["{"] else words
+    while w and LOCALE.fullmatch(w[0]):
+        w = w[1:]
+    return w[:1] == [head]
+
+
+def _numbered(words):
+    """Whether the words words of a cat hold a CAT_NUMBER option and no option but CAT_OPT ones before any `--`."""
+    opts = []
+    for a in words:
+        if a == "--":
+            break
+        if a.startswith("-"):
+            opts.append(a)
+    return all(CAT_OPT.fullmatch(a) for a in opts) and any(CAT_NUMBER.fullmatch(a) for a in opts)
+
+
+def _prefixed(words):
+    """Whether each line of text a grep of words words prints starts with the name of a file it searched and `:`, `-`
+    or a NUL, so no such line starts with an OPENERS word and `: ` as a FAIL_LINE does: two or more operands, each
+    one written out (no EXPANDS), with no `:` or line break in it and no OPENERS word, none `-` (standard input, whose
+    --label may be any text); and no -h or --no-filename, which leave the names out, no -z or --null-data, whose
+    lines of text may hold a line break, and no --group-separator, a line of any text with no file name."""
+    _files, ops, _pats = plan._searched(plan.SEARCH["grep"], words)
+    return len(ops) >= 2 and not _flagged(words, "hz", ("--no-filename", "--null-data", "--group-separator")) and all(
+        o != "-" and o not in plan.OPENERS and not re.search(r"[:\n]", o) and not plan.EXPANDS.search(o) for o in ops)
+
+
+def _flagged(words, short, long_):
+    """Whether any word of words is a short option cluster (`-x`, not `--`) that holds a letter of short, or the name
+    (before any `=`) of a long option of long_ or a start of one of over two characters, as GNU getopt takes `--no-mess`
+    for --no-messages. Any word of that shape counts, a value too, so the gate refuses more, never less."""
+    return any((a[:1] == "-" and a[1:2] != "-" and any(c in a for c in short))
+               or (a[:2] == "--" and len(n := a.partition("=")[0]) > 2 and any(x.startswith(n) for x in long_))
+               for a in words)
 
 
 def silenced(head, words):
-    """Whether the search word head, of a command of words words, writes no error lines: --no-messages, or grep's -s
-    (alone or in a cluster of short options; any word of that shape counts, so the gate refuses more, never less)."""
-    return any(a == "--no-messages" or (head != "rg" and re.fullmatch(r"-[^-]*s.*", a)) for a in words)
+    """Whether the search word head, of a command of words words, writes no error lines: --no-messages or a start of
+    it (GNU grep takes `--no-mess`), or grep's -s (alone or in a cluster of short options) (_flagged)."""
+    return _flagged(words, "" if head == "rg" else "s", ("--no-messages",))
 
 
 def stopped(own, ops, pats):
