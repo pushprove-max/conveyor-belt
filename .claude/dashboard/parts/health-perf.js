@@ -159,33 +159,42 @@
     return t;
   }
   // The levels at which a reading is an anomaly: a first token this slow (s), a CPU this busy (%, user and system), this
-  // much I/O wait (%), memory this full (%), less disk free than this (%), a median hook this slow (ms).
-  const SLOW = { ttftSec: 10, cpuPct: 90, iowaitPct: 20, ramPct: 90, diskFreePct: 10, hookMs: 500 };
+  // much I/O wait (%), memory this full (%), a /tmp (tmpfs) this full (%), less disk free than this (%), a median hook
+  // this slow (ms).
+  const SLOW = { ttftSec: 10, cpuPct: 90, iowaitPct: 20, ramPct: 90, tmpPct: 40, diskFreePct: 10, hookMs: 500 };
   const over = (x, at) => num(x) && x >= at;
   // The reading's anomalies, in two lists of texts: api, of the AI provider, outside the machine (a CLI's 429 rate-limit
-  // and 529 overload retries, a slow first token); host, the machine's own bottlenecks (CPU, I/O wait, memory, disk,
-  // hooks), which Machine tuning can help.
+  // and 529 overload retries, a slow first token); host, the machine's own bottlenecks (CPU, I/O wait, memory, /tmp,
+  // disk, hooks), which Machine tuning can help.
+  const pct = (x) => (num(x.used) && num(x.total) && x.total > 0 ? (x.used / x.total) * 100 : null);
   function anomalies(d) {
-    const cpu = obj(d.cpu) ? d.cpu : {}, disk = obj(d.disk) ? d.disk : {}, ram = obj(d.ramGB) ? d.ramGB : {};
+    const cpu = obj(d.cpu) ? d.cpu : {}, disk = obj(d.disk) ? d.disk : {}, ram = obj(d.ramGB) ? d.ramGB : {}, tmp = obj(d.tmpfsGB) ? d.tmpfsGB : {};
     const api = CLIS.filter(([k]) => obj(d.ai[k])).flatMap(([k, name]) => {
       const c = d.ai[k], r = obj(c.retries) ? c.retries : {}, n = sum(...['429', '529'].map((x) => (over(r[x], 1) ? r[x] : null)));
       // n counts tries, not requests: two retries of one request are 2.
       return [n && `${name} retried ${f(n)} ${n === 1 ? 'time' : 'times'} (${retries(r)}): the AI provider limited the rate or was overloaded.`,
         over(c.ttftSec, SLOW.ttftSec) && `${name} waited ${u(c.ttftSec, ' s')} for the first token: the AI provider is slow.`];
     });
-    const busy = sum(cpu.user, cpu.sys), full = num(ram.used) && num(ram.total) && ram.total > 0 ? (ram.used / ram.total) * 100 : null;
+    const busy = sum(cpu.user, cpu.sys), full = pct(ram), tmpFull = pct(tmp);
     const host = [over(busy, SLOW.cpuPct) && `The CPU is ${u(busy, '%')} busy.`,
       over(cpu.iowait, SLOW.iowaitPct) && `The CPU waits for the disk ${u(cpu.iowait, '%')} of the time.`,
       over(full, SLOW.ramPct) && `Memory is ${u(full, '%')} full (${pair(ram)}).`,
+      over(tmpFull, SLOW.tmpPct) && `/tmp is ${u(tmpFull, '%')} full (${pair(tmp)}).`,
       num(disk.freePct) && disk.freePct < SLOW.diskFreePct && `The disk has only ${u(disk.freePct, '%')} free.`,
       over(d.pipeline.hookMs, SLOW.hookMs) && `The median hook takes ${u(d.pipeline.hookMs, ' ms')}.`];
-    return { api: api.filter(Boolean), host: host.filter(Boolean) };
+    // Which host readings the reading has (read) and has not (unread): a missing one is not under its limit.
+    const had = [['CPU', num(busy) || num(cpu.iowait)], ['memory', num(full)], ['/tmp', num(tmpFull)], ['disk', num(disk.freePct)], ['hook times', num(d.pipeline.hookMs)]];
+    return { api: api.filter(Boolean), host: host.filter(Boolean), read: had.filter(([, x]) => x).map(([k]) => k), unread: had.filter(([, x]) => !x).map(([k]) => k) };
   }
-  // The anomaly callouts (none when the reading has none), each a reason block (.why-block) with its label: the AI
-  // provider's, which says the machine is not the cause, and the machine's, with a button that opens Machine tuning on
-  // the machine read (tune, parts/health-tuning.js).
+  // A list in words: "a, b and c" (or "a, b or c").
+  const words = (xs, last) => xs.reduce((s, x, i) => (i ? `${s}${i === xs.length - 1 ? ` ${last} ` : ', '}${x}` : x), '');
+  const upper = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  // The anomaly callouts, each a reason block (.why-block) with its label: the AI provider's (when it has an anomaly),
+  // which says the machine is not the cause, and the machine's, with a button that opens Machine tuning on the machine
+  // read (tune, parts/health-tuning.js): its bottlenecks, or with none, that its headroom looks clean (or, with no host
+  // reading at all, that it has none).
   function callouts(ctx, d, button, tune) {
-    const { api, host } = anomalies(d), h = ctx.h, box = h('div', 'perf-callouts');
+    const { api, host, read, unread } = anomalies(d), h = ctx.h, box = h('div', 'perf-callouts');
     box.dataset.key = 'callouts';
     const block = (kind, label, lines) => {
       const b = h('div', 'reason why-block perf-callout');
@@ -197,8 +206,13 @@
     if (api.length) block('api', 'AI provider: not this machine', [...api, 'Machine tuning does not change this.']);
     // Named as the switcher names the machine read: the build machine only when the host file names one (S.avail).
     const which = S.target === 'host' && S.avail === true ? 'The build machine' : 'This machine';
-    if (host.length) block('host', `${which} is a bottleneck`, host).append(button(ctx, 'Open Machine tuning', () => tune(ctx, S.target)));
-    return box.children.length ? box : null;
+    // With no bottleneck, it names only the readings it had as under their limits, and the ones it did not have apart.
+    const fine = [read.length && `${upper(words(read, 'and'))} ${read.length === 1 ? 'is under its limit' : 'are under their limits'}.`,
+      unread.length && `No reading of ${words(unread, 'or')}.`].filter(Boolean);
+    const own = host.length ? block('host', `${which} is a bottleneck`, host)
+      : read.length ? block('fine', 'Host headroom looks clean', fine) : block('unread', 'No host reading', fine);
+    own.append(button(ctx, 'Open Machine tuning', () => tune(ctx, S.target)));
+    return box;
   }
   // The cards' wall-clock time of the range (the reading's pipeline.wallSec, perf_pipe in lib/perf.sh, in seconds) as
   // one bar of its five parts, each with its time and share in the legend.
@@ -335,8 +349,7 @@
     const grid = h('div', 'figures metric-tiles perf-tiles');
     grid.dataset.key = 'perf-tiles';
     grid.append(...tiles(S.data).map((t) => tile(ctx, t)));
-    const warn = callouts(ctx, S.data, button, tune);
-    box.append(grid, ...(warn ? [warn] : []), breakdown(ctx, S.data, name), charts(ctx, S.data, bar), consumers(ctx, S.data));
+    box.append(grid, callouts(ctx, S.data, button, tune), breakdown(ctx, S.data, name), charts(ctx, S.data, bar), consumers(ctx, S.data));
     return box;
   }
   window.DASH_APP.part('health-perf', (shared) => ({ view: (ctx, el) => view(ctx, el, shared), leave, wake }));

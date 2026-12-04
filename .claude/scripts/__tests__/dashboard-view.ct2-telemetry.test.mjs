@@ -6,7 +6,7 @@
 // view shows is tested with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup: dashboard-view.helpers.mjs
 // and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { deliver, full, panel, settle, later, cases, EMPTY, CARD_METRICS } from './dashboard-view.helpers.mjs';
+import { deliver, full, panel, settle, later, cases, EMPTY, CARD_METRICS, iso, pending, tick } from './dashboard-view.helpers.mjs';
 import { v2, $, live, snap } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -144,6 +144,31 @@ test('v2 Telemetry: the badge follows each snapshot while Health is on another t
   assert.equal(first[0], String(failing(w)), 'the count is of Health\'s failing checks');
 });
 
+// The page's read of alive.js answered as the Board's heartbeat writes it, with the live feed's last beat at `at` (ms).
+// Defined in this file, as in dashboard-view.page-live.test.mjs: the bug check puts only the card's test files on
+// main's code, where a new helper is missing.
+const heard = (w, at) => {
+  w.DASH_ALIVE = { at: iso(w.clock), view: null, snapshotAgeSec: 5, cycleStartedAt: null, lastCycleSec: null, stream: { heardAt: iso(at), host: 'buildhost' } };
+  pending(w, 'alive.js').dispatchEvent(new w.Event('load'));
+};
+// Bug it catches: Health's Data row turns failing 90 s after the host's last beat only at Health's own tick, which
+// app.js runs only on Health's tab, so with Tests open and the feed lost (no new snapshot, no new beat) the badge kept
+// the count of before.
+test('v2 Telemetry: the badge counts a Data row gone stale while Tests is open, with no new snapshot', async () => {
+  const d = full();
+  d.panels.health.data.stream = { live: true, heardAt: iso(Date.now()), since: null, error: null };
+  const w = v2({ query: '?tab=tests', reducedMotion: true, feed: true });
+  heard(w, w.clock);
+  w.sources[0].readyState = 1; w.sources[0].emit('open');
+  snap(w, d); await settled();
+  assert.equal($(w, '#nav-tests').getAttribute('aria-current'), 'page', 'the Board is open on Tests');
+  assert.equal(badge(w), null, 'the feed is Live: no check fails');
+  tick(w, 89000); await settled();
+  assert.equal(badge(w), null, 'within 90 s of the last beat the Data row is Live');
+  tick(w, 2000); await settled();
+  assert.deepEqual(badge(w), ['1', 'bad'], 'the Data row is failing 91 s after the last beat');
+});
+
 // Bug it catches: Performance and Machine Tuning were drawn only with a Health reading, so with none (no host set up,
 // no record, no usage limit) neither view showed or read its own data.
 test('v2 Telemetry: Performance and Machine Tuning show and read their data with no Health reading', async () => {
@@ -158,6 +183,25 @@ test('v2 Telemetry: Performance and Machine Tuning show and read their data with
   assert.deepEqual(w.tuningAsks, ['tuning'], 'Machine Tuning reads the build machine');
   await sub(w, 'health');
   assert.ok(el(w).textContent.includes('No health reading yet'), 'Health Status says it has no reading');
+});
+
+// Bug it catches: with no Health reading, app.js ticked no Health (it ticks a panel only in its ready state), so a Live
+// read that came due while Performance was collapsed was dropped, and its expand (no new Health part) left Live
+// stopped for good.
+test('v2 Telemetry: Live Performance reads again after its expand with no Health reading', async () => {
+  const d = full();
+  d.panels.health = { error: null, data: { ...EMPTY.health } };
+  const w = page('perf', d);
+  await settled();
+  assert.deepEqual(perfAsks(w), ['perf?range=5m']);
+  const fold = () => $(w, '#panel-health .tool.collapse').click();
+  fold(); await settled();
+  pass(w, 2500); await settled();
+  assert.equal(perfAsks(w).length, 1, 'no read while Performance is collapsed');
+  fold(); await settled();
+  assert.equal(el(w).querySelector('.panel-body').hidden, false, 'Performance is open again');
+  tick(w, 1000); pass(w, 0); await settled();
+  assert.deepEqual(perfAsks(w), ['perf?range=5m', 'perf?range=5m'], 'Live reads again at the next tick after the expand');
 });
 
 // Bug it catches: the same with a Health part that could not be read: Performance showed Health's error, not its view.

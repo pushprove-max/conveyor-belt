@@ -84,6 +84,17 @@
     if (!p || !app.last || (app.tabOf('health') === app.tab && !p.body.hidden)) return;
     app.draw(p, app.last.panels[app.partOf('health')], true);
   }
+  // The same at each 1 s tick: app.js ticks only the panels of the tab in view, and a lost feed brings no part, so
+  // Health is ticked here on another tab (its Data row turns failing 90 s after the host's last beat), and drawn when
+  // its tick asked for a draw that its collapse put off (dirty).
+  function tickHealth() {
+    const p = app.panels.get('health');
+    if (!p || document.hidden || p.state !== 'ready' || typeof p.mod.tick !== 'function') return;  // hidden: app.js's tick draws nothing
+    if (app.tabOf('health') !== app.tab) {
+      try { p.mod.tick(p.body, p.ctx); } catch { /* the next part that differs draws the panel whole */ }
+    }
+    if (p.dirty) keepHealth();
+  }
   // A view of Rules or Benchmarks picked while it is in view (was: the tab before): parts/rules-studio.js and
   // panels/bench.js read the view from the address at their draw, and app.js draws no panel for a tab that stays.
   function viewChanged(was) { if ((was === 'rules' || was === 'bench') && app.tab === was) app.redrawAll(); }
@@ -141,8 +152,8 @@
       // A jump to the panel of the Action Dock shows the dock, and leaves the view as it is.
       goTo(id) { if (started && id === CT.DOCKED && docked()) showDock(true); else if (started && app.modules.has(id)) jump(id, () => base.goTo(id)); else base.goTo(id); },
       drawTabs() { base.drawTabs(); if (started) { keepHealth(); base.drawHead(); draw(); } },
-      // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages).
-      tick() { base.tick(); if (started) { drawNav(); drawSub(); drawAlerts(); menuRestart(); } },
+      // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth).
+      tick() { base.tick(); if (started) { tickHealth(); drawNav(); drawSub(); drawAlerts(); menuRestart(); } },
     };
   }
   // A tile of the KPI ribbon (its own click, in app-feed.js, opens its panel): the address of the panel's view is

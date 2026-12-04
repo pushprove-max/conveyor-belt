@@ -509,10 +509,10 @@
       const text = ago(now() - Date.parse(el.dataset.since) + off * 1000) + el.dataset.suffix;
       if (el.textContent !== text) el.textContent = text;
     });
-    // A panel with a clock of its own moves with it: a part equal to the one drawn last is not drawn again, so a
-    // refresh alone would leave it where it was.
+    // A panel with a clock of its own moves with it (an equal part draws nothing). Health with no reading, or a failed
+    // one, too: its tick starts Performance's live reads again (a collapse stops them; its expand draws nothing new).
     panels.forEach((p, id) => {
-      if (p.state !== 'ready' || tabOf(id) !== app.tab || typeof p.mod.tick !== 'function') return;
+      if ((p.state !== 'ready' && !(id === 'health' && ['empty', 'error'].includes(p.state))) || tabOf(id) !== app.tab || typeof p.mod.tick !== 'function') return;
       try { p.mod.tick(p.body, p.ctx); } catch { /* the next part that differs draws the panel whole */ }
     });
     status();

@@ -158,8 +158,8 @@
     ul.append(...list.map((it) => row(ctx, r, it)));
     return [ctx.h('h3', 'group-title', title), ...(note ? [ctx.h('p', 'row-meta', note)] : []), ul];
   }
-  // The agent's prompt: the checked items, the safety rules, the unchecked items as "do not apply", and the readings
-  // before and after.
+  // The agent's prompt: the checked items, the safety rules, the unchecked items as "do not apply", and a reading before
+  // the first item and after each item, so a change that makes a value worse is undone before the next one hides it.
   function prompt(r) {
     const d = r.data, picked = d.items.filter((it) => on(r, it)), skipped = d.items.filter((it) => !on(r, it));
     const where = S.target === 'local' ? 'this machine' : `the build machine${text(d.host) ? ` (${text(d.host)})` : ''}`;
@@ -170,8 +170,10 @@
       '- Before you change a file, make a backup copy of it beside it, and tell the user its path.',
       '- Write each changed file atomically: write a temporary file in the same folder, then move it over the old file.',
       '- Never restart or stop conveyor-machine.service while Conveyor runs cards. If a change needs a restart, ask the user when to do it.',
+      '- Never stop, restart or remove an active Conveyor card worktree or a running test slot.',
       '- Ask the user before each command that needs sudo, and before a reboot.',
       '- If a step fails, or the machine is not as the item says, stop and tell the user.',
+      '- If a change makes a measured value worse, undo it at once.',
       '',
       `Before you change anything: run \`${text(d.command)}\` on ${where} and keep its output as the reading before.`,
       '',
@@ -181,10 +183,12 @@
       [['Found', it.found], ['Measured', it.metric], ['Benefit', it.benefit], ['Risk', it.risk], ['Steps', it.promptStep]].forEach(([k, v]) => { if (text(v)) L.push(`   ${k}: ${text(v)}`); });
       if (it.badges.length) L.push(`   Badges: ${it.badges.join(', ')}`);
     });
+    if (!picked.length) L.push('- None.');
     L.push('', 'Do not apply (the user did not pick these):');
     if (skipped.length) skipped.forEach((it) => L.push(`- ${text(it.title)} (${it.id})`));
     else L.push('- None.');
-    L.push('', `After the changes: run \`${text(d.command)}\` again. Compare it with the reading before. For each item you applied, tell the user if it is fixed, not fixed, or waits for a reboot, with its measured value before and after.`);
+    L.push('', `Apply the items one at a time, in order. After each item: run \`${text(d.command)}\` again and compare it with the last reading. If a measured value got worse, undo that item at once, before the next item. The new reading is then the last reading for the next item.`,
+      '', 'At the end, for each item you applied, give the user its verdict: Improved, Unchanged or Reverted (you undid it because a measured value got worse), with its measured value before and after that item. Say if it waits for a reboot.');
     return L.join('\n');
   }
   // The Machine tuning view of the target picked.
@@ -223,7 +227,7 @@
       fold.append(h('summary', null, `${d.fine.length} ${d.fine.length === 1 ? 'check' : 'checks'} fine`), ul);
       box.append(keyed(fold, 'tuning-fine'));
     }
-    if (!d.items.length) return box;
+    // With no item to fix too: Copy then has nothing to copy (turned off), as when the owner checks none.
     const n = d.items.filter((it) => on(r, it)).length;
     // The prompt as rows with its Copy (textRows): the Copy stays in view, the rows go in the Preview prompt fold.
     const rows = ctx.textRows(prompt(r), 'tuning-prompt', `Copy agent prompt (${n} selected)`), lines = rows.querySelector('.text-rows');
@@ -237,6 +241,9 @@
   }
   // wake(el): the panel's tick, which starts the Performance tab's live reads again when they may run. bare(ctx, el,
   // said): the panel with no reading, or one that failed: said is the Status tab's, and Performance and Machine tuning
-  // read their own data all the same; no check is drawn, so none is failing (the Telemetry badge, parts/ct-shell.js).
-  window.DASH_APP.part('health-tuning', () => ({ tabbed, wake: (el) => perf().wake(el), bare: (ctx, el, said) => { ctx.patch(el, tabbed(ctx, [said], el)); el.dataset.faults = '0'; } }));
+  // read their own data all the same; no check is drawn, so none is failing (the Telemetry badge, parts/ct-shell.js),
+  // and no Snapshot row is drawn, so the panel's tick (app-feed.js ticks it in these states too) has none to age.
+  window.DASH_APP.part('health-tuning', () => ({ tabbed, wake: (el) => perf().wake(el), bare: (ctx, el, said) => {
+    ctx.patch(el, tabbed(ctx, [said], el)); el.dataset.faults = '0'; delete el.dataset.snapOldAt;
+  } }));
 })();

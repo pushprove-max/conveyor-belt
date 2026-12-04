@@ -849,7 +849,10 @@ When the data does not come, they say why.
   reading. **AI provider: not this machine** shows retries after a 429 (rate limit) or 529 (overload) reply and a slow
   first token. The AI provider causes these, so Machine tuning cannot help. **The build machine is a bottleneck** (or
   **This machine is a bottleneck**, for the machine you picked) shows a busy CPU, a long wait for the disk, full
-  memory, a full disk or slow hooks. Click **Open Machine tuning** to open the **Machine tuning** tab for the same machine. Then **Card wall-clock time** shows the
+  memory, a /tmp (tmpfs) that is 40% full or more, a full disk or slow hooks. With none of these, **Host headroom looks
+  clean** shows in its place. It names only the readings that the reading has, and names the readings it does not
+  have apart (macOS gives no /tmp reading). With no host reading at all, **No host reading** shows. Click **Open
+  Machine tuning** in any one to open the **Machine tuning** tab for the same machine. Then **Card wall-clock time** shows the
   time of the cards' steps in the time range as one bar: **AI wait**, **Tests**, **Hooks & tools**, **Git/worktree**
   and **Slot/lock wait**, each with its time and share. Eight charts follow. Pick a lens to see only some of them:
   **All**, **AI & CLI**, **Conveyor Pipeline** or **Machine OS**. Put the pointer on a point of a chart to see its
@@ -867,8 +870,12 @@ When the data does not come, they say why.
   security and battery. The items under **Ready to fix** are checked at the start. The items under **Opt-in** have a
   trade-off and are not checked. If a new reading changes the steps or the risk of an item, the Board drops your
   choice for it and shows its default again. **Copy agent prompt** copies a prompt for your coding agent with only the items you
-  checked, the safety rules, and each item you did not check under "Do not apply". **Preview prompt** shows the same
-  prompt.
+  checked, the safety rules, and each item you did not check under "Do not apply". The safety rules tell the agent to
+  keep the active card worktrees and the running test slots, and to undo at once a change that makes a measured value
+  worse. The agent applies the items one at a time and takes a new reading after each one, so it undoes a bad item
+  before the next item starts. At the end, the agent gives each item it applied a verdict: Improved, Unchanged or
+  Reverted.
+  **Preview prompt** shows the same prompt. With no item checked, or no item found, **Copy agent prompt** is off.
 - The cache-write alert, which wakes the Foreman, shows where the cache writes of the last 24 hours came from. It
   names up to five card steps that wrote the most cache in that time, the largest first. Each shows the issue, the
   step (build, fix, rebase, review, judge or test), the model, and its 5-minute and 1-hour cache write tokens. A step
