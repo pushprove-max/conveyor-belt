@@ -69,17 +69,22 @@ batchcards() {
 
 # Bug it catches: a refusal of a batch's landing went on the records of the card that leads it (cardland()), whichever
 # card it refused: the persisted-contract check that refuses c8, the batch's later card, on the commit it would land on
-# wrote land refused contract on c7. Through land() with the batch (the check a stand-in that refuses the second
-# commit): c8 gets the line, c7 none. Main moved under the batch: each of its cards gets land refused stale.
+# wrote land refused contract on c7. Through c7's cardland() with the batch (mates: c7, c8; the check a stand-in that
+# refuses the second commit; its waits and the room under the cap stand-ins, as in t_fitrecstale): c8 gets the line, c7
+# none. Then main moves and the batch tries again: each of its cards gets land refused stale. Bug it catches too:
+# cardland() that gave landrefused() the leader's five alone, not the batch's (t5), wrote c8's refusals on no card.
 t_fitrecbatchcard() {
-  local CARDS; batchcards
+  local CARDS; batchcards; cp "$CARDS/c8.ready" "$T/$CASE/c8.ready"
   fx_in 'cd "$R" || exit 9; contractrange() { [ "$2" = "$(git rev-parse main)" ]; }; CONTRACT_OUT=""
-    set -- c7 7 "$CARDS/c7" "title 7 (#7)" "{}" c8 8 "$CARDS/c8" "title 8 (#8)" "{}"
-    s=$SECONDS; t=$(locked land "$@"); echo "land: $? $t"; landrefused "$t" "$s" "$@"
+    releasewait() { :; }; landwait() { :; }; redbrief() { :; }; began() { :; }; landextra() { :; }; caphold() { :; }; reading() { :; }
+    go="" br="" sprompt="" issue="" last="" ups="" left="" dec="" yesfrom="" ro="[]" tskip="" cland=""
+    c=c7 n=7 wt=$CARDS/c7 cmsg="title 7 (#7)"
+    mates=(c7 c8); cardland; echo "land: $go ${#mates[@]}"
     echo other > other.txt && git add other.txt && git commit -qm "another card" || exit 9
-    t=$(locked land "$@"); echo "land: $? $t"; landrefused "$t" "$s" "$@"'
-  grep -q "^land: 1 contract: .* card c8's " "$T/$CASE/run.out" && grep -qx "land: 1 main moved since its checks and tests ran; nothing was landed" "$T/$CASE/run.out" \
-    || fail "land() did not refuse c8 by the contract check, then the batch as main moved: $(cat "$T/$CASE/run.out")"
+    cp "$T/$CASE/c8.ready" "$CARDS/c8.ready"; mates=(c7 c8); cardland; echo "land: $go"'
+  grep -q "^conveyor: card c7: its batch did not land, so it is tested alone: contract: .* card c8's " "$T/$CASE/run.out" \
+    && [ "$(grep '^land: ' "$T/$CASE/run.out" | tr '\n' ,)" = "land: again 0,land: again," ] \
+    || fail "cardland() did not have c8 refused by the contract check, then the batch as main moved: $(cat "$T/$CASE/run.out")"
   [ "$(fitlines c7)" = "land refused stale," ] && [ "$(fitlines c8)" = "land refused contract,land refused stale," ] \
     || fail "the contract refusal of c8 did not go on c8's records alone, or main moving not on both: c7 $(fitlines c7) c8 $(fitlines c8)"
 }
@@ -125,6 +130,39 @@ t_fitrecstacked() {
   [ -z "$(fitlines c7)" ] || fail "a stacked card's fit onto another card's change wrote a fit line: $(fitlines c7)"
 }
 
+# c7 stacked on c8: its worktree on the stack's base (c8's change ONE on a.txt's first line, a commit on main), its
+# change ONE-seven there. The claim is real (no other card: c7 waits no more, and leaves its stack for main).
+stackleft() {
+  local b s=$T/$CASE/s8
+  setup "[$(issue 7 2026-01-01)]"; fx_wt ':' a.txt $'one\ntwo'
+  git -C "$R" worktree add -q --detach "$s" main && printf 'ONE\ntwo\n' > "$s/a.txt" && git -C "$s" commit -qam c8 && b=$(git -C "$s" rev-parse HEAD) \
+    && git -C "$FXWT" reset -q --hard "$b" && printf 'ONE-seven\ntwo\n' > "$FXWT/a.txt" && git -C "$FXWT" add -A \
+    && jq -cn --arg b "$b" '{on: "c8", id: "x", base: $b, restacks: 0}' > "$FXWT.stack" || fail "c7 could not be stacked on c8"
+}
+
+# Bug it catches (F1 of #2744's review): a card that left its stack for the main it was stacked on, main not moved,
+# wrote fit ok session, as if it had been fitted onto a newer main. c7's change does not apply on main without c8's:
+# the session brings it there (the fast resolver off); main did not move, so no fit line.
+t_fitrecstackleft() {
+  stackleft
+  fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck="" trc="" sec="" ph="" vl=""
+    judgeon() { return 1; }; session() { printf "one-seven\ntwo\n" > "$1/a.txt" && echo "{}"; }
+    settle c7 7 "$FXWT" "Build the issue." land "{}"; echo "settle: $?"'
+  [ "$(git -C "$FXWT" rev-parse HEAD)" = "$(git -C "$R" rev-parse main)" ] && [ "$(tr '\n' ' ' < "$FXWT/a.txt")" = "one-seven two " ] \
+    || fail "c7 did not leave its stack for main through the session: $(cat "$T/$CASE/run.out")"
+  [ -z "$(fitlines c7)" ] || fail "c7 left its stack for the main it was on, and wrote a fit line: $(fitlines c7)"
+}
+
+# The other side of t_fitrecstackleft: main moved after the stack was made (another card's other.txt), so leaving the
+# stack fits c7 onto a newer main, and its one fit line stays (fit ok session).
+t_fitrecstackmoved() {
+  stackleft; echo other > "$R/other.txt"; git -C "$R" add other.txt; git -C "$R" commit -qm "another card" || fail "main could not move"
+  fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck="" trc="" sec="" ph="" vl=""
+    judgeon() { return 1; }; session() { printf "one-seven\ntwo\n" > "$1/a.txt" && echo "{}"; }
+    settle c7 7 "$FXWT" "Build the issue." land "{}"; echo "settle: $?"'
+  [ "$(fitlines c7)" = "fit ok session," ] || fail "c7 left its stack for a main that moved, and did not write fit ok session: $(fitlines c7) $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: with the judge off, the fast resolver (fastfit(), its real self) does not run, and settle() wrote fit
 # failed judge for it all the same. A non-test file conflicts: the session fits it, and fit ok session is its one line.
 t_fitrecjudgeoff() {
@@ -136,6 +174,21 @@ t_fitrecjudgeoff() {
     settle c7 7 "$FXWT" "Build the issue." land "{}"; echo "settle: $?"'
   [ ! -e "$STUB/judged" ] && [ "$(fitlines c7)" = "fit ok session," ] \
     || fail "with the judge off, settle() did not write fit ok session alone: $(fitlines c7) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (F3 of #2744's review): a conflict with no conflict markers (both sides change a binary a.png) gives
+# the fast resolver (fastfit(), its real self, the judge on) nothing to ask, so it never calls the judge; settle() wrote
+# fit failed judge all the same. No judge call, no fit failed judge line: the session fits it, fit ok session alone.
+t_fitrecbinary() {
+  setup "[$(issue 7 2026-01-01)]"; printf 'base\0png\n' > "$R/a.png"; git -C "$R" add a.png
+  fx_wt 'printf "seven\0png\n" > a.png'
+  printf 'eight\0png\n' > "$R/a.png"; git -C "$R" commit -qam "title 8 (#8)" || fail "#8 could not land"
+  fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck="" trc="" sec="" ph="" vl=""
+    judgeon() { return 0; }; judgecall() { : > "$STUB/judged"; return 1; }
+    session() { printf "eight\0seven\n" > "$1/a.png" && echo "{}"; }
+    settle c7 7 "$FXWT" "Build the issue." land "{}"; echo "settle: $?"'
+  [ ! -e "$STUB/judged" ] && [ "$(fitlines c7)" = "fit ok session," ] \
+    || fail "a binary conflict, with no judge call, did not write fit ok session alone: $(fitlines c7) $(cat "$T/$CASE/run.out")"
 }
 
 # Main's test file a.test.sh, one case; c7 adds case7 at its end; main then lands case8 at its end. The two additions

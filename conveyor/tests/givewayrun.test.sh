@@ -116,5 +116,9 @@ EOF
     || fail "#8 was not brought onto main alone after its stack, or was sent to a fix for #7's failure, or did not land alone: $(st 'select(.issue == 8) | "\(.step) \(.result) \(.reason)"' | tr '\n' ,)"
   [ "$(st "select(.issue == 8 and $NOMARK) | .step" | tr '\n' ' ' | sed 's/.* fix //')" = "review test landed " ] \
     || fail "#8 was not reviewed and tested on main alone before it landed: $(st "select(.issue == 8) | .step" | tr '\n' ' ')"
+  # Bug it catches (F1 of #2744's review): #8 left #7's stack for the main it was stacked on, which did not move, and
+  # its records said fit ok session, as if it had been fitted onto a newer main. NOMARK above leaves fit lines out.
+  [ -z "$(st 'select(.issue == 8 and .step == "fit") | "\(.result) \(.fitKind)"')" ] \
+    || fail "#8 left #7's stack for an unmoved main and wrote a fit line: $(st 'select(.issue == 8 and .step == "fit") | "\(.result) \(.fitKind)"' | tr '\n' ,)"
   [ "$(sed -n '1p;$p' "$R/a.txt" | tr '\n' ' ')" = "seven eight " ] && [ ! -e "$R/broken" ] || fail "main does not hold both changes, #7's as fixed: $(cat "$R/a.txt"; ls "$R")"
 }
