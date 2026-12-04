@@ -412,6 +412,13 @@ got=$(ctl "$(act pause)" "$JAR")
 [ "$got" = 200 ] && calls | grep -qxF "CONVEYOR_MAIN=$HM control pause" && grep -q ' user@standalone bash -c ' "$F/ssh-calls" \
   || fail "standalone_board_steers_the_loop: answered $got '$(cat "$M/ctl.out")', ran '$(calls)' over '$(cat "$F/ssh-calls" 2>/dev/null)'"
 pass=$((pass + 1))
+# Bug it catches: the release folder has no conveyor/lib/paths.sh, and the server refused every --model a pattern scan
+# was sent with, so the Tests page could not start a scan with the model the owner picked.
+fresh_control
+got=$(ctl "$(act pattern-scan --model claude:claude-opus-5-5:high)" "$JAR")
+[ "$got" = 200 ] && grep -qxF "CONVEYOR_MAIN=$HM testaction pattern-scan --model claude:claude-opus-5-5:high" "$F/conveyor-calls" 2>/dev/null \
+  || fail "standalone_board_scans_with_a_model: answered $got '$(cat "$M/ctl.out")', ran '$(calls)'"
+pass=$((pass + 1))
 done_part
 ) & started standalone
 

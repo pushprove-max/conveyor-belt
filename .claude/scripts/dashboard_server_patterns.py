@@ -50,10 +50,14 @@ def cli_efforts(path):
 
 
 def plugin_efforts(root):
-    """cli_efforts() of root's conveyor/lib/paths.sh, or {} when root has none: a Board run from its release folder holds
-    its own files alone (no paths.sh), so it starts and refuses every --model, as no CLI is on its list."""
+    """cli_efforts() of root's conveyor/lib/paths.sh. A Board run from its release folder holds its own files alone (no
+    paths.sh): it takes each seat CLI with any effort of the base part's list (SEAT_CLIS and EFFORTS, as a seat's model
+    check does), and the host's tamodel() checks the effort that CLI takes."""
     path = os.path.join(root, 'conveyor', 'lib', 'paths.sh')
-    return cli_efforts(path) if os.path.lexists(path) else {}
+    if os.path.lexists(path):
+        return cli_efforts(path)
+    g = globals()  # SEAT_CLIS and EFFORTS: the base part's, run in this namespace
+    return {c: g['EFFORTS'] for c in g['SEAT_CLIS']}
 
 
 PS_EFFORTS = plugin_efforts(globals()['PLUGIN_ROOT'])  # PLUGIN_ROOT: the control part's
