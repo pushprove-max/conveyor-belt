@@ -13,10 +13,10 @@
 // project (400 lines at most a request): they leave the panel and its count at once, and stay in the list. The
 // reviewer is told the reasons of the lines not built, dismissed or not,
 // so it does not raise them again. An open line with 2 days or less before it leaves the panel (7 days after its time)
-// says when: "Expires in 1 d 4 h", brought in and counted down by the clock. "Show every line" (?declined=all) shows the rest too, each marked: dismissed (by
-// whom, when), filed, or more than 7 days old. A review's declined count (ctx.judged, on a card's review steps) opens
+// says when: "Expires in 1 d 4 h", brought in and counted down by the clock. "Show every line (n)" (?declined=all) shows the rest too, each marked: dismissed (by
+// whom, when), filed, or more than 7 days old; "Open ≤7d (n)" goes back to the panel's lines. A review's declined count (ctx.judged, on a card's review steps) opens
 // the panel on that card's lines alone, every one of them (?declined=<card>), with a note that says so, a button to
-// every line and one back to the list. A dismissed, built or old line is greyed and tagged Dismissed, Built or Expired.
+// every line and one back to the list ("Show all cards"). A dismissed, built or old line is greyed and tagged Dismissed, Built or Expired.
 // The part also holds each project's self-heals, docs and dropped lists (heals); the panel does not draw them: the
 // Self-heals tab does (parts/heals-page.js, registered at the end of this file).
 (() => {
@@ -44,7 +44,8 @@
       .sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
     return ctx.sorted() ? all.sort((a, b) => (a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0)) : all;
   };
-  const open = (x) => !x.dismissed && typeof x.built !== 'number';
+  // A line still open: not dismissed, not built, and not more than 7 days old (every() marks those old).
+  const open = (x) => !x.dismissed && typeof x.built !== 'number' && !x.old;
   // Each pattern is made once, not once a row or a reference.
   const FIRST_RE = /^.*?[.!?](?=\s|$)/;
   const FREF_RE = /\bF([0-9]+)\b/g; // matchAll works on a copy, so its lastIndex is never shared
@@ -345,9 +346,10 @@
           dismiss(xs, (bad) => { allSaid = bad.length ? `Not dismissed: ${bad.join('; ')}` : ''; });
         });
       });
-      if (view === 'all') { const b = btn("Show the panel's lines", 'declined-panel', true); b.addEventListener('click', () => go(null)); bar.append(b); }
-      else { const b = btn('Show every line', 'declined-all', true); b.addEventListener('click', () => go('all')); bar.append(b); }
-      if (view && view !== 'all') { const b = btn('Back to the list', 'declined-list', true); b.addEventListener('click', () => go(null)); bar.append(' ', b); }
+      // Each view's way to the others, with the count of lines it shows: the panel's open lines (Open ≤7d), every line.
+      if (view === 'all') { const b = btn(`Open ≤7d (${shown(d).length})`, 'declined-panel', true); b.addEventListener('click', () => go(null)); bar.append(b); }
+      else { const b = btn(`Show every line (${every(d, ctx).length})`, 'declined-all', true); b.addEventListener('click', () => go('all')); bar.append(b); }
+      if (view && view !== 'all') { const b = btn('Show all cards', 'declined-list', true); b.addEventListener('click', () => go(null)); bar.append(' ', b); }
       bar.append(' ', said0);
       // The collector gives them newest first. A row is kept by its line (repo:id): "Show 5 more" adds the new rows
       // under the ones shown, which stay the same nodes and keep an open F-number explanation; the focus moves to the

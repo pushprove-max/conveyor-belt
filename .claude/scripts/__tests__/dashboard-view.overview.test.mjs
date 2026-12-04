@@ -616,7 +616,7 @@ test('Declined: Dismiss and Dismiss all shown take lines off the panel and its c
 
 // A card's declined count opens the panel on that card's lines, dismissed or not. Bugs: a dismissed line there looks
 // like a live one with no way to dismiss it, or a live one looks dismissed; the view has no way back to the list.
-test('Declined: one card\'s lines mark a dismissed line greyed and tagged, and "Back to the list" returns to the panel\'s lines', () => {
+test('Declined: one card\'s lines mark a dismissed line greyed and tagged, and "Show all cards" returns to the panel\'s lines', () => {
   const w = boot({ query: '?declined=c2-4', open: ['declined'] });  // collapsed, it is not drawn until it opens
   const data = full(), d = data.panels.declined.data;
   d.lines.push({ repo: 'sample', id: 'd00000000000d', time: iso(T0 - 3 * 86400000), card: 'c2-4', issue: 4, url: `${P}/4`, finding: '[P3] d.txt:4 a word', by: 'judge', why: 'taste', built: null, dismissed: null });
@@ -635,9 +635,9 @@ test('Declined: one card\'s lines mark a dismissed line greyed and tagged, and "
   assert.ok(!live.classList.contains('is-done'), 'a live line is not greyed');
   assert.ok(live.querySelector('button[data-act="dismiss"]'));
   assert.ok(live.querySelector('button[data-act="build"]'));
-  // Back to the list: the panel's own lines, every card's, not dismissed, and no card filter left in the address.
+  // Show all cards: the panel's own lines, every card's, not dismissed, and no card filter left in the address.
   const back = panel(w, 'declined').querySelector('button[data-act="declined-list"]');
-  assert.equal(back.textContent, 'Back to the list');
+  assert.equal(back.textContent, 'Show all cards');
   back.click();
   assert.deepEqual(titles(), ['[P1] b.txt:2 no mark here', '[P3] d.txt:4 a word']);
   assert.doesNotMatch(panel(w, 'declined').textContent, /only/);

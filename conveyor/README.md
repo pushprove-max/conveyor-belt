@@ -3162,9 +3162,9 @@ replaced (`time`, `by`, `why` and `kind`), oldest first. The owner
 declines one by hand with `conveyor.sh declined add <card> <issue> owner <why> <finding> [<kind>]`.
 
 The Board's Declined panel lists the lines of every project that are not dismissed, not built and at most 7 days old,
-newest first, each with its reason; its count is of those. "Show every line" shows the rest too, each marked and
+newest first, each with its reason; its count is of those. "Show every line (n)" shows the rest too, each marked and
 greyed, with a "Dismissed", "Built" or "Expired" tag beside its issue number. A review's declined count opens the panel
-on that card's lines alone, dismissed ones too, tagged the same, with a "Back to the list" button. A line with 2 days
+on that card's lines alone, dismissed ones too, tagged the same, with a "Show all cards" button. A line with 2 days
 or less before it leaves the panel says when ("Expires in 1 d 4 h"). "File as issue", confirmed by a second click
 (`conveyor.sh declined build <id>`), files the finding as an ordinary issue that names it, with no follow-up label, so it
 is picked as any new issue is; the line keeps the issue's number (`built`), and a second ask files nothing. "Dismiss",

@@ -183,7 +183,8 @@
   }
   // The Inspector of card c, opened at tab (or the tab it showed for that card, else Steps & Timeline). from: the
   // control pressed, where Esc gives the focus back; acts(box, c): draws the card's buttons in box (panels/belt.js).
-  function open(ctx, c, { tab = null, from = null, acts = null } = {}) {
+  // belt false: a card that is not on the belt (Landed today's), which a draw of the belt leaves as it is (refresh).
+  function open(ctx, c, { tab = null, from = null, acts = null, belt = true } = {}) {
     const OV = window.CT_OVERLAYS;
     if (!OV || !c || typeof c !== 'object') return;
     const k = keyOf(c);
@@ -191,7 +192,7 @@
     // Another card: its own tab and blocks, none kept from the card shown before.
     if (S.key !== k) { S.tab = 'steps'; el.querySelector('.insp-body').dataset.tab = ''; }
     if (tab && R().tabs(c).some(([t]) => t === tab)) S.tab = tab;
-    Object.assign(S, { key: k, card: c, ctx, acts, json: null, gone: false });
+    Object.assign(S, { key: k, card: c, ctx, acts, json: null, gone: false, belt });
     draw();
     OV.dialog(el, 'drawer', el.querySelector('.insp-tabs [aria-selected="true"]'), from);
   }
@@ -199,7 +200,7 @@
   // Each draw of the belt: the Inspector open on a card of it draws that card again when it changed; a card that left
   // the belt keeps what was drawn and says so.
   function refresh(ctx, cards) {
-    if (!shown()) return;
+    if (!shown() || !S.belt) return;
     const c = (Array.isArray(cards) ? cards : []).find((x) => x && keyOf(x) === S.key);
     if (!c) { if (!S.gone) { S.gone = true; draw(); } return; }
     S.gone = false;
@@ -383,5 +384,7 @@
     live.replaceChildren(head, body, foot);
     OV.dialog(live, 'modal', close, from);
   }
-  window.DASH_APP.part('belt-inspect', () => ({ stages, noteChips, open, refresh, tick, activity }));
+  // Whether the page is Control Tower v2 (v2.html: its overlay slot, parts/ct-overlays.js), where the Inspector opens.
+  const v2 = () => Boolean(window.CT_OVERLAYS && document.getElementById('overlay-bg'));
+  window.DASH_APP.part('belt-inspect', () => ({ stages, noteChips, open, refresh, tick, activity, v2 }));
 })();

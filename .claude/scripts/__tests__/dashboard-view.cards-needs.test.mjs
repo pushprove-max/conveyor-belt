@@ -337,9 +337,9 @@ test("a review step says what the judge made of it, in flight and landed, and on
   assert.doesNotMatch(panel(w, 'belt').textContent + panel(w, 'landed').textContent, /judge did not run|judge call failed|review had no finding/,
     'a review the judge did not read says nothing of the judge');
   assert.deepEqual(Array.from(landed.querySelectorAll('.tl-item'), (li) => said(li).join('')), SAID, 'each review step of a landed card');
-  // The day's totals, a line a project: the judge's accepted and declined findings, and the fix rounds.
-  assert.deepEqual(Array.from(panel(w, 'landed').querySelectorAll('.day-totals > p'), (li) => Array.from(li.children, (n) => n.textContent).join(': ')),
-    ['sample: 3 findings accepted, 4 declined, 4 fix rounds', 'widgetshop: 2 findings accepted, 0 declined, 1 fix round']);
+  // The day's totals, a line a project: its landings and spend, the judge's accepted and declined findings, and the fix rounds.
+  assert.deepEqual(Array.from(panel(w, 'landed').querySelectorAll('.day-totals > p'), (li) => `${li.firstChild.textContent}: ${li.textContent.slice(li.firstChild.textContent.length)}`),
+    ['sample: 2 cards, $3.00 at list prices, 3 findings accepted, 4 declined, 4 fix rounds', 'widgetshop: 1 card, $0.50 at list prices, 2 findings accepted, 0 declined, 1 fix round']);
   // A count of none declined opens nothing; the declined count opens that card's lines in the Declined panel, alone.
   assert.equal(panel(w, 'landed').querySelectorAll('.rows > li')[2].querySelector('button[data-act="declined-of"]'), null, 'nothing declined: nothing to open');
   const titles = () => Array.from(panel(w, 'declined').querySelectorAll('.rows > .row .title'), (n) => n.textContent);

@@ -95,6 +95,9 @@ give its count. The card that split an issue into slices landed nothing, so no l
 **Landed today** panel shows the row of that card, but its count and its sum do not count it, so the panel and the
 tile show the same count. The panel shows the count of the day before its older cards show. Until then, its sum says
 "cost not read for every card yet". When **Show** names one project, the panel count is the count of that project.
+Under the sum, each project has a line with its landed cards, their cost, the findings that the judge accepted
+and declined, and the fix rounds. In the Control Tower (`v2.html`), each row has **Inspect**, which opens the Card
+Inspector of that card with no buttons. With every project shown, a row still shows its Done-when check and seats.
 
 When the Board opens, it gets the data of the project that it shows (with every project shown, the project that it
 steers). It gets another project's data when you show that project, the data of all projects when you open the Rules tab, and the Self-heals list when you open the
@@ -346,7 +349,9 @@ lines that the panel shows now. **Dismiss all (n)** dismisses every line that th
 not show. Click the button, then click it again. If the lines that the button counts change before the second click,
 the button shows the new count and you must click two times again. A new line changes the count of **Dismiss all**.
 It changes the count of **Dismiss all shown** only if the panel shows the new line. The lines leave the panel and its count. **Show every line** still shows
-them, marked Dismissed.
+them, marked Dismissed. **Dismiss all shown** does not count a line that is more than 7 days old.
+**Show every line (n)** and **Open ≤7d (n)** change the view, and each shows the count of lines in that view. When
+the panel shows the lines of one card, **Show all cards** shows the lines of every card again.
 
 The Declined panel shows declined findings only. The Self-heals list, the Docs list and the dropped entries are on the
 [Self-heals tab](#self-heals-tab).
