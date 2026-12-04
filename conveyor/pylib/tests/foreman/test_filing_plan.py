@@ -251,6 +251,11 @@ class MockupLeft(unittest.TestCase):
                          # Bug this would catch: a backslash and line break, which Bash takes out, kept `2` apart from
                          # `>`, so `2\<newline>>/dev/null` read as a stdout redirect and showed the errors again.
                          ("grep -F 'grep:' big.html missing.txt 2\\\n>/dev/null", "Exit code 2\ngrep: Unmatched ["),
+                         # Bug this would catch: a line break after a backslash inside an operator split `&\<newline>>`
+                         # into `&` and `>`, so the `&>` that hides both of grep's streams went unread and the printed
+                         # line counted as grep's error.
+                         ("printf '%s\\n' 'grep: Unmatched ['; grep -F 'grep:' big.html missing.txt &\\\n>/dev/null",
+                          "Exit code 2\ngrep: Unmatched ["),
                          # Bugs caught by the next two: an error on writing the output (stdout to /dev/full, or closed)
                          # was read as a stop before any operand, though the search read big.html to write it.
                          ("grep -c . big.html >/dev/full", "Exit code 2\ngrep: write error: No space left on device"),

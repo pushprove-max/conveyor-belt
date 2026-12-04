@@ -304,21 +304,28 @@ def _tokens(cmd):
         elif c == "\\":
             buf, inword, plain, i = buf + cmd[i + 1:i + 2], True, False, i + 2
         elif c in " \t" or c in OPCHARS:
-            j = i + 1
-            while c in OPCHARS and j < n and cmd[j] in OPCHARS:
-                j += 1
-            fd = inword and plain and c in OPCHARS and re.fullmatch(r"[0-9]+", buf) and REDIR.fullmatch(cmd[i:j]) \
+            op, j = _operator(cmd, i) if c in OPCHARS else (c, i + 1)
+            fd = inword and plain and c in OPCHARS and re.fullmatch(r"[0-9]+", buf) and REDIR.fullmatch(op) \
                 and not (toks and toks[-1][1] and REDIR.search(toks[-1][0]))
             if inword and not fd:
                 toks.append((buf, False))
             if c in OPCHARS:
-                toks.append(((buf if fd else "") + cmd[i:j], True))
+                toks.append(((buf if fd else "") + op, True))
             buf, inword, plain, i = "", False, True, j
         else:
             buf, inword, i = buf + c, True, i + 1
     if inword:
         toks.append((buf, False))
     return toks
+
+
+def _operator(cmd, i):
+    """(the run of unquoted operator characters (OPCHARS) that starts at cmd[i], with each line continuation in it
+    taken out, as Bash does: `&\\<newline>>` is `&>`; the index after it)."""
+    op, j = cmd[i], i + 1
+    while j < len(cmd) and (cmd[j] in OPCHARS or cmd[j:j + 2] == "\\\n"):
+        op, j = (op, j + 2) if cmd[j] == "\\" else (op + cmd[j], j + 1)
+    return op, j
 
 
 def _quoted(cmd, i):
