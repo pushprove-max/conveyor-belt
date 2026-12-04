@@ -24,9 +24,10 @@ import time
 from .. import locks, state, tables
 from ..control import core
 from . import testhist
+from .cards import readat
 from .facts import readjson, readtext
+from .jqv import fromdate_or, todate, unique
 from .jqv import loads as jload
-from .jqv import todate, unique
 from .release import cksum
 
 
@@ -421,9 +422,10 @@ def openedby(i, owners):
     return {"login": login, "role": r, "pastContributor": r == "outside" and a in ("CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR")}
 
 
-def adopted(c, issues, fu, owners, landed, tc):
+def adopted(c, issues, fu, owners, landed, tc, fresh=False):
     """adopted(): the control record c with adopt's holds added (landed: the landed issues, None when they cannot be
-    read; tc: the names of TACARDS' entries while now lists a card id, else None)."""
+    read; tc: the names of TACARDS' entries while now lists a card id, else None; fresh: the list's read began after c
+    was last written, listnewer())."""
     def heldnew(i):
         r = openedby(i, owners)["role"]
         return r == "outside" or (r == "collaborator" and c.get("startCollaborator") != "queue")
@@ -448,8 +450,9 @@ def adopted(c, issues, fu, owners, landed, tc):
     if n:
         c["held"] = unique((c.get("held") or []) + n)
         c["startSeen"] = unique((c.get("startSeen") or []) + n)
-    # A number that is not an open issue and is at most the highest open one is a closed issue: it leaves both lists.
-    for k in ("held", "startSeen"):
+    # A number that is not an open issue and is at most the highest open one is a closed issue: it leaves both lists,
+    # only from a fresh list. Else it may be an issue reopened and held or released after the list was read.
+    for k in ("held", "startSeen") if fresh else ():
         c[k] = [x for x in c.get(k) or [] if x in opn or x > top]
     if landed is not None:
         c["forced"] = [x for x in c.get("forced") or [] if x in opn and x not in landed]
@@ -469,8 +472,8 @@ def landedissues(f, cards):
     return out
 
 
-def adoptnow(f, c, issues, err):
-    """adopted() of the control record c, with what it reads of the records and of TACARDS."""
+def adoptnow(f, c, issues, err, fresh=False):
+    """adopted() of the control record c, with what it reads of the records and of TACARDS (fresh: adopted()'s)."""
     landed = None
     if c.get("forced") != [] or c.get("order") != []:
         try:
@@ -489,12 +492,25 @@ def adoptnow(f, c, issues, err):
                                          for x in [e.get("id"), e.get("card"), *(e.get("was") or [])] if isinstance(x, str)]
         else:
             tc = []
-    return adopted(c, issues, f.text("labels.followup"), f.get("owners") or [], landed, tc)
+    return adopted(c, issues, f.text("labels.followup"), f.get("owners") or [], landed, tc, fresh)
 
 
 def ctlfacts(f):
     """The engine's facts the control record is read with (ctlread(), lib/control.sh)."""
     return {"lanekinds": f.lanekinds, "lanesmax": f.lanesmax, "nowmax": f.nowmax, "cardidre": f.cardidre}
+
+
+def listnewer(path, issues):
+    """Whether the read of the open issues began after the last write of the control record at path: the list's
+    readAt (readat(), whole seconds of the engine's clock) is later than the file's time. A list kept by the feed, the
+    loop (ISSUES) or SNAPGH can be older than a `control hold` or `release`; False with no readAt, or no file. Read the
+    file's time after the record: a write between them then counts as after the list."""
+    at = readat(issues)
+    t = fromdate_or(at) if at else None
+    try:
+        return t is not None and os.stat(path).st_mtime < t
+    except OSError:
+        return False
 
 
 def adopt(f, issues, err):
@@ -505,7 +521,7 @@ def adopt(f, issues, err):
     ctl = f.path("CONTROL")
 
     def make(c):
-        return adoptnow(f, c, issues, err)
+        return adoptnow(f, c, issues, err, listnewer(ctl, issues))
 
     try:
         c, _ = core.read(ctl, d, facts)

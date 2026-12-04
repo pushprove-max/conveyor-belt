@@ -2320,6 +2320,8 @@ adopt() { # <open issues json> [<seen: the control record read before the list w
 # are read only while forced or order lists one (landedissues). When they cannot be read, forced and order keep every
 # issue they list, and stderr says so. A number of held or startSeen that is not an open issue leaves both: its issue
 # is closed. One above every open issue stays (an issue filed after the list was read), so an empty list drops none.
+# None leaves while held, startSeen or released differ from <seen>'s, or with no <seen>: a hold or release made after
+# the list was read may be of an issue reopened since, and the next list read after it drops the closed ones.
 # An open issue that startSeen does not have and whose stateReason is REOPENED (asked() reads it) joins held and
 # startSeen: a closed issue opened again is held again, and a release of it after that sticks.
 adopted() { # <control record> <open issues json> [<seen: the control record read before the list was asked for>]
@@ -2332,12 +2334,12 @@ adopted() { # <control record> <open issues json> [<seen: the control record rea
         or ($c.filing != null and .number > $c.filing)
         or (.authorAssociation | type == "string") and heldnew($ow; $c)
         or .stateReason == "REOPENED")) | .number] as $n
-    | map(.number) as $open | ($open | max // 0) as $top
+    | map(.number) as $open | ($open | max // 0) as $top | ((try ($seen | fromjson) catch null) | objects // null) as $s
     | if $n == [] then $c else $c | .held = (.held + $n | unique) | .startSeen = (.startSeen + $n | unique) end
-    | (.held, .startSeen) |= map(select(IN($open[]) or . > $top))
+    | if $s != null and [$s.held, $s.startSeen, $s.released] == [$c.held, $c.startSeen, $c.released]
+      then (.held, .startSeen) |= map(select(IN($open[]) or . > $top)) else . end
     | if $ok then .forced |= map(select(IN($open[]) and (IN($landed[]) | not)))
         | .order |= map(select(type == "string" or ((IN($open[]) or . > $top) and (IN($landed[]) | not)))) else . end
-    | ((try ($seen | fromjson) catch null) | objects // null) as $s
     | if $s == null then . else ($s.nowAsked // 0) as $cut | (.nowAt // {}) as $at | .now |= map(select(type == "string" or IN($open[]) or ($at[tostring] // 0) > $cut))
         | .now as $n | if .nowAt == null then . else .nowAt |= with_entries(select(.key | tonumber | IN($n[]))) end end
     | if $tc == null then . else .now |= map(select(type != "string" or IN($tc[]))) end' <<<"$2"

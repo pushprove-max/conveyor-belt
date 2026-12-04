@@ -7,7 +7,9 @@ repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_ado
 import importlib
 import json
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -26,21 +28,49 @@ def record(held, seen):
     return {"held": held, "startSeen": seen, "startHeld": [], "filing": None, "forced": [], "order": [], "now": []}
 
 
-def adopted(c, opn):
-    return records.adopted(c, opn, "conveyor-followup", [], [], None)
+def adopted(c, opn, fresh=False):
+    return records.adopted(c, opn, "conveyor-followup", [], [], None, fresh)
 
 
 class AdoptedHeld(unittest.TestCase):
     def test_closed_leaves_held(self):
         # Bug caught: the Board's snapshot kept a closed issue in held and startSeen after the engine's adopted() dropped
         # it. #3 is closed, #5 open, #9 above every open issue (filed after the list was read): #3 goes, the others stay.
-        c = adopted(record([3, 5, 9], [3, 5, 9]), [issue(5), issue(7)])
+        # The list is fresh: read after the record's last write.
+        c = adopted(record([3, 5, 9], [3, 5, 9]), [issue(5), issue(7)], True)
         self.assertEqual((c["held"], c["startSeen"]), ([5, 9], [5, 9]))
 
     def test_empty_list_drops_none(self):
         # Bug caught: with no open issue read, every number would count as closed and leave held.
-        c = adopted(record([3, 5], [3, 5]), [])
+        c = adopted(record([3, 5], [3, 5]), [], True)
         self.assertEqual((c["held"], c["startSeen"]), ([3, 5], [3, 5]))
+
+    def test_stale_list_keeps_later_hold_and_release(self):
+        # Bug caught: a list read while #5 was closed dropped #5 after the owner reopened it and ran `control hold 5` (lost
+        # from held) or `control release 5` (lost from startSeen, so the next read held it again). A list read before
+        # the record's last write (not fresh) drops nothing.
+        for c in (record([5], []), record([], [5])):
+            out = adopted(c, [issue(7)])
+            self.assertEqual((out["held"], out["startSeen"]), (c["held"], c["startSeen"]))
+
+    def test_listnewer(self):
+        # Bug caught: the snapshot took any kept list (the feed's, ISSUES, SNAPGH) as newer than the record, or none
+        # (closed numbers never left). The oldest readAt of the list must be after the record file's time, in whole
+        # seconds; a list with no readAt, or no record file, is not newer.
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        p = os.path.join(tmp, "control.json")
+        with open(p, "w") as fh:
+            fh.write("{}\n")
+        os.utime(p, (1000000000.5, 1000000000.5))  # 2001-09-09T01:46:40.5Z
+        at = {"2001-09-09T01:46:39Z": False, "2001-09-09T01:46:40Z": False, "2001-09-09T01:46:41Z": True}
+        for t, want in at.items():
+            self.assertEqual(records.listnewer(p, [issue(7, readAt=t)]), want, t)
+        two = [issue(5, readAt="2001-09-09T01:46:41Z"), issue(7, readAt="2001-09-09T01:46:39Z")]
+        self.assertFalse(records.listnewer(p, two), "two readAt: the oldest counts")
+        self.assertFalse(records.listnewer(p, [issue(7)]), "no readAt")
+        self.assertFalse(records.listnewer(p, []), "empty list")
+        self.assertFalse(records.listnewer(os.path.join(tmp, "none.json"), [issue(7, readAt="2001-09-09T01:46:41Z")]), "no file")
 
     def test_reopened_held(self):
         # Bug caught: the snapshot showed a reopened issue queued while the engine held it. #6 is REOPENED and not in

@@ -27,10 +27,53 @@ t_heldclosed() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[[],[]]' ] \
     || fail "a saved record with no held or startSeen did not adopt with both empty (exit $RC): $(cat "$T/$CASE/run.out")"
   heldrec '.held = [3, 5, 9] | .startSeen = [3, 5, 9]'
-  fx_in 'adopted "$(ctl)" "[]" | jq -c "[.held, .startSeen]"
-    locked adopt "$(cat "$STUB/issues.json")" && ctl | jq -c "[.held, .startSeen]"'
+  fx_in 'adopted "$(ctl)" "[]" "$(ctl)" | jq -c "[.held, .startSeen]"
+    locked adopt "$(cat "$STUB/issues.json")" "$(ctl)" && ctl | jq -c "[.held, .startSeen]"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[[3,5,9],[3,5,9]]
 [[5,9],[5,9]]' ] || fail "held and startSeen against the open issues 5 and 7 (an empty list, then adopt; exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug caught: the Board's snapshot, building from a list read before `control hold 5` (or `control release 5`) of a
+# reopened #5, dropped the hold (or the release, so a later read held #5 again); and, with that fixed by dropping
+# nothing from a kept list, it never let a closed issue leave, so a reopened one stayed queued. Only #7 is open. The
+# snapshot's list (SNAPGH, --fresh) is read at CONVEYOR_NOW, in 2001: before the hold and the release, which keep #5.
+# Then the record is dated 2000, before the list: #5 leaves startSeen, and once reopened it is held again.
+# The real `control` and `snapshot` commands run here: the loss was in what the snapshot read against what control wrote.
+t_heldclosedboard() {
+  local out
+  setup "[$(issue 7 2026-01-01)]"
+  heldrec '.held = [] | .startSeen = []'
+  snapheld() { # <CONVEYOR_NOW> <[held, startSeen] expected> <what happened>
+    out=$(CONVEYOR_NOW=$1 loop snapshot --fresh 2>&1 >/dev/null) || fail "the snapshot at $1 failed ($3): $out"
+    [ "$(jq -c '[.held, .startSeen]' "$ST/control.json")" = "$2" ] || fail "$3: held and startSeen are $(jq -c '[.held, .startSeen]' "$ST/control.json"), not $2"
+  }
+  out=$(loop control hold 5 2>&1) || fail "control hold 5 failed: $out"
+  snapheld 1000000000 '[[5],[]]' "a snapshot from a list read before control hold 5 dropped the hold"
+  out=$(loop control release 5 2>&1) || fail "control release 5 failed: $out"
+  snapheld 1000000060 '[[],[5]]' "a snapshot from a list read before control release 5 dropped the release"
+  touch -t 200001010000 "$ST/control.json" || fail "the record's time could not be set"
+  snapheld 1000000120 '[[],[]]' "a snapshot from a list read after the record's last write kept the closed #5"
+  jq -c ". + [$(issue 5 2026-01-01) + {stateReason: \"REOPENED\"}]" "$STUB/issues.json" > "$STUB/i.new" \
+    && mv "$STUB/i.new" "$STUB/issues.json" || fail "#5 could not be reopened"
+  snapheld 1000000180 '[[5],[5]]' "a snapshot after #5 was reopened did not hold it again"
+}
+
+# Bug caught: a list read while #3 was closed dropped #3 after the owner reopened it and ran `control hold 3` or
+# `control release 3` before the next read, so the hold was lost, or the release was and the next read held #3 again.
+# The turn's record (seen) is read before the list (#5 and #7 open); hold 3, then adopt with it: #3 stays held. Then
+# release 3 the same way: #3 stays in startSeen. With no seen (a list of unknown age) nothing leaves either.
+t_heldclosedafter() {
+  local seen out
+  setup "[$(issue 5 2026-01-01), $(issue 7 2026-01-01)]"
+  heldrec '.held = [] | .startSeen = []'
+  seen=$(jq -c . "$ST/control.json")
+  out=$(loop control hold 3 2>&1) || fail "control hold 3 failed: $out"
+  fx_in "locked adopt \"\$(cat \"\$STUB/issues.json\")\" '$seen' && ctl | jq -c '[.held, .startSeen]'
+    loop control release 3 >/dev/null 2>&1 && locked adopt \"\$(cat \"\$STUB/issues.json\")\" '$seen' && ctl | jq -c '[.held, .startSeen]'
+    adopted \"\$(ctl)\" \"\$(cat \"\$STUB/issues.json\")\" | jq -c '[.held, .startSeen]'"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[[3],[]]
+[[],[3]]
+[[],[3]]' ] || fail "a hold, then a release, of #3 after the list was read (adopt with the record read before it; exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # Bug caught: a closed issue opened again was never held again, as nothing read why an issue was open. asked() reads

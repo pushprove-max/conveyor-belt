@@ -9,7 +9,8 @@ on the values in `conveyor/lib/control-defaults.json`; a record keeps each value
 
 `conveyor.sh control hold <issue>...` puts issues on the held list of the record. When Conveyor reads the open issues
 and an issue is closed, its number leaves the held list. A number above every open issue stays: that issue can be newer
-than the list. A closed issue that is opened again comes back held, if Conveyor read the open issues while it was
+than the list. If you hold or release an issue after Conveyor started that read, no number leaves until the next read.
+A closed issue that is opened again comes back held, if Conveyor read the open issues while it was
 closed. If Conveyor did not read them in that time, an issue you released stays released. Release a held issue again
 to build it.
 
