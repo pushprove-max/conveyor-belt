@@ -105,9 +105,20 @@
   }
   // The figure on each view's tab of dest, {key: text} (no key: none). x: {count(id): the count panel id's head shows,
   // or null; read(id): part id's data for the project in view, or null; rules(k): the count Rules' own bar gives view k,
-  // or null; faults: Health's faults; money(usd): a dollar figure}. Benchmarks' Live Run says LIVE or Idle.
+  // or null; faults: Health's faults; money(usd): a dollar figure; one: the project the page is filtered to, or null}.
+  // Benchmarks' Live Run says LIVE or Idle. Push & Checks counts the commits landed and not pushed of the project in
+  // view; Lanes, the lanes set up (Fast and Research) of each project, or of the one the page is filtered to.
+  const lanesOf = (r) => (obj(r.fast) ? 1 : 0) + (obj(r.research) ? 1 : 0);
   const FIGURES = {
-    live: { active: (x) => x.count('belt'), landed: (x) => x.count('landed'), declined: (x) => x.count('declined') },
+    live: {
+      active: (x) => x.count('belt'), landed: (x) => x.count('landed'), declined: (x) => x.count('declined'),
+      push: (x) => { const b = obj(x.read('board')); return b && Array.isArray(b.unpushed) ? b.unpushed.length : null; },
+      lanes: (x) => {
+        const l = obj(x.read('lanes'));
+        if (!l || !Array.isArray(l.records)) return null;
+        return l.records.filter((r) => obj(r) && (!x.one || r.repo === x.one)).reduce((n, r) => n + lanesOf(r), 0);
+      },
+    },
     queue: {
       board: (x) => { const b = obj(x.read('board')); return b && Array.isArray(b.queue) && Array.isArray(b.held) ? b.queue.length + b.held.length : null; },
       issues: (x) => { const o = obj(obj(x.read('rules')) && x.read('rules').open); return o && num(o.count) ? o.count : null; },

@@ -62,11 +62,16 @@
     try { base.setTab(d[2], false); } finally { jumping = false; }
     viewChanged(was);
     apply();
-    // A view of one panel opens it when it is collapsed (Projects & Foremen starts so), once each time it is picked.
-    const v = subOf(cur.dest, cur.sub);
-    if (v && Array.isArray(v[2]) && v[2].length === 1 && app.modules.has(v[2][0])) app.expand(v[2][0]);
+    const v = openOne();
     draw();
     app.say(v ? `${d[1]}: ${v[1]}` : d[1]);
+  }
+  // A view of one panel opens it when it is collapsed (Projects & Foremen starts so), once each time it is picked or
+  // its address is loaded. Gives the view in view, or null.
+  function openOne() {
+    const v = subOf(cur.dest, cur.sub);
+    if (v && Array.isArray(v[2]) && v[2].length === 1 && app.modules.has(v[2][0])) app.expand(v[2][0]);
+    return v;
   }
   function sync() { cur = fromAddress(); write(false); apply(); draw(); }
   // A jump to panel id: the address of its destination's view is written first (a new place in Back), so the tab's
@@ -85,9 +90,20 @@
   // shell's moment to draw: the head first, as the shell reads the machine head (in Machine Pulse).
   function wraps(given) {
     app = given;
-    base = { setTab: app.setTab, goTo: app.goTo, drawTabs: app.drawTabs, drawHead: app.drawHead, tick: app.tick };
+    base = { setTab: app.setTab, goTo: app.goTo, drawTabs: app.drawTabs, drawHead: app.drawHead, tick: app.tick, params: app.params };
     return {
       setTab(t, push, set) { base.setTab(t, push, set); if (started && !jumping) sync(); },
+      // A view of the destination in view set in the address by a panel (Rules' own bar, its summary tiles and its
+      // search) shows that view's panels. A view set before a panel's jump to another tab is left to that jump.
+      params(set) {
+        base.params(set);
+        if (!started || jumping || !set || !Object.prototype.hasOwnProperty.call(set, 'view')) return;
+        const at = fromAddress();
+        if (at.dest !== cur.dest || at.sub === cur.sub) return;
+        cur = at;
+        apply();
+        draw();
+      },
       goTo(id) { if (started && app.modules.has(id)) jump(id, () => base.goTo(id)); else base.goTo(id); },
       drawTabs() { base.drawTabs(); if (started) { base.drawHead(); draw(); } },
       tick() { base.tick(); if (started) { drawSub(); drawAlerts(); } },
@@ -250,7 +266,7 @@
     const el = byId('subribbon'), subs = subsOf(cur.dest), repos = app.repoNames(), one = app.projectOnly(), m = app.machinePart();
     // Rules with no view in the address: the view parts/rules-studio.js shows.
     const on = cur.sub || (cur.dest === 'rules' && app.grid.dataset.rulesView) || null;
-    const figs = CT.subFigures(cur.dest, { count: panelCount, read, rules: rulesCount, faults: healthFaults(), money: app.money });
+    const figs = CT.subFigures(cur.dest, { count: panelCount, read, rules: rulesCount, faults: healthFaults(), money: app.money, one });
     app.setHidden(el, !subs.length);
     if (!keyed(el, [cur.dest, on, figs, repos, one, m && m.host])) return;
     if (!subs.length) { el.replaceChildren(); return; }
@@ -475,9 +491,14 @@
     const b = e.target.closest('[data-sub]'), by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
     if (!b || !by) return;
     e.preventDefault();
-    const subs = subsOf(cur.dest), i = subs.findIndex((s) => s[0] === b.dataset.sub), to = subs[(i + by + subs.length) % subs.length][0];
-    go(cur.dest, to);
-    const again = byId(`sub-${to}`);
+    const subs = subsOf(cur.dest), i = subs.findIndex((s) => s[0] === b.dataset.sub);
+    pickSub(subs[(i + by + subs.length) % subs.length][0]);
+  }
+  // View k of the destination in view picked from the ribbon (a click, Enter or an arrow): the ribbon is drawn anew,
+  // so the focus goes to k's new tab, not to the page.
+  function pickSub(k) {
+    go(cur.dest, k);
+    const again = byId(`sub-${k}`);
     if (again) again.focus();
   }
   // Before app.js's own keys (capture): 1 to 8 open the destinations, and app.js's 1 to 6 then do nothing.
@@ -512,7 +533,7 @@
     byId('stats').addEventListener('click', onTileBefore, true);
     byId('kpi-strip').addEventListener('click', onTileAfter);
     document.querySelector('.ct-brand').addEventListener('click', onNav);
-    byId('subribbon').addEventListener('click', (e) => { const b = e.target.closest('[data-sub]'); if (b) go(cur.dest, b.dataset.sub); });
+    byId('subribbon').addEventListener('click', (e) => { const b = e.target.closest('[data-sub]'); if (b) pickSub(b.dataset.sub); });
     byId('subribbon').addEventListener('keydown', onSubKey);
     Object.keys(POPS).forEach((id) => byId(id).addEventListener('click', () => toggle(id)));
     byId('pill-needs').addEventListener('click', () => app.goTo('needs'));
@@ -541,6 +562,7 @@
     cur = fromAddress();
     write(false);
     apply();
+    openOne();
     wire();
     started = true;
     draw();

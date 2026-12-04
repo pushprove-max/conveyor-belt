@@ -324,12 +324,34 @@ test('a new copy that waits on a typed answer reloads once the page is hidden', 
   assert.equal(w.navigations, 1, 'a hidden page is not being read');
 });
 
-test('the notice\'s Reload button reloads the page', () => {
+// Bug it catches: the notice's Reload, clicked while a Needs you answer holds a typed draft, reloaded the page at once
+// and lost the draft.
+test('the notice\'s Reload button waits while a typed draft would be lost, and says so', async () => {
   const w = boot({ list: ['needs'] });
   deliver(w, full());
+  await settle();  // the history read is answered: the draft alone holds the reload
   type(w, answerField(w), 'Ship on Monday');
   newCopy(w);
-  w.document.querySelector('#new-view button').click();
+  const button = w.document.querySelector('#new-view button');
+  button.focus();
+  button.click();
+  assert.equal(w.navigations, 0, 'the typed answer is not lost to the click');
+  assert.equal(w.document.getElementById('new-view').textContent, 'New version. It loads once you finish. Reload');
+  assert.equal(w.document.getElementById('announce').textContent, 'New version. It loads once you finish. ');
+  assert.equal(answerField(w).value, 'Ship on Monday');
+});
+
+// Bug it catches: a Reload that waits on busy() never loading, as its own click is what took the focus off the field.
+test('the notice\'s Reload button reloads the page when only the focus in a field held it', async () => {
+  const w = boot({ list: ['needs'] });
+  deliver(w, full());
+  await settle();
+  answerField(w).focus();
+  newCopy(w);
+  assert.equal(w.navigations, 0, 'a focused field holds the reload by itself');
+  const button = w.document.querySelector('#new-view button');
+  button.focus();  // jsdom's click() moves no focus, as a browser's press does
+  button.click();
   assert.equal(w.navigations, 1);
 });
 

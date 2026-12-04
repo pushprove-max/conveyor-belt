@@ -203,6 +203,49 @@ test('v2 page: Telemetry\'s Projects & Foremen is its view, with the projects pa
   assert.equal($(w, '#sub-projects .sub-count').textContent, '1');
 });
 
+// Bug it catches: the address of Projects & Foremen, loaded or reloaded, showing its panel collapsed (it starts so), as
+// only a click of its view tab opened it.
+test('v2 page: the address of Projects & Foremen opens its panel at start', () => {
+  const w = v2({ query: '?tab=overview&view=projects' });
+  deliver(w, full());
+  assert.deepEqual([current(w), shown(w)], [['telemetry'], ['machine']]);
+  assert.notEqual($(w, '#panel-machine').dataset.collapsed, 'true', 'opened');
+});
+
+// Bug it catches: Push & Checks and Lanes with no figure on the ribbon, where the mockup counts the commits landed and
+// not pushed and the lanes set up.
+test('v2 page: Live Floor\'s Push & Checks counts the commits not pushed, and Lanes the lanes set up', () => {
+  const d = full();
+  d.panels.board.data.unpushed = [{ card: 'c1-7', issue: 7 }];
+  const w = v2({ tab: 'overview' });
+  deliver(w, d);
+  const fig = (k) => { const c = $(w, `#sub-${k} .sub-count`); return c && c.textContent; };
+  assert.deepEqual([fig('push'), fig('lanes')], ['1', '2'], 'one commit; the Fast and Research lanes');
+});
+
+// Bug it catches: a view picked by Rules' own controls (a summary tile, its search) going in the address while the
+// ribbon and the shell's panels stayed on the view before.
+test('v2 page: Rules\' Active preset tile on Model Prices shows Presets in the ribbon, with its panel', () => {
+  const w = v2({ query: '?tab=rules&view=prices' });
+  deliver(w, full());
+  $(w, '[data-act="rules-tile-preset"]').click();
+  assert.equal(query(w).get('view'), 'presets');
+  assert.deepEqual([$(w, '#sub-presets').getAttribute('aria-selected'), $(w, '#sub-prices').getAttribute('aria-selected')], ['true', 'false']);
+  assert.deepEqual([$(w, '#panel-rules-presets').hasAttribute('data-ct-off'), $(w, '#panel-rules-prices').hasAttribute('data-ct-off')], [false, true]);
+});
+
+// Bug it catches: a view tab picked with Enter (a click of the focused tab) leaving the focus on the page, as the
+// ribbon is drawn anew; only the arrow keys put it back.
+test('v2 page: a view tab picked from the keyboard keeps the focus on its tab', () => {
+  const w = v2({ tab: 'overview' });
+  deliver(w, full());
+  const b = $(w, '#sub-push');
+  b.focus();
+  b.click();  // Enter on a focused button: its click
+  assert.equal(b.isConnected, false, 'the ribbon was drawn anew');
+  assert.equal(w.document.activeElement, $(w, '#sub-push'));
+});
+
 // Bug it catches: Scope shown on a host with one project (it filters nothing), and a pick or the sort that did not
 // reach the address the panels read.
 test('v2 page: Scope is hidden with one project; with two, its popover filters and sorts the whole Board', () => {

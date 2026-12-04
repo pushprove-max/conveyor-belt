@@ -131,6 +131,18 @@ test('figures: each view\'s figure from its panel\'s count, its part\'s data or 
   assert.deepEqual(CT.subFigures('belt3d', x()), {}, 'a destination with no views');
 });
 
+// Bug it catches: Push & Checks and Lanes with no figure, where the mockup counts the commits not pushed and the lanes
+// set up (of the project the page is filtered to only); and odd data counted or throwing.
+test('figures: Push & Checks counts the commits not pushed, Lanes the lanes set up in scope', () => {
+  const lanes = { records: [{ repo: 'a', fast: {}, research: {} }, { repo: 'b', fast: {} }, { repo: 'c' }, null, 'x'] };
+  const x = (parts, one = null) => ({ count: () => null, read: (id) => parts[id] ?? null, one });
+  assert.deepEqual(CT.subFigures('live', x({ board: { unpushed: [{ card: 'c1' }, { card: 'c2' }] }, lanes })), { push: '2', lanes: '3' });
+  assert.deepEqual(CT.subFigures('live', x({ board: { unpushed: [] }, lanes }, 'b')), { push: '0', lanes: '1' }, 'filtered to b');
+  assert.deepEqual(CT.subFigures('live', x({ lanes }, 'z')), { lanes: '0' }, 'filtered to a project with no record');
+  assert.deepEqual(CT.subFigures('live', x({ board: { unpushed: 'x' }, lanes: { records: null } })), {}, 'odd data: no figure');
+  assert.deepEqual(CT.subFigures('live', x({ board: { repo: 'a' }, lanes: { records: [] } })), { lanes: '0' }, 'none read, none set up');
+});
+
 // Bug it catches: Machine Pulse's weekly meter showing one project's reading against another project's guard.
 test('weekly: the first reading, against the guard of that reading\'s own project only', () => {
   const projects = [{ repo: 'b', guard: 90 }, { repo: 'a', guard: null }];

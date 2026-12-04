@@ -425,7 +425,9 @@ using it when a field has the cursor, a field has text that you typed (also on a
 waits for you to confirm, or a request has no answer yet. The read of **Open at start** is the one request that does
 not count, as the new version reads it again as it loads. While you use the page, it shows **New version.** and a
 **Reload** button next to the status mark, and keeps what you did. The page loads again by itself when you finish, for example when you clear the
-field, or when you go to another browser tab. Click **Reload** to load the new version at once.
+field, or when you go to another browser tab. Click **Reload** to load the new version at once when nothing is lost.
+While a field has text that you typed, a button waits for you to confirm, or a request has no answer yet, **Reload**
+does not load the page, and the notice says that it loads when you finish.
 
 When a script file that the whole page needs does not load, the page shows "The page could not load all of its files."
 and a **Reload** button in place of the panels. Click **Reload** to try again. This holds for the files that
@@ -469,10 +471,11 @@ destination counts what to look at there:
 - **Telemetry**: the faults that Health shows.
 - **Rules**: what the Rules panels say needs you.
 
-The ribbon under the tiles holds the views of the destination, each with its count where it has one. **Live Run** on
-Benchmarks says **LIVE** or **Idle**. On its right, the ribbon names the projects on the machine and the machine.
-**Projects & Foremen** is a view of Telemetry. The address keeps the destination and its view, so a reload or a link
-opens the same view.
+The ribbon under the tiles holds the views of the destination, each with its count where it has one. **Push &
+Checks** counts the commits that landed and are not pushed. **Lanes** counts the lanes set up, of the project that
+**Show** picks or of all projects. **Live Run** on Benchmarks says **LIVE** or **Idle**. On its right, the ribbon
+names the projects on the machine and the machine. **Projects & Foremen** is a view of Telemetry, and it opens its
+panel. The address keeps the destination and its view, so a reload or a link opens the same view.
 
 On the right of the strip:
 
