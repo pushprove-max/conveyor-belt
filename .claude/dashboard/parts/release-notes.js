@@ -100,7 +100,9 @@
     const acts = h('div', 'release-notes-acts');
     if (edits.has(at)) {
       const box = h('textarea', 'field release-notes-edit');
-      box.value = edits.get(at); box.setAttribute('aria-label', `Release notes of ${v}`);
+      // The label names the project: a new copy of the page knows a typed box by its label (parts/app-feed.js), and
+      // two projects can be at one version.
+      box.value = edits.get(at); box.setAttribute('aria-label', `Release notes of ${repo} ${v}`);
       box.dataset.edit = 'true';  // cleared, it is still an edit: a new copy of the page waits for it (parts/app-feed.js)
       box.addEventListener('input', () => edits.set(at, box.value));
       const saving = !!sv && sv.state === 'saving';

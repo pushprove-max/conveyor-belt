@@ -472,6 +472,35 @@ test('the notice\'s Reload waits while an edit of saved release notes is cleared
   assert.equal(w.navigations, 1, 'once the edit is dropped, the new copy loads');
 });
 
+// Bug it catches: a typed field was known by its place among the panel's fields of its label, and the notes boxes of
+// two projects at one version share a label: Cancel on the first moved the second's cleared edit to the first place,
+// so it no longer counted as typed and the notice's Reload lost it.
+test('the notice\'s Reload waits for cleared release notes after another project\'s notes box at that version closes', async () => {
+  const w = boot({ list: ['release'], open: ['release'] });  // collapsed, it is not drawn until it opens
+  w.notesBody = () => ({ source: 'main', text: '## Fixed\n- A fix.\n' });
+  const d = full();
+  d.panels.release.data.records = [releaseRec('plugin'), releaseRec('widgets')];
+  deliver(w, d);
+  await settle(); await settle();
+  const parts = () => Array.from(panel(w, 'release').querySelectorAll('.release-notes'));
+  assert.equal(parts().length, 2, 'each project shows its notes');
+  for (const p of parts()) act(p, 'notes-edit').click();
+  await settle(); await settle(); await settle();
+  const boxes = () => Array.from(panel(w, 'release').querySelectorAll('.release-notes textarea'));
+  assert.equal(boxes().length, 2, 'both boxes are open');
+  type(w, boxes()[1], '');
+  act(parts()[0], 'notes-cancel').click();
+  assert.equal(boxes().length, 1, 'the first project\'s box closed');
+  boxes()[0].focus();
+  newCopy(w);
+  const button = w.document.querySelector('#new-view button');
+  button.focus();
+  button.click();
+  tick(w, 1000);
+  assert.equal(w.navigations, 0, 'the second project\'s cleared notes are not lost to the click');
+  assert.equal(boxes()[0].value, '', 'the box still holds the edit');
+});
+
 // Bug: only the fields in the page were looked at: a Needs you draft left on Overview while the owner looked at
 // another tab was lost to a reload.
 test('a new copy waits while a draft has text in a panel of another tab', async () => {

@@ -731,8 +731,8 @@
   // status mark; the page reloads once it is idle (looked at on each tick and keystroke) or hidden. Its Reload click
   // waits on busy() too (the click took the focus off a field), and the note then says so, as a reload loses a draft.
   let newer = false, reloading = false;
-  // A field the owner typed in, by its panel, label and place among the panel's fields of that label (Release has one
-  // version field a project): a panel draws a field again (with its draft) as a new element in the same place. It holds
+  // A field the owner typed in, by its panel, label and place among the panel's fields of that label (a box that
+  // can close names its project): a panel draws a field again (with its draft) as a new element in the same place. It holds
   // the reload while it has text, or always if it edits saved text (data-edit: the Release notes box; cleared is an edit).
   const typed = new Set(), kept = (f) => f.value.trim() !== '' || f.dataset.edit === 'true';
   const TEXT = ['text', 'search', 'email', 'url', 'tel', 'password', 'number'];
