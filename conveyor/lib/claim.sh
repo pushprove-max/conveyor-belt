@@ -191,15 +191,25 @@ FASTFIT_ASK='Two changes to the same lines of code clash in a three-way merge. I
 # the test pass off <worktree>.ready.
 # The tree it left (`tree<TAB><id>`), then the files it merged, one a line, in <worktree>.fastfit: the card's next run (testkeep(), lib/testrun.sh) drops only the passes of the
 # tests of those files, not of each file main changed (rerunsince(), lib/testlist.sh), unless a file it did not merge changed after it (a fix session's edit). Unwritten, all are dropped.
+# Returns 0 when it fitted, 1 when it ran and did not fit, 2 when it did not run (the judge off, no conflict or no
+# merge given, no temp folder): settle()'s fit line reads which.
 fastfit() { # <worktree> <files that conflict, one a line> <onto: main's commit> <the merge with its conflict markers, a tree>
   local d q rc=1
-  judgeon >/dev/null 2>&1 && [ -n "$2" ] && [ -n "$4" ] && d=$(mktemp -d) || return 1
+  judgeon >/dev/null 2>&1 && [ -n "$2" ] && [ -n "$4" ] && d=$(mktemp -d) || return 2
   q=$(claimpy fastprep "$1" "$d" "$3" "$2" 2>/dev/null) \
     && CALLSTEP=fix CALLACT='the fast resolver merges the conflicts' judgecall "$1" "$FASTFIT_ASK" "$q" >/dev/null 2>&1 \
     && claimpy fastapply "$1" "$d" "$4" 2>/dev/null && rc=0
   rm -rf "$d"
   [ $rc = 0 ] || git -C "$1" reset -q --hard "$3" 2>/dev/null
   return $rc
+}
+# One fit of a card's change onto a main that moved (settle(), rebatch()) goes on the card's records: step fit, result
+# ok or failed, fitKind clean, threeway, union, judge or session, and sec, the seconds since the fit began. With no
+# start, no line: a stacked card's fit (settle()) goes onto another card's change, not main; its later move onto main is
+# the fit.
+fitrec() { # <card> <issue> <ok|failed> <kind> <SECONDS at the fit's start, or "">
+  [ -n "$5" ] || return 0
+  record "$1" "$2" fit "$3" "$(jq -cn --arg k "$4" --argjson s "$((SECONDS - $5))" '{fitKind: $k, sec: $s}')"
 }
 # After a merge at landing (settle(): a clean three-way merge, a union merge or the session that brings the card onto
 # main; card(): the rebuild and the port), before any test runs: every file the staged change at <worktree> changes
@@ -363,7 +373,7 @@ waitlap() { # <card> <worktree> [name] [new]
 # and sec say how), else 0. Each merge here (a clean three-way one, a union one, or the session's) sets parsecheck:
 # card() then checks that the merged files parse (parses()) before any test runs.
 settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to begin> <issue json>; sets card()'s caught, trc, sec, waitsec, behind and parsecheck; reads its ph and vl
-  local me=$BASHPID w waited='' ws wb wn='' wo old err t lp moved=0 away b bl bf bt bs bp bw bwa be out mt cf tf docs dp onto stk rd rt
+  local me=$BASHPID w waited='' ws wb wn='' wo old err t lp moved=0 away b bl bf bt bs bp bw bwa be out mt cf tf docs dp onto stk rd rt fs ff
   ! jq -e '.away == true and (.to | type) == "number"' "$3.claim" >/dev/null 2>&1 || caught=''
   rm -f "$3.waitlap" # a lap an earlier call left open is no wait of this one
   while :; do
@@ -536,9 +546,14 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     # markers in it (mt, the first line), with the files that conflict (cf, the lines after it): the session that fits
     # the card onto main is held to them (inconflicts()).
     # Its stderr too: a move that could not be made says why there (git's words are on stdout).
+    # Each fit goes on a fit line of the card's records (fitrec()): kind clean (0), threeway (3), union (4), judge (the
+    # fast resolver, below) or session, ok or failed, and its seconds from the move's start (fs; a session's from its own).
+    # Stacked (stk), it goes onto that card's change, not main: no fit line (fs empty).
+    fs=$SECONDS; [ -z "$stk" ] || fs=''
     t=$(claimpy move "$3" "$onto" "$old" "$tf" 2>&1); case $? in
-      0) return $moved ;;
-      3|4) parsecheck=1; return $moved ;;
+      0) fitrec "$1" "$2" ok clean "$fs"; return $moved ;;
+      3) parsecheck=1; fitrec "$1" "$2" ok threeway "$fs"; return $moved ;;
+      4) parsecheck=1; fitrec "$1" "$2" ok union "$fs"; return $moved ;;
       5) mt=${t%%$'\n'*} cf=${t#*$'\n'} ;;
       7) block "$1" "$2" "$3" "$5: the engine could not remove the three-way merge of the card onto main:${t:0:300}"; return 1 ;;
       *) block "$1" "$2" "$3" "$5: the engine could not move the change of the card onto main:${t:0:300}"; return 1 ;;
@@ -546,7 +561,10 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     # The fast resolver (fastfit()): one judge call merges the conflicts, with no fitting session and no second review
     # (the owner's pick, 2026-11-18): as after a union merge, its tests are not taken as passed (fastapply takes the pass
     # off <worktree>.ready: testedhere()), so the merged files' parse check and its tests run on them before it lands.
-    if fastfit "$3" "$cf" "$onto" "$mt"; then
+    # A fast resolver that did not run (2: the judge off) writes no fit line; one that ran and did not fit writes failed.
+    fastfit "$3" "$cf" "$onto" "$mt"; ff=$?; [ $ff != 1 ] || fitrec "$1" "$2" failed judge "$fs"
+    if [ $ff = 0 ]; then
+      fitrec "$1" "$2" ok judge "$fs"
       echo "conveyor: card $1: the fast resolver merged its conflicts with main in $(printf '%s' "$cf" | grep -c .) file(s), with no fitting session; its tests run again on the merged files"
       # The owner's yes to a lint policy change covers one policy diff (lintyes()), and no landing gate runs after this
       # merge: a policy diff (lintpolicy()) that is not the one the gate let through (card()'s ph, cardready()) stops
@@ -575,8 +593,9 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     docsonly "$3.patch" "$docs" || docs=''
     # Its give-way (giveway()) in pylib/claim/settle.py, which takes the lock on the card records ($STATE) itself.
     caught=1; away=''; ! claimpy giveway "$1" "$3" "$GIVEWAY" "$STATE" || away=1; began "$1" "$2" fix
-    t=$CAUGHT; [ -z "$stk" ] || t=${STACKED//@CARD@/$stk}
+    t=$CAUGHT; fs=$SECONDS; [ -z "$stk" ] || { t=${STACKED//@CARD@/$stk}; fs=''; }
     t=$(session "$3" "$4"$'\n\n'"$t"$'\n\n## The card\'s patch\nThe file '"$3.patch"$', made against commit '"$old"$'.' fix) || {
+      fitrec "$1" "$2" failed session "$fs"
       # The card's change goes back into the worktree, in place of the half-made one, so block keeps it.
       git -C "$3" reset -q --hard "$old" 2>/dev/null && git -C "$3" clean -fdq 2>/dev/null && git -C "$3" apply --index "$3.patch" 2>/dev/null \
         || t="${t%%$'\n'*} [the engine could not put the change of the card back in the worktree. The kept patch is what the failed session left]$([[ $t != *$'\n'* ]] || printf '\n%s' "${t#*$'\n'}")"
@@ -587,13 +606,13 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     t=$(jq -c --arg s "$stk" '. + {reason: (if $s == "" then "main moved since the card'"'"'s change was made, and the change no longer applied to it"
       else "stacked on card \($s), which changes the same files: the change was brought onto main with that card'"'"'s change" end)}' <<<"$t")
     if [ -n "$mt" ] && git -C "$3" add -A 2>/dev/null && inconflicts "$3" "$mt" "$cf"; then record "$1" "$2" fix ok "$t"
-    else rm -f "$3.rerun"; echo 'merge in doubt: the session that brought the change onto main edited it outside the conflicts' > "$3.whole"; checked "$1" "$2" "$3" "$6" "$4" fix "$t" || return 1; fi
+    else rm -f "$3.rerun"; echo 'merge in doubt: the session that brought the change onto main edited it outside the conflicts' > "$3.whole"; checked "$1" "$2" "$3" "$6" "$4" fix "$t" || { fitrec "$1" "$2" failed session "$fs"; return 1; }; fi
     # A main-red fix card whose session left no change (main may already hold its fix, from another card) closes when
     # its cases pass on main, or blocks naming those that fail (redfix.sh rednochange(), issue 2623); its patch is
     # no change on main, so a newer fix card that holds its cases replaces it.
     git -C "$3" add -A && ! git -C "$3" diff --cached --quiet || { t="fix: the session that brought the card's change onto main left no change"
-      rednochange "$1" "$2" "$3" "$t" '' || block "$1" "$2" "$3" "$t"; return 1; }
-    parsecheck=1; rm -f "$3.base"
+      fitrec "$1" "$2" failed session "$fs"; rednochange "$1" "$2" "$3" "$t" '' || block "$1" "$2" "$3" "$t"; return 1; }
+    parsecheck=1; rm -f "$3.base"; fitrec "$1" "$2" ok session "$fs"
     # A clash in documentation alone (a README), and a session that changed nothing outside it: the card's review and
     # its test pass stand once its push checks pass on its new change (docstested()), so only its product checks run
     # before it lands. It claims again, as one that kept its claim.
@@ -1012,10 +1031,12 @@ batch() { # <card> <worktree> <the batch's cards, in order, the card among them>
 # it is now with its change, where land() finds the batch's run. Else it is left there with no change, for the others'
 # landing, and back names the commit the card's change goes back onto after it (card()). Returns 1 when the batch is
 # to be tested again, the worktree as it was; 2 when the card's change could not be put back in its worktree; 3 for a
-# red run (above).
-rebatch() { # <card> <worktree>; card()'s mates is the batch
-  local c=$1 wt=$2 m old new k=() left=() gone x
+# red run (above). Each card whose change it fits onto main as it is now (k), for its landing or for that red run's batch,
+# gets a fit ok clean line (fitrec()); a card that leaves is fitted afterwards, its fit line then settle()'s.
+rebatch() { # <card> <worktree> <issue>; card()'s mates is the batch
+  local c=$1 wt=$2 ci=$3 m old new k=() left=() gone x fs=$SECONDS
   back=''
+  fitk() { local m i; for m in "${k[@]}"; do i=$ci; [ "$m" = "$c" ] || i=$(jq -er '.issue | numbers' "$CARDS/$m.ready" 2>/dev/null) || continue; fitrec "$m" "$i" ok clean "$fs"; done; }
   old=$(git -C "$wt" rev-parse HEAD 2>/dev/null) && new=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null) || return 1
   [ "$old" != "$new" ] || return 0
   for m in "${mates[@]}"; do
@@ -1043,7 +1064,7 @@ rebatch() { # <card> <worktree>; card()'s mates is the batch
           git -C "$wt" reset -q --hard 2>/dev/null && git -C "$wt" apply --index "$wt.bpatch" 2>/dev/null || { asitwas || return 2; return 1; }
           echo "conveyor: card $c: $x failed on its batch's change on main as it is now, a red run, so the batch is run again there$m"
           [ ${#left[@]} = 0 ] || unbatch "${left[@]}"
-          mates=("${k[@]}"); return 3
+          fitk; mates=("${k[@]}"); return 3
         fi
         asitwas || return 2; echo "conveyor: card $c: $x failed on its batch's change on main as it is now, so the batch is tested again$m"; return 1
       fi
@@ -1052,7 +1073,7 @@ rebatch() { # <card> <worktree>; card()'s mates is the batch
       if [ -z "$gone" ] && [[ " ${mates[*]} " == *" $c "* ]]; then
         git -C "$wt" reset -q --hard 2>/dev/null && git -C "$wt" apply --index "$wt.bpatch" 2>/dev/null || { asitwas || return 2; return 1; }
       else git -C "$wt" reset -q --hard 2>/dev/null || { asitwas || return 2; return 1; }; back=$old; fi
-      echo "conveyor: card $c: main moved during its batch's run, and the batch lands on that run: ${k[*]}"
+      echo "conveyor: card $c: main moved during its batch's run, and the batch lands on that run: ${k[*]}"; fitk
     fi
     break
   done
@@ -1088,6 +1109,9 @@ STALE="main moved since its checks and tests ran; nothing was landed"
 NOTWORK="the main checkout is not a working checkout (core.bare is true): set core.bare to false" # what land() prints for that
 # What land() prints while a release run is under way (relhold(), lib/push.sh): card() waits for it to end (releasewait()).
 RELHELD="a release run is under way, so no card lands on main until it ends; nothing was landed"
+# What land() prints first when the persisted-contract check refuses a card (landone()), the card's id after it:
+# cardland() reads "contract: ", landrefused() the card.
+CONTRACTNO="contract: the persisted-contract check refuses card "
 # The landing turn: the merge queue, with batches on (issue 1311: a few cards that ran their tests again each time main
 # moved held 62% of all test time). <cards folder>/land.turn holds {card, pid}. A ready card takes the turn at its claim
 # (turnq()) or when its batch forms (gather()), and keeps it through its batch's run to its landing. While it has it, no
@@ -1097,6 +1121,27 @@ RELHELD="a release run is under way, so no card lands on main until it ends; not
 # changes. The turn ends when its card lands (land()), gives way (giveway()), waits on another card at its claim
 # (settle()), blocks (block() removes its claim) or fails its tests (card()), and when its process ends.
 TURNHELD="another card has the landing turn, as its batch lands first; nothing was landed"
+# Each refusal of land() (cardland() and matesland(), lib/cardland.sh) goes on the records of each card it refused, as
+# one line, step land and result refused: reason stale (STALE), passed (PASSED), release (RELHELD), turn (TURNHELD) or
+# contract (a persisted-contract refusal, CONTRACTNO), and sec, the seconds since its land step began (a batch's cards
+# that matesland() lands: since that landing began). Main moved, a release run and another card's turn refuse each card
+# of a batch; a card an ordered card went past and a contract refusal refuse one card, the first whose claim says it
+# was passed (as land() reads it) or the one the refusal names: the others of its batch get no line. Any other answer
+# (a conflict, an error) is no refusal: no line. Outside the lock: record() takes it.
+landrefused() { # <land()'s answer> <SECONDS at the land step's start> <land()'s arguments: five a card>
+  local r i a=("${@:3}")
+  case $1 in
+    "$STALE") r=stale ;; "$PASSED") r=passed ;; "$RELHELD") r=release ;; "$TURNHELD") r=turn ;; 'contract: '*) r=contract ;; *) return 0 ;;
+  esac
+  for ((i = 0; i < ${#a[@]}; i += 5)); do
+    case $r in
+      passed) jq -e '.passed == true' "${a[i + 2]}.claim" >/dev/null 2>&1 || continue ;;
+      contract) [[ $1 == "$CONTRACTNO${a[i]}'s "* ]] || continue ;;
+    esac
+    record "${a[i]}" "${a[i + 1]}" land refused "$(jq -cn --arg r "$r" --argjson s "$((SECONDS - $2))" '{reason: $r, sec: $s}')"
+    [ $r != passed ] && [ $r != contract ] || break
+  done
+}
 # A ready card (readysince(); not one that files follow-ups) that claim() lets go on, with batches on: it takes the
 # landing turn, or, while another card has it, waits on that card. Prints that wait ({on, paths: [], turn: true}: no
 # stack on that card, settle()) or nothing; fails when the turn could not be written. Not a card a batch took
@@ -1109,6 +1154,14 @@ turnq() { # <card> <worktree> <the card's pid>
 # The cards of a batch that passed land without the card whose turn it is (card(): it broke the batch, or its change
 # did not apply on theirs): its turn ends first, under the same lock, else land() would refuse them (TURNHELD).
 landmates() { turnfree "$1" && land "${@:2}"; } # <card> <land()'s arguments>; under the lock
+# card()'s landing of those cards (cardtest(), lib/cardland.sh): card()'s mates, the card's own left out (fives()). Not
+# landed: they leave the batch (unmate()), and a refusal goes on the records of the cards it refused (landrefused()).
+matesland() { # <card> <issue> <worktree> <commit message>; card()'s mates
+  local ans at0=$SECONDS wt=$3 five=()
+  mapfile -d '' five < <(fives "$1" "$2" "$3" "$4" '' skip)
+  ans=$(locked landmates "$1" "${five[@]}") || { echo "conveyor: card $1: the cards of its batch that passed did not land: $ans"; landrefused "$ans" "$at0" "${five[@]}"; unmate; }
+  mates=()
+}
 # The landing turn (land.turn: {card, pid}) is read and written in pylib/claim/state.py: a turn counts while its card's
 # process runs and its claim is there.
 turnon() { PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state turnon "$CARDS"; } # prints the card that has the landing turn; fails when none has it
@@ -1215,7 +1268,7 @@ landone() { # <the arguments of land()>
     # checks never read. A refusal or a check that cannot run lands nothing, and the card is no longer ready, so no batch
     # takes it again; it goes back to its landing gate (contractgate(), from cardland(), lib/cardland.sh). The batch's
     # cards before it that a push reads as reviewed once their landed lines are written (cov) start no check.
-    contractrange . "$tip" "$sha" "$cov" || { readyrm "$3"; echo "contract: the persisted-contract check refuses card $1's change on the commit it would land on, or could not run; nothing was landed: ${CONTRACT_OUT:0:600}"; return 1; }
+    contractrange . "$tip" "$sha" "$cov" || { readyrm "$3"; echo "$CONTRACTNO$1's change on the commit it would land on, or could not run; nothing was landed: ${CONTRACT_OUT:0:600}"; return 1; }
     p=false; ! product "$sha" || p=true
     ls+=("$(jq -c --arg s "$sha" --argjson p "$p" '. + {sha: $s, product: $p}' <<<"$x")"); wts+=("$3"); shas+=("$sha"); tip=$sha
     ! contractcovered "$x" || cov+=$sha$'\n'

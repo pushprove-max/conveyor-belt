@@ -15,6 +15,7 @@ import importlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -127,6 +128,29 @@ class Rows(unittest.TestCase):
                          ["fix", 3, 1, "fix", [["build", 60], ["review", 60]], [None, 60, 60, 60]])
         self.assertIn('"tokens":{"claude":2.50,"codex":0}', out)
         self.assertIn('"tokens":{"claude":2.5,"codex":0}', out)
+
+    def test_a_refused_landing_or_a_fit_leaves_the_card_at_its_stage(self):
+        """Bug caught: a land refused line or a fit line (landrefused(), fitrec(), lib/claim.sh) was the card's last
+        stage line, so a card past its tests and its GO review read as at the picked stage (at brief) on the Board and in
+        `cards`, a start line after them too. Its row is the one with no such line: at landing. rows.jq gives the same."""
+        base = [line("picked", time="2026-11-01T06:00:00Z", title="t"), line("build", time="2026-11-01T06:01:00Z"),
+                line("review", time="2026-11-01T06:02:00Z", result="GO"), line("test", time="2026-11-01T06:03:00Z", result="pass")]
+        more = [line("land", time="2026-11-01T06:04:00Z", result="refused", reason="stale", sec=1),
+                line("start", time="2026-11-01T06:04:01Z", of="land", waitFor="cap"),
+                line("fit", time="2026-11-01T06:04:02Z", fitKind="clean", sec=0)]
+        got = []
+        for lines in (base, base + more):
+            code, out, err = run("rows", *ROWARGS, data="\n".join(lines) + "\n")
+            self.assertEqual((code, err), (0, ""))
+            r = json.loads(out)[0]
+            got.append([r["step"], r["stage"], r["x"]["at"]])
+        self.assertEqual(got[1], got[0], "the land and fit lines moved the card's stage")
+        self.assertEqual(got[1][2], "landing")
+        jq = subprocess.run(["jq", "-cs", "--argjson", "max", ROWARGS[0], *[a for n, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:])
+                                                                          for a in ("--arg", n, v)], "-f", os.path.join(CONVEYOR, "jq", "rows.jq")],
+                            input="\n".join(base + more) + "\n", capture_output=True, text=True, check=True)
+        r = json.loads(jq.stdout)[0]
+        self.assertEqual([r["step"], r["stage"], r["x"]["at"]], got[0], "rows.jq's stage of the card after its land and fit lines")
 
     def test_warm_bar_ends_at_pinged_at_in_the_python_snapshot(self):
         """Bug caught: a keep-warm ping that ended at :40 (pingedAt) and whose line warmstop() wrote at :50, after the

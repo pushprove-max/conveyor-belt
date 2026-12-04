@@ -1205,6 +1205,20 @@ card first. When the other card fails its tests, the stacked card is put on main
 card's change changes, the card is stacked again once; after that it waits. A card whose issue has a `Depends on:`
 line that names the other card's issue waits.
 
+Each time a landing is refused, the card's records get a `land` line with the result `refused`. Its `reason` is
+`stale` (main moved), `passed` (an ordered or ready card went past it), `release` (a release run is under way), `turn`
+(another card has the landing turn) or `contract` (the persisted-contract check refused the commit). Its `sec` is the
+seconds from the start of the land step. When a batch is refused, each of its cards gets the line for `stale`,
+`release` and `turn`. Only the card the refusal names gets it for `passed` and `contract`. A card that lands on its
+first try has no `refused` line.
+
+Each time a card's change is put on a main that moved, the card's records get a `fit` line with the result `ok` or
+`failed`. Its `fitKind` is `clean` (the change applied as it is), `threeway` (a three-way merge with no conflict),
+`union` (a test file merged with both sides kept), `judge` (the fast resolver) or `session` (a fitting session). Its
+`sec` is the seconds the fit took. A batch that lands on its test run after main moved gives each of its cards a
+`clean` line. A card stacked on another card gets no `fit` line when its change is put on that card's change. It gets
+one when its change is later put on main.
+
 ### How a batch lands
 
 With batches on, ready cards land through a queue, on any files. One card at a time has the landing turn. A ready card

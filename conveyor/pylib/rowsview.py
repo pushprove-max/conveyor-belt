@@ -17,7 +17,9 @@ from .cardruns import epoch, isnum
 MARKS = ("start", "filed", "pushed", "issue")
 SESSIONS = ("seats", "build", "review", "test", "fix", "rebase")
 ENDS = ("landed", "closed", "blocked", "pushed")
-NOTL = ("landed", "closed", "blocked", "judge", "warm")
+# The lines that are not a card's last stage line (l): its closing lines, the calls beside the review, and a refused
+# landing or a fit (land, fit: landrefused() and fitrec(), lib/claim.sh), which leave the card at its stage.
+NOTL = ("landed", "closed", "blocked", "judge", "warm", "land", "fit")
 # The lines of a call that ran beside the review (a judge, a keep-warm ping): they move no clock, their seconds are their sec.
 CALLS = ("judge", "warm")
 FIRST = ("card", "issue", "mainRed", "testFile", "noIssue", "title", "time", "branch", "base", "beyond", "lane", "cardKind", "origin", "entry")

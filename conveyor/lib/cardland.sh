@@ -265,7 +265,7 @@ cardtest() {
   # Not after the owner's skip-tests ended a run (batch() then leaves no mate).
   back=''
   if [ ${#mates[@]} != 0 ] && [ -z "$TEST_OWNSKIP" ]; then
-    rebatch "$c" "$wt"; t=$?
+    rebatch "$c" "$wt" "$n"; t=$?
     [ $t != 2 ] || { block "$c" "$n" "$wt" "the engine fitted the batch of the card onto main, but it could not put the change of the card back in its worktree. Nothing landed. The change is in the patch $wt.bpatch"; return; }
     [ $t != 3 ] || { ran=1; batch "$c" "$wt" "${mates[@]}"; rc=$?; }
   fi
@@ -273,12 +273,8 @@ cardtest() {
   # The owner's skip-tests ended its run, its batch's or its batch's run again on a moved main (lib/skiptests.sh): land skips the step for this change (ownlandkeep(); cardlanding() writes the line), fix is a failed run for cardfailed(). A run that passed: the rule Mutation checks at Test step checks the card's changed test files (mutstep(), lib/mutate.sh), and a file under its minimum fails the step.
   [ "$TEST_OWNSKIP" != land ] || { ownlandkeep "$wt"; tskip=$TESTSKIPOWNER; TEST_OWNSKIP=''; rc=0; ran=''; own=''; go=''; return; }; [ "$TEST_OWNSKIP" != fix ] || rc=1; [ $rc != 0 ] || { mutstep "$wt"; rc=$?; [ $rc != 2 ]; } || { block "$c" "$n" "$wt" "test: the engine could not run the card's mutation check (rule Mutation checks), so nothing landed: $MUTWHY"; return; }
   # It broke its batch, or its patch did not apply on the cards before it there: the cards that passed land without it,
-  # its landing turn ended (landmates(), lib/claim.sh).
-  if { [ $rc != 0 ] || [ -n "$apart" ]; } && [ ${#mates[@]} != 0 ]; then
-    mapfile -d '' t5 < <(fives "$c" "$n" "$wt" "$cmsg" '' skip)
-    t=$(locked landmates "$c" "${t5[@]}") || { echo "conveyor: card $c: the cards of its batch that passed did not land: $t"; unmate; }
-    mates=()
-  fi
+  # its landing turn ended (matesland(), lib/claim.sh).
+  { [ $rc = 0 ] && [ -z "$apart" ]; } || [ ${#mates[@]} = 0 ] || matesland "$c" "$n" "$wt" "$cmsg"
   # A run that failed ends its landing turn: no ready card stays queued on it (turnq()) through its fix or its wait for
   # main or the machine, where the card that fixes main would wait on it too.
   [ $rc = 0 ] || locked turnfree "$c"
@@ -599,7 +595,7 @@ capfree() { # <the loop's own cards in progress, "<pid> <card>" one a line> <the
 # The land step, its tests passed: files the follow-ups of a last review and lands, run again while a release run,
 # an ordered or ready card or main moving holds it. go: landed, again (cardlanding() again), next or out.
 cardland() {
-  local capdue='' cb # capdue: a landing of this call did not land: the card counts against the cap again and waits for room before it works (caphold()); cb: the BLOCKED line of a contract refusal
+  local capdue='' cb lst # capdue: a landing of this call did not land: the card counts against the cap again and waits for room before it works (caphold()); cb: the BLOCKED line of a contract refusal; lst: SECONDS at its land step's start
   while :; do
     # While a release run is under way (relhold(), lib/push.sh) it waits here, at its land step, and lands once the
     # run has ended: on main as the release left it, where it is fitted again (STALE, below).
@@ -648,7 +644,7 @@ cardland() {
       fi
     fi
     # A case that joined during its last test run stages its links before it lands (redbrief()).
-    began "$c" "$n" land; redbrief "$c" "$n" "$br"
+    began "$c" "$n" land; lst=$SECONDS; redbrief "$c" "$n" "$br"
     reading fresh >/dev/null 2>&1 # the after reading of the landed line, asked for outside the lock
     extra=$(landextra "$left" "$yesfrom" "$ro"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
     if [ ${#mates[@]} != 0 ]; then mapfile -d '' t5 < <(fives "$c" "$n" "$wt" "$cmsg" "$extra"); else t5=("$c" "$n" "$wt" "$cmsg" "$extra"); fi
@@ -658,8 +654,8 @@ cardland() {
     # Not landed (main moved, a release run or a landing turn, a conflict): it lands no more now, so the loop counts it against
     # the cap again (capmark(), lib/run.sh) while it waits, rebuilds or runs its lint and checks again, until its next step begins.
     # Cards the loop started while it landed stay; before it works again (its lint, checks, tests or a session) it
-    # waits for room under the cap among them (caphold()), so a landing that failed never puts more cards to work than the cap.
-    rm -f "$wt.nocap"
+    # waits for room under the cap among them (caphold()), so a landing that failed never puts more cards to work than the cap. A refusal goes on its land refused line (landrefused(), lib/claim.sh).
+    rm -f "$wt.nocap"; landrefused "$t" "$lst" "${t5[@]}"
     # A batch that did not land. Main moved again before it could: it stays a batch, and its run is found to stand
     # on main as it is now, or it is tested again there (rebatch()). Else its other cards wait on at their claims,
     # and the card is tested alone, then tries alone, in no batch (its batch's run judged it with them).

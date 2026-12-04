@@ -466,8 +466,12 @@ class Grown(Shape):
 
 Step = Literal["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed",
                "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge",
-               "amend", "decision", "warm"]
+               "amend", "decision", "warm", "land", "fit"]
 STEPS = get_args(Step)
+# A land refused line's reason (landrefused(), lib/claim.sh) and a fit line's fitKind (fitrec(), lib/claim.sh).
+REFUSALS = ("stale", "passed", "release", "turn", "contract")
+Fit = Literal["clean", "threeway", "union", "judge", "session"]
+FITS = get_args(Fit)
 
 
 class CardRecord(Shape):
@@ -570,6 +574,9 @@ class CardRecord(Shape):
     carried: AStrs = ABSENT
     partial: AStrs = ABSENT
     kind: Annotated[Literal["check", "transport"], ALT] = ABSENT
+    # A fit line's kind: a name of its own, as portDiff, which an older check does not know and leaves for a newer
+    # reader, where a kind it does not know (a push failure's kind) is bad.
+    fitKind: Annotated[Fit, ALT] = ABSENT
     check: AStr = ABSENT
     excerpt: AStr = ABSENT
     why: Annotated[dict[str, Strs], ALT] = ABSENT
@@ -662,6 +669,9 @@ def card_rules(r):
         step != "start" or of in ("build", "review", "fix", "test", "file", "land", "rebase", "split"),
         step != "judge" or (of == "review" and result in ("ok", "failed")),
         step != "warm" or result in ("ok", "failed"),
+        step != "land" or (result == "refused" and g("reason") in REFUSALS and conform(float, g("sec")) and g("sec") >= 0),
+        step != "fit" or (result in ("ok", "failed") and g("fitKind") in FITS and g("kind") is None and conform(float, g("sec")) and g("sec") >= 0),
+        g("fitKind") is None or step == "fit",
         g("port") is None or step == "rebase",
         g("waitFor") is None or (step == "start" and ((of == "land" and g("waitFor") in ("release", "turn")) or g("waitFor") == "cap")),
         # A split part shut as done on main lands with done "main", no commit and no product.

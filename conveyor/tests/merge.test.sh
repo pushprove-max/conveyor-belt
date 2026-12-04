@@ -238,7 +238,9 @@ t_fastfitbad() {
 }
 
 # With the judge off in the control record, the fast resolver asks nothing: the session fits the card, as before.
+# Its exit is 2 (did not run), not 1 (ran and did not fit), which settle() reads to write no fit line for it: settle()'s
+# own record of a judge that is off is fitrecord.test.sh t_fitrecjudgeoff's.
 t_fastfitoff() {
   FASTOFF=1 fastcase '{"1": "main4\nseven"}'
-  [ $rc != 0 ] && [ ! -e "$T/$CASE/called" ] || fail "the fast resolver ran with the judge off"
+  [ $rc = 2 ] && [ ! -e "$T/$CASE/called" ] || fail "the fast resolver ran with the judge off, or did not exit 2 (exit $rc)"
 }

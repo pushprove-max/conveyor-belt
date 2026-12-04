@@ -200,7 +200,7 @@ def spentline($pt): (.spent | firstused) as $sp
 # The state of card $k before its first line. k: the card; an, at: how many lines it has, the last one's time; log: the
 # log; le, lc, lb: the last closing line or push (endline), the last landed or closed line, the last blocked line's
 # time. Of the lines that are no mark: n, gt: how many, the last one's time; first: the first one; l: the last one that
-# is no closing line ({step, result}, before of a test line, decision of a decision line); r: the reviews; s1, s2: the steps (stepline, spentline); wl, wr: a worktree line
+# is no closing line, call beside the review, refused landing or fit ({step, result}, before of a test line, decision of a decision line); r: the reviews; s1, s2: the steps (stepline, spentline); wl, wr: a worktree line
 # took up a kept patch to land or to review it; rf: a rebase line or a failed test line; tc, tx: the tokens; dep: the
 # last brief line's depth; wt: the first worktree line; vis: the last review line's visible; dw: the last Done-when
 # check; st: the stalls; sp: the last split line; pk: the last pick.
@@ -227,7 +227,8 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
              then .s1 += [$x | stepline($gt)]
            elif $x.step == "blocked" and ($x.spent | type) == "object" then .s2 += [$x | spentline($gt)] else . end)
           | .n += 1 | .gt = (if $x.step | IN("judge", "warm") then $gt else $x.time end)
-          | if $x.step | IN("landed", "closed", "blocked", "judge", "warm") then . else .l = ($x | {step, result} + (if .before then {before} else {} end) + (if .step == "decision" then {decision} else {} end)) end
+          # A refused landing or a fit (land, fit: landrefused() and fitrec(), lib/claim.sh) leaves the card at its stage.
+          | if $x.step | IN("landed", "closed", "blocked", "judge", "warm", "land", "fit") then . else .l =($x | {step, result} + (if .before then {before} else {} end) + (if .step == "decision" then {decision} else {} end)) end
           | .tc += $x.tokens.claude | .tx += $x.tokens.codex | .st += ($x.stalls // 0)
           # A failed run before the first review (before: "review", pretest(), lib/cardland.sh) is no failed Test step: the
           # review fixes after it are the review loop's, not the landing's.
