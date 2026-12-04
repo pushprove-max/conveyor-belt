@@ -28,13 +28,16 @@ run() {
 day=$T/conveyor.2026-12-03.jsonl
 for r in 'git-safety.sh 2026-12-03T09:59:59Z allow 3' 'git-safety.sh 2026-12-03T10:00:00Z block 41' \
   'bash-guardrails.sh 2026-12-03T10:05:00Z allow 900' 'git-safety.sh 2026-12-03T10:30:00Z advise 7' \
-  'git-safety.sh 2026-12-03T11:00:01Z allow 5'; do
+  'git-safety.sh 2026-12-03T11:00:00Z ask 12' 'git-safety.sh 2026-12-03T11:00:01Z allow 5'; do
   read -r h ts d ms <<<"$r"
   printf '{"timestamp":"%s","hook":"%s","event":"PreToolUse","tool":"Bash","decision":"%s","session_id":"","agent":"claude","ms_body":%d}\n' \
     "$ts" "$h" "$d" "$ms" >> "$day"
 done
 want='{"timestamp":"2026-12-03T10:00:00Z","decision":"block","ms_body":41}
-{"timestamp":"2026-12-03T10:30:00Z","decision":"advise","ms_body":7}'
+{"timestamp":"2026-12-03T10:30:00Z","decision":"advise","ms_body":7}
+{"timestamp":"2026-12-03T11:00:00Z","decision":"ask","ms_body":12}'
+# Both ends are inclusive: the rows at exactly 10:00:00 and 11:00:00 are kept. Bug it catches (review of 2735): with no
+# row at the end time, a header whose `<=` became `<` still passed.
 got=$(run git-safety.sh 2026-12-03T10:00:00Z 2026-12-03T11:00:00Z "$day")
 [ "$got" = "$want" ] || no "the header's command prints only git-safety.sh's rows from 10:00 to 11:00, each with its ms_body: want
 $want
@@ -55,9 +58,21 @@ got=$(run my-hook.sh 0000 9999 "$T/real.jsonl" | jq -r '"\(.decision) \(.ms_body
 [ "$got" = "block number" ] || no "the header's command finds the row the library wrote for my-hook.sh, with its ms_body: got $got"
 
 # The header names no file this checkout does not have. It is a fact of the text, so the text is what is read here.
-while read -r f; do
-  [ -n "$(git -C "$SRC" ls-files -- "$f" "*/${f##*/}")" ] || no "the header names $f, which this checkout does not have"
-done < <(grep -oE '\.?[A-Za-z0-9_][A-Za-z0-9_./-]*\.(sh|py|mjs|js|json)\b' <<<"$header" | sort -u)
+# missing <text>: prints each file name in the text that is not a tracked path from the checkout root or from
+# .claude/hooks (the folder the header's usage line sources lib/hook-fire-log.sh from). The pathspecs are literal, so
+# a name matches only its own path, never another tracked file of the same base name.
+missing() {
+  local f
+  while read -r f; do
+    [ -n "$(git -C "$SRC" ls-files -- ":(literal)$f" ":(literal).claude/hooks/$f")" ] || echo "$f"
+  done < <(grep -oE '\.?[A-Za-z0-9_][A-Za-z0-9_./-]*\.(sh|py|mjs|js|json)\b' <<<"$1" | sort -u)
+}
+got=$(missing "$header")
+[ -z "$got" ] || no "the header names files this checkout does not have: $got"
+# Bug it catches (review of 2735): a check by base name let a header name .claude/scripts/hook-fire-log.test.sh, a
+# path that does not exist, because .claude/hooks/__tests__/hook-fire-log.test.sh has the same base name.
+got=$(missing '# Self-test: bash .claude/scripts/hook-fire-log.test.sh')
+[ "$got" = .claude/scripts/hook-fire-log.test.sh ] || no "a missing path with the base name of a tracked file is found missing, got: $got"
 
 [ "$fails" = 0 ] && echo "ok - hook-fire-log header"
 exit "$fails"
