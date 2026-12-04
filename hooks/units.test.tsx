@@ -2089,6 +2089,33 @@ test('the pane opens on the Board tab with no action button; 2 shows the Actions
   expect((await buttons($)).map(b => b.key)).toEqual(['tab-actions', 'details'])
 })
 
+// #2879 review: the fetch ran with no feed and named bakery its own at owner@buildbox (ownat); a feed then comes, or
+// changes, and the next second draws it with no fetch. Bug it catches: a feed of another machine (owner@oven), or of
+// the same machine with bookstore on another main, was drawn with the own project's keys and PUSH AND TESTS while the
+// actions still went to buildbox.
+test('a feed that comes between fetches gets the own project\'s keys only on the ownat machine and main', async ($, on) => {
+  const w = world(on, 'main', answer(ACTING).replace('\nfast\t', `\nownat\towner@buildbox\t${MAIN}\nfast\t`))
+  await start($, 'main')
+  await w.clock.settle()
+  expect(await key($, '2')).toBe(true)
+  const owned = async () => (await buttons($)).some(b => b.props.hotkey === 'l')
+  expect(await owned(), 'no feed: the host board, own bookstore').toBe(true)
+  const before = fetches(w).length
+  const base = JSON.parse(feed(ACTING))
+  const steps: [string, Record<string, unknown>, boolean][] = [
+    ['feed at owner@oven, bookstore on the ownat main', { ...base, ssh: 'owner@oven' }, false],
+    ['feed at owner@buildbox, bookstore on another main', { ...base, records: [{ ...base.records[0], main: '/r/other' }] }, false],
+    ['feed at owner@buildbox, bookstore on the ownat main', base, true],
+  ]
+  for (const [i, [what, f, has]] of steps.entries()) {
+    w.files.set(FEED, { text: JSON.stringify(f), at: NOW + 500 * (i + 1) })
+    await w.clock.advance(1000)
+    expect(await owned(), what).toBe(has)
+    expect((await draw($, 'Pane', PANE)).includes('PUSH AND TESTS · bookstore'), what).toBe(has)
+  }
+  expect(fetches(w).length, 'each feed drawn with no fetch').toBe(before)
+})
+
 // Bug it catches: a two-press action sent on its first press, or a first press never forgotten (a press minutes later
 // stopped the loop with no warning).
 test('s once runs nothing and reads Press s again; s again within 5 s runs act stop; a first press and then 6 s runs nothing', async ($, on) => {

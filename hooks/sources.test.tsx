@@ -1275,6 +1275,30 @@ test('the feed\'s test map is taken only from a feed of the machine the maphost 
   expect(noMap.notes, 'feed snapshot with no testMap, no maphost line').not.toContain(OLD_MAP_FETCH)
 })
 
+// #2879 review: with a build machine the fetch names own by the checkout's folder and the machine and main it holds
+// at (ownat); the feed's board can come or change between fetches, so boardOfFeed checks each one. Bugs it catches:
+// oven's bakery, or lab's bakery on another main, drawn as the session's own (keys, PUSH AND TESTS) while the actions
+// go to lab; and the own dropped on the matching feed.
+test('a feed\'s board takes the fetch\'s own only from a feed of the ownat machine whose record of it is on that main', () => {
+  const json = JSON.parse(snapshot({}))
+  const feed = (ssh: string, main: string, local = false) => ({ host: 'lab', local, ssh, records: [{ repo: 'bakery', main, json }], live: true, heardAt: NOW, error: '' })
+  const line = 'paths\t\t/h\tbakery\nownat\towner@lab\t/srv/bakery\nhost\t\tfeed\t0\n'
+  const at = parseFetch(line)?.ownAt ?? null
+  expect(at, line).toEqual({ ssh: 'owner@lab', main: '/srv/bakery' })
+  expect(parseFetch('paths\t\t/h\tbakery\nownat\towner@lab\nhost\t\tfeed\t0\n')?.ownAt, 'an ownat line with no main').toBeNull()
+  const cases: [string, ReturnType<typeof feed>, typeof at, string][] = [
+    ['feed at owner@lab, bakery on /srv/bakery, ownat owner@lab /srv/bakery', feed('owner@lab', '/srv/bakery'), at, 'bakery'],
+    ['feed at owner@oven, bakery on /srv/bakery, ownat owner@lab /srv/bakery', feed('owner@oven', '/srv/bakery'), at, ''],
+    ['feed at owner@lab, bakery on /srv/other, ownat owner@lab /srv/bakery', feed('owner@lab', '/srv/other'), at, ''],
+    ['feed of one machine, bakery on /srv/bakery, ownat owner@lab /srv/bakery', feed('', '/srv/bakery', true), at, ''],
+    ['feed at owner@oven, no ownat line (own is a record whose main is this checkout)', feed('owner@oven', '/srv/other'), null, 'bakery'],
+  ]
+  for (const [what, f, o, own] of cases) {
+    const b = boardOfFeed(f, 'bakery', '', null, o)
+    expect(b.snap?.own, what).toBe(own)
+  }
+})
+
 // Bug it catches: the pane drew a fetch's failure note and a record's not-read note at their full width, so in a
 // 32-column dock body the terminal wrapped them. Each is wrapped at its spaces to the pane's width, no word lost.
 test('the pane wraps the fetch-failure note and the feed notes to a 32-column dock body', () => {

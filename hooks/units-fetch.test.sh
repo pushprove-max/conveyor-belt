@@ -351,21 +351,16 @@ mkdir -p "$M/fastlane/.git"
 hostfile --arg c "$M/clone" --arg b "$M/bakery" --arg g "$M/gadgetlab" --arg f "$M/fastlane" \
   '{host: "lab", ssh: "owner@lab", main: $c, records: [{repo: "gadgetlab", main: $g},
     {repo: "bakery", main: $b, lanes: {fast: {worktree: $f}, research: {worktree: "~/research"}}}]}'
-same "a build machine, a record named bakery: the own repo is bakery, its lanes read (units-fetch.sh in $M/dev/bakery, host file lab at owner@lab)" \
-  "$(printf 'paths\t/r/HOME/research\t/r/HOME\tbakery\nfast\tunread')" "$(fetch "$M/dev/bakery" | grep -E '^(paths|fast)')"
-# With the feed, /units draws the feed's board with the own the paths line names, and sends the actions to the host
-# file's machine: the name holds only in a feed of that machine whose bakery is on the same main (#2879 review). Bugs
-# they catch: the keys and PUSH AND TESTS shown for oven's bakery, or for another checkout named bakery, while the
-# actions went to lab.
-feedfile bakery "$M/bakery" true lab owner@lab
-same "a build machine with the feed of owner@lab, its bakery on the host file's main: the own repo is bakery (units-fetch.sh feed in $M/dev/bakery)" \
-  "$(printf 'paths\t/r/HOME/research\t/r/HOME\tbakery\nfast\tunread')" "$(fetch "$M/dev/bakery" feed "$T/feed.json" | grep -E '^(paths|fast)')"
+# The ownat line names the machine and main where that own holds, for /units to check each feed's board against
+# (sources.ts boardOfFeed). Bug it catches: no ownat line, so a feed of another machine drew this checkout's keys.
+same "a build machine, a record named bakery: the own repo is bakery at owner@lab, its lanes read (units-fetch.sh in $M/dev/bakery, host file lab at owner@lab)" \
+  "$(printf 'paths\t/r/HOME/research\t/r/HOME\tbakery\nownat\towner@lab\t%s\nfast\tunread' "$M/bakery")" "$(fetch "$M/dev/bakery" | grep -E '^(paths|ownat|fast)')"
+# #2879 review: a feed of another machine (owner@oven) does not make the fetch drop the record: its lanes are still
+# read, and /units drops only the own on that feed's board. Bug it catches: the fetch printed `fast norecord` and FAST
+# LANE said the host file has no record of this checkout, which it has.
 feedfile bakery "$M/bakery" true oven owner@oven
-same "a build machine with the feed of owner@oven: norecord, no own repo (units-fetch.sh feed in $M/dev/bakery, host file lab at owner@lab)" \
-  "$(printf 'paths\t\t/r/HOME\t\nfast\tnorecord')" "$(fetch "$M/dev/bakery" feed "$T/feed.json" | grep -E '^(paths|fast)')"
-feedfile bakery "$M/gadgetlab" true lab owner@lab
-same "a build machine with the feed of owner@lab, its bakery on another main: norecord, no own repo (units-fetch.sh feed in $M/dev/bakery)" \
-  "$(printf 'paths\t\t/r/HOME\t\nfast\tnorecord')" "$(fetch "$M/dev/bakery" feed "$T/feed.json" | grep -E '^(paths|fast)')"
+same "a build machine with the feed of owner@oven: the record's lanes are read (units-fetch.sh feed in $M/dev/bakery, host file lab at owner@lab)" \
+  "$(printf 'paths\t/r/HOME/research\t/r/HOME\tbakery\nownat\towner@lab\t%s\nfast\tunread' "$M/bakery")" "$(fetch "$M/dev/bakery" feed "$T/feed.json" | grep -E '^(paths|ownat|fast)')"
 rm -f "$T/feed.json"
 # A record whose main is this checkout wins over the name: here gadgetlab's main is $M/dev/bakery. Bug it catches: the
 # record of the folder's name was taken over the record of this very checkout.

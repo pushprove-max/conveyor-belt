@@ -569,7 +569,9 @@ The fetch is
   `not read: the host file has no record of this checkout`.
 - The session's record, which is also its own project: the record whose `main` is the session's checkout. When the
   snapshots come over ssh, no `main` is a path on this machine, so it is the record whose `repo` is the name of the
-  checkout's folder.
+  checkout's folder. Its lanes are read in all cases. On the live feed's board, that record is the own project only
+  when the feed is of the host file's `ssh` target and its record of that name has the same `main`. On any other feed,
+  no project gets the keys, because the actions go to the host file's machine.
 
 The same script sends one of the Board's actions: `hooks/units-fetch.sh act <repo> <action> [<arg>...]`, run in the
 main checkout. The actions are the ids of `.claude/dashboard/actions.json`, and the actions that their Undo sends.

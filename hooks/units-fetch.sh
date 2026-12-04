@@ -4,6 +4,8 @@
 # check (stamp, below) sees a record change. It prints the lines that
 # hooks/sources.ts parseFetch reads, one tab-separated line each:
 #   paths <the Research lane's worktree, empty when none is named> <home> <this checkout's record's repo, empty when none>
+#   ownat <ssh target> <main>: only when own is the record named as this checkout's folder (below): the build machine
+#   and that record's main, where a feed's board takes own
 #   fast norecord | none | unread | ok <branch> <commits ahead of the default branch> <tracked files changed> <first subject>
 #   foremandir <the Foreman's folder>, then foreman <its role, waiter and watchers> (below), only where a Foreman is expected
 #   pluginbugs <how many> <file>: the plugin problems the Foreman noted (below), only when it noted one
@@ -134,14 +136,10 @@ fi
 # The snapshots are asked over ssh with a build machine, unless this checkout is a record of the host file or its main.
 remote=0; [ "$ok" != 0 ] || [ -z "$target" ] || [ "$rec" = 1 ] || [ "$here" -ef "$main" ] || remote=1
 # With them asked over ssh, the record named as this checkout's folder is this checkout's, as the map's is (maprec,
-# below); a record whose main is this checkout wins, as then remote is 0. With a feed file (feed or map mode), /units
-# draws the feed's board with this own, so the name holds only in a feed of the same machine (its ssh target the host
-# file's, as maphost holds the map's feed) whose record of that name is on the same main: else, a feed of another
-# machine or of another checkout of that name, it stays norecord, so /units never offers this checkout's keys on a
-# board its actions do not reach.
-[ "$nrec" = 0 ] || [ "$remote" = 0 ] || [ ! -s "$feedf" ] \
-  || jq -e --arg s "$target" --arg n "$name" --arg m "$nmain" '.ssh == $s and any(.records[]?; .repo == $n and .main == $m)' "$feedf" > /dev/null 2>&1 \
-  || nrec=0
+# below); a record whose main is this checkout wins, as then remote is 0. Its lanes are read whatever feed runs. The
+# ownat line names the machine and main that own holds for: /units draws a feed's board, which can come or change
+# between fetches, with this own only when the feed is of that ssh target and its record of that name is on that main
+# (sources.ts boardOfFeed), so it never offers this checkout's keys on a board its actions do not reach.
 [ "$remote" = 0 ] || [ "$nrec" = 0 ] || rec=1 fast=$nfast research=$nresearch own=$nown
 # shellcheck disable=SC2088 # the host file's literal ~/ prefix is matched here, not expanded
 [[ $fast != "~/"* ]] || fast=$HOME/${fast#"~/"}
@@ -234,6 +232,7 @@ if [ "$mode" = stamp ]; then
   printf 'stamps\t%s\n%s\n' "$how" "$out"; exit 0
 fi
 printf 'paths\t%s\t%s\t%s\n' "$research" "$HOME" "$own"
+[ "$remote" = 0 ] || [ "$nrec" = 0 ] || printf 'ownat\t%s\t%s\n' "$target" "$nmain"
 base=$(jq -r '.defaultBranch // "main"' .conveyor/project.json 2>/dev/null) || base=main
 if [ "$rec" = 0 ]; then printf 'fast\tnorecord\n'
 elif [ -z "$fast" ] || [ ! -e "$fast/.git" ]; then printf 'fast\tnone\n'
