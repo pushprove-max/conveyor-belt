@@ -262,7 +262,7 @@ the note under **Pause all projects** say what the button does, at each width.
     for its issue to close is not counted. The head of **Queue (builds next)** shows a chip such as "4 follow-ups, 1
     held". It counts the queued follow-up cards with no GitHub issue and the follow-up issues in Queue, and says how
     many of the cards are held. A follow-up card that a rule skips, or that waits on an open issue, is not counted,
-    also when it is held. Under Queue, two groups list the queued follow-up cards with no GitHub issue
+    also when it is held. Under Queue, two groups list the queued cards with no GitHub issue
     ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Under the line of open issues, a
     second line adds up the follow-up cards: "6 follow-up cards", then "2 on the belt", "2 queued" (the cards with
     no GitHub issue to build next), "1 held" (those cards that are held) and, when there are any, "1 follow-up issues
@@ -1553,10 +1553,10 @@ Overview. Each one shows its kind, for example "Review follow-up of #12", and it
 - **Skipped** shows each card that a rule skips, with the rule.
 - The Held column of **Held and queued issues** shows the held cards in the group **Held cards with no GitHub
   issue**.
-- Under its issues, the Queue column of **Held and queued issues** shows the review follow-up cards in two open
-  groups: **Follow-up cards to build next (N)**, the cards that are not held and can start, and **Held follow-up
-  cards (N)**, the held ones. A third open group, **Cards with no GitHub issue to build next (N)**, shows the other
-  cards with no GitHub issue that are not held and can start, such as a part of a split issue. A card that a rule
+- Under its issues, the Queue column of **Held and queued issues** shows the cards with no GitHub issue in two open
+  groups: **Cards with no GitHub issue to build next (N)**, the cards that are not held and can start (the review
+  follow-ups and the other cards, such as a part of a split issue, in one list), and **Held follow-up cards (N)**, the
+  held review follow-ups. A card that a rule
   skips, or that waits on an open issue, is in none of these groups, also when it is held. Each group is a numbered list in the order that Conveyor picks the cards: a card that you pinned
   comes first. The Board's filter applies to these rows too, and the count shows "N of M" when the filter hides some.
   A group with no card does not show. When Queue has no issue but a card to build next, it does not show "Nothing
@@ -1711,7 +1711,10 @@ its result. A release's suite does not wait for cards. A project with no `test.f
 The newest run shows under **Run full test suite**, with its age at the end, for example "2 h 00 min ago". A run that
 ended with no result shows an `error` chip for 24 hours. After that, it shows as plain grey text with no chip: "The last
 full test, 18 days ago, ended without a result: <reason>". The Board counts the 24 hours to the time Conveyor read
-the project. A failed run keeps its `failed` chip at any age.
+the project. A failed run keeps its `failed` chip at any age. Its failed cases are in one closed fold under its line.
+The fold's title counts the cases and each verdict, for example "113 failed cases: 5 confirmed as code bugs, 108 not
+confirmed as code bugs". Open it to see each case and what Conveyor did with it. A fold you open stays open when the
+Board refreshes.
 
 Push landed, Run full test suite and Release share their results for each commit. When one of them passed on the
 commit, the next runs no test: Push landed pushes at once, and the result says "Reused the green run of <time> on

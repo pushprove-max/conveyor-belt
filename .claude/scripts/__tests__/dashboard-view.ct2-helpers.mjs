@@ -3,7 +3,7 @@
 // left out (boot() runs app.js, head.js and the panel files as the page loads them), then the files v2.html loads
 // after panels/index.js and before boot.js starts the page, in its order: ct-shell-rules.js, ct-overlays.js,
 // ct-account.js and ct-shell.js. jsdom here runs no canvas.
-import { read, boot, full } from './dashboard-view.helpers.mjs';
+import { read, boot, full, panel } from './dashboard-view.helpers.mjs';
 
 export const V2 = read('v2.html');
 export const RULES = read('parts/ct-shell-rules.js');
@@ -23,6 +23,13 @@ ${SHELL}`;
 // o: boot()'s options; o.before runs before the page's files, o.extra after them. The document is v2.html's, not the
 // old Board's index.html.
 export const v2 = (o = {}) => boot({ ...o, doc: V2, extra: `${o.before || ''}\n${PAGE}\n${o.extra || ''}` });
+// v2's page at the Telemetry view id that shows the panel of the same id (Health Status: health, Metrics & Projections:
+// metrics), with only that panel: every other panel's script is evaluated on each boot, CPU paid for panels the case
+// never reads. o: more of boot()'s options.
+export const telemetryPage = (id, o = {}) => v2({ list: [id], query: `?tab=overview&view=${id}`, ...o });
+// Health Status (panels/health.js): the labels of its failing rows, in order, and the line (dd) of the row labelled label.
+export const failingRows = (w) => Array.from(panel(w, 'health').querySelectorAll('.panel-body > dl.checks > dt'), (dt) => dt.dataset.check);
+export const dd = (w, label) => panel(w, 'health').querySelector(`dt[data-check="${label}"]`).nextElementSibling;
 // v2's page on Queue, at Held & Queued; q: more of the address.
 export const queue = (q = '') => v2({ query: `?tab=overview&view=board${q}` });
 // The page with its live feed open and data from it, so the feed's mark is Live (with none, it is Polling, which the

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // The reader's place on a phone (issue 1929): a resize of the window's height alone, as the address bar shows or
 // hides on a scroll, laid the page out again mid-scroll. The cases of the place through a refresh round are the panel
-// identity cases of dashboard-inplace.test.mjs.
-// Shared setup: dashboard-view.helpers.mjs.
+// identity cases of dashboard-inplace.test.mjs. On Control Tower v2's page (v2.html).
+// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { clone, boot, full, cases, STUB_RO } from './dashboard-view.helpers.mjs';
+import { clone, full, cases, STUB_RO } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const ROW_PX = 8;  // app.js: the fine row grid arrange() packs the panels on
@@ -33,7 +34,7 @@ const frames = (w) => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.fram
 // The phone's events: the finger's touches and the page's scroll, and a window `resize` of the height alone as the
 // address bar shows or hides. A phone-sized page (390 px wide, one column) laid out as above.
 function phoneLaidOut() {
-  const w = boot({ feed: true, width: 390, extra: STUB_RO });
+  const w = v2({ feed: true, width: 390, extra: STUB_RO });
   const es = w.sources[0];
   es.readyState = 1; es.emit('open');
   es.emit('snapshot', full());

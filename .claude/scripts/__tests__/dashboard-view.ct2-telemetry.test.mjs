@@ -621,7 +621,9 @@ const snapRow = (w) => el(w).querySelector(`dt[data-check="${SNAPSHOT}"]`);
 // and the error, as `foreman status` says it; once a build is kept again, the failure is gone and so is the row.
 test('v2 Health: a snapshot that cannot be made says since when and its error, and the row goes once one is made', () => {
   const data = full(), r = data.panels.health.data.records[0];
-  r.snapshotAt = new Date().toISOString();
+  // Snapshot times are on the page clock (w.clock, T0 at the start), not the host clock: a host date after T0 made a
+  // snapshot the page had not reached yet, so the test depended on the host date.
+  r.snapshotAt = iso(T0 - 60000);
   r.snapshotFailed = { since: '2026-12-02T18:47:00Z', error: 'conveyor/lib/snapshot.sh: line 1348: /usr/bin/jq: Argument list too long' };
   const w = page('health', data);
   const dt = snapRow(w);
@@ -630,8 +632,10 @@ test('v2 Health: a snapshot that cannot be made says since when and its error, a
   assert.match(said, /^Failing/, said);
   assert.ok(said.includes('the snapshot could not be made since 2026-12-02T18:47:00Z: conveyor/lib/snapshot.sh: line 1348: /usr/bin/jq: Argument list too long'), said);
   // The same page that shows the row gets the next data: a refresh must remove the row it drew.
+  // The new snapshot is made at the page's current time, a minute after the page opened.
+  w.clock = T0 + 60000;
   const fine = full();
-  fine.panels.health.data.records[0].snapshotAt = new Date().toISOString();
+  fine.panels.health.data.records[0].snapshotAt = iso(w.clock);
   fine.panels.health.data.records[0].snapshotFailed = null;
   next(w, fine);
   assert.equal(snapRow(w), null, 'the Snapshot row stays after data with snapshotFailed null and a new snapshot');

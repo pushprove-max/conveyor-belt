@@ -214,6 +214,32 @@ test('Control: a red run says how many failures were not confirmed as code bugs,
   assert.equal(part(w, 'full-test').querySelector('[data-figure="unconfirmed"]'), null);
 });
 
+// Bug this guards (#2875): a red run's failed cases showed all open, one long line each, on every page load, and pushed
+// the rest of the panel far down; and a fold the reader opened that a refresh closed again.
+test('Control: a red run\'s failed cases are one closed fold that counts them, and it stays open across a refresh once opened', () => {
+  const w = boot({ tab: 'control' });
+  const old = { case: 'old.test: old', verdict: 'unconfirmed', why: 'it fails at origin too' };
+  const red = { ...RED, cases: [...RED.cases, old], unconfirmed: [old] };
+  deliver(w, data({ fullTest: { command: true, why: null, running: null, last: red } }));
+  const box = () => part(w, 'full-test').querySelector('.board-push-last');
+  const fold = () => box().querySelector(':scope > details.board-push-fold');
+  assert.equal(fold().open, false, 'closed on first draw');
+  assert.equal(fold().querySelector(':scope > summary').textContent, '4 failed cases: 1 confirmed as a code bug, 1 flaky, 1 declined, 1 not confirmed as a code bug');
+  assert.equal(fold().querySelectorAll('.board-push-case').length, 4, 'every case is in the fold');
+  assert.equal(box().querySelectorAll('.board-push-case').length, 4, 'and none outside it');
+  for (const [what, el] of [['the run line', box().querySelector('.board-push-head')],
+    ['the not confirmed note', box().querySelector('[data-figure="unconfirmed"]')], ['Push anyway', act(pushP(w), 'push-anyway')]]) {
+    assert.ok(el, `${what} is drawn`);
+    assert.equal(el.closest('details'), null, `${what} stays outside the fold`);
+  }
+  const det = fold();
+  det.open = true;
+  det.dispatchEvent(new w.Event('toggle'));
+  next(w, data({ fullTest: { command: true, why: null, running: null, last: { ...red, cases: [...red.cases, { case: 'new.test: new', verdict: 'fix', issue: 102 }] } } }));
+  assert.equal(fold().querySelector(':scope > summary').textContent, '5 failed cases: 2 confirmed as code bugs, 1 flaky, 1 declined, 1 not confirmed as a code bug', 'the refresh drew the new case');
+  assert.equal(fold().open, true, 'the fold the reader opened is still open after the refresh');
+});
+
 // Bug this guards (#2529): a full run that waited for card test runs read as a slow suite: its result did not say how
 // long it waited (its line's yieldSec).
 test('Control: a run that waited for card test runs says for how long; one that did not, or a line with no yieldSec, says nothing', () => {

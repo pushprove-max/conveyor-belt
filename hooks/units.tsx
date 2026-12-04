@@ -5,7 +5,7 @@ import { refresh as refreshAutoBand } from './auto'
 import { actionsEl, tabsEl } from './units-actions'
 import type { Tab } from './units-actions'
 import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, seatFromGit, seenOf, tableText, toasts } from './sources'
-import { clockOf, setClock } from './elements'
+import { clockOf, onDesktop, setClock } from './elements'
 import type { Line } from './elements'
 import type { Fetched, Research, Seen, State } from './sources'
 
@@ -230,7 +230,8 @@ const feedText = (text: string) => {
     return text
   }
 }
-// The session's own project, as the last fetch named it (the host file's record whose main is this checkout): its cards
+// The session's own project, as the last fetch named it (the host file's record whose main is this checkout, else, with
+// a build machine, the record named as its folder; units-fetch.sh): its cards
 // carry no project name, in the feed's board as in the host's. Empty until a fetch names one.
 let own = ''
 // The main checkout of the feed record whose snapshot carries this checkout's test map, as the last fetch named it (its
@@ -696,7 +697,9 @@ export const register: Register = (on, options) => {
     const flip = () => { void update($, details, v => !v).catch(() => undefined) }
     const now = await drawnAt($, s)
     const { top, rest } = paneParts(now, w, f, open)
-    const lines = (ls: Line[], k: string) => ls.map((l, i) => <Box key={`${k}${i}`} flexDirection="row">{l.length ? draw(Text, l, `${k}${i}`, Button, flip, Progress) : <Text> </Text>}</Box>)
+    // On Desktop a run with a Desktop form takes it (onDesktop): a belt card's step line is one native bar.
+    const desktop = e.surface === 'desktop'
+    const lines = (ls: Line[], k: string) => ls.map((l, i) => <Box key={`${k}${i}`} flexDirection="row">{l.length ? draw(Text, desktop ? onDesktop(l) : l, `${k}${i}`, Button, flip, Progress) : <Text> </Text>}</Box>)
     // The tabs, under the count band, only with a board: with no snapshot there is no count band and nothing to act on.
     const snap = now.snap
     const cur = snap ? await read($, tab) : 'board'

@@ -83,6 +83,12 @@ button { font: inherit; color: inherit; }
 .why-code { padding: 0 3px; border-radius: 3px; background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-sm);
   font-style: italic; font-weight: 500; color: var(--accent); }
 .finding-at { margin: 2px 0 0; color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+/* A belt card's step bar (server.py belt_bars): the warning colour when the step has run 10 minutes or more. */
+.step { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2); align-items: center; margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); }
+.step-bar { position: relative; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.step-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--accent); }
+.step.is-slow { color: var(--warn); }
+.step.is-slow .step-bar i { background: var(--warn); }
 .tools { display: flex; gap: var(--sp-1); }
 .btn-sm { min-height: 32px; padding: 0 var(--sp-2); font-size: var(--fs-xs); }
 /* Metrics: the Board's period switch and tables (parts/metrics-rates.js). */
@@ -228,8 +234,22 @@ button { font: inherit; color: inherit; }
     return `<li class="row${x.yes ? ' is-new' : ''}"><div class="finding-head"><span class="issue">${esc(idOf(x))}</span><span class="title">${esc(x.title || '')}</span><span class="chip ${chip[0]}">${chip[1]}</span></div>`
       + `<p class="finding-text finding-claim">${findingText(String(text))}</p><p class="finding-at">${esc(`${when} · ${x.card || ''}`)}</p></li>`;
   }
-  function brief(x, chip, cls) {
-    return `<li class="row${cls || ''}"><div class="finding-head"><span class="issue">${esc(idOf(x))}</span><span class="title">${esc(x.title || '')}</span>${chip}</div></li>`;
+  function brief(x, chip, cls, below) {
+    return `<li class="row${cls || ''}"><div class="finding-head"><span class="issue">${esc(idOf(x))}</span><span class="title">${esc(x.title || '')}</span>${chip}</div>${below || ''}</li>`;
+  }
+  // A belt card's step bar, from its entry in the structured content's belt (server.py belt_bars), as /units draws it
+  // (hooks/sources.ts stepBars): the steps done of the card's steps, and `<Step> · step <n> of <max>`, with the round
+  // when it has one. The warning colour when the step began 10 minutes or more before the read. None for a card with
+  // no entry or no step.
+  const SLOW_STEP_MS = 10 * 60000;
+  function stepBar(x) {
+    const e = x.card ? list(S.data.belt).find((y) => y.repo === x.repo && y.card === x.card) : null;
+    const done = e && num(e.done), max = e && num(e.steps);
+    if (!e || typeof e.step !== 'string' || !e.step || done === null || !(max > 0)) return '';
+    const text = `step ${Math.min(done + 1, max)} of ${max}${num(e.review) ? ` · round ${e.review}` : ''}`;
+    const ran = Date.parse(S.data.readAt) - Date.parse(e.stepAt);
+    return `<div class="step${ran >= SLOW_STEP_MS ? ' is-slow' : ''}"><div class="step-bar" role="progressbar" aria-label="${esc(e.step)}" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${done}" aria-valuetext="${esc(text)}">`
+      + `<i style="width:${Math.round((100 * Math.min(done, max)) / max)}%"></i></div><span class="step-text">${esc(`${e.step} · ${text}`)}</span></div>`;
   }
   function foremanChip(f) {
     if (!Array.isArray(f)) return '';
@@ -249,7 +269,7 @@ button { font: inherit; color: inherit; }
     const group = (title, n, rows) => `<p class="group-title">${title} ${n}</p>${rows.length ? `<ul class="rows">${rows.join('')}</ul>` : ''}`;
     return [
       group('Foreman has it', b.foremanHas.length, b.foremanHas.map((x) => brief(x, `<span class="chip chip-info">${esc(x.foreman.note)}</span>`, ' is-foreman'))),
-      group('On the belt', b.belt.length, b.belt.map((x) => brief(x, `<span class="chip chip-info">${esc(x.step || 'step unknown')}</span>${num(x.usd) !== null ? `<span class="cost">$${x.usd.toFixed(2)}</span>` : ''}`))),
+      group('On the belt', b.belt.length, b.belt.map((x) => brief(x, `<span class="chip chip-info">${esc(x.step || 'step unknown')}</span>${num(x.usd) !== null ? `<span class="cost">$${x.usd.toFixed(2)}</span>` : ''}`, '', stepBar(x)))),
       group('Queue', b.ready.length, b.ready.map((x) => brief(x, `<span class="chip chip-quiet">${esc(x.priority || '')}</span>`))),
       group('Waiting', b.waiting.length, b.waiting.map((x) => brief(x, `<span class="chip chip-quiet">after ${esc(x.waitsFor.map((n) => `#${n}`).join(', '))}</span>`))),
     ].join('');

@@ -4,6 +4,7 @@ import type { On } from 'claude-code'
 import { draw as drawLine, register as loadAgain } from './units'
 import { rowLines } from './units-actions'
 import { OLD_MAP_FETCH, boardOf, paneParts, parseFetch, rebuildingNote } from './sources'
+import { cols, onDesktop } from './elements'
 import type { State } from './sources'
 import { TWO_PROJECTS } from './fixtures/units-two-projects'
 // The Board's actions.json and the FIXES of its panels/needs.js, as those files are (units-actions-fixture.test.sh).
@@ -144,7 +145,7 @@ test('/units prints the header, the four sections and the two lanes from one fet
   const text = await units($)
   expect(text).toMatch(/^CONVEYOR +today \$7\.00  ● buildbox\nweekly limit 34% · resets 5h 0m +1 on belt · 1 queued\n/)
   expect(text).toMatch(/\nNEEDS YOU \(1\)\n◆ #3861 Fast lane +12m\n    your yes: Staff land a lane change as a card\.\n/)
-  expect(text).toMatch(/\nON THE BELT \(1\)\n #3863 Rebuild the dashboard +no reading yet\n Build · step 1 of 6\n ◐ build\n/)
+  expect(text).toMatch(/\nON THE BELT \(1\)\n #3863 Rebuild the dashboard +no reading yet\n Build · step 1 of 6  ▱{10}\n ◐ build\n/)
   expect(text).toMatch(/\nQUEUE  1\n 1 #3900 Next up +P1\n/)
   expect(text).toMatch(/\nLANDED TODAY  1 · \$7\.00\n \S+ [AP]M ✓ #3862 One snapshot record +2 reviews  \$4\.20\n/)
   expect(text).toMatch(/\nFAST LANE      nothing open\nRESEARCH LANE  working · last activity 1m ago$/)
@@ -298,33 +299,43 @@ test('the pane draws at the width it is given, over 72 too, from bodyColumns or 
 })
 
 // The pane's Board tab for a snapshot (with these notes added) at a width, in pane order: its lines (paneParts)
-// through the pane's own draw, as each Progress's props and each Text's text and colour. The kit's mounted tree draws
-// each Progress as Box and Text, and a spinner's colour is not in that tree, so the case reads the parts the mod hands
+// through the pane's own draw, as each Progress's props and each Text's text and colour, row by row (rows) and all
+// together; desktop: each line as the pane hands it to Desktop (onDesktop). The kit's mounted tree draws each
+// Progress as Box and Text, and a spinner's colour is not in that tree, so the case reads the parts the mod hands
 // the engine.
-const paneDrawn = (snap: string, w: number, notes: string[] = []) => {
+type Drawn = { progress?: Record<string, unknown>; text?: string; color?: string }
+const paneDrawn = (snap: string, w: number, notes: string[] = [], desktop = false) => {
   const b = boardOf(parseFetch(answer(snap)))
   const s: State = { now: NOW, ...b, notes: [...b.notes, ...notes], limit: null, fast: { state: 'unread' }, research: { state: 'none' } }
   const Text = (p: object) => ({ type: 'Text', props: p })
   const Progress = (p: object) => ({ type: 'Progress', props: p })
-  const parts = paneParts(s, w, 0).rest.flatMap((l, i) => drawLine(Text, l, `p${i}`, undefined, undefined, Progress) as any[])
-  return {
-    progress: parts.filter(x => x.type === Progress || x.type === 'Progress').map(x => { const { key: _k, children: _c, ...p } = x.props ?? {}; return p }),
-    texts: parts.filter(x => x.type === Text || x.type === 'Text').map(x => ({ text: [x.props.children].flat().join(''), color: x.props.color })),
-  }
+  const rows: Drawn[][] = paneParts(s, w, 0).rest.map((l, i) => (drawLine(Text, desktop ? onDesktop(l) : l, `p${i}`, undefined, undefined, Progress) as any[]).map(x => {
+    const { key: _k, children, ...p } = x.props ?? {}
+    return x.type === Progress || x.type === 'Progress' ? { progress: p } : { text: [children].flat().join(''), color: p.color }
+  }))
+  const parts = rows.flat()
+  return { rows, progress: parts.flatMap(x => (x.progress ? [x.progress] : [])), texts: parts.flatMap(x => (x.text === undefined ? [] : [{ text: x.text, color: x.color }])) }
 }
-const progressOf = (snap: string) => paneDrawn(snap, 72).progress
-// Bug it catches (#2866): a belt card drew its step as still text, so a card that works and a stuck one looked alike.
-// Each card now draws a spinner (a Progress with no value) labelled with its step and a bar of its steps done, both in
-// the warning colour once the step has run 10 minutes (the slow card: 11); a card whose step the snapshot does not
-// name draws neither.
-test('a belt card draws a step spinner and a step bar, in the warning colour after 10 minutes in its step', () => {
+const progressOf = (snap: string, desktop = false) => paneDrawn(snap, 72, [], desktop).progress
+// Bugs it catches (#2866, #2877): a belt card drew its step as still text, so a card that works and a stuck one looked
+// alike; then it drew two Progress runs, each labelled with the step, so the terminal showed the name twice
+// (`RevieReview`). On the terminal each card that runs draws one spinner (a Progress with no value) labelled with its
+// step name once and its place in the steps; on Desktop one native bar of its steps done, labelled with the step name,
+// and no spinner. Both in the warning colour once the step has run 10 minutes (the slow card: 11); a card whose step
+// the snapshot does not name draws neither.
+test('a belt card draws one step spinner on the terminal and one step bar on Desktop, in the warning colour after 10 minutes', () => {
   const review = { ...BELT, card: 'c4-3864', issue: 3864, step: 'review', review: 1, stepAt: ago(2) }
   const slow = { ...BELT, stepAt: ago(11) }
   const unknown = { ...BELT, card: 'c6-3866', issue: 3866, step: '', stepAt: null }
-  expect(progressOf(snapshot({ belt: [review, slow, unknown] }))).toEqual([
-    { label: 'Review' }, { label: 'Review', value: 1, max: 6, valueText: 'step 2 of 6 · round 1' },
-    { label: 'Build', color: 'warning' }, { label: 'Build', value: 0, max: 6, valueText: 'step 1 of 6', color: 'warning' },
+  const snap = snapshot({ belt: [review, slow, unknown] })
+  expect(progressOf(snap), 'terminal').toEqual([{ label: 'Review · step 2 of 6 · round 1' }, { label: 'Build · step 1 of 6', color: 'warning' }])
+  expect(progressOf(snap, true), 'desktop').toEqual([
+    { label: 'Review', value: 1, max: 6, valueText: 'step 2 of 6 · round 1' },
+    { label: 'Build', value: 0, max: 6, valueText: 'step 1 of 6', color: 'warning' },
   ])
+  // The slow card's text bar is in the warning colour too; the other card's bar keeps WORKER ACTIVITY's colours.
+  const bars = paneDrawn(snap, 72).texts.filter(t => /^[▰▱]+$/.test(t.text))
+  expect(bars.map(t => [t.text, t.color])).toEqual([['▰▰', 'claude'], ['▱▱▱▱▱▱▱▱', 'inactive'], ['▱▱▱▱▱▱▱▱▱▱', 'warning']])
 })
 
 // A snapshot track of the six steps from their states, at the step given; since: when the step's live part (a proof) began.
@@ -333,19 +344,24 @@ const beltTrack = (states: string[], at: number, since: string) => ({ steps: ['B
 // Review (Review and Fix still to come) read step 4 of 6, not step 2; and the colour went by the track's since (a proof
 // that began 1 minute ago) in place of stepAt (11 minutes ago), so a slow step showed no warning.
 test('a belt card\'s step bar counts only the steps its track marks done, and its colour goes by stepAt', () => {
-  const card = { ...BELT, step: 'tests', stepAt: ago(11), track: beltTrack(['done', 'todo', 'todo', 'now', 'todo', 'todo'], 3, ago(1)) }
-  expect(progressOf(snapshot({ belt: [card] }))).toEqual([
-    { label: 'Test', color: 'warning' }, { label: 'Test', value: 1, max: 6, valueText: 'step 2 of 6', color: 'warning' },
-  ])
+  const snap = snapshot({ belt: [{ ...BELT, step: 'tests', stepAt: ago(11), track: beltTrack(['done', 'todo', 'todo', 'now', 'todo', 'todo'], 3, ago(1)) }] })
+  expect(progressOf(snap)).toEqual([{ label: 'Test · step 2 of 6', color: 'warning' }])
+  expect(progressOf(snap, true)).toEqual([{ label: 'Test', value: 1, max: 6, valueText: 'step 2 of 6', color: 'warning' }])
 })
 
 // Bug it catches: a card that waits for your decision (its step todo), for another card to land (waitsOn), or whose
-// Push failed drew a running spinner, so it looked like a card that works. Each draws its bar and no spinner.
-test('a belt card that waits or whose Push failed draws its step bar and no spinner', () => {
+// Push failed drew a running spinner, so it looked like a card that works. Each draws its step as plain text with its
+// text bar on the terminal, and its native bar on Desktop, with no spinner.
+test('a belt card that waits or whose Push failed draws its step line with no spinner', () => {
   const decision = { ...BELT, stepAt: ago(1), track: beltTrack(['todo', 'todo', 'todo', 'todo', 'todo', 'todo'], 0, ago(1)) }
   const waits = { ...BELT, card: 'c4-3864', issue: 3864, step: 'landing', stepAt: ago(1), waitsOn: { card: 'c5-3865', issue: 3865 } }
   const failed = { ...BELT, card: 'c6-3866', issue: 3866, step: 'push', stepAt: ago(1), track: beltTrack(['done', 'done', 'skipped', 'done', 'done', 'failed'], 5, ago(1)) }
-  expect(progressOf(snapshot({ belt: [decision, waits, failed] }))).toEqual([
+  const snap = snapshot({ belt: [decision, waits, failed] })
+  const term = paneDrawn(snap, 72)
+  expect(term.progress, 'terminal').toEqual([])
+  expect(term.rows.map(r => r.map(x => x.text).join('')).filter(l => / · step /.test(l)), 'terminal step lines')
+    .toEqual([' Build · step 1 of 6  ▱▱▱▱▱▱▱▱▱▱', ' Land · step 5 of 6  ▰▰▰▰▰▰▰▱▱▱', ' Push · step 6 of 6  ▰▰▰▰▰▰▰▰▱▱'])
+  expect(progressOf(snap, true), 'desktop').toEqual([
     { label: 'Build', value: 0, max: 6, valueText: 'step 1 of 6' },
     { label: 'Land', value: 4, max: 6, valueText: 'step 5 of 6' },
     { label: 'Push', value: 5, max: 6, valueText: 'step 6 of 6' },
@@ -353,9 +369,29 @@ test('a belt card that waits or whose Push failed draws its step bar and no spin
 })
 
 // Bug it catches: a card of a project with the rule Skip the Test step on counted six steps, a Test step it never runs.
-test('a belt card of a project that skips Test counts five steps in its step bar', () => {
-  expect(progressOf(snapshot({ testSkip: true, belt: [{ ...BELT, step: 'landing', stepAt: ago(1) }] })))
-    .toEqual([{ label: 'Land' }, { label: 'Land', value: 3, max: 5, valueText: 'step 4 of 5' }])
+test('a belt card of a project that skips Test counts five steps in its step line', () => {
+  const snap = snapshot({ testSkip: true, belt: [{ ...BELT, step: 'landing', stepAt: ago(1) }] })
+  expect(progressOf(snap)).toEqual([{ label: 'Land · step 4 of 5' }])
+  expect(progressOf(snap, true)).toEqual([{ label: 'Land', value: 3, max: 5, valueText: 'step 4 of 5' }])
+})
+
+// Bug it catches (#2877): the step line drew the step name twice and wrapped its last letter (`RevieReview`, then a
+// lone `w`), and its bar dropped to a line of its own. A running card's step line is one row: one Progress with no
+// value (the terminal draws a spinner and a space before its label: 3 columns more than the label, by the issue's
+// count of the wrap) holding the step name once, then two spaces and a 10-cell bar, no wider than the pane. At 34
+// columns the text is cut and the bar stays whole; at 18 a bar would leave no room for the step name, so it goes.
+test('a running belt card\'s step line is one spinner with the step name once and a whole 10-cell bar, within the pane width', () => {
+  const snap = snapshot({ belt: [{ ...BELT, step: 'review', review: 1, stepAt: ago(2) }] })
+  for (const [w, label, bar] of [[100, 'Review · step 2 of 6 · round 1', '  ▰▰▱▱▱▱▱▱▱▱'], [60, 'Review · step 2 of 6 · round 1', '  ▰▰▱▱▱▱▱▱▱▱'],
+    [34, 'Review · step 2 of…', '  ▰▰▱▱▱▱▱▱▱▱'], [18, 'Review · step …', '']] as const) {
+    const rows = paneDrawn(snap, w).rows.filter(r => r.some(x => x.progress))
+    expect(rows.length, `width ${w}: the rows with a Progress`).toBe(1)
+    const [first, ...rest] = rows[0] ?? []
+    expect(first?.progress, `width ${w}: the row's first part`).toEqual({ label })
+    expect(label.split('Review').length - 1, `width ${w}: the step name in the label`).toBe(1)
+    expect(rest.map(x => x.text ?? 'a second Progress').join(''), `width ${w}: the row after the spinner`).toBe(bar)
+    expect(cols(label) + 3 + cols(bar), `width ${w}: the row's width on the terminal`).toBeLessThanOrEqual(w)
+  }
 })
 
 // Bugs it catches (#2866): the rebuilding note looked the same while a build ran and while none ran (a stuck rebuild),
@@ -387,27 +423,41 @@ test('the rebuilding note is a Progress while a build runs and plain warning tex
   }
 })
 
-// Bug it catches: the pane drew no ON THE BELT, so the step parts never reached a surface. Mounted on the terminal and
-// on Desktop, each surface draws the spinner (`Running…`, the engine's text for a Progress with no value) and the bar's
-// text under the card's title line, above BUILD MATRIX.
-test('the pane draws ON THE BELT with each card\'s step spinner and bar, above BUILD MATRIX, on the terminal and on Desktop', async ($, on) => {
+// Bugs it catches: the pane drew no ON THE BELT, so the step parts never reached a surface; and (#2877) Desktop drew
+// the terminal's step line, a spinner and a text bar, in place of its one native bar. Mounted on each surface, the
+// pane's rows are read from its Box tree (the kit keeps a terminal Progress as its own node, with its text only in its
+// row's Box): on the terminal the step row is one Progress (`Running…`, the engine's text for a Progress with no
+// value) holding the step text, then the text bar; on Desktop it is the bar's label and value text, with no spinner
+// and no text bar. The step row comes under the card's title row and above BUILD MATRIX.
+test('the pane draws ON THE BELT with each card\'s step line, above BUILD MATRIX, as a spinner and text bar on the terminal and one bar on Desktop', async ($, on) => {
   world(on, 'main', answer(snapshot({ belt: [{ ...BELT, step: 'review', review: 1 }] })))
   await start($, 'main')
   await units($)
+  const rows: Record<string, PaneBox[]> = {}
   for (const surface of ['terminal', 'desktop']) {
     const ui = await ($ as any).ui.mount({ plugin: 'conveyor-belt', surface, component: 'Pane', requestId: 'units', props: { title: 'Conveyor', isFocused: false, bodyColumns: 72, placement: 'dock' } })
-    const text = ((await ui.findAll({ type: 'Text' })) as { text: string }[]).map(t => t.text).join('\n')
+    rows[surface] = ((await ui.findAll({ type: 'Box' })) as PaneBox[]).filter(b => /^p\d+$/.test(String(b.key)))
     await ui.unmount()
-    expect(text, `the ${surface} pane`).toMatch(/ON THE BELT[^]*#3863[^]*Rebuild the dashboard[^]*Review Running…[^]*Review step 2 of 6 · round 1[^]*BUILD MATRIX/)
   }
+  for (const [surface, step] of [['terminal', 'Review · step 2 of 6 · round 1 Running…  ▰▰▱▱▱▱▱▱▱▱'], ['desktop', 'Review step 2 of 6 · round 1']] as const) {
+    const texts = (rows[surface] ?? []).map(b => b.text)
+    const at = (re: RegExp) => texts.findIndex(t => re.test(t))
+    expect(texts.filter(t => /step 2 of 6/.test(t)), `the ${surface} pane's step rows`).toEqual([step])
+    expect([at(/^ON THE BELT/) < at(/#3863 Rebuild the dashboard/), at(/#3863 Rebuild the dashboard/) + 1 === at(/step 2 of 6/), at(/step 2 of 6/) < at(/^BUILD MATRIX/)],
+      `the ${surface} pane's order: head, title row, step row, BUILD MATRIX`).toEqual([true, true, true])
+  }
+  const termRow = (rows.terminal ?? []).find(b => /step 2 of 6/.test(b.text))
+  expect(kids(termRow ?? {}).map(c => c.type), 'the terminal step row\'s parts').toEqual(['Progress', 'Text', 'Text', 'Text'])
 })
 
 // A node of the mounted pane's tree, as findAll gives it: `children` are its nested nodes, with their keys in props.
 type PaneNode = { type?: string; props?: Record<string, unknown>; children?: unknown[] }
 type PaneBox = PaneNode & { key: string | undefined; text: string }
 const kids = (n: PaneNode) => (n.children ?? []).filter((c): c is PaneNode => typeof c === 'object' && c !== null)
-// A node's type, key and flexDirection, and its children's down to <depth> more levels, overflowY left out.
-const shape = (n: PaneNode, depth: number): unknown => [n.type, n.props?.key, n.props?.flexDirection, depth ? kids(n).map(c => shape(c, depth - 1)) : null]
+// A node's type, key and flexDirection, and all its children's down to each run, overflowY left out. A Text and a
+// Progress are both a 'run' with its own parts left out: a run with Progress props is a Progress on the terminal and
+// a Text holding its mark on Desktop. A Box sits in no Text, so every Box of the tree is compared.
+const shape = (n: PaneNode): unknown => n.type === 'Text' || n.type === 'Progress' ? ['run', n.props?.key] : [n.type, n.props?.key, n.props?.flexDirection, kids(n).map(shape)]
 const loadFull = async ($: any, on: On) => {
   world(on, 'main', answer(FULL))
   await start($, 'main')
@@ -441,15 +491,16 @@ test('on the terminal the part under the tab row is one Box with overflowY="scro
 })
 
 // Bug it catches: the Desktop Code tab got overflowY, which is terminal only (Desktop scrolls the whole pane), or a
-// tree other than the terminal's (a Box more or less, or the body Box in another place).
+// tree other than the terminal's (a Box more or less at any depth, such as an empty Box in a Board row, the body Box
+// in another place, or a root that is a row and lays the head, the tabs and the body side by side).
 test('on Desktop the pane draws the same tree with no overflowY', async ($, on) => {
   await loadFull($, on)
   const desk = await paneBoxes($, 'desktop')
   const term = await paneBoxes($, 'terminal')
   expect(desk.scrolls.map(b => b.key), 'the Boxes with overflowY on Desktop').toEqual([])
-  // The outer column's children and theirs (the head rows' runs, the tabs, the body's rows): a row's own parts (a
-  // Progress is drawn in each surface's own way) are not compared.
-  expect(kids(desk.root).map(c => shape(c, 1)), 'the Desktop tree against the terminal tree').toEqual(kids(term.root).map(c => shape(c, 1)))
+  expect([desk.root.type, desk.root.props?.flexDirection], 'the Desktop pane root').toEqual(['Box', 'column'])
+  // The whole tree, from the outer column to each run of each row: a Box more or less at any depth is a difference.
+  expect(shape(desk.root), 'the Desktop tree against the terminal tree').toEqual(shape(term.root))
   expect(desk.body?.text, 'the body Box holds the Board tab').toMatch(/ON THE BELT[^]*BUILD MATRIX[^]*LANDED TODAY/)
 })
 
@@ -1042,8 +1093,8 @@ test('the live feed\'s board takes the session\'s own project from the fetch: a 
 
 // Issue 1651: with the feed fresh, the fetch reads no test map (units-fetch.sh feed), so the map is the testMap of the
 // feed's snapshot of the record whose main its maprec line names. Bug it catches: /units showed no map with the feed,
-// or another record's. The fetch here is a build machine's: no record's main is this checkout, so its own is empty and
-// only maprec names the map's record (bug it catches: the map read by own, none shown on a build machine). The other
+// or another record's. The fetch here is a build machine's with no record whose main is this checkout or whose repo
+// is its folder's name (main), so its own is empty and only maprec names the map's record (bug it catches: the map read by own, none shown on a build machine). The other
 // record has this checkout's folder name with another main (#1651 review: a host file that names the name for another
 // checkout): the record is found by its main, not its name.
 // The two cases give one map, by the feed and by the fetch's testmap line: /units must draw the same line from each.
@@ -2015,7 +2066,8 @@ const openActions = async ($: any, on: On) => {
 }
 
 // Bug it catches: a pane that drew an action on its Board tab, or no Actions tab, or an Actions tab without one of
-// its three parts for a snapshot that has each.
+// its three parts for a snapshot that has each. Its fetch is a build machine's (snapshots over ssh) that names the own
+// project, as units-fetch.sh does by the checkout's folder name (issue 2879): the keys p, s, a and PUSH AND TESTS.
 test('the pane opens on the Board tab with no action button; 2 shows the Actions tab with CONTROLS, PUSH AND TESTS and NEEDS YOU', async ($, on) => {
   const w = await openActions($, on)
   const board = await buttons($)

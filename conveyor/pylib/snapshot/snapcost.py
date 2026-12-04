@@ -40,6 +40,30 @@ def after(cs):
             "3": sum(1 for c in cs if c.get("reviews") == 3), "more": sum(1 for c in cs if isnum(c.get("reviews")) and c["reviews"] > 3)}
 
 
+# The stop of a review line (loopstop(), lib/card.sh) to its reviewStops count; a stop not named here is not counted.
+STOPS = {"go": "go", "new-p2": "newP2", "max-reviews": "maxReviews", "repeat": "repeat",
+         "rebased": "other", "test-fix": "other", "lint-fix": "other", "land": "other"}
+
+
+def reviewstops(lines, n=50):
+    """reviewStops: why the last <n> cards that ended their reviews ended them, from the stop of each card's last
+    review line. lines: the review lines in record order (rowsio.judgedline(): the archive's, the set-aside ones,
+    then the live ones, as the Declined part reads them). Lines are ordered by time, and lines of one second by their
+    place in lines (the later written is the later). A card whose last review line has no stop named in STOPS (a fix
+    round follows) is left out."""
+    last = {}
+    for i, x in enumerate(lines):
+        if isinstance(x, dict) and x.get("step") == "review" and isinstance(x.get("time"), str) and x.get("card") is not None:
+            k, at = tostring(x.get("card")), (x["time"], i)
+            if k not in last or at >= last[k][0]:
+                last[k] = (at, x.get("stop"))
+    out = dict.fromkeys(("go", "newP2", "maxReviews", "repeat", "other"), 0)
+    ended = sorted((at, STOPS[s]) for at, s in last.values() if isinstance(s, str) and s in STOPS)
+    for _, k in ended[-n:]:
+        out[k] += 1
+    return out
+
+
 def steps(s):
     return [x for c in s.all0 for x in each(c.get("steps")) if day(x.get("time")) >= s.i["since"]]
 

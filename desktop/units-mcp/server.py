@@ -5,7 +5,8 @@
 One tool, `units`: it runs hooks/units-fetch.sh as /units runs it (hooks/units.tsx, in the checkout, with no mode),
 reads its answer with a port of the parse in hooks/sources.ts (parseFetch, and the parts of boardOf and headerModel
 the head needs), and with the weekly limit in the Board's limit.json gives the head lines /units prints as its text, and
-the fetch's answer as its structured content, each record's snapshot with its own field names. The tool names the view
+the fetch's answer as its structured content, each record's snapshot with its own field names, and each belt card's
+step and step bar as /units draws them (belt_bars). The tool names the view
 ui://conveyor/units, view.html beside this file, which Desktop draws. It only reads.
 
 Usage: server.py [<checkout>]: the project's main checkout, where the fetch runs (default: the one this file is in).
@@ -305,6 +306,45 @@ def head_lines(host, recs, unread, limit_line="weekly limit not read", w=WIDTH):
     return [*lines, spread(limit_line, " · ".join([counts, *fu]), w)]
 
 
+# ---- the belt cards' step bars: sources.ts stepBars ----
+
+STEP_NAMES = ["Build", "Review", "Fix", "Test", "Land", "Push"]
+STEP_AT = {"build": 0, "review": 1, "fix": 2, "tests": 3, "landing": 4, "push": 5, "issue": 5}
+STATES = ("done", "now", "skipped", "failed", "todo")
+
+
+def _track(v):
+    """A card's track as sources.ts trackOf takes one: (step states, at, at being None when no step runs); None for
+    a track of any other shape."""
+    steps = v.get("steps") if isinstance(v, dict) else None
+    if not isinstance(steps, list) or len(steps) != 6 or not all(
+            isinstance(x, dict) and x.get("state") in STATES and x.get("name") == STEP_NAMES[i] for i, x in enumerate(steps)):
+        return None
+    at = num(v.get("at"))
+    return [x["state"] for x in steps], int(at) if at is not None and at == int(at) and 0 <= at < 6 else None
+
+
+def step_bar(x, test_skip):
+    """A belt card's step and bar, as /units draws them (sources.ts stepBars): step, the name of the step it is in
+    (None when the card names none), done of steps (6, or 5 when its project skips Test: the snapshot's testSkip), and
+    the card's review round and stepAt as the snapshot gives them. The steps done are those the track marks done or
+    skipped; with no track, those before the card's step."""
+    track, key = _track(x.get("track")), one(x.get("step"))
+    at = track[1] if track and track[1] is not None else STEP_AT.get(key)
+    states = track[0] if track else [
+        "todo" if STEP_AT.get(key) is None or i > STEP_AT[key] else "done" if i < STEP_AT[key] else "now" for i in range(6)]
+    shown = [st for i, st in enumerate(states) if not (test_skip and STEP_NAMES[i] == "Test")]
+    done = min(len(shown), sum(1 for st in shown if st in ("done", "skipped")))
+    return {"card": one(x.get("card")), "step": STEP_NAMES[at] if at is not None else None, "done": done,
+            "steps": len(shown), "review": num(x.get("review")),
+            "stepAt": x.get("stepAt") if isinstance(x.get("stepAt"), str) else None}
+
+
+def belt_bars(recs):
+    """Each belt card's step_bar, with its record's repo, in the records' order."""
+    return [{"repo": repo, **step_bar(x, j.get("testSkip") is True)} for repo, j in recs for x in j["belt"]]
+
+
 # ---- the tool ----
 
 def units(stdout, now, limit=None):
@@ -323,6 +363,7 @@ def units(stdout, now, limit=None):
         "readAt": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "note": note, "notes": notes, "head": head, "limitLine": limit_line,
         "host": f["host"] if f else None, "own": f["own"] if f else "", "foreman": f["foreman"] if f else None,
         "records": [] if why else [{"repo": repo, "snapshot": j} for repo, j in read],
+        "belt": [] if why else belt_bars(recs),
     }
     return {"content": [{"type": "text", "text": "\n".join(head)}], "structuredContent": content}
 

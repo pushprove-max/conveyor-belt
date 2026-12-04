@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The snapshot's reviewStops (snapcost.reviewstops()): why the last 50 cards that ended their reviews ended them, from
+the stop of each card's last review line, on review lines read from record lines by the snapshot's own reader
+(rowsio.judgedline()). The whole record's is in test_snapshot_assemble.py (ReviewStops). Run by conveyor/unit/unit.sh
+when a module named below changes, or from the repository's root:
+python3 -S -m unittest conveyor/pylib/tests/test_snapshot_reviewstops.py."""
+# unit: conveyor/pylib/snapshot/snapcost.py
+# unit: conveyor/pylib/snapshot/rowsio.py
+import calendar
+import importlib
+import json
+import os
+import sys
+import time
+import unittest
+
+CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if CONVEYOR not in sys.path:
+    sys.path.insert(0, CONVEYOR)
+rowsio = importlib.import_module("pylib.snapshot.rowsio")
+snapcost = importlib.import_module("pylib.snapshot.snapcost")
+
+T0 = calendar.timegm((2026, 11, 1, 0, 0, 0))
+ZERO = {"go": 0, "newP2": 0, "maxReviews": 0, "repeat": 0, "other": 0}
+
+
+def review(card, sec, stop=None, res="NO-GO"):
+    """A review line of the records; with stop, the line that ended the card's reviews (loopstop(), lib/card.sh)."""
+    return json.dumps({"card": card, "issue": int(card[1:]), "step": "review", "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(T0 + sec)),
+                       "result": res, **({"stop": stop, "pass": 1, "rounds": 0} if stop else {})}, separators=(",", ":"))
+
+
+def stops(*parts):
+    """reviewStops of the record lines of each part (archive, set aside, live), as snaptail.tail() joins them."""
+    return snapcost.reviewstops([x for p in parts for x in rowsio.judgedline(p)])
+
+
+class ReviewStops(unittest.TestCase):
+
+    def test_last_fifty_cards_counted(self):
+        """Bug caught: reviewStops counts every card of the history, or the first 50 in place of the last 50: 55
+        cards end their reviews in turn, the 5 oldest by repeat; only the 50 newest (all go) are counted."""
+        lines = [review(f"c{i}", i * 600, "repeat" if i <= 5 else "go") for i in range(1, 56)]
+        self.assertEqual(stops(lines), {**ZERO, "go": 50})
+
+    def test_last_review_line_of_each_card(self):
+        """Bug caught: each review line counts, or the first one of a card does: c1's first review ended nothing
+        (a fix round), its second ended on new-p2; c2's ended on max-reviews; each card counts once, by its last
+        line. Each of the four other stops counts as other."""
+        lines = [review("c1", 60), review("c1", 180, "new-p2"), review("c2", 60, "max-reviews")]
+        lines += [review(f"c{i}", 60, s) for i, s in enumerate(("rebased", "test-fix", "lint-fix", "land"), 3)]
+        self.assertEqual(stops(lines), {**ZERO, "newP2": 1, "maxReviews": 1, "other": 4})
+
+    def test_lines_of_one_second_in_written_order(self):
+        """Bug caught: two lines of one second are ordered by card id, not by the order they were written. c9's
+        repeat is written before c1's go in the same second, then 49 newer cards end on go: c1's is the newer, so the
+        50 are all go. And of one card's two lines in one second, the later written counts (c8: repeat, then go).
+        The archive's lines come before the live ones."""
+        tie = [review("c9", 0, "repeat"), review("c1", 0, "go", "GO")]
+        newer = [review(f"c{i}", i * 60, "go", "GO") for i in range(100, 149)]
+        self.assertEqual(stops(tie, newer), {**ZERO, "go": 50})
+        self.assertEqual(stops([review("c8", 0, "repeat")], [review("c8", 0, "go", "GO")]), {**ZERO, "go": 1})
+
+    def test_cards_that_did_not_end_their_reviews(self):
+        """Bug caught: a card still in its review loop (its last review has no stop, though an earlier one had), a
+        line with no time or card, a stop no engine writes, or no lines at all count, or break the snapshot."""
+        self.assertEqual(snapcost.reviewstops([]), ZERO)
+        odd = [None, {"step": "review"}, {"step": "review", "card": "c7", "stop": "go"}, {"step": "picked", "card": "c6", "time": "t", "stop": "go"},
+               {"step": "review", "card": "c5", "time": "2026-11-01T00:00:00Z", "stop": "later"}]
+        self.assertEqual(snapcost.reviewstops(odd), ZERO)
+        self.assertEqual(stops([review("c1", 60, "go", "GO"), review("c1", 180)]), ZERO)
+
+
+if __name__ == "__main__":
+    unittest.main()

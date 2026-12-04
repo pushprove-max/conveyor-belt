@@ -4,9 +4,12 @@
 // i: drawn inverse (a filled label). k: the run is a Button with that address (the pane's Machine details toggle).
 // p: the pane draws the run as a Progress with these props and the colour c (with no value, a spinner; with a value
 // and max, a bar); t is its text where no Progress is drawn (the /units text and a surface with no Progress).
+// desk: the run's form on the Desktop surface (onDesktop): a Progress with these props, or with null no run at all.
 export type Bar = { label: string; value?: number; max?: number; valueText?: string }
-export type Seg = { t: string; c?: string; b?: boolean; d?: boolean; i?: boolean; k?: string; p?: Bar }
+export type Seg = { t: string; c?: string; b?: boolean; d?: boolean; i?: boolean; k?: string; p?: Bar; desk?: Bar | null }
 export type Line = Seg[]
+// A line as the Desktop surface draws it: each run with a Desktop form (desk) takes it, or is left out when it is null.
+export const onDesktop = (line: Line): Line => line.flatMap(x => (x.desk === undefined ? [x] : x.desk ? [{ ...x, p: x.desk }] : []))
 
 // Claude Code theme keys, never raw colours, so a light or colour-blind theme recolours every view. `you`: what needs
 // you.

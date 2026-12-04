@@ -42,5 +42,12 @@
     return inPick(lists.cards, lists.order, (x) => x.cardKind !== 'followup' && x.held !== true)
       .filter((x) => typeof x.card === 'string' && x.card && !seen.has(x.card) && seen.add(x.card));
   }
-  globalThis.DASH_FOLLOWUPS = { place, ready, followups, readyCards };
+  // The queued cards with no GitHub issue that pick takes next, of every kind (the follow-ups of followups()'s next and
+  // the cards of readyCards()), as one list in pick order: pick takes them all from one queue, so a pinned card of any
+  // kind comes before an unpinned follow-up. Each card id once.
+  function nextCards(lists) {
+    const take = new Set(followups(lists).next.concat(readyCards(lists))), seen = new Set();
+    return inPick(lists.cards, lists.order, (x) => take.has(x)).filter((x) => typeof x.card !== 'string' || (!seen.has(x.card) && !!seen.add(x.card)));
+  }
+  globalThis.DASH_FOLLOWUPS = { place, ready, followups, readyCards, nextCards };
 })();

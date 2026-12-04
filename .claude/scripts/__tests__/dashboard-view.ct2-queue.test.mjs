@@ -156,19 +156,19 @@ test('v2 Held & Queued: the tags say why a card waits, and Held names each hold'
 // Bugs it catches: board-followups.js's head chip, its split line or a group under Queue lost, a held row tagged with
 // the lanes it does not wait for, a group row's Start now that sends on the first click, a group that shows the rows
 // the Board's filter hides, and a group the owner closed drawn open again at the next snapshot.
-test('v2 Held & Queued: the follow-up counts, the three groups under Queue, their lane tags and their two-click Start now', async () => {
+test('v2 Held & Queued: the follow-up counts, the two groups under Queue, their lane tags and their two-click Start now', async () => {
   const w = page();
   assert.equal(column(w, 'queue').querySelector('.chip').textContent, '3 follow-ups, 1 held');
   assert.deepEqual(Array.from(board(w).querySelectorAll('.board-counts .board-split'), (x) => x.textContent), [
     '9 open3 queued1 held by you3 held by a label or skipped by a rule1 landed, not pushed2 on the belt',
     '3 follow-up cards0 on the belt1 queued1 held1 follow-up issues queued']);
-  assert.deepEqual(groupsOf(w), [['followups-next', 'Follow-up cards to build next (1)'], ['followups-held', 'Held follow-up cards (1)'], ['cards-next', 'Cards with no GitHub issue to build next (1)']]);
-  assert.deepEqual(['followups-next', 'followups-held', 'cards-next'].map((g) => groupRows(w, g).map((li) => [li.dataset.card, chips(li).filter((t) => t.startsWith('Waits for'))])),
-    [[['c9-x', ['Waits for Card 1, Card 3']]], [['c9-z', []]], [['c9-t', []]]], 'the follow-up lanes 1 and 3 on the queued follow-up row alone');
-  act(groupRows(w, 'followups-next')[0], 'now').click();
+  assert.deepEqual(groupsOf(w), [['cards-next', 'Cards with no GitHub issue to build next (2)'], ['followups-held', 'Held follow-up cards (1)']]);
+  assert.deepEqual(['cards-next', 'followups-held'].map((g) => groupRows(w, g).map((li) => [li.dataset.card, chips(li).filter((t) => t.startsWith('Waits for'))])),
+    [[['c9-x', ['Waits for Card 1, Card 3']], ['c9-t', []]], [['c9-z', []]]], 'the follow-up lanes 1 and 3 on the queued follow-up row alone');
+  act(groupRows(w, 'cards-next')[0], 'now').click();
   await settle();
   assert.deepEqual(posted(w), [], 'the first click of Start now on c9-x sends nothing');
-  act(groupRows(w, 'followups-next')[0], 'now').click();
+  act(groupRows(w, 'cards-next')[0], 'now').click();
   await settle();
   assert.deepEqual(posted(w), [{ action: 'now', args: ['c9-x'], repo: 'sample' }]);
   const text = board(w).querySelector('[data-filter="text"]');
@@ -181,7 +181,7 @@ test('v2 Held & Queued: the follow-up counts, the three groups under Queue, thei
   heldGroup().dispatchEvent(new w.Event('toggle'));
   next(w, snap());
   assert.deepEqual(Array.from(column(w, 'queue').querySelectorAll('details.queue-group'), (g) => [g.dataset.group, g.open]),
-    [['followups-next', true], ['followups-held', false], ['cards-next', true]], 'the closed group stays closed at the next snapshot');
+    [['cards-next', true], ['followups-held', false]], 'the closed group stays closed at the next snapshot');
 });
 
 // Bugs it catches: a Held group of more than 8 cards drawn open (it pushes Queue's view off the page), and an empty

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The open follow-up cards on the Board: how many there are on the Queue head and in a split line of their own, and
-// the queued ones with no GitHub issue in two groups under Queue, and a third group of the other queued cards with no
-// GitHub issue that pick takes (a slice of a split, a test fix). Part of panels/board.js, which asks for it by name
+// the queued cards with no GitHub issue under Queue: those that pick takes next, follow-ups and cards of every other
+// kind (a slice of a split, a test fix) in one group in pick order, and the held follow-ups in a second group. Part of panels/board.js, which asks for it by name
 // (DASH_APP.use) and gives it what it uses; boot.js loads it before the panels. On the belt's head counts its own
 // (panels/belt.js).
 (() => {
@@ -11,10 +11,11 @@
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   // The open follow-up cards of the Board part (followups() of parts/app-followups.js, which /units uses too): of the
   // cards on the belt (building and in review), of the part's cards in the control record's order, and of the issues
-  // in Queue; and, as cards, the queued cards with no GitHub issue of every other kind that pick takes (readyCards()).
+  // in Queue; as cards, the queued cards with no GitHub issue of every other kind that pick takes (readyCards()); and,
+  // as soon, the follow-ups of next and those cards in one pick order (nextCards()).
   function followups() {
-    const lists = { belt: issues(S.d.building).concat(issues(S.d.review)), cards: S.d.cards, order: (ctl() || {}).order, queue: lanes().queue };
-    return Object.assign(window.DASH_FOLLOWUPS.followups(lists), { cards: window.DASH_FOLLOWUPS.readyCards(lists) });
+    const F = window.DASH_FOLLOWUPS, lists = { belt: issues(S.d.building).concat(issues(S.d.review)), cards: S.d.cards, order: (ctl() || {}).order, queue: lanes().queue };
+    return Object.assign(F.followups(lists), { cards: F.readyCards(lists), soon: F.nextCards(lists) });
   }
   const queued = (f) => f.next.length + f.held.length + f.issues.length;
   // The Queue head's chip: the queued follow-ups, cards and issues, and how many of them are held; null with none.
@@ -48,14 +49,15 @@
     li.append(t, meta, ...[startOn(x)].filter(Boolean));
     return li;
   }
-  // The three groups under Queue (the follow-up cards to build next, the held ones, the other cards to build next), each a numbered list in pick order of the cards the Board's filter keeps (shape, as
+  // The two groups under Queue (the cards with no GitHub issue to build next, follow-ups and cards of every other kind
+  // in one pick order as pick takes them; the held follow-up cards), each a numbered list in pick order of the cards the Board's filter keeps (shape, as
   // it keeps an issue: the card id in place of a number; a card has no area or label, so a filter by one hides it),
   // open until the owner closes it (kept as Held's groups are, S.groups); a group with no card shown is not drawn. Its
   // count is "N of M" when the filter hides some.
   const kept = (xs) => shape('queue', xs.map((x) => Object.assign({}, x, { issue: x.card })));
   function groups(f) {
     const h = S.ctx.h;
-    return [['followups-next', 'Follow-up cards to build next', f.next, false], ['followups-held', 'Held follow-up cards', f.held, true], ['cards-next', 'Cards with no GitHub issue to build next', f.cards, false]].map(([k, words, all, held]) => [k, words, kept(all), held, all.length]).filter(([, , xs]) => xs.length).map(([k, words, xs, held, of]) => {
+    return [['cards-next', 'Cards with no GitHub issue to build next', f.soon, false], ['followups-held', 'Held follow-up cards', f.held, true]].map(([k, words, all, held]) => [k, words, kept(all), held, all.length]).filter(([, , xs]) => xs.length).map(([k, words, xs, held, of]) => {
       const det = h('details', 'queue-group'), ol = h('ol', 'rows numbered'), key = k;
       det.dataset.group = key;
       det.open = S.groups.has(key) ? S.groups.get(key) : true;
