@@ -402,6 +402,57 @@ test('the pane draws ON THE BELT with each card\'s step spinner and bar, above B
   }
 })
 
+// A node of the mounted pane's tree, as findAll gives it: `children` are its nested nodes, with their keys in props.
+type PaneNode = { type?: string; props?: Record<string, unknown>; children?: unknown[] }
+type PaneBox = PaneNode & { key: string | undefined; text: string }
+const kids = (n: PaneNode) => (n.children ?? []).filter((c): c is PaneNode => typeof c === 'object' && c !== null)
+// A node's type, key and flexDirection, and its children's down to <depth> more levels, overflowY left out.
+const shape = (n: PaneNode, depth: number): unknown => [n.type, n.props?.key, n.props?.flexDirection, depth ? kids(n).map(c => shape(c, depth - 1)) : null]
+const loadFull = async ($: any, on: On) => {
+  world(on, 'main', answer(FULL))
+  await start($, 'main')
+  await units($)
+}
+// The pane on one surface: its outer column Box (root), the Box keyed body and each Box that carries overflowY.
+const paneBoxes = async ($: any, surface: 'terminal' | 'desktop') => {
+  const ui = await $.ui.mount({ plugin: 'conveyor-belt', surface, component: 'Pane', requestId: 'units', props: { title: 'Conveyor', isFocused: false, bodyColumns: 72, placement: 'dock' } })
+  const boxes = (await ui.findAll({ type: 'Box' })) as PaneBox[]
+  await ui.unmount()
+  const [root] = boxes
+  if (!root) throw new Error(`the ${surface} pane drew no Box`)
+  return { root, body: boxes.find(b => b.key === 'body'), scrolls: boxes.filter(b => 'overflowY' in (b.props ?? {})) }
+}
+
+// Bug it catches: on the terminal the pane was one column with no part that scrolls, so the last rows of a Board tab
+// longer than the window never showed. The head and the tab row stay put; all under them is one overflowY Box.
+test('on the terminal the part under the tab row is one Box with overflowY="scroll"', async ($, on) => {
+  await loadFull($, on)
+  const { root, body, scrolls } = await paneBoxes($, 'terminal')
+  expect(scrolls.map(b => [b.key, b.props?.overflowY]), 'the Boxes with overflowY on the terminal').toEqual([['body', 'scroll']])
+  // The outer column's own children: the head rows, then the tab row, then the scroll Box last, so the head and the
+  // tabs sit outside the part that scrolls and nothing follows it.
+  const top = kids(root)
+  const last = top[top.length - 1]
+  const tabs = top[top.length - 2]
+  expect(top.slice(0, -2).map(c => String(c.props?.key)), 'the head rows above the tabs').toEqual(top.slice(0, -2).map((_, i) => `t${i}`))
+  expect(top.length > 2 && JSON.stringify(tabs).includes('tab-actions'), 'the tab row is the child before the scroll Box').toBe(true)
+  expect([last?.props?.key, last?.props?.overflowY], 'the last child of the pane').toEqual(['body', 'scroll'])
+  expect(body?.text, 'the scroll Box holds the Board tab').toMatch(/ON THE BELT[^]*BUILD MATRIX[^]*LANDED TODAY/)
+})
+
+// Bug it catches: the Desktop Code tab got overflowY, which is terminal only (Desktop scrolls the whole pane), or a
+// tree other than the terminal's (a Box more or less, or the body Box in another place).
+test('on Desktop the pane draws the same tree with no overflowY', async ($, on) => {
+  await loadFull($, on)
+  const desk = await paneBoxes($, 'desktop')
+  const term = await paneBoxes($, 'terminal')
+  expect(desk.scrolls.map(b => b.key), 'the Boxes with overflowY on Desktop').toEqual([])
+  // The outer column's children and theirs (the head rows' runs, the tabs, the body's rows): a row's own parts (a
+  // Progress is drawn in each surface's own way) are not compared.
+  expect(kids(desk.root).map(c => shape(c, 1)), 'the Desktop tree against the terminal tree').toEqual(kids(term.root).map(c => shape(c, 1)))
+  expect(desk.body?.text, 'the body Box holds the Board tab').toMatch(/ON THE BELT[^]*BUILD MATRIX[^]*LANDED TODAY/)
+})
+
 // Issue 1461 (O381). Bug it catches: Claude Code keeps a dock 33 columns wide (body 32), but the pane drew at 40
 // columns at least, so every row ran past the dock and wrapped. It draws at the 32 columns it is given.
 test('the pane draws at a dock body narrower than 40 columns, at the width it is given', async ($, on) => {

@@ -702,11 +702,16 @@ export const register: Register = (on, options) => {
     const cur = snap ? await read($, tab) : 'board'
     const pick = (t: Tab) => { void update($, tab, () => t).catch(() => undefined) }
     const ctx = { main: main ?? '', fetch: () => fetchPath($, main ?? '') }
+    // The head and the tab row stay put; everything under them is one Box. On the terminal it scrolls (PgUp, PgDn, and
+    // each tab keeps its place); Desktop scrolls the whole pane, and its Box takes no overflowY.
+    const scroll = e.surface === 'terminal' ? { overflowY: 'scroll' as const } : {}
     return (
       <Box flexDirection="column">
         {lines(top, 't')}
         {snap ? tabsEl({ Box, Text, Button }, snap, cur, w, pick) : null}
-        {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctx, now.boardUrl ?? '') : lines(rest, 'p')}
+        <Box key="body" flexDirection="column" {...scroll}>
+          {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctx, now.boardUrl ?? '') : lines(rest, 'p')}
+        </Box>
       </Box>
     )
   }).catch(($, e, next) => next(e))

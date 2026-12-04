@@ -14,7 +14,7 @@
 # prompt is kept in a file of its own, which its $STUB/build reads as "$STUB/brief" (two sessions at once each read
 # their own), and is copied to $STUB/brief for a case that reads it after the run; its arguments are added to
 # $STUB/sessions, and $STUB/build runs in the worktree.
-[ "${1:-}" != --version ] || { echo '2.1.322 (Claude Code)'; exit 0; }
+[ "${1:-}" != --version ] || { echo '2.1.337 (Claude Code)'; exit 0; }
 [ "${1:-}" != --help ] || { echo 'Usage: claude [options] [command] [prompt]'; exit 0; } # claudedyn() (lib/control.sh): no session, and no flag listed, so a session's arguments stay as before
 fmt=text; case " $* " in *" --output-format stream-json "*) fmt=stream ;; *" --output-format json "*) fmt=json ;; esac
 case " $* " in *" --verbose "*) [ $fmt != json ] || fmt=jsonall ;;

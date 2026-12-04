@@ -23,7 +23,7 @@ reqhost() { # <os>
   printf '#!/bin/sh\necho %s\n' "$1" > "$R/os/uname"; printf '#!/bin/sh\necho 1000\n' > "$R/os/id"; chmod +x "$R/os/uname" "$R/os/id"
   stub "$R/os/bash" 'GNU bash, version 5.1.0(1)-release'; stub "$R/os/jq" jq-1.8.0; stub "$R/os/git" 'git version 2.40.0'
   stub "$R/os/flock" 'flock 2.39'; stub "$R/os/python3" 'Python 3.12.0'; stub "$R/os/gh" 'gh version 2.80.0'
-  stub "$R/os/claude" '2.1.322 (Claude Code)'; stub "$R/os/codex" 'codex-cli 0.50.0'; stub "$R/os/openssl" 'OpenSSL 3.0.0'
+  stub "$R/os/claude" '2.1.337 (Claude Code)'; stub "$R/os/codex" 'codex-cli 0.50.0'; stub "$R/os/openssl" 'OpenSSL 3.0.0'
   if [ "$1" = Darwin ]; then
     for t in coreutils:timeout findutils:find gnu-sed:sed grep:grep; do
       mkdir -p "$R/opt/${t%%:*}/libexec/gnubin" && ln -s "$(type -P "${t#*:}")" "$R/opt/${t%%:*}/libexec/gnubin/${t#*:}"
@@ -83,6 +83,21 @@ t_requiresmissing() {
   req install; [ $RC = 0 ] || fail "setup's install failed: $OUT"
   [ "$(cat "$R/log")" = $'update -q\ninstall -y -q gh' ] || fail "apt-get did not install gh, and it alone: $(cat "$R/log")"
   grep -qxF "conveyor: installed gh 2.81.0, at $R/os/gh" <<<"$OUT" || fail "the gh installed was not named: $OUT"
+}
+
+# Bug caught: the plugin needs Claude Code 2.1.337 (the /units pane's overflowY), but setup took 2.1.336 as new enough
+# and left a CLI that cannot load the plugin. Setup finds 2.1.336 too old, runs that CLI's own update and checks again.
+t_requiresclaude() {
+  local s; reqhost Linux; echo '2.1.336 (Claude Code)' > "$R/claude-ver"
+  s=$(printf '#!/bin/sh\ncase "$1" in --version) cat "%s" ;; update) echo "2.1.337 (Claude Code)" > "%s"; echo update >> "%s" ;; esac' \
+    "$R/claude-ver" "$R/claude-ver" "$R/log")
+  # stub: a Claude Code CLI whose `update` makes it 2.1.337, as the real one updates itself; it logs the update in $R/log
+  printf '%s\n' "$s" > "$R/os/claude" && chmod +x "$R/os/claude" || fail "the claude stub was not made"
+  req install; [ $RC = 0 ] || fail "setup's install failed: $OUT"
+  grep -qxF "conveyor: missing: the Claude Code CLI (claude) 2.1.337 or newer (found 2.1.336 at $R/os/claude)" <<<"$OUT" \
+    || fail "Claude Code 2.1.336 was not found too old: $OUT"
+  [ "$(cat "$R/log" 2>/dev/null)" = update ] || fail "setup did not run the CLI's own update, and it alone: $(cat "$R/log" 2>&1)"
+  grep -qxF "conveyor: installed claude 2.1.337, at $R/os/claude" <<<"$OUT" || fail "the updated Claude Code was not checked again: $OUT"
 }
 
 # Bug: an install that failed, or one that left the requirement too old (a distribution's jq below 1.8), let setup go

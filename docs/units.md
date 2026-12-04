@@ -282,6 +282,9 @@ A word wider than the pane breaks between whole characters.
   do not fit on one line, each goes on a line of its own. When a tab's key does not fit next to it, the key goes on
   the line under it. Board shows the parts below. The actions tab shows the
   parts in [The actions tab](#the-actions-tab).
+  In the terminal, the head, the count band and the tabs stay at the top of the pane. The part under the tabs
+  scrolls: press PgUp or PgDn while the pane has the focus. Each tab keeps its scroll place when you go to the other
+  tab and back. In the Code tab of Claude Desktop, the whole pane scrolls, with the head and the tabs.
 - **The status line**: the Foreman's state (`Foreman listening`, or `Foreman not listening` with the reason), a loop
   that is not picking (`shop paused`), and on the right `! 2 plugin problems` when the Foreman noted some. The count
   holds only the problems that are not filed yet. When the Foreman says that a problem was filed (`filed as #<n>`),
@@ -495,7 +498,8 @@ Homebrew folders of the GNU tools to that `PATH` when they are not on it. Run th
 these variables.
 
 The Code tab of Claude Desktop runs the plugin itself, with `/units` and the pane, the same as Claude Code. It does
-not need this file. A session keeps the plugin version it started with. After a plugin update, run `/reload-plugins`,
+not need this file. In the Code tab, the whole pane scrolls, and the head and the tabs do not stay at the top
+([The pane](#the-pane)). A session keeps the plugin version it started with. After a plugin update, run `/reload-plugins`,
 then `/clear`, to get the `/units` and the pane of the new version. When a newer version is installed than the one
 the session runs, the session start tells you to do this.
 

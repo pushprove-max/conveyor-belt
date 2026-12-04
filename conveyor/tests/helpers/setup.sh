@@ -68,7 +68,7 @@ case "$1 $2" in
 esac
 EOF
   # claude: `plugin install <plugin>` records it in $G/claude-installs and, as Claude Code does, in its record of
-  # installed plugins in CLAUDE_CONFIG_DIR; --version is a version doctor takes (2.1.322 or newer); a call with no
+  # installed plugins in CLAUDE_CONFIG_DIR; --version is a version doctor takes (2.1.337 or newer); a call with no
   # tools (doctor's askcheck()) answers $G/ask, else OK, in Claude's JSON (with no --output-format json, as Claude
   # Code does, only its result); anything else does nothing.
   # stub: setup's host claude, in $G and not $STUB, with plugin install and --version as doctor reads them
