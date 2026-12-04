@@ -517,8 +517,10 @@ def listsseen(path, issues, err):
     """Whether the last write of held, startSeen or released of the control record at path (its stamp, core.heldat(),
     read after the record) was before the read of the open issues began (the list's readAt, readat()), in whole
     seconds. Bug: listnewer() alone took any write after the read (`control cap`) as a hold or release, so a closed
-    issue stayed in startSeen and showed queued once reopened. False with no readAt or no stamp; a stamp that does not
-    read is said on err, and is False too."""
+    issue stayed in startSeen and showed queued once reopened. A stamp of the list's own second is after the read: each
+    read of the list begins in a later second than a stamp made before it, and is read again when a stamp is made before
+    GitHub answers (readstart() and openissues(), issues.py; openissues(), lib/issues.sh).
+    False with no readAt or no stamp; a stamp that does not read is said on err, and is False too."""
     at = readat(issues)
     t = fromdate_or(at) if at else None
     try:

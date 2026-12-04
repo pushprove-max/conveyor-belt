@@ -200,3 +200,25 @@ t_heldreopenedsort() {
   [ "$(jq -c '[.items[].issue]' "$ST/healssort.jsonl" 2>&1)" = '[7]' ] \
     || fail "the sort did not sort #7 alone, passing over the reopened #6: $out $(cat "$ST/healssort.jsonl" 2>&1)"
 }
+
+# Bug caught: a release stamped ($CONTROL.heldat, ctlstamp()) in the second the loop's read of the open issues began
+# gave the list a readAt equal to the stamp, and the Board's snapshot (listsseen()) takes that as a write after the
+# read: a closed issue stayed in startSeen and went to Queue, not held, once reopened. openissues() now begins its read
+# in a later second. Also caught: a release that ends after that check and before GitHub's answer (gh below stamps
+# it inside the first ask) ties with readAt the same way; the list is read again, so readAt is past it, after two asks.
+# A fixed clock (CONVEYOR_NOW) never moves, so it does not wait: readAt is then that clock's second.
+# The first two parts read the real clock, as the stamp and the read are ordered by its seconds alone.
+t_heldreadstart() {
+  setup "[$(issue 7 2026-01-01)]"
+  fx_in 'unset CONVEYOR_NOW; clock > "$CONTROL.heldat" && h=$(cat "$CONTROL.heldat") && r=$(openissues number | jq -r ".[0].readAt") \
+      && { [[ $r > $h ]] && echo later || echo "readAt $r, stamp $h"; }
+    echo 2001-09-09T01:46:40Z > "$CONTROL.heldat"; asks=$T/$CASE/asks; : > "$asks"
+    gh() { [ -s "$asks" ] || clock > "$CONTROL.heldat"; echo ask >> "$asks"; command gh "$@"; }
+    r=$(openissues number | jq -r ".[0].readAt") && h=$(cat "$CONTROL.heldat") && { [[ $r > $h ]] && echo later || echo "readAt $r, stamp $h"; }
+    wc -l < "$asks"; unset -f gh
+    export CONVEYOR_NOW=1000000000; clock > "$CONTROL.heldat" && openissues number | jq -r ".[0].readAt"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'later
+later
+2
+2001-09-09T01:46:40Z' ] || fail "the read of the open issues against a hold stamped in its second, then a release during its first ask (exit $RC): $(cat "$T/$CASE/run.out")"
+}
