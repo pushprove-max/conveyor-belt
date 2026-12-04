@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { VIEW, read, boot, deliver, next, full, tick, settle, cases, saved, STORE, iso, P, T0 } from './dashboard-view.helpers.mjs';
-import { V2, CT, v2, snap, live, $, key, two } from './dashboard-view.ct2-helpers.mjs';
+import { V2, CT, v2, snap, live, $, key, two, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const TABS = { live: 'overview', queue: 'overview', belt3d: 'belt3d', tests: 'tests', selfheals: 'selfheals', benchmarks: 'bench', telemetry: 'overview', rules: 'rules' };
@@ -245,8 +245,6 @@ function healsTwo() {
   d.panels.declined.data.heals = [{ repo: 'sample', sorted: null, days: 30, areas: [], entries: [entry], dropped: [] }];
   return d;
 }
-// Show (the strip's Scope popover) at repo; '' is All projects.
-const showAt = (w, repo) => { $(w, '#pill-scope').click(); $(w, `#scope-pop [data-act="scope"][data-project="${repo}"]`).click(); };
 
 // Bug it catches: Show at a project wrote ?project= and ?repo=, and Show at All projects took out ?project= only, so
 // the address kept a stale ?repo=<name> that named a project no longer in view.

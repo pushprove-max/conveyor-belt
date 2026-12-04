@@ -52,7 +52,7 @@ test('the stylesheet animates transform and opacity only; outside the name\'s be
     for (const [, prop] of body.matchAll(/([a-z-]+)\s*:/g)) assert.ok(['opacity', 'transform'].includes(prop), `@keyframes ${name} animates ${prop}`);
   }
   assert.ok(css.includes('@keyframes rise') && css.includes('@keyframes ring'));
-  // The name's belt in the head (issue 343) is the one loop the owner approved; its own tests are in dashboard-view.brand.test.mjs.
+  // The name's belt in the head (issue 343) is the one loop the owner approved.
   const start = css.indexOf('/* ---- the name\'s belt ---- */'), end = css.indexOf('/* ---- end of the name\'s belt ---- */');
   assert.ok(start > 0 && end > start, 'the name\'s belt is one marked section');
   // Belt 3D's floor keeps the mockup's motion, which the owner approved (issue 345): longer fades, the details' slide

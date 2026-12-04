@@ -54,6 +54,8 @@ export function dayLimited(state) {
     projects: [p, { ...p, repo: 'widgetshop', state: 'running', todayUsd: 60.5, rules: { P0: true } }] });
   return d;
 }
+// Show (the strip's Scope popover) at repo; '' is All projects.
+export const showAt = (w, repo) => { $(w, '#pill-scope').click(); $(w, `#scope-pop [data-act="scope"][data-project="${repo}"]`).click(); };
 // The panel id (#panel-<id>), shown as a user shows it: when the view in view hides it, the button of the first
 // destination whose view shows it (CT.SUBS), then that view on the ribbon. The loop bar (board-loop) is Live Floor's
 // On the Belt, Push and tests (board-push) its Push & Checks, the Board Queue's Held & Queued. Throws when no view

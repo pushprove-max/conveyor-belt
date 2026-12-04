@@ -24,7 +24,7 @@ test('Needs you: a card that asks shows its question with one button per option,
   const buttons = Array.from(row.querySelectorAll('.answer button'));
   assert.deepEqual(buttons.map((b) => [b.dataset.option, b.textContent]), [['1', 'CSV'], ['2', 'JSON lines'], ['3', 'Both, CSV first']], 'one button per option, in order');
   // Bug: an option button collapsed its spaces (.btn's white-space: normal), so two options that differ only in them
-  // looked the same; .btn-option keeps them (its rule: dashboard-view.cards-answers.test.mjs).
+  // looked the same; .btn-option keeps them (its rule: dashboard-view.ct2-dock-3.test.mjs).
   assert.ok(buttons.every((b) => b.classList.contains('btn-option')), 'each option button keeps its spaces (.btn-option)');
   buttons[1].click();
   await settle();
