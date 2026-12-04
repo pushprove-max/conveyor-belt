@@ -89,20 +89,24 @@ def owned(lines, text, cmds, muted):
 def said(ln):
     """The file names, as written in it, that the line ln says could not be read: none unless it is a whole FILE_FAIL;
     then its file part in each shape (SAID) its OPENERS word may write it in, read whole, so `grep: missing big.html:
-    No such file or directory` names `missing big.html` and never big.html. A line may have two readings (`'big.html'`
-    bare or quoted): the caller names a file only when it is the one reading that is a word of the command (named)."""
+    No such file or directory` names `missing big.html` and never big.html. A line in the own shape of its word (head,
+    tail, sed) has that one reading: they write no name bare there. A line may have two readings (`'big.html'`
+    bare or quoted): the caller names a file only when it is the one reading that a word of the command may name (named)."""
     m = plan.FILE_FAIL.fullmatch(ln)
     if not m:
         return set()
     head = ln.split(":", 1)[0]
-    return {s.group(1) for k in ("", "'", head) if k in SAID and (s := SAID[k].fullmatch(m.group(1)))}
+    if head in SAID and (s := SAID[head].fullmatch(m.group(1))):
+        return {s.group(1)}
+    return {s.group(1) for k in ("", "'") if (s := SAID[k].fullmatch(m.group(1)))}
 
 
 def named(ps, lines, words):
-    """The paths of ps that a line of lines names (said) as its only reading among the words words of the command: a
-    line with two readings that are both words (`grep: 'big.html': ...` with operands big.html and `'big.html'`) is
-    not known to name either, so it names none."""
-    return {p for p in ps if any((said(ln) & words) == {p} for ln in lines)}
+    """The paths of ps that a line of lines names (said) as its only reading that a word of words, the words of the
+    command, may name (_may_name: an expansion in a word can stand for any text): a line with two readings that are
+    both words (`grep: 'big.html': ...` with operands big.html and `'big.html'`, or `${x:-"'big.html'"}`, which Bash
+    makes `'big.html'`) is not known to name either, so it names none."""
+    return {p for p in ps if any({r for r in said(ln) if any(_may_name(w, r) for w in words)} == {p} for ln in lines)}
 
 
 def searched_bare(words, head, before=()):
@@ -173,6 +177,10 @@ def stopped(own, ops, pats):
 def _may_name(word, path, under=False):
     """Whether the word word of a command (its quotes taken off) can name the path path that an error line shows, or
     with under a file under it: each shell expansion in it (EXPANDS: `$PWD`, `${x}`, a glob, a brace, `~`) can stand
-    for any text, as the shell, not the word, gives the path."""
-    rx = "[^\n]*".join(re.escape(s) for s in plan.EXPANDS.split(word.rstrip("/") if under else word))
+    for any text, as the shell, not the word, gives the path. A word with a `}`, `)` or backquote outside them holds
+    an expansion that EXPANDS did not read whole (a nested one: `${x:-${y:-a}}`), so it can stand for any text too."""
+    parts = plan.EXPANDS.split(word.rstrip("/") if under else word)
+    if len(parts) > 1 and any(c in s for s in parts for c in "})`"):
+        return True
+    rx = "[^\n]*".join(re.escape(s) for s in parts)
     return re.fullmatch(rx + ("(?:/[^\n]*)?" if under else ""), path) is not None

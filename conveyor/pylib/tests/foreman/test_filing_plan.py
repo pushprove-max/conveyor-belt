@@ -211,7 +211,12 @@ class MockupLeft(unittest.TestCase):
                          ("grep -F needle gone.html lost.html", ("Exit code 2\ngrep: gone.html: No such file or directory\n"
                                                                  "grep: lost.html: No such file or directory")),
                          ("cat -n gone.html lost.html", ("Exit code 1\ncat: gone.html: No such file or directory\n"
-                                                         "cat: lost.html: No such file or directory"))):
+                                                         "cat: lost.html: No such file or directory")),
+                         # Bug this would catch: head's whole phrase `cannot open 'gone.html' for reading` was also
+                         # read as a bare file name that the glob `*` may name, so the line named no file and
+                         # gone.html counted as read.
+                         ("head -n 1 gone.html *",
+                          "Exit code 1\nhead: cannot open 'gone.html' for reading: No such file or directory")):
             self.transcript(("Bash", {"command": cmd}, (True, out)))
             self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
         self.transcript(("Bash", {"command": "cat big.html gone.html"},
@@ -331,6 +336,14 @@ class MockupLeft(unittest.TestCase):
                          # Bug this would catch: a line about the operand `'big.html'` (its quotes part of its name,
                          # which grep writes bare) was also read as naming big.html.
                          ("grep -F needle big.html \"'big.html'\"",
+                          "Exit code 2\ngrep: 'big.html': No such file or directory"),
+                         # Bug this would catch: an operand that Bash expands to `'big.html'` was not counted as a
+                         # word that can be that name, so the line was read as naming big.html.
+                         ("grep -F needle big.html ${missing:-\"'big.html'\"}",
+                          "Exit code 2\ngrep: 'big.html': No such file or directory"),
+                         # Bug this would catch: a nested expansion left its outer `}` as literal text, so the operand
+                         # did not count as one that can be `'big.html'`, and the line was read as naming big.html.
+                         ("grep -F needle big.html ${missing:-${also_missing:-\"'big.html'\"}}",
                           "Exit code 2\ngrep: 'big.html': No such file or directory"),
                          # Bug this would catch: any assignment before a grep passed as one that keeps its errors in
                          # English, so a translated error on another file read as a stop before big.html.
