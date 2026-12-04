@@ -3,10 +3,12 @@
 # ONE row per hook invocation: which hook fired, on what event and tool,
 # and whether it allowed, advised, asked or blocked. Nothing recorded which hooks fire
 # or how often they block, so a hook that never fires and a hook that blocks
-# every call looked the same. Read it with .claude/scripts/hook-fire-log-summary.sh.
+# every call looked the same. Read it with jq; this prints the rows of one hook in a time range:
+#   jq -c 'select(.hook=="<hook file name>" and .timestamp>="<from>" and .timestamp<="<to>") | {timestamp, decision, ms_body}' "$HOME/.claude/hook-fire-log/conveyor.<YYYY-MM-DD>.jsonl"
+# A hook run killed at its time limit can write no row (a SIGKILL runs no EXIT trap), so a missing row does not mean the hook did not run.
 #
 # Usage, at the top level of a hook, right after its one read of stdin and
-# before its first decision (hook-fire-log-coverage.guard.test.sh checks this):
+# before its first decision:
 #   . "${BASH_SOURCE[0]%/*}/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT" [fallback-event]
 # The fallback event names a hook run with no payload event (a CLI mode, Codex
 # notify). This file never reads stdin itself.
@@ -44,8 +46,8 @@
 #   use, call   use on a PreToolUse row whose payload carries a tool_use_id;
 #               call (cksum CRC and length of the tool name and the whole
 #               tool_input, never the bytes) on a block row and on the
-#               session's next call. The
-#               summary script compares the two.
+#               session's next call. A reader of the
+#               log compares the two.
 #   worktree, summary   on a BLOCK row only: the cwd basename and, in at most
 #               80 characters, the command's program names, installed ones
 #               only (nothing else; _hook_fire_log_summary) or a file tool's
