@@ -5,7 +5,7 @@
 // groups, and the three groups of follow-up cards and cards with no GitHub issue under Queue. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, clone, board, bcard, column, inCol, act, dragTo, OPEN, P, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, clone, board, bcard, column, inCol, act, dragTo, OPEN, P, cases, loopP, record, produced, issuesP, panel } from './dashboard-view.helpers.mjs';
 import { v2, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -36,9 +36,9 @@ function snap() {
   b.cards = [fu('c9-x', '[P1] x.sh:1 The `a b` check.'), fu('c9-z', '[P3] z.sh:3 Held one.', { held: true }), fu('c9-t', 'A test fix', { cardKind: 'test', kind: 'Test fix' })];
   return d;
 }
-// v2's page on Queue, Held & Queued, with the snapshot d.
-function page(d = snap()) {
-  const w = v2({ query: '?tab=overview&view=board' });
+// v2's page on Queue, its view (Held & Queued unless named), with the snapshot d.
+function page(d = snap(), view = 'board') {
+  const w = v2({ query: `?tab=overview&view=${view}` });
   deliver(w, d);
   return w;
 }
@@ -202,4 +202,143 @@ test('v2 Held & Queued: a Held group of 9 starts closed, and an empty Queue says
   see.click();
   assert.deepEqual(scrolled, [column(w, 'held')], 'see Held scrolls to the Held column');
   assert.equal(w.document.activeElement, column(w, 'held').querySelector('.board-head'), 'see Held focuses the Held column\'s head');
+});
+
+// Bugs it catches: Resume from a stopped loop that offers Undo (it would stop the loop again, and Stop now cannot be
+// undone; Resume from a pause keeps its Undo), a loop paused while a check run goes that does not name the run, and
+// Stop now counting the cards the engine's stop leaves running (stays).
+test('v2 loop bar: Resume from stopped has no Undo, Paused for <check run>, and Stop now leaves out the cards that stay', async () => {
+  const d = snap(), b = d.panels.board.data, card = (issue, more = {}) => ({ repo: 'sample', card: `c9-${issue}`, issue, title: `Issue ${issue}`, step: 'build', ...more });
+  Object.assign(b, { state: 'stopped', control: { ...b.control, mode: 'stop' }, review: [], building: [card(5), card(9, { step: 'push', stays: true }), card(12, { step: 'landing', stays: true })] });
+  const w = page(d);
+  assert.equal(act(loopP(w), 'stop').textContent, 'Stop now and requeue 1 card', 'only #5 goes back: #9 and #12 stay');
+  w.reply = record({ mode: 'run' });
+  act(loopP(w), 'resume').click();
+  await settle();
+  assert.deepEqual(posted(w), [{ action: 'resume', args: [], repo: 'sample' }]);
+  assert.equal(act(loopP(w), 'undo'), null, 'no Undo after Resume from stopped');
+  const p = snap(), run = { repo: 'sample', name: 'nightly', sha: '0123456789ab', started: '2026-11-09T11:00:00Z', ended: null, result: null, lanes: [], counts: {}, done: 0, all: 4, leftSec: null };
+  Object.assign(p.panels.board.data, { state: 'paused', control: { ...p.panels.board.data.control, mode: 'pause' }, checkRuns: [run] });
+  const v = page(p);
+  assert.equal(loopP(v).querySelector('.board-state .chip').textContent, 'Paused for nightly');
+  v.reply = record({ mode: 'run' });
+  act(loopP(v), 'resume').click();
+  await settle();
+  assert.ok(act(loopP(v), 'undo'), 'Resume from a pause keeps its Undo');
+});
+
+// Bugs it catches: the forecast's dollars that price the cards with no GitHub issue too (or say nothing of them), a
+// guard warning that does not name the exact issue it pauses before, and 6 such cards drawn as 6 rows in Builds next.
+test('v2 Queue Forecast: prices the issues alone, names the issue the guard pauses before, and folds 6 cards with no issue', () => {
+  const d = snap(), r = d.panels.rules.data, q = (issue, title) => ({ repo: 'sample', card: null, issue, title, url: `${P}/${issue}`, priority: 'P2', followup: false, retried: false, areas: [] });
+  const cards = [1, 2, 3, 4, 5, 6].map((k) => fu(`c9-n${k}`, `Card ${k}`, { cardKind: 'test', kind: 'Test fix' }));
+  Object.assign(r, { queue: [q(20, 'Next up'), q(22, 'Last')], waits: [], cards, control: { ...r.control, order: [] },
+    forecast: { cards: 2, usd: 1.9, perCard: { usd: 0.95, pct: null }, guard: 90, reading: 89, pausesAt: 22 } });
+  const w = page(d, 'forecast');
+  assert.equal(produced(w).querySelector('[data-figure="usd"]').textContent, 'Forecast for the queue: about $1.90 for 2 issues. Not priced: 6 cards with no GitHub issue.');
+  assert.equal(produced(w).querySelector('.rules-warn').textContent, 'Conveyor will pause when the weekly limit reaches 90%, before it picks #22 Last.');
+  const rows = Array.from(produced(w).querySelectorAll('.rules-flow > li'), (x) => (x.classList.contains('rules-cards') ? x.querySelector('.rules-group-toggle').textContent : x.dataset.issue));
+  assert.deepEqual(rows, ['▸Cards with no GitHub issue6', '20', '22'], 'the 6 cards are one row before #20 and #22');
+});
+
+// Bugs it catches: bulk Hold offered for an issue you already hold, Queue for one you do not hold or for a split
+// umbrella (a release would build nothing), and Order first for an issue on the belt.
+test('v2 All Open Issues: Hold needs !mine, Queue needs mine and not split, Order first needs a state other than building', async () => {
+  const d = snap(), r = d.panels.rules.data, o = (issue, reasons, more = {}) => ({ repo: 'sample', issue, title: `Issue ${issue}`, url: `${P}/${issue}`, labels: [], reasons, ...more });
+  Object.assign(r, { onBelt: [63], control: { ...r.control, held: [76, 50], order: [] } });
+  r.open = { ...r.open, held: [o(76, [{ kind: 'you' }]), o(50, [{ kind: 'you' }], { umbrella: [90] })],
+    issues: [20, 21, 50, 63, 76].map((issue) => ({ repo: 'sample', issue, title: `Issue ${issue}`, priority: 'P2', labels: [], created: '2026-11-01T00:00:00Z' })) };
+  const w = page(d, 'issues');
+  const all = act(issuesP(w), 'pick-all');
+  all.checked = true; all.dispatchEvent(new w.Event('change'));
+  assert.deepEqual(['hold', 'release', 'order'].map((a) => act(issuesP(w), `bulk-${a}`).textContent), ['Hold 3', 'Queue 1', 'Order first 4'],
+    'Hold: #20, #21, #63; Queue: #76 alone (#50 is a split umbrella); Order first: all but #63 on the belt');
+  // Which issues each action goes to, not only how many: Queue with #50 in place of #76 would still say Queue 1.
+  const sent = [];
+  for (const a of ['hold', 'release', 'order']) {
+    const box = act(issuesP(w), 'pick-all');
+    box.checked = true; box.dispatchEvent(new w.Event('change'));
+    act(issuesP(w), `bulk-${a}`).click(); await settle(); sent.push(posted(w)[0]);
+  }
+  assert.deepEqual(sent.map((p) => [p.action, p.args]), [['hold', ['20', '21', '63']], ['release', ['76']], ['order', ['--was', '[]', '20', '21', '50', '76']]]);
+});
+
+// Bugs it catches: an umbrella's slice or part being built with no step (`#90 building`), and a part being built,
+// blocked or landed with no way to see its card: each opens its drawer (Card, Blocked, Landed), as the mockup draws them,
+// with its facts: the building card's start and seats, the blocked card's failed step and command output, the landed
+// card's overall time, and a part split again said as Split, not built, never Already fixed. And Retry sent to the
+// project shown when it is confirmed, not the one the drawer was opened for (Back to another project in between).
+test('v2 Umbrellas: a part being built says its step, and Show its card opens the building, blocked and landed drawers', async () => {
+  const d = snap(), b = d.panels.board.data;
+  const six = { at: 3, steps: ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'].map((name, i) => ({ name, state: i < 3 ? 'done' : i === 3 ? 'failed' : 'todo' })) };
+  Object.assign(b, { building: [{ repo: 'sample', card: 'c9-90', issue: 90, title: 'First `slice`', step: 'tests', stepAt: '2026-11-09T11:50:00Z', pickedAt: '2026-11-09T11:20:00Z', usd: 0.5,
+    seats: { run: { builder: { model: 'claude-opus-5-5', effort: 'high', by: 'judge' }, reviewer: null, judge: null } } }],
+  review: [], blocked: [{ repo: 'sample', card: 'c2-13', issue: 13, title: 'Broken build', reason: 'tests failed in `x.sh`', since: '2026-11-09T11:00:00Z', track: six, tail: 'not ok 1 - x.sh\nexit 1' }],
+  landed: [{ repo: 'sample', card: 'c5-7', issue: 7, title: 'Landed one', step: 'landed', time: '2026-11-09T11:00:00Z', start: '2026-11-09T10:30:00Z', tookSec: 1800, usd: 2.5, reviews: 2 },
+    { repo: 'sample', card: 'c5-8', issue: 8, title: 'Split again', step: 'closed', time: '2026-11-09T11:10:00Z', usd: 0.2, reviews: 0, split: { result: 'split', filed: [81, 82] } }] });
+  // The same Board for a second project, which the address can show (?repo=widgetshop).
+  Object.assign(b, { repos: ['sample', 'widgetshop'], others: { widgetshop: { ...clone(b), repo: 'widgetshop' } } });
+  d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  // #90 (being built) and #13 (blocked) are open; #7 landed and #8 was split again, so their issues are closed.
+  b.open.umbrellas = [{ issue: 60, title: 'Big work', url: `${P}/60`, parts: ['#90', '#13', '#7', '#8'], closed: ['#7', '#8'], all: 4, done: 2 }];
+  b.open.issues = b.open.issues.concat([{ issue: 90, title: 'First slice', labels: [] }, { issue: 13, title: 'Broken build', labels: [] }]);
+  const w = page(d, 'umbrellas');
+  assert.equal(bcard(w, 50).querySelector('.board-slice[data-slice="90"]').textContent, '#90 building: testing', 'the split umbrella #50');
+  const part = (n) => board(w).querySelector(`.board-parent[data-issue="60"] .board-part[data-part="#${n}"]`);
+  assert.equal(part(90).querySelector('.chip').textContent, 'building: testing', 'the parent #60');
+  const drawer = () => w.document.querySelector('#overlay-bg .board-drawer:not([hidden])');
+  const show = (n) => { act(part(n), 'part-drawer').click(); return drawer(); };
+  const facts = (el) => Array.from(el.querySelectorAll('dt'), (t) => `${t.textContent}: ${t.nextElementSibling.textContent}`);
+  let el = show(90);
+  assert.deepEqual([el.dataset.state, el.querySelector('h2').textContent, el.querySelector('.board-drawer-title code')?.textContent], ['building', 'Card #90 — sample', 'slice'], 'the title\'s code span shows as code');
+  assert.deepEqual(facts(el).map((f) => f.split(': ')[0]), ['Step', 'Started', 'At this step since', 'Cost'], 'the start (pickedAt) is among the facts');
+  assert.deepEqual(facts(el).filter((f) => /^(Step|Cost)/.test(f)), ['Step: testing', 'Cost: $0.50']);
+  assert.deepEqual(Array.from(el.querySelectorAll('.board-seat'), (r) => [r.dataset.seat, r.querySelector('.board-seat-by').textContent]),
+    [['builder', "Judge's pick"], ['reviewer', "project's"], ['judge', "project's"]], 'the seats the card runs on');
+  act(el, 'drawer-belt').click();
+  assert.equal(w.document.getElementById('overlay-bg').hidden, true, 'Open on Live Floor closes the drawer');
+  assert.equal(query(w).get('view'), 'active', `and opens On the Belt: ${w.location.href}`);
+  const back = new Promise((ok) => w.addEventListener('popstate', ok, { once: true }));
+  w.history.back();
+  await back;
+  assert.equal(query(w).get('view'), 'umbrellas', `Back shows Umbrellas again: ${w.location.href}`);
+  el = show(13);
+  assert.deepEqual([el.querySelector('h2').textContent, el.querySelector('.why-text code')?.textContent, el.querySelector('.board-drawer-row .issue').textContent],
+    ['Blocked #13 — sample', 'x.sh', '#13 · Test'], 'the reason\'s code span shows as code, and the row names the failed step');
+  assert.match(el.querySelector('.term-box').textContent, /Command output.*not ok 1 - x\.sh/s, 'the command output shows');
+  act(el, 'drawer-retry').click();
+  await settle();
+  assert.deepEqual(posted(w), [], 'the first click of Retry sends nothing');
+  // The page shows widgetshop before the second click: the retry still goes to sample, the drawer's project.
+  w.document.querySelector('#steer [data-project="widgetshop"]').click();
+  assert.equal(query(w).get('repo'), 'widgetshop', `the page shows widgetshop: ${w.location.href}`);
+  act(el, 'drawer-retry').click();
+  await settle();
+  assert.deepEqual(posted(w), [{ action: 'retry', args: ['13'], repo: 'sample' }]);
+  w.document.querySelector('#steer [data-project="sample"]').click();
+  el = show(7);
+  assert.deepEqual([el.querySelector('h2').textContent, el.querySelector('.board-drawer-row .chip').textContent, ...facts(el).filter((f) => /^(Reviews|Cost)/.test(f))],
+    ['Landed #7 — sample', 'Landed', 'Reviews: 2', 'Cost: $2.50']);
+  assert.deepEqual(facts(el).map((f) => f.split(': ')[0]), ['Started', 'Landed', 'Reviews', 'Cost'], 'the start is among the facts');
+  assert.match(facts(el)[1], /^Landed: \S.* \(30\s?m\w* overall\)$/, 'the overall time (tookSec 1800) beside the landing time');
+  // Bug it catches too: each closed drawer kept in the page, one more at each Show its card.
+  assert.equal(w.document.querySelectorAll('#overlay-bg > .board-drawer').length, 1, 'the closed drawers of #90 and #13 are gone');
+  key(w, 'Escape', el);
+  assert.equal(w.document.activeElement, act(part(7), 'part-drawer'), 'Esc gives the focus back to Show its card');
+  el = show(8);
+  assert.equal(el.querySelector('.board-drawer-row .chip').textContent, 'Split, not built', 'a part split again is not Already fixed');
+});
+
+// Bug it catches: the edited held issue's change drawn as two plain lists, not the mockup's side-by-side diff of
+// At your yes and Now (edited by @login), with the changed line marked; and a line's text in backticks shown with its
+// backticks, not as a code span.
+test('v2 Held & Queued: Show the change of an edited held issue is the side-by-side diff, At your yes beside Now (edited by @login)', () => {
+  const d = snap();
+  Object.assign(d.panels.board.data.open.held.find((x) => x.issue === 78), { changed: { by: 'someone', before: 'One.\nRun `make test`.', now: 'One.\nRun `make check`.' } });
+  const w = page(d);
+  act(bcard(w, 78), 'show-change').click();
+  const diff = bcard(w, 78).querySelector('.rules-change .diff-split');
+  assert.deepEqual(Array.from(diff.querySelectorAll('.diff-pane-title'), (x) => x.textContent), ['At your yes', 'Now (edited by @someone)']);
+  assert.deepEqual(Array.from(diff.querySelectorAll('.d-del, .d-add'), (x) => `${x.dataset.side} ${x.querySelector('.d-txt').textContent} [${x.querySelector('.d-txt code')?.textContent}]`),
+    ['left Run make test. [make test]', 'right Run make check. [make check]']);
 });

@@ -217,7 +217,13 @@ the note under **Pause all projects** say what the button does, at each width.
     "beyond the cap" and why. These two show with every project shown too. Above the
     columns, each open parent issue is one row: its title, its parts done of all with a bar, and each part being built
     with its step. Open the row to see each part as landed, building, waiting or blocked. A part in Held or Queue has
-    **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)).
+    **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)). In the Control Tower
+    (`v2.html`), a part that is building, blocked or landed has **Show its card** too. It opens the card in a drawer
+    at the right: **Card #N** with its step, start time, cost and seats and **Open on Live Floor**; **Blocked #N**
+    with the step that failed, its failure, the command output, **Open Needs you** and **Retry #N** (click it two
+    times; it retries the card in the project that the drawer names); or **Landed #N** with its start time, landing
+    time, overall time, reviews and cost and **Open Landed Today**. A part that was split again shows **Split, not
+    built**. Press Esc or **Close** to close the drawer.
   - Review lines: in **On the belt** and **Landed today**, each finished review of a card has one line, for example
     "Review 1: changes asked, 2 P1". Open the line to see the findings of that review, each in its own block. The top
     of the block shows the priority, the ID (such as E1) when a review named the finding, the judge's kind, the
@@ -1493,7 +1499,9 @@ your yes: read it again to build it** ([Held again after an edit](configuration.
 A card that Conveyor held again after an edit shows the warning chip **Changed by @login after your yes: read it again
 to build it** in the Held column and a **Show the change** button. The button shows the text at your release (**At
 your yes**) beside the text now (**Now**), each one row for each line, with **Copy the text**. On a phone, **At your
-yes** is above **Now**. Click it again (**Hide the change**) to close them. Read the new text, then
+yes** is above **Now**. In the Control Tower (`v2.html`), the two texts show side by side as a diff: each line is
+beside its line, a changed line is marked, and the right side is **Now (edited by @login)**. Click it again (**Hide
+the change**) to close them. Read the new text, then
 use **Queue** to release the issue again.
 
 **All open issues** on the Overview tab has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
@@ -1508,7 +1516,8 @@ starts at **Ascending**.
 
 An issue that [Split large issues](configuration.md#split-large-issues) split is the umbrella of its slices. It stays
 in Held until each slice lands, and then Conveyor closes it. Its card says "Split into #a, #b; closes when they land"
-and lists each slice with its state: landed, building, blocked, waiting or held. The umbrella has no **Queue**, and
+and lists each slice with its state: landed, building with its step (for example "building: testing"), blocked,
+waiting or held. The umbrella has no **Queue**, and
 a drag to Queue does not release it: queue its slices, which keep their own **Queue**. An issue that waits on an umbrella says so, as "Waiting on #12 (its slices
 #20, #21)". When the slices are cards with no GitHub issue, the umbrella shows "Held as the umbrella of a split: waits
 for <card ids>" in place of **Held by you**, and has no **Queue**. The card ids are the slices that the umbrella

@@ -139,11 +139,12 @@
     pane.append(paneHead(title, text, copy), body);
     return pane;
   }
-  // One side of an aligned row: its line number and text, or an empty row (d-gap) where that side has no line.
+  // One side of an aligned row: its line number and text, or an empty row (d-gap) where that side has no line. The
+  // text is drawn as the shared text parts draw it (DASH_APP.text.fill): text in backticks is a code span.
   function sideRow(line, cls, side) {
     const row = h('div', line ? `d-row ${cls}` : 'd-row d-gap');
     row.dataset.side = side;
-    row.append(h('span', 'd-n', line ? String(line.n) : ''), h('span', 'd-txt', line ? line.text : ''));
+    row.append(h('span', 'd-n', line ? String(line.n) : ''), line ? T().fill(h('span', 'd-txt'), line.text, null, new Set(), 'd-txt') : h('span', 'd-txt', ''));
     return row;
   }
   const LEFT = { same: 'd-ctx', del: 'd-del', change: 'd-del', add: 'd-del' }, RIGHT = { same: 'd-ctx', add: 'd-add', change: 'd-add', del: 'd-add' };

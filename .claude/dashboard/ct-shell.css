@@ -245,10 +245,13 @@ html.b3-filling .action-dock { display: none; }
 .cmdk-item.cmdk-active { background: var(--info-bg); border-color: var(--info); color: var(--text); }
 .cmdk-none { margin: 0; padding: 14px; text-align: center; }
 .keys-head { margin: 0; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
-.keys-list { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: 12.2px; }
-.keys-list dt { color: var(--muted); font-weight: 600; }
-.keys-list dd { margin: 0; }
+.keys-list, .board-drawer-facts { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: 12.2px; }
+.keys-list dt, .board-drawer-facts dt { color: var(--muted); font-weight: 600; }
+.keys-list dd, .board-drawer-facts dd { margin: 0; }
 .keys-note { margin: 0; font-size: 12px; }
+/* The drawer of an umbrella's part (parts/board-drawers.js): its chips in a row, then the card's title. */
+.board-drawer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.board-drawer-title { margin: 0; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
 .toast-stack { position: fixed; right: 16px; bottom: 16px; z-index: 90; display: flex; flex-direction: column; gap: 8px; max-width: 440px; }
 .toast { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 13px; border-radius: var(--radius-sm);
   background: var(--surface-2); color: var(--text); border: 1px solid var(--border); box-shadow: var(--shadow); font-size: 12.5px; }

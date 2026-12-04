@@ -114,7 +114,7 @@
 #           slot beyond the cap, else null; a building card also files and tests, a running test run's progress as its
 #           track has it), waiting
 #           and blocked (Needs you; a blocked card with its track and reviews), landed (today: the newest the snapshot
-#           keeps; today is {landed, usd}, every card of the day counted and its usd added up, null when one has none), each card with doneWhen (its last Done-when check, {items, met,
+#           keeps, each with its start and tookSec as landed's; today is {landed, usd}, every card of the day counted and its usd added up, null when one has none), each card with doneWhen (its last Done-when check, {items, met,
 #           failed}, or null), split (what the rule Split large issues made of its issue, {result, slices, filed}, or
 #           null), seats (the seats the rule Pick settings gave it, the pick's asked with its mode and run, the seats the card runs on that the rule set, or null) and stalls (how many times a step of it made no progress and was ended; 0 for none), and open (every open issue, as the snapshot's open: count,
 #           split {queued, you, labelOrRule, belt}, held, each with its reasons, and issues, every open issue with its
@@ -213,6 +213,9 @@ PANELS_JQ='
   # testSkip): true, false, or null when the snapshot does not say (from an older engine).
   def skips($r): . + {testSkip: ($r.snap.testSkip | if type == "boolean" then . else null end)};
   def few($r): map(tag($r) | {repo, card, issue, title, url} + .);
+  # From the first pick-up of the work of the card to its landing: totalSec of the snapshot, else the time in its card id.
+  def took: (.totalSec | numbers) // (try ((.card | capture("^c(?<d>[0-9]{8}T[0-9]{6})-").d | strptime("%Y%m%dT%H%M%S") | mktime) as $s
+    | ((.time | fromdate) - $s) | select(. >= 0)) catch null) // null;
   # A card the live feed says its host gave back (retried) has no Foreman note: the retry ended it before the next snapshot comes.
   def given($r): .card | IN($r.retried | arrays | .[] | objects | .card);
   # The weekly limit at its reset, at the pace of the last 24 hours (the limit is the machine one, so every record
@@ -330,7 +333,7 @@ PANELS_JQ='
        # Its track and reviews too: the card leads with why it failed (the tests that failed, the NO-GO reviews), as in Needs you, and the note of the Foreman on it (foreman: {note, ask, since}, conveyor.sh snapshot), none on a card given back (given).
        blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, reason, tail, since,
          foreman: (if given($r) then null else .foreman // null end), track: (.track // null), reviews: (.reviews // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
-       landed: [$s.landed[] | {card, issue, name: (.name // null), title, step, time, usd, estimate: (.estimate == true), reviews, batch: (.batch // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
+       landed: [$s.landed[] | {card, issue, name: (.name // null), title, step, time, start: (.start // null), tookSec: took, usd, estimate: (.estimate == true), reviews, batch: (.batch // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
        today: {landed: $s.landedCount, usd: $s.landedUsd, estimate: (($s.landedEstimate // 0) > 0)}, cards: ($s.queue.cards // null), laneBusy: ($s.queue.laneBusy | arrays // []),
        awaitingDeploy: ($s.awaitingDeploy | if . == null then null else few($r) end),
        unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), since}) | few($r) end), fullTest: ($s.fullTest // null),
@@ -355,9 +358,6 @@ PANELS_JQ='
        splitting: [$s.belt[] | select(.landed != true and sliced) | .issue],
        blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, since}] | few($r), forecast: ($s.forecast // null),
        prices: ($s.prices | if type == "object" then . + {missing: [$s.needsYou.prices.models | arrays | .[] | strings]} else null end), standing: ($s.standing // null), pushCheck: ($s.pushCheck | if type == "boolean" then . else null end), lintCommands: ($s.lintCommands | if type == "array" then . else null end), serena: ($s.serena | if type == "object" then . else null end), open: openOf($r), readAt: ($r.readAt // null)};
-  # From the first pick-up of the work of the card to its landing: totalSec of the snapshot, else the time in its card id.
-  def took: (.totalSec | numbers) // (try ((.card | capture("^c(?<d>[0-9]{8}T[0-9]{6})-").d | strptime("%Y%m%dT%H%M%S") | mktime) as $s
-    | ((.time | fromdate) - $s) | select(. >= 0)) catch null) // null;
   $conv.records as $R | $conv.error as $cerr
   | ($R // [] | map(. as $r | .snap.belt[] | tag($r) | skips($r))) as $belt
   | ($R // [] | map(. as $r | .snap.landed[] | tag($r) | skips($r) | . + {tookSec: took}) | sort_by(.time) | reverse) as $landed

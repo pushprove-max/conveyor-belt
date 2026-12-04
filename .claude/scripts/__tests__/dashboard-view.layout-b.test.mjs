@@ -259,7 +259,8 @@ test('Held and queued issues: at 720 px or less, Show the change stacks the text
   const phone = sheets.flatMap((s) => Array.from(s.matchAll(/^@media \(max-width: 720px\) \{(?: (.*) \}$|\n([\s\S]*?)^\})/gm), (m) => m[1] ?? m[2])).join('\n');
   for (const text of [...sheets, phone]) w.document.head.append(Object.assign(w.document.createElement('style'), { textContent: text }));
   column(w, 'held').querySelector('.bcard[data-issue="76"] [data-act="show-change"]').click();
-  const box = column(w, 'held').querySelector('.bcard[data-issue="76"] .rules-change');
+  // On v2.html the change is the side-by-side diff (.diff-split, as the mockup draws it): its own grid stacks the sides.
+  const box = column(w, 'held').querySelector('.bcard[data-issue="76"] .rules-change .diff-split');
   assert.ok(box, 'Show the change of held #76 is open');
   assert.equal(w.getComputedStyle(box).gridTemplateColumns, 'minmax(0px, 1fr)', 'one column at 700 px: At your yes over Now');
 });

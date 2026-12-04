@@ -754,7 +754,7 @@
   const shared = { STEP, KINDS, S, DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, lanes, kinds,
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
     draw, LONG };
-  ['board-rows', 'board-filters', 'board-push', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
+  ['board-rows', 'board-filters', 'board-drawers', 'board-push', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { pushTest, agedMark, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built,
     rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinCount, pickState, nowSaid } = shared;

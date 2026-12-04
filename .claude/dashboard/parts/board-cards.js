@@ -506,8 +506,9 @@
     el.append(h('p', 'board-from board-umbrella', `Split into ${um.map((x) => `#${x}`).join(', ')}; closes when they land`));
     const ul = h('ul', 'board-slices'), raw = unshaped();
     um.forEach((n) => {
-      const st = sliceState(n, raw), li = h('li', 'board-slice', `#${n} ${st}`);
-      li.dataset.slice = String(n); li.dataset.state = st;
+      // A slice being built names its step, as the umbrella's part does (parts/board-push.js parents()).
+      const st = sliceState(n, raw), li = h('li', 'board-slice', `#${n} ${st.state === 'building' ? `building: ${st.step}` : st.state}`);
+      li.dataset.slice = String(n); li.dataset.state = st.state;
       ul.append(li);
     });
     el.append(ul);
@@ -549,11 +550,16 @@
     acts.append(b);
     el.append(acts);
     if (!open) return;
-    // Each side one row a line, with Copy for its raw text (textRows): no raw text block.
-    const side = (label, text) => { const p = h('div', 'rules-change-side'); p.append(h('p', 'reason', label), S.ctx.textRows(text, 'seen', 'Copy the text')); return p; };
+    const before = typeof c.before === 'string' ? c.before : 'Not kept: the text at your yes was not saved', now = typeof c.now === 'string' ? c.now : '';
     const box = h('div', 'rules-change');
-    box.append(side('At your yes', typeof c.before === 'string' ? c.before : 'Not kept: the text at your yes was not saved'),
-      side('Now', typeof c.now === 'string' ? c.now : ''));
+    // v2.html (html.ct: its ct-shell.css draws .diff-split) draws the mockup's side-by-side diff (sideDiff,
+    // parts/app-format.js): each line beside its line, a changed line marked, and who edited it on the side Now.
+    if (document.documentElement.classList.contains('ct')) box.append(S.ctx.text.sideDiff('At your yes', before, `Now (edited by @${c.by})`, now));
+    else {
+      // Each side one row a line, with Copy for its raw text (textRows): no raw text block.
+      const side = (label, text) => { const p = h('div', 'rules-change-side'); p.append(h('p', 'reason', label), S.ctx.textRows(text, 'seen', 'Copy the text')); return p; };
+      box.append(side('At your yes', before), side('Now', now));
+    }
     el.append(box);
   }
   // What a card has under its own lines (card): its seats. A main-red fix card has no issue to keep settings by. A
@@ -782,6 +788,6 @@
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, unshaped,
       draw, guarded, sorted } = shared);
-    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid, startOn, laneWait };
+    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid, startOn, laneWait, seatsNote };
   });
 })();

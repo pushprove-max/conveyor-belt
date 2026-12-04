@@ -974,6 +974,8 @@ answer "$(jq -c --argjson b "$B" '.landed |= (map(. + {batch: $b}) + [.[0] + {ca
 run
 q '.panels.board.data.landed | map([.issue, .batch]) == [[7, '"$B"'], [8, '"$B"']]' "the Board's Landed today carries each card's batch, the cards it landed with"
 q '.panels.board.data.others.widgetshop.landed | map(.batch) == [null]' "a card that landed alone has no batch on the Board"
+# Bug: an umbrella part's Landed drawer had no start or overall time: the Board dropped the snapshot's start, totalSec.
+q '.panels.board.data.landed | map([.issue, .start, .tookSec]) == [[7, "'"$TODAY_ISO"'T07:00:00Z", 2400], [8, "'"$TODAY_ISO"'T07:00:00Z", 2400]]' "the Board's landed card carries its start and its overall time (tookSec)"
 ) & PIECES+=($!)
 ( setup machine-4; cards_fixture
 # A card waiting on a same-file card is in Building with the card it waits on and where that card is, never in Review.

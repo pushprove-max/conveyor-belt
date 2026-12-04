@@ -6,7 +6,7 @@
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
   let STEP, S, num, waitsOn, issues, notPushed, waitsOnly, PART, elOf, send, button, arm, filtering,
-    clearFilters, unshaped, SHARED;
+    clearFilters, unshaped, drawerButton, SHARED;
   // ---- what landed and is not pushed, and the full test suite (the part's unpushed and fullTest) ----
   // Actions, not rules: Push landed (the full test suite on main, then, green, the push of the commit it tested), Push
   // now (the push alone, below) and Run full test suite (the suite on main by itself, pushing nothing), with the run under way and the last
@@ -340,8 +340,9 @@
   // The parts of each open parent (an issue with GitHub sub-issues: open.umbrellas) as one row: the parent's title,
   // its parts done of all with a bar, and its parts being built with their step. The row opens to every part with its
   // state (landed: closed, landed today, or landed and not pushed; building, with its step; blocked; waiting: any other) and, for
-  // a part whose card is in Held or Queue (a blocked part too, when Held lists it), a link to that card. Any other part
-  // has no link: its card is only in On the belt, Needs you or Landed today, which this panel does not draw.
+  // a part whose card is in Held or Queue (a blocked part too, when Held lists it), a link to that card. A part whose
+  // card is only in On the belt, Needs you or Landed today, which this panel does not draw, has Show its card on a page
+  // with drawers (v2.html: parts/board-drawers.js); else no link.
   // raw: every column's cards (unshaped); a part's card is looked up there, in the column it is in, closed or not.
   // A part's card on the belt (Building or Review), with the step it is at; null when neither column lists it.
   function beltState(of) {
@@ -372,13 +373,13 @@
   }
   // The slices of an umbrella (a split issue's, or a parent's parts: its held entry's umbrella), as numbers.
   const slicesOf = (x) => issues(x && x.umbrella).filter((n) => num(n) !== null);
-  // A slice's state on an umbrella's card: landed (closed: no longer an open issue, or its card landed), building,
-  // blocked, held (in Held for a reason other than a wait) or waiting (queued, waiting on another issue, in Queue or in
-  // Held, or waiting for a yes).
+  // A slice's state on an umbrella's card, {state, step}: landed (closed: no longer an open issue, or its card landed),
+  // building (with step: the step its card is at, as a parent's part says it), blocked, held (in Held for a reason other
+  // than a wait) or waiting (queued, waiting on another issue, in Queue or in Held, or waiting for a yes).
   function sliceState(n, raw) {
     const open = S.d.open && Array.isArray(S.d.open.issues) ? S.d.open.issues : null;
     const st = partState(`#${n}`, open && !open.some((x) => x && x.issue === n) ? [`#${n}`] : [], raw);
-    return st.state === 'waiting' && st.col === 'held' && !waitsOnly(st.card) ? 'held' : st.state;
+    return { state: st.state === 'waiting' && st.col === 'held' && !waitsOnly(st.card) ? 'held' : st.state, step: st.step };
   }
   // A link to the part's card on the Board: it brings the card into view and gives it the focus. A card the filter or
   // its column's page hides is shown first: the filter is cleared, then the column shows all its cards.
@@ -436,6 +437,8 @@
         if (title) li.append(h('span', 'board-part-title', title));
         li.append(S.ctx.chip(p.state === 'building' ? `building: ${p.step}` : p.state, { landed: 'ok', building: 'info', blocked: 'bad', waiting: 'quiet' }[p.state]));
         if (p.card && num(p.card.issue) !== null && (p.col === 'held' || p.col === 'queue')) li.append(cardLink(p.card.issue, p.col));
+        // A part being built, blocked or landed opens its card in a drawer (parts/board-drawers.js), on a page with drawers.
+        else { const b = drawerButton(p); if (b) li.append(b); }
         return li;
       }));
       det.append(sum, ul);
@@ -446,7 +449,7 @@
   window.DASH_APP.part('board-push', function (shared) {
     SHARED = shared;  // footNote (parts/board-cards.js, a later part) is read from it when Health draws
     ({ STEP, S, num, waitsOn, issues, notPushed, waitsOnly, PART, elOf, send, button, arm, filtering,
-      clearFilters, unshaped } = shared);
+      clearFilters, unshaped, drawerButton } = shared);
     window.DASH_APP.pushPair = healthPair;
     window.DASH_APP.yieldNote = yieldNote;
     return { pushTest, agedMark, armRedraw, guarded, split, slicesOf, sliceState, parents };
