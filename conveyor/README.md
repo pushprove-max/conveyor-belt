@@ -1236,7 +1236,7 @@ failure gets a verdict:
   line says so; main is no longer red. When they do not all pass (a case fails, or a run gives no result) and newer
   main-red fix cards hold each of its cases, it closes, and its `closed` line names those cards and gives the result
   on main. A newer card on the belt counts for each case it holds. A newer card that landed counts only for a case
-  that passes in each of its runs on main, and only while main is still the commit of those runs. A card whose build
+  that passes its one run on main, and only while main is still the commit of that run. A card whose build
   session makes no change, and that keeps a reviewed change from a rebuild after a landing conflict, does not close this way. Otherwise it is blocked, and the reason gives the result on main.
   A card blocked this way closes later, at a turn of the loop, when newer main-red fix cards on the belt hold each of
   its cases, so it leaves Needs you with no step from you. An

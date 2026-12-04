@@ -44,51 +44,31 @@ repllanded() {
 }
 
 # Issue 1666. Bug it catches: a landed newer card never counted, so cfix was blocked though cnew1 landed holding
-# `a.test: one`, which now passes on main in each of FULL_ALONE runs, and cnew2, on the belt, holds `c.test`, which
-# still fails there. It closes, naming both.
+# `a.test: one`, which now passes its one run on main, and cnew2, on the belt, holds `c.test`, which
+# still fails there. It closes, naming both. #2740: that one passing run decides (bugproof.sh redproof()), so
+# `a.test: one` failing from its second run on (redfailagain()) does not keep cfix blocked; a.test runs once.
 t_mainredreplacedlanded() {
-  repllanded
+  repllanded; redfailagain
   local out r
   out=$(eng 'nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
   r=$(st 'select(.card == "cfix" and .step == "closed") | .reason')
-  [[ $r == "Replaced: newer main-red fix cards hold each of its cases, on the belt or landed for a case that passes on main: cnew1, cnew2. "*'`a.test: one` passes on main'"'"'s code at '*' without the change in each of 3 runs (main is no longer red for it), while `c.test` fails there.'* ]] \
-    && [ -z "$(st 'select(.card == "cfix" and .step == "blocked")')" ] \
-    || fail "nochange on cfix (a.test: one passes on main, held by cnew1 landed; c.test fails, held by cnew2 on the belt) did not close it naming both: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
+  [[ $r == "Replaced: newer main-red fix cards hold each of its cases, on the belt or landed for a case that passes on main: cnew1, cnew2. "*'`a.test: one` passes on main'"'"'s code at '*' without the change (main is no longer red for it), while `c.test` fails there.'* ]] \
+    && [ -z "$(st 'select(.card == "cfix" and .step == "blocked")')" ] && [ "$(cat "$STUB/n" 2>/dev/null)" = 1 ] \
+    || fail "nochange on cfix (a.test: one passes its one run on main, held by cnew1 landed; c.test fails, held by cnew2 on the belt) did not close it naming both after one run (runs of a.test: $(cat "$STUB/n" 2>/dev/null)): $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
 }
 
-# Issue 1666. Bug it catches: one pass counted as proof that a landed card fixed a case, though main is no longer red
-# for a case only when it passes in each of FULL_ALONE runs (bugproof.sh redproof()). `a.test: one` passes in its first
-# two runs and fails in its third; `c.test` fails in the first, which stopped the runs after one. cnew1 landed holding
-# `a.test: one` then counted, and cfix closed. Now `a.test: one` runs alone until its third run, and cfix is blocked.
-t_mainredreplacedflaky() {
-  repllanded
-  local out
-  printf '%s\n' '[ "${CONVEYOR_TEST_FILE:-}" = a.test ] && { n=$(($(cat "$STUB/n" 2>/dev/null || echo 0) + 1)); echo $n > "$STUB/n"; [ $n != 3 ] || { grep -vx one ok.txt > ok.new; mv ok.new ok.txt; }; }' \
-    | cat - "$STUB/mainrun-cmd" > "$STUB/mainrun-cmd.new" && mv "$STUB/mainrun-cmd.new" "$STUB/mainrun-cmd" || fail "the flaky runner could not be made"
-  out=$(eng 'nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
-  # The failure prints the end of the first run's own output (redkeep()): in the loop's Test step this case failed with
-  # no run of a.test and both cases failed (#1768), a cause only that output names, and the case folder is gone after.
-  [ "$(cat "$STUB/n" 2>/dev/null)" = 3 ] && [ -n "$(st 'select(.card == "cfix" and .step == "blocked")')" ] \
-    && [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] \
-    || fail "nochange on cfix (a.test: one, held by cnew1 landed, fails in its third run; c.test fails, held by cnew2 on the belt) closed it, or did not run a.test three times (runs: $(cat "$STUB/n" 2>/dev/null)): $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,) The end of the first run on main: $(tail -n 20 "$ST/kept/cfix/cfix.redrun-without.out" 2>/dev/null)"
-  # Bug it catches: the block reason was written from the first run, so it said main is no longer red for
-  # `a.test: one` though the third run failed it.
-  local r
-  r=$(st 'select(.card == "cfix" and .step == "blocked") | .reason')
-  [[ $r == *'`c.test` fails on main'"'"'s code at '*' without the change, and `a.test: one` passed there in a run but failed or gave no result in a later one (main is still red for it).'* && $r != *"no longer red"* ]] \
-    || fail "nochange on cfix (a.test: one passes two runs and fails the third; c.test fails) gave a block reason that does not say main is still red for a.test: one: $r"
-}
-
-# Bug it catches: a card with a change runs its cases on main once without it, and the block reason said main is no
-# longer red for a case that passed in that one run, though only FULL_ALONE passes show that (bugproof.sh redproof()).
-# Here `c.test` passes and `a.test: one` fails in that run; the reason says one run is fewer than FULL_ALONE (3).
+# #2740: one failing run on main's code keeps main red for a case. Bug it catches: a check that ran a failed case
+# again and took a later pass. Here `c.test` passes and `a.test: one` fails its first run on main and would pass
+# from its second on: a.test runs once, and the card is blocked naming `a.test: one` as failing.
 t_redproofonepass() {
   redsetup c.test
   local got
+  printf '%s\n' '[ "${CONVEYOR_TEST_FILE:-}" = a.test ] && { n=$(($(cat "$STUB/n" 2>/dev/null || echo 0) + 1)); echo $n > "$STUB/n"; [ $n = 1 ] || echo one >> ok.txt; }' \
+    | cat - "$STUB/mainrun-cmd" > "$STUB/mainrun-cmd.new" && mv "$STUB/mainrun-cmd.new" "$STUB/mainrun-cmd" || fail "the counting runner could not be made"
   got=$(redcheck $'one\nc.test')
-  [ "$(head -n 1 <<<"$got")" = "exit 2" ] \
-    && [[ $(tail -n 1 <<<"$got") == '`c.test` passes on main'"'"'s code at '*' without the change in 1 run(s), fewer than the 3 that show main is no longer red for it, while `a.test: one` fails there.' ]] \
-    || fail "bugproof on cfix with a change (c.test passes and a.test: one fails in the one run on main without it) did not block it saying one run is fewer than 3: $got"
+  [ "$(cat "$STUB/n")" = 1 ] && [ "$(head -n 1 <<<"$got")" = "exit 2" ] \
+    && [[ $(tail -n 1 <<<"$got") == '`c.test` passes on main'"'"'s code at '*' without the change (main is no longer red for it), while `a.test: one` fails there.' ]] \
+    || fail "bugproof on cfix with a change (c.test passes and a.test: one fails its one run on main without it) did not block it after one run naming a.test: one as failing (runs of a.test: $(cat "$STUB/n")): $got"
 }
 
 # Bug it catches: a variable the engine gives one of its own calls (TEST_STILL, cardland.sh pretest(); TEST_GIVEN, the

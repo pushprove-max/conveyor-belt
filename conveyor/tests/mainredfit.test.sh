@@ -38,7 +38,7 @@ fitsettle() { # <card> <issue> [<engine code>]
 # as not needed, saying so, and is not blocked.
 t_mainredfitdone() {
   fitnochange $'c.test\none' cfix 0
-  [[ $(st 'select(.card == "cfix" and .step == "closed") | .reason') == 'Not needed: the session made no change, and its cases were checked again on main. Main is no longer red for `a.test: one`, `c.test`: they pass on main'"'"'s code at '*' without the change in each of 3 runs, so the card closes as already done.' ]] \
+  [[ $(st 'select(.card == "cfix" and .step == "closed") | .reason') == 'Not needed: the session made no change, and its cases were checked again on main. Main is no longer red for `a.test: one`, `c.test`: they pass on main'"'"'s code at '*' without the change, so the card closes as already done.' ]] \
     && [ -z "$(st 'select(.card == "cfix" and .step == "blocked")')" ] && [ ! -e "$T/$CASE/cards/cfix" ] \
     || fail "settle() of fix card cfix (main's ok.txt already passes both cases; the fitting session left no change) did not close it as not needed, blocked it, or kept its worktree: $out: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
 }

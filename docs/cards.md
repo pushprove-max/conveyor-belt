@@ -303,8 +303,8 @@ these. After the session, each one that the reply does not keep goes to one fix 
 the reply with `Docs kept: <page>:<line> <why>` (or `Docs kept: <name> <why>` for a name that no page names). A name
 can match by chance, so these lines never block the card.
 
-A main-red fix card runs its cases on main before its build session. A case that fails in any of three runs keeps the
-card going. When every case passes in all three runs, the card ends as `closed` with no session.
+A main-red fix card runs its cases on main one time before its build session. A case that fails that run keeps the
+card going. When every case passes that run, the card ends as `closed` with no session.
 
 After the build, the card runs each case on main with its change. A case passes when the run prints a pass line for
 it: `ok <case>`, or the `ok <n> - <case>` line of a TAP report, as a Node test file prints. A case that is a whole file
@@ -318,8 +318,8 @@ for each case that passes.
 A main-red fix card whose session changes no file runs its cases again on main. When they pass, the card ends as
 `closed`. When they do not all pass (a case fails, or a run gives no result) and newer main-red fix cards hold
 each of its cases, the card ends as `closed`, and its `closed` line names those cards. A newer card on the belt counts
-for each case it holds. A newer card that landed counts only for a case that passes in each of its runs on main,
-and only while main is still the commit of those runs. A card that keeps a
+for each case it holds. A newer card that landed counts only for a case that passes its one run on main,
+and only while main is still the commit of that run. A card that keeps a
 reviewed change from a rebuild after a landing conflict does not close this way. Otherwise the card is blocked. A
 blocked card of this kind closes later, at a turn of the loop, when newer main-red fix cards on the belt hold each of
 its cases. It then leaves Needs you, and you do nothing.
