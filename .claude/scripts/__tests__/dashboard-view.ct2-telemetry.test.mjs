@@ -169,6 +169,26 @@ test('v2 Telemetry: the badge counts a Data row gone stale while Tests is open, 
   assert.deepEqual(badge(w), ['1', 'bad'], 'the Data row is failing 91 s after the last beat');
 });
 
+// Bug it catches: with a panel of Tests in error, the Data row is kept out of "checks fine" (ctx.faults()). When its
+// Live went stale on a tick it went from fine to a warning outside the fold, and health.js tick() did not draw it
+// again (it did that only in the fold or for a rank that rose), so the badge kept no count.
+test('v2 Telemetry: the badge counts a Data row gone stale while Tests is open with a panel error', async () => {
+  const d = full();
+  d.panels.health.data.stream = { live: true, heardAt: iso(Date.now()), since: null, error: null };
+  d.panels.tests = { error: 'buildhost did not answer: timed out', data: null };
+  const w = v2({ query: '?tab=tests', reducedMotion: true, feed: true });
+  heard(w, w.clock);
+  w.sources[0].readyState = 1; w.sources[0].emit('open');
+  snap(w, d); await settled();
+  let body = null;  // Health as drawn off its tab for the badge (ct-shell.js keepHealth): not on the page with Tests
+  w.DASH_APP.core((app) => { body = app.panels.get('health').body; return {}; });
+  const dataRow = body.querySelector('dt[data-check="Age of the data on this page"]');
+  assert.deepEqual([$(w, '#nav-tests').getAttribute('aria-current'), !!dataRow, dataRow && !dataRow.closest('details.checks-fine'), badge(w)],
+    ['page', true, true, null], 'on Tests, the Live Data row is pinned out of the fold by the panel error, and no check fails');
+  tick(w, 91000); await settled();
+  assert.deepEqual(badge(w), ['1', 'bad'], 'the pinned Data row is failing 91 s after the last beat');
+});
+
 // Bug it catches: Performance and Machine Tuning were drawn only with a Health reading, so with none (no host set up,
 // no record, no usage limit) neither view showed or read its own data.
 test('v2 Telemetry: Performance and Machine Tuning show and read their data with no Health reading', async () => {

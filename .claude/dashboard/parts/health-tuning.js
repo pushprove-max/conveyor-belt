@@ -187,7 +187,7 @@
     L.push('', 'Do not apply (the user did not pick these):');
     if (skipped.length) skipped.forEach((it) => L.push(`- ${text(it.title)} (${it.id})`));
     else L.push('- None.');
-    L.push('', `Apply the items one at a time, in order. After each item: run \`${text(d.command)}\` again and compare it with the last reading. If a measured value got worse, undo that item at once, before the next item. The new reading is then the last reading for the next item.`,
+    L.push('', `Apply the items one at a time, in order. After each item: run \`${text(d.command)}\` again and compare it with the last reading. If a measured value got worse, undo that item at once, before the next item, and keep the last reading from before that item as the last reading for the next item. Otherwise the new reading is the last reading for the next item.`,
       '', 'At the end, for each item you applied, give the user its verdict: Improved, Unchanged or Reverted (you undid it because a measured value got worse), with its measured value before and after that item. Say if it waits for a reboot.');
     return L.join('\n');
   }

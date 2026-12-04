@@ -146,7 +146,12 @@ test('Health: the agent prompt asks for a verdict of each change, undoes one tha
   assert.match(text, /give the user its verdict: Improved, Unchanged or Reverted/, text);
   // Bug: the prompt read once before the batch and once after it, so a worse value from one item that a later item
   // put back was never seen and never undone. It must read after each item and undo that item before the next one.
-  assert.match(text, /Apply the items one at a time, in order\. After each item: run .+? again and compare it with the last reading\. If a measured value got worse, undo that item at once, before the next item\./, text);
+  assert.match(text, /Apply the items one at a time, in order\. After each item: run .+? again and compare it with the last reading\. If a measured value got worse, undo that item at once, before the next item\b/, text);
+  // Bug: after an undo the prompt kept the rejected reading as the last reading (an item that took 40 ms to 70 ms and
+  // was undone left 70 ms to compare with), so a next item that took the restored 40 ms to 55 ms looked better and
+  // was kept. The reading from before the undone item stays the one the next item is compared with.
+  assert.match(text, /undo that item at once, before the next item, and keep the last reading from before that item as the last reading for the next item\. Otherwise the new reading is the last reading for the next item\./, text);
+  assert.doesNotMatch(text, /The new reading is then the last reading/, text);
   assert.doesNotMatch(text, /After the changes:/, text);
 });
 

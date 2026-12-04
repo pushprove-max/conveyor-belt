@@ -356,6 +356,27 @@ test('Health: the Data row that turns stale on a tick leaves "checks fine" and l
   assert.equal(dd(w, 'Age of the data on this page').querySelector('[data-act="restart"]')?.textContent, 'Restart the Board\'s feed');
 });
 
+// Bug it catches: with another panel in error the Data row is pinned out of the fold; when its Live went stale on a
+// tick (fine to a warning) the panel was not drawn again, so the row stayed last and the faults count (the Telemetry
+// badge, panel body's data-faults) kept 0.
+test('Health: a pinned Live Data row that turns stale on a tick moves up and counts in the faults', () => {
+  const w = page('health', { feed: true, list: ['health', 'belt'] });
+  const es = w.sources[0];
+  const data = full();
+  data.panels.health.data.stream = { live: true, heardAt: iso(T0), since: null, error: null };
+  data.panels.belt = { error: 'buildhost did not answer: timed out', data: null };
+  heard(w, T0);
+  es.readyState = 0; es.emit('error');
+  deliver(w, data);
+  es.readyState = 1; es.emit('open');
+  es.emit('panel', { id: 'health', part: clone(data.panels.health), updatedAt: iso(T0) });
+  const body = panel(w, 'health').querySelector('.panel-body'), label = 'Age of the data on this page';
+  assert.deepEqual([failingRows(w).at(-1), body.dataset.faults], [label, '0'], 'Live and pinned out of the fold by the panel error, last, counted as fine');
+  tick(w, 91000); // past health.js STREAM_EXPIRE_MS (90 s)
+  assert.match(dd(w, label).textContent, /91 s old/);
+  assert.deepEqual([failingRows(w)[0], panel(w, 'health').querySelector('.panel-body').dataset.faults], [label, '1'], 'the stale row leads and is counted');
+});
+
 // Issue 1933. Bug: a snapshot that timed out on the host made the stream not live, so the Data row said "the live
 // stream is down" while the host only rebuilt it. The stream stays live and lists the record in rebuilding: the row
 // stays Live and says how far behind it is, only past a minute.
