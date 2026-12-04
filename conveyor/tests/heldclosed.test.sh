@@ -58,6 +58,60 @@ t_heldclosedboard() {
   snapheld 1000000180 '[[5],[5]]' "a snapshot after #5 was reopened did not hold it again"
 }
 
+# The snapshot at <CONVEYOR_NOW> (its list of open issues, SNAPGH, read then), and the record's [held, startSeen] after
+# it. The real `snapshot` command runs: the loss was in what the snapshot read against what control wrote.
+snapcap() { # <CONVEYOR_NOW> <[held, startSeen] expected> <what happened>
+  local out
+  out=$(CONVEYOR_NOW=$1 loop snapshot --fresh 2>&1 >/dev/null) || fail "the snapshot at $1 failed ($3): $out"
+  [ "$(jq -c '[.held, .startSeen]' "$ST/control.json")" = "$2" ] || fail "$3: held and startSeen are $(jq -c '[.held, .startSeen]' "$ST/control.json"), not $2"
+}
+
+# Bug caught (E1): a write to the record after the list was read that holds and releases nothing (`control cap 2`)
+# made the snapshot keep a closed #5 in startSeen, as for a hold or release, so #5 reopened before the next read showed
+# queued. Only #7 is open. #5 is released at 2001-09-09T01:46:40Z, with no snapshot after it; the list is read a
+# minute later, and `control cap 2` (now) writes the record after that read. The snapshot drops #5 from startSeen; once
+# reopened, #5 is held again.
+t_heldclosedcap() {
+  local out
+  setup "[$(issue 7 2026-01-01)]"
+  heldrec '.held = [5] | .startSeen = []'
+  out=$(CONVEYOR_NOW=1000000000 loop control release 5 2>&1) || fail "control release 5 failed: $out"
+  out=$(loop control cap 2 2>&1) || fail "control cap 2 failed: $out"
+  snapcap 1000000060 '[[],[]]' "after control cap 2, a snapshot from a list read after the release kept the closed #5"
+  jq -c ". + [$(issue 5 2026-01-01) + {stateReason: \"REOPENED\"}]" "$STUB/issues.json" > "$STUB/i.new" \
+    && mv "$STUB/i.new" "$STUB/issues.json" || fail "#5 could not be reopened"
+  snapcap 1000000120 '[[5],[5]]' "a snapshot after #5 was reopened did not hold it again"
+}
+
+# Bug caught (E2): a release then a hold after the list was read put held, startSeen and released back as a snapshot
+# before the read had seen them, and the snapshot took the list as fresh and dropped the hold. #5 is held and in
+# startSeen, with no release; a snapshot at 2001-09-09T01:45:40Z reads #5 and #7 open. #5 closes; `control release 5`
+# and `control hold 5` run at 01:47:10Z, after the list the next snapshot reads at 01:46:40Z (#7 alone): #5 stays held.
+t_heldclosedrehold() {
+  local out
+  setup "[$(issue 5 2026-01-01), $(issue 7 2026-01-01)]"
+  heldrec '.held = [5] | .startSeen = [5] | del(.released)'
+  snapcap 999999940 '[[5],[5]]' "a snapshot with #5 open dropped it"
+  jq -c 'map(select(.number != 5))' "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json" || fail "#5 could not be closed"
+  out=$(CONVEYOR_NOW=1000000030 loop control release 5 2>&1) || fail "control release 5 failed: $out"
+  out=$(CONVEYOR_NOW=1000000030 loop control hold 5 2>&1) || fail "control hold 5 failed: $out"
+  snapcap 1000000000 '[[5],[5]]' "a snapshot from a list read before control release 5 and hold 5 dropped the hold"
+}
+
+# Bug caught: the engine's own writes (ctlput()) of held, startSeen or released left no time beside the record, so the
+# snapshot took a list read before them as fresh, or one that changes none of them (cap) dated the record's lists.
+t_heldclosedstamp() {
+  setup "[$(issue 7 2026-01-01)]"
+  heldrec '.held = [] | .startSeen = []'
+  fx_in 'at() { [ -e "$CONTROL.heldat" ] && cat "$CONTROL.heldat" || echo none; }
+    export CONVEYOR_NOW=1000000000; ctlput "$(ctl)" "$(ctl | jq -c ".cap = 2")" && echo "cap: $(at)"
+    export CONVEYOR_NOW=1000000060; ctlput "$(ctl)" "$(ctl | jq -c ".held = [9]")" && echo "held: $(at)"
+    export CONVEYOR_NOW=1000000120; ctlput "$(ctl)" "$(ctl | jq -c ".cap = 3")" && echo "cap: $(at) $(jq -c "[.cap, .held]" "$CONTROL")"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'cap: none
+held: 2001-09-09T01:47:40Z
+cap: 2001-09-09T01:47:40Z [3,[9]]' ] || fail "ctlput's hold times (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug caught: a list read while #3 was closed dropped #3 after the owner reopened it and ran `control hold 3` or
 # `control release 3` before the next read, so the hold was lost, or the release was and the next read held #3 again.
 # The turn's record (seen) is read before the list (#5 and #7 open); hold 3, then adopt with it: #3 stays held. Then

@@ -2175,15 +2175,28 @@ depends() ( # <issue> <add|remove> <issue>...
 # that cannot be synced fails (1). Bug: the split line was on disk and the hold not, so a power cut could lose the hold,
 # and the pick built the umbrella whole beside its slices. control() syncs a CTLPY action's write (that hold's too) the
 # same way, after pylib.control writes it.
+# A new record whose held, startSeen or released differ from the record on disk (else <the record as read>; with
+# neither read, they count as changed) is stamped first (ctlstamp()).
 ctlput() { # <the record as read> <the new record> [<who or what drops a hold>]: written only when it changed
-  local d
+  local d ch f='[($o.held // []) - ($n.held // []) | .[] | numbers] | tojson, ([$o | .held, .startSeen, .released] != [$n | .held, .startSeen, .released])'
   [ "$2" != "$1" ] || { [ -z "${CTLSYNC:-}" ] || ctlsync; return; }
-  d=$(jq -cn --slurpfile o "$CONTROL" --argjson n "$2" '[($o[0].held // []) - ($n.held // []) | .[] | numbers]' 2>/dev/null) \
-    || d=$(jq -cn --argjson o "$1" --argjson n "$2" '[($o.held // []) - ($n.held // []) | .[] | numbers]' 2>/dev/null) || d='[]'
+  d=$(jq -rn --slurpfile o "$CONTROL" --argjson n "$2" "\$o[0] as \$o | $f" 2>/dev/null) \
+    || d=$(jq -rn --argjson o "$1" --argjson n "$2" "$f" 2>/dev/null) || d=$'[]\ntrue'
+  ch=${d#*$'\n'} d=${d%%$'\n'*}
+  [ "$ch" = false ] || ctlstamp || return 1
   { printf '%s\n' "$2" > "$CONTROL.new" && mv -f "$CONTROL.new" "$CONTROL"; } \
     || { echo "conveyor: cannot write $CONTROL; the control record is unchanged" >&2; return 1; }
   [ "$d" = '[]' ] || holdlog "$d" "${3:-${FUNCNAME[1]:-the engine}}"
   [ -z "${CTLSYNC:-}" ] || ctlsync
+}
+# The time (clock()) of a write that changes held, startSeen or released, in CONTROL.heldat, on disk before the record
+# is written (pylib/control/core.py stamp() writes it the same way). The Board's snapshot reads it after the record: a
+# time before its list of open issues was read means no hold or release since that read, so a closed issue leaves
+# held and startSeen though another write (`control cap`) came after the read (listsseen(), pylib/snapshot/records.py).
+# Fails (1), the record unchanged, when it cannot be written or synced.
+ctlstamp() {
+  { clock > "$CONTROL.heldat.new" && mv -f "$CONTROL.heldat.new" "$CONTROL.heldat" && stdb sync "$CONTROL.heldat"; } 2>/dev/null \
+    || { rm -f "$CONTROL.heldat.new"; echo "conveyor: cannot write $CONTROL.heldat; the control record is unchanged" >&2; return 1; }
 }
 ctlsync() { stdb sync "$CONTROL" || { echo "conveyor: $CONTROL could not be synced to disk, so a power cut may lose its change" >&2; return 1; }; }
 # Appends a line to HOLDLOG for each issue in <issues> (a JSON list): {at, issue, by}. One it cannot write is said on

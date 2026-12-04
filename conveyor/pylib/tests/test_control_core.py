@@ -178,6 +178,25 @@ class Actions(Base):
             self.assertEqual(f.read(), '{"at":"2026-01-01T00:00:00Z","issue":3,"by":"control x"}\n'
                              '{"at":"2026-01-01T00:00:00Z","issue":5,"by":"control x"}\n')
 
+    def test_a_hold_or_release_is_stamped_and_cap_is_not(self):
+        """Bug caught: a write that changes held, startSeen or released left no time beside the record (stamp()), so
+        the Board's snapshot took a list read before it as fresh and dropped the hold; or `control cap` dated it, so a
+        closed issue never left startSeen. A stamp that cannot be written leaves the record unchanged."""
+        at = self.path + ".heldat"
+        self.rec("cap", "2")
+        self.assertFalse(os.path.exists(at), "cap stamped the record")
+        self.rec("hold", "9")
+        with open(at, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "2026-01-01T00:00:00Z\n")
+        os.unlink(at)
+        self.rec("release", "9", keys=["sums={}"])
+        self.assertTrue(os.path.exists(at), "release did not stamp the record")
+        os.mkdir(at + ".new")
+        was = self.file()
+        rc, _, err = self.act("hold", "4")
+        self.assertEqual((rc, self.file()), (1, was), err)
+        self.assertIn(f"cannot write {at}", err)
+
     def test_order_unpin_cap_guard_and_mode(self):
         """Bug caught: an order (each pin once, card ids kept as text), its --was check, an unpin, a cap (the lanes
         past it dropped; keep refused when one has kinds), a guard or a mode change differs from control()'s."""

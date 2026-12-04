@@ -5,6 +5,7 @@ repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_ado
 # unit: conveyor/pylib/snapshot/records.py
 # unit: conveyor/pylib/snapshot/issues.py
 import importlib
+import io
 import json
 import os
 import shutil
@@ -52,6 +53,31 @@ class AdoptedHeld(unittest.TestCase):
         for c in (record([5], []), record([], [5])):
             out = adopted(c, [issue(7)])
             self.assertEqual((out["held"], out["startSeen"]), (c["held"], c["startSeen"]))
+
+    def test_listsseen(self):
+        # Bug caught: with only listnewer(), a write after the read that holds and releases nothing (`control cap`) kept
+        # a closed issue in startSeen. The last hold or release stamped at 01:46:40 (core.stamp()): a list read at
+        # 01:46:41 is fresh; one of that second, two readAt (the oldest counts), no readAt or no stamp are not. A stamp
+        # that is not one line of a time is not either, and is said on err with the file and its line.
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        p = os.path.join(tmp, "control.json")
+        late = [issue(7, readAt="2001-09-09T01:46:41Z")]
+        err = io.StringIO()
+        self.assertFalse(records.listsseen(p, late, err), "no stamp")
+        records.core.stamp(p, "2001-09-09T01:46:40Z")
+        self.assertTrue(records.listsseen(p, late, err), "stamped before the list was read")
+        self.assertFalse(records.listsseen(p, [issue(7, readAt="2001-09-09T01:46:40Z")], err), "read in that second")
+        self.assertFalse(records.listsseen(p, late + [issue(9, readAt="2001-09-09T01:46:39Z")], err), "two readAt")
+        self.assertFalse(records.listsseen(p, [issue(7)], err), "no readAt")
+        self.assertEqual(err.getvalue(), "")
+        for bad in ("", "\n", "2001-09-09T01:46:40Z", "2001-09-09T01:46:40Z\n\n", "2001-09-09 01:46:40\n", "1000000000\n",
+                    "2001-09-09T01:46:40Z\n2001-09-09T01:46:41Z\n"):
+            with open(p + ".heldat", "w") as fh:
+                fh.write(bad)
+            err = io.StringIO()
+            self.assertFalse(records.listsseen(p, late, err), repr(bad))
+            self.assertIn(f"{p}.heldat: line 1 is", err.getvalue(), repr(bad))
 
     def test_listnewer(self):
         # Bug caught: the snapshot took any kept list (the feed's, ISSUES, SNAPGH) as newer than the record, or none

@@ -513,15 +513,32 @@ def listnewer(path, issues):
         return False
 
 
+def listsseen(path, issues, err):
+    """Whether the last write of held, startSeen or released of the control record at path (its stamp, core.heldat(),
+    read after the record) was before the read of the open issues began (the list's readAt, readat()), in whole
+    seconds. Bug: listnewer() alone took any write after the read (`control cap`) as a hold or release, so a closed
+    issue stayed in startSeen and showed queued once reopened. False with no readAt or no stamp; a stamp that does not
+    read is said on err, and is False too."""
+    at = readat(issues)
+    t = fromdate_or(at) if at else None
+    try:
+        h = core.heldat(path)
+    except ValueError as e:
+        print(e, file=err)
+        return False
+    return t is not None and h is not None and h < t
+
+
 def adopt(f, issues, err):
     """The snapshot's adopt: new issues held in the control record before the copy (under the records' lock); False
-    when the hold could not be saved."""
+    when the hold could not be saved. Its list is fresh (adopted()) when the record's file (listnewer()) or its last
+    hold or release (listsseen()) is older than the list, each read after the record (make())."""
     d = core.defaults(os.path.join(f.code, "lib", "control-defaults.json"))
     facts = ctlfacts(f)
     ctl = f.path("CONTROL")
 
     def make(c):
-        return adoptnow(f, c, issues, err, listnewer(ctl, issues))
+        return adoptnow(f, c, issues, err, listnewer(ctl, issues) or listsseen(ctl, issues, err))
 
     try:
         c, _ = core.read(ctl, d, facts)

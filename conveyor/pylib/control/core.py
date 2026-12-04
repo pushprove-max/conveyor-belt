@@ -15,6 +15,7 @@ The write runs under the caller's records' lock (locked(), lib/records.sh), as c
 own, since a second flock of that file from the same caller would wait for ever. ctlput()'s sync (CTLSYNC) stays the
 caller's (ctlsync(), lib/control.sh).
 """
+import calendar
 import json
 import math
 import os
@@ -22,6 +23,7 @@ import re
 import time
 from decimal import Decimal
 
+from .. import tables
 from ..schema import SchemaError, load_control
 from .checks import isnum, unwhole
 
@@ -201,14 +203,61 @@ def holdlog(path, dropped, by, at, err):
         print(f"conveyor: cannot write {path}; the hold of {holds} was dropped by {by} with no line there", file=err)
 
 
+HELDAT = ".heldat"
+HELDATRE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\n")
+
+
+def holdlists(c):
+    """What a hold or a release of the control record c changes: held, startSeen and released, as one text."""
+    return json.dumps([c.get("held"), c.get("startSeen"), c.get("released")], sort_keys=True)
+
+
+def stamp(path, at):
+    """ctlstamp(), lib/control.sh: at (clock()), the time of a write that changes holdlists(), in the file beside the
+    record at path (HELDAT), synced to disk before the record is written. The snapshot reads it after the record
+    (heldat()), so a time before its list of open issues was read means no hold or release since that read
+    (listsseen(), pylib/snapshot/records.py). Refused when it cannot be written or synced: the record is then unchanged."""
+    p = path + HELDAT
+    try:
+        with open(p + ".new", "w", encoding="utf-8") as f:
+            f.write(at + "\n")
+        os.replace(p + ".new", p)
+    except OSError as e:
+        raise Refused(f"conveyor: cannot write {p}; the control record is unchanged") from e
+    if tables.syncfile(p) != 0:
+        raise Refused(f"conveyor: {p} could not be synced to disk; the control record is unchanged")
+
+
+def heldat(path):
+    """The time (epoch seconds) stamp() keeps beside the control record at path; None when there is none. ValueError,
+    naming the file and its line, when it is not one line of a time as clock() writes it, or cannot be read."""
+    p = path + HELDAT
+    try:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            t = f.read(64)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise ValueError(f"conveyor: {p} cannot be read: {e}") from None
+    if not HELDATRE.fullmatch(t):
+        raise ValueError(f"conveyor: {p}: line 1 is {t.split(chr(10))[0][:40]!r}, not a time as YYYY-MM-DDTHH:MM:SSZ")
+    return calendar.timegm(time.strptime(t[:-1], "%Y-%m-%dT%H:%M:%SZ"))
+
+
 def write(path, old, rec, held, log, err):
     """ctlput(), lib/control.sh, but its sync: the record rec at path, printed by dump(), unless that is old, the
     record as read (dump()). held: the file's own held list (read()); each issue of it rec does not hold is logged
-    (holdlog()), log being (its path, by, at). Returns the record printed; Refused when it cannot be written, and the
-    record is then unchanged."""
+    (holdlog()), log being (its path, by, at). A record whose holdlists() differ from old's is stamped (stamp()) at at
+    first. Returns the record printed; Refused when it cannot be written, and the record is then unchanged."""
     new = dump(rec)
     if new == old:
         return new
+    try:
+        was = json.loads(old)
+    except (TypeError, ValueError):
+        was = None
+    if not isinstance(was, dict) or holdlists(was) != holdlists(rec):
+        stamp(path, log[2])
     keep = rec.get("held") or []
     dropped = [n for n in held if isnum(n) and n not in keep]
     try:
