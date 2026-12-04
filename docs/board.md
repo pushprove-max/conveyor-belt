@@ -2630,9 +2630,11 @@ With no entry, the tab says what the list is for.
 
 ### Batch sheet
 
-The batch sheet files one card that fixes many entries together. It opens in place of the page from an area card's
+The batch sheet files one card that fixes many entries together. It opens from an area card's
 **Review batch**, from **File a batch card** in the "N selected" bar, from **Add to the <area> batch** in the detail
-panel and from **File docs sweep card** in the Docs section. From the bar, the sheet holds the rows you checked. It
+panel and from **File docs sweep card** in the Docs section. On Control Tower v2 it opens in a drawer at the right, over
+the list, and the list keeps its scroll. The address names the open sheet: **Back** or **Esc** closes it, and
+**Forward** or a reload opens it again with the same entries. A link to it opens it with the entries of its area. On the other Board it opens in place of the page. From the bar, the sheet holds the rows you checked. It
 has the label of the area with most of them, and the card you file gets that area. When No area has the most of them,
 the sheet shows No area, and the card gets the area of the file that its first entry names, else the map's
 `other` area. When you check rows of two projects, **File a batch card** is off, and

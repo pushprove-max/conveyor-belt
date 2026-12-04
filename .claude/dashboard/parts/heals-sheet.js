@@ -1,12 +1,105 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Self-heals tab's batch sheet, drawn in place of the page (parts/heals-page.js asks for it by name, DASH_APP.use,
-// with what it shares). An area card's Review batch, the bar's File a batch card, the detail panel's Add to the <area>
-// batch and a docs area's File docs sweep card open it (heals-page.js openSheet). The owner keeps or leaves out each
+// The Self-heals tab's batch sheet (parts/heals-page.js asks for it by name, DASH_APP.use, with what it shares). On
+// v2.html it is a drawer at the right, in the one overlay slot (parts/ct-overlays.js), over the page, which stays drawn
+// under it: the list keeps its scroll. On index.html, which has no overlay slot, it is drawn in place of the page. An
+// area card's Review batch, the bar's File a batch card, the detail panel's Add to the <area> batch and a docs area's
+// File docs sweep card open it (open). The address names the open sheet (?sheet=<list>|<project>|<area>): Back closes
+// it, Forward and a reload open it again with the entries it had (a link: the area's entries). The owner keeps or leaves out each
 // entry (and adds entries of other areas of that project), edits the card's title and level, and files it held or
 // queued: `conveyor.sh heals batch|docs <area> --held|--queue --prio P<n> --title <t> <id>...`, the kept entries alone.
 (() => {
-  let S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ;
-  const closeSheet = () => { S.sheet = null; S.ctx.redraw(); };
+  let S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft;
+  const OV = () => window.CT_OVERLAYS;
+  // The drawer that holds the sheet on v2.html, made at its first open; null on index.html.
+  let drawer = null;
+  const root = () => (OV() ? drawer : S.el);
+  const addrOf = (sh) => `${sh.list}|${sh.repo}|${sh.area || ''}`;
+  // shut: the address of a sheet closed here whose Back (history.back(), which comes later) is on its way: until it
+  // comes, the address still names it, and it must not open again.
+  let shut = null;
+  // keys: the entries of the sheet it opens, kept in the history entry (sheetKeys), which Forward and a reload give back.
+  function goAddr(set, push, keys) {
+    try {
+      const u = new URL(window.location.href);
+      if (set === null) u.searchParams.delete('sheet'); else u.searchParams.set('sheet', set);
+      window.history[push ? 'pushState' : 'replaceState']({ ...(window.history.state || {}), sheet: push ? set : undefined, sheetKeys: push ? keys : undefined }, '', u.toString());
+    } catch { /* a page opened from a file keeps the sheet for this visit only */ }
+  }
+  // The sheet's entries changed (an entry of another area added): its history entry keeps them.
+  function remember(sh) {
+    const st = window.history.state;
+    if (st && st.sheet === addrOf(sh)) try { window.history.replaceState({ ...st, sheetKeys: sh.keys.slice() }, '', window.location.href); } catch { /* as goAddr */ }
+  }
+  // The entries the history entry of address want keeps, those of the project on the list now (rows: its list's rows);
+  // null when it keeps none (a link, an address typed), or keeps a shape other than a list of keys.
+  function keptKeys(want, rows, repo) {
+    const st = window.history.state, ks = st && st.sheet === want ? st.sheetKeys : null;
+    if (!Array.isArray(ks) || !ks.every((k) => typeof k === 'string')) return null;
+    return ks.filter((k) => rows.some((r) => r.key === k && r.e.repo === repo));
+  }
+  // The sheet ends: its own Back takes its address away when the sheet opened it, else the address loses it in place.
+  // With no sheet (the list is empty), an address that still names one loses it too: a later entry must not open it.
+  function leave() {
+    const at = S.sheet ? addrOf(S.sheet) : S.ctx.param('sheet');
+    S.sheet = null;
+    if (!at || S.ctx.param('sheet') !== at || shut === at) return;
+    if (window.history.state && window.history.state.sheet === at) { shut = at; window.history.back(); } else goAddr(null, false);
+  }
+  const closeSheet = () => { leave(); S.ctx.redraw(); };
+  // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept.
+  const make = (list, repo, area, keys) => ({ list, repo, area, keys: keys.slice(), keep: new Set(keys), title: null, prio: 'P3', adding: false, note: '' });
+  function open(list, repo, area, keys) {
+    shut = null;
+    S.sheet = make(list, repo, area, keys);
+    if (S.ctx.param('sheet') !== addrOf(S.sheet)) goAddr(addrOf(S.sheet), true, S.sheet.keys.slice());
+    else remember(S.sheet);
+    S.ctx.redraw();
+    const t = root() && root().querySelector('.sh-sheet-title');
+    if (t) t.focus({ preventScroll: true });
+  }
+  // At each draw, before the page: the sheet the address names. None (Back): the sheet ends. Another (Forward, a
+  // reload): the entries its history entry keeps (keptKeys) that are still on the list; a link: that list's entries of
+  // the project and area, sorted as the area card and the docs list sort them. A list other than batch or docs, or no
+  // such entry now, leaves the address. The drawer of an ended sheet closes.
+  function sync() {
+    const want = S.ctx.param('sheet'), have = S.sheet ? addrOf(S.sheet) : null;
+    if (want !== shut) shut = null;  // the Back of the sheet closed here came
+    if (want !== have && shut === null) {
+      const [list, repo, ...rest] = String(want || '').split('|'), area = rest.join('|') || null;
+      const rows = want && S.m && (list === 'batch' || list === 'docs') ? (list === 'docs' ? S.m.docs : S.m.es) : [];
+      const ks = keptKeys(want, rows, repo) || areaRows(rows, repo, area).sort(list === 'docs' ? (x, y) => y.time - x.time : byLeft).map((r) => r.key);
+      S.sheet = ks.length ? make(list, repo, area, ks) : null;
+      if (want !== null && !ks.length) goAddr(null, false);
+    }
+    if (!S.sheet) hide();
+  }
+  const hide = () => { if (drawer && OV() && OV().shows(drawer)) OV().close(true); };
+  // The list's scroll as the drawer opens (the window's and each scrolled box the page is in), put back as it closes:
+  // a wheel on the backdrop, or a focus that goes back to the opener, must not leave the list somewhere else.
+  let held = null;
+  function hold() {
+    const els = [];
+    for (let e = S.el; e; e = e.parentElement) if (e.scrollTop) els.push([e, e.scrollTop]);
+    held = { x: window.scrollX, y: window.scrollY, els };
+  }
+  function putBack() {
+    const was = held;
+    held = null;
+    if (!was) return;
+    if (window.scrollX !== was.x || window.scrollY !== was.y) window.scrollTo(was.x, was.y);
+    was.els.forEach(([e, top]) => { if (e.isConnected) e.scrollTop = top; });
+  }
+  // The drawer, made once: a close of the slot (Esc, another overlay, a destination) ends the sheet too.
+  function drawerOf() {
+    if (drawer) return drawer;
+    drawer = h('div', 'drawer wide sh-drawer');
+    drawer.hidden = true;
+    drawer.setAttribute('role', 'dialog'); drawer.setAttribute('aria-modal', 'true');
+    // The CSP allows no style attribute: CSSOM. A wheel past either end of the drawer does not go on to the list.
+    drawer.style.overflowY = 'auto'; drawer.style.padding = '16px'; drawer.style.overscrollBehavior = 'contain';
+    new window.MutationObserver(() => { if (!drawer.hidden) return; if (S.sheet) closeSheet(); putBack(); }).observe(drawer, { attributes: true, attributeFilter: ['hidden'] });
+    return drawer;
+  }
   // The entries the sheet can hold (its project's, of its list) and those it shows: an entry another filing took off the
   // list leaves it.
   const poolOf = (m, sh) => (sh.list === 'docs' ? m.docs : m.es).filter((r) => r.e.repo === sh.repo);
@@ -23,19 +116,21 @@
   // The entries a filing button was armed for (data-arm-for): a first click confirms those entries, never another set.
   const keptOf = (v) => v.kept.map((r) => r.key).join(' ');
   function drawSheet() { // keeps the focus, and a filing button armed by a first click, in its window (twice(), app.js), while the entries kept stay the same
-    const a = document.activeElement, k = a && a.closest && a.closest('.sh-sheet') ? a.dataset.focus || null : null, now = keptOf(sheetModel(S.m));
+    if (OV()) drawerOf();
+    const R = root(), a = document.activeElement, k = a && a.closest && a.closest('.sh-sheet') ? a.dataset.focus || null : null, now = keptOf(sheetModel(S.m));
     // A button armed for other entries loses its mark, so patch() puts in its unarmed copy: the next click asks again.
-    const marks = Array.from(S.el.querySelectorAll('.sh-sheet [data-armed][data-act]'));
+    const marks = Array.from(R.querySelectorAll('.sh-sheet [data-armed][data-act]'));
     marks.forEach((b) => { if (b.dataset.armFor !== now) delete b.dataset.armed; });
     const armed = marks.filter((b) => b.hasAttribute('data-armed')).map((b) => [b.dataset.act, b.dataset.armEnd]);
     const fresh = sheetEl(S.m);
     // A button armed before its label changed (a count came) loses its mark too, so its copy goes in and is armed again
     // in the same window: kept, the end of its arming would put back the label it was made with (twice(), app.js).
     marks.forEach((b) => { const f = fresh.querySelector(`[data-act="${b.dataset.act}"]`); if (f && f.dataset.label !== b.dataset.label) delete b.dataset.armed; });
-    if (drawn && drawnFor === S.sheet && drawn.parentNode === S.el && S.el.childNodes.length === 1) patch(drawn, Array.from(fresh.childNodes));
-    else { S.el.replaceChildren(fresh); drawn = fresh; drawnFor = S.sheet; }
-    armed.map(([x, end]) => [S.el.querySelector(`.sh-sheet [data-act="${x}"]`), end]).filter(([b]) => b && !b.disabled && !b.hasAttribute('data-armed')).forEach(([b, end]) => { if (end) b.dataset.armEnd = end; b.click(); });
-    if (k) Array.from(S.el.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k)?.focus({ preventScroll: true });
+    if (drawn && drawnFor === S.sheet && drawn.parentNode === R && R.childNodes.length === 1) patch(drawn, Array.from(fresh.childNodes));
+    else { R.replaceChildren(fresh); drawn = fresh; drawnFor = S.sheet; }
+    if (OV() && !OV().shows(R)) { hold(); R.setAttribute('aria-label', fresh.getAttribute('aria-label')); OV().dialog(R, 'drawer', R.querySelector('.sh-sheet-title')); }
+    armed.map(([x, end]) => [R.querySelector(`.sh-sheet [data-act="${x}"]`), end]).filter(([b]) => b && !b.disabled && !b.hasAttribute('data-armed')).forEach(([b, end]) => { if (end) b.dataset.armEnd = end; b.click(); });
+    if (k) Array.from(R.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k)?.focus({ preventScroll: true });
   }
   // The two filing buttons: off with no entry kept, no title or a filing on its way.
   const fileOff = (v) => S.busy || !v.kept.length || !titleSaid(v);
@@ -108,7 +203,7 @@
         li.dataset.key = r.key;
         main.append(said(h('span', 'sh-row-title'), r.title, r.e), h('p', 'sh-row-meta', r.e.area || 'No area'));
         b.type = 'button'; b.dataset.act = 'sheet-add'; b.setAttribute('aria-label', `Add to the card: ${r.title}`);
-        b.addEventListener('click', () => { sh.keys.push(r.key); sh.keep.add(r.key); drawSheet(); });
+        b.addEventListener('click', () => { sh.keys.push(r.key); sh.keep.add(r.key); remember(sh); drawSheet(); });
         li.append(main, b);
         add.append(li);
       });
@@ -126,7 +221,7 @@
     name.addEventListener('input', () => {
       sh.title = name.value;
       const off = fileOff(sheetModel(S.m));
-      S.el.querySelectorAll('.sh-sheet [data-act="sheet-held"], .sh-sheet [data-act="sheet-queue"]').forEach((b) => { b.disabled = off; });
+      root().querySelectorAll('.sh-sheet [data-act="sheet-held"], .sh-sheet [data-act="sheet-queue"]').forEach((b) => { b.disabled = off; });
     });
     ['P3', 'P2'].forEach((p) => { const o = h('option', null, p); o.value = p; o.selected = sh.prio === p; prio.append(o); });
     prio.dataset.focus = 'prio';
@@ -178,13 +273,14 @@
         S.busy = false;
         if (!a.ok) { if (S.sheet === sh) sh.note = `Not filed: ${a.said}`; ctx.redraw(); return; }
         v.kept.forEach((r) => S.checked.delete(r.key));
-        if (S.sheet === sh) S.sheet = null;
+        if (S.sheet === sh) leave();
         S.note = `Filed: ${a.said.split('\n').map((s) => s.trim()).filter(Boolean).join('; ')}`; // a line a card filed
         ctx.redraw();
       });
   }
   window.DASH_APP.part('heals-sheet', (shared) => {
-    ({ S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ } = shared);
-    return { drawSheet, sheetModel, countNow };
+    ({ S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft } = shared);
+    // inPlace: the sheet takes the page's place (index.html); end: the sheet ends with the list (the empty state).
+    return { drawSheet, sheetModel, countNow, open, sync, inPlace: () => !OV(), end: () => { leave(); hide(); } };
   });
 })();

@@ -17,7 +17,7 @@
 //     Move up to harm (`conveyor.sh heals harm`, a card each: confirmed by a second click) and Drop now (`heals drop`,
 //     also confirmed) take an entry off the page at once; the dropped entries are under the list's footer;
 //   the docs list by area, whose entries never expire (no days-left ring);
-//   the batch sheet, drawn in place of the page (parts/heals-sheet.js): an area card's Review batch, the bar's File a
+//   the batch sheet (parts/heals-sheet.js), a drawer over the page on v2.html, else in its place: an area card's Review batch, the bar's File a
 //     batch card, the detail panel's Add to the <area> batch and a docs area's File docs sweep card open it.
 // A refresh updates the page in place (render): each row, area card, tile and chip stays the node it was.
 // What heals (kindOf): cleanup, already guarded and harm (a real bug) are the judge's kinds; a self-heals entry's way
@@ -667,15 +667,9 @@
       });
     });
   }
-  // ---- the batch sheet ----
+  // ---- the batch sheet (parts/heals-sheet.js, drawn from S): a drawer over the page on v2.html, else in its place ----
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept.
-  function openSheet(list, repo, area, keys) {
-    S.sheet = { list, repo, area, keys: keys.slice(), keep: new Set(keys), title: null, prio: 'P3', adding: false, note: '' };
-    S.ctx.redraw();
-    const t = S.el && S.el.querySelector('.sh-sheet-title');
-    if (t) t.focus({ preventScroll: true });
-  }
-  // The batch sheet (parts/heals-sheet.js): drawn in place of the page, from S.
+  const openSheet = (list, repo, area, keys) => sheet.open(list, repo, area, keys);
   let sheet = null, audit = null, chk = null;
   function render(el, d, ctx) {
     S.ctx = ctx; S.el = el; S.at = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
@@ -689,7 +683,8 @@
     // A pressed pill whose area card is not drawn now (another project picked in Show, or its entries gone) is ended:
     // it would hide every entry, with no pill left to press again.
     if (S.pill && !m.es.some((r) => pillId(r.e.repo, r.e.area, r.kind) === S.pill.id)) { S.pill = null; S.kind = 'all'; }
-    if (S.sheet) { sheet.drawSheet(); return; }
+    sheet.sync();  // the sheet the address names (Back closes it)
+    if (S.sheet && sheet.inPlace()) { sheet.drawSheet(); return; }
     // Drawn in place (#1939, part 5 of #1930): the page's frame is built once, at its first draw or after the sheet or
     // a state took the body; each later draw keeps its nodes, each list's rows by their key (ctx.list), and writes only
     // what changed (ctx.setText, setAttr, toggle; swap). So a refresh does not flash the page or close what is open.
@@ -699,6 +694,7 @@
     ctx.list(S.parts.grid, areasOf(m.es), (a) => `${m.many}|${a.repo}|${a.area || ''}`, (a) => areaCard(a, m.many), fillArea);
     drawDocs(m);
     drawEntries();
+    if (S.sheet) sheet.drawSheet();  // the drawer, over the page drawn under it
     refocus(k);
   }
   function frame(el) {
@@ -775,7 +771,7 @@
     if (!countFor || countFor.d !== d || countFor.gone !== gone) countFor = { d, gone, n: liveOf(d).length };
     return countFor.n;
   }
-  window.DASH_APP.part('heals-page', () => (sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ }), audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num }), {
+  window.DASH_APP.part('heals-page', () => (sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft }), audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num }), {
     id: 'selfheals',
     title: 'Self-heals',
     size: 'full',
@@ -790,7 +786,7 @@
     isEmpty: (d) => !listsOf(d).some((x) => list(x.entries).length || list(x.docs && x.docs.entries).length || list(x.dropped).length),
     empty(el, ctx, d) {
       // An open sheet ends with the list: a later entry must not open it again.
-      S.sheet = null; S.ctx = ctx;
+      S.ctx = ctx; sheet.end();
       el.append(...sortedOf(listsOf(d), ctx), ctx.state('empty', 'The Self-heals list is empty', 'This page lists the review findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one: batch cards of at most 10 entries fix an area\'s entries together. When a review sorts a finding so, it shows here.'));
     },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
