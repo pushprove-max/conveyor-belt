@@ -1771,7 +1771,9 @@ To release from the panel:
    `#release-notes`. That address opens this panel at those notes, under step 1 of that project
    ([/units](units.md#the-actions-tab)). For a version whose notes are already on `main`,
    step 1 shows `docs/releases/<version>.md`. To change the notes, click **Edit**, change the text in the box, then
-   click **Save**. **Edit** opens the notes as they are saved now, with the edits from other tabs. **Save** writes the
+   click **Save**. **Edit** opens the notes as they are saved now, with the edits from other tabs. Above the box, the
+   **Edit | Preview** switch shows the text in the box as the notes show, or the box again. The box opens at
+   **Edit**. **Save** writes the
    text to `release/<version>.md` in the state folder, and the release writes it into the release commit. **Cancel**
    closes the box and keeps the notes as they were. After each save, the style check lists under the notes each break
    of the notes style, with its line. These breaks do not stop the save. The release checks the notes style again and
