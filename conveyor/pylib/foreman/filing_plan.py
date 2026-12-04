@@ -62,6 +62,12 @@ SEARCH = {"grep": _GREP, "egrep": _GREP, "fgrep": _GREP, "rg": ("ABCEMTdefgjmrt"
     "--hyperlink-format"})}
 # SEARCH_FILES: the long options of a search word whose value is a file it reads (as -f is).
 SEARCH_FILES = {"--file", "--exclude-from", "--ignore-file"}
+# SEARCH_KIN: the starts of the error lines of each search word (egrep and fgrep run grep, which may write them).
+_GREP_KIN = ("grep:", "egrep:", "fgrep:")
+SEARCH_KIN = {"grep": _GREP_KIN, "egrep": _GREP_KIN, "fgrep": _GREP_KIN, "rg": ("rg:",)}
+# EXPANDS: a shell expansion in a word, quotes taken off (`$PWD`, `${x}`, `$(pwd)`, a backquote, a glob, a brace, `~`):
+# the shell, not the word, gives the text it stands for (_may_name).
+EXPANDS = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z0-9_@*#?$!-]*|`[^`]*`|\[[^\]]*\]|\{[^}]*\}|[*?~]")
 # OPCHARS: the characters of a shell operator, unquoted (_tokens); REDIR: the redirection that ends an operator run, its
 # target the next word (`(<` of `$(<f)` is a parenthesis and then `<`).
 OPCHARS = set(";&|<>()`\n")
@@ -70,12 +76,14 @@ REDIR = re.compile(r"(?:<<<|<<|<>|<&|<|&>>|&>|>>|>&|>\||>)\Z")
 # error line of an OPENERS word (`cat: f: No such file`, `head: cannot open 'f'`, `rg: regex parse error:`).
 FAILED = re.compile(r"Exit code ([0-9]+)\n")
 FAIL_LINE = re.compile(rf"(?m)^(?:{'|'.join(sorted(OPENERS))}): .*$")
-# FILE_FAIL: a FAIL_LINE about one file, of any name, with the system's reason for a file it could not read
-# (`grep: notes.txt: No such file or directory`, `rg: d/x: Permission denied (os error 13)`): the search went on to
-# that file, so it was past its pattern and its options. Any other error (`rg: error parsing flag --max-count: ...`,
-# `rg: error parsing glob '[': ...`) is no file error.
-FILE_FAIL = re.compile(r"[^:\n]+: .+: (?:No such file or directory|Permission denied|Is a directory|Not a directory"
-                       r"|Input/output error|Too many levels of symbolic links)\b")
+# FILE_FAIL: a whole FAIL_LINE about one file (group 1, as written) that ends with the system's reason for a file it
+# could not read (`grep: notes.txt: No such file or directory`, `rg: d/x: Permission denied (os error 13)`). Only one
+# whose file the search searched (_stopped) shows it was past its pattern and options; any other error line
+# (`rg: error parsing glob '[: Permission denied': ...`, a pattern file `grep: pats.txt: No such file or directory`)
+# is no such sign.
+FILE_FAIL = re.compile(rf"(?:{'|'.join(sorted(OPENERS))}): (.+): (?:No such file or directory|Permission denied"
+                       r"|Is a directory|Not a directory|Input/output error|Too many levels of symbolic links)"
+                       r"(?: \(os error [0-9]+\))?")
 MARKDOWN = re.compile(r"\.(?:md|markdown)\Z", re.IGNORECASE)
 # FILED_LINE: the line planissues prints once it filed a plan (commands/parts.sh): the plan's absolute path, as the
 # run read it in the project's main checkout, and the first 12 hex of its sha256.
@@ -211,7 +219,33 @@ def _opened(cmd, kind=MARKDOWN):
     (`<`, `<>`) of any command; no other redirection's target counted. The word counts anywhere in the command, not
     only at its start: after a prefix (`LC_ALL=C sed`, `env cat`, `xargs cat`, `timeout 5 cat`) it still opens the
     file, and a word that only looks like one makes the gate refuse more, never less."""
-    out, cmds, words, toks, k = [], [], [], _tokens(cmd), 0
+    out, cmds, _muted = _commands(cmd)
+    for r in filter(None, map(_reads, cmds)):
+        out += r[1] + r[2]
+    return [a for a in out if kind.search(a)]
+
+
+def _reads(w):
+    """None for the words w of a command with no OPENERS word; else (its first OPENERS word; the files it reads before
+    any operand: a search's pattern and rule files (-f, SEARCH_FILES); its operands that are files (a cp: its sources);
+    the pattern files of -f and --file), each path as written, no `-` word."""
+    i = next((i for i, x in enumerate(w) if os.path.basename(x) in OPENERS), None)
+    if i is None:
+        return None
+    head, args = os.path.basename(w[i]), w[i + 1:]
+    files, pats = [], []
+    if head in SEARCH:
+        files, args, pats = _searched(SEARCH[head], args)
+    elif head == "cp":
+        args = args[:-1]
+    return head, [a for a in files if not a.startswith("-")], [a for a in args if not a.startswith("-")], pats
+
+
+def _commands(cmd):
+    """(the targets of the input redirections, `<` and `<>`, of the Bash command cmd; the words of each command in it,
+    a list mark, pipe or parenthesis ending one; whether any command redirects output, `2>&1` aside, so an error line
+    may not reach the result). The target of any other redirection is no word of a command."""
+    out, cmds, words, toks, k, muted = [], [], [], _tokens(cmd), 0, False
     while k < len(toks):
         text, op = toks[k]
         k += 1
@@ -222,6 +256,8 @@ def _opened(cmd, kind=MARKDOWN):
         if text[:r.start() if r else len(text)]:  # a list mark, pipe or parenthesis ends the command
             cmds.append(words)
             words = []
+        if r and r.group() not in ("<", "<>", "<<", "<<<", "<&"):
+            muted = muted or not (r.group() == ">&" and words[-1:] == ["2"] and toks[k:k + 1] == [("1", False)])
         if r and k < len(toks) and not toks[k][1]:
             # A file fed on standard input (`head < f`, `< f head`, `$(<f)`, `<>`) is read by whatever command it
             # feeds; the target of any other redirection (`>`, `<<`, `<<<`, `>&`) is written or no file, not opened.
@@ -229,15 +265,7 @@ def _opened(cmd, kind=MARKDOWN):
                 out.append(toks[k][0])
             k += 1
     cmds.append(words)
-    for w in cmds:
-        i = next((i for i, x in enumerate(w) if os.path.basename(x) in OPENERS), None)
-        if i is None:
-            continue
-        head, args = os.path.basename(w[i]), w[i + 1:]
-        if head in SEARCH:
-            args = _searched(SEARCH[head], args)
-        out += [a for a in (args[:-1] if head == "cp" else args) if not a.startswith("-")]
-    return [a for a in out if kind.search(a)]
+    return out, cmds, muted
 
 
 def _tokens(cmd):
@@ -282,10 +310,11 @@ def _quoted(cmd, i):
 
 
 def _searched(opts, args):
-    """The operands of a search word (SEARCH) of arguments args that it reads as files: the pattern, its first operand
-    when no -e or -f (--regexp, --file) gives one, left out, as are the values of its options that take one (opts)."""
+    """(the files a search word (SEARCH) of arguments args reads patterns or rules from: -f and SEARCH_FILES values;
+    its operands: the pattern, its first operand when no -e or -f (--regexp, --file) gives one, left out, as are the
+    values of its options that take one (opts); the pattern files among the first: -f and --file values)."""
     short, long_ = opts
-    ops, files, given, i = [], [], False, 0
+    ops, files, pats, given, i = [], [], [], False, 0
     while i < len(args):
         a = args[i]
         i += 1
@@ -300,6 +329,7 @@ def _searched(opts, args):
                 i += 1
             if name in SEARCH_FILES:
                 files.append(val)
+                pats += [val] if name == "--file" else []
         elif a.startswith("-") and len(a) > 1:
             for j, c in enumerate(a[1:], 1):
                 if c in short:  # the rest of the word, or else the next word, is its value
@@ -308,10 +338,11 @@ def _searched(opts, args):
                     i += j == len(a) - 1
                     if c == "f":
                         files.append(val)
+                        pats.append(val)
                     break
         else:
             ops.append(a)
-    return files + (ops if given else ops[1:])
+    return files, (ops if given else ops[1:]), pats
 
 
 def _plain(cmd):
@@ -569,7 +600,7 @@ def _shown(calls, results, kind=HTML):
         err, text = results.get(cid, (False, ""))
         n = len((READ_PREFIX.sub("", text) if name == "Read" else text).encode("utf-8", "surrogatepass")) \
             if len(ps) == 1 and not err else 0
-        skip = _unread(name, ps, text) if err else set()
+        skip = _unread(name, ps, text, cmd) if err else set()
         for p in ps:
             if p not in skip:
                 a = _abs(p, cwd)
@@ -577,20 +608,61 @@ def _shown(calls, results, kind=HTML):
     return shown
 
 
-def _unread(name, ps, text):
+def _unread(name, ps, text, cmd):
     """Of the paths ps (as written) of a call of tool name whose result is an error, with output text, the ones its
-    result shows it did not read: all of a Read (an error shows none of the file); of a Bash call, each that an error
-    line of an OPENERS word (FAIL_LINE) names, and all when it exited 2 (grep's and rg's error exit) with error lines
-    none of which is about a file (FILE_FAIL), as a bad pattern stops the search before any file. Any other path was
+    result shows it did not read: all of a Read (an error shows none of the file); of a Bash call, command cmd, each
+    that an error line of an OPENERS word (FAIL_LINE) names; and, when it exited 2 (grep's and rg's error exit), the
+    operands of the search that ends cmd, if it stopped before them (_stopped), that no other part of cmd reads: a
+    pattern or rule file of it, another command, an input redirection. Only the last command is judged: the exit is
+    its own, and an earlier command's output (a file it printed) may hold any line, so its lines prove nothing; and
+    only when its error lines reach the result (no output redirection in cmd but `2>&1`, no `-s` or --no-messages),
+    as a search that read its operands and exited 2 then wrote an error that shows it went on. Any other path was
     read: a search with no match exits 1, a search that fails on another file (`grep x big.html missing.txt`) read
-    the rest, and a cat that fails on a second file read the first."""
+    the rest, a pattern file (`-f big.html -f missing.txt`) may be read before a later one fails, and a cat that
+    fails on a second file read the first."""
     if name == "Read":
         return set(ps)
     lines = FAIL_LINE.findall(text)
     named = {p for p in ps if any(re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w./-])", ln) for ln in lines)}
     m = FAILED.match(text)
-    bad_pattern = lines and not any(FILE_FAIL.match(ln) for ln in lines)
-    return set(ps) if bad_pattern and m and m.group(1) == "2" else named
+    if not (lines and m and m.group(1) == "2" and isinstance(cmd, str)):
+        return named
+    kept, cmds, muted = _commands(cmd)
+    cmds = [w for w in cmds if w]
+    parts = [_reads(w) for w in cmds]
+    last, gone = parts[-1] if parts and not muted else None, set()
+    if last and last[0] in SEARCH_KIN and not _silenced(last[0], cmds[-1]) and _stopped(
+            [ln for ln in lines if ln.startswith(SEARCH_KIN[last[0]])], last[2], last[3]):
+        gone = set(last[2])
+    for r in filter(None, parts):
+        kept += r[1] if gone and r is last else r[1] + r[2]
+    return named | {p for p in ps if p in gone and p not in kept}
+
+
+def _silenced(head, words):
+    """Whether the search word head, of a command of words words, writes no error lines: --no-messages, or grep's -s
+    (alone or in a cluster of short options; any word of that shape counts, so the gate refuses more, never less)."""
+    return any(a == "--no-messages" or (head != "rg" and re.fullmatch(r"-[^-]*s.*", a)) for a in words)
+
+
+def _stopped(own, ops, pats):
+    """Whether a search with operands ops and pattern files pats (as written), whose own error lines are own, stopped
+    before it read any operand: it has an error line, and each is a bad pattern or option (no whole FILE_FAIL line) or
+    a whole FILE_FAIL about one of pats that is no operand. One about an operand, a file under one, or any other file
+    (a rule file of --exclude-from) shows it went on, or is not known, so it counts as no stop."""
+    for ln in own:
+        m = FILE_FAIL.fullmatch(ln)
+        if m and (not any(_may_name(w, m.group(1)) for w in pats) or any(_may_name(o, m.group(1), True) for o in ops)):
+            return False
+    return bool(own)
+
+
+def _may_name(word, path, under=False):
+    """Whether the word word of a command (its quotes taken off) can name the path path that an error line shows, or
+    with under a file under it: each shell expansion in it (EXPANDS: `$PWD`, `${x}`, a glob, a brace, `~`) can stand
+    for any text, as the shell, not the word, gives the path."""
+    rx = "[^\n]*".join(re.escape(s) for s in EXPANDS.split(word.rstrip("/") if under else word))
+    return re.fullmatch(rx + ("(?:/[^\n]*)?" if under else ""), path) is not None
 
 
 def _size(path):

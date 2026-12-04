@@ -212,7 +212,27 @@ class MockupLeft(unittest.TestCase):
         for cmd, out in (("grep -n 'Done when' big.html missing.txt",
                           "Exit code 2\ngrep: missing.txt: No such file or directory"),
                          ("rg -n 'Done when' big.html dir/",
-                          "Exit code 2\nrg: dir/sub/x.txt: Permission denied (os error 13)")):
+                          "Exit code 2\nrg: dir/sub/x.txt: Permission denied (os error 13)"),
+                         # Bugs caught by the next three: the exit-2 error on a pattern file dropped every path of
+                         # the call, so a mockup read as an earlier pattern file, or by another command of the call,
+                         # went uncounted; and an operand written `$PWD/x` failed under its expanded name, which no
+                         # written operand matches, so the mockup read before it went uncounted.
+                         ("grep -F -f big.html -f missing.txt /dev/null",
+                          "Exit code 2\ngrep: missing.txt: No such file or directory"),
+                         ("head -c 80 big.html; grep -f missing.txt notes.txt",
+                          "Exit code 2\n<html>\ngrep: missing.txt: No such file or directory"),
+                         ("grep -n 'Done when' big.html \"$PWD/missing.txt\"",
+                          f"Exit code 2\ngrep: {self.d}/missing.txt: No such file or directory"),
+                         # Bug this would catch: the bad-pattern error of a second grep in the call read as the first
+                         # one's, so the first counted as stopped and big.html, which it searched, as not read.
+                         ("grep -n x big.html; grep '[' notes.txt", "Exit code 2\ngrep: Unmatched ["),
+                         # Bugs caught by the next three: a line that looks like a search error but is text printed
+                         # from the mockup made the search that printed it count as stopped: one that is not the
+                         # call's last command (the exit 2 is rg's), and one whose own errors are hidden (-s, 2>).
+                         ("grep -F 'grep:' big.html; rg -n 'Done when' missing.txt",
+                          "Exit code 2\ngrep: Unmatched [\nrg: missing.txt: No such file or directory (os error 2)"),
+                         ("grep -s -F 'grep:' big.html missing.txt", "Exit code 2\ngrep: Unmatched ["),
+                         ("grep -F 'grep:' big.html missing.txt 2>/dev/null", "Exit code 2\ngrep: Unmatched [")):
             self.transcript(("Bash", {"command": cmd}, (True, out)))
             self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
 
@@ -223,7 +243,31 @@ class MockupLeft(unittest.TestCase):
                           ("Exit code 2\nrg: error parsing flag --max-count: value is not a valid number: "
                            "invalid digit found in string")),
                          ("rg --glob '[' -n 'Done when' big.html",
-                          "Exit code 2\nrg: error parsing glob '[': unclosed character class; missing ']'")):
+                          "Exit code 2\nrg: error parsing glob '[': unclosed character class; missing ']'"),
+                         # Bug caught: a system error phrase anywhere in the line made it a file error, so a glob
+                         # quoting one (`[: Permission denied`) counted big.html as opened.
+                         ("rg --glob '[: Permission denied' -n 'Done when' big.html",
+                          ("Exit code 2\nrg: error parsing glob '[: Permission denied': unclosed character class; "
+                           "missing ']'"))):
+            self.transcript(("Bash", {"command": cmd}, (True, out)))
+            self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
+
+    def test_missing_pattern_file_opens_no_file(self):
+        # Bug caught: an error on the pattern file of -f or --file (read before any searched file) was taken as an
+        # error on a file the search went on to, so `grep -f missing.txt big.html` (exit 2, big.html never read)
+        # counted big.html as opened and asked for --mockup.
+        for cmd, out in (("grep -f missing.txt big.html", "Exit code 2\ngrep: missing.txt: No such file or directory"),
+                         ("rg --file missing.txt big.html",
+                          "Exit code 2\nrg: missing.txt: No such file or directory (os error 2)"),
+                         # Bugs caught by the next two: only a whole call of one search in literal words could stop
+                         # before its operands, so a pattern file written `$PWD/x` (the error shows it expanded), or a
+                         # search after a command that opens no file, counted big.html as opened.
+                         ("grep -f \"$PWD/missing.txt\" big.html",
+                          f"Exit code 2\ngrep: {self.d}/missing.txt: No such file or directory"),
+                         ("pwd && grep -f missing.txt big.html",
+                          f"Exit code 2\n{self.d}\ngrep: missing.txt: No such file or directory"),
+                         # Bug this would catch: `2>&1` read as hiding the search's errors, so its stop did not count.
+                         ("grep -f missing.txt big.html 2>&1", "Exit code 2\ngrep: missing.txt: No such file or directory")):
             self.transcript(("Bash", {"command": cmd}, (True, out)))
             self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
 
