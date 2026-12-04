@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh snapshot [--fresh]`: the snapshot the Board reads, built by pylib.snapshot (snapbuild), sourced by
+# `conveyor.sh snapshot [--fresh|--times]`: the snapshot the Board reads, built by pylib.snapshot (snapbuild), sourced by
 # conveyor.sh.
 # A reader prints the kept snapshot (KEPT, <state>/snapshot.json) at once and builds nothing. Its first four fields are
 # snapshotAt (when the build that made it began, UTC), snapshotAge (its age in seconds as it is printed),
@@ -35,15 +35,19 @@ KEPT=$ST/snapshot.json SNAPOLD=30 SNAPGAP=5 SNAPIDLE=300 SNAPGH=$ST/snapgh KEPTR
 # The stage times of each build that ends (snaptimesadd): one JSON line a build in SNAPTIMES, its last SNAPTIMESKEEP kept.
 # A build the live feed kills at its limit gets its line from the feed (times_add and TIMESKEEP, pylib/snapshot/facts.py).
 # SNAPT holds this build's stages in microseconds, SNAPT0 when it began (EPOCHREALTIME, its decimal mark taken out).
+# SNAPSTAGES: the stages of a line, in the order snaptimesadd writes them and snaptimesprint prints them.
 SNAPTIMES=$KEPT.times SNAPTIMESKEEP=500 SNAPT0=''
+SNAPSTAGES='lockWait gap github facts records python rows archive tests pricing history parts write publish total'
 declare -A SNAPT=()
 # The Foreman's notes on blocked cards (snapprint); NOTELEASE is the same as commands/foreman-note.sh's.
 NOTES=$ST/foreman-notes NOTELEASE=300
 SNAPLIBS='slots prompts control preset views snapshot issues pick testrun push flaky fulltest relskip testaction testdebug suiteplan patternscan testfiles testrules survey lane run machine install setup'
+times=''
 case ${2-} in
   '') fresh='' ;;
   --fresh) fresh=1 ;;
-  *) echo "usage: conveyor.sh snapshot [--fresh]" >&2; exit 2 ;;
+  --times) fresh='' times=1 ;;
+  *) echo "usage: conveyor.sh snapshot [--fresh|--times]" >&2; exit 2 ;;
 esac
 # Whether an input of the kept snapshot changed after its build began (KEPT's time is when that build began). The map's
 # folder (M) counts by its own time as well as by its map files': a run's progress file that is removed (mapend(), as
@@ -196,7 +200,7 @@ snaptimesadd() { # <rc>
   local k s='' l v a=() at pid=$BASHPID; local -A py=()
   snappytimes
   snaptime total "${SNAPT0:-${EPOCHREALTIME/[.,]/}}"
-  for k in lockWait gap github facts records python rows archive tests pricing history parts write publish total; do
+  for k in $SNAPSTAGES; do
     if [ -n "${py[$k]:-}" ]; then v=${py[$k]}
     elif [ -n "${SNAPT[$k]:-}" ]; then printf -v v '%d.%03d' $((SNAPT[$k] / 1000000)) $((SNAPT[$k] % 1000000 / 1000))
     else continue; fi
@@ -209,6 +213,35 @@ snaptimesadd() { # <rc>
   { mapfile -t a < "$SNAPTIMES"; } 2>/dev/null
   if [ "${#a[@]}" -lt "$SNAPTIMESKEEP" ]; then printf '%s\n' "$l" >> "$SNAPTIMES" || :
   else a+=("$l"); printf '%s\n' "${a[@]: -$SNAPTIMESKEEP}" > "$SNAPTIMES.new" && mv -f "$SNAPTIMES.new" "$SNAPTIMES" || rm -f "$SNAPTIMES.new"; fi
+}
+# `snapshot --times`: a header, then one row a stage of SNAPTIMES's kept lines, in SNAPSTAGES's order (total last): the
+# lines that have it, and its p50, p95 (nearest rank) and max in seconds. A stage no line has gets no row. It builds
+# nothing and takes no lock: a line is appended whole. No file, or an empty one, prints that no build has ended. Each
+# line must be an object whose s is a non-empty object of SNAPSTAGES's stages, each a number of seconds 0 or more: at
+# the first other line it prints nothing but that line's number on stderr, and exits 1.
+snaptimesprint() {
+  local out k n a b c
+  if [ ! -s "$SNAPTIMES" ]; then echo 'no snapshot build has ended since the times were kept'; return 0; fi
+  # The rank of p is ceil(n * p / 100), worked in whole numbers.
+  out=$(jq -nrR --arg st "$SNAPSTAGES" '
+    ($st | split(" ")) as $order
+    | def good: (fromjson? // null) | objects | .s | objects
+        | select(length > 0 and all(to_entries[]; (.key | IN($order[])) and (.value | type) == "number" and .value >= 0));
+    [inputs] as $ls
+    | ([range($ls | length) | select([$ls[.] | good] == [])] | first) as $bad
+    | if $bad != null then ["bad", $bad + 1] | @tsv
+      else [$ls[] | good] as $s
+        | $order[] as $k | [$s[][$k] | numbers] | sort | length as $n | select($n > 0)
+        | [$k, $n, .[($n * 50 + 99) / 100 | floor - 1], .[($n * 95 + 99) / 100 | floor - 1], .[-1]] | @tsv end' "$SNAPTIMES") \
+    || { echo "conveyor: $SNAPTIMES could not be read" >&2; return 1; }
+  if [[ $out == bad$'\t'* ]]; then
+    echo "conveyor: $SNAPTIMES line ${out#bad$'\t'} is not a build's stage times, {..., \"s\": {<stage>: <seconds>}} of the stages $SNAPSTAGES" >&2
+    return 1
+  fi
+  printf '%-9s %6s %9s %9s %9s\n' stage count p50 p95 max
+  while IFS=$'\t' read -r k n a b c; do
+    LC_ALL=C printf '%-9s %6d %9.3f %9.3f %9.3f\n' "$k" "$n" "$a" "$b" "$c"
+  done <<<"$out"
 }
 # pylib.snapshot's build (pylib/snapshot/assemble.py) on SNAPARGS (snapfacts(), lib/snapshot.sh): the daemon's (its
 # module snapshot) with CONVEYOR_STDB_SOCK set and CONVEYOR_STDB_DIRECT not, as stdb() asks it (lib/records.sh); else,
@@ -569,6 +602,7 @@ recordsnow() { # <snapshotAt> [<counts>]
       # With no loop.json the loop does not run on this machine: its counts are not here to read, so none is given.
       | if $here then . else del(.building, .waitingCount, .running) end'
 }
+if [ -n "$times" ]; then snaptimesprint; exit; fi
 if [ -z "$fresh" ] && [ -s "$KEPT" ]; then
   if snapdue; then
     # None of the reader's descriptors stays open in the writer (the engine's own stderr, LOGFD, too): a reader that

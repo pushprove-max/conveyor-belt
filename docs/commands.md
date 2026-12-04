@@ -639,6 +639,15 @@ Reading the belt:
   Foreman's watcher line and `foreman status` for the card name these two commands. When `shut` is false, the card is
   in its land step or files its follow-ups, and `shut` leaves it open to finish that step. The watcher line says so.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
+- `snapshot --times` prints where the snapshot builds spend their time. Each build that ends, also one that fails,
+  adds one JSON line to `snapshot.json.times` in the state folder, beside `snapshot.json`. The file keeps the last 500
+  lines. A line has `at` (when the build ended), `pid`, `fresh`, `ok`, `why` (the reason of a failed build) and `s`:
+  the seconds of each stage that ran. The stages are `lockWait`, `gap`, `github`, `facts`, `records`, `python`,
+  `rows`, `archive`, `tests`, `pricing`, `history`, `parts`, `write`, `publish` and `total`. The command prints one row
+  for each stage that at least one line has, in that order, with `total` last: the number of lines that have it, and
+  its p50, p95 and max. It does not start a build. When the file is not there or is empty, it prints
+  `no snapshot build has ended since the times were kept`.
+  When a line is not in this form, it prints the line number and stops with an error.
 - `history` prints, whole, the lists the snapshot cuts to their newest: landed and pushed cards, metrics, cost and
   declined. It also prints the cards of the 24 hours and the 7 days by origin, as `metrics.origins`, the spend of the
   blocked cards by why they blocked, as `metrics.blockedSpend`, and the spend of the kept and split issues, as

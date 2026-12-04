@@ -128,3 +128,43 @@ t_snaptimesgap() {
   sum=$(jq '.s as $s | [$s.lockWait, $s.gap, $s.github, $s.facts, $s.python, $s.publish] | map(values) | add' <<<"$line")
   jq -e --argjson n "$sum" '.s.total >= $n' <<<"$line" > /dev/null || fail "total is under the sum of the writer's shell stages ($sum): $line"
 }
+
+# Bug it catches: `snapshot --times` (snaptimesprint, commands/snapshot.sh) gave a wrong count, p50, p95 or max of a
+# stage over the kept lines (unsorted, a stage left out, a line with no such stage counted), left total off the last
+# row, printed a row for a stage no line has, started a build, gave no text when no build has ended (no file or an
+# empty one), or read a line of another shape in part. The 20 lines are written newest first; on line n each of the
+# 15 stages, the i-th in the build's order, takes n + 100 i seconds, but python is on the even lines only. No snapshot
+# is kept, so a call that built one would leave snapshot.json.
+t_snaptimesprint() {
+  local out want i=0 k n p50 p95 max stages='lockWait gap github facts records python rows archive tests pricing history parts write publish total'
+  setup "[$(issue 1 2026-01-01)]"; mkdir -p "$ST"
+  jq -cn --arg st "$stages" '($st | split(" ")) as $o | range(20; 0; -1) as $n | {at: "2026-01-01T00:00:00Z", pid: $n, fresh: false,
+    ok: true, why: null, s: ([$o | to_entries[] | select(.value != "python" or $n % 2 == 0) | {key: .value, value: ($n + 100 * .key)}] | from_entries)}' \
+    > "$ST/snapshot.json.times" || fail "the 20 lines were not written"
+  want='stage      count       p50       p95       max'
+  for k in $stages; do
+    # python's 10 even values: p50 is the 5th (10), p95 the 10th (20); the others' 20: p50 the 10th, p95 the 19th.
+    if [ "$k" = python ]; then n=10 p50=10 p95=20; else n=20 p50=10 p95=19; fi
+    p50=$((p50 + 100 * i)) p95=$((p95 + 100 * i)) max=$((20 + 100 * i)) i=$((i + 1))
+    want+=$'\n'$(printf '%-9s %6d %9s %9s %9s' "$k" "$n" "$p50.000" "$p95.000" "$max.000")
+  done
+  out=$(loop snapshot --times 2> "$T/$CASE/err") || fail "snapshot --times exited non-zero: $(head -c 400 "$T/$CASE/err")"
+  [ "$out" = "$want" ] || fail "snapshot --times printed, of the 20 lines:"$'\n'"$out"$'\n'"not:"$'\n'"$want"
+  [ ! -e "$ST/snapshot.json" ] || fail "snapshot --times started a build: snapshot.json is there"
+  # The live feed's line of a build it killed (watch.py) has total alone: no other stage gets a row.
+  echo '{"at":"2026-01-01T00:00:00Z","pid":7,"fresh":false,"ok":false,"why":"timed out after 120 s","s":{"total":120.000}}' > "$ST/snapshot.json.times"
+  want=$(printf '%s\n' 'stage      count       p50       p95       max' 'total          1   120.000   120.000   120.000')
+  out=$(loop snapshot --times) && [ "$out" = "$want" ] || fail "snapshot --times of one total-only line printed:"$'\n'"$out"$'\n'"not:"$'\n'"$want"
+  : > "$ST/snapshot.json.times"
+  out=$(loop snapshot --times) || fail "snapshot --times with an empty file exited non-zero"
+  [ "$out" = 'no snapshot build has ended since the times were kept' ] || fail "snapshot --times with an empty file printed: $out"
+  jq -cn 'range(20) | {s: {total: 1}}' > "$ST/snapshot.json.times"
+  echo '{"s":{"nope":1}}' >> "$ST/snapshot.json.times"
+  out=$(loop snapshot --times 2> "$T/$CASE/err") && fail "snapshot --times took a line with a stage it does not know: $out"
+  [ -z "$out" ] && grep -q 'snapshot.json.times line 21 is not' "$T/$CASE/err" \
+    || fail "snapshot --times did not refuse line 21 alone, by its number: out $out, err $(head -c 400 "$T/$CASE/err")"
+  rm -f "$ST/snapshot.json.times"
+  out=$(loop snapshot --times) || fail "snapshot --times with no file exited non-zero"
+  [ "$out" = 'no snapshot build has ended since the times were kept' ] || fail "snapshot --times with no file printed: $out"
+  [ ! -e "$ST/snapshot.json" ] || fail "snapshot --times with no file started a build: snapshot.json is there"
+}

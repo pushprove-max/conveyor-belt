@@ -120,7 +120,7 @@ cmd preset preset.sh 'preset list | show <id> | diff <id> | apply <id> [--versio
 cmd check check.sh 'check'
 cmd cards cards.sh 'cards'
 cmd health health.sh 'health'
-cmd snapshot snapshot.sh 'snapshot [--fresh]'
+cmd snapshot snapshot.sh 'snapshot [--fresh|--times]'
 cmd history history.sh 'history [test <test file> | donewhen <card id> | excerpts <card id> | reviews <card id> | turns [--last <n>]]'
 cmd clis clis.sh 'clis'
 cmd state-dir state-dir.sh 'state-dir'
