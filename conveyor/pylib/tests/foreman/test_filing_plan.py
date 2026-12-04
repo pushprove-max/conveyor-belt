@@ -41,6 +41,33 @@ class Yes(unittest.TestCase):
                     typed("drop plan.md,v2.md"), typed("drop éplan.md"), typed("drop old/plan.md")):
             self.assertFalse(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
 
+    def test_a_name_inside_a_longer_quoted_name_is_no_yes(self):
+        # Bug caught: an opening quote counted as a boundary on its own, so the space inside a quoted file name
+        # (`plan.md draft.md`) ended plan.md there, and a yes to drop that other file dropped plan.md.
+        for row in (typed("Please drop `plan.md draft.md`"), ask("Drop `plan.md draft.md`?"),
+                    typed('drop "plan.md draft.md"'), typed("drop 'plan.md draft.md'"),
+                    typed("drop `old plan.md`"), ask('Drop "my plan.md"?'), typed("drop `plan.md draft.md"),
+                    typed("drop `draft`plan.md"), typed('drop `"plan.md" draft.md`')):
+            self.assertFalse(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
+        # The same quotes round the name alone still name it, beside an apostrophe and a second quoted name.
+        for row in (typed("Don't keep it: drop 'plan.md'."), typed("drop `draft.md` and `plan.md`"),
+                    ask("Drop (`plan.md`)?"), typed("Let's drop plan.md, it's old"), typed('drop "`plan.md`"')):
+            self.assertTrue(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
+
+    def test_a_name_inside_a_quoted_name_of_another_quote_shape_is_no_yes(self):
+        # Bug caught: only single backticks and straight quotes were read as quotes, so in ``draft plan.md notes.md``
+        # or “draft plan.md notes.md” plan.md stood between spaces as a bare name, and a yes to drop that other file
+        # dropped plan.md.
+        for row in (ask("Drop ``draft plan.md notes.md``?"), ask("Drop “draft plan.md notes.md”?"),
+                    typed("Please drop ``draft plan.md notes.md``"), typed("Please drop “draft plan.md notes.md”"),
+                    typed("Please drop ‘draft plan.md notes.md’"), typed("Please drop «draft plan.md notes.md»"),
+                    typed("Please drop „draft plan.md notes.md“"), typed("Please drop ``plan.md draft.md``")):
+            self.assertFalse(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
+        # Those quotes round the name alone still name it, and a curly apostrophe inside a word is no quote.
+        for row in (ask("Drop ``plan.md``?"), typed("Please drop “plan.md”."), typed("drop ‘plan.md’"),
+                    typed("Let’s drop plan.md")):
+            self.assertTrue(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
+
 
 if __name__ == "__main__":
     unittest.main()
