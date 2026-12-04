@@ -115,7 +115,7 @@ local out=$1
 # command (foreman.sh note), so /units and the Board show the card as the Foreman's. Bug it catches: a start or
 # procedures that do not say it, so the Foreman never writes a note. Issue 1785: the procedures give the full
 # `foreman.sh note` form; "after the same path as the `ask <project>` commands" was read as `ask <project> note`.
-grep -qE 'run [^ ]*foreman\.sh procedures and follow what it prints before you run conveyor\.sh release-run or take a blocked card,' <<<"$out" \
+grep -qE 'run [^ ]*foreman\.sh procedures "<section>" \(the section for that step\) and follow what it prints before you run conveyor\.sh release-run or take a blocked card,' <<<"$out" \
   && grep -qF 'When you take a blocked card (a hand run, a fix card, a picker to the owner), run `foreman.sh note <card> [--ask] <what you do about it>`' <<<"$out" \
   && grep -qF 'run `foreman.sh note <card> --ask <the question>`' <<<"$out" \
   && ! grep -qF 'after the same path as the `ask <project>` commands' <<<"$out" \
@@ -191,7 +191,7 @@ grep -qF '# Check status with conveyor.sh foreman status, not your own snapshot 
 # The rules for a release's suite, a pack not committed and a card that waits are not in the start (they took the room
 # the owner's rules and the saved state need): the start gives the command that prints them, and the checks below read its
 # output beside the start's. Bug it catches: a start that drops the command, or a command that prints nothing, loses them.
-grep -qE 'run [^ ]*foreman\.sh procedures and follow what it prints before you run conveyor\.sh release-run' <<<"$out" \
+grep -qE 'run [^ ]*foreman\.sh procedures "<section>" \(the section for that step\) and follow what it prints before you run conveyor\.sh release-run' <<<"$out" \
   && grep -qF 'on a wake that a card waits for main to change or on another card' <<<"$out" \
   || fail "the Foreman's start context does not name the command that prints its procedures: $out"
 out+=$'\n'$(cd "$M" && bash "$SRC/foreman.sh" procedures) || fail "foreman.sh procedures failed"

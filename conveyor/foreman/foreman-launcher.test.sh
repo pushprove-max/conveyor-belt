@@ -37,7 +37,7 @@ start() { (cd "$M" && bash "$SRC/foreman.sh" claim sA) || fail "the claim failed
 # The start and the standing kinds name the one command, no version-folder path (not the engine's own folder either),
 # and the start is shorter than it was with the versioned path in the same places.
 t_text() {
-  local st old n v=0123456789abcdef0123456789abcdef01234567
+  local st old n sec rc v=0123456789abcdef0123456789abcdef01234567
   # The fixture's folder is padded to its length in a card's test slot (/tmp/tmp.<x>.tmp/f/tmp.<y>, 40 characters). Bug
   # (#1557): the start, which names the launcher's path in each place, kept its standing kinds at a short /tmp path (and
   # failed only the count below), but went over its limit in the slot and lost its standing kinds.
@@ -53,6 +53,18 @@ t_text() {
   # pass on its own copy.
   n=$(grep -oF "$L ask" <<<"$st" | wc -l)
   proc=$(cd "$M" && bash "$SRC/foreman.sh" procedures) || fail "foreman.sh procedures failed"
+  # The start's section form through the wrapper (#2751; the cases are in pylib/tests/foreman/test_main.py). Bug it
+  # catches: a wrapper that drops the argument, so the Foreman gets the whole 12.7K-character file at each step, or a
+  # section that loses a line (its Benefit: or Guards: rule) or runs on into "A mockup issue": the output must be the
+  # file's own section, every line of it and no other.
+  sec=$(cd "$M" && bash "$SRC/foreman.sh" procedures "filing an issue") \
+    && [ "$sec" = "$(awk '/^## / { p = ($0 == "## Filing an issue") } p' "$SRC/procedures.md")" ] && grep -qF 'Benefit:' <<<"$sec" \
+    || fail "foreman.sh procedures \"filing an issue\" did not print that section whole and alone: ${sec:0:300}"
+  # Bug it catches: a name with no section losing exit code 2 through the wrapper, printing on stdout (which the
+  # Foreman would follow), or giving no list of the sections to pick from.
+  sec=$(cd "$M" && bash "$SRC/foreman.sh" procedures nosuch 2> "$T/proc.err"); rc=$?
+  [ "$rc" = 2 ] && [ -z "$sec" ] && [ "$(cat "$T/proc.err")" = "no section \"nosuch\"; sections:"$'\n'"$(sed -n 's/^## //p' "$SRC/procedures.md")" ] \
+    || fail "foreman.sh procedures nosuch gave exit $rc, stdout '${sec:0:200}', stderr '$(head -c 300 "$T/proc.err")'"
   # Bug it catches (a trim of the fixed text): it dropped where a command runs, so the Foreman released an issue, or
   # committed a pack, in the current project and not the project that owns it; and the path in front of the `ask <project>`
   # commands of the release suite line, so a Foreman that read them ran a command that does not exist. The rules are text
@@ -64,7 +76,7 @@ t_text() {
     && grep -qF 'Each `ask <project> ...` below is run as the start gives it' <<<"$proc" \
     && grep -qF 'the JSON ask <project> control prints' <<<"$proc" \
     && grep -qF 'the JSON ask <project> suite-machine check --json prints' <<<"$proc" \
-    && grep -qF "run $L procedures and follow what it prints" <<<"$st" \
+    && grep -qF "run $L procedures \"<section>\" (the section for that step) and follow what it prints" <<<"$st" \
     || fail "the start lost where a command runs or the command in front of one (filing, procedures, pack-commit, control, suite-machine): $(grep -E '^# (Filing|Procedures):' <<<"$st" | cut -c1-400)"
   # The line that sends the Foreman to the plugin's owner-rules.md (a start over its limit, as this one is with the long
   # fixture paths) names the plugin's folder, not a command, so it is left out of the folder check below.

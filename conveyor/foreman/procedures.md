@@ -1,4 +1,4 @@
-# Procedures for the Foreman (the plugin's rules; `foreman.sh procedures` prints them)
+# Procedures for the Foreman (the plugin's rules; `foreman.sh procedures` prints them; `foreman.sh procedures "<section>"` prints one section)
 Each `ask <project> ...` below is run as the start gives it: after the same path as the start's `ask <project> testissue` command.
 
 ## A release's suite

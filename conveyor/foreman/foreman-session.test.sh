@@ -626,7 +626,7 @@ out=$(sess s1 resume | bash "$SRC/foreman.sh" start | ctx); grep -qF 'Foreman mo
 # texts, steered only by the rules its start and `foreman.sh procedures` give it, so no command makes them: the check is
 # that the start sends the Foreman to the procedures before it files an issue and on that hold, and they give both rules.
 # (The start's room is full: the size cases in foreman-size.test.sh fail when the rules themselves go in it.)
-grep -qE 'run [^ ]*foreman\.sh procedures and follow what it prints .*, before you file an issue, and on a "no live benefit" hold\.' <<<"$out" \
+grep -qE 'run [^ ]*foreman\.sh procedures "<section>" \(the section for that step\) and follow what it prints .*, before you file an issue, and on a "no live benefit" hold\.' <<<"$out" \
   || fail "the start of the resumed Foreman (session s1, source resume) does not send it to the procedures before it files an issue and on a \"no live benefit\" hold: $(grep -F 'Procedures:' <<<"$out")"
 p=$(bash "$SRC/foreman.sh" procedures)
 for r in 'Each issue you file has a line `Benefit: <the live case it fixes, or the gain as measured>`, or `Guards: <the risk>`' \

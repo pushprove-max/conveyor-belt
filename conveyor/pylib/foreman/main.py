@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """foreman.sh setup | launch [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> [<argument>...]
-| note <card> [--ask] <what you do> | off | start | rules | state | words | live | filing | filed | procedures
+| note <card> [--ask] <what you do> | off | start | rules | state | words | live | filing | filed
+| procedures ["<section>"]
 Foreman mode (plan docs/plans/conveyor-plugin-2026-11-10.md, section 11b), run by conveyor/foreman/foreman.sh, a
 wrapper that execs this module with the same arguments, stdin, exit codes and output. The Foreman is a Claude session
 in a project's main checkout that watches that project's Conveyor (or its group's: common.mine) and brings the owner
@@ -115,7 +116,7 @@ from .common_wake import status_tail
 
 USAGE = ("usage: foreman.sh setup | launch [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> "
          "[<argument>...] | note <card> [--ask] <what you do about it> | off | start | rules | state | words | live | "
-         "filing | filed | procedures")
+         "filing | filed | procedures [\"<section>\"]")
 HOOKS = ("start", "rules", "state", "words", "filing", "filed")
 
 
@@ -303,17 +304,33 @@ def ask_cmd(args):
     return common_filing.ask(repo, main, *rest)[0]
 
 
-def procedures(_args):
+def procedures(args):
     """procedures.md, which the start names by this command (the launcher's path), not by the file's (a version
-    folder)."""
+    folder). With no argument, the whole file. With one, the section whose `## ` heading text is the argument, case
+    ignored: that heading line and each line up to the next `## ` heading or the file's end. An argument that names no
+    heading prints nothing on stdout, and on stderr the headings there are, and exits 2."""
+    if len(args) > 1:
+        _err('usage: foreman.sh procedures ["<section>"]')
+        return 2
     try:
         with open(common.FHERE + "/procedures.md", "rb") as f:
-            sys.stdout.flush()
-            sys.stdout.buffer.write(f.read())
-            sys.stdout.flush()
+            raw = f.read()
     except OSError as e:
         _err(f"cat: {common.FHERE}/procedures.md: {e.strerror}")
         return 1
+    if args:
+        lines = raw.decode("utf-8", "replace").splitlines(keepends=True)
+        heads = [i for i, x in enumerate(lines) if x.startswith("## ")]
+        hit = [i for i in heads if lines[i][3:].rstrip("\r\n").casefold() == args[0].casefold()]
+        if not hit:
+            _err(f'no section "{args[0]}"; sections:\n' + "".join(lines[i][3:].rstrip("\r\n") + "\n" for i in heads)
+                 .rstrip("\n"))
+            return 2
+        end = next((i for i in heads if i > hit[0]), len(lines))
+        raw = "".join(lines[hit[0]:end]).encode("utf-8")
+    sys.stdout.flush()
+    sys.stdout.buffer.write(raw)
+    sys.stdout.flush()
     return 0
 
 
