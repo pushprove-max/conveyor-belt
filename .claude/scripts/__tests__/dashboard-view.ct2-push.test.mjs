@@ -114,7 +114,7 @@ test('v2 Push & Checks: Push now sits beside Push landed, sends push-now on a se
 // turned On in Rules before the next snapshot had it (E2: the note read the snapshot, not the confirmed record).
 test('v2 Push & Checks: the help line under a disabled button says the cards push together while Batch pushes is On', async () => {
   const EACH = 'With the rule Auto-push landed cards On (Rules page), Conveyor pushes each card by itself.';
-  const BATCH = 'With the rules Auto-push landed cards and Batch pushes after combined tests On (Rules page), Conveyor pushes the cards together after their combined test run passes.';
+  const BATCH = 'With the rules Auto-push landed cards and Batch pushes after combined tests On (Rules page), Conveyor pushes the cards together after their combined test run has passed.';
   const help = (w) => part(w, 'landed').querySelector('.board-push-why + .help-line').textContent;
   // Nothing waits for a push, so both push buttons are off with their reason.
   const batch = (on) => { const d = data({ unpushed: [] }); [d.panels.board.data, d.panels.rules.data].forEach((p) => { p.control = { ...p.control, rules: { ...p.control.rules, pushbatch: on } }; }); return d; };

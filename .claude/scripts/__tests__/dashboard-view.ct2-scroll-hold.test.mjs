@@ -4,7 +4,7 @@
 // arrange() runs once; a click draws at once; each panel and row is contained for layout. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { T0, iso, clone, panel, expand, deliver, settle, full, css, cssRule, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, panel, expand, deliver, settle, full, css, cssRule, cases, advance } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -13,21 +13,6 @@ const SCROLL_MS = 200;
 const renders = (w, id = 'belt') => Number(panel(w, id).dataset.renders);
 const beltPart = (data, title) => { const part = clone(data.panels.belt); part.data.cards[0].title = title; return part; };
 const frame = (w) => { for (const f of w.frames.splice(0)) f(); };
-// Each timer set from here on keeps the clock time it is due at; advance() moves the clock and runs each timer due by
-// then, also one a timer sets, in the order they fall due. A timer set before timed() is left as it is.
-function timed(w) {
-  w.setTimeout = (fn, ms) => { w.timeouts.push({ fn, ms, at: w.clock + (Number(ms) || 0) }); return w.timeouts.length; };
-  return w;
-}
-function advance(w, ms) {
-  w.clock += ms;
-  for (;;) {
-    const due = w.timeouts.filter((t) => t.at !== undefined && t.at <= w.clock).sort((a, b) => a.at - b.at)[0];
-    if (!due) return;
-    w.timeouts = w.timeouts.filter((t) => t !== due);
-    due.fn();
-  }
-}
 const scroll = (w) => w.dispatchEvent(new w.Event('scroll'));
 // Each arrange() round reads the window's width once (columns(), at 1440 px wide: both of its queries); no other
 // code of the page asks for this query.
@@ -38,7 +23,7 @@ function arranges(w) {
 }
 // v2's page at Live Floor › On the Belt, its first view, on the live feed.
 function live() {
-  const w = timed(v2({ feed: true, query: '?tab=overview&view=active' })), es = w.sources[0], data = full();
+  const w = v2({ feed: true, query: '?tab=overview&view=active' }), es = w.sources[0], data = full();
   es.readyState = 1; es.emit('open');
   es.emit('snapshot', Object.assign(clone(data), { revs: { belt: 1 } }));
   frame(w);
@@ -179,7 +164,7 @@ test('an event after the scroll ends, before the hold\'s timer runs, is not draw
 
 // Bug it catches: a /work reply that came while the owner scrolled grew the Health panel under the reader at once.
 test('a /work reply during a scroll grows the Health panel only when the scroll ends', async () => {
-  const w = timed(v2({ query: '?tab=overview&view=health' }));
+  const w = v2({ query: '?tab=overview&view=health' });
   let give;
   w.workReply = { ok: true, status: 200, json: () => new Promise((r) => { give = r; }) };
   deliver(w, full());
@@ -196,7 +181,7 @@ test('a /work reply during a scroll grows the Health panel only when the scroll 
 
 // Bug it catches: a /history reply that came while the owner scrolled grew Landed under the reader at once.
 test('a /history reply during a scroll lays the older entries in only when the scroll ends', async () => {
-  const w = timed(v2({ query: '?tab=overview&view=landed' }));
+  const w = v2({ query: '?tab=overview&view=landed' });
   expand(w, 'landed');
   const h = clone(full().panels);
   h.landed.data.cards.push({ ...h.landed.data.cards[0], card: 'c1-2', title: 'Older card', time: iso(T0 - 9000000) });

@@ -181,7 +181,7 @@ const HELP = [
   ['machine', 'rules', 'A Foreman is a Claude Code session that watches one project and brings you what needs you.'],
   ['release', 'overview', 'A release needs release notes and a full test suite run with no failures on the newest commit of main. Release without tests needs only the notes.'],
   ['board-push', 'overview', 'With the rule Auto-push landed cards On (Rules page), Conveyor pushes each card by itself.'],
-  ['board-push', 'overview', 'Push landed tests main, then pushes the landed cards. A green run of the same commit is not run again. A failed case that is green each time it runs alone does not stop the push.'],
+  ['board-push', 'overview', 'Push landed tests main, then pushes the landed cards. A green run of the same commit is not run again. A failed case that passed its one rerun does not stop the push.'],
 ];
 // Where a line sits: the element just before it (or, for beforeend, its parent), as a selector the element matches.
 const AT = {

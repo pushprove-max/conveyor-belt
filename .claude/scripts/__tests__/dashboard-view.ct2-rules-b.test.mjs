@@ -99,7 +99,7 @@ test('v2 Rules › Presets: a rule left out of the preset has its value controls
 });
 
 // Bug it catches (E3 of the review): Lanes cleared from the preset with a kind picked from the tray kept Card 1 in the
-// key order as a button that said to give it Test fixes: the lane is a div, which the pass that turns the row's
+// key order as a button that said to give it Test fixes: the lane is a div, which the step that turns the row's
 // controls off missed.
 test('v2 Rules › Presets: Lanes left out of the preset drops the kind picked, so no lane stays a target', () => {
   const w = presets('?tab=rules&view=presets&project=sample');
@@ -204,10 +204,19 @@ test('v2 Rules › Setup Wizard: the rail is off while a step saves, so the save
 });
 
 // Bug it catches (E2 of the review): the rail button's reset (color: inherit, font: inherit) came after the active
-// step's rule, so the step shown had the weight and color of the others. Source order only: jsdom computes no cascade.
-test('v2 Rules › Setup Wizard: the active step\'s rule comes after the rail button\'s reset in app.css', () => {
-  const plain = css.replace(/\/\*[\s\S]*?\*\//g, ''), reset = plain.indexOf('.onboard-steps .onboard-step {'), on = plain.indexOf('.onboard-steps [aria-current="step"] {');
-  assert.ok(reset >= 0 && on > reset, `the reset at ${reset}, the active step at ${on}`);
+// step's rule, so the step shown had the weight and color of the others; or the active rule lost its weight. jsdom
+// computes the cascade of app.css on the page, so the case reads each rail button's computed weight and color.
+test('v2 Rules › Setup Wizard: the active step on the rail is bold and its color is not the others\'', async () => {
+  const w = v2({ query: '?tab=rules&view=setup&project=sample' }), d = full();
+  d.panels.rules.data.control = { ...clone(DEFAULTS), onboarded: null };
+  const style = w.document.createElement('style'); style.textContent = css; w.document.head.append(style);
+  deliver(w, d);
+  await settle();
+  act($(w, '#onboard'), 'onboard-step-1').click();  // from Step 0 (a list item, no button) to the first step's button
+  await settle();
+  const rail = Array.from($(w, '#onboard').querySelectorAll('.onboard-steps .onboard-step'), (b) => [b.getAttribute('aria-current'), w.getComputedStyle(b).fontWeight, w.getComputedStyle(b).color]);
+  assert.deepEqual(rail.map(([at, weight]) => [at, weight]), [['step', '700'], ...Array(6).fill([null, '400'])], 'the step shown alone is bold');
+  assert.ok(rail.slice(1).every(([, , color]) => color !== rail[0][2]), `the step shown has a color of its own: ${JSON.stringify(rail)}`);
 });
 
 // The prices of claude-opus-5-5 (the builder's model in full()) and of its fast mode, both built in; overrides: the pack's.

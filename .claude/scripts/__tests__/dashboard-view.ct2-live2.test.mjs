@@ -2,7 +2,7 @@
 // Control Tower v2's Live Floor Release view (Board v2 Card 6, part 1) on its page, in jsdom: the Release panel
 // (panels/release.js and its parts release-scan.js, release-notes.js and release-skip.js) as v2.html draws it: the
 // Diff Scan warnings and their shortcut to Tests > Diff Scan, Draft notes and the typed version's checks, the notes'
-// Edit | Preview switch, Release without tests, the changes 10 at a time, the /units link's address, and the run's
+// Edit | Preview switch, Release without tests, the changes 10 at a time, the /units pane's link address, and the run's
 // states the panel keeps. Part 2: the Landed Today view (panels/landed.js) and the Declined Findings view
 // (panels/declined.js) as v2.html draws them. Card 6B: the Lanes view (panels/lanes.js) and its landing states. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
 // (v2.html's page).
@@ -147,7 +147,7 @@ test('v2 Release: the changes list shows 10 rows at a time', () => {
   assert.equal(rows(), 26, 'the last page holds the 6 left');
 });
 
-// Bug it catches: the /units link (?notesOf=…&notes=…#release-notes) opened v2 at another view, or with the field at
+// Bug it catches: the /units pane's link (?notesOf=…&notes=…#release-notes) opened v2 at another view, or with the field at
 // the next version, not the drafted one it names.
 test('v2 Release: ?notesOf=plugin&notes=1.1.0#release-notes opens Release at that project\'s notes', async () => {
   const w = show(data(null, { next: '1.2.0', drafts: ['1.1.0'] }), '?tab=overview&notesOf=plugin&notes=1.1.0#release-notes');
