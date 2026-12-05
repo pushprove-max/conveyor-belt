@@ -615,7 +615,8 @@ The pass stays the card's lint result, and the card gets no new `lint` line.
 After the lint commands, the landing gate runs the persisted-contract check when the project's pre-push hook runs it
 (the hook names `--contract-range`). The check is the copy in the Conveyor install that the project uses: the
 commit the pack pins, or the newest commit taken on this machine. So a change that the pre-push hook would refuse does
-not land. A refusal goes to a fix session with the check's message. Then the card goes to a review again. The check
+not land. A refusal goes to a fix session with the check's message. The card's fix line keeps the reason `contract:
+<the check's BLOCKED line>`, which names the writer and the test the check wants for it. Then the card goes to a review again. The check
 also runs before each review session, so the fix of a refusal comes before a review reads the change. The
 check names one writer at a time, so a refusal that names a different writer gets its own fix session. A refusal that a fix
 session already had blocks the card with the reason `contract: the persisted-contract check still refuses the change
