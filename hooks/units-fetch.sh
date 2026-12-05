@@ -30,7 +30,8 @@
 # ssh, else why nothing was asked: nofile (no host file; the line then names the two paths looked at) or config (it
 # is not understood).
 # Usage: units-fetch.sh [feed <units-feed.json> | map <units-feed.json> | fresh <repo>... | stamp | foreman
-# | act <repo> <action> [<arg>...]]. act: one of the Board's actions, run on the host (below). foreman:
+# | act <repo> <action> [<arg>...] | file <repo> <card> <label> <path>]. act: one of the Board's actions, run on the
+# host (below). file: a file a card that needs you names, found or copied to open (below). foreman:
 # the Foreman's lines alone, nothing else read. map: as feed, but it ends after the testmap, maprec and maphost lines,
 # with no engine and no host line. /units runs the plugin's own fetch in this mode when the project's engine is older
 # and prints no maphost line (hooks/units.tsx mapOfOwn).
@@ -198,6 +199,58 @@ if [ "$mode" = act ]; then
   [ "$remote" = 0 ] || [ "$rc" != 255 ] || out="$host did not answer"
   [ "$rc" != 124 ] || out="$host did not finish in time; the change may or may not have been made"
   printf '%s\n' "${out:-$host refused it (exit $rc)}" >&2; exit "$rc"
+fi
+# file <repo> <card> <label> <path>: a file that a card in the snapshot's needsYou names (its paths), for the /units
+# pane to open (hooks/units.tsx openPath). path is from the record's main checkout, or, for a log named alone
+# (<card>.<log>) or kept away (below), from the record's cards folder, named as the stamp reads it (below). The file is
+# found where the snapshots are asked. Here, it prints the file's path. With a build machine (over ssh by rssh), it
+# copies the last 2 MB of the file to <cache folder>/conveyor/units/<card>/<its name> here, readable by this user only
+# (a build log can hold what other users of this computer must not read), and prints that copy's path. Any other exit:
+# nothing to open, with the reason on stderr. With <ssh target> <main> (a live feed's card: the machine, empty for this
+# one, and the main its snapshot was read at), the file is found only when those are the host file's for that record.
+if [ "$mode" = file ]; then
+  [ $# = 4 ] || [ $# = 6 ] || { echo 'usage: units-fetch.sh file <repo> <card> <label> <path> [<ssh target> <main>]' >&2; exit 2; }
+  repo=$1 card=$2 label=$3 p=$4
+  [[ $card =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "not a card id: $card" >&2; exit 2; }
+  [[ $label =~ ^(test|log|changed|finding)$ ]] || { echo "not a path label: $label" >&2; exit 2; }
+  # away: a blocked card's log kept in a state folder outside the checkout, named from the cards folder as the snapshot
+  # names it (steplog(), conveyor/pylib/snapshot/livefiles.py): one or more ../, then no . or .. part, then
+  # kept/<card>/<card>.<log>. It is the one path out of the checkout that is read.
+  away=0 r=$p x=${p##*/}
+  while [[ $r == ../* ]]; do r=${r#../}; done
+  [ "$label" != log ] || [ "$r" = "$p" ] || [[ /$r/ == */../* || /$r/ == */./* || $r == /* || $r == *//* || $r == *[[:cntrl:]]* ]] \
+    || [[ ! ${x#"$card".} =~ ^(out|review|test)$ || $x != "$card".* ]] || [[ $r != kept/"$card/$x" && $r != */kept/"$card/$x" ]] || away=1
+  [[ -n $p && $p != /* && ( /$p/ != */../* || $away = 1 ) && $p != *[[:cntrl:]]* ]] || { echo "not a path in the checkout: $p" >&2; exit 2; }
+  [ -e "$cfg" ] && [ "$ok" = 0 ] || { echo 'conveyor/host.json is missing or not understood' >&2; exit 1; }
+  m=$(jq -r --arg r "$repo" 'first(.records[]? | select(.repo == $r) | .main | strings) // empty' <<<"$got" 2>/dev/null)
+  m=${m%"${m##*[!/]}"}
+  [ -n "$m" ] || { echo "the host file has no record $repo" >&2; exit 1; }
+  if [ $# = 6 ]; then
+    want=''; [ "$remote" = 0 ] || want=$target
+    [ "$5" = "$want" ] && [ "${6%"${6##*[!/]}"}" = "$m" ] \
+      || { echo "the card was read at ${5:-this computer} in $6, and the host file reads $repo at ${want:-this computer} in $m" >&2; exit 1; }
+  fi
+  c="m=$(printf %q "$m") p=$(printf %q "$p"); f=\$m/\$p"
+  [ "$label" != log ] || { [[ $p == */* ]] && [ "$away" = 0 ]; } \
+    || c="$c; d=\$(CONVEYOR_MAIN=\$m bash $(printf %q "$engine/conveyor/conveyor.sh") state-dir 2>/dev/null); k=\$(head -n 1 \"\$d/cards-folder\" 2>/dev/null); case \$k in conveyor-cards|conveyor-cards-*) ;; *) k=conveyor-cards ;; esac; f=\${m%/*}/\$k/\$p"
+  c="$c; [ -f \"\$f\" ] || { echo \"no such file there\"; exit 3; }"
+  if [ "$remote" = 0 ]; then
+    out=$(timeout -k 2 15 bash -c "$c; printf '%s\n' \"\$f\""); rc=$?
+    [ "$rc" != 0 ] || { printf '%s\n' "$out"; exit 0; }
+  else
+    dst=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/units/$card/${p##*/}
+    # This user's only: the folders made here and the copy (a copy an older run left is replaced, below, by mv).
+    umask 077
+    mkdir -p "${dst%/*}" || { echo "cannot make ${dst%/*}" >&2; exit 1; }
+    c="$c; tail -c 2097152 -- \"\$f\""
+    # The host's shell can be sh: the command goes to bash quoted for any shell.
+    rssh 60 "bash -c '${c//\'/\'\\\'\'}'" > "$dst.part.$$"; rc=$?
+    [ "$rc" != 0 ] || { mv -f "$dst.part.$$" "$dst" && printf '%s\n' "$dst"; exit; }
+    out=$(head -c 300 "$dst.part.$$"); rm -f "$dst.part.$$"
+    [ "$rc" != 255 ] || out="$host did not answer"
+  fi
+  [ "$rc" != 124 ] || out="$host did not answer in time"
+  printf '%s\n' "${out:-exit $rc}" >&2; exit "$rc"
 fi
 # stamp: the short check. For every record, in one command where the snapshots are asked (over ssh by rssh), a
 # checksum of what a card started, a step, a landing or a block changes: the size and last 4 KiB of its cards.jsonl,

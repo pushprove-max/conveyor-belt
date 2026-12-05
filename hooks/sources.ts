@@ -69,7 +69,42 @@ export type ForemanNote = { note: string; ask: boolean; since: number | null }
 // Board, offers it no button. check: on such a card, the check its push failed (needsYou.blocked check): it is not
 // pushed again until a fix lands on main (checkheld(), conveyor/lib/push.sh). fixLanded: on such a card, set once its fix
 // card has landed (needsYou.blocked fix.state landed), to that card ('' when the snapshot names none): the fix is on main.
-export type Need = Card & Times & { yes: boolean; text: string; since: number | null; parent: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; foreman?: ForemanNote | null; waitsOn?: string | null; push?: boolean; check?: string; fixLanded?: string }
+// paths: the files the card names as its evidence (EvPath), drawn as links under its reason line. from: on a live
+// feed's card with paths, where its snapshot was read (boardOfFeed): the ssh target (empty for this machine, null when
+// the feed does not name it) and the record's main; absent on the host's own board, which the host file names.
+export type Need = Card & Times & { yes: boolean; text: string; since: number | null; parent: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; foreman?: ForemanNote | null; waitsOn?: string | null; push?: boolean; check?: string; fixLanded?: string; paths?: EvPath[]; from?: { ssh: string | null; main: string } }
+// One file a card that needs you names (the snapshot's needsYou paths, at most 8): a failed test file with its first
+// failing line, the log of the step it stopped at, a file its change touches, or an open review finding's file and
+// line. path is from the project's checkout, or a log's name alone (<card>.<log>) in its cards folder, or a blocked
+// card's log kept in a state folder outside the checkout, from the cards folder (../<folders>/kept/<card>/<card>.<log>,
+// steplog() of conveyor/pylib/snapshot/livefiles.py); the press finds it on the host (hooks/units-fetch.sh file). An
+// entry of any other shape, or another path out of the checkout, is left out.
+export type EvPath = { label: 'test' | 'log' | 'changed' | 'finding'; path: string; line: number | null }
+const EV_LABELS: readonly string[] = ['test', 'log', 'changed', 'finding']
+// A log of card c kept away (above): one or more ../ first, then no . or .. part, ending kept/<c>/<c>.<log>.
+const keptAway = (p: string, c: unknown) => {
+  const r = p.replace(/^(\.\.\/)+/, ''), parts = r.split('/'), n = parts.length
+  return typeof c === 'string' && c !== '' && r !== p && n >= 3 && parts.every(x => x !== '' && x !== '.' && x !== '..')
+    && parts[n - 3] === 'kept' && parts[n - 2] === c && ['out', 'review', 'test'].some(x => parts[n - 1] === `${c}.${x}`)
+}
+export const pathsOf = (v: unknown, card?: unknown): EvPath[] => (Array.isArray(v) ? v : []).flatMap((x: any): EvPath[] => {
+  const p = typeof x?.path === 'string' ? x.path : '', line = x?.line ?? null
+  const ok = EV_LABELS.includes(x?.label) && p !== '' && !p.startsWith('/') && !/[\u0000-\u001f\u007f]/.test(p)
+    && (!`/${p}/`.includes('/../') || (x.label === 'log' && keptAway(p, card)))
+    && (line === null || (Number.isInteger(line) && line > 0))
+  return ok ? [{ label: x.label, path: p, line }] : []
+}).slice(0, 8)
+// A snapshot card's paths as its Need carries them: none at all when the snapshot names none.
+const pathsPart = (x: any): { paths?: EvPath[] } => { const ps = pathsOf(x?.paths, x?.card); return ps.length ? { paths: ps } : {} }
+// The link of a path: the path as a file: address, with what an address would read as its own part escaped (the press
+// reads the entry by it: pathsText's link to entry).
+export const pathHref = (p: EvPath) => `file:${encodeURI(p.path).replace(/[()#?]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`
+// The Markdown of a card's paths, one `<label> [<path>[:<line>]](<link>)` each, the path's markdown characters escaped;
+// with md false, the plain text `<label> <path>[:<line>]` each.
+export const pathsText = (ps: EvPath[], md = true) => ps.map(p => {
+  const at = `${md ? p.path.replace(/[\\`*_[\]()<>#!|~]/g, '\\$&') : p.path}${p.line ? `:${p.line}` : ''}`
+  return md ? `${p.label} [${at}](${pathHref(p)})` : `${p.label} ${at}`
+}).join(' · ')
 // The snapshot's track: the six steps Build, Review, Fix, Test, Land, Push, each done, now, skipped, failed or
 // todo with its measured seconds (Review and Fix with their rounds n, Review with the rule's of, Push with the
 // follow-ups filed). at is the step in progress (null on a card that has ended), label what it is doing, since when that
@@ -201,7 +236,8 @@ export type PluginBugs = { n: number; path: string }
 export type TestMap = { state: 'running'; done: number; of: number; started: number | null } | { state: 'failed'; why: string } | { state: 'off' } | { state: 'none' }
   | { state: 'made'; sources: number; tests: number; age: number | null }
 // boardUrl: the Board's address on this machine (units.tsx boardUrlOf), which the Actions tab's links start with.
-export type State = { now: number; snap: Snap | null; note: string; notes: string[]; host: string; limit: Limit | null; fast: Fast; research: Research; foreman?: Foreman | null; pluginBugs?: PluginBugs | null; testMap?: TestMap | null; engine?: string | null; boardUrl?: string }
+// linkFail: the last press on a card's path link that opened nothing, by the card (`<repo>/<card>`), and its line.
+export type State = { now: number; snap: Snap | null; note: string; notes: string[]; host: string; limit: Limit | null; fast: Fast; research: Research; foreman?: Foreman | null; pluginBugs?: PluginBugs | null; testMap?: TestMap | null; engine?: string | null; boardUrl?: string; linkFail?: { card: string; text: string } | null }
 
 const time = (v: unknown) => { const t = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : null }
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
@@ -459,7 +495,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
   const noteOf = (f: any): ForemanNote | null => (f && typeof f === 'object' && one(f.note) ? { note: one(f.note), ask: f.ask === true, since: time(f.since) } : null)
   const blocked = j.needsYou.blocked.map((x: any): Need => {
     const foreman = retried.includes(one(x.card)) ? null : noteOf(x.foreman)
-    return { ...card(x), ...timesOf(x), yes: false, text: one(x.reason), since: time(x.since), parent: parentOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), foreman,
+    return { ...card(x), ...timesOf(x), yes: false, text: one(x.reason), since: time(x.since), parent: parentOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), foreman, ...pathsPart(x),
       ...(x.waitsOn === null || typeof x.waitsOn === 'string' ? { waitsOn: x.waitsOn } : {}), ...(x.push === true ? { push: true, ...(one(x.check) ? { check: one(x.check), ...(isObj(x.fix) && x.fix.state === 'landed' ? { fixLanded: one(x.fix.card) } : {}) } : {}) } : {}) }
   })
   const lp = landingPrOf(j.health), pr = lp && { ...lp, found: prCardsOf(j, lp) }
@@ -480,7 +516,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
       onBelt: j.belt.length, landing: j.belt.filter((x: any) => x?.offCap === true || x?.step === 'push' || x?.step === 'issue').length, followups: follow.belt,
       testSkip: typeof j.testSkip === 'boolean' ? j.testSkip : null, ...(pr ? { landingPr: pr.number, prWait: Math.max(pr.cards, pr.found) } : {}) },
     needs: [
-      ...j.needsYou.waiting.map((x: any): Need => ({ ...card(x), ...timesOf(x), yes: true, text: one(x.sentence), since: time(x.since), parent: parentOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics) })),
+      ...j.needsYou.waiting.map((x: any): Need => ({ ...card(x), ...timesOf(x), yes: true, text: one(x.sentence), since: time(x.since), parent: parentOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), ...pathsPart(x) })),
       ...blocked.filter((n: Need) => !n.foreman || n.foreman.ask),
     ],
     foremanHas: blocked.filter((n: Need) => n.foreman && !n.foreman.ask),
@@ -622,6 +658,9 @@ export const OLD_OWN_FETCH = "units: no project gets the keys on the live feed's
 export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: string | null, ownAt: OwnAt | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> & Partial<Pick<State, 'testMap'>> => {
   const mine = ownAt && sameMachine(f, ownAt.ssh) && f.records.some(r => r.repo === own && r.main === ownAt.main) ? own : ''
   const b = boardFrom(f.host, f.records, mine, f.live)
+  // A card's paths are found on the machine and main its snapshot was read at, not where the session's host file points.
+  const ssh = f.local ? '' : f.ssh || null
+  if (b.snap) b.snap.needs = b.snap.needs.map(n => (n.paths ? { ...n, from: { ssh, main: f.records.find(r => r.repo === (n.repo || mine))?.main ?? '' } } : n))
   if (own && !ownAt) b.notes.push(OLD_OWN_FETCH)
   // stream.rebuilding holds only records whose own stream is up: another record's feed that is down does not hide one.
   b.notes.unshift(...(f.rebuilding ?? []).filter(x => x.lag > 60).map(x => rebuildingNote(x.repo, x.lag)))
@@ -1188,7 +1227,15 @@ export const headerModel = (s: State, snap: Snap, w: number): Line[] => {
 // One card of NEEDS YOU or FOREMAN HAS IT: its mark, name and age (right), and what it waits on (what). Short: one line,
 // the name kept to under half of it so what it waits on shows. Full: that whole, on its own line, then the card's details.
 // The step it stopped in and how long that step ran: the card is off the belt, so it is said here.
-const needLines = (n: Need, w: number, short: boolean, mark: Seg, right: Seg[], what: string): Line[] => {
+// The links under a card that needs you: one Markdown of its paths (pathsText) keyed paths:<card>, then the line of a
+// press on one that opened nothing (State linkFail), wrapped whole.
+const linkLines = (s: State, n: Need, w: number): Line[] => {
+  const fail = s.linkFail?.card === `${n.repo}/${n.card}` ? s.linkFail.text : ''
+  return [...(n.paths?.length ? [[{ t: pathsText(n.paths, false), md: { key: `paths:${n.card}`, text: pathsText(n.paths) } }] as Line] : []),
+    ...(fail ? wrapParts(fail.split(' '), w, '    ', ' ', { c: C.bad }) : [])]
+}
+// links: the lines under the card's reason line (linkLines); none for a card the Foreman has.
+const needLines = (n: Need, w: number, short: boolean, mark: Seg, right: Seg[], what: string, links: Line[] = []): Line[] => {
   const name: Seg = { t: nameOf(n), c: C.name, b: true }
   const stopped = stoppedOf(n.track)
   // Short, with the Foreman's note: the note before the step, as the line is cut at its end and the note (a question
@@ -1198,12 +1245,13 @@ const needLines = (n: Need, w: number, short: boolean, mark: Seg, right: Seg[], 
     const one = spread([mark, { t: ' ' }, ...fitWidth([name], Math.max(8, Math.floor(w * 0.45))), ...(n.foreman ? [...said, ...step] : [...step, ...said])], right.length ? right : null, w)
     // A note the line cuts (a 32-column dock): the name and age on the line, then the note whole, wrapped at its
     // spaces under it, then the step: what the Foreman does, or that the card waits for an answer, is never cut.
-    if (!n.foreman || plain(one).includes(` · ${what}`)) return [one]
-    return [item(mark, name, [], right, w), ...wrapParts(what.split(' '), w, '    ', ' ', {}), ...(stopped ? [fitWidth([{ t: `    ${stopped}`, c: C.bad }], w)] : [])]
+    if (!n.foreman || plain(one).includes(` · ${what}`)) return [one, ...links]
+    return [item(mark, name, [], right, w), ...wrapParts(what.split(' '), w, '    ', ' ', {}), ...links, ...(stopped ? [fitWidth([{ t: `    ${stopped}`, c: C.bad }], w)] : [])]
   }
   return [
     item(mark, name, [], right, w),
     [{ t: `    ${what}` }],
+    ...links,
     ...(stopped ? [[{ t: `    ${stopped}`, c: C.bad }] as Line] : []),
     // Its six steps, as on the belt; then one line a finished review, and the judge on the latest.
     ...(n.track ? trackLines(n.track, w, '   ') : []),
@@ -1217,7 +1265,7 @@ export const needsModel = (s: State, snap: Snap, w: number, short: boolean): Lin
   head('NEEDS YOU', snap.needs.length, C.you),
   ...snap.needs.flatMap((n): Line[] => {
     const age = since(n.since, s.now)
-    return needLines(n, w, short, n.yes ? { t: '◆', c: C.you } : { t: '✗', c: C.bad }, age ? [{ t: age, c: n.yes ? C.you : C.bad }] : [], whatOf(n))
+    return needLines(n, w, short, n.yes ? { t: '◆', c: C.you } : { t: '✗', c: C.bad }, age ? [{ t: age, c: n.yes ? C.you : C.bad }] : [], whatOf(n), linkLines(s, n, w))
   }),
 ] : [[{ t: 'NEEDS YOU', c: C.head, b: true }, { t: '  nothing', d: true }]]
 

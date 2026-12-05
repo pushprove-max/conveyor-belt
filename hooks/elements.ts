@@ -7,8 +7,10 @@
 // desk: the run's form on the Desktop surface (onDesktop): a Progress with these props, or with null no run at all.
 // u: the terminal pane draws the run as a Link to this URL, with t as its label; the Desktop surface, which takes no
 // link that is not https, shows the URL as text (onDesktop).
+// md: the pane draws the run as a Markdown with that key and text, whose links it answers (a card's paths); t is its
+// plain form, the /units text's.
 export type Bar = { label: string; value?: number; max?: number; valueText?: string }
-export type Seg = { t: string; c?: string; b?: boolean; d?: boolean; i?: boolean; k?: string; p?: Bar; desk?: Bar | null; u?: string }
+export type Seg = { t: string; c?: string; b?: boolean; d?: boolean; i?: boolean; k?: string; p?: Bar; desk?: Bar | null; u?: string; md?: { key: string; text: string } }
 export type Line = Seg[]
 // A line as the Desktop surface draws it: each run with a Desktop form (desk) takes it, or is left out when it is null;
 // a link run (u) is its URL as text.

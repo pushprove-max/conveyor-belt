@@ -2302,3 +2302,16 @@ test('QUEUE at 40 columns breaks a project-named dependency ref at its spaces, n
   expect(lines.filter(l => l.length > 40), `QUEUE lines at 40 columns: ${lines.join(' | ')}`).toEqual([])
   expect(lines.join(' ').replace(/\s+/g, ' '), `QUEUE at 40 columns: ${lines.join(' | ')}`).toContain('gadgetlab#80 (held), conveyor-belt#1449 (skipped by a rule)')
 })
+
+// Bug it catches: with the state folder outside the checkout (the host file's stateDir), the snapshot names a blocked
+// card's log from the cards folder as ../<folders>/kept/<card>/<card>.<log>, and the board left that log out, so the
+// card showed no log link. Only that shape may leave the checkout: another card's kept log, a .. after a folder, a
+// log name the engine does not write, or a test file out of the checkout stays out.
+test('a blocked card keeps its log kept outside the checkout, and no other path out of it', () => {
+  const kept = { label: 'log', path: '../state/kept/c2-3850/c2-3850.test', line: null }
+  const out = ['../state/kept/c9-1/c9-1.test', '../state/kept/../kept/c2-3850/c2-3850.test', '../state/kept/c2-3850/c2-3850.secret']
+    .map(path => ({ label: 'log', path, line: null }))
+  const paths = [...out, { label: 'test', path: kept.path, line: 3 }, kept]
+  const s = board({ needsYou: { waiting: [], blocked: [{ ...BLOCKED, paths }] } })
+  expect(s.snap?.needs.map(n => [n.card, n.paths])).toEqual([['c2-3850', [kept]]])
+})

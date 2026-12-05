@@ -380,6 +380,38 @@ A section with nothing to show has one dim line: `nothing on the belt`, `nothing
 The pane and `/units` write times of day in the form that the Board's **Time** setting gives, or the `time` setting
 ([Settings](#settings)).
 
+### Links to the evidence
+
+Under a card that needs you, the pane shows one line of links to the files that tell why. In `/units` it is the
+same line as text.
+
+```text
+test tests/test_cart.py:212 · log c4-3850.test
+```
+
+- `test`: each test file that failed at the card's last Test step, with its first failing line when the test log
+  names one. At most 3.
+- `log`: the log of the step the card stopped at.
+- `changed`: for a card that waits for your yes to a visible change, the files of its change. At most 3.
+- `finding`: each open finding of the card's last review, with its file and line. At most 3.
+
+Click a link to open the file in your computer's default app (`open` on macOS, `xdg-open` on Linux). It does not
+open in Claude Code's file view. When the cards build on this computer, the file opens as it is. When they build on
+another computer (the `ssh` of the host file), the pane first copies the last 2 MB of the file to
+`~/.cache/conveyor/units/<card>/<file name>` on this computer, then opens the copy. Only your user can read the copy.
+When the copy fails, a line
+under the links tells why, and nothing opens:
+
+```text
+units: could not copy c4-3850.test from buildbox: buildbox did not answer
+```
+
+When the board comes from the Board's live feed, the file comes from the computer and main checkout where the feed
+read the card. When the host file reads that project on another computer or in another checkout, nothing is copied,
+and the line under the links names the two places.
+
+The links work the same way in the Code tab of Claude Desktop.
+
 ### The actions tab
 
 The actions tab has the actions of the Board's Overview, in three parts. A blank line comes before the title of each

@@ -44,6 +44,8 @@ const NO_STAMP = '#!/usr/bin/env bash'
 // The line of units-fetch.sh that runs one of the Board's actions (`act`): the Actions tab sends nothing through a
 // fetch without it.
 const KNOWS_ACT = 'if [ "$mode" = act ]; then'
+// The line of units-fetch.sh that finds or copies a card's path to open (`file`).
+const KNOWS_FILE = 'if [ "$mode" = file ]; then'
 
 // writes: the key of each of the mod's atoms written, in order.
 type World = { files: Map<string, { text: string; at: number }>; reads: string[]; writes: string[]; fetch: string; fetchRc: number; fetchCut?: boolean; boardDir: string | null; boardUrl: string; runs: { argv: string[]; cwd?: string }[]; status: (string | undefined)[]; toasts: string[]; registered: string[]; opened: string[]; clock: ReturnType<typeof mock.clock>; placed?: boolean; hold?: Promise<void>; run: (argv: readonly string[], cwd?: string) => any; actions: string; needsJs: string }
@@ -84,7 +86,7 @@ const world = (on: On, seat: keyof typeof SEATS, fetch: string, files: Record<st
     w.reads.push(e.path)
     // The plugin's own fetch script, unless the test wrote one: a script that knows `stamp` and `act`. The plugin's
     // actions.json: w.actions, and its panels/needs.js: w.needsJs (a test has no disk to read the plugin's own from).
-    const f = w.files.get(e.path) ?? (e.path.endsWith('/hooks/units-fetch.sh') ? { text: `${KNOWS_STAMP}\n${KNOWS_ACT}`, at: 0 }
+    const f = w.files.get(e.path) ?? (e.path.endsWith('/hooks/units-fetch.sh') ? { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 }
       : e.path.endsWith('/.claude/dashboard/actions.json') ? { text: w.actions, at: 0 }
       : e.path.endsWith('/.claude/dashboard/panels/needs.js') ? { text: w.needsJs, at: 0 } : undefined)
     if (!f) throw new Error(`ENOENT ${e.path}`)
@@ -2803,4 +2805,95 @@ test('the Actions tab sends every action of actions.json for the snapshot of the
   expect(BOARD_ONLY.filter(id => !ids.includes(id)), 'BOARD_ONLY names only ids of actions.json').toEqual([])
   const want = [...new Set(ids.filter(id => !BOARD_ONLY.includes(id)))].sort()
   expect([...new Set(acts(w).map(a => a[1]))].sort(), `the actions the Actions tab sent for the snapshot, running then paused\n${same(false)}`).toEqual(want)
+})
+
+// The paths of a card blocked at Test (the snapshot's needsYou paths): its failed test file at its failing line, and
+// its log, named alone in the cards folder. The host is buildbox, over ssh (answer()), so a press copies the file.
+const LINK_PATHS = [{ label: 'test', path: 'conveyor/tests/deps.test.sh', line: 212 }, { label: 'log', path: 'c4-3850.test', line: null }]
+const LINK_COPY = `${HOME}/.cache/conveyor/units/c4-3850/c4-3850.test`
+// The world of a blocked card with those paths. copy: what the fetch's file mode answers (stubbed: the copy over ssh is
+// units-fetch-file.test.sh's), the copy's path, or its exit and reason; the opener (xdg-open on Linux) always opens.
+const LINK_SNAP = snapshot({ needsYou: { waiting: [], blocked: [{ ...BLOCKED, paths: LINK_PATHS }] } })
+const linkWorld = (on: On, copy: { out: string } | { rc: number; err: string }, files: Record<string, string> = {}) => {
+  const w = world(on, 'main', answer(LINK_SNAP), files)
+  on('session.info', () => ({ value: { transcriptPath: `${HOME}/t.jsonl`, platform: 'linux' } }))
+  const base = w.run
+  const out = (exitCode: number, stdout: string, stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
+  w.run = (argv, cwd) => {
+    if (argv[0] === 'bash' && argv[2] === 'file') return (w.runs.push({ argv: [...argv], cwd }), 'out' in copy ? out(0, `${copy.out}\n`) : out(copy.rc, '', `${copy.err}\n`))
+    if (argv[0] === 'xdg-open' || argv[0] === 'open') return (w.runs.push({ argv: [...argv], cwd }), out(0, ''))
+    return base(argv, cwd)
+  }
+  return w
+}
+const linkRuns = (w: World) => w.runs.filter(r => (r.argv[0] === 'bash' && r.argv[2] === 'file') || r.argv[0] === 'xdg-open' || r.argv[0] === 'open').map(r => r.argv.slice(r.argv[0] === 'bash' ? 2 : 0))
+const pressLink = async ($: any, w: World, href: string) => {
+  const ui = await mountPane($)
+  await ui.press({ key: 'paths:c4-3850', link: { href } })
+  await ui.unmount()
+  await w.clock.settle()
+}
+// Where the pane draws text about the card's links: whether the row of its Markdown (paths:c4-3850) is there, the text
+// of the rows down to that one, and the rows' text right under it, the wrapped line's parts joined at their spaces.
+const aroundLinks = async ($: any) => {
+  const ui = await mountPane($)
+  const rows = ((await ui.findAll({ type: 'Box' })) as PaneBox[]).filter(b => /^p\d+$/.test(String(b.key)))
+  await ui.unmount()
+  const at = rows.findIndex(b => kids(b).some(c => c.type === 'Markdown' && c.props?.key === 'paths:c4-3850'))
+  return { found: at >= 0, above: rows.slice(0, at + 1).map(b => b.text).join('\n'), under: rows.slice(at + 1).map(b => b.text.trim()).join(' ') }
+}
+
+// Bugs it catches: a blocked card's evidence shows as no link (or under no key the press reaches); a press on a link
+// of a card whose host is another machine opens the build machine's path, or opens before the copy is made, or opens
+// something other than the copy in the cache folder.
+test('a blocked card draws its paths as Markdown links; a press copies the file from the build machine and opens the copy', async ($, on) => {
+  const w = linkWorld(on, { out: LINK_COPY })
+  await start($, 'main')
+  await w.clock.settle()
+  const ui = await mountPane($)
+  const md = (await ui.findAll({ type: 'Markdown' })) as Found[]
+  const rows = ((await ui.findAll({ type: 'Box' })) as PaneBox[]).filter(b => /^p\d+$/.test(String(b.key)))
+  await ui.unmount()
+  expect(md.map(m => [m.key, m.props.text]), 'the Markdown under the blocked card').toEqual([['paths:c4-3850',
+    'test [conveyor/tests/deps.test.sh:212](file:conveyor/tests/deps.test.sh) · log [c4-3850.test](file:c4-3850.test)']])
+  // The row right after the blocked card's reason line is the one that holds that Markdown, and it is its only part.
+  const reason = rows.findIndex(b => /#3850/.test(b.text) && /review 3 was NO-GO/.test(b.text))
+  expect([reason >= 0, kids(rows[reason + 1] ?? {}).map(c => [c.type, c.props?.key])], 'the row under the blocked card\'s reason line')
+    .toEqual([true, [['Markdown', 'paths:c4-3850']]])
+  await pressLink($, w, 'file:c4-3850.test')
+  expect(linkRuns(w), 'the copy asked of the fetch, then the opener').toEqual([['file', 'bookstore', 'c4-3850', 'log', 'c4-3850.test'], ['xdg-open', LINK_COPY]])
+  expect(await drawWide($)).not.toContain('units: could not')
+})
+
+// Bug it catches: a copy that failed still opened a file (a stale copy, or the build machine's path), or failed with
+// no word of why, so a press seemed to do nothing, or drew its reason away from the links pressed (above them, or
+// under another card).
+test('a copy that fails draws the could-not-copy line under the links and opens nothing', async ($, on) => {
+  const w = linkWorld(on, { rc: 255, err: 'buildbox did not answer' })
+  await start($, 'main')
+  await w.clock.settle()
+  await pressLink($, w, 'file:conveyor/tests/deps.test.sh')
+  expect(linkRuns(w), 'the copy asked, and no opener').toEqual([['file', 'bookstore', 'c4-3850', 'test', 'conveyor/tests/deps.test.sh']])
+  const want = 'units: could not copy conveyor/tests/deps.test.sh from buildbox: buildbox did not answer'
+  const got = await aroundLinks($)
+  expect([got.found, got.above.includes('units: could not'), got.under.slice(0, want.length)], 'the links row, the line above or on it, and the rows right under it')
+    .toEqual([true, false, want])
+})
+
+// Bug it catches: a card of a live feed read at another machine and main (owner@oven, /r/other) had its file asked of
+// the host file's machine and main (buildbox, another card's file); the fetch is told where the card was read, and
+// refuses when the host file reads that record elsewhere (units-fetch-file.test.sh).
+test('a press on a link of a live feed card asks the fetch for the file where the feed read that card', async ($, on) => {
+  const base = JSON.parse(feed(LINK_SNAP))
+  const oven = { ...base, host: 'oven', ssh: 'owner@oven', records: [{ ...base.records[0], main: '/r/other' }] }
+  const w = linkWorld(on, { rc: 1, err: 'the card was read at owner@oven in /r/other' }, { [FEED]: JSON.stringify(oven) })
+  await start($, 'main')
+  await w.clock.settle()
+  await pressLink($, w, 'file:c4-3850.test')
+  expect(linkRuns(w), 'the copy asked with the feed card\'s machine and main, and no opener')
+    .toEqual([['file', 'bookstore', 'c4-3850', 'log', 'c4-3850.test', 'owner@oven', '/r/other']])
+  const want = 'units: could not copy c4-3850.test from oven: the card was read at owner@oven in /r/other'
+  const got = await aroundLinks($)
+  expect([got.found, got.above.includes('units: could not'), got.under.slice(0, want.length)], 'the links row, the line above or on it, and the rows right under it')
+    .toEqual([true, false, want])
 })
