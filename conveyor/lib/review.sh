@@ -322,7 +322,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
     if jq -e 'has("tokens")' <<<"$f" >/dev/null; then
       # One whose usage is only part of what it used (unread) keeps its events and err too; with no verdict, reviewed() does.
       ! jq -e 'has("unread")' <<<"$f" >/dev/null || [ "$(verdict "$1.review")" = none ] || reviewkeep "$1" "" >/dev/null
-      jq -c 'del(.ok, .subtype)' <<<"$f" && return 0
+      jq -c 'del(.ok, .cause)' <<<"$f" && return 0
     fi
     # One that reported no token usage, or failed (below), keeps its events and err as a failed Codex review's are (reviewkeep()): a run again overwrites both; clean() removes them with the card.
     kn=$(reviewkeep "$1" ""); s="review reported no token usage$kn"; [ "$(verdict "$1.review")" != none ] || no=2
@@ -340,7 +340,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
     fi
     signinstop review; s=$(nostartkept "$kn"); f=$(jq -c --argjson s "$NOSTART_START" '. + {start: $s}' <<<"$f")
   else routedone 1; fi
-  jq -c '{step: "review"} + del(.ok, .subtype)' <<<"$f" > "$1.spent"
+  jq -c '{step: "review"} + del(.ok, .cause)' <<<"$f" > "$1.spent"
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }
   echo "$s"; return "${no:-1}"
 }
@@ -575,7 +575,7 @@ judgetry() { # <worktree> <instructions> <the brief and the findings>
 # the rest of the diff (its file) and the code by its tools. A finding with no lines that can be read has none beside it.
 # Each finding's lines come with JUDGECONTEXT lines before and after them, and, with <the tree before the last fix round>, the lines that fix deleted too,
 # as the Board shows them; with <the tree of the card's first ruling> (card()'s ftree), the lines as they were then, when they differ. The replay (replay.sh) writes the marks file it reads.
-JUDGEDIFFLINES=400 JUDGECONTEXT=3
+JUDGEDIFFLINES=1200 JUDGECONTEXT=10
 judgefindings() { # <worktree> [<the tree before the last fix round> [<the tree of the card's first ruling>]]
   local d m f ex ex2
   d=$(git -C "$1" diff --cached 2>/dev/null) || d=''
@@ -786,7 +786,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
     | if $b == "" or . == null then . else . + {back: ($b | split("\n") | map(select(startswith("- "))))} end)}' <<<"$5" 2>/dev/null || printf '%s\n' "$5"
 }
 # The P3 findings the review still holds after the judge (judged()) are handled by the control record's rule P3 (the
-# Rules tab). On, the default, each is a finding as a P2 is: it makes a NO-GO (one whose findings are all P2 or P3 gets no fix round, unless the card is at the follow-up depth cap, is under its reviewsmin reviews or has minorstop off, and the review is not its last: card.sh loopstop() new-p2, after max-reviews) and, still open
+# Rules tab). On, the default, each is a finding as a P2 is: it makes a NO-GO (one whose findings are all P2 or P3 gets no fix round, unless the card is at the follow-up depth cap, is under its reviewsmin reviews, has minorstop off or is at review 1 with a harm P2 while its build session is warm (afterreview()), and the review is not its last: card.sh loopstop() new-p2, after max-reviews) and, still open
 # after the last review, is filed as a follow-up of the pack's P3 priority, or of none (followups()). Off, each becomes a line
 # `MINOR: <finding>` of the review: listed on the card's review line and counted there (donewhen.sh counts()), but no finding
 # (NOTFINDING): no fix round and no follow-up, and a review left with no finding is a GO. A finding's level is the

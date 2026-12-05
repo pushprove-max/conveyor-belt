@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // More of the Health panel on Control Tower v2's page (v2.html), at Telemetry's Health Status: the Conveyor's version
-// row, no Machine room row, a kept snapshot's age and the cards not pushed. The rest of Health Status:
+// row, no Machine room row, a kept snapshot's age, the cards not pushed, and the Board on one machine (each panel). The
+// rest of Health Status:
 // dashboard-view.ct2-health.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
 // (v2.html's page).
 import assert from 'node:assert/strict';
-import { T0, iso, panel, deliver, tick, full, cases } from './dashboard-view.helpers.mjs';
-import { telemetryPage as page, failingRows, dd } from './dashboard-view.ct2-helpers.mjs';
+import { T0, iso, panel, deliver, tick, full, cases, OVERVIEW } from './dashboard-view.helpers.mjs';
+import { telemetryPage as page, failingRows, dd, v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -59,4 +60,40 @@ test('Health: cards not pushed name Push landed on the Overview tab', () => {
   data.panels.health.data.records[0].unpushed = [{ card: 'c1-7', issue: 7, since: iso(T0 - 600000) }];
   deliver(w, data);
   assert.match(dd(w, 'Last push').querySelector('.check-next').textContent, /Push landed on the Overview tab pushes them\.$/);
+});
+
+// The Board on one machine (issue 112): Conveyor runs on the machine the Board runs on, and the host file names no
+// build machine (the collector marks it: Health's host.local). Bug caught: every panel told the owner to make sure
+// that the build machine was on, and Health said "this project must name its build machine", on an install that has
+// none.
+const one = () => {
+  const data = full();
+  data.panels.health.data.host = { name: 'devbox', local: true, reachable: true, error: null };
+  return data;
+};
+// The text of each panel of the old Board's Overview, each shown as a user shows it on v2 (shown()).
+const overviewText = (w) => OVERVIEW.map((id) => shown(w, id).textContent).join('\n');
+
+test('One machine: every Overview panel shows its data, Health shows this machine, and no text names a build machine', () => {
+  const w = v2();
+  deliver(w, one());
+  for (const id of OVERVIEW) assert.equal(shown(w, id).dataset.state, 'ready', `${id} shows its data`);
+  const row = shown(w, 'health').querySelector('dt[data-check="This machine (devbox)"]');
+  assert.ok(row, `Health has no row for this machine: ${panel(w, 'health').textContent}`);
+  assert.match(row.nextElementSibling.textContent, /Conveyor read/);
+  assert.doesNotMatch(overviewText(w), /build machine|Build machine/);
+});
+
+test('One machine: a panel the Board cannot read says why on tap and what to do, and names no build machine', () => {
+  const w = v2();
+  const data = one(), why = 'conveyor/host.json records are not understood: each needs a repo name and the path of its main checkout';
+  data.panels.belt = { error: why, data: null };
+  Object.assign(data.panels.needs.data, { cards: null, cardsError: why });
+  deliver(w, data);
+  const belt = shown(w, 'belt');
+  assert.equal(belt.dataset.state, 'error');
+  assert.ok(belt.textContent.includes('The Board could not get this panel from Conveyor, so it cannot show it. Press Restart the Board\'s feed in this panel. If this continues, the details say what to correct.'), belt.textContent);
+  assert.equal(belt.querySelector('.state-detail').dataset.tip, `Details: ${why}`);
+  assert.match(shown(w, 'needs').textContent, /The Board could not read the cards, so it shows none\. Press Restart the Board's feed in this panel\./);
+  assert.doesNotMatch(overviewText(w), /build machine|Build machine/);
 });

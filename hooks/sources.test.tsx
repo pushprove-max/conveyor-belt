@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from 'claude-code/testing'
 import { TWO_PROJECTS } from './fixtures/units-two-projects'
-import { activityModel, ageNotes, boardOf, boardOfFeed, fastText, OLD_MAP_FETCH, OLD_OWN_FETCH, paneModel, parseFetch, parseLimit, parseStream, researchText, seatFromGit, seenOf, shortTitle, STEP_NAMES, tableText, toasts } from './sources'
+import { activityModel, ageNotes, boardOf, boardOfFeed, fastText, landedTable, OLD_MAP_FETCH, OLD_OWN_FETCH, paneModel, parseFetch, parseLimit, parseStream, researchText, rowAt, seatFromGit, seenOf, shortTitle, STEP_NAMES, tableText, toasts } from './sources'
 import type { Fast, Research, State } from './sources'
 import { clockOf, cols, plain } from './elements'
 
@@ -1438,6 +1438,36 @@ test('the pane draws LANDED TODAY as one row per card with its title and its cos
   expect(narrow[0]).toMatch(/^ \S+ [AP]M ✓ #3862 Snapshot rebuild [^$]*… +\$4\.21$/)
 })
 
+// #2868 F3. Bugs it catches: the snapshot's landed rows hold a split's umbrella (closed on its split line), which
+// landed nothing. The Landed tab called one whose parts still have to land `already fixed` (toast: `closed as already
+// fixed`), and counted every umbrella as a landing: `3 most recent of 2` and no `+1 more`, or a day of 3 with no
+// landedCount; the /units table did the same; and at 24 columns the label was cut. An umbrella that filed no part
+// stays `already fixed`, as on the Board.
+test('the Landed tab says split, not built for a split umbrella with parts to land, and counts no umbrella as a landing', () => {
+  const umbrella = { ...LANDED[2], card: 'c8-3880', issue: 3880, title: 'Split parent', time: ago(5), split: { result: 'split', slices: 2, filed: [3881, 3882], cards: null } }
+  const shadow = { ...LANDED[2], card: 'c8-3890', issue: 3890, title: 'Shadow split', time: ago(80), split: { result: 'split', slices: 2, filed: null, cards: [] } }
+  const landed = [umbrella, LANDED[0], shadow]
+  const b = board({ landed, landedCount: 2 })
+  const tab = landedTable(b.snap!, 100, true).map(plain)
+  expect(tab[0], `the Landed tab's head: ${JSON.stringify(tab)}`).toMatch(/^LANDED TODAY · 2 +1 most recent of 2$/)
+  expect(tab.find(l => l.includes('#3880')), 'the umbrella with parts filed').toMatch(/Split parent +split, not built  \$0\.40$/)
+  expect(tab.find(l => l.includes('#3890')), 'the umbrella that filed no part').toMatch(/Shadow split +already fixed  \$0\.40$/)
+  expect(tab.at(-1), 'the landing the snapshot leaves out').toBe('  +1 more')
+  // At 24 columns the label goes under the row after the time's width, where `split, not built` does not fit: it was
+  // cut to `split, not buil…`; it now goes on at its space.
+  const narrow = landedTable(b.snap!, 24, true).map(plain)
+  const at = narrow.findIndex(l => l.includes('#3880'))
+  expect([narrow.filter(l => cols(l) > 24), narrow.slice(at + 1, at + 3).map(l => l.trim())], `the Landed tab at 24 columns: ${JSON.stringify(narrow)}`)
+    .toEqual([[], ['split, not', 'built']])
+  // The /units table (landedModel) labels and counts the same way.
+  const table = section(tableText(b, 100), 'LANDED TODAY').split('\n')
+  expect([table.find(l => l.includes('#3880')), table.at(-1)], `the /units table: ${JSON.stringify(table)}`)
+    .toEqual([expect.stringMatching(/Split parent +split, not built  \$0\.40$/), '  +1 more'])
+  // An older snapshot with no landedCount counts its landing rows only.
+  expect(landedTable(board({ landed }).snap!, 100, true).map(plain)[0]).toMatch(/^LANDED TODAY · 1 +1 most recent of 1$/)
+  expect([...seenOf(b.snap!).landed.values()], 'the toasts').toEqual(['#3880 was split', '#3862 landed', '#3890 closed as already fixed'])
+})
+
 // #1585 review. Bugs it catches: in a 32-column pane, `DAY SPEND $4.10 + 1 step not priced` (35 columns) did not fit
 // the head, which then dropped the day's spend; and a card's known dollars and gap (25 columns) in the shared Cost
 // column of BUILD MATRIX and LANDED TODAY widened every row, so the pane cut the cards' costs off. The column gives
@@ -2333,4 +2363,27 @@ test('a blocked card keeps its log kept outside the checkout, and no other path 
   const paths = [...out, { label: 'test', path: kept.path, line: 3 }, kept]
   const s = board({ needsYou: { waiting: [], blocked: [{ ...BLOCKED, paths }] } })
   expect(s.snap?.needs.map(n => [n.card, n.paths])).toEqual([['c2-3850', [kept]]])
+})
+
+// Follow-up of #2880's review (F2). Bug it catches: the pane took a scroll offset (screen rows) for a line's index,
+// so each Markdown line that wraps put the saved place further down. At 10 columns `aaa bbb ccc` is 2 screen rows
+// (`aaa bbb`, `ccc`); a plain line is 1 however long its text.
+test('rowAt gives the line at the window\'s top, a Markdown line counted by the rows it wraps to', () => {
+  const md = [{ t: 'aaa bbb ccc', md: { key: 'paths:c1', text: 'aaa bbb ccc' } }]
+  const ls = [[{ t: 'one' }], md, [{ t: 'x'.repeat(30) }], md, []]
+  // Screen rows: line 0 at 0, line 1 at 1-2, line 2 at 3, line 3 at 4-5, line 4 at 6.
+  expect([0, 1, 2, 3, 4, 5, 6, 40].map(o => rowAt(ls, 10, o)), 'the line at each offset, and past the end').toEqual([0, 1, 1, 2, 3, 3, 4, 4])
+  expect([rowAt([], 10, 0), rowAt([], 10, 3)], 'no lines').toEqual([0, 0])
+})
+
+// Follow-up of #2880's review (F2, with hyperlinks off). Bug it catches: with FORCE_HYPERLINK=0 Claude Code draws a
+// link as its label, a space and its URL, but the rows were counted from the label alone. `a [b\_c](file:x)` is drawn
+// `a b_c file:x` (12 columns): at 10 columns 2 rows (`a b_c`, `file:x`), 1 by its label alone; at 12 columns 1 row,
+// which is 2 if the label's escaping backslash is counted too.
+test('rowAt with hyperlinks off counts the rows of each link\'s URL, its label unescaped', () => {
+  const link = [{ t: 'a b_c', md: { key: 'paths:c1', text: 'a [b\\_c](file:x)' } }]
+  const ls = [link, [{ t: 'two' }], []]
+  expect([0, 1, 2].map(o => rowAt(ls, 10, o, true)), 'hyperlinks off at 10 columns: the URL on its own row').toEqual([0, 0, 1])
+  expect([0, 1, 2].map(o => rowAt(ls, 10, o)), 'hyperlinks on at 10 columns: the label alone').toEqual([0, 1, 2])
+  expect([0, 1].map(o => rowAt(ls, 12, o, true)), 'hyperlinks off at 12 columns: one row').toEqual([0, 1])
 })

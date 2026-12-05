@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// The status mark says Live only while the feed is open, and the tab title counts the cards stopped for you (#597).
-// Shared setup: dashboard-view.helpers.mjs.
+// On Control Tower v2's page (v2.html): the status mark says Live only while the feed is open, and the tab title counts
+// the cards stopped for you (#597). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { clone, boot, deliver, seen, full, cases } from './dashboard-view.helpers.mjs';
+import { clone, deliver, seen, full, cases } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const word = (w) => w.document.getElementById('status').textContent;
 
 // Bug: the mark said Live for fresh data read from data.js every 15 s, with the feed closed.
-test('fresh data with the feed closed is Polling; the feed open is Live, and closed again is Polling', () => {
-  const w = boot({ feed: true });
+test('v2 page: fresh data with the feed closed is Polling; the feed open is Live, and closed again is Polling', () => {
+  const w = v2({ feed: true, tab: 'overview' });
   const es = w.sources[0];
   es.emit('error');  // the feed did not open: the page reads data.js
   deliver(w, full());
@@ -23,8 +24,8 @@ test('fresh data with the feed closed is Polling; the feed open is Live, and clo
 
 // Bug: a Board in a background tab did not show that cards were stopped for you; a part that came while it was hidden
 // left the title as it was.
-test('the tab title counts the cards stopped for you, also from a part that came while the page was hidden', () => {
-  const w = boot({ feed: true });
+test('v2 page: the tab title counts the cards stopped for you, also from a part that came while the page was hidden', () => {
+  const w = v2({ feed: true, tab: 'overview' });
   const es = w.sources[0];
   const needs = (n) => {
     const part = clone(full().panels.needs);

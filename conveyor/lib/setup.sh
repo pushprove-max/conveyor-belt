@@ -485,14 +485,15 @@ packcommit() {
 # What setup and doctor say of the open issues the control record holds.
 heldline() { echo "$1 open issue$([ "$1" = 1 ] || echo s) held; release one with \`conveyor.sh control release <issue>\` or on the Board"; }
 # The project's instruction files that Conveyor's sessions read, at the root of the main checkout: CLAUDE.md (the
-# builder, the fixer, the Foreman and the lanes) and AGENTS.md (the Codex reviewer). One `ok:` or `missing:` line for
+# Foreman and the lanes; a card's Claude sessions run with --setting-sources "" (lib/session.sh) and read the card
+# rules instead) and AGENTS.md (the Codex reviewer). One `ok:` or `missing:` line for
 # each, printed by setup and by doctor. Only read: /conveyor-belt:setup asks the user whether to write a missing one,
 # and an existing one is never changed. A missing one is not counted as a fault: sessions run without it, with no
 # project context beyond the card rules.
 agentfiles() {
   local f w
   for f in CLAUDE.md AGENTS.md; do
-    [ "$f" = CLAUDE.md ] && w="Conveyor's Claude sessions (builder, fixer, Foreman, lanes)" || w="the Codex reviewer"
+    [ "$f" = CLAUDE.md ] && w="the Foreman and the lanes (card sessions, the builder and the fixer, read the card rules, not this file)" || w="the Codex reviewer"
     if [ -f "$MAIN/$f" ]; then echo "ok: $f, the project's instructions for $w"
     else echo "missing: $f at the root of $MAIN, the project's instructions for $w; fix: run /conveyor-belt:setup and answer yes when it asks to write it, or write it yourself"; fi
   done

@@ -119,7 +119,7 @@ test('Rules: for one running project, each new label of the table is on the page
 test('Setup: the step names, Keep this value, Set up later, the rule names of its steps and its help line', async () => {
   const w = boot({ tab: 'rules' });
   const d = one(), c = d.panels.rules.data.control;
-  // Each step has a rule to ask, as in dashboard-view.onboard.test.mjs: rules the record leaves to the pack or unset.
+  // Each step has a rule to ask, as in dashboard-view.ct2-onboard.test.mjs: rules the record leaves to the pack or unset.
   d.panels.rules.data.control = { ...c, rules: { ...c.rules, push: false, visible: false, pick: 'off' }, landAs: null, account: null, reviewAccount: null, pushCheck: null, onboarded: null };
   Object.assign(d.panels.rules.data, { repoUrl: 'https://github.com/example/sample-project', packLandAs: 'pr', pushCheck: true });
   deliver(w, d);

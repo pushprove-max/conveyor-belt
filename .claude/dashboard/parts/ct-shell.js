@@ -167,8 +167,9 @@
         } catch { return was; }  // a page opened from a file
       },
       drawTabs() { base.drawTabs(); if (started) { keepHealth(); base.drawHead(); draw(); } },
-      // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth).
-      tick() { base.tick(); if (started) { tickHealth(); drawNav(); drawSub(); drawAlerts(); menuRestart(); } },
+      // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth). A
+      // page in a background tab draws nothing, as app.js's tick: the next tick once it is shown draws them.
+      tick() { base.tick(); if (started && !document.hidden) { tickHealth(); drawNav(); drawSub(); drawAlerts(); menuRestart(); } },
     };
   }
   // A tile of the KPI ribbon (its own click, in app-feed.js, opens its panel): the address of the panel's view is

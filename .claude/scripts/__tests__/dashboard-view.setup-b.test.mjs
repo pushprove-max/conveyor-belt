@@ -2,7 +2,7 @@
 // Redesign B of the setup of a repository not yet onboarded (#1887, slice 1): the setup is drawn in the Rules tab's
 // page before its panels, not as a box over the page; the line and the setup are on the Rules tab only; Set up,
 // Finish and Later move the focus; the Rules tab's mark counts it; with All projects there is none. The steps and
-// what each sends: dashboard-view.onboard.test.mjs. Shared setup: dashboard-view.helpers.mjs.
+// what each sends: dashboard-view.ct2-onboard.test.mjs. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { clone, boot, deliver, next, settle, full, act, record, tabBtn, css, cases, pickProject, startFrom } from './dashboard-view.helpers.mjs';

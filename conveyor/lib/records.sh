@@ -564,24 +564,27 @@ spent() { # <card> <issue>
 # none) is not checked: the session starts and the loop log says so. Issue 0 has no issue limit. An issue the owner
 # raised the limit of (`retry <issue> --usd <dollars>`: the control record's usdraise."<issue>", which usdraise(),
 # commands/retry.sh, writes) has that one value in place of both rules, for each card of it and for all of them together.
-# USDBASE, set by each call, is the card limit less what the card spent: when a step of the card has no price, what
-# its priced steps spent (stepswork's usd); the whole limit when the card's lines could not be read; empty when no
-# card limit is on or the control record could not be read. usdleft() makes USDLEFT of it, which builder() passes to
-# a Claude session as --max-budget-usd.
+# USDBASE, set by each call, is the smaller of what is left under each limit that is on: the card limit less what the
+# card spent (when a step of the card has no price, what its priced steps spent: stepswork's usd), and the issue limit
+# less what its cards spent (the whole issue limit when that total is not known); the smaller whole limit when the
+# card's lines could not be read; empty when no limit is on or the control record could not be read. With less than
+# USDFLOOR dollars left, too little for a session to finish its work, the session does not start: this prints why, as
+# at a limit, and fails. usdleft() makes USDLEFT of it, which builder() passes to a Claude session as --max-budget-usd.
 USDFMT='def usd: (. * 100 | round) as $c | "$\($c / 100 | floor)" + (if $c % 100 == 0 then "" else ".\($c % 100 | if . < 10 then "0\(.)" else "\(.)" end)" end);'
-USDLEFTMIN=0.5
+USDFLOOR=1
 # USDLEFT: USDBASE less [dollars] (what the earlier tries of this session spent: apitries(), lib/session.sh; 0 when
-# not a number), to the cent and never under USDLEFTMIN dollars; empty when USDBASE is.
+# not a number), to the cent, so never over USDBASE; one cent when the tries spent all of it, so the cap stays on;
+# empty when USDBASE is.
 usdleft() { # [dollars]
   local d=${1:-0}
   [[ $d =~ ^[0-9]+(\.[0-9]+)?$ ]] || d=0
   USDLEFT=''
   # shellcheck disable=SC2034 # USDLEFT is read by builder(), lib/session.sh
-  [[ ${USDBASE:-} =~ ^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]] && USDLEFT=$(jq -rn --argjson b "$USDBASE" --argjson d "$d" --argjson m "$USDLEFTMIN" '[$b - $d, $m] | max | . * 100 | round / 100') \
+  [[ ${USDBASE:-} =~ ^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]] && USDLEFT=$(jq -rn --argjson b "$USDBASE" --argjson d "$d" '[$b - $d, 0.01] | max | . * 100 | round / 100') \
     && [[ $USDLEFT =~ ^[0-9]+(\.[0-9]+)?$ ]] || USDLEFT=''
 }
 usdstop() { # <worktree>
-  local c=${1##*/} n=${SEATCARD:-0} cl il r s p
+  local c=${1##*/} n=${SEATCARD:-0} cl il r s p=0
   USDBASE='' USDLEFT=''
   [[ $n =~ ^[0-9]+$ ]] || n=0
   ctlread 2>/dev/null && read -r cl il r <<<"$(jq -r --arg n "$n" '[.rules.cardusd // 0, .rules.issueusd // 0, (.usdraise // {} | .[$n] // 0)] | @tsv' <<<"$CTL_V" 2>/dev/null)" \
@@ -589,19 +592,28 @@ usdstop() { # <worktree>
   [ "$n" != 0 ] || { il=0; r=0; }
   [ "$r" = 0 ] || { cl=$r; il=$r; }
   [ "$cl" != 0 ] || [ "$il" != 0 ] || return 0
-  [ "$cl" = 0 ] || USDBASE=$cl
-  s=$(spent "$c" "$n") || { usdleft; return 0; }
+  s=$(spent "$c" "$n") || { USDBASE=$(jq -n --argjson cl "$cl" --argjson il "$il" '[$cl, $il | select(. > 0)] | min'); usdleft; return 0; }
   if [ "$cl" != 0 ]; then
     p=$(jq -r '.card // empty' <<<"$s" 2>/dev/null)
     [ -n "$p" ] || p=$(cardsteps "$c" | stepswork | jq -r '.usd // empty' 2>/dev/null)
-    [[ $p =~ ^[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]] && USDBASE=$(jq -n --argjson cl "$cl" --argjson p "$p" '$cl - $p')
+    [[ $p =~ ^[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]] || p=0
   fi
+  USDBASE=$(jq -n --argjson cl "$cl" --argjson il "$il" --argjson p "$p" --argjson s "$s" \
+    '[if $cl > 0 then $cl - $p else empty end, if $il > 0 then $il - ($s.issue // 0) else empty end] | min') || USDBASE=''
   usdleft
   jq -er --argjson cl "$cl" --argjson il "$il" --argjson n "$n" --argjson r "$r" "$USDFMT"'
     if $il > 0 and .issue != null and .issue >= $il then "stopped at the dollar limit of issue #\($n)\(if $r > 0 then " (raised for this issue)" else "" end): its cards spent \(.issue | usd) of $\($il)"
     elif $cl > 0 and .card != null and .card >= $cl and $r > 0 then "stopped at the dollar limit of issue #\($n) (raised for this issue): the card spent \(.card | usd) of $\($cl)"
     elif $cl > 0 and .card != null and .card >= $cl then "stopped at the dollar limit of the card: it spent \(.card | usd) of $\($cl)"
     else empty end' <<<"$s" 2>/dev/null && return 1
+  # Less than USDFLOOR left: the limit that leaves the least is named, the issue's when both leave the same.
+  jq -ern --argjson cl "$cl" --argjson il "$il" --argjson n "$n" --argjson r "$r" --argjson p "$p" --argjson s "$s" --argjson f "$USDFLOOR" "$USDFMT"'
+    (if $r > 0 then " (raised for this issue)" else "" end) as $raised
+    | (if $il > 0 then $il - ($s.issue // 0) else null end) as $ir | (if $cl > 0 then $cl - $p else null end) as $cr
+    | if $ir != null and $ir < $f and ($cr == null or $ir <= $cr) then "stopped at the dollar limit of issue #\($n)\($raised): its cards have \([$ir, 0] | max | usd) of $\($il) left, less than the \($f | usd) a session needs"
+      elif $cr != null and $cr < $f and $r > 0 then "stopped at the dollar limit of issue #\($n)\($raised): the card has \([$cr, 0] | max | usd) of $\($cl) left, less than the \($f | usd) a session needs"
+      elif $cr != null and $cr < $f then "stopped at the dollar limit of the card: it has \([$cr, 0] | max | usd) of $\($cl) left, less than the \($f | usd) a session needs"
+      else empty end' 2>/dev/null && return 1
   jq -e --argjson cl "$cl" --argjson il "$il" '($cl > 0 and .card == null) or ($il > 0 and .issue == null)' <<<"$s" >/dev/null 2>&1 \
     && echo "conveyor: card $c: its dollar limits were not checked: the cost of one of its steps, or of its issue's, is not known" >&2
   return 0

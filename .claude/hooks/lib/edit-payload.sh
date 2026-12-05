@@ -132,6 +132,23 @@ hook_edit_size() {
       end' 2>/dev/null || true
 }
 
+# Every path this call writes, one a line, base64 (a newline in a path cannot
+# split it): tool_input.file_path, then each edit's own file_path. For a guard
+# that must fail CLOSED, so unlike the readers above it is strict: it prints
+# nothing and fails unless the payload is one JSON object whose tool_input is an
+# object with a non-empty file_path string, and whose edits, when set, is an
+# array of objects, each with no file_path or a non-empty string one. An edit
+# with empty text still names its path (hook_edit_pairs drops it).
+hook_edit_paths() {
+  printf '%s' "$1" | jq -ser '
+    select(length == 1) | .[0]
+    | select(type == "object" and (.tool_input | type) == "object") | .tool_input as $t
+    | select(($t.file_path | type) == "string" and $t.file_path != "" and (($t.edits // []) | type) == "array"
+        and all(($t.edits // [])[]; type == "object"
+          and ((has("file_path") | not) or ((.file_path | type) == "string" and .file_path != ""))))
+    | ($t.file_path, ($t.edits // [] | .[] | .file_path // empty)) | @base64' 2>/dev/null
+}
+
 # LOAD SENTINEL, and the reason it is the LAST thing in this file. Every content
 # guard sources this file. If the file is missing, unreadable, or truncated, the
 # extractor is undefined, the guard's CONTENT comes back empty and it exits

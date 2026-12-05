@@ -580,7 +580,7 @@ t_redrunprinted() {
   local w=$T/$CASE/wt got
   mkdir -p "$T/$CASE"
   printf '%s\n' "import test from 'node:test';" "console.log('✔ X (1ms)'); console.log('ok 7 - X');" "import assert from 'node:assert';" "test('Y', () => {});" "test('Z', () => { assert.equal('other', '✔ X (1ms)\\nok 7 - X\\n'); });" > "$T/$CASE/f.test.mjs"
-  got=$( cd "$T/$CASE" && eval "$(sed -n '/^redrun() {/,/^}/p' "$SRC/lib/mainred.sh"; sed -n '/^scoped() {/,/^}/p; /^testfails() {/,/^}/p; /^RECJQ=/p' "$SRC/lib/testrun.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^tapjq() {/p' "$SRC/lib/failat.sh")
+  got=$( cd "$T/$CASE" && eval "$(sed -n '/^redrun() {/,/^}/p' "$SRC/lib/mainred.sh"; sed -n '/^scoped() {/,/^}/p; /^testfails() {/,/^}/p; /^RECJQ=/p' "$SRC/lib/testrun.sh"; sed -n '/^CUTJQ=/p' "$SRC/lib/failat.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^tapjq() {/p' "$SRC/lib/failat.sh")
       $(grep '^NODETEST=' "$SRC/../.conveyor/test-changed.sh")"
     packget() { return 1; }; export TEST_TIMEOUT=600
     tests() { # <worktree>

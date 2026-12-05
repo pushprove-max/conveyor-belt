@@ -2,9 +2,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
-import { actionsEl, tabsEl } from './units-actions'
+import { NAMED_KEYS, actionsEl, namedKey, noTabs, tabKeys, tabsRow } from './units-actions'
 import type { Tab } from './units-actions'
-import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, pathHref, seatFromGit, seenOf, tableText, toasts } from './sources'
+import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, pathHref, rowAt, seatFromGit, seenOf, tableText, toasts } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
 import type { Line } from './elements'
 import type { EvPath, Fetched, Need, OwnAt, Research, Seen, State } from './sources'
@@ -19,8 +19,7 @@ const state = atom({ plugin: 'conveyor-belt', key: 'state' } as const, null)
 const frame = atom({ plugin: 'conveyor-belt', key: 'frame' } as const, 0)
 // The pane's Machine details: opened and closed by its Button (a click, or `m` while the pane has the focus).
 const details = atom({ plugin: 'conveyor-belt', key: 'details' } as const, false)
-// The pane's tab, Board, Actions or On the belt (hooks/units-actions.tsx): picked by a click or by 1, 2 or 3 while the
-// pane has the focus; 'board' at the start of each session, never saved.
+// The pane's tab (Tab, hooks/units-actions.tsx): picked by a click or 1 to 5; 'board' at each session start, never saved.
 const tab = atom({ plugin: 'conveyor-belt', key: 'tab' } as const, 'board' as Tab)
 // The time the views count from while the board stands still: the second's clock writes it alone, so a running
 // step's seconds count on with no new state or toast check. A newer state's own `now` wins.
@@ -135,6 +134,7 @@ const nameBoardUrl = async ($: EngineInterface, cwd: string) => {
 const NO_FEED_DIR = "units: the live feed's folder was not found (no Board job here, or its state folder cannot be named); reading the host"
 
 let main: string | undefined
+const ctxOf = ($: EngineInterface) => ({ main: main ?? '', fetch: () => fetchPath($, main ?? '') }) // units-actions.tsx Ctx
 let stopPoll: { cancel: () => void } | undefined
 let feedClock: { cancel: () => void } | undefined
 let checkClock: { cancel: () => void } | undefined
@@ -144,6 +144,10 @@ let seatName: 'main' | 'worker' = 'worker'
 let overrides: Partial<Record<Views, boolean>> = {}
 let paneUp = false
 let prevSeen: Seen | null = null
+// Each tab's own scroll place in the terminal pane: the line (keyed Box) at the window's top. Claude Code keeps one offset for the
+// pane's one scroll Box, so a tab switch saves the row of the tab it leaves and asks for the place of the tab it opens
+// (pick, in the Pane's ui.render).
+let tabAt: Partial<Record<Tab, number>> = {}
 let option: Record<Views, string> = { pane: 'auto' }
 
 const wanted = (v: Views) => overrides[v] ?? (option[v] === 'on' ? true : option[v] === 'off' ? false : seatName !== 'worker')
@@ -570,7 +574,7 @@ const publish = async ($: EngineInterface, make: (cur: State | null) => State) =
 const turn = async ($: EngineInterface) => update($, frame, f => (f + 1) % 4)
 
 // `ask` is `/units pane on`: it opens again even when the pane is already up, since the session's own open may have been left unplaced.
-// Returns the open's placement when it opened.
+// Returns the open's placement when it opened. paneOn: `/units pane on|off` and conveyor-belt:units.open (namedKey).
 const setViews = async ($: EngineInterface, ask = false) => {
   const pane = wanted('pane')
   let placed: { isPlaced?: boolean; reason?: string } | undefined
@@ -581,6 +585,7 @@ const setViews = async ($: EngineInterface, ask = false) => {
   }
   return placed
 }
+const paneOn = async ($: EngineInterface, on: boolean) => { overrides.pane = on; const placed = await setViews($, true); void tick($).catch(() => undefined); return placed }
 
 // The session's start: find the checkout, register /units, open the pane and start the polls. Registers nothing outside
 // a checkout with a Conveyor pack (.conveyor/project.json): the plugin applies to every project on the profile. A pull that changes the mod's
@@ -680,6 +685,7 @@ export const register: Register = (on, options) => {
   option = { pane: String(options.pane ?? 'auto') }
   // A changed option reloads the plugin and runs register again, so `motion` is read once here.
   motion = options.motion === 'on'
+  tabAt = {}
   // Until a poll reads the Board's Time (readTime).
   optionTime = options.time
   setClock(options.time)
@@ -699,9 +705,7 @@ export const register: Register = (on, options) => {
     if (!main) return next(e)
     const [which, flip] = e.args.trim().toLowerCase().split(/\s+/)
     if (which === 'pane') {
-      overrides.pane = flip !== 'off'
-      const placed = await setViews($, true)
-      void tick($).catch(() => undefined)
+      const placed = await paneOn($, flip !== 'off')
       const notDrawn = placed && placed.isPlaced === false ? ` (not drawn: ${placed.reason ?? 'not placed'})` : ''
       return { text: `units pane: ${overrides.pane ? 'on' : 'off'} for this session${notDrawn}` }
     }
@@ -711,7 +715,9 @@ export const register: Register = (on, options) => {
     const s = (await read($, state)) as State | null
     return { text: s ? tableText(await drawnAt($, s), Math.max(40, Number(e.presentation?.columns) || 56)) : WAITING }
   }).catch(($, e, next) => next(e))
-
+  tabKeys(on, PANE)
+  for (const action of NAMED_KEYS) on('ui.key', { action }, async ($, e, next) => namedKey($, e, next, { begin: async () => (await ensureBegun($), !!main), polled: anyWanted, fetch: () => tick($), open: () => paneOn($, true),
+    board: () => read($, state).then(s => s && drawnAt($, s as State)).then(d => (d?.snap ? { snap: d.snap, now: d.now, ctx: ctxOf($) } : null)) })).catch(($, e, next) => next(e))
   // /units draws nothing above the prompt. This render only begins the load: it runs on every redraw, so a reload
   // with no session.start (the pane option turned on in /config) opens a pane that is not open yet.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -727,12 +733,13 @@ export const register: Register = (on, options) => {
     // narrow as 24 columns); a surface that leaves that out gives the pane's size as `viewport`. 56 only when neither
     // is given: a width wider than the dock's wraps every row.
     const w = Math.floor(Number(e.props.bodyColumns) || Number(e.viewport?.columns)) || 56
+    if (!s?.snap) noTabs() // No tab row is drawn: the keys 1 to 5 go on.
     if (!s) return <Box flexDirection="column">{noteLines(WAITING, w, { d: true }).map((l, i) => <Box key={`w${i}`} flexDirection="row">{draw(Text, l, `w${i}`)}</Box>)}</Box>
     const f = await read($, frame)
     const open = (await read($, details)) === true
     const flip = () => { void update($, details, v => !v).catch(() => undefined) }
     const now = { ...(await drawnAt($, s)), linkFail: await read($, linkFail) }
-    const { top, rest, belt } = paneParts(now, w, f, open)
+    const { top, rest, belt, needs, landed } = paneParts(now, w, f, open)
     // A press on a card's path link (its Markdown is keyed paths:<card>): the path whose link it is opens (openPath).
     const link = (key: string, href: string) => {
       const n = now.snap?.needs.find(x => `paths:${x.card}` === key), p = n?.paths?.find(x => pathHref(x) === href)
@@ -743,21 +750,36 @@ export const register: Register = (on, options) => {
     const lines = (ls: Line[], k: string) => ls.map((l, i) => <Box key={`${k}${i}`} flexDirection="row">{l.length ? draw(Text, desktop ? onDesktop(l) : l, `${k}${i}`, Button, flip, Progress, Link, Markdown, link) : <Text> </Text>}</Box>)
     // The tabs, under the count band, only with a board: with no snapshot there is no count band and nothing to act on.
     const snap = now.snap
-    const cur = snap ? await read($, tab) : 'board'
-    const pick = (t: Tab) => { void update($, tab, () => t).catch(() => undefined) }
-    const ctx = { main: main ?? '', fetch: () => fetchPath($, main ?? '') }
+    const cur = snap ? await read($, tab) : 'board', terminal = e.surface === 'terminal'
+    // On the terminal a switch saves the row of the tab it leaves (tabAt) and asks for the place of the tab it opens.
+    // Each tab but Actions draws a keyed Box a line (`p<row>`, lines below): Claude Code moves to a key not drawn yet
+    // after the tab's own layout, but clamps an offset to the layout on screen at the request (Actions, often 0).
+    // The offset counts screen rows; a card's paths (with URLs if FORCE_HYPERLINK=0) wrap: rowAt finds the top line.
+    // Actions, and a tab with no saved row, open at their top; a saved row past the last row goes to the last row.
+    const at = Number(e.props.scroll?.offset) || 0
+    const body: Record<Tab, Line[]> = { board: rest, actions: [], belt, needs, landed }
+    const urls = terminal && (await Promise.resolve().then(() => $.env.get('FORCE_HYPERLINK')).catch(() => undefined)) === '0'
+    const pick = (t: Tab) => {
+      if (!terminal || t === cur) return void update($, tab, () => t).catch(() => undefined)
+      tabAt[cur] = rowAt(body[cur], w, at, urls)
+      const row = Math.min(tabAt[t] ?? 0, body[t].length - 1)
+      const to = row > 0 ? { to: { key: `p${row}` }, block: 'start' as const } : { to: 'start' as const }
+      // A move Claude Code refuses leaves the window where it was: the log names the move asked for, as asked.
+      void update($, tab, () => t).then(() => $.ui.scroll({ in: PANE, ...to }))
+        .catch(err => $.ui.log(`units: the ${t} tab did not move to its place (${JSON.stringify(to)}): ${err instanceof Error ? err.message : String(err)}`))
+        .catch(() => undefined)
+    }
     // The head and the tab row stay put; everything under them is one Box. On the terminal it scrolls (PgUp, PgDn), and
     // the line under it says so (with a snapshot: with none there are no tabs, and the pane is one plain line); Desktop
     // scrolls the whole pane, and its Box takes no overflowY and has no such line.
-    // Each tab draws into the same Box (one key, one place): a new Box would start at the top.
-    const terminal = e.surface === 'terminal'
+    // Each tab draws into the same Box (one key, one place): the terminal allows one scroll Box in a pane.
     const scroll = terminal ? { overflowY: 'scroll' as const } : {}
     return (
       <Box flexDirection="column">
         {lines(top, 't')}
-        {snap ? tabsEl({ Box, Text, Button }, snap, cur, w, pick) : null}
+        {snap ? await tabsRow($, { Box, Text, Button }, snap, cur, w, pick) : null}
         <Box key="body" flexDirection="column" {...scroll}>
-          {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctx, now.boardUrl ?? '') : lines(snap && cur === 'belt' ? belt : rest, 'p')}
+          {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctxOf($), now.boardUrl ?? '') : lines(snap ? body[cur] : rest, 'p')}
         </Box>
         {terminal && snap ? <Box key="foot" flexDirection="column">{lines(noteLines(SCROLL_FOOT, w, { d: true }), 'f')}</Box> : null}
       </Box>

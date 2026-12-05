@@ -88,9 +88,15 @@ askfiling() { # <card> <option> [<question>]
   echo "conveyor: card $1: the chosen option asks for an issue or a card to be filed; nothing filed it, so the owner is asked to, in decision $id" >&2
 }
 # One build session of <card> (each one cardbuild(), lib/card.sh, runs): session() with ASKOK, then askall(). Prints
-# the fields of the step's line; fails with the reason the card is blocked with.
-buildsession() { # <card> <issue> <worktree> <prompt>
-  local t
+# the fields of the step's line; fails with the reason the card is blocked with. Given <plan> (planneed(),
+# lib/modelpick.sh), as each build session of cardbuild() (lib/card.sh) is, its tries run with PLANREQ <plan>, which
+# builder() (lib/session.sh) gives them as CONVEYOR_PLAN_REQUIRED: session1() removes the plan file an earlier session
+# left in the card's briefs folder before each fresh try (the first, and one after an API refusal or a stall that
+# resumes nothing), and a warm resume (a cut-off session's, an owner's answer's) keeps it. Without it (mutsession()'s
+# resume, lib/mutate.sh, a repair) the plan file stays and CONVEYOR_PLAN_REQUIRED is 0.
+buildsession() { # <card> <issue> <worktree> <prompt> [<plan: 0 or 1>]
+  # shellcheck disable=SC2034 # PLANREQ is read by session1() and builder() in lib/session.sh
+  local t PLANREQ=${5:-}
   t=$(ASKOK=1 session "$3" "$4") || { printf '%s\n' "$t"; return 1; }
   askall "$1" "$2" "$3" "$t"
 }

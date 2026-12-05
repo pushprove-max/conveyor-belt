@@ -131,7 +131,7 @@ printf '%s\n' 't_three() { :; }' 't_four() { :; }' 'echo fx-c >> "$(dirname "$0"
 git -C "$R" add -A && git -C "$R" commit -qm red
 W=$T/red; mkdir "$W.testlog"
 (cd "$R" && CONVEYOR_TEST_LOG=$W.testlog bash -c "$full") > "$W.test" 2>&1
-failsof() { ( eval "$(sed -n '/^testfails() {/,/^}/p' "$HERE/../conveyor/lib/testrun.sh"; sed -n '/^testlogs() {/,/^}/p' "$HERE/../conveyor/lib/session.sh")"
+failsof() { ( eval "$(sed -n '/^testfails() {/,/^}/p' "$HERE/../conveyor/lib/testrun.sh"; sed -n '/^CUTJQ=/p' "$HERE/../conveyor/lib/failat.sh"; sed -n '/^testlogs() {/,/^}/p' "$HERE/../conveyor/lib/session.sh")"
   packget() { printf -v "$2" '%s' "$full"; } # the pack's test.full
   TEST_TIMEOUT=600 testfails "$1" "$2" test.full ); } # <output file> <exit>: the engine's failures of a run of the suite
 units=$(failsof "$W.test" 1 | jq -c '.files[] | .file as $f | .cases[] | {file: $f, case: .name}')

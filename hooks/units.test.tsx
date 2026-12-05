@@ -490,14 +490,14 @@ test('on the terminal the On the belt tab (key 3) has a head per project, own pr
   world(on, 'main', TWO_PROJECTS.replace('\t/r/HOME\tbakery\n', '\t/r/HOME\tgadgetlab\n') + idle)
   await start($, 'main')
   await units($)
+  expect((await paneLines($, 120)).filter(l => l.includes('On the belt')), 'the tab line on the Board tab').toEqual([' Board  1 [ Actions ] 2 [ On the belt · 2 ] 3 [ Needs you · 0 ] 4 [ Landed · 0 ] 5'])
   const board = await paneLines($, 72)
-  expect(board.filter(l => l.includes('On the belt')), 'the tab line on the Board tab').toEqual([' Board  1 [ Actions ] 2 [ On the belt · 2 ] 3'])
   // A belt title line reads `#7 Gear…`; a BUILD MATRIX row has its steps between the ID and the title.
   expect(board.filter(l => /ON THE BELT|#12 Bread|#7 Gear/.test(l)), 'ON THE BELT and its cards\' title lines on the Board tab').toEqual([])
   expect(board.some(l => l.startsWith('BUILD MATRIX')), 'the Board tab keeps BUILD MATRIX').toBe(true)
   expect(await key($, '3'), 'a tab Button with the hotkey 3').toBe(true)
+  expect((await paneLines($, 120)).filter(l => l.includes('On the belt')), 'the tab line on the On the belt tab').toEqual(['[ Board ] 1 [ Actions ] 2  On the belt · 2  3 [ Needs you · 0 ] 4 [ Landed · 0 ] 5'])
   const belt = await paneLines($, 72)
-  expect(belt.filter(l => l.includes('On the belt')), 'the tab line on the On the belt tab').toEqual(['[ Board ] 1 [ Actions ] 2  On the belt · 2  3'])
   const head = (right: string) => `ON THE BELT${' '.repeat(72 - 11 - right.length)}${right}`
   const at = (re: RegExp) => belt.findIndex(l => re.test(l))
   const [own, ownCard, other, otherCard] = [at(/^ON THE BELT .*gadgetlab/), at(/#7 Gear ratio chart/), at(/^ON THE BELT .*bakery/), at(/bakery#12 Bread oven timer/)]
@@ -514,6 +514,11 @@ test('on the terminal the On the belt tab (key 3) has a head per project, own pr
 type PaneNode = { type?: string; props?: Record<string, unknown>; children?: unknown[] }
 type PaneBox = PaneNode & { key: string | undefined; text: string }
 const kids = (n: PaneNode) => (n.children ?? []).filter((c): c is PaneNode => typeof c === 'object' && c !== null)
+// A tab picked by a click in a pane too narrow for the five tabs (72 columns): `+4 more`, then the tab under it.
+const clickTab = async (ui: any, t: string) => {
+  await ui.press({ key: 'tab-more' })
+  await ui.press({ key: `tab-${t}` })
+}
 // A node's type, key and flexDirection, and all its children's down to each run, overflowY left out. A Text and a
 // Progress are both a 'run' with its own parts left out: a run with Progress props is a Progress on the terminal and
 // a Text holding its mark on Desktop. A Box sits in no Text, so every Box of the tree is compared.
@@ -522,6 +527,34 @@ const loadFull = async ($: any, on: On) => {
   world(on, 'main', answer(FULL))
   await start($, 'main')
   await units($)
+}
+// A person's way back to Board after a scroll, on the terminal pane drawn with props, its world loaded: the window at
+// the offset offsetOf gives for the Board rows (bodyRows 5), 2, PgUp to Actions' top (a redraw at offset 0), then 1.
+// It gives the Board rows (each `p<n>` Box) before and after; log (logLines, on before the test's first $) holds the
+// pane's log line of each refused move.
+const logLines = (on: On) => {
+  const logs: string[] = []
+  // The pane asks after the tab's update, not within the press: each log line settles the barrier the test awaits.
+  let heard = () => {}
+  on('ui.log', (_, e) => (logs.push(e.text), heard(), { value: undefined }))
+  return { logs, logged: () => new Promise<void>(r => (heard = r)) }
+}
+const boardAgain = async ($: any, { logs, logged }: ReturnType<typeof logLines>, props: Record<string, unknown>, offsetOf: (rows: PaneBox[]) => number) => {
+  const ui = await mountPane($, props)
+  const rows = async () => ((await ui.findAll({ type: 'Box' })) as PaneBox[]).filter(b => /^p\d+$/.test(String(b.key)))
+  const board = await rows()
+  await ui.redraw({ ...props, scroll: { offset: offsetOf(board), bodyRows: 5 } })
+  // At 72 and 24 columns the tab Buttons sit under `+4 more`: a direct press on `tab-actions` finds no Button.
+  let line = logged()
+  await clickTab(ui, 'actions')
+  await line
+  await ui.redraw({ ...props, scroll: { offset: 0, bodyRows: 5 } })
+  line = logged()
+  await clickTab(ui, 'board')
+  await line
+  const back = await rows()
+  await ui.unmount()
+  return { board, back, logs }
 }
 // The pane on one surface: its outer column Box (root), the Box keyed body and each Box that carries overflowY.
 const paneBoxes = async ($: any, surface: 'terminal' | 'desktop') => {
@@ -545,7 +578,7 @@ test('on the terminal the part under the tab row is one Box with overflowY="scro
   const scroll = top[top.length - 2]
   const tabs = top[top.length - 3]
   expect(top.slice(0, -3).map(c => String(c.props?.key)), 'the head rows above the tabs').toEqual(top.slice(0, -3).map((_, i) => `t${i}`))
-  expect(top.length > 3 && JSON.stringify(tabs).includes('tab-actions'), 'the tab row is the child before the scroll Box').toBe(true)
+  expect(top.length > 3 && JSON.stringify(tabs).includes('tab-more'), 'the tab row is the child before the scroll Box').toBe(true)
   expect([scroll?.props?.key, scroll?.props?.overflowY, top[top.length - 1]?.props?.key], 'the last two children of the pane').toEqual(['body', 'scroll', 'foot'])
   expect(body?.text, 'the scroll Box holds the Board tab').toMatch(/BUILD MATRIX[^]*LANDED TODAY/)
 })
@@ -596,9 +629,9 @@ test('the Board tab\'s scroll Box keeps its key and place across a switch to Act
     return { keys: top.map(c => String(c.props?.key)), at, key, text: boxes.find(b => b.key === key)?.text ?? '' }
   }
   const board = await seen()
-  await ui.press({ key: 'tab-actions' })
+  await clickTab(ui, 'actions')
   const actions = await seen()
-  await ui.press({ key: 'tab-board' })
+  await clickTab(ui, 'board')
   const back = await seen()
   await ui.unmount()
   expect([board.text, actions.text, back.text].map(t => /BUILD MATRIX/.test(t)), 'the tab each tree shows: Board, Actions, Board').toEqual([true, false, true])
@@ -606,6 +639,28 @@ test('the Board tab\'s scroll Box keeps its key and place across a switch to Act
     expect([x.key, x.at, x.keys], `the scroll Box's key and place on ${name}, against the Board tab's`).toEqual([board.key, board.at, board.keys])
   }
   expect(board.key, 'the scroll Box\'s key').toBe('body')
+})
+
+// Follow-up of #2880's review. Bug it catches: Claude Code keeps one scroll offset for the pane's one scroll Box, so
+// after a scroll down on Board, 2, PgUp until Actions reaches the top, and 1, Board showed from the top too: the switch
+// changed only the tab. A move asked for as an offset is no fix either: Claude Code clamps it to the layout on screen
+// at the request, and with Actions still laid out (it fits: its last offset is 0) Board opened at the top. The pane now
+// asks for the key of its saved row, which Claude Code moves to after the tab's own layout. The test kit has no
+// implementation of $.ui.scroll that a test hook can answer (every call is refused), so the test reads each request
+// from the pane's log of the refused move (the request as asked, its key and block), and finds the asked key's row in
+// the Board tree drawn after the switch. Follow-up F1: the log named the row alone, so a request with block 'end'
+// (p12 at the window's bottom, not its top) passed; the request is now compared whole.
+test('on the terminal Board keeps its scroll place after a scroll to the top in Actions and a switch back', async ($, on) => {
+  const log = logLines(on)
+  await loadFull($, on)
+  const { board, back, logs } = await boardAgain($, log, PANE, () => 12)
+  const key = /"key":"(p\d+)"/.exec(logs[1] ?? '')?.[1] ?? ''
+  expect(board.length > 17, `the Board tab's rows, enough to scroll to row 12: ${board.length}`).toBe(true)
+  expect(logs.map(l => l.replace(/\): .*/, ')')), 'the moves the pane asked for: Actions at its top, then Board with p12 at the window\'s top').toEqual([
+    'units: the actions tab did not move to its place ({"to":"start"})',
+    'units: the board tab did not move to its place ({"to":{"key":"p12"},"block":"start"})',
+  ])
+  expect(back.map(b => b.key).indexOf(key), `the row of ${key} in the Board tree drawn after the switch back`).toBe(12)
 })
 
 // Issue 1461 (O381). Bug it catches: Claude Code keeps a dock 33 columns wide (body 32), but the pane drew at 40
@@ -763,12 +818,13 @@ test('with no feed, a fetch script with no stamp mode (an older pinned install) 
 // and the reload is this file's own instance of the module, fresh. A reload drops the first load's timers (here every
 // wait it has out never resolves) and runs register again with no session.start; the kit's engine gives no $ a module
 // can run on, so the fresh instance runs on a $ over the same world: its runs, files and clock, a state of its own.
-const reloaded = (w: World) => {
+// options: the plugin's options the reload is given (`pane`: the /config pane option).
+const reloaded = (w: World, options: Record<string, string> = {}) => {
   const hooks: { event: string; match?: any; hook: (...a: any[]) => any }[] = []
   loadAgain(((event: string, ...rest: any[]) => {
     hooks.push({ event, match: rest.length > 1 ? rest[0] : undefined, hook: rest.at(-1) })
     return { catch: () => undefined }
-  }) as any, {})
+  }) as any, options)
   const values = new Map<string, { value: unknown; version: number }>()
   const name = (r: any) => `${r.plugin}/${r.key}/${r.id ?? ''}`
   const file = (path: string) => { const f = w.files.get(path); if (!f) throw new Error(`ENOENT ${path}`); return f }
@@ -791,7 +847,7 @@ const reloaded = (w: World) => {
         return names.map(([p, f]) => ({ name: p.slice(dir.length + 1), kind: 'file', size: f.text.length, mtimeMs: f.at, isLink: false }))
       },
     },
-    clock: { now: async () => w.clock.now(), every },
+    clock: { now: async () => w.clock.now(), every, after: (ms: number, fn: () => void) => (void w.clock.sleep(ms).then(fn), { cancel: () => undefined }) },
     state: {
       get: async (r: any) => values.get(name(r)) ?? { value: undefined, version: 0 },
       set: async (r: any, value: unknown, o?: { ifVersion?: number }) => {
@@ -806,13 +862,29 @@ const reloaded = (w: World) => {
       open: async (o: { id: string }) => (w.opened.push(o.id), { isPlaced: true }),
       close: async () => undefined,
       toast: async (text: string) => void w.toasts.push(text),
-      resolve: () => ({ Box: 'Box', Text: 'Text' }),
+      resolve: () => ({ Box: 'Box', Text: 'Text', Button: 'Button' }),
     },
   }
   const hook = (event: string, match: (m: any) => boolean) => hooks.find(h => h.event === event && match(h.match))!.hook
   return {
     // The board the reloaded load last published: its poll's own state.
     board: () => (values.get('conveyor-belt/state/')?.value as any)?.snap,
+    // A state published, as a poll publishes it.
+    publish: (s: State) => void values.set('conveyor-belt/state/', { value: s, version: (values.get('conveyor-belt/state/')?.version ?? 0) + 1 }),
+    // The pane's tab and whether the tabs under `+<n> more` are shown, as the reloaded load keeps them: undefined when
+    // nothing wrote tabsMore, so a test cannot pass on a value no pick wrote.
+    tab: () => [values.get('conveyor-belt/tab/')?.value ?? 'board', values.get('conveyor-belt/tabsMore/')?.value],
+    // The tabs under `+<n> more` shown or hidden, as a press on that Button stores it.
+    setMore: (open: boolean) => void values.set('conveyor-belt/tabsMore/', { value: open, version: (values.get('conveyor-belt/tabsMore/')?.version ?? 0) + 1 }),
+    // A key pressed while the pane has the focus: the pane's ui.key hook for it, given the key; `passed on` when it
+    // hands the key on.
+    key: (k: string, mods = {}) => hook('ui.key', m => m?.component === 'Pane' && m?.requestId === 'units' && m?.key === k)($r,
+      { key: k, component: 'Pane', requestId: 'units', ...mods }, async () => 'passed on'),
+    // A chord bound in keybindings.json to a named action (`command:<name>`), pressed at the prompt (no pane in focus):
+    // the hook of that action, given the chord with its bound action as Claude Code raises it; `passed on` when it
+    // hands the key on.
+    chord: (k: string, action: string) => hook('ui.key', m => m?.action === action)($r,
+      { key: k, action, component: 'Prompt', requestId: 'site:prompt' }, async () => 'passed on'),
     drawPane: () => hook('ui.render', m => m?.component === 'Pane')($r, { component: 'Pane', surface: 'terminal', props: { title: 'Conveyor', isFocused: false, bodyColumns: 72, placement: 'dock' } }, async () => ({})),
     units: async () => (await hook('command.run', m => m?.command === 'units')($r, { command: 'units', args: '', origin: { kind: 'composer' }, presentation: { layout: 'main', columns: 100 } }, async () => ({ text: 'engine' }))).text as string,
   }
@@ -2200,8 +2272,10 @@ const buttons = async ($: any) => {
   return all
 }
 // A key pressed while the pane has the focus: the Button that holds that hotkey, pressed. false when none holds it.
+// At 120 columns, where the five tabs fit on one line, so each tab's Button holds its key: a narrower row folds them
+// under `+<n> more`, and there the pane's ui.key hook takes 1 to 5 (tabKeys, tested by its own case).
 const key = async ($: any, k: string) => {
-  const ui = await mountPane($)
+  const ui = await mountPane($, { ...PANE, bodyColumns: 120 })
   const b = ((await ui.findAll({ type: 'Button' })) as Found[]).find(x => x.props.hotkey === k)
   if (b) await ui.press({ key: b.key })
   await ui.unmount()
@@ -2221,8 +2295,8 @@ const openActions = async ($: any, on: On) => {
 test('the pane opens on the Board tab with no action button; 2 shows the Actions tab with CONTROLS, PUSH AND TESTS and NEEDS YOU', async ($, on) => {
   const w = await openActions($, on)
   const board = await buttons($)
-  expect(board.map(b => [b.key, b.props.hotkey]), 'the Board tab\'s buttons').toEqual([['tab-actions', '2'], ['tab-belt', '3'], ['details', 'm']])
-  expect(board[0]?.props.label).toBe('Actions · 2 need you')
+  expect(board.map(b => [b.key, b.props.hotkey]), 'the Board tab\'s buttons').toEqual([['tab-more', undefined], ['details', 'm']])
+  expect(board[0]?.props.label).toBe('+4 more')
   expect(await key($, '2')).toBe(true)
   const text = await draw($, 'Pane', PANE)
   for (const part of ['CONTROLS', 'bookstore  running', 'every project', 'PUSH AND TESTS · bookstore', '2 landed, not pushed', 'full test suite', 'passed 2h 0m ago', 'pull request #2011 · 2', 'NEEDS YOU', '#3861 waits for your yes', '#3850 blocked: review 3 was NO-GO']) {
@@ -2230,13 +2304,13 @@ test('the pane opens on the Board tab with no action button; 2 shows the Actions
   }
   const shown = await buttons($)
   expect(shown.map(b => [b.props.label, b.props.hotkey ?? null]), 'the Actions tab\'s buttons and keys').toEqual([
-    ['Board', '1'], ['On the belt · 1', '3'], ['Pause after current', 'p'], ['Stop now: requeue 1', 's'], ['Pause all projects', 'a'],
+    ['+4 more', null], ['Pause after current', 'p'], ['Stop now: requeue 1', 's'], ['Pause all projects', 'a'],
     ['Push landed', 'l'], ['Push now', 'n'], ['Run full test suite', 't'], ['Merge the pull request', 'g'],
     ['Approve', null], ['Decline', null], ['Retry', null], ['Hold', null], ['Close', null]])
   expect(acts(w)).toEqual([])
   // 1 goes back to the Board tab.
   expect(await key($, '1')).toBe(true)
-  expect((await buttons($)).map(b => b.key)).toEqual(['tab-actions', 'tab-belt', 'details'])
+  expect((await buttons($)).map(b => b.key)).toEqual(['tab-more', 'details'])
 })
 
 // #2879 review: the fetch ran with no feed and named bakery its own at owner@buildbox (ownat); a feed then comes, or
@@ -2454,49 +2528,220 @@ const paneLines = async ($: any, bodyColumns: number) => {
 // The lines of the Actions tab from its CONTROLS head to the head after `last`.
 const between = (lines: string[], last: string) => lines.slice(lines.indexOf('CONTROLS'), lines.indexOf(last))
 
-// Bug it catches (issue 2086): tabs that showed no key `1`, `2` or `3`, so the keys that switch them were hidden, and
+// Bug it catches (issue 2086): tabs that showed no key `1` to `5`, so the keys that switch them were hidden, and
 // an Actions tab with no blank line before a section title, its sections run together.
-test('each tab shows its key, 1, 2 and 3, and a blank line comes before each Actions section title', async ($, on) => {
+test('each tab shows its key, 1 to 5, and a blank line comes before each Actions section title', async ($, on) => {
   await openActions($, on)
-  const board = await paneLines($, 72)
-  expect(board.filter(l => l.includes('Actions ·')), 'the tab line on the Board tab with two cards that need you').toEqual([' Board  1 [ Actions · 2 need you ] 2 [ On the belt · 1 ] 3'])
+  const board = await paneLines($, 120)
+  expect(board.filter(l => l.includes('Needs you ·')), 'the tab line on the Board tab with two cards that need you').toEqual([' Board  1 [ Actions ] 2 [ On the belt · 1 ] 3 [ Needs you · 2 ] 4 [ Landed · 0 ] 5'])
   await key($, '2')
+  expect((await paneLines($, 120)).filter(l => l.includes('Needs you ·')), 'the tab line on the Actions tab').toEqual(['[ Board ] 1  Actions  2 [ On the belt · 1 ] 3 [ Needs you · 2 ] 4 [ Landed · 0 ] 5'])
   const lines = await paneLines($, 72)
-  expect(lines.filter(l => l.includes('Actions ·')), 'the tab line on the Actions tab').toEqual(['[ Board ] 1  Actions · 2 need you  2 [ On the belt · 1 ] 3'])
   for (const title of ['CONTROLS', 'PUSH AND TESTS · bookstore', 'NEEDS YOU']) {
     const at = lines.indexOf(title)
     expect(at > 0 ? lines[at - 1] : `no line ${title}`, `the line before the section title ${title}`).toBe(' ')
   }
 })
 
-// Bug it catches (issue 2086): the tab read `Actions · 1 need you` for one card.
-test('with one card that needs you the tab reads Actions · 1 needs you', async ($, on) => {
-  const w = world(on, 'main', answer(FULL))
-  await start($, 'main')
-  await w.clock.settle()
-  expect((await paneLines($, 72)).filter(l => l.includes('Actions ·')), 'the tab line with one card that needs you').toEqual([' Board  1 [ Actions · 1 needs you ] 2 [ On the belt · 1 ] 3'])
-  // Bug it catches (review follow-up): at the 24-column dock the button `[ Actions · 1 needs you ]` took 25 columns; it
-  // now drops `needs you` there. The tab shown (23 columns) keeps its whole label.
-  // The lines above the scroll footer, whose `go to Actions` would match too.
-  const tabLines = async (w: number) => {
-    const ls = await paneLines($, w)
-    return ls.slice(0, ls.findIndex(l => l.startsWith('PgUp'))).filter(l => l.includes('Actions') || l.includes('Board ') || l === '2')
+// The tab row's lines and its body's, as the terminal draws them, in one mounted pane.
+const tabsAndBody = async (ui: any) => {
+  const boxes = (await ui.findAll({ type: 'Box' })) as PaneBox[]
+  const of = (key: string) => { const b = boxes.find(x => x.key === key); return b ? asText(b as Node).split('\n') : [] }
+  return { tabs: of('tabs'), body: of('body') }
+}
+
+// #2868 D1. Bugs it catches: a tab row with no Needs you or Landed tab; a row too wide for the pane that ran off its
+// right edge or stacked the five tabs a line each, in place of the tab in use and one `+4 more`; a `+4 more` whose
+// press did not show the four other tabs, each with its key, under it; and a tab picked from them that left them shown.
+test('the five tabs share a line where they fit; narrower, the tab in use and +4 more, whose press shows the other four', async ($, on) => {
+  await openActions($, on)
+  const all = ' Board  1 [ Actions ] 2 [ On the belt · 1 ] 3 [ Needs you · 2 ] 4 [ Landed · 0 ] 5'
+  const at = async (w: number) => {
+    const ui = await mountPane($, { ...PANE, bodyColumns: w })
+    const { tabs } = await tabsAndBody(ui)
+    await ui.unmount()
+    return tabs
   }
-  const narrow = await tabLines(24)
-  expect(narrow, 'the tab lines on the Board tab at 24 columns with one card that needs you').toEqual([' Board  1', '[ Actions · 1 ] 2'])
-  expect(narrow.every(l => l.length <= 24), `a tab line wider than 24 columns: ${JSON.stringify(narrow)}`).toBe(true)
+  expect(await at(cols(all)), `the tab row at ${cols(all)} columns, the width of the five`).toEqual([all])
+  expect(await at(cols(all) - 1), `the tab row at ${cols(all) - 1} columns`).toEqual([' Board  1 [ +4 more ]'])
+  const ui = await mountPane($)
+  expect((await tabsAndBody(ui)).tabs, 'the tab row at 72 columns').toEqual([' Board  1 [ +4 more ]'])
+  await ui.press({ key: 'tab-more' })
+  expect((await tabsAndBody(ui)).tabs, 'the tab row at 72 columns after a press on +4 more')
+    .toEqual([' Board  1 [ +4 more ]', '[ Actions ] 2', '[ On the belt · 1 ] 3', '[ Needs you · 2 ] 4', '[ Landed · 0 ] 5'])
+  const keys = ((await ui.findAll({ type: 'Button' })) as Found[]).filter(b => b.key?.startsWith('tab-')).map(b => [b.key, b.props.hotkey ?? null])
+  expect(keys, 'the tab Buttons and their keys under +4 more').toEqual([['tab-more', null], ['tab-actions', '2'], ['tab-belt', '3'], ['tab-needs', '4'], ['tab-landed', '5']])
+  await ui.press({ key: 'tab-needs' })
+  expect((await tabsAndBody(ui)).tabs, 'the tab row at 72 columns once Needs you is picked from them').toEqual([' Needs you · 2  4 [ +4 more ]'])
+  await ui.press({ key: 'tab-more' })
+  expect((await tabsAndBody(ui)).tabs.slice(1), 'the other four under +4 more on the Needs you tab')
+    .toEqual(['[ Board ] 1', '[ Actions ] 2', '[ On the belt · 1 ] 3', '[ Landed · 0 ] 5'])
+  await ui.press({ key: 'tab-more' })
+  expect((await tabsAndBody(ui)).tabs, 'a second press on +4 more hides them').toEqual([' Needs you · 2  4 [ +4 more ]'])
+  // At the 24-column dock the tab in use and `+4 more` (29 columns) take a line each; no tab line is wider than the pane.
+  await ui.redraw({ ...PANE, bodyColumns: 24 })
+  expect((await tabsAndBody(ui)).tabs, 'the tab row at 24 columns on the Needs you tab').toEqual([' Needs you · 2  4', '[ +4 more ]'])
+  await ui.unmount()
+})
+
+// #2868 D2. Bugs it catches: a Needs you tab that drew other lines than the Board tab's NEEDS YOU (another form, or
+// not the cards that need you), a Landed tab that kept the Board tab's five most recent cards of six, and one that
+// gave no sign of the day's landed cards the snapshot leaves out (it keeps the most recent rows: 6 of 8 here).
+test('the Needs you tab is the Board tab\'s NEEDS YOU lines; the Landed tab lists every landed card of the snapshot and counts the rest', async ($, on) => {
+  const landed = Array.from({ length: 6 }, (_, i) => ({ ...LANDED, card: `c${i}-${3880 + i}`, issue: 3880 + i, time: ago(13 + i) }))
+  world(on, 'main', answer(snapshot({ needsYou: { waiting: [WAITING], blocked: [BLOCKED] }, belt: [BELT], landed, landedCount: 8 })))
+  await start($, 'main')
+  await units($)
+  const ui = await mountPane($)
+  const board = (await tabsAndBody(ui)).body
+  const from = board.findIndex(l => l.startsWith('NEEDS YOU'))
+  const needsYou = board.slice(from, board.indexOf(' ', from))
+  expect([from > 0, needsYou.some(l => l.includes('#3861')), needsYou.some(l => l.includes('#3850'))], `the Board tab's NEEDS YOU: ${JSON.stringify(needsYou)}`).toEqual([true, true, true])
+  expect(board.filter(l => /#38(8\d)/.test(l)).length, 'the landed cards on the Board tab (its five most recent)').toBe(5)
+  await clickTab(ui, 'needs')
+  expect((await tabsAndBody(ui)).body, 'the Needs you tab\'s body').toEqual(needsYou)
+  await clickTab(ui, 'landed')
+  const tab = (await tabsAndBody(ui)).body
+  expect([tab[0]?.startsWith('LANDED TODAY · 8'), [3880, 3881, 3882, 3883, 3884, 3885].filter(n => !tab.some(l => l.includes(`#${n}`))), tab.at(-1)],
+    `the Landed tab's body: ${JSON.stringify(tab)}`).toEqual([true, [], '  +2 more'])
+  await ui.unmount()
+})
+
+// Bugs it catches: a pane whose register hooked no key 1 to 5; keys that worked only on a tab Button drawn, so in a
+// pane too narrow for the five tabs (the usual dock) 2 no longer opened Actions; a key that left the tabs under
+// `+4 more` shown; a key taken with Ctrl, or before any tab row is drawn; and a key that still picked a tab once the
+// pane lost its snapshot and drew no tab row. The mount kit hands keys only to a Client, so the pane is the reloaded
+// load's (this file's register), drawn at 72 columns, and each key goes to the ui.key hook that register made.
+test('keys 1 to 5 in the pane pick each tab, those folded under +4 more too, and hide them; Ctrl+2 and a key with no tab row go on', async ($, on) => {
+  const w = world(on, 'main', answer(ACTING))
+  const again = reloaded(w)
+  expect(await again.key('2'), 'key 2 before any tab row is drawn').toBe('passed on')
+  // This file's instance began in the reload test above, and an instance begins once, so it polls no more here: its
+  // state is set, the board of ACTING.
+  const f = parseFetch(answer(ACTING))
+  const s: State = { now: NOW, ...boardOf(f), pluginBugs: f?.pluginBugs ?? null, limit: null, fast: { state: 'unread' }, research: { state: 'none' } }
+  again.publish(s)
+  // Each key with the other tabs hidden under `+4 more` (a key that picked only a tab Button drawn picks no tab), then
+  // with them shown (a key that left them open keeps tabsMore true).
+  for (const open of [false, true]) {
+    for (const k of ['2', '3', '4', '5', '1']) {
+      again.setMore(open)
+      await again.drawPane()
+      expect(await again.key(k), `key ${k} on a 72-column tab row, other tabs shown: ${open}`).toEqual({})
+      await w.clock.settle()
+      expect(again.tab(), `the tab after key ${k}, other tabs shown before it: ${open}`).toEqual([['actions', 'belt', 'needs', 'landed', 'board'][Number(k) - 2] ?? 'board', false])
+    }
+  }
+  expect(await again.key('2', { ctrl: true }), 'Ctrl+2').toBe('passed on')
+  // A poll whose host does not answer publishes no snapshot: the pane draws no tab row, and 5 is not taken.
+  again.publish({ ...s, ...boardOf(parseFetch(answer(null, 'host\tbuildbox\tssh\t255'))) })
+  expect(again.board(), 'the board once the host does not answer').toBeFalsy()
+  await again.drawPane()
+  expect(await again.key('5'), 'key 5 with no tab row drawn').toBe('passed on')
+  expect(again.tab()[0], 'the tab after key 5 with no tab row drawn').toBe('board')
+})
+
+// Each Button in a tree the reloaded load's render hook drew: its label and its press (the element's onPress).
+const buttonsIn = (n: any): { label: string; onPress: () => void }[] => !n || typeof n !== 'object' ? []
+  : Array.isArray(n) ? n.flatMap(buttonsIn)
+  : [...(n.type === 'Button' && typeof n.onPress === 'function' ? [{ label: String(n.props?.label), onPress: n.onPress }] : []), ...buttonsIn(n.children)]
+
+// The named actions (#2868, slice 3): a chord bound in ~/.claude/keybindings.json to command:conveyor-belt:units.pushNow,
+// command:conveyor-belt:units.pauseAfterCurrent or command:conveyor-belt:units.open (Claude Code 2.1.337 drops a bound
+// action that is neither its own nor `command:`), pressed at the prompt with no pane in focus. The
+// mount kit raises no ui.key, so each chord goes to the ui.key hook of the reloaded load (this file's register), as in
+// the keys 1 to 5 case. Bugs it catches: a named action that sends on its first chord (no confirm); one that arms a
+// confirm of its own, so a chord and then the pane's button do not send; one that sends another act than the pane's
+// button; a chord with no button to press that sends anything; and an open that does not open the pane.
+test('named actions run the pane button\'s act with its confirm from the prompt, and open opens the pane', async ($, on) => {
+  const w = await openActions($, on)
+  // The pane's own buttons, n twice and p: the acts each chord must send.
   await key($, '2')
-  expect(await tabLines(24), 'the tab lines on the Actions tab at 24 columns with one card that needs you').toEqual(['[ Board ] 1', ' Actions · 1 needs you ', '2'])
+  for (const k of ['n', 'n', 'p']) await key($, k)
+  await w.clock.settle()
+  const [push, pause] = acts(w)
+  expect([push, pause], 'the acts of the pane\'s buttons n, n and p').toEqual([['bookstore', 'push-now'], ['bookstore', 'pause']])
+  w.runs.length = 0
+  w.files.set('/r/plugin/.claude/dashboard/actions.json', { text: ACTIONS, at: 0 })
+  w.files.set('/r/plugin/hooks/units-fetch.sh', { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 })
+  const again = reloaded(w)
+  // This file's instance began in the reload test above, and an instance begins once: its board is set, as there.
+  const board = (snap: string): State => {
+    const f = parseFetch(answer(snap))
+    return { now: NOW, ...boardOf(f), pluginBugs: f?.pluginBugs ?? null, limit: null, fast: { state: 'unread' }, research: { state: 'none' } }
+  }
+  again.publish(board(ACTING))
+  // Push now: the first chord only arms the pane's own Push now button, and says so; that button's press then sends.
+  expect(await again.chord('ctrl+k n', 'command:conveyor-belt:units.pushNow'), 'the Push now chord').toEqual({})
+  await w.clock.settle()
+  expect(acts(w), 'acts after one Push now chord').toEqual([])
+  expect(w.toasts.at(-1)).toBe('Push now: press the same keys again within 5 s to push now, with no full suite run')
+  await again.drawPane()
+  await again.key('2')
+  await w.clock.settle()
+  const armed = buttonsIn(await again.drawPane()).find(b => b.label.startsWith('Press n again'))
+  expect(armed?.label, 'the pane\'s Push now button after one chord').toBe('Press n again: push now, with no full suite run')
+  armed?.onPress()
+  await w.clock.settle()
+  expect(acts(w), 'acts after a Push now chord, then the pane\'s button').toEqual([push])
+  // Two chords send it as well, and the toast is the button's done line.
+  w.runs.length = 0
+  for (let i = 0; i < 2; i++) {
+    await again.chord('ctrl+k n', 'command:conveyor-belt:units.pushNow')
+    await w.clock.settle()
+  }
+  expect(acts(w), 'acts after two Push now chords').toEqual([push])
+  expect(w.toasts.at(-1)).toBe('Push now started.')
+  // Pause after current takes one press, as its button does.
+  w.runs.length = 0
+  expect(await again.chord('ctrl+k p', 'command:conveyor-belt:units.pauseAfterCurrent'), 'the Pause after current chord').toEqual({})
+  await w.clock.settle()
+  expect(acts(w), 'acts after one Pause after current chord').toEqual([pause])
+  expect(w.toasts.at(-1)).toBe('Paused bookstore after current: the cards in progress finish.')
+  // Nothing landed and not pushed: the pane has no Push now button, and two chords send nothing and say why.
+  w.runs.length = 0
+  again.publish(board(snapshot({ health: { state: 'running', loop: true, machine: null, unpushed: [] }, control: { mode: 'run' } })))
+  for (let i = 0; i < 2; i++) await again.chord('ctrl+k n', 'command:conveyor-belt:units.pushNow')
+  await w.clock.settle()
+  expect(acts(w), 'acts after two Push now chords with nothing to push').toEqual([])
+  expect(w.toasts.at(-1)).toBe('units: Push now is not on the Actions tab for bookstore now; nothing was sent')
+  // Open: the pane opens, as /units pane on opens it.
+  const opened = w.opened.length
+  expect(await again.chord('ctrl+k u', 'command:conveyor-belt:units.open'), 'the open chord').toEqual({})
+  await w.clock.settle()
+  expect(w.opened.slice(opened), 'panes opened by the open chord').toEqual(['units'])
+})
+
+// Bug it catches: a session that starts with the pane off (/config pane off, /units never typed) polls nothing, so its
+// board is empty; a named Push now or Pause after current that read only that empty board sent nothing, ever. The
+// reload with pane off holds no board: the chords must fetch one and then press as the pane's buttons do.
+test('with the pane off and no board read, named Push now and Pause after current fetch the board and press', async ($, on) => {
+  const w = await openActions($, on)
+  w.runs.length = 0
+  w.files.set('/r/plugin/.claude/dashboard/actions.json', { text: ACTIONS, at: 0 })
+  w.files.set('/r/plugin/hooks/units-fetch.sh', { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 })
+  const again = reloaded(w, { pane: 'off' })
+  expect(again.board(), 'the board before any chord').toBeUndefined()
+  for (let i = 0; i < 2; i++) {
+    await again.chord('ctrl+k n', 'command:conveyor-belt:units.pushNow')
+    await w.clock.settle()
+  }
+  expect(fetches(w).length, 'fetches the two Push now chords ran').toBeGreaterThan(0)
+  expect(acts(w), 'acts after two Push now chords with the pane off').toEqual([['bookstore', 'push-now']])
+  w.runs.length = 0
+  await again.chord('ctrl+k p', 'command:conveyor-belt:units.pauseAfterCurrent')
+  await w.clock.settle()
+  expect(acts(w), 'acts after one Pause after current chord with the pane off').toEqual([['bookstore', 'pause']])
 })
 
 // Bug it catches: a narrow pane that ran the tabs and a line's buttons off its right edge, or buttons that fit
 // together at 29 columns drawn on one line there.
-test('at 30 columns each tab is on a line of its own, and below 30 each button', async ($, on) => {
+test('at 30 columns no tab line is wider than the pane, and below 30 each button is on a line of its own', async ($, on) => {
   await openActions($, on)
   const ui = await mountPane($, { ...PANE, bodyColumns: 30 })
-  const rows = (await ui.findAll({ type: 'Box' })) as { props: Record<string, unknown>; children: unknown[] }[]
-  const tabs = rows.find(b => JSON.stringify(b.children).includes('tab-actions'))
-  expect(tabs?.props.flexDirection).toBe('column')
+  await ui.press({ key: 'tab-more' })
+  const tabs = (await tabsAndBody(ui)).tabs
+  expect(tabs.filter(l => cols(l) > 30), `the tab lines wider than 30 columns: ${JSON.stringify(tabs)}`).toEqual([])
   await ui.press({ key: 'tab-actions' })
   await ui.unmount()
   const lines = await paneLines($, 29)
@@ -2505,18 +2750,22 @@ test('at 30 columns each tab is on a line of its own, and below 30 each button',
   expect(lines.slice(at, at + 4), 'the NEEDS YOU line of #3850 at 29 columns').toEqual(['#3850 blocked: review 3 was …', '  [ Retry ]', '  [ Hold ]', '  [ Close ]'])
 })
 
-// Bugs it catches: the width check counted the tab shown as a button, so the tabs stacked at the width where their
-// line fits (58 columns with the On the belt tab, #2877); and at the 24-column dock the Actions button (24 columns)
-// and its key took 26.
-test('the three tabs share a line at 58 columns and stack at 57, and at 24 a tab\'s key goes under it when it does not fit beside it', async ($, on) => {
+// Bugs it catches: the width check counted the tab shown as a button, so the tabs folded at the width where their
+// line fits (#2877); and at a dock too narrow for a tab and its key side by side, the key ran past the edge.
+test('the five tabs share a line on the Actions tab at their own width, and at 16 columns a tab\'s key goes under it', async ($, on) => {
   await openActions($, on)
-  const tabLines = async (w: number) => (await paneLines($, w)).filter(l => /Actions ·|Board |On the belt/.test(l) || l === '2')
-  expect(await tabLines(58), 'the tab lines on the Board tab at 58 columns').toEqual([' Board  1 [ Actions · 2 need you ] 2 [ On the belt · 1 ] 3'])
-  expect(await tabLines(57), 'the tab lines on the Board tab at 57 columns').toEqual([' Board  1', '[ Actions · 2 need you ] 2', '[ On the belt · 1 ] 3'])
-  expect(await tabLines(24), 'the tab lines on the Board tab at 24 columns').toEqual([' Board  1', '[ Actions · 2 need you ]', '2', '[ On the belt · 1 ] 3'])
   await key($, '2')
-  expect(await tabLines(58), 'the tab lines on the Actions tab at 58 columns').toEqual(['[ Board ] 1  Actions · 2 need you  2 [ On the belt · 1 ] 3'])
-  expect(await tabLines(24), 'the tab lines on the Actions tab at 24 columns').toEqual(['[ Board ] 1', ' Actions · 2 need you  2', '[ On the belt · 1 ] 3'])
+  const all = '[ Board ] 1  Actions  2 [ On the belt · 1 ] 3 [ Needs you · 2 ] 4 [ Landed · 0 ] 5'
+  const at = async (w: number) => {
+    const ui = await mountPane($, { ...PANE, bodyColumns: w })
+    await ui.press({ key: 'tab-more' }).catch(() => undefined)
+    const { tabs } = await tabsAndBody(ui)
+    await ui.unmount()
+    return tabs
+  }
+  expect(await at(cols(all)), `the tab row on the Actions tab at ${cols(all)} columns`).toEqual([all])
+  expect(await at(16), 'the tab row on the Actions tab at 16 columns, its other tabs shown')
+    .toEqual([' Actions  2', '[ +4 more ]', '[ Board ] 1', '[ On the belt · 1 ]', '3', '[ Needs you · 2 ]', '4', '[ Landed · 0 ] 5'])
 })
 
 // Bug it catches (review follow-up of #2877): at the 24-column dock a button and its key that did not fit after the
@@ -2678,7 +2927,7 @@ test('with two projects, the keys press the own project\'s buttons only; another
   await w.clock.settle()
   await key($, '2')
   const shown = await buttons($)
-  expect(shown.filter(b => b.key !== 'tab-board' && b.key !== 'tab-belt').map(b => [b.key, b.props.label, b.props.hotkey ?? null]), 'the CONTROLS buttons of bakery (own, paused) and gadgetlab (running)').toEqual([
+  expect(shown.filter(b => b.key !== 'tab-more').map(b => [b.key, b.props.label, b.props.hotkey ?? null]), 'the CONTROLS buttons of bakery (own, paused) and gadgetlab (running)').toEqual([
     ['resume:bakery', 'Resume', 'p'], ['stop:bakery', 'Stop now: requeue 1', 's'],
     ['pause:gadgetlab', 'Pause after current', null], ['stop:gadgetlab', 'Stop now: requeue 1', null], ['full-test', 'Run full test suite', 't']])
   expect(await drawWide($)).toContain('every project its state is not read')
@@ -2737,7 +2986,7 @@ test('an actions.json line of another shape is refused with its line number, and
     await key($, '2')
     const text = await drawWide($)
     expect(text, `the Actions tab for actions.json:\n${bad}`).toContain(`units: .claude/dashboard/actions.json line ${n} `)
-    expect((await buttons($)).map(b => b.key), `the buttons for actions.json:\n${bad}`).toEqual(['tab-board', 'tab-belt'])
+    expect((await buttons($)).map(b => b.key), `the buttons for actions.json:\n${bad}`).toEqual(['tab-more'])
     await key($, '1')
   }
 })
@@ -2759,7 +3008,7 @@ test('the Actions tab offers what the Board does: the control mode, Stop now\'s 
   await start($, 'main')
   await key($, '2')
   expect((await buttons($)).map(b => b.props.label), 'the Actions tab\'s buttons for the snapshot\n' + SPARED).toEqual([
-    'Board', 'On the belt · 2', 'Pause after current', 'Stop now: requeue 1', 'Pause all projects', 'Push now'])
+    '+4 more', 'Pause after current', 'Stop now: requeue 1', 'Pause all projects', 'Push now'])
   const text = await drawWide($)
   expect(text, 'the failed push\'s line').toContain('#3871 push failed: push: the pre-push hook failed')
   expect(text).toContain('Conveyor pushes again by itself')
@@ -2908,9 +3157,10 @@ const LINK_PATHS = [{ label: 'test', path: 'conveyor/tests/deps.test.sh', line: 
 const LINK_COPY = `${HOME}/.cache/conveyor/units/c4-3850/c4-3850.test`
 // The world of a blocked card with those paths. copy: what the fetch's file mode answers (stubbed: the copy over ssh is
 // units-fetch-file.test.sh's), the copy's path, or its exit and reason; the opener (xdg-open on Linux) always opens.
+// env: the session's environment variables (world's env).
 const LINK_SNAP = snapshot({ needsYou: { waiting: [], blocked: [{ ...BLOCKED, paths: LINK_PATHS }] } })
-const linkWorld = (on: On, copy: { out: string } | { rc: number; err: string }, files: Record<string, string> = {}) => {
-  const w = world(on, 'main', answer(LINK_SNAP), files)
+const linkWorld = (on: On, copy: { out: string } | { rc: number; err: string }, files: Record<string, string> = {}, env: Record<string, string> = {}) => {
+  const w = world(on, 'main', answer(LINK_SNAP), files, true, env)
   on('session.info', () => ({ value: { transcriptPath: `${HOME}/t.jsonl`, platform: 'linux' } }))
   const base = w.run
   const out = (exitCode: number, stdout: string, stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
@@ -2991,4 +3241,41 @@ test('a press on a link of a live feed card asks the fetch for the file where th
   const got = await aroundLinks($)
   expect([got.found, got.above.includes('units: could not'), got.under.slice(0, want.length)], 'the links row, the line above or on it, and the rows right under it')
     .toEqual([true, false, want])
+})
+
+// Follow-up of #2880's review (F2). Bug it catches: the pane saved the window's offset, which counts screen rows, and
+// asked for the Box of that index. At 24 columns the blocked card's paths, one Markdown run, wrap over 3 screen rows
+// (`test conveyor/tests/deps`, `.test.sh:212 · log`, `c4-3850.test`), so with the window's top on the second Box
+// under them (screen row at + 4, at being the paths' Box) Board reopened at p<at + 4>, 2 Boxes too far down.
+// The 24-column way back to Board (boardAgain) in the blocked card's world with env, the window's top `below` screen
+// rows under the top of the paths' Box (at): the paths' Box, the Board rows, its Markdown text and the move asked for
+// on the switch back to Board.
+const reopenUnderPaths = async ($: any, on: On, env: Record<string, string>, below: number) => {
+  const log = logLines(on)
+  const w = linkWorld(on, { out: LINK_COPY }, {}, env)
+  await start($, 'main')
+  await w.clock.settle()
+  let at = -1
+  let md = ''
+  const { board, logs } = await boardAgain($, log, { ...PANE, bodyColumns: 24 }, rows => {
+    at = rows.findIndex(b => kids(b).some(c => c.type === 'Markdown' && c.props?.key === 'paths:c4-3850'))
+    md = String(kids(rows[at]!).find(c => c.type === 'Markdown')?.props?.text ?? '')
+    return at + below
+  })
+  expect([at >= 0, board.length > at + below], `the paths' Box, and Board rows under it to scroll to: ${at} of ${board.length}`).toEqual([true, true])
+  return { at, md, move: logs[1]?.replace(/\): .*/, ')') }
+}
+test('at 24 columns Board reopens at the Box at the window\'s top under a blocked card\'s wrapped paths', async ($, on) => {
+  const { at, move } = await reopenUnderPaths($, on, {}, 4)
+  expect(move, 'the move asked for on the switch back to Board').toBe(`units: the board tab did not move to its place ({"to":{"key":"p${at + 2}"},"block":"start"})`)
+})
+// The same with hyperlinks off (the owner's choice for F2: FORCE_HYPERLINK=0 counts each link's URL). Bug it catches:
+// the rows were counted from the labels alone (3), but Claude Code draws each link as its label, a space and its URL,
+// and the paths take 5 screen rows: `test conveyor/tests/deps`, `.test.sh:212 file:convey`,
+// `or/tests/deps.test.sh ·`, `log c4-3850.test`, `file:c4-3850.test`. With the window's top on the second Box under
+// them (screen row at + 6) Board reopened at p<at + 4>, 2 Boxes too far down.
+test('at 24 columns with hyperlinks off Board reopens at the Box at the window\'s top under the paths and their URLs', async ($, on) => {
+  const { at, md, move } = await reopenUnderPaths($, on, { FORCE_HYPERLINK: '0' }, 6)
+  expect(md, 'the paths\' Markdown, whose URLs the rows count').toBe('test [conveyor/tests/deps.test.sh:212](file:conveyor/tests/deps.test.sh) · log [c4-3850.test](file:c4-3850.test)')
+  expect(move, 'the move asked for on the switch back to Board').toBe(`units: the board tab did not move to its place ({"to":{"key":"p${at + 2}"},"block":"start"})`)
 })

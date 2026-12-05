@@ -183,7 +183,8 @@ inconflicts() { claimpy inconflicts "$@"; } # <worktree> <tree> <files that conf
 # around each go to it, numbered by pylib/fastfit.py, and it answers with the merged text of each. That text is written in
 # their place. It fits when no conflict marker is left, the lines changed are only inside the conflicts (inconflicts())
 # and a change is left. Else, or when the call fails, the worktree is put back on <onto> and the session fits the card,
-# as before. The merged files' parse check and the card's tests run before it lands; it is not reviewed again.
+# as before. The merged files' parse check and the card's tests run before it lands; it is not reviewed again unless
+# fithigh() finds the merge high-consequence (below).
 FASTFIT_ASK='Two changes to the same lines of code clash in a three-way merge. In each conflict below, the lines from `<<<<<<< ours` to `|||||||` are main as it is now (another change already landed), the lines from `|||||||` to `=======` are the base both changes started from, and the lines from `=======` to `>>>>>>> theirs` are the card'"'"'s change. Write, for each conflict, the lines that keep both changes: what main added or changed and what the card added or changed. Keep the code style. Do not read or change any file. Answer with one JSON object and nothing else: each key a conflict'"'"'s number as a string, each value the text that replaces that whole conflict, its markers included, with no markers in it. Give every conflict a value.'
 # The git and text work is in pylib/claim/settle.py, which calls pylib/fastfit.py in its own process: fastprep makes the
 # merge again, its conflicts marked diff3 style, keeps the files in a folder of their own before the worktree goes back
@@ -203,6 +204,37 @@ fastfit() { # <worktree> <files that conflict, one a line> <onto: main's commit>
   rm -rf "$d"
   [ $rc = 0 ] || git -C "$1" reset -q --hard "$3" 2>/dev/null
   return $rc
+}
+# A fast resolver merge that lands only after one focused review of its merged conflicts (settle(), issue 2908): a file
+# it merged is one of the pack's pipelineFiles or under one (onpipeline(), lib/followups.sh), matches a glob of
+# review.trustPaths (lib/trust.sh) or of FITGUARDS (the guard hooks and their settings), or the judge's answer changed
+# more than FITLINES lines of the conflicts: the + and - lines, marker lines left out, of the diff from <the merge with
+# its markers> to the tree staged at <worktree> (pylib/fastfit.py changed). Prints the review's section (the reasons, then that diff) and returns 0
+# when the review is due, 1 when not. A pack or a diff it cannot read makes the review due, saying so.
+FITGUARDS='["/.claude/hooks/", "/hooks/", "/conveyor/card-settings.json", "/conveyor/guard-*.sh", "/conveyor/opencode/screen.mjs"]'
+FITLINES=10
+fithigh() { # <worktree> <files that conflict, one a line> <the merge with its markers, a tree>
+  local pipe tp f x d n='' why=()
+  if packget pipelineFiles pipe review.trustPaths tp; then
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      x=$(onpipeline "$f" <<<"$pipe") || { why+=("the pack's pipelineFiles could not be read"); break; }
+      [ -z "$x" ] || why+=("$f is one of the pack's pipelineFiles")
+    done <<<"$2"
+    x=$(jq -Rrs --argjson t "$tp" --argjson g "$FITGUARDS" "$GLOBRX"'split("\n") | map(select(. != "")) as $f
+      | ($f[] | select($t != [] and test($t | globsrx)) | "\(.) matches the pack'"'"'s review.trustPaths"),
+        ($f[] | select(test($g | globsrx)) | "\(.) is a guard hook or its settings")' <<<"$2") \
+      || x="the pack's review.trustPaths could not be read"
+    [ -z "$x" ] || mapfile -t -O "${#why[@]}" why <<<"$x"
+  else why+=("the pack's pipelineFiles and review.trustPaths could not be read"); fi
+  d=$(git -C "$1" write-tree 2>/dev/null) && d=$(git -C "$1" diff --no-color --no-ext-diff --no-textconv --text --no-renames -U0 "$3" "$d" 2>/dev/null) \
+    && n=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.fastfit changed <<<"$d") && [[ $n =~ ^[0-9]+$ ]] \
+    || { d=''; why+=("its changed conflict lines could not be counted"); }
+  [ -z "$n" ] || [ "$n" -le "$FITLINES" ] || why+=("the judge's answer changed $n lines of the conflicts, more than $FITLINES")
+  [ ${#why[@]} -gt 0 ] || return 1
+  printf '## The fast resolver'"'"'s merge\nMain moved after this change was made, and its merge onto main left conflicts. One judge call wrote the text that replaced them, with no session and no review. Review that merge first: it must keep both main'"'"'s change and the card'"'"'s, and lose or add nothing else. It gets this review because:\n'
+  printf -- '- %s\n' "${why[@]}"
+  [ -z "$d" ] || printf '\nThe merge, from the conflicts with their markers to the text that replaced them:\n```diff\n%s\n```\n' "$d"
 }
 # One fit of a card's change onto a main that moved (settle(), rebatch()) goes on the card's records: step fit, result
 # ok or failed, fitKind clean, threeway, union, judge or session, and sec, the seconds since the fit began. With no
@@ -496,6 +528,13 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
           readyput "$3" '. + {stackred: true}' || rm -f "$3.ready"
           trc=''; began "$1" "$2" "$5"; continue
         fi
+        # Its run linked no test, and its change of code still owes its one trip back for one (zeroowed(),
+        # lib/zerotests.sh): not marked tested, but alone, so no batch lands it and it runs nothing more while it waits;
+        # its own Test step at its turn sends it back (cardtest()).
+        if [ "$trc" = 0 ] && zeroowed "$3"; then
+          readyput "$3" '. + {alone: true}' || rm -f "$3.ready"
+          echo "conveyor: card $1: $ZEROTEST: it is kept out of a batch, and goes back at its turn"; trc=''; began "$1" "$2" "$5"; continue
+        fi
         # Its tests passed: the rule Mutation checks at Test step checks its changed test files here too (mutstep(),
         # lib/mutate.sh), as a batch lands it with no Test step of its own. A file under the minimum fails its run (4,
         # tmut: cardlanding() keeps the check's fields for cardfailed()); a check that could not run blocks it. Its wait
@@ -563,8 +602,8 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
       7) block "$1" "$2" "$3" "$5: the engine could not remove the three-way merge of the card onto main:${t:0:300}"; return 1 ;;
       *) block "$1" "$2" "$3" "$5: the engine could not move the change of the card onto main:${t:0:300}"; return 1 ;;
     esac
-    # The fast resolver (fastfit()): one judge call merges the conflicts, with no fitting session and no second review
-    # (the owner's pick, 2026-11-18): as after a union merge, its tests are not taken as passed (fastapply takes the pass
+    # The fast resolver (fastfit()): one judge call merges the conflicts, with no fitting session and, unless fithigh()
+    # finds the merge high-consequence, no second review (the owner's pick, 2026-11-18): as after a union merge, its tests are not taken as passed (fastapply takes the pass
     # off <worktree>.ready: testedhere()), so the merged files' parse check and its tests run on them before it lands.
     # A fast resolver that did not run (2: the judge off, or no conflict marker to ask about) writes no fit line; one
     # that ran and did not fit writes failed.
@@ -572,6 +611,16 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     if [ $ff = 0 ]; then
       fitrec "$1" "$2" ok judge "$fs"
       echo "conveyor: card $1: the fast resolver merged its conflicts with main in $(printf '%s' "$cf" | grep -c .) file(s), with no fitting session; its tests run again on the merged files"
+      # Issue 2908: a merge of a high-consequence file, or of more than FITLINES conflict lines (fithigh()), gives way
+      # to one review of the merged conflicts before it lands (2), that review's section in <worktree>.fitseen
+      # (cardreview(), lib/card.sh). It goes before the lint stop below: that review's pass meets cardready()'s lint
+      # gate before it lands, so a yes to the policy diff never lands a merge that review has not read (bug: a stop
+      # here first kept no section, and the yes landed the kept patch on the review from before the merge).
+      if t=$(fithigh "$3" "$cf" "$mt"); then
+        printf '%s\n' "$t" > "$3.fitseen" || { block "$1" "$2" "$3" "$5: the engine could not write the section of the review of the fast resolver's merge, so nothing landed"; return 1; }
+        echo "conveyor: card $1: the fast resolver's merge goes to one review of its merged conflicts before it lands: $(sed -n '/^$/q; s/^- //p' "$3.fitseen" | paste -sd ';')"
+        parsecheck=1; rm -f "$3.base"; return 2
+      fi
       # The owner's yes to a lint policy change covers one policy diff (lintyes()), and no landing gate runs after this
       # merge: a policy diff (lintpolicy()) that is not the one the gate let through (card()'s ph, cardready()) stops
       # for the yes again, as there, keeping its hash. Its places are widened at least as far as in ph (lintpolicy()) to
@@ -804,7 +853,7 @@ fives() { # <card> <issue> <worktree> <commit message> <extra json> [skip]
   local m
   for m in "${mates[@]}"; do
     if [ "$m" = "$1" ]; then [ -n "${6:-}" ] || printf '%s\0' "$1" "$2" "$3" "$4" "$5"
-    else printf '%s\0' "$m" "$(jq -r .issue "$CARDS/$m.ready")" "$CARDS/$m" "$(jq -r .msg "$CARDS/$m.ready")" "$(jq -c .extra "$CARDS/$m.ready")"; fi
+    else printf '%s\0' "$m" "$(jq -r .issue "$CARDS/$m.ready")" "$CARDS/$m" "$(jq -r .msg "$CARDS/$m.ready")" "$(zeroextra "$CARDS/$m" "$(jq -c .extra "$CARDS/$m.ready")")"; fi
   done
 }
 # What a batch run need not run again (the owner, 2026-11-13: a test that passed is not run again; issue #346). Each
@@ -953,7 +1002,7 @@ batch() { # <card> <worktree> <the batch's cards, in order, the card among them>
   # in its batch.
   rm -f "$wt.batchtestlist"
   if [ -n "$apart" ] && [ -e "$wt.test" ]; then
-    keeprun "$wt" "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult" || return 1
+    keeprun "$wt" "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult" "$wt.batchzerocase" || return 1
     [ ! -e "$wt.testlist" ] || cp -f "$wt.testlist" "$wt.batchtestlist" || return 1
     bw=${TEST_WAIT:-} br=${TEST_RUN:-} bf=${TEST_FREE:-} bz=${TEST_REFUSED:-}
   fi
@@ -967,7 +1016,7 @@ batch() { # <card> <worktree> <the batch's cards, in order, the card among them>
     if [ -n "$lost" ]; then
       unbatch "${good[@]}" "${s[@]}" $(for t in "${todo[@]}"; do echo "${t#* * }"; done)
       git -C "$wt" reset -q --hard && git -C "$wt" apply --index "$wt.bpatch" || { norun "$wt" "the card's change could not be put back in its worktree after its batch's tests"; return 1; }
-      rm -rf "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult" "$wt.batchtestlist"; echo "conveyor: card $c: its change no longer applied in its batch, so it is tested alone"; tests "$wt"; return
+      rm -rf "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult" "$wt.batchzerocase" "$wt.batchtestlist"; echo "conveyor: card $c: its change no longer applied in its batch, so it is tested alone"; tests "$wt"; return
     fi
     [ ${#in[@]} != 0 ] || continue
     bt=''; TEST_REFUSED=''; lr=''
@@ -994,7 +1043,7 @@ batch() { # <card> <worktree> <the batch's cards, in order, the card among them>
         # this run's end and output (cardtest() reads TEST_OWNSKIP).
         if [ -n "$TEST_OWNSKIP" ]; then
           unbatch "${good[@]}" "${in[@]}"; for t in "${todo[@]}"; do read -ra k <<<"${t#* * }"; unbatch "${k[@]}"; done; mates=(); apart=''; TEST_BATCH=''
-          rm -rf "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult" "$wt.batchtestlist"
+          rm -rf "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult" "$wt.batchzerocase" "$wt.batchtestlist"
           git -C "$wt" reset -q --hard && git -C "$wt" apply --index "$wt.bpatch" && { rm -f "$wt.lent"; return "$rc"; }
           TEST_OWNSKIP=''; norun "$wt" "the card's change could not be put back in its worktree after its batch's tests"; return 1
         fi
@@ -1008,15 +1057,15 @@ batch() { # <card> <worktree> <the batch's cards, in order, the card among them>
     for m in "${in[@]}"; do
       # The card's run's times go with its output (testrec()): a later part's run sets them again.
       if [ -n "$lr" ]; then lintleave "$c" "$wt" "$m"
-      elif [ "$m" = "$c" ]; then lrc=$rc; keeprun "$wt" "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult"; bw=$TEST_WAIT br=$TEST_RUN bf=$TEST_FREE bz=$TEST_REFUSED bb=$bt
+      elif [ "$m" = "$c" ]; then lrc=$rc; keeprun "$wt" "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult" "$wt.batchzerocase"; bw=$TEST_WAIT br=$TEST_RUN bf=$TEST_FREE bz=$TEST_REFUSED bb=$bt
       elif [ $rc != 0 ]; then
-        keeprun "$wt" "$CARDS/$m.test" "$CARDS/$m.testlog" "$CARDS/$m.first" "$CARDS/$m.uncovered" "$CARDS/$m.noresult" && jq -c --argjson r "$rc" --argjson s "$t" --argjson w "${tw:-0}" --arg a "${ta:-}" --argjson e "${te:-null}" '. + {fail: $r, sec: $s, wait: $w, waitAt: $a, end: $e}' "$CARDS/$m.batch" > "$CARDS/$m.batch.new" && mv -f "$CARDS/$m.batch.new" "$CARDS/$m.batch"
+        keeprun "$wt" "$CARDS/$m.test" "$CARDS/$m.testlog" "$CARDS/$m.first" "$CARDS/$m.uncovered" "$CARDS/$m.noresult" "$CARDS/$m.zerocase" && jq -c --argjson r "$rc" --argjson s "$t" --argjson w "${tw:-0}" --arg a "${ta:-}" --argjson e "${te:-null}" '. + {fail: $r, sec: $s, wait: $w, waitAt: $a, end: $e}' "$CARDS/$m.batch" > "$CARDS/$m.batch.new" && mv -f "$CARDS/$m.batch.new" "$CARDS/$m.batch"
       fi
     done
   done
   git -C "$wt" reset -q --hard && git -C "$wt" apply --index "$wt.bpatch" || { unbatch "${good[@]}"; norun "$wt" "the card's change could not be put back in its worktree after its batch's tests"; return 1; }
   [ ! -e "$wt.batchtest" ] || { rm -f "$wt.uncovered"; [ ! -e "$wt.batchuncovered" ] || mv -f "$wt.batchuncovered" "$wt.uncovered"; }
-  [ ! -e "$wt.batchtest" ] || { rm -f "$wt.noresult"; [ ! -e "$wt.batchnoresult" ] || mv -f "$wt.batchnoresult" "$wt.noresult"; } # the card's own run says why it gave no result (voidrun())
+  [ ! -e "$wt.batchtest" ] || { rm -f "$wt.noresult" "$wt.zerocase"; [ ! -e "$wt.batchnoresult" ] || mv -f "$wt.batchnoresult" "$wt.noresult"; [ ! -e "$wt.batchzerocase" ] || mv -f "$wt.batchzerocase" "$wt.zerocase"; } # the card's own run says why it gave no result (voidrun()), or which changed test files ran no case (nocasewhy())
   rm -f "$wt.first"; [ ! -e "$wt.batchtest" ] || { rm -rf "$wt.testlog"; mv -f "$wt.batchtest" "$wt.test"; [ ! -d "$wt.batchtestlog" ] || mv -f "$wt.batchtestlog" "$wt.testlog"; [ ! -e "$wt.batchfirst" ] || mv -f "$wt.batchfirst" "$wt.first"; TEST_WAIT=$bw TEST_RUN=$br TEST_FREE=$bf TEST_REFUSED=$bz TEST_BATCH=$bb; }
   [ ! -e "$wt.batchtestlist" ] || mv -f "$wt.batchtestlist" "$wt.testlist"
   [ ${#good[@]} -lt 2 ] && [ "${good[0]:-$c}" = "$c" ] || mates=("${good[@]}")
@@ -1363,7 +1412,9 @@ landone() { # <the arguments of land()>
     # A card the batch took ends the lap of its wait it sleeps in (waitlap()): that lap goes on its landed line.
     [ ! -e "${wts[i]}.batch" ] || waitlap "${a[i * 5]}" "${wts[i]}"
     l=$(line "${a[i * 5]}" "${a[i * 5 + 1]}" landed ok "${ls[i]}") && append "$l" || { echo "landed as ${shas[i]} but the record line failed"; return 1; }
-    attemptsgone "$(attemptkey "${a[i * 5 + 1]}" "${a[i * 5]}")" # its issue's attempts record ends with the landing (lib/attempts.sh)
+    # Its issue's attempts record ends with the landing (landgone(), lib/attempts.sh); for a card whose landed line has
+    # filing, after landfile() (lib/cardland.sh) filed its follow-ups. A batch's cards have none: such a card lands alone.
+    jq -e '.filing == true' <<<"${ls[i]}" > /dev/null 2>&1 || landgone "${a[i * 5 + 1]}" "${a[i * 5]}"
     [ ! -e "${wts[i]}.batch" ] || { jq -c --arg s "${shas[i]}" '. + {landed: $s}' "${wts[i]}.batch" > "${wts[i]}.batch.new" && mv -f "${wts[i]}.batch.new" "${wts[i]}.batch"; }
   done
 }

@@ -157,6 +157,21 @@ t_teststeponlypack() {
   ! grep -qF 'timeout 240' <<<"$r" || fail "with this pack and the rule on, the rules still hold a timeout 240 line: $(grep -F 'timeout 240' <<<"$r")"
 }
 
+# Bug it catches (#2901): with the rule Only the Test step runs tests on, the brief's header (header(), lib/prompts.sh)
+# still said "Run only the tests your change touches", against the card rules' "Do not run tests" (TESTSTEP). The rule
+# off keeps that sentence; on, with or without Skip the Test step, the header loses only it and keeps the wait rule.
+t_teststeponlybrief() {
+  local run='Run only the tests your change touches, once, ' off on both
+  setup '[]'
+  off=$(engine_once '( CARDCTL='"'"'{"rules": {"teststeponly": false}}'"'"'; header off )') || fail "header with teststeponly off failed: $off"
+  on=$(engine_once '( CARDCTL='"'"'{"rules": {"teststeponly": true}}'"'"'; header off )') || fail "header with teststeponly on failed: $on"
+  both=$(engine_once '( CARDCTL='"'"'{"rules": {"teststeponly": true, "testskip": true}}'"'"'; header off )') || fail "header with both rules on failed: $both"
+  grep -qF "$run" <<<"$off" || fail "with teststeponly off, the header lost its sentence to run the touched tests: $off"
+  ! grep -qF -e "$run" -e 'changed tests' <<<"$on$both" || fail "with teststeponly on, the header still tells the session to run tests: $on / $both"
+  [ "$on" = "$both" ] && [[ $on == *$'\nNever wait on one command for more than 4 minutes.'* ]] \
+    || fail "with teststeponly on, the header lost its wait rule or still differs with Skip the Test step on: $on / $both"
+}
+
 # This repository's own areas map and its six area rule files (#2658, #2670), in a fixture project. Bug it catches: two
 # globs of the map name the same rule file, and an issue that names a path of each got that file twice; or an issue
 # that names no mapped path (docs/board.md) got an area rule file; or a rule file grew past 150 words.
@@ -262,8 +277,10 @@ t_arearulesonce() {
 }
 
 # The self-check block and the two review rules (odd data and timing, gate readers) every build and fix prompt holds,
-# and this project's docs rule, word for word as the issue gives them (#1900).
-SELFCHECK='- Before you end, read your staged change once as the reviewer will, and check these six. Fix what you find; that is part of the issue.
+# and this project's docs rule, word for word as the issue gives them (#1900). Bug (#2901): the self-check said to read
+# the "staged change", but a build leaves its edits unstaged and new files untracked, so that read showed none of them;
+# `-uall` lists each new file, as plain `git status --short` shows a new folder only as its name.
+SELFCHECK='- Before you end, read `git diff HEAD` and new files (`git status -suall`) as the reviewer will. Check these six; fix what you find.
   1. Odd data: each input the change reads, cuts or converts is tested empty, missing, stale and with two or more items.
   2. Each changed behaviour has a test that fails without the fix, and each new test says which bug it catches. A test that only finds text in a source file does not test behaviour, unless no behaviour can be run, such as a stylesheet rule in a test with no layout; such a test says why in a one-line comment. A test that only repeats a constant or a default value tests nothing.
   3. Every caller and every sibling of each shared function you changed is still right and covered.

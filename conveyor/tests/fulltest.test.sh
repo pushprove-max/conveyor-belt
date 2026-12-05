@@ -325,7 +325,7 @@ t_pushnow() {
   # Nothing is unpushed now: refused with the reason, and nothing is pushed or recorded on the card (the refusal as the
   # last push: serve.test.sh t_pushnowrefused).
   out=$(loop push-now 2>&1); [ $? = 2 ] && grep -q 'no landed commit' <<<"$out" || fail "push-now with nothing unpushed was not refused: $out"
-  [ "$(ftpushes)" = 2 ] && [ "$(wc -l < "$STUB/hookruns")" = 2 ] || fail "push-now with nothing unpushed changed something: $(cat "$STUB/hookruns")"
+  [ "$(ftpushes)" = 2 ] && [ $(($(wc -l < "$STUB/hookruns"))) = 2 ] || fail "push-now with nothing unpushed changed something: $(cat "$STUB/hookruns")"
 }
 
 # Bugs this guards (issue 1078): while the pre-push hook ran (a whole suite, minutes), the snapshot said only that the

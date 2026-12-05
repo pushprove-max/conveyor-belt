@@ -286,12 +286,12 @@ t_privfix() {
 # Bug: afterreview() does not join privown() to the fix round: a last-review privacy hit on a line the card added is
 # filed as a follow-up (landing the hit on main) or blocks the card as a last P0, or its fix round is not given, or
 # that round is not told the hit. The third review (the last) of a card whose change adds the line. Bug (#2814): the
-# stop ran in a private repository too, whose main is not published: there the hit lands as a last P0, with no fix round.
+# stop ran in a private repository too, whose main is not published: there the hit lands as a last P0 (its one P0 or P1 fix round spent), with no privacy fix round.
 t_privfixrun() {
   setup "[$(issue 7 2026-01-01)]"; fx_wt "printf 'two\ncd %s/bench\n' '$HX' >> a.txt" b.txt base
   printf '%s\n' "[P0] a.txt:3 flags $HX/bench" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
   [ ! -e "$STUB/visibility" ] || fail "the case's repository is not the gh stub's default, private"
-  afterrun "$(issue 7 2026-01-01)" 'pass=3'
+  afterrun "$(issue 7 2026-01-01)" 'pass=3 p1fix=1' # its one P0 or P1 fix round given, so the P0 lands
   [ "$(jq -c '[.after, .priv, .last0]' <<<"$AFTER")" = "$(jq -cn --arg p "[P0] a.txt:3 flags $HX/bench" '["last", "", $p]')" ] \
     || fail "in a private repository, the privacy finding on the card's own line on its last review did not land as a last P0: $AFTER"
   echo PUBLIC > "$STUB/visibility"; rm -f "$ST/privacy-visibility.json" # the private read above is kept for an hour
@@ -391,19 +391,26 @@ t_p1lastnew() {
   [ "$(jq -c '[.after, .stop, .last]' <<<"$AFTER")" = '["last","max-reviews","1"]' ] || fail "a last review with only a P2 after the P1 fix round did not land: $AFTER"
 }
 
-# Issue 1670: a third review (the last) that says NO-GO with a P0 lands the card: cardfix() writes no blocked line and
-# goes on to land (go ''), with no P1 fix round first, and the card files each finding as a follow-up, the P0 too
-# (followups(), as card() calls it). A finding the judge declined (its DECLINED line) is not filed. Bugs: the card
-# blocked for the owner on the P0 ("review 3 is the last review and still holds a P0 finding") and filed nothing; a
-# declined finding was filed.
+# Issue 2902: a third review (the last) that says NO-GO with a P0 first gets the one fix round a P1 gets (cardfix()
+# goes on to the fix, go next, and spends the card's one such round, p1fix). Bug: the card landed at once with the P0
+# filed, so a known P0 went to main unfixed.
+# Issue 1670: the review after that round (p1fix given) that still holds a P0 lands the card: cardfix() writes no
+# blocked line and goes on to land (go ''), and the card files each finding as a follow-up, the P0 too (followups(), as
+# card() calls it). A finding the judge declined (its DECLINED line) is not filed. Bugs: the card blocked for the owner
+# on the P0 ("review 3 is the last review and still holds a P0 finding") and filed nothing; a declined finding was filed.
 t_lastp0() {
   setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo fix1 >> a.txt' b.txt base
   printf '%s\n' '[P0] a.txt:3 drops the payment' '[P2] c.txt:3 a nit' 'DECLINED: [P1] b.txt:1 a matter of taste (judge: no defect)' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
-  afterrun "$(issue 7 2026-01-01)" 'pass=3' 'c=c7 n=7 rline=""; cardfix; echo "[$go]" > "$T/$CASE/go"
+  afterrun "$(issue 7 2026-01-01)" 'pass=3' 'c=c7 n=7 rline="" fixed=0 sprompt="" br="" t=0; checked() { :; }; session() { :; }; cardfix; echo "[$go] $p1fix" > "$T/$CASE/go"'
+  [ "$AFTER" = '{"res":"NO-GO","after":"fix","last":"","stop":"","hard":"","last0":"","isfu":"","priv":"","why":""}' ] && [ "$(cat "$T/$CASE/go" 2>&1)" = '[next] 1' ] \
+    && grep -qF 'its last review holds a P0 or P1 finding, so it goes to one fix round and a review of that fix: [P0] a.txt:3 drops the payment' "$T/$CASE/run.out" \
+    || fail "a last NO-GO with a P0 (review 3: [P0] a.txt:3 drops the payment) did not go to its one fix round: $AFTER go $(cat "$T/$CASE/go" "$T/$CASE/run.out" 2>&1)"
+  rm -rf "$FXWT.rounds" # the review after the round finds the P0 again as a new one, not a repeat (stop max-reviews)
+  afterrun "$(issue 7 2026-01-01)" 'pass=4 p1fix=1' 'c=c7 n=7 rline=""; cardfix; echo "[$go]" > "$T/$CASE/go"
     [ "$after" != last ] || [ -n "$isfu" ] || followups c7 "$issue" "$wt.review" > "$T/$CASE/ups"'
   [ "$AFTER" = '{"res":"NO-GO","after":"last","last":"1","stop":"max-reviews","hard":"","last0":"[P0] a.txt:3 drops the payment","isfu":"","priv":"","why":""}' ] \
     && [ "$(cat "$T/$CASE/go" 2>&1)" = '[]' ] && [ -z "$(st 'select(.step == "blocked")' 2>/dev/null)" ] \
-    || fail "a last NO-GO with a P0 (review 3: [P0] a.txt:3 drops the payment) did not go on to land: $AFTER go $(cat "$T/$CASE/go" 2>&1) $(st 'select(.step == "blocked")' 2>&1)"
+    || fail "a last NO-GO with a P0 after its one fix round (review 4: [P0] a.txt:3 drops the payment) did not go on to land: $AFTER go $(cat "$T/$CASE/go" 2>&1) $(st 'select(.step == "blocked")' 2>&1)"
   [ "$(cat "$T/$CASE/ups" 2>&1)" = '[100101]' ] && [ "$(jq -r '.body | split("\n")[] | select(startswith("Finding: "))' "$STUB/filed" | tr '\n' '|')" = 'Finding: [P0] a.txt:3 drops the payment|Finding: [P2] c.txt:3 a nit|' ] \
     || fail "the last review's P0 and P2 were not filed as follow-ups, or its declined [P1] b.txt:1 was: $(cat "$T/$CASE/ups" "$STUB/filed" 2>&1)"
 }

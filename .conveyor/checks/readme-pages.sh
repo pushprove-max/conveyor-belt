@@ -310,9 +310,10 @@ def internals(name, text, front):
     for i, line in enumerate(text.split("\n"), 1):
         for m in re.finditer(r"CONVEYOR_[A-Z_]+|[\w./*-]+\.test\.\w+|conveyor/lib/[\w./-]*", line):
             # CONVEYOR_LOAD_FACTOR is read by a user's own tests, to scale a time budget by the machine's load (#1084);
-            # the four CONVEYOR_RELEASE_ facts are read by a user's own release.after command (#1928).
+            # the four CONVEYOR_RELEASE_ facts are read by a user's own release.after command (#1928);
+            # CONVEYOR_PLAN_REQUIRED is the plan-before-edit guard's switch, which a user sees on a card's build session (#2910, #2911).
             if m.group(0) not in ("CONVEYOR_LOAD_FACTOR", "CONVEYOR_RELEASE_VERSION", "CONVEYOR_RELEASE_COMMIT",
-                                  "CONVEYOR_RELEASE_SUITE", "CONVEYOR_RELEASE_TESTED"):
+                                  "CONVEYOR_RELEASE_SUITE", "CONVEYOR_RELEASE_TESTED", "CONVEYOR_PLAN_REQUIRED"):
                 out.append("%s:%d: names %s, which a user does not need" % (name, i, m.group(0)))
         if front:
             for m in re.finditer(r"\bhost files?\b|\bpacks?\b|\bseats?\b", line, re.I):

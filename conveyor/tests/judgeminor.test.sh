@@ -234,12 +234,20 @@ F2 [outside the diff; proof line: none] [P2] b.txt:1 stale line. Proof: b.txt:1
 t_judgeinlinesmall() {
   judgeinline 'echo two >> a.txt'
   [ "$(awk '/^# The findings$/ { exit } /^# The staged change/ { on = 1 } on' "$STUB/judge-asked")" = "# The staged change (git diff --cached)"$'\n'"$(git -C "$T/$CASE/cards/c7" diff --cached)" ] \
-    || fail "a staged change under 400 lines is not in the judge's message whole: $(grep -c . "$STUB/judge-asked") lines"
+    || fail "a staged change under 1200 lines is not in the judge's message whole: $(grep -c . "$STUB/judge-asked") lines"
+}
+# Issue 2897 D2, D3. Bug it catches: a staged change of 400 lines or more (JUDGEDIFFLINES was 400) was left out of the
+# judge's message, so the judge ruled on a 500-line change with no diff.
+t_judgeinline500() {
+  judgeinline 'echo two >> a.txt; seq 1 497 > big.txt'
+  [ "$(git -C "$T/$CASE/cards/c7" diff --cached | wc -l)" -ge 500 ] \
+    && [ "$(awk '/^# The findings$/ { exit } /^# The staged change/ { on = 1 } on' "$STUB/judge-asked")" = "# The staged change (git diff --cached)"$'\n'"$(git -C "$T/$CASE/cards/c7" diff --cached)" ] \
+    || fail "a staged change of 500 lines is not in the judge's message whole: $(grep -c . "$STUB/judge-asked") lines"
 }
 t_judgeinlinebig() {
-  judgeinline 'echo two >> a.txt; seq 1 450 > big.txt'
-  ! grep -qF '# The staged change' "$STUB/judge-asked" && ! grep -qF 'diff --git' "$STUB/judge-asked" && ! grep -qxF '+450' "$STUB/judge-asked" \
-    || fail "a staged change of over 400 lines is in the judge's message"
+  judgeinline 'echo two >> a.txt; seq 1 1250 > big.txt'
+  ! grep -qF '# The staged change' "$STUB/judge-asked" && ! grep -qF 'diff --git' "$STUB/judge-asked" && ! grep -qxF '+1250' "$STUB/judge-asked" \
+    || fail "a staged change of over 1200 lines is in the judge's message"
 }
 
 # Bugs (#1734): a finding raised again with only a value of its proof changed (a width: the same claim about the same
@@ -523,4 +531,23 @@ $x
   [ ! -s "$STUB/whole" ] || fail "a judge's lookup read a whole history file: $(cat "$STUB/whole")"
   printf '{"id":"d3abb29932356","time":"2026-01-01T00:01:00Z","card":"c7","issue":7,"finding":"[P2] b.txt:2 two cards at once","by":"judge","why":"rare case: two cards seldom meet","kind":"rare case","repo":"%s"}\n' "$r" >> "$T/$CASE/declined"
   cmp -s "$ST/declined.jsonl" "$T/$CASE/declined" || fail "the declined list is not the one the whole-file readers left: $(diff "$T/$CASE/declined" "$ST/declined.jsonl")"
+}
+
+# Issue 2897 D2, D3. Bugs it catches: the judge was not given what the reviewer reads beside the diff (reviewseen():
+# here the card's commit trailers), so it ruled on findings with no sight of them; and the judge of the review after a
+# fix round was given that review's re-review section (rereview()) too, beside fixedbefore()'s list of the same findings.
+t_judgeseen() {
+  judging "[$(issue 7 2026-01-01)]"
+  echo 'case $(wc -l < "$STUB/sessions") in 1) echo two >> a.txt; echo "Tested-By: the a.txt case" > "$PWD.trailers" ;; *) echo three >> a.txt ;; esac' > "$STUB/build"
+  printf '%s\n' '[P1] a.txt:2 wrong word. Proof: a.txt:2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
+  printf '%s\n' '[P2] a.txt:3 a nit. Proof: a.txt:3' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
+  echo 'F1 ACCEPT: the word is wrong. Cost to every card: none' > "$STUB/judge.1"
+  echo 'F1 DECLINE: a matter of taste' > "$STUB/judge.2"
+  # loop: only card()'s loop gives judged() the brief cardreview() builds, after a fix round whose review has a re-review section
+  loop run --only 7 >/dev/null || fail "run of #7 exited non-zero"
+  [ "$(wc -l < "$STUB/judges")" = 2 ] && grep -qxF '## The findings the fix was told to fix' "$STUB/asked" \
+    || fail "#7 did not have two judged reviews, the second after a fix round with a re-review section: $(wc -l < "$STUB/judges") judges"
+  grep -qxF '# The commit trailers' "$STUB/judge-asked" && grep -qxF 'Tested-By: the a.txt case' "$STUB/judge-asked" \
+    && ! grep -qF '## The findings the fix was told to fix' "$STUB/judge-asked" \
+    || fail "the judge of #7's review after its fix round did not get the card's trailers, or got the re-review section: $(grep -n '^#' "$STUB/judge-asked")"
 }

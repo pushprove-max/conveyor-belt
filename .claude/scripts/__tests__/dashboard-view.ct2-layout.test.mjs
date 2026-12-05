@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The page's layout on Control Tower v2's page (v2.html): motion and reduced motion, the choices kept in Preferences
-// (density, theme, time, date, Restore), a panel's length, the five-row long lists, the steps of a closed "Show the
-// time of every step" drawn on its first open (issue 1973, D2), long paths and tables that stay inside their panel,
+// (density, theme, time, date, Restore) and Open at start, kept on the server, a panel's length, the five-row long
+// lists, the steps of a closed "Show the time of every step" drawn on its first open (issue 1973, D2), long paths and
+// tables that stay inside their panel,
 // a phone's 44px controls and Queue's one list there, and what the layout reader drops. v2's layout is fixed
 // (parts/ct-shell.js fixLayout): no move, width, length grip or kept order, so the old Board's checks of those went
 // with it. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
@@ -224,6 +225,37 @@ test('density and theme are chosen in Preferences and kept', () => {
   assert.deepEqual([saved(w).density, saved(w).theme], ['compact', 'light']);
   pick('theme', 'system');
   assert.equal(root.dataset.theme, undefined, 'system is no theme of the page\'s own');
+});
+
+// Preferences' Open at start choice (issue 1787): whether a Claude Code session's start opens the Board. It is kept on
+// the server (open.json, POST /open-at-start: dashboard-server-time.test.sh), so the page shows the server's value
+// when it loads and posts a change there.
+// sheet: Preferences, from prefs(). Bug it catches: Preferences never opened, yet the radios drawn in the hidden sheet
+// were read and picked, so both checks passed.
+const openRadios = (sheet) => {
+  assert.equal(sheet.hidden, false, 'Preferences is open, so its Open at start radios show');
+  return Array.from(sheet.querySelectorAll('input[name="choice-open at start"]'), (r) => [r.value, r.checked]);
+};
+
+// Bugs it catches: a page that shows On whatever the server keeps (another browser's Off not shown), and a pick that
+// stays in this browser, so board_open, which reads open.json, still opens the Board.
+test('Open at start in Preferences shows the value the server keeps and posts a pick to open-at-start', async () => {
+  const w = v2({ serverOpen: { openAtStart: false } });
+  await settle();
+  const sheet = prefs(w);
+  assert.deepEqual(openRadios(sheet), [['on', false], ['off', true]], 'the kept Off is shown after the page reads open.json');
+  const on = sheet.querySelector('input[name="choice-open at start"][value="on"]');
+  on.checked = true; on.dispatchEvent(new w.Event('change', { bubbles: true }));
+  assert.deepEqual(w.posts, [{ url: 'open-at-start', body: { openAtStart: true } }], 'a pick of On is sent to the server');
+  assert.deepEqual(w.openJson, { openAtStart: true });
+});
+
+// Bug it catches: a server with no open.json (none set yet) read as Off, so the default would stop the Board opening.
+test('Open at start in Preferences is On when the server keeps no choice', async () => {
+  const w = v2();
+  await settle();
+  assert.deepEqual(openRadios(prefs(w)), [['on', true], ['off', false]]);
+  assert.deepEqual(w.posts, [], 'nothing is posted with no pick');
 });
 
 // ---- a panel's length ----

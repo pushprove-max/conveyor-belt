@@ -185,7 +185,9 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   [Mutation checks](#mutation-checks)).
 - `cardusd` and `issueusd`: the dollars a card, and all the cards of one issue together, can spend before a session
   does not start and the card is blocked, a whole number from 1 to 100000, or `off`
-  (`conveyor.sh control rules cardusd=<dollars|off>`; [Dollar limits](../docs/configuration.md#dollar-limits)).
+  (`conveyor.sh control rules cardusd=<dollars|off>`; [Dollar limits](../docs/configuration.md#dollar-limits)). A
+  Claude Code session gets the smaller of the dollars left under the two limits as its `--max-budget-usd`. With less
+  than $1 left under either limit, the session does not start and the card is blocked.
 
 Every rule is on by default, except `push` and `visible`, which are off, `pick`, which is `off`, `healsdays`, which is a number of days, 30 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `mutwhen`, which is `off`, `mutmin`, which is a score, 70 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
 that skips it. A record saved before a rule existed reads that rule at its default.
@@ -461,7 +463,11 @@ The card gets no fix session for them. It lands, and each harm finding is filed 
 way; a finding of another kind goes to its list. The review's line says `new-p2` as the reason that the loop ended. A
 review with a new P0 or P1, or with a finding that comes back, does not end the loop this way: the other reasons
 apply to it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card at the
-follow-up depth cap, as it files no follow-up. This does not occur if another reason ends the loop at that review: `max-reviews` at
+follow-up depth cap, as it files no follow-up. A first review with a harm P2 finding also gets one fix round when
+the fix can continue the warm build session (the session a fix for review findings continues): that fix runs in the build
+session. When that session goes cold before the fix starts (for example during a wait for the model API), no fix runs:
+the review ends the loop with `new-p2`, and its findings are filed. The second review, a review with only P3 findings, a first review after the session went
+cold, or a retried card that carries fix rounds ends the loop with `new-p2`. This does not occur if another reason ends the loop at that review: `max-reviews` at
 its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. One scope rule holds at every level, P0 to P3: a finding is accepted
 when it is inside the diff (any file and line it names is a changed line, or one of the two lines a removal sits between), or outside it because the card's change
 causes it, such as a caller the change breaks; the judge's reason names the changed line. A finding is declined only when
@@ -659,7 +665,7 @@ refuses the call as Claude Code does, with the hook's message, as the table show
 | Guard | Claude session | OpenCode session |
 | --- | --- | --- |
 | Bash hooks: `git-safety.sh`, `bash-guardrails.sh` (the 4 GB heap cap on test runs, where a `node --test` call with no heap flag runs with `--max-old-space-size=4096` when it is the only `node` call in the command and its `node` is not in quotes, and an uncapped call beside a second `node` call or with a quoted `"node"`, a larger heap or a call with no test file named is refused; no search over an unbounded path; no shell write into a code file, whose message in a card session names the Edit tool and `replace_all`; an `aws` call with no profile name for it (`AWS_PROFILE` or `--profile`) is refused, also when `NAME=VALUE` or `NAME+=VALUE` words come before it, with a path in a value or not (`X=/tmp aws s3 ls`, `env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls`); and the rest), `adversarial-review-gate.sh`, `dependency-addition-guard.sh`, `machine-service-guard.sh` (no `systemctl` restart or stop of `conveyor-machine.service`), and the pack's Bash hooks (its privacy egress guard among them, when it has one) | PreToolUse hooks, matcher `Bash` | the plugin runs them on each `bash` call (`shell` on 2.x); a call a hook rewrites (an unbounded search run over the checkout instead) runs as rewritten |
-| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, `bugfix-test-lock.sh`, `decided-write-guard.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the plugin runs them on each `edit`, `multiedit` and `write` call, given as Claude's Edit, MultiEdit and Write, and on each file of an `apply_patch` call (the file tool OpenCode gives GPT models in place of `edit` and `write`; `patch` on 2.x): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch |
+| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, `bugfix-test-lock.sh`, `decided-write-guard.sh`, `plan-before-edit.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the plugin runs them on each `edit`, `multiedit` and `write` call, given as Claude's Edit, MultiEdit and Write, and on each file of an `apply_patch` call (the file tool OpenCode gives GPT models in place of `edit` and `write`; `patch` on 2.x): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch |
 | Denied reads (`permissions.deny`, `Read(**/package-lock.json)`) | permission rule | `guard.sh` refuses a call of that tool on a matching path |
 | `worker-ask-guard.sh`: a card session asks nobody | PreToolUse hook on AskUserQuestion | `opencode run` denies its question tool, and the plugin refuses it |
 | No subagent (`--disallowedTools Agent`) | flag | the plugin refuses `task` (`subagent` on 2.x) |
@@ -724,7 +730,7 @@ session runs. A refusal is exit 2 with the hook's message, which Codex gives the
 | Guard | Claude session | Codex session |
 | --- | --- | --- |
 | Bash hooks: `git-safety.sh`, `bash-guardrails.sh` (the 4 GB heap cap on test runs, where a `node --test` call with no heap flag runs with `--max-old-space-size=4096` when it is the only `node` call in the command and its `node` is not in quotes, and an uncapped call beside a second `node` call or with a quoted `"node"`, a larger heap or a call with no test file named is refused; no search over an unbounded path; no shell write into a code file, whose message in a card session names the Edit tool and `replace_all`; an `aws` call with no profile name for it (`AWS_PROFILE` or `--profile`) is refused, also when `NAME=VALUE` or `NAME+=VALUE` words come before it, with a path in a value or not (`X=/tmp aws s3 ls`, `env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls`); and the rest), `adversarial-review-gate.sh`, `dependency-addition-guard.sh`, `machine-service-guard.sh` (no `systemctl` restart or stop of `conveyor-machine.service`), and the pack's Bash hooks | PreToolUse hooks, matcher `Bash` | the hook runs them on each command (Codex names its shell tool `Bash`); a command a hook rewrites runs as rewritten. Commands run without a terminal (`--disable unified_exec_tty`), so their input is closed: Codex's `write_stdin`, which types into a command already running and is given no PreToolUse hook, can then only wait for more output, and keys sent with it are refused by Codex ("stdin is closed for this session"), so no command typed into a running shell gets past the guards. A Codex that does not know the feature fails to start rather than run with it on |
-| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, `bugfix-test-lock.sh`, `decided-write-guard.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the hook runs them on each file of an `apply_patch` call (Codex's file tool), read as for OpenCode (`opencode/screen.mjs`): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch, and a patch that does not read as one is refused |
+| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, `bugfix-test-lock.sh`, `decided-write-guard.sh`, `plan-before-edit.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the hook runs them on each file of an `apply_patch` call (Codex's file tool), read as for OpenCode (`opencode/screen.mjs`): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch, and a patch that does not read as one is refused |
 | Denied reads (`permissions.deny`, `Read(**/package-lock.json)`) | permission rule | `guard.sh` refuses a call of that tool on a matching path; Codex has no Read tool (it reads with commands, which a Claude session's Bash may do too) |
 | `worker-ask-guard.sh`: a card session asks nobody | PreToolUse hook on AskUserQuestion | `codex exec` does not run `request_user_input`, and the hook refuses it |
 | No subagent (`--disallowedTools Agent`) | flag | the hook refuses `spawn_agent` and every other agent tool |
@@ -1176,7 +1182,9 @@ slot, for those cases alone: the cases that passed are not run again when the te
 test file that the command can only run whole, with `failfast` on or off, runs all its cases again. After a run that stopped at its first
 failure (`failfast`, above), it runs each failed file, and repeats the cases of that file that passed when the test
 command cannot leave them out. Only when a case still does not pass does the
-card go to its fix session; a card whose re-run passes goes on with no fix session. A card gets 3 such fix sessions
+card go to its fix session; a card whose re-run passes goes on with no fix session. A run where a test file that the
+card's change adds, edits, renames or deletes did not pass does not run again: the card goes to its fix session with
+that run's failures, so one lucky pass cannot land a new flaky test. A card gets 3 such fix sessions
 (fix rounds), and is blocked when a case still does not pass after the third. A fix session that leaves the
 card's staged change as it was is followed by a run of only the cases that had not passed, not the whole selection.
 A fix session (or any session) that changes the change is followed by a run of the cases that had not passed in the
@@ -1184,8 +1192,10 @@ last run (failed, killed or timed out) and the tests the command selects for the
 whose content differs between the staged change last tested and the staged change now (the two trees are compared,
 not the two patches). A change to only comments, blank lines, trailing spaces or indentation in a `.sh`, `.js`,
 `.mjs` or `.py` file does not count: the passes of the tests that read that file stay, and those tests do not run
-again. In any other file type, any edit counts. When the session edits only the bodies of some cases in a test file
-that had a failed case, only those cases and the failed ones run again. The file's other passed cases stay passed. An
+again. Spaces that are part of the program's text or of its syntax count as a change: spaces in a heredoc, in a quoted
+string, in a Python triple-quoted string or in a JS template string, and the indentation of Python code. In any
+other file type, any edit counts. When the session edits only the bodies of some cases in a test file that had a
+failed case, only those cases and the failed ones run again. The file's other passed cases stay passed. An
 edit outside the cases, such as a helper, runs the whole file again. Every other case that passed in the last run is not run again and
 counts as passed. Each run has the same time limit.
 
@@ -1227,6 +1237,14 @@ not make a temp file or folder at all, such as when the temp folder has no free 
 counted. Any other failed run is a run with a result. This is also true when a file's filter
 ran no case. That file is not kept as passed, and its cases run again. The run's other failures go on to main and the
 fix session as usual.
+
+A card's run that passes fails when a test file that the change adds or changes ran no case, or skipped each case.
+Conveyor reads this from the file's case records, where a skipped case is a record whose result is not `ok` or `fail`.
+For a runner that writes no case records, it reads the counts that node:test prints for the file (`# pass <n>` and
+`# fail <n>`, or `ℹ pass <n>` and `ℹ fail <n>`). This run has a result, so it does not run again as a run with no
+result, even when main moved during the run, or the card was tested in a batch. Nothing of it goes to main. The step's
+`test` line fails with a reason that starts `zero cases:` and names each such file, and the failure goes to a
+test-fix round.
 
 Before a failure goes to the fix session, what still did not pass after the run again runs on main (a fix session cannot repair main or the
 machine): in a worktree of main's commit as it is now, on a test
@@ -1593,6 +1611,20 @@ ends or after it, and the refusal gives the seconds left. It also refuses a `tim
 `timeout $T`, and a duration of 0. The guard does not check a command with no `timeout`, a wait loop, or a `timeout`
 in script text.
 
+### The plan before the first edit
+
+Conveyor gives a card's build session `CONVEYOR_PLAN_REQUIRED=1` when the issue is medium or large, when it names a
+path in the pack's `pipelineFiles`, or when the card is a retry, also of a card with no GitHub issue. Medium and large are the sizes of the
+groups of the rule Pick settings, from the pack's `split` limits, also when that rule is off. The rebuild of a bug card
+whose new tests do not fail without the fix gets the same value. With 1, the build brief tells the session to write its
+plan to the file `plan` in the card's briefs folder, and the guard `plan-before-edit.sh` refuses each edit until that
+plan is there ([Card sessions](../docs/cards.md)). Every other session gets `CONVEYOR_PLAN_REQUIRED=0`: the first
+build of a small card that names no pipeline file, each fix, test fix, rebase, docs fix and check fix session, and
+the repair after a weak mutation score. Conveyor changes no `--tools` or `--disallowedTools` value for it, so the
+session keeps its prompt cache. Each new build session starts with no plan, and so does a try that starts again from
+nothing after an API refusal or a stall: Conveyor removes the plan of an earlier session or try first. A session that
+Conveyor resumes, after it was cut off or after your answer to its question, keeps its plan.
+
 ### Test file times
 
 Conveyor records the clock seconds and the CPU seconds of each test file it runs, and the Board's Tests page shows
@@ -1806,8 +1838,10 @@ runs the failed tests again, Conveyor reads the first run's reports too, so a li
 reached. A file that no
 report names, such as a test file or a document, is not counted. The step shows the coverage as unknown, with the
 reason, when the run wrote no report, or when the report does not match the tested patch: it names no file of the
-card's worktree, or it names a line past the end of a changed file. The list is a lead for the reviewer. It never
-fails or holds a card, and Conveyor starts no other test run for it.
+card's worktree, or it names a line past the end of a changed file. The list is a lead for the reviewer. After the run
+of the card's changed tests before its first review, that review gets the run's test counts and this list, or the
+reason the coverage is unknown. A later review does not get them. The list never fails or holds a card, and Conveyor
+starts no other test run for it.
 
 ### The test files in the snapshot
 
@@ -2071,7 +2105,7 @@ that pass, so the next landing gate runs the commands again. The card's findings
 reply is, with no gate run after it. Its fix line's reason starts `lint:`, and the Board names the step
 `Fix <n>: lint findings`. The card then goes round to a review, which is a last review, as after a test fix. When
 `lintgate` returns 2, at the review gate or the landing gate, `card()` sets its local `lintfixed`. A review fix or a
-test fix clears it. While it is set, `afterreview()` takes no `p1`: a P1 of a last review gets no fix round and is
+test fix clears it. While it is set, `afterreview()` takes no `p1`: a P0 or P1 of a last review gets no fix round and is
 filed as a follow-up. The lint fix resets no limit: `max-reviews` and `repeat` (`loopstop()`) count the same pass and
 rounds, so after a loop that ended at `repeat` or `max-reviews` the review after a landing lint fix is the last one. The
 review gate of that pass does not run on the change the fix left (`lfix`, its `cardpatch`): the landing gate decides
@@ -2147,6 +2181,11 @@ backslashes in the command do not hide a word. A hook is skipped only when its c
 write for that generic hook. Each hook of `.conveyor/hooks.json` always runs. A call that is not one JSON object with a
 string `tool_name`, an object `tool_input`, a string `command` and `file_path` (when it has them), and no per-edit
 `file_path`, runs every hook. A skipped hook writes no row to the hook fire log.
+
+`dependency-addition-guard.sh` refuses a new package until the owner approves it. In a card session, only the
+owner's Yes to a picker headed `Dep <package>` in the main checkout approves it. The `CONVEYOR_DEP_APPROVED`
+setting (in the `env` of `.claude/settings.local.json`) and the `CONVEYOR_DEP_APPROVED=1` command prefix work only in
+the owner's session, and the refusal in a card session does not name them.
 
 When the jq builtin of `tools/sh-accel/load.sh` is already built in the cache, the dispatcher and each bash hook it
 starts run jq in the shell, with no jq process. A hook call never compiles the builtin. With no build in the cache, or a
@@ -2224,7 +2263,8 @@ that only the Test step's time limit stopped in the card's last run adds no entr
 that its own time limit stopped is a failure, and adds an entry as above. A file that a run again or the run on main
 shows as `ok` but did not run passed nothing, so it adds no entry. This is a file with the line `-- ok <file> (cached)`,
 or a file whose own run printed `TESTRUN files=0` (it selected no test). A later fix
-round of the same card adds no second entry.
+round of the same card adds no second entry. A test file that the card's change adds, edits, renames or deletes adds
+no entry from that card, and the card's test step does not keep any of its cases off.
 
 A case the record names as `<file>: <case>` is kept off card test steps until its flaky issue
 closes: while no issue is filed for it yet, while the last one is open or GitHub does not say, and after it closed
@@ -2302,14 +2342,22 @@ list does not fail a new test file there. The rest of main's map stays as it is:
 that its test checks. At least one must fail there. When all pass, the card goes back to its build
 session once, told "the new tests pass without the fix, so they do not prove it" (its second `build` line has that
 reason), and the check runs again; when it still does not hold, the card is blocked with that reason, with no review.
+The files of the cases that failed then run again there with the whole change. At least one of those same cases must
+pass with the fix. A case is a test that the runner's logs name as failed, or the whole file when they name no case
+of it. The plugin test run's `(fail)` and `(pass)` lines name cases too. A case that failed by name must pass by
+name: a case that the fix renamed, removed or skipped does not pass, even when its file passes. When no such case passes, the reason is "the new tests that fail without the fix do not pass with it, so they
+do not prove it", on the same once-only route. When the worktree of main's code cannot be made in 2 tries, the card is
+blocked with that reason, with no second build session and no review.
 When the change adds or changes no test file, the reason is "no test file found in the change (patterns: <the
 patterns>); set tests.patterns in .conveyor/project.json" in its place. When the pack sets no `test.fileCommand` and Conveyor has no runner of its own for one of those files, the check does not run: the card is blocked with a reason that names
 `test.fileCommand`, with no second build session and no review. When the project's test files run alone as plain
 scripts, setup suggests `node`, `bash` or `python3` as `test.fileCommand`. A failed run counts only when a test failed in it: when the runner writes its logs, they must name a
 file that failed (a runner that stops the run with no test failing proves nothing). A run whose test command could not
 run (exit 126 or 127) proves nothing either. When the issue has a body line that starts with `Bug error:`, its text
-(8 characters or more; only the first such line counts) must be in the run's output, exact in case, with colour codes
-taken out. A run that fails without that text goes back to the build session with the reason "the new tests fail
+(8 characters or more; only the first such line counts) must be in the output of a case that failed, exact in case,
+with colour codes taken out. The output of a case is its failure line and the lines under it, up to the next test
+result. The output of a file that failed with no case named is all the lines of that file. Text that another case
+printed does not count. A run that fails without that text goes back to the build session with the reason "the new tests fail
 without the fix, but not with the bug's own error" (the same once-only route as above), and its result says whether the
 command could not run or which text was not found. Each test file keeps its own time
 limit there, its `# timeout: <seconds>` line among the comments it starts with; a file with no such line has no limit
@@ -2322,7 +2370,8 @@ failed count. A failed run whose logs give no
 result for one of the test files (no pass and no fail of it) proves nothing either way, so it runs once more. When
 that run gives no result for it either, the card is blocked with "the proof run on main gave no result for <file>:
 <the run's last lines>", with no second build session and no review. The review is shown the check's
-result. A card whose issue is not a bug, and a build that left no change, are not checked. A main-red fix card is
+result. When a fix, test-fix or rebase session changes a test file that the check proved, the check runs again before
+the next review or landing. When it does not hold then, the card is blocked with its reason. A card whose issue is not a bug, and a build that left no change, are not checked. A main-red fix card is
 checked by the cases that main fails, not by its tests (the **main** verdict, above). A change to test files
 alone (every path it changes is a test file, as in a fix to a test that main made wrong) is not checked either: it has
 no fix to take out, so its tests would run on the same code and pass, and the card would be blocked though correct.
@@ -3067,7 +3116,11 @@ When the merge leaves a conflict and the judge is on in the control record, the 
 call (the judge seat, no tools) gets only the conflicts, each with its base and a few lines around it, and answers with
 the merged text of each. It counts when no conflict marker is left, only lines inside the conflicts changed and a change
 is left. The merged files are checked to parse and the card's tests run on them before it lands, with no fitting
-session and no second review. Of the tests that passed before, only the tests of the merged files run again: a test
+session and no second review. One exception: a merged file that is in the pack's `pipelineFiles`, matches
+`review.trustPaths` or is a guard hook or its settings (`.claude/hooks/`, `hooks/`, `conveyor/card-settings.json`,
+`conveyor/guard-*.sh`, `conveyor/opencode/screen.mjs`), or an answer that changes more than 10 lines of the conflicts.
+Then the card goes back for one more review before it lands, and that review and its judge see the merged conflicts as
+a diff. A stop for the owner's yes to a lint policy change comes after that review. Of the tests that passed before, only the tests of the merged files run again: a test
 that reads only files that main changed with no conflict keeps its pass. When the merge is in doubt, or a fix session
 then changes a file that the fast resolver did not merge, the tests run as before. When the answer does not count, or the call fails, the session below fits the card, as before.
 Only when the merge leaves a conflict that the fast resolver does not fit (an earlier landing changed the same lines,
@@ -3246,6 +3299,8 @@ review got the checklist.
 
 The reviewer traces each changed branch in the diff before it reads what the issue says the change does. The review
 is shown the `Assumed:` lines of each of the card's build and fix replies under their own heading, beside the diff.
+The judge gets the same lines that the review gets beside the diff: the card's commit trailers, its `Done when` lines,
+its `Cause:` and `Assumed:` lines and the proof of a bug or speed card's tests.
 
 Every review of a change, and the review of a fix alone, gets a short writing rule in its prompt: plain English,
 short sentences with one idea in each, active voice, the same word for the same thing, no filler and no hedging. The

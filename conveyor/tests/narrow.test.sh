@@ -465,15 +465,17 @@ t_narrowcapselnarrowed() {
 t_narrowcapproof() {
   local wt=$T/$CASE/cards/c7
   setup '[]'; tune '.test.cardFiles = 2'
-  printf '%s\n' 'echo "$CONVEYOR_TEST_FILE" >> "$STUB/given"; [ -f c.test.sh ] || echo "$CONVEYOR_TEST_FILE" >> "$STUB/nohelper"; exit 1' > "$STUB/mainrun-cmd"
+  printf '%s\n' 'echo "$CONVEYOR_TEST_FILE" >> "$STUB/given"; [ -f c.test.sh ] || echo "$CONVEYOR_TEST_FILE" >> "$STUB/nohelper"; bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
   echo '{"card":"c1","issue":1,"step":"test","time":"2026-11-10T12:00:00Z","result":"fail","failures":{"of":1,"files":[{"file":"d.test.sh","cases":[]}],"timeout":null}}' >> "$ST/cards.jsonl"
   git -C "$R" worktree add -q --detach "$wt" && echo two >> "$wt/a.txt" \
     && for f in a c d; do printf '%s\n' '#!/usr/bin/env bash' 'grep -qx two a.txt' > "$wt/$f.test.sh"; done && git -C "$wt" add -A || fail "the card's change could not be staged"
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
     . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" || exit 1
-    names || exit 1; bugproof c7 "$wt" '{"number":7}'; cp "$wt.unfixed" "$T/$CASE/unfixed" ) > "$T/$CASE/run.out" 2>&1 \
+    names || exit 1; bugproof c7 "$wt" '{"number":7}'; echo "proof $?"; cp "$wt.unfixed" "$T/$CASE/unfixed" ) > "$T/$CASE/run.out" 2>&1 \
     || fail "the check failed to run: $(cat "$T/$CASE/run.out")"
-  [ "$(cat "$STUB/given" 2>&1)" = $'d.test.sh\na.test.sh' ] || fail "the proof run did not run the two files alone, d.test.sh first: $(cat "$STUB/given" "$T/$CASE/run.out" 2>&1)"
+  grep -qx 'proof 0' "$T/$CASE/run.out" || fail "the two files that fail without the fix and pass with it did not prove it: $(cat "$T/$CASE/run.out" "$T/$CASE/unfixed" 2>&1)"
+  # The run without the fix (d.test.sh first), then the run with the fix of the same two files (bugcase.sh bugwith()).
+  [ "$(cat "$STUB/given" 2>&1)" = $'d.test.sh\na.test.sh\na.test.sh\nd.test.sh' ] || fail "the proof runs did not run the two files alone, d.test.sh first, and only them with the fix: $(cat "$STUB/given" "$T/$CASE/run.out" 2>&1)"
   grep -qF '1 of the 3 test files linked to the change did not run, as a card runs at most 2 (test.cardFiles)' "$T/$CASE/unfixed" && ! grep -qx -- '- c.test.sh' "$T/$CASE/unfixed" \
     || fail "the check's result does not say one file was left out: $(cat "$T/$CASE/unfixed")"
   [ ! -e "$STUB/nohelper" ] || fail "the file left out, c.test.sh, was not on main's code when these ran: $(cat "$STUB/nohelper")"

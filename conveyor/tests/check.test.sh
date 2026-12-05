@@ -75,3 +75,16 @@ t_codexdiagstop() {
   [ "$(jq -c .diag "$T/$CASE/rec")" = "$CXDIAG" ] || fail "the Codex build stopped with output $(cat "$w.out") recorded: $(cat "$T/$CASE/rec")"
   ! grep -q SECRET "$ST/cards.jsonl" || fail "the stopped line holds a command, its output or the session file's text: $(grep SECRET "$ST/cards.jsonl")"
 }
+
+# Issue 2907 (D2): the record check takes zeroTests: true on a landed line (a card that landed with no linked test
+# after it went back once for one: lib/zerotests.sh) and refuses it on another step or with another value, naming the line.
+# Bug it catches: the landed line of such a card was refused as a whole by the record check, or zeroTests passed on a
+# test line, or as false, where no reader of it looks.
+t_checkzerotests() {
+  local base='"card":"c7","issue":7,"time":"2026-01-01T00:00:00Z","tokens":{"claude":0,"codex":0},"reason":""' got
+  mkdir -p "$T/$CASE"
+  printf '{%s,%s}\n' "$base" '"step":"landed","result":"ok","sha":"abc","product":true,"zeroTests":true' "$base" '"step":"test","result":"pass","sha":"","zeroTests":true' \
+    "$base" '"step":"landed","result":"ok","sha":"abc","product":true,"zeroTests":false' > "$T/$CASE/lines"
+  got=$(checkrecs < "$T/$CASE/lines" | cut -f1 | tr '\n' ' ')
+  [ "$got" = '2 3 ' ] || fail "the record check of a landed line with zeroTests, a test line with it and a landed line with it false ($(cat "$T/$CASE/lines")) refused the lines: '$got' (expected '2 3 ')"
+}

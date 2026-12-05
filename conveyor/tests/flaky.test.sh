@@ -14,8 +14,8 @@ flakyfiled() { [ -s "$STUB/filed" ] && jq -c "select(.labels | map(.name) | inde
 flakyat() { CONVEYOR_NOW=$(($(date +%s) - $1)) loop flaky add "${@:2}"; } # <seconds ago> <case> <source> <note>
 # The test files the cases below name, on main: `flaky` drops an entry whose case is not in its file (t_flakyprune).
 flakymain() { printf 'flaky\n' > "$R/b.test"; printf 'other\n' > "$R/c.test"; printf 'one\n' > "$R/x.test"; git -C "$R" add b.test c.test x.test && git -C "$R" commit -qm tests || fail "main's test files"; }
-# flakyoff() called alone, with the two functions it writes the record by.
-offrun() { ( eval "$(sed -n -e '/^flakyput() {/p' -e '/^flakysetat() {/,/^}/p' -e '/^flakyoff() {/,/^}/p' "$SRC/lib/flaky.sh")"; FLAKY=$1 flakyoff "$2" ); } # <record> <worktree>
+# flakyoff() called alone, with the two functions it writes the record by and the one it reads the card's change by.
+offrun() { ( eval "$(sed -n -e '/^flakyput() {/p' -e '/^flakysetat() {/,/^}/p' -e '/^cardstaged() {/,/^}/p' -e '/^flakyoff() {/,/^}/p' "$SRC/lib/flaky.sh")"; FLAKY=$1 flakyoff "$2" ); } # <record> <worktree>
 
 # The owner, 2026-11-13: all 20 failed test runs of a day passed on their next run, and nothing said which cases did
 # that. A card whose run passed on re-run (its first run in <worktree>.first) adds one entry for each case that had not
@@ -490,4 +490,63 @@ t_flakyprune() {
   grep -q 'b.test.mjs: old name: dropped .* 1 entries and #100101: the case "old name" is no longer in b.test.mjs' "$STUB/err" \
     && grep -q "gone.test.mjs: x: dropped .*: its file gone.test.mjs is not in main's checkout$" "$STUB/err" \
     && grep -q 'r.test.sh: rgone: dropped .*: the case "rgone" is no longer in r.test.sh' "$STUB/err" || fail "a dropped case was not said with its reason: $(cat "$STUB/err")"
+}
+
+# Card c7's test step (the real tests()) where its change links b.test.sh (setup's file-cmd runs each file), which fails
+# its first run and passes the next; <change> is staged in the card's worktree. Each file run is a line of $STUB/runs.
+flakyonce() { # <change>
+  setup '[]'; echo '# b' > "$R/b.test.sh"; git -C "$R" add b.test.sh; linkset '{"a.txt": ["b.test.sh"]}'
+  echo 'echo "$CONVEYOR_TEST_FILE" >> "$STUB/runs"; [ "$CONVEYOR_TEST_FILE" != b.test.sh ] || [ -e "$STUB/b-failed" ] || { : > "$STUB/b-failed"; echo "b.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
+  fx_wt "$1" d.txt base
+  fx_in "tests \"\$FXWT\"; echo \"rc=\$?\"" # expanded in fx_in's shell
+}
+# Bug (#2906): a test file the card's change edits that failed its first run passed the step on one lucky run again,
+# and went on the flaky-test record. Its failure stands now: no run again, the step fails with b.test.sh's failure in
+# its output (what the fix round reads), and no flaky entry.
+t_flakyownrerun() {
+  flakyonce 'echo "# edited" >> b.test.sh; echo seven >> a.txt'
+  [ "$(tr '\n' ' ' < "$STUB/runs")" = 'b.test.sh ' ] && grep -qx 'rc=1' "$T/$CASE/run.out" \
+    || fail "the card's edited b.test.sh, failing its first run, was run again or passed: runs $(tr '\n' ' ' < "$STUB/runs"): $(cat "$T/$CASE/run.out")"
+  grep -qF 'b.test.sh: one failed' "$FXWT.test" || fail "the step's output does not hold b.test.sh's failure for the fix round: $(cat "$FXWT.test")"
+  [ ! -e "$FXWT.first" ] && [ "$(jq -c '.entries // []' "$ST/flaky.json" 2>/dev/null || echo '[]')" = '[]' ] \
+    || fail "the card's own b.test.sh went on the flaky-test record: $(cat "$ST/flaky.json" 2>&1)"
+}
+# The fix of #2906 keeps a pre-existing test as before: b.test.sh, which the card's change (a.txt) links but does not
+# touch, fails its first run and passes on the run again, so the step passes and b.test.sh gets a flaky entry from c7.
+# Bug it catches: a check that held every failure of a card's run, not only one in a file of its change.
+t_flakyoldrerun() {
+  flakyonce 'echo seven >> a.txt'
+  [ "$(tr '\n' ' ' < "$STUB/runs")" = 'b.test.sh b.test.sh ' ] && grep -qx 'rc=0' "$T/$CASE/run.out" \
+    || fail "b.test.sh, untouched by the card and failing once, did not pass on the run again: runs $(tr '\n' ' ' < "$STUB/runs"): $(cat "$T/$CASE/run.out")"
+  [ "$(fl '[.entries[] | select(.case | startswith("b.test.sh")) | .card] | unique | join(" ")')" = c7 ] \
+    || fail "b.test.sh's pass on re-run is not a flaky entry from c7: $(cat "$ST/flaky.json" 2>&1)"
+}
+# Bug (#2906): flakyrun() and flakyoff() read no card's change: a card's own test file that failed and then passed was
+# recorded flaky, and a case of it on the record was kept off the very card that edits it. Card c7's change edits
+# b.test; c.test it does not touch: only c.test gets an entry, and only c.test: other is kept off.
+t_flakyownoff() {
+  setup '[]'; flakymain; fx_wt 'echo edited >> b.test' d.txt base
+  local at; at=$(jq -rn 'now - 3600 | todate')
+  jq -n --arg at "$at" '{entries: [{case: "b.test: flaky", source: "nightly", time: $at}, {case: "c.test: other", source: "nightly", time: $at}], filed: []}' > "$ST/flaky.json"
+  offrun "$ST/flaky.json" "$FXWT" || fail "flakyoff failed"
+  [ "$(sort "$FXWT.rerun" | tr '\t\n' ':|')" = 'off:c.test:other|ok:c.test:other|' ] \
+    || fail "flakyoff on c7, whose change edits b.test, did not keep off c.test: other alone: $(cat "$FXWT.rerun" 2>&1)"
+  echo '{"entries": [], "filed": []}' > "$ST/flaky.json"
+  jq -cn '{exit: 1, failures: {files: [{file: "b.test", cases: [{name: "flaky"}]}, {file: "c.test", cases: [{name: "other"}]}]}}' > "$FXWT.first"
+  ( export STATE=$ST/cards.jsonl; . "$SRC/lib/flaky.sh"; eval "$(sed -n '/^clock() {/p' "$SRC/lib/control.sh"; sed -n "/^NOTPASSED=/,/unique;'\$/p" "$SRC/lib/testrun.sh")"
+    flakyrun "$FXWT" ) || fail "flakyrun failed"
+  [ "$(fl '[.entries[] | .case] | join("|")')" = 'c.test: other' ] \
+    || fail "flakyrun on c7, whose change edits b.test, did not record c.test: other alone: $(cat "$ST/flaky.json" 2>&1)"
+}
+# Bug (#2906): a case on the record that an earlier round kept off (an `ok` line, as a case kept off shows as passed),
+# in a file the card's change edits only since, stayed off: the list the fix round's run reads kept that line. Card
+# c7's list, from a round before its change edited b.test and added d.test, keeps b.test: flaky off and d.test off
+# whole; flakyoff() takes those lines off, and keeps b.test's failed case and its case that passed (not on the record).
+t_flakyownstale() {
+  setup '[]'; flakymain; fx_wt 'echo edited >> b.test; echo d > d.test' d.txt base
+  jq -n --arg at "$(jq -rn 'now - 3600 | todate')" '{entries: [{case: "b.test: flaky", source: "nightly", time: $at}], filed: [{case: "d.test", issue: 100401}]}' > "$ST/flaky.json"
+  printf 'fail\tb.test\tbroken\nok\tb.test\tflaky\noff\tb.test\tflaky\nok\tb.test\tfine\npass\td.test\noff\td.test\n' > "$FXWT.rerun"
+  offrun "$ST/flaky.json" "$FXWT" || fail "flakyoff failed"
+  [ "$(sort "$FXWT.rerun" | tr '\t\n' ':|')" = 'fail:b.test:broken|ok:b.test:fine|' ] \
+    || fail "flakyoff on c7, whose change edits b.test and adds d.test, left an earlier round's line keeping a case of them off: $(cat "$FXWT.rerun" 2>&1)"
 }

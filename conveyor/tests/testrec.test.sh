@@ -61,7 +61,7 @@ t_testrecownlimit() {
   local w=$T/$CASE/wt l v f e; mkdir -p "$T/$CASE"
   printf '%s\n' 'printf "== a.test.sh\n-- timeout a.test.sh\n" > "$CONVEYOR_TEST_LOG/r.log"; exit 1' > "$T/$CASE/cmd"
   mkdir -p "$w.testlog"; (cd "$T/$CASE" && CONVEYOR_TEST_LOG=$w.testlog exec bash cmd > "$w.test" 2>&1 < /dev/null)
-  ( eval "$(sed -n '/^testfails() {/,/^}/p; /^RECJQ=/p' "$SRC/lib/testrun.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh")"
+  ( eval "$(sed -n '/^testfails() {/,/^}/p; /^RECJQ=/p' "$SRC/lib/testrun.sh"; sed -n '/^CUTJQ=/p' "$SRC/lib/failat.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh")"
     packget() { return 1; }; testfails "$w.test" 1 ) | jq -c '{exit: 1, failures: del(.passed, .okcases, .passcases, .host)}' > "$w.first"
   jq -e '.failures.ownLimit == ["a.test.sh"]' "$w.first" >/dev/null || fail "a first run whose a.test.sh hit its own limit has no ownLimit: $(cat "$w.first")"
   rm -rf "$w.testlog"; echo 'true' > "$T/$CASE/cmd"; l=$(recline pass) || fail "the test line could not be made"
@@ -106,7 +106,7 @@ t_passlistkept() {
   # passlisted <the run's log text>: passlist() of the worktree, as the loop calls it, over a run whose log holds that text.
   passlisted() {
     printf '%s\n' "$1" > "$w.testlog/test-changed.log"
-    ( eval "$(sed -n '/^passlist() {/,/^}/p' "$SRC/lib/testlist.sh"; sed -n '/^testrec() {/,/^}/p;/^testfails() {/,/^}/p' "$SRC/lib/testrun.sh"
+    ( eval "$(sed -n '/^passlist() {/,/^}/p' "$SRC/lib/testlist.sh"; sed -n '/^testrec() {/,/^}/p;/^testfails() {/,/^}/p' "$SRC/lib/testrun.sh"; sed -n '/^CUTJQ=/p' "$SRC/lib/failat.sh"
         sed -n '/^testcounts() {/,/^}/p' "$SRC/lib/records.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; slotwaitatdef)"
       passlist "$w" ) || fail "passlist() failed for the run with the log: $1"
   }

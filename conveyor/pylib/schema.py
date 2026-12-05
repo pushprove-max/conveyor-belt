@@ -466,7 +466,7 @@ class Grown(Shape):
 
 Step = Literal["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed",
                "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge",
-               "amend", "decision", "warm", "land", "fit"]
+               "amend", "decision", "warm", "land", "fit", "loopend"]
 STEPS = get_args(Step)
 # A land refused line's reason (landrefused(), lib/claim.sh) and a fit line's fitKind (fitrec(), lib/claim.sh).
 REFUSALS = ("stale", "passed", "release", "turn", "contract")
@@ -516,13 +516,13 @@ class CardRecord(Shape):
     head: AStr = ABSENT
     yesFrom: ANum = ABSENT
     contractWaived: AStr = ABSENT  # landed: the owner's reason to let it past the persisted-contract check (landone())
+    zeroTests: Literal[True] = ABSENT  # landed: with no linked test after it went back once for one (lib/zerotests.sh)
     # The unmet Done-when items a landed card keeps its issue open for, on its landed and issue lines (lib/dwopen.sh).
     open: AStrs = ABSENT
     paths: AStrs = ABSENT
     pid: ANum = ABSENT
     started: AStr = ABSENT
-    # The card's process runs outside the machine's service (pidfields(), lib/records.sh).
-    offService: Literal[True] = ABSENT
+    offService: Literal[True] = ABSENT  # the card's process runs outside the machine's service (pidfields(), lib/records.sh)
     filing: Literal[True] = ABSENT  # landed: follow-ups filed next; blocked: that filing failed after it (landfile())
     tail: AStr = ABSENT
     firstTry: ADict = ABSENT
@@ -678,7 +678,7 @@ def card_rules(r):
         # A split part shut as done on main lands with done "main", no commit and no product.
         step != "landed" or (len(g("sha")) > 0 and isinstance(g("product"), bool) and g("done") is None)
         or (g("done") == "main" and g("sha") == "" and g("product") is None),
-        g("done") is None or step == "landed",
+        all(g(k) is None or step == "landed" for k in ("done", "zeroTests")),
         g("outside") is None or step == "filed",
         g("offService") is None or step == "worktree" or (step == "start" and of == "split"),
         g("rollout") is None or step == "review" or (step == "landed" and len(g("rollout")) > 0),
@@ -703,7 +703,7 @@ def card_rules(r):
         "pingedAt" not in r or step == "warm",
         "portDiff" not in r or (step == "review" and "scope" not in r),
         ("stop" in r) == ("pass" in r or "rounds" in r),
-        g("stop") is None or (step in ("review", "filed") and all(conform(float, g(k)) and g(k) >= 0 for k in ("pass", "rounds"))),
+        (step != "loopend" or (result == "ok" and g("stop") == "new-p2")) and (g("stop") is None or (step in ("review", "filed", "loopend") and all(conform(float, g(k)) and g(k) >= 0 for k in ("pass", "rounds")))),  # loopend: new-p2 alone (cardfix(), lib/card.sh)
         g("skipped") is None or (step == "test" and result in ("skipped", "fail")),
         g("mutation") in (None, False) or step in ("test", "build", "fix"),
         g("mutationResumes") is None or g("mutationResumes") is False or (step in ("build", "fix") and g("mutation") not in (None, False)

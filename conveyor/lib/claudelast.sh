@@ -160,6 +160,28 @@ fixresume() { # <worktree> <model> <account folder> [agent: claude (the default)
         and (.id | type) == "string" and (.id | test(if $ag == "opencode" or $ag == "antigravity" then $ore else "^[0-9A-Za-z-]+$" end)) and .model == $m and .account == $a
         and (.end | type) == "number" and $now - .end <= $age and (.ctx | type) == "number" and .ctx < $cx) | .id' "$1.claudelast" 2>/dev/null
 }
+# What a session on a seat's <agent> and <model> runs with, and fixresume() matches: its model (a Codex model named by
+# its family is the newest of it: codexmodel()), its account folder (a Claude session's is ACCT's: acctenv(); OpenCode,
+# Codex and agy run on none) and fixresume()'s agent (claude for each other agent), a line each. session1()
+# (lib/session.sh) and fixcanresume() read it. Fails, printing why, when the model or the folder cannot be worked out.
+seatroute() { # <agent> <model>
+  local m=$2 d='' a=$1
+  case $1 in
+    opencode|antigravity) ;;
+    codex) m=$(codexmodel "$m") || { echo "$m"; return 1; } ;;
+    *) a=claude; d=$(acctenv "$ACCT") || { echo "$d"; return 1; } ;;
+  esac
+  printf '%s\n%s\n%s\n' "$m" "$d" "$a"
+}
+# Whether a review fix of <worktree> now would resume its warm session: the fix seat (seat()) read as session1() reads it
+# (seatroute()), and fixresume() names a session for it. Fails when the seat cannot be read, or no session is warm.
+# afterreview() (lib/card.sh) asks it before a first review's new-p2 stop: a warm session fixes the P2s in one round.
+fixcanresume() { # <worktree>
+  local s model agent r
+  s=$(seat fix 2>/dev/null) && jqget "$s" model model agent agent && r=$(seatroute "$agent" "$model") || return 1
+  { read -r model; read -r s; read -r agent; } <<<"$r"
+  [ -n "$(fixresume "$1" "$model" "$s" "$agent")" ]
+}
 # Whether the session <worktree>.claudelast names still holds <card prompt> whole: its record says it never compacted
 # (compacted false) and it was told that card prompt as it is now (told), each with its attempts section taken out
 # (attemptsout(), lib/attempts.sh), as a fix prompt replaces that section and the delta carries it as it is now. A fix
@@ -236,7 +258,7 @@ warmping() { # <worktree>
   cb=$(jq -c 'if (.mu | type) == "object" then {id, total: .mu} else null end' "$1.claudelast" 2>/dev/null) && [ -n "$cb" ] || cb=null
   f=$(jq -cRn --arg m "$m" --arg e "" --argjson s "$((pe - b))" --argjson clb "$cb" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1)
   jq -e 'objects' <<<"$f" >/dev/null 2>&1 || f=$(jq -cn --arg m "$m" --argjson s "$((pe - b))" '{model: $m, sec: $s, unread: "the ping output could not be read"}')
-  jq -c --argjson ok "$ok" --arg why "$why" --argjson e "$pe" 'del(.ok, .subtype, .effort) + {ok: $ok, pingedAt: ($e | todate)} + (if $ok then {} else {reason: $why} end)' <<<"$f" >> "$1.warm" 2>/dev/null
+  jq -c --argjson ok "$ok" --arg why "$why" --argjson e "$pe" 'del(.ok, .cause, .effort) + {ok: $ok, pingedAt: ($e | todate)} + (if $ok then {} else {reason: $why} end)' <<<"$f" >> "$1.warm" 2>/dev/null
   # mu: the session's totals with the ping's (the last result of that session's modelUsage), for the next resume
   # (clbase()), recorded when the ping failed too: a fix may still resume the session (fixresume()), and its totals then
   # count the ping's tokens.

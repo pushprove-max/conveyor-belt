@@ -309,11 +309,30 @@ t_budgetleft() {
   [ "$b" = 3.25 ] || fail "cardusd 5, c7-7 spent \$1.50 + \$0.25: the build got --max-budget-usd '$b', not 3.25: $(cat "$STUB/sessions")"
 }
 
-# Bug it catches: a card a few cents under its limit gave its build a cap too small to start a session (USDLEFTMIN).
+# Bug it catches: a card with less than $1 (USDFLOOR) left under its limit started a build capped at $0.50, a session
+# sure to stop before its work was done, in place of being blocked at the limit before it started.
 t_budgetfloor() {
-  local b; setup '[]'; usdcard 7 c7-7; usdline c7-7 7 build 4.8
-  b=$(budgetbuild cardusd=5 issueusd=off) || exit 1
-  [ "$b" = 0.5 ] || fail "cardusd 5, c7-7 spent \$4.80: the build got --max-budget-usd '$b', not the floor 0.5: $(cat "$STUB/sessions")"
+  setup '[]'; usdcard 7 c7-7; usdline c7-7 7 build 4.8
+  loop control rules cardusd=5 issueusd=off >/dev/null || fail "the rules could not be set"
+  CONVEYOR_CLAUDEHEADLESS=0001 usdsession 7 c7-7 build
+  [ ! -s "$STUB/sessions" ] && [ "$(st 'select(.card == "c7-7" and .step == "blocked") | .reason')" = 'build: stopped at the dollar limit of the card: it has $0.20 of $5 left, less than the $1 a session needs' ] \
+    || fail "cardusd 5, c7-7 spent \$4.80: a session started or the block reason is not the \$1 floor's: $(cat "$STUB/sessions" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: the $1 floor read only the card limit, so a card with $9 of cardusd left whose issue had $0.50 of
+# issueusd left started a session.
+t_budgetissuefloor() {
+  setup '[]'; usdcard 7 c7-7; usdline c7-7 7 build 1; usdline c7-8 7 build 2.5
+  loop control rules cardusd=10 issueusd=4 >/dev/null || fail "the rules could not be set"
+  CONVEYOR_CLAUDEHEADLESS=0001 usdsession 7 c7-7 build
+  [ ! -s "$STUB/sessions" ] && [ "$(st 'select(.card == "c7-7" and .step == "blocked") | .reason')" = 'build: stopped at the dollar limit of issue #7: its cards have $0.50 of $4 left, less than the $1 a session needs' ] \
+    || fail "cardusd 10, issueusd 4, #7 spent \$3.50: a session started or the block reason is not the issue's \$1 floor: $(cat "$STUB/sessions" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: the cap read cardusd alone, so a card with $9 left of it got --max-budget-usd 9 though its issue had
+# $1.50 left of issueusd (c7-8 of #7 spent $1.50 of it).
+t_budgetissue() {
+  local b; setup '[]'; usdcard 7 c7-7; usdline c7-7 7 build 1; usdline c7-8 7 build 1.5
+  b=$(budgetbuild cardusd=10 issueusd=4) || exit 1
+  [ "$b" = 1.5 ] || fail "cardusd 10, issueusd 4, c7-7 spent \$1, #7 \$2.50: the build got --max-budget-usd '$b', not 1.5: $(cat "$STUB/sessions")"
 }
 
 # Bug it catches: an issue the owner raised the limit of (usdraise, `retry <issue> --usd`) had its build capped at the
@@ -357,11 +376,11 @@ EOT
   [ "$s" = '5 3' ] || fail "cardusd 5, a first try refused after \$2: the two tries got --max-budget-usd '$s', not '5 3': $(cat "$STUB/sessions" 2>&1) $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches: a build with cardusd off (an issue limit alone on) was given a cap.
+# Bug it catches: a build with cardusd off (an issue limit alone on) was given no cap, so it could spend past issueusd.
 t_budgetoff() {
   local b; setup '[]'; usdcard 7 c7-7; usdline c7-7 7 build 1
   b=$(budgetbuild cardusd=off issueusd=8) || exit 1
-  [ -z "$b" ] || fail "cardusd off, issueusd 8: the build got --max-budget-usd '$b', not none: $(cat "$STUB/sessions")"
+  [ "$b" = 7 ] || fail "cardusd off, issueusd 8, #7 spent \$1: the build got --max-budget-usd '$b', not 7: $(cat "$STUB/sessions")"
 }
 
 # Bug it catches: a build step whose first try the model API refused read claude --help again for its second try, as

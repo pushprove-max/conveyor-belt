@@ -104,6 +104,7 @@ GOOD = [
     line("rebase", port=True),
     line("land", "refused", reason="stale", sec=3),
     line("fit", fitKind="threeway", sec=1),
+    line("loopend", stop="new-p2", rounds=0, **{"pass": 1}),
 ]
 ODD = {"x": [1]}
 # willcheck()'s times as willtimed() must never write them: below 0, not a number, or off a build or fix line.
@@ -119,6 +120,10 @@ FITBAD = [json.dumps(line("land", "refused", reason="conflict", sec=1)), json.du
           json.dumps(line("fit", fitKind="union")), json.dumps(line("fit", fitKind="judge", sec=-1)), json.dumps(line("fit", sec=1)),
           json.dumps(line("fit", fitKind="clean", kind="check", sec=1)), json.dumps(line("pushed", fitKind="union"))]
 PORTBAD = [json.dumps(line("review", portDiff=True, scope="whole")), json.dumps(line("picked", portDiff=True))]
+# The loopend line (cardfix(), lib/card.sh) as it is never written: with no stop, a stop other than new-p2, or a result
+# other than ok. Bug caught: the check took a loopend line that the review readers would read as some other stop.
+LOOPBAD = [json.dumps(line("loopend")), json.dumps(line("loopend", stop="go", rounds=0, **{"pass": 1})),
+           json.dumps(line("loopend", "fail", stop="new-p2", rounds=0, **{"pass": 1}))]
 # The pick's dependsOn (depsback(), lib/pick.sh) as the pick never writes it: an item that is no #N, repository issue or
 # card id, a lone value, or off a picked line.
 DEPSBAD = [json.dumps(line("picked", dependsOn=[True])), json.dumps(line("picked", dependsOn="#6")), json.dumps(line("worktree", dependsOn=[6]))]
@@ -186,7 +191,7 @@ EXTRA = ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future"))
          # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
          json.dumps(line("test", mutation=[], mutationResumes=0)), json.dumps(line("build", mutationResumes=1)),
          json.dumps(line("fix", mutation=[], mutationResumes=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
-         *WILLBAD, *FITBAD,
+         *WILLBAD, *FITBAD, *LOOPBAD,
          json.dumps(line("start", of="build", reloadSec=-1)), json.dumps(line("start", of="build", reloadSec="1")), json.dumps(line("picked", reloadSec=1)),
          json.dumps(line("review", bookSec=-1)), json.dumps(line("review", bookSec="1")), json.dumps(line("picked", bookSec=1)),
          json.dumps(line("picked", lockSec=-1)), json.dumps(line("picked", lockSec="1")), json.dumps(line("worktree", lockSec=1))]
@@ -228,13 +233,13 @@ ONECLI = (" -tokens.claude", " -tokens.codex")
 # The schema fields the check refuses as null or as false on a picked line, as check.jq did; it takes each other one so.
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust",
            "scope", "portDiff", "caseTotal", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
-           "dependsOn", "offService"}
+           "dependsOn", "offService", "filing", "zeroTests"}
 FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "pingedAt", "sameClass",
             "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
             "noIssue", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
-            "dependsOn", "offService", "excerpt", "fitKind"}
+            "dependsOn", "offService", "excerpt", "fitKind", "filing", "zeroTests"}
 
 
 class Folder(unittest.TestCase):

@@ -2,7 +2,7 @@
 // The Setup box changes only the rules it asks (#1968): a Review of new rules, with or without a project or a preset
 // to start from, sends no change to a rule the record confirmed before, each action goes with setup: true, the host's
 // refusal shows, and a record that names no rule confirmed while it holds settings keeps them. The steps and what each
-// sends: dashboard-view.onboard.test.mjs. Shared setup: dashboard-view.helpers.mjs.
+// sends: dashboard-view.ct2-onboard.test.mjs. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { clone, boot, deliver, next, full, settle, act, rulesP, cases, startFrom } from './dashboard-view.helpers.mjs';

@@ -1,18 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
-// Two tabs of the page, each with the Board (Move up) and All open issues (Order first). Bug they catch: a tab never
-// heard a control answer given in another tab, so until its next snapshot its pins stayed the old ones, and an Undo
-// that sends a whole order (`control order 20`) passed its pin check there and erased the pin the other tab had just
-// set. The page's other tabs now hear each control answer (parts/app-pins.js). Shared setup: dashboard-view.helpers.mjs.
+// Two tabs of Control Tower v2's page (v2.html), each with Held & Queued (the Board: Move up) and All Open Issues
+// (Order first). Bug they catch: a tab never heard a control answer given in another tab, so until its next snapshot
+// its pins stayed the old ones, and an Undo that sends a whole order (`control order 20`) passed its pin check there
+// and erased the pin the other tab had just set. The page's other tabs now hear each control answer
+// (parts/app-pins.js). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, note, settle, full, bcard, act, record, panel, expand, cases, tabBtn, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, bcard as onBoard, act, record, expand, cases, T0 } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-const listP = (w) => expand(w, 'rules-issues');  // All open issues, opened: it starts collapsed
+// v2's page at Queue, Held & Queued (o: more of boot()'s options); each panel read in the view that shows it (shown()).
+const page = (o = {}) => v2({ query: '?tab=overview&view=board', ...o });
+const boardP = (w) => shown(w, 'board');
+const bcard = (w, n) => { boardP(w); return onBoard(w, n); };
+const listP = (w) => { shown(w, 'rules-issues'); return expand(w, 'rules-issues'); };  // All Open Issues, opened
+const note = (w) => boardP(w).querySelector('.board-note').textContent;
 const undoOf = (p) => p.querySelector('.board-note [data-act="undo"]');
-const lastUndo = (w) => panel(w, 'rules').querySelector('.rules-last [data-act="undo"]');
+// Last change here, on the Rules tab's Rules view.
+const lastUndo = (w) => shown(w, 'rules').querySelector('.rules-last [data-act="undo"]');
 const bodies = (w) => w.posts.splice(0).map((p) => p.body);
 // #20, #21 and #22 queued and listed in All open issues; pins: the order in both panels' snapshot.
-function shown(pins) {
+function pinsSnap(pins) {
   const d = full(T0), r = d.panels.rules.data;
   d.panels.board.data.control.order = pins.slice();
   r.control.order = pins.slice();
@@ -40,22 +48,22 @@ function tabsChannel() {
 // F2: with #20 pinned, tab A moves #21 up; tab B, opened on [21, 20], uses Order first for #22. Without the fix tab A's
 // Undo still checked [21, 20] against [21, 20] and sent `control order 20`, which erased #22's pin. The Undo pinned
 // only #21, so it stays on the line once tab B's answer is heard, and it only unpins #21: #22 keeps its pin.
-test('the Board\'s Undo in one tab, once Order first in another tab added a pin, only unpins its own', async () => {
-  const Chan = tabsChannel(), a = boot({ channel: Chan }), b = boot({ channel: Chan });
-  deliver(a, shown([20]));
+test('v2 Queue: the Board\'s Undo in one tab, once Order first in another tab added a pin, only unpins its own', async () => {
+  const Chan = tabsChannel(), a = page({ channel: Chan }), b = page({ channel: Chan });
+  deliver(a, pinsSnap([20]));
   a.reply = record({ order: [21, 20] });
   act(bcard(a, 21), 'up').click();
   await settle(); await settle();
   assert.deepEqual(bodies(a), [{ action: 'order', args: ['--was', '["20"]', '21', '20'], repo: 'sample' }], 'tab A: Move up of #21 with #20 pinned');
-  deliver(b, shown([21, 20]));
+  deliver(b, pinsSnap([21, 20]));
   b.reply = record({ order: [22, 21, 20] });
   orderFirst(b, 22);
   await settle(); await settle();
   assert.deepEqual(bodies(b), [{ action: 'order', args: ['--was', '["21","20"]', '22', '21', '20'], repo: 'sample' }], 'tab B: Order first of #22 over [21, 20]');
   assert.deepEqual(bodies(a), [], 'tab A sends nothing after tab B was answered order [22, 21, 20]');
-  assert.ok(undoOf(panel(a, 'board')), 'tab A: the Undo of the Move up of #21 stays once tab B was answered order [22, 21, 20]');
+  assert.ok(undoOf(boardP(a)), 'tab A: the Undo of the Move up of #21 stays once tab B was answered order [22, 21, 20]');
   a.reply = record({ order: [22, 20] });
-  undoOf(panel(a, 'board')).click();
+  undoOf(boardP(a)).click();
   await settle(); await settle();
   assert.deepEqual(bodies(a), [{ action: 'unpin', args: ['21'], repo: 'sample' }], 'tab A: the Undo of the Move up of #21 after tab B was answered order [22, 21, 20]');
 });
@@ -65,14 +73,14 @@ test('the Board\'s Undo in one tab, once Order first in another tab added a pin,
 // this tab never hears of, comes dated T0 - 1 s (12:00:00), before that answer, so the Board keeps the answer's order.
 // Bug: the next queue move sent `control order 22 20 21`, and the host dropped #33. Now the move names the pins it was
 // worked out from, and the host, which holds [20, 22, 21, 33], refuses it (conveyor/tests/cardorder.test.sh).
-test('a queue move over pins a snapshot dated early did not replace names them, and the host\'s refusal shows', async () => {
-  const w = boot();
-  deliver(w, shown([21]));
+test('v2 Queue: a queue move over pins a snapshot dated early did not replace names them, and the host\'s refusal shows', async () => {
+  const w = page();
+  deliver(w, pinsSnap([21]));
   w.reply = record({ order: [20, 22, 21] }, T0);
   act(bcard(w, 22), 'up').click();
   await settle(); await settle();
   assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', '["21"]', '20', '22', '21'], repo: 'sample' }], 'Move up of #22 with #21 pinned');
-  const early = shown([20, 22, 21, 33]), at = new Date(T0 - 1000).toISOString();
+  const early = pinsSnap([20, 22, 21, 33]), at = new Date(T0 - 1000).toISOString();
   early.panels.board.data.readAt = early.panels.rules.data.readAt = at;
   next(w, early);
   w.reply = { ok: false, status: 400, text: () => Promise.resolve('conveyor: control order: the pins changed since this order was worked out; nothing changed') };
@@ -88,13 +96,13 @@ test('a queue move over pins a snapshot dated early did not replace names them, 
 // `control order 20 22` from them, which erased the pin #21 had just been given. Now it works it out from [21, 20, 22].
 // (#22 was pinned before, so the Undo is a whole order; an Undo of a new pin only unpins it.)
 async function pinnedInOtherTab() {
-  const Chan = tabsChannel(), a = boot({ channel: Chan }), b = boot({ channel: Chan });
-  deliver(a, shown([20, 22]));
+  const Chan = tabsChannel(), a = page({ channel: Chan }), b = page({ channel: Chan });
+  deliver(a, pinsSnap([20, 22]));
   a.reply = record({ order: [22, 20] });
   orderFirst(a, 22);
   await settle(); await settle();
   assert.deepEqual(bodies(a), [{ action: 'order', args: ['--was', '["20","22"]', '22', '20'], repo: 'sample' }], 'tab A: Order first of #22 with [20, 22] pinned');
-  deliver(b, shown([22, 20]));
+  deliver(b, pinsSnap([22, 20]));
   b.reply = record({ order: [21, 20, 22] });
   act(bcard(b, 21), 'up').click();
   await settle(); await settle();
@@ -102,15 +110,14 @@ async function pinnedInOtherTab() {
   a.reply = record({ order: [21, 20] });
   return a;
 }
-test('the note Undo of Order first in one tab keeps the pin a Move up in another tab set', async () => {
+test('v2 Queue: the note Undo of Order first in one tab keeps the pin a Move up in another tab set', async () => {
   const a = await pinnedInOtherTab();
   undoOf(listP(a)).click();
   await settle(); await settle();
   assert.deepEqual(bodies(a), [{ action: 'order', args: ['--was', '["21","20","22"]', '21', '20', '22'], repo: 'sample' }], 'tab A: the note Undo of Order first of #22 after tab B was answered order [21, 20, 22]');
 });
-test('the Undo in Last change here in one tab keeps the pin a Move up in another tab set', async () => {
+test('v2 Rules: the Undo in Last change here in one tab keeps the pin a Move up in another tab set', async () => {
   const a = await pinnedInOtherTab();
-  tabBtn(a, 'rules').click();
   lastUndo(a).click();
   await settle(); await settle();
   assert.deepEqual(bodies(a), [{ action: 'order', args: ['--was', '["21","20","22"]', '21', '20', '22'], repo: 'sample' }], 'tab A: the Undo of Order first of #22 in Last change here after tab B was answered order [21, 20, 22]');
@@ -119,9 +126,9 @@ test('the Undo in Last change here in one tab keeps the pin a Move up in another
 // The channel's reader takes only a message of the shape a tab sends ({repo, rec with its mode, at}): one with no
 // mode, no project, a list for a record or an `at` that is no time moves no pin, and the Undo it would take off stays.
 // #21 is pinned before its Move up, so its Undo is a whole order, worked out from the pins this tab heard of.
-test('a message from another tab in any other shape is not heard', async () => {
-  const Chan = tabsChannel(), a = boot({ channel: Chan }), other = new Chan('conveyor-board-control');
-  deliver(a, shown([20, 21]));
+test('v2 Queue: a message from another tab in any other shape is not heard', async () => {
+  const Chan = tabsChannel(), a = page({ channel: Chan }), other = new Chan('conveyor-board-control');
+  deliver(a, pinsSnap([20, 21]));
   a.reply = record({ order: [21, 20] });
   act(bcard(a, 21), 'up').click();
   await settle(); await settle();
@@ -132,9 +139,9 @@ test('a message from another tab in any other shape is not heard', async () => {
   for (const m of bad) {
     other.postMessage(m);
     await settle(); await settle();
-    assert.ok(undoOf(panel(a, 'board')), `tab A keeps the Undo of the Move up of #21 after the message ${JSON.stringify(m)}`);
+    assert.ok(undoOf(boardP(a)), `tab A keeps the Undo of the Move up of #21 after the message ${JSON.stringify(m)}`);
   }
-  undoOf(panel(a, 'board')).click();
+  undoOf(boardP(a)).click();
   await settle(); await settle();
   assert.deepEqual(bodies(a), [{ action: 'order', args: ['--was', '["21","20"]', '20', '21'], repo: 'sample' }], 'tab A: the Undo of the Move up of #21 over [21, 20] after messages it does not read');
 });
@@ -147,10 +154,10 @@ test('a message from another tab in any other shape is not heard', async () => {
 // moves among them, so its Undo is a whole order (an Undo of a new pin only unpins it, which keeps every other pin).
 const refused = { ok: false, status: 409, text: () => Promise.resolve('conveyor: control order: the pins changed since this order was worked out; nothing changed') };
 async function otherAddress(f, start, mine, bPins, theirs, args, where) {
-  const a = boot({ channel: tabsChannel() }), b = boot({ channel: tabsChannel() });
-  deliver(a, shown(start));
+  const a = page({ channel: tabsChannel() }), b = page({ channel: tabsChannel() });
+  deliver(a, pinsSnap(start));
   mine(a); await settle(); await settle();
-  deliver(b, shown(bPins));
+  deliver(b, pinsSnap(bPins));
   theirs(b); await settle(); await settle();
   bodies(a); bodies(b);
   a.reply = refused;
@@ -159,9 +166,9 @@ async function otherAddress(f, start, mine, bPins, theirs, args, where) {
   assert.deepEqual(bodies(a), [{ action: 'order', args, repo: 'sample' }], `${f}: tab A's Undo after tab B, at another address, was answered order ${JSON.stringify(bPins)}`);
   assert.match(where(a).querySelector('.board-note, .rules-note').textContent, /Not done: .*the pins changed since this order was worked out/, `${f}: tab A says the host refused its Undo ${JSON.stringify(args)}`);
 }
-test('F2: the Board\'s Undo in a tab at another address names its pins, and says the refusal', () => otherAddress('F2', [20, 21],
+test('v2 Queue F2: the Board\'s Undo in a tab at another address names its pins, and says the refusal', () => otherAddress('F2', [20, 21],
   (a) => { a.reply = record({ order: [21, 20] }); act(bcard(a, 21), 'up').click(); }, [21, 20],
-  (b) => { b.reply = record({ order: [22, 21, 20] }); orderFirst(b, 22); }, ['--was', '["21","20"]', '20', '21'], (a) => panel(a, 'board')));
-test('F1: the Undo of Order first in a tab at another address names its pins, and says the refusal', () => otherAddress('F1', [20, 22],
+  (b) => { b.reply = record({ order: [22, 21, 20] }); orderFirst(b, 22); }, ['--was', '["21","20"]', '20', '21'], (a) => boardP(a)));
+test('v2 Queue F1: the Undo of Order first in a tab at another address names its pins, and says the refusal', () => otherAddress('F1', [20, 22],
   (a) => { a.reply = record({ order: [22, 20] }); orderFirst(a, 22); }, [22, 20],
   (b) => { b.reply = record({ order: [21, 22, 20] }); act(bcard(b, 21), 'up').click(); }, ['--was', '["22","20"]', '20', '22'], (a) => listP(a)));

@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 import { actionsOf, parseActions, parseFixes } from './actions'
 import type { Act, Def, Fix, Row } from './actions'
 import { C, cols, fitWidth, plain } from './elements'
 import type { Snap } from './sources'
 
-// The /units pane's three tabs, Board, Actions and On the belt (hooks/units.tsx draws them under the count band and
-// keeps the tab), and the Actions tab's presses.
-export type Tab = 'board' | 'actions' | 'belt'
+// The /units pane's five tabs, Board, Actions, On the belt, Needs you and Landed (hooks/units.tsx draws them under the
+// count band and keeps the tab), the Actions tab's presses, and the named actions you bind your own keys to.
+export type Tab = 'board' | 'actions' | 'belt' | 'needs' | 'landed'
+// The tabs in their order: the keys 1 to 5 pick them.
+export const TABS: Tab[] = ['board', 'actions', 'belt', 'needs', 'landed']
+// The other tabs of a tab row too wide for the pane (tabsEl): shown by a press on `+<n> more`, hidden by a second
+// press or by a tab picked.
+const moreOpen = atom({ plugin: 'conveyor-belt', key: 'tabsMore' } as const, false)
 // armed: the two-press button pressed once, and when; said: each line's answer by its row's address (Sending… while
 // the action is out, then the done text, with the Undo it offers, or `Not done: <the host's answer>`); undoRow: the row
 // whose Undo the key u presses, the newest done line with one. An answer keeps its row's lead and section: a row the
@@ -76,38 +81,144 @@ async function press($: EngineInterface, ctx: Ctx, a: Act, line: Line, def: Def)
 export type Ctx = { main: string; fetch: () => Promise<string> }
 type El = any
 
-// The three tabs: the one shown is a filled label, the others their Buttons (a click, or 1, 2 or 3 while the pane has
-// the focus); each is followed by its key in dim text, as an action's button. The Actions tab's name counts the cards
-// that need you (`1 needs you`, `2 need you`; only the count where that is wider than the pane), the On the belt tab's
-// the cards on the belt (`On the belt · 15`). On one line, a space between them, when all fit the width, else one a line;
-// a tab whose key does not fit beside it has its key on the line under it.
-export const tabsEl = (ui: { Box: El; Text: El; Button: El }, snap: Snap, cur: Tab, w: number, pick: (t: Tab) => void) => {
+// The five tabs: the one shown is a filled label, the others their Buttons (a click, or 1 to 5 while the pane has the
+// focus); each is followed by its key in dim text, as an action's button. The On the belt tab's name counts the cards on
+// the belt (`On the belt · 15`), the Needs you tab's the cards that need you, the Landed tab's the cards landed today.
+// On one line, a space between them, when all fit the width. Else the line holds the tab shown and one Button
+// `+<n> more` (on the line under it when the two do not fit), and a press on it shows the other tabs under it, a line
+// each. A tab whose key does not fit beside it has its key on the line under it.
+// more: whether the other tabs are shown (moreOpen), and how to show or hide them.
+export const tabsEl = (ui: { Box: El; Text: El; Button: El }, snap: Snap, cur: Tab, w: number, pick: (t: Tab) => void,
+  more: { open: boolean; set: (open: boolean) => void }) => {
   const { Box, Text, Button } = ui
-  const n = snap.needs.length
+  const names: Record<Tab, string> = { board: 'Board', actions: 'Actions', belt: `On the belt · ${snap.belt.length}`,
+    needs: `Needs you · ${snap.needs.length}`, landed: `Landed · ${snap.landedCount}` }
+  const tabs = TABS.map((t, i): [Tab, string, string] => [t, names[t], String(i + 1)])
   // Each tab: the one shown ` label ` (2 columns more than its label), the other `[ label ]` (4 more), then a space and
-  // its key; a space between two. An Actions tab wider than the pane shows only its count (`Actions · 1`).
+  // its key; a space between two.
   const tabCols = (t: Tab, l: string) => cols(l) + (t === cur ? 2 : 4)
-  const full = n ? `Actions · ${n} ${n === 1 ? 'needs' : 'need'} you` : 'Actions'
-  const tabs: [Tab, string, string][] = [['board', 'Board', '1'], ['actions', !n || tabCols('actions', full) <= w ? full : `Actions · ${n}`, '2'],
-    ['belt', `On the belt · ${snap.belt.length}`, '3']]
-  const wide = tabs.reduce((x, [t, l]) => x + 1 + tabCols(t, l) + 2, -1) <= w
+  const tabEl = ([t, label, key]: [Tab, string, string], gap: boolean, onPress: () => void) => {
+    const beside = tabCols(t, label) + 2 <= w
+    return (
+      <Box key={`tabrow-${t}`} flexDirection={beside ? 'row' : 'column'}>
+        {gap ? <Text key="gap"> </Text> : null}
+        {t === cur
+          ? <Text key="tab" bold inverse color={C.head}>{` ${label} `}</Text>
+          : <Button key={`tab-${t}`} label={label} hotkey={key} onPress={onPress} />}
+        {beside ? <Text key="sp"> </Text> : null}
+        <Text key="key" dimColor>{key}</Text>
+      </Box>
+    )
+  }
+  if (tabs.reduce((x, [t, l]) => x + 1 + tabCols(t, l) + 2, -1) <= w) {
+    return <Box key="tabs" flexDirection="row">{tabs.map((x, i) => tabEl(x, i > 0, () => pick(x[0])))}</Box>
+  }
+  const shown = tabs.filter(x => x[0] === cur), others = tabs.filter(x => x[0] !== cur)
+  const label = `+${others.length} more`
+  const oneLine = shown.reduce((x, [t, l]) => x + tabCols(t, l) + 2 + 1, cols(label) + 4) <= w
   return (
-    <Box key="tabs" flexDirection={wide ? 'row' : 'column'}>
-      {tabs.map(([t, label, key], i) => {
-        const beside = tabCols(t, label) + 2 <= w
-        return (
-          <Box key={`tabrow-${t}`} flexDirection={beside ? 'row' : 'column'}>
-            {wide && i ? <Text key="gap"> </Text> : null}
-            {t === cur
-              ? <Text key="tab" bold inverse color={C.head}>{` ${label} `}</Text>
-              : <Button key={`tab-${t}`} label={label} hotkey={key} onPress={() => pick(t)} />}
-            {beside ? <Text key="sp"> </Text> : null}
-            <Text key="key" dimColor>{key}</Text>
-          </Box>
-        )
-      })}
+    <Box key="tabs" flexDirection="column">
+      <Box key="tabhead" flexDirection={oneLine ? 'row' : 'column'}>
+        {shown.map(x => tabEl(x, false, () => undefined))}
+        {oneLine ? <Text key="gap"> </Text> : null}
+        <Button key="tab-more" label={label} onPress={() => more.set(!more.open)} />
+      </Box>
+      {more.open ? others.map(x => tabEl(x, false, () => pick(x[0]))) : null}
     </Box>
   )
+}
+
+// The pick of the last tab row drawn (tabsRow), for the keys 1 to 5 (tabKeys); null until a tab row is drawn in this
+// load, and again once the pane is drawn with no tab row (noTabs).
+let lastPick: ((t: Tab) => void) | null = null
+// The pane drawn with no tab row (no snapshot): the keys 1 to 5 go on until a tab row is drawn again.
+export function noTabs() {
+  lastPick = null
+}
+// The pane's tab row (tabsEl) with its other tabs shown or hidden (moreOpen); a tab picked hides them.
+export async function tabsRow($: EngineInterface, ui: { Box: El; Text: El; Button: El }, snap: Snap, cur: Tab, w: number, pick: (t: Tab) => void) {
+  const set = (open: boolean) => void update($, moreOpen, () => open).catch(() => undefined)
+  lastPick = t => { set(false); pick(t) }
+  return tabsEl(ui, snap, cur, w, lastPick, { open: (await read($, moreOpen)) === true, set })
+}
+
+// The keys 1 to 5 in the terminal pane `pane` pick the tabs, those a narrow tab row folds under `+<n> more` too (a
+// Button's hotkey works only while it is drawn): each key runs the pick of the last tab row drawn (lastPick), which
+// hides the other tabs. With no tab row drawn (not yet, or not since the pane lost its snapshot), or with Ctrl or
+// Meta, the key goes on.
+export function tabKeys(on: Parameters<Register>[0], pane: string) {
+  lastPick = null
+  for (const [i, t] of TABS.entries()) {
+    on('ui.key', { component: 'Pane', requestId: pane, key: String(i + 1) }, async ($, e, next) => {
+      if (!lastPick || e.ctrl || e.meta) return next(e)
+      lastPick(t)
+      return {}
+    }).catch(($, e, next) => next(e))
+  }
+}
+
+// The named actions, with no default chord: you bind each in ~/.claude/keybindings.json, and Claude Code 2.1.337 raises
+// the chord in `ui.key` with the bound action, at the prompt: the terminal only. Its keybindings.json keeps only its own
+// actions and `command:<name>` ones (the others it drops), so a binding names `command:` and the action's name, in the
+// "Chat" context, and the hook matches that whole string. open is `/units pane on`; the others press the session's own
+// project's pane button of that actions.json id and label.
+export const NAMED_OPEN = 'command:conveyor-belt:units.open'
+export const NAMED: Record<string, { id: string; label: string }> = {
+  'command:conveyor-belt:units.pushNow': { id: 'push-now', label: 'Push now' },
+  'command:conveyor-belt:units.pauseAfterCurrent': { id: 'pause', label: 'Pause after current' },
+}
+export const NAMED_KEYS = [NAMED_OPEN, ...Object.keys(NAMED)]
+// What a named action presses on: the board the pane draws, its time, and where its actions run.
+export type Board = { snap: Snap; now: number; ctx: Ctx }
+const lineOf = (section: string, r: Row): Line => ({ addr: r.addr, lead: r.lead, section, ...(r.alone ? { alone: true } : {}) })
+
+// A press of a named action (NAMED): the same press as a click on the pane's button of the own project (press), so a
+// two-press action's first press arms that button and a second within ARM_MS, from the chord or the button, sends it.
+// Answers what the toast says: what to press next, the action's answer, or why nothing was sent.
+export async function pressNamed($: EngineInterface, n: { id: string; label: string }, b: Board | null): Promise<string> {
+  if (!b) return `units: ${n.label}: the board could not be read; nothing was sent`
+  const got = await defsOf($)
+  if ('error' in got) return got.error
+  const def = got.defs.get(n.id)
+  const own = b.snap.own ?? ''
+  for (const s of actionsOf(b.snap, b.now)) {
+    for (const r of s.rows) {
+      const a = r.acts.find(x => x.id === n.id && x.repo === own)
+      if (!a || !def) continue
+      await press($, b.ctx, a, lineOf(s.title, r), def)
+      const p = await read($, presses)
+      if (p.armed?.addr === a.addr) return `${a.label}: press the same keys again within ${ARM_MS / 1000} s to ${a.again}`
+      return p.said[r.addr]?.text ?? ''
+    }
+  }
+  return `units: ${n.label} is not on the Actions tab for ${own || 'this session\'s project'} now; nothing was sent`
+}
+
+// What the toast says after open: why the pane is not drawn, '' when it is.
+type Placed = { isPlaced?: boolean; reason?: string } | undefined
+const openText = (p: Placed) => p?.isPlaced === false ? `units: the Conveyor pane is not drawn (${p.reason ?? 'not placed'})` : ''
+const NO_PACK = 'units: this checkout has no Conveyor pack (.conveyor/project.json); nothing was done'
+
+// What a named action needs of the /units load (hooks/units.tsx). begin: the load's start, false outside a checkout
+// with a Conveyor pack; polled: whether a poll keeps the board fresh (the pane is on); fetch: a fetch of the board, as
+// /units starts one; board: the board read, null before the first; open: `/units pane on`, answering its placement.
+export type Load = { begin: () => Promise<boolean>; polled: () => boolean; fetch: () => Promise<void>; board: () => Promise<Board | null>; open: () => Promise<Placed> }
+
+// The board a named press presses on. A session with the pane off has no poll: its board is missing (never fetched)
+// or as old as its last fetch, so the press waits for a fetch of its own. Null when none could be read.
+const freshBoard = async (l: Load) => {
+  if (!l.polled() || !(await l.board())) await l.fetch().catch(() => undefined)
+  return l.board()
+}
+
+// The ui.key hook of the named actions (NAMED_KEYS, hooks/units.tsx registers one each). The hook answers at once, as
+// Claude Code passes a key on after 50 ms; the press goes on after it, and its answer is a toast.
+export async function namedKey($: EngineInterface, e: { action?: string }, next: (e: any) => Promise<{}>, l: Load) {
+  if (!e.action || !NAMED_KEYS.includes(e.action)) return next(e)
+  const n = NAMED[e.action]
+  const go = async () => (!(await l.begin()) ? NO_PACK : n ? pressNamed($, n, await freshBoard(l)) : openText(await l.open()))
+  void go().then(t => (t ? $.ui.toast(t) : undefined)).catch(() => undefined)
+  return {}
 }
 
 // A row's lines, each a list of the parts after its lead (w: a part's columns; the first `buttons` parts are its
@@ -161,7 +272,7 @@ export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; But
   const own = snap.own ?? ''
   const rowEl = (section: string) => (r: Row) => {
     const said = p.said[r.addr]
-    const line = { addr: r.addr, lead: r.lead, section, ...(r.alone ? { alone: true } : {}) }
+    const line = lineOf(section, r)
     // A lone lead (Row alone) is cut to the width, and no part goes on its line.
     const lead = r.alone ? plain(fitWidth([{ t: r.lead }], w)) : r.lead
     // The parts after the lead: each button, `[ label ]`, with its key in dim text after it, then the tail.

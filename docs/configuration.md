@@ -203,7 +203,7 @@ that changes the runner runs the test files that name the runner, and the tests 
 runner, not a test".
 
 For a bug card, Conveyor runs each of the card's test files alone, on main's code without the fix, with
-`test.fileCommand`. It adds the path of the file at the end of the command, for example `"fileCommand": "node --test"`.
+`test.fileCommand`. Then it runs the files that failed there again, with the fix, the same way. It adds the path of the file at the end of the command, for example `"fileCommand": "node --test"`.
 With no `test.fileCommand`, it runs the file with the runner of its language
 ([Which tests a card runs](#which-tests-a-card-runs)). It does not run `test.command` or the full suite for this check.
 When Conveyor has no runner for a file, the check stops with exit 2 and runs no test. The reason says that the pack
@@ -410,7 +410,10 @@ narrows its list to more than 3 times `test.cardFiles`, the cap chooses that man
 most recently, then the linked files, then the others. Then the files that failed most recently in a test step run, then the others in the order of the test map. The 5 places go in
 this order too. The card's test step
 says this, and the Board shows the note with the step. If no test file is linked to the change, the card runs no
-test. The card's test line says so.
+test. The card's test line says so. When the change also changes code, the test line fails, and the card goes back to
+a fix session once, to add a test or link one. A change of documents or of comments alone does not go back. If the
+next test step again finds no linked test, the card lands, and its `landed` line has `zeroTests: true`. Until it goes
+back, no batch takes the card.
 
 The rule **Stop a card's tests at the first failure** is on in a new project. When it is on, the first failed case
 ends the card's test run. No other test file starts, and Conveyor stops the files that still run. The output, the
@@ -704,10 +707,13 @@ issue has no issue limit.
 At a limit, Conveyor does not start the session. It blocks the card and keeps its work as a patch. The issue limit is
 checked first. The reason names the limit and what was spent, for example `stopped at the dollar limit of the card: it
 spent $12 of $10`. Conveyor does not end a step that runs, so a card can pass a limit by one step. A Claude Code
-build, fix or rebase session is the exception when its `claude` takes `--max-budget-usd`: Conveyor gives it the dollars
-the card has left under `cardusd`, or under the raised limit of its issue, never less than 50 cents, and Claude Code
-stops the session at that amount. When the model API refuses a try and Conveyor tries again, the next try gets that
-amount less what the refused tries spent. To let the card go on,
+build, fix or rebase session is the exception when its `claude` takes `--max-budget-usd`: Conveyor gives it the
+smaller of the dollars the card has left under `cardusd` and the dollars its issue has left under `issueusd` (or under
+the raised limit of its issue), and Claude Code stops the session at that amount. With less than $1 left under either
+limit, Conveyor does not start the session and blocks the card, as at the limit. The reason says what is left, for
+example `stopped at the dollar limit of the card: it has $0.20 of $10 left, less than the $1 a session needs`. When
+the model API refuses a try and Conveyor tries again, the next try gets that amount less what the refused tries spent,
+never more. To let the card go on,
 raise the limit or set it to `off`, and give the card back with `conveyor.sh retry <issue>`. When a step has no price, the total is
 not known and the limits are not checked: the session starts, and the log of the loop says so. The dollars a Claude Code
 session gets then count only the steps that have a price.

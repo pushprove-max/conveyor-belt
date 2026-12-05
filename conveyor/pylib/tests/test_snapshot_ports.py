@@ -93,6 +93,21 @@ class Track(unittest.TestCase):
         want = jq(source("jq/track.jq") + " map(reviews)", CARDS)
         self.assertEqual(enc([track.reviews(c) for c in CARDS]), want)
 
+    def test_reviews_take_a_loopend_lines_stop(self):
+        """Bug caught (review of #2903, F1): review 1's line is written with no stop before its warm-only fix round
+        waits; the session went cold there, so cardfix() ended the loop as new-p2 with a loopend line after it, and the
+        track's review 1 (the Board's reviews belt) had loopEnd null. cW: a review with no stop whose fix ran, then one
+        that ended the loop as go, keeps loopEnd null on review 1; cE: a review line's own loopEnd wins."""
+        end, go = {"stop": "new-p2", "own": 1, "rounds": 0}, {"stop": "go", "own": 2, "rounds": 1}
+        cards = [{"card": "cC", "x": {"log": [ln("review", "01:00:00", result="NO-GO"), ln("loopend", "01:00:01", result="ok", loopEnd=end),
+                                              ln("filed", "01:10:00", loopEnd=end)]}},
+                 {"card": "cW", "x": {"log": [ln("review", "01:00:00", result="NO-GO"), ln("start", "01:00:01", of="fix"), ln("fix", "01:05:00"),
+                                              ln("review", "01:10:00", result="GO", loopEnd=go)]}},
+                 {"card": "cE", "x": {"log": [ln("review", "01:00:00", result="GO", loopEnd=go), ln("loopend", "01:00:01", loopEnd=end)]}}]
+        got = [[r["loopEnd"] for r in track.reviews(c)] for c in cards]
+        self.assertEqual(got, [[end], [None, go], [go]], "the port's loopEnd of each review round")
+        self.assertEqual(enc([track.reviews(c) for c in cards]), jq(source("jq/track.jq") + " map(reviews)", cards))
+
 
 
 

@@ -92,6 +92,85 @@ t_checkstep() {
     || fail "the first run of the card's tests, after a step that ran none, was not its first: $(st 'select(.issue == 8 and .step == "test")')"
 }
 
+# Card c7's checked() after a build whose reply says `D1 met: gone.test.sh passes`, on fixture state: the build adds
+# gone.test.sh and bad.txt (which fails the checks) and changes ok.txt, so a fix that removes both still leaves a
+# change; the issue has one Done-when item. With one <fix>, docdrift() finds no docs line, so the one session is the
+# checks' fix session; with two, docdrift() gives a stand-in hit, so the first is the DOCSFIX session and the second the
+# checks'. session() stands for each: its nth call runs the nth <fix> in the worktree, replaces <worktree>.out with a
+# reply that holds no D<n> line, as a fix reply does, and notes the call in $STUB/sessions. Each donewhen() run is
+# noted in $STUB/dw. run.out holds `checked <exit>`.
+ccdw() { # <fix>...
+  local i
+  fx_wt 'echo x > bad.txt; echo "[ -e x ]" > gone.test.sh; echo y >> ok.txt' ok.txt ok
+  jq -cn '{type: "result", result: "Done.\n\n## Done when\nD1 met: gone.test.sh passes"}' > "$FXWT.out"
+  issue 7 2026-01-01 | jq -c '.body = "## Done when\n- the first thing"' > "$STUB/issue"
+  for ((i = 1; i <= $#; i++)); do printf '%s\n' "${!i}" > "$STUB/fix.$i"; done
+  fx_in 'eval "dw0_$(declare -f donewhen)"; donewhen() { echo x >> "$STUB/dw"; dw0_donewhen "$@"; }
+    '"$([ $# -lt 2 ] || echo 'docdrift() { echo "docs/x.md:1 names a stand-in name"; }')"'
+    session() { echo x >> "$STUB/sessions"; (cd "$1" && eval "$(cat "$STUB/fix.$(wc -l < "$STUB/sessions")")") > /dev/null 2>&1
+      jq -cn "{type: \"result\", result: \"Fixed it.\"}" > "$1.out"; echo "{}"; }
+    checked c7 7 "$FXWT" "$(cat "$STUB/issue")" brief build "{}"; echo "checked $?"'
+}
+
+# Bug (#2895, review E1 and E2): the checks' fix line compared the tree with the one the build's check read, not the one
+# the DOCSFIX check read. Here DOCSFIX deletes the file D1 met cites, and the checks' fix session puts it back as it was
+# and clears a check failure kept outside the tree ($STUB/fail): the tree is the build's again, so the check was not run,
+# and the review still read the DOCSFIX note that the file is missing. The DOCSFIX line must hold that note (a
+# DOCSFIX edit refreshes the check too), and the checks' fix line the check of the restored tree, with none.
+t_checkdwdocs() {
+  ccsetup 7
+  printf '%s\n' 'echo x >> "$STUB/checks"' '[ ! -e "$STUB/fail" ] || { echo "x.txt:1: lint: a stand-in warning"; exit 1; }' > "$STUB/check"
+  : > "$STUB/fail"
+  ccdw 'rm gone.test.sh' 'echo "[ -e x ]" > gone.test.sh; rm "$STUB/fail"'
+  [ "$(cat "$T/$CASE/run.out")" = 'checked 0' ] && [ "$(cc sessions)" = 2 ] && [ "$(cc dw)" = 3 ] \
+    || fail "the Done-when check did not run after each fix session that changed the tree: $(cat "$T/$CASE/run.out"), $(cc sessions) session(s), $(cc dw) check(s)"
+  [ "$(st 'select(.issue == 7 and .step == "fix") | [.doneWhen.met, .doneWhen.notes] | tojson' | paste -sd' ' -)" \
+    = '[1,["D1: names gone.test.sh, which is not in this worktree"]] [1,null]' ] \
+    || fail "the DOCSFIX and checks' fix lines do not hold the check of each one's tree: $(st 'select(.issue == 7 and .step == "fix")')"
+  # The notes file must hold the reply's D1 line: a refresh that removes it and writes none passes a bare `! grep` (#2895 F1).
+  grep -qxF 'D1 met: gone.test.sh passes' "$FXWT.donewhen" && ! grep -q 'which is not in this worktree' "$FXWT.donewhen" \
+    || fail "the review's Done-when notes lost the D1 line or still flag the file the checks' fix session put back: $(cat "$FXWT.donewhen" 2>&1)"
+}
+
+# Bug (#2895 review F2): a fix session's edit that fails the refreshed Done-when check went on to review as `fix ok`.
+# The DOCSFIX session adds an unnamed TODO marker, which donewhen() puts in .failed while D1 still counts as met:
+# dwagain() must block the card with the failed item, before the checks' fix session (none runs here).
+t_checkdwmark() {
+  ccsetup 7
+  ccdw 'echo "TODO: a stand-in marker" >> ok.txt' ':'
+  [ "$(cat "$T/$CASE/run.out")" = 'checked 1' ] && [ "$(cc sessions)" = 1 ] && [ "$(cc dw)" = 2 ] \
+    || fail "a DOCSFIX edit that fails the Done-when check did not block the card: $(cat "$T/$CASE/run.out"), $(cc sessions) session(s), $(cc dw) check(s)"
+  st 'select(.issue == 7 and .step == "blocked") | .reason' | grep -qxF 'the Done-when check failed after a fix session: TODO added in ok.txt is not named in the reply' \
+    || fail "the block does not name the TODO marker the fix session added: $(st 'select(.issue == 7 and (.step == "fix" or .step == "blocked"))')"
+}
+
+# Bug (#2895): a CHECKFIX session that changed the tree left the build's Done-when check in place: it deletes the file
+# that D1 met cites, and the review's notes (<worktree>.donewhen, reviewseen()) and the doneWhen dwopen() reads still
+# said nothing of it. The check runs again on the post-fix tree with the build's reply (met 1: the fix reply, with no
+# D<n> line, would fail D1).
+t_checkdwagain() {
+  ccsetup 7
+  ccdw 'rm bad.txt gone.test.sh'
+  [ "$(cat "$T/$CASE/run.out")" = 'checked 0' ] && [ "$(cc sessions)" = 1 ] && [ "$(cc dw)" = 2 ] \
+    || fail "after a fix session that changed the tree, the Done-when check did not run once more: $(cat "$T/$CASE/run.out"), $(cc sessions) session(s), $(cc dw) check(s)"
+  grep -qxF 'Note: D1: names gone.test.sh, which is not in this worktree' "$FXWT.donewhen" \
+    || fail "the review's Done-when notes do not flag the file the fix session deleted: $(cat "$FXWT.donewhen" 2>&1)"
+  [ "$(st 'select(.issue == 7 and .step == "fix") | [.reason, .doneWhen.met, .doneWhen.failed, .doneWhen.notes] | tojson')" \
+    = "[\"the project's checks failed (test.checkCommand)\",1,[],[\"D1: names gone.test.sh, which is not in this worktree\"]]" ] \
+    || fail "the fix line does not hold the check of the build's reply on the post-fix tree: $(st 'select(.issue == 7 and .step == "fix")')"
+}
+
+# Bug (#2895): the Done-when check ran again after a fix session that left the tree as it was (the same check, a
+# second time). Here the fix changes nothing, so the checks fail again and block the card.
+t_checkdwsame() {
+  ccsetup 7
+  ccdw ':'
+  [ "$(cat "$T/$CASE/run.out")" = 'checked 1' ] && [ "$(cc sessions)" = 1 ] && [ "$(cc dw)" = 1 ] \
+    || fail "a fix session that changed nothing ran the Done-when check again: $(cat "$T/$CASE/run.out"), $(cc sessions) session(s), $(cc dw) check(s)"
+  [ "$(st 'select(.issue == 7 and .step == "fix") | [.reason, .doneWhen] | tojson')" = "[\"the project's checks failed (test.checkCommand)\",null]" ] \
+    || fail "the fix line of a session that changed nothing is not as before: $(st 'select(.issue == 7 and .step == "fix")')"
+}
+
 # Bug: a check failure counted as the changed tests failing, so a card whose test-fix rounds were used was blocked as
 # "the changed tests failed again after their 3 fix rounds". Card c7's Test step on fixture state, its TESTFIXES (3)
 # test-fix rounds used (card()'s tfix) and already fitted onto main (tmain): its worktree holds bad.txt, so the step's checks fail

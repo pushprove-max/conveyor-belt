@@ -18,6 +18,9 @@
 # The command tier is unchanged and pinned here so the manifest cases are not
 # passing on a hook that stopped firing.
 set -u
+# Every case outside the card section runs as the owner's session: a card session (CONVEYOR_CARD, which a card's own
+# test run inherits) is refused the CONVEYOR_DEP_APPROVED forms, so the owner-session approval cases unset it here.
+unset CONVEYOR_CARD
 
 HOOK="$(cd "$(dirname "$0")/.." && pwd)/dependency-addition-guard.sh"
 PASS=0 FAIL=0
@@ -57,7 +60,8 @@ check() {
 hook() {
   local in p; in=$(cat)
   p=$(jq -c --arg t "$TMP" 'if .cwd == $t then del(.cwd) else . end' <<<"$in" 2>/dev/null) || p=$in
-  printf '[%s%s] ' "${CONVEYOR_DEP_APPROVED+CONVEYOR_DEP_APPROVED=$CONVEYOR_DEP_APPROVED }" "${p//"$TMP"/\$TMP}" >> "$CALLS"
+  printf '[%s%s%s] ' "${CONVEYOR_CARD+CONVEYOR_CARD=$CONVEYOR_CARD }" \
+    "${CONVEYOR_DEP_APPROVED+CONVEYOR_DEP_APPROVED=$CONVEYOR_DEP_APPROVED }" "${p//"$TMP"/\$TMP}" >> "$CALLS"
   said_in "calls $(cat "$CALLS")"
   command bash "$HOOK" <<<"$in"
 }
@@ -76,7 +80,7 @@ INSTALL="npm ""install"
 ADD="yarn ""add"
 
 # Case selector: CONVEYOR_SHELL_TEST_CASE=<case>[,<case>] runs only those sections; unset runs all; an unknown name fails.
-CASES=" command manifest python npm-ci "
+CASES=" command manifest python npm-ci card "
 case_on() { [ -z "${CONVEYOR_SHELL_TEST_CASE:-}" ] || [[ ",$CONVEYOR_SHELL_TEST_CASE," == *",$1,"* ]]; }
 _sel=${CONVEYOR_SHELL_TEST_CASE:-}; for _c in ${_sel//,/ }; do [[ "$CASES" == *" $_c "* ]] || { echo "FAIL unknown case: $_c (cases:$CASES)"; exit 2; }; done
 if case_on command; then
@@ -253,6 +257,32 @@ check "a NEW requirements file with a package blocks" 2 "$(run "$(write "$TMP/py
 
 check "a file that is not a manifest passes"    0 "$(run "$(edit "$TMP/notes.md" 'a' '"lodash": "^4.17.21"')")"
 check "malformed JSON passes rather than wedging" 0 "$(run 'not json')"
+
+fi
+if case_on card; then
+# --- a card session cannot approve its own dependency -------------------------
+# Bug: with CONVEYOR_CARD set the hook still honoured CONVEYOR_DEP_APPROVED, as the command's prefix and from the
+# environment, and its refusals told the card session how to use it, so a card could approve its own new package.
+# An edit of the existing package.json, so the refusal is block_manifest()'s, not block()'s for a new file.
+CARD_EDIT=$(edit "$MANIFEST" '"zod": "^3.22.0"' '"lodash": "^4.17.21",
+    "zod": "^3.22.0"')
+CARD_REQ=$(write "$TMP/card/requirements.txt" 'requests==2.0')
+check "a card session's install with the approval prefix blocks" 2 \
+  "$(CONVEYOR_CARD=c-test run "$(bash_p "CONVEYOR_DEP_APPROVED=1 $INSTALL lodash")")"
+check "a card session's package.json edit approved from the environment blocks" 2 \
+  "$(CONVEYOR_CARD=c-test CONVEYOR_DEP_APPROVED=lodash run "$CARD_EDIT")"
+check "a card session's requirements file approved from the environment blocks" 2 \
+  "$(CONVEYOR_CARD=c-test CONVEYOR_DEP_APPROVED=requests run "$CARD_REQ")"
+check "a card session's install refusal (block) names no approval token" 0 \
+  "$(CONVEYOR_CARD=c-test err "$(bash_p "$INSTALL lodash")" | grep -c 'CONVEYOR_DEP_APPROVED')"
+check "a card session's package.json edit refusal (block_manifest) names no approval token" 0 \
+  "$(CONVEYOR_CARD=c-test err "$CARD_EDIT" | grep -c 'CONVEYOR_DEP_APPROVED')"
+# The two checks above also pass if the hint goes for everyone. These two fail then: the owner's session keeps the hint
+# in both refusals, and the same edit's refusal reaches block_manifest() (it names the package).
+check "the owner's install refusal (block) names the prefix form" 1 \
+  "$(err "$(bash_p "$INSTALL lodash")" | grep -cF 'CONVEYOR_DEP_APPROVED=1 npm install <pkg>')"
+check "the owner's package.json edit refusal (block_manifest) names the env form" 1 \
+  "$(err "$CARD_EDIT" | grep -cF "CONVEYOR_DEP_APPROVED=lodash (exact")"
 
 fi
 if case_on npm-ci; then

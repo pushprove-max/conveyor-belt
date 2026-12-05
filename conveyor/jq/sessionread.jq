@@ -78,10 +78,22 @@
   # an older Claude Code, gives none); no answer of a model (<synthetic> is none) follows it, with usage or not; and
   # neither it nor the last answer of a model stopped at max_tokens. Any other shape (a budget or turn limit's
   # subtype, a turn cut off after the result, a reply cut off) is no clean end, however is_error reads.
-  | (try ([$all[] | select(.type == "assistant" and (.message | type) == "object" and .message.model != "<synthetic>")]) catch []) as $said
-  | (try ($lr != null and ($all[($lr + 1):] | any(.type == "assistant" and (.message | type) == "object" and .message.model != "<synthetic>") | not)
-      and $r.is_error == false and ($r.subtype == null or $r.subtype == "success")
-      and $r.stop_reason != "max_tokens" and ($said | last | .message.stop_reason) != "max_tokens") catch false) as $ok
+  # cause: why ok is false, the first of these that failed, with the event that failed it (its number among the
+  # output's events, and its message id), for session1()'s failure reason (lib/session.sh); null when ok is true.
+  | def modelsaid: .type == "assistant" and (.message | type) == "object" and .message.model != "<synthetic>";
+    def ev($i): "event \($i + 1)" + (($all[$i].message.id? | strings | select(test("^[A-Za-z0-9_-]{1,64}$")) | ", message \(.)") // "");
+    (($r.subtype | strings | select(test("^[a-z_]{1,64}$")) | "subtype \(.)") // "a subtype other than success") as $st
+  | (try (if $lr == null then "the session output holds no result event"
+      elif $r.is_error != false then "its last result (\(ev($lr))) " + (if $r.is_error == true then "says is_error true" else "does not say is_error false" end)
+        + (if $r.subtype == null or $r.subtype == "success" then "" else ", \($st)" end)
+      elif ($r.subtype == null or $r.subtype == "success") | not then "its last result (\(ev($lr))) has \($st)"
+      else (first(range($lr + 1; $all | length) as $i | select($all[$i] | modelsaid) | $i) // null) as $a
+        | ([range(0; $all | length) as $i | select($all[$i] | modelsaid) | $i] | last) as $l
+        | if $a != null then "a model answered after the last result (\(ev($lr))), in \(ev($a)): a turn cut off after it"
+          elif $r.stop_reason == "max_tokens" then "its last result (\(ev($lr))) stopped at max_tokens: its reply was cut off"
+          elif $l != null and $all[$l].message.stop_reason == "max_tokens" then "the last answer of a model (\(ev($l))) stopped at max_tokens: its reply was cut off"
+          else null end end) catch "the session output could not be read as a clean end") as $cause
+  | ($cause == null) as $ok
   | {model: $m, effort: $e, sec: $s}
     + (if $u == null then {unread: (if ($all | length) == 0 then "the session output holds no event" else "the session output holds no token usage" end)}
        else {tokens: {claude: ($u.input_tokens + $u.cache_creation_input_tokens + $u.output_tokens)},
@@ -100,6 +112,5 @@
           | if $a > 0 then $d / $a * 1000 | round / 1000 else null end end),
         models: (if $bm == null then null else $bm | keys end), byModel: $bm} + ($rq // {})) catch null),
        ok: $ok}
-    # subtype: the last result's, for a failure reason (session1(), lib/session.sh), which each writer of a step line
-    # takes off with ok, as the record check refuses it. One of other characters is left out.
-    + (($r.subtype | strings | select(test("^[a-z_]{1,64}$")) | {subtype: .}) // {})
+    # cause (above), which each writer of a step line takes off with ok, as the record check refuses it.
+    + (if $cause == null then {} else {cause: $cause} end)

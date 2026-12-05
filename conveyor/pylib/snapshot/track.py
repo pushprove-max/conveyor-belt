@@ -18,14 +18,17 @@ def took(ln):
 
 
 def reviews(c):
-    """reviews: each review of the card's log, its round, verdict, counts, seconds, judge, survived, loopEnd and fixed."""
+    """reviews: each review of the card's log, its round, verdict, counts, seconds, judge, survived, loopEnd and fixed.
+    A review line with no loopEnd takes that of a loopend line after it, before the next review: its stop, written
+    when the warm-only fix round after it found its session cold (cardfix(), lib/card.sh)."""
     log = each(g(c, "x", "log"))
     rv = [(k, v) for k, v in enumerate(log) if g(v, "step") == "review"]
     out = []
     for i, (k, e) in enumerate(rv):
         to = rv[i + 1][0] if i + 1 < len(rv) else len(log)
+        le = alt(e.get("loopEnd"), next((y["loopEnd"] for y in log[k + 1:to] if g(y, "step") == "loopend" and isinstance(y.get("loopEnd"), dict)), None))
         out.append({"round": i + 1, "verdict": e.get("result"), "counts": alt(e.get("counts"), None), "sec": alt(e.get("took"), None),
-                    "judge": alt(e.get("judge"), None), "survived": alt(e.get("survived"), []), "loopEnd": alt(e.get("loopEnd"), None),
+                    "judge": alt(e.get("judge"), None), "survived": alt(e.get("survived"), []), "loopEnd": le,
                     "fixed": any(y.get("step") == "fix" or (y.get("step") == "start" and y.get("of") == "fix") for y in log[k + 1:to])})
     return out
 

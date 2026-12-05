@@ -3,7 +3,8 @@
 // left out (boot() runs app.js, head.js and the panel files as the page loads them), then the files v2.html loads
 // after panels/index.js and before boot.js starts the page, in its order: ct-shell-rules.js, ct-overlays.js,
 // ct-account.js and ct-shell.js. jsdom here runs no canvas.
-import { read, boot, full, panel } from './dashboard-view.helpers.mjs';
+import assert from 'node:assert/strict';
+import { read, boot, full, panel, TAB, LIST, SAYS, EMPTY, family, clone, deliver, next, iso, T0 } from './dashboard-view.helpers.mjs';
 
 export const V2 = read('v2.html');
 export const RULES = read('parts/ct-shell-rules.js');
@@ -83,16 +84,111 @@ export function dayLimited(state) {
 export const showAt = (w, repo) => { $(w, '#pill-scope').click(); $(w, `#scope-pop [data-act="scope"][data-project="${repo}"]`).click(); };
 // The panel id (#panel-<id>), shown as a user shows it: when the view in view hides it, the button of the first
 // destination whose view shows it (CT.SUBS), then that view on the ribbon. The loop bar (board-loop) is Live Floor's
-// On the Belt, Push and tests (board-push) its Push & Checks, the Board Queue's Held & Queued. Throws when no view
-// shows it or the clicks leave it hidden, so a check never reads or clicks a hidden panel. The panel is found again
-// after the clicks: a tab that is not in view (Rules) has none of another tab's panels in the page.
+// On the Belt, Push and tests (board-push) its Push & Checks, the Board Queue's Held & Queued. A panel no view names
+// is shown where ct-shell-rules.js's landing() sends a jump to it on its app.js tab (TAB): the first view of the tab
+// that shows it, or a destination with no view (3D View, Self-heals). Throws when
+// no destination shows it or the clicks leave it hidden, so a check never reads or clicks a hidden panel. The panel is
+// found again after the clicks: a tab that is not in view (Rules) has none of another tab's panels in the page.
 export function shown(w, id) {
   const get = () => w.document.getElementById(`panel-${id}`), off = () => !get() || get().hasAttribute('data-ct-off');
   if (!off()) return get();
-  const at = Object.entries(CT.SUBS).flatMap(([d, vs]) => vs.filter((v) => (v[2] || []).includes(id)).map((v) => [d, v[0]]))[0];
+  const named = Object.entries(CT.SUBS).flatMap(([d, vs]) => vs.filter((v) => (v[2] || []).includes(id)).map((v) => [d, v[0]]))[0];
+  // A panel no view names: where ct-shell-rules.js's landing() sends a jump to it. Its ids are the panel alone, as
+  // landing() reads only whether the views of the tab show this one.
+  const land = named ? null : CT.landing(id, TAB(id), [id]);
+  const at = named || (land && [land.dest, ...(land.sub ? [land.sub] : [])]);
   if (!at) throw new Error(`no view of v2 shows the panel ${id}`);
   $(w, `#nav-${at[0]}`).click();
-  $(w, `#subribbon [data-sub="${at[1]}"]`).click();
-  if (off()) throw new Error(`the view ${at[0]}/${at[1]} leaves the panel ${id} hidden`);
+  if (at[1]) $(w, `#subribbon [data-sub="${at[1]}"]`).click();
+  if (off()) throw new Error(`the view ${at.join('/')} leaves the panel ${id} hidden`);
   return get();
 }
+
+// Each panel's four cases on v2's page: data, empty, failed to load, and drawn from its own part alone. Registered by
+// two files, the panels in two halves (dashboard-view.ct2-page-panels and dashboard-view.ct2-page-states), so the
+// runner runs the halves side by side: one file of 56 cases took about 2 s alone (conveyor/tests/speed/board-view.md).
+// Each file names every case on its own line,
+// `test('<id>: <case>', () => assert.equal(panelState.<key>('<id>'), '<state>'))`, for .conveyor/test-changed.sh
+// counts a file's cases by its `test(` lines (filecases()); ct2-page-panels checks the two files name all four for
+// every panel of the list. Each case returns the state the panel is left in (PANEL_DRAWN), which the line asserts, so
+// the line says what the case proves and is not hollow. Each panel is read as a user sees it, in its view (shown()).
+export const PANEL_STATES = { data: 'with data', empty: 'empty', failed: 'failed to load', own: 'draws from its own part alone' };
+export const PANEL_DRAWN = { data: 'ready', empty: 'empty', failed: 'error', own: 'ready' };
+// A panel's text, with a long ' · ' line that is drawn as one pill a part (.text-pills, parts/app-parts.js) read as
+// its parts joined by ' · ' again, so SAYS names the line and still checks each part, in its order.
+const panelText = (el) => {
+  const c = el.cloneNode(true);
+  for (const box of c.querySelectorAll('.text-pills')) box.textContent = Array.from(box.querySelectorAll('.text-pill'), (p) => p.textContent).join(' · ');
+  return c.textContent;
+};
+// What the panels drawn from one part show, together (a part drawn as more than one panel: SPLIT), each in its view,
+// from data; the page of the part's own panel too. v2 opens a panel its view shows (Projects & Foremen: ct-shell.js),
+// so shown() draws it with no panel opened first.
+function partText(id, data, each) {
+  let text = '', own = null;
+  for (const t of new Set(family(id).map(TAB))) {
+    const w = v2({ tab: t });
+    deliver(w, data);
+    for (const x of family(id).filter((y) => TAB(y) === t)) {
+      const p = shown(w, x);
+      assert.equal(p.dataset.state, 'ready', `${x} is drawn`);
+      if (each) each(p);
+      text += `${panelText(p)}\n`;
+    }
+    if (t === TAB(id)) own = w;
+  }
+  return [text, own];
+}
+export const panelState = {
+  data(id) {
+    const [text, own] = partText(id, full(), (p) => assert.equal(p.querySelector('.skeleton'), null, 'the loading skeleton is gone'));
+    for (const s of SAYS[id].data) assert.ok(text.includes(s), `${id} shows "${s}": ${text}`);
+    const p = shown(own, id);
+    assert.equal(p.querySelector('.panel-count').textContent, SAYS[id].count);
+    return p.dataset.state;
+  },
+  empty(id) {
+    const w = v2({ tab: TAB(id) });
+    const data = full();
+    data.panels[id] = { error: null, data: clone(EMPTY[id]) };
+    deliver(w, data);
+    const p = shown(w, id);
+    // On v2 the belt alone stays drawn (its view tools and stage columns) and shows its empty state inside
+    // (panels/belt.js); every other panel enters its empty state.
+    if (id !== 'belt') assert.equal(p.dataset.state, 'empty', `${id} enters its empty state`);
+    const empty = p.querySelector(id === 'belt' ? '.state-empty:not([hidden])' : '.state-empty');
+    assert.ok(empty, `${id} shows its empty state: ${p.dataset.state}`);
+    assert.ok(empty.textContent.includes(SAYS[id].empty), p.textContent);
+    assert.equal(empty.querySelector('svg').getAttribute('aria-hidden'), 'true', 'the empty state pairs its words with an icon');
+    return 'empty';
+  },
+  failed(id) {
+    const w = v2({ tab: TAB(id) });
+    const data = full();
+    data.panels[id] = { error: 'buildhost did not answer: timed out', data: null };
+    deliver(w, data);
+    for (const other of LIST) if (other !== id && TAB(other) === TAB(id)) assert.equal(shown(w, other).dataset.state, 'ready', `${other} still shows its own data`);
+    let p = shown(w, id);
+    assert.equal(p.dataset.state, 'error');
+    const text = p.textContent;
+    // Issue 415 (UX5): what is not seen and the one thing to try; the build machine's raw reply on tap only.
+    // The page names the build machine only when Health says one is set up (#112): with Health's own part failed it
+    // does not know, so it names Conveyor.
+    const said = id === 'health' ? 'The Board could not get this panel from Conveyor, so it cannot show it. Press Restart the Board\'s feed in this panel. If this continues, the details say what to correct.'
+      : 'The Board could not get this panel from the build machine, so it cannot show it. Make sure that the build machine is on. Then press Restart the Board\'s feed in this panel.';
+    assert.ok(text.includes(SAYS[id].failed) && text.includes(said), text);
+    assert.ok(!text.includes('did not answer'), `the raw reply is not in the text: ${text}`);
+    assert.equal(p.querySelector('.state-detail').dataset.tip, 'Details: buildhost did not answer: timed out');
+    delete data.panels[id];
+    next(w, data);
+    p = shown(w, id);
+    assert.equal(p.dataset.state, 'error');
+    assert.match(p.textContent, new RegExp(`${id === 'health' ? 'Conveyor' : 'The build machine'} sent nothing for this panel, so the Board cannot show it\\. If this continues, press Restart the Board's feed, below\\.`));
+    return p.dataset.state;
+  },
+  own(id) {
+    const [text, own] = partText(id, { updatedAt: iso(T0), panels: { [id]: full().panels[id] } });
+    for (const s of SAYS[id].data) assert.ok(text.includes(s), `${id} needs no other panel's part to show "${s}"`);
+    return shown(own, id).dataset.state;
+  },
+};

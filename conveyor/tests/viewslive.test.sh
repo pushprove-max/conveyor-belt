@@ -119,7 +119,7 @@ t_live() { livestart
   # the reason) and the build line from the session's output (SESSIONREAD, as session1() reads it), one a line.
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   cmd='for i in 1 2 3; do line c7 7 review NO-GO "$(grep -Ev "$UNRECORDED" "$STUB/review.$i" | jq -cRs --argjson k "$(counts "$STUB/review.$i")" '\''sub("\n+$"; "") as $r | {reason: $r, counts: $k, tail: $r}'\'')"; done
-    line c7 7 build ok "$(jq -cRn --arg m claude-sonnet-5-5 --arg e "" --argjson s 0 --argjson run null "$SESSIONREAD" "$STUB/build.out" | tail -n 1 | jq -c "del(.ok, .subtype)")"'
+    line c7 7 build ok "$(jq -cRn --arg m claude-sonnet-5-5 --arg e "" --argjson s 0 --argjson run null "$SESSIONREAD" "$STUB/build.out" | tail -n 1 | jq -c "del(.ok, .cause)")"'
   fx_in "$cmd"; [ "$RC" = 0 ] || fail "the review and build lines could not be made: $(cat "$T/$CASE/run.out")"
   rv() { sed -n "${1}p" "$T/$CASE/run.out"; }
   [ "$(rv 1 | jq -c '[(.reason | length), .counts.P2, .counts.P0]')" = '[1500,40,1]' ] || fail "counts not taken from the whole review: $(rv 1 | jq -c .counts)"

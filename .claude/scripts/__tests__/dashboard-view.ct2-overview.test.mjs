@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-// The dashboard page's reporting panels on Overview: Metrics, Cost, Queue, Lanes and Health. Shared setup:
-// dashboard-view.helpers.mjs.
+// The reporting panels of the Overview tab on Control Tower v2's page (v2.html), each at the view that shows it
+// (shown()): Metrics, Cost and Health at Telemetry, Queue at Held & Queued, Lanes and Declined at Live Floor. Shared
+// setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { read, T0, iso, clone, boot, panel, expand, state, deliver, next, key, P, CARD_METRICS, METRIC_TOTALS, METRIC_DAYS, full, EMPTY, act, moreText, settle, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, state, deliver, next, key, P, CARD_METRICS, METRIC_TOTALS, METRIC_DAYS, full, EMPTY, act, moreText, settle, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // A Metrics step line's parts: a long line is drawn as one small item a part (app-parts.js textParts), a short one is
 // its text joined with " · ".
 const partsOf = (li) => (li.querySelector('.text-pills') ? Array.from(li.querySelectorAll('.text-pill'), (p) => p.textContent) : li.textContent.split(' · '));
 
-test('metrics: a card opens to its step timeline and stays open through a redraw; a reading not taken is "—", never 0', () => {
-  const w = boot();
+test('v2 metrics: a card opens to its step timeline and stays open through a redraw; a reading not taken is "—", never 0', () => {
+  const w = v2();
   const data = full();
   deliver(w, data);
-  const card = (n) => Array.from(panel(w, 'metrics').querySelectorAll('details.card-detail')).find((d) => d.querySelector('.title').textContent === n);
+  const card = (n) => Array.from(shown(w, 'metrics').querySelectorAll('details.card-detail')).find((d) => d.querySelector('.title').textContent === n);
   assert.equal(card('Landed one').open, false, 'a card starts closed');
   card('Landed one').querySelector('summary').click();
   assert.equal(card('Landed one').open, true, 'a click opens it');
@@ -30,20 +32,20 @@ test('metrics: a card opens to its step timeline and stays open through a redraw
   const bare = clone(data); bare.panels.metrics.data = { records: [{ repo: 'sample', today: null, week: null }], cards: null };
   next(w, bare);
   assert.equal(state(w, 'metrics'), 'ready');
-  assert.match(panel(w, 'metrics').textContent, /gives no measurements yet.*The build machine did not give measurements per card/);
+  assert.match(shown(w, 'metrics').textContent, /gives no measurements yet.*The build machine did not give measurements per card/);
 });
 
 // The owner, on the live Board: Metrics as tiles, sparklines and charts, not two long tables.
-const tileOf = (w, k) => panel(w, 'metrics').querySelector(`[data-tile="${k}"]`);
-const chartOf = (w, k) => panel(w, 'metrics').querySelector(`[data-chart="${k}"]`);
-test('metrics: headline tiles, each with its sparkline and its change on the 7 days before, coloured by whether it is better', () => {
-  const w = boot();
+const tileOf = (w, k) => shown(w, 'metrics').querySelector(`[data-tile="${k}"]`);
+const chartOf = (w, k) => shown(w, 'metrics').querySelector(`[data-chart="${k}"]`);
+test('v2 metrics: headline tiles, each with its sparkline and its change on the 7 days before, coloured by whether it is better', () => {
+  const w = v2();
   const data = full();
   // Two more landed cards, so the cycle times have a spread to draw.
   data.panels.metrics.data.cards.push(...[1200, 3000].map((c, i) => ({ repo: 'sample', card: `c9-${40 + i}`, issue: 40 + i, title: `Quick ${i}`, url: `${P}/${40 + i}`, state: 'landed', at: iso(T0 - 9000000 - i * 60000),
     metrics: { ...CARD_METRICS, cycleSec: c } })));
   deliver(w, data);
-  assert.deepEqual(Array.from(panel(w, 'metrics').querySelectorAll('[data-tile]'), (t) => t.dataset.tile), ['landed', 'cycle', 'go', 'cost']);
+  assert.deepEqual(Array.from(shown(w, 'metrics').querySelectorAll('[data-tile]'), (t) => t.dataset.tile), ['landed', 'cycle', 'go', 'cost']);
   const num = (k) => tileOf(w, k).querySelector('.num').textContent, dl = (k) => tileOf(w, k).querySelector('.delta');
   assert.deepEqual(['landed', 'cycle', 'go', 'cost'].map(num), ['2 / 7', '28 min', '66.7%', '$4.50']);
   // Fewer landed than the 7 days before is worse; faster, more passed first review and cheaper are better.
@@ -61,25 +63,25 @@ test('metrics: headline tiles, each with its sparkline and its change on the 7 d
 
 // Bug caught: the first-review rate counts a NO-GO whose findings the judge accepted none of as passed
 // (conveyor/jq/metrics.jq firstReviewOwn), and nothing on the Board said so, on the tile or in All numbers.
-test('metrics: Passed first review says, as its tip, that a review the judge accepted no finding of has passed', () => {
-  const w = boot();
+test('v2 metrics: Passed first review says, as its tip, that a review the judge accepted no finding of has passed', () => {
+  const w = v2();
   deliver(w, full());
   const tip = 'A first review counts as passed when the judge accepted none of its findings.';
   assert.equal(tileOf(w, 'go').title, tip);
-  const row = Array.from(panel(w, 'metrics').querySelectorAll('details.metrics-all th')).find((th) => th.textContent === 'Passed first review');
+  const row = Array.from(shown(w, 'metrics').querySelectorAll('details.metrics-all th')).find((th) => th.textContent === 'Passed first review');
   assert.ok(row, 'All numbers has its Passed first review row');
   assert.equal(row.title, tip);
   // Bug caught: these tips set only title, and the Board opens a tip on a tap only for data-tip, so a phone never saw them.
-  const shown = () => { const b = w.document.getElementById('tip'); return b && !b.hidden ? b.textContent : null; };
+  const tipShown = () => { const b = w.document.getElementById('tip'); return b && !b.hidden ? b.textContent : null; };
   tileOf(w, 'go').querySelector('.figure-label').click();
-  assert.equal(shown(), tip, 'a tap on the Passed first review tile label opens its tip');
+  assert.equal(tipShown(), tip, 'a tap on the Passed first review tile label opens its tip');
   w.document.body.click();
   row.click();
-  assert.equal(shown(), tip, 'a tap on the All numbers row Passed first review opens its tip');
+  assert.equal(tipShown(), tip, 'a tap on the All numbers row Passed first review opens its tip');
 });
 
-test('metrics: a cost with unpriced steps in either period shows no change, so a partial cost never reads as cheaper', () => {
-  const w = boot();
+test('v2 metrics: a cost with unpriced steps in either period shows no change, so a partial cost never reads as cheaper', () => {
+  const w = v2();
   [[{ usd: 0, leftOut: 1 }, { usd: 5, leftOut: 0 }], [{ usd: 4.5, leftOut: 0 }, { usd: 5, leftOut: 2 }]].forEach(([week, prev], i) => {
     const data = full(), r = data.panels.metrics.data.records[0];
     r.week = { ...r.week, perLanded: { ...r.week.perLanded, ...week } };
@@ -91,17 +93,19 @@ test('metrics: a cost with unpriced steps in either period shows no change, so a
   });
 });
 
-test('metrics: each chart draws from the totals, inline SVG and no library', () => {
-  const w = boot();
-  // No library: drawing the charts loads no file of code and leaves no new global behind (the page's own files and
-  // the page's own reads, data.js and alive.js, are the only scripts).
+test('v2 metrics: each chart draws from the totals, inline SVG and no library', () => {
+  const w = v2();
+  // No library: drawing the charts loads no file of code and leaves no new global behind (the page's own reads, data.js
+  // and alive.js, are the only scripts it adds; v2()'s page holds v2.html's own files already run, as no element).
+  const scripts = () => Array.from(w.document.querySelectorAll('script'), (s) => s.getAttribute('src')).filter((s) => !/^(data|alive)\.js(\?|$)/.test(s));
+  const before = scripts();
   const globals = new Set(Object.keys(w));
   const data = full();
   data.panels.metrics.data.cards.push(...[1200, 3000].map((c, i) => ({ repo: 'sample', card: `c9-${40 + i}`, issue: 40 + i, title: `Quick ${i}`, url: `${P}/${40 + i}`, state: 'landed', at: iso(T0 - 9000000 - i * 60000),
     metrics: { ...CARD_METRICS, cycleSec: c } })));
   data.panels.metrics.data.records[0].week.perLanded.byModel['gpt-6.1-sol'] = { usd: 1.5, tokens: 750000 };
   deliver(w, data);
-  assert.deepEqual(Array.from(panel(w, 'metrics').querySelectorAll('[data-chart]'), (c) => c.dataset.chart), ['days', 'blocks', 'cycle', 'models', 'slots']);
+  assert.deepEqual(Array.from(shown(w, 'metrics').querySelectorAll('[data-chart]'), (c) => c.dataset.chart), ['days', 'blocks', 'cycle', 'models', 'slots']);
   // Landed and blocked per day: a column a day, stacked, with a legend; a day of neither draws no bar.
   const days = chartOf(w, 'days');
   assert.equal(days.querySelectorAll('g.bar').length, 7);
@@ -128,28 +132,27 @@ test('metrics: each chart draws from the totals, inline SVG and no library', () 
   assert.ok(slots.querySelector('path.area') && slots.querySelector('path.area-line'));
   assert.match(slots.querySelector('svg').getAttribute('aria-label'), /of 4: 0:00 3, 5:00 0\.5, 9:00 2/);
   // Every number stays one click away, closed until asked for, and stays open through a redraw.
-  const all = panel(w, 'metrics').querySelector('details.metrics-all');
+  const all = shown(w, 'metrics').querySelector('details.metrics-all');
   assert.equal(all.open, false);
   assert.equal(all.querySelector('summary').textContent, 'All numbers');
   assert.ok(all.querySelector('table.metrics-table'));
   all.open = true; all.dispatchEvent(new w.Event('toggle'));
   // A snapshot that differs, so the panel is drawn again (an equal one leaves it untouched).
-  const again = clone(data), renders = panel(w, 'metrics').dataset.renders;
+  const again = clone(data), renders = shown(w, 'metrics').dataset.renders;
   again.panels.metrics.data.records[0].today.cards += 1;
   next(w, again);
-  assert.notEqual(panel(w, 'metrics').dataset.renders, renders, 'the panel was drawn again');
+  assert.notEqual(shown(w, 'metrics').dataset.renders, renders, 'the panel was drawn again');
   // Drawn in place (#1940): All numbers is the fold it was.
-  assert.equal(panel(w, 'metrics').querySelector('details.metrics-all'), all, 'All numbers is the node it was');
-  assert.equal(panel(w, 'metrics').querySelector('details.metrics-all').open, true);
-  assert.deepEqual(Array.from(w.document.querySelectorAll('script'), (s) => s.getAttribute('src')).filter((s) => !/^(data|alive)\.js(\?|$)/.test(s)),
-    ['app.js', 'head.js', 'panels/index.js', 'boot.js'], 'no script was added');
+  assert.equal(shown(w, 'metrics').querySelector('details.metrics-all'), all, 'All numbers is the node it was');
+  assert.equal(shown(w, 'metrics').querySelector('details.metrics-all').open, true);
+  assert.deepEqual(scripts(), before, 'no script was added');
   // An element with an id (the setup's box, #onboard) is a named property of the window, not a global a script set:
   // a key is skipped only while its value is that element, so a library's global of the same name still fails.
   assert.deepEqual(Object.keys(w).filter((k) => !globals.has(k) && w[k] !== w.document.getElementById(k)), [], 'no new global');
 });
 
-test('metrics: a new Conveyor with 3 cards shows "—" and why, never "missing"', () => {
-  const w = boot();
+test('v2 metrics: a new Conveyor with 3 cards shows "—" and why, never "missing"', () => {
+  const w = v2();
   const data = full();
   const none = { p50: null, p90: null };
   const fresh = { cards: 1, landed: 1, blocked: 0, leadSec: none, cycleSec: { p50: 1200, p90: 1200 }, firstReviewPass: null, findingsPerCard: null, followupRate: 0, blockRate: 0, blocks: {},
@@ -165,7 +168,7 @@ test('metrics: a new Conveyor with 3 cards shows "—" and why, never "missing"'
   };
   deliver(w, data);
   assert.equal(state(w, 'metrics'), 'ready');
-  const text = panel(w, 'metrics').textContent;
+  const text = shown(w, 'metrics').textContent;
   assert.doesNotMatch(text, /missing/i, 'never the word missing');
   for (const k of ['go', 'cost']) {
     assert.equal(tileOf(w, k).querySelector('.num').textContent, '—', `${k} has no value yet`);
@@ -175,20 +178,20 @@ test('metrics: a new Conveyor with 3 cards shows "—" and why, never "missing"'
   assert.equal(tileOf(w, 'landed').querySelector('.num').textContent, '1 / 1');
   for (const k of ['cycle', 'models', 'slots']) assert.match(chartOf(w, k).textContent, /—not enough (cards|samples) yet/, `${k} says why it has nothing to draw`);
   assert.match(chartOf(w, 'blocks').textContent, /No card blocked in the last 7 days/);
-  assert.ok(Array.from(panel(w, 'metrics').querySelectorAll('.metrics-table td.unknown')).every((td) => td.textContent === '—'), 'every value not there is "—" in All numbers');
+  assert.ok(Array.from(shown(w, 'metrics').querySelectorAll('.metrics-table td.unknown')).every((td) => td.textContent === '—'), 'every value not there is "—" in All numbers');
 });
 
-test('metrics: a tab a Conveyor, each with its own tiles, charts and cards', () => {
-  const w = boot();
+test('v2 metrics: a tab a Conveyor, each with its own tiles, charts and cards', () => {
+  const w = v2();
   const data = full();
   const other = { ...clone(data.panels.metrics.data.records[0]), repo: 'widgetshop', week: { ...METRIC_TOTALS, cards: 3, landed: 3, blocked: 0 } };
   data.panels.metrics.data.records.push(other);
   data.panels.metrics.data.cards.push({ repo: 'widgetshop', card: 'c1-5', issue: 5, title: 'Widget card', url: `${P}/5`, state: 'landed', at: iso(T0 - 600000), metrics: CARD_METRICS });
   deliver(w, data);
-  const tabs = () => Array.from(panel(w, 'metrics').querySelectorAll('[role="tab"]'));
-  const titles = () => Array.from(panel(w, 'metrics').querySelectorAll('.recent-cards .title'), (t) => t.textContent);
+  const tabs = () => Array.from(shown(w, 'metrics').querySelectorAll('[role="tab"]'));
+  const titles = () => Array.from(shown(w, 'metrics').querySelectorAll('.recent-cards .title'), (t) => t.textContent);
   assert.deepEqual(tabs().map((t) => [t.textContent, t.getAttribute('aria-selected')]), [['sample', 'true'], ['widgetshop', 'false']]);
-  assert.equal(panel(w, 'metrics').querySelectorAll('[data-tile="landed"]').length, 1, 'one Conveyor at a time, not stacked');
+  assert.equal(shown(w, 'metrics').querySelectorAll('[data-tile="landed"]').length, 1, 'one Conveyor at a time, not stacked');
   assert.equal(tileOf(w, 'landed').querySelector('.num').textContent, '2 / 7');
   assert.ok(!titles().includes('Widget card'));
   tabs()[1].focus();
@@ -211,36 +214,36 @@ test('metrics: a tab a Conveyor, each with its own tiles, charts and cards', () 
   // A snapshot that differs, so the panel is drawn again (an equal one leaves it untouched).
   const again = clone(data);
   again.panels.metrics.data.cards.find((c) => c.repo === 'widgetshop').title = 'Widget card, renamed';
-  const tile = tileOf(w, 'landed'), renders = panel(w, 'metrics').dataset.renders;
+  const tile = tileOf(w, 'landed'), renders = shown(w, 'metrics').dataset.renders;
   next(w, again);
-  assert.notEqual(panel(w, 'metrics').dataset.renders, renders, 'the panel was drawn again');
+  assert.notEqual(shown(w, 'metrics').dataset.renders, renders, 'the panel was drawn again');
   assert.equal(tileOf(w, 'landed'), tile, 'the tile is the node it was (drawn in place, #1940)');
   assert.equal(tileOf(w, 'landed').querySelector('.num').textContent, '2 / 3', 'the tab picked stays through a redraw');
   assert.deepEqual(titles(), ['Widget card, renamed']);
 });
 
-test('metrics: each Conveyor tab pages its own cards, starting at five', () => {
-  const w = boot();
+test('v2 metrics: each Conveyor tab pages its own cards, starting at five', () => {
+  const w = v2();
   const data = full();
   const m = data.panels.metrics.data;
   m.records.push({ ...clone(m.records[0]), repo: 'widgetshop' });
   m.cards = ['sample', 'widgetshop'].flatMap((repo, r) => Array.from({ length: 12 }, (_, i) => ({ repo, card: `c${r}-${i}`, issue: 100 * (r + 1) + i,
     title: `${repo} ${i}`, url: `${P}/${100 * (r + 1) + i}`, state: 'landed', at: iso(T0 - (i + 1) * 60000), metrics: CARD_METRICS })));
   deliver(w, data);
-  const tabs = () => Array.from(panel(w, 'metrics').querySelectorAll('[role="tab"]'));
-  const rows = () => panel(w, 'metrics').querySelectorAll('.recent-cards > tbody > .row');
+  const tabs = () => Array.from(shown(w, 'metrics').querySelectorAll('[role="tab"]'));
+  const rows = () => shown(w, 'metrics').querySelectorAll('.recent-cards > tbody > .row');
   assert.equal(rows().length, 5);
-  act(panel(w, 'metrics'), 'list-all').click();
+  act(shown(w, 'metrics'), 'list-all').click();
   assert.equal(rows().length, 12);
   tabs()[1].click();
   assert.equal(rows().length, 5, 'the other Conveyor opens at five');
-  assert.deepEqual(moreText(panel(w, 'metrics')), ['Show 5 more', 'Show all (12)']);
+  assert.deepEqual(moreText(shown(w, 'metrics')), ['Show 5 more', 'Show all (12)']);
   tabs()[0].click();
   assert.equal(rows().length, 12, 'the first keeps its own choice');
 });
 
-test('cost: the figures are the priced steps, and the steps left out are counted and named with why; a step says why it has no price', () => {
-  const w = boot({ open: ['cost'] });  // collapsed, it is not drawn until it opens
+test('v2 cost: the figures are the priced steps, and the steps left out are counted and named with why; a step says why it has no price', () => {
+  const w = v2({ open: ['cost'] });  // collapsed, it is not drawn until it opens
   const data = full();
   Object.assign(data.panels.cost.data.cards, { unpricedSteps: 2, todayLeftOut: 1, weekLeftOut: 2, perLandedLeftOut: 0, unpriced: [
     { repo: 'sample', card: 'c1-7', issue: 7, url: `${P}/7`, step: 'build', time: '2026-11-09T01:10:00Z', why: 'no model recorded' },
@@ -249,22 +252,22 @@ test('cost: the figures are the priced steps, and the steps left out are counted
   Object.assign(m, { usd: null, unpriced: 1 });
   Object.assign(m.timeline[0], { usd: null, unpriced: 'no model recorded' });
   deliver(w, data);
-  const cost = panel(w, 'cost').textContent;
+  const cost = shown(w, 'cost').textContent;
   assert.ok(cost.includes('$4.25') && cost.includes('$14.00'), 'the priced figures are shown, not hidden');
   assert.match(cost, /2 steps have no price, and the figures above do not include them \(1 today, 2 in 7 days\)/);
   assert.ok(cost.includes('no model recorded') && cost.includes('its token usage could not be read'), cost);
-  const card = Array.from(panel(w, 'metrics').querySelectorAll('details.card-detail')).find((d) => d.querySelector('.title').textContent === 'Landed one');
+  const card = Array.from(shown(w, 'metrics').querySelectorAll('details.card-detail')).find((d) => d.querySelector('.title').textContent === 'Landed one');
   assert.ok(card.textContent.includes('1 step not priced'), card.textContent);
   assert.equal(partsOf(card.querySelector('.timeline li'))[3], 'not priced: no model recorded');
 });
 
 // Bug: a step priced from the owner's override (the pack's prices) read as the built-in list price.
-test('metrics: a step priced from an override says so on its cost line', () => {
-  const w = boot();
+test('v2 metrics: a step priced from an override says so on its cost line', () => {
+  const w = v2();
   const data = full();
   Object.assign(data.panels.metrics.data.cards[0].metrics.timeline[0], { usd: 3, override: true });
   deliver(w, data);
-  const card = Array.from(panel(w, 'metrics').querySelectorAll('details.card-detail')).find((d) => d.querySelector('.title').textContent === 'Landed one');
+  const card = Array.from(shown(w, 'metrics').querySelectorAll('details.card-detail')).find((d) => d.querySelector('.title').textContent === 'Landed one');
   const lines = Array.from(card.querySelectorAll('.timeline li'), (li) => partsOf(li)[3]);
   assert.equal(lines[0], '$3.00 (priced from your override)');
   assert.ok(lines.slice(1).every((x) => !x.includes('override')), lines.join(' | '));
@@ -272,15 +275,15 @@ test('metrics: a step priced from an override says so on its cost line', () => {
 
 // An issue that depends on one still open is shown as "Waits on #N" in the Board's Queue column, after
 // the issues pick takes and never numbered or moved among them; a dependency cycle is a problem in Health.
-test('an issue waiting on another is "Waits on #N" on the Board, and a cycle is a Health problem', () => {
+test('v2 an issue waiting on another is "Waits on #N" on the Board, and a cycle is a Health problem', () => {
   const data = full();
   const wait = { repo: 'sample', card: null, issue: 24, title: 'Second half', url: `${P}/24`, priority: 'P1', followup: false, retried: false, waitsFor: [20, 22] };
   data.panels.board.data.waits = [wait];
   data.panels.health.data.records[0].cycles = [[40, 41]];
-  const c = boot();
+  const c = v2();
   deliver(c, data);
-  assert.match(panel(c, 'health').textContent, /Dependency cycles.*1 cycle.*#40 ↔ #41/s);
-  const cards = Array.from(panel(c, 'board').querySelectorAll('[data-col="queue"] .bcard'));
+  assert.match(shown(c, 'health').textContent, /Dependency cycles.*1 cycle.*#40 ↔ #41/s);
+  const cards = Array.from(shown(c, 'board').querySelectorAll('[data-col="queue"] .bcard'));
   assert.deepEqual(cards.map((x) => x.dataset.issue), ['20', '21', '22', '24'], 'after the pick order (the rule-skipped are in Held)');
   const waiting = cards[3];
   assert.match(waiting.textContent, /Waiting on #20, #22/);
@@ -288,18 +291,18 @@ test('an issue waiting on another is "Waits on #N" on the Board, and a cycle is 
   assert.ok(!waiting.querySelector('[data-act="up"], [data-act="down"]') && !/Move up/.test(waiting.textContent), 'it cannot be moved in the order');
   const none = clone(data); delete none.panels.board.data.waits;
   next(c, none);
-  assert.ok(!/Waiting on #\d/.test(panel(c, 'board').textContent), 'a part without the list draws none');
+  assert.ok(!/Waiting on #\d/.test(shown(c, 'board').textContent), 'a part without the list draws none');
 });
 
 // A card the machine holds back (its cap or its pause) says so on its Board row, with the count, so the owner sees
 // why the next card has not started; a row the machine does not hold says nothing of it.
-test('a card the machine holds back says why on its Board row', () => {
+test('v2 a card the machine holds back says why on its Board row', () => {
   const data = full();
   const why = 'waiting for a machine slot: 2 of the machine cap 2 in use';
   data.panels.board.data.queue[0].room = why;
-  const c = boot();
+  const c = v2();
   deliver(c, data);
-  const cards = Array.from(panel(c, 'board').querySelectorAll('[data-col="queue"] .bcard'));
+  const cards = Array.from(shown(c, 'board').querySelectorAll('[data-col="queue"] .bcard'));
   assert.ok(cards[0].textContent.includes(why), `the held-back row says why: ${cards[0].textContent}`);
   assert.ok(cards.slice(1).every((x) => !x.textContent.includes('machine slot')), 'no other row says it');
 });
@@ -307,19 +310,18 @@ test('a card the machine holds back says why on its Board row', () => {
 // Issue 1711. Bug it catches: an issue the release limit kept off the belt showed as plainly queued on the Board,
 // so nothing said why the loop did not build it. Its card in the Queue column names the release it waits for; a card
 // with no release (the release out or stopped) says nothing of it.
-test('a queued issue the release limit keeps off the belt says it waits for release <version>', () => {
+test('v2 a queued issue the release limit keeps off the belt says it waits for release <version>', () => {
   const data = full();
   data.panels.board.data.queue[0].release = '1.12.0';
-  const c = boot();
+  const c = v2();
   deliver(c, data);
-  const cards = Array.from(panel(c, 'board').querySelectorAll('[data-col="queue"] .bcard'));
+  const cards = Array.from(shown(c, 'board').querySelectorAll('[data-col="queue"] .bcard'));
   assert.ok(cards[0].textContent.includes('Waits for release 1.12.0'), `the Board card names the release: ${cards[0].textContent}`);
   assert.ok(cards.slice(1).every((x) => !x.textContent.includes('Waits for release')), 'no other Board card says it');
 });
 
-test('a part read only in part says which piece is missing, and is never shown as empty', () => {
-  const w = boot();
-  ['cost', 'lanes'].forEach((id) => expand(w, id));  // collapsed, each is not drawn until it opens
+test('v2 a part read only in part says which piece is missing, and is never shown as empty', () => {
+  const w = v2({ open: ['cost', 'lanes'] });  // collapsed, each is not drawn until it opens
   const data = full();
   Object.assign(data.panels.needs.data, { cards: null, cardsError: 'buildhost did not answer', decisions: [] });
   Object.assign(data.panels.cost.data, { cards: null, cardsError: 'buildhost did not answer', sessions: null, sessionsError: 'no reading' });
@@ -330,65 +332,63 @@ test('a part read only in part says which piece is missing, and is never shown a
   for (const id of ['needs', 'cost', 'health', 'lanes']) assert.equal(state(w, id), 'ready', `${id} is neither empty nor failed`);
   // Issue 415 (UX5): each says what is not seen and what to try; the reader's own reason is on tap, never in the text.
   const retry = 'Make sure that the build machine is on. Then press Restart the Board\'s feed in this panel.';
-  const note = (id, re) => Array.from(panel(w, id).querySelectorAll('[data-tip]')).find((el) => re.test(el.textContent));
+  const note = (id, re) => Array.from(shown(w, id).querySelectorAll('[data-tip]')).find((el) => re.test(el.textContent));
   assert.equal(note('needs', /could not read the cards/).textContent, `The Board could not read the cards, so it shows none. ${retry}`);
   assert.equal(note('needs', /could not read the cards/).dataset.tip, 'Details: buildhost did not answer');
   assert.equal(note('cost', /card costs/).textContent, `The Board could not read the card costs, so it shows none. ${retry}`);
   assert.equal(note('cost', /every session/).dataset.tip, 'Details: no reading');
-  assert.match(panel(w, 'health').textContent, /Unreachable.*buildhost did not answer.*Usage limit.*Not read.*no reading/);
-  assert.match(panel(w, 'lanes').textContent, /Landing not read.*The Board could not read the cards\. Make sure that the build machine is on/);
+  assert.match(shown(w, 'health').textContent, /Unreachable.*buildhost did not answer.*Usage limit.*Not read.*no reading/);
+  assert.match(shown(w, 'lanes').textContent, /Landing not read.*The Board could not read the cards\. Make sure that the build machine is on/);
   assert.equal(note('lanes', /could not read the cards/).dataset.tip, 'Details: buildhost did not answer');
-  for (const id of ['needs', 'cost', 'lanes']) assert.doesNotMatch(panel(w, id).textContent, /did not answer|no reading/, `${id} keeps the raw reason off the page`);
+  for (const id of ['needs', 'cost', 'lanes']) assert.doesNotMatch(shown(w, id).textContent, /did not answer|no reading/, `${id} keeps the raw reason off the page`);
   // A host that gave totals but no per-card rows: the panel says so and is never shown as empty.
   const bare = full();
   Object.assign(bare.panels.cost.data.cards, { todayUsd: 0, weekUsd: 0, perCard: null });
   bare.panels.cost.data.sessions = { todayUsd: 0, todayComplete: true, weekUsd: 0 };
   next(w, bare);
   assert.equal(state(w, 'cost'), 'ready');
-  assert.match(panel(w, 'cost').textContent, /The build machine did not give costs per card\./);
-  assert.ok(!panel(w, 'cost').textContent.includes('Per card, last 7 days'));
+  assert.match(shown(w, 'cost').textContent, /The build machine did not give costs per card\./);
+  assert.ok(!shown(w, 'cost').textContent.includes('Per card, last 7 days'));
   // No card cost on record and a session reading that failed: the failure is said, not "No spend".
   const unread = full();
   unread.panels.cost.data = Object.assign(clone(EMPTY.cost), { sessions: null, sessionsError: 'no reading' });
   next(w, unread);
   assert.equal(state(w, 'cost'), 'ready');
-  assert.match(panel(w, 'cost').textContent, /The Board could not read the cost of every session on this machine\. It reads it again in about a minute\./);
-  assert.ok(!panel(w, 'cost').textContent.includes('No spend'));
+  assert.match(shown(w, 'cost').textContent, /The Board could not read the cost of every session on this machine\. It reads it again in about a minute\./);
+  assert.ok(!shown(w, 'cost').textContent.includes('No spend'));
 });
 
 // The owner's Board said "The lanes could not be read" for lanes it had no folder for. A project with no lane in the
 // host file is no failure: its row says so and names the command that makes one, beside the other projects' lanes.
-test('lanes are shown per project: a project with no lanes says "No lanes set up" and the command that makes one, not an error', () => {
-  const w = boot();
-  expand(w, 'lanes');  // collapsed, Lanes is not drawn until it opens
+test('v2 lanes are shown per project: a project with no lanes says "No lanes set up" and the command that makes one, not an error', () => {
+  const w = v2({ open: ['lanes'] });  // collapsed, Lanes is not drawn until it opens
   const data = full();
   data.panels.lanes.data.records.push({ repo: 'widgetshop', fast: null, research: null });
   deliver(w, data);
   assert.equal(state(w, 'lanes'), 'ready', 'neither failed nor empty');
-  const rows = Array.from(panel(w, 'lanes').querySelectorAll('li.row'), (li) => [li.dataset.repo, li.dataset.lane || null]);
+  const rows = Array.from(shown(w, 'lanes').querySelectorAll('li.row'), (li) => [li.dataset.repo, li.dataset.lane || null]);
   assert.deepEqual(rows, [['sample', 'Fast lane'], ['sample', 'Research lane'], ['widgetshop', null]]);
-  const text = panel(w, 'lanes').textContent;
-  const heads = Array.from(panel(w, 'lanes').querySelectorAll('li.row > .row-main'), (m) => [m.querySelector('.project-tag').textContent, m.querySelector('.title')?.textContent ?? null]);
+  const text = shown(w, 'lanes').textContent;
+  const heads = Array.from(shown(w, 'lanes').querySelectorAll('li.row > .row-main'), (m) => [m.querySelector('.project-tag').textContent, m.querySelector('.title')?.textContent ?? null]);
   assert.deepEqual(heads, [['sample', 'Fast lane'], ['sample', 'Research lane'], ['widgetshop', null]], 'with two projects, each lane names its project in its tag');
-  assert.match(panel(w, 'lanes').querySelector('li[data-repo="widgetshop"]').textContent, /^widgetshopNo lanes set up.*conveyor\.sh lane fast create/);
+  assert.match(shown(w, 'lanes').querySelector('li[data-repo="widgetshop"]').textContent, /^widgetshopNo lanes set up.*conveyor\.sh lane fast create/);
   assert.ok(!text.includes('could not read'), text);
   // A project that names one lane shows that lane alone; a named folder that is not there says so.
   data.panels.lanes.data.records[1] = { repo: 'widgetshop', fast: null, research: { present: false } };
   next(w, data);
-  assert.match(panel(w, 'lanes').querySelector('li[data-repo="widgetshop"]').textContent, /^widgetshopResearch laneNo worktree/);
-  assert.equal(panel(w, 'lanes').querySelectorAll('li[data-repo="widgetshop"]').length, 1);
+  assert.match(shown(w, 'lanes').querySelector('li[data-repo="widgetshop"]').textContent, /^widgetshopResearch laneNo worktree/);
+  assert.equal(shown(w, 'lanes').querySelectorAll('li[data-repo="widgetshop"]').length, 1);
 });
 
 // The owner saw "No open change" on a lane a session was working in: the tile says the first thing that is true.
-test('a lane says what is happening in it: working, uncommitted files, commits ahead, else idle', () => {
-  const w = boot();
-  expand(w, 'lanes');  // collapsed, Lanes is not drawn until it opens
+test('v2 a lane says what is happening in it: working, uncommitted files, commits ahead, else idle', () => {
+  const w = v2({ open: ['lanes'] });  // collapsed, Lanes is not drawn until it opens
   const lanes = (fast, research) => {
     const data = full();
     Object.assign(data.panels.lanes.data.records[0].fast, { ahead: 0, subject: null, dirty: 0, run: null, landing: { state: 'none' } }, fast);
     Object.assign(data.panels.lanes.data.records[0].research, { ahead: 0, subject: null, dirty: 0, run: null }, research);
     next(w, data);
-    const tile = (name) => panel(w, 'lanes').querySelector(`[data-lane="${name}"]`).textContent;
+    const tile = (name) => shown(w, 'lanes').querySelector(`[data-lane="${name}"]`).textContent;
     return [tile('Fast lane'), tile('Research lane')];
   };
   const working = { startedAt: iso(T0 - 3600000), lastAt: iso(T0 - 180000), active: true, topic: 'Fix the login copy' };
@@ -414,41 +414,41 @@ test('a lane says what is happening in it: working, uncommitted files, commits a
   }
 });
 
-test('health says what is wrong in words: a stopped loop, a failing push, stuck cards', () => {
-  const w = boot();
+test('v2 health says what is wrong in words: a stopped loop, a failing push, stuck cards', () => {
+  const w = v2();
   const data = full();
   Object.assign(data.panels.health.data.records[0], { loop: false, pushFailingSince: iso(T0 - 600000), pushError: { reason: 'pre-push hook refused' }, stuck: [{ card: 'c1', issue: 44, step: 'build', since: iso(T0 - 3000000) }], gh: false });
   data.panels.health.data.limits[0].pct = 95;
   deliver(w, data);
-  const text = panel(w, 'health').textContent;
+  const text = shown(w, 'health').textContent;
   for (const s of ['Stopped', 'Failing', 'pre-push hook refused', '1 stuck', '#44 in build', 'Not signed in', 'Nearly used up']) assert.ok(text.includes(s), `health shows "${s}": ${text}`);
-  for (const chip of panel(w, 'health').querySelectorAll('.chip')) assert.ok(chip.querySelector('svg') && chip.textContent.trim(), 'every status is a word with an icon, never colour alone');
+  for (const chip of shown(w, 'health').querySelectorAll('.chip')) assert.ok(chip.querySelector('svg') && chip.textContent.trim(), 'every status is a word with an icon, never colour alone');
   // A card stuck waiting on a same-file card names that card's issue and where it is, never the review it waits to begin.
   const wt = clone(data);
   wt.panels.health.data.records[0].stuck = [{ card: 'c2-56', issue: 56, step: 'waiting', since: iso(T0 - 3000000), waitsOn: { card: 'c1-55', issue: 55, state: 'queued' } }];
-  const ww = boot();
+  const ww = v2();
   deliver(ww, wt);
-  const wtext = panel(ww, 'health').textContent;
+  const wtext = shown(ww, 'health').textContent;
   assert.ok(wtext.includes('#56 waiting on #55 (queued)') && !wtext.includes('#56 in'), `health names the card a stuck waiter waits on: ${wtext}`);
   // A loop its control record stops is not meant to run: it is off, not a fault.
   const off = clone(data);
   Object.assign(off.panels.health.data.records[0], { loop: false, state: 'stopped' });
   next(w, off);
-  const loop = panel(w, 'health').querySelector('dt[data-check="Conveyor"]').nextElementSibling;
+  const loop = shown(w, 'health').querySelector('dt[data-check="Conveyor"]').nextElementSibling;
   assert.match(loop.textContent, /Off.*not meant to run/);
   assert.ok(loop.querySelector('.chip-quiet') && !loop.querySelector('.chip-bad'), 'shown as off, never as a fault');
   const meant = clone(data);
   Object.assign(meant.panels.health.data.records[0], { loop: false, state: 'running' });
   next(w, meant);
-  assert.ok(panel(w, 'health').querySelector('dt[data-check="Conveyor"]').nextElementSibling.querySelector('.chip-bad'), 'a loop meant to run with no process is a fault');
+  assert.ok(shown(w, 'health').querySelector('dt[data-check="Conveyor"]').nextElementSibling.querySelector('.chip-bad'), 'a loop meant to run with no process is a fault');
 });
 
-test('health says the dashboard restarted on new code, and why a checkout was not brought forward', () => {
-  const w = boot();
+test('v2 health says the dashboard restarted on new code, and why a checkout was not brought forward', () => {
+  const w = v2();
   const data = full();
   data.panels.health.data.update = { checkedAt: iso(T0), head: 'bbbbbbbbbbbb', error: null, moved: { from: 'aaaaaaaaaaaa', to: 'bbbbbbbbbbbb', at: iso(T0 - 60000), restart: true } };
   deliver(w, data);
-  const row = () => panel(w, 'health').querySelector('dt[data-check="Dashboard code"]').nextElementSibling;
+  const row = () => shown(w, 'health').querySelector('dt[data-check="Dashboard code"]').nextElementSibling;
   assert.match(row().textContent, /Up to date.*main at bbbbbbbbbbbb.*restarted on new code aaaaaaaaaaaa\.\.bbbbbbbbbbbb/s);
   data.panels.health.data.update = { ...data.panels.health.data.update, error: 'main has 1 commit(s) that origin/main does not; it is left as it is' };
   next(w, data);
@@ -460,32 +460,32 @@ test('health says the dashboard restarted on new code, and why a checkout was no
   assert.ok(!row().textContent.includes('restarted on new code'), 'a failed restart is never shown as restarted');
   data.panels.health.data.update = null;
   next(w, data);
-  assert.ok(!panel(w, 'health').textContent.includes('Dashboard code'), 'no row before the first update check');
+  assert.ok(!shown(w, 'health').textContent.includes('Dashboard code'), 'no row before the first update check');
 });
 
-test('health shows the Codex limit when the Claude reading failed', () => {
-  const w = boot();
+test('v2 health shows the Codex limit when the Claude reading failed', () => {
+  const w = v2();
   const data = full();
   Object.assign(data.panels.health.data, { limit: { usedPct: null, fiveHour: null, codex: { usedPct: 93 }, reading: 'missing' }, limits: [] });
   deliver(w, data);
-  assert.match(panel(w, 'health').textContent, /Usage limit.*Not read.*no reading.*Codex limit.*93% used/);
+  assert.match(shown(w, 'health').textContent, /Usage limit.*Not read.*no reading.*Codex limit.*93% used/);
   data.panels.health.data.limit.codex = null;
   next(w, data);
-  assert.ok(!panel(w, 'health').textContent.includes('Codex limit'), 'no Codex line without a Codex reading');
+  assert.ok(!shown(w, 'health').textContent.includes('Codex limit'), 'no Codex line without a Codex reading');
 });
 
 // The owner, 2026-11-13: a case that fails at random held cards up and nothing showed which. Health's "Flaky tests" line
 // names each case that failed and then passed in the 7 days, with its count and the issue filed for it, linked. Bug it
 // catches (issue 1829): a case that failed in a card and passed on main was counted as passing on a re-run.
-test('health draws a Flaky tests line: each case with its count and its issue number when one is filed', () => {
-  const w = boot();
+test('v2 health draws a Flaky tests line: each case with its count and its issue number when one is filed', () => {
+  const w = v2();
   const data = full();
   data.panels.health.data.records[0].flaky = [{ case: 'b.test: flaky', count: 3, issue: 16, url: `${P}/16` }, { case: 'c.test: other', count: 1, issue: null, url: null }];
   deliver(w, data);
-  const dt = panel(w, 'health').querySelector('dt[data-check="Flaky tests"]');
+  const dt = shown(w, 'health').querySelector('dt[data-check="Flaky tests"]');
   assert.ok(dt, 'a Flaky tests line');
   openEvery(w, dt.nextElementSibling.querySelector(':scope > details.output'));  // its lines are built once it opens (#2628)
-  const dd = panel(w, 'health').querySelector('dt[data-check="Flaky tests"]').nextElementSibling;
+  const dd = shown(w, 'health').querySelector('dt[data-check="Flaky tests"]').nextElementSibling;
   // One line a test file (its name, how many cases), its cases under it, each with Keep this case off.
   assert.match(dd.textContent, /2 cases.*b\.test1 caseflaky3 times#16Keep this case offc\.test1 caseother1 timeKeep this case off$/s);
   const a = dd.querySelector('a.issue');
@@ -494,31 +494,31 @@ test('health draws a Flaky tests line: each case with its count and its issue nu
   // No case in the 7 days: the line says so; a snapshot from before the record draws none.
   data.panels.health.data.records[0].flaky = [];
   next(w, data);
-  assert.match(panel(w, 'health').querySelector('dt[data-check="Flaky tests"]').nextElementSibling.textContent, /None.*no case failed and then passed/);
+  assert.match(shown(w, 'health').querySelector('dt[data-check="Flaky tests"]').nextElementSibling.textContent, /None.*no case failed and then passed/);
   data.panels.health.data.records[0].flaky = null;
   next(w, data);
-  assert.equal(panel(w, 'health').querySelector('dt[data-check="Flaky tests"]'), null);
+  assert.equal(shown(w, 'health').querySelector('dt[data-check="Flaky tests"]'), null);
 });
 
 // A machine that pays by API has dollars against a weekly cap, and the panel drew only the percent reading.
-test('health shows the weekly spending cap and spend of a machine that pays by API', () => {
-  const w = boot({ reducedMotion: true }); // a changed figure is its new value at once, not a count on the way to it
+test('v2 health shows the weekly spending cap and spend of a machine that pays by API', () => {
+  const w = v2({ reducedMotion: true }); // a changed figure is its new value at once, not a count on the way to it
   const data = full();
   const api = { limitUsd: 1000, spentUsd: 412.5, goalUsd: 430, underUsd: 17.5, paceSec: 1, timeLeftSec: 259200, complete: true };
   // No subscription reading at all: the spend is the whole limit line, and nothing says "Not read".
   data.panels.health.data.limit = { usedPct: null, billing: 'api', api, reading: 'missing' };
   data.panels.health.data.limits[0].pct = null;
   deliver(w, data);
-  let text = panel(w, 'health').textContent;
+  let text = shown(w, 'health').textContent;
   for (const s of ['Weekly spend', 'Under pace', '$412.50 of the $1,000.00 weekly cap spent', 'resets in 3 d 0 h']) assert.ok(text.includes(s), `health shows "${s}": ${text}`);
   assert.ok(!text.includes('Not read') && !text.includes('7-day limit'), `no subscription line without a subscription reading: ${text}`);
-  assert.equal(panel(w, 'health').querySelector('.meter').getAttribute('aria-label'), '41 percent of the weekly spending cap spent');
+  assert.equal(shown(w, 'health').querySelector('.meter').getAttribute('aria-label'), '41 percent of the weekly spending cap spent');
   // Each state of the spend, in words; a subscription reading beside it still shows.
   const says = (over, want, not = []) => {
     const d = full();
     Object.assign(d.panels.health.data.limit, { billing: 'api', api: { ...api, ...over } });
     next(w, d);
-    text = panel(w, 'health').textContent;
+    text = shown(w, 'health').textContent;
     for (const s of [...want, '44% of the 7-day limit used']) assert.ok(text.includes(s), `health shows "${s}": ${text}`);
     for (const s of not) assert.ok(!text.includes(s), `health does not show "${s}": ${text}`);
   };
@@ -532,19 +532,19 @@ test('health shows the weekly spending cap and spend of a machine that pays by A
   const sub = full();
   Object.assign(sub.panels.health.data.limit, { billing: 'subscription', api: null });
   next(w, sub);
-  assert.ok(!panel(w, 'health').textContent.includes('Weekly spend'));
+  assert.ok(!shown(w, 'health').textContent.includes('Weekly spend'));
 });
 
 // Every Claude account, each with its own figures and what it is used for.
-test('Health: each Claude account shows with its own usage and use', () => {
-  const w = boot({});
+test('v2 Health: each Claude account shows with its own usage and use', () => {
+  const w = v2({});
   const d = full();
   d.panels.health.data.accounts = { error: null, list: [
     { machine: null, name: 'default', email: 'noreply-a@example.com', usedPct: 30, fiveHourPct: 5, usedFor: ["this machine's Foreman"], error: null },
     { machine: 'devbox', name: 'second', email: 'noreply-b@example.com', usedPct: 95, fiveHourPct: null, usedFor: ['cards of widgetshop: build and fix'], error: null },
     { machine: 'devbox', name: 'spare', email: null, usedPct: null, fiveHourPct: null, usedFor: ['not used by the Conveyor'], error: 'no login token' }] };
   deliver(w, d);
-  const row = (label) => { const dt = panel(w, 'health').querySelector(`dt[data-check="${label}"]`); return dt ? dt.nextElementSibling.textContent : null; };
+  const row = (label) => { const dt = shown(w, 'health').querySelector(`dt[data-check="${label}"]`); return dt ? dt.nextElementSibling.textContent : null; };
   assert.match(row('Account default on this machine'), /30% used.*noreply-a@example\.com.*5-hour window 5%.*this machine's Foreman/);
   assert.match(row('Account second on devbox'), /95% used.*noreply-b@example\.com.*cards of widgetshop: build and fix/);
   assert.match(row('Account spare on devbox'), /Not read.*not used by the Conveyor.*no login token/);
@@ -554,18 +554,18 @@ test('Health: each Claude account shows with its own usage and use', () => {
 // are the others). Bugs: Dismiss leaves the line on the panel or its count as it was, or names another line or
 // project to the host; "Dismiss all shown" leaves a line shown, or sends one project's ids as another's; a line over 7
 // days old is shown; "Show every line" loses a dismissed, filed or old line, or does not say which it is.
-test('Declined: Dismiss and Dismiss all shown take lines off the panel and its count; Show every line shows them all, marked', async () => {
-  const w = boot({ open: ['declined'] });  // collapsed, it is not drawn until it opens
+test('v2 Declined: Dismiss and Dismiss all shown take lines off the panel and its count; Show every line shows them all, marked', async () => {
+  const w = v2({ open: ['declined'] });  // collapsed, it is not drawn until it opens
   const data = full(), d = data.panels.declined.data;
   d.lines.unshift({ repo: 'widgetshop', id: 'd00000000000c', time: iso(T0 - 60000), card: 'c4-5', issue: 5, url: null, finding: '[P2] c.txt:3 a nit', by: 'owner', why: 'not worth a card', built: null, dismissed: null });
   d.lines.push({ repo: 'sample', id: 'd00000000000d', time: iso(T0 - 3 * 86400000), card: 'c2-4', issue: 4, url: `${P}/4`, finding: '[P3] d.txt:4 a word', by: 'judge', why: 'taste', built: null, dismissed: null });
   d.rest.push({ repo: 'sample', id: 'd00000000000f', time: iso(T0 - 86400000), card: 'c2-4', issue: 4, url: `${P}/4`, finding: '[P1] f.txt:6 put aside', by: 'judge', why: 'out of scope', built: null, dismissed: { time: iso(T0 - 3600000), by: 'Board user owner' } },
     { repo: 'sample', id: 'd00000000000e', time: iso(T0 - 8 * 86400000), card: 'c1-2', issue: 2, url: `${P}/2`, finding: '[P2] e.txt:5 an old nit', by: 'judge', why: 'no proof', built: null, dismissed: null });
   deliver(w, data);
-  const titles = () => Array.from(panel(w, 'declined').querySelectorAll('.rows > .row .title'), (n) => n.textContent);
+  const titles = () => Array.from(shown(w, 'declined').querySelectorAll('.rows > .row .title'), (n) => n.textContent);
   const count = () => w.document.querySelector('#panel-declined .panel-count').textContent;
-  const row = (t) => Array.from(panel(w, 'declined').querySelectorAll('.rows > .row')).find((r) => r.querySelector('.title').textContent === t);
-  const button = (a) => panel(w, 'declined').querySelector(`button[data-act="${a}"]`);
+  const row = (t) => Array.from(shown(w, 'declined').querySelectorAll('.rows > .row')).find((r) => r.querySelector('.title').textContent === t);
+  const button = (a) => shown(w, 'declined').querySelector(`button[data-act="${a}"]`);
   assert.deepEqual(titles(), ['[P2] c.txt:3 a nit', '[P1] b.txt:2 no mark here', '[P3] d.txt:4 a word'], 'not the dismissed, the filed nor the 8-day-old line');
   assert.equal(count(), '3');
   // Dismiss: that line alone, by its id and project, on a second click (issue 407: it cannot be undone, and acted on
@@ -595,7 +595,7 @@ test('Declined: Dismiss and Dismiss all shown take lines off the panel and its c
     { url: 'control', body: { action: 'dismiss', args: ['d00000000000d'], repo: 'sample' } }]);
   assert.deepEqual(titles(), []);
   assert.equal(count(), '0');
-  assert.match(panel(w, 'declined').textContent, /Nothing to look at/);
+  assert.match(shown(w, 'declined').textContent, /Nothing to look at/);
   assert.equal(button('dismiss-all'), null, 'nothing left to dismiss');
   // Show every line: the rest too, newest first, each marked; a line not filed keeps "File as issue".
   button('declined-all').click();
@@ -617,15 +617,15 @@ test('Declined: Dismiss and Dismiss all shown take lines off the panel and its c
 
 // A card's declined count opens the panel on that card's lines, dismissed or not. Bugs: a dismissed line there looks
 // like a live one with no way to dismiss it, or a live one looks dismissed; the view has no way back to the list.
-test('Declined: one card\'s lines mark a dismissed line greyed and tagged, and "Show all cards" returns to the panel\'s lines', () => {
-  const w = boot({ query: '?declined=c2-4', open: ['declined'] });  // collapsed, it is not drawn until it opens
+test('v2 Declined: one card\'s lines mark a dismissed line greyed and tagged, and "Show all cards" returns to the panel\'s lines', () => {
+  const w = v2({ query: '?declined=c2-4', open: ['declined'] });  // collapsed, it is not drawn until it opens
   const data = full(), d = data.panels.declined.data;
   d.lines.push({ repo: 'sample', id: 'd00000000000d', time: iso(T0 - 3 * 86400000), card: 'c2-4', issue: 4, url: `${P}/4`, finding: '[P3] d.txt:4 a word', by: 'judge', why: 'taste', built: null, dismissed: null });
   d.rest.push({ repo: 'sample', id: 'd00000000000f', time: iso(T0 - 86400000), card: 'c2-4', issue: 4, url: `${P}/4`, finding: '[P1] f.txt:6 put aside', by: 'judge', why: 'out of scope', built: null, dismissed: { time: iso(T0 - 3600000), by: 'Board user owner' } });
   deliver(w, data);
-  const titles = () => Array.from(panel(w, 'declined').querySelectorAll('.rows > .row .title'), (n) => n.textContent);
-  const row = (t) => Array.from(panel(w, 'declined').querySelectorAll('.rows > .row')).find((r) => r.querySelector('.title').textContent === t);
-  assert.match(panel(w, 'declined').textContent, /Showing the 2 lines of #4 only/);
+  const titles = () => Array.from(shown(w, 'declined').querySelectorAll('.rows > .row .title'), (n) => n.textContent);
+  const row = (t) => Array.from(shown(w, 'declined').querySelectorAll('.rows > .row')).find((r) => r.querySelector('.title').textContent === t);
+  assert.match(shown(w, 'declined').textContent, /Showing the 2 lines of #4 only/);
   assert.deepEqual(titles(), ['[P1] f.txt:6 put aside', '[P3] d.txt:4 a word']);
   const gone = row('[P1] f.txt:6 put aside'), live = row('[P3] d.txt:4 a word');
   assert.equal(gone.querySelector('.row-main .done-tag').textContent, 'Dismissed', 'the tag sits at the top, beside the issue number');
@@ -637,26 +637,26 @@ test('Declined: one card\'s lines mark a dismissed line greyed and tagged, and "
   assert.ok(live.querySelector('button[data-act="dismiss"]'));
   assert.ok(live.querySelector('button[data-act="build"]'));
   // Show all cards: the panel's own lines, every card's, not dismissed, and no card filter left in the address.
-  const back = panel(w, 'declined').querySelector('button[data-act="declined-list"]');
+  const back = shown(w, 'declined').querySelector('button[data-act="declined-list"]');
   assert.equal(back.textContent, 'Show all cards');
   back.click();
   assert.deepEqual(titles(), ['[P1] b.txt:2 no mark here', '[P3] d.txt:4 a word']);
-  assert.doesNotMatch(panel(w, 'declined').textContent, /only/);
+  assert.doesNotMatch(shown(w, 'declined').textContent, /only/);
   assert.equal(new URL(w.location.href).searchParams.get('declined'), null);
-  assert.equal(panel(w, 'declined').querySelector('button[data-act="declined-list"]'), null, 'the list has no way back to itself');
+  assert.equal(shown(w, 'declined').querySelector('button[data-act="declined-list"]'), null, 'the list has no way back to itself');
 });
 
 // The host takes at most 400 ids in one dismiss (dashboard_server.py control_ok). Bug: "Dismiss all shown" over 401
 // lines of one project sends them in one request, which the host refuses whole, and none is dismissed.
-test('Declined: Dismiss all shown over 401 lines of one project sends them 400 at most a request', async () => {
-  const w = boot({ open: ['declined'] });  // collapsed, it is not drawn until it opens
+test('v2 Declined: Dismiss all shown over 401 lines of one project sends them 400 at most a request', async () => {
+  const w = v2({ open: ['declined'] });  // collapsed, it is not drawn until it opens
   const data = full(), d = data.panels.declined.data;
   d.lines = Array.from({ length: 401 }, (_, i) => ({ repo: 'sample', id: `d${i.toString(16).padStart(12, '0')}`, time: iso(T0 - (i + 1) * 60000), card: 'c2-4', issue: 4, url: `${P}/4`, finding: `[P3] f${i}.txt:1 a nit`, by: 'judge', why: 'taste', built: null, dismissed: null }));
   d.rest = [];
   deliver(w, data);
-  panel(w, 'declined').querySelector('button[data-act="list-all"]').click();
-  assert.equal(panel(w, 'declined').querySelectorAll('.rows > .row').length, 401);
-  const all = panel(w, 'declined').querySelector('button[data-act="dismiss-all"]');
+  shown(w, 'declined').querySelector('button[data-act="list-all"]').click();
+  assert.equal(shown(w, 'declined').querySelectorAll('.rows > .row').length, 401);
+  const all = shown(w, 'declined').querySelector('button[data-act="dismiss-all"]');
   assert.equal(all.textContent, 'Dismiss all shown (401)');
   all.click(); all.click();
   await settle();

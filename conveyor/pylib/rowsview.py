@@ -18,8 +18,9 @@ MARKS = ("start", "filed", "pushed", "issue")
 SESSIONS = ("seats", "build", "review", "test", "fix", "rebase")
 ENDS = ("landed", "closed", "blocked", "pushed")
 # The lines that are not a card's last stage line (l): its closing lines, the calls beside the review, and a refused
-# landing or a fit (land, fit: landrefused() and fitrec(), lib/claim.sh), which leave the card at its stage.
-NOTL = ("landed", "closed", "blocked", "judge", "warm", "land", "fit")
+# landing or a fit (land, fit: landrefused() and fitrec(), lib/claim.sh), and a loopend line (the stop of the review
+# before it: cardfix(), lib/card.sh), which leave the card at its stage.
+NOTL = ("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend")
 # The lines of a call that ran beside the review (a judge, a keep-warm ping): they move no clock, their seconds are their sec.
 CALLS = ("judge", "warm")
 FIRST = ("card", "issue", "mainRed", "testFile", "noIssue", "title", "time", "branch", "base", "beyond", "lane", "cardKind", "origin", "entry")
@@ -325,7 +326,7 @@ LOG = [(k, lambda x, c, k=k: x.get(k)) for k in ("step", "of", "result", "time",
     ("stop", _stop),
     ("judge", lambda x, c: _judge(x)),
     ("survived", _when(_is("review"), "survived")),
-    ("loopEnd", lambda x, c: loopend(x) if _is("review", "filed")(x) else None),
+    ("loopEnd", lambda x, c: loopend(x) if _is("review", "filed", "loopend")(x) else None),
     ("grown", lambda x, c: _grown(x)),
     ("took", _took),
 ]

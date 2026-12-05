@@ -177,7 +177,7 @@ right-aligned and the title is what gives way.
   Under the cards, a line for the push of each project. While the push runs: the commit, what runs and since when,
   its process and the time it has run (`push on a1b2c3d4e5f6: pre-push hook running since 4:37 AM · pid 4242 · 3m`;
   before the hook, `tests before the push running`, then `getting the push ready (worktree, dependencies, test
-  slot)`; with no hook, `push running with no pre-push hook`; after a failed `git push`, `git push ended, finishing the
+  slot)`; after a failed `git push`, `git push ended, finishing the
   push`; after the remote has the commit, `pushed, waiting for GitHub`), then the newest line of the hook's output, or
   its `N/M passed` line. A part that does not fit the width goes on to the
   next line, and a long log path continues over lines. A push whose process is gone and that did
@@ -283,17 +283,21 @@ A word wider than the pane breaks between whole characters.
   lines: `ON BELT` and `READY` on the first, `WAITING` and `NEEDS YOU` on the second. `NEEDS YOU` is not cut off.
   With an open follow-up, the follow-ups figures of the `/units` head show on a line of their own under the band
   (`follow-ups 6 (2 on the belt · 2 queued · 1 held)`), and wrap between whole figures.
-- **The tabs**, under the count band: `Board`, the actions tab and `On the belt`. The pane opens on Board in each
-  session. Click a tab, or press `1` (Board), `2` (the actions tab) or `3` (On the belt) while the pane has the focus.
-  Each tab has its key after it in dim text. When cards need you, the actions tab shows how many after its name:
-  `· 1 needs you`, `· 2 need you`. When that tab is wider than the pane, it shows only the count: `· 1`. The On the
-  belt tab shows the number of cards on the belt after its name: `On the belt · 15`. When the tabs do not fit on one
-  line, each goes on a line of its own. When a tab's key does not fit next to it, the key goes on the line under it.
-  Board shows the parts below, except ON THE BELT. On the belt shows ON THE BELT. The actions tab shows the parts in
-  [The actions tab](#the-actions-tab).
+- **The tabs**, under the count band: `Board`, the actions tab, `On the belt`, `Needs you` and `Landed`. The pane
+  opens on Board in each session. Click a tab, or press `1` (Board), `2` (the actions tab), `3` (On the belt), `4`
+  (Needs you) or `5` (Landed) while the pane has the focus. Each tab has its key after it in dim text. Three tabs show
+  a count after their name: `On the belt · 15` (cards on the belt), `Needs you · 2` (cards that need you) and
+  `Landed · 7` (cards landed today). When the tabs do not fit on one line, the line shows the tab you are on and a
+  `+4 more` button. Press it to see the other four tabs, one a line, under it. Press it again, or pick a tab, to hide
+  them. In the terminal, the keys `1` to `5` work when those tabs are hidden too. When a tab's key does not fit next to it, the key goes
+  on the line under it.
+  Board shows the parts below, except ON THE BELT. On the belt shows ON THE BELT. Needs you shows the `NEEDS YOU`
+  lines of Board. Landed shows `LANDED TODAY` with each landed card that the snapshot holds, not only the five most
+  recent. The snapshot holds only the most recent cards: when more landed today, a `+<n> more` line under the cards
+  counts them. The actions tab shows the parts in [The actions tab](#the-actions-tab).
   In the terminal, the head, the count band and the tabs stay at the top of the pane. The part under the tabs
-  scrolls: press PgUp or PgDn while the pane has the focus. Each tab keeps its scroll place when you go to another
-  tab and back. A dim line under that part says so: it starts `PgUp PgDn scroll`, and says that the tab keeps its
+  scrolls: press PgUp or PgDn while the pane has the focus. Each tab but the actions tab keeps its scroll place when you
+  go to another tab and back. The actions tab opens at its top. A dim line under that part says so: it starts `PgUp PgDn scroll`, and says that the tab keeps its
   place when you go to the actions tab and back. In the Code tab of Claude Desktop, the whole pane scrolls, with the
   head and the tabs, and that line does not show.
 - **The status line**: the Foreman's state (`Foreman listening`, or `Foreman not listening` with the reason), a loop
@@ -380,7 +384,8 @@ A word wider than the pane breaks between whole characters.
   `2:41 PM ✓ #2863 Snapshot rebuild records why it was killed   $4.20`. A title too long for the row is cut, not
   the cost. A card that still waits shows `waiting` there, and what it waits for (such as
   `Landed, waiting for Push landed`) on the line under its row. A card closed as already fixed shows `already fixed`
-  before its cost. A card with a step that has no price shows `$4.10 + 1 step not priced` as its cost where the row
+  before its cost. The card of an issue that was split into parts shows `split, not built` there while its parts
+  have yet to land. Such a card landed nothing, so the counts of landed cards leave it out. A card with a step that has no price shows `$4.10 + 1 step not priced` as its cost where the row
   has room for it; if not, it shows `$4.10+`, and `$4.10 + 1 step not priced` on the line under its row. When the
   pane has no room for the cost beside the issue and some of its title, the cost (or what shows in its place) goes
   on the line under the row.
@@ -528,6 +533,40 @@ Merge and `u` Undo. Another project's buttons and the buttons of a card take a c
 and no buttons. When the Board's list of fixes in `.claude/dashboard/panels/needs.js` cannot be read, the tab shows
 a line that names the line, and no `[ Fix ]`.
 
+### Your own keys
+
+In the terminal you can bind your own keys to three actions. They have no key until you bind one:
+
+- `conveyor-belt:units.open` opens the pane, the same as `/units pane on`.
+- `conveyor-belt:units.pushNow` presses `[ Push now ]` of the session's own project.
+- `conveyor-belt:units.pauseAfterCurrent` presses `[ Pause after current ]` of the session's own project.
+
+Bind them in `~/.claude/keybindings.json`, in the `Chat` context, with `command:` before the name. Claude Code
+ignores a binding to a name with no `command:`. For example:
+
+```json
+{ "bindings": [
+  { "context": "Chat", "bindings": {
+    "ctrl+k u": "command:conveyor-belt:units.open",
+    "ctrl+k p": "command:conveyor-belt:units.pauseAfterCurrent",
+    "ctrl+k n": "command:conveyor-belt:units.pushNow"
+  } }
+] }
+```
+
+The keys work at the prompt. The pane does not have to be open or have the focus, and a session that starts with the
+pane off reads the board when you press a key. Each key does the same as a press of its button:
+
+- `conveyor-belt:units.open` opens the pane at the first press.
+- `conveyor-belt:units.pauseAfterCurrent` pauses at the first press, as its button does.
+- `conveyor-belt:units.pushNow` takes two presses, as its button does. After the first `ctrl+k n`, a toast says
+  `Push now: press the same keys again within 5 s to push now, with no full suite run`. A press of the key or of the
+  pane's button in those 5 seconds sends it.
+
+A toast then shows what was done or `Not done:` and the answer, and the line on the actions tab shows it too. When the
+actions tab has no such button for the session's own project now (for example nothing landed and not pushed, or the
+project is paused), the key sends nothing and a toast says why. In Claude Desktop the keys do nothing.
+
 ## In Claude Desktop
 
 Claude Desktop's Chat tab can show the board as a card in the chat. Ask Claude for Conveyor's board, and the card
@@ -591,7 +630,7 @@ Foreman runs, off in every other worktree (a card's, a lane's). `/units pane on|
 `/units` has no other view: any other word after `/units` shows that only the pane exists.
 
 The toasts go with the pane: with the pane on, a toast shows when a card newly needs you (`#3861 needs your yes`,
-`#3850 is blocked`) or lands (`#3860 landed`, `#3858 closed as already fixed`). With the pane off, no toast shows.
+`#3850 is blocked`) or lands (`#3860 landed`, `#3858 closed as already fixed`, `#3880 was split`). With the pane off, no toast shows.
 
 With `pane` on, the pane opens when a session starts. Claude Code places a pane that opens by itself only in a wide
 terminal. In a narrower one the pane waits, not drawn, and the session shows one line with the reason Claude Code gives

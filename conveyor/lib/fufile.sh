@@ -1,6 +1,41 @@
 # SPDX-License-Identifier: Apache-2.0
 # How followups() (lib/followups.sh, which sources this file) files one review follow-up: a card with no GitHub issue,
-# or an issue, for a group of findings of a card's last review.
+# or an issue, for a group of findings of a card's last review. Also the follow-up depth of an issue and the filing at
+# the depth cap.
+
+# <issue json>: prints its follow-up depth: its body's "Follow-up depth: N" line; at least 1 with the pack's follow-up
+# label; else 0. A primary slice of a split (splitfile(), lib/slices.sh) has the label and no depth line, and its body
+# starts with the engine's slice header: it is at depth 0, so its P2 harm findings get follow-ups that hold its later
+# slices, not the self-heals list (FULOW). Only a header at the body's first byte counts, so a body that quotes one
+# later is no slice. Bug: each slice was at depth 1.
+fudepth() {
+  jq -r --arg fu "$FOLLOWUP" '(.body // "") as $b | [([$b | match("(?:^|\n)Follow-up depth: ([0-9]{1,3})[ \t\r]*(?=\n|$)") | .captures[0].string | tonumber][0] // 0),
+    (if ((.labels // []) | any(.name == $fu)) and (($b | test("\\AFollow-up of #[0-9]+: slice [0-9]+ of [0-9]+\\. Conveyor card c[A-Za-z0-9-]+ ")
+      and ($b | test("(?:^|\n)Follow-up depth:") | not)) | not) then 1 else 0 end)] | max' <<<"$1"
+}
+# <findings on stdin, one a line>: whether capheals() files one of them as its own card (capown(), lib/heals.sh).
+capfiles() { local f; while IFS= read -r f; do [ -z "$f" ] || ! capown "$f" || return 0; done; return 1; }
+# The harm findings on stdin, one a line, of a card at the follow-up depth cap, under the first area label of <issue json>: a P2 or P3
+# on the self-heals list with FUCAP as its reason and effect harm, a P0 or P1 its own card (healscap(), lib/heals.sh). Issue 1670: they went to the declined list, where nothing builds them.
+# The GitHub issues it filed (#<N> from healscap(); a card id, which is no number, is left out) go on a filed line of
+# <card>, as followups() files them, so an issue that depends on <issue number> waits until they land (DEPS). Also
+# when a later one fails, as those filed stay. Bug: the numbers were dropped, and nothing waited on them.
+# With a finding of its own card (capown(), cardland() then gave the landed line filing), the filed line is written
+# when all are filed, with no number too, as it ends that filing; a filed line that cannot be written fails it.
+capheals() { # <card> <issue number> <issue json>
+  local f a o rc=0 own='' nums=(); a=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"$3" 2>/dev/null) || a=''
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    ! capown "$f" || own=1
+    o=$(healscap "$1" "$2" "$a" "$f") || rc=1
+    [[ ! $o =~ ^#([0-9]+)$ ]] || nums+=("${BASH_REMATCH[1]}")
+    [ "$rc" = 0 ] || break
+  done
+  if [ ${#nums[@]} != 0 ] || { [ -n "$own" ] && [ "$rc" = 0 ]; }; then
+    record "$1" "$2" filed ok "$(jq -cn '{followups: ($ARGS.positional | map(tonumber))}' --args "${nums[@]}")" || rc=1
+  fi
+  [ "$rc" = 0 ] || { echo "conveyor: card $1: its findings at the follow-up depth cap could not be written to $SELFHEALS, or a P0 or P1 of them filed as its own card, or its filed line written" >&2; return 1; }
+}
 
 # One follow-up of followups() (it reads that function's locals): the card or issue for the findings at <index>... of
 # its lists (ff, fx and the others), all of group <group>: held (filed held), rl (released) or plain. One finding has its

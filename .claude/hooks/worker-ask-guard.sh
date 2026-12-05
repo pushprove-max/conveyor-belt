@@ -16,7 +16,14 @@ ROOT=${CLAUDE_PROJECT_DIR:-$(jq -r '.cwd // empty' <<<"$INPUT")}
 git -C "${ROOT:-.}" rev-parse --git-dir >/dev/null 2>&1 || exit 0
 owner_session "${ROOT:-.}" && exit 0
 
+# The ways a card asks, as conveyor/rules/card-core.md words them. The decision file (ASKFILE in conveyor/lib/paths.sh)
+# reaches the owner only from a session the engine starts with ASKOK (a build session, lib/decision.sh); session()
+# in lib/session.sh deletes it after any other session, so that session is told NEEDS-OWNER alone.
+ASK="change nothing and write one line NEEDS-OWNER: <the decision>."
+[ -z "${ASKOK:-}" ] \
+  || ASK="write .conveyor/decision.json as {\"question\": \"...\", \"options\": [\"...\", \"...\"]} (2 to 4 options) and end your turn."
 printf '%s\n' \
   "BLOCKED: do not ask. AskUserQuestion in a card or worker session is never seen by the owner: it draws in this session only, so you would wait forever." \
-  "Choose a reasonable default, record the choice and why in your closing note, and carry on." >&2
+  "If the issue has a safe reading, build it and name it in your reply on one line: Assumed: <the reading>: <why>." \
+  "If the owner must make a product or design choice that the issue and rules do not settle, $ASK" >&2
 exit 2
