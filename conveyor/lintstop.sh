@@ -9,7 +9,8 @@
 # keep the session going: exit 2, the command's output on stderr, which Claude Code gives the session. Anything else
 # lets the session end, exit 0: a hook that already kept it going once (stop_hook_active), no lint.cmd, a refused
 # lint.cmd, a pass, or an execution error (any other exit, or LINTSTOP_LIMIT seconds passed: under the hook's own
-# 180 s time-out, so guardrun.sh counts no failure). The review gate's lint check then runs as its own rules say.
+# 180 s time-out, so guardrun.sh counts no failure). The review gate's lint check then runs as its own rules say:
+# a pass here with no finding at all, on the tree it then gets, stands there (<worktree>.lintstop, lintstopstands()).
 # Usage: lintstop.sh < <the Stop hook's input JSON>
 set -uo pipefail
 here=.; [[ ${BASH_SOURCE[0]} != */* ]] || here=${BASH_SOURCE[0]%/*}; here=$(cd "$here" && pwd -P) || exit 0
@@ -28,7 +29,11 @@ done < "$f"
 o=$(mktemp) || exit 0
 trap 'rm -f "$o"' EXIT
 # The output goes to a file, not a pipe: a lint process that outlives the time-out cannot hold the hook open.
-(cd "$dir" && exec timeout --kill-after=5 "$limit" bash "$here/conveyor.sh" lint) < /dev/null > "$o" 2>&1; rc=$?
+# A run that passes with no finding at all writes <worktree>.lintstop (lintreport()), which the review gate reads
+# (lintstopstands()); any other end leaves none.
+rm -f "$dir.lintstop"
+(cd "$dir" && LINTSTOP_MARK=$dir.lintstop exec timeout --kill-after=5 "$limit" bash "$here/conveyor.sh" lint) < /dev/null > "$o" 2>&1; rc=$?
+[ "$rc" = 0 ] || rm -f "$dir.lintstop"
 [ "$rc" = 1 ] || exit 0
 printf 'conveyor: the lint (%s) found findings. Fix each one, then end.\n%s\n' "$want" "$(cat "$o")" >&2
 exit 2

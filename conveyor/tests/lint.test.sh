@@ -550,3 +550,51 @@ t_lintnone() {
   out=$(cd "$W" && CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" lint 2>&1) && [ "$out" = "conveyor lint: the pack $R/.conveyor/project.json sets no lint commands" ] \
     || fail "conveyor.sh lint with no lint field: $out"
 }
+
+# Card c7's worktree $W on main's a.c <content>, a line <added> (else `two`) added and staged, its lint.cmd written; then
+# the Stop hook (lintstop.sh) as a session ends, its exit as hook=<n> in $T/$CASE/run.out, the stub linter's log emptied.
+# lsgate: the review gate (lintgate, no land) on $W, rc=<its exit> in $T/$CASE/run.out.
+lsclean() {
+  lintsetup; lintcmds '[{"files": ["*.c"], "complexity": ["C901"], "run": "$L {files}"}]'
+  lintwt a.c "$1"; echo "${2:-two}" >> "$W/a.c"; git -C "$W" add -A || fail "the card's change could not be staged"
+  # shellcheck disable=SC2034 # read in fx_in's shell
+  FXWT=$W
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'lintbrief "$FXWT" > /dev/null || exit 3; (cd "$FXWT" && CLAUDE_PROJECT_DIR=$FXWT bash "$HERE/lintstop.sh" <<<"{\"stop_hook_active\":false}"); echo "hook=$?"'
+  rm -f "$STUB/lint-args"
+}
+# shellcheck disable=SC2016 # expanded in fx_in's shell
+lsgate() { fx_in 'lintgate c7 7 "$FXWT" "{}" prompt br; echo "rc=$?"'; }
+# Bugs (issue 2929): the review gate runs its whole lint again right after the Stop hook's lint passed on the same
+# staged tree, or then writes no lint line; it keeps that pass, which the session could forge, for the landing gate
+# (.linted); it takes a mark with a second line, or after the tree changed; tidy leaves the mark.
+t_lintstopreuse() {
+  lsclean one
+  grep -qx hook=0 "$T/$CASE/run.out" && [ -s "$W.lintstop" ] || fail "the Stop hook's clean pass wrote no $W.lintstop: $(cat "$T/$CASE/run.out")"
+  lsgate
+  grep -qx rc=0 "$T/$CASE/run.out" && [ ! -e "$STUB/lint-args" ] && [ ! -e "$W.linted" ] && [ "$(st 'select(.step == "lint") | "\(.result) \(.lint.gate) \(.lint.commands)"')" = 'pass review []' ] \
+    || fail "the review gate on the tree the Stop hook passed ran the lint, kept .linted, or wrote no pass line: $(lintargs) $(cat "$T/$CASE/run.out") $(st 'select(.step == "lint")')"
+  cp "$W.lintstop" "$T/$CASE/mark" && cat "$T/$CASE/mark" "$T/$CASE/mark" > "$W.lintstop" || fail "the two-line mark"
+  lsgate
+  grep -qF "$W.lintstop line 2 is not the Stop hook's lint mark" "$T/$CASE/run.out" && [ -s "$STUB/lint-args" ] \
+    || fail "a mark with a second line was taken, or its line not named: $(lintargs) $(cat "$T/$CASE/run.out")"
+  cp "$T/$CASE/mark" "$W.lintstop" && rm -f "$STUB/lint-args" && echo three >> "$W/a.c" && git -C "$W" add -A || fail "the edit after the hook"
+  lsgate
+  grep -qx rc=0 "$T/$CASE/run.out" && [ -s "$STUB/lint-args" ] || fail "an edit after the Stop hook's pass did not make the review gate run the lint: $(cat "$T/$CASE/run.out")"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'tidy "$FXWT"'
+  [ ! -e "$W.lintstop" ] || fail "tidy left $W.lintstop"
+}
+# Bug (issue 2929): a Stop-hook lint that exits 0 but leaves a finding to the gate's ratchet (an old one on a line the
+# change did not touch) writes the mark, and the gate skips its base run. No mark, and the gate runs the lint.
+t_lintstopdefer() {
+  lsclean 'BAD old'
+  grep -qx hook=0 "$T/$CASE/run.out" && [ ! -e "$W.lintstop" ] || fail "a Stop hook pass with a finding left to the gate wrote $W.lintstop: $(cat "$T/$CASE/run.out")"
+  lsgate
+  grep -qx rc=0 "$T/$CASE/run.out" && [ -s "$STUB/lint-args" ] || fail "with no mark, the review gate did not run the lint: $(cat "$T/$CASE/run.out")"
+}
+# Bug (issue 2929): a complexity finding (C901) on a line the change made, which the hook leaves to the gate, writes the mark.
+t_lintstopbig() {
+  lsclean one BIG
+  grep -qx hook=0 "$T/$CASE/run.out" && [ ! -e "$W.lintstop" ] || fail "a Stop hook pass with a C901 finding on a.c:2 wrote $W.lintstop: $(cat "$T/$CASE/run.out")"
+}
