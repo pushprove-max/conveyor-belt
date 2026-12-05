@@ -366,13 +366,14 @@ class Record(unittest.TestCase):
         self.addCleanup(lambda: (os.environ.__setitem__("TZ", tz) if tz is not None else os.environ.pop("TZ", None), time.tzset()))
 
     def test_out(self):
-        # The record the snapshot prints, made of the card runs (metrics.cardruns): the open card on the belt at its
-        # step now, the card landed today in Landed and counted, each open issue's column; and the belt, the queue,
-        # Needs you, cost and metrics all made, with no input a part stops on.
+        # The record the snapshot prints, made of the card runs (metrics.cardruns): the open card on the belt with its
+        # build done (its log ends at a build line with no later start: between steps, betweenof() of track.py), the
+        # card landed today in Landed and counted, each open issue's column; and the belt, the queue, Needs you, cost
+        # and metrics all made, with no input a part stops on.
         cs, ws = metrics.cardruns(snapfix.RUNS, snapfix.NOW, snapfix.SAMPLES, 60, "needs yes:")
         r = snapmain.out(inputs(cs, ws))
         self.assertEqual([c["card"] for c in r["belt"]], ["r3"])
-        self.assertEqual(r["belt"][0]["track"]["steps"][0], {"name": "Build", "state": "now", "sec": 100})
+        self.assertEqual(r["belt"][0]["track"]["steps"][0], {"name": "Build", "state": "done", "sec": 100})
         self.assertEqual([(c["card"], c["time"]) for c in r["landed"]], [("r2", "2026-11-10T04:00:00Z")])
         self.assertEqual(r["landedCount"], 1)
         self.assertEqual({k: v["col"] for k, v in r["cols"].items()}, {"4": "belt", "5": "held", "11": "held"})
