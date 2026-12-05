@@ -232,12 +232,25 @@ review first, with no build, when the mockup you stored since is not the one the
 A mockup can draw a terminal view as fixed-width text in `<pre>` elements. Then the card also gets
 `<worktree>.mockup.frames.txt` beside the copy. It holds the text of each `<pre>`, with tags removed and entities
 decoded. Above each frame are a line `## <the nearest heading before it>` and a line `width <the longest line's
-characters>`. The build, fix and review briefs have this line after the mockup line: `Its terminal frames as text:
+characters>`. In a frame, each element with a `class` shows as a mark: `{<class>}<its text>{/}`. Marks nest as the
+elements do, and an element with no class has no mark. A `{` or `}` of the frame's own text shows as `{{` or `}}`.
+When a frame has a mark, the file starts with a `## Styles` section. It has a line `<class>: <declarations>` for each
+class, in the order the frames first use them. The declarations come from each rule in the mockup's `<style>` whose
+selector ends with `.<class>`, in file order. Only `color`, `background`, `font-weight`, `font-style` and
+`text-decoration` are listed. A `var(--name)` value is followed by its `:root` value in brackets. A class with no
+such rule has the line `<class>: no rule`. To get the frames with no marks and no `## Styles` section, run `node
+.claude/scripts/mockup-diff.mjs --frames --plain <mockup.html>`.
+
+The build, fix and review briefs have this line after the mockup line: `Its terminal frames as text:
 <worktree>.mockup.frames.txt. A terminal view you change matches its frame line for line: the parts of each line in
-the frame's order, its labels and its marks. Name each line that differs and why.` The review reports a line of a
-changed terminal view that differs from its frame as a P2 finding, unless the issue gives a reason for it. Colours,
-bold text and the space between lines are not compared. A mockup with no `<pre>`, or with frames text over 200,000
-characters, gives no frames file and no frames line. The frames file goes when the card ends, as the copy does.
+the frame's order, its labels and its marks. Name each line that differs and why.` The line then says to give each
+marked run of the view the same emphasis as its mark's line under `## Styles`, and to add a test that reads the
+view's styles for each marked run. The review reports a line of a changed terminal view that differs from its frame
+as a P2 finding, unless the issue gives a reason for it. It also reports a marked run with another emphasis than its
+mark as a P2 finding, unless the issue gives a reason for it. Spacing between lines, fonts and exact colour values
+are not compared, because a terminal uses the colours of its theme. A mockup with no `<pre>`, or with a frames file
+over 200,000 characters with its marks, gives no frames file and no frames line. The frames file goes when the card
+ends, as the copy does.
 
 A card can take pictures of its mockup and of the page it changes with `conveyor.sh shots <mockup> <page>`
 ([Commands](commands.md)). The pictures go to `<worktree>.shots/`, beside the worktree, so the change never holds

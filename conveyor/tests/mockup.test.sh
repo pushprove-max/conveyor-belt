@@ -114,36 +114,50 @@ t_mockupcard() {
 # unlike its frame passed its build and review; and the frames file outlived the card. The frames are given as text
 # (tags gone, entities decoded, an upper-case PRE too), each under its nearest heading and its width, and the build
 # and review briefs name the file right after the mockup line.
+# Bug caught (issue 2917): the frames text dropped the classes of a frame's runs and read no <style> rule, so a view
+# with the right words and the wrong look (a head not bold, a cost not coloured) passed its build and review. Each
+# classed run is a mark (nested ones nest, a `{` of the text doubled), the file opens with `## Styles` (a class's two
+# rules joined, a var() value with its :root value, `no rule` for a class with none), and both briefs say how to read
+# the marks and that a run with another emphasis is a P2 finding.
 t_mockupframes() {
   local wt l exp m b
-  m=$'<!doctype html><html><body>\n<h2>Units <em>pane</em></h2>\n<p>x</p><header>no</header>\n<PRE class="t">\n'
-  m+=$'Build  ━━━━━━  step 1 of 6\n<span class="dim">a &lt;b&gt; &amp; c</span>&#9472;&#x2501;\n</pre>\n<h3>Footer</h3><pre>q quit</pre>\n</body></html>'
+  m=$'<!doctype html><html><head><style>:root { --term-dim: #8a93a6; }\n.t .dim { color: var(--term-dim); padding: 0; }\n'
+  m+=$'pre .dim { font-weight: 700; }</style></head><body>\n<h2>Units <em>pane</em></h2>\n<p>x</p><header>no</header>\n<PRE class="t">\n'
+  m+=$'Build  ━━━━━━  step 1 of 6\n<span class="dim">a &lt;b&gt; <b class=c>&amp;</b> c</span>&#9472;&#x2501;{\n</pre>\n<h3>Footer</h3><pre>q quit</pre>\n</body></html>'
   mockuprun 7 7 '' "$m"
   wt=$(<"$STUB/wt")
-  exp=$'## Units pane\nwidth 26\nBuild  ━━━━━━  step 1 of 6\na <b> & c─━\n\n## Footer\nwidth 6\nq quit'
+  exp=$'## Styles\ndim: color: var(--term-dim) (#8a93a6); font-weight: 700\nc: no rule\n\n'
+  exp+=$'## Units pane\nwidth 26\nBuild  ━━━━━━  step 1 of 6\n{dim}a <b> {c}&{/} c{/}─━{{\n\n## Footer\nwidth 6\nq quit'
   [ "$(cat "$STUB/frames-at-build" 2>&1)" = "$exp" ] || fail "the build of issue 7 had not the frames text beside its worktree; it had: $(cat "$STUB/frames-at-build" 2>&1)"
   l="Its terminal frames as text: $wt.mockup.frames.txt. A terminal view you change matches its frame line for line: the parts of each line in the frame's order, its labels and its marks. Name each line that differs and why."
+  l+=" The marks in braces are the look: give each run of the view the same emphasis as its mark's line under ## Styles (colour role, bold, filled, underlined), with the view's own style names, and add a test that reads the view's styles for each marked run. A mark whose rule only highlights what is new in the mockup is no style of the view: name it and leave it out."
   for b in build-brief asked; do
     grep -A1 -xF "Mockup (the approved spec): $wt.mockup.html. Compare the page you change with it." "$STUB/$b" | tail -n 1 | grep -qxF -- "$l" \
       || fail "the $b of issue 7 lacks, right after its mockup line, the line: $l"
     grep -qxF 'The review reports a line of a changed terminal view that differs from its frame, with no reason in the issue, as a P2 finding.' "$STUB/$b" \
       || fail "the $b of issue 7 lacks the P2 line for a terminal view unlike its frame"
+    grep -qxF 'The review reports a marked run of a changed terminal view that has another emphasis than its mark, with no reason in the issue, as a P2 finding.' "$STUB/$b" \
+      || fail "the $b of issue 7 lacks the P2 line for a marked run with another emphasis than its mark"
   done
   [ ! -e "$wt.mockup.frames.txt" ] || fail "$wt.mockup.frames.txt is still there after the card of issue 7 ended"
 }
 # Bug caught (issue 2916): frames text over 200,000 characters was written for the card to read whole, or a byte count
 # refused text of fewer characters. Frames of exactly 200,000 characters (each ━ three bytes) are written with their
 # line; one more character and no file and no frames line, with the mockup line and exit 0 still.
+# Bug caught (issue 2917): the limit counted the frame's text with no marks, so a file over it with its marks and its
+# `## Styles` section was written. The frame is one classed run, so 47 characters of the file are marks and heads.
+# It also catches a mockup read with jq -R, which split a ━ at its read buffer into extra U+FFFD characters.
 t_mockupframesmax() {
   local d=$T/$CASE/in k
   setup '[]'
   mkdir -p "$d" "$ST/mockups" || fail "the folders could not be made"
-  # "## H\n" (5) + "width N\n" (13) + the frame + "\n" (1): 200,000 characters with a frame of 199,981.
-  for k in 7:199981 8:199982; do
-    { printf '<h1>H</h1><pre>'; head -c "${k#*:}" /dev/zero | tr '\0' a | sed 's/a/━/g'; printf '</pre>\n'; } > "$ST/mockups/${k%:*}.html" || fail "mockup ${k%:*} could not be made"
+  # "## Styles\na: no rule\n" (21) + "\n" (1) + "## H\n" (5) + "width N\n" (13) + "{a}" (3) + the frame + "{/}\n" (4):
+  # 200,000 characters with a frame of 199,953.
+  for k in 7:199953 8:199954; do
+    { printf '<h1>H</h1><pre><span class="a">'; head -c "${k#*:}" /dev/zero | tr '\0' a | sed 's/a/━/g'; printf '</span></pre>\n'; } > "$ST/mockups/${k%:*}.html" || fail "mockup ${k%:*} could not be made"
   done
   fx_in "for k in 7 8; do cardmockup $d/w-\$k \$k '{}' > $d/\$k.out; echo \$? > $d/\$k.rc; done"
-  [ "$(cat "$d/7.rc")" = 0 ] && [ "$(jq -Rrs length "$d/w-7.mockup.frames.txt")" = 200000 ] && grep -qF "Its terminal frames as text: $d/w-7.mockup.frames.txt." "$d/7.out" \
+  [ "$(cat "$d/7.rc")" = 0 ] && [ "$(jq -n --rawfile f "$d/w-7.mockup.frames.txt" '$f | length')" = 200000 ] && grep -qF "Its terminal frames as text: $d/w-7.mockup.frames.txt." "$d/7.out" \
     || fail "frames of 200,000 characters were not written with their line (exit $(cat "$d/7.rc")): $(head -c 300 "$d/7.out") $(head -c 300 "$T/$CASE/run.out")"
   [ "$(cat "$d/8.rc")" = 0 ] && [ ! -e "$d/w-8.mockup.frames.txt" ] && ! grep -qF 'terminal frames' "$d/8.out" && grep -qF "Mockup (the approved spec): $d/w-8.mockup.html." "$d/8.out" \
     || fail "frames of 200,001 characters were written, or their line or the mockup line was wrong (exit $(cat "$d/8.rc")): $(head -c 300 "$d/8.out")"

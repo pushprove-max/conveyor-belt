@@ -12,7 +12,9 @@
 // Text in <script>, <style>, <template> and in an element with `hidden` or aria-hidden="true" is left out. jsdom has no
 // layout: spacing, colours and wrapping are not compared.
 // mockup-diff.mjs --frames <mockup.html>: the mockup's <pre> frames (a terminal view drawn as fixed-width text) as
-// plain text, each under its heading and width line (frames()); nothing, and exit 0, for a mockup with no <pre>.
+// text, each under its heading and width line, each styled run kept as a mark `{<class>}...{/}` and what each class
+// means listed first under `## Styles` (frames()); nothing, and exit 0, for a mockup with no <pre>.
+// mockup-diff.mjs --frames --plain <mockup.html>: the same frames with no marks and no `## Styles` section.
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -178,17 +180,60 @@ function readCapped(file) {
   return fs.readFileSync(file, 'utf8');
 }
 
-// frames(html): the text of each <pre> element of a mockup (its fixed-width frames of a terminal view), each led by
-// `## <the text of the nearest heading before it>` (`##` when none is; a heading as kindOf() reads it) and
+// The CSS properties of a mark's look that the `## Styles` section lists (styles()).
+const LOOK = new Set(['color', 'background', 'font-weight', 'font-style', 'text-decoration']);
+// marked(node, classes): the text of node with each element that has a class written `{<class>}<its text>{/}` (nested
+// elements nest their marks; one with no class adds none) and each `{` or `}` of the text doubled; each class token
+// is added to the Set classes, in order of first use.
+function marked(node, classes) {
+  let s = '';
+  for (const c of node.childNodes) {
+    if (c.nodeType === 3) s += c.data.replace(/[{}]/g, '$&$&');
+    else if (c.nodeType === 1) {
+      const cls = flat(c.getAttribute('class') || '');
+      for (const x of cls ? cls.split(' ') : []) classes.add(x);
+      s += cls ? `{${cls}}${marked(c, classes)}{/}` : marked(c, classes);
+    }
+  }
+  return s;
+}
+// rules(css): [selectors, declarations] of each rule of css with no block inside it, comments taken out (a rule in an
+// @media block is read as one at the top); each declaration [property, value], white space collapsed.
+function rules(css) {
+  const out = [];
+  for (const m of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+    const decls = m[2].split(';').map((d) => /^([^:]*):([\s\S]*)$/.exec(d)).filter(Boolean).map((d) => [flat(d[1]), flat(d[2])]);
+    out.push([m[1].split(',').map(flat), decls]);
+  }
+  return out;
+}
+// styles(css, classes): a line `<class>: <declarations>` for each class: the LOOK declarations of each rule whose
+// selector ends with `.<class>`, in file order, joined with `; `, each `var(--name)` followed by ` (<value>)`, the
+// value the last `:root` rule sets for --name (nothing after it when none does); `<class>: no rule` when no rule has one.
+export function styles(css, classes) {
+  const all = rules(css), root = new Map();
+  for (const [sels, decls] of all) if (sels.includes(':root')) for (const [p, v] of decls) if (p.startsWith('--')) root.set(p, v);
+  const value = (v) => v.replace(/var\(\s*(--[\w-]+)[^)]*\)/g, (x, n) => (root.has(n) ? `${x} (${root.get(n)})` : x));
+  return [...classes].map((c) => {
+    const got = all.filter(([sels]) => sels.some((s) => s.endsWith(`.${c}`)))
+      .flatMap(([, decls]) => decls.filter(([p]) => LOOK.has(p.toLowerCase())).map(([p, v]) => `${p}: ${value(v)}`));
+    return `${c}: ${got.length ? got.join('; ') : 'no rule'}`;
+  });
+}
+
+// frames(html, plain): the text of each <pre> element of a mockup (its fixed-width frames of a terminal view), each led
+// by `## <the text of the nearest heading before it>` (`##` when none is; a heading as kindOf() reads it) and
 // `width <the longest line's columns>`, a blank line between two frames; '' when there is no <pre>. The HTML is parsed
 // with no script run: the tags go and the entities are decoded. Columns are terminal cells as the terminal views count
-// them (cols() of hooks/cells.js); trailing newlines of a frame are dropped.
-export function frames(html) {
+// them (cols() of hooks/cells.js), of the text with no marks; trailing newlines of a frame are dropped. Unless plain,
+// each styled run is a mark (marked()), and when a frame has one the text opens with `## Styles` and a line for each
+// class the frames use (styles(), of the mockup's <style> elements), a blank line after it.
+export function frames(html, plain = false) {
   const { cols } = globalThis.CONVEYOR_CELLS;
   const dom = new JSDOM(html);
   try {
     const doc = dom.window.document;
-    const out = [];
+    const out = [], classes = new Set();
     let heading = '';
     for (const el of doc.body ? doc.body.querySelectorAll('*') : []) {
       if (el.tagName !== 'PRE') {
@@ -198,8 +243,11 @@ export function frames(html) {
       if (el.parentElement && el.parentElement.closest('pre')) continue;
       const text = el.textContent.replace(/\n+$/, '');
       const width = Math.max(0, ...text.split('\n').map(cols));
-      out.push(`${`## ${heading}`.trimEnd()}\nwidth ${width}\n${text}`);
+      // Trailing newlines inside a run are dropped too, so no last line holds only `{/}`.
+      const body = plain ? text : marked(el, classes).replace(/\n+((?:\{\/\})*)$/, '$1');
+      out.push(`${`## ${heading}`.trimEnd()}\nwidth ${width}\n${body}`);
     }
+    if (classes.size) out.unshift(['## Styles', ...styles([...doc.querySelectorAll('style')].map((s) => s.textContent).join('\n'), classes)].join('\n'));
     return out.join('\n\n');
   } finally { dom.window.close(); }
 }
@@ -232,13 +280,16 @@ export async function load(arg, data = null, wait = DATA_WAIT_MS) {
 
 // main(args): {code, out}; the command prints out and ends with code.
 export async function main(args) {
-  const usage = { code: 2, out: 'usage: mockup-diff.mjs <mockup.html> <page.html>[?<address>] [--data <snapshot.json>] | --frames <mockup.html>' };
+  const usage = { code: 2, out: 'usage: mockup-diff.mjs <mockup.html> <page.html>[?<address>] [--data <snapshot.json>] | --frames [--plain] <mockup.html>' };
   if (args.includes('--frames')) {
-    if (args.length !== 2 || args[0] !== '--frames') return usage;
+    const plain = args[1] === '--plain';
+    if (args.length !== (plain ? 3 : 2) || args[0] !== '--frames') return usage;
+    const file = args.at(-1);
     let html;
-    try { html = readCapped(args[1]); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${args[1]}: ${e.message}` }; }
-    return { code: 0, out: frames(html) };
+    try { html = readCapped(file); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${file}: ${e.message}` }; }
+    return { code: 0, out: frames(html, plain) };
   }
+  if (args.includes('--plain')) return usage;
   const at = args.indexOf('--data');
   if (at >= 0 && (at !== 2 || args.length !== 4)) return usage;
   if (at < 0 && args.length !== 2) return usage;

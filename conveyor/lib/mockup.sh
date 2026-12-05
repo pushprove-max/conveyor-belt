@@ -40,28 +40,67 @@ cardmockup() { # <worktree> <issue number> <issue json>
   f=$(mockupframes "$1.mockup.html" 2>&1) && { [ -z "$f" ] || printf '%s\n' "$f" > "$1.mockup.frames.txt"; } \
     || { rm -f "$1.mockup.html" "$1.mockup.frames.txt"; echo "the engine could not write the frames of the approved mockup $MOCKUPS/$n.html to $1.mockup.frames.txt: ${f:0:300}"; return 1; }
   printf 'Mockup (the approved spec): %s.mockup.html. Compare the page you change with it.\n' "$1"
-  [ -z "$f" ] || printf '%s\n' "Its terminal frames as text: $1.mockup.frames.txt. A terminal view you change matches its frame line for line: the parts of each line in the frame's order, its labels and its marks. Name each line that differs and why." \
-    'The review reports a line of a changed terminal view that differs from its frame, with no reason in the issue, as a P2 finding.'
+  [ -z "$f" ] || printf '%s\n' "Its terminal frames as text: $1.mockup.frames.txt. A terminal view you change matches its frame line for line: the parts of each line in the frame's order, its labels and its marks. Name each line that differs and why. $MOCKUPMARKS" \
+    'The review reports a line of a changed terminal view that differs from its frame, with no reason in the issue, as a P2 finding.' \
+    'The review reports a marked run of a changed terminal view that has another emphasis than its mark, with no reason in the issue, as a P2 finding.'
 }
 MOCKUPFRAMESMAX=200000
+# The sentence of the frames line that gives the marks of the frames (issue 2917) their meaning.
+MOCKUPMARKS="The marks in braces are the look: give each run of the view the same emphasis as its mark's line under ## Styles (colour role, bold, filled, underlined), with the view's own style names, and add a test that reads the view's styles for each marked run. A mark whose rule only highlights what is new in the mockup is no style of the view: name it and leave it out."
 # The text of each <pre> element of an HTML file (tags removed, entities decoded, the newline after <pre> and the
 # newlines at its end left out), each led by `## <the text of the nearest heading before it>` and `width <the
-# longest line's characters>`, a blank line between two; nothing for a file with no <pre>, or when the text is over
-# MOCKUPFRAMESMAX characters. jq, not node: the engine does not run node.
+# longest line's characters>` (of the text with no marks), a blank line between two; nothing for a file with no <pre>,
+# or when the text, marks and `## Styles` section included, is over MOCKUPFRAMESMAX characters. In a frame, an element
+# with a class is written `{<class>}<its text>{/}` (nested ones nest; one with no class adds no mark) and a `{` or `}`
+# of the text is doubled. When a frame has a mark, the text opens with `## Styles`: a line `<class>: <declarations>`
+# for each class the frames use, in order of first use, of the rules of the file's <style> elements whose selector
+# ends with `.<class>` (comments out, a rule in @media read as one at the top), in file order, only color, background,
+# font-weight, font-style and text-decoration, joined with `; `; each `var(--name)` followed by ` (<value>)` that the
+# last `:root` rule sets for it; `<class>: no rule` when no rule has one. The same text as frames() of
+# .claude/scripts/mockup-diff.mjs --frames. jq, not node: the engine does not run node.
 mockupframes() { # <html file>
   # shellcheck disable=SC2016 # a jq program
-  jq -Rrsj --argjson max "$MOCKUPFRAMESMAX" '
+  # --rawfile, not -R: jq's -R splits a character of several bytes at its read buffer into U+FFFD replacement characters.
+  jq -nrj --argjson max "$MOCKUPFRAMESMAX" --rawfile html "$1" '
     def hex: ascii_downcase | explode | reduce .[] as $c (0; . * 16 + (if $c >= 97 then $c - 87 else $c - 48 end));
     def chr: if . > 0 and . < 1114112 and (. < 55296 or . > 57343) then [.] | implode else [65533] | implode end;
-    def txt: gsub("<[^>]*>"; "") | gsub("&(?<e>#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);"; .e as $e
+    def ent: gsub("&(?<e>#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);"; .e as $e
       | if $e | test("^#[xX]") then $e[2:] | hex | chr elif $e[0:1] == "#" then $e[1:] | tonumber | chr
         else {lt: "<", gt: ">", amp: "&", quot: "\"", apos: ([39] | implode), nbsp: ([160] | implode)}[$e] // "&\($e);" end);
-    reduce (match("<(h[1-6]|pre)(?:\\s[^>]*)?>([\\s\\S]*?)</\\1\\s*>"; "gi") | [.captures[0].string, .captures[1].string // ""]) as [$t, $in]
-      ({h: "", f: []}; if ($t | ascii_downcase) == "pre" then
+    def txt: gsub("<[^>]*>"; "") | ent;
+    def flat: gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
+    def void: IN("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr");
+    # The marked text of a frame and its class tokens in order: a stack holds, for each open element, whether it has a mark.
+    def marks: reduce (match("<[^>]*>|[^<]+|<"; "g").string) as $t ({s: "", st: [], c: []};
+      if $t | test("^</") then (if .st == [] then . else (if .st[-1] then .s += "{/}" else . end) | .st |= .[:-1] end)
+      elif $t | test("^<[a-zA-Z]") then
+        ([$t | match("\\sclass\\s*=\\s*(?:\"([^\"]*)\"|\u0027([^\u0027]*)\u0027|([^\\s>\"\u0027]+))"; "i") | .captures[] | .string // empty][0] // "" | ent | flat) as $k
+        | ($t | test("/>$") or ($t | capture("^<(?<n>[^\\s/>]+)").n | ascii_downcase | void)) as $v
+        | (if $k == "" then . else .s += "{\($k)}" | .c += ($k | split(" ")) end)
+        | if $v then (if $k == "" then . else .s += "{/}" end) else .st += [$k != ""] end
+      elif $t == "<" or ($t | startswith("<") | not) then .s += ($t | ent | gsub("(?<b>[{}])"; .b + .b))
+      else . end);
+    def rules: [match("<style(?:\\s[^>]*)?>([\\s\\S]*?)</style\\s*>"; "gi") | .captures[0].string // ""] | join("\n")
+      | gsub("/\\*[\\s\\S]*?\\*/"; "") | [match("([^{}]*)\\{([^{}]*)\\}"; "g")
+      | {s: (.captures[0].string // "" | split(",") | map(flat)),
+         d: [.captures[1].string // "" | split(";")[] | capture("^(?<p>[^:]*):(?<v>[\\s\\S]*)$") | [(.p | flat), (.v | flat)]]}];
+    def styles($cls): rules as $r
+      | (reduce ($r[] | select(any(.s[]; . == ":root")) | .d[] | select(.[0] | startswith("--"))) as [$k, $v] ({}; .[$k] = $v)) as $root
+      | ["## Styles"] + [$cls[] as $c | [$r[] | select(any(.s[]; endswith(".\($c)"))) | .d[]
+          | select(.[0] | ascii_downcase | IN("color", "background", "font-weight", "font-style", "text-decoration"))
+          | "\(.[0]): \(.[1] | gsub("(?<x>var\\(\\s*(?<n>--[\\w-]+)[^)]*\\))"; .x + (if $root[.n] then " (\($root[.n]))" else "" end)))"]
+        | "\($c): \(if . == [] then "no rule" else join("; ") end)"] | join("\n") + "\n";
+    $html
+    | reduce (match("<(h[1-6]|pre)(?:\\s[^>]*)?>([\\s\\S]*?)</\\1\\s*>"; "gi") | [.captures[0].string, .captures[1].string // ""]) as [$t, $in]
+      ({h: "", f: [], c: []}; if ($t | ascii_downcase) == "pre" then
          ($in | gsub("\r"; "") | txt | sub("^\n"; "") | sub("\n+$"; "")) as $x
-         | .f += ["## \(.h)\nwidth \($x | split("\n") | map(length) | max // 0)\n\($x)\n"]
-       else .h = ($in | txt | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "")) end)
-    | .f | join("\n") | if length > $max then "" else . end' "$1"
+         | ($in | gsub("\r"; "") | marks) as $m
+         | .c += $m.c
+         | .f += ["## \(.h)\nwidth \($x | split("\n") | map(length) | max // 0)\n\($m.s | sub("^\n"; "") | sub("\n+(?<m>(\\{/\\})*)$"; .m))\n"]
+       else .h = ($in | txt | flat) end)
+    | (reduce .c[] as $k ([]; if index([$k]) then . else . + [$k] end)) as $cls
+    | (if $cls == [] then .f else [$html | styles($cls)] + .f end)
+    | join("\n") | if length > $max then "" else . end'
 }
 # The line that asks a build or fix session for pictures of the mockup and of its page (`conveyor.sh shots`,
 # commands/shots.sh), printed by mockupshots() when the card has its mockup copy (cardmockup() above), and nothing for a
