@@ -23,7 +23,7 @@ function show(acts = [], tail = TAIL) {
   return w;
 }
 const status = (w, f) => rowOf(w, f).lastElementChild;
-// A failure line's words, without its cases' Debug buttons (dashboard-view.tests-debug.test.mjs checks those).
+// A failure line's words, without its cases' Debug buttons (dashboard-view.ct2-tests-debug.test.mjs checks those).
 const lineWords = (li) => { const c = li.cloneNode(true); c.querySelector('.tests-debug-cases')?.remove(); return c.textContent; };
 const judged = (verdict, o = {}) => rec({ state: 'done', end: iso(Date.now()), verdict, text: `It shares a lock file.\nVERDICT: ${verdict}\n`, ...o });
 const CAUSES = [{ case: 'mergeclean', kind: 'shared state', reason: 'two cases write the same lock file' }];

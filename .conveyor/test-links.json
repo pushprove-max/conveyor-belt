@@ -149,7 +149,7 @@
   ".claude/scripts/__tests__/dashboard-view.ct2-tests-alone.test.mjs": [
     "conveyor/tests/snapexec.test.sh"
   ],
-  ".claude/scripts/__tests__/dashboard-view.tests-autofile.test.mjs": [
+  ".claude/scripts/__tests__/dashboard-view.ct2-tests-autofile.test.mjs": [
     "conveyor/tests/snapexec.test.sh"
   ],
   ".claude/scripts/__tests__/dashboard-view.tests-every.test.mjs": [

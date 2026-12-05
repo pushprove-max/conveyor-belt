@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page's Caught column (#75): how often each test file failed on a card whose landed change left it as it
-// was (the engine's caught and changedToPass, testfiles.test.sh tfcaught), and the grey "Never caught anything" fact.
-// Shared setup: dashboard-view.helpers.mjs (TESTS: e2e, merge and x, here with their counts).
+// Control Tower v2's Tests › File Explorer (v2.html): the Caught column (#75), how often each test file failed on a
+// card whose landed change left it as it was (the engine's caught and changedToPass, testfiles.test.sh tfcaught), and
+// the grey "Never caught anything" fact. Shared setup: dashboard-view.helpers.mjs (TESTS: e2e, merge and x, here with
+// their counts) and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { TESTS, clone, boot, deliver, full, act, panel, cases, iso } from './dashboard-view.helpers.mjs';
+import { TESTS, clone, deliver, full, act, panel, cases, iso } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const tp = (w) => panel(w, 'tests');
+const page = () => v2({ query: '?tab=tests&view=explorer' });
 const E2E = 'conveyor/tests/e2e.test.sh', MERGE = 'conveyor/tests/merge.test.sh', X = '.claude/scripts/__tests__/x.test.mjs';
 // e2e: 30 runs, none caught (the fact); merge: 3 caught, 2 edited until they passed; x: 19 runs, none caught (too few runs for the fact).
 const COUNTS = { [E2E]: { runsOnRecord: 30, caught: 0, changedToPass: 1 }, [MERGE]: { runsOnRecord: 40, caught: 3, changedToPass: 2 }, [X]: { runsOnRecord: 19, caught: 0, changedToPass: 0 } };
@@ -16,8 +19,8 @@ const caughtCell = (w, f) => rowOf(w, f).querySelector('.tests-caught');
 
 // Bug it catches: a page that could not show which test files ever caught a bug, so a file that never fails, and may
 // check nothing, looked like any other; or a quiet file shown as a problem chip.
-test('Tests caught: the Caught column sorts, shows the edits until it passed on hover, and a file with 20 runs or more and no catch says "Never caught anything"', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests caught: the Caught column sorts, shows the edits until it passed on hover, and a file with 20 runs or more and no catch says "Never caught anything"', () => {
+  const w = page();
   const d = full(), part = clone(TESTS);
   part.files = part.files.map((f) => ({ ...f, ...COUNTS[f.file] }));
   d.panels.tests.data.tests = part;
@@ -37,8 +40,8 @@ test('Tests caught: the Caught column sorts, shows the edits until it passed on 
 
 // Bug it catches (issue 2634): the Status text counted the card-verdict failures ("caught 2 card changes") while the
 // Caught column counted only landed changes that left the file as it was, so one row showed 0 and "caught 2".
-test('Tests caught: the Status text says "caught N card changes" with the Caught column\'s N, and names card failures that Caught does not count apart', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests caught: the Status text says "caught N card changes" with the Caught column\'s N, and names card failures that Caught does not count apart', () => {
+  const w = page();
   const d = full(), part = clone(TESTS), card = (n) => ({ time: iso(Date.now() - n * 3600000), card: `c${n}`, issue: 700 + n, verdict: 'card', cases: ['one'] });
   // merge: 1 caught, 2 card failures (one card landed and left the file as it was, one never landed): a "caught" text
   // that counts the card failures says "caught 2" beside Caught 1. x: 0 caught (its 2 cards did not land), 2 card failures.
