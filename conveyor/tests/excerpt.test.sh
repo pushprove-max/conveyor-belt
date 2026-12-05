@@ -306,3 +306,17 @@ t_histrecords() {
   [ "$(jq -sc . <<<"$r")" = "$c7" ] || fail "history records c7 does not print c7's land refused, fit and start lines alone, each once, oldest first: $r"
   r=$(loop history records c9) && [ -z "$r" ] || fail "history records c9, a card with no line, does not print nothing: $r"
 }
+
+# Review follow-up of the card above. Bug it catches: `conveyor.sh history <card id>` had no case for a card id, so it
+# printed usage and exited 2 even after the card recorded two fits, and its fit lines could not be read there. A word
+# that is not a card id still gets the usage and exit 2.
+t_histcardid() {
+  setup '[]'
+  local r c='c20261205T110009-demo-0' l='[{"card":"c20261205T110009-demo-0","issue":0,"step":"fit","time":"2026-01-01T00:01:00Z","result":"ok","fitKind":"clean","sec":1},{"card":"c20261205T110009-demo-0","issue":0,"step":"fit","time":"2026-01-01T00:03:00Z","result":"ok","fitKind":"clean","sec":2}]'
+  jq -c '.[]' <<<"$l" >> "$ST/cards.jsonl"
+  r=$(loop history "$c") || fail "history $c exited $? after two fits: $r"
+  [ "$(jq -sc . <<<"$r")" = "$l" ] || fail "history $c does not print its two fit lines, oldest first: $r"
+  # Review E1: a card id of the right form with no record line prints nothing and exits 0, as `history records` does.
+  r=$(loop history c20261205T110009-demo-9 2>&1) && [ -z "$r" ] || fail "history c20261205T110009-demo-9, a card id with no line, does not print nothing and exit 0: $r"
+  r=$(loop history nocard 2>&1); [ $? = 2 ] && [[ $r == usage:* ]] || fail "history nocard, not a card id, does not print usage and exit 2: $r"
+}

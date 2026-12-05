@@ -1400,7 +1400,7 @@ Each time a card's change is put on a main that moved, the card's records get a 
 `clean` line. A card stacked on another card gets no `fit` line when its change is put on that card's change. It gets
 one when its change is later put on main.
 
-`conveyor.sh history records <card id>` prints the card's record lines, its `land` and `fit` lines among them.
+`conveyor.sh history records <card id>`, or `conveyor.sh history <card id>`, prints the card's record lines, its `land` and `fit` lines among them.
 
 ### How a batch lands
 
