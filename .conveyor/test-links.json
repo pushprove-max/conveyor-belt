@@ -1028,7 +1028,7 @@
   "conveyor/tests/fail.test.sh": [
     ".claude/scripts/__tests__/dashboard-local.test.sh"
   ],
-  ".claude/scripts/__tests__/dashboard-view.rules-standing.test.mjs": [
+  ".claude/scripts/__tests__/dashboard-view.ct2-rules-standing.test.mjs": [
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     "conveyor/foreman/foreman.test.sh"
   ],

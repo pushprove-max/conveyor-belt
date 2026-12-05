@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab turns each standing kind of routine yes (the pack's auto.standing) on or off: one row a kind, On or
-// Off, the snapshot's list the pressed state. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom, at Rules › Rules: each standing kind of routine yes (the
+// pack's auto.standing) turned on or off, one row a kind, On or Off, the snapshot's list the pressed state. Shared
+// setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, rulesP, cases, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, rulesP, cases, T0 } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// v2's page at Rules › Rules, the view of the rules' groups.
+const page = () => v2({ query: '?tab=rules&view=rules' });
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 const pressed = (w, a) => act(rulesP(w), a).getAttribute('aria-pressed');
 
@@ -12,7 +16,7 @@ const pressed = (w, a) => act(rulesP(w), a).getAttribute('aria-pressed');
 // that is on showed as off, so a click sent the wrong change; a kind saved here showed its old state until the next
 // snapshot.
 test('Rules: each standing kind is On or Off as the pack says, and a click sends that kind on or off', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.standing = ['asked-fix'];
   deliver(w, d);
@@ -36,7 +40,7 @@ test('Rules: each standing kind is On or Off as the pack says, and a click sends
 // after it. Bug: the next frame of that old snapshot showed the kind saved On as Off again. It stays On until a snapshot
 // read at or after the host's answer, which then shows what it holds; a refused save shows the old value and the error.
 test('Rules: a standing kind saved On stays On through frames read before the save, and a frame read after shows the snapshot', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const frame = (readAt) => { const d = full(); Object.assign(d.panels.rules.data, { standing: [], readAt: new Date(readAt).toISOString() }); return d; };
   const answer = (ok) => ({ ok, status: ok ? 200 : 409, headers: { get: (k) => (k === 'X-Answered-At' ? String(T0 / 1000) : null) },
     text: () => Promise.resolve(ok ? 'conveyor: review-retry is on' : 'conveyor: auto standing: the pack is not writable') });
@@ -56,7 +60,7 @@ test('Rules: a standing kind saved On stays On through frames read before the sa
 
 // Bug: a Conveyor whose snapshot names no standing kinds was sent a change it cannot make.
 test('Rules: with no standing list in the snapshot, the kinds cannot be changed', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   assert.equal(act(rulesP(w), 'standing-asked-fix-on').disabled, true);
   assert.equal(act(rulesP(w), 'standing-asked-fix-off').disabled, true);

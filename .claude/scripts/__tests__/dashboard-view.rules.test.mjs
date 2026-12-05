@@ -547,7 +547,7 @@ test('Rules: a refused change puts each setting back to its old value, with the 
       () => Array.from(ruled(w).querySelectorAll('[data-rule="never"] .chip'), (c) => c.textContent).join(' '), 'area:infra', 'area:infra area:tenant'],
     ['cap', () => act(rulesP(w), 'cards at once-up').click(), () => act(rulesP(w), 'cards at once-up').previousSibling.textContent, '3', '4'],
     ['guard', () => act(rulesP(w), 'guard-off').click(), pressed('guard-off'), 'false', 'true'],
-    // A refused Builder, Reviewer or Judge model keeps the pick, unsaved: dashboard-view.rules-roles.test.mjs.
+    // A refused Builder, Reviewer or Judge model keeps the pick, unsaved: dashboard-view.ct2-rules-roles.test.mjs.
     ['judge', () => act(rulesP(w), 'judge-on').click(), pressed('judge-on'), 'false', 'true'],
     ['account', choose('account', 'second'), value('account'), '', 'second'],
     ['review-account', choose('review-account', 'first'), value('review-account'), '', 'first'],

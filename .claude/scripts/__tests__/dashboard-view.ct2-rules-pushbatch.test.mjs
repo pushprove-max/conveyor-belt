@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's rule "Batch pushes after combined tests" (Landing and push): the control record's rules.pushbatch,
-// sent as `control rules pushbatch=<on|off>`, with when its run starts (rules.pushbatchwhen: a number of landings or
-// a UTC time HH:MM) and which tests it runs (rules.pushbatchtests: linked or all). Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom, at Rules › Rules: the rule "Batch pushes after combined
+// tests" (Landing and push), the control record's rules.pushbatch, sent as `control rules pushbatch=<on|off>`, with
+// when its run starts (rules.pushbatchwhen: a number of landings or a UTC time HH:MM) and which tests it runs
+// (rules.pushbatchtests: linked or all). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
+// (v2.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, deliver, next, settle, full, act, rulesP, ruled } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, rulesP, ruled } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
+// v2's page at Rules › Rules, the view of the rules' groups.
+const page = () => v2({ query: '?tab=rules&view=rules' });
 const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8')).rules;
 const KEYS = ['pushbatch', 'pushbatchwhen', 'pushbatchtests'];
 // The Rules part with the record's rules as the engine's defaults, over them those given; a key given as undefined is
@@ -30,7 +35,7 @@ const undo = (w) => act(rulesP(w).querySelector('.rules-note'), 'undo').click();
 // default) had it off; a choice sent the wrong word, or Undo did not put the earlier setting back.
 test('Rules: Batch pushes after combined tests is in Landing and push after Test before a push, Off by default, and a choice sends it', async () => {
   assert.equal(DEFAULTS.pushbatch, false, 'the rule starts off');
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data());
   assert.ok(ruled(w).querySelector('[data-set="landing"] [data-rule="push-check"] + [data-rule="pushbatch"]'), 'the row is in Landing & push, right after Test before a push');
   assert.match(row(w).textContent, /Batch pushes after combined tests/);
@@ -48,7 +53,7 @@ test('Rules: Batch pushes after combined tests is in Landing and push after Test
 // the engine's fixed choice held. A count, a UTC time and the tests each send their setting, and Undo sends the
 // earlier one back; a time the record holds shows in the time field with no count pressed.
 test('Rules: Batch pushes after combined tests sets when its run starts and which tests it runs', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data({ pushbatch: true, pushbatchwhen: 2, pushbatchtests: 'linked' }));
   assert.equal(act(rulesP(w), 'pushbatchwhen-2').getAttribute('aria-pressed'), 'true');
   assert.equal(act(rulesP(w), 'pushbatchtests-linked').getAttribute('aria-pressed'), 'true');
@@ -70,7 +75,7 @@ test('Rules: Batch pushes after combined tests sets when its run starts and whic
 // push runs no test first, while this rule runs its tests before every push.
 test('Rules: Test before a push Off says the combined run still tests while Batch pushes after combined tests is On', () => {
   const pc = (w) => ruled(w).querySelector('[data-rule="push-check"]').textContent;
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data({ pushbatch: false }, false));
   assert.match(pc(w), /off: a push runs no test first/);
   next(w, data({ pushbatch: true }, false));
@@ -81,11 +86,11 @@ test('Rules: Test before a push Off says the combined run still tests while Batc
 // Bug this guards: a record from an engine before the rule, or before its settings, was sent a rule its engine refuses.
 test('Rules: Batch pushes after combined tests, unknown to the record, is not sent', () => {
   for (const given of [{ pushbatch: undefined }, { pushbatchwhen: undefined }, { pushbatchtests: undefined }]) {
-    const w = boot({ tab: 'rules' });
+    const w = page();
     deliver(w, data(given));
     assert.match(row(w).textContent, /needs a newer Conveyor/, `the record without ${Object.keys(given)[0]}`);
   }
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data({ pushbatch: undefined, pushbatchwhen: undefined, pushbatchtests: undefined }));
   assert.ok(Array.from(row(w).querySelectorAll('button, input')).every((b) => b.disabled), 'no choice is offered');
 });

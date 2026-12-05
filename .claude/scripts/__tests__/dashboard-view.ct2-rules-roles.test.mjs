@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-// The dashboard page's Rules tab: the Builder, Reviewer and Judge rows (CLI, model and effort), picked from lists and
-// sent by Save. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom, at Rules › Rules: the Builder, Reviewer and Judge rows
+// (CLI, model and effort), picked from lists and sent by Save. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, record, rulesP, pricesP, ruled, CLAUDE4, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, record, rulesP, pricesP, ruled, CLAUDE4, cases } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// v2's page at Rules › Rules, the view of the rules' groups; o: more of boot()'s options (store: a reload's browser store).
+const page = (o = {}) => v2({ query: '?tab=rules&view=rules', ...o });
 const DRAFT_KEY = 'conveyor-board-rules-drafts';
 const row = (w, k) => ruled(w).querySelector(`[data-rule="${k}"]`);
 const values = (w, k, a) => Array.from(act(row(w, k), a).options, (o) => o.value);
@@ -14,7 +18,7 @@ const unsaved = (w, k) => ['Unsaved', 'Save', 'Cancel'].every((t) => Array.from(
 // Bug: Claude Code lists no models (clis.claude is null), so the Builder's model was a text box while the Judge's was
 // a list. A CLI that lists none is offered the pack's models for it, then Other… for a name not listed.
 test('Rules: a Claude Builder picks its model from the pack\'s four Claude models plus Other…, like the Judge', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.control = { ...d.panels.rules.data.control, judge: { cli: 'claude', model: 'claude-sonnet-5-5', effort: null } };
   Object.assign(d.panels.rules.data.modelSettings.judge, { model: 'claude-sonnet-5-5', modelFrom: 'control' });
@@ -35,7 +39,7 @@ test('Rules: a Claude Builder picks its model from the pack\'s four Claude model
   assert.equal(act(row(w, 'builder'), 'builder-model').value, '*other');
   assert.equal(act(row(w, 'builder'), 'builder-model-other').value, 'claude-sonnet-9-0[1m]');
   // A CLI with neither a list of its own nor the pack's keeps the text box.
-  const none = boot({ tab: 'rules' });
+  const none = page();
   const n = full();
   n.panels.rules.data.modelSettings.builder.allowed = { claude: [] };
   deliver(none, n);
@@ -45,7 +49,7 @@ test('Rules: a Claude Builder picks its model from the pack\'s four Claude model
 // Bug (#441): a CLI that lists its own models (Codex here) offered no Other…, so a model it does not list could not be
 // set for any role. Each role offers it; the name typed is saved, and the model in force says it is not listed.
 test('Rules: Builder, Reviewer and Judge each offer Other… for a CLI that lists its own models; a typed name is saved and shown as not listed', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   const ctl = {};
   for (const [k, action] of [['builder', 'model'], ['reviewer', 'reviewer'], ['judge', 'judge']]) {
@@ -67,7 +71,7 @@ test('Rules: Builder, Reviewer and Judge each offer Other… for a CLI that list
 // Bug (#441 review): a reviewer saved back to Default fell back to the snapshot's reviewer, the Claude one just
 // cleared, so the Claude judge was still said to be of its family though the default reviewer runs on another CLI.
 test('Rules: a reviewer cleared to Default stops the Judge row saying it is of the reviewer\'s family until the snapshot names the new one', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full(), data = d.panels.rules.data;
   const reviewer = { cli: 'claude', model: 'claude-sonnet-5-5', effort: null }, judge = { cli: 'claude', model: 'claude-opus-5-5', effort: null };
   data.control = { ...data.control, reviewer, judge };
@@ -87,7 +91,7 @@ test('Rules: a reviewer cleared to Default stops the Judge row saying it is of t
 // only could not be picked (a model added to the pack was not offered). With the pack allowing gpt-a and gpt-c and
 // Codex reporting gpt-a and gpt-b, each role's Codex menu offers Codex's, then the pack's other one, once each, then Other….
 test('Rules: each role\'s Codex menu offers the CLI\'s models and the pack\'s together, once each', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full(), ms = d.panels.rules.data.modelSettings;
   for (const k of ['builder', 'reviewer', 'judge']) {
     ms[k] = { ...ms[k], allowed: { ...ms[k].allowed, codex: ['gpt-a', 'gpt-c'] }, clis: { ...ms[k].clis, codex: { ...ms[k].clis.codex, models: ['gpt-a', 'gpt-b'] } } };
@@ -103,7 +107,7 @@ test('Rules: each role\'s Codex menu offers the CLI\'s models and the pack\'s to
 // With a Codex reviewer and the default Claude judge, a reviewer saved as Claude kept the snapshot's Claude judge, and
 // the row said "same family" though the default judge is now a Codex one.
 test('Rules: a reviewer saved onto the default judge\'s CLI does not make the Judge row say it is of the reviewer\'s family', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   assert.equal(row(w, 'judge').textContent.includes('same family'), false, 'a default Claude judge beside a Codex reviewer');
   set(w, 'reviewer', 'reviewer-cli', 'claude');
@@ -121,7 +125,7 @@ test('Rules: a reviewer saved onto the default judge\'s CLI does not make the Ju
 // Bug (#441 review): a judge on the reviewer's CLI cleared to Default kept that CLI until the next snapshot, so the row
 // still said "same family" though the default judge runs on another family than the reviewer's.
 test('Rules: a judge on the reviewer\'s CLI cleared to Default stops saying it is of the reviewer\'s family', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full(), data = d.panels.rules.data;
   data.control = { ...data.control, judge: { cli: 'codex', model: 'gpt-6-astra', effort: null } };
   Object.assign(data.modelSettings.judge, { model: 'gpt-6-astra', agent: 'codex', modelFrom: 'control' });
@@ -138,7 +142,7 @@ test('Rules: a judge on the reviewer\'s CLI cleared to Default stops saying it i
 // Bug: each pick of a CLI, model or effort was sent at once, so a half-made choice (a model before its effort) ran the
 // next card. A pick sends nothing: the row says Unsaved; Save sends the role whole, once; Cancel puts it back.
 test('Rules: a Builder, Reviewer or Judge change sends nothing until Save, which sends one action with CLI, model and effort; Cancel puts back what is in force', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   // Builder: a model and an effort, both kept unsent.
   assert.equal(unsaved(w, 'builder'), false, 'nothing unsaved at first');
@@ -197,7 +201,7 @@ test('Rules: a Builder, Reviewer or Judge change sends nothing until Save, which
 // Bug: a Save said "Saved" in the panel last typed in when the host answered, so a search typed in Held issues while
 // the Save was out took the line, and the Rules panel's own line was emptied.
 test('Rules: a role\'s Saved line shows in the Rules panel even when Model prices is typed in before the host answers', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.prices = { builtIn: [], overrides: {}, names: {}, seen: [] };  // read, so Model prices has its search
   deliver(w, d);
@@ -219,7 +223,7 @@ test('Rules: a role\'s Saved line shows in the Rules panel even when Model price
 
 // Bug (owner): a choice made and not saved must be neither lost nor sent by a redraw, a tab change or a reload.
 test('Rules: a refresh during an edit keeps the edit, still marked unsaved, and sends nothing; a refused Save keeps it too', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   set(w, 'builder', 'builder-model', 'claude-haiku-5-5');
   set(w, 'reviewer', 'reviewer-cli', 'codex');
@@ -230,7 +234,7 @@ test('Rules: a refresh during an edit keeps the edit, still marked unsaved, and 
   assert.equal(act(row(w, 'builder'), 'builder-model').value, 'claude-haiku-5-5');
   assert.equal(unsaved(w, 'builder'), true);
   // A reload: a new page with what this one kept in the browser.
-  const again = boot({ tab: 'rules', store: { [DRAFT_KEY]: w.localStorage.getItem(DRAFT_KEY) } });
+  const again = page({ store: { [DRAFT_KEY]: w.localStorage.getItem(DRAFT_KEY) } });
   deliver(again, full());
   assert.equal(act(row(again, 'builder'), 'builder-model').value, 'claude-haiku-5-5', 'the edit is kept');
   assert.equal(act(row(again, 'reviewer'), 'reviewer-cli').value, 'codex');
@@ -250,7 +254,7 @@ test('Rules: a refresh during an edit keeps the edit, still marked unsaved, and 
   // Cancel clears what was kept: a later reload shows what is in force.
   act(row(again, 'builder'), 'builder-cancel').click();
   act(row(again, 'reviewer'), 'reviewer-cancel').click();
-  const third = boot({ tab: 'rules', store: { [DRAFT_KEY]: again.localStorage.getItem(DRAFT_KEY) } });
+  const third = page({ store: { [DRAFT_KEY]: again.localStorage.getItem(DRAFT_KEY) } });
   deliver(third, full());
   assert.equal(act(row(third, 'builder'), 'builder-model').value, 'claude-opus-5-5');
   assert.equal(unsaved(third, 'builder'), false);
