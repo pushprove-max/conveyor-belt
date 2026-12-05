@@ -106,6 +106,11 @@ filing 'gh api -X $M repos/o/n/issues/7'
 filing 'gh api -X {POST,repos/o/n/issue[s],-f,title=x,--jq} repos/o/n/environments/production'
 filing 'gh api -X POST repos/o/n/issue[s] -f title=x'
 filing 'gh api -X POST repos/o/n/issue{s,} -f title=x'
+# Bug caught (follow-up F1 of the review of #2886): the read exception took a bare brace list as a GET endpoint or a
+# GET flag value and dropped the command before the glob check ran; bash splits each list into words that add
+# `-f title=x`, so gh posts to the issues list.
+filing 'gh api {repos/o/n/issues,-f,title=x}'
+filing 'gh api -H {a:b,-f,title=x} repos/o/n/issues'
 allowed "gh api graphql -F owner={owner} -f query='{ repository(owner: \"o\", name: \"n\") { labels(first: 1) { nodes { name } } } }' --jq '.data[0]'"
 }
 

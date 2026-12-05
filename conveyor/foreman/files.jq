@@ -170,8 +170,10 @@ def writes: test("(?i:\\bpost\\b)|\\s-(-(data|json|form|upload-file|body)|[a-zA-
 # A backslash and newline are joined before unfiled cuts the command (cmds), as bash joins the two lines; an escaped
 # backslash (`\\`) before a newline is kept, so that newline still ends the command.
 | gsub("(?<b>\\\\\\\\)|\\\\\\n"; .b // "")
-| unfiled
+# globbed reads the commands before unfiled drops any: a read's bare endpoint or flag value can hold a brace list
+# that bash makes into a post (`gh api {repos/o/n/issues,-f,title=x}`).
 | globbed as $g
+| unfiled
 | gsub("\\$?[\"\u0027]|\\\\(\\n|\\\\)?"; "")
 | unedits
 | $g or test("\\b(issue(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+((create|new)\\b|\(vword))|gh(-write)?\(flags)\\s+issue\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+(?!-)\\S*[$`]|gh(-write)?(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+api\\s[^;&|\\n]*(\\bissues(?![/\\w-])|createIssue|=@|--input\\b|[$`]))")
