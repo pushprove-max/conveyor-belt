@@ -123,7 +123,7 @@ trailerview() { # <worktree>
 . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which findings() reads a LIMIT CONFLICT finding through
 . "${BASH_SOURCE[0]%/*}/excerpts.sh" || return 1 # proofline() and excerpts(), which card.sh (cardreview()) and replay.sh read through this file
-. "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1 # dwkeep() and dwwhy(), the block reason of a Done-when check that could not run (dwchecked())
+. "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1 # dwkeep() and dwwhy(), the block reason of a Done-when check that could not run (dwchecked()); checkedrest(), checkedgate()
 . "${BASH_SOURCE[0]%/*}/setgone.sh" || return 1 # setgone() and setnamed(), the pack settings docdrift() finds removed and the page lines naming one
 . "${BASH_SOURCE[0]%/*}/dwgone.sh" || return 1 # dwgone, withdrawnpart(): the items the rule Mutation checks off withdraws
 DWITEMS="$DWINLINE$DWSECT$DWLINE"'def dwtexts: (.body // "") as $b
@@ -485,23 +485,13 @@ ownerwait() { # <card> <issue> <worktree> <step>
 # lines: doneLines). A session that changed nothing and asks the owner a question or waits for the owner's decision
 # (ownerwait()) blocks the card with it and holds its issue, before the check; so does each fix session below that does so. A failed check is not a block: one fix session is told the failed items, as a NO-GO's findings
 # are, and the check runs again on its reply, its line carrying that result; a second failure blocks the card with the items listed.
-# Then the docs lines the change leaves untrue that the reply does not keep (docschecked()), and the project's checks
+# The reply that check read is saved (dwsave()): a narrow gate fix (checkedgate(), lib/dwwhy.sh) checks it again. Then the docs lines the change leaves untrue that the reply does not keep (docschecked()), and the project's checks
 # (treecheck()), before any review or test: a failure goes to one fix session told their
 # output, and they run again on its change; a second failure blocks the card with that output. A fix session of either that changes the tree has the Done-when check run again on it with the reply that check read (dwagain(), lib/dwwhy.sh), and a failed item blocks the card. Fails when the card blocked. When it holds, the card's keep-warm ping starts (warmon(), lib/claudelast.sh): it keeps the session warm through the checks after it, to the next session, which ends it (began()).
 checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>
-  local out t r dwt='' dwr=''
-  dwchecked "$@" || return 1; dwt=$(treeof "$3"); dwr=$(lastreply "$3.out" whole) # the tree and reply that check read
-  docschecked "$1" "$2" "$3" "$5" "$4" "$dwt" "$dwr" || return 1
-  out=$(treecheck "$3"); r=$?
-  [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
-  [ $r != 0 ] || { warmon "$1" "$2" "$3"; return 0; }
-  began "$1" "$2" fix; dwt=$(treeof "$3") # the tree the last Done-when check read: dwchecked()'s, or a DOCSFIX's dwagain()
-  t=$(session "$3" "$5"$'\n\n'"$CHECKFIX"$'\n'"$out" fix) || { block "$1" "$2" "$3" "fix: $t"; return 1; }
-  dwagain "$1" "$2" "$3" "$4" "$dwt" "$dwr" "$t" "the project's checks failed (test.checkCommand)" || return 1
-  ownerwait "$1" "$2" "$3" fix || return 1
-  out=$(treecheck "$3"); r=$?
-  [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
-  [ $r = 0 ] || { block "$1" "$2" "$3" "the project's checks failed again after their one fix session; nothing landed."$'\n'"$out"; return 1; }; warmon "$1" "$2" "$3"
+  local dwr
+  dwchecked "$@" || return 1; dwr=$(lastreply "$3.out" whole) # the reply that check read, saved for a gate fix's check (checkedgate(), lib/dwwhy.sh)
+  dwsave "$3" "$4" "$dwr"; checkedrest "$1" "$2" "$3" "$4" "$5" "$dwr"
 }
 # The docs part of checked(): the hits docdrift() gives the staged change (which donewhen() staged) that the last
 # session's reply does not keep go to one fix session, told the hits. A hit never blocks the card (a name match can be

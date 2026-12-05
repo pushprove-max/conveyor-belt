@@ -168,7 +168,7 @@ contractwaived() { # <card> <issue> <issue json>
 }
 
 # The landing gate's check (cardtest(), lib/cardland.sh). 0: on to land. A refusal goes to one fix session
-# (CONTRACTFIX, with the check's message), then checked() (lib/donewhen.sh): 2, the fixed change goes back to review
+# (CONTRACTFIX, with the check's message), then checkedgate() (lib/dwwhy.sh): 2, the fixed change goes back to review
 # (cfix, card()'s local, keeps each BLOCKED line a fix session was given). The check stops at the first writer with no
 # covering test, so a change with two such writers names the second only once the first is fixed: that refusal gets its
 # own fix session. A refusal whose BLOCKED line a fix session already had, or a check that could not run: the card
@@ -197,7 +197,7 @@ contractgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>
   began "$c" "$n" fix
   redbrief "$c" "$n" "$6"; t=$(session "$wt" "$5"$'\n\n'"$CONTRACTFIX"$'\n'"${out:0:2000}" fix) || { block "$c" "$n" "$wt" "fix: $t"; return 1; }
   cfix+=$b$'\n'
-  checked "$c" "$n" "$wt" "$4" "$5" fix "$(jq -c --arg r "contract: ${out:0:300}" '. + {reason: $r}' <<<"$t")" || return 1
+  checkedgate "$c" "$n" "$wt" "$4" "$5" fix "$(jq -c --arg r "contract: ${out:0:300}" '. + {reason: $r}' <<<"$t")" || return 1
   git -C "$wt" add -A 2>/dev/null; trialflag "$wt"
   return 2
 }

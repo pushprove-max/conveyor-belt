@@ -189,3 +189,98 @@ t_reusetreedwassumed() {
   [ "$(paste -sd' ' "$T/$CASE/sessions" 2>/dev/null)" = '1 2' ] && grep -q '^D1 met: a() in f.sh:2' "$T/$CASE/after" \
     || fail "after a fix adding an Assumed: line, review sessions ran on passes [$(paste -sd' ' "$T/$CASE/sessions" 2>/dev/null)], not [1 2], with the evidence: $(cat "$T/$CASE/after")"
 }
+
+# Card c7 (an issue with one Done-when item) after its build, which changed f.sh and g.sh: the reply
+# `D1 met: f.sh:2 returns 1` (g.sh not cited) through the real checked() (its project and docs checks stubbed to pass),
+# then <before>, then <gate>, a real gate as card() calls it.
+# Its fix session runs <fix> in the worktree and replies as a gate fix does, with no D<n> line. Each session's prompt
+# goes to $T/$CASE/prompts after a line `session`; block() reasons to $T/$CASE/blocked; run.out ends `gate <exit>`.
+rt_gate() { # <gate> <fix> [<before>]
+  setup "[$(issue 7 2026-01-01 | jq -c '.body = "## Done when\n- a() returns 1"')]"
+  tune '.lint = {commands: [{files: ["*.sh"], run: "true {files}"}]}'
+  fx_wt 'sed -i 2s/0/1/ f.sh g.sh' f.sh $'a() {\n  return 0\n}\nb() {\n  return 0\n}' g.sh $'c() {\n  return 0\n}'
+  RT_FIX=$2 fx_in 'c=c7 n=7 wt=$FXWT cfix="" lfix=""; issue=$(jq -c ".[0]" "$STUB/issues.json")
+    redbrief() { :; }; trialflag() { :; }; treecheck() { return 0; }; docschecked() { return 0; }; warmon() { :; }; giveway() { :; }; readyrm() { :; }; askhold() { :; }
+    block() { printf "%s\n" "$4" >> "$T/$CASE/blocked"; }
+    session() { printf "session\n%s\n" "$2" >> "$T/$CASE/prompts"; (cd "$1" && eval "$RT_FIX") || exit 8; jq -cn "{type: \"result\", result: \"Fixed the finding.\"}" > "$1.out"; echo "{}"; }
+    jq -cn "{type: \"result\", result: \"Built.\n\n## Done when\nD1 met: f.sh:2 returns 1\"}" > "$wt.out"
+    checked "$c" "$n" "$wt" "$issue" brief build "{}" || exit 5
+    '"${3:-}"'
+    '"$1"'; echo "gate $?"'
+  [ "$RC" = 0 ] || fail "the build's check and the gate of c7 did not run (exit $RC): $(tail -n 5 "$T/$CASE/run.out") $(cat "$T/$CASE/blocked" 2>/dev/null)"
+}
+# The contract gate of rt_gate, its check refusing the change once (contractrun() exit 2).
+RT_CONTRACT='contractrun() { CONTRACT_OUT="BLOCKED: f.sh writes the record with no test"; return 2; }; contractwaived() { return 1; }; contractgate "$c" "$n" "$wt" "$issue" brief br'
+# rt_gate's sessions, and those told the Done-when check failed (DWFIX).
+rt_sessions() { printf '%s %s' "$(grep -c '^session$' "$T/$CASE/prompts" 2>/dev/null)" "$(grep -c '^# The Done-when check failed' "$T/$CASE/prompts" 2>/dev/null)"; }
+
+# Bug (#2932): a contract gate's fix replies with the fix alone (no D<n> line); checked() ran the Done-when check on
+# that reply, every item failed, and a second, cold DWFIX session ran only to say the build's evidence again.
+t_reusetreegatecontract() {
+  rt_gate "$RT_CONTRACT" 'echo "# a test now covers the writer" >> g.sh'
+  [ "$(rt_sessions)" = '1 0' ] && grep -qx 'gate 2' "$T/$CASE/run.out" && [ ! -e "$T/$CASE/blocked" ] \
+    && [ "$(st 'select(.step == "fix") | .doneWhen.met' | paste -sd' ')" = 1 ] && grep -qx 'D1 met: f.sh:2 returns 1' "$FXWT.donewhen" \
+    || fail "the contract fix took [sessions, DWFIX sessions] [$(rt_sessions)], not [1 0], or its line lost the build's evidence: $(tail -n 1 "$T/$CASE/run.out"), blocked [$(cat "$T/$CASE/blocked" 2>/dev/null)], fix lines $(st 'select(.step == "fix") | .doneWhen' | paste -sd' ')"
+}
+
+# Bug (#2932) at the lint landing gate: its fix's reply has no D<n> line either, and checked() sent it to a DWFIX session.
+t_reusetreegatelint() {
+  rt_gate 'lintrule() { return 0; }; lintstands() { return 1; }; lintline() { :; }; lintfound() { :; }
+    lintrun() { echo "{\"n\": 1, \"run\": \"x\", \"reported\": [{\"file\": \"g.sh\", \"line\": 2, \"text\": \"bad\"}]}" > "$4"; return 1; }
+    lintgate "$c" "$n" "$wt" "$issue" brief br land' 'echo "# lint fixed" >> g.sh'
+  [ "$(rt_sessions)" = '1 0' ] && grep -qx 'gate 2' "$T/$CASE/run.out" && [ ! -e "$T/$CASE/blocked" ] \
+    && [ "$(st 'select(.step == "fix") | .doneWhen.met' | paste -sd' ')" = 1 ] \
+    || fail "the lint fix took [sessions, DWFIX sessions] [$(rt_sessions)], not [1 0]: $(tail -n 1 "$T/$CASE/run.out"), blocked [$(cat "$T/$CASE/blocked" 2>/dev/null)]"
+}
+
+# Bug the change must not cause: with no saved reply (here removed before the gate), a gate fix's change would go
+# unchecked; it falls back to checked(), whose check of the fix's reply goes to its DWFIX session.
+t_reusetreegatenone() {
+  rt_gate "$RT_CONTRACT" 'echo "# fixed" >> f.sh' 'rm -f "$wt.dwreply"'
+  [ "$(rt_sessions)" = '2 1' ] || fail "with no saved reply, the contract fix took [sessions, DWFIX sessions] [$(rt_sessions)], not [2 1]"
+}
+
+# Bug (#2932) at the trailer gate of cardready(): its fix writes the trailers alone and replies with no D<n> line, and
+# checked() sent that reply to a DWFIX session.
+t_reusetreegatetrailer() {
+  rt_gate 'tsess="" sprompt=brief br="" go=""; lintkept() { :; }; vislines() { echo null; }; lintrule() { return 1; }; visgate() { return 0; }; cardhung() { return 1; }
+    owing() { echo "{\"token\": \"Rollout-Note\", \"ask\": \"Say how it rolls out.\", \"paths\": [\"g.sh\"]}"; }
+    cardready; [ "$go" = next ]' 'echo "Rollout-Note: none" > "$1.trailers"'
+  [ "$(rt_sessions)" = '1 0' ] && grep -qx 'gate 0' "$T/$CASE/run.out" && [ ! -e "$T/$CASE/blocked" ] \
+    && [ "$(st 'select(.step == "fix") | .doneWhen.met' | paste -sd' ')" = 1 ] \
+    || fail "the trailer fix took [sessions, DWFIX sessions] [$(rt_sessions)], not [1 0], or did not go round: $(tail -n 1 "$T/$CASE/run.out"), blocked [$(cat "$T/$CASE/blocked" 2>/dev/null)]"
+}
+
+# Bug the change must not cause: a gate fix that removes the cited file, or changes it while it stays, leaves the
+# saved evidence untrue (dwagain() checks only that a cited path is there), so the fix's own reply goes to the
+# Done-when check and its DWFIX session, as checked() does.
+t_reusetreegatebroke() {
+  rt_gate "$RT_CONTRACT" 'rm f.sh'
+  [ "$(rt_sessions)" = '2 1' ] || fail "after a contract fix removed the cited f.sh, [sessions, DWFIX sessions] were [$(rt_sessions)], not [2 1]: blocked [$(cat "$T/$CASE/blocked" 2>/dev/null)]"
+}
+t_reusetreegatecited() {
+  rt_gate "$RT_CONTRACT" 'sed -i 2s/1/0/ f.sh'
+  [ "$(rt_sessions)" = '2 1' ] || fail "after a contract fix put a() in the cited f.sh back to return 0, [sessions, DWFIX sessions] were [$(rt_sessions)], not [2 1]: blocked [$(cat "$T/$CASE/blocked" 2>/dev/null)]"
+}
+# Bug the change must not cause: the saved evidence is checked again on the tree the gate fix left, so a fix that
+# adds a TODO the reply does not name, in a file it does not cite, blocks the card with no DWFIX session.
+t_reusetreegatemark() {
+  rt_gate "$RT_CONTRACT" 'echo "# TODO cover c()" >> g.sh'
+  [ "$(rt_sessions)" = '1 0' ] && grep -qx 'gate 1' "$T/$CASE/run.out" && grep -q '^the Done-when check failed after a fix session: TODO added in g.sh is not named in the reply' "$T/$CASE/blocked" \
+    || fail "a contract fix that added a TODO took [sessions, DWFIX sessions] [$(rt_sessions)], not [1 0], or did not block with it: $(tail -n 1 "$T/$CASE/run.out"), blocked [$(cat "$T/$CASE/blocked" 2>/dev/null)]"
+}
+
+# Bug: dwsaved() read a reply that is not the one saved for this issue: a symlink a session left at <worktree>.dwreply,
+# one saved before the issue was edited, an empty one, or one whose first line has no tree (so dwcited() has no tree
+# to compare). Each fails, so the gate falls back to checked(); the one it keeps gives the tree its check read.
+t_reusetreedwsaved() {
+  rt_card
+  fx_in 'wt=$FXWT; h="$(cksum <<<"{\"body\": 1}" | tr " " :)"; dwsave "$wt" "{\"body\": 1}" "the reply"
+    [ "$(dwsaved "$wt" "{\"body\": 1}")" = "$(treeof "$wt")"$'"'"'\nthe reply'"'"' ] && echo same
+    dwsaved "$wt" "{\"body\": 2}" || echo "edited: none"
+    dwsave "$wt" "{\"body\": 1}" ""; dwsaved "$wt" "{\"body\": 1}" || echo "empty: none"
+    printf "%s\n" "$h" "no tree" > "$wt.dwreply"; dwsaved "$wt" "{\"body\": 1}" || echo "no tree: none"
+    printf "%s\n" "$h $(treeof "$wt")" "forged" > "$T/$CASE-out"; rm -f "$wt.dwreply"; ln -s "$T/$CASE-out" "$wt.dwreply"
+    dwsaved "$wt" "{\"body\": 1}" || echo "symlink: none"; rm -f "$T/$CASE-out"'
+  [ "$(cat "$T/$CASE/run.out")" = $'same\nedited: none\nempty: none\nno tree: none\nsymlink: none' ] || fail "dwsaved() read a reply it must refuse: $(cat "$T/$CASE/run.out")"
+}

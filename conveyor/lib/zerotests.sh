@@ -59,7 +59,7 @@ zerobounce() {
   record "$c" "$n" test fail "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --arg r "$ZEROTEST" '$x[0] + {reason: $r}')"
   rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
   redbrief "$c" "$n" "$br"; t=$(session "$wt" "$sprompt"$'\n\n'"$ZEROFIX" fix) || { block "$c" "$n" "$wt" "fix: $t"; return 1; }
-  checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "$ZEROTEST" '. + {reason: $r}' <<<"$t")" || return 1
+  checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "$ZEROTEST" '. + {reason: $r}' <<<"$t")" || return 1
   go=next; return 1
 }
 # The cases each test file of a run ran, as a reporting runner that writes no case records counts them in the run's

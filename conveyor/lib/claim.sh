@@ -656,12 +656,12 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
         || t="${t%%$'\n'*} [the engine could not put the change of the card back in the worktree. The kept patch is what the failed session left]$([[ $t != *$'\n'* ]] || printf '\n%s' "${t#*$'\n'}")"
       block "$1" "$2" "$3" "fix: $t"; return 1; }
     # A session that changed only the conflicts merged and did nothing more: its reply is not given the Done-when check
-    # (a merge reply leaves out the D<n> lines). One that changed anything else is checked, as any fix session, and its
-    # tests run whole, a merge in doubt (<worktree>.whole, tests()): no pass of the change before it is kept (rerunsince()).
+    # (a merge reply leaves out the D<n> lines). One that changed anything else is checked as a gate fix is (checkedgate(),
+    # lib/dwwhy.sh: the reply the last Done-when check read, again on the tree it left), and its tests run whole, a merge in doubt (<worktree>.whole, tests()): no pass of the change before it is kept (rerunsince()).
     t=$(jq -c --arg s "$stk" '. + {reason: (if $s == "" then "main moved since the card'"'"'s change was made, and the change no longer applied to it"
       else "stacked on card \($s), which changes the same files: the change was brought onto main with that card'"'"'s change" end)}' <<<"$t")
     if [ -n "$mt" ] && git -C "$3" add -A 2>/dev/null && inconflicts "$3" "$mt" "$cf"; then record "$1" "$2" fix ok "$t"
-    else rm -f "$3.rerun"; echo 'merge in doubt: the session that brought the change onto main edited it outside the conflicts' > "$3.whole"; checked "$1" "$2" "$3" "$6" "$4" fix "$t" || { fitrec "$1" "$2" failed session "$fs"; return 1; }; fi
+    else rm -f "$3.rerun"; echo 'merge in doubt: the session that brought the change onto main edited it outside the conflicts' > "$3.whole"; checkedgate "$1" "$2" "$3" "$6" "$4" fix "$t" || { fitrec "$1" "$2" failed session "$fs"; return 1; }; fi
     # A main-red fix card whose session left no change (main may already hold its fix, from another card) closes when
     # its cases pass on main, or blocks naming those that fail (redfix.sh rednochange(), issue 2623); its patch is
     # no change on main, so a newer fix card that holds its cases replaces it.

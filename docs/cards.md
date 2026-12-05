@@ -385,6 +385,12 @@ project's checks (`test.checkCommand`), changes a file, Conveyor checks the `D<n
 the changed files. This is the reply that the last Done-when check read, not the fix session's reply. The review, the
 card's `Done when` line on the Board and the issue's close then use that new result. When that check fails an item, for
 example a marker that the fix session added and the reply does not name, the card is blocked with that item.
+The same check runs after a fix session for lint findings, the persisted-contract check, a change with no linked test,
+a split for its size, the commit trailers, a file that no longer parses, the project's checks at the Test step, or a
+merge onto main that changes more than the conflicts. The reply of such a session does not repeat the `D<n>` lines, so
+no Done-when fix session runs for it. The fix session's own reply is checked in two cases: no earlier reply passed the
+Done-when check for the issue as it is now, or the fix session changed or removed a file that a `D<n>` line of that
+reply names.
 
 A main-red fix card runs its cases on main one time before its build session. A case that fails that run keeps the
 card going. When every case passes that run, the card ends as `closed` with no session.

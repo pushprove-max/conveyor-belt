@@ -630,7 +630,7 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
   began "$1" "$2" fix
   t=$(session "$3" "$5"$'\n\n'"$GROWFIX"$'\n'"$(jq -r '[.cards // (.filed | map("#\(.)")), .slices] | transpose[] | "- \(.[0]) \(.[1].title): \(.[1].files | join(", "))"' <<<"$g")" fix) \
     || { block "$1" "$2" "$3" "fix: $t"; return 1; }
-  checked "$1" "$2" "$3" "$4" "$5" fix "$(jq -c --arg r "split for its size: $k files, $(jq -r .after <<<"$g") after; its slices are $sn" '. + {reason: $r}' <<<"$t")" || return 1
+  checkedgate "$1" "$2" "$3" "$4" "$5" fix "$(jq -c --arg r "split for its size: $k files, $(jq -r .after <<<"$g") after; its slices are $sn" '. + {reason: $r}' <<<"$t")" || return 1
   [ -n "$part" ] || growbeside "$1" "$2" "$3" || return 1; return 2 # Bug: growprior() left a stopped filing's slice open beside the core
 }
 # The slices that cards of <issue> filed for their grown changes and that are still open: a JSON list of {n, by, own,
