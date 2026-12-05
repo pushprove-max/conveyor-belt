@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases (#1079): a push whose pre-push hook failed naming test files (lib/pushrun.sh hookalone()): each file runs
-# alone, once; when each passes, the same commit is pushed with no hook, the files go on the flaky-test record and one
+# alone, once; when each passes, the same commit is pushed again through the hook (never --no-verify, #2909) and, once
+# that passes, the files go on the flaky-test record and one
 # issue holds them, held only when rules.flakyheld is true (lib/flaky.sh flakypush()); a file that fails alone too, or a hook that failed a check that is
 # no test file, holds the push as before. A file flaky twice within the flaky days reopens the issue of its earlier fix,
 # and the Tests page names it (testspart(), lib/testfiles.sh).
@@ -31,14 +32,26 @@ pfstatus() {
   XDG_CONFIG_HOME=$T/$CASE/xdg CONVEYOR_FOREMAN_DIR=$T/$CASE/foreman CONVEYOR_FOREMAN_ASK="cat $snap" CONVEYOR_MAIN=$R bash "$SRC/foreman/watch-conveyor.sh" --status 2>&1
 }
 
+# Main's pre-push hook made as most are: under set -e, its tests, then a later privacy check. Its tests fail on its
+# first run only (they print $STUB/hook-says), as a test does under load, so that run exits before the privacy check.
+# Each run of the check adds a line to $STUB/later; the check fails (FAILED privacy) when $STUB/later-fails is there.
+pearly() {
+  printf '%s\n' '#!/usr/bin/env bash' 'set -e' 'echo run >> "$STUB/hookruns"' \
+    '[ "$(wc -l < "$STUB/hookruns")" != 1 ] || { cat "$STUB/hook-says" >&2; exit 1; }' \
+    'echo privacy >> "$STUB/later"' '[ ! -e "$STUB/later-fails" ] || { echo "push-checks: FAILED privacy" >&2; exit 1; }' \
+    > "$R/.git/hooks/pre-push" || fail "the pre-push hook could not be written"
+}
+
 # Done when 1. Bug it catches: a hook that failed on a busy machine naming a test file that passes alone held the
 # push until someone ran the tests again by hand; or the push went on with nothing recorded, or filed one issue a file.
 t_pushflaky() {
   local base l1 c
-  pfix; pnow
+  pfix; pearly; pnow
   [ "$(origin)" = "$l1" ] || fail "the push was held: $(cat "$T/$CASE/push.out")"
-  [ "$(cat "$STUB/ran" 2>&1)" = lib/a.test.sh ] && [ "$(wc -l < "$STUB/hookruns")" = 1 ] \
-    || fail "the file did not run alone once, or the hook ran again: ran $(cat "$STUB/ran" 2>&1), hook $(cat "$STUB/hookruns")"
+  # Issue 2909 D2. Bug it catches: the push went on with --no-verify, so the hook's later privacy check, which its
+  # first run exited before, never ran.
+  [ "$(cat "$STUB/ran" 2>&1)" = lib/a.test.sh ] && [ "$(wc -l < "$STUB/hookruns")" = 2 ] && [ "$(cat "$STUB/later" 2>&1)" = privacy ] \
+    || fail "the file did not run alone once, or the hook did not run again, once, to its later privacy check: ran $(cat "$STUB/ran" 2>&1), hook $(cat "$STUB/hookruns"), later $(cat "$STUB/later" 2>&1)"
   [ "$(jq -c '.entries | map([.case, .source])' "$ST/flaky.json")" = "[[\"lib/a.test.sh\",\"push ${l1:0:12}\"]]" ] \
     || fail "the file is not on the flaky-test record: $(cat "$ST/flaky.json" 2>&1)"
   [ "$(wc -l < "$STUB/filed")" = 1 ] && jq -e '.title | contains("lib/a.test.sh") and contains("passed alone")' "$STUB/filed" >/dev/null \
@@ -159,6 +172,18 @@ t_pushflakyother() {
   [ "$(st 'select(.step == "push") | [.kind, .check] | join(" ")')" = 'check fast-checks' ] || fail "the push line: $(st 'select(.step == "push")')"
 }
 
+# Issue 2909 D1, D3. Bug it catches: a hook that exited at its first failed test, before its later privacy check, was
+# pushed past with --no-verify once that test passed alone, so the check never ran. Its run again reaches the check,
+# which fails: the push is held as a check failure that names it, and nothing goes on the flaky-test record.
+t_pushflakylater() {
+  local base l1
+  pfix; pearly; touch "$STUB/later-fails"; pnow
+  [ "$(origin)" = "$base" ] && [ "$(cat "$STUB/ran" 2>&1)" = lib/a.test.sh ] && [ "$(wc -l < "$STUB/hookruns")" = 2 ] && [ "$(cat "$STUB/later" 2>&1)" = privacy ] \
+    || fail "a hook whose later privacy check fails was pushed past, or did not run again to the check: origin $(origin), ran $(cat "$STUB/ran" 2>&1), hook $(cat "$STUB/hookruns"), later $(cat "$STUB/later" 2>&1): $(cat "$T/$CASE/push.out")"
+  [ "$(st 'select(.step == "push") | [.kind, .check] | join(" ")')" = 'check privacy' ] || fail "the push line does not hold the push naming privacy: $(st 'select(.step == "push")')"
+  [ ! -e "$STUB/filed" ] && [ ! -s "$ST/flaky.json" ] || fail "a push held by its privacy check was recorded flaky: $(cat "$STUB/filed" "$ST/flaky.json" 2>&1)"
+}
+
 # R108 of #1389. Bug it catches: a check named in brackets (FAILED (fast-checks)) was read as a count, as unittest's
 # FAILED (failures=1) is, so the test file alone passed and the push went out with no hook, past the failed check.
 # The hook's output is pfix's (its FAILED (failures=1) still names no check: t_pushflaky) and that line.
@@ -195,9 +220,9 @@ t_pushflakyat() {
 # The earlier entry and filing name its case as its runner names it (a card's, `lib/run.test.sh: adds`, as
 # flakyfile() files one), and the new one the file. Bug it catches: the second time was filed as a new issue, as if
 # its fix had held; or the earlier fix was missed when the record named the runner, not the case file.
-# pfix, and lib/a.test.sh flaky once before, in card c9 two days ago, under #77, closed since.
+# pfix with pearly's hook, and lib/a.test.sh flaky once before, in card c9 two days ago, under #77, closed since.
 pagain() {
-  pfix; echo CLOSED > "$STUB/state.77"
+  pfix; pearly; echo CLOSED > "$STUB/state.77"
   jq -n --arg e "$(jq -rn 'now - 2 * 86400 | todate')" \
     '{entries: [{case: "lib/run.test.sh: adds", source: "c9", time: $e, card: "c9", issue: 9}], filed: [{case: "lib/run.test.sh: adds", issue: 77}]}' > "$ST/flaky.json"
 }

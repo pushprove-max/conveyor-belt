@@ -1401,7 +1401,8 @@ commit it must hold. Conveyor makes no pull request call, and the push is still 
 
 When the pre-push hook fails and its output names test files as failed, Conveyor first runs each of those files
 alone, once, on the same commit, with `test.fileCommand`, as a card's Test step runs a file. When each file passes
-alone, Conveyor pushes the same commit again without the hook. The files go on the flaky-test record, and one
+alone, Conveyor pushes the same commit again, once, through the hook. The hook then also runs the checks that its
+first run did not reach. When that push passes, the files go on the flaky-test record, and one
 `flaky-test` issue for all of them is filed. The rule `rules.flakyheld` in the control record decides if Conveyor holds
 that issue. The rule is off at first, so the loop can pick the issue. When it is on, the issue is held
 (`conveyor.sh control flakyheld on|off`). The Foreman's wake and the card's Push step on the Board say

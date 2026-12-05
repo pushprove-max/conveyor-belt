@@ -225,7 +225,7 @@ flakypush() { # <the commit pushed> <the hook's output> <test file>...
     mapfile -t labels < <(flakylabels "${new[0]}") # the area of its first file
     q=''; [ -z "$lines" ] || q=$'\nThe lines of the hook that name them:\n```\n'"$lines"$'\n```\n'
     out=$(gh_write issue create --title "$(printf 'Flaky test: %s failed in the pre-push hook and passed alone' "$(printf '%s, ' "${new[@]}" | sed 's/, $//')" | cut -c1-200)" "${labels[@]}" \
-      --body "The pre-push hook failed at ${sha:0:12} naming the test files below. Each passed when run alone, once, on the same commit, so the push went on without the hook.
+      --body "The pre-push hook failed at ${sha:0:12} naming the test files below. Each passed when run alone, once, on the same commit, and the hook then passed when it ran again.
 
 $(printf -- '- `%s`\n' "${new[@]}")
 $q

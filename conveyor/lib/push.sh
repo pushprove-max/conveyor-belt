@@ -147,7 +147,7 @@ pushrules() {
     || { pwhy="the rule Push when a card lands was turned off after this turn read it"; echo "conveyor: $pwhy; nothing pushed" >&2; return 1; }
 }
 pushone() { # <card> <issue> [<commit>]
-  local wt=$CARDS/push sha out rc=0 a c n s t state round=0 before=() got=() pend=() rest=() took=$SECONDS try m want=${3:-} at la to nv='' ff=() fl='' ho='' pf plim=''; local -A said=()
+  local wt=$CARDS/push sha out rc=0 a c n s t state round=0 before=() got=() pend=() rest=() took=$SECONDS try m want=${3:-} at la to rh='' ff=() fl='' ho='' pf plim=''; local -A said=()
   pushrules || return 1
   to=$BRANCH; [ "$la" != pr ] || to=$LANDING
   for a in "$(pushed)" "refs/remotes/$REMOTE/$BRANCH"; do
@@ -160,11 +160,11 @@ pushone() { # <card> <issue> [<commit>]
     pushing "$sha" tests; pushtests "$1" "$2" "$sha" "${before[@]}" || return 1; at=$sha
   fi
   # A pre-push hook that failed naming test files that each pass alone (hookalone()) failed under load, not in the
-  # code: the same commit is pushed again with no hook (nv: --no-verify), and the files go on the flaky-test record
-  # (ff, then fl: flakypush(), given the hook's output, ho). A file that fails alone too, or a hook that names none,
-  # holds the push as before.
-  # The push record's stage (pushing()) is ready while the push worktree, its dependencies and a test slot are got, then
-  # hook (push, when it is pushed with no hook) for as long as git push runs, then pushed or ended as git push exits.
+  # code: the same commit is pushed again through the hook, once (rh), never with --no-verify, as a hook that exited at
+  # its first failed test never ran its later checks. When it passes, the files go on the flaky-test record (ff, fl:
+  # flakypush(), given the first hook's output, ho). A file that fails alone too, or a hook that names none or fails
+  # again, holds the push. The push record's stage (pushing()) is ready while the push worktree, its dependencies and a
+  # test slot are got, then hook for as long as git push runs, then pushed or ended as git push exits.
   # git push and its hook run under pushTimeout times the hook's load factor (pf, plim: LOADSCALE, lib/testrun.sh), read
   # once the test slot is held, not before a wait for it; plim comes back from the subshell in $wt.limit.
   while :; do
@@ -176,16 +176,16 @@ pushone() { # <card> <issue> [<commit>]
       pushenv e \
         && git worktree add -q --detach "$wt" "$sha" && deps "$wt" && cd "$wt" \
         && slot_pool && { [ -n "$SLOT_HOME" ] || { slot_first && slot_mine; }; } && { pf=$(loadfactor); plim=$(awk -v n="$PUSH_TIMEOUT" -v f="$pf" "$LOADSCALE") || plim=$PUSH_TIMEOUT; echo "$plim" > "$wt.limit"; } \
-        && pushing "$sha" "$([ -z "$nv" ] && echo hook || echo push)" && {
-          env "${e[@]}" CONVEYOR_LOAD_FACTOR="$pf" GIT_TRACE2_EVENT="$wt.trace" timeout --kill-after=30 "$plim" git push ${nv:+"$nv"} "$REMOTE" "$sha:refs/heads/$to"
+        && pushing "$sha" hook && {
+          env "${e[@]}" CONVEYOR_LOAD_FACTOR="$pf" GIT_TRACE2_EVENT="$wt.trace" timeout --kill-after=30 "$plim" git push "$REMOTE" "$sha:refs/heads/$to"
           a=$?; pushing "$sha" "$([ $a = 0 ] && echo pushed || echo ended)"; exit $a; }
     } 2>&1 < /dev/null | tee -a "${plog:-/dev/null}"; exit "${PIPESTATUS[0]}") && { [ "$la" = pr ] || echo "$sha $REMOTE $BRANCH" > "$PUSHED"; } || rc=$?
     # The remote refused the push (git's "[rejected]": its main holds a commit this one lacks): main takes the
     # remote's commits in a merge commit and, once the run before the push passes on it, is pushed again, once, in this
     # same turn. The worktree stays until they are fetched: the fetch is made from it, as the push was.
-    # With Land as pr, origin's default branch is not pushed to, so there is nothing of it to merge. A push with no
-    # hook merges nothing either: the merge is a commit no hook judged, so the next push makes it, through the hook.
-    [ $rc != 0 ] && [ $try = 1 ] && [ "$la" != pr ] && [ -z "$nv" ] && grep -qF '[rejected]' <<<"$out"; a=$?
+    # With Land as pr, origin's default branch is not pushed to, so there is nothing of it to merge. The hook's run
+    # again (rh) merges nothing either: its files ran alone on this commit, not on the merge, so the next push makes it.
+    [ $rc != 0 ] && [ $try = 1 ] && [ "$la" != pr ] && [ -z "$rh" ] && grep -qF '[rejected]' <<<"$out"; a=$?
     [ $a != 0 ] || [ -z "$want" ] || { out+=$'\n'"$REMOTE/$BRANCH holds a commit ${sha:0:12} lacks: a merge with it is a commit the full test run did not test, so nothing is pushed"; a=1; }
     [ $a != 0 ] || m=$(theirs "$sha" "$wt") || { out+=$'\n'"the remote's commits were not merged into main: ${m:0:600}"; a=1; }
     git worktree remove --force "$wt" 2>/dev/null; plim=$(cat "$wt.limit" 2>/dev/null) || plim=''; rm -f "$wt.limit"
@@ -195,9 +195,9 @@ pushone() { # <card> <issue> [<commit>]
     at=refs/heads/$BRANCH
     if m=$(mainsha); then pushing "$m" tests; pushtests "$1" "$2" "$m" "${before[@]}" || return 1; at=$m; fi
   done
-  [ $rc != 0 ] && [ -z "$nv" ] && [ $rc != 124 ] && [ $rc != 137 ] && hookfailed "$wt.trace" || break
+  [ $rc != 0 ] && [ -z "$rh" ] && [ $rc != 124 ] && [ $rc != 137 ] && hookfailed "$wt.trace" || break
   pushing "$sha" tests; m=$(hookalone "$sha" "$out") || { [ -z "$m" ] || out+=$'\n'"conveyor: $m"; break; }
-  mapfile -t ff <<<"$m"; ho=$out; nv=--no-verify; at=$sha
+  mapfile -t ff <<<"$m"; ho=$out; rh=1; at=$sha; echo "conveyor: the files the pre-push hook named passed alone; the hook runs again, once" >&2
   done
   took=$((SECONDS - took))
   # Why it failed (docs/cards.md, Push): check, the pre-push hook exited non-zero (it fails the same way on the same
@@ -679,7 +679,7 @@ idleone() {
 # started, when the push began (pstart; else now), which a new stage leaves as it was, and base, the commits the remote
 # held when it began (pushone()'s before), so its cards are known after $PUSHED moves and before their pushed lines: tests,
 # the test files run before the push (pushtests(), hookalone()); ready, the push worktree, its dependencies and a test
-# slot being got; hook, git push and its pre-push hook running; push, git push with no hook running; ended, git push
+# slot being got; hook, git push and its pre-push hook running; ended, git push
 # failed and the push goes on to its end or to a next try; pushed, the remote holds the commit and the push ends.
 # At tests, pushtests() adds files, the test files its run chose, those done and those that failed (pushprog()).
 pushing() { jq -cn --argjson p "${pproc:-$BASHPID}" --arg s "$1" --arg g "$2" --arg l "${plog:-}" --arg st "${pstart:-}" '(now | todate) as $t | {pid:$p,since:$t,started:(if $st == "" then $t else $st end),sha:$s,stage:$g,base:$ARGS.positional} + (if $l == "" then {} else {log:$l} end)' --args "${before[@]+"${before[@]}"}" > "$PUSHING" 2>/dev/null || :; } # <commit> <stage>

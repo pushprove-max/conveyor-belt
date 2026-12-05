@@ -177,7 +177,7 @@ right-aligned and the title is what gives way.
   Under the cards, a line for the push of each project. While the push runs: the commit, what runs and since when,
   its process and the time it has run (`push on a1b2c3d4e5f6: pre-push hook running since 4:37 AM · pid 4242 · 3m`;
   before the hook, `tests before the push running`, then `getting the push ready (worktree, dependencies, test
-  slot)`; with no hook, `push running with no pre-push hook`; after a failed `git push`, `git push ended, finishing the
+  slot)`; after a failed `git push`, `git push ended, finishing the
   push`; after the remote has the commit, `pushed, waiting for GitHub`), then the newest line of the hook's output, or
   its `N/M passed` line. A part that does not fit the width goes on to the
   next line, and a long log path continues over lines. A push whose process is gone and that did
