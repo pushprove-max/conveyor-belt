@@ -2342,14 +2342,22 @@ list does not fail a new test file there. The rest of main's map stays as it is:
 that its test checks. At least one must fail there. When all pass, the card goes back to its build
 session once, told "the new tests pass without the fix, so they do not prove it" (its second `build` line has that
 reason), and the check runs again; when it still does not hold, the card is blocked with that reason, with no review.
+The files of the cases that failed then run again there with the whole change. At least one of those same cases must
+pass with the fix. A case is a test that the runner's logs name as failed, or the whole file when they name no case
+of it. The plugin test run's `(fail)` and `(pass)` lines name cases too. A case that failed by name must pass by
+name: a case that the fix renamed, removed or skipped does not pass, even when its file passes. When no such case passes, the reason is "the new tests that fail without the fix do not pass with it, so they
+do not prove it", on the same once-only route. When the worktree of main's code cannot be made in 2 tries, the card is
+blocked with that reason, with no second build session and no review.
 When the change adds or changes no test file, the reason is "no test file found in the change (patterns: <the
 patterns>); set tests.patterns in .conveyor/project.json" in its place. When the pack sets no `test.fileCommand` and Conveyor has no runner of its own for one of those files, the check does not run: the card is blocked with a reason that names
 `test.fileCommand`, with no second build session and no review. When the project's test files run alone as plain
 scripts, setup suggests `node`, `bash` or `python3` as `test.fileCommand`. A failed run counts only when a test failed in it: when the runner writes its logs, they must name a
 file that failed (a runner that stops the run with no test failing proves nothing). A run whose test command could not
 run (exit 126 or 127) proves nothing either. When the issue has a body line that starts with `Bug error:`, its text
-(8 characters or more; only the first such line counts) must be in the run's output, exact in case, with colour codes
-taken out. A run that fails without that text goes back to the build session with the reason "the new tests fail
+(8 characters or more; only the first such line counts) must be in the output of a case that failed, exact in case,
+with colour codes taken out. The output of a case is its failure line and the lines under it, up to the next test
+result. The output of a file that failed with no case named is all the lines of that file. Text that another case
+printed does not count. A run that fails without that text goes back to the build session with the reason "the new tests fail
 without the fix, but not with the bug's own error" (the same once-only route as above), and its result says whether the
 command could not run or which text was not found. Each test file keeps its own time
 limit there, its `# timeout: <seconds>` line among the comments it starts with; a file with no such line has no limit
@@ -2362,7 +2370,8 @@ failed count. A failed run whose logs give no
 result for one of the test files (no pass and no fail of it) proves nothing either way, so it runs once more. When
 that run gives no result for it either, the card is blocked with "the proof run on main gave no result for <file>:
 <the run's last lines>", with no second build session and no review. The review is shown the check's
-result. A card whose issue is not a bug, and a build that left no change, are not checked. A main-red fix card is
+result. When a fix, test-fix or rebase session changes a test file that the check proved, the check runs again before
+the next review or landing. When it does not hold then, the card is blocked with its reason. A card whose issue is not a bug, and a build that left no change, are not checked. A main-red fix card is
 checked by the cases that main fails, not by its tests (the **main** verdict, above). A change to test files
 alone (every path it changes is a test file, as in a fix to a test that main made wrong) is not checked either: it has
 no fix to take out, so its tests would run on the same code and pass, and the card would be blocked though correct.

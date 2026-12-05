@@ -28,6 +28,14 @@ bugtest() { # <test> [<file> <content>]...
   echo '{ pwd; git diff --cached --name-only; } >> "$STUB/mainran"; '"bash '$tf'" > "$STUB/mainrun-cmd"
   bugwt "${FIX-echo two >> a.txt}${t:+; mkdir -p \"\$(dirname '$tf')\"; printf '%s\n' '$t' > '$tf'}" a.test.sh true "$@"
 }
+# bugtest() on an issue whose body is <body>, with the new test <test>, which fails on main's code (the fix adds the
+# line it greps for). RC and BW are the check's exit and reason.
+bugerr() { # <body> <test>
+  local ISSUE
+  # shellcheck disable=SC2034 # ISSUE is read by bugwt(), which bugtest() calls
+  ISSUE=$(jq -cn --arg b "$1" '{number: 7, body: $b}')
+  bugtest "$2"
+}
 
 # bugwt() on a change that only rewords a comment of s.sh (`# an old word` becomes `# a new word`), on a main that holds
 # s.sh and w.test.sh holding <test>; its issue's body is <body>. The run on main runs each file its CONVEYOR_TEST_RERUN

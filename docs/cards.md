@@ -1159,20 +1159,22 @@ review judges each changed comment.
 A bug issue names its error in a line of its body that starts with `Bug error:`, followed by the error text. The text
 needs 8 characters or more, and only the first such line counts. The build check of a bug card runs the card's new
 tests on main's code without the fix, and a failing run proves the fix only when the test command could run, a test failed in it, and, when
-the issue has such a line, the run's output holds that text, exact in case. A run whose test command could not run
-(exit 126 or 127), or whose output lacks that text, is no proof: the card goes back to its build session, told "the
+the issue has such a line, the output of a case that failed holds that text, exact in case. The output of a case is
+its failure line and the lines under it, up to the next test result. Text that another case printed does not count.
+A run whose test command could not run (exit 126 or 127), or whose failed cases lack that text, is no proof: the card goes back to its build session, told "the
 new tests fail without the fix, but not with the bug's own error", and the result says which of the two it was. Each
 issue, with or without such a line, needs a failing run that shows a test failing: a failed test file in the logs, or a
 run stopped by its time limit with a file that was still running. A run that exits non-zero with no test failing is
 no proof, also when its output holds the issue's error text.
 
-When the check proves the card's tests, the test files that failed without the fix are locked for the card's fix and
-test-fix sessions. A test file that passed without the fix is not locked. The paths go in `.claude/bugfix-lock` in the
+When the check proves the card's tests, the test files that failed without the fix, and whose failed cases pass with
+the fix, are locked for the card's fix and test-fix sessions. A test file that passed without the fix is not locked. The paths go in `.claude/bugfix-lock` in the
 card's worktree, and the `bugfix-test-lock.sh` hook refuses an Edit, Write or MultiEdit of them and of the lock file
 itself. The session can still change the code. The build session is not locked. The lock file is not part of the
 card's change. When the judge accepts a review finding whose own file and line are in a locked test file, that file is
 unlocked before the fix round, so the session can correct the test. A finding about other code that cites the test as
-proof, or an `UNPROVEN:` line, unlocks nothing.
+proof, or an `UNPROVEN:` line, unlocks nothing. When a session changes a proved test file, the check runs again before
+the next review or landing, and the card is blocked when the check does not hold.
 
 When the repository is public on GitHub, a follow-up's finding is filed with each part the privacy check flags
 replaced by a mark such as `<home path>`, and the issue says the text was masked. A last finding that the privacy check

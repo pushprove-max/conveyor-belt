@@ -203,7 +203,7 @@ that changes the runner runs the test files that name the runner, and the tests 
 runner, not a test".
 
 For a bug card, Conveyor runs each of the card's test files alone, on main's code without the fix, with
-`test.fileCommand`. It adds the path of the file at the end of the command, for example `"fileCommand": "node --test"`.
+`test.fileCommand`. Then it runs the files that failed there again, with the fix, the same way. It adds the path of the file at the end of the command, for example `"fileCommand": "node --test"`.
 With no `test.fileCommand`, it runs the file with the runner of its language
 ([Which tests a card runs](#which-tests-a-card-runs)). It does not run `test.command` or the full suite for this check.
 When Conveyor has no runner for a file, the check stops with exit 2 and runs no test. The reason says that the pack

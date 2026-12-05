@@ -11,15 +11,6 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/mainred.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 
-# bugtest() (bugproof.test.sh's, in helpers/bugproof.sh, which this file sources) on an issue whose body is <body>,
-# with the new test <test>, which fails on main's code (the fix adds the line it greps for). RC and BW are the check's
-# exit and reason.
-bugerr() { # <body> <test>
-  local ISSUE
-  # shellcheck disable=SC2034 # ISSUE is read by bugwt(), which bugtest() calls
-  ISSUE=$(jq -cn --arg b "$1" '{number: 7, body: $b}')
-  bugtest "$2"
-}
 # The check refused the failed run with NOTBUG, and the result the review is shown says <text>.
 notbug() { # <text the result must say>
   local nb="the new tests fail without the fix, but not with the bug's own error"

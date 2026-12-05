@@ -46,13 +46,15 @@ bugcard() { # <test> <label>...
 # #137. Bug it catches: a pack whose test command cannot run one file alone has no way to run a change's test files.
 # With test.fileCommand set, the check runs it once for each test file, given the file, in place of test.command
 # (which writes $STUB/mainran). Bug (#1435): what the run on main had staged was not checked, so a proof run with the
-# fix a.txt staged beside the test file passed too; the command logs it.
+# fix a.txt staged beside the test file passed too; the command logs it. Then (#2905) the same file runs once more there
+# with the whole change staged, the fix a.txt too, as the case that failed must pass with the fix.
 t_bugfails() {
   TF=src/test-a.mjs TUNE='.tests.patterns = ["src/test-*.mjs"] | .test.fileCommand = "case $PWD in */mainrun/*) { pwd; echo \"$CONVEYOR_TEST_FILE\"; git diff --cached --name-only; } >> \"$STUB/fileran\" ;; esac; bash"' \
     LINKS='{}' bugtest 'grep -qx two a.txt'
   [ "$RC" = 0 ] && [ -z "$(eng "bugstep $RC")" ] || fail "a bug card whose new test fails on main did not go on to its review: the check's exit $RC, bugstep '$(eng "bugstep $RC")': $BW"
-  [ "$(sed 1d "$STUB/fileran" 2>&1 | tr '\n' ' ')" = 'src/test-a.mjs src/test-a.mjs ' ] && [[ $(head -1 "$STUB/fileran") == */cards/mainrun/* ]] && [ ! -e "$STUB/mainran" ] \
-    || fail "the run on main was not of main's code with the card's src/test-a.mjs alone staged, run once through test.fileCommand (folder, file, staged): $(cat "$STUB/fileran" "$STUB/mainran" 2>&1)"
+  [ "$(sed '1d;4d' "$STUB/fileran" 2>&1 | tr '\n' ' ')" = 'src/test-a.mjs src/test-a.mjs src/test-a.mjs a.txt src/test-a.mjs ' ] \
+    && [[ $(sed -n '1p;4p' "$STUB/fileran" | tr '\n' ' ') == */cards/mainrun/*' '*/cards/mainrun/*' ' ]] && [ ! -e "$STUB/mainran" ] \
+    || fail "the run on main was not of main's code with the card's src/test-a.mjs alone staged, then with the fix a.txt staged too, each once through test.fileCommand (folder, file, staged): $(cat "$STUB/fileran" "$STUB/mainran" 2>&1)"
   grep -q '^The run failed there (exit 1)' "$FXWT.unfixed" || fail "the review's result does not say the new test fails on main: $(cat "$FXWT.unfixed" 2>&1)"
 }
 
@@ -374,8 +376,9 @@ RUSTRUN='w=$(sed -n "s/.*assert_eq!([a-z:]*f(), \([0-9]*\)).*/\1/p" src/lib.rs);
 # module and without the fix: the test fails there, and the check holds.
 t_buginlinerust() {
   inlinewt src/lib.rs "$RUSTMAIN" $'pub fn f() -> i32 {\n    2\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn two() {\n        assert_eq!(super::f(), 2);\n    }\n}' "$RUSTRUN"
-  [ "$(cat "$STUB/mainran" 2>&1)" = "src/lib.rs"$'\n'"$RUSTMAIN"$'\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn two() {\n        assert_eq!(super::f(), 2);\n    }\n}' ] \
-    || fail "the run on main was not of main's f() with the new test module alone: $(cat "$STUB/mainran" 2>&1)"
+  # Then the same file runs with the fix, the card's whole file (bugcase.sh bugwith()).
+  [ "$(cat "$STUB/mainran" 2>&1)" = "src/lib.rs"$'\n'"$RUSTMAIN"$'\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn two() {\n        assert_eq!(super::f(), 2);\n    }\n}'$'\nsrc/lib.rs\n'"$(cat "$STUB/card-file")" ] \
+    || fail "the run on main was not of main's f() with the new test module alone, then of the card's whole file: $(cat "$STUB/mainran" 2>&1)"
   grep -qxF -- '- src/lib.rs (its inline tests, with the rest of its change taken out)' "$FXWT.unfixed" && grep -q '^The run failed there (exit 1)' "$FXWT.unfixed" \
     || fail "the result does not say the inline test fails without the fix: $(cat "$FXWT.unfixed" 2>&1)"
   [ "$RC" = 0 ] || fail "the inline test that fails without the fix did not prove it (exit $RC): $BW"
@@ -391,8 +394,9 @@ t_buginlinerust() {
 t_buginlinedoctest() {
   inlinewt lib.py $'def double(x):\n    return x * 3' $'def double(x):\n    """\n    >>> double(2)\n    4\n    """\n    return x * 2' \
     'PYTHONDONTWRITEBYTECODE=1 python3 -m doctest lib.py'
-  [ "$(cat "$STUB/mainran" 2>&1)" = $'lib.py\ndef double(x):\n    """\n    >>> double(2)\n    4\n    """\n    return x * 3' ] \
-    || fail "the run on main was not of main's double() with the new doctest alone: $(cat "$STUB/mainran" 2>&1)"
+  # Then the same file runs with the fix, the card's whole file (bugcase.sh bugwith()).
+  [ "$(cat "$STUB/mainran" 2>&1)" = $'lib.py\ndef double(x):\n    """\n    >>> double(2)\n    4\n    """\n    return x * 3\nlib.py\n'"$(cat "$STUB/card-file")" ] \
+    || fail "the run on main was not of main's double() with the new doctest alone, then of the card's whole file: $(cat "$STUB/mainran" 2>&1)"
   [ "$RC" = 0 ] && grep -qxF -- '- lib.py (its inline tests, with the rest of its change taken out)' "$FXWT.unfixed" && grep -q '^The run failed there (exit 1)' "$FXWT.unfixed" \
     || fail "the doctest that fails without the fix did not prove it (exit $RC): $BW $(cat "$FXWT.unfixed" 2>&1)"
 }

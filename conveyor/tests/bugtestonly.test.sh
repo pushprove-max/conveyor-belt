@@ -41,7 +41,8 @@ t_bugmdoldtest() {
 # went unproved. a.test.sh names notes.md and checks its text: the change is run on main, where its test fails.
 t_bugmdnewtest() {
   FIX='echo "The steps." > notes.md' bugtest 'grep -qx "The steps." notes.md' notes.md 'Old steps.'
-  [ "$RC" = 0 ] && [ "$(grep -c '/cards/mainrun/' "$STUB/mainran" 2>/dev/null)" = 1 ] && [ -z "$(st 'select(.step == "bugproof")' 2>/dev/null)" ] \
+  # Two runs on main: without the fix, then the same file with it (bugcase.sh bugwith()).
+  [ "$RC" = 0 ] && [ "$(grep -c '/cards/mainrun/' "$STUB/mainran" 2>/dev/null)" = 2 ] && [ -z "$(st 'select(.step == "bugproof")' 2>/dev/null)" ] \
     || fail "a change of notes.md and a.test.sh (which names notes.md) skipped the run on main (exit $RC): $BW $(cat "$STUB/mainran" 2>&1) $(st 'select(.step == "bugproof")')"
 }
 

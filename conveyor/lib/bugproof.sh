@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # The bug-card check (README.md, Bug cards: the new tests fail without the fix): a bug card's new tests run on main's
 # code without the fix (bugproof()), and a main-red fix card's proof, main's own failing cases (redproof()). Sourced
-# by lib/testrun.sh.
+# by lib/testrun.sh. Its proof's cases, the worktree it runs in and the proof again after a session changed a proved
+# test are in lib/bugcase.sh.
+. "${BASH_SOURCE[0]%/*}/bugcase.sh" || return 1
 # Tests inside product files (#140): the pack's tests.inline (the schema's default kinds, with the pack's added; one of
 # the same name replaces the default's). Of the staged change's added or changed files that are not test files
 # (testpaths()), each that a kind's files match, as <path> NUL <kind json> NUL. Fails when the pack cannot be read.
@@ -243,7 +245,9 @@ mapadd() { # <worktree> <main worktree>
 # files alone, staged (with main's test map given their entries in the change's, mapadd()), on a test slot, each of
 # them alone with test.fileCommand (tests()); with none set, the check
 # does not run and fails with exit 2, its result's first line naming test.fileCommand (NARROW). At least one must
-# fail there: a test that passes without the fix does not prove it. A test file that runs past its own time limit
+# fail there: a test that passes without the fix does not prove it; and one of the cases that failed (bugcase.sh
+# bugcases()) must pass when its file runs there again with the whole change (bugwith(); UNPASSED when none does),
+# before the proved files are locked. A test file that runs past its own time limit
 # there (its `# timeout:` line, else testTimeout: testlist.sh bugrun()) is stopped and fails, and the result says it timed out. A product file whose change adds or changes tests
 # written inside it (the pack's tests.inline: inlinekinds(), inlinesplit()) is one of those files, staged with its
 # test lines changed and the rest of its change (the fix) taken out; when such a test shares a changed line with the
@@ -258,8 +262,9 @@ mapadd() { # <worktree> <main worktree>
 # that gave no result for one of those files (noresult(): no pass and no fail of it) proves nothing either way: it runs
 # once more, and when that run gives none either, the result's first line is "the proof run on main gave no result for
 # <file>: <the run's last lines>" and the check fails with exit 2 (the card is blocked, as a build session cannot
-# repair the runner). A run that cannot be made (no worktree, or the files do not apply) fails
-# nothing, as a build session cannot repair it (but for a change with no test file, which fails as before): the result says so. A change to test files alone (a test fix for a
+# repair the runner). A run that cannot be made (no worktree in BUGPREPS tries, bugprep(), or the files do not apply)
+# blocks the card (exit 2), as a build session cannot repair it and a check that did not run proves nothing (but for a
+# change with no test file, which fails as before): the result's first line says so. A change to test files alone (a test fix for a
 # red main), or to test files and pages that no test reads (pagesonly()), is not run and fails nothing (its card's
 # `bugproof` line, result skipped, says why): with no fix to take out, its tests run on the same code and pass. The result
 # says it is test-only, and the review judges its tests. So is a change to product files whose part in them is comments
@@ -275,7 +280,7 @@ mapadd() { # <worktree> <main worktree>
 # That selection is read only when the change adds or changes no test file.
 bugproof() { # <card> <worktree> <issue json>
   local mwt=$CARDS/mainrun/$1.unfixed fs=() tf=() ta=() ins=() iks=() nf=() f k out rc fx held='' sha='' why nr='' sh='' stop='' cn pg=''
-  rm -f "$2.unfixed"; BUGWHY=$UNFIXED; buglock "$2"
+  rm -f "$2.unfixed"; BUGWHY=$UNFIXED; buglock "$2"; bugkeep "$2"
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
   git -C "$2" add -A 2>/dev/null && ! git -C "$2" diff --cached --quiet HEAD 2>/dev/null || return 0
   # The rule Skip the Test step on (testskip(), lib/testrun.sh): the check is part of the card's Test step, so no test
@@ -338,15 +343,8 @@ bugproof() { # <card> <worktree> <issue json>
   [ ${#fs[@]} != 0 ] || { [ -n "${TESTGLOBS:-}" ] || names 2>/dev/null; BUGWHY=${NOTEST//'<patterns>'/"${TESTGLOBS:-}"}; }
   # test.fileCommand runs each test file alone, whatever its language, as the list names it; with none set, Conveyor's
   # own runner does (testlist.sh ownrunner()), and with none for a file, the run stops (tests(): <worktree>.stop, NORUNNER).
-  if sha=$(git -C "$2" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) \
-    && out=$({ git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; git worktree prune; mkdir -p "${mwt%/*}" \
-      && git worktree add -q --detach "$mwt" "$sha" && deps "$mwt" \
-      && { [ ${#ta[@]} = 0 ] || git -C "$2" diff --cached --binary --no-renames HEAD -- "${ta[@]/#/:(literal)}" | git -C "$mwt" apply --index; } \
-      && { [ ${#ta[@]} = 0 ] || mapadd "$2" "$mwt"; } \
-      && for k in "${!ins[@]}"; do
-           mkdir -p "$(dirname "$mwt/${ins[k]}")" && inlinesplit "$2" "${ins[k]}" "${iks[k]}" > "$mwt/${ins[k]}" \
-             && git -C "$mwt" add -- ":(literal)${ins[k]}" || exit 1
-         done; } 2>&1 < /dev/null); then
+  # Its worktree is made in at most BUGPREPS tries (bugprep()).
+  if sha=$(git -C "$2" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) && out=$(bugprep "$2" "${ta[@]}"); then
     if [ ${#fs[@]} = 0 ]; then
       printf '%s.\n' "${BUGWHY^}" > "$2.unfixed"
     else
@@ -364,8 +362,9 @@ bugproof() { # <card> <worktree> <issue json>
   elif [ ${#fs[@]} = 0 ]; then
     printf '%s.\n' "${BUGWHY^}" > "$2.unfixed"
   else
-    printf 'Its test files could not be run on main'"'"'s code at %s: %s\nThe check says nothing of them.\n' "${sha:-a commit that could not be read}" "${out:0:600}" > "$2.unfixed"
-    held=1
+    # Fails closed: a check that could not run proves nothing, so the card is blocked (exit 2), never passed.
+    stop="its test files could not be run on main's code at ${sha:-a commit that could not be read}: its worktree could not be made in $BUGPREPS tries"
+    printf '%s: %s\nThe check says nothing of them, so the card is blocked.\n' "${stop^}" "${out:0:600}" > "$2.unfixed"
   fi
   git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; rmdir "${mwt%/*}" 2>/dev/null # the folder, once no card's run is in it
   [ -z "$nr$stop" ] || return 2
@@ -399,14 +398,15 @@ causekept() { # <worktree> <issue json>
     | awk '/^Cause: / && n++ < 5 { print substr($0, 1, 300) }' > "$1.briefs/cause" || :
 }
 # The part of bugproof() that runs the change's test files (its fs, tf and ins) on main's code in its worktree (its
-# mwt, at its sha) without the fix, and writes the result in <worktree>.unfixed. It is called by bugproof() alone,
+# mwt, at its sha) without the fix, then the files of the cases that failed with it (bugwith()), and writes the result
+# in <worktree>.unfixed. It is called by bugproof() alone,
 # and reads and sets bugproof()'s own locals (rc, stop, held, nr) and the global BUGWHY, which card() reads.
 bugmain() { # <card> <worktree> <issue json>
   # A run that reports more test files than it was given is stopped (watch(), tests(): <worktree>.stop), as is one
   # with no test.fileCommand, and the check fails with that reason (exit 2), as a build session cannot change the pack.
   scoped TEST_GIVEN "${#fs[@]}" bugrun "$mwt" "${fs[@]}"; rc=$?
   [ ! -s "$mwt.stop" ] || stop=$(<"$mwt.stop")
-  [ -n "$stop" ] || ! testfailed "$mwt" "$rc" "$3" || held=1
+  [ -n "$stop" ] || ! testfailed "$mwt" "$rc" "$3" "${fs[@]}" || held=1
   # A failed run that proved nothing and gave no result for a file it was given (noresult()) says nothing either
   # way: it runs once more, and when that run gives none either the card is blocked with that reason (exit 2). A run
   # that failed without the bug's own error, or whose command could not run (NOTBUGWHY), is not that: it is no proof,
@@ -414,7 +414,7 @@ bugmain() { # <card> <worktree> <issue json>
   if [ -z "$stop" ] && [ -z "$held" ] && [ -z "$NOTBUGWHY" ] && nr=$(noresult "$mwt" "$rc" "${fs[@]}"); then
     scoped TEST_GIVEN "${#fs[@]}" bugrun "$mwt" "${fs[@]}"; rc=$?
     [ ! -s "$mwt.stop" ] || stop=$(<"$mwt.stop")
-    [ -n "$stop" ] || ! testfailed "$mwt" "$rc" "$3" || held=1
+    [ -n "$stop" ] || ! testfailed "$mwt" "$rc" "$3" "${fs[@]}" || held=1
     [ -z "$stop" ] && [ -z "$held" ] && [ -z "$NOTBUGWHY" ] && nr=$(noresult "$mwt" "$rc" "${fs[@]}") || nr=''
   fi
   [ -z "$stop" ] || BUGWHY=$stop
@@ -431,13 +431,15 @@ bugmain() { # <card> <worktree> <issue json>
     elif [ -z "$held" ]; then echo "The run failed there (exit $rc), but no test failed in it (its runner stopped it): $UNFIXED."
     else echo "The run failed there (exit $rc): at least one fails without the fix, as it should."; latecount "$mwt"; fi
     echo 'The end of that run'"'"'s output:'; echo '```'; tail -n 30 "$mwt.test" 2>/dev/null | tr -d '\000'; echo '```'; } > "$2.unfixed"
-  [ -z "$held" ] || { mapfile -t f < <(bugfailed "$mwt" "$rc" "${#fs[@]}" "${tf[@]}"); buglock "$2" "${f[@]}"; }
+  # Locked only once the same cases pass with the fix (bugwith()).
+  [ -z "$held" ] || bugwith "$@" "$rc"
 }
 # The part of bugproof() for a change that selects no test of its own: the test files the issue's Done-when names
 # run in bugproof()'s worktree (its mwt, with the whole change staged), with the fix and then without it, and the
 # result goes in <worktree>.unfixed. It is called by bugproof() alone, and reads and sets bugproof()'s own locals
 # (nf, held, stop, rc, fx, cn) and the global BUGWHY, which card() reads.
 bugnamed() { # <card> <worktree> <issue json>
+  local u='' p='' ftf
   # The files the issue names are the proof now.
   BUGWHY=$UNFIXED
   mapfile -t nf < <(jq -r '[.body // "" | splits("\r?\n")] as $l
@@ -456,14 +458,17 @@ bugnamed() { # <card> <worktree> <issue json>
     # test.fileCommand; a run that reports more files than it was given is stopped, as above; at most
     # test.cardFiles of them run (testcap()).
     testcap "${nf[@]}"; nf=("${CAPFILES[@]}"); cn=$CAPNOTE
-    scoped TEST_GIVEN "${#nf[@]}" bugrun "$mwt" "${nf[@]}"; fx=$?
+    scoped TEST_GIVEN "${#nf[@]}" bugrun "$mwt" "${nf[@]}"; fx=$?; ftf=$(bugtf "$mwt" "$fx")
     [ ! -s "$mwt.stop" ] || stop=$(<"$mwt.stop")
     # Main's code put back fails the check (rc empty): the logs left are those of the run with the fix.
     if [ -n "$stop" ]; then rc=''
     elif git -C "$mwt" reset -q --hard; then scoped TEST_GIVEN "${#nf[@]}" bugrun "$mwt" "${nf[@]}"; rc=$?; [ ! -s "$mwt.stop" ] || stop=$(<"$mwt.stop")
     else rc=''; fi
     [ -z "$stop" ] || BUGWHY=$stop
-    [ -n "$stop" ] || [ "$fx" != 0 ] || [ -z "$rc" ] || ! testfailed "$mwt" "$rc" "$3" || held=1
+    [ -n "$stop" ] || [ "$fx" != 0 ] || [ -z "$rc" ] || ! testfailed "$mwt" "$rc" "$3" "${nf[@]}" || held=1
+    # Proof is a case that fails without the fix (bugcases()) and that same case passing with it (bugpassed()).
+    [ -z "$held" ] || { u=$(bugcases "$mwt" "$rc" "$3" "${nf[@]}"); p=$(bugpassed "$ftf" "$fx" "$u")
+      [ "$p" != '[]' ] || { held=''; if [ "$u" = '[]' ]; then BUGWHY=$UNFIXED; else BUGWHY=$UNPASSED; fi; }; }
     { [ -z "$stop" ] || printf '%s\n' "$stop"
       printf 'The change selects no test of its own (no test file is linked to the files it touches), so the test files its issue'"'"'s Done-when names were run alone on main'"'"'s code at %s, with the fix and without it:\n' "$sha"
       printf -- '- %s\n' "${nf[@]}"; [ -z "$cn" ] || printf '%s\n' "${cn^}"
@@ -472,10 +477,12 @@ bugnamed() { # <card> <worktree> <issue json>
       elif [ -z "$rc" ]; then BUGWHY=$NOTBACK; echo "Main's code could not be put back without the fix, so they did not run without it."
       elif [ "$rc" = 0 ]; then echo "They all passed without the fix: $UNFIXED."
       elif [ -n "$NOTBUGWHY" ]; then BUGWHY=$NOTBUG; echo "The run without the fix failed (exit $rc), but $NOTBUGWHY: $NOTBUG."
+      elif [ "$p" = '[]' ]; then echo "The run without the fix failed (exit $rc), but no case that failed in it passed in the run with the fix: $BUGWHY."
       elif [ -z "$held" ]; then echo "The run without the fix failed (exit $rc), but no test failed in it (its runner stopped it): $UNFIXED."
-      else echo "They pass with the fix, and the run without it failed (exit $rc): at least one fails without the fix, as it should."; latecount "$mwt"; fi
+      else echo "They pass with the fix, and the run without it failed (exit $rc): at least one fails without the fix, as it should."; latecount "$mwt"
+        jq -r '"The same cases pass with the fix: " + ([.[] | "`\(.name)`"] | join(", ")) + "."' <<<"$p"; fi
       echo 'The end of the run without the fix:'; echo '```'; tail -n 30 "$mwt.test" 2>/dev/null | tr -d '\000'; echo '```'; } > "$2.unfixed"
-    [ -z "$held" ] || { mapfile -t f < <(bugfailed "$mwt" "$rc" "${#nf[@]}" "${nf[@]}"); buglock "$2" "${f[@]}"; }
+    [ -z "$held" ] || { mapfile -t f < <(bugfailed "$mwt" "$rc" "${#nf[@]}" "${nf[@]}" | grep -xFf <(jq -r '.[].file' <<<"$p")); buglock "$2" "${f[@]}"; bugkeep "$2" "${f[@]}"; }
   fi
 }
 # Of <test file>..., each that the proof run in <run worktree> (its exit <exit>) failed: one its logs name as failed
@@ -488,7 +495,8 @@ bugfailed() { # <run worktree> <exit> <files run> [<test file>...]
   fl=$(testfails "$w.test" "$rc" 2>/dev/null | jq -r '.files[]?.file | strings'; [ ! -s "$w.late" ] || cut -f2 "$w.late")
   for f in "$@"; do ! grep -qxF -- "$f" <<<"$fl" || printf '%s\n' "$f"; done
 }
-# The bug-card lock: the test files a proof (bugmain(), bugnamed()) showed failing without the fix (bugfailed()) go
+# The bug-card lock: the test files a proof (bugmain(), bugnamed()) showed failing without the fix (bugfailed()), whose
+# failed cases pass with it (bugcase.sh bugpassed()), go
 # in <worktree>/.claude/bugfix-lock, one a line, after the lock's own path, which the card's bugfix-test-lock.sh hook
 # reads (card-settings.json): a fix or test-fix session's file tools cannot change them, nor the lock (a lock that
 # lists itself is the engine's, and the hook refuses its edit). The build session, before the proof, is not locked.
@@ -745,10 +753,10 @@ bugerror() { # <issue json>
 # own check refused the run) proves nothing. A command that writes no logs says no more than its exit. A test file
 # stopped at its own time limit (testlist.sh bugrun(): <worktree>.late, the run's exit 124) failed: a test that hangs without the
 # fix fails without it. Two runs that failed are still no proof, and NOTBUGWHY, set here (and emptied on every call), says
-# which: the test command could not run (exit 126 or 127, or a file's, which fileeach() logs as `TESTRUN cannotrun`), or the issue gives the bug's own error (bugerror()) and the
-# run's output, its colour codes taken out, does not hold that text (a fixed string, exact in case). Callers give
-# NOTBUG as the reason when it is set.
-testfailed() { # <worktree> <exit> <issue json>
+# which: the test command could not run (exit 126 or 127, or a file's, which fileeach() logs as `TESTRUN cannotrun`), or the issue gives the bug's own error (bugerror()) and no
+# case of <test file>... that failed holds that text in its own failure output (bugcase.sh bugcases(): a fixed string,
+# exact in case, colour codes taken out), not the whole run's output. Callers give NOTBUG as the reason when it is set.
+testfailed() { # <worktree> <exit> <issue json> [<test file>...]
   local err x='' l=()
   NOTBUGWHY=''
   [ "$2" != 0 ] || return 1
@@ -760,7 +768,7 @@ testfailed() { # <worktree> <exit> <issue json>
   { { [ "$2" = 124 ] && [ -s "$1.late" ]; } \
     || { [ -z "$(testlogs "$1")" ] || jq -e '.files != []' <<<"$(testfails "$1.test" "$2")" >/dev/null 2>&1; }; } || return 1
   err=$(bugerror "${3:-}")
-  [ -z "$err" ] || [ "$(sed 's/\x1b\[[0-9;]*m//g' "$1.test" 2>/dev/null | grep -caF -- "$err")" != 0 ] && return 0
-  NOTBUGWHY="the run's output does not hold \"$err\", the text of the issue's \`Bug error:\` line"
+  [ -z "$err" ] || [ "$(bugcases "$1" "$2" "$3" "${@:4}")" != '[]' ] && return 0
+  NOTBUGWHY="the failure output of each failing case does not hold \"$err\", the text of the issue's \`Bug error:\` line"
   return 1
 }
