@@ -144,6 +144,10 @@ let seatName: 'main' | 'worker' = 'worker'
 let overrides: Partial<Record<Views, boolean>> = {}
 let paneUp = false
 let prevSeen: Seen | null = null
+// Each tab's own scroll place in the terminal pane: the row at the window's top. Claude Code keeps one offset for the
+// pane's one scroll Box, so a tab switch saves the row of the tab it leaves and asks for the place of the tab it opens
+// (pick, in the Pane's ui.render).
+let tabAt: Partial<Record<Tab, number>> = {}
 let option: Record<Views, string> = { pane: 'auto' }
 
 const wanted = (v: Views) => overrides[v] ?? (option[v] === 'on' ? true : option[v] === 'off' ? false : seatName !== 'worker')
@@ -680,6 +684,7 @@ export const register: Register = (on, options) => {
   option = { pane: String(options.pane ?? 'auto') }
   // A changed option reloads the plugin and runs register again, so `motion` is read once here.
   motion = options.motion === 'on'
+  tabAt = {}
   // Until a poll reads the Board's Time (readTime).
   optionTime = options.time
   setClock(options.time)
@@ -744,13 +749,29 @@ export const register: Register = (on, options) => {
     // The tabs, under the count band, only with a board: with no snapshot there is no count band and nothing to act on.
     const snap = now.snap
     const cur = snap ? await read($, tab) : 'board'
-    const pick = (t: Tab) => { void update($, tab, () => t).catch(() => undefined) }
+    const terminal = e.surface === 'terminal'
+    // On the terminal a switch saves the row of the tab it leaves (tabAt) and asks for the place of the tab it opens.
+    // Board and On the belt draw a keyed Box a row (`p<row>`, lines below): Claude Code moves to a key not drawn yet
+    // after the tab's own layout, but clamps an offset to the layout on screen at the request (Actions, often 0).
+    // Actions, and a tab with no saved row, open at their top; a saved row past the last row goes to the last row.
+    const at = Number(e.props.scroll?.offset) || 0
+    const rows: Record<Tab, number> = { board: rest.length, belt: belt.length, actions: 0 }
+    const pick = (t: Tab) => {
+      if (!terminal || t === cur) return void update($, tab, () => t).catch(() => undefined)
+      tabAt[cur] = at
+      const row = Math.min(tabAt[t] ?? 0, rows[t] - 1)
+      const to = row > 0 ? { to: { key: `p${row}` }, block: 'start' as const } : { to: 'start' as const }
+      // A move Claude Code refuses leaves the window where it was: the log says which place the tab did not get.
+      const place = row > 0 ? `row ${row}, key p${row}` : 'its top'
+      void update($, tab, () => t).then(() => $.ui.scroll({ in: PANE, ...to }))
+        .catch(err => $.ui.log(`units: the ${t} tab did not move to its place (${place}): ${err instanceof Error ? err.message : String(err)}`))
+        .catch(() => undefined)
+    }
     const ctx = { main: main ?? '', fetch: () => fetchPath($, main ?? '') }
     // The head and the tab row stay put; everything under them is one Box. On the terminal it scrolls (PgUp, PgDn), and
     // the line under it says so (with a snapshot: with none there are no tabs, and the pane is one plain line); Desktop
     // scrolls the whole pane, and its Box takes no overflowY and has no such line.
-    // Each tab draws into the same Box (one key, one place): a new Box would start at the top.
-    const terminal = e.surface === 'terminal'
+    // Each tab draws into the same Box (one key, one place): the terminal allows one scroll Box in a pane.
     const scroll = terminal ? { overflowY: 'scroll' as const } : {}
     return (
       <Box flexDirection="column">

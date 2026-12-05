@@ -608,6 +608,43 @@ test('the Board tab\'s scroll Box keeps its key and place across a switch to Act
   expect(board.key, 'the scroll Box\'s key').toBe('body')
 })
 
+// Follow-up of #2880's review. Bug it catches: Claude Code keeps one scroll offset for the pane's one scroll Box, so
+// after a scroll down on Board, 2, PgUp until Actions reaches the top, and 1, Board showed from the top too: the switch
+// changed only the tab. A move asked for as an offset is no fix either: Claude Code clamps it to the layout on screen
+// at the request, and with Actions still laid out (it fits: its last offset is 0) Board opened at the top. The pane now
+// asks for the key of its saved row, which Claude Code moves to after the tab's own layout. The test kit has no
+// implementation of $.ui.scroll that a test hook can answer (every call is refused), so the test reads each request
+// from the pane's log of the refused move, and finds the asked key's row in the Board tree drawn after the switch.
+test('on the terminal Board keeps its scroll place after a scroll to the top in Actions and a switch back', async ($, on) => {
+  const logs: string[] = []
+  // The pane asks after the tab's update, not within the press: each log line settles the barrier the test awaits.
+  let heard = () => {}
+  const logged = () => new Promise<void>(r => (heard = r))
+  on('ui.log', (_, e) => (logs.push(e.text), heard(), { value: undefined }))
+  await loadFull($, on)
+  const ui = await mountPane($, { ...PANE, scroll: { offset: 12, bodyRows: 5 } })
+  // The body's row keys, one row a Box, as the tree now drawn lays them out.
+  const bodyRows = async () => kids(((await ui.findAll({ type: 'Box' })) as PaneBox[]).find(b => b.key === 'body')!).map(c => String(c.props?.key))
+  const board = await bodyRows()
+  let line = logged()
+  await ui.press({ key: 'tab-actions' })
+  await line
+  // The person's PgUp in Actions, at its top: the window stays at 0.
+  await ui.redraw({ ...PANE, scroll: { offset: 0, bodyRows: 5 } })
+  line = logged()
+  await ui.press({ key: 'tab-board' })
+  await line
+  const back = await bodyRows()
+  await ui.unmount()
+  const key = /key (p\d+)\)/.exec(logs[1] ?? '')?.[1] ?? ''
+  expect(board.length > 17, `the Board tab's rows, enough to scroll to row 12: ${board.length}`).toBe(true)
+  expect(logs.map(l => l.replace(/\): .*/, ')')), 'the moves the pane asked for: Actions at its top, then Board at its saved row').toEqual([
+    'units: the actions tab did not move to its place (its top)',
+    'units: the board tab did not move to its place (row 12, key p12)',
+  ])
+  expect(back.indexOf(key), `the row of ${key} in the Board tree drawn after the switch back`).toBe(12)
+})
+
 // Issue 1461 (O381). Bug it catches: Claude Code keeps a dock 33 columns wide (body 32), but the pane drew at 40
 // columns at least, so every row ran past the dock and wrapped. It draws at the 32 columns it is given.
 test('the pane draws at a dock body narrower than 40 columns, at the width it is given', async ($, on) => {

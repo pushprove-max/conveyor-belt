@@ -292,8 +292,8 @@ A word wider than the pane breaks between whole characters.
   Board shows the parts below, except ON THE BELT. On the belt shows ON THE BELT. The actions tab shows the parts in
   [The actions tab](#the-actions-tab).
   In the terminal, the head, the count band and the tabs stay at the top of the pane. The part under the tabs
-  scrolls: press PgUp or PgDn while the pane has the focus. Each tab keeps its scroll place when you go to another
-  tab and back. A dim line under that part says so: it starts `PgUp PgDn scroll`, and says that the tab keeps its
+  scrolls: press PgUp or PgDn while the pane has the focus. Board and On the belt each keep their scroll place when you
+  go to another tab and back. The actions tab opens at its top. A dim line under that part says so: it starts `PgUp PgDn scroll`, and says that the tab keeps its
   place when you go to the actions tab and back. In the Code tab of Claude Desktop, the whole pane scrolls, with the
   head and the tabs, and that line does not show.
 - **The status line**: the Foreman's state (`Foreman listening`, or `Foreman not listening` with the reason), a loop
