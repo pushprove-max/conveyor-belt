@@ -298,4 +298,24 @@ t_outsidebad() {
     && [[ $o != *'no record'* ]] || fail "outsidebad on a line with four paths outside conveyor/state/ did not name each one: $o"
   o=$(outsidebad 'DONE-OUTSIDE: no tracked file changed; the owner decided to close it')
   [[ $o == *'names no record in conveyor/state/ and no issue'* ]] || fail "outsidebad passed a DONE-OUTSIDE line with no evidence: $o"
+  # #2971: a card's .trailers file named with no folder passed, as only words with a `/` were read as paths.
+  o=$(outsidebad 'DONE-OUTSIDE: shortened c1.trailers and <card>.trailers:1 for #4455, as plugin 1.30.0 asks, e.g. the rollout')
+  [ "$(grep -c 'which is not in conveyor/state/' <<<"$o")" = 2 ] && [[ $o == *'names c1.trailers,'* && $o == *'names card>.trailers:1,'* ]] \
+    || fail "outsidebad on a line naming two .trailers files with no folder did not name each one (or named 1.30.0 or e.g): $o"
+}
+
+# #2971. Bug it catches: the engine sent a DONE-OUTSIDE line whose only file was a card's .trailers file to its review,
+# which cannot read it, so each such card blocked on a NO-GO (three in 30 days). nochange() must block it before any
+# review, naming the file, and must not close the issue.
+t_outsidenoreview() {
+  prewt 'fine' ''
+  rm -f "$W/t.test.sh"; git -C "$W" show HEAD:a.txt > "$W/a.txt" || fail "a.txt is not in the worktree's commit"
+  mkdir -p "$ST" && landed 7 | jq -c '.step = "picked" | .sha = "" | .card = "c7"' >> "$ST/cards.jsonl" || fail "the picked line of c7"
+  jq -cn --arg r $'I shortened the trailer.\n\nDONE-OUTSIDE: shortened c7.trailers for #7' '{type: "result", is_error: false, result: $r}' > "$W.out" && : > "$W.err"
+  echo "$GO" > "$STUB/review.1"
+  fx_in 'cd "$R" && nochange c7 7 "$CONVEYOR_CARDS/c7" "the brief of # Issue #7:"'
+  [ "$RC" = 0 ] || fail "nochange exited $RC: $(cat "$T/$CASE/run.out")"
+  st 'select(.issue == 7 and .step == "blocked") | .reason' | grep -qF "the session made no change and said that it did the issue's work outside the repository, but its line names no evidence that the review can read, so it was not reviewed: The DONE-OUTSIDE line names c7.trailers, which is not in conveyor/state/" \
+    || fail "nochange on 'DONE-OUTSIDE: shortened c7.trailers for #7' did not block naming the file: $(st 'select(.issue == 7) | "\(.step) \(.reason)"')"
+  [ ! -e "$STUB/reviews" ] && [ ! -e "$STUB/closed" ] || fail "nochange on 'DONE-OUTSIDE: shortened c7.trailers for #7' asked a reviewer or closed issue #7"
 }
