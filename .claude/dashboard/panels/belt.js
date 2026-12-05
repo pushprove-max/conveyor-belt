@@ -157,7 +157,10 @@
       b.title = 'Open Live Activity: the raw command or action';
       b.addEventListener('click', () => {
         const x = cardOf(), on = x && x.live && typeof x.live.action === 'string' ? x.live.action : a;
-        INSPECT.activity(ctx, x, actionSaid(on), own ? b : null, (from) => inspect(ctx, cardOf(), from));
+        // The next command draws the row's "now:" again (pieces()), so Esc looks for it then: this button, else the
+        // row's new "now:", else the row's Inspect.
+        const row = b.closest('li'), back = () => (b.isConnected ? b : row && (row.querySelector('.track-now [data-act="live-activity"]') || row.querySelector('[data-act="inspect"]')));
+        INSPECT.activity(ctx, x, actionSaid(on), own ? back : null, (from) => inspect(ctx, cardOf(), from));
       });
       return b;
     };

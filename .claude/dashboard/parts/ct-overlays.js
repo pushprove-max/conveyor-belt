@@ -19,7 +19,8 @@
   // How long a toast stays (the mockup's): one with Undo stays for the time to press it.
   const TOAST_MS = 4200, UNDO_MS = 7000;
   const byId = (id) => document.getElementById(id);
-  // The overlay in the slot: {kind: 'popover', 'modal' or 'drawer', el, opener: where Esc gives the focus back,
+  // The overlay in the slot: {kind: 'popover', 'modal' or 'drawer', el, opener: where Esc gives the focus back (a
+  // control, or a function that gives it then),
   // button: the control whose aria-expanded says it is open}, or null.
   let slot = null, env = null;
   const focusables = (el) => Array.from(el.querySelectorAll(FOCUSABLE)).filter((x) => !x.closest('[hidden]'));
@@ -41,6 +42,7 @@
       byId('overlay-bg').hidden = true;
       BEHIND.forEach((id) => { const el = byId(id); if (el) el.removeAttribute('inert'); });
     }
+    if (back && typeof s.opener === 'function') s.opener = s.opener();
     if (back && s.opener && s.opener.isConnected && typeof s.opener.focus === 'function') s.opener.focus();
   }
   function show(kind, el, opener, button) {
@@ -80,10 +82,11 @@
   function back(el) { if (slot && slot.el === el) close(true); }
   // A modal (kind 'modal', in the middle) or a drawer ('drawer', at the right) el, in #overlay-bg: the focus goes to
   // first (else its first control). Esc gives the focus back to from (the control pressed to open it), else to what had
-  // the focus, but for a control in the popover it closes (a Menu item, hidden): then to that popover's opener.
+  // the focus, but for a control in the popover it closes (a Menu item, hidden): then to that popover's opener. from
+  // can be a function that gives that control when Esc is pressed: for a control a live update can draw again.
   function dialog(el, kind = 'modal', first = null, from = null) {
     const was = current(), had = document.activeElement;
-    const opener = from instanceof window.Element ? from : (was && (!had || had === document.body || was.el.contains(had)) ? was.opener : had);
+    const opener = from instanceof window.Element || typeof from === 'function' ? from : (was && (!had || had === document.body || was.el.contains(had)) ? was.opener : had);
     close(false);
     show(kind, el, opener, null);
     const f = first || focusables(el)[0];
