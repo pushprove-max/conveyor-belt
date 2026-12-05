@@ -501,7 +501,7 @@ docschecked() { # <card> <issue> <worktree> <the sessions' prompt> <issue json> 
   h=$(docdrift "$3" <(lastreply "$3.out" whole)) || { block "$1" "$2" "$3" "the engine could not read the docs lines the change names"; return 1; }
   [ -n "$h" ] || return 0
   began "$1" "$2" fix
-  t=$(session "$3" "$4"$'\n\n'"$DOCSFIX"$'\n'"$h" fix) || { block "$1" "$2" "$3" "fix: $t"; return 1; }
+  t=$DOCSFIX$'\n'$h; t=$(WARMRESUME=1 session "$3" "$4"$'\n\n'"$t" fix builder "$t" "$4") || { block "$1" "$2" "$3" "fix: $t"; return 1; }
   dwagain "$1" "$2" "$3" "$5" "$6" "$7" "$t" "docs lines name a changed name: ${h//$'\n'/; }" || return 1
   ownerwait "$1" "$2" "$3" fix
 }

@@ -628,7 +628,7 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
     "$(jq -c --arg m "$model" '{grown: .} + (if $m != "" then {model: $m} else {} end)' <<<"$g")"
   jq -e '.filed' <<<"$g" >/dev/null || { [ -n "$part" ] || growbeside "$1" "$2" "$3"; return; }
   began "$1" "$2" fix
-  t=$(session "$3" "$5"$'\n\n'"$GROWFIX"$'\n'"$(jq -r '[.cards // (.filed | map("#\(.)")), .slices] | transpose[] | "- \(.[0]) \(.[1].title): \(.[1].files | join(", "))"' <<<"$g")" fix) \
+  t=$GROWFIX$'\n'$(jq -r '[.cards // (.filed | map("#\(.)")), .slices] | transpose[] | "- \(.[0]) \(.[1].title): \(.[1].files | join(", "))"' <<<"$g"); t=$(WARMRESUME=1 session "$3" "$5"$'\n\n'"$t" fix builder "$t" "$5") \
     || { block "$1" "$2" "$3" "fix: $t"; return 1; }
   checkedgate "$1" "$2" "$3" "$4" "$5" fix "$(jq -c --arg r "split for its size: $k files, $(jq -r .after <<<"$g") after; its slices are $sn" '. + {reason: $r}' <<<"$t")" || return 1
   [ -n "$part" ] || growbeside "$1" "$2" "$3" || return 1; return 2 # Bug: growprior() left a stopped filing's slice open beside the core

@@ -53,6 +53,8 @@ t_mutbuildcap() {
   [ "$(grep -c '^# The mutation check of your changed test files failed' "$STUB/briefs")" = 2 ] \
     && [ "$(grep -c 'w.test.sh scored 66% (2 of 3 mutants caught); the mutants it did not catch: src.sh:3: ' "$STUB/briefs")" = 2 ] \
     || fail "each resume was not told the surviving mutant: $(cat "$STUB/briefs")"
+  # Bug it catches: a warm resume told the build's brief again, not only its delta (MUTFIX and the reason).
+  [ "$(grep -cx 'the brief' "$STUB/briefs")" = 1 ] || fail "a warm resume of the build was told the brief again: $(cat "$STUB/briefs")"
   [ "$(grep -c . "$STUB/mut-runs")" = 12 ] || fail "3 checks of w.test.sh (its run with no mutant and its 3 mutants each) did not run: $(cat "$STUB/mut-runs")"
   [ "$(st 'select(.step == "build") | [.result, .mutationResumes, (.mutation | map([.file, .score, (.survived | length)]))] | @json')" = '["ok",2,[["w.test.sh",66,1]]]' ] \
     || fail "the build line: $(st 'select(.step == "build")')"

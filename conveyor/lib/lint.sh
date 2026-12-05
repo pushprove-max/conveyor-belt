@@ -655,7 +655,7 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
     rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing
   else locked giveway "$c" "$wt" fix; fi
   began "$c" "$n" fix
-  redbrief "$c" "$n" "$6"; t=$(session "$wt" "$5"$'\n\n'"${LINTFIX//'<n>'/$k}"$'\n'"$t" fix) || { rm -f "$o"; block "$c" "$n" "$wt" "fix: $t"; return 1; }
+  redbrief "$c" "$n" "$6"; t=${LINTFIX//'<n>'/$k}$'\n'$t; t=$(WARMRESUME=1 session "$wt" "$5"$'\n\n'"$t" fix builder "$t" "$5") || { rm -f "$o"; block "$c" "$n" "$wt" "fix: $t"; return 1; }
   # lfix is the lint fix's own change, kept before donewhen.sh checked() can run a Done-when or project-check fix session: a
   # change one of those makes is another session's, and gets a new fix at the next landing gate.
   [ -z "$land" ] || { git -C "$wt" add -A 2>/dev/null; lfix=$(cardpatch "$wt") || lfix=''; }

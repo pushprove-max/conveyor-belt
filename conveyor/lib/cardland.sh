@@ -50,7 +50,7 @@ cardready() {
   if [ -n "$owe$tdrop" ] && [ -z "$tsess" ]; then
     tsess=1; old=$(cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" fix || return 0; cmsg=$(trailers "$wt") || { block "$c" "$n" "$wt" "the engine could not read the commit trailers of the card, so nothing landed"; return; }
     began "$c" "$n" fix
-    redbrief "$c" "$n" "$br"; t=$(session "$wt" "$sprompt$(trailerask "$wt" "$owe" "$tdrop")" fix) \
+    redbrief "$c" "$n" "$br"; t=$(trailerask "$wt" "$owe" "$tdrop"); t=$(WARMRESUME=1 session "$wt" "$sprompt$t" fix builder "${t#"${t%%[!$'\n']*}"}" "$sprompt") \
       || { block "$c" "$n" "$wt" "fix: $t"; return; }
     checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "$(trailerwhy "$owe" "$tdrop")" '. + {reason: $r}' <<<"$t")" || return
     tdrop=$(trailersdropped "$wt") && cardgit "$wt" add -A && [ "$(cardgit "$wt" write-tree)" = "$old" ] && [ "$(trailers "$wt")" = "$cmsg" ] || { ! cardhung "$c" "$n" "$wt" fix || return 0; go=next; return; }
@@ -236,7 +236,7 @@ cardtest() {
     record "$c" "$n" test fail "$(jq -cn --arg k "$t" --arg o "$out" '{reason: "the project'"'"'s checks failed (test.checkCommand: \($k)); no test file ran",
       checks: true, failures: {of: 0, files: [{file: $k, cases: []}], timeout: null}, tail: ($o | .[-4000:])}')"
     rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
-    redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); t=$(session "$wt" "$sprompt${t:+$'\n\n'$t}"$'\n\n'"$CHECKFIX"$'\n'"$out" fix) || { block "$c" "$n" "$wt" "fix: $t"; return; }
+    redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); t=${t:+$t$'\n\n'}$CHECKFIX$'\n'$out; t=$(WARMRESUME=1 session "$wt" "$sprompt"$'\n\n'"$t" fix builder "$t" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return; }
     checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c '. + {reason: "the project'"'"'s checks failed (test.checkCommand)"}' <<<"$t")" || return
     go=next; return
   fi

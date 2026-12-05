@@ -782,7 +782,15 @@ A continued fix for review findings gets only its own part of the prompt: the se
 earlier attempts at the issue, the fix instructions and the findings, not the card's brief again. It gets the whole brief, as a new session does, when the last
 session compacted its context at any time, when the card's brief changed since that session got it (new rules, or a new
 issue text for a main-red card), or when Conveyor cannot tell (OpenCode and `agy`). A continued fix for failed tests gets the same
-brief as a new session. Its line in the card's steps shows `resumedFix: true`. In all other
+brief as a new session. Its line in the card's steps shows `resumedFix: true`.
+A fix session for a mechanical check continues the card's last session in the same way, on the builder's seat. These
+are the fixes for docs lines, the project's checks, lint, the persisted-contract check, a change with no linked test,
+a change split for its size, and missing commit trailers. Some of these checks run before the review, some in the
+Test step, and the trailer check runs before the card lands. When the card's brief is still in that session, the fix
+gets only its own part of the prompt. A session that the mutation check continues also gets only the mutants and its
+fix instructions. A Claude fix continues the last session only when the fix has the same
+tools, Serena and route as that session had. A continued Claude fix that gets only its own part of the prompt does
+not get the Serena line again. In all other
 cases, the fix starts a new session. When the CLI cannot find the last session, the fix runs one more time as a new
 session, with the whole brief, and its line shows `resumeLost: true`. A continued fix that stops making progress runs again as a new
 session, and its line still shows `resumedFix: true`. When the model API refuses a later try of the fix, the line
