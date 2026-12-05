@@ -155,6 +155,24 @@ test('belt3d: the details show 3 issues a card waits on and an "N more" button t
   assert.equal(b3(w).querySelector('.b3-detail .fact-more'), null, 'the button is gone');
 });
 
+// Bug it catches: the details are drawn in place (ctx.patch), which kept the "13 more" button on the page but gave it
+// the click of the copy drawn last, so a click after a redraw put the others in that copy's list, not on the page.
+test('belt3d: the "N more" button in the details still opens the list after the details are drawn again', async () => {
+  const data = full(), all = Array.from({ length: 16 }, (_, i) => 100 + i);
+  data.panels.belt3d.data.queue.held = [{ repo: 'sample', issue: 81, title: 'Waits on many', url: `${P}/81`, waitsFor: all }];
+  const w = await open3d(data);
+  w.scene3d.o.pick('sample#81');
+  const two = clone(data);
+  two.panels.belt3d.data.queue.held[0].title = 'Waits on many, renamed';
+  next(w, two);
+  frames(w);
+  const box = b3(w).querySelector('.b3-detail');
+  assert.match(box.textContent, /Waits on many, renamed/, 'the details were drawn again');
+  box.querySelector('.b3-deps button.fact-more').click();
+  assert.deepEqual(Array.from(box.querySelectorAll('.b3-dep a.fact-issue'), (a) => a.textContent), all.map((n) => `#${n}`), 'all 16 on the page');
+  assert.equal(box.querySelector('.fact-more'), null, 'the button is gone');
+});
+
 // Bug it catches (Board facts as parts): a card on the belt that waits for another to land first had the chip
 // "Running: Waits on #55 to land" above the #55 link, and the chip of a held dependency repeated its own issues as
 // text ("Held · waits on #20"). Each chip says the state alone; the issues are links. Its word and its colour come from
@@ -174,6 +192,28 @@ test('belt3d: a card waiting for another to land says Waiting in the waiting col
   w.scene3d.o.pick('sample#56');
   assert.deepEqual(Array.from(box.querySelector('.b3-dep').children, (e) => [e.textContent, e.className]),
     [['#63', 'fact-id fact-issue'], ['Rebuild the dashboard', ''], ['Waiting', 'chip chip-warn']], 'as a dependency: Waiting, in the warning tone');
+});
+
+// Bug it catches: the details of a card waiting for #55 to land were drawn anew each time its timer moved on (the
+// redraw took out every node after the ×), so the #55 link or the card's own issue link a keyboard user had tabbed to
+// was taken out and the focus was lost. The details are now drawn in place: the same links stay, and keep the focus.
+test('belt3d: a focused dependency link or issue link in the details keeps the focus as the card\'s time moves on', async () => {
+  const data = full();
+  Object.assign(data.panels.belt3d.data.belt[0], { step: 'waiting', waitsOn: { card: 'c1-55', issue: 55, state: 'queued' } });
+  const w = await open3d(data);
+  w.scene3d.o.pick('sample:c3-63');
+  const box = b3(w).querySelector('.b3-detail'), close = box.querySelector('.b3-close');
+  for (const sel of ['.b3-dep a.fact-issue', 'h2 a']) {
+    const link = box.querySelector(sel), was = box.textContent;
+    link.focus();
+    assert.equal(w.document.activeElement, link, `${sel}: focused`);
+    tick(w, 60000);
+    frames(w);
+    assert.notEqual(box.textContent, was, `${sel}: the details were drawn again with the new time`);
+    assert.ok(link.isConnected && box.querySelector(sel) === link, `${sel}: the same link is still in the details`);
+    assert.equal(w.document.activeElement, link, `${sel}: the link keeps the focus after a minute`);
+  }
+  assert.equal(box.querySelector('.b3-close'), close, 'the × is the node it was');
 });
 
 // Bug it catches: a long queue spilling crates past its bay, or a bay that shows three and hides that there are more.

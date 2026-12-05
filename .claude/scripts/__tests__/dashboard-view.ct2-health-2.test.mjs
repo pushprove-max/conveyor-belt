@@ -118,3 +118,22 @@ test('Health: Work now links the issue of a Board of one project whose Health re
   next(w, two);
   assert.equal(href(), null, 'records "project" and "other", group project "sample": no record is its own');
 });
+
+// Bug it catches: with Show at one project (?project=sample) on a host of two, the filter left Health one record
+// (sample's), while GET work answers for the whole host: another project's busy card #5 took that one record and
+// linked to sample's repository. The records are read before the filter, so belt's #5 links to belt's.
+test('Health: Work now links another project\'s issue to its own repository with Show at one project', async () => {
+  const w = v2({ query: '?tab=overview&view=health&project=sample' }), data = full();
+  const groups = [{ card: 'c20261117T000001-belt-5', issue: 5, project: 'belt', step: 'test', closed: false, cpu: 90, stop: null, processes: [] }];
+  data.panels.machine.data.repos = ['sample', 'belt'];
+  data.panels.health.data.records[0].repoUrl = 'https://github.com/example/sample-project';
+  data.panels.health.data.records.push({ ...data.panels.health.data.records[0], repo: 'belt', repoUrl: 'https://github.com/example/belt' });
+  deliver(w, data);
+  w.workReply = { ok: true, status: 200, json: () => Promise.resolve({ host: 'devbox', groups, other: [] }) };
+  const work = () => panel(w, 'health').querySelector('details.work-now');
+  work().open = true;
+  work().dispatchEvent(new w.Event('toggle'));
+  for (let i = 0; i < 4; i += 1) await settle();
+  const a = work().querySelector('.work-head > .fact-id');
+  assert.equal(a && a.href, 'https://github.com/example/belt/issues/5', 'belt\'s #5 at Show sample');
+});

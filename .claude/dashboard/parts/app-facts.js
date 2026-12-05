@@ -87,22 +87,25 @@
   function nameList(drawn, sep, at) {
     const nodes = drawn.map((x) => (x instanceof window.Node ? x : document.createTextNode(String(x))));
     const el = h('span', 'fact-names'), key = JSON.stringify([typeof at === 'string' ? at : '', ...nodes.map((x) => x.textContent)]);
-    const add = (xs, from) => xs.forEach((x, i) => { if (sep && from + i) el.append(sep); el.append(x); });
+    const add = (to, xs, from) => xs.forEach((x, i) => { if (sep && from + i) to.append(sep); to.append(x); });
     const open = nodes.length > NAMES_SHOWN && opened.has(key);
-    add(open ? nodes : nodes.slice(0, NAMES_SHOWN), 0);
+    add(el, open ? nodes : nodes.slice(0, NAMES_SHOWN), 0);
     if (open) el.tabIndex = -1;
     if (open || nodes.length <= NAMES_SHOWN) return el;
     const rest = nodes.slice(NAMES_SHOWN), more = h('button', 'btn fact-more', `${rest.length} more`);
     more.type = 'button';
-    more.addEventListener('click', () => {
+    // The list is the one of the button clicked (e.currentTarget): a panel drawn in place (ctx.patch) keeps the button on
+    // the page and gives it this copy's click, so el and more here can be the copy, not on the page.
+    more.addEventListener('click', (e) => {
+      const btn = e.currentTarget instanceof window.Element ? e.currentTarget : more, list = btn.parentElement || el;
       opened.add(key);
-      app.edited(el, () => {
-        more.remove();
-        add(rest, NAMES_SHOWN);
-        el.tabIndex = -1;
+      app.edited(list, () => {
+        btn.remove();
+        add(list, rest, NAMES_SHOWN);
+        list.tabIndex = -1;
       });
       const to = rest.map((x) => (x.nodeType !== 1 ? null : x.matches(FOCUSABLE) ? x : x.querySelector(FOCUSABLE))).find(Boolean);
-      (to || el).focus();
+      (to || list).focus();
     });
     el.append(more);
     return el;

@@ -681,7 +681,7 @@ function pluginPane(bugs, ctx) {
 // the live feed; what was read, and whether it is open, are kept here through the panel's redraws (d: the panel's data).
 const healthWork = { open: false, busy: false, data: null, error: null };
 function healthWorkView(ctx, d) {
-  const h = ctx.h, w = healthWork, records = (d && Array.isArray(d.records) ? d.records : []).filter((r) => r && typeof r === 'object');
+  const all = (ctx.unfiltered && ctx.unfiltered()) || d, h = ctx.h, w = healthWork, records = (all && Array.isArray(all.records) ? all.records : []).filter((r) => r && typeof r === 'object'); // the whole host's records (ctx.unfiltered), as GET work's: with Show at one project, d holds its record alone, which the one-record rule below gave another project's busy card
   const recordOf = (project) => records.find((r) => r.repo === project) || (records.length === 1 ? records[0] : null); // a busy card's project's Health record: the one of its name, else a Board of one project's one record (a host file with no records names it "project", the engine by its checkout's folder)
   const read = () => {
     if (w.busy) return;

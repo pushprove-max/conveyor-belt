@@ -519,10 +519,10 @@
       meta.append(ctx.text.measure('Cost so far', ctx.money(c.usd, c.estimate)), ...(c.kind === 'run' && num(c.turns) ? [ctx.text.count(c.turns, 'turns in this step')] : []));
       parts.push(meta);
     }
-    // The × stays: the text is redrawn as the card's time runs, and a × drawn anew between its press and its release
-    // lost the click (the browser gives it to the element pressed, then gone), so the details did not close.
-    while (view.close.nextSibling) view.close.nextSibling.remove();
-    box.append(...parts);
+    // Drawn in place (ctx.patch): the text is redrawn as the card's time runs, and a node drawn anew lost what it held.
+    // The × (already in the box) stays: one drawn anew between its press and its release lost the click (the browser
+    // gives it to the element pressed, then gone), so the details did not close. A link kept keeps the keyboard focus.
+    ctx.patch(box, [view.close, ...parts]);
   }
 
   // ---- what the scene draws, as plain data and the elements it places ----

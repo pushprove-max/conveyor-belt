@@ -980,7 +980,8 @@ When the data does not come, they say why.
   Each card's busy processes come first, grouped by card and step, the heaviest CPU first. The head of each group
   shows the card's issue (or the card id when it has no issue), its project, its step as a chip, for example **test
   step**, and the measure **CPU**, for example "90% of a core". The issue is a link to it on GitHub when Health
-  knows the project's GitHub address, also on a Board of one project. Then come the busy
+  knows the GitHub address of that card's project, also on a Board of one project. With **Show** at one project,
+  the issue of another project's card links to its own project, not to the project you show. Then come the busy
   processes that no card owns, such as another program or a stray test process. A closed card that still runs
   processes shows a yellow **closed: left over** chip, with the command that stops them. **Read again** reads the machine again.
   It is the same list as `conveyor.sh work`.
