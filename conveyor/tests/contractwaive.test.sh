@@ -123,3 +123,24 @@ t_contractwaivepush() {
   grep -qx 'land 6: 1' "$T/$CASE/run.out" && grep -qF 'BLOCKED: persisted-contract writer src/repositories/widget-repository.ts' "$T/$CASE/run.out" \
     || fail "#6 ($CWSHAPE, no waiver) landed on the writer #7's waiver covers: $(cat "$T/$CASE/run.out")"
 }
+
+# Self-heals list, of #2887's waiver. Bug it catches: landone() ran no check for a waived card, though the waiver covers
+# only the card's own commit. #8 (shared/gizmo.ts) lands unpushed with a leftover finding and no filed follow-up, so the
+# push starts before it; #7's waived change (gizmo-note.ts naming Gizmo) makes #8's file a writer with a reader, and the
+# push refuses #8's writer. Through land(): #7 does not land, the check's message names #8's writer, and main stays at #8.
+t_contractwaiverange() {
+  contractmain '[]'
+  CARDS=$T/$CASE/cards; mkdir -p "$CARDS"
+  for n in 7 8; do landed "$n" | jq -c --arg c "c$n-$n" '.card = $c | .step = "picked"' >> "$ST/cards.jsonl"; done
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 9
+    wt() { git worktree add -q --detach "$CARDS/$1" main && (cd "$CARDS/$1" && eval "$2") && git -C "$CARDS/$1" add -A || exit 9; }
+    wt c8-8 "mkdir -p shared && echo \"export interface Gizmo { id: string }\" > shared/gizmo.ts"
+    land c8-8 8 "$CARDS/c8-8" "title 8 (#8)" "{\"leftover\":true,\"followups\":[]}"; echo "land 8: $?"; git rev-parse main > "$T/$CASE/at8"
+    wt c7-7 "echo \"// Gizmo\" > src/repositories/gizmo-note.ts"
+    land c7-7 7 "$CARDS/c7-7" "title 7 (#7)" "{\"contractWaived\":\"a note only\"}"; echo "land 7: $?"'
+  grep -qx 'land 8: 0' "$T/$CASE/run.out" || fail "#8 (shared/gizmo.ts) did not land alone, so this case proves nothing: $(cat "$T/$CASE/run.out")"
+  grep -qx 'land 7: 1' "$T/$CASE/run.out" && [ "$(git -C "$R" rev-parse main)" = "$(cat "$T/$CASE/at8")" ] \
+    && grep -qF 'BLOCKED: persisted-contract writer shared/gizmo.ts' "$T/$CASE/run.out" \
+    || fail "#7's waived change (gizmo-note.ts naming Gizmo) landed on the unpushed, unwaived #8 (shared/gizmo.ts), whose push is then refused: $(cat "$T/$CASE/run.out")"
+}

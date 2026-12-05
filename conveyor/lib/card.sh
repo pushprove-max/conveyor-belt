@@ -661,9 +661,9 @@ resumeplan() {
         if { [[ $was == "rebase onto main conflicts: "* ]] || [ -n "$rland" ] || { yeskept "$prev" && yk=1; }; } &&{ [ "$rev" = "$fromk/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } \
           && [ -s "$wt.review" ] && fin=$(verdict "$wt.review") && [ "$fin" != none ]; then
           note="the kept patch of card $from finished its review loop and no longer applies to main: one session brings it onto main, then one review of that port alone"
-          # finend: why that loop ended, for the filed line: from the blocked card's last NO-GO review that ended a loop,
+          # finend: why that loop ended, for the filed line: from the blocked card's last NO-GO review that ended a loop, its loopend line (cardfix(): the warm session went cold; bug: not read, so such a port filed no stop),
           # or its filed line, which says it for a port that blocked again (its review a GO, the loop an earlier card's).
-          finend=$(stdb ask issue retried "$n" 2>/dev/null | jq -cs --arg f "$from" 'map(select(.card == $f and .stop != null and (.step == "filed" or (.step == "review" and .result == "NO-GO")))) | last // {} | with_entries(select(.key == "stop" or .key == "pass" or .key == "rounds"))' 2>/dev/null) || finend='{}'
+          finend=$(stdb ask issue retried "$n" 2>/dev/null | jq -cs --arg f "$from" 'map(select(.card == $f and .stop != null and (.step == "filed" or .step == "loopend" or (.step == "review" and .result == "NO-GO")))) | last // {} | with_entries(select(.key == "stop" or .key == "pass" or .key == "rounds"))' 2>/dev/null) || finend='{}'
           [ -n "$finend" ] || finend='{}'
         else fin=''; fi
       else

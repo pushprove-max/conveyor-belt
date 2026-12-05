@@ -368,18 +368,17 @@ dwdetail() { # <card>
             | if startswith("OUTSIDE: ") then (first($o[] | select(.w == $x)) // first($o[] | select(.w | startswith($x))) // null) as $m | if $m then $x[:($m.o | length)] else $x end else $x end
             | select(test("\\bD\($n)\\b"))] | if . == [] then null else join("\n") end end)}]}'
 }
+# The record lines <card> can have (exdetail(), revdetail()): the archive's (archsince(), lib/records.sh: a finished card's lines move there), then the retried
+# and live ones. A card's lines go to the month of its last line, so an id that starts with its date (c<YYYYMMDD>T) reads no older month.
+cardlines() { local m=0000-00; [[ $1 =~ ^c([0-9]{4})([0-9]{2})[0-9]{2}T ]] && m=${BASH_REMATCH[1]}-${BASH_REMATCH[2]}; archsince retried "$m"; archsince cards "$m"; olds; recs; } # <card>
 # A card's excerpts, which the snapshot leaves out: the lines each of its reviews' findings cites, as its review lines
 # keep them (excerpts(), lib/excerpts.sh), oldest review first, each with the time of the review line that kept it (the
 # time the Board's review step has, at), so a review shows its own lines and not a later one's at the same place:
 # {card, excerpts: [{review, at, side, from, lines}], steps}. The Board reads it when a finding's place is opened (history excerpts).
 # steps: the card's step list, each start line oldest first as {of, time, reloadSec}: the seconds its code reload
-# took (began(), lib/card.sh), null on a line written before start lines carried it.
-# The lines are the archive's (archsince(), lib/records.sh: a finished card's lines move there), then the live ones. A
-# card's lines go to the month of its last line, so an id that starts with its date (c<YYYYMMDD>T) reads no older month.
+# took (began(), lib/card.sh), null on a line written before start lines carried it. The lines are cardlines()'.
 exdetail() { # <card>
-  local m=0000-00
-  [[ $1 =~ ^c([0-9]{4})([0-9]{2})[0-9]{2}T ]] && m=${BASH_REMATCH[1]}-${BASH_REMATCH[2]}
-  { archsince retried "$m"; archsince cards "$m"; olds; recs; } 2>/dev/null | jq -cRn --arg c "$1" '[inputs | fromjson? | objects | select(.card == $c)] as $l
+  cardlines "$1" 2>/dev/null | jq -cRn --arg c "$1" '[inputs | fromjson? | objects | select(.card == $c)] as $l
     | {card: $c, excerpts: [$l[] | select(.step == "review") | .time as $t | .excerpts | arrays[] | objects | {review: $t} + .],
       steps: [$l[] | select(.step == "start") | {of, time, reloadSec}]}'
 }
@@ -391,11 +390,11 @@ exdetail() { # <card>
 # reason}; with no judge record on either, the review's [P<n>] lines (its tail, else its reason) with sort, effect and reason
 # null. answers are the line's answers on the findings fix rounds were told (answers()), each {id, answer, first:
 # {round, line}}; loopEnd: why the fix loop ended on it (loopend, jq/rows.jq: its own, else a loopend line's before the next review, cardfix()), else null.
-# The page server gives it at GET /reviews (dashboard.sh --reviews, which runs history reviews).
+# The page server gives it at GET /reviews (dashboard.sh --reviews, which runs history reviews). The lines are cardlines()' (bug: the archive's were not read, so an archived card gave no review).
 revdetail() { # <card>
   # judged($rv; $i): the judge record of review $i, or of the review it reuses (reused: that one's time, reusable(),
   # lib/review.sh; a reuse of a reuse is followed back), as a reused review runs no judge and its line has none.
-  { olds; recs; } 2>/dev/null | jq -cRn --arg c "$1" "$(sed -n '/^def loopend:/p' "$CODE/jq/rows.jq")"'
+  cardlines "$1" 2>/dev/null | jq -cRn --arg c "$1" "$(sed -n '/^def loopend:/p' "$CODE/jq/rows.jq")"'
     def judged($rv; $i): $rv[$i] as $x | if ($x.judge | type) == "object" then $x.judge
       elif ($x.reused | type) == "string" then ([range($i) | select($rv[.].time == $x.reused)] | last) as $k
         | if $k == null then null else judged($rv; $k) end

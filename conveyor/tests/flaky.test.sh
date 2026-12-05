@@ -550,3 +550,15 @@ t_flakyownstale() {
   [ "$(sort "$FXWT.rerun" | tr '\t\n' ':|')" = 'fail:b.test:broken|ok:b.test:fine|' ] \
     || fail "flakyoff on c7, whose change edits b.test and adds d.test, left an earlier round's line keeping a case of them off: $(cat "$FXWT.rerun" 2>&1)"
 }
+# Self-heals list, of #2906's D2. Bug it catches: flakyoff() took off an earlier round's lines only for a case the record
+# still names, so a case whose entry has since aged out (and a whole file kept off with it) kept its `ok` and `off`
+# lines, kept as testagain() keeps them, and stayed skipped in a file the card's change now edits. The record is empty
+# here; b.test's case that passed (`ok`, no `off`) and its failed case stay.
+t_flakyownexpired() {
+  setup '[]'; flakymain; fx_wt 'echo edited >> b.test; echo d > d.test' d.txt base
+  echo '{"entries": [], "filed": []}' > "$ST/flaky.json"
+  printf 'fail\tb.test\tbroken\nok\tb.test\tflaky\noff\tb.test\tflaky\nok\tb.test\tfine\npass\td.test\noff\td.test\n' > "$FXWT.rerun"
+  offrun "$ST/flaky.json" "$FXWT" || fail "flakyoff failed"
+  [ "$(sort "$FXWT.rerun" | tr '\t\n' ':|')" = 'fail:b.test:broken|ok:b.test:fine|' ] \
+    || fail "flakyoff on c7, whose change edits b.test and adds d.test, left the lines of an aged-out entry keeping a case of them off: $(cat "$FXWT.rerun" 2>&1)"
+}

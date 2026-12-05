@@ -65,11 +65,19 @@ zerobounce() {
 # The cases each test file of a run ran, as a reporting runner that writes no case records counts them in the run's
 # output (<worktree>.test, a file's part from its `== <file>` line to its `-- ` end line): node:test's `# pass <n>` and
 # `# fail <n>` (TAP) or `ℹ pass <n>` and `ℹ fail <n>` (spec), the last of each; a skipped or todo case is in neither.
-# Prints `<file><TAB><passed + failed>` for each file with such a line; any other line counts nothing (nocases()).
+# Node's own line for a file that registers no case (`ok <n> - <file>`, `✔ <file> (<time>)`, the file as node was
+# given it: the check of lib/filerun.sh reads it so too) is no case, and comes off its pass count. Python unittest's
+# `Ran <n> test(s) in` line, less the `skipped=<k>` of its `OK` or `FAILED` line. Bugs: node's line counted as one
+# case run, and a Python file whose every case was skipped counted nothing, so neither was named.
+# Prints `<file><TAB><cases run>` for each file with such a line; any other line counts nothing (nocases()).
 nocounts() { # <worktree>
-  awk '/^== / { f = substr($0, 4); next } /^-- / { f = ""; next }
-    f != "" && NF == 3 && ($1 == "#" || $1 == "ℹ") && ($2 == "pass" || $2 == "fail") && $3 ~ /^[0-9]+$/ { n[f, $2] = $3; k[f] = 1 }
-    END { for (f in k) print f "\t" (n[f, "pass"] + n[f, "fail"]) }' "$1.test" 2>/dev/null
+  awk '/^== / { f = substr($0, 4); next } /^-- / { f = ""; next } f == "" { next }
+    NF == 3 && ($1 == "#" || $1 == "ℹ") && ($2 == "pass" || $2 == "fail") && $3 ~ /^[0-9]+$/ { n[f, $2] = $3; k[f] = 1; next }
+    /^Ran [0-9]+ tests? in / { r[f] = $2; k[f] = 1; next }
+    /^(OK|FAILED)( \(.*\))?$/ { s[f] = match($0, /skipped=[0-9]+/) ? substr($0, RSTART + 8, RLENGTH - 8) : 0; next }
+    /^ok [0-9]+ - / || /^✔ / { t = $0; sub(/^ok [0-9]+ - /, "", t); sub(/^✔ /, "", t); sub(/ \([0-9.]+m?s\)$/, "", t)
+      if (t == f || substr(t, length(t) - length(f)) == "/" f || substr(f, length(f) - length(t)) == "/" t) z[f]++ }
+    END { for (f in k) { c = n[f, "pass"] + n[f, "fail"] - z[f] + r[f] - s[f]; print f "\t" (c < 0 ? 0 : c) } }' "$1.test" 2>/dev/null
 }
 # Whether the card of <worktree>, whose run just passed, still owes its one trip back for a test (zerobounce()): its run
 # linked no test (TEST_NONE), it has not gone back yet and its change changes code (zerocode()). Else it notes the

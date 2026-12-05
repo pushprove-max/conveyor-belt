@@ -1242,7 +1242,9 @@ fix session as usual.
 A card's run that passes fails when a test file that the change adds or changes ran no case, or skipped each case.
 Conveyor reads this from the file's case records, where a skipped case is a record whose result is not `ok` or `fail`.
 For a runner that writes no case records, it reads the counts that node:test prints for the file (`# pass <n>` and
-`# fail <n>`, or `ℹ pass <n>` and `ℹ fail <n>`). This run has a result, so it does not run again as a run with no
+`# fail <n>`, or `ℹ pass <n>` and `ℹ fail <n>`), less node's own line for a file that registers no case (`ok <n> -
+<file>` or `✔ <file>`), or that Python's unittest prints (`Ran <n> tests`, less the `skipped=<k>` of its `OK` or
+`FAILED` line). This run has a result, so it does not run again as a run with no
 result, even when main moved during the run, or the card was tested in a batch. Nothing of it goes to main. The step's
 `test` line fails with a reason that starts `zero cases:` and names each such file, and the failure goes to a
 test-fix round.
@@ -2124,7 +2126,9 @@ cannot run, blocks the card with a reason that starts `contract:`. A refusal tha
 newest kept decision that names `WAIVE-CONTRACT:` has it as its first line with a reason, and the card is the one card
 of the issue picked at or after that decision's time; for a card with no GitHub issue, of that card and the cards it
 was given back from) goes on to land with no fix session: the reason is in `cwaived`
-and as `contractWaived` on the card's `<worktree>.ready`. `landone()` runs no check for such a card. Its landed line
+and as `contractWaived` on the card's `<worktree>.ready`. `landone()` still runs the check on its commit, and gives that
+commit, and each waived commit of the batch before it, to `--contract-range` after `<tip>` as waived: the check then
+refuses only a writer that another commit of the range changes, as the push's check does. Its landed line
 keeps `contractWaived`, and its `reason` starts `the owner waived the persisted-contract check: `. The hook's
 `--contract-range` (`conveyor_waived`, by `waivedlanded` in `jq/reviewed.jq`) does not refuse a writer when each
 commit of the range that changes it has such a landed line. When the newest such decision has another form, the card is blocked. With batches on, a card that waits to land runs the same check
@@ -3396,7 +3400,8 @@ findings, its answers on the findings that fix rounds had to fix, and why the fi
 `bookSec`: the seconds of the review step outside the reviewer and judge calls, or null on an older review line. Each finding has
 the judge's sort (`accepted`, `declined`, `outside` or `selfheals`), effect and reason. A review that reuses an
 earlier review of the card gets the findings of that earlier review's judge. When no judge read the review, the
-findings are the review's `[P<n>]` lines, with no sort. The page server gives the same to a logged-in
+findings are the review's `[P<n>]` lines, with no sort. It reads a card that the archive run moved to the archive too.
+The page server gives the same to a logged-in
 page at `GET /reviews`.
 `conveyor.sh history excerpts <card>` prints the lines that the findings of the card's reviews cite (`excerpts`), and
 the card's steps (`steps`): the start of each step, its time and its `reloadSec`. `reloadSec` is the seconds that the

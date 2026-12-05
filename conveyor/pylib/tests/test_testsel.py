@@ -355,6 +355,14 @@ class Rerun(unittest.TestCase):
         self.assertEqual(rr.write(new), "change\tid2\nbase\th1\ntree\tt2\ntested\tt1\npass\tt/a.test.sh\n"
                          "ok\tt/c.test.sh\tone\nfail\tt/c.test.sh\tthree\nchanged\tt/c.test.sh\nchanged\tsrc/x.sh\n")
 
+    def test_a_fix_to_one_case_keeps_no_ok_line_of_a_case_flakyoff_kept_off(self):
+        # Bug caught (self-heals list, #2906 D2): flakyoff()'s `ok` line of case four outlived its `off` line here, so
+        # once four's flaky entry aged out, nodecases() still skipped it in the file the fix edits.
+        text = OLD.replace("off\tt/c.test.sh\tfour\n", "ok\tt/c.test.sh\tfour\noff\tt/c.test.sh\tfour\n")
+        rows = since(facts(), text=text)[1].rows
+        self.assertEqual([x for x in rows if x[1] == "t/c.test.sh" and x[0] != "changed"],
+                         [["ok", "t/c.test.sh", "one"], ["fail", "t/c.test.sh", "three"]])
+
     def test_a_case_file_edited_outside_its_cases_or_reading_another_change_keeps_nothing(self):
         for f, last in ((facts(owncases={}), None), (facts(), PASSES | {"t/c.test.sh": ["t/c.test.sh", "src/x.sh"]})):
             with self.subTest(owncases=f.owncases, last=last):

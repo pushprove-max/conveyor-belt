@@ -54,7 +54,7 @@ t_pushflaky() {
     || fail "the file did not run alone once, or the hook did not run again, once, to its later privacy check: ran $(cat "$STUB/ran" 2>&1), hook $(cat "$STUB/hookruns"), later $(cat "$STUB/later" 2>&1)"
   [ "$(jq -c '.entries | map([.case, .source])' "$ST/flaky.json")" = "[[\"lib/a.test.sh\",\"push ${l1:0:12}\"]]" ] \
     || fail "the file is not on the flaky-test record: $(cat "$ST/flaky.json" 2>&1)"
-  [ "$(wc -l < "$STUB/filed")" = 1 ] && jq -e '.title | contains("lib/a.test.sh") and contains("passed alone")' "$STUB/filed" >/dev/null \
+  [ $(($(wc -l < "$STUB/filed"))) = 1 ] && jq -e '.title | contains("lib/a.test.sh") and contains("passed alone")' "$STUB/filed" >/dev/null \
     && jq -e '.body | contains("-- FAIL lib/a.test.sh")' "$STUB/filed" >/dev/null || fail "not one issue naming the file: $(cat "$STUB/filed" 2>&1)"
   # #1790 D1: the record has no rules.flakyheld (seed()'s), so the issue is not held and the loop may pick it.
   # Bug it catches: a flaky issue held with the rule off or missing waits for the owner, though nobody asked for that.
@@ -90,7 +90,7 @@ t_pushflaky() {
 t_pushflakyheld() {
   local base l1
   pfix; pheld true; fnow
-  [ "$(wc -l < "$STUB/filed")" = 1 ] && jq -e '.held | index(100101)' "$ST/control.json" >/dev/null \
+  [ $(($(wc -l < "$STUB/filed"))) = 1 ] && jq -e '.held | index(100101)' "$ST/control.json" >/dev/null \
     || fail "flakypush $l1 lib/a.test.sh with rules.flakyheld true: not one issue filed, or #100101 not held: $(cat "$ST/control.json" "$STUB/filed" "$T/$CASE/push.out" 2>&1)"
 }
 
@@ -102,7 +102,7 @@ t_pushflakyunread() {
   c=$(head -c -3 "$ST/control.json") && printf '%s' "$c" > "$ST/control.json" && ! jq -e . "$ST/control.json" >/dev/null 2>&1 \
     || fail "the control record could not be cut short"
   fnow || fail "flakypush $l1 lib/a.test.sh with an unreadable control record failed: $(cat "$T/$CASE/push.out")"
-  [ "$(wc -l < "$STUB/filed")" = 1 ] && [ "$(cat "$ST/control.json")" = "$c" ] && ! grep -q 'could not be held' "$T/$CASE/push.out" \
+  [ $(($(wc -l < "$STUB/filed"))) = 1 ] && [ "$(cat "$ST/control.json")" = "$c" ] && ! grep -q 'could not be held' "$T/$CASE/push.out" \
     || fail "flakypush $l1 lib/a.test.sh with an unreadable control record: not one issue filed, or a hold was tried: $(cat "$ST/control.json" "$STUB/filed" "$T/$CASE/push.out" 2>&1)"
 }
 

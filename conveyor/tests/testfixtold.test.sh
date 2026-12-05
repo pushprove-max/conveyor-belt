@@ -107,3 +107,19 @@ t_testfixmainmoved() {
   grep -qxF 'part rc=0' "$o" && grep -qF 'Main changed the lines of an earlier test-fix round' "$p" && grep -qxF -- '+three' "$p" \
     || fail "after main changed a round's lines, the section did not say the earlier rounds are not in it: $(cat "$o" "$p" 2>&1)"
 }
+# Self-heals list, of issue 2898. Bug it catches: tfixbefore() undid the earlier rounds three-way in the card's own
+# worktree, not in a scratch work tree as merge3() (lib/claim.sh) does, so git read the card's files against the
+# scratch index ("does not match index") and failed a merge that fits. A round deletes a.txt; the tree then moves and
+# holds a.txt again as the base had it: the undo merges cleanly, so the base is the tree now and the section keeps
+# no note that main changed a round's lines; the card's a.txt is left as it was.
+t_testfixmerge3() {
+  setup '[]'; fx_wt 'echo three >> a.txt' a.txt two
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R"; w=$FXWT
+    tfixbefore "$w" ""; rm "$w/a.txt"; tfixseen "$w"
+    git -C "$w" show HEAD:a.txt > "$w/a.txt" && echo three >> "$w/a.txt" && echo other > "$w/o.txt" && git -C "$w" add -A || exit 9
+    tfixbefore "$w" ""; echo "rc=$? part=$([ -e "$w.tfixpart" ] && echo yes || echo no) same=$([ "$(cat "$w.tfixbase")" = "$(git -C "$w" write-tree)" ] && echo yes || echo no)"
+    tail -n 1 "$w/a.txt"'
+  grep -qxF 'rc=0 part=no same=yes' "$T/$CASE/run.out" && [ "$(tail -n 1 "$T/$CASE/run.out")" = three ] \
+    || fail "the round that deleted a.txt, undone on a tree that holds a.txt as the base did, was not undone three-way, or the card's a.txt changed: $(cat "$T/$CASE/run.out")"
+}

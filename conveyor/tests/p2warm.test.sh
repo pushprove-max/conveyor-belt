@@ -49,3 +49,26 @@ t_p2warmresume() {
   local s; s=$(head -n 1 "$STUB/sessions" 2>&1)
   [[ " $s " == *" --resume b1-2 "* ]] || fail "the warm fix of review 1's P2 did not resume the build session b1-2: ${s:-no session} $(cat "$T/$CASE/run.out")"
 }
+
+# Self-heals list, of #2903's cold fallback. Bug it catches: card c7's loop ended as the warm session went cold, so
+# its one stop is on its loopend line (review 1's line has none); it blocked on a landing conflict, and the retry c9
+# ports its kept patch, which no longer applies. resumeplan() read the stop from filed and NO-GO review lines alone,
+# so finend was {} and the port's filed line lost new-p2. Called as card() calls it, on c7's retried lines.
+t_p2coldport() {
+  setup '[]'
+  jq -cn '{card: "c7", issue: 7, step: "review", result: "NO-GO", time: "2026-01-01T00:01:00Z", reason: "[P2] a.txt:1 a leak"},
+      {card: "c7", issue: 7, step: "loopend", result: "ok", time: "2026-01-01T00:02:00Z", reason: "", stop: "new-p2", pass: 1, rounds: 0}
+    | . + {tokens: {claude: 0, codex: 0}, sha: ""}' >> "$ST/cards.jsonl"
+  mkdir -p "$ST/kept/c7"
+  printf '%s\n' 'diff --git a/a.txt b/a.txt' '--- a/a.txt' '+++ b/a.txt' '@@ -1 +1 @@' '-not on main' '+new' > "$ST/kept/c7/c7.patch"
+  printf '%s\n' '[P2] a.txt:1 a leak' 'VERDICT: NO-GO' > "$ST/kept/c7/c7.review"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'moveout ".card == \$c" --arg c c7 || exit 3
+    n=7 c=c9 br="" wt=$CARDS/c9 issue="" vrule=off heldto="" inh=""
+    from="" fromk="" was="" mode="" note="" fin="" finend="{}" pro="[]" rounds=0 err=""
+    git -C "$R" worktree add -q --detach "$wt" HEAD || exit 3
+    prior() { jq -cn --arg k "$ST/kept/c7" "{card: \"c7\", kept: \$k, reason: \"rebase onto main conflicts: a.txt\", by: \"\", review: (\$k + \"/c7.review\")}"; }
+    resumeplan || exit 4; echo "mode $mode fin $fin finend $finend"'
+  grep -qxF 'mode port fin NO-GO finend {"stop":"new-p2","pass":1,"rounds":0}' "$T/$CASE/run.out" \
+    || fail "the port of c7's kept patch, whose loop ended on its loopend line (new-p2), did not take that stop: $(cat "$T/$CASE/run.out")"
+}

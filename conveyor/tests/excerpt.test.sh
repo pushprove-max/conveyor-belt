@@ -225,6 +225,19 @@ t_exdetailarchived() {
     || fail "history excerpts $c loses the archived card's steps or excerpts: $(loop history excerpts "$c")"
 }
 
+# Self-heals list, of #2903's cold fallback. Bug it catches: history reviews read the live and retried records alone,
+# so once the archive run moved a landed card's lines to the monthly archive it gave `reviews: []` and lost the stop
+# of its loopend line. The card's id is of 2026-02 and its lines are in the 2026-03 file.
+t_revdetailarchived() {
+  local c=c20260228T230000-x-0
+  setup '[]'; mkdir -p "$ST/archive"
+  printf '%s\n' "{\"card\":\"$c\",\"step\":\"review\",\"time\":\"2026-03-01T00:01:00Z\",\"result\":\"NO-GO\",\"reason\":\"[P2] a.sh:2 a leak\"}" \
+    "{\"card\":\"$c\",\"step\":\"loopend\",\"time\":\"2026-03-01T00:02:00Z\",\"result\":\"ok\",\"stop\":\"new-p2\",\"pass\":1,\"rounds\":0}" \
+    | gzip -c > "$ST/archive/cards-2026-03.jsonl.gz"
+  [ "$(loop history reviews "$c" | jq -c '.reviews | map([.time, .verdict, .loopEnd])')" = '[["2026-03-01T00:01:00Z","NO-GO",{"stop":"new-p2","own":1,"rounds":0}]]' ] \
+    || fail "history reviews $c loses the archived card's review or its loop's end: $(loop history reviews "$c")"
+}
+
 # #2032 D4. Bugs: history reviews gives another card's reviews, numbers them other than the track does, loses the
 # judge's sort, effect or reason of a finding (or its order in the review), gives a review the judge did not read no
 # findings (its [P<n>] lines are them), drops an answer's id or its first round and line, or drops bookSec. The reader is called on

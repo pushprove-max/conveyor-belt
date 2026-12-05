@@ -350,6 +350,12 @@ build \
 check "a repository writer with a writer-only test is refused" 2 "$(contract)"
 check "the refusal names the writer file" 0 \
   "$(cd "$SANDBOX/repo" && hook --contract-range HEAD~1 HEAD 2>&1 | grep -q 'widget-repository.ts' && echo 0 || echo 1)"
+# Bug it catches: a landing could not give the check the commit the owner waived it for (its landed line not yet
+# written), so a waived card ran no check at all. A commit given after <tip> is waived; any other shape is refused.
+check "--contract-range HEAD~1 HEAD <HEAD's id>: the waived commit's writer passes" 0 \
+  "$( (cd "$SANDBOX/repo" && hook --contract-range HEAD~1 HEAD "$(git rev-parse HEAD)" >/dev/null 2>&1); echo $?)"
+check "--contract-range HEAD~1 HEAD 'HEAD; true': a waived argument that is no commit id is refused" 1 \
+  "$( (cd "$SANDBOX/repo" && hook --contract-range HEAD~1 HEAD 'HEAD; true' 2>/dev/null); echo $?)"
 
 build \
   'src/repositories/widget-repository.ts:export function writeWidget() {}' \
