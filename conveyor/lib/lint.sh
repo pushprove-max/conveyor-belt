@@ -644,6 +644,7 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   [ -n "$land" ] || [ -z "$p" ] || [ "$p" != "$lfix" ] || return 0
   [ -z "$land" ] || ! lintstands "$wt" "$l" || { echo "conveyor: card $c: main changed none of its files that lint reads, nor the lint settings, since its lint passed, so that pass stands and lint does not run again"; return 0; }
   base=$(git -C "$wt" rev-parse -q --verify HEAD) && o=$(mktemp) || { block "$c" "$n" "$wt" "lint: the engine could not start the lint check, so nothing landed"; return 1; }
+  [ -z "$land" ] || betweenstart "$c" "$n" lint # the landing gate's run follows a review: its start line (lib/records.sh)
   lintrun "$wt" "$base" "$c" "$o"; rc=$?; lintline "$c" "$n" "$o" $rc "${land:-review}"
   lintfound "$wt" "$([ $rc != 1 ] || echo "$o")" || { rm -f "$o"; block "$c" "$n" "$wt" "lint: the engine could not write its findings to $wt.briefs/lint.found, so nothing landed"; return 1; }
   [ $rc != 2 ] || { rm -f "$o"; block "$c" "$n" "$wt" "lint: an execution error, so nothing landed: $LINT_WHY"; return 1; }
@@ -685,7 +686,7 @@ lintwait() { # <card> <issue> <worktree>
   packget lint l || { rm -f "$3.ready"; return 1; }
   [ -n "$l" ] || return 0
   base=$(git -C "$3" rev-parse -q --verify HEAD) && o=$(mktemp) || { rm -f "$3.ready"; return 1; }
-  lintrun "$3" "$base" "$1" "$o"; rc=$?; lintline "$1" "$2" "$o" $rc wait; rm -f "$o"
+  betweenstart "$1" "$2" lint; lintrun "$3" "$base" "$1" "$o"; rc=$?; lintline "$1" "$2" "$o" $rc wait; rm -f "$o" # a run after the card's review: its start line (lib/records.sh)
   [ $rc != 0 ] || return 0
   rm -f "$3.ready" "$3.linted"
   echo "conveyor: card $1: its lint found $([ $rc = 1 ] && echo findings || echo 'an execution error') while it waits: it runs no check or test, and its landing gate deals with it at its turn"

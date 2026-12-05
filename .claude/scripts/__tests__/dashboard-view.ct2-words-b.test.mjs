@@ -199,7 +199,7 @@ const AT = {
   'This list can be older than the belt. The Health panel shows the age of the data.': ['previous', '.behind'],
   'Each card goes through Build, Review, Test, Land and Push. A project with Run the Test step Off has no Test. ▶ marks the step in work.': ['previous', '.panel-head'],
   'The count is cards building, of the Cards at once limit in Rules. Fix N is fix round N.': ['previous', '.help-line'],
-  'The judge decides which review findings the builder must fix.': ['previous', '.judged'],
+  'The judge decides which review findings the builder must fix.': ['previous', '.review-judge-at'],
   'Rules that skip issues: Build issues and Never build, on the Rules page.': ['parent', 'details.board-meanings'],
   'Select issues. Hold stops them. Queue lets Conveyor pick them. Order first builds them first.': ['previous', '.board-from'],
   '90th: 9 of 10 cards were faster than this.': ['previous', '[data-tile="cycle"] .tile-sub'],

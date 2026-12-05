@@ -311,8 +311,10 @@ def ownfailed(f, wt):
 
 def stuckstep(c, ls):
     """stuckcard <card> any: the step of the open card whose worktree line names its process, as `read -r _ s _` reads
-    it from the line stuckcard() prints; None when it prints none."""
-    ls = [x for x in ls if x.get("card") == c and x.get("step") != "push"]
+    it from the line stuckcard() prints; None when it prints none. It reads past the start line of a fit or a lint run,
+    which begins no step of the engine's (STEPLINE, lib/records.sh)."""
+    ls = [x for x in ls if x.get("card") == c and x.get("step") != "push"
+          and not (x.get("step") == "start" and x.get("of") in ("fit", "lint"))]
     w = [x for x in ls if (x.get("step") == "worktree" or (x.get("step") == "start" and x.get("of") == "split"))
          and isnum(x.get("pid")) and isinstance(x.get("started"), str)]
     if not w or any(x.get("step") in (*ENDED, "pushed") for x in ls):

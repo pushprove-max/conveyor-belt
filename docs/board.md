@@ -89,7 +89,8 @@ thing and act on it there. Rules holds each thing that you set once.
 
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
 to build**, **Landed today** and **Needs you**. When the head line is too narrow for all of them, tiles drop from the
-line. **Cost today** and **Needs you** always show. The machine head shows "N of M machine slots in use": the slots
+line. **Cost today** and **Needs you** always show (on a tablet or a phone, [Control Tower v2](#control-tower-v2) says
+where they are). The machine head shows "N of M machine slots in use": the slots
 that all projects use, of the machine's limit. A card that lands uses a slot, but **Cards building** does not count it
 against the card cap, so the two figures can differ.
 When the all-projects daily dollar limit is on ([All projects](#all-projects)), the machine head shows "$412.30
@@ -244,8 +245,18 @@ the note under **Pause all projects** say what the button does, at each width.
     times; it retries the card in the project that the drawer names); or **Landed #N** with its start time, landing
     time, overall time, reviews and cost and **Open Landed Today**. A part that was split again shows **Split, not
     built**. Press Esc or **Close** to close the drawer.
-  - Review lines: in **On the belt** and **Landed today**, each finished review of a card has one line, for example
-    "Review 1: changes asked, 2 P1". Open the line to see the findings of that review, each in its own block. The top
+  - Review rows: in **On the belt**, each finished review of a card has one row. The row shows the review and its
+    result, for example **Review 1: changes asked**. Then it shows a mark for each severity count, for example **2
+    P1**, and a red chip for the findings that came back after their fix rounds. At the right are the judge's chips:
+    **Accepted**, **Declined**, **Outside** and **Self-heals**, each with its count. A chip with a count of 0 does
+    not show. On a phone, the chips go under the row. All parts of the row have the same text size. Press a judge chip to see those
+    findings under the row, as in the Card Inspector. Press it again to close the list. A review shows one list at a
+    time. If the Board does not keep the findings of a review, the list says so. A review that ended a fix loop
+    shows **Fix loop ended** and the reason on a line under its row. The card's cost in the line above its steps has
+    the cost colour.
+  - Review lines: in **Landed today**, each finished review of a card has one line, for example "Review 1: changes
+    asked, 2 P1".
+  - Open a review row or line to see the findings of that review, each in its own block. The top
     of the block shows the priority, the ID (such as E1) when a review named the finding, the judge's kind, the
     first sentence and the file and line. On a phone the file and line are on a second line. Then the block has three
     rows. **Reviewer** shows the proof and the code that it quotes, with **Reviewed lines**. **Judge** shows how the
@@ -273,12 +284,15 @@ the note under **Pause all projects** say what the button does, at each width.
     held". It counts the queued follow-up cards with no GitHub issue and the follow-up issues in Queue, and says how
     many of the cards are held. A follow-up card that a rule skips, or that waits on an open issue, is not counted,
     also when it is held. Under Queue, two groups list the queued cards with no GitHub issue
-    ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Under the line of open issues, a
-    second line adds up the follow-up cards: "6 follow-up cards", then "2 on the belt", "2 queued" (the cards with
-    no GitHub issue to build next), "1 held" (those cards that are held) and, when there are any, "1 follow-up issues
-    queued". The line of open issues counts the follow-up issues in its queued figure too, but no card with no
+    ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Above the columns, two rows of count tiles
+    give the counts. A tile shows its number first, in bold, then its word. The first row counts the open issues:
+    **12** open first, then queued, held by you (an amber number), held by a label or skipped by a rule, landed, not
+    pushed (only when there are any, amber) and on the belt (blue). A tile with a count of 0 is dim, so the counts
+    that need you stand out. The second row adds up the follow-up cards: **6** follow-up cards first, then **2** on
+    the belt, **2** queued (the cards with no GitHub issue to build next), **1** held (those cards that are held,
+    amber) and, when there are any, **1** follow-up issues queued. The row of open issues counts the follow-up issues in its queued figure too, but no card with no
     GitHub issue. A card that is on the belt and still in the queue counts once, on the belt. The filter does not
-    change these figures. With no follow-up card, the Board shows none of these chips, groups or lines.
+    change these figures. With no follow-up card, the Board shows none of these chips, groups or the follow-up row.
   - Card buttons: in **On the belt**, a card has a row of buttons under its steps. A button shows only while its
     command can act on the card now. Each button acts on the second press. The first press
     changes its text to say what the second press does.
@@ -562,10 +576,16 @@ between the name and the buttons on the right, and fade out at the right edge. *
 name, and **Machine Pulse** gives only the machine's state: click it for the rest. **⌘K**, **Account**,
 **Preferences**, **Keys** and **User Guide** are in **Menu**.
 
+On a tablet or a phone, **Needs you** is always in the first row. At 0 it is green, with a check mark and "0". The
+line of tiles under the strip has no **Needs you** tile, so you see the count one time.
+
 On a phone (700 pixels wide or less), the strip has two rows. The first row holds the name, **Machine Pulse**,
 **Needs you** and **Menu** (the button with three lines). The second row holds the destinations, which scroll
-sideways. On a narrow phone, the word of **Machine Pulse** is cut so that the first row stays one row. **Needs you**
-is not in the row when its count is 0. It shows when its count is more than 0, and before the Board reads the count.
+sideways. On a narrow phone, the word of **Machine Pulse** is cut so that the first row stays one row. From 560 to 700
+pixels wide, **Cost today** (its label over its figure) and the feed's state (its mark, such as **Live**, and the
+time of the last update) are also in the first row, before **Machine Pulse**. Then they are not in the line of tiles. Click **Cost today**
+to go to the cost, as from its tile. When the first row has no room for them, the feed's state goes back to the line
+of tiles first, then **Cost today**. Under 560 pixels wide, both stay in the line of tiles.
 **Show** is not in the row: it is the first item of **Menu**, under **Project**, with the name of the project it
 shows. Click it to pick a project. With one project, there is no **Show**.
 
@@ -599,6 +619,13 @@ The alert strip under the top strip shows while the machine is paused, while the
 the picks, while the page reads its data with no live feed (**Polling**) or has a feed fault, after a restart of the
 feed, and when a new version waits for a reload.
 
+Where a panel shows a count as a count tile, the number comes first, in bold, then its word, such as **12** open. A
+failed count has a red number, a warning an amber one, and a good one a green one. Only the number takes the colour.
+A count of 0 is dim. A row of tiles goes on to the next line when the window is narrow, and each tile shows whole.
+Where a panel shows a measure, its label is over its value, such as Wall time over 4 min. A measure of a part of a
+whole, such as 7 of 12 test files, also shows a small bar of that share after its value. In these parts, an issue or
+a card shows as a link chip, and a file, a test, a lane or a commit shows as code.
+
 ### On the Belt
 
 **On the Belt** is the first view of Live Floor. Its heading has the count of cards building of the **Cards at once**
@@ -629,9 +656,15 @@ issue, lane, step and chips, and its title. It has four tabs. The arrow keys mov
   example "wait 40 s · run 1 min". A lint step has a fold for each lint command. A failed test step has a fold for
   each failing test file, with "Timed out" for a file its time limit stopped, and each case with its **Expected** and
   **Got** values.
-- **Reviews (N)**: a block for each finished review. Its line **Judge breakdown** shows how many findings the judge
-  accepted, declined, put outside the change and sent to the self-heals or docs list, a zero too. Open the review's
-  line to see its findings. The **Fix** row of a finding says what came of its fix: the fix holds, it came back, it
+- **Reviews (N)**: a block for each finished review. Its first row shows the review, a mark for each severity count,
+  and one red chip for the findings that came back after their fix rounds. Its **Judge** row has four chips:
+  **Accepted**, **Declined**, **Outside** and **Self-heals**, each with its count, a zero too. Press a chip with a
+  count to see those findings under the row: each one with its severity, its file and line, the reviewer's text and
+  the judge's reason. An outside finding links to its follow-up when it is filed. A self-heals finding links to the
+  Self-heals list. Press the chip again to close the list. A review shows one list at a time. A chip with 0 is dim
+  and does not open. If the Board does not keep the findings of a review, the list says so. The open lists stay while
+  the Card Inspector shows the card, and close when you close it. **Fix loop ended** is the last line of the review.
+  Open the review's line to see its findings. The **Fix** row of a finding says what came of its fix: the fix holds, it came back, it
   is not fixed, it is outside the change, it went to the self-heals or docs list, it waits for the next review, or
   none because the judge declined it. Open **Reviewed lines** to see the lines that the review read.
 - **Done when (met/items)**: the card's last Done-when check, open to show each item. If you close it, it stays
@@ -1739,7 +1772,8 @@ on the belt as "pushing" until Conveyor pushes it.
 On the Control Tower v2 page, with every project shown, **Push & Checks** shows these controls for each
 project that has something to push or check: landed cards not pushed, a push under way, a full test run under way or
 red, an open Landing PR, or a check run. Each project's name is above its controls, and each button acts on that
-project. When no project has something to push or check, each project shows its controls. While the Board asks the
+project. A check run shows **Lanes** as a measure, such as 3 of 5 with its bar, and **Left** with the time left. Under
+them, count tiles show the lanes passed, failed, running and queued. Each failed or running lane shows as code. When no project has something to push or check, each project shows its controls. While the Board asks the
 build machine for another project's data, a line says so. Push landed runs
 the project's full test suite, the `test.full` of the pack (the project's settings, `.conveyor/project.json`), on main.
 Setup sets `test.full` to your test command in a new pack. Green, it pushes the landed commits that the run tested. Red,
@@ -1761,8 +1795,8 @@ The newest run shows under **Run full test suite**, with its age at the end, for
 ended with no result shows an `error` chip for 24 hours. After that, it shows as plain grey text with no chip: "The last
 full test, 18 days ago, ended without a result: <reason>". The Board counts the 24 hours to the time Conveyor read
 the project. A failed run keeps its `failed` chip at any age. Its failed cases are in one closed fold under its line.
-The fold's title counts the cases and each verdict, for example "113 failed cases: 5 confirmed as code bugs, 108 not
-confirmed as code bugs". Open it to see each case and what Conveyor did with it. A fold you open stays open when the
+The fold's title shows count tiles: the cases first, then each verdict, for example **113** failed cases, **5**
+confirmed as code bugs and **108** not confirmed as code bugs. The failed cases and the code bugs have red numbers. Open it to see each case and what Conveyor did with it. A fold you open stays open when the
 Board refreshes.
 
 Push landed, Run full test suite and Release share their results for each commit. When one of them passed on the

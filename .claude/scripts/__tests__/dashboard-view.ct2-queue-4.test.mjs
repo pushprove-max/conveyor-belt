@@ -4,7 +4,7 @@
 // their split line under the line of open issues (parts/board-followups.js). Shared setup: dashboard-view.helpers.mjs
 // and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, deliver, next, settle, full, act, record, note, panel, board, column, cases } from './dashboard-view.helpers.mjs';
+import { T0, deliver, next, settle, full, act, record, note, panel, board, column, cases, factText } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -68,7 +68,7 @@ test('follow-ups: the belt and Queue heads count them, Queue lists the queued on
   assert.deepEqual(gs.map((g) => Array.from(g.querySelectorAll(':scope > ol.rows.numbered > li'), (li) => li.dataset.card)), [['c9-y', 'c9-x', 'c9-t'], ['c9-z']], 'the pinned card first, then record order, the test fix c9-t among them');
   const lines = splits(w);
   assert.equal(lines.length, 2, 'the line of open issues, then the line of follow-ups');
-  assert.deepEqual(Array.from(lines[1].children, (s) => s.textContent), ['6 follow-up cards', '2 on the belt', '2 queued', '1 held', '1 follow-up issues queued']);
+  assert.deepEqual(Array.from(lines[1].children, factText), ['6 follow-up cards', '2 on the belt', '2 queued', '1 held', '1 follow-up issues queued']);
   const acts = onBelt(w).querySelector('.panel-acts');
   assert.deepEqual(chipsIn(acts), ['4 follow-ups'], `On the belt's head, for the follow-ups ${JSON.stringify(d.panels.belt.data.followups[0].cards.map((c) => c.card))} and #20`);
   assert.ok(acts.querySelector('.chip-info svg.ico'), 'its chip has its icon');

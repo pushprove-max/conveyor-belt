@@ -60,15 +60,21 @@ test('pushScope: odd data', () => {
 
 // Bug it catches (#2875): the fold of a red run's failed cases is closed, so its summary is all the reader sees of
 // them: a summary with no count, a wrong count of a verdict, or one that drops a case with an unknown verdict hides it.
+// Bug it catches too (#2955): the counts given as one sentence, not as count tiles [n, word, kind] with the total first
+// and a failed count with no colour (the total and the code bugs bad, flaky warn).
 test('caseCounts: the number of failed cases, then each verdict\'s count in the order the cases show, none left out', () => {
   const v = (verdict, n) => Array.from({ length: n }, (_, i) => ({ case: `${verdict}.test: c${i}`, verdict }));
-  assert.equal(caseCounts([...v('unconfirmed', 108), ...v('fix', 5)]), '113 failed cases: 5 confirmed as code bugs, 108 not confirmed as code bugs');
-  assert.equal(caseCounts([...v('declined', 2), ...v('flaky', 1), ...v('fix', 1), ...v('unconfirmed', 1)]),
-    '5 failed cases: 1 confirmed as a code bug, 1 flaky, 2 declined, 1 not confirmed as a code bug', 'one and many of each verdict');
-  assert.equal(caseCounts([...v('fix', 1), { case: 'x' }, null, ...v('odd', 1)]), '4 failed cases: 1 confirmed as a code bug, 3 not judged',
+  const counts = (cases) => Array.from(caseCounts(cases), (t) => Array.from(t));  // as arrays of this realm
+  assert.deepEqual(counts([...v('unconfirmed', 108), ...v('fix', 5)]),
+    [[113, 'failed cases', 'bad'], [5, 'confirmed as code bugs', 'bad'], [108, 'not confirmed as code bugs', null]]);
+  assert.deepEqual(counts([...v('declined', 2), ...v('flaky', 1), ...v('fix', 1), ...v('unconfirmed', 1)]),
+    [[5, 'failed cases', 'bad'], [1, 'confirmed as a code bug', 'bad'], [1, 'flaky', 'warn'], [2, 'declined', null], [1, 'not confirmed as a code bug', null]],
+    'one and many of each verdict');
+  assert.deepEqual(counts([...v('fix', 1), { case: 'x' }, null, ...v('odd', 1)]), [[4, 'failed cases', 'bad'], [1, 'confirmed as a code bug', 'bad'], [3, 'not judged', null]],
     'a case with no verdict, an unknown one, or no case object is counted as not judged, as its row says');
-  assert.equal(caseCounts([]), '0 failed cases', 'empty');
-  assert.equal(caseCounts(undefined), '0 failed cases', 'missing');
+  assert.deepEqual(counts([v('flaky', 1)[0]]), [[1, 'failed case', 'bad'], [1, 'flaky', 'warn']], 'one case');
+  assert.deepEqual(counts([]), [[0, 'failed cases', 'bad']], 'empty');
+  assert.deepEqual(counts(undefined), [[0, 'failed cases', 'bad']], 'missing');
 });
 
 // Bug it catches: with Auto-push landed cards and Batch pushes after combined tests both On, the help line under a

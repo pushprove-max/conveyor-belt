@@ -4,7 +4,7 @@
 // snapshots, and every open issue in its column, Held with its reasons and filters, and a long column. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, deliver, next, later, settle, P, CONTROL, full, bcard, column, inCol, act, note, record, dragTo, OPEN, withOpen, moreText, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, deliver, next, later, settle, P, CONTROL, full, bcard, column, inCol, act, note, record, dragTo, OPEN, withOpen, moreText, cases, factText } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -142,7 +142,7 @@ test('the Board: an open issue with a held-back label is in Held with that label
   assert.deepEqual(Array.from(column(w, 'held').querySelectorAll('.board-group'), (g) => [g.dataset.group, g.querySelector('summary').textContent]),
     [['you', 'Held by you1'], ['label:backlog', 'Held by a label: backlog2'], ['rule', 'Skipped by a rule2']]);
   assert.deepEqual(Array.from(bcard(w, 41).querySelectorAll('.chip[data-reason]'), (c) => c.textContent), ['Held by a label: backlog', 'Held by a label: ux-change'], 'an issue can carry more than one reason');
-  const split = board(w).querySelector('[data-figure="split"]').textContent;
+  const split = factText(board(w).querySelector('[data-figure="split"]'));
   assert.equal(split, '9 open3 queued1 held by you3 held by a label or skipped by a rule2 on the belt');
   const s = OPEN.split;
   assert.equal(s.queued + s.you + s.labelOrRule + s.belt, OPEN.count, 'the four add up to the open issues');
@@ -271,7 +271,7 @@ test('the Board: an issue held only by an issue it waits on is in Held, counted 
   const w = queue();
   deliver(w, withOpen({ count: 10, split: { ...OPEN.split, labelOrRule: 4 }, held: clone(OPEN.held).concat([wait]) }));
   assert.ok(inCol(w, 'held').includes(44) && !inCol(w, 'queue').includes(44), 'in Held, not in the queue');
-  assert.equal(board(w).querySelector('[data-figure="split"]').textContent, '10 open3 queued1 held by you4 held by a label or skipped by a rule2 on the belt');
+  assert.equal(factText(board(w).querySelector('[data-figure="split"]')), '10 open3 queued1 held by you4 held by a label or skipped by a rule2 on the belt');
   assert.deepEqual(Array.from(bcard(w, 44).querySelectorAll('.chip[data-reason]'), (c) => c.textContent), ['Waiting on #20']);
   // A drag to the queue names what holds it, with a space after the colon (a text rewrite once lost it: "held:Waiting").
   dragTo(w, bcard(w, 44), column(w, 'queue'));

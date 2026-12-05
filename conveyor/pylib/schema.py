@@ -667,7 +667,7 @@ def card_rules(r):
         step != "bugproof" or (result == "skipped" and g("speed") is None) or (result == "wide" and g("speed") is None and g("wide") is not None)
         or (result in ("ok", "fail") and g("speed") is not None),
         g("speed") is None or step == "bugproof",
-        step != "start" or of in ("build", "review", "fix", "test", "file", "land", "rebase", "split"),
+        step != "start" or of in ("build", "review", "fix", "test", "file", "land", "rebase", "split", "fit", "lint"),
         step != "judge" or (of == "review" and result in ("ok", "failed")),
         step != "warm" or result in ("ok", "failed"),
         step != "land" or (result == "refused" and g("reason") in REFUSALS and conform(float, g("sec")) and g("sec") >= 0),
@@ -684,7 +684,7 @@ def card_rules(r):
         g("rollout") is None or step == "review" or (step == "landed" and len(g("rollout")) > 0),
         all(g(k) is None or step == "picked" for k in ("tip", "testFile", "noIssue")),
         (g("reused") is None or isinstance(g("reused"), bool)) if step == "test" else g("reused") in (None, False) or isinstance(g("reused"), str),
-        "waits" not in r or step != "start",
+        "waits" not in r or step != "start" or (of in ("test", "land") and g("waitFor") is None),  # HOLDSWAITS, lib/waits.sh
         "lockSec" not in r or step == "picked",
         "dependsOn" not in r or step == "picked",
         "reloadSec" not in r or step == "start",

@@ -26,6 +26,20 @@
 .nav-badge.warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
 .nav-badge.info { background: var(--info-bg); color: var(--info); border-color: var(--info); }
 .top-right { margin-left: auto; display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
+/* The top row's figures (parts/ct-top.js puts them here from 560 to 700px): Cost today, its label over its value, and
+   the feed's state, its mark and the clock time of the last update (#updated-at, in place of the clock that runs).
+   They are never cut: the script moves them back to the KPI row when the row has no room. */
+.meta-at { display: none; }
+.top-figs .meta-at { display: inline; font: 500 var(--fs-xs) var(--mono); color: var(--muted); white-space: nowrap; }
+.top-figs #clock { display: none; }
+.top-figs { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.top-figs:empty { display: none; }
+.top-figs .stat { flex-direction: column; padding: 0 4px; line-height: 1.15; }
+.top-figs .stat-label { order: -1; font-size: var(--fs-xs); font-weight: 500; text-transform: none; letter-spacing: 0; }
+.top-figs .stat-fig { font-family: var(--mono); font-size: var(--fs-md); }
+.top-figs .stat-sub { font-family: var(--mono); font-size: var(--fs-xs); }
+.top-figs .kpi-strip-meta { margin-left: 0; gap: 6px; }
+.top-figs .meta-updated { display: none; }
 .inst-pill, .needs-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 10px; border-radius: 8px;
   font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; cursor: pointer; }
 .inst-pill { border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
@@ -319,7 +333,30 @@ html.b3-filling .action-dock { display: none; }
 .insp-tabs { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .insp-body { display: flex; flex-direction: column; gap: 12px; }
 .insp-review { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.insp-judge { margin: 0; font-size: var(--fs-xs); }
+.insp-judge { margin: 0; font-size: var(--fs-xs); gap: 6px; }
+/* A review's judge chips (parts/belt-inspect.js judgeRow; a card row's .review-judge takes no icon either): a chip with a count is a button with a turning mark and a
+   ring while its list is open; a chip with 0 is dim. Its list has a left rule in the chip's colour. */
+.insp-judge .chip > .ico, .review-judge .chip > .ico { display: none; }
+button.insp-judge-chip { border: 1px solid transparent; font-family: inherit; cursor: pointer; }
+button.insp-judge-chip::before { content: "▶"; font-size: 9px; transition: transform .15s; }
+button.insp-judge-chip:hover, button.insp-judge-chip[aria-expanded="true"] { border-color: currentColor; }
+button.insp-judge-chip[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px currentColor; }
+button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg); }
+.insp-judge-none { opacity: .55; }
+.insp-sev { padding: 1px 6px; font-family: var(--mono); }
+/* The chip of the findings that came back wraps in the drawer on a phone. */
+.insp-review .chip.survived { max-width: 100%; white-space: normal; }
+.insp-judge-list { padding: 0; border-left: 3px solid var(--border); }
+.insp-judge-list.judge-accepted { border-color: var(--info); }
+.insp-judge-list.judge-outside { border-color: var(--lk-followup); }
+.insp-judge-list.judge-selfheals { border-color: var(--ok); }
+.insp-judge-list > .board-from { margin: 4px 12px; }
+.insp-judge-head { margin: 0; padding: 2px 12px 6px; font-size: var(--fs-xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.insp-judge-items { margin: 0; padding: 0; list-style: none; }
+.insp-judge-item { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--border); }
+.insp-judge-item > .finding-sorted { margin: 0; font-size: var(--fs-sm); }
+.insp-judge-go { font-size: var(--fs-sm); }
+.insp-loop-end { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 
 /* ---- the Account & Security dialog (parts/ct-account.js) ---- */
 .acc-tabs { width: fit-content; }
@@ -384,7 +421,7 @@ html.b3-filling .action-dock { display: none; }
 /* Menu's Project group: on a phone only, where the project picker leaves the row (drawMenu() draws it there; this
    hides it when the window grows while Menu is open). */
 @media (min-width: 701px) { .menu-project { display: none; } }
-/* ---- a phone: two rows, the name and the pills, then the destinations; Needs you at 0 and Show leave the row ---- */
+/* ---- a phone: two rows, the name and the pills, then the destinations; Show leaves the row, Needs you stays at 0 ---- */
 @media (max-width: 700px) {
   /* 8 + 36 (the pills) + 8 + 40 (the destinations' box) + 8 + 1 (the border) */
   .ct { --ct-top-h: calc(101px + env(safe-area-inset-top)); }
@@ -396,7 +433,7 @@ html.b3-filling .action-dock { display: none; }
   #pill-pulse .pulse-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .top-nav { order: 3; flex: 1 0 100%; }
   .nav-btn { min-height: 32px; }
-  #pill-scope, .needs-pill.zero { display: none; }
+  #pill-scope { display: none; }
   #btn-mobile-menu { width: 36px; padding: 0; justify-content: center; }
   #btn-mobile-menu .lbl { display: none; }
   .main-col { padding: 12px 8px 32px; }

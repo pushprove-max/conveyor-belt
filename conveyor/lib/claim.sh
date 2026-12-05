@@ -608,7 +608,9 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     # Each fit goes on a fit line of the card's records (fitrec()): kind clean (0), threeway (3), union (4), judge (the
     # fast resolver, below) or session, ok or failed, and its seconds from the move's start (fs; a session's from its own).
     # Stacked (stk), it goes onto that card's change, not main; leaving its stack for the main it was on (still), main
-    # did not move under it: no fit line (fs empty), but for a fast resolver's judge call that ran (fitrec()).
+    # did not move under it: no fit line (fs empty), but for a fast resolver's judge call that ran (fitrec()). A fit
+    # that gets its fit line gets its start line first (betweenstart(), lib/records.sh).
+    [ -n "$stk$still" ] || betweenstart "$1" "$2" fit
     fs=$SECONDS; [ -z "$stk$still" ] || fs=''
     t=$(claimpy move "$3" "$onto" "$old" "$tf" 2>&1); case $? in
       0) fitrec "$1" "$2" ok clean "$fs"; return $moved ;;
@@ -1107,11 +1109,12 @@ batch() { # <card> <worktree> <the batch's cards, in order, the card among them>
 # landing, and back names the commit the card's change goes back onto after it (card()). Returns 1 when the batch is
 # to be tested again, the worktree as it was; 2 when the card's change could not be put back in its worktree; 3 for a
 # red run (above). Each card whose change it fits onto main as it is now (k), for its landing or for that red run's batch,
-# gets a fit ok clean line (fitrec()), one for each fit whose checks pass before main moves again; a card that leaves is fitted afterwards, its fit line then settle()'s.
+# gets a start line of the fit before its checks and a fit ok clean line (fitrec()), one for each fit whose checks pass before main moves again; a card that leaves is fitted afterwards, its fit line then settle()'s.
 rebatch() { # <card> <worktree> <issue>; card()'s mates is the batch
   local c=$1 wt=$2 ci=$3 m old new k=() left=() gone x fs=$SECONDS
   back=''
-  fitk() { local m i; for m in "${k[@]}"; do i=$ci; [ "$m" = "$c" ] || i=$(jq -er '.issue | numbers' "$CARDS/$m.ready" 2>/dev/null) || continue; fitrec "$m" "$i" ok clean "$fs"; done; }
+  fitk() { local m i; for m in "${k[@]}"; do i=$ci; [ "$m" = "$c" ] || i=$(jq -er '.issue | numbers' "$CARDS/$m.ready" 2>/dev/null) || continue
+    if [ "${1:-}" = start ]; then betweenstart "$m" "$i" fit; else fitrec "$m" "$i" ok clean "$fs"; fi; done; } # [start: each card's start line of the fit]
   old=$(git -C "$wt" rev-parse HEAD 2>/dev/null) && new=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null) || return 1
   [ "$old" != "$new" ] || return 0
   for m in "${mates[@]}"; do
@@ -1129,8 +1132,9 @@ rebatch() { # <card> <worktree> <issue>; card()'s mates is the batch
     done
     if [ ${#k[@]} = 0 ]; then asitwas || return 2
     else
+      # Each card fitted gets its start line of the fit before the checks that judge it (betweenstart(), lib/records.sh).
       # The lint gate for a batch first (lintbatch(), lib/lint.sh), x saying which failed: a red run as a check's is.
-      m=''; x=''
+      fitk start; m=''; x=''
       if ! lintbatch "$c" "$wt" "${k[@]}"; then x='the lint check'
       elif ! m=$(checks "$wt"); then x='a product check'; fi
       if [ -n "$x" ]; then
@@ -1240,7 +1244,7 @@ landturn() { # <the card's pid, or empty: land() alone> <land()'s arguments>
   t=$(locked land "${@:2}") && return 0
   refitpid=''; [ "$t" = "$REFIT" ] || return 1
   old=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || { locked turnfree "$2"; t=$STALE; return 1; }
-  fs=$SECONDS; o=$(claimpy move "$wt" "refs/heads/$BRANCH" "$old" "" 2>&1); rc=$?
+  betweenstart "$2" "$3" fit; fs=$SECONDS; o=$(claimpy move "$wt" "refs/heads/$BRANCH" "$old" "" 2>&1); rc=$?
   case $rc in
     0) fitrec "$2" "$3" ok clean "$fs" ;;
     3) parsecheck=1; fitrec "$2" "$3" ok threeway "$fs" ;;
@@ -1270,7 +1274,7 @@ turnchecks() { # <card> <issue> <worktree> <the move's exit: 3 after a three-way
     packget lint l || return 1
     if [ -n "$l" ] && ! lintstands "$3" "$l"; then
       base=$(git -C "$3" rev-parse -q --verify HEAD) && o=$(mktemp) || return 1
-      lintrun "$3" "$base" "$1" "$o"; rc=$?; lintline "$1" "$2" "$o" $rc land; rm -f "$o"
+      betweenstart "$1" "$2" lint; lintrun "$3" "$base" "$1" "$o"; rc=$?; lintline "$1" "$2" "$o" $rc land; rm -f "$o"
       [ $rc = 0 ] || { rm -f "$3.linted"; return 1; }
       lintpassed "$3" "$base" "$l"
     fi

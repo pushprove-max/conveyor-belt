@@ -26,13 +26,13 @@
   // The split line of the follow-ups, under the line of open issues (which counts the follow-up issues among its
   // queued ones, but no card with no GitHub issue); null with none.
   function split(f) {
-    const all = f.belt.length + queued(f), h = S.ctx.h;
+    const all = f.belt.length + queued(f), h = S.ctx.h, count = S.ctx.text.count;
     if (!all) return null;
     const p = h('p', 'board-split');
     p.dataset.figure = 'followups';
-    p.append(h('span', 'board-value', plural(all, 'follow-up card', 'follow-up cards')), h('span', null, `${f.belt.length} on the belt`),
-      h('span', null, `${f.next.length} queued`), h('span', null, `${f.held.length} held`),
-      ...(f.issues.length ? [h('span', null, `${f.issues.length} follow-up issues queued`)] : []));
+    p.append(count(all, all === 1 ? 'follow-up card' : 'follow-up cards'), count(f.belt.length, 'on the belt', 'info'),
+      count(f.next.length, 'queued'), count(f.held.length, 'held', 'warn'),
+      ...(f.issues.length ? [count(f.issues.length, 'follow-up issues queued')] : []));
     return p;
   }
   // A queued card's row: its title, a follow-up's finding, filled as the Rules tab's card rows fill it

@@ -215,7 +215,7 @@
     // Its help lines (app.js, panel()): the steps, the count and the judge, each under the part it explains.
     help: [['.panel-head', 'afterend', 'Each card goes through Build, Review, Test, Land and Push. A project with Run the Test step Off has no Test. ▶ marks the step in work.'],
       ['.panel-head', 'afterend', 'The count is cards building, of the Cards at once limit in Rules. Fix N is fix round N.'],
-      ['.judged', 'afterend', 'The judge decides which review findings the builder must fix.']],
+      ['.review-judge-at', 'afterend', 'The judge decides which review findings the builder must fix.']],
     // Every card on the belt counts against the cap, in any step and waiting or not, but one that lands (offCap)
     // or has landed and waits for its push or for its issue to close, as the Cards building tile of the head counts them
     // (head.js). While a project's snapshot is behind its card records, the count is the loop's own now (the part's building, from
@@ -391,19 +391,16 @@
         if (live && c.step !== 'tests' && num(live.turns) && live.turns > 0) parts.push(['turns', live.turns, () => h('span', null, `${live.turns} model ${live.turns === 1 ? 'reply' : 'replies'}`)]);
         if (live && typeof live.lastOutputAt === 'string') parts.push(['quiet', live.lastOutputAt, () => quiet(live.lastOutputAt, ctx)]);
         pieces(now, parts, again);
-        // One line a finished review: its round, its verdict, its findings by level (the verdict alone when none were counted).
+        // One row a finished review: its state chip, a mark a severity count (the chip alone when none were counted).
         // Each line is kept by its review (ctx.list): a review that comes adds its line, and the earlier lines stay.
         const done = (Array.isArray(c.reviews) ? c.reviews : []).map((r, i) => ({ r, key: `${i}:${JSON.stringify(r)}` }));
         reviews.hidden = done.length === 0;
         if (again) reviews.replaceChildren();
         // Each line is a fold that opens to the review's findings (parts/belt-reviews.js); a kept one learns the card's
         // count of reviews, so an open one reads again once a new review came.
-        // Its line: REVIEWS.line (its findings, those that came back, why the fix loop ended, what the judge made of it).
-        ctx.list(reviews, done, (x) => x.key, ({ r }) => {
-          const row = h('li', 'review');
-          row.append(REVIEWS.fold(ctx, c, r, done.length, !c.landed, REVIEWS.line(ctx, c, r)));
-          return row;
-        }, (row) => REVIEWS.sync(row.firstChild, done.length, !c.landed, c));
+        // Its row: REVIEWS.row (the review's parts and judge chips, the list of the chip open, why the fix loop ended).
+        ctx.list(reviews, done, (x) => x.key, ({ r }) => REVIEWS.row(ctx, c, r, done.length, !c.landed),
+          (row) => REVIEWS.rowSync(row, done.length, !c.landed, c));
         // A retried card has a new card id, so its row is new: until it has drawn once, what was open is taken from
         // the row of its latest earlier card id still shown ("Show the time of every step" and its earlier attempts stay open).
         let was = null;

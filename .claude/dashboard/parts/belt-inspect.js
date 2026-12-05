@@ -5,7 +5,7 @@
 // Inspector draws what the belt row and the Board already draw, in place of the row's own lines: Steps & Timeline is
 // the card's step track and its timeline (ctx.track, ctx.trackDetail: the Lint command folds, the failing Test file
 // folds with Expected, Got and Timed out, and a test step's wait · run split), Reviews is a fold a review
-// (parts/belt-reviews.js) under the judge's full breakdown, Done when is the card's check, and Seats & Actions is its
+// (parts/belt-reviews.js) over the judge's chips, each of which opens its findings, Done when is the card's check, and Seats & Actions is its
 // seats (Judge's reason, Clamped:, Shadow, trial and guard, Pick for me and Apply) and its buttons
 // (DASH_APP.cardFoot, panels/board.js). The rules (columns, tabs, counts) are parts/belt-rules.js's.
 (() => {
@@ -16,8 +16,9 @@
   const refOf = (c) => (num(c.issue) && c.issue > 0 ? `#${c.issue}` : (typeof c.name === 'string' && c.name) || c.card);
   // The Inspector: its drawer (el), the card it shows (key, card), its tab, the ctx of the panel that opened it and
   // what draws the card's buttons there (acts), and the buttons drawn (actsBox, for actsKey); json: the card as last
-  // drawn, so a snapshot that left it as it was draws nothing; dwShut: the owner closed the card's Done-when line.
-  const S = { el: null, key: null, card: null, tab: 'steps', ctx: null, acts: null, actsBox: null, actsKey: null, json: null, gone: false, dwShut: false };
+  // drawn, so a snapshot that left it as it was draws nothing; dwShut: the owner closed the card's Done-when line;
+  // judge: the judge chip open on each review (its index: the chip's label), forgotten when the Inspector closes.
+  const S = { el: null, key: null, card: null, tab: 'steps', ctx: null, acts: null, actsBox: null, actsKey: null, json: null, gone: false, dwShut: false, judge: new Map() };
   let live = null;  // the Live Activity modal
 
   // ---- the Stages board ----
@@ -193,6 +194,8 @@
     const el = drawer(ctx);
     // Another card: its own tab and blocks, none kept from the card shown before.
     if (S.key !== k) { S.tab = 'steps'; S.dwShut = false; el.querySelector('.insp-body').dataset.tab = ''; }
+    // Opened again after a close (or on another card): no judge list open, and the Reviews blocks drawn new.
+    if (S.key !== k || !shown()) { S.judge = new Map(); if (el.querySelector('.insp-body').dataset.tab === 'reviews') el.querySelector('.insp-body').dataset.tab = ''; }
     if (tab && R().tabs(c).some(([t]) => t === tab)) S.tab = tab;
     Object.assign(S, { key: k, card: c, ctx, acts, json: null, gone: false, belt });
     draw();
@@ -256,17 +259,10 @@
     const panel = el.querySelector('.insp-body');
     // Reviews keeps each review's block (its folds, Reviewed lines among them, stay open): drawReviews.
     if (S.tab === 'reviews') drawReviews(ctx, c, panel);
-    else { const keep = place(panel); panel.replaceChildren(...tabBody(ctx, c)); keep(); }
+    else { const keep = window.DASH_APP.use('belt-reviews', {}).place(panel); panel.replaceChildren(...tabBody(ctx, c)); keep(); }
     panel.dataset.tab = S.tab;
     const foot = el.querySelector('.sheet-foot');
     foot.replaceChildren(h('span', 'ct-mono ct-muted', `${c.card}${c.model ? ` · ${ctx.modelName(c.model)}${c.effort ? ` · ${c.effort}` : ''}` : ''}`));
-  }
-  // The focused control of panel, found again after a draw by its kind and place among its kind.
-  function place(panel) {
-    const at = document.activeElement, sel = 'a[href], button, summary, select, input';
-    if (!at || !panel.contains(at)) return () => {};
-    const sig = (x) => `${x.tagName}|${x.dataset.act || ''}|${x.className}`, i = Array.from(panel.querySelectorAll(sel)).filter((x) => sig(x) === sig(at)).indexOf(at);
-    return () => { const back = Array.from(panel.querySelectorAll(sel)).filter((x) => sig(x) === sig(at))[i]; if (back) back.focus({ preventScroll: true }); };
   }
   // The card's summary above the tabs: its project, reference, parent, lane, step and chips, then its title.
   function summary(ctx, c) {
@@ -295,25 +291,57 @@
     if (!t) out.unshift(h('p', 'board-from', 'No step of this card is on record yet.'));
     return out;
   }
-  // Reviews: a block a finished review, the latest last: the judge's full breakdown (all four counts, a zero too),
-  // then its fold (the review's line; opened, each finding with its Reviewer, Judge and Fix rows and Reviewed lines).
-  // A block stays the same node while its review is as it was (ctx.list, as the belt row's review lines): a new token
-  // count redraws no open fold; a kept fold learns the card's count of reviews and whether it runs (RV.sync).
+  // Reviews: a block a finished review, the latest last: its fold, whose line is row 1 (the review chip, a mark a
+  // severity count and one chip for the findings that came back; opened, each finding with its Reviewer, Judge and Fix
+  // rows and Reviewed lines), then row 2, the judge's chips (all four counts, a zero too: judgeRow), the list of the
+  // chip open, and why the fix loop ended on it. The judge's text line ("judge: 2 accepted, ...") is not drawn here:
+  // its chips say it. A block stays the same node while its review is as it was (ctx.list, as the belt row's review
+  // lines): a new token count redraws no open fold or list; a kept fold learns the card's count of reviews and whether
+  // it runs (RV.sync), and an open list is drawn again when that count or the card's follow-ups changed.
   function drawReviews(ctx, c, panel) {
     const h = ctx.h, RV = window.DASH_APP.use('belt-reviews', {}), all = Array.isArray(c.reviews) ? c.reviews.filter((r) => r && typeof r === 'object') : [];
     if (panel.dataset.tab !== 'reviews') panel.replaceChildren();
-    const items = all.map((r, i) => ({ r, key: `${i}:${JSON.stringify(r)}` }));
-    ctx.list(panel, items, (x) => x.key, ({ r }) => {
-      const box = h('section', 'insp-review'), b = R().breakdown(r.judge);
-      if (b) {
-        const line = h('p', 'insp-judge');
-        line.append(h('span', 'board-label', 'Judge breakdown:'), ...b.map(([label, n]) => ctx.chip(`${label} ${n}`, n ? 'info' : 'quiet')));
-        box.append(line);
-      }
-      box.append(RV.fold(ctx, c, r, all.length, !c.landed, RV.line(ctx, c, r)));
+    const items = all.map((r, i) => ({ r, i, key: `${i}:${JSON.stringify(r)}` }));
+    const facts = (box) => { Object.assign(box, { ctx, c, count: all.length }); return JSON.stringify([all.length, [...ctx.filedOf(c.track, c.earlier)]]); };
+    ctx.list(panel, items, (x) => x.key, ({ r, i }) => {
+      const box = h('section', 'insp-review'), e = ctx.loopEnd(r);
+      Object.assign(box, { r, at: i });
+      const { head, judge } = RV.parts(ctx, r, { zero: true, press: (label) => {
+        if (S.judge.get(box.at) === label) S.judge.delete(box.at); else S.judge.set(box.at, label);
+        showJudge(box, true);
+      } });
+      box.append(RV.fold(ctx, c, r, all.length, !c.landed, head));
+      if (judge.length) box.append(judgeRow(ctx, judge), h('div', 'insp-judge-at'));
+      if (e) box.append(h('p', 'loop-end insp-loop-end', e));
+      box.facts = facts(box);
+      showJudge(box, true);
       return box;
-    }, (box) => RV.sync(box.lastChild, all.length, !c.landed, c));
+    }, (box) => {
+      RV.sync(box.firstChild, all.length, !c.landed, c);
+      const was = box.facts;
+      box.facts = facts(box);
+      if (was !== box.facts) showJudge(box, false);
+    });
     if (!all.length) panel.append(h('p', 'board-from', 'No review of this card has finished yet.'));
+  }
+  // Row 2 of a review: "Judge" and its four chips (RV.parts with zero: a chip with 0 is dim and no button). A press on a
+  // chip with a count opens its list under the row, and closes it on a second press; a press on another chip of the
+  // review opens that one in its place.
+  function judgeRow(ctx, chips) {
+    const row = ctx.h('div', 'insp-judge');
+    row.append(ctx.h('span', 'board-label', 'Judge'), ...chips);
+    return row;
+  }
+  // A review's judge chips and list as S.judge holds them (the label of its open chip, by review). again: a read of
+  // the findings that failed is asked again (a press, a new block), not when the read it waits for ends.
+  function showJudge(box, again) {
+    const at = box.querySelector(':scope > .insp-judge-at');
+    if (!at) return;
+    const open = S.judge.get(box.at) || null, J = open ? R().JUDGE[open] : null;
+    box.querySelectorAll(':scope > .insp-judge > button[data-sort]').forEach((b) => b.setAttribute('aria-expanded', String(Boolean(J) && b.dataset.sort === J.sort)));
+    if (!J) { at.replaceChildren(); return; }
+    const RV = window.DASH_APP.use('belt-reviews', {});
+    RV.put(at, RV.sorted(box.ctx, box.c, box.r, box.count, J, again, () => showJudge(box, false)));
   }
   // Done when and Seats & Actions: the card's own lines from the Board (DASH_APP.cardFoot) cut between the two tabs:
   // its Done-when check on Done when; its seats, stalls, split, slot and the note of a change on Seats & Actions,

@@ -2,7 +2,7 @@
 // On the belt's rules on Control Tower v2 (panels/belt.js, parts/belt-inspect.js, parts/belt-reviews.js), with no
 // page: the Stages column a card is in, the columns, the Push column's box of each project, the follow-ups queued
 // and held in scope, the words of a card's
-// split, of its slot beyond the cap and of what it does while it waits behind another card, its Done-when count, the judge's full breakdown of a review, what came of a finding's fix and the Card Inspector's tabs.
+// split, of its slot beyond the cap and of what it does while it waits behind another card, its Done-when count, the judge's full breakdown of a review and its chips' lists (JUDGE), what came of a finding's fix and the Card Inspector's tabs.
 // Each takes data and gives data: window.BELT_RULES holds them. dashboard-logic.ct2-belt.test.mjs tests them.
 (() => {
   'use strict';
@@ -90,6 +90,14 @@
     const n = (k) => (num(j[k]) && j[k] > 0 ? j[k] : 0);
     return [['Accepted', n('accepted')], ['Declined', n('declined')], ['Outside', n('outside')], ['Self-heals', n('selfheals')]];
   }
+  // The judge chips of a review (the Card Inspector's, the belt's card rows': parts/belt-reviews.js parts()), by breakdown label: the sort of the findings the chip lists (a finding's sort in
+  // GET reviews), the chip's tone (kind: a card kind's colour, lk-<kind>, in place of a tone) and its list's heading.
+  const JUDGE = {
+    Accepted: { sort: 'accepted', tone: 'info', head: 'Accepted: the fix session must fix these' },
+    Declined: { sort: 'declined', tone: 'quiet', head: 'Declined: not sent to the fix session' },
+    Outside: { sort: 'outside', tone: 'quiet', kind: 'followup', head: 'Outside the change: real, but this card did not cause it' },
+    'Self-heals': { sort: 'selfheals', tone: 'ok', head: "Self-heals: kept on the list for its area's batch card" },
+  };
   // What came of a finding's fix, one of FIXES: sort, how the judge sorted it; answer, the next review's answer on it
   // ('holds' or another), or null; next, a next review exists; end, the fix loop ended on this review; running, the card
   // can still get a review. 'unsaid': a next review came that did not answer it.
@@ -108,5 +116,5 @@
     const n = list(c && c.reviews).length, d = doneCount(c && c.doneWhen);
     return [['steps', 'Steps & Timeline'], ['reviews', `Reviews (${n})`], ['donewhen', d ? `Done when (${d})` : 'Done when'], ['seats', 'Seats & Actions']];
   }
-  window.BELT_RULES = { STAGES, FIXES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, fixOutcome, tabs };
+  window.BELT_RULES = { STAGES, FIXES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs };
 })();

@@ -442,7 +442,7 @@
   }
   function fitHead() {
     if (!app.headView) return;
-    const box = app.headView.box, tiles = app.headView.tiles;
+    const box = app.headView.box, tiles = app.headView.tiles.filter((t) => box.contains(t.a));  // a tile in the top row (parts/ct-top.js) takes no room here
     app.headView.fitted = null;
     tiles.forEach((t) => { t.a.hidden = false; });
     box.style.minWidth = '';
@@ -476,7 +476,7 @@
     return `Stale: the newest data is ${age === null ? 'of unknown age' : `${ago(age)} old`}, so what you see can be out of date. If it stays old, ${RESTART}.`;
   }
   function status() {
-    const el = byId('status'), up = byId('updated');
+    const el = byId('status'), up = byId('updated'), at = byId('updated-at');  // at: the update's clock time, for the top row (index.html)
     let word = 'Loading', tone = 'quiet';
     const age = app.updatedAt === null ? null : now() - app.updatedAt, idleMs = app.alive && Number.isInteger(app.alive.idleSec) && app.alive.idleSec > 0 ? app.alive.idleSec * 1000 : 0;  // the slow idle cycle is not Stale (alive.js idleSec)
     if (app.alive !== null && !app.aliveOld && now() - app.aliveSeenAt > ALIVE_MS) { word = 'Feed stopped'; tone = 'bad'; }
@@ -491,7 +491,7 @@
     // The button takes room in the head line: a head draw queued for this frame fits it then, after its tiles.
     if (rs.hidden === fault) { rs.hidden = !fault; if (!headQueued) refit(); }
     // It runs on every 1 s tick: each value is written only when it differs.
-    setText(up, app.updatedAt === null ? 'never' : `${ago(age)} ago`);
+    setText(up, app.updatedAt === null ? 'never' : `${ago(age)} ago`); if (at) setText(at, app.updatedAt === null ? '' : stamp(app.updatedAt));
     const banner = byId('banner');
     const text = faultSaid(word, age);
     setHidden(banner, !text);

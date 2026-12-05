@@ -1163,8 +1163,10 @@ A step line of a card that waited holds `waits`: one `{name, sec}` for each name
 that name added together. The names are `slot`, the `wait` of a `test` line, `judge`, the `judge.sec` of a `review`
 line, and the name of each wait the engine noted for the card since its line before: `cards` (on a card that changes
 the same files), `turn` (for the landing turn), `main` (for main to change), `machine` (for the machine hold or the
-repair lane), `cap` (for room under the card cap) and `proof` (the bug-card proof check). A `start` line never holds
-`waits`, so the waits noted before it go on the next line. A card that did not wait has no `waits` on its lines.
+repair lane), `cap` (for room under the card cap) and `proof` (the bug-card proof check). The `start` line of the
+Test or Land step holds the `waits` noted before it. Other `start` lines never hold `waits`, a `start` line with
+`waitFor` too, so the waits noted before them go on the next line. A card that did not wait has no `waits` on its
+lines.
 
 A card whose tests already passed on what it holds, while it waited to land, is not run again: its `test` line is a
 `pass` with `reused: true` and no run. No passing output is kept. The Board's card shows the Test step's time as

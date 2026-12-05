@@ -5,7 +5,7 @@
 // groups, and the three groups of follow-up cards and cards with no GitHub issue under Queue. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, clone, board, bcard, column, inCol, act, dragTo, OPEN, P, cases, loopP, record, produced, issuesP, panel } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, clone, board, bcard, column, inCol, act, dragTo, OPEN, P, cases, loopP, record, produced, issuesP, panel, factText } from './dashboard-view.helpers.mjs';
 import { v2, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -164,9 +164,22 @@ test('v2 Held & Queued: the tags say why a card waits, and Held names each hold'
 test('v2 Held & Queued: the follow-up counts, the two groups under Queue, their lane tags and their two-click Start now', async () => {
   const w = page();
   assert.equal(column(w, 'queue').querySelector('.chip').textContent, '3 follow-ups, 1 held');
-  assert.deepEqual(Array.from(board(w).querySelectorAll('.board-counts .board-split'), (x) => x.textContent), [
+  assert.deepEqual(Array.from(board(w).querySelectorAll('.board-counts .board-split'), factText), [
     '9 open3 queued1 held by you3 held by a label or skipped by a rule1 landed, not pushed2 on the belt',
     '3 follow-up cards0 on the belt1 queued1 held1 follow-up issues queued']);
+  // Bug it catches (#2955): the queue and follow-up counts drawn as words in a run of text: a count not a tile with its
+  // number first in b.fact-n, the total not first, a held count with no colour, or a count of 0 that looks like any other.
+  const row = (i) => Array.from(board(w).querySelectorAll('.board-counts .board-split')[i].children, (c) => [c.className, c.firstChild.localName, c.firstChild.textContent]);
+  assert.deepEqual(row(0), [['fact-count', 'b', '9'], ['fact-count', 'b', '3'], ['fact-count fact-warn', 'b', '1'], ['fact-count', 'b', '3'],
+    ['fact-count fact-warn', 'b', '1'], ['fact-count fact-info', 'b', '2']], 'the queue row: each count a tile, the total first');
+  assert.deepEqual(row(1), [['fact-count', 'b', '3'], ['fact-count fact-info fact-zero', 'b', '0'], ['fact-count', 'b', '1'], ['fact-count fact-warn', 'b', '1'],
+    ['fact-count', 'b', '1']], 'the follow-up row: the 0 on the belt is dim');
+  const none = snap();
+  none.panels.board.data.open.split.you = 0;
+  next(w, none);
+  // Bug it catches too: the redraw keeps the old amber held tile for the landed count, before the label-or-rule one.
+  assert.deepEqual(row(0), [['fact-count', 'b', '9'], ['fact-count', 'b', '3'], ['fact-count fact-warn fact-zero', 'b', '0'], ['fact-count', 'b', '3'],
+    ['fact-count fact-warn', 'b', '1'], ['fact-count fact-info', 'b', '2']], 'the queue row: 0 held by you is dim, still shown, and in its place');
   assert.deepEqual(groupsOf(w), [['cards-next', 'Cards with no GitHub issue to build next (2)'], ['followups-held', 'Held follow-up cards (1)']]);
   assert.deepEqual(['cards-next', 'followups-held'].map((g) => groupRows(w, g).map((li) => [li.dataset.card, chips(li).filter((t) => t.startsWith('Waits for'))])),
     [[['c9-x', ['Waits for Card 1, Card 3']], ['c9-t', []]], [['c9-z', []]]], 'the follow-up lanes 1 and 3 on the queued follow-up row alone');

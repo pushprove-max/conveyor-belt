@@ -596,6 +596,17 @@ export const hidePanel = (w, id) => w.document.getElementById(`show-${id}`).clic
 // than one project.
 export function pickProject(w, repo) { const s = w.document.querySelector('#machine-head [data-act="project"]'); s.value = repo; s.dispatchEvent(new w.Event('change')); }
 export const heading = (el) => el.querySelector('.panel-title').textContent;
+// An element's text as words, with its Board facts as parts (count tiles and measures, parts/app-facts.js) read as
+// they would be said: the number or the label, then a space, then the word or value ("12 open", "Lanes 3 of 5").
+// textContent alone runs them together ("12open"). null for no element.
+export function factText(el) {
+  if (!el) return null;
+  const c = el.cloneNode(true);
+  c.querySelectorAll('.fact-n, .fact-label').forEach((n) => n.append(' '));
+  return c.textContent;
+}
+// The count tiles in an element, each as its words: ['4 failed cases', '1 flaky'].
+export const countTiles = (el) => Array.from(el.querySelectorAll('.fact-count'), factText);
 export const settle = () => new Promise((r) => setImmediate(r));
 export const pending = (w, name) => w.document.head.querySelector(`script[src^="${name}"]`);
 // The page reads data.js by adding a script tag; the test answers it, as the browser would once the file ran.

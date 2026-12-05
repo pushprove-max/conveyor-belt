@@ -129,7 +129,7 @@ const TAB2 = (id) => (id === 'machine' ? 'overview' : TAB(id));
 test('v2 page: the page loads only its own files, and each panel shows a skeleton until its data comes', () => {
   assert.match(V2, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self';[^"]*connect-src 'self'[^"]*">/);
   assert.deepEqual(Array.from(V2.matchAll(/<script src="([^"]+)">/g), (m) => m[1]),
-    ['app.js', 'head.js', 'panels/index.js', 'parts/ct-shell-rules.js', 'parts/ct-overlays.js', 'parts/ct-account.js', 'parts/ct-shell.js', 'boot.js']);
+    ['app.js', 'head.js', 'panels/index.js', 'parts/ct-shell-rules.js', 'parts/ct-overlays.js', 'parts/ct-account.js', 'parts/ct-top.js', 'parts/ct-shell.js', 'boot.js']);
   assert.doesNotMatch(V2, /<script>|<style|style="|https?:\/\//, 'no inline code or style, and nothing from another host');
   for (const tab of ['overview', 'rules']) {
     const w = v2({ tab, list: LIST.filter((x) => TAB2(x) === tab) });

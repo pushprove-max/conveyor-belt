@@ -137,7 +137,7 @@ test('a changed draw of Cost to no spend takes its help line off', () => {
 test('a changed draw of On the belt keeps the judge help line in the review row it keeps', () => {
   const judged = (d) => { d.cards[0].reviews[0].judge = { ran: true, accepted: 1, declined: 1 }; };
   const { w, p, send } = feed('belt', '?tab=overview&view=active', judged);
-  const line = Array.from(p.querySelectorAll('.help-line[data-help]')).find((x) => x.previousElementSibling && x.previousElementSibling.matches('.judged'));
+  const line = Array.from(p.querySelectorAll('.help-line[data-help]')).find((x) => x.previousElementSibling && x.previousElementSibling.matches('.review-judge-at'));
   assert.ok(line, 'the judged review has its help line');
   const seen = [], obs = new w.MutationObserver((ms) => seen.push(...ms));
   obs.observe(p, { childList: true, subtree: true });
@@ -146,7 +146,7 @@ test('a changed draw of On the belt keeps the judge help line in the review row 
   assert.ok(p.querySelector('.live-action'), 'the new live action is drawn');
   assert.deepEqual(helpIn(seen, 'removedNodes').map((n) => n.textContent), [], 'a help line was taken off');
   assert.deepEqual(helpIn(seen, 'addedNodes').map((n) => n.textContent), [], 'a help line was added');
-  assert.ok(line.isConnected && line.previousElementSibling.matches('.judged'), 'the judge help line stays under its line');
+  assert.ok(line.isConnected && line.previousElementSibling.matches('.review-judge-at'), 'the judge help line stays under its line');
 });
 
 // A cost that holds a step priced as an estimate (#1585: its usage was read in part, or not at all) is shown with `~`

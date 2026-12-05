@@ -95,9 +95,9 @@ test('v2 page: n, the pill, the Needs you tile and Close hide and show the dock;
   assert.deepEqual([shown(), w.DASH_APP.tab, new URL(w.location.href).searchParams.get('tab')], [true, 'tests', 'tests'], 'a jump shows it on the view in place');
 });
 
-// Bug it catches: on a phone with Needs you at 0 the pill is hidden (ct-shell.css .needs-pill.zero), so the dock's
-// Close that gives the focus to the pill loses the keyboard user's focus; Menu, beside it in the row, takes it.
-test('v2 page: on a phone with Needs you at 0 the dock\'s Close gives the focus to Menu, not to the hidden pill', () => {
+// Bug it catches: on a phone with Needs you at 0 the dock's Close that sends the focus elsewhere than the pill, which
+// now stays in the row at 0 (issue 2959), so the keyboard user loses the control that opened the dock.
+test('v2 page: on a phone with Needs you at 0 the dock\'s Close gives the focus back to the pill', () => {
   const none = full();
   Object.assign(none.panels.needs.data.cards, { waiting: [], blocked: [], opened: [], asks: [] });
   const w = v2({ tab: 'overview', width: 700 });
@@ -105,7 +105,7 @@ test('v2 page: on a phone with Needs you at 0 the dock\'s Close gives the focus 
   assert.ok($(w, '#pill-needs').classList.contains('zero'), 'the pill is at 0');
   $(w, '#dock-close-btn').focus();
   $(w, '#dock-close-btn').click();
-  assert.deepEqual([dock(w).contains(w.document.activeElement), w.document.activeElement.id], [false, 'btn-mobile-menu']);
+  assert.deepEqual([dock(w).contains(w.document.activeElement), w.document.activeElement.id], [false, 'pill-needs']);
 });
 
 // Bugs it catches: a filter that hides no group, or hides the groups of its own kind; the focus lost from the filter
