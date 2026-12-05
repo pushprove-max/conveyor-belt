@@ -117,6 +117,24 @@ class Read(Base):
                 self.assertIn(why, err)
                 self.assertEqual(self.file(), text.encode())
 
+    def test_review_rules_are_read_only_in_their_ranges(self):
+        """Bug caught: a stored reviewsmax or reviewsmin outside 1 to 50, or not whole, or a minorstop that is not true,
+        false or null, was read, so the review loop (loopstop(), lib/card.sh) compared the reviews with it; or null
+        (not set: the pack's value) or an edge of the range was refused."""
+        for text, why in (('{"rules": {"reviewsmax": 51}}', "reviewsmax or reviewsmin"), ('{"rules": {"reviewsmin": 0}}', "reviewsmax or reviewsmin"),
+                          ('{"rules": {"reviewsmax": 2.5}}', "reviewsmax or reviewsmin"), ('{"rules": {"reviewsmin": "3"}}', "field rules"),
+                          ('{"rules": {"minorstop": "on"}}', "field rules")):
+            with self.subTest(text=text):
+                self.put(text)
+                rc, out, err = self.act("pause")
+                self.assertEqual((rc, out), (1, ""), f"{text}: {err}")
+                self.assertIn(why, err)
+                self.assertEqual(self.file(), text.encode())
+        self.put({"rules": {"reviewsmax": 50, "reviewsmin": 1, "minorstop": False}})
+        self.assertEqual([self.rec("pause")["rules"][k] for k in ("reviewsmax", "reviewsmin", "minorstop")], [50, 1, False])
+        self.put({"rules": {"reviewsmax": None}})
+        self.assertEqual(self.rec("pause")["rules"]["reviewsmax"], None)
+
     def test_takes_the_shapes_ctlcheck_takes_at_their_edges(self):
         """Bug caught: the reader refused a record lib/control.sh reads, at an edge of a range or a time jq's
         fromdate takes (a 61st second, February 31st)."""
@@ -243,6 +261,28 @@ class Actions(Base):
         rc, _, err = self.act("rules", "testskip=on", keys=["prefix=area:"])
         self.assertEqual(rc, 2)
         self.assertIn("control rules: testskip=on with teststeponly=on is refused", err)
+
+    def test_review_rules(self):
+        """Bug caught: reviewsmax and reviewsmin not kept as numbers, or minorstop not as true or false; a reviewsmin
+        over the reviewsmax in force (the record's, else the pack's reviews= key) saved; or, with the pack's values
+        unread (no reviews= key), one of the two saved unchecked."""
+        k = ["prefix=area:", "reviews=3 1"]
+        r = self.rec("rules", "reviewsmax=5", "reviewsmin=4", "minorstop=off", keys=k)
+        self.assertEqual([r["rules"][x] for x in ("reviewsmax", "reviewsmin", "minorstop")], [5, 4, False])
+        before = self.file()
+        for args, keys, want in ((("reviewsmax=3",), k, (2, "reviewsmin 4 is more than reviewsmax 3")),
+                                 (("reviewsmax=50", "reviewsmin=51"), k, (2, "is not a rule and a value it takes")),
+                                 (("reviewsmin=2",), ["prefix=area:"], (1, "the review rules could not be read"))):
+            with self.subTest(args=args, keys=keys):
+                rc, _, err = self.act("rules", *args, keys=keys)
+                self.assertEqual(rc, want[0], err)
+                self.assertIn(want[1], err)
+                self.assertEqual(self.file(), before)
+        self.put({})
+        rc, _, err = self.act("rules", "reviewsmin=3", keys=["prefix=area:", "reviews=2 1"])
+        self.assertEqual(rc, 2, err)
+        self.assertIn("control rules: reviewsmin 3 is more than reviewsmax 2", err)
+        self.assertEqual(self.rec("rules", "minorstop=on", keys=["prefix=area:"])["rules"]["minorstop"], True)
 
 
 class Calls(Base):

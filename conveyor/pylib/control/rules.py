@@ -12,13 +12,14 @@ SOLOBAD = ("teststep=solo with teststeponly=on is refused: with no Test step, th
            "Turn one of the two back")
 # The rules that are on or off; an area rule (the pack's area prefix and a name) is on or off too.
 ONOFF = ("P[0-3]|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch"
-         "|testissues|foremanissues|followupissues|releaseissues|splitissues")
+         "|testissues|foremanissues|followupissues|releaseissues|splitissues|minorstop")
 FORMS = (rf"({ONOFF})=(on|off)", "(split|pick)=(off|shadow|on)",
          "healsdays=([1-9][0-9]{0,2}|[1-2][0-9]{3}|3[0-5][0-9]{2}|36[0-4][0-9]|3650)", "followupdepth=[1-5]",
          "blockrun=(0|[1-9][0-9]?|100)", "(cardusd|issueusd|dayusd)=([1-9][0-9]{0,4}|100000|off)",
          "pushbatchwhen=([1-9][0-9]?|100|([01][0-9]|2[0-3]):[0-5][0-9])", "pushbatchtests=(linked|all)",
-         "teststep=(on|solo)", "p2followups=(queue|hold|batch)", "mutwhen=(off|test|build|both)", "mutmin=([1-9][0-9]?|100)")
-NUMBERS = ("healsdays", "followupdepth", "blockrun", "pushbatchwhen", "mutmin")
+         "teststep=(on|solo)", "p2followups=(queue|hold|batch)", "mutwhen=(off|test|build|both)", "mutmin=([1-9][0-9]?|100)",
+         "(reviewsmax|reviewsmin)=([1-9]|[1-4][0-9]|50)")
+NUMBERS = ("healsdays", "followupdepth", "blockrun", "pushbatchwhen", "mutmin", "reviewsmax", "reviewsmin")
 USD = ("cardusd", "issueusd", "dayusd")
 WORDS = ("split", "pick", "pushbatchtests", "teststep", "mutwhen", "p2followups")
 TESTRULES = ("teststep", "teststeponly", "testskip")
@@ -83,6 +84,21 @@ def testrulesbad(new, old=None):
     if r.get("teststep") == "solo" and r.get("teststeponly") is True:
         w.append(SOLOBAD)
     return "; ".join(w)
+
+
+def reviewsbad(c, a, args, pack):
+    """Why the record c is refused for its review rules: a rules action that
+    sets reviewsmax or reviewsmin, whose reviewsmin in force is over its reviewsmax in force (each the record's, else
+    the pack's: pack is (review.maxReviews, review.minReviews), the reviews= key); None when it holds, or the action
+    sets neither."""
+    if a != "rules" or not any(re.match("reviewsm(ax|in)=", x) for x in args):
+        return None
+    if pack is None:
+        return "the review rules could not be read (the control record or the pack's review fields)"
+    r = c["rules"]
+    mx = pack[0] if r.get("reviewsmax") is None else r["reviewsmax"]
+    mn = pack[1] if r.get("reviewsmin") is None else r["reviewsmin"]
+    return f"reviewsmin {mn} is more than reviewsmax {mx}" if mn > mx else None
 
 
 def namestest(a, args):

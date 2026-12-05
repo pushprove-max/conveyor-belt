@@ -473,13 +473,14 @@ blockwhy() {
 # The build's pause hook goes as the fact snaphook, as the daemon's build has not this environment (snaphook(),
 # lib/views.sh), and PATH as the fact path, so the CLIs the build looks for and runs are those on this PATH.
 snapfacts() {
-  local k cb bw
+  local k cb bw rv
   cb=$(for k in "${!CLIBIN[@]}"; do printf '%s\0%s\0' "$k" "${CLIBIN[$k]}"; done \
     | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | {(.[$i]): .[$i + 1]}] | add // {}') && bw=$(blockwhy) || return 1
+  rv=$(reviewrules 2>/dev/null) || rv=$MAX_REVIEWS # the reviewsmax in force, as a review reads it (reviewsnow(), lib/control.sh)
   # shellcheck disable=SC2034 # read by the caller of pylib.snapshot (snappy, commands/snapshot.sh; snapfresh, tests/helpers/snapboth.sh)
   SNAPARGS=("main=$MAIN" "cards=$CARDS" "repo=$REPO" "host=$HOST" "home=$HOME" "github=${GITHUB:-}" "now=${CONVEYOR_NOW:-}"
     "tz=${TZ:-}" "notes=${SNAPNOTES:-}" "counts=${SNAPCOUNTS:-}" "versions=$VERSIONS" "shut=$SHUT" "ownshut=$OWNSHUT"
-    "engshut=$ENGSHUT" "nobenefit=$NOBENEFIT" "cap0=$CAP0" "lanesmax=$LANESMAX" "maxreviews=$MAX_REVIEWS"
+    "engshut=$ENGSHUT" "nobenefit=$NOBENEFIT" "cap0=$CAP0" "lanesmax=$LANESMAX" "maxreviews=${rv%% *}"
     "efforts=$EFFORTS" "snapkeep=$SNAPKEEP" "pushkeep=$PUSHKEEP" "flakydays=$FLAKY_DAYS" "locklimit=$LOCKLIMIT"
     "tamax=$TAMAX" "tadebugmax=$TADEBUGMAX" "tadebuglimit=$TADEBUGLIMIT" "nodeps=$NODEPS" "lanekinds=$LANEKINDS"
     "nowmax=$NOWMAX" "cardidre=$CARDIDRE" "models0=$MODELS0" "clinames=$CLINAMES" "clibin=$cb" "clittl=$CLI_TTL"

@@ -242,9 +242,9 @@ whole() {
 # [row, state] of each card that file names. The rows are the view rows of pylib.views (pyview(), lib/records.sh), which
 # makes them as rows.jq does; the states file is named by its absolute path, as the daemon has not this folder.
 rows() { # [records file: the retried file's lines are card records too] [file of card states]
-  local states=${2:-}
+  local states=${2:-} rv; rv=$(reviewrules 2>/dev/null) || rv=$MAX_REVIEWS # the reviewsmax in force, as a review reads it (reviewsnow(), lib/control.sh)
   [ -z "$states" ] || [[ $states == /* ]] || states=$PWD/$states
-  pyview rows "$MAX_REVIEWS" "$NODEPS" "$YES" "$LINTYES" "$SHUT" "$OWNSHUT" "$ENGSHUT" ${states:+"$states"} < "${1:-$READ}"
+  pyview rows "${rv%% *}" "$NODEPS" "$YES" "$LINTYES" "$SHUT" "$OWNSHUT" "$ENGSHUT" ${states:+"$states"} < "${1:-$READ}"
 }
 cards() {
   local out models url n t titles='{}'

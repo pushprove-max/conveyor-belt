@@ -455,8 +455,8 @@ outside finding, the card's filed line names its follow-up
 card are filed together: one follow-up holds each finding that is filed the same way (held, released by the owner's
 standing order, or neither), 8 findings at most, each in its own block with its `Kind:` line (docs/cards.md,
 Declined findings and follow-ups). A line the reviewer
-itself starts with `OUTSIDE:` is a finding. From the first review on, a NO-GO whose findings are all new and all P2
-or P3 ends the fix loop: none of them comes back after its fix, and none is P0 or P1 (a finding with no level is P1).
+itself starts with `OUTSIDE:` is a finding. From review `reviewsmin` on (the rule, else the pack's `review.minReviews`,
+by default the first review), and only while `minorstop` is on (the rule, else the pack's `review.minorStop`, by default on), a NO-GO whose findings are all new and all P2 or P3 ends the fix loop: none of them comes back after its fix, and none is P0 or P1 (a finding with no level is P1).
 The card gets no fix session for them. It lands, and each harm finding is filed as a follow-up in the same
 way; a finding of another kind goes to its list. The review's line says `new-p2` as the reason that the loop ended. A
 review with a new P0 or P1, or with a finding that comes back, does not end the loop this way: the other reasons
@@ -471,7 +471,8 @@ misleading name or message, a small inconsistency or dead code the change left) 
 wrong result. A real outside finding is filed at any level, also when its proof needs an uncommon input or timing. An accepted P3 is handled by the control record's rule `P3` (the Rules
 tab): on, it is a finding as a P2 is, so it goes to its list when the judge gives it a kind that is not `harm` (below)
 and otherwise makes a NO-GO as a P2 does (a review whose findings are all P2 or P3 ends the loop with no fix round,
-unless the card is at the follow-up depth cap and the review is not its last: `new-p2`, above) and, still open after the last review, is filed as a follow-up of the pack's P3 priority (with no priority label when the pack has fewer than four:
+unless the card is at the follow-up depth cap and the review is not its last, the review comes before review `reviewsmin`,
+or the rule `minorstop` is off: `new-p2`, above) and, still open after the last review, is filed as a follow-up of the pack's P3 priority (with no priority label when the pack has fewer than four:
 an issue with none counts as P3). Off, it becomes a
 `MINOR:` line of the review: listed and counted on the card's review line, with no fix round and no follow-up, and a
 review left with no other finding is a GO. This holds with the judge off too, where every finding is accepted. A

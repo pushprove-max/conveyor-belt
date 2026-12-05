@@ -639,7 +639,8 @@ CX_GUARD=${CONVEYOR_CODEX_GUARD:-$CODE/codex/guard.mjs}
 # The guard hook every agy build, fix and rebase session runs (agyready(), lib/agy.sh).
 # shellcheck disable=SC2034 # read by lib/agy.sh, which conveyor.sh sources beside this file
 AGY_GUARD=${CONVEYOR_AGY_GUARD:-$CODE/agy/guard.mjs}
-MAX_REVIEWS=3 # the review rule in README.md
+# shellcheck disable=SC2034 # read by lib/views.sh, lib/snapshot.sh and lib/control.sh, which conveyor.sh sources beside this file
+MAX_REVIEWS=3 # the review rule in README.md: the review loop, the snapshot's facts and the card rows read rules.reviewsmax (reviewrules(), lib/control.sh), this only when that fails (reviewsnow(), snapfacts(), rows())
 # The least time, in seconds, a `serve` run from its checkout runs before it restarts on the checkout's new engine code
 # (turnopen(), lib/run.sh): it picks cards meanwhile, each on the checkout's new code (cardon(), lib/install.sh), so a
 # belt that lands engine code every few minutes does not stop its picks to restart at each landing (issue 2213).

@@ -26,6 +26,8 @@ The keys, each a value the caller has (the daemon has not the caller's environme
   open                                                 for now: the open issues' numbers and the card ids of now
                                                        that count (nowrefuse()), a JSON list
   prefix                                               for rules: the pack's area prefix (labels.areaPrefix)
+  reviews                                              for rules: the pack's review.maxReviews and review.minReviews,
+                                                       as `<max> <min>` (rules.reviewsbad())
   clinames, efforts                                    for a seat set to a CLI, and a card's seat or the light
                                                        judge set to a model: CLINAMES (words) and EFFORTS (lib/paths.sh)
   clis                                                 for a seat set to a CLI: the host's report (hostclis())
@@ -74,7 +76,7 @@ PRESETACTIONS = ("list", "show", "diff", "apply", "putback", "undo")
 NEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "serena", "holdlog", "by")
 PRESETNEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "presets0", "presets", "presettop",
                 "presetrules", "efforts", "clinames", "missing", "host", "suitetag")
-KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "holdby", "sums", "open", "prefix", "clinames", "efforts", "clis", "allowed", "host",
+KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "holdby", "sums", "open", "prefix", "reviews", "clinames", "efforts", "clis", "allowed", "host",
         "presets0", "presets", "presettop", "presetrules", "missing", "top", "collab", "suitetag", "member", "boxes")
 USAGE = ("usage: python3 -S -m pylib.control <state folder> apply|preset <control file> <defaults file> <key>=<value>... "
          "-- <action> [<arg>...] | ask <question> <key>=<value>...")
@@ -101,6 +103,9 @@ def value(k, v):
               "clis": lambda: type(x) is dict,
               "collab": lambda: type(x) is list and all(type(i) is int for i in x)}.get(k, lambda: type(x) is list and all(type(i) is str for i in x))()
         return x if ok else None
+    if k == "reviews":
+        m = re.fullmatch("([1-9][0-9]{0,8}) ([1-9][0-9]{0,8})", v)
+        return (int(m[1]), int(m[2])) if m else None
     if k == "clinames":
         return v.split(" ") if re.fullmatch("[a-z]+( [a-z]+)*", v) else None
     if k == "missing":
@@ -197,6 +202,9 @@ def apply(path, dpath, o, a, args, err):
     why = rules.testrulesbad(c, None if rules.namestest(a, args) else before)
     if why:
         raise Refused(f"conveyor: control {a}: {why}; nothing changed", 2)
+    why = rules.reviewsbad(c, a, args, o.get("reviews"))
+    if why:
+        raise Refused(f"conveyor: control {a}: {why}; nothing changed", 2 if o.get("reviews") else 1)
     return core.write(path, old, c, held, (o["holdlog"], o["by"], core.clock(o.get("clock"))), err)
 
 

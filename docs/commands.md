@@ -246,6 +246,23 @@
   stays as it was. An order wakes the running loop, as a hold or a release does. A turn that is filling free slots
   then starts only the cards it had already chosen, and the next turn starts at once with the issues read again. With
   no wake, a turn fills every free slot.
+  `control rules` takes three review rules. Each one you set wins over the pack's value: the pack's
+  `review.maxReviews`, `review.minReviews` or `review.minorStop`. When neither sets it, the default holds.
+  - `reviewsmax=<1-50>`: the most reviews a card gets. The default is 3.
+  - `reviewsmin=<1-50>`: the least reviews a card with findings gets. Until then, a review whose findings are all
+    new and all P2 or P3 does not end the reviews: the card gets a fix round and another review. A clean review
+    (`GO`) always ends them. The default is 1. A value over the `reviewsmax` in force is refused with
+    `control rules: reviewsmin <n> is more than reviewsmax <m>`, and a `reviewsmax` under the `reviewsmin` in force
+    is refused the same way. The pack check refuses a `review.minReviews` over `review.maxReviews`. If a pack change
+    puts `review.maxReviews` under the `reviewsmin` of this command, the reviews use that `review.maxReviews` as the
+    least too. The other rules stay as you set them.
+  - `minorstop=on|off`: whether a review whose findings are all new and all P2 or P3 ends the reviews. On, the
+    default, the card lands and files them as follow-ups. Off, it gets a fix round and another review, until
+    `reviewsmax`.
+
+  With the three defaults, a card gets 3 reviews at most, plus the extra reviews after a fix of a privacy hit or of a
+  P1 on a last review. The first review whose findings are all new and all P2 or P3 ends them
+  ([When the fix loop ends](cards.md#when-the-fix-loop-ends)).
 
 ## Every command `conveyor.sh` takes
 
