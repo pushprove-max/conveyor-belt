@@ -293,7 +293,9 @@ A word wider than the pane breaks between whole characters.
   [The actions tab](#the-actions-tab).
   In the terminal, the head, the count band and the tabs stay at the top of the pane. The part under the tabs
   scrolls: press PgUp or PgDn while the pane has the focus. Each tab keeps its scroll place when you go to another
-  tab and back. In the Code tab of Claude Desktop, the whole pane scrolls, with the head and the tabs.
+  tab and back. A dim line under that part says so: it starts `PgUp PgDn scroll`, and says that the tab keeps its
+  place when you go to the actions tab and back. In the Code tab of Claude Desktop, the whole pane scrolls, with the
+  head and the tabs, and that line does not show.
 - **The status line**: the Foreman's state (`Foreman listening`, or `Foreman not listening` with the reason), a loop
   that is not picking (`shop paused`), and on the right `! 2 plugin problems` when the Foreman noted some. The count
   holds only the problems that are not filed yet. When the Foreman says that a problem was filed (`filed as #<n>`),
