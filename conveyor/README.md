@@ -2079,7 +2079,7 @@ that pass, so the next landing gate runs the commands again. The card's findings
 reply is, with no gate run after it. Its fix line's reason starts `lint:`, and the Board names the step
 `Fix <n>: lint findings`. The card then goes round to a review, which is a last review, as after a test fix. When
 `lintgate` returns 2, at the review gate or the landing gate, `card()` sets its local `lintfixed`. A review fix or a
-test fix clears it. While it is set, `afterreview()` takes no `p1`: a P1 of a last review gets no fix round and is
+test fix clears it. While it is set, `afterreview()` takes no `p1`: a P0 or P1 of a last review gets no fix round and is
 filed as a follow-up. The lint fix resets no limit: `max-reviews` and `repeat` (`loopstop()`) count the same pass and
 rounds, so after a loop that ended at `repeat` or `max-reviews` the review after a landing lint fix is the last one. The
 review gate of that pass does not run on the change the fix left (`lfix`, its `cardpatch`): the landing gate decides

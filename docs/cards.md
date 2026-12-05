@@ -545,7 +545,7 @@ if all of these are true:
 The pass stays the card's lint result, and the card gets no new `lint` line.
 
 - A finding goes to one fix session before any test runs. Its step is `Fix <n>: lint findings`. Then the card goes to
-  a review, and that review is its last review: a `NO-GO` lands with follow-ups. A P1 in it gets no fix round, and
+  a review, and that review is its last review: a `NO-GO` lands with follow-ups. A P0 or P1 in it gets no fix round, and
   becomes a follow-up ([When the fix loop ends](#when-the-fix-loop-ends)). The gate before that review does not
   run again on the fixed change.
 - At the next landing gate, a finding that is still there blocks the card with the reason
@@ -807,14 +807,13 @@ ends, the card goes on to its tests and its landing gate, and lands. Each `harm`
 follow-up card files them (below). A finding of
 another kind goes to its list (Harm or self-heals, below). A finding that the judge declined is not filed.
 
-If the last review is a `NO-GO` that holds a `harm` P1 finding and no P0, the card first gets one fix session, once,
-and one more review of that fix alone. If that review still holds a P1, the card lands and the P1 becomes a follow-up.
-A P0 on the last review gets no extra fix session: the card lands, and the P0 becomes a follow-up. A finding with no
-kind counts as `harm`, and a finding with no level counts as P1.
+If the last review is a `NO-GO` that holds a `harm` P0 or P1 finding, the card first gets one fix session, once,
+and one more review of that fix alone. If that review still holds a P0 or P1, the card lands and the finding becomes a
+follow-up. A finding with no kind counts as `harm`, and a finding with no level counts as P1.
 
-A P1 also gets no extra fix session when the last fix before that review was a fix of lint findings, at the review
-gate or at the landing gate. The card lands, and the P1 becomes a follow-up. A fix of review findings or of failed
-tests after the lint fix gives the P1 its fix session again. A fix of lint findings does not reset the count of
+A P0 or P1 also gets no extra fix session when the last fix before that review was a fix of lint findings, at the review
+gate or at the landing gate. The card lands, and the finding becomes a follow-up. A fix of review findings or of failed
+tests after the lint fix gives the finding its fix session again. A fix of lint findings does not reset the count of
 reviews. If the loop ended at `repeat` or `max-reviews` and the landing gate then finds a lint finding, the card gets
 one fix session and one review, and that review is the last one. After a stop at `max-reviews`, the card has the
 maximum number of reviews plus 1.
