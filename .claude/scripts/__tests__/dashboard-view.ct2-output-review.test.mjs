@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// A review's "Show output" is its findings as rows, not a mono block. Bug it catches: a NO-GO review's findings drew as
-// one wall of monospace text, so the owner could not pick out one finding or see how serious it was. The rows come
-// from output() in app.js, which On the belt, Landed today and Needs you all use; Needs you's blocked card is the
-// fixture here. A test step's output keeping its mono block and failures list is in dashboard-view.ct2-dock-2.
-// Shared setup: dashboard-view.helpers.mjs.
+// A review's "Show output" is its findings as rows, not a mono block, on Control Tower v2's page (v2.html). Bug it
+// catches: a NO-GO review's findings drew as one wall of monospace text, so the owner could not pick out one finding
+// or see how serious it was. The rows come from output() in app.js, which On the belt, Landed today and Needs you all
+// use; Needs you's blocked card, in the Action Dock, is the fixture here. A test step's output keeping its mono block
+// and failures list is in dashboard-view.ct2-dock-2. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, settle, full, cases, trackOf, openEvery } from './dashboard-view.helpers.mjs';
+import { deliver, settle, full, cases, trackOf, openEvery } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -24,18 +26,18 @@ const LINES = [
 ];
 
 const draw = () => {
-  const w = boot();
+  const w = v2();
   const copied = [];
   Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
   const data = full();
   const blocked = data.panels.needs.data.cards.blocked[0];
   blocked.tail = LINES.join('\n');
   deliver(w, data);
-  const out = panel(w, 'needs').querySelector(`li[data-key="blocked:${blocked.card}"] details.output`);
+  const out = shown(w, 'needs').querySelector(`li[data-key="blocked:${blocked.card}"] details.output`);
   return { out, copied, rows: Array.from(out.querySelectorAll('.output-findings > li.output-finding')) };
 };
 
-test('a review output draws one closed fold per finding, in order: chip, sentence, place; opened, a bold Finding and a Proof part; code spans and line links; a plain line whole; Copy copies the raw lines', async () => {
+test('v2 Action Dock: a review output draws one closed fold per finding, in order: chip, sentence, place; opened, a bold Finding and a Proof part; code spans and line links; a plain line whole; Copy copies the raw lines', async () => {
   const { out, copied, rows: r } = draw();
   assert.equal(out.querySelector('.output-rows'), null, 'no line rows for a review: its findings are the rows');
   assert.equal(out.querySelector('.output-fails'), null, 'no failures list for a review');
@@ -92,20 +94,20 @@ test('a review output draws one closed fold per finding, in order: chip, sentenc
 // url to take its repository from, and the Fast lane passed no repository to its landing's output, so their review's
 // file paths were plain text. The part now carries each row's repoUrl (dashboard-cards.test.sh checks the row, and
 // dashboard-local.test.sh the Fast lane's blocked landing).
-test('a review output of a card with no issue links its place to the record\'s repository, On the belt and in the Fast lane', () => {
-  const w = boot({ open: ['lanes'] });  // Lanes starts collapsed, and is drawn only when open
+test('v2 On the Belt and Lanes: a review output of a card with no issue links its place to the record\'s repository, On the belt and in the Fast lane', () => {
+  const w = v2({ query: '?tab=overview&view=active' });
   const data = full(), repoUrl = 'https://github.com/example/sample-project', tail = '[P2] conveyor/lib/card.sh:52 Claim. Proof: x';
   const card = data.panels.belt.data.cards[0];
   Object.assign(card, { issue: 0, url: null, repoUrl, track: { ...trackOf('++>...', 'review 2 of 3'),
     records: [{ name: 'review 1 (NO-GO)', state: 'done', sec: 60, at: '2026-01-01T00:01:00Z', output: tail }] } });
   data.panels.lanes.data.records[0].fast.landing = { state: 'blocked', card: 'c0-red', reason: 'review NO-GO', tail, since: null, repoUrl };
   deliver(w, data);
-  const belt = () => panel(w, 'belt').querySelector(`li[data-key="sample:${card.card}"]`);
+  const belt = () => shown(w, 'belt').querySelector(`li[data-key="sample:${card.card}"]`);
   openEvery(w, belt().querySelector('details.track-detail'));
   const href = (el) => { const a = el && el.querySelector('li.output-finding .finding-at a'); return a ? a.getAttribute('href') : null; };
   const want = `${repoUrl}/blob/HEAD/conveyor/lib/card.sh#L52`;
   assert.equal(href(belt()), want, 'On the belt: the place links to its line in the record\'s repository');
-  assert.equal(href(panel(w, 'lanes').querySelector('li[data-lane="Fast lane"] > details.output')), want, 'the Fast lane landing: the same');
+  assert.equal(href(shown(w, 'lanes').querySelector('li[data-lane="Fast lane"] > details.output')), want, 'the Fast lane landing: the same');
 });
 
 // #307. A landed card's worktree is gone, and the place's link opens main, which may hold other code there. Bugs: a
@@ -114,8 +116,8 @@ test('a review output of a card with no issue links its place to the record\'s r
 // one's under an earlier review); a citation of a deleted line shows only the staged line at that number, or a line a
 // fix round deleted is labelled as main's; a failed
 // read is shown as a place with no lines.
-test("a landed card's finding opens the lines its own review read, from the server when opened, both sides of a deletion", async () => {
-  const w = boot({ open: ['landed'] });  // Landed today starts collapsed, and is drawn only when open
+test("v2 Landed Today: a landed card's finding opens the lines its own review read, from the server when opened, both sides of a deletion", async () => {
+  const w = v2({ query: '?tab=overview&view=landed' });
   const data = full();
   const T1 = '2026-01-01T00:01:00Z', T2 = '2026-01-01T00:02:00Z';
   const records = [{ name: 'review 1 (NO-GO)', state: 'done', sec: 60, at: T1, output: '[P2] a.sh:2–3 slow' },
@@ -125,8 +127,8 @@ test("a landed card's finding opens the lines its own review read, from the serv
   Object.assign(data.panels.needs.data.cards.blocked[0], { tail: '[P2] a.sh:2–3 slow', track: { ...trackOf('++!...', ''), at: null, records } });
   deliver(w, data);
   // Landed today draws a card's steps only once its "Show the time of every step" opens.
-  openEvery(w, panel(w, 'landed').querySelector('details.track-detail'));
-  const rows = () => Array.from(panel(w, 'landed').querySelectorAll('li.output-finding'));
+  openEvery(w, shown(w, 'landed').querySelector('details.track-detail'));
+  const rows = () => Array.from(shown(w, 'landed').querySelectorAll('li.output-finding'));
   // Bug it catches: the test fired its own toggle and jsdom queued one more, so under load the page read the card's lines
   // twice. A reader's toggle is the one jsdom fires on a later turn: wait for that one, as the page's listener runs first.
   const flip = (d, on) => { const fired = new Promise((r) => d.addEventListener('toggle', r, { once: true })); d.open = on; return fired; };
@@ -163,7 +165,7 @@ test("a landed card's finding opens the lines its own review read, from the serv
   d = await open(rows()[3]);
   await settle();
   assert.deepEqual(notes(d), ['The review kept no lines for this place.']);
-  d = await open(panel(w, 'needs').querySelector('li[data-key="blocked:c2-13"] > details.block-more > details.output li.output-finding'));
+  d = await open(shown(w, 'needs').querySelector('li[data-key="blocked:c2-13"] > details.block-more > details.output li.output-finding'));
   await settle();
   assert.deepEqual(texts(d), ['2 two\n3 three', '2 deleted two', '2 fixed away'], "a blocked card's output shows its last review's lines");
 });

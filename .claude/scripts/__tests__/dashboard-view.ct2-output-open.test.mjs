@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-// "Show output" stays open through a refresh. The owner opened a step's output on a card's timeline and it closed again
-// each time the step's output grew: the redraw made every output toggle new and closed. Needs you kept its row but never
-// drew a longer output into it, and Lanes drew its rows anew, its output closed. Shared setup: dashboard-view.helpers.mjs.
+// "Show output" stays open through a refresh, on Control Tower v2's page (v2.html). The owner opened a step's output on
+// a card's timeline and it closed again each time the step's output grew: the redraw made every output toggle new and
+// closed. Needs you kept its row but never drew a longer output into it, and Lanes drew its rows anew, its output
+// closed. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, expand, deliver, next, trackOf, full, cases, openEvery, outText } from './dashboard-view.helpers.mjs';
+import { T0, iso, deliver, next, trackOf, full, cases, openEvery, outText } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const at = (s) => iso(T0 - 1000000 + s * 1000);
 // The text inside an output toggle, as shown: its rows, one a line.
 const text = outText;
 
-test('a step\'s "Show output" on the timeline stays open, with the longer output, when the timeline is redrawn', () => {
-  const w = boot();
+test('v2 On the Belt: a step\'s "Show output" on the timeline stays open, with the longer output, when the timeline is redrawn', () => {
+  const w = v2({ query: '?tab=overview&view=active' });
   const data = full();
   const card = data.panels.belt.data.cards[0];
   const track = (tail) => trackOf('++!>..', 'fix', { since: at(700), records: [
@@ -19,7 +21,7 @@ test('a step\'s "Show output" on the timeline stays open, with the longer output
     { name: 'tests failed', state: 'failed', sec: 100, at: at(700), why: 'exit 1', output: tail }, { name: 'fix 1', state: 'now', sec: null }] });
   card.track = track('not ok 1 - pays once');
   deliver(w, data);
-  const row = () => panel(w, 'belt').querySelector(`li[data-key="sample:${card.card}"]`);
+  const row = () => shown(w, 'belt').querySelector(`li[data-key="sample:${card.card}"]`);
   openEvery(w, row().querySelector('details.track-detail'));
   row().querySelector('details.output').open = true;
   card.track = track('not ok 1 - pays once\nnot ok 2 - refunds');
@@ -30,13 +32,13 @@ test('a step\'s "Show output" on the timeline stays open, with the longer output
   assert.equal(text(out), 'not ok 1 - pays once\nnot ok 2 - refunds', 'with the new output inside');
 });
 
-test('a blocked card\'s "Show output" in Needs you stays open, with the longer output, through a refresh', () => {
-  const w = boot();
+test('v2 Action Dock: a blocked card\'s "Show output" in Needs you stays open, with the longer output, through a refresh', () => {
+  const w = v2();
   const data = full();
   const blocked = data.panels.needs.data.cards.blocked[0];
   blocked.tail = 'not ok 1 - pays once';
   deliver(w, data);
-  const out = () => panel(w, 'needs').querySelector(`li[data-key="blocked:${blocked.card}"] details.output`);
+  const out = () => shown(w, 'needs').querySelector(`li[data-key="blocked:${blocked.card}"] details.output`);
   out().open = true;
   blocked.tail = 'not ok 1 - pays once\nnot ok 2 - refunds';
   next(w, data);
@@ -46,13 +48,13 @@ test('a blocked card\'s "Show output" in Needs you stays open, with the longer o
 
 // Bug (#557): the box was built new at each refresh, so a reader who scrolled up in a card's output went back to the
 // top about every second. The same output keeps the same box; more output puts the new box where the old one was.
-test('an open "Show output" keeps its scroll through a refresh: the same box with the same output, its place with more', async () => {
-  const w = boot();
+test('v2 Action Dock: an open "Show output" keeps its scroll through a refresh: the same box with the same output, its place with more', async () => {
+  const w = v2();
   const data = full();
   const blocked = data.panels.needs.data.cards.blocked[0];
   blocked.tail = 'not ok 1 - pays once';
   deliver(w, data);
-  const out = () => panel(w, 'needs').querySelector(`li[data-key="blocked:${blocked.card}"] details.output`);
+  const out = () => shown(w, 'needs').querySelector(`li[data-key="blocked:${blocked.card}"] details.output`);
   const was = out();
   was.open = true;
   was.querySelector('ol.output-rows').scrollTop = 120;
@@ -73,14 +75,13 @@ test('an open "Show output" keeps its scroll through a refresh: the same box wit
   assert.equal(out().querySelector('ol.output-rows').scrollTop, 120, 'scrolled where the old box was');
 });
 
-test('a blocked landing\'s "Show output" in Lanes stays open through a refresh, and a new card\'s output starts closed', () => {
-  const w = boot();
-  expand(w, 'lanes');  // collapsed, Lanes is not drawn until it opens
+test('v2 Lanes: a blocked landing\'s "Show output" stays open through a refresh, and a new card\'s output starts closed', () => {
+  const w = v2({ query: '?tab=overview&view=lanes' });
   const data = full();
   const fast = data.panels.lanes.data.records[0].fast;
   fast.landing = { state: 'blocked', card: 'c9-123', reason: 'tests failed', tail: 'not ok 1 - pays once' };
   deliver(w, data);
-  const out = () => panel(w, 'lanes').querySelector('li[data-lane="Fast lane"] > details.output');
+  const out = () => shown(w, 'lanes').querySelector('li[data-lane="Fast lane"] > details.output');
   out().open = true;
   fast.landing.tail = 'not ok 1 - pays once\nnot ok 2 - refunds';
   next(w, data);

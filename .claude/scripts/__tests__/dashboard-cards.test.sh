@@ -1035,7 +1035,7 @@ answer "$(jq -c --argjson l "$L" '.belt += $l' <<<"$P")" "$P_URL" 1794000000 "$C
 run
 # Bug (issue 1430): a row carried its repository only in its issue's url, so a card with no GitHub issue (a main-red
 # fix, a Tests page card: url null) gave the page no repository to link its review's file paths in
-# (dashboard-view.output-review.test.mjs draws that link).
+# (dashboard-view.ct2-output-review.test.mjs draws that link).
 q '[.panels.belt.data.cards[] | select(.issue == 0) | [.card, .url, .repoUrl]] == [["c0-red", null, "'"${PU%/issues}"'"]]' "a belt row of a card with no GitHub issue carries its record's repository address"
 q '.panels.board.data | (.building | map([.issue, .step, .gaveWay])) == [[9, "fix", 92]] and (.review | map(select(.issue == 10) | .gaveWay)) == [92]' "a card that gave way is in Building or Review with the issue it gave way to"
 # Bug: an umbrella part in Review opens the building drawer (board-push.js beltState) with its Review card, whose
