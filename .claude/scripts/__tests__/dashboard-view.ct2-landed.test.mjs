@@ -65,6 +65,37 @@ test('Landed today on v2: Inspect opens the card\'s Card Inspector with its revi
   assert.equal(insp.querySelector('.insp-gone'), null, 'a landed card is not one that left the belt');
 });
 
+// #2878. Bug it catches: the Card Inspector's Done when tab showed only the closed line "Done when: 1 of 2 met", so
+// the owner had to open it too; or the Inspector's open leaked into the Board's kept state and opened the card's row
+// in Landed today; or the owner's close in the Inspector was undone by the next draw or a tab change.
+test('Card Inspector: Done when opens with its items read once; the Board row stays closed; a close holds on that card', async () => {
+  const w = landedPage(), d = full();
+  d.panels.board.data.landed[0].doneWhen = { items: 2, met: 1, failed: [] };
+  w.donewhenReply = { ok: true, status: 200, json: () => Promise.resolve({ card: 'c5-7', items: [
+    { n: 1, text: 'the first thing', builder: 'D1 met: a case runs', reviewer: null }, { n: 2, text: 'the second thing', builder: null, reviewer: null }] }) };
+  deliver(w, d);
+  const rowDet = () => rowsOf(w).find((li) => li.textContent.includes('Landed one')).querySelector('.board-foot details.board-donewhen');
+  assert.equal(rowDet().open, false, 'the Landed today row of c5-7: its line is closed before the Inspector opens');
+  rowsOf(w).find((li) => li.textContent.includes('Landed one')).querySelector('[data-act="inspect"]').click();
+  const insp = $(w, '#card-inspect'), det = () => insp.querySelector('.insp-body > details.board-donewhen');
+  insp.querySelector('.insp-tabs [data-tab="donewhen"]').click();
+  assert.equal(det().open, true, 'the Done when tab of c5-7 opens with its line open');
+  for (let i = 0; i < 6; i += 1) await settle();
+  assert.deepEqual(w.donewhenAsks, ['donewhen?repo=sample&card=c5-7'], 'the items are read once, on the first view');
+  assert.deepEqual(Array.from(det().querySelectorAll('.board-donewhen-items > li .dw-text'), (t) => t.textContent).filter((t) => /thing/.test(t)),
+    ['the first thing', 'the second thing'], 'the items of c5-7 show in the Inspector');
+  assert.equal(rowDet().open, false, 'the Landed today row of c5-7 keeps its closed default');
+  // The owner closes it: a new snapshot and a tab change do not open it again while the Inspector is on c5-7.
+  det().open = false; det().dispatchEvent(new w.Event('toggle'));
+  d.panels.belt.data.cards[0].usd += 1;
+  next(w, d);
+  insp.querySelector('.insp-tabs [data-tab="steps"]').click();
+  insp.querySelector('.insp-tabs [data-tab="donewhen"]').click();
+  assert.equal(det().open, false, 'the line the owner closed stays closed');
+  assert.equal(rowDet().open, false, 'the Inspector\'s close leaves the row as it was');
+  assert.equal(w.donewhenAsks.length, 1, 'no read after the close');
+});
+
 // Bug it catches: while the Board part holds no card of the row, the row's own lines stopped before the Done-when check
 // and the seats, though the landed row carries both. The old Board reached this with every project shown; v2 always
 // steers one project (ct-shell.js, app.steers), so here the snapshot has no Board part yet (rowFoot, board-cards.js).

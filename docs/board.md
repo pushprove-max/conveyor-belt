@@ -607,7 +607,8 @@ issue, lane, step and chips, and its title. It has four tabs. The arrow keys mov
   line to see its findings. The **Fix** row of a finding says what came of its fix: the fix holds, it came back, it
   is not fixed, it is outside the change, it went to the self-heals or docs list, it waits for the next review, or
   none because the judge declined it. Open **Reviewed lines** to see the lines that the review read.
-- **Done when (met/items)**: the card's last Done-when check. Open it to see each item.
+- **Done when (met/items)**: the card's last Done-when check, open to show each item. If you close it, it stays
+  closed while the Card Inspector shows this card. On the Board's card rows the check stays closed until you open it.
 - The last tab, of the seats and the card's buttons: the builder, the reviewer and the judge of the card, with the
   Judge's reason for each seat, "Clamped:" when a limit changed the Judge's choice, and a note when the rule Auto-pick
   models by card group is in Shadow, for a trial seat and for the weekly limit guard. **Pick for me** asks the judge for the seats. **Apply**

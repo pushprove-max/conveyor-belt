@@ -16,8 +16,8 @@
   const refOf = (c) => (num(c.issue) && c.issue > 0 ? `#${c.issue}` : (typeof c.name === 'string' && c.name) || c.card);
   // The Inspector: its drawer (el), the card it shows (key, card), its tab, the ctx of the panel that opened it and
   // what draws the card's buttons there (acts), and the buttons drawn (actsBox, for actsKey); json: the card as last
-  // drawn, so a snapshot that left it as it was draws nothing.
-  const S = { el: null, key: null, card: null, tab: 'steps', ctx: null, acts: null, actsBox: null, actsKey: null, json: null, gone: false };
+  // drawn, so a snapshot that left it as it was draws nothing; dwShut: the owner closed the card's Done-when line.
+  const S = { el: null, key: null, card: null, tab: 'steps', ctx: null, acts: null, actsBox: null, actsKey: null, json: null, gone: false, dwShut: false };
   let live = null;  // the Live Activity modal
 
   // ---- the Stages board ----
@@ -190,7 +190,7 @@
     const k = keyOf(c);
     const el = drawer(ctx);
     // Another card: its own tab and blocks, none kept from the card shown before.
-    if (S.key !== k) { S.tab = 'steps'; el.querySelector('.insp-body').dataset.tab = ''; }
+    if (S.key !== k) { S.tab = 'steps'; S.dwShut = false; el.querySelector('.insp-body').dataset.tab = ''; }
     if (tab && R().tabs(c).some(([t]) => t === tab)) S.tab = tab;
     Object.assign(S, { key: k, card: c, ctx, acts, json: null, gone: false, belt });
     draw();
@@ -316,10 +316,12 @@
   // its Done-when check on Done when; its seats, stalls, split, slot and the note of a change on Seats & Actions,
   // with the card's buttons (acts). A card that left the belt (S.gone) shows its lines with no button: none of them
   // can act on it now. A card of a project the steered one is not has them too, from that project's part: while the
-  // page reads that part, both tabs say so (.board-reading).
+  // page reads that part, both tabs say so (.board-reading). On Done when the check's line is open, and its items read,
+  // until the owner closes it while the Inspector is on this card (S.dwShut); on the Board's rows it keeps its own state.
   function own(ctx, c, tab) {
     const h = ctx.h, holder = h('div');
-    if (window.DASH_APP.cardFoot) window.DASH_APP.cardFoot(holder, 'inspect', c, () => { S.json = null; if (shown()) draw(); }, !c.landed && !S.gone, ctx);
+    const fold = tab === 'donewhen' ? { open: () => !S.dwShut, set: (o) => { S.dwShut = !o; } } : null;
+    if (window.DASH_APP.cardFoot) window.DASH_APP.cardFoot(holder, 'inspect', c, () => { S.json = null; if (shown()) draw(); }, !c.landed && !S.gone, ctx, fold);
     const foot = holder.querySelector(':scope > .board-foot'), dw = foot && foot.querySelector(':scope > .board-donewhen');
     const reading = foot && foot.querySelector(':scope > .board-reading');
     if (tab === 'donewhen') {

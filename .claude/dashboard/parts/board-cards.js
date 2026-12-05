@@ -399,7 +399,8 @@
   const sameIn = (box, x) => Array.from(box.querySelectorAll(FOCUSABLE)).filter((y) => sigOf(y) === sigOf(x));
   // The focused control of the lines drawn before (was), as [it, the nth of its kind (tag, data-act, seat) there], or null.
   const focusIn = (was, a) => (was && a && a !== was && was.contains(a) ? [a, sameIn(was, a).indexOf(a)] : null);
-  function foot(li, panel, c, redraw, acts = true, own = null) {
+  // fold: the open state of the Done-when line where the panel keeps its own (doneWhen), else null.
+  function foot(li, panel, c, redraw, acts = true, own = null, fold = null) {
     if (typeof redraw === 'function') footers.set(panel, redraw);
     const was = li.querySelector(':scope > .board-foot'), focus = focusIn(was, li.ownerDocument.activeElement);
     if (was) was.remove();
@@ -412,8 +413,8 @@
     const { k, item, repo, landed } = got, box = S.ctx.h('div', 'board-foot'), where = `foot:${panel}:${repo}:${c.card}`;
     // An action in the lines says what it did here (say), not in the Board panel clicked last.
     ['click', 'input', 'change', 'keydown'].forEach((t) => box.addEventListener(t, () => { S.from = where; }, true));
-    doneWhen(box, item, P); stalls(box, item); splitNote(box, item);
-    if (k === 'building' || k === 'review') beltNote(box, item, S.ctx);
+    doneWhen(box, item, P, fold); stalls(box, item); splitNote(box, item);
+    if (k ==='building' || k === 'review') beltNote(box, item, S.ctx);
     footSeats(box, item, repo === P.repo ? P : null, acts && !landed, where);
     put(li, box, focus);
   }
@@ -523,8 +524,10 @@
     failed.forEach((x) => ul.append(T.fill(h('li', null), x, url, known, 'dw')));
     return ul;
   }
-  // P: the card's project (its file links), or null (no links).
-  function doneWhen(el, item, P) {
+  // P: the card's project (its file links), or null (no links). fold: { open(), set(open) }, the line's open state where
+  // a panel keeps its own (the Card Inspector: open until the owner closes it there); else the Board's, by card
+  // (S.dwOpen: closed until the owner opens it).
+  function doneWhen(el, item, P, fold = null) {
     const h = S.ctx.h, d = item.doneWhen, url = P ? P.d.repoUrl : null;
     if (!d || typeof d !== 'object' || num(d.items) === null) return;
     const failed = issues(d.failed).filter((x) => typeof x === 'string'), line = `Done when: ${num(d.met) ?? 0} of ${d.items} met`;
@@ -537,10 +540,11 @@
     if (failed.length) det.append(dwFailed(failed, url));
     if (card) {
       const stamp = JSON.stringify([d, item.step, item.stepAt, item.time]), got = S.dw.get(JSON.stringify([card, stamp])), at = card;
-      det.open = S.dwOpen.has(at);
+      const keep = fold || { open: () => S.dwOpen.has(at), set: (o) => { if (o) S.dwOpen.add(at); else S.dwOpen.delete(at); } };
+      det.open = keep.open();
       det.addEventListener('toggle', () => {
-        if (det.open === S.dwOpen.has(at)) return;  // the draw's own open, not the owner's
-        if (det.open) S.dwOpen.add(at); else S.dwOpen.delete(at);
+        if (det.open === keep.open()) return;  // the draw's own open, not the owner's
+        keep.set(det.open);
         if (det.open) readDoneWhen(item, stamp, true);
         relength();
       });
