@@ -13,21 +13,28 @@ fudepth() {
     (if ((.labels // []) | any(.name == $fu)) and (($b | test("\\AFollow-up of #[0-9]+: slice [0-9]+ of [0-9]+\\. Conveyor card c[A-Za-z0-9-]+ ")
       and ($b | test("(?:^|\n)Follow-up depth:") | not)) | not) then 1 else 0 end)] | max' <<<"$1"
 }
+# <findings on stdin, one a line>: whether capheals() files one of them as its own card (capown(), lib/heals.sh).
+capfiles() { local f; while IFS= read -r f; do [ -z "$f" ] || ! capown "$f" || return 0; done; return 1; }
 # The harm findings on stdin, one a line, of a card at the follow-up depth cap, under the first area label of <issue json>: a P2 or P3
 # on the self-heals list with FUCAP as its reason and effect harm, a P0 or P1 its own card (healscap(), lib/heals.sh). Issue 1670: they went to the declined list, where nothing builds them.
 # The GitHub issues it filed (#<N> from healscap(); a card id, which is no number, is left out) go on a filed line of
 # <card>, as followups() files them, so an issue that depends on <issue number> waits until they land (DEPS). Also
 # when a later one fails, as those filed stay. Bug: the numbers were dropped, and nothing waited on them.
+# With a finding of its own card (capown(), cardland() then gave the landed line filing), the filed line is written
+# when all are filed, with no number too, as it ends that filing; a filed line that cannot be written fails it.
 capheals() { # <card> <issue number> <issue json>
-  local f a o rc=0 nums=(); a=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"$3" 2>/dev/null) || a=''
+  local f a o rc=0 own='' nums=(); a=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"$3" 2>/dev/null) || a=''
   while IFS= read -r f; do
     [ -n "$f" ] || continue
+    ! capown "$f" || own=1
     o=$(healscap "$1" "$2" "$a" "$f") || rc=1
     [[ ! $o =~ ^#([0-9]+)$ ]] || nums+=("${BASH_REMATCH[1]}")
     [ "$rc" = 0 ] || break
   done
-  [ ${#nums[@]} = 0 ] || record "$1" "$2" filed ok "$(jq -cn '{followups: ($ARGS.positional | map(tonumber))}' --args "${nums[@]}")"
-  [ "$rc" = 0 ] || { echo "conveyor: card $1: its findings at the follow-up depth cap could not be written to $SELFHEALS, or a P0 or P1 of them filed as its own card" >&2; return 1; }
+  if [ ${#nums[@]} != 0 ] || { [ -n "$own" ] && [ "$rc" = 0 ]; }; then
+    record "$1" "$2" filed ok "$(jq -cn '{followups: ($ARGS.positional | map(tonumber))}' --args "${nums[@]}")" || rc=1
+  fi
+  [ "$rc" = 0 ] || { echo "conveyor: card $1: its findings at the follow-up depth cap could not be written to $SELFHEALS, or a P0 or P1 of them filed as its own card, or its filed line written" >&2; return 1; }
 }
 
 # One follow-up of followups() (it reads that function's locals): the card or issue for the findings at <index>... of

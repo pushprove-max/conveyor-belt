@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the follow-up depth of an issue (fudepth(), lib/fufile.sh), a primary slice of a split at depth 0, and
-# the filed line capheals() writes for the GitHub issues it files at the follow-up depth cap.
+# the filed line capheals() writes for the GitHub issues it files at the follow-up depth cap, and the filing of the
+# landed line before it (cardland(), capfiles()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -64,4 +65,38 @@ t_fucapfiledids() {
     printf "%s\n" "[P1] one" "[P1] two" "[P1] three" | capheals c1-7 7 "{}" && printf "%s\n" "[P2] four" | capheals c2-7 7 "{}"'
   [ "$RC" = 0 ] && [ "$(jq -sc 'map(select(.step == "filed") | [.card, .followups])' "$ST/cards.jsonl" 2>&1)" = '[["c1-7",[100201,100202]]]' ] \
     || fail "capheals of #100201, a card id and #100202, then of a finding that files none, did not write one filed line with followups [100201,100202] (exit $RC): $(cat "$T/$CASE/run.out") cards: $(cat "$ST/cards.jsonl" 2>&1)"
+}
+
+# Bug it catches: cardland() wrote c7's landed line at the depth cap with no filing, so while capheals() filed its
+# second P1 a pick took #60 (Depends on: #7), with the first P1's issue, #100301, open. healscap() here files each P1
+# as an open issue and reads Up next while it files the second, at that weak point. A card id it files ends the filing too.
+t_fucapfilingnow() {
+  ckpt ready_to_land
+  jq -c '(.[0] | .body = "Follow-up depth: 3") as $i | [$i, ($i | .number = 60 | .body = "Depends on: #7")]' "$STUB/issues.json" > "$STUB/issues.new" \
+    && mv -f "$STUB/issues.new" "$STUB/issues.json" || fail "the issues of #7 and #60 could not be written"
+  printf '%s\n' '[P1] a.txt:1 the count is off by one' '[P1] a.txt:2 the word is wrong' 'VERDICT: NO-GO' > "$FXWT.review"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'releasewait() { :; }; landwait() { :; }; landgone() { :; }
+    healscap() { local k; k=$(jq length "$STUB/issues.json"); [ "$k" = 2 ] || upnext "$(cat "$STUB/issues.json")" | jq -c "map(.number)" > "$STUB/mid"
+      jq -c --argjson k "$((100299 + k))" ". + [.[0] | .number = \$k | .body = \"a P1 at the cap\"]" "$STUB/issues.json" > "$STUB/issues.new" && mv -f "$STUB/issues.new" "$STUB/issues.json" && echo "#$((100299 + k))"; }
+    cd "$R" && c=c7 n=7 wt=$FXWT issue=$(jq -c ".[0]" "$STUB/issues.json") last=1 isfu=1 res=NO-GO merged=1 earlier="" br="" mates=() me="" yesfrom="" ro="[]" cwaived="" tskip="" cmsg=$(jq -r .msg "$FXWT.ready"); cardland; echo "go $go"'
+  grep -qx 'go landed' "$T/$CASE/run.out" || fail "c7 at the cap with two P1 findings did not land: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/mid" 2>&1)" = '[100301]' ] \
+    || fail "#60 (Depends on: #7) was up next while capheals() filed c7's second P1, with #100301 open: $(cat "$STUB/mid" 2>&1) cards: $(cat "$ST/cards.jsonl")"
+  [ "$(jq -sc 'map(select(.card == "c7" and (.step | IN("landed", "filed"))) | [.step, .filing, .followups])' "$ST/cards.jsonl")" = '[["landed",true,null],["filed",null,[100301,100302]]]' ] \
+    || fail "c7's landed line has no filing, or no filed line of #100301 and #100302 follows it: $(cat "$ST/cards.jsonl")"
+}
+
+# Bug it catches: the landed line got filing (capfiles()) for findings that file no card of their own, so nothing ended
+# it, or not for a finding that does; and a P1 that files only a card id wrote no filed line, so its filing never
+# ended and each issue that depends on the card's issue waited for good. A finding with no level counts as P1.
+t_fucapfilingends() {
+  setup "[$(issue 7 2026-01-01)]"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'for d in "" "[P2] a" "[P3] a [P1] b" $'"'"'[P2] a\n[P0] b'"'"' "a finding with no level"; do capfiles <<<"$d" && echo y || echo n; done
+    healscap() { echo "c20261201T000000-r-9"; }; printf "%s\n" "[P1] one" | capheals c1-7 7 "{}"'
+  [ "$RC" = 0 ] && [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = 'n n n y y ' ] \
+    || fail "capfiles of no finding, a P2, a P3 naming P1 later, a P2 and a P0, and one with no level was not n n n y y (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(jq -sc 'map(select(.step == "filed") | [.card, .followups])' "$ST/cards.jsonl" 2>&1)" = '[["c1-7",[]]]' ] \
+    || fail "capheals of a P1 that filed only a card id wrote no filed line of c1-7 with followups []: $(cat "$ST/cards.jsonl" 2>&1)"
 }

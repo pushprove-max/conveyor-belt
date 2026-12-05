@@ -351,17 +351,17 @@ healsharm() { # <id>...
 # followups(), lib/followups.sh). A P2 or P3 goes on the self-heals list (healsadd()) with FUCAP as its reason and effect harm, or cleanup when marked [cleanup] (cleanmark()). A P0
 # or P1 (P1 when it names none) goes there and is moved up at once (healsharm(), harmcap set to this finding: the card
 # has this text and level, whatever entry it matched, and its body names the cap), so it gets its own card and leaves
-# no list entry and no new dropped record; one already in a batch card is that card's. Prints the card it
-# filed (#<issue>, or the card id), even when the hold of a held one then fails. Bug: a P1 at the cap was only listed.
+# no list entry and no new dropped record; one already in a batch card is that card's (capown()). Prints the card it filed (#<issue>, or the card id), even when the hold of a held one then fails. Bug: a P1 at the cap was only listed.
 healscap() {
-  local id out rc m='' e=harm re='\[P([0-3])\]'; [[ ! $4 =~ $re ]] || m=${BASH_REMATCH[1]}; [[ $m != [23] ]] || ! cleanmark "$4" || e=cleanup # m: its first [P<n>]; e: cleanup for a listed P2 or P3 marked so
+  local id out rc e=harm; capown "$4" || ! cleanmark "$4" || e=cleanup # e: cleanup for a listed P2 or P3 marked so
   id=$(healsadd "$1" "$2" "$3" "$FUCAP" "$4" review "$e") || return 1
-  [[ $m != [23] ]] || return 0
+  capown "$4" || return 0
   out=$(harmcap=$4 healsharm "$id"); rc=$?; [ "$rc" != 2 ] || return 0
   out=$(sed -n 's/^conveyor: entry .* moved up to harm: filed \([^ ]*\)$/\1/p' <<<"$out" | tail -n 1)
   [[ ! $out =~ ^[0-9]+$ ]] || out="#$out"; [ -z "$out" ] || printf '%s\n' "$out"
   return "$rc"
 }
+capown() { local re='\[P([0-3])\]'; ! [[ $1 =~ $re ]] || [[ ${BASH_REMATCH[1]} != [23] ]]; } # <finding>: whether healscap() files it as its own card: its first [P<n>] is P0 or P1, or it names none (P1)
 # On the exit of healsharm()'s or healsbatch()'s subshell, whatever ended it (heldwhy: why it is held, a pipeline file
 # when unset): each issue <n> it filed with the built label is held in the
 # control record (`control hold`), then the label taken off; each issue of queue (healsbatch()'s --queue) is released
