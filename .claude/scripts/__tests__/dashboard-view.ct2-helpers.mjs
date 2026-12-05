@@ -42,6 +42,20 @@ export function live(o, data) {
   return w;
 }
 export const $ = (w, sel) => w.document.querySelector(sel);
+// Machine Pulse (v2.html's #pulse-pop) opened as a user opens it, by its pill on the strip when closed; its machine
+// head, shown or not. Throws when the popover stays closed, so a check never reads a closed popover.
+export function pulse(w) {
+  if ($(w, '#pulse-pop').hidden) $(w, '#pill-pulse').click();
+  if ($(w, '#pulse-pop').hidden) throw new Error('Machine Pulse does not open on its pill');
+  return $(w, '#machine-head');
+}
+// The machine head in an open Machine Pulse (pulse()). Throws too when the head stays hidden, so a check never reads
+// or clicks the Pause, Resume or Undo of a hidden head.
+export function pulseHead(w) {
+  const h = pulse(w);
+  if (h.hidden) throw new Error('the machine head stays hidden in an open Machine Pulse');
+  return h;
+}
 // The drawer in the overlay slot (parts/ct-overlays.js), such as Self-heals' Batch Composer.
 export const drawer = (w) => $(w, '#overlay-bg > .sh-drawer');
 // An element's text on one line: each run of white space one space, none at either end.

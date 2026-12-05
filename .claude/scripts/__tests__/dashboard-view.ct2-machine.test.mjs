@@ -5,7 +5,7 @@
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { T0, iso, clone, deliver, refresh, settle, full, act, expand, METRIC_TOTALS, cases } from './dashboard-view.helpers.mjs';
-import { v2, $, shown, showAt, CT } from './dashboard-view.ct2-helpers.mjs';
+import { v2, $, shown, showAt, CT, pulse, pulseHead as head } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // A panel as a user reads it: its view shown, and opened when it starts collapsed (a collapsed panel is not drawn).
@@ -41,14 +41,8 @@ function two() {
 }
 // v2's page given the snapshot d; q: the address (Live Floor's On the Belt when none).
 const page = (d, q = '?tab=overview&view=active') => { const w = v2({ query: q }); deliver(w, d); return w; };
-// The machine head as a user reaches it: in Machine Pulse (v2.html's #pulse-pop), opened by its pill on the strip when
-// closed, so a check never reads or clicks the controls of a closed popover.
-const head = (w) => {
-  if ($(w, '#pulse-pop').hidden) $(w, '#pill-pulse').click();
-  return w.document.getElementById('machine-head');
-};
-// Bug it catches: a head drawn inside a Machine Pulse that does not open, or a head left hidden in an open one.
-const seen = (w) => { const h = head(w); return !$(w, '#pulse-pop').hidden && !h.hidden; };
+// head(): the machine head in an open Machine Pulse (pulseHead()); it throws when the popover stays closed or the head
+// hidden, so no check here reads or clicks the controls of a closed popover. pulse(): the head, shown or not.
 const said = (el) => el.textContent.replace(/\s+/g, ' ');
 const sections = (w) => Array.from(panel(w, 'machine').querySelectorAll('.project'));
 const section = (w, repo) => sections(w).find((s) => s.dataset.project === repo);
@@ -67,13 +61,13 @@ const boardOf = (w) => act(panel(w, 'board-loop'), 'pause').textContent.replace(
 
 test('the machine: one machine head on every destination, with its state, the slots both projects hold of the machine cap, and today\'s cost', () => {
   const w = v2();
-  assert.equal(head(w).hidden, true, 'nothing to show before the machine is read');
+  assert.equal(pulse(w).hidden, true, 'nothing to show before the machine is read');
   deliver(w, two());
   // Every destination the nav lists (parts/ct-shell-rules.js, DESTS).
   for (const [t] of CT.DESTS) {
     $(w, `#nav-${t}`).click();
     assert.equal(w.document.querySelectorAll('.machine').length, 1, `one machine head on ${t}`);
-    assert.equal(seen(w), true, `shown in an open Machine Pulse on ${t}`);
+    assert.doesNotThrow(() => head(w), `shown in an open Machine Pulse on ${t}`);
     assert.match(said(head(w)), /Build machine buildhost.*Running.*7 of 10 machine slots in use.*\$6\.50 today, every project/, `the machine's figures on ${t}`);
   }
   assert.equal(head(w).dataset.state, 'running');
@@ -81,12 +75,11 @@ test('the machine: one machine head on every destination, with its state, the sl
   const none = two(); none.panels.machine.data.cap = null;
   assert.match(said(head(page(none))), /7 machine slots in use, no limit for the machine/);
   const bad = two(); bad.panels.machine = { error: 'buildhost did not answer', data: null };
-  assert.equal(head(page(bad)).hidden, true);
+  assert.equal(pulse(page(bad)).hidden, true);
 });
 
 test('the machine: its one control pauses or resumes the whole machine and names no project', async () => {
   const w = page(two());
-  assert.equal(seen(w), true, 'the controls are clicked in an open Machine Pulse');
   assert.equal(act(head(w), 'machine-resume'), null);
   w.reply = { ok: true, status: 200, text: () => Promise.resolve('conveyor: the machine\'s Conveyor is paused') };
   act(head(w), 'machine-pause').click();
@@ -117,6 +110,19 @@ test('the machine: its one control pauses or resumes the whole machine and names
   act(head(r), 'machine-pause').click();
   await settle(); await settle();
   assert.match(head(r).querySelector('.machine-note').textContent, /^Not changed: conveyor: the host file does not read/);
+});
+
+// Bug it catches: a Resume check that clicks through a closed Machine Pulse. With the paused snapshot and a pill that
+// no longer opens the popover, head() returned the hidden head and the check posted Resume all the same.
+test('the machine: a check never clicks Resume when Machine Pulse stays closed', async () => {
+  const paused = two(); paused.panels.machine.data.state = 'paused';
+  const p = page(paused);
+  // The pill's click stops before the page reads it, as a pill that fails to open the popover.
+  p.addEventListener('click', (e) => { if (e.target.id === 'pill-pulse') e.stopImmediatePropagation(); }, true);
+  assert.equal($(p, '#pulse-pop').hidden, true, 'Machine Pulse starts closed');
+  assert.throws(() => act(head(p), 'machine-resume').click(), /Machine Pulse does not open on its pill/);
+  await settle(); await settle();
+  assert.deepEqual(p.posts, [], 'no Resume is posted through a closed Machine Pulse');
 });
 
 // Redesign B: a project's cards are on Live Floor and its one pause is Pause and stop's, so its section is its state
