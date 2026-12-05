@@ -98,6 +98,15 @@ filing 'gh api -X $M repos/o/n/environments/production'
 filing 'gh api -X `cat m` repos/o/n/environments/production'
 filing 'gh api -X {POST,repos/o/n/issues} repos/o/n/environments/production'
 filing 'gh api -X $M repos/o/n/issues/7'
+# Bug caught (follow-up F1 of the review of #2886): with a file repos/o/n/issues in the folder, bash makes issue[s] or
+# issue{s,} into the issues path, but the filing test read only a written-out `issues`, so these posts to the issues
+# list ran. The hook reads no file, so a glob counts whether or not a file matches. A brace in quotes, and gh's
+# {owner} with no comma, are text: that read still runs. The quoted query holds a `{` with a `,` and a `[` after
+# it, so this fails if the glob check stops masking quotes.
+filing 'gh api -X {POST,repos/o/n/issue[s],-f,title=x,--jq} repos/o/n/environments/production'
+filing 'gh api -X POST repos/o/n/issue[s] -f title=x'
+filing 'gh api -X POST repos/o/n/issue{s,} -f title=x'
+allowed "gh api graphql -F owner={owner} -f query='{ repository(owner: \"o\", name: \"n\") { labels(first: 1) { nodes { name } } } }' --jq '.data[0]'"
 }
 
 # D3: filing words in a search's quoted pattern are text, not a command; a filing after the search, or in a command

@@ -158,15 +158,23 @@ def unfiled: qcmds | map(select((gsub("'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\""; "
     or test(call("wget"; wgetget; endword("https?://\(wch)+"; "https?://(\(wch)|\(dvar))+"))) | not))) | join(";");
 # unedits: with strict, the commands that are a `gh api` PATCH dropped.
 def unedits: if strict then cmds | map(select(test("\\bgh(-write)?\(flags)\\s+api(\\s+\\S+)*?\\s+(-X\\s*|--method[=\\s]\\s*)(?i:PATCH)\\b") | not)) | join(";") else . end;
+# globbed: a `gh api` command with a glob (`*`, `?`, `[`) or a brace list (a `{` with a `,` or `..` after it in its word)
+# out of quotes and not after a backslash, in any word: bash can make that word an issues path, or more words, which
+# the filing test below cannot read (`gh api -X POST repos/o/n/issue[s] -f title=x`, with a file of that name). A quoted
+# part and an escaped character are text, and gh's `{owner}` has no comma. With strict, a PATCH is dropped, as unedits
+# drops it.
+def globbed: qcmds | map(gsub("'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\"|\\\\(?s:.)"; "_")) | join(";") | unedits | cmds
+  | any(test("\\bgh(-write)?\(flags)\\s+api(?!\\S)") and test("[*?\\[]|\\{\\S*(,|\\.\\.)"));
 def writes: test("(?i:\\bpost\\b)|\\s-(-(data|json|form|upload-file|body)|[a-zA-Z]*[dFT])");
 .tool_input.command // "" | masked
 # A backslash and newline are joined before unfiled cuts the command (cmds), as bash joins the two lines; an escaped
 # backslash (`\\`) before a newline is kept, so that newline still ends the command.
 | gsub("(?<b>\\\\\\\\)|\\\\\\n"; .b // "")
 | unfiled
+| globbed as $g
 | gsub("\\$?[\"\u0027]|\\\\(\\n|\\\\)?"; "")
 | unedits
-| test("\\b(issue(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+((create|new)\\b|\(vword))|gh(-write)?\(flags)\\s+issue\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+(?!-)\\S*[$`]|gh(-write)?(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+api\\s[^;&|\\n]*(\\bissues(?![/\\w-])|createIssue|=@|--input\\b|[$`]))")
+| $g or test("\\b(issue(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+((create|new)\\b|\(vword))|gh(-write)?\(flags)\\s+issue\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+(?!-)\\S*[$`]|gh(-write)?(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+api\\s[^;&|\\n]*(\\bissues(?![/\\w-])|createIssue|=@|--input\\b|[$`]))")
   or test("repos/[^/\\s]+/[^/\\s]+/issues(?![/\\w.-])|/graphql(?![/\\w.-])")
   or (cmds | any(test("\\bcurl\\b.*\\s(-[a-zA-Z]*K|--config\\b)") or test("\\bwget\\b.*\\s(-[a-zA-Z]*[ie]|--(config|input-file|execute)\\b)")
     or (test("\\b(curl|wget)\\b") and test("[$`]") and writes)

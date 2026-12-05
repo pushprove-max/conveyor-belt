@@ -337,8 +337,9 @@ another path of a repository, written out with no `issues` part (such as `repos/
 with `--input <file>`), a `gh api` read with no field, a `curl` or `wget` read of one URL with no body and no method, a `curl` that sends a body to one URL on a host that is
 not GitHub's (such as a local proxy at `http://127.0.0.1:4000/...`, with a header value from a variable in double
 quotes), and a search such as `rg` or `grep` whose quoted pattern has `gh issue create` in it. Each of these calls can
-send its output to a file, as in `2>err` or `>out 2>&1`. A `gh api` call with a `$`, a backtick, a glob or a brace list
-out of quotes in a flag value counts as a filing, as the shell can split that value into more words. A filing command that is
+send its output to a file, as in `2>err` or `>out 2>&1`. A `gh api` call with a `$` or a backtick out of quotes in a
+flag value, or with a glob or a brace list out of quotes in any word, counts as a filing, as the shell can change that
+word or split it into more words. A filing command that is
 not one plain `gh issue create` (see below) does not run, also when the host file has only one record. The Foreman is
 told the part it could not read, and files the issue with `gh issue create` in the checkout of its project or with
 `-R <owner>/<name>`. When the last filing in progress ends,
