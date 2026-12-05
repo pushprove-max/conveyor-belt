@@ -326,7 +326,10 @@ class Rows(unittest.TestCase):
         # A review that holds its judge's wait (line(), lib/records.sh), whose call has its own row.
         session = card("c5", ("review", "20:00", {"result": "GO", "waits": [{"name": "judge", "sec": 27}]}),
                        ("start", "20:01", {"of": "fit"}), ("fix", "21:31", {}), ("fit", "21:33", {"sec": 92, "fitKind": "session"}))
-        code, out, err = run("rows", *ROWARGS, data="\n".join(new + old + bad + waited + session) + "\n")
+        # A lint command that could not run (lintline(), lib/lint.sh: result error).
+        broke = card("c6", ("start", "20:04", {"of": "lint"}), ("lint", "20:06", {"result": "error"}),
+                     ("start", "20:07", {"of": "test"}))
+        code, out, err = run("rows", *ROWARGS, data="\n".join(new + old + bad + waited + session + broke) + "\n")
         self.assertEqual((code, err), (0, ""))
         rows = {r["card"]: r for r in json.loads(out)}
         keep = ("name", "state", "sec", "at", "chip", "waits")
@@ -356,10 +359,13 @@ class Rows(unittest.TestCase):
         self.assertEqual(between("c3"), [{"name": "fits main", "state": "failed", "sec": 9, "chip": ["conflict", "bad"]},
                                          {"name": "lint", "state": "done", "sec": 3, "chip": ["findings", "warn"]}],
                          "a failed fit with no sec of its own, and a lint run with findings")
-        cards = [rows[c] for c in ("c1", "c2", "c3", "c4", "c5")]
+        # Bug caught: a lint step whose command could not run showed the error chip on a Done row.
+        self.assertEqual(between("c6"), [{"name": "lint", "state": "failed", "sec": 2, "chip": ["error", "bad"]}],
+                         "a lint run that could not run is a failed row")
+        cards = [rows[c] for c in ("c1", "c2", "c3", "c4", "c5", "c6")]
         rq = subprocess.run(["jq", "-cs", "--argjson", "max", ROWARGS[0], *[a for n, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:])
                                                                           for a in ("--arg", n, v)], "-f", os.path.join(CONVEYOR, "jq", "rows.jq")],
-                            input="\n".join(new + old + bad + waited + session) + "\n", capture_output=True, text=True, check=True)
+                            input="\n".join(new + old + bad + waited + session + broke) + "\n", capture_output=True, text=True, check=True)
         jrows = {r["card"]: r for r in json.loads(rq.stdout)}
         want = jq(source("jq/track.jq") + " map(track(null; null) | .records)", [jrows[c["card"]] for c in cards])
         self.assertEqual(jqv.enc([track.track(c, None, None)["records"] for c in cards]), want, "rows.jq and jq/track.jq's records")

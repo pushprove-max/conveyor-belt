@@ -514,7 +514,8 @@ def lname(ln, nth):
 def lstate(ln):
     st, r = ln.get("step"), ln.get("result")
     if (st == "test" and r == "fail") or (st == "issue" and r != "ok") or (st == "review" and r in ("fail", "stopped")) \
-            or (st == "judge" and r == "failed") or (st == "blocked" and ln.get("stop") != "yes") or (st == "fit" and r == "failed"):
+            or (st == "judge" and r == "failed") or (st == "blocked" and ln.get("stop") != "yes") or (st == "fit" and r == "failed") \
+            or (st == "lint" and r == "error"):
         return "failed"
     return "skipped" if st == "test" and r == "skipped" else "done"
 

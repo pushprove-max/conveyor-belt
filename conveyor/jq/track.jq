@@ -251,7 +251,9 @@
                     elif $l.result == "split" then "would split for its size: \($l.grown.files) files" else "kept at its size: \($l.grown.files) files" end)
                   else $l.step end),
                  state: (if ($l.step == "test" and $l.result == "fail") or ($l.step == "issue" and $l.result != "ok") or ($l.step == "review" and ($l.result | IN("fail", "stopped")))
-                   or ($l.step == "judge" and $l.result == "failed") or ($l.step == "blocked" and $l.stop != "yes") or ($l.step == "fit" and $l.result == "failed") then "failed"
+                   or ($l.step == "judge" and $l.result == "failed") or ($l.step == "blocked" and $l.stop != "yes") or ($l.step == "fit" and $l.result == "failed")
+                   # A lint line of result error (lintline(), lib/lint.sh: a command that could not run) is failed, never done.
+                   or ($l.step == "lint" and $l.result == "error") then "failed"
                    # A test line of result skipped (cardlanding(), lib/cardland.sh: no test ran) is skipped, never done.
                    elif $l.step == "test" and $l.result == "skipped" then "skipped" else "done" end),
                  # A fit's seconds are its own (fitrec(), lib/claim.sh), but never past the line before it: a fitting session's
