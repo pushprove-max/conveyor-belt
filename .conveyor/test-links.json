@@ -486,12 +486,6 @@
     ".claude/scripts/__tests__/dashboard.test.sh",
     "conveyor/tests/metrics.test.sh"
   ],
-  ".claude/scripts/__tests__/dashboard-view.release.test.mjs": [
-    ".claude/scripts/__tests__/dashboard-cards.test.sh",
-    ".claude/scripts/__tests__/dashboard-local.test.sh",
-    ".claude/scripts/__tests__/dashboard.test.sh",
-    "conveyor/tests/metrics.test.sh"
-  ],
   "docs/belt-3d.gif": [
     "conveyor/e2e.test.sh"
   ],

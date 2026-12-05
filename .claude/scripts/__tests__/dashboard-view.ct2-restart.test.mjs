@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-// Issue 115: the panels' error texts said to press "Restart the Board's feed" in Health, while the mark said Live:
-// the head's button was hidden and Health's was folded under "N checks fine". Each text that names the button now
-// has one visible where it says. Shared setup: dashboard-view.helpers.mjs.
+// Issue 115, on Control Tower v2's page (v2.html) in jsdom: the panels' error texts said to press "Restart the Board's
+// feed" in Health, while the mark said Live: the head's button was hidden and Health's was folded under "N checks
+// fine". Each text that names the button now has one visible where it says. Shared setup: dashboard-view.helpers.mjs
+// and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, panel, state, deliver, next, full, settle, tick, cases } from './dashboard-view.helpers.mjs';
+import { panel, state, deliver, next, full, settle, tick, cases } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const LABEL = 'Restart the Board\'s feed';
-// Seen on the page: no hidden ancestor, and not inside a closed <details> (other than its summary).
+// Seen on the page: no hidden ancestor, none that v2 takes out of the view in view (data-ct-off: ct-shell.css hides it),
+// and not inside a closed <details> (other than its summary).
 function visible(el) {
   for (let n = el; n; n = n.parentElement) {
-    if (n.hidden) return false;
+    if (n.hidden || n.hasAttribute('data-ct-off')) return false;
     if (n.tagName === 'DETAILS' && !n.open && !(el.closest('summary') && el.closest('summary').parentElement === n)) return false;
   }
   return true;
@@ -33,8 +36,8 @@ function unbacked(w) {
 }
 
 // The bug: Belt failed while the mark said Live, and its text sent the owner to a button that was not shown.
-test('a panel that could not read its data while the mark says Polling has its own restart, and pressing it restarts in place', async () => {
-  const w = boot();
+test('v2 On the Belt: a panel that could not read its data while the mark says Polling has its own restart, and pressing it restarts in place', async () => {
+  const w = v2({ query: '?tab=overview&view=active' });
   const data = full();
   data.panels.belt = { error: 'buildhost did not answer: timed out', data: null };
   deliver(w, data);
@@ -56,8 +59,9 @@ test('a panel that could not read its data while the mark says Polling has its o
 });
 
 // The bug: Health's restart sat in a row that folded into "N checks fine", so the owner sent there saw none.
-test('Health\'s Data row shows the restart while a panel is in error, and folds with the fine checks when none is', () => {
-  const w = boot();
+test('v2 Health Status: the Data row shows the restart while a panel is in error, and folds with the fine checks when none is', () => {
+  // Telemetry > Health Status with every panel on the page: Health reads the error of Belt, a panel of another view.
+  const w = v2({ query: '?tab=overview&view=health' });
   const data = full();
   deliver(w, data);
   // The fixture names no stream, so the row is named for its restart, not "Data" (health.js).
@@ -74,24 +78,26 @@ test('Health\'s Data row shows the restart while a panel is in error, and folds 
 });
 
 // The rule the issue asks for: a text that names the restart has a visible button where it says, in each kind of
-// failure (a panel's error, its note over the data it read last, a part it could not read, a fault of the mark).
-test('every shown text that says to press Restart the Board\'s feed has a visible button where it says', () => {
-  const w = boot();
+// failure (a panel's error, its note over the data it read last, a part it could not read, a fault of the mark). On
+// v2 each panel is read in the view that shows it (shown()): the view of one panel opens it.
+test('v2: every shown text that says to press Restart the Board\'s feed has a visible button where it says', () => {
+  const w = v2();
   const data = full();
   data.panels.landed = { error: 'buildhost did not answer', data: null };
   deliver(w, data);
-  // Landed today, Cost and Lanes start closed on Overview: opened, their texts are shown.
-  for (const id of ['landed', 'cost', 'lanes']) panel(w, id).querySelector('.tool.collapse').click();
   data.panels.belt = { error: 'buildhost did not answer', data: null };
   Object.assign(data.panels.needs.data, { cards: null, cardsError: 'buildhost did not answer' });
   Object.assign(data.panels.cost.data, { cards: null, cardsError: 'buildhost did not answer' });
   data.panels.lanes.data.records[0].fast.landing = null;
   data.panels.lanes.data.cardsError = 'buildhost did not answer';
   next(w, data);
-  assert.equal(state(w, 'landed'), 'error');
-  assert.ok(panel(w, 'belt').querySelector('.panel-note'), 'Belt keeps its data with a note');
-  for (const id of ['landed', 'belt', 'needs', 'cost', 'lanes']) assert.ok(pressTexts(w).some((el) => panel(w, id).contains(el)), `${id} names the restart`);
-  assert.deepEqual(unbacked(w), []);
+  assert.equal(shown(w, 'landed').dataset.state, 'error');
+  assert.ok(shown(w, 'belt').querySelector('.panel-note'), 'Belt keeps its data with a note');
+  for (const id of ['landed', 'belt', 'needs', 'cost', 'lanes']) {
+    const p = shown(w, id);
+    assert.ok(pressTexts(w).some((el) => p.contains(el)), `${id} names the restart`);
+    assert.deepEqual(unbacked(w), [], `in the view that shows ${id}`);
+  }
   tick(w, 400000);
   assert.equal(w.document.getElementById('status').textContent, 'Stale');
   assert.ok(pressTexts(w).some((el) => el.id === 'banner'), 'the mark\'s fault names the head\'s restart');

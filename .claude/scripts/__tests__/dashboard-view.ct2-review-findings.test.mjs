@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// A card's finished review line, On the belt and in Landed today, opens to that review's findings
-// (parts/belt-reviews.js), read from GET reviews (`conveyor.sh history reviews <card>`) when it is opened: each finding
-// a Done-when item's block with its head and its Reviewer, Judge and Fix rows. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's page in jsdom: a card's finished review line, at Live Floor > On the Belt and Landed Today, opens
+// to that review's findings (parts/belt-reviews.js), read from GET reviews (`conveyor.sh history reviews <card>`) when
+// it is opened: each finding a Done-when item's block with its head and its Reviewer, Judge and Fix rows. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, panel, counts, cases, tabBtn } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, panel, counts, cases } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// Live Floor > Landed Today, the view that shows Landed today (and opens it), and On the Belt, the belt's.
+const landedPage = () => v2({ query: '?tab=overview&view=landed' });
+const beltPage = () => v2({ query: '?tab=overview&view=active' });
 async function settled() { for (let i = 0; i < 6; i += 1) await settle(); }
 const reply = (reviews) => ({ ok: true, status: 200, json: () => Promise.resolve({ card: 'c', reviews }) });
 // A finding block as drawn: its rule, its head's chips, its claim, its place's link, and each row's label and text
@@ -22,8 +27,8 @@ const A = '[P1] lib/a.sh:3 The guard skips an empty list. It then exits. Proof: 
 const B = '[P1] lib/b.sh:9 The lock is never freed. Proof: No trap removes it.';
 
 // Bug it catches: a review line said "2 P1" with no way to read those findings, nor whether the fix of each held.
-test('a landed card\'s Review 1 line opens to its two accepted findings, each with its rows and "Fix holds", and "2 of 2 fixes hold"', async () => {
-  const w = boot({ open: ['landed'] });
+test('v2 Landed Today: a landed card\'s Review 1 line opens to its two accepted findings, each with its rows and "Fix holds", and "2 of 2 fixes hold"', async () => {
+  const w = landedPage();
   const data = full(), card = data.panels.landed.data.cards[0];
   Object.assign(card, { reviews: 2, rounds: [{ round: 1, verdict: 'NO-GO', counts: counts(0, 2, 0, 0), judge: { ran: true, accepted: 2, declined: 0 } }, { round: 2, verdict: 'GO', counts: null }] });
   const ok = (f, id) => ({ id, answer: 'holds', first: { round: 1, line: f } });
@@ -61,8 +66,8 @@ test('a landed card\'s Review 1 line opens to its two accepted findings, each wi
 // Bug it catches: a finding Review 2 restated from Review 1 (its own answers give it E1) lost what Review 3 said of
 // its fix, as the answer names E1's first round, 1; a finding of a review the judge did not sort had no Judge row; and
 // an outside finding the card had filed as a follow-up still said "To be filed".
-test('Review 2 shows Review 3\'s answer on the E1 it restated, a Judge row for an unsorted finding and the filed follow-up of an outside one', async () => {
-  const w = boot({ open: ['landed'] });
+test('v2 Landed Today: Review 2 shows Review 3\'s answer on the E1 it restated, a Judge row for an unsorted finding and the filed follow-up of an outside one', async () => {
+  const w = landedPage();
   const data = full(), card = data.panels.landed.data.cards[0];
   const A2 = '[P1] [E1] lib/a.sh:4 The guard still skips an empty list. Proof: The new test gives it `""`.';
   const OUT = '[P2] lib/c.sh:2 The old reader drops a tab. Proof: It splits on spaces.', C = '[P2] lib/d.sh:1 A name reads badly. Proof: It says x.';
@@ -90,11 +95,12 @@ test('Review 2 shows Review 3\'s answer on the E1 it restated, a Judge row for a
   assert.equal(unsorted.rows[1][1], 'No call: the judge did not sort the findings of this review.');
 });
 
-// Bug it catches: a fold whose panel the owner took off the page (another tab) while its findings were read kept
-// "Reading the findings…" when the owner came back, as the read painted only the folds in the page and an unchanged
-// card is not drawn again.
-test('a review line opened, then left for another tab while it is read, shows its findings on return', async () => {
-  const w = boot({ open: ['landed'] });
+// Bug it catches: a fold whose panel the owner took off the page (another destination) while its findings were read
+// kept "Reading the findings…" when the owner came back, as the read painted only the folds in the page and an
+// unchanged card is not drawn again. On v2 the owner leaves for Rules (another app.js tab: none of Overview's panels is
+// in the page there) and comes back by Live Floor > Landed Today.
+test('v2 Landed Today: a review line opened, then left for Rules while it is read, shows its findings on return', async () => {
+  const w = landedPage();
   const data = full(), card = data.panels.landed.data.cards[0];
   Object.assign(card, { reviews: 1, rounds: [{ round: 1, verdict: 'NO-GO', counts: counts(0, 1, 0, 0) }] });
   let go = null;
@@ -106,11 +112,12 @@ test('a review line opened, then left for another tab while it is read, shows it
   await settled();
   assert.equal(det().querySelector('.board-from').textContent, 'Reading the findings…');
   const fold = det();
-  tabBtn(w, 'rules').click();
-  assert.equal(fold.isConnected, false, 'Review 1 of c5-7 is off the page on the Rules tab');
+  $(w, '#nav-rules').click();
+  assert.equal(fold.isConnected, false, 'Review 1 of c5-7 is off the page on Rules');
   go();
   await settled();
-  tabBtn(w, 'overview').click();
+  $(w, '#nav-live').click();
+  $(w, '#subribbon [data-sub="landed"]').click();
   assert.equal(det().querySelector('.board-from'), null, 'no "Reading the findings…" after the read ended');
   assert.equal(det().querySelectorAll('.review-findings > li.dw-item').length, 1, 'B of review 1 shows');
 });
@@ -118,7 +125,7 @@ test('a review line opened, then left for another tab while it is read, shows it
 // The landed card c5-7 with one review whose fix loop ended on `end` (its loopEnd): A declined, B accepted; its
 // Review 1 line opened and read. The two blocks, A first.
 async function endedOn(end) {
-  const w = boot({ open: ['landed'] });
+  const w = landedPage();
   const data = full(), card = data.panels.landed.data.cards[0];
   Object.assign(card, { reviews: 1, rounds: [{ round: 1, verdict: 'NO-GO', counts: counts(0, 2, 0, 0), loopEnd: end, judge: { ran: true, accepted: 1, declined: 1 } }] });
   w.reviewsReply = reply([{ round: 1, time: '2026-11-09T15:00:00Z', verdict: 'NO-GO', answers: [], loopEnd: end,
@@ -132,7 +139,7 @@ async function endedOn(end) {
 
 // Bug it catches: a declined finding read as one the card fixed, and a finding of the review the fix loop ended on
 // read as fixed, with no word of why no fix round came; at the review limit, not the approved sentence.
-test('a declined finding is a dw-none block with Declined and no fix; one of the review the loop ended on says Not fixed and why', async () => {
+test('v2 Landed Today: a declined finding is a dw-none block with Declined and no fix; one of the review the loop ended on says Not fixed and why', async () => {
   const { det, blocks: [no, left] } = await endedOn({ stop: 'max-reviews', own: 1, rounds: 2 });
   assert.deepEqual([no.rule, no.chips, no.rows[1], no.rows[2]], [['dw-none'], ['P1', 'Declined'], ['Judge', 'Declined Why the judge declined itThe list is never empty: main fills it.'],
     ['Fix', 'None: the judge declined it.']], 'the declined finding A of c5-7');
@@ -143,7 +150,7 @@ test('a declined finding is a dw-none block with Declined and no fix; one of the
 
 // Bug it catches: a Not fixed row of a loop that ended for another reason than the review limit lost its why, or
 // did not use the approved "No fix round came after this review: <why>." form.
-test('a finding of a review whose loop ended on new P2 findings says Not fixed with that why after a colon', async () => {
+test('v2 Landed Today: a finding of a review whose loop ended on new P2 findings says Not fixed with that why after a colon', async () => {
   const { blocks: [, left] } = await endedOn({ stop: 'new-p2', own: 2, rounds: 0 });
   assert.deepEqual(left.rows[2], ['Fix', '⚠ Not fixed No fix round came after this review: only new P2 or P3 findings, sent to follow-ups or lists when the card lands (2 reviews).'],
     'the accepted finding B of the review whose loop ended on new-p2');
@@ -151,8 +158,8 @@ test('a finding of a review whose loop ended on new P2 findings says Not fixed w
 
 // Bug it catches: a finding the next review found again read as fixed, and a running card's last review gave no word
 // that its findings still wait for a review; a failed read showed nothing.
-test('On the belt: a restated finding says Came back, the last review of a running card waits, and a failed read says why', async () => {
-  const w = boot();
+test('v2 On the Belt: a restated finding says Came back, the last review of a running card waits, and a failed read says why', async () => {
+  const w = beltPage();
   const data = full(), card = data.panels.belt.data.cards[0], OUT = '[P2] lib/c.sh:2 The old reader drops a tab. Proof: It splits on spaces.';
   card.reviews = [{ round: 1, verdict: 'NO-GO', counts: counts(0, 1, 0, 0) }, { round: 2, verdict: 'NO-GO', counts: counts(0, 1, 0, 0) }];
   deliver(w, data);
