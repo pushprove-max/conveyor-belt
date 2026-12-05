@@ -2,7 +2,8 @@
 // On the belt's rules on Control Tower v2 (panels/belt.js, parts/belt-inspect.js, parts/belt-reviews.js), with no
 // page: the Stages column a card is in, the columns, the Push column's box of each project, the follow-ups queued
 // and held in scope, the words of a card's
-// split, of its slot beyond the cap and of what it does while it waits behind another card, its Done-when count, the judge's full breakdown of a review and its chips' lists (JUDGE), what came of a finding's fix and the Card Inspector's tabs.
+// split, of its slot beyond the cap and of what it does while it waits behind another card, its Done-when count, the judge's full breakdown of a review and its chips' lists (JUDGE), what came of a finding's fix, the Card Inspector's tabs
+// and the chip of the review that passed before a card gets ready to land.
 // Each takes data and gives data: window.BELT_RULES holds them. dashboard-logic.ct2-belt.test.mjs tests them.
 (() => {
   'use strict';
@@ -116,5 +117,12 @@
     const n = list(c && c.reviews).length, d = doneCount(c && c.doneWhen);
     return [['steps', 'Steps & Timeline'], ['reviews', `Reviews (${n})`], ['donewhen', d ? `Done when (${d})` : 'Done when'], ['seats', 'Seats & Actions']];
   }
-  window.BELT_RULES = { STAGES, FIXES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs };
+  // The chip before the step's on a card row while the card gets ready to land or is between steps (the track's
+  // lastReview, track.jq): ["Review 3 passed", "ok"] for a review that passed; null for another verdict, no review or
+  // odd data.
+  function passedChip(t) {
+    const r = t && typeof t === 'object' ? t.lastReview : null;
+    return r && typeof r === 'object' && Number.isInteger(r.round) && r.round >= 1 && r.verdict === 'GO' ? [`Review ${r.round} passed`, 'ok'] : null;
+  }
+  window.BELT_RULES = { STAGES, FIXES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, passedChip };
 })();

@@ -263,12 +263,14 @@
     el.dataset.key = key;
     return true;
   }
-  const scopeName = (repos, one) => one || `All projects (${repos.length})`;  // what Scope shows: its pill, Menu's Show
+  const scopeName = (repos, one) => one || `All projects (${repos.length})`;  // what Scope's pill shows
+  // At 700px and less the pill (row 1, or the KPI row under 560px: parts/ct-top.js) shows the name and an arrow, no Show:, which stays in its accessible name.
   function drawScope() {
-    const b = byId('pill-scope'), repos = app.repoNames(), one = app.projectOnly(), sorted = app.projectSort();
+    const b = byId('pill-scope'), repos = app.repoNames(), one = app.projectOnly(), sorted = app.projectSort(), phone = narrow(700), name = scopeName(repos, one);
     app.setHidden(b, repos.length <= 1);
-    if (!keyed(b, [repos, one, sorted])) return;
-    b.replaceChildren(h('span', 'ct-muted', 'Show:'), h('span', null, scopeName(repos, one)));
+    if (!keyed(b, [repos, one, sorted, phone])) return;
+    b.replaceChildren(...(phone ? [h('span', 'scope-name', name), h('span', 'scope-arrow', '▾')] : [h('span', 'ct-muted', 'Show:'), h('span', null, name)]));
+    if (phone) b.setAttribute('aria-label', `Show: ${name}${sorted ? ', sorted' : ''}`); else b.removeAttribute('aria-label');
     if (sorted) b.append(h('span', 'nav-badge info', 'Sorted'));
   }
   // The machine head (head.js, in Machine Pulse) says the state: its chip, and its Raise the limit link while the
@@ -291,7 +293,7 @@
     const tone = (chip && (/chip-(ok|warn|bad)/.exec(chip.className) || [])[1]) || 'warn';
     const word = !m || !chip ? 'Not read' : limited() ? 'Limit paused' : chip.textContent;
     const { slots, cost, day, left } = pulseFigures(m), said = headEl().querySelector('.machine-slots');
-    app.setAttr(b, 'title', [app.answerer() === 'the build machine' ? 'Build machine' : 'This machine', said ? said.textContent : '', left].filter(Boolean).join(' · '));
+    app.setAttr(b, 'title', [app.answerer() === 'the build machine' ? 'Build machine' : 'This machine', said ? said.dataset.said || '' : '', left].filter(Boolean).join(' · '));
     if (!keyed(b, [tone, word, slots, cost, day, left])) return;
     b.replaceChildren(h('span', `pulse-dot ${tone}`), h('span', 'ct-mono pulse-word', word), h('span', 'ct-dim', '·'), h('span', 'ct-mono', `${slots} slots`),
       h('span', 'ct-dim', '·'), h('span', 'ct-mono', `${cost}${day}`));
@@ -536,11 +538,8 @@
   function drawMenu() {
     const body = h('div', 'sheet-body'), item = (label, fn) => { const b = h('button', 'btn btn-quiet pop-row', label); b.type = 'button'; b.addEventListener('click', fn); return b; };
     const link = (label, href, blank) => { const a = h('a', 'btn btn-quiet pop-row', label); a.href = href; if (blank) { a.target = '_blank'; a.rel = 'noopener'; } return a; };
-    const cmdk = item('Command Palette', () => OV.palette()), menu = byId('btn-mobile-menu'), repos = app.repoNames(); cmdk.append(h('kbd', null, '⌘K'));
-    // Two projects or more on a phone (its row leaves the picker out): a first group, Project, whose Show opens the picker for #pill-scope (its aria-expanded); Esc goes back to Menu.
-    const pick = item('Show', () => { const pop = byId('scope-pop'); drawScopePop(); pop.hidden = false; OV.follow(pop, byId('pill-scope'), menu); }), group = (t) => h('h3', 'keys-head menu-project', t);
-    pick.classList.add('menu-project'); pick.append(h('span', 'ct-mono ct-muted', scopeName(repos, app.projectOnly())));
-    if (repos.length > 1 && narrow(700)) body.append(group('Project'), pick, group('Board'));
+    const cmdk = item('Command Palette', () => OV.palette()), menu = byId('btn-mobile-menu'); cmdk.append(h('kbd', null, '⌘K'));
+    // No project picker here: it is in view in a row at every width (#pill-scope, parts/ct-top.js).
     body.append(cmdk, item('Account and security', () => window.CT_ACCOUNT.open(menu)));
     // A feed fault's Restart (app.js status() shows #restart): a click in Menu leaves it open, for the second click.
     // Shown only during a fault (menuRestart).
@@ -749,6 +748,7 @@
     byId('top-nav').addEventListener('click', onNav);
     byId('stats').addEventListener('click', onTileBefore, true);
     byId('kpi-strip').addEventListener('click', onTileAfter);
+    window.addEventListener('resize', drawScope);  // Scope's words for the width, before TOP.start's resize places it
     TOP.start(app, { before: onTileBefore, after: onTileAfter, placed: tileLinks, narrow });
     document.querySelector('.ct-brand').addEventListener('click', onNav);
     byId('subribbon').addEventListener('click', (e) => { const b = e.target.closest('[data-sub]'); if (b) pickSub(b.dataset.sub); });

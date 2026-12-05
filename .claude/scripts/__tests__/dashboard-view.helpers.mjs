@@ -914,8 +914,8 @@ export const EMPTY = {
 // What each panel must say in each of its three states. Cost's per-card table reads as its cells run together: a
 // card's Today then its 7 days ('$0.00$6.25').
 export const SAYS = {
-  machine: { title: 'Projects and Foremen', count: '1', data: ['sample', 'Running', '2 of 3 cards at once', '2 landed today', '$4.25 today',
-    'Rules: builds P0, P1, P2, P3, follow-ups; never area:infra', 'Builder claude-opus-5-5 · high; reviewer gpt-6.1-sol · medium', 'Open its Board', 'Open its rules',
+  machine: { title: 'Projects and Foremen', count: '1', data: ['sample', 'Running', 'Cards at once2 of 3', 'Landed today2', 'Cost today$4.25',
+    'Rules: buildsP0, P1, P2, P3Follow-upsNeverarea:infra', 'Builderclaude-opus-5-5 · highReviewergpt-6.1-sol · medium', 'Open its Board', 'Open its rules',
     'Foremen', 'Foreman of sample', 'A session holds the role', 'claimed 2 h 00 min ago', 'last woken 10 min ago', '1 waiting on it', 'Conveyor: sample: blocked: #13'],
   empty: 'No project on the build machine', failed: 'The Board could not read the projects' },
   board: { title: 'Held and queued issues', count: '', data: ['This project', 'Running', 'Pause sample after current', 'Stop now and requeue 2 cards', 'Weekly Claude limit used', '44%',
@@ -947,7 +947,7 @@ export const SAYS = {
   declined: { title: 'Declined findings', count: '1', data: ['#63', '[P1] b.txt:2 no mark here', 'declined by the judge', '30 min ago', 'Why the judge declined it', 'its proof needs a stub built to misbehave', 'Build this finding (costs a build)',
     'Dismiss (do not build)', 'Dismiss all shown (1)', 'Show every line'], empty: 'No declined finding', failed: 'The Board could not read the declined findings' },
   health: { title: 'Health', count: '', data: ['buildhost', 'Reachable', 'Conveyor', 'Running', 'Last push', 'All pushed', 'Usage limit', '44% of the 7-day limit used', 'account default, noreply-a@example.com: build and fix and reviews', 'checks fine'], empty: 'No health reading yet', failed: 'The Board could not read Health' },
-  lanes: { title: 'Lanes', count: '', data: ['Fast lane', 'Not committed', '1 file changed, not committed', 'Branch:fix-123-fast', 'Landing: on the belt', 'review 1 of 3', 'Research lane', 'Working: Compare OCR vendors, last activity 1 min ago', 'Branch:research-notes'], empty: 'No lanes set up', failed: 'The Board could not read the lanes' },
+  lanes: { title: 'Lanes', count: '', data: ['Fast lane', 'Not committed', '1 file changed, not committed', 'Branch:fix-123-fast', 'Landing: on the belt', 'Review1 of 3', 'Research lane', 'Working: Compare OCR vendors, last activity 1 min ago', 'Branch:research-notes'], empty: 'No lanes set up', failed: 'The Board could not read the lanes' },
   cost: { title: 'Cost', count: '', data: ['$4.25', 'Cost of cards today', '$14.00', 'Cost of cards, last 7 days', '$1.00', 'Landed in the last 7 days: 3 after 1 review, 1 after 2 reviews.', 'Per card, last 7 days', 'Landed days ago', '$0.00$6.25', 'Broken build', 'Blocked', '$0.75$3.50','Every session on this machine: $12.50 today, $80.00 this limit week.'], empty: 'No spend in the last 7 days', failed: 'The Board could not read Cost' },
   metrics: { title: 'Metrics', count: '', data: ['Lead time (opened to landed)', '1 h 58 min (90th: 2 h 21 min)', 'Passed first review', '66.7%', 'Findings per card', 'Block rate', '50%: 1 timeout, 1 visible change',
     'Per landed card', '$4.50, 2.3M tokens', 'claude-sonnet-5-5 $3.00, 1.5M tokens', 'Waiting on the owner', '43.8% of the most on average, 4 at most', 'load 4.5 at most, disk free 0 GB at least, memory used 12 GB at most', '1 pushed', '1 failed', '9 (7 landed, 2 blocked)',

@@ -431,11 +431,6 @@
     draw();
     run();
   }
-  function findings(n) {
-    if (!n) return '';
-    const f = ['P0', 'P1', 'P2', 'P3'].filter((k) => num(n[k]) && n[k] > 0).map((k) => `${n[k]} ${k}`).join(', ');
-    return f ? `(${f})` : '(no findings)';
-  }
   function details() {
     const box = view.detail, c = view.pin ? view.byKey.get(view.pin) : null;
     // Closed, it is out of sight and inert: nothing in it takes the focus. The old text stays while it slides away.
@@ -468,21 +463,23 @@
       pb.append(bar);
       parts.push(h('h3', null, 'Tests'), pb, h('p', null, p.whole || p.text));
     } else if (tests) {
-      const pb = h('div', 'b3-pb'), bar = h('i');
-      fill(bar, tests.done / tests.of);
-      pb.append(bar);
-      parts.push(h('h3', null, 'Tests'), pb, h('p', null, `${tests.done} of ${tests.of} run, ${num(tests.failed) ? tests.failed : 0} failed`));
+      // The Board's facts as parts (ctx.text): the share run as a measure with its bar, the failed count as a red tile.
+      const row = h('p', 'fact-row');
+      row.append(ctx.text.measure('Progress', tests.done, `${tests.of} run`), ctx.text.count(num(tests.failed) ? tests.failed : 0, 'failed', 'bad'));
+      parts.push(h('h3', null, 'Tests'), row);
     } else if (c.files && c.kind === 'run') {
-      const pb = h('div', 'b3-pb'), bar = h('i');
-      fill(bar, c.files.run / c.files.of);
-      pb.append(bar);
-      parts.push(h('h3', null, 'Tests'), pb, h('p', null, `${c.files.run} of ${c.files.of} test files run`));
+      const row = h('p', 'fact-row');
+      row.append(ctx.text.measure('Progress', c.files.run, `${c.files.of} test files run`));
+      parts.push(h('h3', null, 'Tests'), row);
     }
     if (c.reviews.length) {
       parts.push(h('h3', null, 'Reviews'));
+      // A row a review: its state chip and a mark a severity count, the review parts (parts/belt-reviews.js parts()),
+      // with no judge chips and no lists.
+      const RV = window.DASH_APP.use('belt-reviews', {});
       c.reviews.forEach((r) => {
-        const p = h('p', null, `Round ${r.round}: `);
-        p.append(h('b', r.verdict === 'GO' ? 'go' : 'nogo', r.verdict || 'no verdict'), r.counts ? ` ${findings(r.counts)}` : '');
+        const p = h('p', 'fact-row b3-review');
+        p.append(...RV.parts(ctx, r, { zero: false, press: () => {} }).head);
         parts.push(p);
       });
     }

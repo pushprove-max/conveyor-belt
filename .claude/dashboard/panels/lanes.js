@@ -18,14 +18,19 @@
     box.append(p);
     // The reader's reason (it names files and internal parts) on tap only.
     if (!x) p.append(ctx.chip('Landing not read', 'warn'), h('span', null, `${n(l.ahead, 'commit', 'commits')} ahead of main`), ctx.tip(h('span', null, `The Board could not read the cards. ${ctx.retry}`), ctx.details(cardsError)), ctx.restartButton());
-    else if (x.state === 'belt') p.append(ctx.chip('Landing: on the belt', 'info'), ...(x.card ? [h('code', 'lane-card-id', x.card)] : []), h('span', null, x.step === 'review' ? `review ${x.review} of ${x.of}` : x.step), ctx.since(x.since, ' in this step'));
-    else if (x.state === 'waiting') p.append(ctx.chip('Landing: waiting for your yes', 'warn'), fill(ctx, h('span'), String(x.reason || '')));
+    else if (x.state === 'belt') p.append(ctx.chip('Landing: on the belt', 'info'), ...(x.card ? [h('code', 'lane-card-id', x.card)] : []), x.step === 'review' ? ctx.text.measure('Review', String(x.review ?? '—'), String(x.of ?? '—')) : h('span', null, x.step), ctx.since(x.since, ' in this step'));
+    else if (x.state === 'waiting') {
+      // Its reason a sentence in the Board's reason block (.why-block), under the chip, as a blocked one's.
+      p.append(ctx.chip('Landing: waiting for your yes', 'warn'));
+      const said = String(x.reason || '').trim();
+      if (said) box.append(fill(ctx, h('p', 'reason why-block landing-reason'), said, x.repoUrl));
+    }
     else if (x.state === 'blocked') {
-      // Its reason as one line of its own, under the chip and before the log ("Show output"): the reason's first
-      // line, cut; the whole on hover.
+      // Its reason as one line of its own, a sentence in the Board's reason block (.why-block), under the chip and
+      // before the log ("Show output"): the reason's first line, cut; the whole on hover.
       const said = typeof x.reason === 'string' ? x.reason.trim() : '', first = said.split('\n')[0];
       const shown = !first ? 'no reason recorded' : first.length > REASON_LINE ? `${first.slice(0, REASON_LINE - 1)}…` : first;
-      const why = fill(ctx, h('p', 'reason landing-reason'), shown, x.repoUrl);
+      const why = fill(ctx, h('p', 'reason why-block landing-reason'), shown, x.repoUrl);
       if (said !== shown) why.title = said;
       p.append(ctx.chip('Landing: blocked', 'bad'));
       box.append(why);

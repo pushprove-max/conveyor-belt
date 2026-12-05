@@ -49,9 +49,22 @@ test('measure: the label over the value; with of, "x of y" and a 90 px bar of th
   assert.equal(width('some', 'many'), '0%', 'text with no number is an empty bar');
 });
 
-// Bug it catches: an issue or a card drawn as bare text (no link chip), a file, test, lane or commit drawn as plain
-// text and not the Board's code span, or a href of any scheme (javascript:) made a link.
-test('named: an issue or a card is a link chip; a file, a test, a lane or a commit is a code span', () => {
+// Bug it catches: a clock time's bar read the minutes alone ("3:10 of 10:00" drew 30%, "0:45 of 10:00" an empty bar),
+// and a value that is a node (a rule's code span) was drawn as "[object HTMLElement]".
+test('measure: share sets the bar of a value that is not a plain amount; a node value is drawn as it is', () => {
+  const clock = T().measure('Runs', '3:10', '10:00', 190 / 600);
+  assert.equal(clock.querySelector('.fact-value').textContent.trim(), '3:10 of 10:00');
+  assert.equal(clock.querySelector('.fact-fill').style.width, '32%', 'the share given, not 3 of 10');
+  assert.equal(T().measure('Runs', '9:00', '1:00', 9).querySelector('.fact-fill').style.width, '100%', 'a share over 1 is a full bar, no more');
+  assert.equal(T().measure('Runs', '0:00', '1:00', NaN).querySelector('.fact-fill').style.width, '0%', 'a share that is not a number falls back to the amounts');
+  const code = T().named('rule', 'over usual'), m = T().measure('Rule', code);
+  assert.equal(m.querySelector('.fact-value > code'), code, m.outerHTML);
+  assert.equal(m.querySelector('.fact-value').textContent, 'over usual');
+});
+
+// Bug it catches: an issue or a card drawn as bare text (no link chip), a file, test, rule, lane or commit drawn as
+// plain text and not the Board's code span, or a href of any scheme (javascript:) made a link.
+test('named: an issue or a card is a link chip; a file, a test, a rule, a lane or a commit is a code span', () => {
   const issue = T().named('issue', '#4508', 'https://github.com/example/repo/issues/4508');
   assert.deepEqual([issue.localName, issue.className, issue.textContent, issue.getAttribute('href'), issue.target, issue.rel],
     ['a', 'fact-id fact-issue', '#4508', 'https://github.com/example/repo/issues/4508', '_blank', 'noopener noreferrer']);
@@ -61,7 +74,7 @@ test('named: an issue or a card is a link chip; a file, a test, a lane or a comm
     const el = T().named('issue', '#7', href);
     assert.deepEqual([el.localName, el.className, el.getAttribute('href')], ['span', 'fact-id fact-issue', null], `href ${href}: a chip with no link`);
   }
-  for (const kind of ['file', 'test', 'lane', 'commit']) {
+  for (const kind of ['file', 'test', 'rule', 'lane', 'commit']) {
     const el = T().named(kind, 'deps.test.sh');
     assert.deepEqual([el.localName, el.className, el.textContent], ['code', `why-code fact-${kind}`, 'deps.test.sh'], kind);
   }

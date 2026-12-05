@@ -309,10 +309,16 @@
         // v2: its notes as chips (stalls, the card it waits behind, its slot beyond the cap, its split), in place of
         // the lines under the row.
         if (ct) heads.push(['notes', [c.stalls, c.gaveWay, c.gaveWayFixing, c.beyond, c.issue, c.split], () => { const s = h('span', 'belt-notes'); s.append(...INSPECT.noteChips(ctx, c)); return s; }]);
-        heads.push(['pill', [what, Boolean(c.track && c.track.reason)], () => {
+        // After a passed review, while the card gets ready to land or is between steps: "Review 3 passed" before the
+        // step's pill, the two in one piece so they wrap together.
+        const passed = window.BELT_RULES.passedChip(c.track);
+        heads.push(['pill', [what, Boolean(c.track && c.track.reason), passed], () => {
           const [step, why] = [].concat(what), pill = ctx.chip(step, c.track && c.track.reason ? 'bad' : 'info');
           if (why) ctx.tip(pill, why);
-          return pill;
+          if (!passed) return pill;
+          const both = h('span', 'belt-now');
+          both.append(ctx.chip(...passed), pill);
+          return both;
         }]);
         pieces(head, heads, again);
         const title = head.children[1];

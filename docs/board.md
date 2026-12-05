@@ -90,19 +90,23 @@ thing and act on it there. Rules holds each thing that you set once.
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
 to build**, **Landed today** and **Needs you**. When the head line is too narrow for all of them, tiles drop from the
 line. **Cost today** and **Needs you** always show (on a tablet or a phone, [Control Tower v2](#control-tower-v2) says
-where they are). The machine head shows "N of M machine slots in use": the slots
-that all projects use, of the machine's limit. A card that lands uses a slot, but **Cards building** does not count it
-against the card cap, so the two figures can differ.
-When the all-projects daily dollar limit is on ([All projects](#all-projects)), the machine head shows "$412.30
-today, every project, of $800.00 all-projects limit", and **Cost today** shows "of $800.00" after its figure. On a
-phone, the folded machine line ends "$412.30 of $800.00 today".
+where they are). The machine head in Machine Pulse shows the machine's name under **Build machine** or **This
+machine**, the machine's state as a chip, then two measures. **Slots** shows "N of M" with a bar under it: the slots
+that all projects use, of the machine's limit. With no limit for the machine, the label is **Slots, no machine
+limit**. A card that lands uses a slot, but **Cards building** does not count it against the card cap, so the two
+figures can differ. **Cost today** shows today's cost of every project. A chip such as "2 steps have no price"
+follows when steps have no price. Point at a measure to read its full words.
+When the all-projects daily dollar limit is on ([All projects](#all-projects)), the cost measure shows "$412.30 of
+$800.00" with a bar, and the **Cost today** tile shows "of $800.00" after its figure. On a desktop the name, the state
+chip and the two measures are one line. On a phone the same parts wrap onto more lines.
 The **Landed today** tile counts each card that landed today in all projects. It shows a dash when a project does not
 give its count. The card that split an issue into slices landed nothing, so no landed count or rate counts it. The
 **Landed today** panel shows the row of that card, but its count and its sum do not count it, so the panel and the
 tile show the same count. The panel shows the count of the day before its older cards show. Until then, its sum says
 "cost not read for every card yet". When **Show** names one project, the panel count is the count of that project.
-Under the sum, each project has a line with its landed cards, their cost, the findings that the judge accepted
-and declined, and the fix rounds. In the Control Tower, each row has **Inspect**, which opens the Card
+Under the sum, each project has a line with its landed cards and their cost. Then three chips show the findings that
+the judge accepted, the findings that it declined and the fix rounds, each with its count, for example **3 findings
+accepted**, **4 declined** and **4 fix rounds**. In the Control Tower, each row has **Inspect**, which opens the Card
 Inspector of that card with no buttons. With every project shown, a row still shows its Done-when check and seats.
 
 When the Board opens, it gets the data of the project that it shows (with every project shown, the project that it
@@ -245,18 +249,17 @@ the note under **Pause all projects** say what the button does, at each width.
     times; it retries the card in the project that the drawer names); or **Landed #N** with its start time, landing
     time, overall time, reviews and cost and **Open Landed Today**. A part that was split again shows **Split, not
     built**. Press Esc or **Close** to close the drawer.
-  - Review rows: in **On the belt**, each finished review of a card has one row. The row shows the review and its
+  - Review rows: in **On the belt** and in **Landed today**, each finished review of a card has one row. The row shows the review and its
     result, for example **Review 1: changes asked**. Then it shows a mark for each severity count, for example **2
     P1**, and a red chip for the findings that came back after their fix rounds. At the right are the judge's chips:
     **Accepted**, **Declined**, **Outside** and **Self-heals**, each with its count. A chip with a count of 0 does
     not show. On a phone, the chips go under the row. All parts of the row have the same text size. Press a judge chip to see those
     findings under the row, as in the Card Inspector. Press it again to close the list. A review shows one list at a
     time. If the Board does not keep the findings of a review, the list says so. A review that ended a fix loop
-    shows **Fix loop ended** and the reason on a line under its row. The card's cost in the line above its steps has
-    the cost colour.
-  - Review lines: in **Landed today**, each finished review of a card has one line, for example "Review 1: changes
-    asked, 2 P1".
-  - Open a review row or line to see the findings of that review, each in its own block. The top
+    shows **Fix loop ended** and the reason on a line under its row. On the belt, the card's cost in the line above its
+    steps has the cost colour. In **Landed today**, when findings of a card became follow-ups, a chip under the rows
+    shows the count, for example **1 became a follow-up**. With one follow-up, click the chip to open its issue.
+  - Open a review row to see the findings of that review, each in its own block. The top
     of the block shows the priority, the ID (such as E1) when a review named the finding, the judge's kind, the
     first sentence and the file and line. On a phone the file and line are on a second line. Then the block has three
     rows. **Reviewer** shows the proof and the code that it quotes, with **Reviewed lines**. **Judge** shows how the
@@ -312,6 +315,9 @@ the note under **Pause all projects** say what the button does, at each width.
     The build machine's answer shows under the buttons. When the build machine refuses, the answer says why, and you
     can press the button again. On a phone, the buttons wrap onto more lines.
 - **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
+  Click a card to open its details. Under **Reviews**, each review is one row: its state chip, for example **Review
+  2: changes asked**, and one mark for each severity count, for example **1 P1** and **2 P2**. The row has no judge
+  chips, and nothing in it opens a list of findings.
 - **Rules**: **All projects** first, in the **Projects** view ([All projects](#all-projects)), then the panels **Presets**,
   **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
   **Model prices**, one at a time: a bar at the top picks the view ([Rules](#rules)). Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
@@ -581,13 +587,20 @@ line of tiles under the strip has no **Needs you** tile, so you see the count on
 
 On a phone (700 pixels wide or less), the strip has two rows. The first row holds the name, **Machine Pulse**,
 **Needs you** and **Menu** (the button with three lines). The second row holds the destinations, which scroll
-sideways. On a narrow phone, the word of **Machine Pulse** is cut so that the first row stays one row. From 560 to 700
-pixels wide, **Cost today** (its label over its figure) and the feed's state (its mark, such as **Live**, and the
-time of the last update) are also in the first row, before **Machine Pulse**. Then they are not in the line of tiles. Click **Cost today**
-to go to the cost, as from its tile. When the first row has no room for them, the feed's state goes back to the line
-of tiles first, then **Cost today**. Under 560 pixels wide, both stay in the line of tiles.
-**Show** is not in the row: it is the first item of **Menu**, under **Project**, with the name of the project it
-shows. Click it to pick a project. With one project, there is no **Show**.
+sideways. On a narrow phone, the word of **Machine Pulse** is cut so that the first row stays one row.
+
+From 560 to 700 pixels wide, the first row holds, in this order: the name, **Cost today** (its label over its
+figure), the feed's state, **Show**, **Machine Pulse**, **Needs you** and **Menu**. The feed's state is two lines: its
+word with its mark in the state's color (such as **Live** or **Polling**), and under it the time of the last update.
+**Cost today** and the feed's state are then not in the line of tiles. Click **Cost today** to go to the cost, as from
+its tile. **Show** gives the name of the project it shows, such as "All projects (2)", and a small arrow. Click it to
+pick a project. The first row stays one row. When it has no room, the name in **Show** is cut with "…" first. Then
+the feed's state goes back to the line of tiles, then **Cost today**.
+
+Under 560 pixels wide, **Cost today** and the feed's state stay in the line of tiles, and **Show** is at the right end
+of that line. The line wraps when it has no room, and **Show** stays at the right end, also on a line of its own. The name in
+**Show** is cut to fit. **Show** is never in
+**Menu**. With one project, there is no **Show**.
 
 On a tablet or a phone, when the page opens, and when you go to another destination, the strip scrolls to put that
 destination's button in view. When you scroll the strip yourself, it stays where you put it until you go to another
@@ -609,7 +622,8 @@ wider, and **Compact** makes it narrow again. **Close**, the **Needs you** butto
 **Needs you** tile and `n` hide the dock and show it again. Under the head, the filters **All**, **Asks &
 Decisions**, **Approvals**, **Blocked**, **External** and **Alerts** each show their count and the groups of that
 kind. A filter shows only when it has something. On a phone or a narrow window, the dock is over the page, at most 440
-pixels wide. In **3D View** full screen, the dock is hidden.
+pixels wide. Under 560 pixels wide, it starts under the line of tiles while that line is in view, so **Show** stays
+in view. In **3D View** full screen, the dock is hidden.
 
 With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show
 it in those panels. The rest of the page still shows every project. **Filter whole Board to** sets **Show** to that
@@ -624,7 +638,7 @@ failed count has a red number, a warning an amber one, and a good one a green on
 A count of 0 is dim. A row of tiles goes on to the next line when the window is narrow, and each tile shows whole.
 Where a panel shows a measure, its label is over its value, such as Wall time over 4 min. A measure of a part of a
 whole, such as 7 of 12 test files, also shows a small bar of that share after its value. In these parts, an issue or
-a card shows as a link chip, and a file, a test, a lane or a commit shows as code.
+a card shows as a link chip, and a file, a test, a rule, a lane or a commit shows as code.
 
 ### On the Belt
 
@@ -965,8 +979,10 @@ When the data does not come, they say why.
   of main and how many files are not committed, each as its own count. Under them is the command for the lane now,
   with **Copy**: `conveyor.sh lane fast land`, `conveyor.sh lane fast reset` after its card landed, or the `create`
   command of a lane that has no worktree. A project with no lane shows `conveyor.sh lane fast create` with **Copy**.
-  The landing of the Fast lane shows the card that lands it, and code in its reason shows as code.
-- A blocked landing in the Fast lane shows its reason on one line. Its log is under **Show output**, one row for each
+  The landing of the Fast lane shows the card that lands it, and code in its reason shows as code. While its card is
+  in review, the measure **Review** shows the round, such as "1 of 3", with a bar. A landing that waits for your yes
+  shows its reason in a reason block under its chip.
+- A blocked landing in the Fast lane shows its reason on one line, in a reason block. Its log is under **Show output**, one row for each
   line, with **Copy the raw text**.
 
 ## Set up a new repository
@@ -1113,14 +1129,18 @@ show the Presets view. Click another tile to show the Rules view at that group.
 ### All projects
 
 **All projects** is the first panel of the Rules tab, full width, with the chip **This machine**. It shows in the
-**Projects** view of the bar, above **Projects and Foremen**. **Raise or turn off the limit** in the machine head opens
+**Projects** view of the bar, above **Projects and Foremen**. In **Projects and Foremen**, each project shows its state
+as a chip, then the measures **Cards at once** (the cards running of its limit, with a bar), **Landed today** and **Cost today**. Its rules
+show as the measure **Rules: builds**, a **Follow-ups** or **No follow-ups** chip and the measure **Never**. Its seats
+show as three measures: **Builder**, **Reviewer** and **Judge**, each with its model, or "off" for a judge that is off.
+**Raise or turn off the limit** in the machine head opens
 that view. It has three rows:
 
 - **All-projects daily dollar limit**: **Off** or **On**, a `$` field in whole dollars from 1 to 100000, and **Save**.
   When today's spend of every project on the machine together reaches 90% of the limit, no project starts a new card.
   Cards running finish. Picking starts again at midnight, or when you raise or turn off the limit. A bar shows today's
-  spend, with a mark at the 90% point, and a line under it: "Today $412.30 of $800.00 (52%). The pause comes at
-  $720.00." The bar shows in the warning colour when the limit paused the picks. The pause counts only the steps
+  spend, with a mark at the 90% point, and three measures under it: **Today** "$412.30 of $800.00", **Of the limit**
+  "52%" and **The pause comes at** "$720.00". The bar shows in the warning colour when the limit paused the picks. The pause counts only the steps
   with an exact price, so a day with estimated steps can pass the mark before it pauses. **Save** is off until you change
   the limit. **Save** runs `conveyor.sh machine daylimit` on the build machine. A line under the bar says what the
   build machine answered. A value that is not a whole number of dollars from 1 to 100000 is not sent.
@@ -1869,8 +1889,9 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
    "Not run". A release made with `release-run skip` ran no suite, so the step shows "Not run". When the suite ended and the run makes the coverage map, the step shows passed or failed with the
    commit, and its failed test files, and says that the run makes the coverage map. This is also true when the
    suite's status could not be posted. **Stop** still shows, and stops
-   only the map: the suite's result stays. **Release** and **Release anyway** wait until the map is made. While the suite runs, a bar shows the test files done of all the test files, with the names of the files
-   that failed. A test case that ran out of time shows as "<case>: timed out". When release-prep runs the failed
+   only the map: the suite's result stays. **Release** and **Release anyway** wait until the map is made. While the suite runs, the measure **Test files** shows the test files done of all the test files, with a bar. A red
+   count tile shows the number of files that failed, and their names are under it. **Fixes of this run** is a measure
+   of the fix cards that landed of all the fix cards. A test case that ran out of time shows as "<case>: timed out". When release-prep runs the failed
    cases again, the step says how many of the failed cases are done, and what runs now, with when it last moved. When
    Each failed case runs again one time. The bar then shows the test files of the run now. Under it, a "First run:" heading shows. Below the heading are the number of test
    files done and failed, and the names of the failed files. When the run under way, or the last run,
@@ -2027,9 +2048,17 @@ issue number, as a link, and the issue title.
 - Each step is one row: its name, a chip with its state (Done, Running, Failed, To come or Skipped), its bar and its
   time at the right. A step with no time shows no time and no bar. The time of a running step counts on. On a phone,
   the name, chip and time are on one line and the bar is under them.
-- A finished review reads "Review 2: passed" or "Review 2: changes asked". A review the judge read says "judge: N
-  accepted, M declined". The bar of a review step is named only "Review 2". The verdict, the count of findings and the
-  judge's counts are on one line under the bar. Each finding has an id, E1, E2 and so on, that it keeps from one review
+- After a review passes, more rows come before the Test or Land step. **Fits main** shows if the change still
+  fits `main` ("fits" or "conflict") and its time. **Lint** shows the result of the lint commands ("pass", "findings"
+  or "error") and its time. **Between steps** shows how long the card waited for its next step, and each thing it
+  waited for with its time. A wait for another card to land comes before **Fits main**. A wait in a step, such as
+  a wait for a test slot, has no **Between steps** row: its name and time show on the row of that step. When a session fits the change
+  onto `main`, its time is on the **Fix** row only. An older card that has no record of its fit check has no **Fits main** row. A card on a
+  project whose rule skips lint has no **Lint** row.
+- The bar of a review step is named only "Review 2". Under the bar, a finished review has one line: its state chip,
+  **Review 2: passed** or **Review 2: changes asked**, then one mark for each severity count, for example **1 P1** and
+  **2 P2**, each in the colour of its level. A review the judge read then says "judge: N accepted, M declined". This
+  line has no judge chips. Each finding has an id, E1, E2 and so on, that it keeps from one review
   to the next. A finding that came back after its fix says so, for example "E2 came back after 2 fix rounds".
 - A review with findings is closed under its bar. Its line (verdict, counts and judge) is what you click to open it.
   Open it to see its findings, one row each, in the order the reviewer gave them. A review with no findings shows
@@ -2066,6 +2095,14 @@ issue number, as a link, and the issue title.
   "Build · lint fixed". A lint fix before the landing, or before a review after a fix, is a Fix step: "Fix 2: lint
   findings". A lint fix before a review after a rebuild shows on the Land step: "Land · lint fix"
   ([Lint](configuration.md#lint)).
+- After a review passes, the card gets ready to land. It checks that its change still fits main, runs lint, and can
+  wait before its Test or Land step. In that time the Land step shows "Land: getting ready" as running, and Build
+  shows as done. The card's row shows a chip such as "Review 3 passed", then a chip that says what the card does:
+  "Checking that the change still fits main", "Lint", or "Waiting for" and what it waits for (the landing turn, room
+  under the card cap or the release). The Test step stays to come until its tests run.
+- When the card's records do not say what it does, as for a card from before these records, the row says "Between
+  steps". No step shows as running: each step that ended shows as done. A card that has built never shows Build with
+  "Writing the brief".
 - Each lint check shows in the card's steps as **lint**, closed under its bar, on one line: "5 lint commands · 3 pass
   · 2 with no file or no finding of this change". Open it to see a row for each command: a short name (the
   script's file name, such as `lint-shell.sh`; the size check as "Size, limit 800 lines"; for an inline command, its
@@ -2114,7 +2151,8 @@ also shows how many test files the map could not map. A folded list gives each o
 map does not use these files to pick the tests of a card. The other states are "Not made yet", "Off" and "Failed", with the reason. An admin can click **Build the test map** to
 make the map now. Before you click, the part names the coverage tool and the time of the last whole-suite run. The
 build runs your whole suite once on the build machine, on a test slot. While it runs, a bar shows how many test files
-have run, and **Stop** ends the build. When the build ends, the part shows its result. The Board refuses the button to
+have run, and **Stop** ends the build. When the build ends, the part shows its result as a chip, then the measures
+Took and Ended, and the reason when it failed. The Board refuses the button to
 a member. When the map is off, when `test.map` names a map that your project keeps itself, or when your language has no coverage tool, the part tells you and shows no button.
 A map that your project keeps itself shows as "Project-maintained map", with how many source files and test files it maps.
 
@@ -2122,11 +2160,11 @@ When a made map is behind main, the part also shows **Update the test map**, bef
 also true after a failed run that kept the map. An
 update runs again only the test files that changed or cover a changed file
 (`conveyor.sh testmap update`, see [commands](commands.md)). Some changes make the update build the whole map. While
-a build or an update runs, both buttons give way to **Stop**. When an update ends, the part shows "Last update" and how
-many test files it ran again. Only an admin can update the map. A map at the head of main shows no update button.
+a build or an update runs, both buttons give way to **Stop**. When an update ends, the part shows "Last update" and
+the measure Ran again, with the number of test files it ran again. Only an admin can update the map. A map at the head of main shows no update button.
 
-The Suite speed box shows the newest full-suite run that ran every file: the time it took from start to end, its CPU
-seconds and its number of files. A run again of only some files does not count. With no such run, it shows "No
+The Suite speed box shows the newest full-suite run that ran every file, under the label "Latest full-suite run", as
+four measures: Wall time (the time it took from start to end), CPU (its CPU seconds), Files and Ended. A run again of only some files does not count. With no such run, it shows "No
 full-suite run timed yet." When that run is a Board full test run that waited for card tests, the box shows "Waited
 <time> for card test runs to get a test slot" below it. Type a number of minutes in **Target (min)** (10 at first). The box shows the CPU budget of
 that target: the cores of this machine, less the cores that `reserveCores` in the host file keeps for you, times the
@@ -2280,7 +2318,8 @@ A file shows "Fails often" when 2 or more card Test steps failed in it for a rea
 Conveyor gives each failure a verdict. Flaky: the case failed, then passed when it ran again. Main: the case failed on
 main too. Card: the card's own change made it fail, so the test did its job. Fails often counts the flaky and main
 failures, and the failures from before Conveyor kept verdicts ("no verdict on record"). It never counts a card
-failure. The status of the file says the kinds in grey text, for example "Failed: 1 flaky, 1 failed on main too".
+failure. The status of the file says the kinds as count tiles after "Failed:", for example **1** flaky and **1**
+failed on main too. A flaky count is amber and a failed on main too count is red.
 The status of a file with a catch says the Caught count, for example "caught 3 card changes". Card failures show
 apart, as "failed on 3 card changes". Point at that text to see the cards. A card failure counts in Caught only when
 its card landed and its landed change did not change the file. A case can also have the
@@ -2495,30 +2534,36 @@ Fault, Runs and diff of the report. The list
 under the reports shows the earlier debug runs of the file. Click one to show it.
 
 The Timeline lists each Optimize issue filed for the file, each older "Speed up the test file" issue, and each card
-that an action on the Tests page started for the file with no GitHub issue. Each shows its link and its state: open,
-building, blocked (with the reason), landed (with the commit), or closed without landing. A card with no issue shows
-"No issue" in place of the link. A landed issue or card also shows the fix of its card (sped up, split, merged into a
-file, or deleted), the CPU seconds of the file before → after the fix with the change as a percentage, and "Helped" or
-"Did not help". When the file ran since the fix landed, it also shows the median CPU seconds of those runs. The first
-run after the fix has a mark in the table's Last runs and in the Timeline, while the row still shows that run. When a
-mutation check of the file ended before the fix landed and another ended after it, a landed issue or card also shows
-the mutants caught before and after ("Mutants caught before: 9 / 20, after: 14 / 20").
+that an action on the Tests page started for the file with no GitHub issue. Each shows its link and its state as a
+chip: open, building, blocked (with the reason after it), landed (with the commit), or closed without landing. A card
+with no issue shows "No issue" in place of the link. A landed issue or card also shows the measure Fix (sped up,
+split, merged into a file, or deleted, with each file that took its cases as code), the measure CPU (the CPU seconds of the file before → after the fix with the
+change as a percentage), and "Helped" or "Did not help". When the file ran since the fix landed, the measure Since it
+landed shows the median CPU seconds of those runs. The first run after the fix has a mark in the table's Last runs and
+in the Timeline, while the row still shows that run. When a mutation check of the file ended before the fix landed and
+another ended after it, the Timeline also shows the measures Mutants caught before and Mutants caught after, such as
+9 of 20, each with a bar.
 
 Test edits by cards shows what each landed card did to a test file that the project already had, newest first. A
-new test file is not in it. Each entry shows the issue of the card, the file, when the card landed and the counts:
-assertions removed, expected values changed in kept assertions, skip, only or todo marks added, timeouts raised and
-cases deleted. Conveyor reads shell test files and JavaScript and TypeScript test files. A file of another kind shows
+new test file is not in it. Each entry shows the issue of the card, the file, when the card landed and the counts as
+red count tiles: assertions removed, expected values changed in kept assertions, skip, only or todo marks added,
+timeouts raised and cases deleted. An edit with none of these counts shows the chip "Edited, nothing weakened".
+Conveyor reads shell test files and JavaScript and TypeScript test files. A file of another kind shows the chip
 "Edited, not read". The Weakened filter, which shows first, shows the edits with one of these counts above zero. All
 edits shows every edit. Weakened edits on many cards show a pattern: tests that were made weaker to get green. The
 Timeline of an open row lists the edits of its own file.
 
 A file that an Optimize deleted, or merged into another file, is not in the table. "Removed by Optimize", below the
-table, shows it with its last numbers, its issue ("No issue" for a card with no GitHub issue) and the test files
-that now have its cases. For a deleted file,
+table, shows it with the measures Its last run and Its median, its issue ("No issue" for a card with no GitHub issue),
+the measures Fix and Landed, and the measure Its cases are now in, with the test files that now have its cases, as code. For a
+deleted file,
 these are the test files that the review of its card named.
 
 Recent actions is closed until you open it. Its heading shows how many actions run and how many are queued. It lists
-the test actions, the Optimize issues and the cards with no GitHub issue, newest first, each with its state. A card
+the test actions, the Optimize issues and the cards with no GitHub issue, newest first, each with its state. A test
+action that runs shows the measures CLI, Model and Effort, and the measure Runs: the time it used of its time limit,
+with a bar. Run this file now uses an engine command and no model, so it shows "engine command, no session" in place of
+CLI, Model and Effort. A card
 with no issue shows "No issue" in place of the issue link. Click a file name in it to open the row of that file. In a
 Tests view with no table of test files, the click opens **File Explorer** with that row open. The name of a file that Optimize removed is plain text, as that
 file has no row.
@@ -2562,7 +2607,8 @@ The Test settings panel, on the Tests tab after the Tests panel, has five sectio
 settings are saved:
 
 - **Test actions**: "Model for Tests actions", the CLI, model and effort that Judge and Explain the slowdown use. It
-  is saved in the control record. "In force" shows the saved model only while you have a change that is not saved.
+  is saved in the control record. "In force" shows the saved model, as the measures CLI, Model and Effort, only while
+  you have a change that is not saved.
   A suite plan (`conveyor.sh testaction suite-plan`) uses the same model. When a card runs 20 or more test files with
   `node --test` or pytest from the checkout's root, and `test.poolCommand` is not set, the plan gives the built-in worker of that runner as a
   `test.poolCommand` toggle. For files that a card runs with Vitest, Jest, Go or Rust, it gives a card instead
@@ -2575,7 +2621,8 @@ settings are saved:
   filed" (`conveyor/README.md`, The test-speed survey).
 - **Auto-file**: the switch for the test rules (`conveyor.sh testrules`), their guards and their fields, saved in the
   pack file. The preview of what the rules matched is under the switch, and the log of what they filed is at the end.
-  Each is in a box of its own (`conveyor/README.md`, Test actions).
+  Each log line shows its time, the chip "Filed" with the issue link or the chip "Stopped" with the measure By (the
+  guard), the measure Rule and the file, with the rule and the file as code, then the reason. Each is in a box of its own (`conveyor/README.md`, Test actions).
 
 ### Diff Scan
 

@@ -10,7 +10,7 @@
     # Where a step of this kind is drawn, from the state the card is in: after failed tests (tfix) the fix, its review
     # and the tests again are the tests step; so are the fix and the tests again after failed tests before the first review
     # (pretest: lines with before "review", pretest(), lib/cardland.sh), until they pass; from a rebuild on, everything is the landing step.
-    def place($kind): if $kind == "file" then 16 elif $kind == "rebase" then 12 elif $kind == "land" or .phase == "rebuild" then 13 elif $kind == "build" or $kind == "proof" then 5
+    def place($kind): if $kind == "file" then 16 elif $kind == "rebase" then 12 elif $kind == "land" or ($kind | IN("fit", "lint", "wait")) or .phase == "rebuild" then 13 elif $kind == "build" or $kind == "proof" then 5
       elif .phase == "tfix" or .phase == "pretest" or $kind == "test" then 11 elif $kind == "review" then [6, 8, 10][[.nrev, 2] | min] else [7, 9][[.nfix, 1] | min] end;
     def track($of; $perr): . as $c | .x.log as $log
       | ["queued", "picked", "worktree ready", "dependencies linked", "brief written", "building", "review 1", "fix 1", "review 2", "fix 2", "review 3",
@@ -61,24 +61,38 @@
       # before "review"), or in the fix of them, so the reviews and fixes drawn ahead of the tests step are still to come, not skipped.
       | ($t.phase == "pretest" or ($last.step == "start" and $last.of == "test" and $last.before == "review")) as $pre
       # A bug card's proof run (snapshot.sh: .proof) is drawn on Build, the step whose change it checks, never as the review after it.
-      | (if $c.result != "" then null elif $last.step == "start" and $last.of != "split" then $last.of elif $c.proof then "proof"
+      # A start line of the Test or Land step that opens a wait (waitFor: lib/waits.sh), but a test run's before the
+      # first review: the card waits (wait), named by what it waits for ($waitfor).
+      | {turn: "the landing turn", cap: "room under the card cap", release: "the release"} as $waitfor
+      # A fit or lint line right after its own start line: that step is still what the card does, until the next start.
+      | (if $c.result != "" then null
+         elif ($last.step | IN("fit", "lint")) and ($log | length) > 1 and $log[-2].step == "start" and $log[-2].of == $last.step then $last.step
+         elif $last.step == "start" and ($last.of | IN("test", "land")) and ($last.waitFor | if type == "string" then IN($waitfor | keys[]) else false end) and $last.before != "review" then "wait"
+         elif $last.step == "start" and $last.of != "split" then $last.of elif $c.proof then "proof"
          else {build: "build", review: "review", fix: "fix", tests: "test", landing: "land"}[$c.x.at] // null end) as $kind
       | ($c.x.after // null) as $after
       # dec: the card's last line is a session's question to the owner (askowner(), lib/decision.sh): it waits for the
       # answer in the step it had reached (its start line's, else the brief), and no step runs: that step is drawn to
       # come (todo), never now, nor done from an earlier round of it (a second build after the bug proof). A later line ends it.
       | ($c.result == "" and $after == null and $last.step == "decision") as $dec
+      # ready: what a card does between a passed review and its Test or Land step (a start line of the fit, of the lint
+      # after a review, or of a wait): drawn on Land, running, "Land: getting ready" (its ready), its label naming it.
+      # between: a running card with no step in work after its build (no start line, no step its row names): no
+      # step is drawn running and the label is "between steps", never a step of the set-up before the build.
+      | ($kind | IN("fit", "lint", "wait")) as $ready
+      | ($c.result == "" and $after == null and ($dec | not) and $kind == null and any($log[]; .step == "build")) as $between
       # wait: landed, not pushed, with push off: no step runs until the owner presses Push landed.
-      | (if $after == "wait" then null elif $after then (if $after | IN("issue", "issuefail") then 15 else 14 end) elif $c.result != "" then null
+      | (if $after == "wait" or $between then null elif $after then (if $after | IN("issue", "issuefail") then 15 else 14 end) elif $c.result != "" then null
          elif $dec then $t.cur // 4 elif $kind then ($t | place($kind))
          elif $last.step == "picked" or ($last.step == "start" and $last.of == "split") then 2 elif $last.step == "worktree" then 3 else 4 end) as $at
       | ($t.nrev + 1) as $r
       # The fix in progress is the next one of the card, counted like the reviews: over every fix, a fix after failed tests too.
       | ([$log[] | select(.step == "fix")] | length + 1) as $f
-      | (if $after == "wait" then "Landed, waiting for Push landed" elif $at == null then "" elif $after then {push: "pushing", pushfail: "push failed; it is tried again", pushheld: "push failed its check; tried again once main moves",issue: "waiting for GitHub to close the issue", issuefail: "GitHub did not close the issue"}[$after]
+      | (if $after == "wait" then "Landed, waiting for Push landed" elif $between then "between steps" elif $at == null then "" elif $after then {push: "pushing", pushfail: "push failed; it is tried again", pushheld: "push failed its check; tried again once main moves",issue: "waiting for GitHub to close the issue", issuefail: "GitHub did not close the issue"}[$after]
          elif $dec then "waiting for your decision"
          elif $kind == null then ["making the worktree", "linking dependencies", "writing the brief"][$at - 2]
          elif $kind == "file" then "filing follow-ups" elif $kind == "rebase" then "rebuilding after a conflict" elif $kind == "land" then "landing" elif $kind == "build" then "building" elif $kind == "proof" then "proof run"
+         elif $kind == "wait" then "waiting for " + $waitfor[$last.waitFor] elif $kind == "fit" then "checking that the change still fits main" elif $kind == "lint" then "lint"
          elif $kind == "fix" and $t.phase != "main" then "fix after failed tests"
          elif $t.phase == "rebuild" then (if $kind == "review" then "review \($r) after the rebuild" else "tests after the rebuild" end)
          elif $t.phase == "tfix" then (if $kind == "review" then "review \($r) after the test fix" else "tests again" end)
@@ -145,7 +159,7 @@
           elif $l.step == "blocked" then ({worktree: 0, deps: 0, brief: 0}[$l.stop // ""] // .cur // 0) as $i
             | if $l.stop == "yes" then . else .s[$i].sec = (.s[$i].sec // 0) + ($l.took // 0) | .s[$i].state = "failed" end
           else . end | .prev = $l | if $l.step == "fix" then .lk = null else . end)) as $u
-      | (if $after == "wait" then null elif $after then 5 elif $c.result != "" then null elif $dec then $u.cur // 0 elif $kind == null then 0 elif $kind == "fix" and ($u.rc or $u.lg == "review") then $u.cur
+      | (if $after == "wait" or $between then null elif $after then 5 elif $c.result != "" then null elif $dec then $u.cur // 0 elif $kind == null then 0 elif $kind == "fix" and ($u.rc or $u.lg == "review") then $u.cur
          else {build: 0, proof: 0, review: 1, fix: 2, test: 3}[$kind] // 4 end) as $six
       # Push is done once main is pushed and the issue is closed: by GitHub (an issue line that is ok), or found closed
       # (x.shut) after GitHub did not close it, closed by hand; it stays failed only while the issue is open.
@@ -153,6 +167,14 @@
           elif $u.issue != null and $u.issue != "ok" then "failed" else "todo" end)
           | if $six == null then . elif $dec then .[$six].state = "todo" else .[$six].state = (if $after | IN("pushfail", "pushheld", "issuefail") then "failed" else "now" end) end) as $s6
       | ([$six // -1, ($s6 | to_entries | map(select(.value.state != "todo") | .key) | max // -1)] | max) as $top
+      # ahead: the card gets ready with no test line (but one before the first review) since its last review: its Test
+      # step is still to come, not skipped.
+      | ($ready and $six == 4 and (([$log | to_entries[] | select(.value.step == "review") | .key] | last // 0) as $k
+          | [$log[$k:][] | select(.step == "test" and .before != "review")] | length == 0)) as $ahead
+      # The last review of a card that gets ready or is between steps, {round, verdict}: the Board's chip before its
+      # step's. Else null.
+      | ([$log[] | select(.step == "review")] as $rv
+          | if $rv != [] and ($between or ($ready and $six == 4)) then {round: ($rv | length), verdict: ($rv | last | .result // null)} else null end) as $lastReview
       # Why the push step failed: the push of main (its error), or GitHub kept the issue open ("GitHub did not close
       # the issue", then what the issue line says).
       | (if $after | IN("pushfail", "pushheld") then ($perr // "the push of main failed") elif $s6[5].state == "failed" then ([$log[] | select(.step == "issue")] | last
@@ -160,7 +182,8 @@
              else .reason // "" | "GitHub did not close the issue" + (if . == "" then "" else ": \(.)" end) end) else null end) as $why
       | {steps: [range(6) as $i | $s6[$i] | {name: ["Build", "Review", "Fix", "Test", "Land", "Push"][$i],
             # Land is skipped only on a card closed unlanded.
-            state: (if .state == "todo" and $i < $top and ($i != 4 or $u.closed) and ($pre and ($i == 1 or $i == 2) | not) then "skipped" else .state end), sec}
+            state: (if .state == "todo" and $i < $top and ($i != 4 or $u.closed) and ($pre and ($i == 1 or $i == 2) | not) and ($ahead and $i == 3 | not) then "skipped" else .state end), sec}
+          + (if $i == 4 and $six == 4 and $ready then {ready: true} else {} end)
           + (if $i == 0 and $six == 0 and $u.rc then {replyFix: "now"} elif $i == 0 and .replyFix != null then {replyFix} else {} end)
           + (if $i == 0 and $six == 0 and $kind == "fix" and $u.lg == "review" then {lintFix: "now"} elif $i == 0 and .lintFix != null then {lintFix} else {} end)
           # A lint fix on Fix (the landing gate's, or the review gate's after a fix round) or on Land (the review gate's
@@ -176,7 +199,7 @@
                    | {n: (($u.runs // 0) + 1 + (if $b == null then 0 else 1 end))} + (if $b == null then {} else {sec: ((.sec // 0) + $b)} end) else {} end)
              elif $i == 5 and $u.filed != null then {followups: $u.filed} else {} end)],
          at: $six, label: $label, since: (if $at == null then null elif $kind == "proof" then ($c.proof.at | strings) // $last.time else ($c.live.at | strings) // $last.time end),
-         reason: $why,
+         reason: $why, lastReview: $lastReview,
          # How the card took up its issue's kept patch, as its worktree line says ("resumed from the kept patch of card
          # <card>: ...", or why it was built from nothing); null for a card whose worktree line gives no reason.
          kept: ([$log[] | select(.step == "worktree") | .reason // "" | select(. != "")] | first),
@@ -194,12 +217,25 @@
          # queue's ends at the pick-up), so the Board draws each on a time axis; a review has its counts (findings by level) and its judge (as in reviews).
          records: ([{name: "queued", state: "done", sec: (($log[0] // {}) | try ((.time | fromdate) - (.created | fromdate)) catch null), at: ($log[0].time // null)}]
            + [$log | to_entries[] | .key as $k | .value as $l
-              | select($l.step != "start" or $l.of == "rebase")
+              # The waits the line holds (line(), lib/records.sh), each {name, sec}: only those with a name and seconds
+              # of 0 or more, so the Board never draws a wait as "undefined" (track.py lwaits()).
+              | ($l.waits | if type == "array" then map(select(type == "object" and (.name | type) == "string" and .name != ""
+                  and (.sec | type) == "number" and .sec >= 0) | {name, sec}) else [] end) as $ws
+              # A start line is no step of its own, but for a rebase's, and a Test or Land step's that holds waits: the
+              # time between the card's line before it and that step, its row "between steps".
+              | select($l.step != "start" or $l.of == "rebase" or (($l.of | IN("test", "land")) and $ws != []))
               | ([$log[:$k][] | select(.step == $l.step)] | length + 1) as $nth
-              | {name: (if $l.step == "picked" then "picked" elif $l.step == "worktree" then "worktree ready" elif $l.step == "deps" then "dependencies linked"
+              # A row "between steps" holds only time outside every step (track.py records()): a fit or lint line's waits
+              # ended before its step's start line, which holds none, a row before its own; every other line's waits
+              # are time in its own step, said on its row with no seconds of their own.
+              | ($l.step | IN("fit", "lint")) as $between
+              | (if $between and $ws != [] then {name: "between steps", state: "done", sec: ($ws | map(.sec) | add),
+                  at: (if $k > 0 then $log[$k - 1].time // null else null end), chip: ["waiting", "warn"], waits: $ws} else empty end),
+                {name: (if $l.step == "picked" then "picked" elif $l.step == "worktree" then "worktree ready" elif $l.step == "deps" then "dependencies linked"
                   elif $l.step == "brief" then "brief written" elif $l.step == "build" then "building"
                   elif $l.step == "review" then "review \($nth)" + (if ($l.result // "") == "" then "" else " (\($l.result))" end)
                   elif $l.step == "fix" then "fix \($nth)" elif $l.step == "test" then "tests " + (if $l.result == "pass" then "passed" elif $l.result == "held" then "held: the machine" elif $l.result == "skipped" then "skipped" else "failed" end)
+                  elif $l.step == "start" and $l.of != "rebase" then "between steps" elif $l.step == "fit" then "fits main"
                   elif $l.step == "start" then "landing (met a conflict)" elif $l.step == "rebase" then "rebuild" elif $l.step == "landed" then "landing"
                   elif $l.step == "closed" then "landing (issue closed)"
                   # A push that went on over a pre-push hook that failed naming test files that each passed alone (pushone()).
@@ -215,10 +251,15 @@
                     elif $l.result == "split" then "would split for its size: \($l.grown.files) files" else "kept at its size: \($l.grown.files) files" end)
                   else $l.step end),
                  state: (if ($l.step == "test" and $l.result == "fail") or ($l.step == "issue" and $l.result != "ok") or ($l.step == "review" and ($l.result | IN("fail", "stopped")))
-                   or ($l.step == "judge" and $l.result == "failed") or ($l.step == "blocked" and $l.stop != "yes") then "failed"
+                   or ($l.step == "judge" and $l.result == "failed") or ($l.step == "blocked" and $l.stop != "yes") or ($l.step == "fit" and $l.result == "failed")
+                   # A lint line of result error (lintline(), lib/lint.sh: a command that could not run) is failed, never done.
+                   or ($l.step == "lint" and $l.result == "error") then "failed"
                    # A test line of result skipped (cardlanding(), lib/cardland.sh: no test ran) is skipped, never done.
                    elif $l.step == "test" and $l.result == "skipped" then "skipped" else "done" end),
-                 sec: (if $l.step == "picked" then null elif $l.step | IN("judge", "warm") then $l.sec // null else $l.took // null end),
+                 # A fit's seconds are its own (fitrec(), lib/claim.sh), but never past the line before it: a fitting session's
+                 # fix line comes first and holds the session's time (settle()). An older fit line with none, its time since the line before.
+                 sec: (if $l.step == "picked" then null elif $l.step | IN("judge", "warm") then $l.sec // null elif $l.step == "fit" then [$l.sec, $l.took] | map(numbers) | min
+                   else $l.took // null end),
                  # A judge's step ends when its call ended (judgedAt), not when its line was written after the lists' locks.
                  # A keep-warm ping ends when the ping ended (pingedAt), not when warmstop() wrote its line after the judge.
                  at: (if $l.step == "judge" then $l.judgedAt // $l.time elif $l.step == "warm" then $l.pingedAt // $l.time else $l.time end)}
@@ -226,7 +267,12 @@
                 + (if $l.step == "filed" then {n: ($l.n // 0)} + (if $l.outside then {outside: $l.outside} else {} end) elif $l.step == "review" then {counts: ($l.counts // null), judge: ($l.judge // null)}
                    elif $l.step == "test" then (if $l.result == "pass" and $l.rerun != null then {rerun: true} else {} end)
                      # cases: how many cases the run counted as it ran them (testrec() caseTotal, never selected.cases, a log's count of the cases it selected), when above 0, so a run's total stays shown once its live record goes.
-                     + ($l.caseTotal? | if type == "number" and . > 0 then {cases: .} else {} end) else {} end)
+                     + ($l.caseTotal? | if type == "number" and . > 0 then {cases: .} else {} end)
+                   # The result chip of the steps between a review and the landing, [word, kind]: a fit onto main, a lint
+                   # run, and the waits before a Test or Land step (each {name, sec}).
+                   elif $l.step == "fit" then {chip: (if $l.result == "failed" then ["conflict", "bad"] else ["fits", "ok"] end)}
+                   elif $l.step == "lint" then ({pass: ["pass", "ok"], findings: ["findings", "warn"], error: ["error", "bad"]}[$l.result // ""] | if . then {chip: .} else {} end)
+                   elif $l.step == "start" and $l.of != "rebase" then {chip: ["waiting", "warn"], waits: $ws} else {} end)
                 # A blocked line's sentence (why) and the end of its output, a failed test run's, review's or issue closing's reason (why),
                 # a worktree line's reason (why: how the card took up a kept patch), a lint line's reason (why: each
                 # command's result and seconds, `skipped: missing <tool>`, `tools ran as installed`), a NO-GO review's findings (output), a failed test run's failing files (failures) and the end of its output, and a
@@ -252,6 +298,7 @@
                     gate: (if $l.step == "lint" then $l.gate else null end),
                     # A lint line's commands, {n, run, result, sec, findings}: the Board shows a row a command in place of the reason.
                     lint: (if $l.step == "lint" and ($l.lintCommands | length) > 0 then $l.lintCommands else null end)}
+                   + (if $ws != [] and $l.step != "start" and ($between | not) then {waits: $ws} else {} end)
                    | with_entries(select(.value != null and .value != "")))]
            + (if $label == "" or $after == "wait" then [] else [{name: $label, sec: null} + (if $after | IN("pushfail", "pushheld", "issuefail")
                # A failed push or close of the issue: when it was last seen (the last line's time) and why, as the push step says.

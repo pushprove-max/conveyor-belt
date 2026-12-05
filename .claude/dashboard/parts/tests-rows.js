@@ -7,10 +7,10 @@
   // What this part uses of panels/tests.js, set when tests.js asks for the part (DASH_APP.part, at the end).
   let NEVER, ROWS, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, dk, shown, marks, look, timed, wallOnly,
     clockTook, COLS, say, button, row, section, setting, control, ENDED, SENDING, actions, mmss, hollowOf, proxyOf,
-    proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, notCard, kindSaid, casesSaid, plural,
+    proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, kindSaid, casesSaid, plural,
     failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions, actionsHead,
-    selBar, manyModal, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns, optRunSaid, recent,
+    selBar, manyModal, optsOf, gainOf, helpedChip, optParts, optRuns, optRunSaid, recent,
     removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, headRow, sortPick, draw, placed, viewHas;
 
   // ---- the figures ----
@@ -184,10 +184,9 @@
       if (r.whole === true || num(r.issue) === null) what.append(runBy(r)); else what.append('card ', S.ctx.issueLink(r));
       if (opt.has(r)) what.append(h('span', 'tests-run-mark', ` · the ${optRunSaid(opt.get(r))}`));
     } else if (x.kind === 'optimize') {
-      const o = x.o, landed = o.state === 'landed', g = landed ? gainOf(o) : null;
+      const o = x.o;
       if (full) { li.classList.add('tests-opt'); li.dataset.issue = String(o.issue); }
-      what.append(S.ctx.issueLink(o), ` · ${[landed ? stateSaid(o) : `filed, ${stateSaid(o)}`].concat(landed ? [fixSaid(o), numbersSaid(o, false), mutantsSaid(o)] : []).filter(Boolean).join(' · ')}`);
-      if (g) what.append(' ', helpedChip(g));
+      what.classList.add('fact-row'); what.append(S.ctx.issueLink(o), ...optParts(o, true));
     } else if (x.kind === 'edits') {
       const e = x.e;
       if (full) { li.classList.add('tests-edit'); li.dataset.file = e.file; }
@@ -289,7 +288,7 @@
   function more(f) {
     if (tabOf(f.file) === 'timeline') readOlder(f);
     const h = S.ctx.h, el = h('div', 'tests-more'), file = f.file, on = tabOf(file), all = events(f), opt = optRuns(f), any = anyIssueUrl([f]);
-    // Overview: the diagnosis, its status notes whole on a phone only (a phone cuts them in the row: noteEl; app.css),
+    // Overview: the diagnosis, its status notes whole on a phone only (a phone cuts all but the tiles in the row: noteEl; app.css),
     // less the Wall only reason when the diagnosis (stateOf) shows it (a wholeOnly file's state is the whole-suite
     // sentence, so its notes keep that reason), the rest of its actions, the editors picked, the tiles, its failures,
     // its Debug run and the 3 latest events.
@@ -435,22 +434,23 @@
   }
   // The table's head row and the phone's Sort select: parts/tests-sort.js.
   const cell = (x, cls) => { const td = S.ctx.h('td', cls); td.append(x); return td; };
-  // The long notes of file f's status, each [class, text]: why it failed (#188), what each proxy check line does, why
-  // it never ran (#189), what a whole-only file costs and why a Wall only file has no CPU time (#190).
+  // The long notes of file f's status, each [class, text]: why it failed (#188, with its failKinds third), what each proxy
+  // line does, why it never ran (#189), what a whole-only file costs and why a Wall only file has no CPU time (#190).
   function notesOf(f) {
-    const out = notCard(f).length ? [['tests-fail-kinds', `Failed: ${failKinds(f)}`]] : [];
+    const kinds = failKinds(f), out = kinds.length ?[['tests-fail-kinds', `Failed: ${kinds.map(([k, w]) => `${k} ${w}`).join(', ')}`, kinds]] : [];
     if (marks(f).some((m) => m[0] === 'proxy')) proxyOf(f).forEach((x) => out.push(['tests-proxy-why', proxySaid(x)]));
     if (marks(f).some((m) => m[0] === 'never') && neverWhy(f)) out.push(['tests-never-why', `Not run: ${neverWhy(f)}`]);
     if (f.wholeOnly === true) out.push(['tests-whole-cost', wholeCost()]);
     if (wallOnly(f)) out.push(['tests-wall-why', wallWhy(f)]);
     return out;
   }
-  // One note of notesOf, [cls, text], drawn by the Board's shared text renderer (a code span in place of backticks).
-  // In the Status cell (fileChips) it is a tests-clamp span, which app.css cuts at 2 lines and puts under the chips on a
-  // phone only, with its whole text in its title; whole: a paragraph of the open row's Overview (more), never cut.
-  function noteEl([cls, text], whole) {
-    const el = S.ctx.text.fill(S.ctx.h(whole ? 'p' : 'span', `tests-quiet ${whole ? '' : 'tests-clamp '}${cls}`), text, S.ctx.text.repoOf({ repoUrl: S.d.repoUrl }), new Set(), 'notes');
-    if (!whole) el.title = el.textContent;
+  // A note of notesOf by the shared text renderer, or with tiles (failKinds) "Failed:" and count tiles, never cut. In Status
+  // (fileChips) a span titled its text, cut at 2 lines but tiles (tests-clamp; app.css); whole: an Overview paragraph.
+  function noteEl([cls, text, tiles], whole) {
+    const el = S.ctx.h(whole ? 'p' : 'span', `tests-quiet ${tiles ? 'fact-row ' : whole ? '' : 'tests-clamp '}${cls}`);
+    if (tiles) el.append(S.ctx.h('span', null, 'Failed:'), ...tiles.map(([n, word, kind]) => S.ctx.text.count(n, word, kind)));
+    else S.ctx.text.fill(el, text, S.ctx.text.repoOf({ repoUrl: S.d.repoUrl }), new Set(), 'notes');
+    if (!whole) el.title = tiles ? text : el.textContent;
     return el;
   }
   // The row of file f in the table, and under it its open runs (more) when it is open. q: the search text; any: the
@@ -639,10 +639,11 @@
     return r && r.kind === 'update' && r.state === 'made' && e >= 0 ? { ...r, ran: up.ran } : r; }; // in place once ended; null while one runs or with none
   function lastBuild(b, live) {
     if (!(b && !live && MAPS[b.state])) return null;
-    const said = [num(b.ran) !== null ? `ran ${b.ran} test ${b.ran === 1 ? 'file' : 'files'} again` : null, num(b.start) !== null && num(b.end) !== null ? `in ${mmss(b.end - b.start)}` : null,
-      num(b.end) !== null ? S.ctx.when(at(b.end)) : null, typeof b.reason === 'string' && b.reason ? b.reason : null].filter(Boolean).join(' · ');
-    const res = S.ctx.h('p', 'tests-map-result');
-    res.append(S.ctx.chip(`Last ${b.kind === 'update' ? 'update' : 'build'}: ${MAPS[b.state]}`, b.state === 'made' ? 'ok' : b.state === 'failed' ? 'bad' : 'quiet'), S.ctx.h('span', 'board-from', ` ${said}`));
+    // Its result as a chip, then measures: the files it ran again, how long it took and when it ended; its reason a sentence.
+    const T = S.ctx.text, res = S.ctx.h('p', 'tests-map-result fact-row');
+    res.append(S.ctx.chip(`Last ${b.kind === 'update' ? 'update' : 'build'}: ${MAPS[b.state]}`, b.state === 'made' ? 'ok' : b.state === 'failed' ? 'bad' : 'quiet'));
+    res.append(...[num(b.ran) !== null ? T.measure('Ran again', plural(b.ran, 'test file', 'test files')) : null, num(b.start) !== null && num(b.end) !== null ? T.measure('Took', mmss(b.end - b.start)) : null,
+      num(b.end) !== null ? T.measure('Ended', S.ctx.when(at(b.end))) : null, typeof b.reason === 'string' && b.reason ? S.ctx.h('span', 'board-from', b.reason) : null].filter(Boolean));
     return res;
   }
   // Update the test map (a map behind main, also one a failed run kept), Build the test map (tool and suite time named); or, while either runs, Stop.
@@ -787,10 +788,10 @@
   window.DASH_APP.part('tests-rows', function (shared) {
     ({ NEVER, ROWS, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, dk, shown, marks, look, timed, wallOnly,
       clockTook, COLS, say, button, row, section, setting, control, ENDED, SENDING, actions, mmss, hollowOf, proxyOf,
-      proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, notCard, kindSaid, casesSaid, plural,
+      proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, kindSaid, casesSaid, plural,
       failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box,
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions,
-      actionsHead, selBar, manyModal, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
+      actionsHead, selBar, manyModal, optsOf, gainOf, helpedChip, optParts, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl,
       COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, headRow, sortPick, draw, viewHas } = shared);
     ({ placed } = window.DASH_APP.use('rules-place'));

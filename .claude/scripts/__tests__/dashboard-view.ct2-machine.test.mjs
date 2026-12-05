@@ -4,7 +4,7 @@
 // Scope pill's filter and sort by project on every list. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, deliver, refresh, settle, full, act, expand, METRIC_TOTALS, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, deliver, refresh, settle, full, act, expand, METRIC_TOTALS, cases, css, read } from './dashboard-view.helpers.mjs';
 import { v2, $, shown, showAt, CT, pulse, pulseHead as head } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -59,6 +59,9 @@ const scoped = (w) => { const t = $(w, '#pill-scope').children[1].textContent; r
 // The project the Board shows, as its pause names it ("Pause widgetshop after current").
 const boardOf = (w) => act(panel(w, 'board-loop'), 'pause').textContent.replace(/^Pause (\S+) after current$/, '$1');
 
+// A measure as it reads: [its label, its value, its bar's share or null with no bar].
+const fact = (m) => [m.querySelector('.fact-label').textContent, m.querySelector('.fact-value').firstChild.textContent,
+  m.querySelector('.fact-fill') ? m.querySelector('.fact-fill').style.width : null];
 test('the machine: one machine head on every destination, with its state, the slots both projects hold of the machine cap, and today\'s cost', () => {
   const w = v2();
   assert.equal(pulse(w).hidden, true, 'nothing to show before the machine is read');
@@ -68,14 +71,49 @@ test('the machine: one machine head on every destination, with its state, the sl
     $(w, `#nav-${t}`).click();
     assert.equal(w.document.querySelectorAll('.machine').length, 1, `one machine head on ${t}`);
     assert.doesNotThrow(() => head(w), `shown in an open Machine Pulse on ${t}`);
-    assert.match(said(head(w)), /Build machine buildhost.*Running.*7 of 10 machine slots in use.*\$6\.50 today, every project/, `the machine's figures on ${t}`);
+    assert.match(said(head(w)), /Build machinebuildhost.*Running.*Slots7 of 10.*Cost today\$6\.50/, `the machine's figures on ${t}`);
   }
   assert.equal(head(w).dataset.state, 'running');
-  // A machine with no cap says so, never "of null"; a machine that could not be read at all shows no head.
+  // A machine with no cap and no all-projects limit says so, its measures with no bar, never "of null"; a machine
+  // that could not be read at all shows no head.
   const none = two(); none.panels.machine.data.cap = null;
-  assert.match(said(head(page(none))), /7 machine slots in use, no limit for the machine/);
+  const free = head(page(none));
+  assert.deepEqual(fact(free.querySelector('.machine-slots')), ['Slots, no machine limit', '7', null]);
+  assert.deepEqual(fact(free.querySelector('.machine-cost')), ['Cost today', '$6.50', null]);
   const bad = two(); bad.panels.machine = { error: 'buildhost did not answer', data: null };
   assert.equal(pulse(page(bad)).hidden, true);
+});
+
+// Board facts as parts: the head's machine line was one sentence ("buildhost · Running · 7 of 10 slots · $6.50 of
+// $800.00 today"), its state a plain word and its figures with no bar. Bug it catches: the state drawn as a word, the
+// slots or the cost drawn as text with no measure or bar, or a number of today changed on the way.
+test('the machine: the head\'s machine line is a state chip and measures for the slots and the cost, with today\'s numbers', () => {
+  const d = two();
+  Object.assign(d.panels.machine.data, { dayUsd: 800, todayLeftOut: 2 });
+  const el = head(page(d));
+  assert.equal(el.querySelector(':scope > .chip').textContent, 'Running', 'the state a chip');
+  assert.ok(el.querySelector(':scope > .chip').classList.contains('chip-ok'), 'in the running colour');
+  assert.deepEqual(fact(el.querySelector('.machine-name')), ['Build machine', 'buildhost', null], 'the machine named as a measure');
+  assert.deepEqual(fact(el.querySelector('.machine-slots')), ['Slots', '7 of 10', '70%']);
+  assert.deepEqual(fact(el.querySelector('.machine-cost')), ['Cost today', '$6.50 of $800.00', '1%']);
+  // The full words of each short label stay on hover.
+  assert.equal(el.querySelector('.machine-slots').title, '7 of 10 machine slots in use');
+  assert.equal(el.querySelector('.machine-cost').title, 'Today\'s cost of every project: $6.50 of the $800.00 all-projects limit');
+  assert.ok(Array.from(el.querySelectorAll(':scope > .chip-warn'), (c) => c.textContent).includes('2 steps have no price'), 'the steps with no price a chip');
+  // The phone's one line: the same state chip and figures, as measures in a row that wraps (.fact-row).
+  const line = el.querySelector('.machine-fold > .fact-row');
+  assert.equal(line.querySelector('.chip').textContent, 'Running');
+  assert.deepEqual(Array.from(line.querySelectorAll('.fact-measure'), fact), [['Slots', '7 of 10', '70%'], ['Cost today', '$6.50 of $800.00', '1%']]);
+});
+
+// Bug it catches: the head's row wrapping at a desktop width in Machine Pulse, as two 90 px bars beside their values in
+// a 410 px popover did. Stylesheet rules with no layout to measure in jsdom: the popover is wider, each value stays on
+// one line and its bar goes under it at the measure's width.
+test('the machine: the head\'s measures put their bars under their values in a wider Machine Pulse', () => {
+  assert.match(read('ct-shell.css'), /\n#pulse-pop \{ width: min\(500px, calc\(100vw - 24px\)\); \}/);
+  assert.match(css, /\n\.machine > \.fact-measure \.fact-value \{ font-variant-numeric: tabular-nums; white-space: nowrap; \}/);
+  assert.match(css, /\n\.machine > \.fact-share \.fact-value \{ display: flex; flex-direction: column; gap: 2px; \}/);
+  assert.match(css, /\n\.machine > \.fact-share \.fact-bar \{ width: 100%; \}/);
 });
 
 test('the machine: its one control pauses or resumes the whole machine and names no project', async () => {
@@ -136,8 +174,15 @@ test('the machine: two projects are two sections, each its own state line, rules
   assert.deepEqual(sections(w).map((s) => s.dataset.project), ['sample', 'widgetshop']);
   assert.equal(panel(w, 'machine').querySelector('.panel-count').textContent, '2');
   const p = said(section(w, 'sample')), s = said(section(w, 'widgetshop'));
-  assert.match(p, /Running.*2 of 3 cards at once.*never area:infra.*Builder claude-opus-5-5 · high/);
-  assert.match(s, /Paused.*5 of 5 cards at once.*1 landed today.*\$2\.25 today.*Rules: builds P0, P1, P3, no follow-ups.*Models: not read/);
+  assert.match(p, /Running.*Cards at once2 of 3.*Neverarea:infra.*Builderclaude-opus-5-5 · high/);
+  assert.match(s, /Paused.*Cards at once5 of 5.*Landed today1.*Cost today\$2\.25.*Rules: buildsP0, P1, P3No follow-ups.*Modelsnot read/);
+  // The parts, not only the words: the cards at once a measure with its bar, follow-ups on or off a chip in its colour.
+  // Bug it catches: the same words drawn as plain text, with no bar or no chip.
+  assert.deepEqual(fact(section(w, 'sample').querySelector('.project-slots')), ['Cards at once', '2 of 3', '67%']);
+  assert.deepEqual(fact(section(w, 'widgetshop').querySelector('.project-slots')), ['Cards at once', '5 of 5', '100%']);
+  const chip = (r) => { const c = section(w, r).querySelector('.project-rules .chip'); return c && [c.textContent, c.className]; };
+  assert.deepEqual(chip('sample'), ['Follow-ups', 'chip chip-ok']);
+  assert.deepEqual(chip('widgetshop'), ['No follow-ups', 'chip chip-quiet']);
   for (const r of ['sample', 'widgetshop']) {
     const sec = section(w, r);
     assert.equal(sec.querySelector('.project-list, .project-held'), null, `${r}: no list of cards`);
@@ -159,9 +204,11 @@ test('the machine: each project names its judge beside its builder and reviewer:
   sample.models.judge = { on: true, model: 'claude-sonnet-5-5', effort: 'high' };
   shop.models = { builder: { model: 'claude-opus-5-5', effort: null }, reviewer: { model: 'gpt-6.1-sol', effort: null }, judge: { on: false } };
   const w = page(d);
-  const models = (r) => section(w, r).querySelector('.project-models').textContent;
-  assert.equal(models('sample'), 'Builder claude-opus-5-5 · high; reviewer gpt-6.1-sol · medium; judge claude-sonnet-5-5 · high');
-  assert.equal(models('widgetshop'), 'Builder claude-opus-5-5; reviewer gpt-6.1-sol; judge off');
+  // Board facts as parts: the three seats were one sentence ("Builder X; reviewer Y; judge Z"). Bug it catches: a seat
+  // drawn as text with no measure, under another label, or with another seat's model.
+  const models = (r) => Array.from(section(w, r).querySelectorAll('.project-models > .fact-measure'), (m) => [m.querySelector('.fact-label').textContent, m.querySelector('.fact-value').textContent]);
+  assert.deepEqual(models('sample'), [['Builder', 'claude-opus-5-5 · high'], ['Reviewer', 'gpt-6.1-sol · medium'], ['Judge', 'claude-sonnet-5-5 · high']]);
+  assert.deepEqual(models('widgetshop'), [['Builder', 'claude-opus-5-5'], ['Reviewer', 'gpt-6.1-sol'], ['Judge', 'off']]);
 });
 
 test('the machine: Scope shows one project only on every list, each row tagged with its project; the sort keeps a project\'s rows together', () => {
@@ -190,7 +237,7 @@ test('the machine: Scope shows one project only on every list, each row tagged w
   assert.deepEqual(Array.from(panel(w, 'metrics').querySelectorAll('.metrics-tab')), [], 'metrics shows that project\'s measurements alone');
   const u = new URL(w.location.href).searchParams;
   assert.deepEqual([u.get('project'), u.get('repo')], ['widgetshop', 'widgetshop'], 'kept in the address, and the Board and Rules show that project');
-  assert.match(said(head(w)), /7 of 10 machine slots in use/, 'the machine head stays the whole machine\'s');
+  assert.match(said(head(w)), /Slots7 of 10/, 'the machine head stays the whole machine\'s');
   assert.deepEqual(sections(w).map((s) => s.dataset.project), ['widgetshop'], 'one project section');
   assert.equal(scoped(w), 'widgetshop', 'Scope names the project the Board shows');
   // A reload, or a link, keeps the filter; every project again brings both back.
@@ -343,7 +390,8 @@ test('the machine: a project\'s cost today says how many steps have no price', (
   Object.assign(d.panels.machine.data.projects[1], { todayUsd: 5, todayLeftOut: 1 });
   d.panels.machine.data.projects[0].todayLeftOut = 0;
   const w = page(d);
-  assert.match(said(section(w, 'widgetshop').querySelector('.project-head')), /\$5\.00 today \(1 step has no price\)/);
+  assert.match(said(section(w, 'widgetshop').querySelector('.project-head')), /Cost today\$5\.00/);
+  assert.equal(section(w, 'widgetshop').querySelector('.project-head > .chip-warn')?.textContent, '1 step has no price', 'the steps with no price a chip beside the cost');
   assert.doesNotMatch(said(section(w, 'sample').querySelector('.project-head')), /no price/);
 });
 

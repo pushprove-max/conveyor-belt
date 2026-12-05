@@ -275,21 +275,20 @@ test('v2 page: on a phone Preferences\' Close gives the focus back to Menu', () 
   assert.deepEqual([$(w, '#customize').hidden, focused(w).id], [true, 'btn-mobile-menu'], 'clicked #customize-close after Menu › Preferences');
 });
 
-// Bugs it catches: the phone's row leaves the project picker out (ct-shell.css), so with no Show in Menu a phone
-// cannot change the project; a Show row that opens nothing; and Menu's button that still says Menu is open (its
-// aria-expanded) while the picker shows, or Esc that leaves the focus in the closed picker.
-test('v2 page: on a phone with two projects Menu\'s first group is Project, whose Show names the project and opens the picker', () => {
-  const w = page({ width: 700, query: '?tab=overview&project=sample' }, two()), menuBtn = $(w, '#btn-mobile-menu');
-  menuBtn.click();
-  const menu = $(w, '#menu-pop'), first = menu.querySelector('.sheet-body').children;
-  assert.deepEqual(Array.from(first).slice(0, 3).map((el) => [el.tagName, el.textContent]), [['H3', 'Project'], ['BUTTON', 'Showsample'], ['H3', 'Board']]);
-  first[1].click();
-  assert.deepEqual([menu.hidden, $(w, '#scope-pop').hidden], [true, false], 'Show closes Menu and opens the picker');
-  assert.deepEqual([menuBtn.getAttribute('aria-expanded'), $(w, '#pill-scope').getAttribute('aria-expanded')], ['false', 'true'], 'the picker\'s own button says it is open');
-  assert.ok($(w, '#scope-pop [data-act="scope"][data-project="widgetshop"]'), 'the picker lists the projects');
-  key(w, 'Escape', focused(w));
-  assert.deepEqual([$(w, '#scope-pop').hidden, focused(w)], [true, menuBtn], 'Esc gives the focus back to Menu');
-});
+// Bugs it catches (issue 2963): a phone's Menu that still holds the group Project and its Show row, a second way to
+// the picker that is now in view in a row (parts/ct-top.js), and that pushes Menu's own rows down.
+function menuHasNoProject(w) {
+  const rows = Array.from($(w, '#menu-pop').querySelectorAll('.sheet-body > *'), (el) => el.textContent);
+  assert.equal(rows.some((t) => t === 'Project' || t.startsWith('Show')), false, `no Project group, no Show row: ${rows.join(' | ')}`);
+  assert.equal(rows[0], 'Command Palette⌘K', 'Command Palette is Menu\'s first row');
+}
+const noProjectGroup = (width) => () => {
+  const w = page({ width, query: '?tab=overview&project=sample' }, two());
+  $(w, '#btn-mobile-menu').click();
+  menuHasNoProject(w);
+};
+test('v2 page: at 390px with two projects Menu has no Project group', noProjectGroup(390));
+test('v2 page: at 660px with two projects Menu has no Project group', noProjectGroup(660));
 
 // Bug it catches: a Show row with one project, which has no picker to open.
 test('v2 page: on a phone with one project Menu has no Project group', () => {
@@ -298,12 +297,13 @@ test('v2 page: on a phone with one project Menu has no Project group', () => {
   assert.deepEqual([...$(w, '#menu-pop').querySelectorAll('h3, .menu-project')], [], 'one project: no Project group');
 });
 
-// Bug it catches: on a tablet, where the stylesheet hides Menu's Project group (the picker is in the row), Menu's
-// focus going to its hidden Show, so the keyboard user's focus is lost, in place of Command Palette.
+// Bugs it catches: on a tablet (the picker is in the row), a Project group or Show row anywhere in Menu, and Menu's
+// focus going to a row before Command Palette in place of Command Palette.
 test('v2 page: on a tablet with two projects Menu has no Project group and its focus goes to Command Palette', () => {
   const w = page({ width: 820 }, two());
   $(w, '#btn-mobile-menu').click();
-  assert.deepEqual([[...$(w, '#menu-pop').querySelectorAll('.menu-project')].length, focused(w).textContent], [0, 'Command Palette⌘K']);
+  menuHasNoProject(w);
+  assert.equal(focused(w).textContent, 'Command Palette⌘K');
 });
 
 // Bug it catches: a phone's row that hides Needs you at 0 (issue 2959: it stays, drawn calm), or that keeps the calm

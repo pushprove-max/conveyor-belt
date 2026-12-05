@@ -52,7 +52,9 @@ test('v2 Tests mutants: the column shows "14 / 20" with when and which commit on
   assert.deepEqual(lis.map((l) => [l.querySelector('.board-label').textContent, l.querySelector('.tests-mut-before').textContent, l.querySelector('.tests-mut-after').textContent]),
     SIX.map((x) => [`conveyor/lib/merge.sh:${x.line}`, x.before.trim(), x.after.trim()]));
   assert.match(stateOf(w, MERGE), /^Done .+: 14 of 20 mutants caught\.$/);
-  assert.match(row.querySelector('.tests-opt').textContent, /Mutants caught before: 9 \/ 20, after: 14 \/ 20/);
+  // The mutants caught before and after the Optimize landed, each a measure of x of y with its bar (#2957).
+  assert.deepEqual(Array.from(row.querySelectorAll('.tests-opt .fact-share'), (m) => [m.querySelector('.fact-label').textContent, m.querySelector('.fact-value').textContent.trim(), m.querySelector('.fact-fill').style.width]),
+    [['Mutants caught before', '9 of 20', '45%'], ['Mutants caught after', '14 of 20', '70%']]);
   assert.equal(row.querySelector('[data-tile="mutants"] .tests-tile-big').textContent, '14 / 20', 'and on its Overview');
   assert.equal(stateOf(w, E2E), 'Running: mutant 4 of 20.');
 });

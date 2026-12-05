@@ -62,7 +62,8 @@ test('v2 Suite speed: the run, the target and its CPU budget, the chips, and Pla
 
   // The plan's accelerators at its start (tmpfs off, no cache) differ from those now (tmpfs on, the cache applied).
   next(w, withSuite({ model: null }, { now: { cores: 4, accelerators: { ...NOW.accelerators, 'test.cache': { on: true, value: 'manifest' } } } }));
-  assert.match(box(w).querySelector('.tests-speed-run').textContent, /^Latest full-suite run: 8 min 8 s wall · 1500\.5 CPU s · 42 files · /);
+  // Its measures, each label and value, are in dashboard-view.ct2-tests-facts.test.mjs.
+  assert.match(box(w).querySelector('.tests-speed-run').textContent, /^Latest full-suite runWall time8 min 8 sCPU1500\.5 sFiles42Ended/);
   assert.equal(box(w).querySelector('.tests-speed-budget').textContent, 'CPU budget: 2400 CPU s (4 cores × 10 min).');
   type(act(box(w), 'suite-target'), '5');
   assert.equal(box(w).querySelector('.tests-speed-budget').textContent, 'CPU budget: 1200 CPU s (4 cores × 5 min).', 'the budget follows the target typed');

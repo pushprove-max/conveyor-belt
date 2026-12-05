@@ -131,7 +131,7 @@ test('v2 Tests actions: a running Run this file shows its own record\'s limit, n
   assert.match(open(w, MERGE).querySelector('.tests-box').textContent, /Run this file.*of the 60:00 time limit/);
   assert.equal(opened(w, MERGE).querySelector('progress').max, 3600);
   view(w, 'history');
-  assert.match(resultRow(w, ID1).textContent, /engine command, no session · Runs: \d+:\d\d of 60:00/);
+  assert.match(resultRow(w, ID1).textContent, /engine command, no sessionRuns\d+:\d\d of 60:00/);
   // The record with no limit comes while the row is open on File Explorer, and the row is read with no view change
   // (opened() does not open it): a live update must take the limit off a row already open.
   view(w, 'explorer');
@@ -218,13 +218,17 @@ test('v2 Tests actions: the Tests model: Other… shows a text field and Save po
   type(other, 'claude-new-model');
   assert.ok(!act(model(w), 'tmodel-save').hidden && model(w).textContent.includes('Unsaved'));
   // #1088: In force shows only while the selects differ from it, saying what is saved.
+  // Its label, then CLI, Model and Effort as measures (#2957): each [label, value].
   const inForce = () => model(w).querySelector('.tests-in-force');
-  assert.ok(!inForce().hidden && inForce().textContent === 'In force: claude · claude-sonnet-5-5 · medium', 'unsaved: In force shows the saved one');
+  const saidOf = () => [inForce().querySelector('.board-label').textContent,
+    ...Array.from(inForce().querySelectorAll('.fact-measure'), (m) => `${m.querySelector('.fact-label').textContent} ${m.querySelector('.fact-value').textContent}`)];
+  assert.ok(!inForce().hidden, 'unsaved: In force shows');
+  assert.deepEqual(saidOf(), ['In force', 'CLI claude', 'Model claude-sonnet-5-5', 'Effort medium'], 'unsaved: In force shows the saved one');
   assert.deepEqual(w.posts, [], 'a pick sends nothing');
   act(model(w), 'tmodel-save').click();
   await settle();
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'tests', args: ['claude', 'claude-new-model', 'medium'], repo: 'sample' } }]);
-  assert.equal(inForce().textContent, 'In force: claude · claude-new-model · medium');
+  assert.deepEqual(saidOf(), ['In force', 'CLI claude', 'Model claude-new-model', 'Effort medium']);
   assert.ok(inForce().hidden, 'saved: In force would repeat the selects, so it is hidden');
   assert.ok(act(model(w), 'tmodel-save').hidden, 'saved: no longer Unsaved');
 });

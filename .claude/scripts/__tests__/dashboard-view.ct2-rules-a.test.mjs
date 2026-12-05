@@ -213,7 +213,9 @@ test('All projects is first in Rules › Projects with its three rows, and Save 
   assert.equal(limit.querySelector('label').htmlFor, limit.querySelector('input').id, 'the label names its field');
   assert.equal(limit.querySelector('.board-guard').style.left, '90%', 'the mark where no project starts a new card');
   assert.match(limit.querySelector('.meter-fill').style.transform, /^scaleX\(0\.515/);
-  assert.ok(flat(limit).includes('Today $412.30 of $800.00 (52%). The pause comes at $720.00.'), flat(limit));
+  // Today's spend, its share and the pause as measures (label, value): a figure lost or under another label fails.
+  assert.deepEqual(Array.from(limit.querySelectorAll('.allp-figures .fact-measure'), (m) => [m.querySelector('.fact-label').textContent, m.querySelector('.fact-value').textContent]),
+    [['Today', '$412.30 of $800.00'], ['Of the limit', '52%'], ['The pause comes at', '$720.00']]);
   assert.deepEqual(Array.from(own.querySelectorAll('tbody tr'), (r) => Array.from(r.children, flat)),
     [['sample', '$351.80', '$900.00', 'Edit project limit →'], ['widgetshop', '$60.50', 'Off', 'Edit project limit →']]);
   assert.ok(flat(own).includes('Whichever limit is reached first pauses.'));

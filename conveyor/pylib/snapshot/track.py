@@ -10,7 +10,12 @@ SIX = ["Build", "Review", "Fix", "Test", "Land", "Push"]
 FAILS = ("pushfail", "pushheld", "issuefail")
 AFTER = {"push": "pushing", "pushfail": "push failed; it is tried again", "pushheld": "push failed its check; tried again once main moves",
          "issue": "waiting for GitHub to close the issue", "issuefail": "GitHub did not close the issue"}
+# A lint line's result (lintline(), lib/lint.sh) as its timeline row's chip, [word, kind].
+LINTCHIP = {"pass": ["pass", "ok"], "findings": ["findings", "warn"], "error": ["error", "bad"]}
 KINDAT = {"build": "build", "review": "review", "fix": "fix", "tests": "test", "landing": "land"}
+# What a card does between a passed review and its Test or Land step (the comment above $ready in jq/track.jq).
+READY = ("fit", "lint", "wait")
+WAITFOR = {"turn": "the landing turn", "cap": "room under the card cap", "release": "the release"}
 
 
 def took(ln):
@@ -52,7 +57,7 @@ class Seventeen:
             return 16
         if kind == "rebase":
             return 12
-        if kind == "land" or self.phase == "rebuild":
+        if kind == "land" or kind in READY or self.phase == "rebuild":
             return 13
         if kind in ("build", "proof"):
             return 5
@@ -250,9 +255,14 @@ def again(a, ln):
         (a.get("cases") == [] or any(not jin(x, rc) for x in each(a.get("cases"))))
 
 
-def kindof(c, last):
+def kindof(c, last, prev):
     if c.get("result") != "":
         return None
+    # A fit or lint line right after its own start line: that step is still what the card does, until the next start.
+    if g(last, "step") in ("fit", "lint") and g(prev, "step") == "start" and g(prev, "of") == g(last, "step"):
+        return last["step"]
+    if g(last, "step") == "start" and g(last, "of") in ("test", "land") and isinstance(g(last, "waitFor"), str) and g(last, "waitFor") in WAITFOR and g(last, "before") != "review":
+        return "wait"
     if g(last, "step") == "start" and g(last, "of") != "split":
         return last.get("of")
     if alt(c.get("proof"), False):
@@ -260,8 +270,13 @@ def kindof(c, last):
     return KINDAT.get(g(c, "x", "at"))
 
 
-def atof(c, t, kind, after, dec, last):
-    if after == "wait":
+def betweenof(c, log, kind, after, dec):
+    """A running card with no step in work after its build (no start line, no step its row names): between steps."""
+    return c.get("result") == "" and after is None and not dec and kind is None and any(y.get("step") == "build" for y in log)
+
+
+def atof(c, t, kind, after, dec, last, between):
+    if after == "wait" or between:
         return None
     if alt(after, False):
         return 15 if after in ("issue", "issuefail") else 14
@@ -277,9 +292,11 @@ def atof(c, t, kind, after, dec, last):
     return 3 if ls == "worktree" else 4
 
 
-def labelof(t, kind, after, dec, at, of):
+def labelof(t, kind, after, dec, at, of, last, between):
     if after == "wait":
         return "Landed, waiting for Push landed"
+    if between:
+        return "between steps"
     if at is None:
         return ""
     if alt(after, False):
@@ -288,7 +305,10 @@ def labelof(t, kind, after, dec, at, of):
         return "waiting for your decision"
     if kind is None:
         return ["making the worktree", "linking dependencies", "writing the brief"][at - 2]
-    fixed = {"file": "filing follow-ups", "rebase": "rebuilding after a conflict", "land": "landing", "build": "building", "proof": "proof run"}
+    if kind == "wait":
+        return "waiting for " + WAITFOR[last["waitFor"]]
+    fixed = {"file": "filing follow-ups", "rebase": "rebuilding after a conflict", "land": "landing", "build": "building", "proof": "proof run",
+             "fit": "checking that the change still fits main", "lint": "lint"}
     return fixed[kind] if kind in fixed else roundof(t, kind, of)
 
 
@@ -324,8 +344,8 @@ def detailof(t, at, kind, label, after, dec, pre):
     return out
 
 
-def sixof(c, u, kind, after, dec):
-    if after == "wait":
+def sixof(c, u, kind, after, dec, between):
+    if after == "wait" or between:
         return None
     if alt(after, False):
         return 5
@@ -362,11 +382,20 @@ def states6(c, u, six, dec, after):
     return s6
 
 
-def steps6(c, u, s6, six, kind, top, pre, of):
+def untested(log):
+    """No test line (but one before the first review) after the card's last review: its Test step is still to come."""
+    rv = [k for k, y in enumerate(log) if y.get("step") == "review"]
+    return not any(y.get("step") == "test" and y.get("before") != "review" for y in log[(rv[-1] if rv else 0):])
+
+
+def steps6(c, u, s6, six, kind, top, pre, of, log):
     out = []
+    ahead = kind in READY and six == 4 and untested(log)
     for i, s in enumerate(s6):
-        st = "skipped" if s["state"] == "todo" and i < top and (i != 4 or u.closed) and not (pre and i in (1, 2)) else s["state"]
+        st = "skipped" if s["state"] == "todo" and i < top and (i != 4 or u.closed) and not (pre and i in (1, 2)) and not (ahead and i == 3) else s["state"]
         d = {"name": SIX[i], "state": st, "sec": s.get("sec")}
+        if i == 4 and six == 4 and kind in READY:
+            d["ready"] = True
         if i == 0 and six == 0 and u.rc:
             d["replyFix"] = "now"
         elif i == 0 and s.get("replyFix") is not None:
@@ -411,20 +440,23 @@ def track(c, of, perr):
         t.line(ln, c)
     last = log[-1] if log else None
     pre = t.phase == "pretest" or (g(last, "step") == "start" and g(last, "of") == "test" and g(last, "before") == "review")
-    kind = kindof(c, last)
+    kind = kindof(c, last, log[-2] if len(log) > 1 else None)
     after = alt(g(c, "x", "after"), None)
     dec = c.get("result") == "" and after is None and g(last, "step") == "decision"
-    at = atof(c, t, kind, after, dec, last)
-    label = labelof(t, kind, after, dec, at, of)
+    between = betweenof(c, log, kind, after, dec)
+    at = atof(c, t, kind, after, dec, last, between)
+    label = labelof(t, kind, after, dec, at, of, last, between)
     detail = detailof(t, at, kind, label, after, dec, pre)
     u = Six()
     for ln in log:
         u.line(ln)
-    six = sixof(c, u, kind, after, dec)
+    six = sixof(c, u, kind, after, dec, between)
     s6 = states6(c, u, six, dec, after)
     lit = [k for k, s in enumerate(s6) if s["state"] != "todo"]
     top = max(alt(six, -1), max(lit) if lit else -1)
-    steps = steps6(c, u, s6, six, kind, top, pre, of)
+    steps = steps6(c, u, s6, six, kind, top, pre, of, log)
+    rv = [y for y in log if y.get("step") == "review"]
+    lastrev = {"round": len(rv), "verdict": alt(rv[-1].get("result"), None)} if rv and (between or (kind in READY and six == 4)) else None
     why = whyof(s6, log, after, perr)
     if g(c, "x", "shut") is True and detail[15]["state"] == "failed":
         detail[15]["state"] = "done"
@@ -433,7 +465,7 @@ def track(c, of, perr):
     kept = [alt(y.get("reason"), "") for y in log if y.get("step") == "worktree" and alt(y.get("reason"), "") != ""]
     since = None if at is None else alt(g(c, "proof", "at") if isinstance(g(c, "proof", "at"), str) else None, g(last, "time")) if kind == "proof" \
         else alt(g(c, "live", "at") if isinstance(g(c, "live", "at"), str) else None, g(last, "time"))
-    return {"steps": steps, "at": six, "label": label, "since": since, "reason": why, "kept": kept[0] if kept else None,
+    return {"steps": steps, "at": six, "label": label, "since": since, "reason": why, "lastReview": lastrev, "kept": kept[0] if kept else None,
             "grown": None if not gl else {"before": g(gl[-1], "files"), "after": gl[-1].get("after")},
             "files": None if src is None else (alt(src.get("files"), None) if kind == "test" else src.get("files")),
             "tests": None if src is None else (alt(src.get("tests"), None) if kind == "test" else src.get("tests")),
@@ -455,8 +487,12 @@ def lname(ln, nth):
     fixed = {"picked": "picked", "worktree": "worktree ready", "deps": "dependencies linked", "brief": "brief written", "build": "building",
              "start": "landing (met a conflict)", "rebase": "rebuild", "landed": "landing", "closed": "landing (issue closed)",
              "filed": "follow-ups filed", "blocked": "stopped"}
+    if st == "start" and ln.get("of") != "rebase":
+        return "between steps"
     if st in fixed:
         return fixed[st]
+    if st == "fit":
+        return "fits main"
     if st == "review":
         return f"review {nth}" + ("" if alt(r, "") == "" else f" ({tstr(r)})")
     if st == "fix":
@@ -478,9 +514,18 @@ def lname(ln, nth):
 def lstate(ln):
     st, r = ln.get("step"), ln.get("result")
     if (st == "test" and r == "fail") or (st == "issue" and r != "ok") or (st == "review" and r in ("fail", "stopped")) \
-            or (st == "judge" and r == "failed") or (st == "blocked" and ln.get("stop") != "yes"):
+            or (st == "judge" and r == "failed") or (st == "blocked" and ln.get("stop") != "yes") or (st == "fit" and r == "failed") \
+            or (st == "lint" and r == "error"):
         return "failed"
     return "skipped" if st == "test" and r == "skipped" else "done"
+
+
+def lwaits(ln):
+    """The waits a line holds (line(), lib/records.sh), each {name, sec}: only those with a name and seconds of 0 or
+    more, so the Board never draws a wait as "undefined"; [] when it holds none."""
+    w = ln.get("waits")
+    return [{"name": x["name"], "sec": x["sec"]} for x in (w if isinstance(w, list) else [])
+            if isinstance(x, dict) and isinstance(x.get("name"), str) and x["name"] and isnum(x.get("sec")) and x["sec"] >= 0]
 
 
 def lextra(ln):
@@ -489,6 +534,15 @@ def lextra(ln):
         return {"n": alt(ln.get("n"), 0), **({"outside": ln["outside"]} if alt(ln.get("outside"), False) else {})}
     if st == "review":
         return {"counts": alt(ln.get("counts"), None), "judge": alt(ln.get("judge"), None)}
+    # The result chip of the steps between a review and the landing, [word, kind]: a fit onto main, a lint run, and the
+    # waits before a Test or Land step (each {name, sec}).
+    if st == "fit":
+        return {"chip": ["conflict", "bad"] if r == "failed" else ["fits", "ok"]}
+    if st == "lint":
+        c = LINTCHIP.get(r)
+        return {"chip": c} if c else {}
+    if st == "start" and ln.get("of") != "rebase":
+        return {"chip": ["waiting", "warn"], "waits": lwaits(ln)}
     if st != "test":
         return {}
     d = {"rerun": True} if r == "pass" and ln.get("rerun") is not None else {}
@@ -530,16 +584,33 @@ def records(log, label, after, dec, last, why):
         sec = None
     out = [{"name": "queued", "state": "done", "sec": sec, "at": alt(g(p, "time"), None) if log else None}]
     seen = {}
-    for ln in log:
+    for i, ln in enumerate(log):
         st = ln.get("step")
         nth = seen.get(st, 0) + 1
         seen[st] = nth
-        if st == "start" and ln.get("of") != "rebase":
+        ws = lwaits(ln)
+        # A start line is no step of its own, but for a rebase's, and a Test or Land step's that holds waits: the time
+        # between the card's line before it and that step, its row "between steps".
+        if st == "start" and ln.get("of") != "rebase" and not (ln.get("of") in ("test", "land") and ws):
             continue
-        sec = None if st == "picked" else alt(ln.get("sec"), None) if st in ("judge", "warm") else alt(ln.get("took"), None)
+        # A row "between steps" holds only time outside every step. A fit or lint line's waits ended before its step's start
+        # line, which holds none (settle(), lib/claim.sh; HOLDSWAITS, lib/waits.sh): a row before its own, its seconds
+        # the waits', ended at the line before. Every other line's waits are time in its own step (a test's wait for its
+        # slot after its start line, tests(), lib/testrun.sh; a review's judge, which has its own row): said on its row,
+        # with no seconds of their own.
+        between = st in ("fit", "lint")
+        if between and ws:
+            out.append({"name": "between steps", "state": "done", "sec": sum(x["sec"] for x in ws),
+                        "at": alt(log[i - 1].get("time"), None) if i > 0 else None, "chip": ["waiting", "warn"], "waits": ws})
+        # A fit's seconds are its own (fitrec(), lib/claim.sh), but never past the line before it: a fitting session's fix
+        # line comes first and holds the session's time (settle()). An older fit line with none, its time since the line before.
+        fs = [x for x in (ln.get("sec"), ln.get("took")) if isnum(x)]
+        sec = None if st == "picked" else alt(ln.get("sec"), None) if st in ("judge", "warm") else (min(fs) if fs else None) if st == "fit" \
+            else alt(ln.get("took"), None)
         # A judge's step ends when its call ended, a keep-warm ping's when the ping ended: not when their lines were written.
         at = alt(ln.get("judgedAt"), ln.get("time")) if st == "judge" else alt(ln.get("pingedAt"), ln.get("time")) if st == "warm" else ln.get("time")
-        out.append({"name": lname(ln, nth), "state": lstate(ln), "sec": sec, "at": at, **lextra(ln), **lmore(ln)})
+        out.append({"name": lname(ln, nth), "state": lstate(ln), "sec": sec, "at": at, **lextra(ln), **lmore(ln),
+                    **({"waits": ws} if ws and st != "start" and not between else {})})
     if label != "" and after != "wait":
         if after in FAILS:
             x = {k: v for k, v in {"state": "failed", "at": g(last, "time"), "why": why}.items() if v is not None and v != ""}

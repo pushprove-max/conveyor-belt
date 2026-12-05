@@ -81,10 +81,13 @@ test('v2 Tests actions: the preview table shows each match with its guard result
   deliver(w, snap());
   const rows = Array.from(auto(w).querySelectorAll('.tests-auto-match'), (r) => Array.from(r.children, (td) => td.textContent));
   assert.deepEqual(rows, [['over usual', MERGE, 'cpu 11.0, 11.5, 12.0; usual 6', 'Stopped by off: the switch is off'], ['over usual', X, 'cpu 9.0, 9.0, 9.0; usual 4', 'Would file']]);
-  const log = Array.from(auto(w).querySelectorAll('.tests-auto-line'), (l) => l.textContent);
+  // Each log line as parts (#2957): Filed or Stopped as a chip, the issue or the guard (By), the rule and the file as code.
+  const lines = Array.from(auto(w).querySelectorAll('.tests-auto-line')), log = lines.map((l) => l.textContent);
   assert.equal(log.length, 2);
-  assert.match(log[0], /Filed #480 · rule over usual · conveyor\/tests\/merge\.test\.sh$/);
-  assert.match(log[1], /Stopped by perDay · rule over usual · .*x\.test\.mjs · 3 issues filed today$/);
+  assert.match(log[0], /Filed#480Ruleover usualconveyor\/tests\/merge\.test\.sh$/);
+  assert.match(log[1], /StoppedByperDayRuleover usual.*x\.test\.mjs3 issues filed today$/);
+  assert.deepEqual(lines.map((l) => [l.querySelector('.chip').textContent, Array.from(l.querySelectorAll('code'), (c) => c.textContent)]),
+    [['Filed', ['over usual', 'conveyor/tests/merge.test.sh']], ['Stopped', ['over usual', '.claude/scripts/__tests__/x.test.mjs']]]);
 });
 
 // Bug it guards: a rule changed by a typed value alone, or saved by a command the engine does not take.

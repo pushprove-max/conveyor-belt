@@ -38,7 +38,7 @@ test('a review with one accepted and one declined finding: name only in the labe
   const item = Array.from(d.querySelectorAll('.timeline > li.tl-item')).find((li) => li.querySelector('.tl-label').textContent.startsWith('Review'));
   assert.equal(item.querySelector('.tl-label').textContent, 'Review 1', 'the label holds the name only');
   const line = item.querySelector(':scope > details.tl-review-fold > summary.tl-review');
-  assert.deepEqual(Array.from(line.children, (c) => c.textContent), ['changes asked', '1 P3', 'judge: 1 accepted, 1 declined']);
+  assert.deepEqual(Array.from(line.children, (c) => c.textContent), ['Review 1: changes asked', '1 P3', 'judge: 1 accepted, 1 declined']);
   assert.equal(line.querySelector('button.judged-open').textContent, '1 declined', 'the declined count is the link');
   const rows = Array.from(item.querySelectorAll(':scope > details.tl-review-fold > .review-findings > .output-finding'));
   assert.equal(rows.length, 2, 'one row each, accepted and declined');
@@ -79,7 +79,9 @@ test('a review of 6 findings is one closed fold with the counts and the judge li
   assert.equal(folds.length, 1, 'one fold for the review');
   assert.equal(folds[0].open, false, 'closed until asked for');
   assert.equal(item.querySelector(':scope > p.tl-review'), null, 'the line is the summary, not a second line');
-  assert.deepEqual(Array.from(folds[0].querySelector(':scope > summary.tl-review').children, (c) => c.textContent), ['changes asked', '1 P1, 3 P2, 2 P3', 'judge: 5 accepted, 1 declined']);
+  // #2954 D5: the state chip and a mark a count (the review parts); the judge, who read it, adds its line but no judge chip.
+  assert.deepEqual(Array.from(folds[0].querySelector(':scope > summary.tl-review').children, (c) => c.textContent), ['Review 1: changes asked', '1 P1', '3 P2', '2 P3', 'judge: 5 accepted, 1 declined']);
+  assert.equal(item.querySelector('.insp-judge-chip'), null, 'the Card Timeline draws no judge chip');
   folds[0].open = true;
   const rows = folds[0].querySelectorAll('.review-findings > li.output-finding');
   assert.equal(rows.length, 6);
@@ -147,7 +149,7 @@ test('a review with no parsed findings shows its text under Show output, and no 
   const item = Array.from(d.querySelectorAll('.timeline > li.tl-item')).find((li) => li.querySelector('.tl-label').textContent.startsWith('Review'));
   assert.equal(item.querySelector('.review-findings'), null);
   assert.equal(item.querySelector('details.tl-review-fold'), null, 'a review with no findings has no fold, only its line');
-  assert.equal(item.querySelector(':scope > p.tl-review').textContent, 'changes asked', 'the verdict still shows under the bar');
+  assert.equal(item.querySelector(':scope > p.tl-review').textContent, 'Review 1: changes asked', 'the verdict still shows under the bar');
   const out = item.querySelector(':scope > details.output');
   assert.equal(out.open, false);
   assert.equal(outText(out), 'The change looks right.\nNothing to report.');

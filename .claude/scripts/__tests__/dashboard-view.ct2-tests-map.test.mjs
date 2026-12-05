@@ -91,7 +91,7 @@ test('v2 Test map: Build the test map sends the build, shows a bar of the files 
   await settle();
   next(w, withMap({ ...MADE, seconds: 25, build: { start: S - 30, end: S - 5, state: 'made', reason: null, tool: 'V8 coverage' } }));
   assert.equal(part(w).querySelector('progress'), null, 'ended: no bar');
-  assert.match(part(w).querySelector('.tests-map-result').textContent, /^Last build: Made in 0:25 · /);
+  assert.match(part(w).querySelector('.tests-map-result').textContent, /^Last build: MadeTook0:25Ended/, 'its chip, then the measures Took and Ended');
   assert.ok(act(part(w), 'map-build'), 'Build is offered again');
 });
 
@@ -113,10 +113,10 @@ test('v2 Test map: Update the test map on a map behind main sends the update, an
   assert.match(stateOf(w), /Starting/);
   next(w, withMap({ ...MADE, age: 0, made: '2026-11-16T10:00:00Z', updated: { at: '2026-11-16T10:00:00Z', seconds: 1, ran: 0 } }));
   assert.match(stateOf(w), /^Made .* · up to date with main/, 'a map made since ends Starting');
-  assert.match(part(w).querySelector('.tests-map-result').textContent, /^Last update: Made ran 0 test files again · in 0:01 · /);
+  assert.match(part(w).querySelector('.tests-map-result').textContent, /^Last update: MadeRan again0 test filesTook0:01Ended/);
   assert.deepEqual(acts(), ['map-build'], 'a map at main\'s head offers no Update');
   next(w, withMap({ ...MADE, updated: { at: new Date((S - 6) * 1000).toISOString(), seconds: 20, ran: 2 }, build: { start: S - 30, end: S - 5, state: 'made', reason: null, tool: 'V8 coverage', kind: 'update' } }));
-  assert.match(part(w).querySelector('.tests-map-result').textContent, /^Last update: Made ran 2 test files again · in 0:25 · /);
+  assert.match(part(w).querySelector('.tests-map-result').textContent, /^Last update: MadeRan again2 test filesTook0:25Ended/);
   next(w, withMap({ ...MADE, build: { pid: 7, start: S - 30, end: null, state: 'running', reason: null, tool: 'V8 coverage', kind: 'update' } }));
   assert.deepEqual(acts(), ['map-stop'], 'while an update runs, both buttons give way to Stop');
 });
@@ -131,7 +131,7 @@ test('v2 Test map: a failed run with the map kept behind main offers Update, and
   assert.equal(act(part(w), 'map-update'), null, 'a failed run with no map kept offers no Update');
   const up = { at: new Date((S - 100) * 1000).toISOString(), seconds: 5, ran: 1 };
   next(w, withMap({ ...MADE, updated: up, build: { start: S - 30, end: null, state: 'failed', reason: 'its run stopped before it ended', tool: 'V8 coverage', kind: 'build' } }));
-  assert.match(part(w).querySelector('.tests-map-result').textContent, /^Last build: Failed .*its run stopped before it ended$/);
+  assert.match(part(w).querySelector('.tests-map-result').textContent, /^Last build: Failed.*its run stopped before it ended$/);
 });
 
 // Bug it guards: a member's Build was refused with nothing said. The server's refusal shows in the part.

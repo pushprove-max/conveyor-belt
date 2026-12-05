@@ -60,24 +60,35 @@
     el.dataset.key = key;
     el.dataset.state = String(d.state);
     const [word, tone] = STATE[d.state] || ['State not read', 'warn'];
-    const name = h('span', 'machine-name', d.host ? `${where} ${d.host}` : where);
-    const slots = h('span', 'machine-slots'), cost = h('span', 'machine-cost');
+    // The Board's facts as parts (ctx.text, parts/app-facts.js): the machine's name, the slots and today's cost each a
+    // measure, with its share bar when it has a limit; the state a chip; steps with no price a chip of their own. The
+    // labels are short, so the row stays one line in Machine Pulse at a desktop width (ct-shell.css); each figure's
+    // full words are its hover.
+    const measure = ctx.text.measure, used = n(d.used) === null ? '—' : String(d.used), cap = n(d.cap) !== null ? String(d.cap) : null;
+    const name = d.host ? measure(where, d.host) : h('span', null, where);
+    name.classList.add('machine-name');
     // Slots, never "cards building": the Cards building tile counts cards against the card cap, a landing card not
     // among them, so the same words over a different figure read as two counts of one thing.
-    slots.append(h('strong', null, n(d.used) === null ? '—' : n(d.cap) !== null ? `${d.used} of ${d.cap}` : String(d.used)),
-      h('span', null, n(d.cap) !== null ? ' machine slots in use' : ' machine slots in use, no limit for the machine'));
+    const slots = measure(cap !== null ? 'Slots' : 'Slots, no machine limit', used, cap);
+    slots.classList.add('machine-slots');
+    // The figure in words, for this hover and Machine Pulse's pill (parts/ct-shell.js).
+    slots.title = slots.dataset.said = cap !== null ? `${used} of ${cap} machine slots in use` : `${used} machine slots in use, no limit for the machine`;
     const limit = n(d.dayUsd) > 0 ? ctx.money(d.dayUsd) : null;
-    const said = n(d.todayLeftOut) > 0 ? ` today, every project (${plural(d.todayLeftOut, 'step has', 'steps have')} no price)` : ' today, every project';
-    cost.append(h('strong', null, n(d.todayUsd) === null ? 'not priced' : ctx.money(d.todayUsd, n(d.todayEstimate) > 0)), h('span', null, limit ? `${said}, ` : said));
-    if (limit) cost.append(h('strong', null, `of ${limit}`), h('span', null, ' all-projects limit'));
-    // On a phone (app.css) the head is this one line until a tap opens the rest; wider, the line is not shown.
-    const fold = h('button', 'machine-fold'), act = h('span', 'machine-fold-act');
+    const spent = n(d.todayUsd) === null ? 'not priced' : ctx.money(d.todayUsd, n(d.todayEstimate) > 0);
+    const cost = measure('Cost today', spent, limit);
+    cost.classList.add('machine-cost');
+    cost.title = `Today's cost of every project: ${spent}${limit ? ` of the ${limit} all-projects limit` : ''}`;
+    const gap = () => (n(d.todayLeftOut) > 0 ? [ctx.chip(`${plural(d.todayLeftOut, 'step has', 'steps have')} no price`, 'warn')] : []);
+    // On a phone (app.css) the head is this one line until a tap opens the rest; wider, the line is not shown. Its
+    // parts wrap (.fact-row) on a narrow phone.
+    const fold = h('button', 'machine-fold'), act = h('span', 'machine-fold-act'), line = h('span', 'fact-row machine-fold-line');
     fold.type = 'button'; fold.dataset.act = 'machine-fold';
-    fold.append(h('span', null, [d.host || where, word, `${slots.firstChild.textContent} slots`, `${cost.firstChild.textContent}${limit ? ` of ${limit}` : ''} today`].join(' · ')), act);
+    line.append(h('span', 'machine-fold-host', d.host || where), ctx.chip(word, tone), measure('Slots', used, cap), measure('Cost today', spent, limit), ...gap());
+    fold.append(line, act);
     const unfold = (on) => { folded = !on; el.classList.toggle('open', on); fold.setAttribute('aria-expanded', String(on)); act.textContent = on ? 'Hide' : 'Show'; };
     unfold(!folded);
     fold.addEventListener('click', () => unfold(folded));
-    const parts = [fold, name, ctx.chip(word, tone), slots, cost];
+    const parts = [fold, name, ctx.chip(word, tone), slots, cost, ...gap()];
     // Pause and resume undo each other: one click, and the line that says it was done has Undo. While the change waits
     // for the loop (the state read is still the one it was sent in) the button gives way to that line. An Undo that went
     // through takes back a change the loop never showed: the state read is right again, so the button comes back.

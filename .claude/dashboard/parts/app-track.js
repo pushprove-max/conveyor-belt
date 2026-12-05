@@ -5,15 +5,26 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list, markChips, now, num, output,
+  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, form, h, judged, lintRows, list, markChips, now, num, output,
     parse, pathsIn, proofAt, rawCopy, refill, repoOf, reviewFold, reviewList, setAttr, setData, setHidden, setText, since, testFails, tip, took,
-    verdictSaid, when;
-  const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list,
+    when;
+  const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, form, h, judged, lintRows, list,
     markChips, now, num, output, parse, pathsIn, rawCopy, refill, reviewFold, reviewList, proofAt, repoOf, setAttr, setData, setHidden, setText, since,
-    testFails, tip, took, verdictSaid, when } = app);
+    testFails, tip, took, when } = app);
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
   const STEP_MARK = { done: '✓', now: '▶', skipped: '–', failed: '✗', todo: '·' };
   const STEP_CHIP = { done: ['Done', 'ok'], now: ['Running', 'info'], failed: ['Failed', 'bad'], todo: ['To come', 'quiet'], skipped: ['Skipped', 'quiet'] };
+  // The kinds a timeline row's result chip may have (track.py records: a fit's, a lint run's, a wait's).
+  const RESULT_KINDS = new Set(['ok', 'warn', 'bad']);
+  // The waits of a "between steps" row, each "<name>: <time>", joined by " · "; '' when it has none. The track keeps
+  // only waits with a name and seconds (track.py lwaits()).
+  const waitsSaid = (w) => (Array.isArray(w) ? w : []).map((x) => `${x.name}: ${took(x.sec)}`).join(' · ');
+  // The step before the timeline record i (fixOf: what a fix follows), read past the "between steps" rows, as a wait
+  // starts no fix; { name: '' } when none. It uses nothing of the page: window.DASH_TRACK_RULES gives it to
+  // dashboard-logic.ct2-track.test.mjs.
+  const stepBefore = (all, i) => (Array.isArray(all) ? all.slice(0, Math.max(0, i)) : [])
+    .filter((x) => x && typeof x === 'object' && x.name !== 'between steps').pop() || { name: '' };
+  window.DASH_TRACK_RULES = { stepBefore };
   const sixOf = (t) => (t && Array.isArray(t.steps) && t.steps.length === 6 && t.steps.every((s, i) => s && s.name === STEP_NAMES[i] && STEP_WORD[s.state]) ? t : null);
   // "Review 2 of 3", "Fix 2": a step that ran more than once, or the round in progress. Tests that passed only when the
   // cases that had not passed ran again: "Test passed on re-run", never a plain success. A fix the Done-when check on
@@ -37,11 +48,13 @@
     if (s.lintFix === 'done' && s.state === 'done') return 'Build · lint fixed';
     return null;
   }
-  // Fix or Land step s's name, with its round n; null for another step, or for one that keeps its own name.
+  // Fix or Land step s's name, with its round n, or Land's while the card gets ready; null for another step, or for one that keeps its own name.
   function fixName(s, n) {
     const lint = s.lintFix === 'now' && s.state === 'now';
     if (s.name === 'Fix' && lint) return `Fix ${Math.max(n, 1)}: lint findings`;
     if (s.name === 'Land' && lint) return 'Land · lint fix';
+    // Between a passed review and the Test or Land step (the fit check, the lint after the review, a wait: track.jq ready).
+    if (s.name === 'Land' && s.ready === true && s.state === 'now') return 'Land: getting ready';
     if (s.name === 'Fix' && n >= 1 && (n > 1 || s.state === 'now')) return `Fix ${n}`;
     return null;
   }
@@ -154,7 +167,7 @@
     const s = all[i], m = /^fix (\d+)$/.exec(s.name), running = s.state === 'now' && /^fix\b/.test(s.name);
     if (!m && !running) return null;
     const said = (x) => (typeof x.reason === 'string' ? x.reason : '');
-    const reason = said(s), p = i > 0 ? all[i - 1] : { name: '' }, prev = p.name;
+    const reason = said(s), p = stepBefore(all, i), prev = p.name;
     const cause = fixCause(reason, p, running);
     const why = reason || (cause ? FIX_SAID[cause] : ''), { rounds, last } = roundsTo(all, i);
     const gate = m ? gateOf(all, i) : prev === 'lint' ? p.gate || null : null;
@@ -191,7 +204,7 @@
     const name = (parts.length > 1 || SETUP.test(last.name) ? 'Setup' : review ? `Review ${review[1]}`
       : BAR_NAME[last.name] || last.name.charAt(0).toUpperCase() + last.name.slice(1)) + (num(n) ? ` (${n})` : '');
     const why = parts.map((s) => s.why).find((w) => typeof w === 'string' && w) || '';
-    return { parts, state, name, verdict: review ? review[2] || null : null, counts: review ? last.counts : null, judge: review ? last.judge : null, why };
+    return { parts, state, name, round: review ? Number(review[1]) : null, verdict: review ? review[2] || null : null, counts: review ? last.counts : null, judge: review ? last.judge : null, why };
   }
   // A running test run's progress, from its track: its cases ("142 of 205 tests · 2 failed") when its command gave a
   // count (tests), else its files ("3 of 6 test files"); null when the track has neither (no test run in progress).
@@ -351,6 +364,16 @@
   // The row of bar b in "Show the time of every step": its name, a chip of its state, its time and its lane on the time axis (app.css,
   // .tl-item), then what its steps say. at: the track (t), the card, the timeline drawn before (mine), the steps
   // (all), and the repository for the findings (repoUrl, repo).
+  // A step between a review and the landing (Fits main, Lint, Between steps): its result chip (track.py records),
+  // and each wait's name and time.
+  function betweenSaid(b) {
+    const one = b.parts.length === 1 ? b.parts[0] : null, els = [];
+    if (!one) return els;
+    if (Array.isArray(one.chip) && typeof one.chip[0] === 'string' && RESULT_KINDS.has(one.chip[1])) els.push(chip(...one.chip));
+    const waits = waitsSaid(one.waits);
+    if (waits) els.push(h('span', 'tl-findings', waits));
+    return els;
+  }
   function barItem(b, at) {
     const li = h('li', 'tl-item'), label = h('span', 'tl-label', b.name), lane = h('span', 'tl-lane'), bar = h('span', 'tl-bar'), state = chip(...STEP_CHIP[b.state]);
     if (b.said) tip(label, b.said);
@@ -363,13 +386,15 @@
     state.classList.add('tl-state');
     Object.assign(b, { lane, bar, dur: h('span', 'tl-dur'), tip: h('span', 'tl-tip') });
     li.append(label, state, b.dur, lane, b.tip);
-    // A review's verdict, findings count and what the judge made of it (its declined count opening the card's lines in
-    // the Declined panel) are one line under the bar: the label is too narrow for them. A review with findings has that
-    // line as the summary of one closed fold that holds its findings and the copy of its raw text (reviewFold).
-    const f = findings({ counts: b.counts }), jd = judged(b, at.card), line = h('p', 'tl-review');
-    if (b.verdict) line.append(chip(verdictSaid(b.verdict), b.verdict === 'GO' ? 'ok' : 'warn'));
-    if (f) line.append(h('span', 'tl-findings', f));
+    // A review's state chip and a mark a severity count (the review parts, parts/belt-reviews.js parts(), with no judge
+    // chips) and what the judge made of it (its declined count opening the card's lines in the Declined panel) are one
+    // line under the bar: the label is too narrow for them. A review with findings has that line as the summary of one
+    // closed fold that holds its findings and the copy of its raw text (reviewFold).
+    const { head } = window.DASH_APP.use('belt-reviews', {}).parts(app, { round: b.round, verdict: b.verdict, counts: b.counts }, { zero: false, press: () => {} });
+    const jd = judged(b, at.card), line = h('p', 'tl-review');
+    line.append(...(b.verdict ? head : head.slice(1)));
     if (jd) line.append(jd);
+    line.append(...betweenSaid(b));
     const said = b.parts.flatMap((s) => stepSaid(b, s, at)), held = said.filter((e) => e.matches('.review-findings, .review-raw'));
     if (held.length) li.append(reviewFold(line, held, at.mine, held[0].dataset.step)); else if (line.childNodes.length) li.append(line);
     // The test run in progress says how far it has got.

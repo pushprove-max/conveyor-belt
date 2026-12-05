@@ -147,3 +147,13 @@ test('fixOutcome: each of the 7 outcomes, and unsaid for a next review that did 
   assert.equal(at({ running: true }), 'waiting');
   assert.equal(at({}), 'not-fixed', 'a card that landed with no fix round after the review');
 });
+
+// Bug it catches (#2958): a card getting ready to land after its review passed showed no word of that review, so its
+// row read as a card sent back to Build; or a review that asked for changes, no review or odd data said "passed".
+test('passedChip: "Review N passed" for a last review that passed, else null', () => {
+  assert.deepEqual(R.passedChip({ lastReview: { round: 3, verdict: 'GO' } }), ['Review 3 passed', 'ok']);
+  assert.equal(R.passedChip({ lastReview: { round: 3, verdict: 'NO-GO' } }), null, 'a review that asked for changes');
+  for (const t of [{ lastReview: null }, {}, null, undefined, { lastReview: { round: 0, verdict: 'GO' } }, { lastReview: { round: '3', verdict: 'GO' } }, { lastReview: 'GO' }]) {
+    assert.equal(R.passedChip(t), null, `no chip for ${JSON.stringify(t)}`);
+  }
+});

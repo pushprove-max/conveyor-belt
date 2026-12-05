@@ -409,7 +409,7 @@ test('v2 page: Machine Pulse holds the machine head, a project\'s quick pause, t
   const w = live({ tab: 'overview' }, two());
   assert.match($(w, '#pill-pulse').textContent, /^Running·2 slots·\$4\.25$/);
   // The fixture's host runs the loop on a build machine: the machine head and the pill name it so.
-  assert.match($(w, '#machine-head .machine-name').textContent, /^Build machine /);
+  assert.equal($(w, '#machine-head .machine-name .fact-label').textContent, 'Build machine');
   assert.equal($(w, '#pill-pulse').title, 'Build machine · 2 machine slots in use, no limit for the machine');
   $(w, '#pill-pulse').click();
   const pop = $(w, '#pulse-pop');
@@ -773,11 +773,11 @@ test('v2 head: the Cards building tile and the machine head never give two figur
   deliver(w, data);
   const head = w.document.getElementById('machine-head').textContent.replace(/\s+/g, ' ');
   assert.equal(fig(w, 'belt'), '2 of 3', 'the tile: two cards of the card cap, the landing card not counted');
-  assert.match(head, /3 of 3 machine slots in use/, `the machine head names its figure as slots: ${head}`);
+  assert.match(head, /Slots ?3 of 3/, `the machine head names its figure as slots: ${head}`);
   assert.doesNotMatch(head, /cards building/i, `only the tile says cards building: ${head}`);
   // The phone's folded line names its figure as slots too: "3 of 3 cards" there read as a second count of cards.
-  const folded = w.document.querySelector('#machine-head .machine-fold > span').textContent;
-  assert.match(folded, /· 3 of 3 slots ·/, `the folded machine line says slots: ${folded}`);
+  const folded = w.document.querySelector('#machine-head .machine-fold > .fact-row').textContent;
+  assert.match(folded, /Slots3 of 3/, `the folded machine line says slots: ${folded}`);
 });
 
 // Issue 2633: the Landed today tile shows the snapshot's landedCount, which counts landings: the card that split its

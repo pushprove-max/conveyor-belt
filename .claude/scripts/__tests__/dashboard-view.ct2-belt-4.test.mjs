@@ -113,11 +113,15 @@ test('a card shows one line a finished review: none, one, three, and one recorde
   Object.assign(data.panels.landed.data.cards[0], { reviews: 3, followups: [31, 32], rounds: [r(1, 'NO-GO', counts(0, 2, 0, 0)), r(2, 'NO-GO', null), { ...r(3, 'NO-GO', counts(0, 1, 1, 0)), survived: [{ id: 'E1', rounds: 2 }], loopEnd: { stop: 'max-reviews', own: 3, rounds: 0 } }],
     track: trackOf('+++++!', '', { reason: 'GitHub did not close the issue' }) });
   next(w, data);
-  const text = Array.from(shown(w, 'landed').querySelector('li').querySelectorAll('.row-meta span'), (n) => n.textContent).join(' | ');
-  assert.ok(text.includes('Review 1: changes asked, 2 P1 | Review 2: changes asked | Review 3: changes asked, 1 P1, 1 P2, E1 came back after 2 fix rounds, Fix loop ended: review limit reached (3 reviews) | 2 became follow-ups'), text);
-  assert.ok(shown(w, 'landed').querySelector('li').textContent.includes('Issue still open'));
+  // Its review rows are the belt's (row(): the parts, then "Fix loop ended" under the row), then the follow-ups chip.
+  const landed = shown(w, 'landed').querySelectorAll('.rows > li');
+  assert.deepEqual(Array.from(landed[0].querySelectorAll(':scope > .reviews > li'), (li) => [...li.querySelector(':scope > details > summary > .review-parts').children,
+    ...li.querySelectorAll(':scope > .loop-end')].map((n) => n.textContent).join(' ').trim()),
+  ['Review 1: changes asked 2 P1', 'Review 2: changes asked', 'Review 3: changes asked 1 P1 1 P2 E1 came back after 2 fix rounds Fix loop ended: review limit reached (3 reviews)']);
+  assert.equal(landed[0].querySelector(':scope > .row-meta > .chip').textContent, '2 became follow-ups');
+  assert.ok(landed[0].textContent.includes('Issue still open'));
   assert.doesNotMatch(shown(w, 'landed').textContent, /counts not recorded/);
-  assert.ok(!shown(w, 'landed').querySelectorAll('li')[1].textContent.includes('Review 1'), 'a landed card with no review listed shows none');
+  assert.ok(!landed[1].textContent.includes('Review 1'), 'a landed card with no review listed shows none');
 });
 
 // The owner read a landed card shown "pushing", with push off and nothing pushed, as Conveyor pushing against the rule.

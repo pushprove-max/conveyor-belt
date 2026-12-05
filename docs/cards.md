@@ -1419,6 +1419,13 @@ and its Test or Land step. The card stays in its step: `stop`, `shut` and the st
 `start` line of the Test or Land step holds `waits`, the waits since the line before it, as a `review` line holds its
 judge wait.
 
+On the Board, these steps after a passed review show on the Land step, "Land: getting ready", with Build done. The
+card's row names the review that passed ("Review 3 passed") and what the card does: "Checking that the change still
+fits main" from the fit's `start` line until a line after its `fit` line, "Lint" in the same way for the lint, or "Waiting
+for" the landing turn, room under the card cap or the release, from a `start` line of the Test or Land step with
+`waitFor`. A card that built and has no such line now, such as an older card, shows "Between steps"
+([Card steps](board.md#card-steps)).
+
 `conveyor.sh history records <card id>`, or `conveyor.sh history <card id>`, prints the card's record lines, its `land` and `fit` lines among them.
 
 ### How a batch lands

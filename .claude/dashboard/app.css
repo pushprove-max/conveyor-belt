@@ -166,8 +166,11 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 /* The machine head, under the tabs on every tab: the machine's state, its slots in use, today's cost, its one control,
    and the project filter and sort. */
 .machine { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); padding: var(--sp-2) var(--sp-5); background: var(--surface); border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
-.machine-name { font-weight: 700; }
-.machine-slots strong, .machine-cost strong { font-variant-numeric: tabular-nums; }
+/* The head's measures keep each value on one line, its bar under it at the measure's width: a bar beside the value
+   makes the row too wide for one line in Machine Pulse (ct-shell.css). */
+.machine > .fact-measure .fact-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.machine > .fact-share .fact-value { display: flex; flex-direction: column; gap: 2px; }
+.machine > .fact-share .fact-bar { width: 100%; }
 .machine-filter, .machine-sort { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .machine .field { flex: none; min-height: 32px; font-size: var(--fs-sm); }
 .machine .btn { min-height: 32px; }
@@ -177,6 +180,7 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .machine-fold { display: none; align-items: center; gap: var(--sp-2); width: 100%; min-height: 36px; padding: 0; background: none; border: 0;
   text-align: left; font-weight: 600; cursor: pointer; }
 .machine-fold-act { margin-left: auto; color: var(--accent); }
+.machine-fold-line { flex: 1; }
 /* A row's project: its name beside a bar of the project's own colour (its place among the host's projects). */
 .project-tag { padding-left: var(--sp-2); border-left: 3px solid var(--border); font-weight: 600; }
 .project-tag[data-hue="0"] { border-left-color: var(--series-1); }
@@ -704,7 +708,6 @@ a.fact-id { text-decoration: underline; }
 .declined-proof { margin-top: var(--sp-1); }
 .declined-proof-label { display: block; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
 .day-totals .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
-.tl-findings { font-weight: 500; color: var(--muted); font-size: var(--fs-xs); }
 .tl-lane { position: relative; min-width: 0; height: 8px; border-radius: 4px; background: var(--surface-2); }
 .tl-bar { position: absolute; top: 0; bottom: 0; min-width: 3px; border-radius: 4px; background: var(--ok); }
 .tl-item[data-state="now"] .tl-bar { background: var(--accent); }
@@ -1465,14 +1468,14 @@ strong.text-pill { font-weight: 700; }
   background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow); font-weight: 400; white-space: normal; }
 .tests-table th:hover .tests-hint, .tests-table th:focus-within .tests-hint { display: block; }
 /* A file's long Status notes, whole, one under the other, in the Overview of its open row (parts/tests-rows.js noteEl):
-   on a phone only, where the row cuts them; a wider screen shows them whole in the row. */
+   on a phone only, where the row cuts all but the count tiles of the failure note; a wider screen shows them whole in the row. */
 .tests-notes-whole { display: none; flex-direction: column; gap: 2px; }
 .tests-notes-whole .tests-quiet { margin: 0; white-space: normal; overflow-wrap: anywhere; }
 /* On a phone each test file is a block, by the rules of the Reviewers table (.metrics-reviewers, above): the head row
    is hidden, and the bar over the table (.tests-sort-pick, parts/tests-sort.js) has its checkbox that selects every
    file that matches, a Sort select and Reverse in its place. Status is not pinned there, and each of its notes goes
    under its chips, on a line of its own, cut at 2 lines (.tests-clamp; its title and the open row's Overview hold it
-   whole); on a wider screen each note stays in its place among the chips. The 11 columns in a phone's width
+   whole), but the failure note's count tiles (.tests-fail-kinds), never cut; on a wider screen each note stays in its place among the chips. The 11 columns in a phone's width
    made Status about 1,000px tall and put the name, in the middle of the row, out of sight (issue 2679). The file cell
    wraps and its name may shrink, so a "Case:" match beside the name does not make a 320px row scroll sideways. */
 .tests-sort-pick { display: none; }
@@ -1485,6 +1488,8 @@ strong.text-pill { font-weight: 700; }
   .tests-files .tests-table .tests-matched { white-space: normal; overflow-wrap: anywhere; }
   .tests-files .tests-table .tests-status { position: static; box-shadow: none; }
   .tests-files .tests-table .tests-clamp { order: 1; flex: 0 0 100%; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  /* The kinds of its failures are count tiles (parts/tests-rows.js noteEl): under the chips too, but never cut. */
+  .tests-files .tests-table .tests-fail-kinds { order: 1; flex: 0 0 100%; }
 }
 /* The bar of the files selected stays at the foot of the screen; the page leaves room under the table for it. */
 .tests-selbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; flex-direction: column; gap: var(--sp-1); max-height: 70vh; overflow: auto;
@@ -2045,8 +2050,16 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
 .b3-six .s-done span { background: rgba(116, 223, 163, .16); color: var(--b3-ok); }
 .b3-six .s-failed { color: var(--b3-bad); } .b3-six .s-failed span { background: rgba(255, 157, 149, .18); }
 .b3-six .s-todo, .b3-six .s-skipped { color: var(--b3-dim); }
+/* The Board's facts as parts in the details (count tiles, measures, review rows, .fact-*, .chip-*, .declined-level)
+   take the stage's dark colours. Each tone's fill is a faint tint of that tone, so no theme's pale fill holds the stage's
+   light text. */
+.b3-detail .fact-row { --text: var(--b3-text); --muted: var(--b3-muted); --border: var(--b3-hair); --surface-2: rgba(170, 178, 194, .1);
+  --ok: var(--b3-ok); --warn: var(--b3-warn); --bad: var(--b3-bad); --info: var(--b3-accent); --accent: var(--b3-accent); --quiet: var(--b3-muted);
+  --ok-bg: color-mix(in srgb, var(--ok) 16%, transparent); --warn-bg: color-mix(in srgb, var(--warn) 16%, transparent);
+  --bad-bg: color-mix(in srgb, var(--bad) 18%, transparent); --info-bg: color-mix(in srgb, var(--info) 16%, transparent);
+  --quiet-bg: color-mix(in srgb, var(--quiet) 10%, transparent); }
 .b3-pb { height: 6px; margin-bottom: 7px; background: rgba(170, 178, 194, .16); border-radius: 99px; overflow: hidden; }
-.b3-detail .go { color: var(--b3-ok); } .b3-detail .nogo, .b3-detail .why { color: var(--b3-bad); }
+.b3-detail .why { color: var(--b3-bad); }
 .b3-detail .b3-meta { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--b3-hair); color: var(--b3-muted); font-size: var(--fs-xs); }
 .b3-close { position: absolute; top: 12px; right: 12px; width: 28px; height: 28px; border-radius: 8px; background: rgba(30, 36, 48, .6); border: 1px solid var(--b3-hair); color: var(--b3-muted);
   font-size: var(--fs-lg); line-height: 1; cursor: pointer; }

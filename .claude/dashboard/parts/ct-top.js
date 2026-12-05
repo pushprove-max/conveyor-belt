@@ -3,8 +3,10 @@
 // Each one is a single element of the page, which moves between the top row and the KPI row as the window's width
 // changes, so the two rows can never show two different figures. At 1100px and less the Needs you pill (#pill-needs,
 // parts/ct-shell.js) is the count, and the KPI row leaves out its Needs you tile. From 560px to 700px the Cost today
-// tile and the feed's state (.kpi-strip-meta) go up into the top row, before the machine state. When the top row has
-// no room for them, the feed's state goes back to the KPI row first, then the cost. parts/ct-shell.js calls place() at
+// tile and the feed's state (.kpi-strip-meta) go up into the top row, before the project picker and the machine state.
+// The project picker (#pill-scope) is in the top row, but under 560px, where it goes to the KPI row's end. When the top
+// row has no room, the picker's name is cut down to 90px first (ct-shell.css), then the feed's state goes back to the
+// KPI row, then the cost. parts/ct-shell.js calls place() at
 // each draw and each tick (a feed's word that changes with no new data: Feed stopped), and start() at its start; a
 // change of a text in the top row's figures (a cost's count as it moves) places them again at once.
 (() => {
@@ -26,10 +28,21 @@
     if (first) row.prepend(el); else row.append(el);
     return true;
   }
-  // The top row fits: nothing goes past the end of its pills' box, and the machine state's word is not cut.
+  // The top row fits: nothing goes past either end of its pills' box, and the machine state's word is not cut. The
+  // pills are at the box's right end at 700px and less (ct-shell.css), so a row with no room goes past its left edge,
+  // which scrollWidth does not count; a part not drawn (no width) is left out.
   function fits() {
     const right = document.querySelector('.topbar .top-right'), word = document.querySelector('#pill-pulse .pulse-word');
-    return right.scrollWidth <= right.clientWidth && !(word && word.scrollWidth > word.clientWidth);
+    const left = right.getBoundingClientRect().left;
+    const pastLeft = Array.from(right.children).some((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.left < left - 0.5; });
+    return !pastLeft && right.scrollWidth <= right.clientWidth && !(word && word.scrollWidth > word.clientWidth);
+  }
+  // Under 560px the project picker is at the KPI row's end, and the Needs you dock is over the page (ct-shell.css):
+  // the dock starts under the KPI row while that row is in view (--ct-kpi-end, the row's bottom in the window), so the
+  // picker stays in view and can be pressed with the dock open.
+  function dockTop() {
+    const strip = byId('kpi-strip');
+    if (strip) document.documentElement.style.setProperty('--ct-kpi-end', `${Math.max(0, Math.round(strip.getBoundingClientRect().bottom))}px`);
   }
   // The cost and the feed's state (meta) in row 1 (host) when up, else in the KPI row (strip). Gives true when one moved.
   function costAndFeed(app, up, cost, meta, host, strip) {
@@ -44,6 +57,20 @@
     moved = toStats(app, cost) || moved;
     return toRow(meta, strip, false) || moved;
   }
+  // The project picker at the KPI row's end (strip) under 560px, else in the top row before the machine state. Gives
+  // true when it moved.
+  function placeScope(strip) {
+    const b = byId('pill-scope'), pulse = byId('pill-pulse');
+    if (!b || !pulse) return false;
+    if (narrow(559)) {
+      if (b.parentNode === strip && !b.nextElementSibling) return false;
+      strip.append(b);
+      return true;
+    }
+    if (b.nextElementSibling === pulse) return false;
+    pulse.before(b);
+    return true;
+  }
   let was = null;
   function place(app) {
     const host = byId('top-figs'), strip = byId('kpi-strip'), meta = strip && document.querySelector('.kpi-strip-meta');
@@ -53,11 +80,16 @@
     if (needs && narrow(1100)) { if (needs.parentNode) { needs.remove(); moved = true; } } else moved = toStats(app, needs);
     const up = narrow(700) && !narrow(559), status = byId('status');
     // What the top row's room hangs on: the width and the texts in the row. The clock's seconds are left out.
-    const at = byId('updated-at');
-    const key = JSON.stringify([up, window.innerWidth, cost && cost.textContent, status && status.textContent, at && at.textContent, byId('pill-pulse').textContent, byId('pill-needs').textContent]);
+    const at = byId('updated-at'), scope = byId('pill-scope');
+    // The picker first, so the row's room is measured with it where it goes (its name moves the room too); and again
+    // after, to stay at the KPI row's end when the feed's state went back there.
+    moved = placeScope(strip) || moved;
+    const key = JSON.stringify([up, window.innerWidth, cost && cost.textContent, status && status.textContent, at && at.textContent, byId('pill-pulse').textContent, byId('pill-needs').textContent, scope && [scope.hidden, scope.textContent]]);
     if (key !== was) { was = key; moved = costAndFeed(app, up, cost, meta, host, strip) || moved; }
+    moved = placeScope(strip) || moved;
     // The KPI row's tiles fit again, to the room the moved tiles left or took.
     if (moved) app.fitHead();
+    dockTop();
     return moved;
   }
   // The top row's clicks go through the shell's tile handlers, as the KPI row's do (before: capture, after: bubble), so
@@ -70,6 +102,7 @@
     host.addEventListener('click', before, true);
     host.addEventListener('click', after);
     window.addEventListener('resize', () => { place(app); placed(); });
+    window.addEventListener('scroll', dockTop, { passive: true });
     new window.MutationObserver(() => { if (place(app)) placed(); }).observe(host, { childList: true, subtree: true, characterData: true });
   }
   window.CT_TOP = { place, start };

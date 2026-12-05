@@ -88,6 +88,40 @@ class Track(unittest.TestCase):
         got = json.loads(jq(source("jq/track.jq") + ' map(track(2; null) | [.records[] | .name | select(startswith("issue"))])', cards))
         self.assertEqual(got, want, "jq's labels of an issue line with open items, and of one with none")
 
+    def test_steps_after_a_passed_review(self):
+        """Bug caught (#2958): after a GO review the fit check and the lint after it have no step the track knows, so
+        the card was drawn on Build, running, "writing the brief", as if it went back to its build. Each card: Build
+        done; a start line of the fit (and its fit line), of the lint after a review or of a wait is Land, running,
+        ready, named for what the engine does, with the Test step still to come; a lint line after a GO review with no
+        start line (an older card) is between steps, no step running; a card before its build keeps the set-up's
+        name. jq's track gives the same."""
+        head = [ln("picked", "01:00:00"), ln("worktree", "01:01:00"), ln("brief", "01:02:00"), ln("start", "01:02:01", of="build"),
+                ln("build", "01:10:00", took=400), ln("start", "01:10:01", of="review"), ln("review", "01:20:00", took=300, result="NO-GO"),
+                ln("start", "01:20:01", of="fix"), ln("fix", "01:30:00", took=200), ln("start", "01:30:01", of="review"),
+                ln("review", "01:40:00", took=100, result="GO")]
+        tail = {"fit": [ln("start", "01:40:01", of="fit"), ln("fit", "01:40:04", result="ok", fitKind="clean")],
+                "lint": [ln("fit", "01:40:04", result="ok"), ln("start", "01:40:05", of="lint")],
+                "between": [ln("fit", "01:40:04", result="ok"), ln("lint", "01:40:09", result="pass")],
+                "turn": [ln("test", "01:45:00", took=200, result="pass"), ln("start", "01:45:01", of="land", waitFor="turn")],
+                "cap": [ln("start", "01:40:01", of="test", waitFor="cap")]}
+        cards = [{"card": f"c-{k}", "issue": 7, "step": "brief", "result": "", "title": "t", "x": {"at": "brief", "log": head + v}} for k, v in tail.items()]
+        cards.append({"card": "c-set", "issue": 7, "step": "brief", "result": "", "title": "t",
+                      "x": {"at": "brief", "log": head[:3] + [ln("lint", "01:02:30", result="pass")]}})
+        got = [track.track(c, 3, None) for c in cards]
+        self.assertEqual(enc(got), jq(source("jq/track.jq") + " map(track(3; null))", cards), "jq's track and its port")
+        marks = {"done": "+", "now": ">", "skipped": "-", "failed": "!", "todo": "."}
+        seen = [[t["label"], t["at"], "".join(marks[s["state"]] for s in t["steps"]), t["steps"][4].get("ready"), t["lastReview"]] for t in got]
+        go = {"round": 2, "verdict": "GO"}
+        self.assertEqual(seen, [
+            ["checking that the change still fits main", 4, "+++.>.", True, go],
+            ["lint", 4, "+++.>.", True, go],
+            ["between steps", None, "+++...", None, go],
+            ["waiting for the landing turn", 4, "++++>.", True, go],
+            ["waiting for room under the card cap", 4, "+++.>.", True, go],
+            ["writing the brief", 0, ">.....", None, None]])
+        self.assertFalse(any("writing the brief" in json.dumps(t) for t in got[:5]), "a card past its build named as writing the brief")
+        self.assertEqual([t["detailAt"] for t in got], [13, 13, None, 13, 13, 4], "the 17 steps' step in work")
+
     def test_reviews_is_jq_reviews(self):
         # The review rounds of a card's log, as the cost rows and the landed rows read them.
         want = jq(source("jq/track.jq") + " map(reviews)", CARDS)

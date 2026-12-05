@@ -27,7 +27,8 @@
 .nav-badge.info { background: var(--info-bg); color: var(--info); border-color: var(--info); }
 .top-right { margin-left: auto; display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
 /* The top row's figures (parts/ct-top.js puts them here from 560 to 700px): Cost today, its label over its value, and
-   the feed's state, its mark and the clock time of the last update (#updated-at, in place of the clock that runs).
+   the feed's state, two lines with no chip shape: its word and mark in the state's colour over the clock time of the
+   last update (#updated-at, in place of the clock that runs).
    They are never cut: the script moves them back to the KPI row when the row has no room. */
 .meta-at { display: none; }
 .top-figs .meta-at { display: inline; font: 500 var(--fs-xs) var(--mono); color: var(--muted); white-space: nowrap; }
@@ -38,8 +39,9 @@
 .top-figs .stat-label { order: -1; font-size: var(--fs-xs); font-weight: 500; text-transform: none; letter-spacing: 0; }
 .top-figs .stat-fig { font-family: var(--mono); font-size: var(--fs-md); }
 .top-figs .stat-sub { font-family: var(--mono); font-size: var(--fs-xs); }
-.top-figs .kpi-strip-meta { margin-left: 0; gap: 6px; }
+.top-figs .kpi-strip-meta { margin-left: 0; flex-direction: column; align-items: flex-start; gap: 0; padding: 0 2px; line-height: 1.15; }
 .top-figs .meta-updated { display: none; }
+.top-figs #status .chip { padding: 0; background: none; font-family: var(--font); font-size: var(--fs-sm); font-weight: 700; }
 .inst-pill, .needs-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 10px; border-radius: 8px;
   font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; cursor: pointer; }
 .inst-pill { border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
@@ -185,6 +187,9 @@ html.b3-filling .action-dock { display: none; }
 .ct-meter-fill.warn { background: var(--warn); }
 .ct-meter-fill.bad { background: var(--bad); }
 .ct-meter-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--warn); }
+/* Wider than the other popovers: the machine head's name, state chip and two measures (head.js) keep one line at a
+   desktop width, and wrap on a phone. */
+#pulse-pop { width: min(500px, calc(100vw - 24px)); }
 /* The machine head (head.js) whole in Machine Pulse, at every width; its Show and Sort are Scope's. */
 #pulse-pop .machine { padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
 #pulse-pop .machine > * { display: inline-flex; }
@@ -320,7 +325,7 @@ html.b3-filling .action-dock { display: none; }
   background: var(--surface-2); border: 1px solid var(--border); border-left: 3px solid var(--info); border-radius: var(--radius-sm); font: inherit; }
 .pcard { cursor: pointer; }
 .pcard:hover { border-color: var(--info); }
-.pcard-top, .pcard-chips, .belt-notes, .insp-top, .insp-judge, .pcard-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.pcard-top, .pcard-chips, .belt-notes, .belt-now, .insp-top, .insp-judge, .pcard-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 /* The name of the card a card waits behind stays on the chip's line ("Waiting behind <name>"). */
 .chip[data-note="gaveway"] .declined-line { display: inline; }
 .pcard-ref, .pcard-model, .pcard-refs, .pcard-last, .pcard-facts, .pcard-run-head { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); }
@@ -418,10 +423,7 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
   #btn-mobile-menu .ico { width: 18px; height: 18px; }
   #pill-scope > .ct-muted, .inst-pill .ct-mono:not(.pulse-word), .inst-pill .ct-dim { display: none; }
 }
-/* Menu's Project group: on a phone only, where the project picker leaves the row (drawMenu() draws it there; this
-   hides it when the window grows while Menu is open). */
-@media (min-width: 701px) { .menu-project { display: none; } }
-/* ---- a phone: two rows, the name and the pills, then the destinations; Show leaves the row, Needs you stays at 0 ---- */
+/* ---- a phone: two rows, the name and the pills, then the destinations; Needs you stays at 0 ---- */
 @media (max-width: 700px) {
   /* 8 + 36 (the pills) + 8 + 40 (the destinations' box) + 8 + 1 (the border) */
   .ct { --ct-top-h: calc(101px + env(safe-area-inset-top)); }
@@ -433,12 +435,33 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
   #pill-pulse .pulse-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .top-nav { order: 3; flex: 1 0 100%; }
   .nav-btn { min-height: 32px; }
-  #pill-scope { display: none; }
   #btn-mobile-menu { width: 36px; padding: 0; justify-content: center; }
   #btn-mobile-menu .lbl { display: none; }
   .main-col { padding: 12px 8px 32px; }
+  /* The project picker (parts/ct-shell.js draws its name and arrow): in row 1 its name is cut first, down to 90px. */
+  #pill-scope { min-width: 0; }
+  .top-right #pill-scope { flex: 0 1 auto; min-width: 90px; }
+  .scope-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .scope-arrow { color: var(--muted); font-size: var(--fs-xs); }
+}
+/* Row 1 from 560 to 700px: the machine state is not cut, so a row with no room once the picker is at 90px overflows,
+   and parts/ct-top.js sends the feed's state, then the cost, back to the KPI row. */
+@media (min-width: 560px) and (max-width: 700px) { #pill-pulse { flex-shrink: 0; } }
+/* Under 560px the picker is at the KPI row's end (parts/ct-top.js), 30px high, in view with no press: the row wraps
+   in place of a sideways scroll, and the picker's name is cut to the row's width. The picker is at the right end of its
+   line, also when it wraps onto a line of its own; while the picker is shown (with one project it is there, hidden),
+   the feed's state gives up its own push to the right, so the two do not split the line's free room. */
+@media (max-width: 559px) {
+  .kpi-strip { flex-wrap: wrap; row-gap: 6px; }
+  .kpi-strip #pill-scope { flex: 0 1 auto; max-width: 100%; height: 30px; min-height: 30px; margin-left: auto; }
+  .kpi-strip:has(> #pill-scope:not([hidden])) > .kpi-strip-meta { margin-left: 10px; }
 }
 /* A phone or a narrow window (the mockup's M353): the dock is over the page, compact or expanded; its Expand stays. */
 @media (max-width: 860px) {
   .action-dock, .action-dock.expanded { position: fixed; right: 0; top: var(--ct-top-h); bottom: 0; z-index: 38; width: min(440px, 95vw); box-shadow: var(--shadow); }
+}
+/* Under 560px the dock starts under the KPI row while it is in view (parts/ct-top.js sets --ct-kpi-end), so the
+   project picker at the row's end is not under the dock. */
+@media (max-width: 559px) {
+  .action-dock, .action-dock.expanded { top: max(var(--ct-top-h), var(--ct-kpi-end, 0px)); }
 }
