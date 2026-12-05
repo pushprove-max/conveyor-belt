@@ -284,8 +284,9 @@ def _redirect(seen, op, fd, target):
 def _tokens(cmd):
     """The words of the Bash command cmd, each (text, whether it is an operator): a run of unquoted `;&|<>()`,
     backquotes or line breaks is an operator; a quoted or backslash-escaped one is part of a word, with its quotes
-    taken off, so a quoted `>` or `<` is a word and no redirection; `$'...'` with no backslash in it is its text, as
-    Bash reads it (`$'EOF'` is EOF), and one with a backslash its text and a line break (ANSI). A quote left open ends
+    taken off, so a quoted `>` or `<` is a word and no redirection; `$'...'` is its text with its escapes read, as
+    Bash reads it (`$'E\\x4fF'` is EOF: filing_heredoc.ansi), and one whose escapes the reader does not read is `$` and
+    its text, with a line break after it as a here-document's delimiter (ANSI). A quote left open ends
     at the command's end. A command substitution in double quotes runs, but in a here-document's delimiter, so its words are read as a command of their own after the command's words. An fd
     number (unquoted digits right before a redirection, not themselves a redirection's target) starts the operator
     (`2>`), as in Bash: `2 >f` and `"2">f` redirect fd 1. As Bash runs neither, a comment (an unquoted `#` that starts
@@ -299,10 +300,11 @@ def _tokens(cmd):
         c = cmd[i]
         if c == "#" and not inword:
             i = n if (e := cmd.find("\n", i)) < 0 else e
-        elif m := ANSI.match(cmd, i):  # Bash reads `$'EOF'` as `'EOF'`; the reader does not read escapes, so one
-            # with a backslash keeps its `$` (EXPANDS: it may name any file) and ends in a line break, as no line can
-            # be: a here-document it ends is read as commands
-            s = "$" + m[1] + "\n" if "\\" in m[1] else m[1]
+        elif m := ANSI.match(cmd, i):  # Bash reads `$'E\x4fF'` as EOF (filing_heredoc.ansi); one whose text the
+            # reader cannot know keeps its `$` (EXPANDS: it may name any file) and, as a here-document's delimiter,
+            # ends in a line break, as no line can be: the body it ends is read as commands
+            s = filing_heredoc.ansi(m[1])
+            s = "$" + m[1] + ("\n" if want is not None else "") if s is None else s
             buf, inword, plain, i = buf + s, True, False, m.end()
         elif c in "'\"":
             s, i = _quote(cmd, i, subs, want)
