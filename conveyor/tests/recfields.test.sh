@@ -46,7 +46,7 @@ t_recfieldcache() {
   fx_in 'mkdir -p "$T/$CASE/wt" && d=$(claudeprojdir "$T/$CASE/wt" "$T/$CASE/acct") && mkdir -p "$d" && cp "$T/$CASE/transcript" "$d/0b7c2a4e-1f3d-4c5b-9a8e-6d2f1e3c4b5a.jsonl" || exit 1
     s=$(jq -cRn --arg m m --arg e low --argjson s 1 "$SESSIONREAD" "$T/$CASE/out" | tail -n 1 | jq -c "del(.ok) | del(.effort)")
     b=$(jq -cRn --arg m m --arg e low --argjson s 1 "$SESSIONREAD" "$T/$CASE/bare" | tail -n 1 | jq -c "del(.ok) | del(.effort)")
-    t=$(transcribed "$b" "$T/$CASE/bare" "$T/$CASE/wt" "$T/$CASE/acct")
+    t=$(transcribed "$b" "$T/$CASE/bare" "$T/$CASE/wt" "$T/$CASE/acct"); printf "%s\n" "$t" > "$T/$CASE/t"
     k=$(jq -c --argjson p "$s" "$APIFOLD" <<<"$b")
     r=$(jq -c --argjson f "{\"spent\":$s}" "$BOTHTRIES" <<<"$b")
     for x in "$s" "$t" "$k" "$r"; do jq -c .cacheFirst <<<"$x"; done
@@ -55,6 +55,10 @@ t_recfieldcache() {
   [ "$RC" = 0 ] || fail "the session fields could not be read or recorded: $(cat "$T/$CASE/run.out")"
   [ "$(paste -sd ' ' "$T/$CASE/run.out")" = "$(printf '{"read":20000,"write":5000} %.0s' 1 2 3 4 | sed 's/ $//')" ] \
     || fail "SESSIONREAD, transcribed(), APIFOLD or BOTHTRIES did not give the first answer's cacheFirst: $(cat "$T/$CASE/run.out")"
+  # Bug: transcribed() kept only the models, the split and cacheHit of the transcript's stats, so a step whose usage it
+  # read lost the transcript's requests and readBands.
+  [ "$(jq -c '.stats | [.requests, .readBands.lt50k]' "$T/$CASE/t")" = '[1,{"n":1,"read":20000}]' ] \
+    || fail "transcribed() did not keep the transcript's requests and readBands: $(cat "$T/$CASE/t")"
   [ "$(st 'select(.cacheFirst != null) | .step' | sort | uniq -c | awk '{print $1 $2}' | paste -sd ' ' -)" = '6build 6fix 6rebase 8review' ] \
     || fail "the build, fix, rebase and review lines with cacheFirst were not all written: $(st '[.step, .result, .cacheFirst] | tojson' | paste -sd ' ' -)"
   recok "$ST/cards.jsonl" "the build, fix, rebase and review lines with the cacheFirst of SESSIONREAD, transcribed(), APIFOLD and BOTHTRIES"

@@ -119,6 +119,21 @@ t_cachefirst() {
   local f; f=$(cfread "$(cfans a 20000 5000; cfans b 25000 700; echo "$CFRES")")
   [ "$(jq -c .cacheFirst <<<"$f")" = '{"read":20000,"write":5000}' ] || fail "cacheFirst is not the first answer's cache read and write: $f"
 }
+# Bug: the step line kept a session's totals only, not how many requests it made or how large its context was at each,
+# so no one could tell where its cache reads came from. Each request counts once (an answer's events repeat its id; a
+# message no model answered is none), its band is input + cache write + cache read, and 50K and 150K fall in the middle band.
+t_readbands() {
+  local f syn='{"type":"assistant","message":{"id":"s","model":"<synthetic>","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}'
+  f=$(cfread "$(cfans a 20000 9999; cfans a 20000 9999; cfans b 70000 9999; cfans c 190000 9999; echo "$syn"; echo "$CFRES")")
+  [ "$(jq -c '.stats | [.requests, .readBands]' <<<"$f")" = '[3,{"lt50k":{"n":1,"read":20000},"k50to150k":{"n":1,"read":70000},"gt150k":{"n":1,"read":190000}}]' ] \
+    || fail "requests and readBands of three requests at 30K, 80K and 200K are wrong: $f"
+  f=$(cfread "$(cfans d 40000 9999; cfans e 140000 9999)")
+  # Also catches a band that keeps its last request's read in place of the sum (40000 + 140000).
+  [ "$(jq -c '.stats.readBands' <<<"$f")" = '{"lt50k":{"n":0,"read":0},"k50to150k":{"n":2,"read":180000},"gt150k":{"n":0,"read":0}}' ] \
+    || fail "a 50K or a 150K context is not in the middle band, or its reads are not added: $f"
+  f=$(cfread "$CFRES")
+  jq -e '.stats | has("requests") or has("readBands") | not' <<<"$f" > /dev/null || fail "a session with no answer that has usage has requests or readBands: $f"
+}
 # Bug: a session with no answer that has usage got a cacheFirst of zeros, which reads as a first answer that used no cache.
 t_cachefirstnone() {
   local f; f=$(cfread "$CFRES")
@@ -135,6 +150,10 @@ t_cachefirstfold() {
     || fail "the fold failed: $(cat "$T/$CASE/out")"
   [ "$(jq -c .cacheFirst "$T/$CASE/out" | sort -u)" = '{"read":20000,"write":5000}' ] || fail "a folded step line lost the first try's cacheFirst: $(cat "$T/$CASE/out")"
   [ "$(wc -l < "$T/$CASE/out")" = 2 ] || fail "a fold printed no line: $(cat "$T/$CASE/out")"
+  # Bug: both folds kept the last try's requests and readBands alone, so a stalled 25K request and a resumed 90K one
+  # read as one request in the middle band.
+  [ "$(jq -c '.stats | [.requests, .readBands]' "$T/$CASE/out" | sort -u)" = '[2,{"lt50k":{"n":1,"read":20000},"k50to150k":{"n":1,"read":90000},"gt150k":{"n":0,"read":0}}]' ] \
+    || fail "a folded step line did not add both tries' requests and readBands: $(cat "$T/$CASE/out")"
 }
 # Bug: the record check (pylib/schema.py) did not know cacheFirst, so every step line that held it was refused and set aside:
 # the build line was gone from the card's records. A whole cacheFirst passes; one that is not {read, write} numbers is refused.
