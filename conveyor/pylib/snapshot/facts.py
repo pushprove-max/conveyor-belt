@@ -464,6 +464,35 @@ def times_add(state, line):
     return True
 
 
+# The builds times_p95 reads (the last TIMESLAST lines) and the fewest with a total it gives a p95 of.
+TIMESLAST, TIMESMIN = 50, 5
+
+
+def times_p95(state):
+    """health's snapshotBuildP95: the p95 (nearest rank, as `snapshot --times` gives it: snaptimesprint) of the total
+    seconds of the last TIMESLAST builds of snapshot.json.times in <state>, the Board's limit before a snapshot is Old
+    (parts/health-snap.js). A line that is not an object whose s.total is a number 0 or more counts for no build. None
+    with fewer than TIMESMIN totals, or no file that reads."""
+    try:
+        with open(os.path.join(state, "snapshot.json.times"), encoding="utf-8") as f:
+            lines = f.read().splitlines()[-TIMESLAST:]
+    except (OSError, ValueError):
+        return None
+    ts = []
+    for x in lines:
+        try:
+            v = json.loads(x)
+        except ValueError:
+            continue
+        t = v.get("s", {}).get("total") if isinstance(v, dict) and isinstance(v.get("s"), dict) else None
+        if isnum(t) and 0 <= t < float("inf"):
+            ts.append(t)
+    if len(ts) < TIMESMIN:
+        return None
+    ts.sort()
+    return ts[(len(ts) * 95 + 99) // 100 - 1]
+
+
 STAGE = re.compile(r"[a-z][A-Za-z]*")
 
 

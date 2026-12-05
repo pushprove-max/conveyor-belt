@@ -438,7 +438,8 @@ Then the row goes away.
 
 The same row shows **Old** when the snapshot is more than a minute old and its next read is late. The live feed reads
 a project that does not change less often while no card is in progress. Each read that finds no change dates the snapshot again. The row shows **Old** only when no read comes
-in that time and 30 seconds more.
+in that time and the time that one snapshot build takes on that machine. That time is 1.5 times the p95 of the last 50 builds that
+`conveyor.sh snapshot --times` lists, and at least 30 seconds. Until 5 builds have ended, it is 30 seconds.
 
 A refresh changes the data in place and never moves the page.
 While you scroll the page, new data waits until you stop, and then the Board shows it. A click, or a key press that does not scroll the page, shows it at once.

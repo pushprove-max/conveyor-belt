@@ -657,6 +657,21 @@ test('v2 Health: a snapshot read again every 300 s shows Old only once its next 
   assert.match(snapRow(w).nextElementSibling.textContent, /^Old.*made.*5 min.*ago/);
 });
 
+// Bug it catches (#2950): the Old limit gave a build 30 s, so on a host whose builds take minutes the row showed on
+// every look. With reads every 60 s and builds of p95 168 s (snapshotBuildP95), a snapshot 4 minutes old is not Old,
+// and one 6 minutes old is, on a tick with no new data.
+test('v2 Health: a snapshot read every 60 s on a host whose builds take p95 168 s is not Old at 4 minutes, and is at 6', () => {
+  const data = full(), r = data.panels.health.data.records[0];
+  r.snapshotAt = iso(T0 - 4 * 60000);
+  r.snapshotEvery = 60;
+  r.snapshotBuildP95 = 168;
+  const w = page('health', data);
+  assert.equal(snapRow(w), null, 'a Snapshot row 4 minutes after a read: the limit is 60 s + 1.5 x 168 s');
+  tick(w, 2 * 60000);
+  assert.ok(snapRow(w), 'no Snapshot row 6 minutes after a read: past 60 s + 1.5 x 168 s');
+  assert.match(snapRow(w).nextElementSibling.textContent, /^Old.*made.*6 min.*ago/);
+});
+
 // Bug it catches: a snapshotEvery the page does not understand (here a string, not a number of seconds) put off the
 // Old row for ever, or by its text. It keeps the one minute that a feed with no snapshotEvery has.
 test('v2 Health: a snapshotEvery that is not a number keeps the one minute before Old', () => {

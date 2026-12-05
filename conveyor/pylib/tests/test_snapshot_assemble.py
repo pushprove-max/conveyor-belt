@@ -153,6 +153,25 @@ class Assemble(unittest.TestCase):
         self.assertEqual(([[c["card"], c["usd"]] for c in r["belt"]], [[c["card"], c["usd"], c["pushed"]] for c in r["landed"]]),
                          ([[OPEN, None]], [[LANDED, None, True]]), out[:600])
 
+    def test_build_p95_from_stage_times(self):
+        """Bug caught (#2950): the Board's Old limit for the snapshot counted 30 s for a build that takes minutes, so
+        the row showed on a healthy host. The build's health part gives snapshotBuildP95, the p95 of total over the
+        last 50 builds of snapshot.json.times: here 10 older builds of 900 s go before 50 of 2.5 s to 125 s (shuffled),
+        so the p95 (the 48th of 50) is 120 s, not one of the older ones. With 4 builds it is null: the Board keeps its
+        30 s."""
+        path = os.path.join(self.st, "snapshot.json.times")
+        self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
+        new = [i * 2.5 for i in range(1, 51)]
+        new = new[1::2] + new[::2]
+        write(path, "".join(json.dumps({"ok": True, "s": {"python": 1.0, "total": t}}) + "\n" for t in [900.0] * 10 + new))
+        rc, out, err = self.run_(self.args)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["health"]["snapshotBuildP95"], 120.0)
+        write(path, "".join(json.dumps({"s": {"total": t}}) + "\n" for t in (300.0, 400.0, 500.0, 600.0)))
+        rc, out, err = self.run_(self.args)
+        self.assertEqual(rc, 0, err)
+        self.assertIsNone(json.loads(out)["health"]["snapshotBuildP95"], "4 builds give a p95")
+
     def test_control_read_before_records(self):
         """Bug caught: the control record is read live after the card records are copied, so a hold a split puts
         between the two reads (splitcheck(), lib/slices.sh: the split line first, then the hold) shows its issue

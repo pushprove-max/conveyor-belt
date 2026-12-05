@@ -167,7 +167,7 @@ P=$(snap '{"needsYou": {"waiting": [{"card": "c1-12", "issue": 12, "title": "But
   "modelSettings": {"builder": {"model": "claude-x", "effort": "medium", "modelFrom": "seed", "effortFrom": "seed", "choices": ["claude-x"], "efforts": ["low"]},
     "judge": {"model": "claude-j", "effort": "high", "modelFrom": "seed", "effortFrom": "seed", "choices": ["claude-j"], "efforts": ["high"], "default": "claude-j"}},
   "prices": {"seen": []}, "areaPrefix": "team/", "packLandAs": "pr", "packPrMerge": "idle", "packPick": {"lists": {"builder": {"claude-x": {"min": "medium", "max": "high"}}}, "efforts": {"claude": ["low", "medium", "high"]}}, "packSplit": {"files": {"n": 5, "from": "pack"}}, "packReviews": {"max": 4, "min": 2, "minorStop": false}, "reviewStops": {"go": 7, "newP2": 3, "maxReviews": 1, "repeat": 0, "other": 2}, "presets": {"file": "presets.json", "unread": null, "presets": [{"id": "solo", "name": "Solo"}], "skipped": [], "here": null}, "standing": ["asked-fix"], "pushCheck": false, "lintCommands": [{"run": "shellcheck {files}", "files": ["*.sh"]}], "snapshotAt": "2026-11-05T00:00:02Z", "snapshotEvery": 300, "snapshotFailed": {"since": "2026-11-05T00:00:02Z", "error": "jq: Argument list too long"},
-  "health": {"state": "paused", "reason": "the loop says why", "unchecked": 2, "guard": {"at": 90, "reading": 42, "readAt": "'"$(ago 60)"'", "missing": false}, "cycles": [[40, 41]],
+  "health": {"state": "paused", "reason": "the loop says why", "unchecked": 2, "snapshotBuildP95": 168, "guard": {"at": 90, "reading": 42, "readAt": "'"$(ago 60)"'", "missing": false}, "cycles": [[40, 41]],
     "engineStopped": {"pid": 1234, "since": "2026-11-05T00:00:00Z", "pids": [1234, 1235]},
     "pressure": {"state": "Busy", "cpu": 45.5, "memory": 1.5, "wakeMs": 0.2, "freeMB": null, "why": "CPU pressure 45.5% is at or above 40%"},
     "routes": {"subscription": {"state": "expired", "at": "2026-11-05T00:00:00Z"}, "proxy": {"state": "works", "at": "2026-11-05T00:00:01Z", "baseUrl": "http://127.0.0.1:4141", "route": "fallback"}},
@@ -295,6 +295,9 @@ early .panels.health.data.records[0].snapshotAt || fail "with the host 2 s ahead
 # Bug it catches: the stream's snapshotEvery (the seconds to its next read) did not reach Health, which then showed an
 # unchanged snapshot as Old a minute after each read; a snapshot with none gives null (Old after a minute).
 q '[.panels.health.data.records[] | .snapshotEvery] == [300, null]' "the stream's snapshotEvery reaches Health; a snapshot with none has null"
+# Bug it catches (#2950): the snapshot build's p95 (health.snapshotBuildP95) did not reach Health, which then gave a
+# build 30 s and showed a healthy host's snapshot as Old; a health part with none gives null (30 s, as before).
+q '[.panels.health.data.records[] | .snapshotBuildP95] == [168, null]' "health's snapshotBuildP95 reaches Health; a health part with none has null"
 # Bug it catches (#2609): the builds after the kept snapshot failed, and Health had no way to say so: the failure
 # (snapshotFailed) must reach its record, and a snapshot with none gives null.
 q '[.panels.health.data.records[] | .snapshotFailed] == [{since: "2026-11-05T00:00:02Z", error: "jq: Argument list too long"}, null]' \
