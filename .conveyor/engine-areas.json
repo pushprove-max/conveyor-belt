@@ -702,6 +702,7 @@
 {"area": "testrun", "file": "conveyor/lib/testlist.sh"}
 {"area": "testrun", "file": "conveyor/lib/suiterecord.sh"}
 {"area": "testrun", "test": "testsrecord.test.sh"}
+{"area": "testrun", "test": "testsrun.test.sh"}
 {"area": "testrun", "file": "conveyor/lib/testcache.sh"}
 {"area": "testrun", "file": "conveyor/lib/testlines.sh"}
 {"area": "testrun", "file": "conveyor/lib/code.awk"}

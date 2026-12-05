@@ -440,7 +440,14 @@ Tests:
   `<test file><TAB><ok | fail>[<TAB><clock seconds>[<TAB><CPU seconds>]]`. The commit is the head of main when you
   do not give `--sha`. The command adds one run to `suiteruns.jsonl` in the state folder. It writes nothing and
   names the line when a line has a different form, when a result is not `ok` or `fail`, or when git does not list
-  the file at the commit.
+  the file at the commit. The Tests page shows such a run as "run by hand".
+- `tests run <test file>...` runs each test file that you name, one at a time, with the pack's `test.fileCommand` on
+  a test slot, on the head of main. Then it records the results as `tests record` does: `ok` when the file passed,
+  else `fail`, with the times its runner gave. It runs no file that the pack marks `wholeOnly`, and says so. It runs
+  nothing when you name more than 400 files, a path that is not a test file of main, or a file two times. When a file
+  cannot run at all, for example when the test temp space has no room for it, it stops there and records only the
+  files before it. When you stop the command (Ctrl-C, or a TERM signal), it stops the file that runs and records only
+  the files before it. It exits 1 when a file failed, did not run or was stopped.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root

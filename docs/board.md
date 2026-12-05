@@ -2360,11 +2360,11 @@ slower than usual or that wait, and the table shows those files only, as their f
 
 The table shows every test file of the project: each file's CPU seconds, its median, its last runs, the clock time of
 its newest run (Last run took; point at it to see when that run was) and its status (Slower than usual, Waits,
-Flaky and others). A file with an issue shows a link to it, "#NN". The runs are those of card Test steps and of
-whole-suite runs (Run full test suite, Push landed, and the suite of a release), runs of chosen files by hand, and the
-times the test-speed survey saved in `.conveyor/test-times.json`. A file that only a run by hand ran shows as run, with
-its result, and the page says "run by hand" for that run. The page names only a run of the whole suite as the last
-whole-suite run, never a run by hand. A file with no time yet shows
+Flaky and others). A file with an issue shows a link to it, "#NN". The runs are those of card Test steps, of
+whole-suite runs (Run full test suite, Push landed, and the suite of a release) and of runs of chosen files by hand,
+and the times the test-speed survey saved in `.conveyor/test-times.json`. A file that only a run by hand ran shows as
+run, with its result, and the page says "run by hand" for that run. The page names only a run of the whole suite as the
+last whole-suite run, never a run by hand. A file with no time yet shows
 "Not timed yet" in place of its figures and comes after the timed files. A file with clock times only shows "Wall
 only": its test runner's report gives no CPU seconds, so its CPU columns are empty. A file that only whole-suite runs run
 (`wholeOnly` in the pack's `test.files`) shows "Whole suite only". Such a file starts other test files, and each of
@@ -2492,6 +2492,12 @@ make the test command run the file, or to fix what stops it. After the Test step
 the step ran the file and that the file passed. When it did not, the card is blocked. **Delete it** opens an issue
 that asks a card to delete the file. For each case that matters, the card names the test that proves it on a
 `COVERED-BY` line. The review of the card checks these lines, as it does for an Optimize card that deletes a file.
+
+A test file that you run yourself counts as run when you record its result. `conveyor.sh tests run <test file>...`
+runs each file that you name, one at a time, with the pack's `test.fileCommand` on a test slot, and records the
+results. It runs no file that the pack marks `wholeOnly`. `conveyor.sh tests record <results file>` records the
+results of files that you ran with another command. The page shows such a run as "run by hand", with its result. The
+two commands are in [Commands](commands.md).
 
 The Mutants caught column shows the newest mutation check of a file, as "14 / 20": the check made 20 small changes
 (mutants) to the code that the file tests, and the file failed on 14 of them. The column shows a dash until a check of
