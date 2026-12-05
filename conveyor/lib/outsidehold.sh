@@ -40,7 +40,10 @@ endline() { # <reply>
 # reply ends with no DONE-OUTSIDE line or the line holds. The review is shown only records in conveyor/state/ and issues
 # named as #<number> (outsidefacts(), lib/followups.sh), so the line must name one of them, and each path it names
 # must be under conveyor/state/ (#2961: lines that named a picture in /tmp, a card's .trailers file or no evidence at
-# all each went to a review that blocked the card). Precheck prints these (commands/precheck.sh).
+# all each went to a review that blocked the card). A path is a word with a `/`, or a file name with no folder (a
+# name, a dot and an extension of two or more characters that starts with a letter, an optional `:<line>`; #2971: a
+# bare `c1.trailers` passed). Precheck prints these (commands/precheck.sh), and nochange() blocks such a line before
+# its review (lib/followups.sh).
 outsidebad() { # <reply>
   local said w ok=''
   said=$(endline "$1")
@@ -49,6 +52,6 @@ outsidebad() { # <reply>
   while IFS= read -r w; do
     if [[ $w == conveyor/state/?* && $w != *..* ]]; then ok=1
     else printf 'The DONE-OUTSIDE line names %s, which is not in conveyor/state/: its review reads only records in conveyor/state/ and issues named as #<number>. Make the change in the repository, or name the record or the issue.\n' "$w"; fi
-  done < <(tr -s '[:space:]' '\n' <<<"${said#DONE-OUTSIDE:}" | sed -E "s/^[\`\"'(<[]+//; s/[\`\"'),;:.>]+\$//" | grep -F /)
+  done < <(tr -s '[:space:]' '\n' <<<"${said#DONE-OUTSIDE:}" | sed -E "s/^[\`\"'(<[]+//; s/[\`\"'),;:.>]+\$//" | grep -E '/|[^.]\.[[:alpha:]][[:alnum:]]+(:[0-9]+)?$')
   [ -n "$ok" ] || echo 'The DONE-OUTSIDE line names no record in conveyor/state/ and no issue as #<number>: its review has no evidence to read. Make the change in the repository, or name the record or the issue.'
 }

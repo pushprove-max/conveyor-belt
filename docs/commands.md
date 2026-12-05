@@ -415,7 +415,7 @@ Tests:
   session: the pack's `test.checkCommand`, the commit trailers that the pack's `commit.trailers` requires of the
   files the change adds, and, with an issue number and a file that holds the reply so far, the form of the reply's
   `## Done when` section. When that reply ends with a `DONE-OUTSIDE` line, it lists each path the line names that is not
-  under `conveyor/state/`, and says so when the line names no state file and no issue as `#<number>`: the review of the
+  under `conveyor/state/` (a file name with no folder too), and says so when the line names no state file and no issue as `#<number>`: the review of the
   line can read only those. It also lists the lines of the pages that the change does not change (the `.md` files under
   `docs/` and each `README.md`) that name a function, command, pack setting or rule key that the change removes or renames, as
   `<page>:<line>: names <name>, which this change removed`. When another pack setting has the same key as the removed
@@ -503,7 +503,7 @@ Tests:
   it runs. A run that fails takes no pictures, and the card goes on. These exit codes tell why:
   - 3: another card held the browser for 300 seconds (`shots: another card holds the browser; no pictures taken`).
   - 4: the browser ran past 120 seconds, and the command stopped it and all its processes.
-  - 5: the card already ran `shots` 3 times.
+  - 5: the card already ran `shots` 3 times in this round. Each fix round starts a new count.
   - 6: the host has no Playwright Chromium (`shots: no browser on this host`). `conveyor.sh doctor` shows this as a
     note. To add the browser, run `npx playwright install chromium`.
 

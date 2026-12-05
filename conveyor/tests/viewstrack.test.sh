@@ -322,7 +322,7 @@ t_trackgrown() {
     || fail "a grown line of a split kept whole (On, none filed, or filed and withdrawn) is not named so with its why, or another split's line changed (On filed, Shadow): $out"
 }
 
-# A judge line (reviewlines(), lib/card.sh) is written right before its review line, in the same second. Bugs caught (#1741): the
+# A judge line (reviewlines(), lib/card.sh) is written right before its review line; each line reads the clock when it is written, so they may fall in different seconds. Bugs caught (#1741): the
 # review took only the seconds between the two lines, so its time read 0 (the Board's time in review, metrics' reviewSec) and the
 # judge line took the review's; and a judge that failed was drawn as done, with no reason. Then its record had no
 # seconds, so its bar read 0 s: it shows its line's own sec (25), and the review's step keeps the 30 that hold them.

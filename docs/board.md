@@ -315,7 +315,7 @@ the note under **Pause all projects** say what the button does, at each width.
     amber) and, when there are any, **1** follow-up issues queued. The row of open issues counts the follow-up issues in its queued figure too, but no card with no
     GitHub issue. A card that is on the belt and still in the queue counts once, on the belt. The filter does not
     change these figures. With no follow-up card, the Board shows none of these chips, groups or the follow-up row.
-  - Card buttons: in **On the belt**, a card has a row of buttons under its steps. A button shows only while its
+  - Card buttons: in **On the belt**, a card's buttons follow its steps on the same line, at the left. A button shows only while its
     command can act on the card now. Each button acts on the second press. The first press
     changes its text to say what the second press does.
     - **Skip tests, land** shows while the test run of the card's Test step runs. It does not show while the card
@@ -332,7 +332,7 @@ the note under **Pause all projects** say what the button does, at each width.
       step (unless it waits for room under the cap), or one that has begun filing its follow-ups or slices.
 
     The build machine's answer shows under the buttons. When the build machine refuses, the answer says why, and you
-    can press the button again. On a phone, the buttons wrap onto more lines.
+    can press the button again. When the line has no room, the buttons go under the steps, at the left.
 - **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
   Click a card to open its details. Under **Reviews**, each review is one row: its state chip, for example **Review
   2: changes asked**, and one mark for each severity count, for example **1 P1** and **2 P2**. The row has no judge
@@ -681,7 +681,9 @@ A follow-up on the belt is not counted. The view opens at **List**. The count an
 - **List** shows a row for each card. The row has the card's head (its reference, marks, title and lane), one line
   under it and its steps. The line shows when the card started and its overall time, a chip for its step, the time
   in this step while a step runs (for example "3 min in this step"), the project, the model and effort, and the cost.
-  A card with no step in work shows no time in the step. Under its steps are its buttons and **Inspect**. All text on
+  A card with no step in work shows no time in the step. Its small buttons follow its steps on the same line, at the
+  left: **Inspect**, **Stop, keep work** and **Start over**. When the line has no room, they go under the steps, at
+  the left. **Stop, keep work** and **Start over** act on the second press. All text on
   the row is the size of the title or smaller. The row does not show the reviews, **now:**, the time since the last
   output, "Review 3 passed", "Back to Build" or the card's notes: open **Inspect** to see them. With no card, the list
   says "The belt is empty".

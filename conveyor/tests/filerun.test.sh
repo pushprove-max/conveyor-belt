@@ -23,8 +23,8 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 frsetup() { # <path>=<text>...
   local r x p stubs=()
   mkdir -p "$T/$CASE/p" "$T/$CASE/bin" && FRP=$(cd "$T/$CASE/p" && pwd -P) || fail "the fixture could not be made"
-  # Quoted once with printf -v and made executable by one chmod: a subshell and a chmod for each of the 17 stubs of
-  # each case cost most of this file's CPU.
+  # Quoted once with printf -v and made executable by one chmod: two subshells and a chmod for each stub (the 17 PATH
+  # stubs of each case, and a project's wrapper in two cases) cost most of this file's CPU.
   printf -v FRQP %q "$FRP"; printf -v FRQGOT %q "$T/$CASE/got"
   for r in npx bun node pytest go cargo rspec bundle gradle mvn dotnet swift phpunit mix ctest dart flutter; do frstub "$T/$CASE/bin/$r"; done
   for x; do

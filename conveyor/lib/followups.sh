@@ -697,14 +697,14 @@ nochange() { # <card> <issue> <worktree> <brief>
   r=$(lastreply "$wt.out" whole)
   said=$(endline "$r")
   case $said in "ALREADY-DONE: "*[![:space:]]*) k=fixed ;; "DONE-OUTSIDE: "*[![:space:]]*) k=outside ;; *) k='' ;; esac
-  [ -n "$k" ] && [ -z "$(git -C "$wt" status --porcelain 2>&1)" ] \
-    || { ncblock "$c" "$n" "$wt" "$NOCHANGE" "$why"; return; }
+  [ -n "$k" ] && [ -z "$(git -C "$wt" status --porcelain 2>&1)" ] || { ncblock "$c" "$n" "$wt" "$NOCHANGE" "$why"; return; }
   said=${said:0:1000}
   if [ $k = fixed ]; then
     ins=$CONFIRM claim="said that main already fixes the issue"
     err=$(git -C "$wt" checkout -q --detach "refs/heads/$BRANCH" 2>&1) \
       || { ncblock "$c" "$n" "$wt" "the session said that main already fixes the issue, but the engine could not move the worktree to main for the review:${err:0:400}." "$kept $said"; return; }
-  else ins=$OUTSIDE claim="said that it did the issue's work outside the repository" ev=$(outsidefacts "$said" "$n" "$(p_stat "$wt.before" | cut -d' ' -f2)"); fi
+  else ins=$OUTSIDE claim="said that it did the issue's work outside the repository" err=$(outsidebad "$r" | tr '\n' ' ') # #2971: evidence its review cannot read (a card's .trailers file) blocks with no review
+    [ -z "$err" ] || { ncblock "$c" "$n" "$wt" "${who:-the session} made no change and $claim, but its line names no evidence that the review can read, so it was not reviewed: ${err% }" "$kept $said"; return; }; ev=$(outsidefacts "$said" "$n" "$(p_stat "$wt.before" | cut -d' ' -f2)"); fi
   began "$c" "$n" review
   kept=" Its session's output and the last error output (of its review, when the review started) are kept in kept/$c/."
   t=$(reviewed "$wt" "$4$ev"$'\n\n# The session changed nothing and ended its reply with this line\n'"$said" "$ins") \

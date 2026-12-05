@@ -255,7 +255,7 @@ ends, as the copy does.
 A card can take pictures of its mockup and of the page it changes with `conveyor.sh shots <mockup> <page>`
 ([Commands](commands.md)). The pictures go to `<worktree>.shots/`, beside the worktree, so the change never holds
 them, and they go when the card ends. This is the only browser a card may start: no test starts a browser. The
-machine runs one such browser at a time, and each card runs `shots` at most 3 times. When `shots` takes no pictures,
+machine runs one such browser at a time, and each card runs `shots` at most 3 times in each round: the build, then each fix round. When `shots` takes no pictures,
 the card goes on without them.
 
 When a card has a mockup, its build and fix briefs have this line after the mockup line: `If your change touches an
@@ -436,8 +436,9 @@ its reply ends with one of two lines:
 - `ALREADY-DONE: <where it is fixed>`: main already does what the issue asks. A reviewer checks this against main.
 - `DONE-OUTSIDE: <what it did and where the evidence is>`: the issue asks for no change to a tracked file, and the
   session did the work outside the repository, for example records in the state folder or issues it filed. The
-  session's precheck refuses a line that names a path outside `conveyor/state/`, or no state file and no issue. A
-  reviewer checks each `Done when` item against the evidence that the line names. The reviewer sees each state file that
+  session's precheck refuses a line that names a path outside `conveyor/state/` (a file name with no folder, such as
+  `c1.trailers`, too), or no state file and no issue. When the session ends with such a line anyway, the card is
+  blocked with no review, and the reason names each path. Else a reviewer checks each `Done when` item against the evidence that the line names. The reviewer sees each state file that
   the line names cut at 4000 bytes, and at most 40000 characters in all. The files that the line names come first,
   then its folders; in a folder, the files that the session changed come first, the smallest first. A file that the
   limit leaves out is counted in the evidence, not shown. For each issue that the line names, the reviewer also sees

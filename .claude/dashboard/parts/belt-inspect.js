@@ -243,7 +243,12 @@
     if (json === S.json) return;
     S.json = json;
     el.querySelector('#card-inspect-title').textContent = `Card Inspector: ${refOf(c)} (${c.repo})`;
-    el.querySelector('.insp-card').replaceChildren(...summary(ctx, c));
+    // The summary's focused control (its `now:` on a live update) is found again after the draw, as in the tab's panel;
+    // one the draw removed (no command reported) gives the focus to the selected tab, below.
+    const card = el.querySelector('.insp-card'), keepTop = window.DASH_APP.use('belt-reviews', {}).place(card);
+    const hadTop = card.contains(document.activeElement);
+    card.replaceChildren(...summary(ctx, c));
+    keepTop();
     // The tabs stay the same buttons (a focused one keeps the focus); only their labels and which is selected change.
     const tabs = el.querySelector('.insp-tabs'), want = R().tabs(c);
     if (tabs.children.length !== want.length) tabs.replaceChildren(...want.map(([k]) => {
@@ -262,6 +267,8 @@
       b.tabIndex = k === S.tab ? 0 : -1;
       b.setAttribute('aria-selected', String(k === S.tab));
     });
+    // The Inspector's first focus when it opens (open: OV.dialog), so the keyboard stays in the Inspector.
+    if (hadTop && !card.contains(document.activeElement)) { const sel = tabs.querySelector('[aria-selected="true"]'); if (sel) sel.focus({ preventScroll: true }); }
     const panel = el.querySelector('.insp-body');
     // Reviews keeps each review's block (its folds, Reviewed lines among them, stay open): drawReviews.
     if (S.tab === 'reviews') drawReviews(ctx, c, panel);

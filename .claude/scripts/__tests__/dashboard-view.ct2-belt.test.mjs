@@ -690,8 +690,8 @@ test('a card in Tests shows Skip tests, land; Skip tests, fix comes only after a
   const land = row(w, 'widgetshop:c4-5').querySelector('[data-act="skip-tests-land"]');
   next(w, actsData(['land', 'fix', 'shut']));
   assert.deepEqual(actsOf(w, 'widgetshop:c4-5'), ['Skip tests, land', 'Skip tests, fix', 'Stop, keep work', 'Start over'], 'after a failure (the track counts none: a first try\'s)');
-  assert.equal(row(w, 'widgetshop:c4-5').querySelector('.card-acts button:last-of-type').dataset.act, 'inspect', 'Inspect after the card\'s buttons');
-  assert.ok(row(w, 'widgetshop:c4-5').querySelector('.card-acts').previousElementSibling.classList.contains('track6'), 'the buttons are right under the step track');
+  assert.equal(row(w, 'widgetshop:c4-5').querySelector('.card-acts button:first-of-type').dataset.act, 'inspect', 'Inspect before the card\'s buttons');
+  assert.ok(row(w, 'widgetshop:c4-5').querySelector('.card-acts').previousElementSibling.classList.contains('track6'), 'the buttons follow the step track');
   assert.notEqual(row(w, 'widgetshop:c4-5').querySelector('[data-act="skip-tests-land"]'), land, 'drawn again when which buttons apply changed');
   const kept = row(w, 'widgetshop:c4-5').querySelector('[data-act="stop-card"]');
   const d = actsData(['land', 'fix', 'shut']);
@@ -701,18 +701,29 @@ test('a card in Tests shows Skip tests, land; Skip tests, fix comes only after a
 });
 
 // Bug it catches: a card's buttons in one row that runs off a phone's screen (the row without the class of the
-// wrapping rule, or that rule without wrap), or a button under the 44px tap target there (the rule gone, or a button
-// that its selector does not match). A stylesheet case: jsdom lays nothing out, so it reads ct-shell.css at a phone's width
-// and a desk's (cssAt).
-test('the row of a card\'s buttons wraps, and on a phone each button is 44px high', () => {
+// wrapping rule, or that rule without wrap), the track's line that does not wrap them under the track or packs them to
+// the row's right end, a row button taller than 30px on a phone or a desk (the 30px rule gone, inside a width, or a
+// button its selector does not match), or the Inspector's buttons losing their 44px tap target on a phone. A stylesheet
+// case: jsdom lays nothing out, so it reads ct-shell.css at a phone's width and a desk's (cssAt).
+test('a card\'s buttons wrap on the track\'s line at the left, 30px high on the row at every width, 44px in the Inspector on a phone', () => {
   const w = actsPage(['land', 'fix', 'shut']);
   assert.ok(row(w, 'widgetshop:c4-5').querySelector('.card-acts').classList.contains('answer'), 'the row has the class of the wrapping rule');
   const buttons = Array.from(row(w, 'widgetshop:c4-5').querySelectorAll('.card-acts button'));
   assert.equal(buttons.length, 5, 'the 4 buttons and Inspect');
-  for (const b of buttons) assert.ok(b.matches('.card-acts .btn'), `${b.textContent}: matched by the 44px rule's selector`);
+  for (const b of buttons) assert.ok(b.matches('.track-line .card-acts .btn'), `${b.textContent}: matched by the 30px rule's selector`);
   assert.equal(cssRule('.answer')['flex-wrap'], 'wrap', 'the row (.answer card-acts) wraps');
-  assert.match(cssAt(390), /\.card-acts \.btn \{ min-height: 44px; \}/, 'a phone: each button 44px high');
-  assert.doesNotMatch(cssAt(1440), /\.card-acts \.btn/, 'a desk keeps the site\'s button height');
+  const line = cssRule('.track-line');
+  assert.equal(line.display, 'flex', 'the track and the buttons share one line (not stacked)');
+  assert.equal(line['flex-wrap'], 'wrap', 'the buttons wrap under the track');
+  assert.equal(line['justify-content'], 'flex-start', 'at the left, never at the row\'s right end');
+  // The 30px rule (3 classes) outweighs the phone's 44px rule (2 classes) on the row.
+  for (const width of [390, 1440]) assert.match(cssAt(width), /\.track-line \.card-acts \.btn \{ min-height: 30px; padding-block: 0; \}/, `${width}px: each row button 30px high`);
+  assert.match(cssAt(390), /\.card-acts \.btn \{ min-height: 44px; \}/, 'a phone: each Inspector button 44px high');
+  assert.doesNotMatch(cssAt(1440).replaceAll('.track-line .card-acts .btn', ''), /\.card-acts \.btn/,'a desk keeps the site\'s button height in the Inspector');
+  row(w, 'widgetshop:c4-5').querySelector('[data-act="inspect"]').click();
+  tabTo(w, 'seats');
+  const own = insp(w).querySelector('.card-acts .btn');
+  assert.ok(own && !own.matches('.track-line .card-acts .btn'), 'the Inspector\'s buttons are not the row\'s 30px ones');
 });
 
 // Bug it catches: a card's button that acts on one press (a stray tap stops a card or drops its work), sends another
@@ -721,12 +732,21 @@ test('each of a card\'s buttons sends its action with the card id only on its se
   const w = actsPage(['land', 'fix', 'shut']);
   const own = (key) => Array.from(row(w, key).querySelectorAll('.card-acts button:not([data-act="inspect"])'));
   w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: card c4-5 is not in its Test step') };
-  for (const action of ['skip-tests-land', 'skip-tests-fix', 'stop-card', 'start-over']) {
+  // Bug it catches: a button that asks another action's question (Start over says the work is kept, or Stop, keep work
+  // says it is dropped), so the user confirms what the button will not do.
+  const asks = {
+    'skip-tests-land': 'Click again: stop the tests of this card and land it',
+    'skip-tests-fix': 'Click again: stop the tests of this card and fix what failed',
+    'stop-card': 'Click again: stop this card and keep its work',
+    'start-over': 'Click again: stop this card, drop its work and build it again',
+  };
+  for (const [action, ask] of Object.entries(asks)) {
     const b = row(w, 'widgetshop:c4-5').querySelector(`[data-act="${action}"]`), sent = w.posts.length;
     b.click();
     await settled();
     assert.equal(w.posts.length, sent, `${action}: the first press sends nothing`);
-    assert.ok(b.hasAttribute('data-armed') && b.textContent.startsWith('Click again'), `${action}: the first press arms it, and asks: ${b.textContent}`);
+    assert.ok(b.hasAttribute('data-armed'), `${action}: the first press arms it`);
+    assert.equal(b.textContent, ask, `${action}: the armed button asks its own action's question`);
     b.click();
     await settled();
     assert.deepEqual(w.posts.slice(sent), [{ url: 'control', body: { action, args: ['c4-5'], repo: 'widgetshop' } }], `${action}: the second press sends it`);

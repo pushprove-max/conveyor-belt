@@ -23,7 +23,7 @@ t_devboxnostdin() {
   loop control suite-machine devbox --box hand-made > /dev/null 2>&1 || fail "control suite-machine devbox --box hand-made did not set the rule"
   out=$(loop suite-machine check --json 2>&1) && jq -e '.ok and .cpus == 3 and .slots == 2 and (.needs | map(select(.need == "test slots" and .ok)) | length == 1)' <<<"$out" > /dev/null \
     || fail "check of a named box whose devbox exec passes no input did not report 3 CPUs and 2 test slots: $out"
-  # A member's check on the Board (--no-create) reads the named box too: it creates nothing.
+  # A member's check on the Board (--no-create) reads the named box too: it creates no box.
   out=$(loop suite-machine check --json --no-create 2>&1) && jq -e '.ok and .cpus == 3 and .slots == 2' <<<"$out" > /dev/null \
     || fail "check --no-create of a named box did not report 3 CPUs and 2 test slots: $out"
   mkdir -p "$STUB/box/nomkdir" || fail "the fixture could not be made"

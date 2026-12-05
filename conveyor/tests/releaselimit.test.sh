@@ -271,7 +271,7 @@ t_rellimitoutclosed() {
 
 # Bug: the owner's fix #20 of red release-prep 1.1.0 closed before any card took it, so no card record named it, and
 # the limit went off: the pick took #5 while the closed fix still kept the run from starting again. The record's
-# fixesOwn lists #20 (read from the REST API: gh issue list has no authorAssociation, and the stub refuses it as gh
+# fixesOwn lists #20 (read through GraphQL, relissue(): gh issue list has no authorAssociation, and the stub refuses it as gh
 # does), not the outsider's closed #22, and the pick takes nothing.
 t_rellimitownclosed() {
   setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 20 CLOSED) <(rlfix 22 CLOSED | jq -c '.authorAssociation = "NONE"'))"
