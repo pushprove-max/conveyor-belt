@@ -2144,6 +2144,12 @@ const countBand = (parts: Seg[], w: number): Line[] => {
   return [fitWidth(join(parts.slice(0, 2), ' · '), w), fitWidth(join(parts.slice(2), ' · '), w)]
 }
 
+// The head's per-hour figures (the metrics mockup): for each project with the snapshot's metrics.rates, the 24 hours'
+// cards and dollars per running hour, the figures of its METRICS lines (rate2, winUsd: `–` for an idle window), as
+// `1.38 / h Cards / running h` and `$6.12 / h Cost / running h`. With more than one project, its name leads. None for a
+// snapshot with no rates.
+const rateParts = (snap: Snap): string[][] => (snap.rates ?? []).map(r => [
+  ...(snap.loops.length > 1 ? [r.repo] : []), `${rate2(r.h24.cardsPerHour)} / h Cards / running h`, `${winUsd(r.h24)(r.h24.usdPerHour)} / h Cost / running h`])
 const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean): { top: Line[]; rest: Line[]; belt: Line[] } => {
   const counts = pickCounts(snap)
   const ready = snap.queue === null ? '?' : `${counts.ready}${snap.queueMore ? '+' : ''}`
@@ -2163,10 +2169,17 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
   const dayGap = full ? [] : snap.todayUsd !== null && (snap.todayLeftOut ?? 0) > 0
     ? [gapRow(snap.todayUsd, snap.todayLeftOut ?? 0, (snap.todayEstimate ?? 0) > 0, 1, w)]
     : spend === null ? [fitWidth([{ t: ' ' }, { t: dayDollars(snap) ?? 'partial', c: C.cost, b: true }], w)] : []
+  // One project's per-hour figures go beside Day spend, before it, where the head row has room for them with the label,
+  // the host and the full spend; else each project's figures start a line of their own under the head (wrapParts: they
+  // wrap between figures, and a figure wider than the pane breaks at its spaces).
+  const rates = rateParts(snap)
+  const withRates: Line | null = full && spend && rates.length === 1 ? [{ t: (rates[0] as string[]).join(' · '), d: true }, { t: ' · ', d: true }, ...spend] : null
+  const beside = withRates && cols(plain(head)) + cols(plain(withRates)) + 2 <= w ? withRates : null
   const lanes = lanesModel(s)
   const top = [
-    spread(head, spend, w),
+    spread(head, beside ?? spend, w),
     ...dayGap,
+    ...(beside ? [] : rates.flatMap(p => wrapParts(p, w, ' '))),
     rule(w),
     ...countBand([{ t: `${snap.belt.length} ON BELT`, b: true }, { t: `${ready} READY`, b: true }, { t: `${counts.waiting} WAITING`, b: true },
       { t: `${snap.needs.length} NEEDS YOU`, b: true, ...(snap.needs.length ? { c: C.you } : {}) }], w),

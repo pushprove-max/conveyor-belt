@@ -271,6 +271,12 @@ A word wider than the pane breaks between whole characters.
   dollars and the gap go on a line under the head. When `$4.10+` does not fit next to the host, the dollars show only
   on the line under the head. With no gap, the dollars move there in the same way when they do not fit next to the
   host (`$4.50`).
+  The head also shows the cards and the dollars per running hour of the last 24 hours, the same figures as the METRICS
+  lines: `1.38 / h Cards / running h · $6.12 / h Cost / running h`, or `–` for 24 hours with no running hour. With one
+  project, they show before `DAY SPEND` when the head has room for them. If not, they show under the head and wrap
+  between the figures. A figure wider than the pane breaks between its words. With more than one project, the figures
+  of each project start on a new line under the head, with the project name first. A project whose snapshot has no
+  rates shows no figures.
 - **The count band**, between two rules: `4 ON BELT · 0 READY · 5 WAITING · 0 NEEDS YOU`. `READY` counts the issues
   that the loop can pick now. `WAITING` counts the issues that wait on another card.
   When the line is wider than the pane, the dots lose their spaces. When it is still too wide, the band wraps to two

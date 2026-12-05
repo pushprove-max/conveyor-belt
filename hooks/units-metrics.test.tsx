@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from 'claude-code/testing'
-import { boardOf, paneModel, parseFetch, parseLimit, tableText } from './sources'
+import { boardOf, paneModel, paneParts, parseFetch, parseLimit, tableText } from './sources'
 import type { State } from './sources'
 import { plain } from './elements'
 import { RATES } from './fixtures/metrics-rates.mjs'
@@ -127,6 +127,45 @@ test('no METRICS lines for a snapshot with no metrics.rates, and none in the pan
   }
   const pane = paneModel(state([['bookstore', snapshot({ metrics: METRICS })]]), 100, 0).map(plain)
   expect(pane.filter(x => x.includes('METRICS') || x.includes('cards/h'))).toEqual([])
+})
+
+// Bug (#2880): the pane's head showed Day spend only, with no per-hour figures as the metrics mockup draws them. The
+// head takes the 24 hours' cards and dollars per running hour from metrics.rates, the figures of the METRICS lines
+// (1.43 cards/h, $5.71 cost/h in BLOCK24).
+const paneTop = (s: State, w: number) => paneParts(s, w, 0).top.map(plain)
+const RATE_TEXT = '1.43 / h Cards / running h · $5.71 / h Cost / running h'
+test('the pane head shows Cards and Cost per running hour beside Day spend where the head row has room', () => {
+  const top = paneTop(state([['bookstore', snapshot({ metrics: METRICS })]]), 100)
+  expect(top[0]).toBe(` /units  buildbox${`${RATE_TEXT} · DAY SPEND $84.10`.padStart(100 - 17)}`)
+  expect(top.filter(x => x.includes('/ h'))).toHaveLength(1)
+})
+// Bug: where the head row has no room, the figures must still show, on a line under the head, not cut off the row.
+test('the pane head puts the per-hour figures on a line under the head where they do not fit beside Day spend', () => {
+  const top = paneTop(state([['bookstore', snapshot({ metrics: METRICS })]]), 60)
+  expect(top.slice(0, 2)).toEqual([` /units  buildbox${'DAY SPEND $84.10'.padStart(60 - 17)}`, ` ${RATE_TEXT}`])
+})
+// Bug: in a 24-column dock a figure wider than the pane must break at its spaces, never be cut.
+test('the pane head breaks the per-hour figures at their spaces in a 24-column pane, with no text cut', () => {
+  const top = paneTop(state([['bookstore', snapshot({ metrics: METRICS })]]), 24)
+  const at = top.findIndex(x => x.startsWith(' 1.43')), end = top.findIndex(x => x.startsWith('─'))
+  expect(top.every(x => x.length <= 24)).toBe(true)
+  expect(top.slice(at, end).join(' ').split(/[ ·]+/).filter(Boolean)).toEqual(RATE_TEXT.split(/[ ·]+/))
+})
+// Bug: an idle 24 hours (metrics.jq gives null cards and dollars per hour) must show `–`, not `null` or `$NaN`.
+test('the pane head shows – per hour for a 24-hour window with no running hours', () => {
+  const idle = { ...H24, runningHours: 0, cardsPerHour: null, usdPerHour: null, perLandedUsd: null, buckets: [] }
+  const top = paneTop(state([['bookstore', snapshot({ metrics: { ...METRICS, rates: { h24: idle, d7: D7 } } })]]), 100)
+  expect(top[0]?.endsWith('– / h Cards / running h · – / h Cost / running h · DAY SPEND $84.10')).toBe(true)
+})
+// Bug: with two projects, the figures must say which project they belong to: one line each, led by its name, and
+// none for the project with no rates.
+test('with two projects with rates, the pane head has a line of figures for each, led by its name', () => {
+  const top = paneTop(state([['bakery', snapshot()], ['bookstore', snapshot({ metrics: METRICS })], ['gadgetlab', snapshot({ metrics: { ...METRICS, rates: { h24: D7, d7: D7 } } })]]), 100)
+  expect(top.filter(x => x.includes('/ h'))).toEqual([` bookstore · ${RATE_TEXT}`, ' gadgetlab · 1.33 / h Cards / running h · ~$4.67+ / h Cost / running h'])
+})
+// Bug: a snapshot from an engine with no metrics.rates must show no per-hour figure in the head.
+test('the pane head shows no per-hour figure for a snapshot with no metrics.rates', () => {
+  expect(paneTop(state([['bookstore', snapshot()]]), 100).filter(x => x.includes('/ h'))).toEqual([])
 })
 
 // The Board's parts in /units (#2045), for the fixture the Board's test draws (hooks/fixtures/metrics-rates.mjs): the
