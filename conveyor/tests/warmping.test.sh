@@ -57,7 +57,7 @@ t_warmpingresume() {
     jq -n "{hooks: {Stop: [{hooks: [{type: \"command\", command: \"lint-again\"}]}]}, permissions: {allow: [\"Bash\", \"Edit\"], defaultMode: \"bypassPermissions\", additionalDirectories: [\"/\"], deny: [\"Read(**/package-lock.json)\", \"Read(**/.env)\"], ask: [\"WebFetch\", \"WebSearch\"]}}" > "$w.settings" || exit 8
     FIXWARMPING=240; cl ".end -= 250"; jq .end "$w.claudelast" > "$T/$CASE/end0"; ev_pipe pinged || exit 8
     echo warm > "$w/a.txt" && git -C "$w" add -A || exit 8
-    ( c=c7 n=7 wt=$w br="" sprompt="" sf="" sk="" pk="" pt="" ps="" mode="" kept="" grown=1 fin="" refix="" fixtree="" vmode="" rounds=0 rv=$REVIEW prv="" pass=1 go=end
+    ( c=c7 n=7 wt=$w br="" sprompt="" sf="" sk="" pk="" pt="" ps="" mode="" kept="" grown=1 fin="" pretold="" refix="" fixtree="" vmode="" rounds=0 rv=$REVIEW prv="" pass=1 go=end
       issue=$(jq -c ".[0]" "$STUB/issues.json")
       redbrief() { :; }; trialflag() { :; }; lintgate() { return 0; }; began() { :; }
       reviewed() { ev_wait pinged || return 9; echo "{\"model\":\"m\",\"usage\":{\"input\":7,\"output\":1},\"sec\":9}"; }

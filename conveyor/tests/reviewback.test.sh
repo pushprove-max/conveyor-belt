@@ -345,7 +345,7 @@ t_repeatkeptreview() {
 # session and the steps before it are stubbed; cardreview() is called as card() calls it, after fix round 1.
 t_toldround() {
   keptsetup 16; echo "$NOGO" > "$FXWT.review"
-  fx_in 'c=c7 n=16 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" refix="" fixtree="" vmode="" pass=2 rounds=0 rv=$REVIEW prv=""
+  fx_in 'c=c7 n=16 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" refix="" fixtree="" vmode="" pass=2 rounds=0 rv=$REVIEW prv=""
     issue=$(jq -c ".[0]" "$STUB/issues.json"); told 1 "echo fix2 >> a.txt" || exit 3
     redbrief() { :; }; trialflag() { :; }; lintgate() { return 0; }; began() { :; }; reusable() { return 1; }; minor() { :; }
     reviewed() { printf "%s\n" "[P2] a.txt:2 other word" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"; echo "{}"; }; judged() { printf "%s\n" "$5"; }

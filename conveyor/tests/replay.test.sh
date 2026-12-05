@@ -375,7 +375,7 @@ c1-30	9	F3	P3	outside	accept	[P3] b.txt:2 F-typo	a typo" ] || fail "the table of
 t_replaytreeline() {
   local l
   setup "[$(issue 17 2026-01-01)]"; fx_wt 'echo two >> a.txt' b.txt base
-  fx_in 'c=c7 n=17 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" vmode="" pass=1 rounds=0 rv=$REVIEW prv="" refix="" fixtree=""
+  fx_in 'c=c7 n=17 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" vmode="" pass=1 rounds=0 rv=$REVIEW prv="" refix="" fixtree=""
     issue=$(jq -c ".[0]" "$STUB/issues.json")
     redbrief() { :; }; trialflag() { :; }; lintgate() { return 0; }; began() { :; }; reusable() { return 1; }; minor() { :; }; judgeon() { echo "[]"; }
     reviewed() { printf "%s\n" "[P1] a.txt:2 two is wrong" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"; echo "{}"; }

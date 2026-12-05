@@ -499,7 +499,7 @@ t_declinefailrun() {
 t_judgedfixtree() {
   setup "[$(issue 17 2026-01-01)]"; fx_wt 'printf "%s\n" f1 f2 f3 > f.txt' b.txt base
   printf '%s\n' '[P1] f.txt:2 f2 is wrong' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
-  fx_in 'c=c7 n=17 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" vmode="" pass=2 rounds=0 rv=$REVIEW prv=""
+  fx_in 'c=c7 n=17 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" vmode="" pass=2 rounds=0 rv=$REVIEW prv=""
     issue=$(jq -c ".[0]" "$STUB/issues.json"); fixtree=$(git -C "$wt" write-tree) && told 1 "printf \"%s\n\" f1 f3 > f.txt" && refix=1 || exit 3
     redbrief() { :; }; trialflag() { :; }; lintgate() { return 0; }; began() { :; }; reusable() { return 1; }; minor() { :; }; judgeon() { echo "[]"; }
     reviewed() { printf "%s\n" "[P1] f.txt:2 the fix deleted f2" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"; printf "%s\n" "$2" > "$T/$CASE/brief"; echo "{}"; }
@@ -521,7 +521,7 @@ t_judgedfixtree() {
 # ftree the tree of the first review whose judge ruled a finding.
 judgedthree() { # <review 1> <review 2> <review 3> <judge 1> <judge 2> <fix 1> <fix 2>
   setup "[$(issue 17 2026-01-01)]"; fx_wt 'printf "%s\n" f1 f2 f3 > f.txt' b.txt base
-  RV1=$1 RV2=$2 RV3=$3 JA1=$4 JA2=$5 FX1=$6 FX2=$7 fx_in 'c=c7 n=17 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" vmode="" pass=1 rounds=0 rv=$REVIEW prv="" refix="" fixtree=""
+  RV1=$1 RV2=$2 RV3=$3 JA1=$4 JA2=$5 FX1=$6 FX2=$7 fx_in 'c=c7 n=17 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" vmode="" pass=1 rounds=0 rv=$REVIEW prv="" refix="" fixtree=""
     issue=$(jq -c ".[0]" "$STUB/issues.json")
     redbrief() { :; }; trialflag() { :; }; lintgate() { return 0; }; began() { :; }; reusable() { return 1; }; minor() { :; }; judgeon() { echo "[]"; }
     reviewed() { local k=RV$pass; printf "%s\n" "${!k}" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"; echo "{}"; }
