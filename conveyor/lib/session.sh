@@ -347,7 +347,7 @@ stopped() { # <card> <issue>
     # A Claude review is read as a session is, from its events.
     # A try stopped before its first event (its output emptied) still has the misses of the tries before it (.out.tried).
     build:* | fix:* | rebase:* | review:claude-*) o=$wt.out; [ "$of" != review ] || o=$wt.events
-      if [ -s "$o" ]; then f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" --argjson clb "$(clbaseof "$o")" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1 | jq -c 'del(.ok, .subtype) | del(.effort)' 2>/dev/null)
+      if [ -s "$o" ]; then f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" --argjson clb "$(clbaseof "$o")" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1 | jq -c 'del(.ok, .cause) | del(.effort)' 2>/dev/null)
       elif [ "$of" != review ] && [ -s "$wt.out.tried" ]; then f=$(jq -cn --argjson s "${s:-0}" --arg m "$m" '{tokens: {}, usage: {}, model: $m, sec: $s}')
       else return 0; fi
       [ "$of" = review ] || { x=$(cardacctdir "$1") || x=''; [ ! -s "$o" ] || { f=$(transcribed "$f" "$o" "$wt" "$x"); f=$(cachemisses "$f" "$o" "$wt" "$x" claude); }; [ ! -s "$wt.out.tried" ] || ! x=$(jq -ce --slurpfile p "$wt.out.tried" "$TRYFOLD"' addmisses($p[0])' <<<"$f" 2>/dev/null) || f=$x; } ;;
@@ -588,10 +588,10 @@ session1() {
     ! fixlost "$1" "$rt" "$rc" "$agent" || { rf=''; continue; }; if [ "${3:-build}" = build ] && [ "$rc" = 0 ] && [ ! -e "$1.stalled" ] && jq -e '.usage.output == 0' <<<"$f" >/dev/null 2>&1 && declare -F lastreply >/dev/null && [ -z "$(lastreply "$1.out")" ] && treesame "$1"; then nout=1; break; fi # nout: a build try that ended with exit 0, 0 output tokens on its line, no reply and no change (its tree the one before the step, treesame(), lib/donewhen.sh: a kept patch staged before it is no change) ran no model turn (the model call's answer was empty), so it is no session's choice and not the empty-end resume below: it fails as a model API failure (<worktree>.out.noout marks it for apitries(), which retries it with its count and pause)
     if [ -z "$ee" ] && [ "${3:-build}" = build ] && [ "$rc" = 0 ] && [ ! -e "$1.stalled" ] && declare -F lastreply >/dev/null && [ -z "$(lastreply "$1.out")" ] \
       && [ -z "$(git -C "$1" status --porcelain 2>&1)" ] && er=$(resumeid "$1.out" "$agent"); then # the empty end resumed once (above)
-      ee=1 es=$(jq -c 'del(.ok, .subtype)' <<<"$f"); outfirst "$1"; usdleft "$(jq -cn --arg s "${3:-build}" --argjson a "${APIUSED:-null}" --argjson x "${x:-null}" --argjson e "$es" '[$a, ($x | objects | .spent), $e | objects | {step: $s} + .]' 2>/dev/null | stepswork floor | jq -r '.usd // 0' 2>/dev/null)"; echo "conveyor: card ${1##*/}: its build ended with exit 0, no reply and no change: resumed once" >&2; continue
+      ee=1 es=$(jq -c 'del(.ok, .cause)' <<<"$f"); outfirst "$1"; usdleft "$(jq -cn --arg s "${3:-build}" --argjson a "${APIUSED:-null}" --argjson x "${x:-null}" --argjson e "$es" '[$a, ($x | objects | .spent), $e | objects | {step: $s} + .]' 2>/dev/null | stepswork floor | jq -r '.usd // 0' 2>/dev/null)"; echo "conveyor: card ${1##*/}: its build ended with exit 0, no reply and no change: resumed once" >&2; continue
     fi
     [ -z "$x" ] && [ -e "$1.stalled" ] || break # rt: this try resumed; rf: the step did (its line has resumedFix true, after a stall too), unless the resume was lost
-    x=$(jq -c --arg r "stalled at ${3:-build}: no progress since $(<"$1.stalled")" '{reason: $r, spent: del(.ok, .subtype)}' <<<"$f")
+    x=$(jq -c --arg r "stalled at ${3:-build}: no progress since $(<"$1.stalled")" '{reason: $r, spent: del(.ok, .cause)}' <<<"$f")
     echo "conveyor: card ${1##*/}: its ${3:-build} made no progress for ${STUCK}s: ended, and run once more after ${REVIEW_PAUSE}s" >&2
     sleep "$REVIEW_PAUSE"; [ ! -e "$1.out.unpriced" ] || outfirst "$1" # after the pause, as apitries() does: a stop in it keeps <worktree>.out once
   done
@@ -599,11 +599,11 @@ session1() {
   [ "$agent" != claude ] || proxypack
   [[ $agent =~ ^(opencode|antigravity)$ ]] || f=$(routed "$f" "$agent"); [ ! -s "$1.refusals" ] || f=$(jq -c --rawfile r "$1.refusals" '([$r | splits("\n") | select(test("^[A-Za-z0-9_.-]+$"))] | group_by(.) | map({key: .[0], value: length}) | from_entries) as $b | if $b == {} then . else .stats = ((.stats | objects) // {}) + {refusedBy: $b} end' <<<"$f" 2>/dev/null || printf '%s\n' "$f"); rm -f "$1.refusals" # the last try's guard refusals by guard (guardrefused(), lib/guardfail.sh): stats.refusedBy, {<guard name>: <count>}, beside stats.refused; a line that is not one name alone is not counted
   s=$(awk -F'\t' '++n[$1] == 2 { print "guard " $1 " is failing: " $2; exit }' "$1.guardfail" 2>/dev/null); rm -f "$1.guardfail" # guard-dispatch.sh, guardrun.sh: blocks the card
-  [ -z "$s" ] || { [ "$agent" != claude ] || routedone 1; jq -c --arg st "${3:-build}" '{step: $st} + del(.ok, .subtype)' <<<"$f" > "$1.spent"; printf '%s\n' "$s"; return 1; }
+  [ -z "$s" ] || { [ "$agent" != claude ] || routedone 1; jq -c --arg st "${3:-build}" '{step: $st} + del(.ok, .cause)' <<<"$f" > "$1.spent"; printf '%s\n' "$s"; return 1; }
   # A session whose last result says it succeeded goes on, its usage or stats read or not (unread says why not), its exit 0 or lost by the shell alone (wl: watch()'s WAITLOST).
-  if [ -z "$nout" ] && { [ $rc = 0 ] || [ -n "$wl" ]; } && [ "$(jq -r .ok <<<"$f")" = true ]; then [ "$agent" != claude ] || routedone 1; jq -c 'del(.ok, .subtype)' <<<"$f"; return 0; fi
+  if [ -z "$nout" ] && { [ $rc = 0 ] || [ -n "$wl" ]; } && [ "$(jq -r .ok <<<"$f")" = true ]; then [ "$agent" != claude ] || routedone 1; jq -c 'del(.ok, .cause)' <<<"$f"; return 0; fi
   # A session that failed still spent its tokens and seconds: block() records them.
-  jq -c --arg st "${3:-build}" '{step: $st} + del(.ok, .subtype)' <<<"$f" > "$1.spent"
+  jq -c --arg st "${3:-build}" '{step: $st} + del(.ok, .cause)' <<<"$f" > "$1.spent"
   [ -z "$x" ] || [ ! -e "$1.stalled" ] || { echo "stalled twice at ${3:-build}: no progress since $(<"$1.stalled")"; return 1; }
   # An exit the shell lost (wl) is the shell's 127, not the CLI's: no cause of a CLI that never began is read from it.
   # Bug: a session that did work and reported no usage or turns was blocked as "not installed", with no shell message.
@@ -619,7 +619,7 @@ session1() {
   fi
   [ "$agent" != claude ] || routedone 1
   [ $rc = 0 ] || { if [ "$agent" = antigravity ]; then agyfailed "$rc" "$1"; else printf 'session failed (%s)\n' "$(exitsaid "$rc" "$BUILD_TIMEOUT")"; fi; [ -z "$ws" ] || printf 'the shell said: %s\n' "$ws"; cliwords "$(tail -n 60 "$1.err")"; return 1; } # ws: watch()'s own wait, whose words reach no .err, on every CLI
-  [ -z "$nout" ] || { : > "$1.out.noout"; printf 'the model call returned no output (%s, %s, 0 output tokens, no reply)\n' "$agent" "$(exitsaid "$rc" "$BUILD_TIMEOUT")"; return 1; }; echo "session ended with an error result, or with no result$(jq -r '.subtype | strings | select(. != "success") | " (subtype \(.))"' <<<"$f" 2>/dev/null)"; return 1 # nout: above; subtype: the last result's (SESSIONREAD), such as error_max_budget_usd
+  [ -z "$nout" ] || { : > "$1.out.noout"; printf 'the model call returned no output (%s, %s, 0 output tokens, no reply)\n' "$agent" "$(exitsaid "$rc" "$BUILD_TIMEOUT")"; return 1; }; jq -er '.cause | strings | "session did not end clean: \(.)"' <<<"$f" 2>/dev/null || echo "session ended with an error result, or with no result"; return 1 # nout: above; cause: why SESSIONREAD's ok is false, with the event; a reader that gives none (Codex, OpenCode) keeps the general text
 }
 # The exit of a session or review as its reason says it: the timeout is named only when the exit is the timeout's (124).
 exitsaid() { if [ "$1" = 124 ]; then echo "exit 124, the ${2}s timeout"; else echo "exit $1"; fi; } # <exit> <timeout in seconds>

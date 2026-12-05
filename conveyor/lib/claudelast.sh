@@ -236,7 +236,7 @@ warmping() { # <worktree>
   cb=$(jq -c 'if (.mu | type) == "object" then {id, total: .mu} else null end' "$1.claudelast" 2>/dev/null) && [ -n "$cb" ] || cb=null
   f=$(jq -cRn --arg m "$m" --arg e "" --argjson s "$((pe - b))" --argjson clb "$cb" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1)
   jq -e 'objects' <<<"$f" >/dev/null 2>&1 || f=$(jq -cn --arg m "$m" --argjson s "$((pe - b))" '{model: $m, sec: $s, unread: "the ping output could not be read"}')
-  jq -c --argjson ok "$ok" --arg why "$why" --argjson e "$pe" 'del(.ok, .subtype, .effort) + {ok: $ok, pingedAt: ($e | todate)} + (if $ok then {} else {reason: $why} end)' <<<"$f" >> "$1.warm" 2>/dev/null
+  jq -c --argjson ok "$ok" --arg why "$why" --argjson e "$pe" 'del(.ok, .cause, .effort) + {ok: $ok, pingedAt: ($e | todate)} + (if $ok then {} else {reason: $why} end)' <<<"$f" >> "$1.warm" 2>/dev/null
   # mu: the session's totals with the ping's (the last result of that session's modelUsage), for the next resume
   # (clbase()), recorded when the ping failed too: a fix may still resume the session (fixresume()), and its totals then
   # count the ping's tokens.

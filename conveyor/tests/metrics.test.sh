@@ -225,7 +225,7 @@ EOF
   [ "$(jq -c '[.tokens.claude, .usage, .stats.turns, .stats.refused, .stats.apiSec, .stats.tools, .stats.models, .unread]' <<<"$f")" \
     = '[208180,{"input":180,"write":201000,"write1h":0,"read":1050000,"output":7000},125,2,666,{"Bash":1,"Edit":1,"Read":1},["claude-opus-5-5"],null]' ] \
     || fail "a session with two results: $f"
-  l 7 01:00 picked ok '{"title":"T7"}'; l 7 01:10 build ok "$(jq -c 'del(.ok, .subtype)' <<<"$f")"; landed7
+  l 7 01:00 picked ok '{"title":"T7"}'; l 7 01:10 build ok "$(jq -c 'del(.ok, .cause)' <<<"$f")"; landed7
   recok "$ST/cards.jsonl" "a card whose build gave two results"
   out=$(CONVEYOR_NOW=$now loop snapshot --fresh) || fail "snapshot exited non-zero"
   [ "$(jq -c '[(.landed[0].metrics.timeline | map([.step, .usd, .model])), .cost.unpricedSteps, .cost.weekLeftOut, (.cost.week != null), (.cost.perLanded != null)]' <<<"$out")" \
@@ -284,7 +284,7 @@ t_metricsunread() {
   fx_in 'transcribed "$(cat "$T/$CASE/build.out")" "$FXWT.out" "$FXWT" "$T/$CASE/acct" > "$T/$CASE/read.out"'
   [ "$(jq -c '[.unread, .usage, .tokens.claude, .stats.models]' "$T/$CASE/read.out")" = '[null,{"input":3,"write":100,"write1h":0,"read":0,"output":40},143,["claude-sonnet-5-5"]]' ] \
     || fail "the transcript in the session's account folder was not read: $(cat "$T/$CASE/read.out" "$T/$CASE/run.out")"
-  l 7 01:00 picked ok '{"title":"T7"}'; l 7 01:10 build ok "$(jq -c 'del(.ok, .subtype)' <<<"$f")"; landed7
+  l 7 01:00 picked ok '{"title":"T7"}'; l 7 01:10 build ok "$(jq -c 'del(.ok, .cause)' <<<"$f")"; landed7
   recok "$ST/cards.jsonl" "a card whose build's usage was unread"
   out=$(CONVEYOR_NOW=$now loop snapshot --fresh) || fail "snapshot exited non-zero"
   [ "$(jq -c '[(.landed[0].metrics.timeline[0] | [.step, .tokens, .usd, .unpriced]), .landed[0].metrics.tokens, (.cost.unpriced | map(.why))]' <<<"$out")" \
@@ -315,7 +315,7 @@ EOF
   [ "$(jq -c '[.ok, .unread, .usage, .stats.byModel]' <<<"$f")" \
     = '[true,"1 of 2 results hold no readable token usage, so the usage recorded is only part of it",{"input":10,"write":200,"write1h":300,"read":0,"output":2},{"claude-opus-5-5":{"input":5,"write":400,"read":0,"output":1,"write1h":300},"claude-sonnet-5-5":{"input":5,"write":100,"read":0,"output":1,"write1h":0}}]' ] \
     || fail "the partly read build: $f"
-  f=$(jq -c 'del(.ok, .subtype) | del(.effort)' <<<"$f")
+  f=$(jq -c 'del(.ok, .cause) | del(.effort)' <<<"$f")
   # A fix whose own try read no usage after a refused try that asked for claude-sonnet-5-5, ran on claude-haiku-5-5
   # (its stats) and counted 1M input tokens (APIFOLD's alsoUsed): its line keeps that count to the price table, $0.10
   # at Haiku's rate (#1585 review: it was left out; then priced at the model asked for, not the one that ran it).

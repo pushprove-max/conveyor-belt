@@ -44,8 +44,8 @@ t_recfieldcache() {
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"0b7c2a4e-1f3d-4c5b-9a8e-6d2f1e3c4b5a"}' '{"type":"result","is_error":false,"num_turns":1}' > "$T/$CASE/bare"
   printf '%s\n' "$a" > "$T/$CASE/transcript"
   fx_in 'mkdir -p "$T/$CASE/wt" && d=$(claudeprojdir "$T/$CASE/wt" "$T/$CASE/acct") && mkdir -p "$d" && cp "$T/$CASE/transcript" "$d/0b7c2a4e-1f3d-4c5b-9a8e-6d2f1e3c4b5a.jsonl" || exit 1
-    s=$(jq -cRn --arg m m --arg e low --argjson s 1 "$SESSIONREAD" "$T/$CASE/out" | tail -n 1 | jq -c "del(.ok, .subtype) | del(.effort)")
-    b=$(jq -cRn --arg m m --arg e low --argjson s 1 "$SESSIONREAD" "$T/$CASE/bare" | tail -n 1 | jq -c "del(.ok, .subtype) | del(.effort)")
+    s=$(jq -cRn --arg m m --arg e low --argjson s 1 "$SESSIONREAD" "$T/$CASE/out" | tail -n 1 | jq -c "del(.ok, .cause) | del(.effort)")
+    b=$(jq -cRn --arg m m --arg e low --argjson s 1 "$SESSIONREAD" "$T/$CASE/bare" | tail -n 1 | jq -c "del(.ok, .cause) | del(.effort)")
     t=$(transcribed "$b" "$T/$CASE/bare" "$T/$CASE/wt" "$T/$CASE/acct"); printf "%s\n" "$t" > "$T/$CASE/t"
     k=$(jq -c --argjson p "$s" "$APIFOLD" <<<"$b")
     r=$(jq -c --argjson f "{\"spent\":$s}" "$BOTHTRIES" <<<"$b")
