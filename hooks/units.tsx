@@ -2,7 +2,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
-import { actionsEl, tabsEl } from './units-actions'
+import { actionsEl, noTabs, tabKeys, tabsRow } from './units-actions'
 import type { Tab } from './units-actions'
 import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, pathHref, rowAt, seatFromGit, seenOf, tableText, toasts } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
@@ -19,8 +19,7 @@ const state = atom({ plugin: 'conveyor-belt', key: 'state' } as const, null)
 const frame = atom({ plugin: 'conveyor-belt', key: 'frame' } as const, 0)
 // The pane's Machine details: opened and closed by its Button (a click, or `m` while the pane has the focus).
 const details = atom({ plugin: 'conveyor-belt', key: 'details' } as const, false)
-// The pane's tab, Board, Actions or On the belt (hooks/units-actions.tsx): picked by a click or by 1, 2 or 3 while the
-// pane has the focus; 'board' at the start of each session, never saved.
+// The pane's tab (Tab, hooks/units-actions.tsx): picked by a click or 1 to 5; 'board' at each session start, never saved.
 const tab = atom({ plugin: 'conveyor-belt', key: 'tab' } as const, 'board' as Tab)
 // The time the views count from while the board stands still: the second's clock writes it alone, so a running
 // step's seconds count on with no new state or toast check. A newer state's own `now` wins.
@@ -716,6 +715,7 @@ export const register: Register = (on, options) => {
     const s = (await read($, state)) as State | null
     return { text: s ? tableText(await drawnAt($, s), Math.max(40, Number(e.presentation?.columns) || 56)) : WAITING }
   }).catch(($, e, next) => next(e))
+  tabKeys(on, PANE)
 
   // /units draws nothing above the prompt. This render only begins the load: it runs on every redraw, so a reload
   // with no session.start (the pane option turned on in /config) opens a pane that is not open yet.
@@ -732,12 +732,13 @@ export const register: Register = (on, options) => {
     // narrow as 24 columns); a surface that leaves that out gives the pane's size as `viewport`. 56 only when neither
     // is given: a width wider than the dock's wraps every row.
     const w = Math.floor(Number(e.props.bodyColumns) || Number(e.viewport?.columns)) || 56
+    if (!s?.snap) noTabs() // No tab row is drawn: the keys 1 to 5 go on.
     if (!s) return <Box flexDirection="column">{noteLines(WAITING, w, { d: true }).map((l, i) => <Box key={`w${i}`} flexDirection="row">{draw(Text, l, `w${i}`)}</Box>)}</Box>
     const f = await read($, frame)
     const open = (await read($, details)) === true
     const flip = () => { void update($, details, v => !v).catch(() => undefined) }
     const now = { ...(await drawnAt($, s)), linkFail: await read($, linkFail) }
-    const { top, rest, belt } = paneParts(now, w, f, open)
+    const { top, rest, belt, needs, landed } = paneParts(now, w, f, open)
     // A press on a card's path link (its Markdown is keyed paths:<card>): the path whose link it is opens (openPath).
     const link = (key: string, href: string) => {
       const n = now.snap?.needs.find(x => `paths:${x.card}` === key), p = n?.paths?.find(x => pathHref(x) === href)
@@ -748,15 +749,14 @@ export const register: Register = (on, options) => {
     const lines = (ls: Line[], k: string) => ls.map((l, i) => <Box key={`${k}${i}`} flexDirection="row">{l.length ? draw(Text, desktop ? onDesktop(l) : l, `${k}${i}`, Button, flip, Progress, Link, Markdown, link) : <Text> </Text>}</Box>)
     // The tabs, under the count band, only with a board: with no snapshot there is no count band and nothing to act on.
     const snap = now.snap
-    const cur = snap ? await read($, tab) : 'board'
-    const terminal = e.surface === 'terminal'
+    const cur = snap ? await read($, tab) : 'board', terminal = e.surface === 'terminal'
     // On the terminal a switch saves the row of the tab it leaves (tabAt) and asks for the place of the tab it opens.
-    // Board and On the belt draw a keyed Box a line (`p<row>`, lines below): Claude Code moves to a key not drawn yet
+    // Each tab but Actions draws a keyed Box a line (`p<row>`, lines below): Claude Code moves to a key not drawn yet
     // after the tab's own layout, but clamps an offset to the layout on screen at the request (Actions, often 0).
     // The offset counts screen rows; a card's paths (with URLs if FORCE_HYPERLINK=0) wrap: rowAt finds the top line.
     // Actions, and a tab with no saved row, open at their top; a saved row past the last row goes to the last row.
     const at = Number(e.props.scroll?.offset) || 0
-    const body: Record<Tab, Line[]> = { board: rest, belt, actions: [] }
+    const body: Record<Tab, Line[]> = { board: rest, actions: [], belt, needs, landed }
     const urls = terminal && (await Promise.resolve().then(() => $.env.get('FORCE_HYPERLINK')).catch(() => undefined)) === '0'
     const pick = (t: Tab) => {
       if (!terminal || t === cur) return void update($, tab, () => t).catch(() => undefined)
@@ -777,9 +777,9 @@ export const register: Register = (on, options) => {
     return (
       <Box flexDirection="column">
         {lines(top, 't')}
-        {snap ? tabsEl({ Box, Text, Button }, snap, cur, w, pick) : null}
+        {snap ? await tabsRow($, { Box, Text, Button }, snap, cur, w, pick) : null}
         <Box key="body" flexDirection="column" {...scroll}>
-          {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctx, now.boardUrl ?? '') : lines(snap && cur === 'belt' ? belt : rest, 'p')}
+          {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctx, now.boardUrl ?? '') : lines(snap ? body[cur] : rest, 'p')}
         </Box>
         {terminal && snap ? <Box key="foot" flexDirection="column">{lines(noteLines(SCROLL_FOOT, w, { d: true }), 'f')}</Box> : null}
       </Box>

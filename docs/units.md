@@ -283,16 +283,20 @@ A word wider than the pane breaks between whole characters.
   lines: `ON BELT` and `READY` on the first, `WAITING` and `NEEDS YOU` on the second. `NEEDS YOU` is not cut off.
   With an open follow-up, the follow-ups figures of the `/units` head show on a line of their own under the band
   (`follow-ups 6 (2 on the belt · 2 queued · 1 held)`), and wrap between whole figures.
-- **The tabs**, under the count band: `Board`, the actions tab and `On the belt`. The pane opens on Board in each
-  session. Click a tab, or press `1` (Board), `2` (the actions tab) or `3` (On the belt) while the pane has the focus.
-  Each tab has its key after it in dim text. When cards need you, the actions tab shows how many after its name:
-  `· 1 needs you`, `· 2 need you`. When that tab is wider than the pane, it shows only the count: `· 1`. The On the
-  belt tab shows the number of cards on the belt after its name: `On the belt · 15`. When the tabs do not fit on one
-  line, each goes on a line of its own. When a tab's key does not fit next to it, the key goes on the line under it.
-  Board shows the parts below, except ON THE BELT. On the belt shows ON THE BELT. The actions tab shows the parts in
-  [The actions tab](#the-actions-tab).
+- **The tabs**, under the count band: `Board`, the actions tab, `On the belt`, `Needs you` and `Landed`. The pane
+  opens on Board in each session. Click a tab, or press `1` (Board), `2` (the actions tab), `3` (On the belt), `4`
+  (Needs you) or `5` (Landed) while the pane has the focus. Each tab has its key after it in dim text. Three tabs show
+  a count after their name: `On the belt · 15` (cards on the belt), `Needs you · 2` (cards that need you) and
+  `Landed · 7` (cards landed today). When the tabs do not fit on one line, the line shows the tab you are on and a
+  `+4 more` button. Press it to see the other four tabs, one a line, under it. Press it again, or pick a tab, to hide
+  them. In the terminal, the keys `1` to `5` work when those tabs are hidden too. When a tab's key does not fit next to it, the key goes
+  on the line under it.
+  Board shows the parts below, except ON THE BELT. On the belt shows ON THE BELT. Needs you shows the `NEEDS YOU`
+  lines of Board. Landed shows `LANDED TODAY` with each landed card that the snapshot holds, not only the five most
+  recent. The snapshot holds only the most recent cards: when more landed today, a `+<n> more` line under the cards
+  counts them. The actions tab shows the parts in [The actions tab](#the-actions-tab).
   In the terminal, the head, the count band and the tabs stay at the top of the pane. The part under the tabs
-  scrolls: press PgUp or PgDn while the pane has the focus. Board and On the belt each keep their scroll place when you
+  scrolls: press PgUp or PgDn while the pane has the focus. Each tab but the actions tab keeps its scroll place when you
   go to another tab and back. The actions tab opens at its top. A dim line under that part says so: it starts `PgUp PgDn scroll`, and says that the tab keeps its
   place when you go to the actions tab and back. In the Code tab of Claude Desktop, the whole pane scrolls, with the
   head and the tabs, and that line does not show.

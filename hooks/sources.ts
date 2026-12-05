@@ -2114,9 +2114,11 @@ export const pickModel = (snap: Snap, w: number): Line[] => {
 // `already fixed` for a card closed as already fixed; the title is what gives way. The cost is the short form
 // (`$4.10+`) where the whole text does not fit, with the known dollars and the gap on the line under the row (gapLine). A pane with no room for the cost beside the time, the ID and 6 columns
 // of title gives it on the line under the row in full (dollarsLine). What it waits for (a track label such as
-// "Landed, waiting for Push landed") goes on a line of its own under its row.
-export const landedTable = (snap: Snap, w: number): Line[] => {
-  const shown = snap.landed.slice(0, NEXT)
+// "Landed, waiting for Push landed") goes on a line of its own under its row. all: every card of the snapshot, not
+// the five (the pane's Landed tab), and under them `+<n> more` for the cards of the day's count the snapshot leaves
+// out (it keeps the most recent rows only), as the /units table's LANDED TODAY.
+export const landedTable = (snap: Snap, w: number, all = false): Line[] => {
+  const shown = all ? snap.landed : snap.landed.slice(0, NEXT)
   const rows = shown.flatMap((l): Line[] => {
     const waits = l.push !== 'now' && !l.issueOpen && l.waits ? l.waits : null
     const state: Seg | null = l.push === 'now' ? { t: 'pushing', c: C.you } : l.issueOpen ? { t: 'issue open', c: C.you } : waits ? { t: 'waiting', c: C.you }
@@ -2137,6 +2139,7 @@ export const landedTable = (snap: Snap, w: number): Line[] => {
   return [
     section(`LANDED TODAY · ${snap.landedCount}`, snap.landed.length ? `${shown.length} most recent of ${snap.landedCount}` : '', w),
     ...(rows.length ? rows : [empty('nothing landed today')]),
+    ...(all && snap.landedCount > shown.length ? [empty(`+${snap.landedCount - shown.length} more`)] : []),
   ]
 }
 
@@ -2222,10 +2225,13 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
   ] }
 }
 // open: Machine details is opened. top: the head and the count band, under which the pane draws its tabs (units.tsx);
-// rest: the Board tab under them; belt: the On the belt tab (paneBelt). With no snapshot there is no count band and no
-// tab: top and belt are empty, and rest is the note.
-export const paneParts = (s: State, w: number, frame: number, open = false): { top: Line[]; rest: Line[]; belt: Line[] } =>
-  (s.snap ? paneBoard(s, s.snap, w, frame, open) : { top: [], belt: [], rest: [...noteLines(s.note, w), ...foremanModel(s, w, true), ...engineModel(s, w), ...testMapModel(s, w)] })
+// rest: the Board tab under them; belt: the On the belt tab (paneBelt); needs: the Needs you tab, the Board tab's NEEDS
+// YOU lines (needsModel); landed: the Landed tab, LANDED TODAY with every landed card (landedTable). With no snapshot
+// there is no count band and no tab: top, belt, needs and landed are empty, and rest is the note.
+export type PaneParts = { top: Line[]; rest: Line[]; belt: Line[]; needs: Line[]; landed: Line[] }
+export const paneParts = (s: State, w: number, frame: number, open = false): PaneParts =>
+  (s.snap ? { ...paneBoard(s, s.snap, w, frame, open), needs: needsModel(s, s.snap, w, true), landed: landedTable(s.snap, w, true) }
+    : { top: [], belt: [], needs: [], landed: [], rest: [...noteLines(s.note, w), ...foremanModel(s, w, true), ...engineModel(s, w), ...testMapModel(s, w)] })
 export const paneModel = (s: State, w: number, frame: number, open = false): Line[] => {
   const { top, rest } = paneParts(s, w, frame, open)
   return [...top, ...rest]
