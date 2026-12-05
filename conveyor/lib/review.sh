@@ -39,15 +39,15 @@ BOTHTRIES="$TRYFOLD"'
     else .unread //= ($f.spent.unread // "the token usage of the first attempt could not be read") end
   | if .alsoUsed == [] then del(.alsoUsed) else . end'
 # A review that would read what the card's last review read is not run again. Each review line holds the card's staged
-# change (patch, as cardpatch() gives it), the main commit the card sits on (main) and the hash of what the review is
-# shown beside the diff, its commit trailers, D<n> lines and Assumed: lines (seen). When a review is due and all three
-# equal those of the card's last review line, that review stands: its answer is still beside the worktree, and the
-# loop takes it as if the review had returned it again (its verdict, its findings, the repeats and the round count).
-# Prints the fields of that line: reused (the time of the review it reuses), its model and effort, and its usage at 0
-# tokens, so the step is priced (at nothing); fails when there is no such review.
-reusable() { # <card> <patch> <main> <seen>
-  [ -n "$2" ] && [ -n "$3" ] && [ -n "$4" ] || return 1
-  stdb ask lastreview "$1" 2>/dev/null | jq -ce --arg p "$2" --arg m "$3" --arg s "$4" 'select(.patch == $p and .main == $m and .seen == $s and (.result | IN("GO", "NO-GO")))
+# change (patch, as cardpatch() gives it, and tree, heldtree()), the main commit the card sits on (main) and the hash of
+# what it is shown beside the diff, its trailers, D<n> lines and Assumed: lines (seen). When a review is due and all four
+# equal those of the card's last review line (a line with no tree never: the patch-id has no line numbers, so an edit moved
+# to another function has the same one), that review stands, and the loop takes it as if the review had returned it again
+# (its verdict, its findings, the repeats and the round count). Prints the fields of that line: reused (the time of the
+# review it reuses), its model and effort, and its usage at 0 tokens, so it is priced (at nothing); fails with no such review.
+reusable() { # <card> <patch> <main> <seen> <tree>
+  [ -n "$2" ] && [ -n "$3" ] && [ -n "$4" ] && [ -n "$5" ] || return 1
+  stdb ask lastreview "$1" 2>/dev/null | jq -ce --arg p "$2" --arg m "$3" --arg s "$4" --arg t "$5" 'select(.patch == $p and .main == $m and .seen == $s and (.tree // "") == $t and (.result | IN("GO", "NO-GO")))
       | {reused: .time} + ({model, effort} | del(.[] | nulls)) + (if (.usage | type) == "object" then {usage: (.usage | map_values(0))} else {} end)' 2>/dev/null
 }
 reviewed() { # <worktree> <brief> [instructions]: prints and fails as review() does
@@ -322,7 +322,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
     if jq -e 'has("tokens")' <<<"$f" >/dev/null; then
       # One whose usage is only part of what it used (unread) keeps its events and err too; with no verdict, reviewed() does.
       ! jq -e 'has("unread")' <<<"$f" >/dev/null || [ "$(verdict "$1.review")" = none ] || reviewkeep "$1" "" >/dev/null
-      jq -c 'del(.ok)' <<<"$f" && return 0
+      jq -c 'del(.ok, .subtype)' <<<"$f" && return 0
     fi
     # One that reported no token usage, or failed (below), keeps its events and err as a failed Codex review's are (reviewkeep()): a run again overwrites both; clean() removes them with the card.
     kn=$(reviewkeep "$1" ""); s="review reported no token usage$kn"; [ "$(verdict "$1.review")" != none ] || no=2
@@ -340,7 +340,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
     fi
     signinstop review; s=$(nostartkept "$kn"); f=$(jq -c --argjson s "$NOSTART_START" '. + {start: $s}' <<<"$f")
   else routedone 1; fi
-  jq -c '{step: "review"} + del(.ok)' <<<"$f" > "$1.spent"
+  jq -c '{step: "review"} + del(.ok, .subtype)' <<<"$f" > "$1.spent"
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }
   echo "$s"; return "${no:-1}"
 }

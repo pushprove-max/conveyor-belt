@@ -557,7 +557,7 @@ The check reads file and export names, not stored shapes, so it can refuse a cha
 one such change through, run `conveyor.sh decide <card> "WAIVE-CONTRACT: <why>"` and then retry the card. The issue's
 next card lands past the check with no fix session, and the reason of its `landed` line keeps your reason. A push of
 that commit does not refuse it either. The waiver is for that one card only: if the card is blocked again, or you
-retry the issue with `--fresh`, record a new waiver for the next card. The waiver must be the first line of the
+retry the issue or a card with no GitHub issue with `--fresh`, record a new waiver for the next card. The waiver must be the first line of the
 decision and give a reason. Only your newest decision that names `WAIVE-CONTRACT:` counts. If it has another form,
 the card is blocked, and the reason names that line. Record a correct waiver to replace it. Other words in a
 decision, or in the issue, do not waive the check.
@@ -1188,8 +1188,13 @@ Python `unittest` file, shows the place of the first stack trace in its output. 
 show the same, and a failed push check gives the place in its reason. The text of a line is not shown when the path
 to its file goes through a symbolic link. The tests need no change for this.
 
-The test fix session gets the failing cases first, each with its file and the place where it failed, and then the last
-200 lines of the raw output.
+The test fix session gets the failing cases first, each with its file and the place where it failed. Then it gets the
+path of the whole test output, and the parts of each failure that the end of the output can lose: the expected and
+actual values of a case, and the end of the output of a failed file that names no case. It also gets which cases fail on
+main too, and the files that did not run. This part is at most 6,000 characters. Then it gets the last 200 lines of the
+raw output. A fix session that continues the card's last session gets the same text without the card's prompt, if
+that session still holds the card's prompt in full. If that session was compacted, or it got a different card prompt,
+the fix session gets the card's prompt again too.
 
 A card gets 3 fix rounds for the failed tests of its change. Each round gets the failures of the test run before it.
 When the tests still fail after the third round, the card is blocked with the reason `the changed tests failed again

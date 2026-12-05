@@ -1109,8 +1109,8 @@ Each run of a card's changed tests writes one `test` line to the card records, `
 - `ranCases`: the cases the runner selected of each file it ran only part of, `{"<file>": [cases]}`, from its log
   lines `TESTRUN case<TAB><file><TAB><case>`; absent when it gives none. The search for the landing that broke a case
   on main counts a card that ran the case so.
-- `refused`: `refused full run: <the reason seen>`, when the step refused to run the whole selection (below, When a
-  full test run is allowed).
+- `refused`: `refused full run: <the reason seen>`, when the step could not compare its list and ran the card's
+  whole selection with no pass kept (below, When a full test run is allowed).
 - `mutation`: the Test step's mutation check of the card's changed test files, when the rule Mutation checks is at
   `test` or `both` and the check ran (below, Mutation checks).
 - `tests`: the counts a host's runner prints; a failed run also has `failures`, `reason` and `tail`. In `failures`, a
@@ -1156,6 +1156,11 @@ repair lane), `cap` (for room under the card cap) and `proof` (the bug-card proo
 A card whose tests already passed on what it holds, while it waited to land, is not run again: its `test` line is a
 `pass` with `reused: true` and no run. No passing output is kept. The Board's card shows the Test step's time as
 its wait and its run.
+
+On the main commit that a test pass or a review was made on, the pass stands, and the review is reused with no
+review session, only when the card's staged tree is exactly the same. The same edit in another place of a file is a
+new change: the earlier review and test pass do not stand for it. When main moved, a test pass stands on the same change at other line
+numbers, so a card that waits while other cards land keeps its pass.
 
 `conveyor.sh skip-tests <card id> land|fix` ends a card's Test step while its test run runs. It stops the run, and
 the run is not run again. With `land`, the card's `test` line has the result `skipped` and `skipped: "owner"`, and
@@ -1547,9 +1552,9 @@ A full run, of the whole selection, is allowed in three cases only:
 
 Before it runs, the test step finds why it would run each file: what did not pass, what the card's change changed and
 what main changed (above). When that cannot be found (the last run's list is missing, or names a tree or commit that
-cannot be compared), it would run the whole selection. A card's run that would, and is none of the three, refuses the
-full run: it runs only what its list did not keep as passed (with no list, or when the card's tree cannot be read
-now, nothing was kept and every file runs), its
+cannot be compared), it runs the whole selection. No pass of that list is kept: a pass on code that cannot be
+compared shows nothing about the code now. A card's run that does so, and is none of the three, is a refused full
+run: it drops its list and runs every file of the card's selection on the tree now, its
 test line records `refused: "refused full run: <the reason seen>"`, and `health` lists it under
 `refused` (`{card, issue, reason, since}`, for 24 hours), which wakes the Foreman once.
 
@@ -2081,7 +2086,8 @@ the check's message, and the card goes round to a review. The check names one wr
 names another writer gets its own fix session. A refusal that a fix session already had (`cfix`), or a check that
 cannot run, blocks the card with a reason that starts `contract:`. A refusal that the owner waived (`contractwaived`: the
 newest kept decision that names `WAIVE-CONTRACT:` has it as its first line with a reason, and the card is the one card
-of the issue picked at or after that decision's time) goes on to land with no fix session: the reason is in `cwaived`
+of the issue picked at or after that decision's time; for a card with no GitHub issue, of that card and the cards it
+was given back from) goes on to land with no fix session: the reason is in `cwaived`
 and as `contractWaived` on the card's `<worktree>.ready`. `landone()` runs no check for such a card. Its landed line
 keeps `contractWaived`, and its `reason` starts `the owner waived the persisted-contract check: `. The hook's
 `--contract-range` (`conveyor_waived`, by `waivedlanded` in `jq/reviewed.jq`) does not refuse a writer when each

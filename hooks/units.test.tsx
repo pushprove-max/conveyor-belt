@@ -530,7 +530,7 @@ const paneBoxes = async ($: any, surface: 'terminal' | 'desktop') => {
   await ui.unmount()
   const [root] = boxes
   if (!root) throw new Error(`the ${surface} pane drew no Box`)
-  return { root, body: boxes.find(b => b.key === 'body'), scrolls: boxes.filter(b => 'overflowY' in (b.props ?? {})) }
+  return { root, body: boxes.find(b => b.key === 'body'), scrolls: boxes.filter(b => 'overflowY' in (b.props ?? {})), feet: boxes.filter(b => /^f\d+$/.test(String(b.key))).map(b => b.text) }
 }
 
 // Bug it catches: on the terminal the pane was one column with no part that scrolls, so the last rows of a Board tab
@@ -539,14 +539,14 @@ test('on the terminal the part under the tab row is one Box with overflowY="scro
   await loadFull($, on)
   const { root, body, scrolls } = await paneBoxes($, 'terminal')
   expect(scrolls.map(b => [b.key, b.props?.overflowY]), 'the Boxes with overflowY on the terminal').toEqual([['body', 'scroll']])
-  // The outer column's own children: the head rows, then the tab row, then the scroll Box last, so the head and the
-  // tabs sit outside the part that scrolls and nothing follows it.
+  // The outer column's own children: the head rows, then the tab row, then the scroll Box, then only its footer line
+  // (the test below), so the head and the tabs sit outside the part that scrolls.
   const top = kids(root)
-  const last = top[top.length - 1]
-  const tabs = top[top.length - 2]
-  expect(top.slice(0, -2).map(c => String(c.props?.key)), 'the head rows above the tabs').toEqual(top.slice(0, -2).map((_, i) => `t${i}`))
-  expect(top.length > 2 && JSON.stringify(tabs).includes('tab-actions'), 'the tab row is the child before the scroll Box').toBe(true)
-  expect([last?.props?.key, last?.props?.overflowY], 'the last child of the pane').toEqual(['body', 'scroll'])
+  const scroll = top[top.length - 2]
+  const tabs = top[top.length - 3]
+  expect(top.slice(0, -3).map(c => String(c.props?.key)), 'the head rows above the tabs').toEqual(top.slice(0, -3).map((_, i) => `t${i}`))
+  expect(top.length > 3 && JSON.stringify(tabs).includes('tab-actions'), 'the tab row is the child before the scroll Box').toBe(true)
+  expect([scroll?.props?.key, scroll?.props?.overflowY, top[top.length - 1]?.props?.key], 'the last two children of the pane').toEqual(['body', 'scroll', 'foot'])
   expect(body?.text, 'the scroll Box holds the Board tab').toMatch(/BUILD MATRIX[^]*LANDED TODAY/)
 })
 
@@ -560,8 +560,52 @@ test('on Desktop the pane draws the same tree with no overflowY', async ($, on) 
   expect(desk.scrolls.map(b => b.key), 'the Boxes with overflowY on Desktop').toEqual([])
   expect([desk.root.type, desk.root.props?.flexDirection], 'the Desktop pane root').toEqual(['Box', 'column'])
   // The whole tree, from the outer column to each run of each row: a Box more or less at any depth is a difference.
-  expect(shape(desk.root), 'the Desktop tree against the terminal tree').toEqual(shape(term.root))
+  // The terminal's scroll footer (the test below) is the one part Desktop leaves out.
+  const termTree = { ...term.root, children: kids(term.root).filter(c => c.props?.key !== 'foot') }
+  expect(shape(desk.root), 'the Desktop tree against the terminal tree').toEqual(shape(termTree))
   expect(desk.body?.text, 'the body Box holds the Board tab').toMatch(/BUILD MATRIX[^]*LANDED TODAY/)
+})
+
+// #2880 D2. Bug it catches: the terminal pane gave no hint that its body scrolls with PgUp and PgDn, or put that line
+// in the part that scrolls (where it is lost at the top), or drew it on Desktop, where the whole pane scrolls and the
+// keys do nothing.
+test('on the terminal the line under the scroll body says PgUp PgDn scroll; Desktop has no such line', async ($, on) => {
+  await loadFull($, on)
+  const term = await paneBoxes($, 'terminal')
+  const top = kids(term.root)
+  expect(top.slice(-2).map(c => c.props?.key), 'the scroll Box, then the footer, last in the pane').toEqual(['body', 'foot'])
+  // At 72 columns the line wraps at a space: its rows, joined again with that space, are the whole line.
+  expect(term.feet.join(' '), 'the footer\'s rows').toBe('PgUp PgDn scroll · the tab keeps its place when you go to Actions and back')
+  expect(term.body?.text ?? '', 'the scroll Box itself').not.toContain('PgUp')
+  const desk = await paneBoxes($, 'desktop')
+  expect([desk.root.text.includes('PgUp'), kids(desk.root).some(c => c.props?.key === 'foot')], 'a footer on Desktop').toEqual([false, false])
+})
+
+// #2880 D3. Bug it catches: after a scroll down in the Board tab, 2 (Actions) and then 1 (Board) showed the Board tab
+// from the top: a pane that drew each tab's body as a Box of its own (another key) or at another place in the tree
+// gives the terminal a new scroll Box, which starts at the top. One mount, so the three trees are one pane's redraws.
+test('the Board tab\'s scroll Box keeps its key and place across a switch to Actions and back', async ($, on) => {
+  await loadFull($, on)
+  const ui = await mountPane($)
+  // The root's children by key, and the scroll Box's place among them, its key and what it holds.
+  const seen = async () => {
+    const boxes = (await ui.findAll({ type: 'Box' })) as PaneBox[]
+    const top = boxes[0] ? kids(boxes[0]) : []
+    const at = top.findIndex(c => c.props?.overflowY === 'scroll')
+    const key = top[at]?.props?.key
+    return { keys: top.map(c => String(c.props?.key)), at, key, text: boxes.find(b => b.key === key)?.text ?? '' }
+  }
+  const board = await seen()
+  await ui.press({ key: 'tab-actions' })
+  const actions = await seen()
+  await ui.press({ key: 'tab-board' })
+  const back = await seen()
+  await ui.unmount()
+  expect([board.text, actions.text, back.text].map(t => /BUILD MATRIX/.test(t)), 'the tab each tree shows: Board, Actions, Board').toEqual([true, false, true])
+  for (const [name, x] of [['Actions', actions], ['Board again', back]] as const) {
+    expect([x.key, x.at, x.keys], `the scroll Box's key and place on ${name}, against the Board tab's`).toEqual([board.key, board.at, board.keys])
+  }
+  expect(board.key, 'the scroll Box\'s key').toBe('body')
 })
 
 // Issue 1461 (O381). Bug it catches: Claude Code keeps a dock 33 columns wide (body 32), but the pane drew at 40
@@ -1057,7 +1101,7 @@ test('with the time option 24-hour, Worker activity and Landed today write 24-ho
   const hm = (min: number) => { const d = new Date(NOW - min * 60_000); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
   const pane = await draw($, 'Pane')
   expect(pane).toMatch(new RegExp(`WORKER ACTIVITY. #3863  build +${hm(10)} PICK ORDER`))
-  expect(pane).toMatch(new RegExp(`Cost${hm(13)} +#3862 `))
+  expect(pane).toMatch(new RegExp(`most recent of 1 ${hm(13)} ✓ #3862 `))
   expect(pane).not.toMatch(/\d [AP]M\b/)
 })
 
@@ -1069,7 +1113,7 @@ test('with the Board\'s Time 24-hour and the time option left at its default, th
   await w.clock.settle()
   const pane = await draw($, 'Pane')
   expect(pane).toMatch(/WORKER ACTIVITY. #3863  build +\d\d:\d\d PICK ORDER/)
-  expect(pane).toMatch(/Cost\d\d:\d\d +#3862 /)
+  expect(pane).toMatch(/most recent of 1 \d\d:\d\d ✓ #3862 /)
   expect(pane).not.toMatch(/\d [AP]M\b/)
 })
 
@@ -2433,7 +2477,11 @@ test('with one card that needs you the tab reads Actions · 1 needs you', async 
   expect((await paneLines($, 72)).filter(l => l.includes('Actions ·')), 'the tab line with one card that needs you').toEqual([' Board  1 [ Actions · 1 needs you ] 2 [ On the belt · 1 ] 3'])
   // Bug it catches (review follow-up): at the 24-column dock the button `[ Actions · 1 needs you ]` took 25 columns; it
   // now drops `needs you` there. The tab shown (23 columns) keeps its whole label.
-  const tabLines = async (w: number) => (await paneLines($, w)).filter(l => l.includes('Actions') || l.includes('Board ') || l === '2')
+  // The lines above the scroll footer, whose `go to Actions` would match too.
+  const tabLines = async (w: number) => {
+    const ls = await paneLines($, w)
+    return ls.slice(0, ls.findIndex(l => l.startsWith('PgUp'))).filter(l => l.includes('Actions') || l.includes('Board ') || l === '2')
+  }
   const narrow = await tabLines(24)
   expect(narrow, 'the tab lines on the Board tab at 24 columns with one card that needs you').toEqual([' Board  1', '[ Actions · 1 ] 2'])
   expect(narrow.every(l => l.length <= 24), `a tab line wider than 24 columns: ${JSON.stringify(narrow)}`).toBe(true)
@@ -2605,7 +2653,8 @@ test('a blocked Needs you card is one short line, the step it failed at or its f
   await key($, '2')
   const at = (lines: string[], lead: string) => lines.slice(lines.findIndex(l => l.startsWith(lead)), lines.findIndex(l => l.startsWith(lead)) + 2)
   const wide = await paneLines($, 100)
-  expect(wide.slice(wide.indexOf('NEEDS YOU')), `the NEEDS YOU lines at 100 columns for the snapshot\n${BLOCKS}`).toEqual([
+  // NEEDS YOU is the Actions tab's last part: the scroll footer comes next, one line at 100 columns.
+  expect(wide.slice(wide.indexOf('NEEDS YOU'), wide.indexOf('PgUp PgDn scroll · the tab keeps its place when you go to Actions and back')), `the NEEDS YOU lines at 100 columns for the snapshot\n${BLOCKS}`).toEqual([
     'NEEDS YOU',
     '#3890 blocked: the session made no change, so there is nothing to review.',
     '  [ Retry ] [ Hold ] [ Close ]',

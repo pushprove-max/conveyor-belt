@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// The setup box's Copy from a project: another project's values in place of the defaults, sent only by Next (#1789).
-// Shared setup: dashboard-view.helpers.mjs.
+// The setup box's Copy from a project, on Control Tower v2's Rules destination (v2.html): another project's values in
+// place of the defaults, sent only by Next (#1789). Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { clone, boot, deliver, full, settle, act, cases, startFrom } from './dashboard-view.helpers.mjs';
+import { clone, deliver, full, settle, act, cases, startFrom } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8'));
@@ -35,8 +37,8 @@ function snap(host, over = {}) {
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
   return d;
 }
-// The cases open the page on the Rules tab, where the setup is drawn, with Show at sample: at All projects the tab
-// shows the project choice and no setup.
+// The cases open the page on the Rules destination, where the setup is drawn, with Show at sample: at All projects
+// it shows the project choice and no setup.
 const RULES_SAMPLE = '?tab=rules&project=sample';
 // Picks widgetshop's card on Step 0, then shows the first step.
 const copy = (w) => startFrom(w, 'widgetshop');
@@ -63,8 +65,8 @@ const far = (w) => box(w).querySelector('.onboard-far');
 // the step says. Also caught: Land as copied from the source's record alone (its pack's pull request lost), Lanes,
 // Done without asking and the Split limits not copied, a Never build label sent with the other project's area prefix
 // (the engine here refuses it), and The Test step solo sent while Only the Test step runs tests is still on (refused).
-test('Setup: Copy from a project on another build machine fills each step with its values, its accounts not', async () => {
-  const w = boot({ query: RULES_SAMPLE });
+test('v2 Setup: Copy from a project on another build machine fills each step with its values, its accounts not', async () => {
+  const w = v2({ query: RULES_SAMPLE });
   deliver(w, snap('otherhost', { suiteMachine: { kind: 'ssh', target: 'box.example.com' } }));
   assert.ok(!box(w).hidden, 'the setup box is open');
   startFrom(w, '');
@@ -120,8 +122,8 @@ test('Setup: Copy from a project on another build machine fills each step with i
 // Bugs: an account named on another build machine would be sent to this one; and a value both projects hold was sent
 // again (Next sent suite-machine local, an action only an admin may send, so a member's setup stopped at Limits). From
 // a project on the same build machine, the accounts are copied, and a suite machine the same as this one's sends nothing.
-test('Setup: Copy from a project on the same build machine copies its accounts and sends no value this project holds', async () => {
-  const w = boot({ query: RULES_SAMPLE });
+test('v2 Setup: Copy from a project on the same build machine copies its accounts and sends no value this project holds', async () => {
+  const w = v2({ query: RULES_SAMPLE });
   deliver(w, snap('buildhost'));
   copy(w);
   const sends = await walk(w, 'Automation & Foreman');
@@ -135,8 +137,8 @@ test('Setup: Copy from a project on the same build machine copies its accounts a
 // Bugs: a click on one choice of a copied row sent only that choice and set the row, so the row's other copied values
 // were lost; and the Devbox copied into the preview of Release suite runs on started a check (which can lease a box)
 // before the owner confirmed that machine.
-test('Setup: Copy from a project: a click in a copied row keeps its other values; a copied Devbox starts no check', async () => {
-  const w = boot({ query: RULES_SAMPLE });
+test('v2 Setup: Copy from a project: a click in a copied row keeps its other values; a copied Devbox starts no check', async () => {
+  const w = v2({ query: RULES_SAMPLE });
   deliver(w, snap('buildhost', { suiteMachine: { kind: 'devbox' } }));
   copy(w);
   await settle();
@@ -161,8 +163,8 @@ test('Setup: Copy from a project: a click in a copied row keeps its other values
 // the 4 copied); a source with lanes and no lending (`control lanes` writes the lanes alone) kept this project's
 // lanes; a click on the selected Off with 1 card sent teststep=solo while Only the Test step runs tests was still on
 // (the engine refuses it); and Check the box, on a copied ssh machine not saved, checked the saved machine.
-test('Setup: Copy from a project: a default button, Pick settings lists, Lanes and the Test step send what the box shows', async () => {
-  const w = boot({ query: RULES_SAMPLE });
+test('v2 Setup: Copy from a project: a default button, Pick settings lists, Lanes and the Test step send what the box shows', async () => {
+  const w = v2({ query: RULES_SAMPLE });
   const d = snap('buildhost', { suiteMachine: { kind: 'ssh', target: 'box.example.com' } }), r = d.panels.rules.data, theirs = r.others.widgetshop;
   delete theirs.control.laneLend;
   theirs.control.rules.pick = 'shadow';
@@ -197,8 +199,8 @@ test('Setup: Copy from a project: a default button, Pick settings lists, Lanes a
 // Bug: the Testing & checks step has Only the Test step runs tests before The Test step (their order in the Rules group), and
 // Next sent them in that order: Only the Test step runs tests on while this project's The Test step is still solo,
 // which the engine refuses (solobad in conveyor/lib/control.sh). The Test step goes first when the other turns on.
-test('Setup: Copy from a project sends The Test step before Only the Test step runs tests turns on', async () => {
-  const w = boot({ query: RULES_SAMPLE });
+test('v2 Setup: Copy from a project sends The Test step before Only the Test step runs tests turns on', async () => {
+  const w = v2({ query: RULES_SAMPLE });
   const d = snap('buildhost'), r = d.panels.rules.data;
   Object.assign(r.control.rules, { teststep: 'solo', teststeponly: false });
   Object.assign(r.others.widgetshop.control.rules, { teststep: 'on', teststeponly: true });
@@ -214,8 +216,8 @@ test('Setup: Copy from a project sends The Test step before Only the Test step r
 // With Least 8 saved and no Most saved, the pack's Most lowered to 3 shows Least 3: a copy of Most 4, Least 2 sent
 // reviewsmax=4 first, which the engine refuses while the stored Least is 8 (reviewsbad(), pylib/control/rules.py). Both
 // go in one `rules` action, so the engine checks the final pair.
-test('Setup: Copy from a project sends Most and Least reviews per card in one action, whatever Least is stored', async () => {
-  const w = boot({ query: RULES_SAMPLE });
+test('v2 Setup: Copy from a project sends Most and Least reviews per card in one action, whatever Least is stored', async () => {
+  const w = v2({ query: RULES_SAMPLE });
   const d = snap('buildhost'), r = d.panels.rules.data, pack = { max: 3, min: 1, minorStop: true };
   Object.assign(r, { packReviews: pack });
   Object.assign(r.control.rules, { reviewsmax: null, reviewsmin: 8 });
@@ -232,8 +234,8 @@ test('Setup: Copy from a project sends Most and Least reviews per card in one ac
 // as Pull request (a landing could push to the default branch in between), and Your issues start in (which wakes the
 // loop) before the dependency guard. The rules that start work go last in their step when they start it.
 const at = (posts, action, a) => posts.findIndex((p) => p.action === action && (!a || p.args.includes(a)));
-test('Setup: Next saves Send landed cards to before Push on landing, and the dependency guard before Your issues start in', async () => {
-  const w = boot({ query: RULES_SAMPLE });
+test('v2 Setup: Next saves Send landed cards to before Push on landing, and the dependency guard before Your issues start in', async () => {
+  const w = v2({ query: RULES_SAMPLE });
   // sample: push off, Main, the dependency guard off, its own and collaborators' issues start held; widgetshop: push
   // on, Pull request (from its pack), the guard on, both start in the queue.
   const d = snap('buildhost');
@@ -256,8 +258,8 @@ test('Setup: Next saves Send landed cards to before Push on landing, and the dep
 // Bug: the rules that start work went last even when they stop it, so Push on landing went off after Send landed
 // cards to was saved as Main and Push after a combined test run off: a landing held for a combined test run could be
 // pushed to the default branch in between. A rule that stops work goes first in its step.
-test('Setup: Next saves Push on landing off before Send landed cards to and Push after a combined test run', async () => {
-  const w = boot({ query: RULES_SAMPLE });
+test('v2 Setup: Next saves Push on landing off before Send landed cards to and Push after a combined test run', async () => {
+  const w = v2({ query: RULES_SAMPLE });
   // sample: push on, Pull request, Push after a combined test run on; widgetshop: push off, Main, combined runs off.
   const d = snap('buildhost'), r = d.panels.rules.data;
   r.control.landAs = 'pr';
@@ -276,8 +278,8 @@ test('Setup: Next saves Push on landing off before Send landed cards to and Push
 // Bug: Your issues start in and Collaborators' issues start in went first in their step when they changed to Held.
 // Each start command wakes the loop, so the woken pick could take a forced issue with an open dependency before the
 // dependency guard was saved on. The start rules go after the guard at Held too.
-test('Setup: Next saves the dependency guard on before Your issues and Collaborators\' issues start held', async () => {
-  const w = boot({ query: RULES_SAMPLE });
+test('v2 Setup: Next saves the dependency guard on before Your issues and Collaborators\' issues start held', async () => {
+  const w = v2({ query: RULES_SAMPLE });
   // sample: the guard off, both start in the queue; widgetshop: the guard on, both start held.
   const d = snap('buildhost'), r = d.panels.rules.data;
   Object.assign(r.control, { depGuard: false, start: 'queue', startCollaborator: 'queue' });
@@ -295,8 +297,8 @@ test('Setup: Next saves the dependency guard on before Your issues and Collabora
 // Bug: a Review of new rules (Lanes and The Test step new, Cards at once and Only the Test step runs tests confirmed
 // before) drew Lanes for the copied Cards at once and sent Only the Test step runs tests off before solo: rules the
 // box does not show, changed without being asked.
-test('Setup: Copy from a project in a Review changes no rule confirmed before', async () => {
-  const w = boot({ query: RULES_SAMPLE });
+test('v2 Setup: Copy from a project in a Review changes no rule confirmed before', async () => {
+  const w = v2({ query: RULES_SAMPLE });
   const d = snap('buildhost');
   d.panels.rules.data.control.onboarded = { at: '2026-11-01T00:00:00Z', rules: ['cap', 'teststeponly'] };
   deliver(w, d);
@@ -319,8 +321,8 @@ test('Setup: Copy from a project in a Review changes no rule confirmed before', 
 // Cards at once with it (onbSet), so the step was confirmed at this project's cap 2 while Lanes showed the copied 4.
 // With no list of lanes sent after it, the cap goes with keep: the host refuses it if a lane saved since the snapshot
 // has kinds it would cut.
-test('Setup: Copy from a project: Keep as shown on Lanes sends the copied Cards at once', async () => {
-  const w = boot({ query: RULES_SAMPLE });
+test('v2 Setup: Copy from a project: Keep as shown on Lanes sends the copied Cards at once', async () => {
+  const w = v2({ query: RULES_SAMPLE });
   const d = snap('buildhost');
   Object.assign(d.panels.rules.data.control, { cap: 2, lanes: [['issue'], ['test']], laneLend: true });
   deliver(w, d);
@@ -335,8 +337,8 @@ test('Setup: Copy from a project: Keep as shown on Lanes sends the copied Cards 
 // Bug: with [[],[],["test"]] and lending off in both projects, at cap 3 here and cap 2 in widgetshop, GitHub issues
 // given to Card 1 sent widgetshop's `cap 2` first, which cut Card 3, and the edit, the same on Card 3 before and after,
 // did not put it back. A copied Cards at once that cuts a lane with kinds is not sent: Lanes is drawn at the 3 in force.
-test('Setup: Copy from a project at a lower Cards at once keeps Card 3\'s Test fixes through a Lanes edit', async () => {
-  const w = boot({ query: RULES_SAMPLE });
+test('v2 Setup: Copy from a project at a lower Cards at once keeps Card 3\'s Test fixes through a Lanes edit', async () => {
+  const w = v2({ query: RULES_SAMPLE });
   const d = snap('buildhost', { cap: 2, lanes: [[], [], ['test']], laneLend: false });
   Object.assign(d.panels.rules.data.control, { cap: 3, lanes: [[], [], ['test']], laneLend: false });
   deliver(w, d);
@@ -354,8 +356,8 @@ test('Setup: Copy from a project at a lower Cards at once keeps Card 3\'s Test f
 // Bug: with Skip the Test step on here and widgetshop holding Only the Test step runs tests on and Skip the Test step
 // off (a pair the engine takes), Next on Limits sent teststeponly=on before testskip=off, and the engine refused the
 // first (testskip=on with teststeponly=on): the setup stopped at Limits. The rule that turns off goes first.
-test('Setup: Copy from a project sends Skip the Test step off before Only the Test step runs tests on', async () => {
-  const w = boot({ query: RULES_SAMPLE });
+test('v2 Setup: Copy from a project sends Skip the Test step off before Only the Test step runs tests on', async () => {
+  const w = v2({ query: RULES_SAMPLE });
   const d = snap('buildhost'), r = d.panels.rules.data;
   Object.assign(r.control.rules, { testskip: true, teststeponly: false });
   Object.assign(r.others.widgetshop.control.rules, { teststep: 'on', teststeponly: true, testskip: false });
@@ -369,8 +371,8 @@ test('Setup: Copy from a project sends Skip the Test step off before Only the Te
 
 // Bug: the same pair, but Keep this value on Only the Test step runs tests: it sent teststeponly=on with no copied
 // testskip=off before it (onbLead led only The Test step's solo), and the engine refused it, so Set up stopped there.
-test('Setup: Copy from a project: Keep as shown on Only the Test step runs tests sends Skip the Test step off first', async () => {
-  const w = boot({ query: RULES_SAMPLE });
+test('v2 Setup: Copy from a project: Keep as shown on Only the Test step runs tests sends Skip the Test step off first', async () => {
+  const w = v2({ query: RULES_SAMPLE });
   const d = snap('buildhost'), r = d.panels.rules.data;
   Object.assign(r.control.rules, { testskip: true, teststeponly: false });
   Object.assign(r.others.widgetshop.control.rules, { teststep: 'on', teststeponly: true, testskip: false });
@@ -386,8 +388,8 @@ test('Setup: Copy from a project: Keep as shown on Only the Test step runs tests
 // Bug (review E9): with Only the Test step runs tests confirmed On before, a Review of new rules copied Skip the Test
 // step On from widgetshop, and Next sent testskip=on alone, which the engine refuses (testskip=on with
 // teststeponly=on), so Setup stopped at Limits. onbCopy kept back only a copied solo.
-test('Setup: Copy from a project in a Review offers no Skip the Test step On refused by a rule confirmed before', async () => {
-  const w = boot({ query: RULES_SAMPLE });
+test('v2 Setup: Copy from a project in a Review offers no Skip the Test step On refused by a rule confirmed before', async () => {
+  const w = v2({ query: RULES_SAMPLE });
   const d = snap('buildhost'), r = d.panels.rules.data;
   Object.assign(r.control.rules, { teststep: 'on', teststeponly: true, testskip: false });
   r.control.onboarded = { at: '2026-11-01T00:00:00Z', rules: ['teststeponly'] };
@@ -405,8 +407,8 @@ test('Setup: Copy from a project in a Review offers no Skip the Test step On ref
 // Bug (review E1): widgetshop holds Skip the Test step and Only the Test step runs tests both on (saved by an older
 // engine), and both are off here. Both rows showed the copied On, Next on Limits saved teststeponly=on first, then the
 // engine refused testskip=on and Setup stayed on Limits. Neither of the refused pair is offered.
-test('Setup: Copy from a project offers neither of a copied pair the engine refuses', async () => {
-  const w = boot({ query: RULES_SAMPLE });
+test('v2 Setup: Copy from a project offers neither of a copied pair the engine refuses', async () => {
+  const w = v2({ query: RULES_SAMPLE });
   const d = snap('buildhost'), r = d.panels.rules.data;
   Object.assign(r.control.rules, { teststep: 'on', testskip: false, teststeponly: false });
   Object.assign(r.others.widgetshop.control.rules, { teststep: 'on', testskip: true, teststeponly: true });

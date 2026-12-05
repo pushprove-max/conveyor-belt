@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Needs you's Retry fresh and Change Done-when on a blocked split part (panels/needs.js, parts/needs-amend.js): the
-// part is named and sent by its card id, as POST /control retry <card id> --fresh and part <card id> amend <items>.
-// A split part's name on the belt, in Needs you and in Landed, with its place (<n>/<of>) (parts/app-text.js issueLink()).
-// Shared setup: dashboard-view.helpers.mjs.
+// Needs you's Retry fresh and Change Done-when on a blocked split part (panels/needs.js, parts/needs-amend.js), in
+// Control Tower v2's Action Dock (v2.html): the part is named and sent by its card id, as POST /control retry <card id>
+// --fresh and part <card id> amend <items>. A split part's name on the belt, in Needs you and in Landed, with its place
+// (<n>/<of>) (parts/app-text.js issueLink()). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, panel, deliver, next, settle, full, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, deliver, next, settle, full, cases } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const CARD = 'c20261130T010000-sample-0';
@@ -13,23 +14,24 @@ const blocked = (name, more = {}) => {
   data.panels.needs.data.cards.blocked.push({ repo: 'sample', card: CARD, issue: 0, name, title: 'Pay page: totals', reason: 'review: asked for changes twice', since: iso(T0), url: null, waitsOn: null, ...more });
   return data;
 };
+// The part's row in Needs you as the dock shows it (shown() throws when the page hides the panel).
+const partRow = (w) => shown(w, 'needs').querySelector(`li[data-key="blocked:${CARD}"]`);
 
 // Bug: Needs you offered a blocked split part no way to change its Done-when items or to retry it without its kept
 // work, so its next build ran against the old items: the owner had to use the command line.
-test('Needs you: a blocked split part is retried fresh and its Done-when changed, by its card id', async () => {
-  const w = boot({ list: ['needs'] });
+test('v2 Needs you: a blocked split part is retried fresh and its Done-when changed, by its card id', async () => {
+  const w = v2({ list: ['needs'] });
   deliver(w, blocked('Split part of #12'));
-  const row = () => panel(w, 'needs').querySelector(`li[data-key="blocked:${CARD}"]`);
-  const fresh = () => row().querySelector('button[data-act="fresh"]');
+  const fresh = () => partRow(w).querySelector('button[data-act="fresh"]');
   fresh().click();
   await settle();
   assert.equal(fresh().textContent, 'Click again to retry Split part of #12 without its kept work');
   fresh().click();
   await settle();
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'retry', args: [CARD, '--fresh'], repo: 'sample' } }]);
-  const d = boot({ list: ['needs'] });
+  const d = v2({ list: ['needs'] });
   deliver(d, blocked('Split part of #12'));
-  const box = panel(d, 'needs').querySelector(`li[data-key="blocked:${CARD}"] .part-amend`);
+  const box = partRow(d).querySelector('.part-amend');
   const items = box.querySelector('textarea'), change = box.querySelector('button[data-act="part-amend"]'), note = box.querySelector('.answer-note');
   // Odd data the server refuses is not sent, and the note names why: no item, and a line that is not one item.
   for (const [value, said] of [['', 'Not sent: write at least one item: a line that starts with a dash and a space.'],
@@ -66,10 +68,10 @@ test('Needs you: a blocked split part is retried fresh and its Done-when changed
 
 // Bug: a part blocked on a sibling shut without landing (waitsOn) offered Retry fresh, but `retry` of the part retries
 // the sibling (lib/issues.sh retry(), partsib()), so --fresh dropped the sibling's kept work, not the part's.
-test('Needs you: a split part that waits on a shut sibling has Retry but no Retry fresh', () => {
-  const w = boot({ list: ['needs'] });
+test('v2 Needs you: a split part that waits on a shut sibling has Retry but no Retry fresh', () => {
+  const w = v2({ list: ['needs'] });
   deliver(w, blocked('Split part of #12', { waitsOn: 'c20261130T000000-sample-0' }));
-  const row = panel(w, 'needs').querySelector(`li[data-key="blocked:${CARD}"]`);
+  const row = partRow(w);
   assert.ok(row.querySelector('button[data-act="retry"]'), 'it still has Retry');
   assert.equal(row.querySelector('button[data-act="fresh"]'), null);
   assert.ok(row.querySelector('.part-amend'), 'it still has Change Done-when');
@@ -78,21 +80,21 @@ test('Needs you: a split part that waits on a shut sibling has Retry but no Retr
 // Bug: a part blocked on a shut sibling after the last snapshot came from the live records with no waitsOn at all, and
 // Needs you took that for "waits on none": it offered Retry fresh, which dropped the sibling's kept work. A row that
 // does not say what it waits on has Retry only.
-test('Needs you: a split part row with no waitsOn has Retry but no Retry fresh', () => {
-  const w = boot({ list: ['needs'] });
+test('v2 Needs you: a split part row with no waitsOn has Retry but no Retry fresh', () => {
+  const w = v2({ list: ['needs'] });
   const data = blocked('Split part of #12', { fromRecords: true });
   delete data.panels.needs.data.cards.blocked.at(-1).waitsOn;
   deliver(w, data);
-  const row = panel(w, 'needs').querySelector(`li[data-key="blocked:${CARD}"]`);
+  const row = partRow(w);
   assert.ok(row.querySelector('button[data-act="retry"]'), 'it still has Retry');
   assert.equal(row.querySelector('button[data-act="fresh"]'), null);
 });
 
 // Bug catch: another card with no issue (a main-red fix card) offers neither: partamend() refuses any card that is no split part.
-test('Needs you: a blocked main-red fix card has no Retry fresh and no Change Done-when', () => {
-  const w = boot({ list: ['needs'] });
+test('v2 Needs you: a blocked main-red fix card has no Retry fresh and no Change Done-when', () => {
+  const w = v2({ list: ['needs'] });
   deliver(w, blocked('Main is red (abcdef123456)'));
-  const row = panel(w, 'needs').querySelector(`li[data-key="blocked:${CARD}"]`);
+  const row = partRow(w);
   assert.ok(row.querySelector('button[data-act="retry"]'), 'it still has Retry');
   assert.equal(row.querySelector('button[data-act="fresh"]'), null);
   assert.equal(row.querySelector('.part-amend'), null);
@@ -100,9 +102,10 @@ test('Needs you: a blocked main-red fix card has no Retry fresh and no Change Do
 
 // Bug: the belt, Needs you and Landed named every split part of #1453 "Split part of #1453", so the owner could not
 // tell its parts apart (which one is blocked, which is building). A row with part: {n, of} shows its place; a row with
-// no part key, or with a part the Board cannot read, shows the name as it was.
-test('the belt, Needs you and Landed show a split part as Split part of #<n> (<n>/<of>) when its row has part', () => {
-  const w = boot({ list: ['belt', 'needs', 'landed'], open: ['landed'] }); // Landed starts collapsed, and is drawn only when open
+// no part key, or with a part the Board cannot read, shows the name as it was. On v2 the belt is Live Floor's On the
+// Belt and Landed its Landed Today; shown() opens each view in turn.
+test('v2: the belt, Needs you and Landed show a split part as Split part of #<n> (<n>/<of>) when its row has part', () => {
+  const w = v2({ list: ['belt', 'needs', 'landed'] });
   const data = blocked('Split part of #1453', { part: { n: 2, of: 3 } });
   // Needs you shows 5 blocked rows at first (its rows step): the list is this part and its 4 copies only. A copy
   // with part undefined has no part key at all (JSON drops it), as a row from an engine that sends no part.
@@ -119,7 +122,7 @@ test('the belt, Needs you and Landed show a split part as Split part of #<n> (<n
   landed.unshift({ ...done, card: 'c9-20', issue: 0, name: 'Split part of #1453', part: { n: 3, of: 3 }, url: null },
     { ...done, card: 'c9-21', issue: 0, name: 'Split part of #1453', url: null });
   deliver(w, data);
-  const link = (id, key) => panel(w, id).querySelector(`li[data-key="${key}"] .issue`).textContent;
+  const link = (id, key) => shown(w, id).querySelector(`li[data-key="${key}"] .issue`).textContent;
   assert.equal(link('belt', 'sample:c9-10'), 'Split part of #1453 (2/3)');
   assert.equal(link('belt', 'sample:c9-11'), 'Split part of #1453', 'a belt row with no part');
   assert.equal(link('belt', 'sample:c9-12'), 'Main is red (abc)', 'part is read only on a split part');

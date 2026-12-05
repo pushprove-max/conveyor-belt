@@ -82,7 +82,8 @@ def steplog(cards, st, main, c, step):
     """The log of card c's step (STEPLOGS) where it is now, as the snapshot's paths name it, a path from the checkout
     main or from the cards folder: kept/<card>/<card>.<log> in the state folder st, where block() (lib/push.sh) moves a
     blocked card's logs, as a path from main when st is inside the checkout, else as a path from the cards folder (a
-    state folder outside the checkout, the host file's stateDir); else <card>.<log> from the cards folder.
+    state folder outside the checkout, the host file's stateDir), always with a leading ../ (one inside the cards folder
+    as ../<cards folder name>/...); else <card>.<log> from the cards folder.
     None for a step with no log, or a log at neither place."""
     x = STEPLOGS.get(step)
     if x is None or not isinstance(c, str) or "/" in c or c in ("", ".", ".."):
@@ -94,7 +95,10 @@ def steplog(cards, st, main, c, step):
         if p != ".." and not p.startswith(("../", "/")):
             return p
         if hascards:
-            return os.path.relpath(k, cards)
+            # A path with a slash that does not start with ../ is read from the checkout (hooks/units-fetch.sh file), so
+            # a state folder inside the cards folder is named through the cards folder's own name.
+            p = os.path.relpath(k, cards)
+            return p if p.startswith("../") else os.path.join("..", os.path.basename(os.path.normpath(cards)), p)
     if hascards and os.path.isfile(os.path.join(cards, n)):
         return n
     return None

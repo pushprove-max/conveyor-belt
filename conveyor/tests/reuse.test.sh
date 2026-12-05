@@ -187,15 +187,16 @@ EOF
 # fix that only re-indents Python (the same words in the same lines, so git patch-id gives one id) kept the old test
 # pass and review; the change at other line numbers, on a main that moved above it, lost them. It calls the functions:
 # the two reuses read nothing else of the change. The review line is stubbed to the patch, the main and the seen text
-# the last review kept (stdb), its main being the HEAD asked about, so only the patch decides.
+# the last review kept (stdb), its main and tree being the HEAD and staged tree asked about, so only the patch decides
+# (the exact tree on an unchanged main is reusetree.test.sh's).
 t_reusereindent() {
   eval "$(sed -n '/^cardpatch() {/p; /^tested() {/,/} # <worktree>$/p; /^readyput() {/,/^}/p; /^testedhere() {/p' "$SRC/lib/claim.sh"; sed -n '/^reusable() {/,/^}/p' "$SRC/lib/review.sh")"
   local d=$T/reindent r; mkdir "$d" && git -C "$d" init -q && git -C "$d" config user.email t@example.com && git -C "$d" config user.name t || fail "no repo"
   printf 'for i in range(3):\n    print(i)\nprint("done")\n' > "$d/f.py"; git -C "$d" add f.py; git -C "$d" commit -qm base
   r=$d.ready; echo '{}' > "$r"
   # shellcheck disable=SC2317 # reusable() calls it
-  stdb() { jq -cn --arg p "$KEPT" --arg m "$(git -C "$d" rev-parse HEAD)" '{step: "review", result: "GO", patch: $p, main: $m, seen: "s", time: "t"}'; }
-  reuse() { reusable c "$(cardpatch "$d")" "$(git -C "$d" rev-parse HEAD)" s >/dev/null; } # the last review is reused
+  stdb() { jq -cn --arg p "$KEPT" --arg m "$(git -C "$d" rev-parse HEAD)" --arg t "$(git -C "$d" write-tree)" '{step: "review", result: "GO", patch: $p, main: $m, tree: $t, seen: "s", time: "t"}'; }
+  reuse() { reusable c "$(cardpatch "$d")" "$(git -C "$d" rev-parse HEAD)" s "$(git -C "$d" write-tree)" >/dev/null; } # the last review is reused
   stage() { printf '%s\n' "$1" >> "$d/f.py"; git -C "$d" add f.py; } # <the added line>
   stage '    print("inside")'; tested "$d"; KEPT=$(cardpatch "$d")
   testedhere "$d" && reuse || fail "the test pass or the review was not found on the change it passed on"

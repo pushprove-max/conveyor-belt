@@ -2,7 +2,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- /units in Claude Desktop's Chat tab: the view server.py names ui://conveyor/units. It draws the units tool's
      structured content (each record's snapshot, as `conveyor.sh snapshot` gives it) and reads it again every 30 s while
-     it shows, and on Read again. It only reads. Out of inline it adds the Metrics section (the Board's Cost by step,
+     it shows, and on Read again. It only reads: a needs-you card's paths show as text with a Copy button, and it opens
+     no file. Out of inline it adds the Metrics section (the Board's Cost by step,
      Time in each step, By model and By project, for 24 hours or 7 days); ⤢ Expand moves it to full screen and back,
      and Colours picks the light or dark theme, kept in the view's own storage. -->
 
@@ -83,6 +84,11 @@ button { font: inherit; color: inherit; }
 .why-code { padding: 0 3px; border-radius: 3px; background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-sm);
   font-style: italic; font-weight: 500; color: var(--accent); }
 .finding-at { margin: 2px 0 0; color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+/* A needs-you card's paths (server.py need_paths): each as monospace text with a Copy button, as the approved mockup. */
+.u-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 6px; font-size: var(--fs-sm); }
+.u-links .lab { color: var(--muted); font-size: var(--fs-xs); }
+.u-links .meta { min-width: 0; font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.copy { border: 1px solid var(--border); background: var(--surface); color: var(--muted); border-radius: 5px; font-size: 11px; padding: 0 6px; margin-left: 4px; cursor: pointer; }
 /* A belt card's step bar (server.py belt_bars): the warning colour when the step has run 10 minutes or more. */
 .step { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2); align-items: center; margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); }
 .step-bar { position: relative; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
@@ -193,8 +199,12 @@ button { font: inherit; color: inherit; }
     const blocked = all((s) => s.needsYou.blocked);
     const theForemans = (x) => x.foreman && x.foreman.note && x.foreman.ask !== true;
     const at = (x) => Date.parse(x.since) || 0;
-    const needs = [...all((s) => s.needsYou.waiting).map((x) => ({ ...x, yes: true })), ...blocked.filter((x) => !theForemans(x))]
-      .sort((a, b) => Number(!!b.yes) - Number(!!a.yes) || at(a) - at(b));
+    // Needs you also lists the cards waiting for your decision (needsYou.asks), as the Board does: with the cards
+    // waiting for your yes, first, oldest first.
+    const yours = (x) => Number(!!(x.yes || x.decide));
+    const needs = [...all((s) => s.needsYou.asks).map((x) => ({ ...x, decide: true })), ...all((s) => s.needsYou.waiting).map((x) => ({ ...x, yes: true })),
+      ...blocked.filter((x) => !theForemans(x))]
+      .sort((a, b) => yours(b) - yours(a) || at(a) - at(b));
     const belt = all((s) => s.belt), landing = belt.filter((x) => x.offCap === true || x.step === 'push' || x.step === 'issue').length;
     const caps = recs.map((r) => num(r.snapshot.health && r.snapshot.health.builderCap)).filter((n) => n !== null);
     const todays = recs.map((r) => num(r.snapshot.cost.today));
@@ -227,12 +237,30 @@ button { font: inherit; color: inherit; }
   }
   const idOf = (x) => (x.issue ? `${x.repo === S.data.own ? '' : x.repo}#${x.issue}` : x.name || x.card || '');
   function row(x) {
-    const ask = !x.yes && x.foreman && x.foreman.ask === true;
-    const chip = x.yes ? ['chip-warn', 'needs your yes'] : ask ? ['chip-warn', 'waits for your answer'] : ['chip-bad', 'blocked'];
-    const text = x.yes ? x.sentence || 'a visible change' : ask ? x.foreman.note : x.reason || 'no reason recorded';
-    const when = x.yes ? `waiting ${ago(x.since)}` : `blocked ${ago(x.since)} ago`;
-    return `<li class="row${x.yes ? ' is-new' : ''}"><div class="finding-head"><span class="issue">${esc(idOf(x))}</span><span class="title">${esc(x.title || '')}</span><span class="chip ${chip[0]}">${chip[1]}</span></div>`
-      + `<p class="finding-text finding-claim">${findingText(String(text))}</p><p class="finding-at">${esc(`${when} · ${x.card || ''}`)}</p></li>`;
+    const ask = !x.yes && !x.decide && x.foreman && x.foreman.ask === true;
+    const chip = x.yes ? ['chip-warn', 'needs your yes'] : x.decide ? ['chip-warn', 'waits for your decision'] : ask ? ['chip-warn', 'waits for your answer'] : ['chip-bad', 'blocked'];
+    const text = x.yes ? x.sentence || 'a visible change' : x.decide ? x.question || 'no question recorded' : ask ? x.foreman.note : x.reason || 'no reason recorded';
+    const when = x.yes || x.decide ? `waiting ${ago(x.since)}` : `blocked ${ago(x.since)} ago`;
+    return `<li class="row${x.yes || x.decide ? ' is-new' : ''}"><div class="finding-head"><span class="issue">${esc(idOf(x))}</span><span class="title">${esc(x.title || '')}</span><span class="chip ${chip[0]}">${chip[1]}</span></div>`
+      + `<p class="finding-text finding-claim">${findingText(String(text))}</p><p class="finding-at">${esc(`${when} · ${x.card || ''}`)}</p>${pathsOf(x)}</li>`;
+  }
+  // A needs-you card's paths, from its entry in the structured content's paths (server.py need_paths): each as its
+  // label, `<path>[:<line>]` in monospace and a Copy button that puts that text on the clipboard. The view opens no
+  // file: the files are on the build machine.
+  const pathText = (p) => `${p.path}${num(p.line) ? `:${p.line}` : ''}`;
+  function pathsOf(x) {
+    const e = x.card ? list(S.data.paths).find((y) => y.repo === x.repo && y.card === x.card) : null;
+    return list(e && e.paths).filter((p) => typeof p.path === 'string' && p.path).map((p) => `<div class="u-links"><span class="lab">${esc(p.label || '')}</span>`
+      + `<span class="meta">${esc(pathText(p))}</span><button class="copy" type="button" data-copy="${esc(pathText(p))}">Copy</button></div>`).join('');
+  }
+  function copy(e) {
+    const b = e.target.closest('button.copy');
+    if (!b) return;
+    const done = (text) => { b.textContent = text; };
+    const clip = navigator.clipboard;
+    // A host that gives the view no clipboard: the button says so, and the path stays as text to select.
+    if (!clip || typeof clip.writeText !== 'function') { done('Not copied'); return; }
+    clip.writeText(b.dataset.copy).then(() => done('Copied'), () => done('Not copied'));
   }
   function brief(x, chip, cls, below) {
     return `<li class="row${cls || ''}"><div class="finding-head"><span class="issue">${esc(idOf(x))}</span><span class="title">${esc(x.title || '')}</span>${chip}</div>${below || ''}</li>`;
@@ -344,6 +372,8 @@ button { font: inherit; color: inherit; }
       ${footLine(b)}
       <div class="ucard-actions"><button class="btn btn-primary" type="button" id="board">Open the board</button><button class="btn" type="button" id="again">Read again</button></div>
     </div>`;
+    const needs = document.getElementById('needs');
+    if (needs) needs.addEventListener('click', copy);
     document.getElementById('board').addEventListener('click', openBoard);
     document.getElementById('again').addEventListener('click', readAgain);
     document.getElementById('expand').addEventListener('click', expand);

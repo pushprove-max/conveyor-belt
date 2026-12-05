@@ -271,6 +271,12 @@ A word wider than the pane breaks between whole characters.
   dollars and the gap go on a line under the head. When `$4.10+` does not fit next to the host, the dollars show only
   on the line under the head. With no gap, the dollars move there in the same way when they do not fit next to the
   host (`$4.50`).
+  The head also shows the cards and the dollars per running hour of the last 24 hours, the same figures as the METRICS
+  lines: `1.38 / h Cards / running h · $6.12 / h Cost / running h`, or `–` for 24 hours with no running hour. With one
+  project, they show before `DAY SPEND` when the head has room for them. If not, they show under the head and wrap
+  between the figures. A figure wider than the pane breaks between its words. With more than one project, the figures
+  of each project start on a new line under the head, with the project name first. A project whose snapshot has no
+  rates shows no figures.
 - **The count band**, between two rules: `4 ON BELT · 0 READY · 5 WAITING · 0 NEEDS YOU`. `READY` counts the issues
   that the loop can pick now. `WAITING` counts the issues that wait on another card.
   When the line is wider than the pane, the dots lose their spaces. When it is still too wide, the band wraps to two
@@ -287,7 +293,9 @@ A word wider than the pane breaks between whole characters.
   [The actions tab](#the-actions-tab).
   In the terminal, the head, the count band and the tabs stay at the top of the pane. The part under the tabs
   scrolls: press PgUp or PgDn while the pane has the focus. Each tab keeps its scroll place when you go to another
-  tab and back. In the Code tab of Claude Desktop, the whole pane scrolls, with the head and the tabs.
+  tab and back. A dim line under that part says so: it starts `PgUp PgDn scroll`, and says that the tab keeps its
+  place when you go to the actions tab and back. In the Code tab of Claude Desktop, the whole pane scrolls, with the
+  head and the tabs, and that line does not show.
 - **The status line**: the Foreman's state (`Foreman listening`, or `Foreman not listening` with the reason), a loop
   that is not picking (`shop paused`), and on the right `! 2 plugin problems` when the Foreman noted some. The count
   holds only the problems that are not filed yet. When the Foreman says that a problem was filed (`filed as #<n>`),
@@ -368,11 +376,14 @@ A word wider than the pane breaks between whole characters.
   to more lines, so none is lost. A reason too wide for one line goes on to more lines at its spaces. A word wider
   than the line breaks between whole characters.
 - **LANDED TODAY · 20**: the count of every card landed today; on the right, `5 most recent of 20`. One row for each of the five most recent cards: the time
-  it landed, the issue, the last verdict and its round (`✓ GO r2`), its overall time and its cost (or `pushing`,
-  `issue open` or `not pushed`). A card that still waits shows `waiting` there, and what it waits for (such as
-  `Landed, waiting for Push landed`) on the line under its row. A card with a step that has no price shows `$4.10+`
-  as its cost, and `$4.10 + 1 step not priced` on the line under its row. When the row does not fit with its cost,
-  the `Cost` column is not shown, and the cost (or what shows in its place) goes on the line under the row.
+  it landed, `✓`, the issue and its title, and on the right its cost (or `pushing`, `issue open` or `not pushed`):
+  `2:41 PM ✓ #2863 Snapshot rebuild records why it was killed   $4.20`. A title too long for the row is cut, not
+  the cost. A card that still waits shows `waiting` there, and what it waits for (such as
+  `Landed, waiting for Push landed`) on the line under its row. A card closed as already fixed shows `already fixed`
+  before its cost. A card with a step that has no price shows `$4.10 + 1 step not priced` as its cost where the row
+  has room for it; if not, it shows `$4.10+`, and `$4.10 + 1 step not priced` on the line under its row. When the
+  pane has no room for the cost beside the issue and some of its title, the cost (or what shows in its place) goes
+  on the line under the row.
 - The Fast and Research lanes, and the lines about what could not be read. A line about what could not be read wraps
   at its spaces. A word wider than the line breaks between whole characters.
 
@@ -523,7 +534,14 @@ Claude Desktop's Chat tab can show the board as a card in the chat. Ask Claude f
 shows:
 
 - Five figures: On belt, Ready, Waiting, Needs you and Day spend.
-- The first five cards that need you, then `and N more` when there are more.
+- The first five cards that need you, then `and N more` when there are more. As on the Board, a card that waits for
+  your decision is one of them, with its question and `waits for your decision`. It shows first, with the cards
+  that wait for your yes, and Needs you counts it.
+- Under a card that needs you, the paths of its [links to the evidence](#links-to-the-evidence), one a line: the
+  label, then the path in a fixed-width font, for example `test tests/test_cart.py:212`, and a **Copy**
+  button. Copy puts the path, with its line, on your clipboard, and the button then says `Copied`. When Claude
+  Desktop does not let the card use the clipboard, the button says `Not copied`: select the path and copy it. The
+  card does not open the file.
 - Two buttons. Open the board shows the whole board in a large view, with the belt, the queue and the waiting issues.
   Read again reads the board again. The card also reads it again every 30 seconds while you can see it.
 - In the large view, each card on the belt has a thin bar of its steps done, with the text `Review · step 2 of 6`, and

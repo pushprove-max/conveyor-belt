@@ -52,6 +52,8 @@ const overCap = (what: string, size: number, then: string) => `units: ${what} is
 const CUT = `the fetch printed over the ${mb(MAX_DATA)} cap and was cut short`
 const PANE = 'units'
 const WAITING = 'units: reading the Conveyor snapshot'
+// The terminal pane's line under its scroll body.
+const SCROLL_FOOT = 'PgUp PgDn scroll · the tab keeps its place when you go to Actions and back'
 
 // The one fetch, hooks/units-fetch.sh, run in the main checkout: the lines sources.ts parseFetch reads (the lanes of
 // this checkout's record of the host file, and the snapshot of every record the host file names). Its argument
@@ -744,9 +746,12 @@ export const register: Register = (on, options) => {
     const cur = snap ? await read($, tab) : 'board'
     const pick = (t: Tab) => { void update($, tab, () => t).catch(() => undefined) }
     const ctx = { main: main ?? '', fetch: () => fetchPath($, main ?? '') }
-    // The head and the tab row stay put; everything under them is one Box. On the terminal it scrolls (PgUp, PgDn, and
-    // each tab keeps its place); Desktop scrolls the whole pane, and its Box takes no overflowY.
-    const scroll = e.surface === 'terminal' ? { overflowY: 'scroll' as const } : {}
+    // The head and the tab row stay put; everything under them is one Box. On the terminal it scrolls (PgUp, PgDn), and
+    // the line under it says so (with a snapshot: with none there are no tabs, and the pane is one plain line); Desktop
+    // scrolls the whole pane, and its Box takes no overflowY and has no such line.
+    // Each tab draws into the same Box (one key, one place): a new Box would start at the top.
+    const terminal = e.surface === 'terminal'
+    const scroll = terminal ? { overflowY: 'scroll' as const } : {}
     return (
       <Box flexDirection="column">
         {lines(top, 't')}
@@ -754,6 +759,7 @@ export const register: Register = (on, options) => {
         <Box key="body" flexDirection="column" {...scroll}>
           {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctx, now.boardUrl ?? '') : lines(snap && cur === 'belt' ? belt : rest, 'p')}
         </Box>
+        {terminal && snap ? <Box key="foot" flexDirection="column">{lines(noteLines(SCROLL_FOOT, w, { d: true }), 'f')}</Box> : null}
       </Box>
     )
   }).catch(($, e, next) => next(e))

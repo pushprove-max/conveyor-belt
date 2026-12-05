@@ -1876,8 +1876,8 @@ const notesOf = (s: State): string[] => [...s.notes, ...ageNotes(s)]
 export const tableText = (s: State, w: number): string => (s.snap ? board(s, s.snap, w, false, 0) : [noteLine(s), ...foremanModel(s, w), ...engineModel(s, w), ...testMapModel(s, w)]).map(plain).join('\n')
 
 // The side pane, the Build matrix layout (#497): the head, the count band and the follow-ups figures, the Foreman's state, Machine details (one
-// toggle line until it is opened), then BUILD MATRIX, WORKER ACTIVITY, PICK ORDER and LANDED TODAY, each a table that
-// scans; ON THE BELT (each card's title and step line: paneBelt) is the On the belt tab's. A line that would wrap is cut at the width; a note (a fetch error, a record not read) wraps at its spaces,
+// toggle line until it is opened), then BUILD MATRIX, WORKER ACTIVITY and PICK ORDER, each a table that scans, and
+// LANDED TODAY, a row a card with its title (landedTable); ON THE BELT (each card's title and step line: paneBelt) is the On the belt tab's. A line that would wrap is cut at the width; a note (a fetch error, a record not read) wraps at its spaces,
 // and a word in it wider than the pane (a host file path) breaks between whole characters (pieces).
 const padR = (t: string, n: number) => `${t}${' '.repeat(Math.max(0, n - cols(t)))}`
 const padL = (t: string, n: number) => `${' '.repeat(Math.max(0, n - cols(t)))}${t}`
@@ -2095,41 +2095,34 @@ export const pickModel = (snap: Snap, w: number): Line[] => {
   ]
 }
 
-// LANDED TODAY: the five most recent, a row each: the clock time it landed, the issue, the last verdict and its round,
-// its overall time and its cost (or that it still waits), right-aligned. What it waits for (a track label such as
-// "Landed, waiting for Push landed") goes on a line of its own under its row: in the shared Cost column it widened
-// every row, and a narrow pane cut the other cards' costs off. So do the known dollars and the gap of a card with a step
-// not priced, `$4.10+` in Cost (matrixTable()).
-export const landedTable = (s: State, snap: Snap, w: number): Line[] => {
+// LANDED TODAY (the live belt mockup): the five most recent, a row each: the clock time it landed, ✓, the card's ID
+// and short title, and on the right its cost (or `pushing`, `issue open`, `waiting` or `not pushed`), after
+// `already fixed` for a card closed as already fixed; the title is what gives way. The cost is the short form
+// (`$4.10+`) where the whole text does not fit, with the known dollars and the gap on the line under the row (gapLine). A pane with no room for the cost beside the time, the ID and 6 columns
+// of title gives it on the line under the row in full (dollarsLine). What it waits for (a track label such as
+// "Landed, waiting for Push landed") goes on a line of its own under its row.
+export const landedTable = (snap: Snap, w: number): Line[] => {
   const shown = snap.landed.slice(0, NEXT)
-  const rows = shown.map(l => {
-    const last = l.rounds.at(-1)
-    const verdict: Seg = l.closed ? { t: 'already fixed', d: true } : last ? { t: `✓ ${last.verdict || 'no verdict'} r${last.round}`, c: last.verdict === 'GO' ? C.ok : C.you }
-      : { t: count(l.reviews, 'review'), d: true }
+  const rows = shown.flatMap((l): Line[] => {
     const waits = l.push !== 'now' && !l.issueOpen && l.waits ? l.waits : null
     const state: Seg | null = l.push === 'now' ? { t: 'pushing', c: C.you } : l.issueOpen ? { t: 'issue open', c: C.you } : waits ? { t: 'waiting', c: C.you }
       : l.push === 'failed' || l.pushed === false ? { t: 'not pushed', c: C.you } : null
-    const all = overallOf(l, s.now)
-    return { at: l.at ? clockOf(l.at) : 'time?', id: l.issue ? ref(l) : idOf(l), verdict, total: all === null ? '–' : fmtSec(all), state: state ?? cost(l, true),
-      waits, priced: state ? null : l }
+    const time: Seg = { t: ` ${l.at ? clockOf(l.at) : 'time?'} `, d: true }
+    const lead: Seg[] = [time, { t: '✓ ', c: C.ok }, { t: `${l.issue ? ref(l) : idOf(l)} `, c: C.name, b: true }]
+    const title = kindOf(l)?.title || shortTitle(l.title)
+    // A card closed as already fixed did not land: it says so before its cost.
+    const label: Seg[] = l.closed ? [{ t: 'already fixed', d: true }, { t: '  ' }] : []
+    const full: Seg[] = [...label, state ?? cost(l)]
+    // The empty last choice puts the right part on the line under the row.
+    const right = fitting(state ? [full, []] : [full, [...label, cost(l, true)], []], w, [...lead, { t: ' '.repeat(Math.min(6, cols(title))) }])
+    const pad: Seg = { t: ' '.repeat(cols(time.t)) }
+    const under: Line[] = right.length ? (right === full ? [] : gapLine(l, cols(pad.t), w))
+      : [...(l.closed ? [fitWidth([pad, ...label.slice(0, 1)], w)] : []),...(state ? [fitWidth([pad, state], w)] : dollarsLine(l, cols(pad.t), w))]
+    return [spread([...lead, { t: title, c: C.name }], right.length ? right : null, w), ...under, ...(waits ? [fitWidth([pad, { t: waits, c: C.you }], w)] : [])]
   })
-  const W = (h: string, f: (r: (typeof rows)[number]) => string) => Math.max(cols(h), ...rows.map(r => cols(f(r))))
-  const aW = W('Landed', r => r.at), iW = W('Issue', r => r.id), vW = W('Verdict', r => r.verdict.t), tW = W('Total', r => r.total), cW = W('Cost', r => r.state.t)
-  // A pane too narrow for the whole row leaves the Cost column out: the card's cost, or what it waits for, goes on the
-  // line under its row in full (dollarsLine), so it is never the part cut off.
-  const costCol = aW + iW + vW + tW + cW + 8 <= w
-  const under = (r: (typeof rows)[number]): Line[] => {
-    const waits = r.waits ? [fitWidth([{ t: `${' '.repeat(aW + 2)}` }, { t: r.waits, c: C.you }], w)] : []
-    if (costCol) return [...waits, ...(r.priced ? gapLine(r.priced, aW + 2, w) : [])]
-    return [...(r.priced ? dollarsLine(r.priced, aW + 2, w) : [fitWidth([{ t: ' '.repeat(aW + 2) }, r.state], w)]), ...waits]
-  }
   return [
     section(`LANDED TODAY · ${snap.landedCount}`, snap.landed.length ? `${shown.length} most recent of ${snap.landedCount}` : '', w),
-    ...(rows.length ? [fitWidth([{ t: `${padR('Landed', aW)}  ${padR('Issue', iW)}  ${padR('Verdict', vW)}  ${padL('Total', tW)}${costCol ? `  ${padL('Cost', cW)}` : ''}`, d: true }], w)]
-      : [empty('nothing landed today')]),
-    ...rows.flatMap((r): Line[] => [fitWidth([{ t: `${padR(r.at, aW)}  `, d: true }, { t: `${padR(r.id, iW)}  `, c: C.name, b: true }, { ...r.verdict, t: `${padR(r.verdict.t, vW)}  ` },
-      { t: padL(r.total, tW), d: true }, ...(costCol ? [{ t: '  ' }, { ...r.state, t: padL(r.state.t, cW) }] : [])], w),
-      ...under(r)]),
+    ...(rows.length ? rows : [empty('nothing landed today')]),
   ]
 }
 
@@ -2144,6 +2137,12 @@ const countBand = (parts: Seg[], w: number): Line[] => {
   return [fitWidth(join(parts.slice(0, 2), ' · '), w), fitWidth(join(parts.slice(2), ' · '), w)]
 }
 
+// The head's per-hour figures (the metrics mockup): for each project with the snapshot's metrics.rates, the 24 hours'
+// cards and dollars per running hour, the figures of its METRICS lines (rate2, winUsd: `–` for an idle window), as
+// `1.38 / h Cards / running h` and `$6.12 / h Cost / running h`. With more than one project, its name leads. None for a
+// snapshot with no rates.
+const rateParts = (snap: Snap): string[][] => (snap.rates ?? []).map(r => [
+  ...(snap.loops.length > 1 ? [r.repo] : []), `${rate2(r.h24.cardsPerHour)} / h Cards / running h`, `${winUsd(r.h24)(r.h24.usdPerHour)} / h Cost / running h`])
 const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean): { top: Line[]; rest: Line[]; belt: Line[] } => {
   const counts = pickCounts(snap)
   const ready = snap.queue === null ? '?' : `${counts.ready}${snap.queueMore ? '+' : ''}`
@@ -2163,10 +2162,17 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
   const dayGap = full ? [] : snap.todayUsd !== null && (snap.todayLeftOut ?? 0) > 0
     ? [gapRow(snap.todayUsd, snap.todayLeftOut ?? 0, (snap.todayEstimate ?? 0) > 0, 1, w)]
     : spend === null ? [fitWidth([{ t: ' ' }, { t: dayDollars(snap) ?? 'partial', c: C.cost, b: true }], w)] : []
+  // One project's per-hour figures go beside Day spend, before it, where the head row has room for them with the label,
+  // the host and the full spend; else each project's figures start a line of their own under the head (wrapParts: they
+  // wrap between figures, and a figure wider than the pane breaks at its spaces).
+  const rates = rateParts(snap)
+  const withRates: Line | null = full && spend && rates.length === 1 ? [{ t: (rates[0] as string[]).join(' · '), d: true }, { t: ' · ', d: true }, ...spend] : null
+  const beside = withRates && cols(plain(head)) + cols(plain(withRates)) + 2 <= w ? withRates : null
   const lanes = lanesModel(s)
   const top = [
-    spread(head, spend, w),
+    spread(head, beside ?? spend, w),
     ...dayGap,
+    ...(beside ? [] : rates.flatMap(p => wrapParts(p, w, ' '))),
     rule(w),
     ...countBand([{ t: `${snap.belt.length} ON BELT`, b: true }, { t: `${ready} READY`, b: true }, { t: `${counts.waiting} WAITING`, b: true },
       { t: `${snap.needs.length} NEEDS YOU`, b: true, ...(snap.needs.length ? { c: C.you } : {}) }], w),
@@ -2196,7 +2202,7 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
     ...unpushedLines(snap, w, ''),
     ...pushLines(s, snap, w, ''),
     ...(snap.deploy.length ? [[], ...deployModel(s, snap, w)] : []), [],
-    ...landedTable(s, snap, w),
+    ...landedTable(snap, w),
     ...(lanes.length ? [[], ...lanes.map(l => fitWidth(l, w))] : []),
     ...(notesOf(s).length ? [[], ...notesOf(s).flatMap(n => paneNote(snap, n, w))] : []),
   ] }

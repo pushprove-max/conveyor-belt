@@ -74,6 +74,14 @@
       + (if ($all | length) == 0 then {} else {compactions: ([$all[] | select(.type == "system" and .subtype == "compact_boundary")] | length)} end)
       + (if ($outs | length) == 0 then {} else {toolOutMax: ($outs | max), toolOutBytes: ($outs | add)} end)
       + (($init | .claude_code_version? | strings | select(test("^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$")) | {cli: .}) // {})) catch {}) as $dg
+  # ok: a clean end, by an allowlist: the last result says is_error false and a subtype of success or none (a stub, or
+  # an older Claude Code, gives none); no answer of a model (<synthetic> is none) follows it, with usage or not; and
+  # neither it nor the last answer of a model stopped at max_tokens. Any other shape (a budget or turn limit's
+  # subtype, a turn cut off after the result, a reply cut off) is no clean end, however is_error reads.
+  | (try ([$all[] | select(.type == "assistant" and (.message | type) == "object" and .message.model != "<synthetic>")]) catch []) as $said
+  | (try ($lr != null and ($all[($lr + 1):] | any(.type == "assistant" and (.message | type) == "object" and .message.model != "<synthetic>") | not)
+      and $r.is_error == false and ($r.subtype == null or $r.subtype == "success")
+      and $r.stop_reason != "max_tokens" and ($said | last | .message.stop_reason) != "max_tokens") catch false) as $ok
   | {model: $m, effort: $e, sec: $s}
     + (if $u == null then {unread: (if ($all | length) == 0 then "the session output holds no event" else "the session output holds no token usage" end)}
        else {tokens: {claude: ($u.input_tokens + $u.cache_creation_input_tokens + $u.output_tokens)},
@@ -91,4 +99,7 @@
         cacheHit: (if $u == null then null else $u.cache_read_input_tokens as $d | ($u.input_tokens + $u.cache_creation_input_tokens + $d) as $a
           | if $a > 0 then $d / $a * 1000 | round / 1000 else null end end),
         models: (if $bm == null then null else $bm | keys end), byModel: $bm} + ($rq // {})) catch null),
-       ok: ($r.is_error == false)}
+       ok: $ok}
+    # subtype: the last result's, for a failure reason (session1(), lib/session.sh), which each writer of a step line
+    # takes off with ok, as the record check refuses it. One of other characters is left out.
+    + (($r.subtype | strings | select(test("^[a-z_]{1,64}$")) | {subtype: .}) // {})
