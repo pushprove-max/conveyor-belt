@@ -484,8 +484,8 @@ Tests:
   Give `dock=open` (`index.html?dock=open`) to picture the dock. A page with no dock ignores the part. `--data` gives the
   page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
   with a `panels` object. Both commands refuse a file that has no `panels` object, such as the output of
-  `conveyor.sh snapshot`, because the page shows nothing from it. `shots` refuses the Board's page (a page that loads
-  `app.js`) with no `--data`, because that page shows no data from the file alone. The browser is the Chromium that
+  `conveyor.sh snapshot`, because the page shows nothing from it. Both commands also refuse the Board's page (a page
+  that loads `app.js`) with no `--data`, because that page shows no data from the file alone. The browser is the Chromium that
   Playwright installed on the host. The machine runs one browser at a time, and the browser holds one test slot while
   it runs. A run that fails takes no pictures, and the card goes on. These exit codes tell why:
   - 3: another card held the browser for 300 seconds (`shots: another card holds the browser; no pictures taken`).

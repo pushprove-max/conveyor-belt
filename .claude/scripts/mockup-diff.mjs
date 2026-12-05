@@ -8,7 +8,8 @@
 // page order differs (`order: <kind> <text>`). Exit 0 with no difference, 1 with any, 2 when a file cannot be read.
 // The page argument may carry an address part, which the page reads as a browser would, to show one view
 // (`index.html?tab=rules&group=models`); --data <snapshot.json> gives the page that snapshot as its data.js, and the page
-// is read once it drew it. With neither, the page is read as it loads, with no view chosen and no data.
+// is read once it drew it. With no --data, the page is read as it loads, with no data; the Board's page (one that
+// loads app.js, boardPage()) is then refused with exit 2, as it would show only its loading view.
 // Text in <script>, <style>, <template> and in an element with `hidden` or aria-hidden="true" is left out. jsdom has no
 // layout: spacing, colours and wrapping are not compared.
 // mockup-diff.mjs --frames <mockup.html>: the mockup's <pre> frames (a terminal view drawn as fixed-width text) as
@@ -128,6 +129,13 @@ const DATA_WAIT_MS = 30000;
 export function address(arg) {
   const i = arg.search(/[?#]/);
   return i < 0 ? { file: arg, at: '' } : { file: arg.slice(0, i), at: arg.slice(i) };
+}
+
+// boardPage(html): true when the page is the Board's page: it loads app.js (`<script src="app.js">`, or `./app.js`),
+// which reads data.js. Opened from disk with no snapshot, that page shows its loading view and not its data, so
+// main() and conveyor.sh shots refuse it with no --data.
+export function boardPage(html) {
+  return /<script[^>]*src=["']?(\.\/)?app\.js["' >]/.test(html);
 }
 
 // snapshot(file): the text of the data.js that sets the Board's data to the JSON object in file (a snapshot, as the
@@ -301,6 +309,12 @@ export async function main(args) {
   let data = null;
   if (at >= 0) { try { data = snapshot(args[3]); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${e.message}` }; } }
   args = args.slice(0, 2);
+  if (data === null) {
+    const { file } = address(args[1]);
+    let html;
+    try { html = readCapped(file); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${file}: ${e.message}` }; }
+    if (boardPage(html)) return { code: 2, out: `mockup-diff: ${args[1]} is the Board's page, which shows no data with no --data <snapshot.json>` };
+  }
   const lists = [];
   for (const [n, file] of args.entries()) {
     let dom;

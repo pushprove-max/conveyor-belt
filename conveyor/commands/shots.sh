@@ -4,7 +4,7 @@
 # compare (.claude/scripts/mockup-diff.mjs, in jsdom) cannot. It writes four PNG files, the mockup and the page each at
 # SHOTS_WIDTHS CSS pixels wide, each the full page up to SHOTS_HIGH pixels high, to <worktree>.shots/ beside the
 # worktree it is run in (not in it), and prints their paths. The page argument takes an address part and --data as
-# mockup-diff.mjs does (its address() and snapshot(), reused); with no dock part, dock=closed is added (shotsdock). The folder and the run count go when the card ends
+# mockup-diff.mjs does (its address(), snapshot() and boardPage(), reused); with no dock part, dock=closed is added (shotsdock). The folder and the run count go when the card ends
 # (mutclear(), lib/push.sh).
 # The owner's order of 2026-11-14 keeps every browser out of the tests: the Board's layout tests ran a Chromium a case,
 # side by side across cards with no limit, and blocked cards for hours. The owner allowed this one browser step of a
@@ -151,6 +151,11 @@ try {
 }
 process.exit(process.exitCode ?? 0);
 EOF
+# The Board-page check: <page file> <mockup-diff.mjs>; exit 10 when boardPage() takes the page, 0 when not, else 1.
+SHOTS_BOARD='import fs from "node:fs"; import { pathToFileURL } from "node:url";
+const [page, diffjs] = process.argv.slice(1);
+const { boardPage } = await import(pathToFileURL(diffjs).href);
+process.exit(boardPage(fs.readFileSync(page, "utf8")) ? 10 : 0);'
 
 # The page argument with dock=closed added to its address part when that part has no dock part, so the Board's
 # pictures show the page, not the Needs you dock drawn over it at 390 px (parts/ct-shell.js); a caller's dock part
@@ -175,9 +180,15 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
     [ -f "$f" ] && [ -r "$f" ] || { echo "shots: $f is not a file that can be read; no pictures taken" >&2; return 2; }
   done
   # The Board's page (it loads app.js, which reads data.js) opened from disk has no data.js: its pictures would show
-  # the loading page or "could not read" and not the change, so it is refused before it uses a run.
-  if [ -z "$data" ] && grep -Eq "<script[^>]*src=[\"']?(\./)?app\.js[\"' >]" "${p%%[?#]*}"; then
-    echo "shots: ${p%%[?#]*} is the Board's page, which shows no data with no --data <snapshot.json>; no pictures taken" >&2; return 2
+  # the loading page or "could not read" and not the change, so it is refused before it uses a run. The rule is
+  # mockup-diff.mjs's boardPage(), which its compare refuses by too: exit 10 is the Board's page, 0 another page.
+  if [ -z "$data" ]; then
+    rc=0; node --input-type=module -e "$SHOTS_BOARD" "${p%%[?#]*}" "$HERE/../.claude/scripts/mockup-diff.mjs" < /dev/null || rc=$?
+    case $rc in
+      0) ;;
+      10) echo "shots: ${p%%[?#]*} is the Board's page, which shows no data with no --data <snapshot.json>; no pictures taken" >&2; return 2 ;;
+      *) echo "shots: ${p%%[?#]*} cannot be read as a page (exit $rc); no pictures taken" >&2; return 2 ;;
+    esac
   fi
   p=$(shotsdock "$p")
   wt=$(git -C "$CALLED" rev-parse --show-toplevel 2>/dev/null) && [ -n "$wt" ] || { echo "shots: $CALLED is in no worktree; no pictures taken" >&2; return 2; }

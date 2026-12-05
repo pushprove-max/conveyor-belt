@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { main, compare, limitOf, MOCKUP_SH, address, snapshot, load } from '../mockup-diff.mjs';
+import { main, compare, limitOf, MOCKUP_SH, address, snapshot, load, boardPage } from '../mockup-diff.mjs';
 import { full } from './dashboard-view.helpers.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../mockup-diff.mjs', import.meta.url));
@@ -116,6 +116,20 @@ test('a page address and --data compare the Rules page at Models & AI, drawn fro
   assert.equal(diffs(out).filter((l) => l.startsWith('only in mockup')).length, 0, out);
 });
 
+// Bug it catches (the review of #2957): with no --data the Board's page (it loads app.js, which reads data.js) was read
+// as its loading page and compared with the mockup with no warning, so the report listed the loading page, not the
+// changed Board lines. The input is the finding's: a mockup and the real index.html?tab=rules, no --data.
+test('the Board page with no --data is refused with exit 2 and no page list; a page with no app.js is still compared', async () => {
+  const mock = file('<h2>Models &amp; AI</h2>');
+  const { code, out } = await main([mock, `${V2}?tab=rules`]);
+  assert.equal(code, 2, out);
+  assert.equal(out, `mockup-diff: ${V2}?tab=rules is the Board's page, which shows no data with no --data <snapshot.json>`);
+  for (const [html, board] of [['<script src="app.js"></script>', true], ["<script defer src='./app.js'></script>", true],
+    ['<script src=app.js></script>', true], ['<script src="myapp.js"></script>', false], ['<script src="parts/app.js"></script>', false],
+    ['<p>app.js</p>', false], ['', false]]) assert.equal(boardPage(html), board, html);
+  assert.equal((await main([mock, file('<h2>Models &amp; AI</h2>')])).code, 0);
+});
+
 // Bug it catches: a snapshot that is not a JSON object given to the page as its data, or a page that never reads its
 // data.js waited on for ever. Bug it catches too: a JSON object with no panels object (the JSON of conveyor.sh
 // snapshot), which the page refuses and draws nothing from, was taken, and the report compared the page's empty view.
@@ -149,14 +163,17 @@ test('compare counts each copy of an item and takes empty lists', () => {
   assert.deepEqual(compare([], []), []);
 });
 
-// A CLI smoke on the built Board page (index.html; On the Belt is one of its tabs): only the real process shows that the
-// Board's timers do not keep it alive and that the exit code and output reach the shell.
+// A CLI smoke on the built Board page (index.html; Release is one of its tabs): only the real process shows that the
+// Board's timers do not keep it alive and that the exit code and output reach the shell. The Board page is given a
+// snapshot, as it is refused with no --data.
 test('the command reads the Board page with its scripts run and ends with exit 1 on a difference', () => {
-  const r = spawnSync(process.execPath, [SCRIPT, file('<button role="tab">On the Belt</button><button>Only here</button>'), V2], { encoding: 'utf8', timeout: 60000 });
+  const snap = path.join(dir, 'cli.json');
+  fs.writeFileSync(snap, JSON.stringify(full()));
+  const r = spawnSync(process.execPath, [SCRIPT, file('<button role="tab">Release</button><button>Only here</button>'), V2, '--data', snap], { encoding: 'utf8', timeout: 60000 });
   assert.equal(r.status, 1, r.stderr);
-  assert.match(r.stdout, /^ {2}tab On the Belt$/m);
+  assert.match(r.stdout, /^ {2}tab Release$/m);
   assert.match(r.stdout, /^only in mockup: button Only here$/m);
-  assert.doesNotMatch(r.stdout, /only in (mockup|page): tab On the Belt/);
+  assert.doesNotMatch(r.stdout, /only in (mockup|page): tab Release/);
 });
 
 // --frames (#2916): a card with a terminal-view mockup reads its <pre> frames as text. Bug it catches: a frame put under
