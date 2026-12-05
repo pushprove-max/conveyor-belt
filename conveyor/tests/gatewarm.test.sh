@@ -16,8 +16,9 @@
 # GATERUN: the real docs gate (docschecked(), lib/donewhen.sh) on <worktree> $1, its card prompt "brief" (the build's
 # prompt), with one docs hit; began() and dwagain() are stubs, dwagain() printing the fix session's fields. The fix seat
 # is set to its own model m2 first: a gate fix on the fix seat, not the builder's, misses the build's model m and starts fresh.
+# The seat names its CLI: m2 is not an allowed model, and fixseat() (pylib/control/seats.py) drops a seat with neither.
 GATERUN='began() { :; }; dwagain() { printf "%s\n" "$7"; }; docdrift() { echo "docs/a.md:1: names foo"; }
-  fixrun() { jq -c ".fix = {model: \"m2\", effort: \"high\"}" "$ST/control.json" > "$ST/c.new" && mv "$ST/c.new" "$ST/control.json" || return 1
+  fixrun() { jq -c ".fix = {cli: \"claude\", model: \"m2\", effort: \"high\"}" "$ST/control.json" > "$ST/c.new" && mv "$ST/c.new" "$ST/control.json" || return 1
     docschecked c7 7 "$1" brief "{}" tree reply; }; '
 # Fails when brief <file> is not the docs gate's delta alone: DOCSFIX's heading first, the hit last, no card prompt.
 gatedelta() { # <file> <what it was told on>
