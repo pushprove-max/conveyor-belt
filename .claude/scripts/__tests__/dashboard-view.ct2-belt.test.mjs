@@ -732,12 +732,21 @@ test('each of a card\'s buttons sends its action with the card id only on its se
   const w = actsPage(['land', 'fix', 'shut']);
   const own = (key) => Array.from(row(w, key).querySelectorAll('.card-acts button:not([data-act="inspect"])'));
   w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: card c4-5 is not in its Test step') };
-  for (const action of ['skip-tests-land', 'skip-tests-fix', 'stop-card', 'start-over']) {
+  // Bug it catches: a button that asks another action's question (Start over says the work is kept, or Stop, keep work
+  // says it is dropped), so the user confirms what the button will not do.
+  const asks = {
+    'skip-tests-land': 'Click again: stop the tests of this card and land it',
+    'skip-tests-fix': 'Click again: stop the tests of this card and fix what failed',
+    'stop-card': 'Click again: stop this card and keep its work',
+    'start-over': 'Click again: stop this card, drop its work and build it again',
+  };
+  for (const [action, ask] of Object.entries(asks)) {
     const b = row(w, 'widgetshop:c4-5').querySelector(`[data-act="${action}"]`), sent = w.posts.length;
     b.click();
     await settled();
     assert.equal(w.posts.length, sent, `${action}: the first press sends nothing`);
-    assert.ok(b.hasAttribute('data-armed') && b.textContent.startsWith('Click again'), `${action}: the first press arms it, and asks: ${b.textContent}`);
+    assert.ok(b.hasAttribute('data-armed'), `${action}: the first press arms it`);
+    assert.equal(b.textContent, ask, `${action}: the armed button asks its own action's question`);
     b.click();
     await settled();
     assert.deepEqual(w.posts.slice(sent), [{ url: 'control', body: { action, args: ['c4-5'], repo: 'widgetshop' } }], `${action}: the second press sends it`);
