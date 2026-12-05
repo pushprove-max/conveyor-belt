@@ -48,7 +48,7 @@ switchcode() { # <card> <the step it begins>
       ! grep -qxF "$f () " "$tmp/load" || { why="the new code changes $f(), which the card is running in"; break; }
       [ "$f" != card ] || break
     done; fi
-  [ -n "$why" ] || ( . "$tmp/load" && NAMED='' && names && cardrules "$issue" > "$tmp/rules" && header "$vrule" > "$tmp/hdr" && cardsettings "$tmp/settings" "$([ ! -d "$CARDS/$1" ] || echo "$CARDS/$1")" ) >/dev/null 2>&1 \
+  [ -n "$why" ] || ( . "$tmp/load" && NAMED='' && names && cardrules "$issue" > "$tmp/rules" && header "$vrule" > "$tmp/hdr" && cardsettings "$tmp/settings" ) >/dev/null 2>&1 \
     || why=${why:-"the new code could not make the card's rules, header and settings"}
   [ -n "$why" ] || mv -f "$tmp/settings" "$CARDS/$1.settings" 2>/dev/null || why="the new code's settings for the card could not be saved as $CARDS/$1.settings"
   if [ -z "$why" ]; then
@@ -383,7 +383,7 @@ cardopen() {
   [ -n "$issue" ] && b=$(brief "$c" "$issue" "$hdr") \
     || { block "$c" "$n" "$wt" "brief: ${ierr:-the engine could not make the brief. There are three possible causes. gh issue view failed. Or the engine could not read the project pack. Or the rulings log of the pack is missing or has a line that does not parse}"; return; }
   rules=$(cardrules "$issue") || { block "$c" "$n" "$wt" "brief: ${rules:0:400}"; return; }
-  err=$(cardsettings "$wt.settings" "$wt" 2>&1) || { block "$c" "$n" "$wt" "brief: the engine could not make the card settings from $CARD_SETTINGS and the hooks.json of the pack: ${err:0:400}"; return; }
+  err=$(cardsettings "$wt.settings" 2>&1) || { block "$c" "$n" "$wt" "brief: the engine could not make the card settings from $CARD_SETTINGS and the hooks.json of the pack: ${err:0:400}"; return; }
   [ -z "$br" ] || b+=$'\n\n# This card skipped the build\nIts change is the change of branch '"$br"$' against main. It is already in this worktree, staged: review that change, or fix what you are told to fix in it. Do not build it again.'
   for more in "$(carried "$n" "$wt" "$c")" "$([ "$n" = 0 ] || healsbrief "$n")"; do [ -z "$more" ] || b+=$'\n\n'"$more"; done # of a card with no GitHub issue, carried() gives only its attempts record
   [ -z "$mline" ] || b+=$'\n\n'"$mline" # the copy of the issue's approved mockup, made before the resume, named in the brief (lib/mockup.sh)

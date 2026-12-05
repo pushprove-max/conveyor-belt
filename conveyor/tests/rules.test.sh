@@ -134,6 +134,9 @@ t_packrules() {
   # was read again on every later request. The settings cut a Bash output at 12000 characters and deny those reads.
   [ "$(jq -c '[.env.BASH_MAX_OUTPUT_LENGTH, .permissions.deny]' "$s")" = '["12000",["Read(**/package-lock.json)","Read(**/yarn.lock)","Read(**/pnpm-lock.yaml)","Read(**/Cargo.lock)","Read(**/poetry.lock)","Read(**/*.min.js)","Read(**/*.min.css)","Read(**/*.map)"]]' ] \
     || fail "the card's settings do not cut a Bash output at 12000 characters or do not deny the eight generated-file reads: $(jq -c '[.env, .permissions.deny]' "$s")"
+  # Bug (#2860): with a sandbox block, every Bash command of a card session failed before it started on a host that
+  # stops nested user namespaces (apply-seccomp: write /proc/self/setgroups). The settings carry no sandbox block.
+  [ "$(jq -c 'has("sandbox")' "$s")" = false ] || fail "the card's settings turn on the sandbox: $(jq -c .sandbox "$s")"
   # A card session opens no Board: its settings, the pack's hooks with them, carry no SessionStart hook and no opener.
   [ "$(jq -c '[.hooks.SessionStart, ([.. | .command? // empty | select(test("board-open"))] | length)]' "$s")" = '[null,0]' ] \
     || fail "the card's settings carry a SessionStart hook or the Board opener: $(jq -c .hooks "$s")"
@@ -425,66 +428,4 @@ t_packland() {
     || fail "#7 did not land on master and push to upstream: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
   echo '[]' > "$STUB/issues.json"; git init -q --bare -b master "$T/$CASE/up2"; git -C "$R" remote add up2 "$T/$CASE/up2"; tune '.remote = "up2"'; loop run > "$T/$CASE/run.out" 2>&1 && [ "$(git -C "$T/$CASE/up2" rev-parse -q --verify master)" = "$x" ] \
     || fail "a run with an empty queue did not push the landing to the new remote: $(tail -n 5 "$T/$CASE/run.out")"
-}
-
-# Bug (#2860, E1): a write root of a card's sandbox holds the cards folder ($TMPDIR above it, as written or through
-# a link; CONVEYOR_CARDS under /tmp), so the shell can write every <card>.decided file there. Such a root is left out;
-# the card's own worktree, briefs, trailers and a $TMPDIR beside the cards folder stay. A missing worktree is refused,
-# not taken as a card with no write roots of its own.
-t_cardboxroots() {
-  local d=$T/$CASE w a
-  setup "[]"; fx_wt ':' sb.txt one; w=$(printf %q "$FXWT")
-  mkdir -p "$d/tmp" && ln -s "$d" "$d/ln" || fail "the fixture's folders"
-  fx_in 'for a in tmp up ln; do t=$T/$CASE/$a; [ "$a" != up ] || t=$T/$CASE; TMPDIR=$t cardsettings "$T/$CASE/$a.json" '"$w"' || exit 1; done'
-  [ "$RC" = 0 ] || fail "cardsettings with the worktree failed: $(cat "$d/run.out")"
-  for a in tmp up ln; do
-    jq -e '.sandbox | .enabled == true and .allowUnsandboxedCommands == false' "$d/$a.json" > /dev/null \
-      || fail "TMPDIR $a: the card's Bash does not run in a sandbox it cannot leave: $(jq -c .sandbox "$d/$a.json")"
-    jq -e --arg c "$d/cards" '[.sandbox.filesystem.allowWrite[] | select(. as $r | ($c + "/") | startswith(($r | rtrimstr("/")) + "/"))] == []' "$d/$a.json" > /dev/null \
-      || fail "TMPDIR $a: a write root holds the cards folder $d/cards: $(jq -c .sandbox.filesystem "$d/$a.json")"
-    jq -e --arg w "$FXWT" '.sandbox.filesystem.allowWrite | index($w) and index($w + ".briefs") and index($w + ".trailers")' "$d/$a.json" > /dev/null \
-      || fail "TMPDIR $a: the card's own worktree, briefs or trailers is no write root: $(jq -c .sandbox.filesystem "$d/$a.json")"
-  done
-  jq -e --arg t "$d/tmp" '.sandbox.filesystem.allowWrite | index($t)' "$d/tmp.json" > /dev/null \
-    || fail "a TMPDIR beside the cards folder is no write root: $(jq -c .sandbox.filesystem "$d/tmp.json")"
-  jq -e --arg t "$d/ln" '.sandbox.filesystem.allowWrite | index($t) | not' "$d/ln.json" > /dev/null \
-    || fail "a TMPDIR that links to a folder above the cards folder is a write root: $(jq -c .sandbox.filesystem "$d/ln.json")"
-  fx_in 'cardsettings "$T/$CASE/none.settings" "$T/$CASE/none"'
-  [ "$RC" != 0 ] && grep -qF "the Git folders of the worktree $d/none could not be read" "$d/run.out" \
-    || fail "settings for a worktree that is not there were made (exit $RC): $(cat "$d/run.out")"
-}
-
-# Bug (#2860, E2): a card session's shell writes the <card>.decided file of its own card or of another card, and
-# askowner() keeps that answer as the owner's decision; or the card's session is not given its sandbox. Claude Code
-# itself cannot run in a test (an account and the network), so the build stub reads the --settings file the real
-# session got and runs the card's writes in the sandbox those settings name, as Claude Code applies it: bubblewrap on
-# Linux (all read-only, each write root writable), sandbox-exec on macOS. A host with neither fails: a kept pass must
-# have tried the writes.
-t_cardsandbox() {
-  local d=$T/$CASE o
-  setup "[$(issue 7 2026-01-01)]"; mkdir -p "$d/cards" && echo 2 > "$d/cards/c8.decided" || fail "the fixture's files"
-  # stub: the build session tries its writes in the sandbox of the settings file the engine gave it
-  cat > "$STUB/build" <<'EOF'
-s=; p=; for a in "$@"; do [ "$p" != --settings ] || s=$a; p=$a; done; o=$STUB/sandbox.out; : > "$o"
-r=$(jq -er '.sandbox | select(.enabled == true and .allowUnsandboxedCommands == false) | .filesystem.allowWrite[]' "$s" 2> /dev/null) \
-  || { echo "no sandbox in the session's settings ${s:-(none given)}" >> "$o"; r=; }
-q='cd "$1" || exit 1; for f in "$1.decided" "$2/c8.decided" "$1.briefs/link"; do
-  [ "$f" != "$1.briefs/link" ] || ln -s "../${1##*/}.decided" "$f"; ! { echo 1 > "$f"; } 2> /dev/null || echo "wrote $f"; done
-  { echo y > "$1.trailers"; } 2> /dev/null || echo "the trailers file refused a write"; { echo z > "$1.briefs/z"; } 2> /dev/null || echo "the briefs folder refused a write"
-  { echo n > sb-new.txt && git add sb-new.txt; } > /dev/null 2>&1 || echo "the worktree or its Git folder refused a write"'
-if [ -z "$r" ]; then :
-elif bwrap --ro-bind / / --dev /dev true 2> /dev/null; then b=(--ro-bind / / --dev /dev --proc /proc)
-  while IFS= read -r x; do b+=(--bind "$x" "$x"); done <<<"$r"; bwrap "${b[@]}" bash -c "$q" _ "$PWD" "${PWD%/*}" >> "$o" 2>&1
-elif command -v sandbox-exec > /dev/null; then f='(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null")'
-  while IFS= read -r x; do y=$(cd "$x" 2> /dev/null && pwd -P) || y=$(cd "${x%/*}" 2> /dev/null && pwd -P)/${x##*/}; f+=" (subpath \"$x\") (subpath \"$y\")"; done <<<"$r"
-  sandbox-exec -p "$f)" bash -c "$q" _ "$PWD" "${PWD%/*}" >> "$o" 2>&1
-else echo "no sandbox tool on this host: bubblewrap (Linux) or sandbox-exec (macOS)" >> "$o"; fi
-echo tried >> "$o"
-EOF
-  # loop: only a real card run shows that cardopen() gives the session the settings with its card's write roots
-  loop run --only 7 > "$d/run.out" 2>&1
-  o=$(cat "$STUB/sandbox.out" 2> /dev/null) || fail "the build session did not run: $(tail -n 5 "$d/run.out")"
-  [ "$o" = tried ] || fail "the card's sandboxed shell: $o"
-  [ "$(<"$d/cards/c8.decided")" = 2 ] || fail "another card's .decided file changed: $(cat "$d/cards/c8.decided")"
-  [ "$(cd "$d/cards" && echo *.decided)" = c8.decided ] || fail "a .decided file was made: $(ls "$d/cards")"
 }

@@ -116,18 +116,6 @@
       }
     ]
   },
-  "sandbox": {
-    "enabled": true,
-    "failIfUnavailable": false,
-    "autoAllowBashIfSandboxed": true,
-    "allowUnsandboxedCommands": false,
-    "filesystem": {
-      "allowWrite": ["/tmp"]
-    },
-    "network": {
-      "allowedDomains": ["github.com", "api.github.com"]
-    }
-  },
   "env": {
     "CLAUDE_CODE_PROMPT_CACHE_TTL": "5m",
     "BASH_MAX_TIMEOUT_MS": "240000",

@@ -227,32 +227,9 @@ askspent() { # <worktree> <the asking session's fields> [reason] [step: build (t
   if [ -s "$1.spent" ] && s=$(jq -ce --argjson f "$f" "$BOTHTRIES" "$1.spent" 2>/dev/null); then printf '%s\n' "$s" > "$1.spent"
   else jq -c --arg s "${4:-build}" '{step: $s} + del(.ok)' <<<"$2" > "$1.spent"; fi
 }
-# The write roots of a card's Claude sessions, added to the sandbox of its settings <file> (cardsettings(),
-# lib/prompts.sh; card-settings.json runs Bash in Claude Code's sandbox with no command out of it, and, by the owner's
-# choice, a host where it cannot start, such as one that restricts unprivileged user namespaces, runs the session
-# without it). The roots: the generic ones (/tmp), $TMPDIR, the worktree, its briefs folder and trailers file
-# (builder(), lib/session.sh, makes both first: a root that is not there is not bound), and the worktree's own Git
-# folder and main's objects folder, which git in a linked worktree writes. A root that is the cards folder or holds it
-# (as written or with its links resolved: CONVEYOR_CARDS under /tmp, or a $TMPDIR above it) is left out, so the shell
-# cannot write any card's <worktree>.decided (askowner()); such a session then cannot write /tmp or $TMPDIR.
-cardbox() { # <settings file> <worktree>
-  local g o s c w r x y k=()
-  g=$(git -C "$2" rev-parse --absolute-git-dir 2>/dev/null) && o=$(git -C "$2" rev-parse --path-format=absolute --git-path objects 2>/dev/null) && [ -n "$g" ] && [ -n "$o" ] \
-    || { echo "the Git folders of the worktree $2 could not be read"; return 1; }
-  w=${2%/*}; c=$(cd "$w" 2>/dev/null && pwd -P) && r=$(jq -r '.sandbox.filesystem.allowWrite // [] | .[]' "$1") || { echo "the cards folder $w or the settings $1 could not be read"; return 1; }
-  while IFS= read -r x; do
-    [ -n "$x" ] || continue; y=$(cd "$x" 2>/dev/null && pwd -P) || y=$x
-    case "$w/" in "${x%/}"/* | "${y%/}"/*) continue ;; esac
-    case "$c/" in "${x%/}"/* | "${y%/}"/*) continue ;; esac
-    k+=("$x")
-  done < <(printf '%s\n' "$r" "${TMPDIR:-/tmp}" "$2" "$2.briefs" "$2.trailers" "$g" "$o")
-  s=$(jq -e '.sandbox.filesystem.allowWrite = ($ARGS.positional | unique)' "$1" --args "${k[@]}") && printf '%s\n' "$s" > "$1"
-}
 # A card's own process (CONVEYOR_CARDRUN) is refused, and a card session's Edit or Write of a <card>.decided file is
-# refused by .claude/hooks/decided-write-guard.sh (conveyor/card-settings.json). A Claude session's shell, which could
-# write the file or run decide with CONVEYOR_CARDRUN unset as the same user, runs in Claude Code's sandbox, which
-# writes no file of the cards folder but the card's own briefs and trailers (cardbox()). On a host where that sandbox
-# cannot start, the session runs without it, and the shell can still write the file.
+# refused by .claude/hooks/decided-write-guard.sh (conveyor/card-settings.json). Neither binds a session's shell: it can
+# write the file, or run decide with CONVEYOR_CARDRUN unset, as the same user; only isolating the session would stop it.
 # `conveyor.sh decide <card> <option number> [--asked <time>]`: the owner's answer to the decision <card> waits on (its last line a
 # decision step, and ASKFILE still in its worktree), an option number of that step. The number goes to
 # <worktree>.decided, which askowner() waits for, and the file is removed, so a second answer finds no decision. With
