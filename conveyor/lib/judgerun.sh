@@ -29,6 +29,20 @@ judgeout() { # <worktree>
   jq -cn --rawfile r "$1.rv/failed" '{failed: ($r | rtrimstr("\n"))}'; rm -rf "$1.rv"
 }
 judgediff() { git -C "$1" diff --cached > "$1.rv/staged.diff" || { echo "the staged change could not be written for the judge" > "$1.rv/failed"; return 1; }; } # <worktree>: the staged change, the file a Claude or OpenCode judge is given
+# Whether a staged change of <lines> lines is whole in the judge's message (judgefindings(), lib/review.sh): some, and
+# under JUDGEDIFFLINES lines. JUDGEDIFFHEAD: the line judgefindings() puts before it.
+JUDGEDIFFLINES=1200 JUDGEDIFFHEAD='# The staged change (git diff --cached)'
+judgediffinline() { [ "$1" -gt 0 ] && [ "$1" -lt "$JUDGEDIFFLINES" ]; } # <lines>
+# Prints 1 when <the findings part> (judgefindings()'s own output, never the brief or other text before it in the
+# message) starts with the whole staged change, else nothing: the JUDGEINLINE that judged() and replay() give
+# judgecall() with that part.
+judgeinlined() { [[ $1 != "$JUDGEDIFFHEAD"$'\n'* ]] || echo 1; } # <the findings part>
+# What a Claude or OpenCode judge is told of the file of the staged change (judgediff()), after <lead>: nothing when
+# its caller says the message holds the whole change (JUDGEINLINE, judgeinlined()), as a judge told of the file reads
+# the change a second time; every other call (one with no findings part, as hollowproof()'s) is told of it.
+judgediffsay() { # <worktree> <lead>
+  [ -n "${JUDGEINLINE:-}" ] || printf '\n\n%s' "$2: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
+}
 # The input and CLI of a Claude, OpenCode or Codex judge, each run by judgerun() in its subshell, with judgecall()'s
 # locals (model, effort, js; d, the Claude account acctenv() gave). A Codex one writes the model id codexmodel() resolves
 # to <worktree>.rv/model, its answer form (codexcaps() schema) to <worktree>.rv/judge.schema.json and, with no Codex
@@ -40,7 +54,7 @@ judgeclaude() { # <worktree> <instructions> <the brief and the findings>
   [ "$CONVEYOR_CLAUDESCHEMA" != 1 ] || [[ ${CALLSTEP:-review} != @(review|replay) ]] || { sc=$(<"$CODE/schema/judge.schema.json") && js=(--json-schema "${sc//$'\n'/}"); } \
     || { echo "the answer form of the judge (schema/judge.schema.json) could not be read" > "$1.rv/failed"; return 1; }
   case ${CALLSTEP:-review} in review | replay) reviewtools ;; *) reviewtools noshell ;; esac; serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" claude # Serena for a card's judge, by the rule Serena (lib/serena.sh)
-  p=$2$SERENA_SAY$'\n\n'"$REVIEW_SAY: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
+  p=$2$SERENA_SAY$(judgediffsay "$1" "$REVIEW_SAY")
   cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && judgeact "$1" "${CALLACT:-the judge reads the findings}" \
     && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$model" --effort "$effort" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" \
       --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${js[@]}" \
@@ -49,7 +63,7 @@ judgeclaude() { # <worktree> <instructions> <the brief and the findings>
 judgeoc() { # <worktree> <instructions> <the brief and the findings>
   judgediff "$1" || return 1
   judgeact "$1" "${CALLACT:-the judge reads the findings}"
-  ocrun "$1" "$model" "$effort" <<<"$2"$'\n\n'"You have no shell: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err"
+  ocrun "$1" "$model" "$effort" <<<"$2$(judgediffsay "$1" "You have no shell")"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err"
 }
 judgecodex() { # <worktree> <instructions> <the brief and the findings>
   local m t

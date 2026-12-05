@@ -60,18 +60,16 @@ t_excerpts() {
   [ "$(jq -c '[.[].at] | unique' <<<"$x")" = '["a.txt:1","long.txt:9","mid.txt:2"]' ] \
     || fail "a declined finding's lines are not kept (a DECLINED line was read as no finding), or a LIMIT CONFLICT cited its quote, for the review: $(cat "$w.review"): $x"
   # Bugs caught (#1381): the lines beside each finding in the judge's message (judgefindings()) left out the lines near
-  # the cited one, and, with the tree before the last fix round, the cited line that fix deleted (f2).
+  # the cited one, and, with the tree before the last fix round, the cited line that fix deleted (f2). The new f.txt's
+  # staged lines are each one the inlined change adds, so they are left out (t_judgediffshown); a.txt's line 1 is not.
   echo '[{"n":1,"place":"inside","finding":"[P1] f.txt:2 the fix deleted f2"},{"n":2,"place":"inside","finding":"[P1] a.txt:2 wrong case"},{"n":3,"place":"inside","finding":"[P1] f.txt:3 f3 is wrong"}]' > "$w.judge.marks"
   # shellcheck disable=SC2034 # STE and TRYFOLD (lib/session.sh's) are read by the sourced lib/review.sh
   x=$(eval "$(grep -E '^(ROLLOUT|NOTFINDING)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD=''; . "$SRC/lib/review.sh"; judgefindings "$w" "$fx")
   [ "$(awk '/^F2 /{ exit } /^F1 /{ on = 1 } on' <<<"$x")" = 'F1 [inside the diff; proof line: none] [P1] f.txt:2 the fix deleted f2
-  Lines at f.txt:2 (the staged change):
-    1: f1
-    2: f3
   Lines at f.txt:2 (the code before the last fix round):
     1: f1
     2: f2
-    3: f3' ] || fail "the judge's lines for f.txt:2 are not the staged lines near it and the lines the fix deleted: $x"
+    3: f3' ] || fail "the judge's lines for f.txt:2 are not the lines the fix deleted with the lines near them: $x"
   [ "$(awk '/^F3 /{ exit } /^F2 /{ on = 1 } on' <<<"$x" | head -4)" = 'F2 [inside the diff; proof line: none] [P1] a.txt:2 wrong case
   Lines at a.txt:2 (the staged change):
     1: one
@@ -79,9 +77,6 @@ t_excerpts() {
   # Bug: the staged f.txt has no line 3, but its lines 1 and 2 (near the citation) counted as the cited line kept, so
   # the judge lost line 3 of the tree before the fix round (a line that fix did not delete).
   [ "$(awk '/^F3 /{ on = 1 } on' <<<"$x")" = 'F3 [inside the diff; proof line: none] [P1] f.txt:3 f3 is wrong
-  Lines at f.txt:3 (the staged change):
-    1: f1
-    2: f3
   Lines at f.txt:3 (the code before the last fix round):
     1: f1
     2: f2
@@ -101,6 +96,56 @@ t_judgecontext() {
   want=$(for i in $(seq 10 30); do if [ "$i" = 20 ]; then echo '    20: twenty'; else echo "    $i: $i"; fi; done)
   [ "$(awk '/^  Lines at / { on = /\(the staged change\):$/; next } on' <<<"$x")" = "$want" ] \
     || fail "the judge's lines for c.txt:20 are not lines 10 to 30 of the staged change: $x"
+}
+
+# Issue 2939. Bugs it catches: the judge was told to read the file of the staged change when its message held the
+# whole change already, so it read the change twice; beside a finding came again staged lines that the inlined change
+# adds each of (n.txt:3, a new file; m.txt:1); a finding's later file:line (its proof's c.txt:20) gave no lines, also
+# when it cited n.txt:3 three times before it (the repeats took EXCERPTCITES); one finding's later citations took the
+# EXCERPTS budget from the next finding's first. The lines of the other sides (HEAD's, the first ruling's) and staged
+# lines the change does not add stay. The cutoff is exact: a change of JUDGEDIFFLINES lines is not inlined, and its
+# judge is told of the file even when the brief quotes an inlined change. A judge call with no findings part (as
+# hollowproof()'s) on a small change is told of the file too: it was not, as the file's size alone decided. It calls
+# judgefindings(), judgeinlined(), judgeoc() and excerpts() alone, as judged(), judgetry() and cardreview() call them,
+# with OpenCode's CLI (ocrun()) stubbed to keep what it was told; t_judgeinlinesmall and t_judgeinlinebig
+# (judgeminor.test.sh) check a Claude judge's hint.
+t_judgediffshown() {
+  local w=$T/$CASE/w ft a n x
+  mkdir -p "$w" && git -C "$w" init -q && seq 1 40 > "$w/c.txt" && echo b > "$w/m.txt" && git -C "$w" add -A \
+    && git -C "$w" -c user.name=t -c user.email=t@example.com commit -qm base && echo R > "$w/m.txt" \
+    && git -C "$w" add -A && ft=$(git -C "$w" write-tree) && { seq 1 19; echo twenty; seq 21 40; } > "$w/c.txt" \
+    && echo B > "$w/m.txt" && seq 1 5 > "$w/n.txt" && git -C "$w" add -A || fail "the worktree could not be made"
+  echo '[{"n":1,"place":"inside","finding":"[P1] n.txt:3 a new line, as n.txt:3 shows. Proof: At n.txt:3: `3`; then At c.txt:20: `twenty`"},{"n":2,"place":"inside","finding":"[P1] m.txt:1 wrong letter"}]' > "$w.judge.marks"
+  a=$w.asked n=$(git -C "$w" diff --cached | wc -l)
+  # shellcheck disable=SC2034 # STE, TRYFOLD (lib/session.sh's), model and effort (judgecall()'s) are read by the sourced lib/review.sh
+  ask() { ( eval "$(grep -E '^(ROLLOUT|NOTFINDING)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD='' model=m effort=e; . "$SRC/lib/review.sh"; JUDGEDIFFLINES=$1
+    ocrun() { cat > "$a"; } # stub: the judge's CLI; only what it is told is read
+    x=$(judgefindings "$w" '' "$ft") && rm -rf "$w.rv" && mkdir "$w.rv" && JUDGEINLINE=$(judgeinlined "$x") judgeoc "$w" 'the instructions' "$2"$'\n\n'"$x" ) \
+    || fail "judgefindings $w '' $ft or judgeoc failed with JUDGEDIFFLINES=$1"; }
+  ask $((n + 1)) 'the brief'
+  grep -qxF '# The staged change (git diff --cached)' "$a" && ! grep -qF "is the file $w.rv/staged.diff" "$a" \
+    || fail "with a change of $n lines and JUDGEDIFFLINES=$((n + 1)), the judge was told to read $w.rv/staged.diff with the whole change in its message, or it was not inlined: $(cat "$a")"
+  ! grep -qF 'Lines at n.txt:3 (the staged change):' "$a" && ! grep -qF 'Lines at m.txt:1 (the staged change):' "$a" \
+    || fail "the staged lines of n.txt:3 or m.txt:1, each a line the inlined change adds, came again: $(cat "$a")"
+  grep -qF 'Lines at m.txt:1 (the code before the change):' "$a" && grep -qF 'Lines at m.txt:1 (the code at the first ruling):' "$a" \
+    || fail "the lines of m.txt:1 before the change or at the first ruling were dropped with its staged lines: $(cat "$a")"
+  grep -qF 'Lines at c.txt:20 (the staged change):' "$a" && grep -qF 'Lines at c.txt:20 (the code before the change):' "$a" \
+    || fail "the proof's c.txt:20, F1's citation after three of n.txt:3, gave no lines, or its staged lines 10 to 30 (only line 20 added) were dropped: $(cat "$a")"
+  ask "$n" $'the brief, quoting an old judge message:\n# The staged change (git diff --cached)\ndiff --git a/q b/q'
+  grep -qF "You have no shell: the staged change (\`git diff --cached\`) is the file $w.rv/staged.diff." "$a" \
+    && [ "$(grep -cxF '# The staged change (git diff --cached)' "$a")" = 1 ] && grep -qF 'Lines at n.txt:3 (the staged change):' "$a" \
+    || fail "with a change of $n lines and JUDGEDIFFLINES=$n, the judge was not told of its file (the brief quotes an inlined change), it was inlined, or n.txt:3 lost its staged lines: $(head -n 40 "$a")"
+  # shellcheck disable=SC2034 # STE, TRYFOLD, model and effort are read by the sourced lib/review.sh
+  ( eval "$(grep -E '^(ROLLOUT|NOTFINDING)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD='' model=m effort=e; . "$SRC/lib/review.sh"
+    ocrun() { cat > "$a"; } # stub: the judge's CLI; only what it is told is read
+    rm -rf "$w.rv" && mkdir "$w.rv" && judgeoc "$w" 'Read the test file c.txt' 'no findings part' ) || fail "judgeoc with no findings part failed"
+  grep -qF "is the file $w.rv/staged.diff." "$a" \
+    || fail "a judge call with no findings part (as hollowproof()'s) on a change of $n lines (under JUDGEDIFFLINES) was not told of its file: $(cat "$a")"
+  printf '%s\n' '[P1] c.txt:1 first. Proof: At c.txt:2: `2`' '[P1] c.txt:3 second' > "$w.review"
+  # shellcheck disable=SC2034 # STE and TRYFOLD (lib/session.sh's) are read by the sourced lib/review.sh
+  x=$(eval "$(grep -E '^(ROLLOUT|NOTFINDING)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD=''; . "$SRC/lib/review.sh"; EXCERPTS=2; excerpts "$w")
+  [ "$(jq -c 'map(.at)' <<<"$x")" = '["c.txt:1","c.txt:3"]' ] \
+    || fail "with EXCERPTS=2, the first finding's second citation (c.txt:2) took the second finding's first (c.txt:3): $x"
 }
 
 # #2531 D2. Bug: a judged review built the same lines again for each reader. judgemarks() and cardreview() each read

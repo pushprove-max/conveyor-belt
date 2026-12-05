@@ -486,10 +486,9 @@ square brackets right after its level, as `[P1][<kind>] file:line what. Proof: <
 judgemarks() { # <worktree> <the always-accepted kinds, a JSON array>
   grep -Ev "$NOTFINDING" "$1.review" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' \
     | jq -cRn --argjson always "$2" --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" --rawfile names <(git -C "$1" diff --cached --no-renames --name-only) --rawfile pl <(proofline "$1") \
-      --rawfile hunks <(git -C "$1" diff --cached --no-renames -U0 | awk '/^diff --git / { h = 1; f = "" } h && /^\+\+\+ b\// { f = substr($0, 7); sub(/\t$/, "", f) }
-        /^@@ / { h = 0; if (f != "") { split($3, a, ","); s = substr(a[1], 2) + 0; print f "\t" s "\t" s + (a[2] == "" ? 1 : a[2] == 0 ? 2 : a[2] + 0) - 1 } }') "$RX$LIMITCUT"'
+      --rawfile hunks <(git -C "$1" diff --cached --no-renames -U0 | diffhunks 2) "$RX$LIMITCUT$HUNKSJQ"'
       ($names | split("\n") | map(select(. != ""))) as $files | ($pl | split("\n")) as $pw
-      | ($hunks | split("\n") | map(select(. != "") | split("\t") | {file: .[0], from: (.[1] | tonumber), to: (.[2] | tonumber)})) as $h
+      | ($hunks | hunks) as $h
       | def changed: (.[0] | ltrimstr("./")) as $p | (.[1] | tonumber) as $ln | any($files[]; . == $p) and (all($h[]; .file != $p) or any($h[]; .file == $p and .from <= $ln and $ln <= .to));
         [inputs] | to_entries | map(.value as $l | ($l | split($wt) | join("") | split($real) | join("") | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]+)")]) as $ws
         | {n: (.key + 1), finding: $l, proof: ($pw[.key] // "none"),
@@ -571,21 +570,21 @@ judgetry() { # <worktree> <instructions> <the brief and the findings>
   return 0 # a read above that failed (no events: a try ended before its CLI) leaves f empty, and is no failure to start
 }
 # The judge's message from its findings on (judged()): the whole staged change when it is under JUDGEDIFFLINES lines, then
-# each finding of <worktree>.judge.marks with the lines it cites (excerpts(), as the Board shows them): the judge reads
-# the rest of the diff (its file) and the code by its tools. A finding with no lines that can be read has none beside it.
+# each finding of <worktree>.judge.marks with the lines it cites (excerpts(), as the Board shows them), less the staged ones that change adds each of (exshown()):
+# the judge reads a larger diff (its file, judgediffsay()) and the code by its tools. A finding with no lines that can be read has none beside it.
 # Each finding's lines come with JUDGECONTEXT lines before and after them, and, with <the tree before the last fix round>, the lines that fix deleted too,
 # as the Board shows them; with <the tree of the card's first ruling> (card()'s ftree), the lines as they were then, when they differ. The replay (replay.sh) writes the marks file it reads.
-JUDGEDIFFLINES=1200 JUDGECONTEXT=10
+JUDGECONTEXT=10
 judgefindings() { # <worktree> [<the tree before the last fix round> [<the tree of the card's first ruling>]]
-  local d m f ex ex2
+  local d m f ex ex2 h=''
   d=$(git -C "$1" diff --cached 2>/dev/null) || d=''
-  [ -z "$d" ] || [ "$(wc -l <<<"$d")" -ge "$JUDGEDIFFLINES" ] || printf '# The staged change (git diff --cached)\n%s\n\n' "$d"
+  [ -z "$d" ] || ! judgediffinline "$(wc -l <<<"$d")" || { printf '%s\n%s\n\n' "$JUDGEDIFFHEAD" "$d"; h=$(git -C "$1" diff --cached -U0 2>/dev/null | diffhunks 0); }
   echo '# The findings'
   while IFS= read -r m; do
     jq -r '"F\(.n) [\({inside: "inside the diff", outside: "outside the diff", none: "no place"}[.place])\(if .kind then "; always accepted: \(.kind)" else "" end); proof line: \(.proof // "none")] \(.finding)"' <<<"$m"
     f=$(jq -r .finding <<<"$m")
     ex=$(excerpts "$1" "${2:-}" <(printf '%s\n' "$f") "$JUDGECONTEXT") || ex='[]'
-    [ -z "${3:-}" ] || [ "$3" = "${2:-}" ] || { ex2=$(excerpts "$1" "$3" <(printf '%s\n' "$f") "$JUDGECONTEXT") && ex2=$(jq -c --argjson e "$ex2" '. as $x | . + [$e[] | select(.side == "fix") | select(. as $y | any($x[]; .side == "fix" and .lines == $y.lines) | not) | .side = "ruling"]' <<<"$ex") && ex=$ex2; } || :
+    [ -z "${3:-}" ] || [ "$3" = "${2:-}" ] || { ex2=$(excerpts "$1" "$3" <(printf '%s\n' "$f") "$JUDGECONTEXT") && ex2=$(jq -c --argjson e "$ex2" '. as $x | . + [$e[] | select(.side == "fix") | select(. as $y | any($x[]; .side == "fix" and .lines == $y.lines) | not) | .side = "ruling"]' <<<"$ex") && ex=$ex2; } || :; [ -z "$h" ] || { ex2=$(exshown "$h" <<<"$ex") && ex=$ex2; } || :
     jq -r '.[] | .from as $f | "  Lines at \(.at) (\({new: "the staged change", old: "the code before the change", fix: "the code before the last fix round", ruling: "the code at the first ruling"}[.side])):", (.lines | to_entries[] | "    \($f + .key): \(.value)")' <<<"$ex"
   done < <(jq -c '.[]' "$1.judge.marks")
 }
@@ -702,7 +701,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
     j=$(jq -cn '{failed: "the findings could not be read for the judge"}'); stood=1
   elif [ -z "$before" ] || before="# Findings already declined on the cards of this issue"$'\n'"$before"$'\n\n'
     ! { light=$(judgelight) && lightok "$wt" || light=''
-      j=$(CALLSEAT=${light:-${CALLSEAT:-}} judgecall "$wt" "$(judgeprompt)" "$4"$'\n\n'"$back$before$outside$(judgefindings "$wt" "${7:-}" "${8:-}")"); jr=$?; je=$(clock); [ "$jr" = 0 ]; }; then stood=1
+      j=$(fs=$(judgefindings "$wt" "${7:-}" "${8:-}"); JUDGEINLINE=$(judgeinlined "$fs") CALLSEAT=${light:-${CALLSEAT:-}} judgecall "$wt" "$(judgeprompt)" "$4"$'\n\n'"$back$before$outside$fs"); jr=$?; je=$(clock); [ "$jr" = 0 ]; }; then stood=1
   # What it said of each finding: its one decision line that parses whole, an accepted one with its reason and cost,
   # else the finding is accepted (a duplicate id, no decision line). Another line that starts with its number (a
   # summary such as `F1 is a real problem`) does not cancel its one decision line. A line for no finding of the
