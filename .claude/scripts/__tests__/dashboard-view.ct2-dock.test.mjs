@@ -190,6 +190,24 @@ test('v2 page: each dock section is one deck from its head to its last group sho
   assert.match(css, /\.action-dock \.group\[data-dock-in\]\[data-dock-end\] \{ border-bottom-width: 1px;/, 'its last group closes it');
 });
 
+// Bug it catches: the dock's first draw put its sections after the line that says the snapshot is behind (.behind),
+// and the next draw moved that line to the end: it jumped from the top of the dock to the bottom on a refresh.
+test('v2 page: the dock keeps the snapshot-behind line under its sections on the first draw and the next', () => {
+  const w = v2({ tab: 'overview' }), d = full();
+  d.panels.needs.data.behind = [{ repo: 'sample', at: iso(T0 - 120000) }];
+  deliver(w, d);
+  const body = dock(w).querySelector('#panel-needs .panel-body');
+  const order = () => Array.from(body.children).filter((x) => x.matches('.behind, .dock-sec, section.group')).map((x) => (x.matches('.behind') ? 'behind' : 'section'));
+  const last = (when) => {
+    const o = order();
+    assert.deepEqual([o.includes('section'), o.at(-1)], [true, 'behind'], `${when}: ${o.join(' ')}`);
+  };
+  last('first draw');
+  d.panels.needs.data.cards.blocked[0].title = 'A changed title';
+  next(w, d);
+  last('a changed snapshot, still behind');
+});
+
 // Bug it catches (review E4): Later draws the Issues from others group alone, so the External filter still counted
 // the project put off and stayed on over an empty dock body until the next snapshot.
 test('v2 page: Later counts External again at once, and the filter goes back to All', () => {

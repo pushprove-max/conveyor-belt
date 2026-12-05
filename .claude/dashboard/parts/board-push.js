@@ -260,6 +260,20 @@
     box.append(head, ...(l.ok === true ? [] : pushLog(l.log)), ...ahead);
     return box;
   }
+  // The help line under the first reason a button cannot work, for control record c: how Conveyor pushes on its own,
+  // together when its rules have Batch pushes after combined tests On, else each card by itself.
+  function autoPushHelp(c) {
+    const rules = isObj(c) && isObj(c.rules) ? c.rules : {};
+    return rules.pushbatch === true
+      ? 'With the rules Auto-push landed cards and Batch pushes after combined tests On (Rules page), Conveyor pushes the cards together after their combined test run passes.'
+      : 'With the rule Auto-push landed cards On (Rules page), Conveyor pushes each card by itself.';
+  }
+  // The control record in force for rec()'s project: one a control answer brought (a rule turned on the Rules page)
+  // until a snapshot has it (projectOf, parts/board-seats.js), else the snapshot's.
+  function ctlNow() {
+    const P = SHARED.projectOf(rec().repo);
+    return P ? P.ctl : isObj(rec().control) ? rec().control : null;
+  }
   // The two actions, with what they act on: the landed cards origin lacks, each by its issue, and the suite's run.
   function pushTest() {
     const h = S.ctx.h, el = h('section', 'board-push'), un = unpushed(), f = fullOf(), off = fullOff();
@@ -269,7 +283,7 @@
     if (merge) el.append(merge);
     // One help line, under the first reason a button cannot work (none while each one can).
     const why = el.querySelector('.board-push-why');
-    if (why) why.insertAdjacentElement('afterend', h('p', 'board-from help-line', 'With the rule Auto-push landed cards On (Rules page), Conveyor pushes each card by itself.'));
+    if (why) why.insertAdjacentElement('afterend', h('p', 'board-from help-line', autoPushHelp(ctlNow())));
     return el;
   }
   const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -574,6 +588,6 @@
       clearFilters, unshaped, drawerButton, draw, readOf } = shared);
     window.DASH_APP.pushPair = healthPair;
     window.DASH_APP.yieldNote = yieldNote;
-    return { caseCounts, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, guarded, split, slicesOf, sliceState, parents };
+    return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, guarded, split, slicesOf, sliceState, parents };
   });
 })();

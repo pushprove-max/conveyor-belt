@@ -5,7 +5,7 @@
 // File on GitHub, which sends card-issue (`conveyor.sh cardissue <card id>`), then its link once filed. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, panel, act, iso, T0, cases, TA, cssRule } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, panel, act, iso, T0, cases, TA, cssRule, trackOf } from './dashboard-view.helpers.mjs';
 import { v2, two, $, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -62,6 +62,23 @@ test('Landed today on v2: Inspect opens the card\'s Card Inspector with its revi
   // A new snapshot whose belt changed: the belt draws again.
   d.panels.belt.data.cards[0].usd += 1;
   next(w, d);
+  assert.equal(insp.querySelector('.insp-gone'), null, 'a landed card is not one that left the belt');
+});
+
+// Bug it catches: the Inspector of a landed card followed only the belt's draws, so once the next snapshot said its push
+// had ended, the row said so but Steps & Timeline still showed the push in progress until the Inspector was opened again.
+test('Landed today on v2: an open Inspector shows the push ended once the next snapshot says so', () => {
+  const w = landedPage(), d = full();
+  const c = d.panels.landed.data.cards[0];
+  Object.assign(c, { pushed: false, track: trackOf('+++++>', 'pushing') });
+  deliver(w, d);
+  rowsOf(w).find((li) => li.textContent.includes('Landed one')).querySelector('[data-act="inspect"]').click();
+  const insp = $(w, '#card-inspect');
+  const marks = () => Array.from(insp.querySelectorAll('.insp-body ol.track6 > li.step6'), (s) => s.dataset.state).join(' ');
+  assert.equal(marks(), 'done done done done done now', 'the push in progress');
+  Object.assign(c, { pushed: true, track: trackOf('++++++', 'landed') });
+  next(w, d);
+  assert.equal(marks(), 'done done done done done done', 'the push ended, the Inspector left open');
   assert.equal(insp.querySelector('.insp-gone'), null, 'a landed card is not one that left the belt');
 });
 

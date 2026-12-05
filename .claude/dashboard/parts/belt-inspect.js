@@ -47,7 +47,8 @@
     });
   }
   // One card of a column, made once: its Inspect and `now:` buttons stay the same nodes (drawStageCard fills the rest).
-  // A press anywhere on the card but a control opens its Inspector, as Inspect does.
+  // A press anywhere on the card but a control or a chip with a tooltip (data-tip: the tap opens it) opens its Inspector,
+  // as Inspect does.
   function stageCard(ctx, ui) {
     const h = ctx.h, el = h('div', 'pcard'), go = h('button', 'btn btn-quiet pcard-go', 'Inspect'), now = h('button', 'btn btn-quiet live-action');
     Object.assign(go, { type: 'button' });
@@ -56,7 +57,7 @@
     now.dataset.act = 'live-activity';
     go.addEventListener('click', () => ui.open(el.card, go));
     now.addEventListener('click', () => ui.live(el.card, now));
-    el.addEventListener('click', (e) => { if (!e.target.closest('button, a')) ui.open(el.card, go); });
+    el.addEventListener('click', (e) => { if (!e.target.closest('button, a, [data-tip]')) ui.open(el.card, go); });
     const acts = h('span', 'pcard-acts');
     acts.append(go, now);
     el.append(h('span', 'pcard-top'), h('span', 'pcard-chips'), h('span', 'pcard-title'), h('span', 'pcard-model'), h('span', 'pcard-facts'), acts);
@@ -183,7 +184,8 @@
   }
   // The Inspector of card c, opened at tab (or the tab it showed for that card, else Steps & Timeline). from: the
   // control pressed, where Esc gives the focus back; acts(box, c): draws the card's buttons in box (panels/belt.js).
-  // belt false: a card that is not on the belt (Landed today's), which a draw of the belt leaves as it is (refresh).
+  // belt false: a card that is not on the belt (Landed today's), which a draw of the belt leaves as it is and a draw of
+  // Landed today draws again (refresh).
   function open(ctx, c, { tab = null, from = null, acts = null, belt = true } = {}) {
     const OV = window.CT_OVERLAYS;
     if (!OV || !c || typeof c !== 'object') return;
@@ -197,12 +199,13 @@
     OV.dialog(el, 'drawer', el.querySelector('.insp-tabs [aria-selected="true"]'), from);
   }
   const shown = () => Boolean(S.el && !S.el.hidden && window.CT_OVERLAYS && window.CT_OVERLAYS.shows(S.el));
-  // Each draw of the belt: the Inspector open on a card of it draws that card again when it changed; a card that left
-  // the belt keeps what was drawn and says so.
-  function refresh(ctx, cards) {
-    if (!shown() || !S.belt) return;
+  // Each draw of the belt (belt true) or of Landed today (belt false, its cards as its Inspect opens them): the Inspector
+  // open on a card of that list draws that card again when it changed; a card that left the belt keeps what was drawn
+  // and says so. A landed card not in the list (one page of it) keeps what was drawn.
+  function refresh(ctx, cards, belt = true) {
+    if (!shown() || S.belt !== belt) return;
     const c = (Array.isArray(cards) ? cards : []).find((x) => x && keyOf(x) === S.key);
-    if (!c) { if (!S.gone) { S.gone = true; draw(); } return; }
+    if (!c) { if (belt && !S.gone) { S.gone = true; draw(); } return; }
     S.gone = false;
     S.card = c;
     S.ctx = ctx;
@@ -330,7 +333,9 @@
       return [h('p', 'board-from', d ? `Done when: ${d.replace('/', ' of ')} met.` : 'No Done-when check of this card is on record yet.'), ...(reading ? [reading] : [])];
     }
     if (dw) dw.remove();
-    const out = foot ? Array.from(foot.childNodes) : [];
+    // The lines stay in their .board-foot: it tells the Board which card a seat action came from, and its .board-note
+    // is the line the Board says the answer on (panels/board.js, say()).
+    const out = foot ? [foot] : [];
     if (!reading && (!foot || !foot.querySelector('.board-seats'))) out.push(h('p', 'board-from', "The seats show when the Board shows this card's project."));
     if (S.gone) {
       S.actsBox = null;

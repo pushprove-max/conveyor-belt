@@ -308,7 +308,7 @@
         heads.push(['times', [c.start, c.pickedAt, c.totalSec, c.priorSec, c.earlier], () => times(c, ctx)]);
         // v2: its notes as chips (stalls, the card it waits behind, its slot beyond the cap, its split), in place of
         // the lines under the row.
-        if (ct) heads.push(['notes', [c.stalls, c.gaveWay, c.beyond, c.issue, c.split], () => { const s = h('span', 'belt-notes'); s.append(...INSPECT.noteChips(ctx, c)); return s; }]);
+        if (ct) heads.push(['notes', [c.stalls, c.gaveWay, c.gaveWayFixing, c.beyond, c.issue, c.split], () => { const s = h('span', 'belt-notes'); s.append(...INSPECT.noteChips(ctx, c)); return s; }]);
         heads.push(['pill', [what, Boolean(c.track && c.track.reason)], () => {
           const [step, why] = [].concat(what), pill = ctx.chip(step, c.track && c.track.reason ? 'bad' : 'info');
           if (why) ctx.tip(pill, why);
