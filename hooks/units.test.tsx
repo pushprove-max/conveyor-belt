@@ -2026,8 +2026,8 @@ test('plugin problems the Foreman noted: "N plugin problems noted" with a link t
   expect(await draw($, 'Pane')).toContain('! 2 plugin problems')
 })
 
-// Bugs it catches (review follow-ups of #2877): in a 24-column dock the plugin problems' link was one row of 61
-// columns, in Machine details and in the pane with no snapshot (foremanModel); a link broken over rows, whose only
+// Bugs it catches (review follow-ups of #2877): in a 24-column dock the plugin problems' link was one row of 59
+// columns (two spaces and the 57-column URL), in Machine details and in the pane with no snapshot (foremanModel); a link broken over rows, whose only
 // URL was `file:///r/my%20main/co`, a wrong file; and a Link whose label was the URL cut to the pane, which Claude Code
 // 2.1.337 draws with hyperlinks off (FORCE_HYPERLINK=0) as the label, a space and the whole URL, a row wider than 24 again.
 // The terminal pane draws a Link with no label, so it shows the URL alone, and only where the whole URL fits; in a

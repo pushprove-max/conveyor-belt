@@ -290,3 +290,19 @@ EOF
   [ "$(jq -c '.reviews | map(.findings)' <<<"$r")" = "[$d,$d,$d,[{\"text\":\"[P2] b.txt:1 gone\",\"sort\":null,\"effect\":null,\"reason\":null}]]" ] \
     || fail "history reviews c7: a reused review (or a reuse of one) does not give the judge's declined finding and reason of the review it reuses, or one that reuses no review of c7 does not give its own [P<n>] lines: $r"
 }
+
+# Self-heals list, of #2744. Bug it catches: the card records got a `land refused` and a `fit` line, but no
+# `conveyor.sh history` selector printed a card's record lines, so neither line could be read there. c7 has a refused
+# landing and a fit; c8's line between them is not c7's; c9 has no line, so it prints nothing. Review E1: a retry
+# copies an archived card's lines to the retried file, so the refusal and fit, archived, came again after them from
+# retried.jsonl, out of time order; here they are in both, and a later live line follows.
+t_histrecords() {
+  setup '[]'; mkdir -p "$ST/archive"
+  local r c7='[{"card":"c7","issue":7,"step":"land","time":"2026-01-01T00:01:00Z","result":"refused","reason":"stale","sec":4},{"card":"c7","issue":7,"step":"fit","time":"2026-01-01T00:03:00Z","result":"ok","fitKind":"clean","sec":1},{"card":"c7","issue":7,"step":"start","time":"2026-01-01T00:05:00Z","result":"ok"}]'
+  jq -c '.[0], {card: "c8", issue: 8, step: "land", time: "2026-01-01T00:02:00Z", result: "refused", reason: "turn", sec: 2}, .[1]' <<<"$c7" \
+    | tee -a "$ST/retried.jsonl" | gzip -c > "$ST/archive/cards-2026-01.jsonl.gz"
+  jq -c '.[2]' <<<"$c7" >> "$ST/cards.jsonl"
+  r=$(loop history records c7) || fail "history records c7 failed: $r"
+  [ "$(jq -sc . <<<"$r")" = "$c7" ] || fail "history records c7 does not print c7's land refused, fit and start lines alone, each once, oldest first: $r"
+  r=$(loop history records c9) && [ -z "$r" ] || fail "history records c9, a card with no line, does not print nothing: $r"
+}
