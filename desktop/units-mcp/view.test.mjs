@@ -208,9 +208,14 @@ test('a visible-change card shows its Before and After pictures, and the alt of 
   assert.deepEqual(pics(li('#412')), [['Before', src(90), 'Before: 4958fb6'], ["After: the card's change", null, null]], 'the pictures of #412, whose After is over 400 KB')
   assert.deepEqual(pics(li('#399')), [], 'a blocked card has no pictures')
   // Bug it catches: the pictures sit under the evidence links, not in their own column beside the card's text as in
-  // the approved Chat mockup. jsdom has no layout, so the check is the row's two columns: the text, then the pictures.
+  // the approved Chat mockup. jsdom has no layout, so the check is the row's two columns: the text, then the pictures,
+  // and the style the page's sheet gives the row: a grid of two columns (without the .row.has-shots rule the row
+  // computes as a list item and the pictures stack under the text), while a row with no pictures is no grid.
   assert.deepEqual([...li('#415').children].map(c => c.className), ['u-text', 'u-shots'], 'the columns of #415')
   assert.ok(li('#415').querySelector('.u-text .finding-claim'), 'the card text is in the left column')
+  const grid = (id) => { const s = v.win.getComputedStyle(li(id)); return [s.display, s.gridTemplateColumns] }
+  assert.deepEqual(grid('#415'), ['grid', 'minmax(0px, 1fr) auto'], 'the row of #415 lays its text and pictures side by side')
+  assert.notEqual(grid('#399')[0], 'grid', 'a row with no pictures keeps the plain row layout')
 })
 
 test('the tabs Needs you, On the belt and Landed switch the list, and the card has no action button', async () => {
