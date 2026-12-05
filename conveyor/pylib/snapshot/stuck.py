@@ -4,7 +4,7 @@ waiting on a card that is gone, waiting too long, or with a test case running to
 pushWaits. cs is health's $c: each card {card, issue, last, end, out}; t the tunables {stuck, sstuck, casestuck,
 waitlimit} in seconds (waitlimit in minutes) and now epoch seconds."""
 from ..rowsview import fromdate
-from .health import bycard, ending, holder, jqmax
+from .health import bycard, ending, holder, jqmax, stage
 from .jqv import isnum, jmin
 
 SESSIONS = ("build", "fix", "rebase")
@@ -43,7 +43,7 @@ def opencards(rec, live, proof, testout):
         ls = [x for x in ls if x.get("step") != "push"]
         if ls:
             c = ls[0].get("card")
-            out.append({"card": c, "issue": ls[0].get("issue"), "last": ls[-1], "end": ending(ls),
+            out.append({"card": c, "issue": ls[0].get("issue"), "last": ls[-1], "stage": stage(ls), "end": ending(ls),
                         "out": outof(c, ls, live, proof, testout)})
     return out
 

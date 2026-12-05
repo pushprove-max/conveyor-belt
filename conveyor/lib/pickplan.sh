@@ -263,10 +263,9 @@ tcback() { # <keep: tcfirst()'s, a json list or null> [the plan's record: testpi
     | $r[] | (.depBlocks // []) as $d | (.was // [])[] | strings | select($end[.].step == "blocked") | if IN($d[]) then "\(.) dep" else . end')
   [ -n "${ONLY:-}" ] || for c in $(tcfirst "$rec" "$have" "$1"); do tcretry "$c"; done
   [ "$1" != null ] || { have=$(stdb ask issue cards 0 && echo && endedrecs) && have=$(partfree "$rec" "$have") \
-    && { p=$(printf '%s\n%s\n' "$rec" "${2:-}" | jq -cen 'input as $r | input | arrays
+    && { p=$(printf '%s\n%s\n' "$rec" "${2:-}" | jq -cen "$PARENTDEPS"'input as $r | input | arrays
         | (map(objects | select(.pdeps != null or .punread != null) | {key: (.parent | tostring), value: ({pdeps, punread} | with_entries(select(.value != null)))}) | from_entries) as $s
-        | $r | map(del(.pdeps, .punread) | (.parent | tostring) as $k
-          | if ((.label | strings) // "" | startswith("Review follow-up of ")) and ($s | has($k)) then . + $s[$k] else . end)' 2>/dev/null) \
+        | $r | parentdeps($s; .)' 2>/dev/null) \
       || { p=$rec; echo "conveyor: the pick's plan kept no reading of the review follow-ups' parent issues; a follow-up that waits on a shut sibling by them is not blocked yet" >&2; }; } \
     && partshut "$p" "$have" > /dev/null; }
   exec {lock}>&-

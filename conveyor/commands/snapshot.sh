@@ -422,9 +422,14 @@ ASKSNOW=' | (.needsYou | objects | .asks | arrays) |= map(select(.card | IN($r.l
 # left in the records): each leaves needsYou's waiting and blocked (but for the push item) and the held issues' reasons
 # (open.held: its {kind: "card", step: "blocked"}), whether or not a card of its issue started since. Bug (#2699): after
 # a retry that left the issue held (a Foreman's `retry --no-decision`) and the owner's release, `foreman status` said
-# "card blocked: retry" until the next build, while retry said the issue had no card.
+# "card blocked: retry" until the next build, while retry said the issue had no card. An issue that the owner alone holds
+# then moves from open.split's labelOrRule to its you, as openpart() (pylib/snapshot/snapopen.py) counts it. Bug: it
+# stayed under labelOrRule until the next build.
 GONENOW=' | $r.gone as $gone | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.card | IN($gone[]) | not)))
-  | (.open | objects | .held | arrays | .[] | objects | .reasons | arrays) |= map(select((type == "object" and .kind == "card" and .step == "blocked" and (.card | IN($gone[]))) | not))'
+  | (.open | objects) |= (def yous: [.held | arrays | .[] | objects | select([.reasons | arrays | .[] | objects | .kind] | unique == ["you"])] | length;
+      yous as $y0
+      | (.held | arrays | .[] | objects | .reasons | arrays) |= map(select((type == "object" and .kind == "card" and .step == "blocked" and (.card | IN($gone[]))) | not))
+      | (yous - $y0) as $d | if (.split | type) == "object" then .split |= (.you += $d | .labelOrRule -= $d) else . end)'
 # Sets snapprint()'s sf to `"snapshotFailed":{since, error},`: the failed build since the kept snapshot (SNAPFAIL,
 # snapfailed), only in the one shape snapfailed writes; none for a record older than KEPT (a build kept since, or KEPT
 # dated again as still current). Any other line is left out, and said on stderr with its file and line.

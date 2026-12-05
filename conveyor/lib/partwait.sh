@@ -121,11 +121,14 @@ tcretry() { TACARDSHELD=1 RETRYWHY=$TCRETRY retry "$1" > /dev/null 2>&1 && echo 
 tcparents() { # <the record's cards json> <the open issues json> <the card lines read, one a line>
   local s
   s=$(parentlines "$@") || return 1
-  jq -c --argjson s "$s" '. as $r | map(del(.pdeps, .punread) | (.parent | tostring) as $k
-      | if ((.label | strings) // "" | startswith("Review follow-up of ")) and ($s | has($k)) then
-          (if ($s[$k] | type) == "string" then .pdeps = $s[$k] else .punread = true end) else . end)
+  jq -c --argjson s "$s" "$PARENTDEPS"'. as $r | parentdeps($s; if type == "string" then {pdeps: .} else {punread: true} end)
     | if length == ($r | length) then . else error("the record of cards lost an entry") end' <<<"$1"
 }
+# parentdeps($s; f): the record's cards with their parent's lines: each entry without pdeps and punread, and a review
+# follow-up whose parent issue $s has a value for (by its number as text) with the fields f makes of that value. The
+# one rule of which entries take their parent's lines, for tcparents() above and tcback() (lib/pickplan.sh).
+PARENTDEPS='def parentdeps($s; f): map(del(.pdeps, .punread) | (.parent | tostring) as $k
+  | if ((.label | strings) // "" | startswith("Review follow-up of ")) and ($s | has($k)) then . + ($s[$k] | f) else . end); '
 # One GraphQL question of this repository's issues, `i<n>: issue(number: <n>) { <fields> }` each: GitHub's answer as
 # gh prints it, {"data": {"repository": {"i<n>": {...}}}}, an issue it cannot give null with an error beside; nothing
 # when the question failed. Its callers batch 100 issues a question.

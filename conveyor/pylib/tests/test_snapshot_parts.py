@@ -7,6 +7,7 @@ module named below changes, or from the repository's root: python3 -S -m unittes
 # unit: conveyor/pylib/snapshot/cards.py
 # unit: conveyor/pylib/snapshot/health.py
 # unit: conveyor/pylib/snapshot/parts.py
+# unit: conveyor/pylib/snapshot/stuck.py
 import calendar
 import importlib
 import os
@@ -23,6 +24,7 @@ if CONVEYOR not in sys.path:
 snap = importlib.import_module("pylib.snapshot")
 cards = importlib.import_module("pylib.snapshot.cards")
 health = importlib.import_module("pylib.snapshot.health")
+stuck = importlib.import_module("pylib.snapshot.stuck")
 views = importlib.import_module("pylib.views")
 control = importlib.import_module("pylib.control")
 enc = views.enc
@@ -398,6 +400,19 @@ class Health(unittest.TestCase):
                (("landed", "01:00:00", {"sha": "s", "filing": True}), ("blocked", "01:01:00", {"reason": why[n], "filing": True if n == 5 else None}),
                 ("pushed", "01:02:00", {}))]
         self.assertEqual([[b["card"], b["reason"]] for b in health.blocks(health.cards(rec), rec, [])], [["cF", "r5"], ["cH", why[7]]])
+
+    def test_holder_state_skips_fit_and_land(self):
+        """Bug caught: holder() took a card's state from its raw last line, so a main-red fix card that rebatch() gave a
+        fit line (or a refused land line) showed as "fit" or "land" in pushError.fix and in a stuck card's waitsOn until
+        its next line. Those lines leave the card at its stage (rowsview.NOTL), as the rows readers read it: the state
+        is that stage. A card of NOTL lines alone keeps its last line's step."""
+        rec = [ln("cR", 9, "picked", "01:00:00"), ln("cR", 9, "start", "01:01:00", of="build"),
+               ln("cR", 9, "fit", "01:02:00", fitKind="clean"), ln("cR", 9, "land", "01:03:00", result="refused"),
+               ln("cS", 8, "build", "01:00:00"), ln("cS", 8, "loopend", "01:01:00"),
+               ln("cT", 7, "fit", "01:00:00", fitKind="clean")]
+        for name, cs in (("health.cards", health.cards(rec)), ("stuck.opencards", stuck.opencards(rec, {}, {}, {}))):
+            with self.subTest(name):
+                self.assertEqual([health.holder(c, cs, [])["state"] for c in ("cR", "cS", "cT")], ["build", "build", "fit"])
 
     def test_lineparts_empty(self):
         """No card lines: every list empty, split null (bug: a builder that reads the first line of none)."""

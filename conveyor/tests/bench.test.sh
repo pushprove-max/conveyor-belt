@@ -137,11 +137,15 @@ t_benchreplay() {
   # Bug: a probe of a CLI that this fixture's review never sends is counted as a session: `claude --help`
   # (claudedyn(), lib/control.sh), `codex features list` (codexcaps(), when exec --help lists its flags) and
   # `opencode run --help` (the OpenCode 2.x check, lib/paths.sh). Each goes to the replay's shim as its caller sends it.
-  local probe a
+  # Bug too: a shim that drops a probe (no run of the real CLI) gives its caller no answer: the shim's output and exit
+  # are the shared stub's own (its help text; for `codex features list`, its refusal with exit 2).
+  local probe a got want
   for probe in 'claude --help' 'codex features list' 'opencode run --help'; do
     read -ra a <<<"$probe"
     [ -x "$d/a/bin/${a[0]}" ] || fail "the replay made no shim for ${a[0]}: $(ls "$d/a/bin")"
-    "$d/a/bin/${a[0]}" "${a[@]:1}" < /dev/null > /dev/null 2>&1 || :
+    got=$("$d/a/bin/${a[0]}" "${a[@]:1}" < /dev/null 2>&1; echo "exit $?")
+    want=$("${a[0]}" "${a[@]:1}" < /dev/null 2>&1; echo "exit $?")
+    [ "$got" = "$want" ] || fail "the probe '$probe' was not run as the CLI: the shim gave [$got], the CLI [$want]"
     [ "$(wc -l < "$d/a/launches")" = 2 ] && [ ! -e "$d/a/prompt.3" ] || fail "the probe '$probe' was counted as a session: $(tr '\n' ' ' < "$d/a/launches")"
   done
   out=$(rp "$v1" b) && out=$("$SRC/bench/promptcheck.sh" compare "$d/a/snap" "$d/b/snap") && [ "$out" = exact ] || fail "two replays on one engine are not exact: $out"

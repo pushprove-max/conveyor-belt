@@ -10,6 +10,7 @@ import os
 import subprocess
 
 from .. import rowsview, views
+from .facts import readtext
 from .jqv import alt, enc, g, loads
 from .release import cksum
 
@@ -58,12 +59,7 @@ def keptrows(f, k, c, err):
     missing, has another key, no longer fits the copy or a value of it does not read. With the copy's lineage
     (k.lineage) the sum is the lineage and the copy is not read to check it; without one (check() dropped a line) it
     is the crc of the copy's bytes."""
-    sf = f.state + ".rows"
-    try:
-        with open(sf, encoding="utf-8", errors="surrogateescape") as fh:
-            text = fh.read()
-    except OSError:
-        text = ""
+    text = readtext(f.state + ".rows", "")
     try:
         return summaryrows(f, k, c, err, text, text)
     except views.Refused:

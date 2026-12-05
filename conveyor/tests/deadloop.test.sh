@@ -59,33 +59,34 @@ t_deadloopreap() {
 
 # What must stay true: a loop that has just taken the run lock, and not yet written loop.json, is never taken for one a
 # gone loop left (runreap() runs under the start lock, which a loop holds from before the lock to its loop.json). The
-# other writer is a second `run`. Both are real runs, with loop.json naming the gone loop D. A ps stub first on their
-# PATH holds the first run (A) at its own start time's read (p_started $$), the last step before its sayself() writes
-# loop.json, once it has the run lock (after it ends D's card process K); a flock stub says whether the second run (B)
-# finds the start lock held as it asks for it; A is then let go. Bug it catches: a run that lets go of its start lock
-# before sayself(): B finds the start lock free, takes loop.json's gone loop for A's, and ends A.
+# other writer is a second `run`. Both are real runs, with loop.json naming the gone loop D. An mv stub first on their
+# PATH holds the first run (A) at its sayself()'s move of loop.json.new over loop.json, the write itself, once it has
+# the run lock (after it ends D's card process K); a flock stub says whether the second run (B) finds the start lock
+# held as it asks for it; A is then let go. Bug it catches: a run that lets go of its start lock before sayself() has
+# written loop.json (even between p_started $$ and sayself()): B finds the start lock free, takes loop.json's gone loop
+# for A's, and ends A.
 t_deadloopstart() {
-  local D ap arc rp f=$T/$CASE b word fl ps
+  local D ap arc rp f=$T/$CASE b word fl mv
   setup '[]'; mkdir -p "$ST"
   deadloop
-  b=$f/fbin; fl=$(command -v flock) && ps=$(command -v ps) || fail "flock or ps is not on PATH"
+  b=$f/fbin; fl=$(command -v flock) && mv=$(command -v mv) || fail "flock or mv is not on PATH"
   mkdir -p "$b" && mkfifo "$f/paused" "$f/start" "$f/go" && : > "$f/pause" || fail "the case's fifos were not made"
+  # The first move of loop.json is A's sayself() (B starts once A is held, with the pause flag gone).
   # shellcheck disable=SC2016 # expanded by the stubs
-  printf '%s\n' '#!/usr/bin/env bash' 'if [ "$1 $2 $3" = "-o lstart= -p" ] && [ -e "$DLF/pause" ]; then' \
-    '  q=$PPID; while [ "${q:-0}" -gt 1 ] && [ "$q" != "$4" ]; do q=$("$DLF_PS" -o ppid= -p "$q" | tr -d " "); done' \
-    '  [ "$q" != "$4" ] || ! rm "$DLF/pause" 2>/dev/null || { echo > "$DLF/paused"; read -r _ < "$DLF/go"; }' \
-    'fi' 'exec "$DLF_PS" "$@"' > "$b/ps" && chmod +x "$b/ps" || fail "the ps stub was not written"
+  printf '%s\n' '#!/usr/bin/env bash' \
+    'if [ "$*" = "-f $DLF_ST/loop.json.new $DLF_ST/loop.json" ] && rm "$DLF/pause" 2>/dev/null; then echo > "$DLF/paused"; read -r _ < "$DLF/go"; fi' \
+    'exec "$DLF_MV" "$@"' > "$b/mv" && chmod +x "$b/mv" || fail "the mv stub was not written"
   # shellcheck disable=SC2016 # expanded by the stubs
   printf '%s\n' '#!/usr/bin/env bash' 'fd=${!#}' \
     'if [ "$*" = "-w 30 $fd" ] && [ "/dev/fd/$fd" -ef "$DLF_ST/cards.jsonl.runstart" ] && rm "$DLF/ask" 2>/dev/null; then' \
     '  if "$DLF_FLOCK" -n "$fd"; then echo free > "$DLF/start"; exit 0; fi; echo held > "$DLF/start"' \
     'fi' 'exec "$DLF_FLOCK" "$@"' > "$b/flock" && chmod +x "$b/flock" || fail "the flock stub was not written"
   # loop: the start lock's hold is in run()'s own start, from before the run lock to sayself(), which no direct call reaches
-  PATH=$b:$PATH DLF=$f DLF_ST=$ST DLF_FLOCK=$fl DLF_PS=$ps loop run > "$f/a.out" 2>&1 & ap=$!
+  PATH=$b:$PATH DLF=$f DLF_ST=$ST DLF_FLOCK=$fl DLF_MV=$mv loop run > "$f/a.out" 2>&1 & ap=$!
   timeout "$(loadlimit 60)" bash -c 'read -r _ < "$1"' _ "$f/paused" || fail "the first run was not held with the run lock taken: $(cat "$f/a.out")"
   : > "$f/ask" || fail "the stub's ask flag was not made"
   # loop: as above, for the second run's ask for the start lock
-  PATH=$b:$PATH DLF=$f DLF_ST=$ST DLF_FLOCK=$fl DLF_PS=$ps loop run > "$f/b.out" 2>&1 & rp=$!
+  PATH=$b:$PATH DLF=$f DLF_ST=$ST DLF_FLOCK=$fl DLF_MV=$mv loop run > "$f/b.out" 2>&1 & rp=$!
   word=$(timeout "$(loadlimit 60)" bash -c 'read -r w < "$1" && echo "$w"' _ "$f/start")
   timeout "$(loadlimit 10)" bash -c 'echo > "$1"' _ "$f/go"
   wait "$ap"; arc=$?; wait "$rp"
