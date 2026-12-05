@@ -11,6 +11,10 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_assemble.py."""
 # unit: conveyor/pylib/snapshot/healthrun.py
 # unit: conveyor/pylib/snapshot/rowsio.py
 # unit: conveyor/pylib/daemon.py
+# unit: conveyor/pylib/cardruns.py
+# unit: conveyor/pylib/views.py
+# unit: conveyor/pylib/rowsview.py
+# unit: conveyor/pylib/snapshot/jqv.py
 import calendar
 import contextlib
 import fcntl
@@ -40,6 +44,8 @@ daemon = importlib.import_module("pylib.daemon")
 tables = importlib.import_module("pylib.tables")
 rpchelp = importlib.import_module("pylib.tests.rpchelp")
 snapfix = importlib.import_module("pylib.tests.snapfix")
+oldhelpers = importlib.import_module("pylib.tests.oldhelpers")
+cardruns = importlib.import_module("pylib.cardruns")
 
 NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
 LANDED, OPEN = "c20261110T010000-ex-4", "c20261110T020000-ex-5"
@@ -369,6 +375,41 @@ class ReviewStops(unittest.TestCase):
         rc, out, err = run_in(self.st, self.args)
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(out)["reviewStops"], {"go": 50, "newP2": 0, "maxReviews": 0, "repeat": 0, "other": 0})
+
+
+class SameBytes(unittest.TestCase):
+    def test_old_and_new_helpers_write_the_same_snapshot(self):
+        """Bug caught: a helper that does its repeated work once a build (views.text() and enc(), cardruns.epoch(),
+        jqv.jin(), and sort_by(), group_by() and unique() by one key a value) changes a byte of the snapshot, here of
+        records with a quote, a backslash, non-ASCII letters, DEL and a float; or a memo kept from an earlier build
+        gives this one a stale result: the wrong time planted for the landed line's time must not reach the
+        snapshot, as build() empties the memos when it starts. Each build in a new fixture at the same path, as a
+        second build in one folder reads the files the first one kept; the host's facts that differ from one build
+        to the next are fixed: the commit's time (so its sha), the GitHub read's time and the disk's free space."""
+        putback(self)
+        os.environ.update(GIT_AUTHOR_DATE="2026-11-10T00:00:00Z", GIT_COMMITTER_DATE="2026-11-10T00:00:00Z")
+        free = mock.patch.object(procs, "dfk", lambda p: 1000)
+        free.start()
+        self.addCleanup(free.stop)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        odd = [line("c20261110T060000-ex-6", 6, "picked", "06:00:00", title='say "hi" \\ to Zoë\x7f'),
+               line("c20261110T060000-ex-6", 6, "blocked", "06:30:00", reason='build: ünïcode "quoted" \\ failed', took=1.5)]
+        outs = []
+        for helpers in (oldhelpers.patched, contextlib.nullcontext):
+            shutil.rmtree(d)
+            os.makedirs(d)
+            st, args = fixture(d)
+            write(os.path.join(st, "cards.jsonl"), "".join(x + "\n" for x in CARDS + odd))
+            write(os.path.join(d, "github", "gh"), "true\n")
+            os.utime(os.path.join(d, "github", "gh"), (NOW, NOW))
+            cardruns.EPOCHS["2026-11-10T03:00:00Z"] = 0
+            with helpers():
+                rc, out, err = run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            outs.append(out)
+        self.assertIn("Zoë", outs[1])
+        self.assertEqual(outs[0], outs[1])
 
 
 class Reads(unittest.TestCase):
