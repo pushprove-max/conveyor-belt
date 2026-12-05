@@ -849,15 +849,14 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
   `harm` finding becomes a follow-up card, except as a follow-up card files them (Declined findings and follow-ups, below). A finding of another kind goes to its list (Harm or self-heals, below). A
   review with a P0 or P1, or with a finding that comes back, does not end the loop this way: the reasons above apply to
   it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card whose issue is a
-  follow-up at the follow-up depth cap, as it files no follow-up. A first review with a `harm` P2 finding also gets
-  one fix round when the fix can continue the build session (the session is still warm, as a fix for review findings
+  follow-up at the follow-up depth cap, as it files no follow-up. A review with a `harm` P2 finding also gets
+  one fix round, once for each card, when the fix can continue the build session (the session is still warm, as a fix for review findings
   continues it, above). That fix runs in the session that built the change. When that session goes cold before the
   fix starts (for example during a wait for the model API), no fix runs: the review ends the loop with `new-p2`, and
   its findings are filed. The card's records then get a `loopend` line with the result `ok` and the stop `new-p2`.
   The card's steps show that line. The review's track, `conveyor.sh history reviews` and the Board's count of why
-  the reviews ended show `new-p2` for that review. The second review, a review with only P3
-  findings, a first review after that session went cold, or a retried card that carries fix rounds ends the loop
-  with `new-p2`. This does not occur if one of the reasons above ends the loop
+  the reviews ended show `new-p2` for that review. A review after the card's one such fix round, a review with
+  only P3 findings, or a review after that session went cold ends the loop with `new-p2`. This does not occur if one of the reasons above ends the loop
   at that review: `max-reviews` at its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. A fix
   round follows too while the card has had fewer reviews than the rule `reviewsmin` says, and at each such review
   while the rule `minorstop` is off.

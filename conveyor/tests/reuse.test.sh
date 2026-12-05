@@ -294,20 +294,21 @@ t_newp2firstcap() {
 }
 
 # Issue 2903: a first review with a P2 harm finding, while the build session is warm (fixcanresume(), lib/claudelast.sh: a
-# <worktree>.claudelast fixresume() resumes on the fix seat), gets one fix round in that session; review 2, P3s alone,
-# a session ended over FIXRESUMEAGE seconds ago, a retried card's review 1 with a fix round carried, or a P2 the judge
-# sorted as cleanup (no harm: harmonly(), lib/followups.sh) end the loop as new-p2. Bugs: the warm review-1 P2 landed
-# on main filed; review 2, a P3-only review 1, a cold session, a retried card or a cleanup P2 paid a fix round.
+# <worktree>.claudelast fixresume() resumes on the fix seat), gets one fix round in that session, as does a retried
+# card's review 1 with a fix round carried (issue 2934: the card's one warm round, p2warmed, at any review); review 2
+# of a card that had that round, P3s alone, a session ended over FIXRESUMEAGE seconds ago, or a P2 the judge sorted as
+# cleanup (no harm: harmonly(), lib/followups.sh) end the loop as new-p2. Bugs: the warm review-1 P2, or the retried
+# card's, landed on main filed; a second warm round, a P3-only review 1, a cold session or a cleanup P2 paid a fix round.
 t_newp2firstwarm() {
   local p2='[P2] a.txt:2 the count is one short' p3='[P3] a.txt:2 a style nit' got='' cl
   setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo two >> a.txt' b.txt base; cl=$(jq -cn --arg f "$p2" '{finding: $f, effect: "cleanup"}')
   ago() { echo 'rm -f "$wt.effects"; s=$(seat fix) && jq -cn --argjson s "$s" --argjson e "$((EPOCHSECONDS - '"$1"'))" "{id: \"b1-2\", agent: \$s.agent, model: \$s.model, account: \"\", end: \$e, ctx: 60000}" > "$wt.claudelast"'; }
-  for c in "$p2|0|" "$p2|0|pass=2" "$p3|0|" "$p2|400|" "$p2|0|rounds=1" "$p2|0|echo '$cl' > \"\$wt.effects\""; do # review | seconds since the session ended (FIXRESUMEAGE is 280) | pass, rounds or the judge's sort
+  for c in "$p2|0|" "$p2|0|pass=2 p2warmed=1" "$p3|0|" "$p2|400|" "$p2|0|rounds=1" "$p2|0|echo '$cl' > \"\$wt.effects\""; do # review | seconds since the session ended (FIXRESUMEAGE is 280) | pass, rounds, the warm round taken (p2warmed) or the judge's sort
     printf '%s\n' "${c%%|*}" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
     afterrun "$(issue 7 2026-01-01)" "$(ago "$(cut -d'|' -f2 <<<"$c")"); ${c##*|}"; got+="$(jq -c '[.after, .stop]' <<<"$AFTER")"
   done
-  [ "$got" = '["fix",""]["last","new-p2"]["last","new-p2"]["last","new-p2"]["last","new-p2"]["last","new-p2"]' ] \
-    || fail "warm review 1 ($p2) did not go to a fix round, or review 2, a review 1 of $p3 alone, a session cold for 400 seconds, review 1 with 1 round carried or the P2 sorted as cleanup did not stop as new-p2: $got $(cat "$T/$CASE/run.out")"
+  [ "$got" = '["fix",""]["last","new-p2"]["last","new-p2"]["last","new-p2"]["fix",""]["last","new-p2"]' ] \
+    || fail "warm review 1 ($p2), or review 1 with 1 round carried, did not go to a fix round, or review 2 after the warm round (p2warmed=1), a review 1 of $p3 alone, a session cold for 400 seconds or the P2 sorted as cleanup did not stop as new-p2: $got $(cat "$T/$CASE/run.out")"
 }
 
 # The tests before the first review (pretest(), cardland.sh). #7's own changed test a.test.sh fails its first run (run 1:

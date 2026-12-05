@@ -186,7 +186,7 @@ seatroute() { # <agent> <model>
 }
 # Whether a review fix of <worktree> now would resume its warm session: the fix seat (seat()) read as session1() reads it
 # (seatroute()), and fixresume() names a session for it. Fails when the seat cannot be read, or no session is warm.
-# afterreview() (lib/card.sh) asks it before a first review's new-p2 stop: a warm session fixes the P2s in one round;
+# afterreview() (lib/card.sh) asks it before a review's new-p2 stop: a warm session fixes the P2s in one round, once a card;
 # warmdue() asks it before each keep-warm ping.
 fixcanresume() { # <worktree>
   local s model agent r

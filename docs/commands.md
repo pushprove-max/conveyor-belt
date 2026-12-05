@@ -267,7 +267,8 @@
   finding (`repeat`), and a conflict or test fix (`rebased`, `test-fix`, `lint-fix` or `land`).
 
   With the three defaults, a card gets 3 reviews at most, plus the extra reviews after a fix of a privacy hit or of a
-  P1 on a last review. The first review whose findings are all new and all P2 or P3 ends them
+  P1 on a last review. The first review whose findings are all new and all P2 or P3 ends them, unless it has a
+  `harm` P2 and the card has not yet had its one fix round in the warm build session
   ([When the fix loop ends](cards.md#when-the-fix-loop-ends)).
 
 ## Every command `conveyor.sh` takes

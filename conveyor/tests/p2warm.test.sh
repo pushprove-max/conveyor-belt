@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the fix round review 1's P2 findings get while the build session is warm (afterreview(), lib/card.sh:
-# p2warm), when that session goes cold before the fix session starts (session1(), lib/session.sh: <worktree>.p2warm).
+# Engine cases: the one fix round a card's P2 findings get, at any review, while the build session is warm
+# (afterreview(), lib/card.sh: p2warm, p2warmed), when that session goes cold before the fix session starts (session1(), lib/session.sh: <worktree>.p2warm).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -48,6 +48,46 @@ t_p2warmresume() {
     'c=c7 n=7 rline="{}" fixed=0 sprompt="" br=""; apihold() { :; }; cardfix || :'
   local s; s=$(head -n 1 "$STUB/sessions" 2>&1)
   [[ " $s " == *" --resume b1-2 "* ]] || fail "the warm fix of review 1's P2 did not resume the build session b1-2: ${s:-no session} $(cat "$T/$CASE/run.out")"
+}
+
+# Card c7's review 2, after review 1's P1 had its fix round (told 1), with the build session warm (<worktree>.claudelast
+# <age> seconds old). P2WARM: review 1's P1, then review 2's one new harm P2.
+P2WARM=('[P1] a.txt:1 the total is wrong' '[P2] a.txt:2 the count is one short')
+warmrec() { # <age>: the command, for afterrun's shell, that writes the build session's record <age> seconds old
+  echo 's=$(seat fix) && jq -cn --argjson s "$s" --argjson e "$((EPOCHSECONDS - '"$1"'))" "{id: \"b1-2\", agent: \$s.agent, model: \$s.model, account: \"\", end: \$e, ctx: 60000}" > "$wt.claudelast"'
+}
+review2() { # <age> [<after>]
+  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo two >> a.txt' b.txt base; echo '{}' > "$FXWT.settings"
+  printf '%s\n' "${P2WARM[0]}" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
+  afterrun "$(issue 7 2026-01-01)" "$(warmrec "$1")"'
+    told 1 "echo fix1 >> a.txt" && printf "%s\n" "'"${P2WARM[1]}"'" "VERDICT: NO-GO" > "$wt.review" && pass=2' "${2:-}"
+}
+
+# Issue 2934: review 2 on gets the card's one warm P2 fix round too, and only one. Bug it catches: afterreview() gave
+# that round to review 1 alone (pass 1, no rounds), so review 2's P2 ended the loop as new-p2 and was filed as a cold
+# follow-up card while the warm session could fix it. Then the real cardfix() runs that round, and review 3
+# (reviewsmax raised to 5, so max-reviews does not end it first) has a new harm P2 with the session warm again (the
+# stub fix session leaves no record, so the case writes the one a real fix session leaves, and checks fixcanresume()):
+# bug it catches, a warm round on each review (no once-a-card cap, p2warmed), the loop going on with P2 fixes that were
+# to be filed.
+t_p2warmreview2() {
+  review2 0 'c=c7 n=7 rline="{}" fixed=0 sprompt="" br=""; apihold() { :; }; cardfix || :
+    '"$(warmrec 0)"'; fixcanresume "$wt" || echo "review 3: the session is not warm" > "$T/$CASE/r2cold"
+    echo "warmed=${p2warmed:-}" > "$T/$CASE/r2"; reviewsnow() { echo "5 1 on"; }
+    told 2 "echo fix2 >> a.txt" && printf "%s\n" "[P2] b.txt:1 a new leak" "VERDICT: NO-GO" > "$wt.review" && pass=3
+    res=$(verdict "$wt.review"); afterreview; echo "$after $stop $p2warm" >> "$T/$CASE/r2"'
+  [ "$(jq -c '[.after, .stop]' <<<"$AFTER")" = '["fix",""]' ] || fail "warm review 2 (${P2WARM[1]}) after a P1 fix round did not go to a fix round: $AFTER"
+  [ ! -e "$T/$CASE/r2cold" ] && [ "$(cat "$T/$CASE/r2" 2>&1)" = $'warmed=1\nlast new-p2 ' ] \
+    || fail "review 3 ([P2] b.txt:1 a new leak), with the session warm after review 2's warm P2 round, did not end the loop as new-p2 (want 'warmed=1', 'last new-p2 '): $(cat "$T/$CASE/r2" "$T/$CASE/r2cold" 2>&1)"
+}
+
+# Issue 2934: review 2's P2 with the build session gone cold (its record 400 seconds old, past FIXRESUMEAGE's 280).
+# Bug it catches: the warm round given at review 2 with no fixcanresume() check, so a cold fix session ran on
+# findings that were to be filed.
+t_p2warmcold2() {
+  review2 400
+  [ "$(jq -c '[.after, .last, .stop]' <<<"$AFTER")" = '["last","1","new-p2"]' ] \
+    || fail "review 2 (${P2WARM[1]}) with the build session 400 seconds cold did not end the loop as new-p2: $AFTER"
 }
 
 # Self-heals list, of #2903's cold fallback. Bug it catches: card c7's loop ended as the warm session went cold, so
