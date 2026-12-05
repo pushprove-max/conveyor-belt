@@ -181,7 +181,8 @@ take back most of the 28 extra worker starts but make each split file slower alo
 
 At 56 cases, `page-panels` was the one split file not about 1 s (2.10 s at the lowest load, 2.78 s median, above). Its
 52 panel-state cases (data, empty, failed to load, drawn from its own part; four a panel) were one loop over the panel
-list; their bodies are now `panelState` in `dashboard-view.helpers.mjs`, and two files name each case on its own
+list; their bodies became `panelState` (now in `dashboard-view.ct2-helpers.mjs`, run on v2's page by `ct2-page-panels`
+and `ct2-page-states`), and two files name each case on its own
 `test(` line: `page-panels` keeps the panel list's own four cases and the first 6 panels (28 cases), `page-states` the
 other 7 (28 cases). One `test(` line a case because `.conveyor/test-changed.sh` counts a file's cases by those lines
 (a loop's four lines counted 4 of its 52, and a helper's none), so the Board's test progress and failure counts see

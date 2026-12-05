@@ -881,7 +881,8 @@ export const EMPTY = {
   cost: { cards: { day: '2026-11-09', todayUsd: 0, weekUsd: 0, perLandedUsd: null, landedAfter: { 1: 0, 2: 0, 3: 0, more: 0 }, unpricedSteps: 0, perCard: [] }, cardsError: null, sessions: { todayUsd: 0, todayComplete: true, weekUsd: 0 }, sessionsError: null },
   metrics: { records: [{ repo: 'sample', today: null, week: { ...METRIC_TOTALS, cards: 0 } }], cards: [] },
 };
-// What each panel must say in each of its three states.
+// What each panel must say in each of its three states. Cost's per-card table reads as its cells run together: a
+// card's Today then its 7 days ('$0.00$6.25').
 export const SAYS = {
   machine: { title: 'Projects and Foremen', count: '1', data: ['sample', 'Running', '2 of 3 cards at once', '2 landed today', '$4.25 today',
     'Rules: builds P0, P1, P2, P3, follow-ups; never area:infra', 'Builder claude-opus-5-5 · high; reviewer gpt-6.1-sol · medium', 'Open its Board', 'Open its rules',
@@ -916,8 +917,8 @@ export const SAYS = {
   declined: { title: 'Declined findings', count: '1', data: ['#63', '[P1] b.txt:2 no mark here', 'declined by the judge', '30 min ago', 'Why the judge declined it', 'its proof needs a stub built to misbehave', 'Build this finding (costs a build)',
     'Dismiss (do not build)', 'Dismiss all shown (1)', 'Show every line'], empty: 'No declined finding', failed: 'The Board could not read the declined findings' },
   health: { title: 'Health', count: '', data: ['buildhost', 'Reachable', 'Conveyor', 'Running', 'Last push', 'All pushed', 'Usage limit', '44% of the 7-day limit used', 'account default, noreply-a@example.com: build and fix and reviews', 'checks fine'], empty: 'No health reading yet', failed: 'The Board could not read Health' },
-  lanes: { title: 'Lanes', count: '', data: ['Fast lane', 'Not committed', '1 file changed, not committed', 'on fix-123-fast', 'Landing: on the belt', 'review 1 of 3', 'Research lane', 'Working: Compare OCR vendors, last activity 1 min ago', 'on research-notes'], empty: 'No lanes set up', failed: 'The Board could not read the lanes' },
-  cost: { title: 'Cost', count: '', data: ['$4.25', 'Cost of cards today', '$14.00', 'Cost of cards, last 7 days', '$1.00', 'Landed in the last 7 days: 3 after 1 review, 1 after 2 reviews.', 'Per card, last 7 days', 'Landed days ago', '$0.00 today', '$6.25 in 7 days', 'Broken build', 'Blocked', '$0.75 today', '$3.50 in 7 days', 'Every session on this machine: $12.50 today, $80.00 this limit week.'], empty: 'No spend in the last 7 days', failed: 'The Board could not read Cost' },
+  lanes: { title: 'Lanes', count: '', data: ['Fast lane', 'Not committed', '1 file changed, not committed', 'Branch:fix-123-fast', 'Landing: on the belt', 'review 1 of 3', 'Research lane', 'Working: Compare OCR vendors, last activity 1 min ago', 'Branch:research-notes'], empty: 'No lanes set up', failed: 'The Board could not read the lanes' },
+  cost: { title: 'Cost', count: '', data: ['$4.25', 'Cost of cards today', '$14.00', 'Cost of cards, last 7 days', '$1.00', 'Landed in the last 7 days: 3 after 1 review, 1 after 2 reviews.', 'Per card, last 7 days', 'Landed days ago', '$0.00$6.25', 'Broken build', 'Blocked', '$0.75$3.50','Every session on this machine: $12.50 today, $80.00 this limit week.'], empty: 'No spend in the last 7 days', failed: 'The Board could not read Cost' },
   metrics: { title: 'Metrics', count: '', data: ['Lead time (opened to landed)', '1 h 58 min (90th: 2 h 21 min)', 'Passed first review', '66.7%', 'Findings per card', 'Block rate', '50%: 1 timeout, 1 visible change',
     'Per landed card', '$4.50, 2.3M tokens', 'claude-sonnet-5-5 $3.00, 1.5M tokens', 'Waiting on the owner', '43.8% of the most on average, 4 at most', 'load 4.5 at most, disk free 0 GB at least, memory used 12 GB at most', '1 pushed', '1 failed', '9 (7 landed, 2 blocked)',
     'Landed one', 'lead 1 h 36 min', 'waiting for room 1 min', 'waited on cap 2 min, Depends on 1 min', 'main broken by c4-6', '2 files, +30 −4', '2 pts of the weekly limit', 'findings 2 P1, 1 P2', 'Old record', 'lead —', 'diff —', 'blocked: timeout',
@@ -1012,90 +1013,8 @@ export const tile = (w, k) => $(w, `#stats > .stat[data-stat="${k}"]`);
 export const fig = (w, k) => tile(w, k).querySelector('.stat-fig').textContent.replace(/\s+/g, ' ').trim();
 export const shownTiles = (w) => tiles(w).filter((t) => !t.hidden).map((t) => t.dataset.stat);
 
-// Each panel's four cases: data, empty, failed to load, and drawn from its own part alone. Registered by two files,
-// the panels in two halves (dashboard-view.page-panels and dashboard-view.page-states), so the runner runs the halves
-// side by side: one file of 56 cases took about 2 s alone (conveyor/tests/speed/board-view.md). The first half is the
-// smaller, as page-panels also holds the panel list's own cases: 29 and 32 cases. Each file names every case on its
-// own line, `test('<id>: <case>', () => assert.equal(panelState.<key>('<id>'), '<state>'))`, for
-// .conveyor/test-changed.sh counts a file's cases by its `test(` lines (filecases()); page-panels checks the two files
-// name all four for every panel of the list. Each case returns the state the panel is left in (PANEL_DRAWN), which the
-// line asserts, so the line says what the case proves and is not hollow.
-export const PANEL_STATES = { data: 'with data', empty: 'empty', failed: 'failed to load', own: 'draws from its own part alone' };
-export const PANEL_DRAWN = { data: 'ready', empty: 'empty', failed: 'error', own: 'ready' };
-// A panel's text, with a long ' · ' line that is drawn as one pill a part (.text-pills, parts/app-parts.js) read as
-// its parts joined by ' · ' again, so SAYS names the line and still checks each part, in its order.
-const panelText = (el) => {
-  const c = el.cloneNode(true);
-  for (const box of c.querySelectorAll('.text-pills')) box.textContent = Array.from(box.querySelectorAll('.text-pill'), (p) => p.textContent).join(' · ');
-  return c.textContent;
-};
 // The page at tab with each of its panels opened: a panel that starts collapsed is drawn only when it opens.
 export const bootOpen = (tab) => boot({ tab, open: LIST.flatMap(family).filter((x) => TAB(x) === tab) });
-export const panelState = {
-  // What the panels drawn from one part show, together (a part drawn as more than one panel: SPLIT), each on its tab.
-  data(id) {
-    let text = '', own = null;
-    for (const t of new Set(family(id).map(TAB))) {
-      const w = bootOpen(t);
-      deliver(w, full());
-      for (const x of family(id).filter((y) => TAB(y) === t)) {
-        assert.equal(state(w, x), 'ready', `${x} is drawn`);
-        assert.equal(panel(w, x).querySelector('.skeleton'), null, 'the loading skeleton is gone');
-        text += `${panelText(panel(w, x))}\n`;
-      }
-      if (t === TAB(id)) own = w;
-    }
-    for (const s of SAYS[id].data) assert.ok(text.includes(s), `${id} shows "${s}": ${text}`);
-    assert.equal($(own, `#panel-${id} .panel-count`).textContent, SAYS[id].count);
-    return state(own, id);
-  },
-  empty(id) {
-    const w = bootOpen(TAB(id));
-    const data = full();
-    data.panels[id] = { error: null, data: clone(EMPTY[id]) };
-    deliver(w, data);
-    assert.equal(state(w, id), 'empty');
-    assert.ok(panel(w, id).textContent.includes(SAYS[id].empty), panel(w, id).textContent);
-    assert.equal(panel(w, id).querySelector('.state-empty svg').getAttribute('aria-hidden'), 'true', 'the empty state pairs its words with an icon');
-    return state(w, id);
-  },
-  failed(id) {
-    const w = bootOpen(TAB(id));
-    const data = full();
-    data.panels[id] = { error: 'buildhost did not answer: timed out', data: null };
-    deliver(w, data);
-    assert.equal(state(w, id), 'error');
-    const text = panel(w, id).textContent;
-    // Issue 415 (UX5): what is not seen and the one thing to try; the build machine's raw reply on tap only.
-    // The page names the build machine only when Health says one is set up (#112): with Health's own part failed it
-    // does not know, so it names Conveyor.
-    const said = id === 'health' ? 'The Board could not get this panel from Conveyor, so it cannot show it. Press Restart the Board\'s feed in this panel. If this continues, the details say what to correct.'
-      : 'The Board could not get this panel from the build machine, so it cannot show it. Make sure that the build machine is on. Then press Restart the Board\'s feed in this panel.';
-    assert.ok(text.includes(SAYS[id].failed) && text.includes(said), text);
-    assert.ok(!text.includes('did not answer'), `the raw reply is not in the text: ${text}`);
-    assert.equal(panel(w, id).querySelector('.state-detail').dataset.tip, 'Details: buildhost did not answer: timed out');
-    for (const other of LIST) if (other !== id && TAB(other) === TAB(id)) assert.equal(state(w, other), 'ready', `${other} still shows its own data`);
-    delete data.panels[id];
-    next(w, data);
-    assert.equal(state(w, id), 'error');
-    assert.match(panel(w, id).textContent, new RegExp(`${id === 'health' ? 'Conveyor' : 'The build machine'} sent nothing for this panel, so the Board cannot show it\\. If this continues, press Restart the Board's feed, below\\.`));
-    return state(w, id);
-  },
-  own(id) {
-    let text = '', own = null;
-    for (const t of new Set(family(id).map(TAB))) {
-      const w = bootOpen(t);
-      deliver(w, { updatedAt: iso(T0), panels: { [id]: full().panels[id] } });
-      for (const x of family(id).filter((y) => TAB(y) === t)) {
-        assert.equal(state(w, x), 'ready', `${x} is drawn`);
-        text += `${panelText(panel(w, x))}\n`;
-      }
-      if (t === TAB(id)) own = w;
-    }
-    for (const s of SAYS[id].data) assert.ok(text.includes(s), `${id} needs no other panel's part to show "${s}"`);
-    return state(own, id);
-  },
-};
 
 // The Tests page's actions (#521; dashboard-view.tests-actions and tests-autofile): TA.snap() is full() with the Tests
 // model in force (claude-sonnet-5-5, medium), the host's CLIs, a flaky case of merge.test.sh as the runner names it (issue #490), the test

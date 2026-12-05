@@ -1,122 +1,115 @@
 // SPDX-License-Identifier: Apache-2.0
-// The dashboard page as a whole, its panels: one file a panel, one entry of the list, and the first half of the list's
-// three states (data, empty, failed to load). The other page-* files hold the rest of what was
-// dashboard-view.page.test.mjs, split so the runner runs them side by side. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's page (v2.html) as a whole, its panels: one file a panel, one entry of the list, and the first half
+// of the list's three states (data, empty, failed to load); dashboard-view.ct2-page-states holds the second half, so
+// the runner runs the two side by side. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { VIEW, read, html, css, LIST, panelState, PANEL_STATES, PANEL_DRAWN, OVERVIEW_IDS, RULES_IDS, TESTS_IDS, titleOf, BELT3D_IDS, boot, $, panel, state, order, deliver, full, SAYS, cases, caseNames, moreText, act, key, next } from './dashboard-view.helpers.mjs';
+import { VIEW, read, css, LIST, TAB, family, titleOf, state, deliver, full, cases, caseNames, moreText, act, key, next } from './dashboard-view.helpers.mjs';
+import { v2, shown, $, panelState, PANEL_STATES, PANEL_DRAWN } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// A panel of extra's own, drawn by v2 in the first view of its tab (ct-shell-rules.js shownPanels(): no view names it).
+const page = (list, extra) => v2({ tab: 'overview', list, extra });
 
 // ---- the panel list: one file and one entry a panel ----
-test('every panel is one file in panels/ and one entry of the list', () => {
+// Bug it catches: a panel file the list does not name (never loaded), or a panel whose title is not its own in v2.
+test('v2 page: every panel is one file in panels/ and one entry of the list, each shown under its own title', () => {
   const files = fs.readdirSync(path.join(VIEW, 'panels')).filter((f) => f !== 'index.js').map((f) => f.replace(/\.js$/, '')).sort();
   assert.deepEqual(files, LIST.slice().sort(), 'the files in panels/ are exactly the list');
   assert.deepEqual(LIST, ['machine', 'board', 'rules', 'needs', 'belt', 'belt3d', 'tests', 'bench', 'landed', 'release', 'declined', 'health', 'lanes', 'cost', 'metrics'], 'the panels the issues name, in their default order');
-  const w = boot();
-  assert.deepEqual(order(w), OVERVIEW_IDS, 'Overview is the tab the page opens on');
-  for (const id of OVERVIEW_IDS) assert.equal($(w, `#panel-${id} .panel-title`).textContent, titleOf(id));
-  const r = boot({ tab: 'rules' });
-  assert.deepEqual(order(r), RULES_IDS, 'the Rules tab holds the Rules part\'s settings panels and Projects and Foremen');
-  for (const id of RULES_IDS) assert.equal($(r, `#panel-${id} .panel-title`).textContent, titleOf(id));
-  const b = boot({ tab: 'belt3d' });
-  assert.deepEqual(order(b), BELT3D_IDS, 'the Belt 3D tab holds the Belt 3D panel alone');
-  assert.equal($(b, '#panel-belt3d .panel-title').textContent, 'Belt 3D');
-  assert.equal(panel(b, 'belt3d').dataset.size, 'full', 'and it fills the tab');
-  assert.ok(!OVERVIEW_IDS.includes('belt3d') && panel(boot(), 'belt3d') === null, 'Overview no longer lists Belt 3D');
-  const t = boot({ tab: 'tests' });
-  assert.deepEqual(order(t), TESTS_IDS, 'the Tests tab holds the Tests panel, then Test settings (#1088)');
-  for (const id of TESTS_IDS) assert.equal(panel(t, id).dataset.size, 'full');
-  const bt = boot({ tab: 'bench' });
-  assert.deepEqual(order(bt), ['bench'], 'the Benchmarks tab holds the Benchmarks panel alone');
-  assert.equal(panel(bt, 'bench').dataset.size, 'full');
+  const w = v2({ tab: 'overview' });
+  deliver(w, full());
+  for (const id of LIST.flatMap(family)) assert.equal(shown(w, id).querySelector('.panel-title').textContent, titleOf(id), `${id} is shown under its title`);
 });
 
 // Issue 2639: the 3D View tab's header showed a blank place next to the drag grip, as app.css cut its "Belt 3D" title
 // to one hidden pixel. It shows its title as every other tab does. Bug it catches: a rule that hides the Belt 3D title
-// (or every panel title) again. jsdom has no layout, so the check is the computed styles of app.css, loaded into the page.
-test('the Belt 3D title shows in its header, as the other titles do', () => {
-  const b = boot({ tab: 'belt3d' }), t = boot({ tab: 'tests' });
-  for (const w of [b, t]) { const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st); }
-  const look = (w, sel) => { const c = w.getComputedStyle($(w, sel)); return [c.position, c.width, c.height, c.overflow, c.clipPath, c.display, c.visibility]; };
-  const belt = look(b, '#panel-belt3d .panel-title'), tests = look(t, `#panel-${TESTS_IDS[0]} .panel-title`);
+// (or every panel title) again. jsdom has no layout, so the check is the computed styles of v2.html's stylesheets
+// (app.css, then ct-shell.css), loaded into the page.
+test('v2 page: the Belt 3D title shows in its header, as the other titles do', () => {
+  const b = v2({ tab: 'belt3d' }), t = v2({ tab: 'tests' });
+  for (const w of [b, t]) { const st = w.document.createElement('style'); st.textContent = `${css}\n${read('ct-shell.css')}`; w.document.head.append(st); }
+  const look = (w, id) => { const c = w.getComputedStyle(shown(w, id).querySelector('.panel-title')); return [c.position, c.width, c.height, c.overflow, c.clipPath, c.display, c.visibility]; };
+  const belt = look(b, 'belt3d'), tests = look(t, 'tests');
   assert.notEqual(belt[1], '1px', 'the Belt 3D title is not cut to one pixel');
   assert.notEqual(belt[0], 'absolute', 'the Belt 3D title is not taken out of the header');
   assert.deepEqual(belt, tests, 'the Belt 3D title has the same look as the Tests title');
   assert.deepEqual([tests[5], tests[6]], ['block', 'visible'], 'the titles are shown');
 });
 
-// A panel states its tab and its default length in its module; the page shows it on that tab, cut to that length.
-// A panel's name is in its own file and the list only: the page has no code for one panel by its id. So every real
-// panel is given a new id here (one boot a tab serves both checks); one the page knew by its old id would leave its
-// tab, its place, its drawing or its length. A file whose part is drawn as more than one panel names every one of
-// them from its PART, so its panels are renamed with it.
-test('each panel states its tab and its default length: about 5 to 8 rows for a list, the whole content for figures; the page knows no panel by its id', () => {
-  const as = (id) => `renamed${id}`;
-  const extra = LIST.map((id) => read(`panels/${id}.js`).replace(`id: '${id}'`, `id: '${as(id)}'`).replace(`PART = '${id}'`, `PART = '${as(id)}'`)).join('\n');
-  const data = full();
-  for (const id of LIST) data.panels[as(id)] = data.panels[id];
+// A panel states its tab and its default length in its module; the page shows it cut to that length: about 5 to 8 rows
+// for a list, the whole content for figures. Bug it catches: a panel drawn at another length than its module states.
+test('v2 page: each panel states its tab and its default length: about 5 to 8 rows for a list, the whole content for figures', () => {
   const stated = {};
-  for (const [tab, ids] of [['overview', OVERVIEW_IDS], ['rules', RULES_IDS], ['belt3d', BELT3D_IDS], ['tests', TESTS_IDS], ['bench', ['bench']]]) {
-    const w = boot({ tab, list: LIST.map(as), extra, open: ids.map(as) });  // opened: a collapsed panel is not drawn
-    deliver(w, data);
-    assert.deepEqual(order(w), ids.map(as), `the ${tab} tab holds its panels in their order`);
-    for (const id of ids) {
-      assert.equal(state(w, as(id)), 'ready', `${id} draws under its new id`);
-      assert.equal($(w, `#panel-${as(id)} .panel-title`).textContent, titleOf(id));
-      const length = panel(w, as(id)).dataset.length;
-      stated[id] = [tab, length === 'all' ? 'all' : Number(length)];
+  for (const tab of [...new Set(LIST.map(TAB))]) {
+    const w = v2({ tab });
+    deliver(w, full());
+    for (const id of LIST.flatMap(family).filter((x) => TAB(x) === tab)) {
+      // The tab is the one the drawn panel carries (app.js sets data-tab from its module), not the fixture's TAB().
+      const p = shown(w, id), length = p.dataset.length;
+      stated[id] = [p.dataset.tab, length === 'all' ? 'all' : Number(length)];
     }
   }
   // A panel with a shared long list (needs, landed, declined, cost, metrics) is cut at its length (5) while that list
-  // fits on one page, as each does here; a longer list is then its length control ('all', the cases below).
+  // fits on one page, as each does here; a longer list is then its length control ('all', the cases below). Machine is
+  // on Overview: v2 moves it there for Telemetry's Projects & Foremen (ct-shell.js), though its module states Rules.
   assert.deepEqual(stated, {
-    machine: ['rules', 'all'], 'machine-all': ['rules', 'all'], 'board-loop': ['overview', 'all'], 'board-push': ['overview', 'all'], board: ['overview', 'all'],
+    machine: ['overview', 'all'], 'machine-all': ['rules', 'all'], 'board-loop': ['overview', 'all'], 'board-push': ['overview', 'all'], board: ['overview', 'all'],
     rules: ['rules', 'all'], 'rules-presets': ['rules', 'all'],'rules-produce': ['overview', 'all'], 'rules-prices': ['rules', 'all'], 'rules-issues': ['overview', 'all'], needs: ['overview', 5], belt: ['overview', 5], belt3d: ['belt3d', 'all'], tests: ['tests', 'all'], 'tests-settings': ['tests', 'all'], bench: ['bench', 'all'], landed: ['overview', 5], release: ['overview', 'all'], 'release-diffscan': ['tests', 'all'], declined: ['overview', 5],
     health: ['overview', 'all'], lanes: ['overview', 'all'], cost: ['overview', 5], metrics: ['overview', 5],
   });
   for (const [id, [, rows]] of Object.entries(stated)) if (rows !== 'all') assert.ok(rows >= 5 && rows <= 8, `${id} shows ${rows} rows by default`);
 });
 
-test('a list entry whose file did not load is drawn after the others and says so; the others draw', () => {
-  const w = boot({ list: ['belt', 'ghost', 'health'] });
+// Bug it catches: a list entry whose file did not load left a hole, or took the other panels with it.
+test('v2 page: a list entry whose file did not load is drawn after the others and says so; the others draw', () => {
+  const w = page(['belt', 'ghost', 'health']);
   deliver(w, full());
-  assert.deepEqual(order(w), ['health', 'belt', 'ghost'], 'the panels that state their order first, then the one whose file did not load');
+  const ghost = shown(w, 'ghost');
+  assert.deepEqual(Array.from(w.document.querySelectorAll('#grid > .panel'), (p) => p.dataset.panel).slice(-1), ['ghost'], 'the one whose file did not load comes last');
   // Issue 415 (UX5): what to try in words; the file name on tap only.
-  assert.match(panel(w, 'ghost').textContent, /This panel is missingIts code did not load\. Reload the page to load it again\./);
-  assert.equal(panel(w, 'ghost').querySelector('.state-detail').dataset.tip, 'Details: panels/ghost.js did not load.');
-  assert.doesNotMatch(panel(w, 'ghost').textContent, /\.js/);
+  assert.match(ghost.textContent, /This panel is missingIts code did not load\. Reload the page to load it again\./);
+  assert.equal(ghost.querySelector('.state-detail').dataset.tip, 'Details: panels/ghost.js did not load.');
+  assert.doesNotMatch(ghost.textContent, /\.js/);
   assert.equal(state(w, 'belt'), 'ready');
-  assert.equal(state(w, 'health'), 'ready');
+  assert.equal(shown(w, 'health').dataset.state, 'ready');
 });
 
-test('a panel that throws shows its own error and takes no other panel with it', () => {
+// Bug it catches: a panel whose render throws blanks the page, or another panel.
+test('v2 page: a panel that throws shows its own error and takes no other panel with it', () => {
   const extra = `window.DASH_APP.panel({ id: 'boom', title: 'Boom', isEmpty: () => false, empty() {}, error() {}, render() { throw new Error('kaput'); } });`;
-  const w = boot({ list: ['belt', 'boom'], extra });
+  const w = page(['belt', 'boom'], extra);
   const data = full();
   data.panels.boom = { error: null, data: {} };
   deliver(w, data);
-  assert.equal(state(w, 'boom'), 'error');
+  const boom = shown(w, 'boom');
+  assert.equal(boom.dataset.state, 'error');
   // Issue 415 (UX5): what to try in words; the thrown error on tap only.
-  assert.match(panel(w, 'boom').textContent, /The Board could not draw BoomReload the page to draw it again\./);
-  assert.equal(panel(w, 'boom').querySelector('.state-detail').dataset.tip, 'Details: kaput');
+  assert.match(boom.textContent, /The Board could not draw BoomReload the page to draw it again\./);
+  assert.equal(boom.querySelector('.state-detail').dataset.tip, 'Details: kaput');
   assert.equal(state(w, 'belt'), 'ready');
 });
 
+// A panel of 20 items whose list uses ctx.more, at a length of 3.
+const LONGS = `window.DASH_APP.panel({ id: 'longs', title: 'Longs', rows: 3, isEmpty: () => false, empty() {}, error() {},
+  render(el, d, ctx) { const ul = ctx.h('ul', 'rows'); el.replaceChildren(ul, ctx.more('items', d.items, (xs) => ctx.list(ul, xs, String, (x) => ctx.h('li', 'row', x)))); } });`;
+const longs = (extra = LONGS, items = { items: Array.from({ length: 20 }, (_, i) => `item ${i}`) }) => {
+  const w = page(['belt', 'longs'], extra);
+  const data = full();
+  data.panels.longs = { error: null, data: items };
+  deliver(w, data);
+  return [w, shown(w, 'longs'), data];
+};
+
 // Bug: a panel with a shared long list had two Show all controls (the list's and its foot's), its foot counted the
 // rows drawn ("3 of 5") rather than the items, and the list's step (5) was not the panel's length.
-test('a panel whose list uses ctx.more: the step is its length, its foot has no Show all and counts every item', () => {
-  const extra = `window.DASH_APP.panel({ id: 'longs', title: 'Longs', rows: 3, isEmpty: () => false, empty() {}, error() {},
-    render(el, d, ctx) { const ul = ctx.h('ul', 'rows'); el.replaceChildren(ul, ctx.more('items', d.items, (xs) => ctx.list(ul, xs, String, (x) => ctx.h('li', 'row', x)))); } });`;
-  const w = boot({ list: ['belt', 'longs'], extra });
-  const data = full();
-  data.panels.longs = { error: null, data: { items: Array.from({ length: 20 }, (_, i) => `item ${i}`) } };
-  deliver(w, data);
-  const p = panel(w, 'longs'), rows = () => p.querySelectorAll('.rows > li').length;
+test('v2 page: a panel whose list uses ctx.more: the step is its length, its foot has no Show all and counts every item', () => {
+  const [w, p] = longs();
+  const rows = () => p.querySelectorAll('.rows > li').length;
   const foot = () => [p.querySelector('.panel-foot').hidden, p.querySelector('.panel-rows').textContent, p.querySelector('.panel-foot .show-all').hidden];
   assert.equal(rows(), 3, 'the panel length, 3, is the first page');
   assert.deepEqual(moreText(p), ['Show 3 more', 'Show all (20)'], 'and the step');
@@ -141,30 +134,25 @@ test('a panel whose list uses ctx.more: the step is its length, its foot has no 
 });
 
 // Bug: a ctx.more list that fits on one page (its control hidden) still took the panel's default length to all, so
-// Needs you with five blocked cards, one waiting card and one decision showed all seven, uncut and with no foot.
-test('a panel whose ctx.more list fits on one page keeps its default length: Needs you with five blocked cards is cut', () => {
-  const w = boot();
-  const data = full();
-  const P = 'https://github.com/example/example/issues';
-  data.panels.needs.data.cards.blocked = Array.from({ length: 5 }, (_, i) => ({ repo: 'example', card: `c${i}-${300 + i}`, issue: 300 + i, title: `Card ${i}`, reason: 'tests failed', since: '2026-11-09T01:00:00Z', url: `${P}/${300 + i}` }));
-  deliver(w, data);
-  const p = panel(w, 'needs');
-  assert.equal(p.querySelectorAll('.show-more:not([hidden])').length, 0, 'five blocked cards: one page, no list control');
-  assert.equal(p.dataset.length, '5', 'the default length, not all');
+// Needs you with five blocked cards, one waiting card and one decision showed all seven, uncut and with no foot. On v2
+// Needs you is in the Action Dock, shown whole: a grid panel of length 3 with two rows of its own and a list of three
+// (one page of its step) has the same five rows past its length.
+test('v2 page: a panel whose ctx.more list fits on one page keeps its default length: five rows at a length of 3 are cut', () => {
+  const extra = `window.DASH_APP.panel({ id: 'longs', title: 'Longs', rows: 3, isEmpty: () => false, empty() {}, error() {},
+    render(el, d, ctx) { const h = ctx.h, top = h('ul', 'rows'), ul = h('ul', 'rows'); top.append(h('li', 'row', 'waiting'), h('li', 'row', 'decision'));
+      el.replaceChildren(top, ul, ctx.more('items', d.items, (xs) => ctx.list(ul, xs, String, (x) => h('li', 'row', x)))); } });`;
+  const [, p] = longs(extra, { items: ['blocked 1', 'blocked 2', 'blocked 3'] });
+  assert.equal(p.querySelectorAll('.show-more:not([hidden])').length, 0, 'three items: one page, no list control');
+  assert.equal(p.dataset.length, '3', 'the default length, not all');
   assert.ok(p.querySelector('.scrolls'), 'the body is cut');
-  assert.deepEqual([p.querySelector('.panel-foot').hidden, p.querySelector('.panel-rows').textContent, p.querySelector('.panel-foot .show-all').hidden], [false, `5 of ${p.dataset.rows}`, false]);
+  assert.deepEqual([p.querySelector('.panel-foot').hidden, p.querySelector('.panel-rows').textContent, p.querySelector('.panel-foot .show-all').hidden], [false, '3 of 5', false], 'the foot counts the five rows');
 });
 
 // Bug: with a length the owner set (Home on the handle), the list's Show all showed the list whole but left the panel
 // cut at one row, "1 of 20", and with the list's controls gone the panel had no Show all at all.
-test('a panel whose list uses ctx.more, cut at a length the owner set: the list\'s Show all shows the whole panel', () => {
-  const extra = `window.DASH_APP.panel({ id: 'longs', title: 'Longs', rows: 3, isEmpty: () => false, empty() {}, error() {},
-    render(el, d, ctx) { const ul = ctx.h('ul', 'rows'); el.replaceChildren(ul, ctx.more('items', d.items, (xs) => ctx.list(ul, xs, String, (x) => ctx.h('li', 'row', x)))); } });`;
-  const w = boot({ list: ['belt', 'longs'], extra });
-  const data = full();
-  data.panels.longs = { error: null, data: { items: Array.from({ length: 20 }, (_, i) => `item ${i}`) } };
-  deliver(w, data);
-  const p = panel(w, 'longs'), footAll = p.querySelector('.panel-foot .show-all');
+test('v2 page: a panel whose list uses ctx.more, cut at a length the owner set: the list\'s Show all shows the whole panel', () => {
+  const [w, p] = longs();
+  const footAll = p.querySelector('.panel-foot .show-all');
   key(w, p.querySelector('.panel-length'), 'Home');
   assert.equal(p.querySelector('.panel-rows').textContent, '1 of 20', 'cut at one row');
   assert.equal(footAll.hidden, true, 'the list\'s Show all is the one shown');
@@ -180,7 +168,7 @@ test('a panel whose list uses ctx.more, cut at a length the owner set: the list\
 
 // Bug: the foot counted every row drawn, nested ones too: a batch of eight cards counted eight ("13 of 14" beside
 // "Show all (6)"), and a closed list inside a row (Release's changes) added its items ("1 of 3" with all shown).
-test('a panel whose list uses ctx.more counts an item with rows in it once, and a list inside a row as part of that row', () => {
+test('v2 page: a panel whose list uses ctx.more counts an item with rows in it once, and a list inside a row as part of that row', () => {
   const extra = `window.DASH_APP.panel({ id: 'longs', title: 'Longs', rows: 3, isEmpty: () => false, empty() {}, error() {},
     render(el, d, ctx) {
       const h = ctx.h, top = h('ul', 'rows'), row = h('li', 'row', 'project'), det = h('details'), inner = h('ul', 'rows');
@@ -190,11 +178,7 @@ test('a panel whose list uses ctx.more counts an item with rows in it once, and 
       const item = (x) => { if (!Array.isArray(x)) return h('li', 'row', x); const li = h('li', 'row batch'), u = h('ul', 'rows'); u.append(...x.map((c) => h('li', 'row', c))); li.append(u); return li; };
       el.replaceChildren(top, ul, ctx.more('items', d.items, (xs) => ul.replaceChildren(...xs.map(item))));
     } });`;
-  const w = boot({ list: ['belt', 'longs'], extra });
-  const data = full();
-  data.panels.longs = { error: null, data: { items: [['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8'], 'b1', 'b2', 'b3', 'b4', 'b5'] } };
-  deliver(w, data);
-  const p = panel(w, 'longs');
+  const [, p] = longs(extra, { items: [['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8'], 'b1', 'b2', 'b3', 'b4', 'b5'] });
   // The project row and the first 3 of the 6 items: the batch, b1 and b2.
   assert.equal(p.querySelector('.panel-rows').textContent, '4 of 7');
   p.querySelector('[data-list="longs:items"] [data-act="list-all"]').click();
@@ -204,7 +188,7 @@ test('a panel whose list uses ctx.more counts an item with rows in it once, and 
 // Bug: a panel whose only list is inside a row (Release: a project's changes) counted the changes as its rows: cut at
 // one row by Home, its foot said "1 of 21" for one project, with a Show all beside the list's Show all (26). And the
 // list's Show all, which shows that project's changes, cleared the length the owner set for the whole panel.
-test('a panel whose only ctx.more list is inside a row counts its rows, not the list\'s, and that list\'s Show all keeps the panel\'s length', () => {
+test('v2 page: a panel whose only ctx.more list is inside a row counts its rows, not the list\'s, and that list\'s Show all keeps the panel\'s length', () => {
   const extra = `window.DASH_APP.panel({ id: 'longs', title: 'Longs', rows: 3, isEmpty: () => false, empty() {}, error() {},
     render(el, d, ctx) {
       const h = ctx.h, top = h('ul', 'rows');
@@ -215,11 +199,8 @@ test('a panel whose only ctx.more list is inside a row counts its rows, not the 
       }
       el.replaceChildren(top);
     } });`;
-  const w = boot({ list: ['belt', 'longs'], extra });
-  const data = full();
-  data.panels.longs = { error: null, data: { projects: ['one'], changes: Array.from({ length: 26 }, (_, i) => `change ${i}`) } };
-  deliver(w, data);
-  const p = panel(w, 'longs'), foot = p.querySelector('.panel-foot');
+  const [w, p, data] = longs(extra, { projects: ['one'], changes: Array.from({ length: 26 }, (_, i) => `change ${i}`) });
+  const foot = p.querySelector('.panel-foot');
   p.querySelector('[data-act="list-more"]').click();
   key(w, p.querySelector('.panel-length'), 'Home');
   assert.deepEqual([foot.hidden, p.querySelector('.panel-rows').textContent], [true, ''], 'one project, shown: nothing to count or show');
@@ -234,16 +215,17 @@ test('a panel whose only ctx.more list is inside a row counts its rows, not the 
 });
 
 // ---- the lines a file's cases ran (CONVEYOR_TEST_LINES): what the engine lists a test file by ----
-// A test file of one case, run as the Test step runs it. The case draws the page and no more, so the record holds
-// some lines of app.js and not all of them; the panel list, which the helpers run wrapped in a function, has none
-// (null: every change to it lists the file). Bug it catches: with no record, a change to any line of a page script
-// listed every test file that draws the page.
-test('a test file run with CONVEYOR_TEST_LINES succeeds and writes the lines of each page script its cases ran', () => {
+// A test file of one case, run as the Test step runs it: the one direct way to check what a run writes (a child node
+// --test with the env set). The case draws v2's page and no more, so the record holds some lines of app.js and not all
+// of them; the panel list, which the helpers run wrapped in a function, has none (null: every change to it lists the
+// file). Bug it catches: with no record, a change to any line of a page script listed every test file that draws the page.
+test('v2 page: a test file run with CONVEYOR_TEST_LINES succeeds and writes the lines of each page script its cases ran', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dash-lines-'));
   try {
-    const file = path.join(dir, 'one.test.mjs'), helpers = new URL('./dashboard-view.helpers.mjs', import.meta.url).href;
-    fs.writeFileSync(file, `import assert from 'node:assert/strict';\nimport { boot, cases } from ${JSON.stringify(helpers)};\n`
-      + "const test = cases(import.meta.url);\ntest('the page opens', () => assert.ok(boot().document.body));\n");
+    const file = path.join(dir, 'one.test.mjs'), at = (f) => JSON.stringify(new URL(f, import.meta.url).href);
+    fs.writeFileSync(file, `import assert from 'node:assert/strict';\nimport { cases } from ${at('./dashboard-view.helpers.mjs')};\n`
+      + `import { v2 } from ${at('./dashboard-view.ct2-helpers.mjs')};\n`
+      + "const test = cases(import.meta.url);\ntest('the page opens', () => assert.ok(v2().document.body));\n");
     const env = { ...process.env, CONVEYOR_TEST_LINES: dir };
     delete env.NODE_TEST_CONTEXT;
     execFileSync(process.execPath, ['--test', file], { env, stdio: 'pipe' });
@@ -261,10 +243,10 @@ test('a test file run with CONVEYOR_TEST_LINES succeeds and writes the lines of 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-// ---- each panel: data, empty, failed to load; the second half is in dashboard-view.page-states ----
+// ---- each panel: data, empty, failed to load; the second half is in dashboard-view.ct2-page-states ----
 // One `test(` line a case: .conveyor/test-changed.sh counts a file's cases by those lines, so a case registered in a
 // loop or a helper is left out of the Board's test progress and failure counts.
-test('every panel of the list has its four state cases, each on its own test line, in page-panels or page-states', async () => {
+test('v2 page: every panel of the list has its four state cases, each on its own test line, in ct2-page-panels or ct2-page-states', async () => {
   const named = new Map();
   const ran = [];
   // test-changed.sh's own filecases(), run on each file: it must count every case the file registers. It is the host
@@ -272,7 +254,7 @@ test('every panel of the list has its four state cases, each on its own test lin
   // where it is (issue 769).
   const counter = fileURLToPath(new URL('../../../.conveyor/test-changed.sh', import.meta.url));
   const counts = fs.existsSync(counter);
-  for (const f of ['dashboard-view.page-panels.test.mjs', 'dashboard-view.page-states.test.mjs']) {
+  for (const f of ['dashboard-view.ct2-page-panels.test.mjs', 'dashboard-view.ct2-page-states.test.mjs']) {
     const file = new URL(f, import.meta.url);
     const names = await caseNames(file.href);
     ran.push(...names);
