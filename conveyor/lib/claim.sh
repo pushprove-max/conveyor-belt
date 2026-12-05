@@ -26,7 +26,8 @@
 # goes on, and that card waits for it at its own next claim, then is fitted onto main with its change (settle()),
 # marked fit, so it is reviewed again only when the fit changed its change. Among waiting cards with no holder, an
 # ordered card goes before any other, the earlier in order first, then a card whose tests passed before one whose
-# tests have not, the one whose tests passed first (since) first, and otherwise the older pick (its picked line comes
+# tests have not (a waiting card whose change no longer fits main counts as not passed, for each card that reads it),
+# the one whose tests passed first (since) first, and otherwise the older pick (its picked line comes
 # first) goes first. This prints {on: that card, paths: the files they share}, naming of several such cards the one
 # that goes first (an ordered one before any other). A card that is ready (ready()) does not wait for a waiting card
 # that goes before it only by those tests or its pick and is not ready: that card could not land yet anyway. So of the
@@ -49,7 +50,7 @@
 # make it wait on that card, its claim keeps naming the card it lands after. It never waits on a card whose after leads
 # back to it (leads()), or the two would wait on each other.
 claim() { # <card> <worktree> <the card's pid>; under the lock
-  local mine others raw o c w ord cl away af for='[]' apart='[]' notready=0 unready='' stk t ms=null rdy='' kh kn mr r
+  local mine others raw o c w ord cl away af for='[]' apart='[]' notready=0 unready='' stk t ms=null rdy='' kh kn mr r s
   { cl=$(<"$2.claim"); } 2>/dev/null || cl=''; ord=$(ctl 2>/dev/null) || ord='{"order": []}' # the control record whole: the jq below reads its order (#595)
   # From one jq (#595): its change's files, its claim's give-way (away; none when it did not give way), what the new claim keeps of it (kh held, kn not; record() in pylib/claim/state.py) and af.
   t=$(git -C "$2" diff --cached --name-only --no-renames -z | jq -rRsc --rawfile cl <(printf '%s' "$cl") '(split("\u0000") | map(select(. != "" and (endswith(".md") | not)))),
@@ -86,9 +87,14 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
     # Ready, it does not wait behind a waiting card that shares its files and is not ready (it may wait on a card away):
     # unready, one a line. When the tests of each passed (rdy: "<card>\t<since>" lines, readysince()), for which goes first.
     # It makes readysince()'s read of each <worktree>.ready too (readyrows(), #595): its 2nd line this card's, then each.
+    # A waiting card whose change no longer fits main has no since, as this card reads its own (ms): read one way, two
+    # waiting cards never each go before the other (#2947: both off main, each waited on the other for good).
     { IFS= read -r others && IFS= read -r mr && while IFS=$'\x1f' read -r t o r; do
-        [ $notready = 1 ] || [ "$t" = true ] || [ ! -d "$CARDS/$o" ] || ready "$CARDS/$o" || unready+=$o$'\n'
-        ! t=$(readysince "$CARDS/$o" "$r") || rdy+=$o$'\t'$t$'\n'
+        s=$(readysince "$CARDS/$o" "$r") || s=''
+        if [ "$t" != true ] && [ -d "$CARDS/$o" ] && { [ $notready = 0 ] || [ -n "$s" ]; } && ! ready "$CARDS/$o"; then
+          s=''; [ $notready = 1 ] || unready+=$o$'\n'
+        fi
+        [ -z "$s" ] || rdy+=$o$'\t'$s$'\n'
       done; } < <(jq -rc --argjson a "$apart" --argjson n "$notready" --rawfile rd <(readyrows "$2") '
       ($rd | split("\n") | map(select(. != "") | index("\t") as $i | {key: .[:$i], value: .[$i + 1:]}) | from_entries) as $rd
       | def rs($c): [$rd[$c] // "" | try fromjson catch null | objects | select(.tested == true and (.since | type) == "number") | "\(.patch | strings // "")\t\(.since)"] | first // "";

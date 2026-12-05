@@ -64,6 +64,15 @@ t_readyclaim() {
   set7 '"held":false'; echo "{\"pid\":$$,\"paths\":[\"a.txt\"],\"held\":false}" > "$CARDS/c8-8.claim"
   w=$(cl 7) && [ "$(jq -r .on <<<"$w")" = c8-8 ] || fail "#7, ready after #8, did not wait on it: $w"
   w=$(cl 8) && [ -z "$w" ] || fail "#8, ready first, waited on #7: $w"
+  # Bug (#2947): #7 tested first, #8 tested later, both waiting; then a card lands on line 1 of a.txt, so neither
+  # change fits main. Each read itself as untested (its change off main) and the other as tested, and each waited on
+  # the other for good. Both read each other's place the same way now: #7, the older pick, claims, and #8 waits on it.
+  pass 7 100; pass 8 200; sed -i 1s/1/main1/ "$R/a.txt"; git -C "$R" commit -qam "main changes line 1"
+  set7 '"held":false'; echo "{\"pid\":$$,\"paths\":[\"a.txt\"],\"held\":false}" > "$CARDS/c8-8.claim"
+  w=$(cl 8) && [ "$(jq -r .on <<<"$w")" = c7-7 ] || fail "#8, its change off main, did not wait on the older #7: $w"
+  w=$(cl 7) && [ -z "$w" ] && [ "$(jq -c .held "$CARDS/c7-7.claim")" = true ] || fail "#7, its change off main, waited on #8, which waits on #7: $w"
+  w=$(cl 8) && [ "$(jq -r .on <<<"$w")" = c7-7 ] || fail "#8 did not wait on #7, which holds a.txt: $w"
+  git -C "$R" reset -q --hard HEAD~1
   # Bug (#400): #7, ready first, holds a.txt for its batch, its worktree lent to it (batch(): <worktree>.lent, its own
   # change in .bpatch, the batch's staged). #8, ready later, took that for #7 not ready, went past it and marked it
   # passed, and land() refused the batch.
