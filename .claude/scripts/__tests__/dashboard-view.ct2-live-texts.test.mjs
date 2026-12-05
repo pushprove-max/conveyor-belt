@@ -2,12 +2,15 @@
 // Bug (#560, like #337): a text the Board rewrites in place each second (a timer, a count, a cost) wrapped onto a new
 // line and back as it ticked, so its card grew and shrank by a line and the page under it moved. Each live text is
 // one unwrapped run of fixed-width digits (white-space: nowrap, tabular-nums), and the per-second update writes to no
-// other text. jsdom does no layout, so the rules are read from app.css, as the other Board layout tests do.
+// other text, on Control Tower v2's page (v2.html). jsdom does no layout, so the rules are read from the stylesheets
+// v2.html loads, app.css then ct-shell.css, in that order. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { css as raw, T0, iso, boot, bootOpen, panel, deliver, tick, full, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { css as app, read, T0, iso, tick, full, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { live as feedOpen, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-const css = raw.replace(/\/\*[\s\S]*?\*\//g, '');
+const css = `${app}\n${read('ct-shell.css')}`.replace(/\/\*[\s\S]*?\*\//g, '');
 
 // Every live text, as app.css names it. A Belt view label is written inside .b3-lb or .b3-ro, which hold it unwrapped.
 const LIVE = ['.since', '.live-quiet', '.live-cost', '.board-took', '.tl-total', '.tl-dur', '.tl-tip', '.expires', '[data-age-from]', '#clock', '#updated', '.b3-lb', '.b3-ro', '.b3-row-min'];
@@ -65,17 +68,16 @@ test('each live text never wraps and has digits all one width; where its row wra
 });
 
 test('the four texts the audit found are live texts: the card\'s overall timer, its cost, the "Every step" total and a decision\'s "… ago"', () => {
-  const w = boot();
-  deliver(w, data());
+  const w = feedOpen({ query: '?tab=overview&view=active' }, data());
   const live = (el, what) => { assert.ok(el, `${what} is drawn`); assert.ok(el.matches(LIVE.join(', ')), `${what} (${el.className}) is a live text`); };
-  const belt = panel(w, 'belt');
+  const belt = shown(w, 'belt');
   live(belt.querySelector('.row-main .card-times .since'), 'the "N overall" timer');
   live(belt.querySelector('.row-meta .num').parentElement, 'the cost counter');
   const total = openEvery(w, belt.querySelector('.track-detail')).querySelector('.tl-total');
   live(total, 'the "Every step" total');
   tick(w, 61000);
   assert.equal(total.dataset.tip, total.textContent, 'the cut total carries its full text, as it is now');
-  const decision = Array.from(panel(w, 'needs').querySelectorAll('.row')).find((r) => r.textContent.includes('Ship it?'));
+  const decision = Array.from(shown(w, 'needs').querySelectorAll('.row')).find((r) => r.textContent.includes('Ship it?'));
   live(decision && decision.querySelector('.row-meta > .since'), 'the decision\'s "… ago"');
 });
 
@@ -106,19 +108,21 @@ function written(w) {
 const outside = (els) => els.filter((el) => !el.closest(LIVE.join(', '))).map((el) => `${el.tagName}.${el.className}: ${el.textContent}`);
 const named = (els) => (sel) => els.some((el) => el.closest(sel));
 
-for (const [tab, expect] of [
-  ['overview', ['.card-times .since', '.track-now > .since', '.live-quiet', '.tl-total', '.tl-dur', '.row-meta > .since', '.expires', '[data-age-from]', '#clock', '#updated']],
-  ['control', ['.board-took']],
-  ['belt3d', ['.b3-lb', '.b3-ro', '.b3-row-min']],
+// Each v2 place with live texts of its own, its feed open (Live), each panel shown that draws one: Live Floor (On the
+// Belt with each "Every step" open, a closed one is not retimed; Needs you; Declined Findings, whose .expires is drawn
+// once it is shown), Queue's Held & Queued (the check run's time) and 3D View.
+for (const [where, query, ids, expect] of [
+  ['Live Floor', '?tab=overview&view=active', ['declined', 'needs', 'belt'], ['.card-times .since', '.track-now > .since', '.live-quiet', '.tl-total', '.tl-dur', '.row-meta > .since', '.expires', '[data-age-from]', '#clock', '#updated']],
+  ['Queue', '?tab=overview&view=board', ['board'], ['.board-took']],
+  ['3D View', '?tab=belt3d', [], ['.b3-lb', '.b3-ro', '.b3-row-min']],
 ]) {
-  test(`the ${tab} tab: each text the per-second update writes is a live text`, () => {
-    const w = bootOpen(tab);  // each panel opened: a collapsed one (Declined's .expires) is not drawn until it opens (#1973)
-    deliver(w, data());
-    // A closed "Every step" has no steps and is not retimed: its texts tick only while it is open.
-    if (tab === 'overview') panel(w, 'belt').querySelectorAll('.more > details.track-detail').forEach((d) => openEvery(w, d));
+  test(`${where}: each text the per-second update writes is a live text`, () => {
+    const w = feedOpen({ query }, data());
+    for (const id of ids) shown(w, id);
+    if (ids.includes('belt')) shown(w, 'belt').querySelectorAll('.more > details.track-detail').forEach((d) => openEvery(w, d));
     const els = written(w);
     assert.deepEqual(outside(els), [], 'a text that ticks but may wrap');
-    // The fixture draws every live text of the tab, so a new one is caught.
+    // The fixture draws every live text of the place, so a new one is caught.
     for (const sel of expect) assert.ok(named(els)(sel), `${sel} ticks in this fixture`);
   });
 }

@@ -725,7 +725,7 @@
   ".claude/dashboard/parts/app-track.js": [
     ".claude/scripts/__tests__/dashboard-local.test.sh"
   ],
-  ".claude/scripts/__tests__/dashboard-view.lint-rows.test.mjs": [
+  ".claude/scripts/__tests__/dashboard-view.ct2-lint-rows.test.mjs": [
     ".claude/scripts/__tests__/dashboard-local.test.sh"
   ],
   "conveyor/lib/lint.sh": [
