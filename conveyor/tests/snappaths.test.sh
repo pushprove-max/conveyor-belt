@@ -13,8 +13,26 @@
 # its line 4 (the stack in its test log names it) and is blocked: its paths are that file at line 4, then its test log
 # where the block moved it, the kept folder of the state folder, as a path from the checkout the state folder is in.
 t_snappathstest() {
-  local got want='[{"label":"test","path":"a.test.mjs","line":4},{"label":"log","path":"conveyor/state/kept/c7/c7.test","line":null}]'
   ckpt after_build
+  snapblocked conveyor/state/kept/c7/c7.test
+}
+
+# Bug it catches: with the state folder outside the checkout (the host file's stateDir, beside the checkout and the
+# cards folder as conveyor/e2e.test.sh sets it), the block moved c7's test log to that state folder's kept folder and
+# its paths had no log at all. The log is named as a path from the cards folder.
+t_snappathsaway() {
+  ckpt after_build
+  mv "$ST" "$T/$CASE/state" && ST=$T/$CASE/state && mkdir -p "$XDG_CONFIG_HOME/conveyor" \
+    && jq -n --arg s "$ST" '{stateDir: $s}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the state folder could not be moved beside the checkout"
+  [ "$(loop state-dir)" = "$ST" ] || fail "the state folder is $(loop state-dir), not the host file's stateDir $ST"
+  snapblocked ../state/kept/c7/c7.test
+}
+
+# snapblocked <log path>: c7, after its build, fails a.test.mjs at its line 4 and is blocked; its paths must be that
+# file at line 4, then its test log at <log path>.
+snapblocked() {
+  local got want
+  want=$(jq -cn --arg l "$1" '[{label: "test", path: "a.test.mjs", line: 4}, {label: "log", path: $l, line: null}]')
   printf '%s\n' 'import assert from "node:assert";' '' '' 'assert.ok(1 + 1 === 3);' > "$FXWT/a.test.mjs" && mkdir -p "$FXWT.testlog" \
     && printf '%s\n' '== a.test.mjs' '-- FAIL a.test.mjs' > "$FXWT.testlog/a.log" \
     && printf '%s\n' '== a.test.mjs' 'not ok 1 - sums' "    at f ($FXWT/a.test.mjs:4:1)" '-- FAIL a.test.mjs' > "$FXWT.test" || fail "the test run's files could not be made"

@@ -105,9 +105,16 @@ class Paths(unittest.TestCase):
         self.assertEqual(needs.paths(self.put("c1.review"), c), [])
         self.assertEqual(needs.paths(self.put("c1.test"), c), LOG)
         self.assertEqual(needs.paths(self.put("kept/c1/c1.test"), c), [{"label": "log", "path": "conveyor/state/kept/c1/c1.test", "line": None}])
-        # A state folder outside the checkout gives no path to its kept log: the cards folder's log, else none.
-        self.assertEqual(needs.paths(self.put("kept/c1/c1.test", st=self.away), c), LOG)
+        # Bug it catches: a state folder outside the checkout (beside it and the cards folder) gave no path to the kept
+        # log block() moved there. It is named from the cards folder, before a stale log of that name in the cards folder.
+        away = [{"label": "log", "path": "../state/kept/c1/c1.test", "line": None}]
+        self.assertEqual(needs.paths(self.put("kept/c1/c1.test", st=self.away), c), away)
         os.remove(os.path.join(self.cards, "c1.test"))
+        self.assertEqual(needs.paths(S(self.cards, self.away, self.main), c), away)
+        # With no checkout named, the kept log is still named from the cards folder; with no cards folder, none.
+        self.assertEqual(needs.paths(S(self.cards, self.away, None), c), away)
+        self.assertEqual(needs.paths(S("", self.away, self.main), c), [])
+        os.remove(os.path.join(self.away, "kept", "c1", "c1.test"))
         self.assertEqual(needs.paths(S(self.cards, self.away, self.main), c), [])
         self.assertEqual(needs.paths(self.put("c1.out"), card({"step": "build"}, BLOCKED)), [{"label": "log", "path": "c1.out", "line": None}])
         # A step with no log of its own (the worktree), and a snapshot with no folders, give none.

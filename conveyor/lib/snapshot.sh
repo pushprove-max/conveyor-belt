@@ -26,8 +26,8 @@
 #   and blocked (the push item too) has paths: where it shows why, at most 8 {label, path, line}, test (its last Test
 #   step's failed files, line the first failing one there its test log names, else null; none for a failed run of
 #   the project's checks), log (the log of the step it stopped at, where it is: kept/<card>/<card>.<log> of the state
-#   folder, as block() moves it, as a path from the checkout when the state folder is in it, else <card>.<log> from
-#   the cards folder), changed (a card waiting for a yes to a visible change: its patch's files) and finding (the
+#   folder, as block() moves it, as a path from the checkout when the state folder is in it, else from the cards
+#   folder; else <card>.<log> from the cards folder), changed (a card waiting for a yes to a visible change: its patch's files) and finding (the
 #   findings its last review's kept lines cite at a file and line, NOTFINDING of lib/prompts.sh leaving out the rest),
 #   at most 3 each and one log, every other path in the checkout (paths(), pylib/snapshot/snapneeds.py),
 #   and shutDeps (each waiting issue's dependency whose newest card the owner or the engine shut, so no card builds it

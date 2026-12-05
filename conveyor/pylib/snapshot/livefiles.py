@@ -81,17 +81,21 @@ STEPLOGS = {"build": "out", "fix": "out", "rebase": "out", "decision": "out", "r
 def steplog(cards, st, main, c, step):
     """The log of card c's step (STEPLOGS) where it is now, as the snapshot's paths name it, a path from the checkout
     main or from the cards folder: kept/<card>/<card>.<log> in the state folder st, where block() (lib/push.sh) moves a
-    blocked card's logs, as a path from main when st is inside the checkout; else <card>.<log> from the cards folder.
-    None for a step with no log, or a log at neither place (a state folder outside the checkout gives no path)."""
+    blocked card's logs, as a path from main when st is inside the checkout, else as a path from the cards folder (a
+    state folder outside the checkout, the host file's stateDir); else <card>.<log> from the cards folder.
+    None for a step with no log, or a log at neither place."""
     x = STEPLOGS.get(step)
     if x is None or not isinstance(c, str) or "/" in c or c in ("", ".", ".."):
         return None
     n = f"{c}.{x}"
-    if all(isinstance(d, str) and d != "" for d in (st, main)) and os.path.isfile(k := os.path.join(st, "kept", c, n)):
-        p = os.path.relpath(k, main)
+    hascards = isinstance(cards, str) and cards != ""
+    if isinstance(st, str) and st != "" and os.path.isfile(k := os.path.join(st, "kept", c, n)):
+        p = os.path.relpath(k, main) if isinstance(main, str) and main != "" else ".."
         if p != ".." and not p.startswith(("../", "/")):
             return p
-    if isinstance(cards, str) and cards != "" and os.path.isfile(os.path.join(cards, n)):
+        if hascards:
+            return os.path.relpath(k, cards)
+    if hascards and os.path.isfile(os.path.join(cards, n)):
         return n
     return None
 
