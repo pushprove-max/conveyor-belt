@@ -510,7 +510,10 @@ class MockupLeft(unittest.TestCase):
         # and its own plain text, read as commands, though Bash runs only a command substitution in such a body.
         for cmd in ("pwd # head < big.html", "pwd;# cat big.html", "cat > notes.txt <<'EOF'\nhead < big.html\nEOF",
                     "cat > n.txt <<-\"EOF\"\n\t(head < big.html)\n\tEOF\npwd", "cat <<'A' <<\\B # x\ncat big.html\nA\n< big.html\nB",
-                    "cat <<'A' <<B\nhead < big.html\nA\nplain\nB", "cat <<B\nhead < big.html\nB"):
+                    "cat <<'A' <<B\nhead < big.html\nA\nplain\nB", "cat <<B\nhead < big.html\nB",
+                    # Bug caught by these two (review F1): the text from a `$(` or backquote to the body's end was read
+                    # as commands, so a literal line after `$(pwd)` or `` `pwd` `` asked for --mockup.
+                    "cat <<'A' <<B\nplain\nA\n$(pwd)\nhead < big.html\nB", "cat <<B\n`pwd` x\nhead < big.html\nB"):
             self.transcript(("Bash", {"command": cmd}, (False, "")))
             self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
         # Bash runs a `$(...)` or backquoted command in the body of one whose delimiter has no quote, also next to a
@@ -520,7 +523,16 @@ class MockupLeft(unittest.TestCase):
         for cmd in ("cat <<EOF\n$(head < big.html)\nEOF", "cat > n.txt <<'EOF'\nx\nEOF\nhead < big.html",
                     "cat > n.txt <<'EOF'; head < big.html\nx\nEOF", "echo a#b; head < big.html",
                     "cat <<B\n`head < big.html`\nB", "cat <<'A' <<B\nx\nA\nit's $(head < big.html)\nB",
-                    "cat <<$'EOF'\nx\nEOF\nhead < big.html"):
+                    "cat <<$'EOF'\nx\nEOF\nhead < big.html",
+                    # Bug caught (review F2): with a `$'EOF'` delimiter the body was read as words, so the apostrophe
+                    # of `it's` opened a quote that hid the `head < big.html` Bash runs after the body.
+                    "cat <<$'EOF'\nit's plain text\nEOF\nhead < big.html",
+                    # A substitution is read to its own close, not to the first `)` or line: a `)` in quotes, a nested
+                    # `$(...)` in double quotes, a comment, a line break, a `case` pattern and an escaped backquote
+                    # do not end it early, so the open after each still counts.
+                    "cat <<B\n$(echo \")\"; head < big.html)\nB", "cat <<B\n$(echo \"$(pwd)\"; head < big.html)\nB",
+                    "cat <<B\n$(pwd # )\nhead < big.html)\nB", "cat <<B\n$(case x in x) head < big.html;; esac)\nB",
+                    "cat <<B\n`echo \\`pwd\\`; head < big.html`\nB"):
             self.transcript(("Bash", {"command": cmd}, (False, "")))
             self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
 

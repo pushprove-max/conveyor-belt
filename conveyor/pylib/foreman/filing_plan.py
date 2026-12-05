@@ -8,7 +8,7 @@ reader.
 - Opened: a Read tool call of the path, or a Bash call that names the path as an argument of a cat, sed, head, tail,
   less, awk, grep, egrep, fgrep or rg word, or as a source of a cp word (OPENERS), anywhere in the command, or feeds it
   to any command on standard input (`<`), outside a comment and a here-document's body that runs no command
-  (_heredocs). Only a Markdown path (`.md`, `.markdown`) counts.
+  (filing_heredoc). Only a Markdown path (`.md`, `.markdown`) counts.
 - A plan: the file at that path now has at least 2 lines that hold `Done when` as a heading or a bold label
   (DONE_WHEN), in its first PLAN_MAX bytes; a path that no longer exists, or a file that cannot be read, counts as one.
 - Filed: a later Bash call that is one plain `<launcher> ask <project> planissues ...` run (_planrun) whose result is
@@ -43,7 +43,7 @@ import shlex
 import sys
 import time
 
-from . import common, filing_result
+from . import common, filing_heredoc, filing_result
 
 # PLAN_MAX: the most of a plan file read, in bytes: the largest plan planissues files (commands/parts.sh).
 PLAN_MAX = 1048576
@@ -75,8 +75,6 @@ OPCHARS = set(";&|<>()`\n")
 REDIR = re.compile(r"(?:<<<|<<|<>|<&|<|&>>|&>|>>|>&|>\||>)\Z")
 # LINE_END: the text up to and with the first line break that is no line continuation's (`\` and a line break).
 LINE_END = re.compile(r"(?:\\\n|[^\n])*\n")
-# DELIM: a here-document delimiter, its quotes taken off, whose end line _heredocs finds as Bash does.
-DELIM = re.compile(r"[A-Za-z0-9_.-]+")
 # FAILED: the start of a Bash result that ended with an exit other than 0, as Claude Code writes it; FAIL_LINE: an
 # error line of an OPENERS word (`cat: f: No such file`, `head: cannot open 'f'`, `rg: regex parse error:`).
 FAILED = re.compile(r"Exit code ([0-9]+)\n")
@@ -287,7 +285,7 @@ def _tokens(cmd):
     taken off, so a quoted `>` or `<` is a word and no redirection. A quote left open ends at the command's end. An fd
     number (unquoted digits right before a redirection, not themselves a redirection's target) starts the operator
     (`2>`), as in Bash: `2 >f` and `"2">f` redirect fd 1. As Bash runs neither, a comment (an unquoted `#` that starts
-    a word, to the line's end) is no word, and nor is the body of a here-document (_heredocs) but for the command
+    a word, to the line's end) is no word, and nor is the body of a here-document (filing_heredoc) but for the command
     substitutions in one whose delimiter is not quoted, which run."""
     toks, buf, inword, plain, i, n = [], "", False, True, 0, len(cmd)
     docs, want = [], None  # the here-documents whose bodies start after the next line break; want: one's `-`, its
@@ -338,35 +336,11 @@ def _split(cmd, i, word, want, toks, docs):
             want = cmd[j:j + 1] == "-"
             j += want
         if op.endswith("\n") and docs:
-            j, runs = _heredocs(cmd, j, docs)
+            j, runs = filing_heredoc.heredocs(cmd, j, docs)
             docs.clear()
             for s in runs:
                 toks += [*_tokens(s), ("\n", True)]
     return j, want
-
-
-def _heredocs(cmd, j, docs):
-    """(the index in the Bash command cmd after the bodies, from cmd[j] (a line's start), of the here-documents docs, each
-    (its delimiter, its quotes taken off; whether it was written with no quote; whether its operator is `<<-`, which
-    takes the tabs off each line's start), in order; of each body whose delimiter has no quote, the text from each `$(`
-    and each backquote to the body's end, read as commands, as Bash runs a command substitution there and nothing else).
-    A body with no delimiter line runs to the command's end. A delimiter not DELIM (`$'EOF'`) stops it at that body's
-    start, so the rest of the command is read as words: a file it names counts as opened, never the other way round."""
-    runs, n = [], len(cmd)
-    for d, plain, tabs in docs:
-        if not DELIM.fullmatch(d):
-            break
-        start = j
-        while j < n:
-            e = cmd.find("\n", j)
-            e = n if e < 0 else e
-            line, j = cmd[j:e], e + 1
-            if (line.lstrip("\t") if tabs else line) == d:
-                break
-        if plain:  # the body, with its delimiter line: a DELIM word holds no `$(` or backquote
-            body = cmd[start:j]
-            runs += [body[m.end():] for m in re.finditer(r"\$\(|`", body)]
-    return min(j, n), runs
 
 
 def _operator(cmd, i):
