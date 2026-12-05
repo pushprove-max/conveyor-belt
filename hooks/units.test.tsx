@@ -2,7 +2,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { draw as drawLine, register as loadAgain } from './units'
-import { rowLines } from './units-actions'
+import { cutLabels, rowLines } from './units-actions'
 import { OLD_MAP_FETCH, boardOf, paneParts, parseFetch, rebuildingNote, tableText } from './sources'
 import { cols, onDesktop } from './elements'
 import type { State } from './sources'
@@ -2511,10 +2511,10 @@ test('an Actions row is its lead, then each button with its key, spaced; the but
     'pull request #2011 · 2 [ Merge the pull request ] g',
     ' ',
   ])
+  // A project's CONTROLS row keeps its buttons on its name's line, its last label cut (issue 2880, the mockup's row).
   expect(between(await paneLines($, 60), 'NEEDS YOU'), 'CONTROLS and PUSH AND TESTS at 60 columns').toEqual([
     'CONTROLS',
-    'bookstore  running',
-    '  [ Pause after current ] p [ Stop now: requeue 1 ] s',
+    'bookstore  running [ Pause after current ] p [ Stop now… ] s',
     'every project [ Pause all projects ] a',
     ' ',
     'PUSH AND TESTS · bookstore',
@@ -2628,6 +2628,37 @@ test('with two projects, the keys press the own project\'s buttons only; another
   expect(undo?.props.label, 'gadgetlab\'s Undo after its Pause').toBe('Undo')
   expect(undo?.props.hotkey, 'the hotkey of gadgetlab\'s Undo').toBeUndefined()
   expect(await key($, 'u')).toBe(false)
+})
+
+// Bug it catches (issue 2880): in a pane 57 columns wide a project's CONTROLS buttons went on the line under its name,
+// where the Actions tab mockup has them on one line with it, cut at the width. bakery's row fits whole; gadgetlab's
+// (66 columns) has its last label cut so that the line ends at 57. Below 30 columns rowLines still lays it out.
+test('at 57 columns each project\'s CONTROLS buttons share its name\'s line, the last label cut at the width', async ($, on) => {
+  world(on, 'main', TWO_PROJECTS.replace('"cost":{"today":1.5}}', '"cost":{"today":1.5},"control":{"mode":"pause"}}')
+    .replace('"cost":{"today":2}}', '"cost":{"today":2},"control":{"mode":"run"}}'))
+  await start($, 'main')
+  await key($, '2')
+  const lines = await paneLines($, 57)
+  const at = lines.indexOf('CONTROLS')
+  expect(lines.slice(at, at + 3), 'the CONTROLS lines of bakery (paused) and gadgetlab (running) at 57 columns').toEqual([
+    'CONTROLS',
+    'bakery  paused [ Resume ] p [ Stop now: requeue 1 ] s',
+    'gadgetlab  running [ Pause after current ] [ Stop now:… ]',
+  ])
+  expect(lines.every(l => cols(l) <= 57), `a line wider than 57 columns:\n${lines.join('\n')}`).toBe(true)
+})
+
+// Bugs it catches: a cut that left a line wider than the pane, cut a label to nothing, or put the buttons on the
+// name's line where they cannot fit even cut (null: rowLines wraps them). cutLabels is called directly for the edges.
+test('cutLabels: the last label is cut first, to no less than one character and …; null when nothing fits', () => {
+  const b = (label: string, extra = 4) => ({ label, extra })
+  expect(cutLabels(10, [b('Pause'), b('Stop now')], 40), 'a row that fits').toEqual(['Pause', 'Stop now'])
+  expect(cutLabels(10, [b('Pause'), b('Stop now')], 30), 'two labels, 3 columns over: only the last is cut').toEqual(['Pause', 'Stop…'])
+  expect(cutLabels(12, [b('Pause after'), b('Stop')], 30), 'the last cut to two, then the first').toEqual(['Pause…', 'S…'])
+  expect(cutLabels(16, [b('Pause'), b('Stop')], 30), 'each cut to two, the line just fits').toEqual(['P…', 'S…'])
+  expect(cutLabels(17, [b('Pause'), b('Stop')], 30), 'each cut to two, one column over').toBeNull()
+  expect(cutLabels(10, [], 40), 'no buttons').toBeNull()
+  expect(cutLabels(5, [b('Pause')], 29), 'below 30 columns').toBeNull()
 })
 
 // Bug it catches: an actions.json line of a shape the pane does not know (here stop with 3 presses, or a second entry

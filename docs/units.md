@@ -479,8 +479,19 @@ comes between the parts:
 bookstore  running [ Pause after current ] p [ Stop now: requeue 1 ] s
 ```
 
-When the buttons do not fit after the text, they go together on the next line, indented. When they do not all fit
-there, the next buttons go on one more line. Dim text after the buttons, for example the last result of the full
+A project's line under CONTROLS keeps its buttons on the line with its name. When they do not fit, the button labels
+are cut to the width of the pane, the last label first, and each key stays:
+
+```
+gadgetlab  running [ Pause after current ] [ Stop now:… ]
+```
+
+A button that waits for its second press shows its full prompt, and its buttons go on the next line. When the
+labels do not fit even when cut to one letter, or the pane is under 30 columns wide, the buttons go on the next line
+as on the other lines.
+
+On the other lines, when the buttons do not fit after the text, they go together on the next line, indented. When
+they do not all fit there, the next buttons go on one more line. Dim text after the buttons, for example the last result of the full
 suite, goes on the next line, indented, when it does not fit; the buttons stay. In a pane under 30 columns wide, each
 button has a line of its own. When a button and its key do not fit there after the indent, the line has no indent, and
 when they still do not fit, the key goes on the line under the button. A button label wider than the pane is cut.

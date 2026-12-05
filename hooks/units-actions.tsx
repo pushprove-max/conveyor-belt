@@ -129,6 +129,26 @@ export const rowLines = <T extends { w: number }>(lead: number, items: T[], butt
   return lines
 }
 
+// A project's CONTROLS row keeps its buttons on its name's line, as the Actions tab mockup draws it: when the lead and
+// the buttons (each `extra` columns beside its label: brackets and key) are wider than w, the labels are cut, the last
+// first, each to no less than one character and `…`, so that the line ends at w. null: they do not fit even so, or w is
+// below ONE_A_LINE, and rowLines lays the row out.
+export const cutLabels = (lead: number, buttons: { label: string; extra: number }[], w: number): string[] | null => {
+  if (w < ONE_A_LINE || !buttons.length) return null
+  let over = buttons.reduce((x, b) => x + 1 + b.extra + cols(b.label), lead) - w
+  const out = buttons.map(b => b.label)
+  for (let i = out.length - 1; i >= 0 && over > 0; i--) {
+    const t = out[i] ?? ''
+    const have = cols(t)
+    const cut = Math.min(over, have - 2)
+    if (cut <= 0) continue
+    const short = plain(fitWidth([{ t }], have - cut))
+    out[i] = short
+    over -= have - cols(short)
+  }
+  return over > 0 ? null : out
+}
+
 // The Actions tab: CONTROLS, PUSH AND TESTS (the session's own project) and NEEDS YOU, a row each thing: its lead, its
 // buttons, each with its key in dim text, and its tail, laid out by rowLines. The keys of actions.json press the own
 // project's buttons only; another project's and a card's take a click. board: the Board's address (State boardUrl).
@@ -150,9 +170,9 @@ export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; But
     // again: what a second press does, when the armed button is too narrow to say it.
     let again = ''
     if (!said?.sending) {
-      for (const a of r.acts) {
+      const shown = r.acts.flatMap(a => {
         const def = defs.get(a.id)
-        if (!def) continue
+        if (!def) return []
         const key = def.key && a.repo === own ? def.key : undefined
         // The label is cut so that its button, `[ label ]`, is no wider than the pane. An armed button too narrow
         // for its whole prompt reads only `Press <key> again`, and what the second press does goes under the row.
@@ -160,6 +180,13 @@ export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; But
         const armed = p.armed?.addr === a.addr
         if (armed && cols(`${ask}: ${a.again}`) + 4 > w) again = a.again
         const label = plain(fitWidth([{ t: armed ? (again ? ask : `${ask}: ${a.again}`) : a.label }], w - 4))
+        return [{ a, def, key, armed, label, extra: 4 + (key ? 1 + cols(key) : 0) }]
+      })
+      // A project's CONTROLS row (cutLabels); a row with an armed button keeps its whole prompt and wraps.
+      const cut = section === 'CONTROLS' && r.addr.startsWith('loop:') && !r.alone && !shown.some(s => s.armed)
+        ? cutLabels(cols(lead), shown, w) : null
+      for (const [i, { a, def, key, label: whole }] of shown.entries()) {
+        const label = cut?.[i] ?? whole
         const b = <Button key={a.addr} label={label} {...(key ? { hotkey: key } : {})} onPress={() => void press($, ctx, a, line, def).catch(() => undefined)} />
         const k = key ? <Text key={`key:${a.addr}`} dimColor>{key}</Text> : null
         items.push({ k: a.addr, w: cols(label) + 4 + (key ? 1 + cols(key) : 0), els: k ? [b, <Text key={`gap:${a.addr}`}> </Text>, k] : [b], ...(k ? { stack: [b, k] } : {}) })
