@@ -27,6 +27,7 @@
 # with the first line `lint: missing <tool>`), or an execution error: any other end, the time limit too.
 # An entry with `size` in place of `run` is the engine's own file-length check (lintsize), run with no slot.
 LINT_LIMIT=300
+. "${BASH_SOURCE[0]%/*}/lintreport.sh" || return 1 # lintreport (conveyor.sh lint), lintfound and lintfoundread (lintgate)
 # The jq name of a lint command in its result and the engine's lines: its run, or for a size entry (lintsize) its limit.
 LINTRUN='(.run // "size, limit \(.size.file) lines")'
 
@@ -576,9 +577,10 @@ visyes() { local l; l=$(vislines "$@") && jq -r 'if . == null then "" else lengt
 lintstopbody() { jq -c --arg p "$2" --argjson l "$3" "def yes: $YESLINES; "'{body, policy: $p, visiblelines: ($l // yes)}' <<<"$1"; } # <issue json> <hash> <vislines() list>: the body a stop for lint policy alone keeps (cardready(); settle(), lib/claim.sh): the issue's, the policy diff's hash, and the list, else every approval line it holds
 visstopbody() { jq -c --arg p "$2" --argjson l "$3" '{body} + (if $p == "" then {} else {policy: $p} end) + (if $l != null then {visiblelines: $l, visible: true} elif $p != "" then {visible: true} else {} end)' <<<"$1"; } # <issue json> <hash> <vislines() list>: the body a stop for a visible change keeps (visgate(), lib/card.sh): the issue's, with the policy diff's hash when set, and the list marked visible (each line after it is a yes to both); with no list, the mark alone where a hash is set. Bug: it kept no list, so the retry after took a lint yes for a visible one.
 # The brief's # Lint section, with the rule Lint check on and a pack that sets lint commands; nothing otherwise. Given
-# the worktree, it writes the section's lint command line to <worktree>.briefs/lint.cmd (lintstop.sh), else removes it.
+# the worktree, it writes the section's lint command line to <worktree>.briefs/lint.cmd (lintstop.sh), else removes it,
+# and removes the findings an earlier run of the card's gate left in <worktree>.briefs/lint.found (lintfound).
 lintbrief() { # [<worktree>]
-  local l c="bash $HERE/conveyor.sh lint" f=${1:+$1.briefs/lint.cmd}; [ -z "$f" ] || rm -f "$f" || return 1
+  local l c="bash $HERE/conveyor.sh lint" f=${1:+$1.briefs/lint.cmd}; [ -z "$f" ] || rm -f "$f" "${f%/*}/lint.found" || return 1
   lintrule || return 0; packget lint l || return 1; [ -n "$l" ] || return 0
   [ -z "$f" ] || { mkdir -p "${f%/*}" && printf '%s\n' "$c" > "$f"; } || return 1
   printf '# Lint\n%s\n' "The pack's lint commands, each on the files its pathspecs match. Before you finish, run \`$c\` in this worktree and fix each finding it lists on the lines your change made. Never change lint policy (the pack's \`lint\` field, a linter's config or a suppression) unless the issue asks for it."
@@ -631,6 +633,8 @@ LINTFIX=$'# Lint findings: fix them and nothing else\nThe pack\'s lint commands 
 # nothing landing; a change that another session changed since gets one new fix session.
 # A pass of either gate (issue 2568) stands at the landing gate while lintstands() holds (the change unchanged since, on a
 # main that changed none of the card's files): no command runs and no lint line is written, the last lint line the result.
+# Each run of either gate leaves its reported findings in <worktree>.briefs/lint.found (lintfound), or none, so that
+# `conveyor.sh lint` in a later session, and the Stop hook that runs it (lintstop.sh), fail each one still there.
 lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <branch> [land]
   local c=$1 n=$2 wt=$3 land=${7:-} l base o rc k t p=''
   lintrule || return 0
@@ -641,6 +645,7 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   [ -z "$land" ] || ! lintstands "$wt" "$l" || { echo "conveyor: card $c: main changed none of its files that lint reads, nor the lint settings, since its lint passed, so that pass stands and lint does not run again"; return 0; }
   base=$(git -C "$wt" rev-parse -q --verify HEAD) && o=$(mktemp) || { block "$c" "$n" "$wt" "lint: the engine could not start the lint check, so nothing landed"; return 1; }
   lintrun "$wt" "$base" "$c" "$o"; rc=$?; lintline "$c" "$n" "$o" $rc "${land:-review}"
+  lintfound "$wt" "$([ $rc != 1 ] || echo "$o")" || { rm -f "$o"; block "$c" "$n" "$wt" "lint: the engine could not write its findings to $wt.briefs/lint.found, so nothing landed"; return 1; }
   [ $rc != 2 ] || { rm -f "$o"; block "$c" "$n" "$wt" "lint: an execution error, so nothing landed: $LINT_WHY"; return 1; }
   [ $rc = 1 ] || { rm -f "$o"; lintpassed "$wt" "$base" "$l"; return 0; }
   k=$(jq -s '[.[].reported[]] | length' "$o")
@@ -660,6 +665,7 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   git -C "$wt" add -A 2>/dev/null; trialflag "$wt"
   [ -z "$land" ] || { rm -f "$o"; return 2; }
   lintrun "$wt" "$base" "$c" "$o"; rc=$?; lintline "$c" "$n" "$o" $rc review
+  lintfound "$wt" "$([ $rc != 1 ] || echo "$o")" || rc=2 LINT_WHY="the engine could not write its findings to $wt.briefs/lint.found"
   t=$(jq -rs '[.[] | . as $c | .reported[] | "lint command \($c.n): \(.file):\(.line): \(.text)"] | .[:50][]' "$o" 2>/dev/null); k=$(jq -s '[.[].reported[]] | length' "$o" 2>/dev/null)
   rm -f "$o"
   [ $rc != 2 ] || { block "$c" "$n" "$wt" "lint: an execution error after its fix session, so nothing landed: $LINT_WHY"; return 1; }
@@ -718,37 +724,6 @@ lintleave() { # <card> <worktree> <the card that leaves>
   # shellcheck disable=SC2034 # apart is batch()'s, read by card()
   if [ "$3" = "$1" ]; then apart=lint; rm -f "$2.ready" "$2.linted"; else rm -f "$CARDS/$3.ready" "$CARDS/$3.linted" "$2.cpatch"; unbatch "$3"; fi
   echo "conveyor: card $3: the lint check failed on its change in the batch of card $1: it leaves the batch with no test failure, and its landing gate deals with it on main"
-}
-
-# `conveyor.sh lint`: the pack's lint commands on <worktree>'s tree, the change being from <base>, with no base run:
-# each command's result, then its findings on lines the change added or changed (every line of a file <base> lacks),
-# and every finding of a `ratchet: false` command, which fail the check (exit 1); a finding whose code is in the
-# command's `complexity` on such a line, under "the gate decides these"; and a count of the findings on other lines,
-# which are not judged here. Exit 0 with no finding that fails it; 2 when a command ends in an execution error and none does, or the tree cannot be read.
-lintreport() { # <worktree> <base>
-  local out t o rc=0
-  out=$(lintcheck "$1" "$2") || return 2
-  [ -n "$out" ] || { echo "conveyor lint: the pack $PACK sets no lint commands"; return 0; }
-  t=$(mktemp -d) || return 2
-  { lintindex "$1" "$t/index" && linthunkmap "$1" "$t/index" "$2" "$out" "$t/st" > "$t/hunks"; } \
-    || { rm -rf "$t"; echo "conveyor lint: the change in $1 could not be read" >&2; return 2; }
-  o=$(jq -rs --slurpfile h "$t/hunks" '$h[0] as $h
-    | def loc: "  \(.file):\(.line)\(if .column then ":\(.column)" else "" end): \(.text)";
-      def made: . as $f | $h[.file].hunks as $x | $x == "all" or ($x | type == "array" and any(.[]; .[2] <= $f.line and $f.line < .[2] + .[3]));
-    map(. as $c | .findings |= map(. + {made: made}) | . + {
-      fail: [.findings[] | select($c.ratchet == false or (.made and (.code | IN($c.complexity[]) | not)))],
-      gate: (if $c.ratchet == false then [] else [.findings[] | select(.made and (.code | IN($c.complexity[])))] end),
-      other: (if $c.ratchet == false then 0 else [.findings[] | select(.made | not)] | length end)}) as $cs
-    | ($cs[] | "lint command \(.n) (\(.run)): \(if .result == "findings" then "findings: \(.findings | length)"
-        elif .result == "skipped" then "skipped: missing \(.why)" elif .result == "error" then "execution error: \(.why)" else .result end)"),
-      ([$cs[].fail[]] | select(length > 0) | "Findings that fail the check (on lines this change made, and every finding of a ratchet: false command):", (.[] | loc)),
-      ([$cs[].gate[]] | select(length > 0) | "The gate decides these (a size finding on a line this change made):", (.[] | loc)),
-      ([$cs[].other] | add | select(. > 0) | "\(.) finding(s) on lines this change did not touch: counted, not judged here."),
-      "exit \(if [$cs[].fail[]] != [] then 1 elif any($cs[]; .result == "error") then 2 else 0 end)"' <<<"$out") \
-    || { rm -rf "$t"; echo "conveyor lint: the results could not be read" >&2; return 2; }
-  rm -rf "$t"
-  printf '%s\n' "${o%$'\n'exit *}"; rc=${o##*$'\n'exit }
-  return "$rc"
 }
 
 # The probe of one lint command <command json>, as doctor and setup run it, its result on one line: a command with

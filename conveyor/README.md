@@ -2156,7 +2156,10 @@ else the index is read back from the kept tree, the tracked files are written fr
 track or ignore is deleted. Both are execution errors. The build and fix brief gets a `# Lint` section (`lintbrief`)
 that names the commands and the engine's own `conveyor.sh lint`. With that section, the engine writes the section's
 exact lint command line to `<worktree>.briefs/lint.cmd`; the file is removed when the brief has no `# Lint` section,
-and goes with the card's briefs folder.
+and goes with the card's briefs folder. Each run of the review or landing gate writes the findings it reported to
+`<worktree>.briefs/lint.found` (`lintfound`), or removes that file when it reported none; `conveyor.sh lint` fails
+each of them still in the tree, so the `Stop` hook keeps a session going for a complexity finding or a finding on a
+line the change did not touch, which it would otherwise let through.
 
 The card's settings file runs each hook marked `onFailure: block` so that a hook that fails to run refuses the call
 and names itself. The blocking `PreToolUse` hooks of one matcher group run as one hook, `guard-dispatch.sh`: it reads

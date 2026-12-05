@@ -172,6 +172,54 @@ t_lintgate() {
     || fail "the size finding was not listed under the gate's, with exit 0 (exit $RC): $out"
 }
 
+# Bug (issue 2813): the review gate reports a complexity finding on a line the change made and gives it one fix
+# session, but `conveyor.sh lint` in that session lists it under "the gate decides these" with exit 0, so the Stop hook
+# (lintstop.sh) lets the session end with it, and the gate blocks the card: "lint: N findings left after its fix
+# session". The gate writes the finding to <worktree>.briefs/lint.found, so the hook, given {stop_hook_active: false},
+# keeps the session going with it (exit 2); the session fixes it, and the gate's pass removes the file.
+t_lintgatefound() {
+  lintsetup
+  lintcmds '[{"files": ["*.c"], "complexity": ["C901"], "run": "$L {files}"}]'
+  lintwt a.c one
+  echo BIG >> "$W/a.c"; git -C "$W" add -A || fail "the card's change could not be staged"
+  # shellcheck disable=SC2034 # read in fx_in's shell
+  FXWT=$W
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'lintbrief "$FXWT" > /dev/null || exit 3; checked() { :; }
+    session() { (cd "$1" && CLAUDE_PROJECT_DIR=$1 bash "$HERE/lintstop.sh" <<<"{\"stop_hook_active\":false}" 2> "$T/$CASE/hook"); echo "hook=$?" >> "$T/$CASE/hookrc"
+      cp "$1.briefs/lint.found" "$T/$CASE/found"; sed -i "s/BIG/two/" "$1/a.c"; echo "{}"; }
+    lintgate c7 7 "$FXWT" "{}" prompt br; echo "rc=$?"'
+  [ "$(cat "$T/$CASE/hookrc" 2>&1)" = hook=2 ] && grep -qxF '  a.c:2:1: C901 too big' "$T/$CASE/hook" \
+    || fail "in the gate's fix session, the Stop hook on input {stop_hook_active: false} let the session end with the gate's complexity finding a.c:2: $(cat "$T/$CASE/hookrc" "$T/$CASE/hook" 2>&1)"
+  [ "$(cat "$T/$CASE/found")" = '{"n":1,"file":"a.c","code":"C901","text":"C901 too big"}' ] \
+    || fail "the gate did not write its one finding to lint.found: $(cat "$T/$CASE/found" 2>&1)"
+  grep -qx 'rc=2' "$T/$CASE/run.out" && [ ! -e "$W.briefs/lint.found" ] \
+    || fail "the gate's pass after the fix did not send the fixed change to the review (2), or left lint.found: $(cat "$T/$CASE/run.out")"
+}
+
+# Odd data in lint.found (lintfoundread, lintreport): two equal findings in the tree and one of the gate's match one to
+# one, a complexity finding's numbers counting as equal; an entry for a finding no longer there changes nothing; an
+# empty file is no finding; a line that is not lintfound's object fails with exit 2, naming the line.
+t_lintfound() {
+  local f
+  lintsetup
+  lintcmds '[{"files": ["*.c"], "complexity": ["C901"], "run": "$L {files}"}]'
+  lintwt a.c one
+  printf '@size\n@size\n' >> "$W/a.c"; f=$W.briefs/lint.found; mkdir -p "${f%/*}"
+  printf '%s\n' '{"n":1,"file":"a.c","code":"C901","text":"C901 size 9"}' '{"n":1,"file":"gone.c","code":"E1","text":"E1 a bad word"}' > "$f"
+  out=$(cd "$W" && CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" lint 2>&1); RC=$?
+  [ "$RC" = 1 ] && [ "$(sed -n '/reported them on this change/,/^[^ ]/p' <<<"$out" | grep -c '^  ')" = 1 ] \
+    && grep -qxF '  a.c:2: C901 size 3' <<<"$out" && [ "$(sed -n '/gate decides these/,$p' <<<"$out" | grep -x '  a\.c:3: C901 size 3')" ] \
+    || fail "lint.found's one size entry (other numbers) and a stale entry did not fail exactly one of the two equal findings (exit $RC): $out"
+  : > "$f"
+  out=$(cd "$W" && CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" lint 2>&1); RC=$?
+  [ "$RC" = 0 ] || fail "an empty lint.found failed the lint (exit $RC): $out"
+  printf '%s\n' '{"n":1,"file":"a.c","code":"C901","text":"C901 size 3"}' '{"n":1,"file":"a.c","code":"C901"}' > "$f"
+  out=$(cd "$W" && CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" lint 2>&1); RC=$?
+  [ "$RC" = 2 ] && grep -qF "lint.found line 2 is not a finding the lint gate wrote: {\"n\":1" <<<"$out" \
+    || fail "a lint.found line with no text was taken, or its line not named (exit $RC): $out"
+}
+
 # lintratchet on card c7's worktree $W, the change being from its commit: its lines in $T/$CASE/out, exit in RC; then
 # each command's reported findings, `<file>:<line>: <text>` joined by `|` and the commands by `;`, in REP.
 lintrat() {

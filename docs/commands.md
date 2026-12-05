@@ -407,8 +407,9 @@ Tests:
   have, is `skipped: missing <file>` with the rest of the reason that [Lint](configuration.md#lint) gives. Then it
   lists the findings on the lines that the change added or changed, and every finding of a command with
   `ratchet: false`. These make it exit 1. A finding with a `complexity` code on such a line is listed under "the gate decides these" and does
-  not change the exit code. Findings on other lines are only counted. It exits 2 when a command ends in an execution
-  error and no finding made it exit 1.
+  not change the exit code. Findings on other lines are only counted. In a card's worktree, a finding that the card's
+  lint gate found on its change also makes it exit 1, on any line, while it is still there. It exits 2 when a command
+  ends in an execution error and no finding made it exit 1.
 - `precheck [<issue> <reply file>]` runs, in the worktree it is called in, what the engine checks after a build or fix
   session: the pack's `test.checkCommand`, the commit trailers that the pack's `commit.trailers` requires of the
   files the change adds, and, with an issue number and a file that holds the reply so far, the form of the reply's
