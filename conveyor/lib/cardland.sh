@@ -392,7 +392,7 @@ pretest() {
     fi
     record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --slurpfile r <(firstrun "$wt" pass) --slurpfile s <(slowrec "$wt") --arg why "$repaired" \
       '$x[0] + $r[0] + $s[0] + {before: "review"} + (if $why == "" then {} else {reason: $why} end)')"
-    : > "$wt.timesrec" # its times are on this line: the Test step that keeps this pass carries none of them (tests())
+    : > "$wt.timesrec"; pretold=$(pretestseen "$wt") # its times are on this line: the Test step that keeps this pass carries none of them (tests()); pretold: its counts and uncovered lines, for the review right after it alone (cardreview(), lib/card.sh)
     testrulespass > /dev/null
     tmain=''; go=''; return 0
   done

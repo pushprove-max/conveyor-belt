@@ -1806,8 +1806,10 @@ runs the failed tests again, Conveyor reads the first run's reports too, so a li
 reached. A file that no
 report names, such as a test file or a document, is not counted. The step shows the coverage as unknown, with the
 reason, when the run wrote no report, or when the report does not match the tested patch: it names no file of the
-card's worktree, or it names a line past the end of a changed file. The list is a lead for the reviewer. It never
-fails or holds a card, and Conveyor starts no other test run for it.
+card's worktree, or it names a line past the end of a changed file. The list is a lead for the reviewer. After the run
+of the card's changed tests before its first review, that review gets the run's test counts and this list, or the
+reason the coverage is unknown. A later review does not get them. The list never fails or holds a card, and Conveyor
+starts no other test run for it.
 
 ### The test files in the snapshot
 
@@ -3246,6 +3248,8 @@ review got the checklist.
 
 The reviewer traces each changed branch in the diff before it reads what the issue says the change does. The review
 is shown the `Assumed:` lines of each of the card's build and fix replies under their own heading, beside the diff.
+The judge gets the same lines that the review gets beside the diff: the card's commit trailers, its `Done when` lines,
+its `Cause:` and `Assumed:` lines and the proof of a bug or speed card's tests.
 
 Every review of a change, and the review of a fix alone, gets a short writing rule in its prompt: plain English,
 short sentences with one idea in each, active voice, the same word for the same thing, no filler and no hedging. The

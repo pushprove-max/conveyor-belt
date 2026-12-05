@@ -1169,7 +1169,8 @@ fix session. This happens once before each fix round. Otherwise the card goes to
 with the same fix rounds.
 After the fix, the tests run again. The review starts when they pass, or when main is red after a wait, a wait for a
 test slot included. The card's history on
-the Board shows that run before the first review. A card that starts from a kept review has no such run. Nor has the
+the Board shows that run before the first review. The review right after a run that passes gets the run's test counts
+and the changed lines that no test reached (`conveyor/README.md`, Changed lines no test reached). A card that starts from a kept review has no such run. Nor has the
 one review of a blocked card's kept work that a card brings onto main after the review loop of that work ended, or a
 review that is reused. A card that keeps only the findings of an earlier review has the run.
 

@@ -88,6 +88,21 @@ t_excerpts() {
     3: f3' ] || fail "the judge's lines for f.txt:3 leave out the fix tree's line 3 when the staged lines near it are kept: $x"
 }
 
+# Issue 2897 D2. Bug it catches: the judge's message gave each finding only 3 lines before and after the cited one
+# (JUDGECONTEXT was 3), so the judge read the code around it by a tool call. It calls judgefindings() alone: no card runs.
+t_judgecontext() {
+  local w=$T/$CASE/w x want
+  mkdir -p "$w" && git -C "$w" init -q && seq 1 40 > "$w/c.txt" && git -C "$w" add -A \
+    && git -C "$w" -c user.name=t -c user.email=t@example.com commit -qm base && { seq 1 19; echo twenty; seq 21 40; } > "$w/c.txt" \
+    && git -C "$w" add -A || fail "the worktree could not be made"
+  echo '[{"n":1,"place":"inside","finding":"[P1] c.txt:20 wrong word"}]' > "$w.judge.marks"
+  # shellcheck disable=SC2034 # STE and TRYFOLD (lib/session.sh's) are read by the sourced lib/review.sh
+  x=$(eval "$(grep -E '^(ROLLOUT|NOTFINDING)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD=''; . "$SRC/lib/review.sh"; judgefindings "$w")
+  want=$(for i in $(seq 10 30); do if [ "$i" = 20 ]; then echo '    20: twenty'; else echo "    $i: $i"; fi; done)
+  [ "$(awk '/^  Lines at / { on = /\(the staged change\):$/; next } on' <<<"$x")" = "$want" ] \
+    || fail "the judge's lines for c.txt:20 are not lines 10 to 30 of the staged change: $x"
+}
+
 # #2531 D2. Bug: a judged review built the same lines again for each reader. judgemarks() and cardreview() each read
 # the staged line every finding quotes (proofline()); judgefindings() built each finding's lines apart (two findings
 # citing one line built it twice) and, given the tree of the card's first ruling, built the staged and HEAD sides a

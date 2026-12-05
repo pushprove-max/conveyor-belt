@@ -26,8 +26,14 @@ pretestrun() {
   printf '%s\n' 'for r in "$CONVEYOR_CARDS"/*-7.ready; do [ ! -e "$r" ] || cp "$r" "$STUB/ready.seen"; done' > "$STUB/seeready"; chmod +x "$STUB/seeready"
   echo 'case $(wc -l < "$STUB/sessions") in 1) echo two >> a.txt; [ -e "$STUB/noown" ] || echo "# own" > b.test.sh ;; 2) echo three >> a.txt ;; esac' > "$STUB/build"
   [ "$1" != noown ] || : > "$STUB/noown"
-  [ "$1" != fix ] || { printf '%s\n' '[P1] a.txt:2 drops the count. Proof: line 2 reads two' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"; }
+  [[ $1 != @(fix|told) ]] || { printf '%s\n' '[P1] a.txt:2 drops the count. Proof: line 2 reads two' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"; }
   echo 'echo "$(($(cat "$STUB/reviews" 2>/dev/null | wc -l))) $CONVEYOR_TEST_FILE" >> "$STUB/tests"' > "$STUB/test-cmd"
+  # told, as fix: each review's prompt is kept in $STUB/asked.<n>, and each test run prints the runner's counts and
+  # writes a coverage report (the pack's test.coverage) in which a.txt:2, the build's line, is not reached.
+  # stub: the shared codex keeps each review's prompt by its number, as the case reads the first review's and the second's apart
+  [ "$1" != told ] || { sed -i 's|^cat > /dev/null; echo x >> "$STUB/reviews";|echo x >> "$STUB/reviews"; cat > "$STUB/asked.$(wc -l < "$STUB/reviews")";|' "$STUB/codex"
+    tune --arg p "$STUB/cov.info" '.test.coverage = {format: "lcov", path: $p}'
+    echo 'printf "%s\n" "test-changed: 1 test file(s) selected" "test-changed: root totals: tests 3, pass 2, fail 0, skipped 1"; printf "%s\n" SF:a.txt DA:1,1 DA:2,0 end_of_record > "$STUB/cov.info"' >> "$STUB/test-cmd"; }
   # loop: only card()'s loop runs the tests before the review, the review and the Test step that keeps that run's passes
   loop run --only 7 >/dev/null || fail "run of #7 ($1) exited non-zero"
   cp "$STUB/ready.seen" "$T/$CASE/ready.seen" 2>/dev/null || :
@@ -69,6 +75,40 @@ t_pretestnoown() {
 t_pretestfixrun() {
   t=$(pretestrun fix); [ "$t" = 'pre=start:ok,test:pass land=[{"result":"pass","reused":null}] runs=0 b.test.sh,2 a.test.sh,2 b.test.sh' ] \
     || fail "the fix after a NO-GO changed a.txt, and the Test step did not run its list again: $t"
+}
+# Issue 2897 D1. Bugs it catches: the review right after the run before it was not told that run's counts or the
+# changed lines no test reached (a.txt:2); the review after the fix round, which no test run came before, was told
+# them again, from a run of a change the fix has since replaced.
+t_pretesttold() {
+  local h="# The card's tests before this review"
+  pretestrun told > "$T/$CASE/told.out"; t=$(<"$T/$CASE/told.out") # in this shell: the checks below read its $STUB
+  [ "$t" = 'pre=start:ok,test:pass land=[{"result":"pass","reused":null}] runs=0 b.test.sh,2 a.test.sh,2 b.test.sh' ] \
+    || fail "#7 (told) did not run b.test.sh before its first review and its list after the fix: $t"
+  grep -qxF "$h" "$STUB/asked.1" && grep -qxF 'The engine ran the test files that the card'"'"'s change adds or changes before this review. Counts: 3 tests, 2 passed, 0 failed, 1 skipped, from 1 test file.' "$STUB/asked.1" \
+    && grep -qxF -- '- a.txt: 2' "$STUB/asked.1" || fail "the first review of #7 was not told the run's counts and a.txt:2 as not reached: $(grep -A4 -F "$h" "$STUB/asked.1")"
+  [ -s "$STUB/asked.2" ] && ! grep -qF "$h" "$STUB/asked.2" || fail "the review after the fix round was told the run before the first review: $(grep -A4 -F "$h" "$STUB/asked.2")"
+}
+# Issue 2897 D1, odd data. Bugs it catches: a run whose output gives no counts, or a coverage file of no shape
+# uncovered.py writes, put a wrong or empty line in the review's section; an unknown coverage lost its reason; a
+# second uncovered file was dropped. It calls pretestseen() alone on each file pair: no card runs.
+t_pretestseenodd() {
+  local w=$T/$CASE/w x
+  told() { ( eval "$(sed -n '/^testcounts() {/,/^}/p' "$SRC/lib/records.sh")"; . "$SRC/lib/judgerun.sh"; pretestseen "$w" ); } # as pretest() calls it
+  mkdir -p "$T/$CASE" || fail "the case folder could not be made"
+  x=$(told); [ "$x" = $'\n\n'"# The card's tests before this review"$'\n'"The engine ran the test files that the card's change adds or changes before this review. The runner printed no counts." ] \
+    || fail "with no test output and no coverage file, pretestseen gave: $x"
+  printf '%s\n' 'test-changed: 2 test file(s) selected' 'test-changed: root totals: tests 4, pass 3, fail 1, skipped 0' > "$w.test"
+  printf '%s\n' '{"uncovered":[{"file":"a.sh","lines":"3-5, 9"},{"file":"b.py","lines":"10"}],"count":5,"checked":8}' > "$w.uncovered"
+  x=$(told); [ "$(tail -n 3 <<<"$x")" = $'The changed lines that no test reached (the coverage report):\n- a.sh: 3-5, 9\n- b.py: 10' ] \
+    && grep -qF 'before this review. Counts: 4 tests, 3 passed, 1 failed, 0 skipped, from 2 test files.' <<<"$x" \
+    || fail "with counts and two uncovered files, pretestseen gave: $x"
+  echo '{"unknown":"the test run wrote no coverage report"}' > "$w.uncovered"
+  x=$(told); [ "$(tail -n 1 <<<"$x")" = 'The changed lines that no test reached are unknown: the test run wrote no coverage report' ] || fail "with an unknown coverage, pretestseen gave: $x"
+  for u in '{"uncovered":"a.sh"}' '{"uncovered":["a.sh"]}' '{"uncovered":[{"file":"a.sh","lines":3}]}' '{"uncovered":[],"count":0,"checked":2}' 'not json' ''; do
+    printf '%s\n' "$u" > "$w.uncovered"
+    x=$(told); [ "$(tail -n 1 <<<"$x")" = 'The engine ran the test files that the card'"'"'s change adds or changes before this review. Counts: 4 tests, 3 passed, 1 failed, 0 skipped, from 2 test files.' ] \
+      || fail "with the coverage file '$u', pretestseen gave a coverage line: $x"
+  done
 }
 # A run before the review in which a file did not run (testfails() notRun: the shared stub's default) keeps no pass of
 # it. Bug it catches: the Test step took b.test.sh as passed and did not run it.

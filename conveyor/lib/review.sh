@@ -575,7 +575,7 @@ judgetry() { # <worktree> <instructions> <the brief and the findings>
 # the rest of the diff (its file) and the code by its tools. A finding with no lines that can be read has none beside it.
 # Each finding's lines come with JUDGECONTEXT lines before and after them, and, with <the tree before the last fix round>, the lines that fix deleted too,
 # as the Board shows them; with <the tree of the card's first ruling> (card()'s ftree), the lines as they were then, when they differ. The replay (replay.sh) writes the marks file it reads.
-JUDGEDIFFLINES=400 JUDGECONTEXT=3
+JUDGEDIFFLINES=1200 JUDGECONTEXT=10
 judgefindings() { # <worktree> [<the tree before the last fix round> [<the tree of the card's first ruling>]]
   local d m f ex ex2
   d=$(git -C "$1" diff --cached 2>/dev/null) || d=''

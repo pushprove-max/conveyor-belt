@@ -3,7 +3,8 @@
 # shellcheck disable=SC2154 # d, model, effort and js are judgecall()'s locals (lib/review.sh), read in its subshell
 # A judge call's run under the step watch (judgecall() and judgetry(), lib/review.sh): its input (the staged change,
 # Codex's model id) and its CLI in one background subshell that watch() (lib/session.sh) watches, so a git command or
-# CLI that hangs is ended after STUCK seconds, as a review's CLI is. Sourced by lib/review.sh.
+# CLI that hangs is ended after STUCK seconds, as a review's CLI is; and the review's section on the card's tests
+# before it (pretestseen()). Sourced by lib/review.sh.
 
 # The action a judge's live record names while its input is written, before its CLI starts (judgerun()).
 JUDGEGIT="the judge's input is written (git)"
@@ -61,4 +62,25 @@ judgecodex() { # <worktree> <instructions> <the brief and the findings>
   cd "$1" && codexargs && serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" codex && slot_keepwords && judgeact "$1" "${CALLACT:-the judge reads the findings}" \
     && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$m" \
       -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" "${js[@]}" -o "$1.judge" - <<<"$2$SERENA_SAY"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err"
+}
+# The section the review right after the card's test run before its first review (pretest(), lib/cardland.sh: pretold)
+# reads after the trailers and D<n> lines, never part of what a reused review compares (cardreview()'s cseen, lib/card.sh):
+# the run's counts (testcounts(), lib/records.sh, of <worktree>.test) and the changed lines no test reached
+# (<worktree>.uncovered, testlist.sh uncovered()), by file, or why they are unknown. No time and no path but the
+# worktree's files. A coverage file of any other shape, or none, adds no coverage line.
+pretestseen() { # <worktree>
+  local k u
+  k=$(testcounts "$1.test") && [ -n "$k" ] || k='{}'
+  u=$(jq -cs 'if length == 1 then .[0] else null end' "$1.uncovered" 2>/dev/null) || u=null
+  jq -rn --argjson k "$k" --argjson u "${u:-null}" '
+    "\n\n# The card'"'"'s tests before this review\nThe engine ran the test files that the card'"'"'s change adds or changes before this review. "
+    + (if $k.total == null then "The runner printed no counts." # testcounts() gives the four counts all, or none
+       else "Counts: \($k.total) tests, \($k.passed) passed, \($k.failed) failed, \($k.skipped) skipped"
+         + (if $k.files == null then "." else ", from \($k.files) test file\(if $k.files == 1 then "" else "s" end)." end) end)
+    + (if ($u | type) != "object" then ""
+       elif ($u.uncovered | type) == "array" and ($u.uncovered | length) > 0
+         and all($u.uncovered[]; type == "object" and (.file | type) == "string" and (.lines | type) == "string")
+       then "\nThe changed lines that no test reached (the coverage report):" + ($u.uncovered | map("\n- \(.file): \(.lines)") | add)
+       elif ($u.unknown | type) == "string" then "\nThe changed lines that no test reached are unknown: \($u.unknown)"
+       else "" end)'
 }
