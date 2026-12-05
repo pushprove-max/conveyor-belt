@@ -399,7 +399,7 @@ trap 'rm -rf "$MAIN_TMP" "$HUNT_HOME" /tmp/claude-serena-tracker-$HUNT_SID* /tmp
 hunt() { # <session suffix> <command> -- prints hint, quiet, or rc=<n>
   [ "$ON" = 1 ] || return 0
   local OUT RC
-  OUT=$(cd "$MAIN_TMP" && jq -cn --arg cmd "$2" --arg sid "$HUNT_SID-$1" '{session_id:$sid,tool_input:{command:$cmd}}' | said_tee | env -u CLAUDE_CONFIG_DIR HOME=$HUNT_HOME "$HOOK" 2>/dev/null); RC=$?
+  OUT=$(cd "$MAIN_TMP" && jq -cn --arg cmd "$2" --arg sid "$HUNT_SID-$1" '{session_id:$sid,tool_input:{command:$cmd}}' | said_tee | env -u CLAUDE_CONFIG_DIR -u CONVEYOR_CARD HOME=$HUNT_HOME "$HOOK" 2>/dev/null); RC=$? # no card: the user's config counts
   [ "$RC" = 0 ] || { echo "rc=$RC"; return; }
   jq -e '.hookSpecificOutput.hookEventName == "PreToolUse" and (.hookSpecificOutput.additionalContext | contains("find_referencing_symbols"))' <<<"$OUT" >/dev/null 2>&1 && echo hint || echo quiet
 }
@@ -423,7 +423,7 @@ profile_hunt() { # <session suffix> <HOME .claude.json text> <profile .claude.js
   [ "$ON" = 1 ] || return 0
   local H P OUT; H=$(mktemp -d); P=$(mktemp -d); printf '%s\n' "$2" > "$H/.claude.json"; printf '%s\n' "$3" > "$P/.claude.json"
   OUT=$(cd "$MAIN_TMP" && jq -cn --arg cmd 'rg -n "analyzeRecapture\(" src' --arg sid "$HUNT_SID-$1" '{session_id:$sid,tool_input:{command:$cmd}}' \
-    | said_tee | HOME=$H CLAUDE_CONFIG_DIR=$P "$HOOK" 2>/dev/null); rm -rf "$H" "$P"
+    | said_tee | env -u CONVEYOR_CARD HOME="$H" CLAUDE_CONFIG_DIR="$P" "$HOOK" 2>/dev/null); rm -rf "$H" "$P"
   jq -e '.hookSpecificOutput.additionalContext | contains("find_referencing_symbols")' <<<"$OUT" >/dev/null 2>&1 && echo hint || echo quiet
 }
 check "serena configured only in the profile's .claude.json still gets the hint" hint "$(profile_hunt p1 '{}' '{"mcpServers":{"serena":{}}}')"
