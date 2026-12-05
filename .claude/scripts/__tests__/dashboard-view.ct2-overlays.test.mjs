@@ -306,12 +306,12 @@ test('v2 page: on a tablet with two projects Menu has no Project group and its f
   assert.deepEqual([[...$(w, '#menu-pop').querySelectorAll('.menu-project')].length, focused(w).textContent], [0, 'Command Palette⌘K']);
 });
 
-// Bug it catches: a phone's row that shows a green Needs you 0, which takes the room of the destinations, or that hides
-// Needs you while a card needs you. The phone rule hides the pill's mark for 0 (the class zero); jsdom lays nothing
-// out, so the rule is read from the stylesheet and the mark from the page.
-test('v2 page: Needs you carries the mark the phone hides at 0, and loses it when a card needs you', () => {
+// Bug it catches: a phone's row that hides Needs you at 0 (issue 2959: it stays, drawn calm), or that keeps the calm
+// mark while a card needs you. jsdom lays nothing out, so the phone rule is read from the stylesheet and the mark
+// (the class zero) from the page.
+test('v2 page: Needs you carries the calm mark at 0 that the phone does not hide, and loses it when a card needs you', () => {
   const css = read('ct-shell.css'), phone = css.slice(css.indexOf('@media (max-width: 700px)'));
-  assert.match(phone, /#pill-scope, \.needs-pill\.zero \{ display: none; \}/);
+  assert.doesNotMatch(phone, /needs-pill/, 'the phone rule hides no Needs you pill');
   const d = full(), none = clone(d);
   Object.assign(none.panels.needs.data.cards, { waiting: [], blocked: [], opened: [], asks: [] });
   const w = page({ width: 700 }, none), pill = $(w, '#pill-needs');

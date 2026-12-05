@@ -10,8 +10,8 @@
 // popovers, Preferences and Keys take the one overlay slot of parts/ct-overlays.js (window.CT_OVERLAYS).
 (() => {
   'use strict';
-  const CT = window.CT_SHELL, DA = window.DASH_APP, OV = window.CT_OVERLAYS;
-  if (!CT || !OV || !DA || typeof DA.start !== 'function' || typeof DA.core !== 'function') return;
+  const CT = window.CT_SHELL, DA = window.DASH_APP, OV = window.CT_OVERLAYS, TOP = window.CT_TOP;  // TOP: parts/ct-top.js, the top row's figures
+  if (!CT || !OV || !TOP || !DA || typeof DA.start !== 'function' || typeof DA.core !== 'function') return;
   const { DESTS, route, addressOf, shownPanels, landing, subsOf, subOf, destOf, firstSub } = CT;
   // app: app.js's names (DASH_APP.core); base: app.js's own setTab, goTo, drawHead and tick, which the shell's wrap.
   let app = null, base = null, started = false, jumping = false, cur = { dest: 'live', sub: 'active' }, navAt = null, navSet = null;
@@ -177,11 +177,11 @@
       drawTabs() { base.drawTabs(); if (started) { keepHealth(); base.drawHead(); draw(); } },
       // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth). A
       // page in a background tab draws nothing, as app.js's tick: the next tick once it is shown draws them.
-      tick() { base.tick(); if (started && !document.hidden) { tickHealth(); drawNav(); drawSub(); drawAlerts(); menuRestart(); } },
+      tick() { base.tick(); if (started && !document.hidden) { tickHealth(); drawNav(); drawSub(); drawAlerts(); menuRestart(); if (TOP.place(app)) tileLinks(); } },
     };
   }
   // A tile of the KPI ribbon (its own click, in app-feed.js, opens its panel): the address of the panel's view is
-  // written before that click (capture, on #stats), as a jump does; the shell draws after it (on #kpi-strip). A first
+  // written before that click (capture, on #stats and #top-figs), as a jump does; the shell draws after it (on #kpi-strip, #top-figs). A first
   // tap on a tile with words to say (a figure that leaves something out, or a dash: app-feed.js tileWords()) only says
   // them, and a click with a key held opens the tile's link (tileLinks()): neither moves the destination.
   let tiling = false;  // a tile's click jumps
@@ -207,11 +207,10 @@
     jumping = false;
     draw();
   }
-  // Each tile's link is v2's address of the view that shows its panel (app-feed.js gives index.html's).
+  // Each tile's link is v2's address of the view that shows its panel (app-feed.js gives index.html's), in either row (parts/ct-top.js).
   function tileLinks() {
-    const box = byId('stats');
     (app.headMod ? app.headMod.tiles : []).forEach((t) => {
-      const a = box.querySelector(`a.stat[data-stat="${t.key}"]`);
+      const a = document.querySelector(`#stats a.stat[data-stat="${t.key}"], #top-figs a.stat[data-stat="${t.key}"]`);
       if (!a || !app.modules.has(t.panel)) return;
       const tab = app.tabOf(t.panel);
       try { app.setAttr(a, 'href', CT.tileHref(window.location.href, t.panel, tab, landing(t.panel, tab, idsOn(tab)))); } catch { /* a page opened from a file */ }
@@ -408,7 +407,7 @@
     el.replaceChildren(row, all);
   }
   function draw() {
-    drawNav(); drawScope(); drawPulse(); drawNeeds(); drawDock(); drawSub(); drawSteer(); drawAlerts(); tileLinks();
+    drawNav(); drawScope(); drawPulse(); drawNeeds(); drawDock(); drawSub(); drawSteer(); drawAlerts(); TOP.place(app); tileLinks();
     if (OV.shows(byId('pulse-pop')) && !byId('pulse-more').contains(document.activeElement)) drawPulseMore();
   }
   // ---- the popovers: Scope, Machine Pulse and Menu, and app.js's Preferences, in the overlay slot ----
@@ -688,14 +687,14 @@
     drawSections(counts);
     p.body.querySelectorAll('section.group[data-group]').forEach((g) => app.setAttr(g, 'data-dock-off', CT.dockShows(dock.filter, g.dataset.group) ? null : ''));
   }
-  // Shows (on) or hides the dock. Shown, the panel takes the focus; hidden with the focus in it, the pill (else Menu) takes it.
+  // Shows (on) or hides the dock. Shown, the panel takes the focus; hidden with the focus in it, the pill takes it.
   function showDock(on) {
     const el = byId('action-dock'), p = docked();
     if (!p) return;
     const inside = el.contains(document.activeElement);
     dock.open = on;
     drawDock();
-    if (on) { p.el.tabIndex = -1; p.el.focus({ preventScroll: true }); } else if (inside) byId(narrow(700) && byId('pill-needs').classList.contains('zero') ? 'btn-mobile-menu' : 'pill-needs').focus();  // a phone at 0 hides the pill (ct-shell.css): Menu beside it
+    if (on) { p.el.tabIndex = -1; p.el.focus({ preventScroll: true }); } else if (inside) byId('pill-needs').focus();
     app.say(on ? 'Needs you shown' : 'Needs you hidden');
   }
   // ---- the page's clicks and keys ----
@@ -750,6 +749,7 @@
     byId('top-nav').addEventListener('click', onNav);
     byId('stats').addEventListener('click', onTileBefore, true);
     byId('kpi-strip').addEventListener('click', onTileAfter);
+    TOP.start(app, { before: onTileBefore, after: onTileAfter, placed: tileLinks, narrow });
     document.querySelector('.ct-brand').addEventListener('click', onNav);
     byId('subribbon').addEventListener('click', (e) => { const b = e.target.closest('[data-sub]'); if (b) pickSub(b.dataset.sub); });
     byId('subribbon').addEventListener('keydown', onSubKey);

@@ -26,6 +26,20 @@
 .nav-badge.warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
 .nav-badge.info { background: var(--info-bg); color: var(--info); border-color: var(--info); }
 .top-right { margin-left: auto; display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
+/* The top row's figures (parts/ct-top.js puts them here from 560 to 700px): Cost today, its label over its value, and
+   the feed's state, its mark and the clock time of the last update (#updated-at, in place of the clock that runs).
+   They are never cut: the script moves them back to the KPI row when the row has no room. */
+.meta-at { display: none; }
+.top-figs .meta-at { display: inline; font: 500 var(--fs-xs) var(--mono); color: var(--muted); white-space: nowrap; }
+.top-figs #clock { display: none; }
+.top-figs { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.top-figs:empty { display: none; }
+.top-figs .stat { flex-direction: column; padding: 0 4px; line-height: 1.15; }
+.top-figs .stat-label { order: -1; font-size: var(--fs-xs); font-weight: 500; text-transform: none; letter-spacing: 0; }
+.top-figs .stat-fig { font-family: var(--mono); font-size: var(--fs-md); }
+.top-figs .stat-sub { font-family: var(--mono); font-size: var(--fs-xs); }
+.top-figs .kpi-strip-meta { margin-left: 0; gap: 6px; }
+.top-figs .meta-updated { display: none; }
 .inst-pill, .needs-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 10px; border-radius: 8px;
   font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; cursor: pointer; }
 .inst-pill { border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
@@ -407,7 +421,7 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
 /* Menu's Project group: on a phone only, where the project picker leaves the row (drawMenu() draws it there; this
    hides it when the window grows while Menu is open). */
 @media (min-width: 701px) { .menu-project { display: none; } }
-/* ---- a phone: two rows, the name and the pills, then the destinations; Needs you at 0 and Show leave the row ---- */
+/* ---- a phone: two rows, the name and the pills, then the destinations; Show leaves the row, Needs you stays at 0 ---- */
 @media (max-width: 700px) {
   /* 8 + 36 (the pills) + 8 + 40 (the destinations' box) + 8 + 1 (the border) */
   .ct { --ct-top-h: calc(101px + env(safe-area-inset-top)); }
@@ -419,7 +433,7 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
   #pill-pulse .pulse-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .top-nav { order: 3; flex: 1 0 100%; }
   .nav-btn { min-height: 32px; }
-  #pill-scope, .needs-pill.zero { display: none; }
+  #pill-scope { display: none; }
   #btn-mobile-menu { width: 36px; padding: 0; justify-content: center; }
   #btn-mobile-menu .lbl { display: none; }
   .main-col { padding: 12px 8px 32px; }

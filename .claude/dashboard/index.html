@@ -31,6 +31,8 @@
   <nav id="top-nav" class="top-nav" aria-label="Primary dashboard views"></nav>
 
   <div class="top-right">
+    <!-- From 560 to 700px: Cost today and the feed's state, moved here from the KPI row (parts/ct-top.js). -->
+    <span id="top-figs" class="top-figs"></span>
     <button type="button" id="pill-scope" class="inst-pill" aria-haspopup="dialog" aria-expanded="false" aria-controls="scope-pop" title="Filter projects and sort by project" hidden></button>
     <button type="button" id="pill-pulse" class="inst-pill" aria-haspopup="dialog" aria-expanded="false" aria-controls="pulse-pop" title="Machine-wide pause, slots, all-projects daily limit, weekly limit and feed"></button>
     <button type="button" id="pill-needs" class="needs-pill" aria-controls="action-dock" aria-expanded="true" title="Show or hide Needs you (n)"></button>
@@ -75,8 +77,10 @@
   <nav id="stats" class="stats" aria-label="At a glance"></nav>
   <div class="kpi-strip-meta">
     <span id="status" class="status" role="status"><span class="chip chip-quiet"><span>Loading</span></span></span>
-    <span>Updated <span id="updated">never</span></span>
+    <span class="meta-updated">Updated <span id="updated">never</span></span>
     <time id="clock">--:--</time>
+    <!-- The clock time of the last update: shown in place of the clock in the top row (ct-shell.css .top-figs). -->
+    <time id="updated-at" class="meta-at"></time>
   </div>
 </div>
 <nav id="subribbon" class="subribbon" aria-label="Section views" hidden></nav>
@@ -166,6 +170,7 @@
 <script src="parts/ct-shell-rules.js"></script>
 <script src="parts/ct-overlays.js"></script>
 <script src="parts/ct-account.js"></script>
+<script src="parts/ct-top.js"></script>
 <script src="parts/ct-shell.js"></script>
 <script src="boot.js"></script>
 </body>

@@ -5,7 +5,7 @@
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { clone, full, cases, STUB_RO } from './dashboard-view.helpers.mjs';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { v2, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // jsdom lays nothing out. Here the panels are one under the other from 200 px down the page, each 100 px high, in the
@@ -48,17 +48,6 @@ function phoneLaidOut() {
 }
 // The reader's finger moves the page to y: the browser's touch and scroll events, each named.
 const swipe = (w, y, events = ['touchmove', 'scroll']) => { w.y = y; events.forEach((t) => w.dispatchEvent(new w.Event(t))); };
-// The window's size now (jsdom's own innerWidth and innerHeight replaced), and its resize event. A max-width media
-// query follows the new width, as in a browser (boot() fixes it at the width the page opened at).
-const resizeTo = (w, width, height) => {
-  Object.defineProperty(w, 'innerWidth', { configurable: true, value: width });
-  Object.defineProperty(w, 'innerHeight', { configurable: true, value: height });
-  w.matchMedia = (q) => {
-    const max = /max-width: (\d+)px/.exec(q);
-    return { matches: max !== null && width <= Number(max[1]), addEventListener() {} };
-  };
-  w.dispatchEvent(new w.Event('resize'));
-};
 
 // Bug: each resize of the height alone (the address bar shown again on a scroll up) laid every panel out again and
 // fitted the head and the tab list, mid-scroll: the page jumped. A height-only resize now changes nothing; a new width

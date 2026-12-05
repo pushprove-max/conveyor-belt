@@ -2,7 +2,7 @@
 // Control Tower v2's page in jsdom, shared by the dashboard-view.ct2-*.test.mjs files: index.html's body, its scripts
 // left out (boot() runs app.js, head.js and the panel files as the page loads them), then the files index.html loads
 // after panels/index.js and before boot.js starts the page, in its order: ct-shell-rules.js, ct-overlays.js,
-// ct-account.js and ct-shell.js. jsdom here runs no canvas.
+// ct-account.js, ct-top.js and ct-shell.js. jsdom here runs no canvas.
 import assert from 'node:assert/strict';
 import { read, html, boot, full, panel, TAB, LIST, SAYS, EMPTY, family, clone, deliver, next, iso, T0 } from './dashboard-view.helpers.mjs';
 
@@ -11,6 +11,7 @@ export const V2 = html;
 export const RULES = read('parts/ct-shell-rules.js');
 const OVERLAYS = read('parts/ct-overlays.js');
 const ACCOUNT = read('parts/ct-account.js');
+const TOP = read('parts/ct-top.js');
 const SHELL = read('parts/ct-shell.js');
 // window.CT_SHELL, for the destinations' list, views and palette.
 // panels/index.js first, as the page loads it: the Benchmarks views are its list.
@@ -21,9 +22,21 @@ document.documentElement.className = 'ct'; document.body.innerHTML = ${JSON.stri
 ${RULES}
 ${OVERLAYS}
 ${ACCOUNT}
+${TOP}
 ${SHELL}`;
 // o: boot()'s options; o.before runs before the page's files, o.extra after them. The document is index.html's.
 export const v2 = (o = {}) => boot({ ...o, doc: V2, extra: `${o.before || ''}\n${PAGE}\n${o.extra || ''}` });
+// The window's size now (jsdom's own innerWidth and innerHeight replaced), and its resize event. A max-width media
+// query follows the new width, as in a browser (boot() fixes it at the width the page opened at).
+export const resizeTo = (w, width, height) => {
+  Object.defineProperty(w, 'innerWidth', { configurable: true, value: width });
+  Object.defineProperty(w, 'innerHeight', { configurable: true, value: height });
+  w.matchMedia = (q) => {
+    const max = /max-width: (\d+)px/.exec(q);
+    return { matches: max !== null && width <= Number(max[1]), addEventListener() {} };
+  };
+  w.dispatchEvent(new w.Event('resize'));
+};
 // v2's page at the app.js tab with each of its panels opened: a panel that starts collapsed is drawn only when it opens,
 // and a panel no view of the address shows is drawn all the same.
 export const v2Open = (tab) => v2({ tab, open: LIST.flatMap(family).filter((x) => TAB(x) === tab) });

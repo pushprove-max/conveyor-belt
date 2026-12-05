@@ -89,7 +89,8 @@ thing and act on it there. Rules holds each thing that you set once.
 
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
 to build**, **Landed today** and **Needs you**. When the head line is too narrow for all of them, tiles drop from the
-line. **Cost today** and **Needs you** always show. The machine head shows "N of M machine slots in use": the slots
+line. **Cost today** and **Needs you** always show (on a tablet or a phone, [Control Tower v2](#control-tower-v2) says
+where they are). The machine head shows "N of M machine slots in use": the slots
 that all projects use, of the machine's limit. A card that lands uses a slot, but **Cards building** does not count it
 against the card cap, so the two figures can differ.
 When the all-projects daily dollar limit is on ([All projects](#all-projects)), the machine head shows "$412.30
@@ -562,10 +563,16 @@ between the name and the buttons on the right, and fade out at the right edge. *
 name, and **Machine Pulse** gives only the machine's state: click it for the rest. **⌘K**, **Account**,
 **Preferences**, **Keys** and **User Guide** are in **Menu**.
 
+On a tablet or a phone, **Needs you** is always in the first row. At 0 it is green, with a check mark and "0". The
+line of tiles under the strip has no **Needs you** tile, so you see the count one time.
+
 On a phone (700 pixels wide or less), the strip has two rows. The first row holds the name, **Machine Pulse**,
 **Needs you** and **Menu** (the button with three lines). The second row holds the destinations, which scroll
-sideways. On a narrow phone, the word of **Machine Pulse** is cut so that the first row stays one row. **Needs you**
-is not in the row when its count is 0. It shows when its count is more than 0, and before the Board reads the count.
+sideways. On a narrow phone, the word of **Machine Pulse** is cut so that the first row stays one row. From 560 to 700
+pixels wide, **Cost today** (its label over its figure) and the feed's state (its mark, such as **Live**, and the
+time of the last update) are also in the first row, before **Machine Pulse**. Then they are not in the line of tiles. Click **Cost today**
+to go to the cost, as from its tile. When the first row has no room for them, the feed's state goes back to the line
+of tiles first, then **Cost today**. Under 560 pixels wide, both stay in the line of tiles.
 **Show** is not in the row: it is the first item of **Menu**, under **Project**, with the name of the project it
 shows. Click it to pick a project. With one project, there is no **Show**.
 
