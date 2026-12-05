@@ -44,15 +44,19 @@ t_surveytimes() {
 # at a fixed path (pytest --junitxml=report.xml) that each file's run writes over gave the last file's time alone, and
 # a JUnit report gave no CPU seconds (#2810). surveytimes() called as cardbuild() calls it, on c7's worktree, the load
 # factor held at 1: the runner's own time line (99 s) and its report (50 s) are not read, and a.test.sh has Conveyor's
-# clock and CPU seconds; f.test.sh, stopped by its `# timeout: 1` line, has none and is named; each file's run is told
+# clock and CPU seconds, the CPU seconds at least 0.1 from its busy loop of 300000 steps (about 0.3 s of CPU), so a
+# timewrap() that saved 0 for each file fails here (a review finding of #2810); its 0.5 s sleep after the loop keeps
+# its CPU seconds at least 0.3 under its clock seconds, so a timewrap() that saved the clock seconds as CPU fails too;
+# f.test.sh, stopped by its `# timeout: 1` line, has none and is named; each file's run is told
 # to keep to one slot; with no file timed, or no test file, it fails saying so; an issue of another title runs nothing.
 t_surveytimesodd() {
   export CONVEYOR_LOAD_FACTOR=1
   setup '[]'
   tune '.test.report = {"runner": "pytest", "format": "junit", "path": "report.xml"}'
   echo 'echo "ran ${CONVEYOR_TEST_ONESLOT:-}" >> "$STUB/ran"; printf "TESTRUN sec\t%s\t99\t99\n" "$CONVEYOR_TEST_FILE" >> "$CONVEYOR_TEST_LOG/runner"
-    printf "<testsuites><testsuite name=\"s\"><testcase name=\"c\" time=\"50\" classname=\"t\" file=\"%s\"/></testsuite></testsuites>\n" "$PWD/$CONVEYOR_TEST_FILE" > report.xml
-    [ "$CONVEYOR_TEST_FILE" != f.test.sh ] || sleep 5' > "$STUB/test-cmd" # sleep: f.test.sh runs past its own 1 s limit, which stops it
+    printf "<testsuites><testsuite name=\"s\"><testcase name=\"c\" time=\"50\" classname=\"t\" file=\"%s\"/></testsuite></testsuites>\n" "$PWD/$CONVEYOR_TEST_FILE" > report.xml' > "$STUB/test-cmd"
+  echo '[ "$CONVEYOR_TEST_FILE" != a.test.sh ] || { i=0; while ((i < 300000)); do ((i++)); done; sleep 0.5; }' >> "$STUB/test-cmd" # sleep: a.test.sh's clock seconds must pass its CPU seconds
+  echo '[ "$CONVEYOR_TEST_FILE" != f.test.sh ] || sleep 5' >> "$STUB/test-cmd" # sleep: f.test.sh runs past its own 1 s limit, which stops it
   fx_wt : f.test.sh '# timeout: 1'
   fx_in 'echo "other: [$(surveytimes "{\"title\": \"title 7\"}" "$FXWT")]"'
   [ "$RC" = 0 ] && grep -qxF 'other: []' "$T/$CASE/run.out" && [ ! -e "$STUB/ran" ] && [ ! -e "$FXWT/.conveyor/test-times.json" ] \
@@ -60,9 +64,9 @@ t_surveytimesodd() {
   fx_in 'surveytimes "{\"title\": \"Test-speed survey, December 2026\"}" "$FXWT"'
   [ "$RC" = 0 ] && grep -qF 'it measured for 1 of them to .conveyor/test-times.json' "$T/$CASE/run.out" \
     && grep -qF 'so they have no time and the report lists them with none: f.test.sh.' "$T/$CASE/run.out" \
-    && jq -e '.files | keys == ["a.test.sh"] and .["a.test.sh"].sec < 50 and (.["a.test.sh"].cpu | type) == "number"' "$FXWT/.conveyor/test-times.json" > /dev/null \
+    && jq -e '.files | keys == ["a.test.sh"] and .["a.test.sh"].sec < 50 and .["a.test.sh"].cpu >= 0.1 and .["a.test.sh"].cpu < 50 and .["a.test.sh"].sec - .["a.test.sh"].cpu >= 0.3' "$FXWT/.conveyor/test-times.json" > /dev/null \
     && [ ! -e "$FXWT.rerun" ] && [ ! -e "$FXWT.survey.testlog" ] \
-    || fail "surveytimes did not keep Conveyor's own clock and CPU seconds of a.test.sh (not the runner's 99 s or its report's 50 s), name f.test.sh, which its limit stopped, or take its run's files away (exit $RC): $(cat "$FXWT/.conveyor/test-times.json" 2>&1); $(cat "$T/$CASE/run.out")"
+    || fail "surveytimes did not keep Conveyor's own clock and CPU seconds of a.test.sh (CPU at least 0.1 s from its busy loop, not 0, at least 0.3 s under its clock seconds from its 0.5 s sleep, not the clock seconds, and not the runner's 99 s or its report's 50 s), name f.test.sh, which its limit stopped, or take its run's files away (exit $RC): $(cat "$FXWT/.conveyor/test-times.json" 2>&1); $(cat "$T/$CASE/run.out")"
   [ "$(cat "$STUB/ran")" = $'ran 1\nran 1' ] || fail "the survey's file runs were not told to keep to one test slot (CONVEYOR_TEST_ONESLOT): $(cat "$STUB/ran")"
   git -C "$FXWT" rm -q a.test.sh || fail "c7's a.test.sh could not be removed"
   fx_in 'surveytimes "{\"title\": \"Test-speed survey, December 2026\"}" "$FXWT"'
