@@ -85,8 +85,10 @@ test('v2 Board part: Pause and Stop in Pause and stop, Push landed and Run full 
   const w = v2();
   deliver(w, full());
   // Every Overview panel in the page, in a view or not (belt, On the Belt, shows beside board-loop): a control or the
-  // card columns drawn twice, in a panel other than its own, is found.
-  const all = order(w);
+  // card columns drawn twice, in a panel other than its own, is found. Bug: Needs you is an Overview panel moved out of
+  // #grid into the Action Dock (parts/ct-shell.js), so order() alone missed a Pause or card column drawn there.
+  assert.ok(w.document.getElementById('action-dock').contains(panel(w, 'needs')), 'Needs you is in the Action Dock');
+  const all = order(w).concat('needs');
   assert.ok(BOARD_PART.concat('belt').every((x) => all.includes(x)), `the Overview panels are in the page: ${all}`);
   framed(Object.fromEntries(all.map((x) => [x, panel(w, x)])));
   const where = (a) => all.filter((x) => act(panel(w, x), a));
