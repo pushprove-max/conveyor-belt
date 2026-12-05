@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's rule "Stop a card's tests at the first failure": the control record's rules.failfast, sent as
-// `control rules failfast=<on|off>`. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom: the rule "Stop a card's tests at the first failure" at
+// Rules › Rules, the control record's rules.failfast, sent as `control rules failfast=<on|off>`. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, deliver, next, settle, full, act, rulesP, ruled } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, rulesP, ruled } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
+// v2's page at Rules › Rules, the view of the rules' groups.
+const page = () => v2({ query: '?tab=rules&view=rules' });
 // The Rules part with the record's rules.failfast as given; undefined leaves the field out.
 function data(on) {
   const d = full(), r = d.panels.rules.data;
@@ -23,7 +27,7 @@ const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).m
 test('Rules: Stop a card\'s tests at the first failure is in Testing & checks, On by default, and a choice sends it', async () => {
   const dflt = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8')).rules.failfast;
   assert.equal(dflt, true, 'the rule starts on');
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(dflt));
   assert.ok(ruled(w).querySelector('[data-set="testing"] [data-rule="failfast"]'), 'the rule has a row in the Testing & checks group');
   assert.match(row(w).textContent, /Stop a card's tests at the first failure/);
@@ -39,7 +43,7 @@ test('Rules: Stop a card\'s tests at the first failure is in Testing & checks, O
 
 // Bug this guards: a record from an engine before the rule was sent a rule its engine refuses.
 test('Rules: Stop a card\'s tests at the first failure, unknown to the record, is not sent', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(undefined));
   assert.match(row(w).textContent, /needs a newer Conveyor/);
   assert.ok(Array.from(row(w).querySelectorAll('button')).every((b) => b.disabled), 'no choice is offered');

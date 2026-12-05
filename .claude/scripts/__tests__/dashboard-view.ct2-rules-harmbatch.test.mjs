@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's row "Auto-file harm batches" in the group Automation & Foreman: the control record's rules.harmbatch (whether the loop
-// files harm batch cards, healsharmbatch() in lib/healsharmbatch.sh), sent as `control rules harmbatch=on|off`.
-// Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom: the row "Auto-file harm batches" at Rules › Rules, in the
+// group Automation & Foreman: the control record's rules.harmbatch (whether the loop files harm batch cards,
+// healsharmbatch() in lib/healsharmbatch.sh), sent as `control rules harmbatch=on|off`. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, rulesP, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, rulesP, cases } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// v2's page at Rules › Rules, the view of the rules' groups.
+const page = () => v2({ query: '?tab=rules&view=rules' });
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 // The Rules part with the rule as given; 'none' leaves it out (an engine before the rule).
 function data(v) {
@@ -20,7 +24,7 @@ function data(v) {
 // on; or the row had no help text or was not in Automation & Foreman; or the default (false) showed On; or On sent nothing or
 // another rule; or an engine before the rule was sent a choice it refuses.
 test('Rules: Auto-file harm batches is a row of Automation & Foreman with its help text, Off for harmbatch false, and On sends harmbatch=on', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(false));
   const r = () => rulesP(w).querySelector('[data-rule="harmbatch"]');
   const press = () => ['on', 'off'].map((o) => act(rulesP(w), `harmbatch-${o}`).getAttribute('aria-pressed'));

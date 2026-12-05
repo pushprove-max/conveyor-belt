@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's row "Follow-up depth" in the group Which issues to build: the control record's rules.followupdepth
-// (the follow-up depth cap, fudepthcap() in conveyor/lib/paths.sh), sent as `control rules followupdepth=<n>`.
-// Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom: the row "Follow-up depth" at Rules › Rules, in the group
+// Which issues to build: the control record's rules.followupdepth (the follow-up depth cap, fudepthcap() in
+// conveyor/lib/paths.sh), sent as `control rules followupdepth=<n>`. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, act, rulesP, full, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, act, rulesP, full, cases } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// v2's page at Rules › Rules, the view of the rules' groups.
+const page = () => v2({ query: '?tab=rules&view=rules' });
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 // The Rules part with the rule as given; 'none' leaves it out (an engine before the rule).
 function data(v) {
@@ -21,7 +25,7 @@ function data(v) {
 // cap in force; a press sent nothing, another rule or another number, or sent the cap in force again; an engine
 // before the rule was drawn at another value than its default 3, with no note, or was sent a value it refuses.
 test('Rules: Follow-up depth shows 1 to 5 with the cap in force pressed, and a press sends followupdepth=<n>', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(4));
   const r = () => rulesP(w).querySelector('[data-rule="followupdepth"]');
   const btn = (n) => act(rulesP(w), `followupdepth-${n}`);
