@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page's Commit patterns box (#2665, parts/tests-patterns.js): the watermark and the landed patterns' rates,
-// the scan modes and the model of one run, each sent as POST control pattern-scan with its exact flags, Run scan
-// disabled with no Tests model and no model picked, a running scan's bar, text, Stop and Copy, and the drawer of the
-// newest scan that ended done, whose Dismiss and File are the only controls that send. Shared setup:
-// dashboard-view.helpers.mjs (TA.snap()).
+// Control Tower v2's Tests › Commit Patterns view (v2.html): the Commit patterns box (#2665, parts/tests-patterns.js)
+// and its controls. The watermark and the landed patterns' rates, the scan modes and the model of one run, each sent as
+// POST control pattern-scan with its exact flags, Run scan disabled with no Tests model and no model picked, a running
+// scan's bar, text, Stop and Copy, and the drawer of the newest scan that ended done, whose Dismiss and File are the
+// only controls that send. The view itself (the box alone, its tiers and triage parts): dashboard-view.ct2-patterns.
+// Shared setup: dashboard-view.helpers.mjs (TA.snap()) and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, act, cases, clone, pickProject, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, act, cases, clone, TA } from './dashboard-view.helpers.mjs';
+import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { snap, tp, rec, type, pick, said, reply, ID1 } = TA;
+// v2's page at Tests › Commit Patterns, the view that shows the box.
+const page = () => v2({ query: '?tab=tests&view=patterns' });
 const SCAN = 'ccccccccccc1', A = 'a'.repeat(40), B = 'b'.repeat(40);
 // The project's origin (the Tests part's repoUrl), not the repository of the fixture's issue links (sample-project).
 const ORIGIN = 'https://github.com/example/pattern-origin';
@@ -52,7 +56,7 @@ function withScan(o = {}, ps = PS) {
 // refuses, with no word of why; a model picked for one run was not sent as --model, so the scan ran on no model; a
 // store with no watermark read as scanned.
 test('Commit patterns: Run scan is disabled with no Tests model and no model picked; a model picked for the run is sent as --model', async () => {
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, withScan({ model: null }, EMPTY));
   assert.equal(box(w).querySelector('.tests-patterns-mark').textContent, 'Not scanned yet.');
   assert.equal(box(w).querySelector('.tests-patterns-eff').textContent, 'No landed pattern has a rate after it yet.');
@@ -77,7 +81,7 @@ test('Commit patterns: Run scan is disabled with no Tests model and no model pic
 // snapshot; the watermark's commits or the landed patterns' rates were not said; a Diff scan with no Source picked sent
 // --source both, so it read the self-heals the engine leaves out of a diff.
 test('Commit patterns: each mode sends its exact flags, an empty area or diff sends nothing, and the range typed stays across a snapshot', async () => {
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, withScan());
   assert.equal(box(w).querySelector('.tests-patterns-mark').textContent, '7 commits since last scan.');
   assert.equal(box(w).querySelector('.tests-patterns-eff').textContent, '1 of 2 landed patterns reduced recurrence.');
@@ -116,7 +120,7 @@ const TOLD = 'Started. Its text shows here as it comes.';
 // Bug it guards (#2680): Run scan showed nothing in its box from the click until the next data refresh brought the
 // running scan, about 2 minutes on: the answer went to the panel's note, far below, and the button stayed as it was.
 test('Commit patterns: Run scan shows the sending box at once, then Started with the answer, until the data shows the scan running', async () => {
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, withScan({}, EMPTY));
   const answer = hold(w);
   act(box(w), 'pattern-run').click();
@@ -144,7 +148,7 @@ test('Commit patterns: Run scan shows the sending box at once, then Started with
 // Bug it guards (#2680): a refused Run scan said why only in the panel's note, out of sight below the box; and with
 // the reason under the button, the note still said it again as "Not done:".
 test('Commit patterns: a refused Run scan brings the button back with Not started: <why> in the box', async () => {
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, withScan({}, EMPTY));
   const answer = hold(w);
   act(box(w), 'pattern-run').click();
@@ -158,18 +162,18 @@ test('Commit patterns: a refused Run scan brings the button back with Not starte
 });
 
 // Bug it guards (#2680): Run scan's state of one project showed in another: its Started box hid that project's own
-// Run scan.
+// Run scan. On v2 the project is picked with Show (the strip's Scope).
 test('Commit patterns: a Run scan of one project does not show in another', async () => {
-  const w = boot({ tab: 'tests' }), d = withScan({}, EMPTY), t = d.panels.tests.data;
+  const w = page(), d = withScan({}, EMPTY), t = d.panels.tests.data;
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
   Object.assign(t, { repos: ['sample', 'widgetshop'], others: { widgetshop: { repo: 'widgetshop', tests: clone(t.tests), machine: t.machine, control: t.control } } });
   deliver(w, d);
-  pickProject(w, 'sample');
+  showAt(w, 'sample');
   w.reply = reply('queued');
   act(box(w), 'pattern-run').click();
   await settle();
   assert.equal(liveOf(w).querySelector('pre.tests-out').textContent, TOLD, 'sample shows its started scan');
-  pickProject(w, 'widgetshop');
+  showAt(w, 'widgetshop');
   assert.equal(liveOf(w), null, 'widgetshop shows no box of sample\'s scan');
   assert.ok(act(box(w), 'pattern-run'), 'widgetshop has its own Run scan');
 });
@@ -180,7 +184,7 @@ test('Commit patterns: a Run scan of one project does not show in another', asyn
 // The 5 minutes count from the answer, not the click (an answer 10 s late gave the box only 4 min 50 s), and the
 // store's start, kept in whole seconds, counts a scan begun later in the click's own second as begun after it.
 test('Commit patterns: a started scan not shown running 5 minutes on gives Run scan back with a line; one that ended at once clears it', async () => {
-  const w = boot({ tab: 'tests' }), LATE = 5 * 60 * 1000;
+  const w = page(), LATE = 5 * 60 * 1000;
   deliver(w, withScan({}, EMPTY));
   let answer = hold(w);
   w.timeouts.splice(0);
@@ -217,7 +221,7 @@ test('Commit patterns: a started scan not shown running 5 minutes on gives Run s
 // the next snapshots brought more; Copy copied nothing, or the text of an earlier snapshot; its Stop sent testaction
 // stop, or stopped another action.
 test('Commit patterns: a running scan shows its bar, text as it comes, Stop and Copy, and Stop sends pattern-scan stop', async () => {
-  const w = boot({ tab: 'tests' }), copied = [], MORE = 'Reading 40 commits.\nFound 3 patterns.\n';
+  const w = page(), copied = [], MORE = 'Reading 40 commits.\nFound 3 patterns.\n';
   Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
   deliver(w, withScan({ acts: [rec({ action: 'pattern-scan', file: null, text: 'Reading 40 commits.\n' })] }, { ...PS, latest: null }));
   const live = () => box(w).querySelector('.tests-patterns-live');
@@ -240,7 +244,7 @@ test('Commit patterns: a running scan shows its bar, text as it comes, Stop and 
 // Bug it guards: a card's Copy copied its original text after the preview showed an edit, as the redraw of a checkbox
 // toggle keeps the Copy button (put()) and its click listener held the text of its first draw.
 test('Commit patterns: after an edit and a redraw, a card\'s Copy copies the edited text the preview shows', async () => {
-  const w = boot({ tab: 'tests' }), copied = [], EDIT = 'Use a FIFO barrier.\n\n## Done when\n- no sleep poll';
+  const w = page(), copied = [], EDIT = 'Use a FIFO barrier.\n\n## Done when\n- no sleep poll';
   Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
   deliver(w, withScan());
   const card = () => box(w).querySelector('.tests-patterns-card[data-item="card:2"]');
@@ -260,7 +264,7 @@ test('Commit patterns: after an edit and a redraw, a card\'s Copy copies the edi
 // three-byte characters each (over 32,768 bytes) go in one request, the fifth with no Done-when item: one refusal, and
 // no second request.
 test('Commit patterns: File sends every selected card and edit in one request, however large', async () => {
-  const w = boot({ tab: 'tests' }), FIVE = [1, 2, 3, 4, 5];
+  const w = page(), FIVE = [1, 2, 3, 4, 5];
   const body = (n) => `${'€'.repeat(2180)}\n${n === 5 ? 'No list here' : `## Done when\n- card ${n} ok`}`;
   const cards = FIVE.map((n) => ({ ...LATEST.cards[1], n, title: `Card ${n}` }));
   deliver(w, withScan({}, { ...PS, latest: { ...LATEST, cards } }));
@@ -283,7 +287,7 @@ test('Commit patterns: File sends every selected card and edit in one request, h
 // machine refused the whole request; a landed pattern did not say whether its rate went down, or said Waiting for
 // commits for one with no signature, which is never measured.
 test('Commit patterns: the drawer groups by tier, draws code spans, and sends only on Dismiss and File; landed patterns say Helped, Still recurring, Waiting or Not measured', async () => {
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, withScan());
   const drawer = () => box(w).querySelector('.tests-patterns-drawer');
   const pat = (id) => drawer().querySelector(`.tests-patterns-pattern[data-item="pattern:${id}"]`);

@@ -2,9 +2,10 @@
 // Cost on Control Tower v2's page (v2.html), at Telemetry's Cost & Judge Replay: its first-review GO line, and a
 // refresh that leaves in place what did not change (issue 2012), in Cost and in Live Floor's On the Belt; the ~ of
 // an estimated cost wherever v2 shows one (#1585); and Landed's and Cost's rows kept by card through a new part or
-// history (issue 547). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
+// history (issue 547); the rule Pick settings' table of picked cards, its trials and the judge replay (#763).
+// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, deliver, next, tick, later, settle, full, fig, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, deliver, next, tick, later, settle, full, fig, cases, panel, act } from './dashboard-view.helpers.mjs';
 import { v2, shown, flat } from './dashboard-view.ct2-helpers.mjs';
 // v2's page at Telemetry's Cost & Judge Replay, the view that shows Cost.
 const COST = '?tab=overview&view=cost';
@@ -324,4 +325,79 @@ test('a new Landed and Cost part or history with one more card keeps the other r
   await settle(); await settle();
   frames();
   kept('a newer history', 12);
+});
+
+// --- The rule Pick settings in Cost (#763) ---
+
+// Bugs this guards: the panel showed a group's whole spend as its spend per landed card (no division by the cards
+// that landed), or a part sum for a group with an unpriced step. The snapshot's sum of a group's spend, blocked
+// attempts in it, is the engine's (t_picktable, conveyor/tests/modelpick.test.sh); this case is given that sum. Group
+// small docs: $10 over 3 cards, 2 landed (one on its first try, 4 review rounds), so $5.00 per landed card; group
+// small code has a step with no price: unknown.
+test("Cost: the Pick settings table divides each group's spend by its landed cards, and shows unknown for an unpriced step", () => {
+  const w = v2({ query: COST });
+  const d = full();
+  d.panels.cost.data.cards.picks = [
+    { repo: 'sample', group: 'small docs', model: 'claude-sonnet-5-5', effort: 'medium', cards: 3, landed: 2, usd: 10, firstTry: 1, reviews: 4, open: 1 },
+    { repo: 'sample', group: 'small code', model: 'claude-sonnet-5-5', effort: 'medium', cards: 2, landed: 1, usd: null, firstTry: 1, reviews: 1, open: 1 },
+  ];
+  deliver(w, d);
+  const row = (g) => Array.from(panel(w, 'cost').querySelector(`table.picks tr[data-group="${g}"]`).cells, (c) => c.textContent);
+  assert.deepEqual(row('small docs').slice(1), ['small docs', 'claude-sonnet-5-5 medium', '3', '$5.00', '50%', '2.00', '1']);
+  assert.deepEqual(row('small code').slice(3, 8), ['2', 'unknown: a step has no price', '100%', '1.00', '1']);
+});
+
+// Bugs this guards (#828): a group whose trial challenger was dropped after two blocked trial cards, or a trial card
+// whose change touches pipeline files its issue does not name, was not shown to the owner.
+test('Cost: Pick settings trials shows each dropped challenger and each flagged trial card', () => {
+  const w = v2({ query: COST });
+  const d = full();
+  d.panels.cost.data.cards.trials = {
+    dropped: [{ repo: 'sample', group: 'small docs', model: 'claude-sonnet-5-5', effort: 'medium', cards: ['c1-5', 'c1-10'] }],
+    flagged: [{ repo: 'sample', card: 'c1-15', issue: 15, group: 'small code', files: ['ci/deploy.sh'] }],
+  };
+  deliver(w, d);
+  const p = panel(w, 'cost');
+  assert.match(p.querySelector('ul.trials li[data-dropped="small docs"]').textContent, /no more trials in small docs.*c1-5, c1-10.*default builder/);
+  // Bug: the line said the review and judge use the defaults, but a reviewer or judge set for the issue (control card)
+  // keeps the trial and is the one used (percard, lib/control.sh).
+  assert.match(p.querySelector('ul.trials li[data-flagged="c1-15"]').textContent,
+    /#15: .*pipeline files .*ci\/deploy\.sh\. Its review and judge use the project's settings, unless you set them for the issue\.$/);
+});
+
+// The judge replay study (#765) beside the pick table: the last replay, Estimate (no model called) and Run.
+// Bugs this guards: the panel did not show how often the replay judge agreed, the findings where it differs or its
+// cost against the recorded judge's; Run was sent before the owner saw the estimate, or on one click; an estimate or
+// a run went out with another model or effort than the ones picked; one left-out review read "1 reviews were" (#856).
+test('Cost: the judge replay shows the last result, and runs only after its estimate and a second click', async () => {
+  const w = v2({ query: COST });
+  const d = full();
+  d.panels.cost.data.cards.replays = [{ repo: 'sample', judge: { choices: ['claude-haiku-5-5'], allowed: { claude: ['claude-haiku-5-5'] }, clis: { claude: { efforts: ['low', 'medium'] } } },
+    last: { time: '2026-11-08T12:00:00Z', model: 'claude-haiku-5-5', effort: 'low', reviews: 3, skipped: 1, findings: 3, agree: 2, unanswered: 1, usd: 0.3, recordedUsd: 6,
+      differ: [{ card: 'c1-7', issue: 7, n: 2, finding: '[P2] a.txt:1 F-two', recorded: 'decline', replay: 'accept', reason: 'the change causes it' }] } }];
+  deliver(w, d);
+  const box = () => panel(w, 'cost').querySelector('.replay[data-repo="sample"]');
+  assert.match(box().querySelector('.replay-last').textContent, /agreed with the recorded judge on 2 of 3 findings of 3 reviews\. 1 got no answer\. 1 review was left out: it had no diff, or not the diff that its judge read\. Cost: \$0\.30; the recorded judge cost \$6\.00/);
+  assert.match(box().querySelector('.replay-differ').textContent, /#7 \[P2\] a\.txt:1 F-two.*recorded judge: decline\. The replay: accept, the change causes it/);
+  assert.equal(act(box(), 'replay-run'), null, 'no Run before an estimate');
+  const e = act(box(), 'replay-effort');
+  e.value = 'low'; e.dispatchEvent(new w.Event('change'));
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('{"estimate":true,"model":"claude-haiku-5-5","effort":"low","reviews":3,"skipped":1,"findings":4,"usd":0.3,"recordedUsd":6}') };
+  act(box(), 'replay-estimate').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'replay', args: ['claude-haiku-5-5', 'low', '--estimate'], repo: 'sample' }]);
+  assert.match(box().querySelector('.replay-estimate').textContent, /About \$0\.30 to replay 4 findings of 3 reviews.* 1 review is left out: it has no diff, or not the diff that its judge read\./);
+  // A second estimate with two left out keeps the plural.
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('{"estimate":true,"model":"claude-haiku-5-5","effort":"low","reviews":3,"skipped":2,"findings":4,"usd":0.3,"recordedUsd":6}') };
+  act(box(), 'replay-estimate').click();
+  await settle(); await settle();
+  w.posts.splice(0);
+  assert.match(box().querySelector('.replay-estimate').textContent, /About \$0\.30 to replay 4 findings of 3 reviews.* 2 reviews are left out: they have no diff, or not the diff that their judge read\./);
+  act(box(), 'replay-run').click();
+  await settle();
+  assert.deepEqual(w.posts, [], 'one click sends no run');
+  act(box(), 'replay-run').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'replay', args: ['claude-haiku-5-5', 'low'], repo: 'sample' }]);
+  assert.match(box().querySelector('.answer-note').textContent, /The replay started/);
 });

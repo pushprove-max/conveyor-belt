@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-// The self-heal triage of a pattern scan (#2668): the Commit patterns box's Source (parts/tests-patterns.js), the four
-// triage parts of the drawer of a scan that read the self-heals (Promote to harm, Drop stale / duplicate, Root-cause
-// clusters, Escalation radar) and the Self-heals tab's Audit self-heal patterns (parts/heals-audit.js). Shared setup:
-// dashboard-view.helpers.mjs (TA.snap(), full()).
+// The self-heal triage of a pattern scan (#2668) on Control Tower v2's page (v2.html): the Commit patterns box's Source
+// (parts/tests-patterns.js) and the four triage parts of the drawer of a scan that read the self-heals (Promote to
+// harm, Drop stale / duplicate, Root-cause clusters, Escalation radar), at Tests › Commit Patterns, and the Self-heals
+// destination's Audit self-heal patterns (parts/heals-audit.js). Shared setup: dashboard-view.helpers.mjs (TA.snap(),
+// full()) and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, act, cases, full, panel, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, act, cases, full, panel, TA } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { snap, tp, pick, said, type } = TA;
+// v2's page at Tests › Commit Patterns, the view that shows the box; and at Self-heals.
+const page = () => v2({ query: '?tab=tests&view=patterns' });
+const healsPage = () => v2({ query: '?tab=selfheals' });
 const SCAN = 'ccccccccccc2', A = 'a'.repeat(40);
 const H = (x) => `h0000000000${x}`;
 const box = (w) => tp(w).querySelector('.tests-patterns');
@@ -47,7 +52,7 @@ const rows = (w, k) => Array.from(part(w, k).querySelectorAll('.tests-patterns-h
 // the commits alone read the self-heals the owner left out; Commits + Self-heals picked for a Diff scan was not sent,
 // so the engine read the commits alone; the Source label was drawn as plain text, not through text.fill.
 test('Commit patterns: Source lists its three choices and sends the one picked as --source', async () => {
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, withScan());
   assert.ok(box(w).querySelector('.tests-patterns-source > .board-label .notes-line'), 'the Source label is drawn by text.fill');
   const src = act(box(w), 'pattern-source');
@@ -74,7 +79,7 @@ test('Commit patterns: Source lists its three choices and sends the one picked a
 // Move N up to harm sent on the first click, or sent another command than heals harm; an entry moved up could be sent
 // again.
 test('Self-heal triage: Promote to harm lists each entry once and sends heals harm on the second click', async () => {
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, withScan());
   const heads = Array.from(box(w).querySelectorAll('[data-item^="triage:"] > .board-label'), (x) => x.textContent);
   assert.deepEqual(heads, ['Promote to harm', 'Drop stale / duplicate', 'Root-cause clusters', 'Escalation radar']);
@@ -102,7 +107,7 @@ test('Self-heal triage: Promote to harm lists each entry once and sends heals ha
 // HEALS_HARM_MAX, 10, a request), so no entry moved up.
 test('Self-heal triage: Move N up to harm sends more entries than one request takes in parts, one after another', async () => {
   const ids = Array.from({ length: 11 }, (_, i) => `h00000000${String(i).padStart(4, '0')}`);
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, withScan({ ...LATEST, promoteHarm: ids.map((id) => ({ id, severity: 'P1', reason: 'r' })) }));
   const move = () => act(part(w, 'harm'), 'pattern-harm-move');
   assert.equal(move().textContent, 'Move 11 up to harm', 'the 11 lines are checked; the dossier\'s a1 and a2 are not');
@@ -123,7 +128,7 @@ test('Self-heal triage: Move N up to harm sends more entries than one request ta
 // keptId, so it did not name the entry that stays; the ask, or the label put back after it, was plain text, not
 // drawn by text.fill.
 test('Self-heal triage: Drop stale / duplicate asks again after a change or 5 s and sends heals drop of the entries checked', async () => {
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, withScan());
   assert.deepEqual(rows(w, 'drop'), [[`drop:${H('b1')}`, true], [`drop:${H('b2')}`, false]]);
   assert.match(part(w, 'drop').querySelector(`[data-item="drop:${H('b1')}"]`).textContent, new RegExp(`Same line as a newer entry .*The newer entry ${H('b9')} stays\\.`));
@@ -161,7 +166,7 @@ test('Self-heal triage: Drop stale / duplicate asks again after a change or 5 s 
 // Bug it guards: a draw while Drop N stale/duplicate was armed (an entry of Promote to harm checked) showed its label
 // again, but the kept button stayed armed, so the next click dropped the entry with no ask shown.
 test('Self-heal triage: a draw while Drop N stale/duplicate is armed still shows its ask, which the next click confirms', async () => {
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, withScan());
   const drop = () => act(part(w, 'drop'), 'pattern-drop-now');
   drop().click();
@@ -180,7 +185,7 @@ test('Self-heal triage: a draw while Drop N stale/duplicate is armed still shows
 // none had no Batch-fix, filed its batch cards on the first click, or sent multi as an area label (heals batch takes -
 // for entries of no one area); the cause showed its backticks; the escalation radar was not shown.
 test('Self-heal triage: clusters file their prevention card or a batch card, and the radar shows the moves up to harm by place', async () => {
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, withScan());
   const leak = part(w, 'clusters').querySelector('[data-item="cluster:test-leak"]');
   assert.equal(act(leak, 'pattern-cluster-batch'), null, 'a cluster with a prevention card offers that card');
@@ -203,7 +208,7 @@ test('Self-heal triage: clusters file their prevention card or a batch card, and
 
 // Bug it guards: a scan of the commits alone (no selfHeals, no triage line) showed four empty triage parts.
 test('Self-heal triage: a scan of the commits alone shows no triage part', () => {
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, withScan({ ...LATEST, source: 'commits', selfHeals: null, promoteHarm: [], dropStale: [], clusterBatches: [] }));
   assert.ok(box(w).querySelector('.tests-patterns-drawer'), 'the drawer shows');
   assert.equal(box(w).querySelectorAll('[data-item^="triage:"]').length, 0);
@@ -218,7 +223,7 @@ const audit = (w) => act(panel(w, 'selfheals'), 'heals-audit');
 // click, of the commits too, or of no project; it left the owner on the Self-heals tab, where the scan does not show;
 // its label was drawn as plain text, not through text.fill.
 test('Self-heals: Audit self-heal patterns starts a selfheals scan of the project shown on the second click, then opens the Tests tab', async () => {
-  const w = boot({ tab: 'selfheals' }), d = full();
+  const w = healsPage(), d = full();
   d.panels.declined.data.heals = [heals('sample')];
   deliver(w, d);
   assert.equal(audit(w).textContent, 'Audit self-heal patterns');
@@ -238,7 +243,7 @@ test('Self-heals: Audit self-heal patterns starts a selfheals scan of the projec
 // Bugs it guards: with two projects shown, the button scanned one of them the owner did not pick; a refusal of the
 // build machine (no Tests model) was not said.
 test('Self-heals: Audit self-heal patterns is disabled with two projects shown, and a refusal shows in the note', async () => {
-  const w = boot({ tab: 'selfheals' }), d = full();
+  const w = healsPage(), d = full();
   d.panels.declined.data.heals = [heals('sample'), heals('other')];
   deliver(w, d);
   assert.equal(audit(w).disabled, true);
