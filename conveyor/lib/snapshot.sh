@@ -22,7 +22,14 @@
 #   and farDeps (each open issue's dependency in another repository that could not be read, so the issue waits:
 #   issue, title, ref: "owner/repo#N", line: the Depends on: line naming it, reason: what gh said; null when gh cannot list the issues),
 #   and asks (each open card whose build session asked the owner a decision and waits on the answer: card, issue,
-#   name, title, question, options: 2 to 4 texts, in order from 1, since: when it asked),
+#   name, title, question, options: 2 to 4 texts, in order from 1, since: when it asked). Each card of asks, waiting
+#   and blocked (the push item too) has paths: where it shows why, at most 8 {label, path, line}, test (its last Test
+#   step's failed files, line the first failing one there its test log names, else null; none for a failed run of
+#   the project's checks), log (the log of the step it stopped at, where it is: kept/<card>/<card>.<log> of the state
+#   folder, as block() moves it, as a path from the checkout when the state folder is in it, else <card>.<log> from
+#   the cards folder), changed (a card waiting for a yes to a visible change: its patch's files) and finding (the
+#   findings its last review's kept lines cite at a file and line, NOTFINDING of lib/prompts.sh leaving out the rest),
+#   at most 3 each and one log, every other path in the checkout (paths(), pylib/snapshot/snapneeds.py),
 #   and shutDeps (each waiting issue's dependency whose newest card the owner or the engine shut, so no card builds it
 #   and the wait cannot end, one forced past its wait left out, and a parent left out while one of its open parts is
 #   in the queue's order or on the belt, as the loop closes it once they land: issue, title, dependency, card: the shut card, since: its end,
@@ -487,7 +494,7 @@ snapfacts() {
     "limitcmd=$LIMIT_CMD" "bwhy=$bw" "claudesettings=$CLAUDE_SETTINGS" "codexhome=${CODEX_HOME:-}"
     "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
     "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"
-    "snaphook=${CONVEYOR_SNAP_HOOK:-}" "path=$PATH" "quiet=${SNAPQUIET:-}")
+    "snaphook=${CONVEYOR_SNAP_HOOK:-}" "path=$PATH" "quiet=${SNAPQUIET:-}" "notfinding=$NOTFINDING")
 }
 # history -- the lists the snapshot cuts, whole, and the card origins (HISTORY); a state with none yet has a snapshot
 # built first to write it (`conveyor.sh snapshot --fresh`, pylib.snapshot's build).

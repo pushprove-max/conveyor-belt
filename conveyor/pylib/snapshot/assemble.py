@@ -398,7 +398,8 @@ def inputs(f, err):
             "ppm": f.text("push.prMerge"), "pef": f.text("pick", "{}"), "efforts": f.efforts, "psp": parts.splitset(f),
             "pst": parts.presetlist(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
             "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, records.loads(k.cards)), "allp": parts.yespaths(f, k.yes),
-            "shots": parts.yesshots(f, k.yes), "onm": onm})
+            "shots": parts.yesshots(f, k.yes), "onm": onm, "logdirs": [f.cards, f.st, f.main],
+             "notfinding": f.o.get("notfinding")})
     with procs.stage("tests"):
         tp = tests.parts(f, ks, c, since, defs, refs)
     return i, k, pr, ajudged, tp, {**suite.parts(f, k, c, pool), **bench.parts(f, host)}

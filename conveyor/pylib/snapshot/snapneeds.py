@@ -4,6 +4,7 @@ the rule Pick settings that had trial cards ($pg). The comments there say what e
 import re
 
 from .cards import needs
+from .heals import LINE
 from .jqv import (
     JqError,
     alt,
@@ -23,6 +24,7 @@ from .jqv import (
     tostring,
     truth,
 )
+from .livefiles import steplog
 from .metrics import landed
 from .snapdefs import dollars, seatsof, usd
 from .snapopen import onbelt, queued, shutcard
@@ -98,6 +100,56 @@ def isyes(s, c):
     return r.startswith((s.i["yes"], s.i["lintyes"]))
 
 
+def rel(p):
+    """p when it is a path inside the checkout (no leading /, no empty, . or .. part), else None."""
+    return p if isinstance(p, str) and p != "" and not p.startswith("/") and not {"", ".", ".."} & set(p.split("/")) else None
+
+
+def firstfail(f):
+    """The first line of the failed file f that its test log names in f itself: a case's place (` (at <file>:<line>`,
+    atsource(), lib/failat.sh), else the file's own (at: `<file>:<line>`); None when it names none there."""
+    k = re.escape(f["file"])
+    ls = [y.get("line") for y in f.get("cases") or [] if isinstance(y, dict)]
+    ms = [re.search(rf" \(at {k}:([0-9]+)(?=[:)])", x) for x in ls if isinstance(x, str)]
+    if isinstance(f.get("at"), str):
+        ms.append(re.match(rf"{k}:([0-9]+)(?=:|$)", f["at"]))
+    return next((int(m.group(1)) for m in ms if m and int(m.group(1)) > 0), None)
+
+
+def paths(s, c, changed=None):
+    """paths: where a card that needs the owner shows why, at most 8 {label, path, line}, in this order: test (each
+    failed test file of its last Test step, line its first failing line in that file when its test log names one, at
+    most 3; none for a failed run of the project's checks, failures.of 0: no test file ran and its one file is the check
+    command, lib/cardland.sh cardtest()), log (the log of the step it stopped at, where it is now, from the checkout or
+    the cards folder, steplog(), livefiles.py; none when neither holds it), changed (changed: the files of the patch of
+    a card that waits for a yes to a visible change, at most 3) and finding (each finding of its last review's kept
+    lines, its tail, that cites a file and line, at most 3: a line is one unless the engine's NOTFINDING, lib/prompts.sh,
+    the snapshot's fact notfinding, takes it). Every other path is in the checkout; a path outside it is left out.
+    Read from the card's record lines, with one look in the two folders for its log."""
+    log = [y for y in each(g(c, "x", "log"), True) if isinstance(y, dict)]
+    t = next((y for y in reversed(log) if y.get("step") == "test"), None)
+    fl = g(t, "failures") if isinstance(g(t, "failures"), dict) else {}
+    fs = [f for f in fl.get("files") or [] if isinstance(f, dict) and rel(f.get("file"))] if fl.get("of") != 0 else []
+    out = [{"label": "test", "path": f["file"], "line": firstfail(f)} for f in fs[:3]]
+    at = next((y.get("of") if y.get("step") == "start" else y.get("step") for y in reversed(log) if y.get("step") != "blocked"), None)
+    d = [*(s.i.get("logdirs") or []), None, None, None]
+    n = steplog(d[0], d[1], d[2], c.get("card"), at)
+    if n is not None:
+        out.append({"label": "log", "path": n, "line": None})
+    out += [{"label": "changed", "path": p, "line": None} for p in [p for p in changed or [] if rel(p)][:3]]
+    rv = next((y for y in reversed(log) if y.get("step") == "review"), None)
+    rs, nf = g(rv, "tail"), s.i.get("notfinding")
+    fd = []
+    for ln in rs.split("\n") if isinstance(rs, str) and isinstance(nf, str) else []:
+        m = None if test(ln, nf) else LINE.search(ln)
+        if m is None or len(fd) == 3:
+            continue
+        p, k = rel(m.group(1).removeprefix("./")), int(m.group(2))
+        if p is not None and k > 0:
+            fd.append({"label": "finding", "path": p, "line": k})
+    return (out + fd)[:8]
+
+
 def common(s, c):
     x = alt(c.get("x"), {})
     return {"parent": s.parent(c), "reviews": reviews(c), "track": s.track(c, s.perr), "metrics": c.get("metrics"), "doneWhen": x.get("doneWhen"),
@@ -126,6 +178,7 @@ def waiting(s, c):
          "seats": seatsof(c), "stalls": x.get("stalls")}
     r = {k: r[k] for k in ("card", "issue", "title", "sentence", "since", "parent", "reviews", "track", "metrics", "doneWhen", "split", "seats", "stalls")}
     r["files"] = {"count": alt(g(x.get("diff"), "files"), None if p is None else len(p)), "paths": p}
+    r["paths"] = paths(s, c, p if alt(c.get("reason"), "").startswith(i["yes"]) else None)
     r.update(alt(i["shots"].get(c.get("card")) if isinstance(c.get("card"), str) else None, {"patch": None, "shots": None}))
     m = capture(alt(c.get("reason"), ""), r"\(it goes beyond the yes of #(?<from>[0-9]+): (?<what>.*)\)")
     if m is not None:
@@ -136,7 +189,7 @@ def waiting(s, c):
 def blocked(s, c):
     x = alt(c.get("x"), {})
     r = {"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "reason": c.get("reason"), "tail": c.get("tail"), "since": x.get("endAt"),
-         **common(s, c), "seats": seatsof(c), "stalls": x.get("stalls"), "waitsOn": x.get("waitsOn")}
+         **common(s, c), "seats": seatsof(c), "stalls": x.get("stalls"), "waitsOn": x.get("waitsOn"), "paths": paths(s, c)}
     if c.get("card") in s.i["onm"]:
         r["onMain"] = True
     return {**r, **s.umbrella(c), **s.byof(c), **s.times(c), **s.partof(c, c.get("name"))}
@@ -184,7 +237,7 @@ def pushitem(s):
         out.append({"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "reason": pushwhy(h, chk, fx, s.ctl) + f". Not pushed: {names}",
                     "tail": ". ".join(tl) if tl else None, "since": h.get("pushFailingSince"), "push": True,
                     "check": g(pe, "check") if chk else None, "fix": fx if chk else None,
-                    "unpushed": [{"card": y.get("card"), "issue": y.get("issue")} for y in u], **common(s, c), **s.times(c)})
+                    "unpushed": [{"card": y.get("card"), "issue": y.get("issue")} for y in u], **common(s, c), "paths": paths(s, c), **s.times(c)})
     return out
 
 
@@ -287,7 +340,8 @@ def needsyou(s, pg):
     """needsYou: the asks, the cards waiting for a yes, the blocked ones (the failing push among them) and the rest."""
     i, h = s.i, s.h
     return {"asks": [{"card": c.get("card"), "issue": c.get("issue"), "name": alt(c.get("name"), None), "title": c.get("title"),
-                      "question": c["x"]["decision"].get("question"), "options": c["x"]["decision"].get("options"), "since": c.get("stepAt")}
+                      "question": c["x"]["decision"].get("question"), "options": c["x"]["decision"].get("options"), "since": c.get("stepAt"),
+                      "paths": paths(s, c)}
                      for c in s.c if c.get("result") == "" and c.get("step") == "decision" and isinstance(g(c, "x", "decision"), dict)],
             "waiting": [waiting(s, c) for c in s.c if c.get("step") == "blocked" and isyes(s, c)],
             "blocked": [blocked(s, c) for c in s.c if c.get("step") == "blocked" and not isyes(s, c)] + pushitem(s),
