@@ -633,9 +633,6 @@ LINTFIX=$'# Lint findings: fix them and nothing else\nThe pack\'s lint commands 
 # nothing landing; a change that another session changed since gets one new fix session.
 # A pass of either gate (issue 2568) stands at the landing gate while lintstands() holds (the change unchanged since, on a
 # main that changed none of the card's files): no command runs and no lint line is written, the last lint line the result.
-# At the review gate, the Stop hook's pass with no finding at all on the same staged tree, commit and lint field stands
-# as a pass of the gate's (lintstopstands(), lib/lintreport.sh): no command runs, and its lint line, a pass with no
-# commands, says why. As the session can write that mark, the pass is not kept for the landing gate (lintpassed).
 # Each run of either gate leaves its reported findings in <worktree>.briefs/lint.found (lintfound), or none, so that
 # `conveyor.sh lint` in a later session, and the Stop hook that runs it (lintstop.sh), fail each one still there.
 lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <branch> [land]
@@ -645,9 +642,6 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   [ -n "$l" ] || return 0
   [ -z "${lfix:-}" ] || p=$(cardpatch "$wt") || p=''
   [ -n "$land" ] || [ -z "$p" ] || [ "$p" != "$lfix" ] || return 0
-  # The session can write the mark, so it writes no <worktree>.linted: the landing gate runs its own lint.
-  [ -n "$land" ] || ! lintstopstands "$wt" "$l" || { LINT_WHY="the session's Stop hook lint passed with no finding on this staged tree, so no lint command ran again here"
-    echo "conveyor: card $c: $LINT_WHY"; lintline "$c" "$n" /dev/null 0 review; lintfound "$wt"; return 0; }
   [ -z "$land" ] || ! lintstands "$wt" "$l" || { echo "conveyor: card $c: main changed none of its files that lint reads, nor the lint settings, since its lint passed, so that pass stands and lint does not run again"; return 0; }
   base=$(git -C "$wt" rev-parse -q --verify HEAD) && o=$(mktemp) || { block "$c" "$n" "$wt" "lint: the engine could not start the lint check, so nothing landed"; return 1; }
   lintrun "$wt" "$base" "$c" "$o"; rc=$?; lintline "$c" "$n" "$o" $rc "${land:-review}"

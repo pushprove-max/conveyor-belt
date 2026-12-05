@@ -34,10 +34,9 @@ lintfoundread() { # <worktree>
 # which are not judged here. A finding that the card's lint gate reported (<worktree>.briefs/lint.found, lintfoundread)
 # fails too, wherever it is: the same command, file and code, and the same text, every number counting as equal in a
 # complexity finding as the gate counts it, one to one. Exit 0 with no finding that fails it; 2 when a command ends in
-# an execution error and none does, or the tree or lint.found cannot be read. With LINTSTOP_MARK set (the Stop hook,
-# lintstop.sh), a run with no finding at all writes that file for the review gate (lintstopstands).
+# an execution error and none does, or the tree or lint.found cannot be read.
 lintreport() { # <worktree> <base>
-  local out t o rc=0 tree l
+  local out t o rc=0
   out=$(lintcheck "$1" "$2") || return 2
   [ -n "$out" ] || { echo "conveyor lint: the pack $PACK sets no lint commands"; return 0; }
   t=$(mktemp -d) || return 2
@@ -67,32 +66,7 @@ lintreport() { # <worktree> <base>
       ([$cs[].other] | add | select(. > 0) | "\(.) finding(s) on lines this change did not touch: counted, not judged here."),
       "exit \(if [$cs[].fail[], $cs[].left[]] != [] then 1 elif any($cs[]; .result == "error") then 2 else 0 end)"' <<<"$out") \
     || { rm -rf "$t"; echo "conveyor lint: the results could not be read" >&2; return 2; }
-  rc=${o##*$'\n'exit }
-  # The Stop hook's mark (LINTSTOP_MARK, lintstop.sh): only for an exit 0 with each command passed or given no files
-  # and no finding at all, so none was left to the gate (a complexity finding, one on a line the change did not touch).
-  if [ -n "${LINTSTOP_MARK:-}" ] && [ "$rc" = 0 ] && jq -se 'all(.[]; (.result == "pass" or .result == "no files") and .findings == [])' <<<"$out" > /dev/null 2>&1; then
-    tree=$(GIT_INDEX_FILE=$t/index git -C "$1" write-tree 2>/dev/null) && packget lint l \
-      && printf '%s\t%s\t%s\n' "$tree" "$2" "$(git hash-object --stdin <<<"$l")" > "$LINTSTOP_MARK" || rm -f "$LINTSTOP_MARK"
-  fi
   rm -rf "$t"
-  printf '%s\n' "${o%$'\n'exit *}"
+  printf '%s\n' "${o%$'\n'exit *}"; rc=${o##*$'\n'exit }
   return "$rc"
-}
-# Whether the Stop hook's clean lint pass (<worktree>.lintstop, lintreport) stands at the review gate (lintgate): its
-# one line `<tree>\t<base>\t<lint field hash>` names the staged tree (git write-tree), the commit the worktree is on
-# and the hash of <lint field>, and the worktree matches its index with no file git neither tracks nor ignores
-# (lintclean, as lintrun needs). The session can write the file: any other content fails, its line named on stdout,
-# and a mark that stands spares only the review gate's run, never the landing gate's (lintgate keeps no .linted for it).
-lintstopstands() { # <worktree> <lint field>
-  local f=$1.lintstop i h='([0-9a-f]{40}|[0-9a-f]{64})'
-  local -a m
-  [ -e "$f" ] || return 1
-  mapfile -t m < "$f" 2>/dev/null || return 1
-  [ ${#m[@]} != 0 ] || { echo "conveyor: $f line 1 is empty, so the Stop hook's lint pass does not stand"; return 1; }
-  for ((i = 0; i < ${#m[@]}; i++)); do
-    [ "$i" = 0 ] && [[ ${m[0]} =~ ^$h$'\t'$h$'\t'$h$ ]] && continue
-    echo "conveyor: $f line $((i + 1)) is not the Stop hook's lint mark, so its lint pass does not stand: ${m[i]:0:200}"; return 1
-  done
-  [[ ${m[0]} =~ ^$h$'\t'$h$'\t'$h$ ]] && [ "${BASH_REMATCH[1]}" = "$(git -C "$1" write-tree 2>/dev/null)" ] \
-    && [ "${BASH_REMATCH[2]}" = "$(git -C "$1" rev-parse -q --verify HEAD)" ] && [ "${BASH_REMATCH[3]}" = "$(git hash-object --stdin <<<"$2")" ] && lintclean "$1"
 }

@@ -2086,10 +2086,8 @@ gate of `cardready()` are in `lib/cardtrail.sh`.
 
 The review gate (`lintgate`) is at the top of each pass of the review loop, in `cardreview()`: after the change is
 staged, before the choice between a kept review and a review session. With the rule Lint check on, it runs the ratchet on the
-staged change, from the commit the card's worktree is on, and writes the card's `lint` line. When the session's Stop
-hook passed with no finding on that same staged tree (`<worktree>.lintstop`, see the Stop hook below), that pass stands
-and no command runs: the `lint` line is a pass with no commands, and its reason says why. The session can write that
-file, so this pass does not count at the landing gate, which runs its own lint. A pass or a skipped command lets the card go on. An execution error blocks the card, with no fix session. The card's findings go to one
+staged change, from the commit the card's worktree is on, and writes the card's `lint` line. It runs even when the
+session's Stop hook passed on the same tree: the session can write any mark of that pass. A pass or a skipped command lets the card go on. An execution error blocks the card, with no fix session. The card's findings go to one
 fix session in the same pass, its reply checked as any fix's reply is. The change is staged again and the gate runs
 again: a finding left then blocks the card, and nothing lands. After that fix, the kept review, a kept patch's review
 (a retry that lands it) and a kept test pass no longer stand: the review session of the same pass reads the fixed
@@ -2219,10 +2217,7 @@ names that line and runs no lint. When the lint fails the check (exit 1), the ho
 output, and the session goes on to fix the findings. The hook exits 0, and the session ends, when its input has
 `stop_hook_active: true` (it kept the session going once already), when there is no `lint.cmd`, when the command
 passes, and when the command ends in an execution error or does not end in time. The review gate's lint check then
-runs as its own rules say. When the command passes with no finding at all (none left for the gate to decide, none on
-a line the change did not touch), the hook writes `<worktree>.lintstop`. The review gate then runs no lint command while
-the staged tree, the commit the worktree is on and the pack's `lint` field are still the ones the hook saw
-(`lintstopstands`). Any other content of that file is refused, its line named, and the gate runs the lint. OpenCode and Codex sessions run only the PreToolUse hooks, so this hook does not run
+runs as its own rules say. OpenCode and Codex sessions run only the PreToolUse hooks, so this hook does not run
 for them.
 
 An `agy` build, fix or rebase session runs the same hook through `agy/stop.sh`, the `Stop` hook in the worktree's
