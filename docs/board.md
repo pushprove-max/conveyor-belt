@@ -80,7 +80,7 @@ button, tab, field and fold is large enough to tap with a finger. A wide table s
 file path or command breaks onto the next line in its panel, for example in a Self-heals row, a Health row or a cell of
 the Cost panel's **Cost by card group and builder model** table.
 
-**User Guide**, in the top strip, opens the Conveyor user guide in a new browser tab. On a phone, it is in **Menu**.
+**User Guide**, in the top strip, opens the Conveyor user guide in a new browser tab. On a tablet or a phone, it is in **Menu**.
 
 The Board's address opens Control Tower v2 ([Control Tower v2](#control-tower-v2)). Its destinations are Live Floor,
 Queue, 3D View, Tests, Self-heals, Benchmarks, Telemetry and Rules. On this page, a tab is the destination of the same
@@ -557,10 +557,26 @@ On the right of the strip:
   theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note at the bottom right says what `t` or
   `d` changed.
 
+On a tablet (701 to 1100 pixels wide), the strip is one row. The destinations scroll sideways in their own box,
+between the name and the buttons on the right, and fade out at the right edge. **Show** gives only the project's
+name, and **Machine Pulse** gives only the machine's state: click it for the rest. **⌘K**, **Account**,
+**Preferences**, **Keys** and **User Guide** are in **Menu**.
+
+On a phone (700 pixels wide or less), the strip has two rows. The first row holds the name, **Machine Pulse**,
+**Needs you** and **Menu** (the button with three lines). The second row holds the destinations, which scroll
+sideways. On a narrow phone, the word of **Machine Pulse** is cut so that the first row stays one row. **Needs you**
+is not in the row when its count is 0. It shows when its count is more than 0, and before the Board reads the count.
+**Show** is not in the row: it is the first item of **Menu**, under **Project**, with the name of the project it
+shows. Click it to pick a project. With one project, there is no **Show**.
+
+On a tablet or a phone, when the page opens, and when you go to another destination, the strip scrolls to put that
+destination's button in view. When you scroll the strip yourself, it stays where you put it until you go to another
+destination.
+
 One popover, modal or drawer shows at a time: the one you open closes the one before it. While a modal or a drawer
 is open, `Tab` stays in it, the page behind it does not take a click, and the keys of the page do nothing. A popover
 under a button of the strip does not do this. `Esc` closes what is open, and the focus goes back to the button that
-opened it. On a phone (700 pixels wide or less), **Menu** holds the command palette, **Account and security**,
+opened it. On a tablet or a phone (1100 pixels wide or less), **Menu** holds the command palette, **Account and security**,
 **Preferences**, the keys and the user guide, and **Restart feed** during a feed fault. Menu stays open after the
 first click on **Restart feed**, so you can give the second click.
 
