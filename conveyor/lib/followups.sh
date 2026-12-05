@@ -169,12 +169,6 @@ $(if [ -n "$pass" ]; then echo "Commits since the last pass (${pass:0:12}..${sha
      | if $n == null then . else .filed = [.filed | arrays | .[] | select(.cases != $c)] + [{issue: $n, cases: $c}] end' <<<"$was")"
 }
 
-# <issue json>: prints its follow-up depth: its body's "Follow-up depth: N" line; at least 1 with the pack's follow-up
-# label (a slice of a split has the label and no depth line); else 0.
-fudepth() {
-  jq -r --arg fu "$FOLLOWUP" '[([.body // "" | match("(?:^|\n)Follow-up depth: ([0-9]{1,3})[ \t\r]*(?=\n|$)") | .captures[0].string | tonumber][0] // 0),
-    (if (.labels // []) | any(.name == $fu) then 1 else 0 end)] | max' <<<"$1"
-}
 # FUCAP, the reason of a finding put on the self-heals list at the cap (capheals()), is set with the cap it names (fudepthcap(), lib/paths.sh).
 FUMAX=8 # the most findings one follow-up holds (fufile()): a group of more is filed as cards of FUMAX, in the review's order
 FULOW="its issue is a follow-up, so a P2 or P3 harm finding of it goes on the self-heals list, not to a follow-up of its own" # the reason of such a finding (followups())
@@ -200,15 +194,6 @@ harmonly() { # <worktree>
 # <review file>: fileable(): followups() has a finding to file or list (a finding line of the review, or an outside one the judge did not sort off the belt), asked before the landing as the filing comes after; else nofiling(): why, with the reviewer's first UNPROVEN line, else its VERDICT line (as afterreview() quotes one), cut at 200 characters.
 fileable() { [ -n "$(leftovers "$1")" ] || [ -n "$(jq -r '.finding' "${1%.review}.outside" 2>/dev/null | grep -vxF -f <(healsleft "$1") | tr -d '[:space:]')" ]; }
 nofiling() { local w; w=$(grep -m1 '^UNPROVEN:' "$1" || grep -m1 '^VERDICT:' "$1"); echo "the last review said NO-GO and named no finding to file${w:+: ${w:0:200}}"; }
-# The harm findings on stdin, one a line, of a card at the follow-up depth cap, under the first area label of <issue json>: a P2 or P3
-# on the self-heals list with FUCAP as its reason and effect harm, a P0 or P1 its own card (healscap(), lib/heals.sh). Issue 1670: they went to the declined list, where nothing builds them.
-capheals() { # <card> <issue number> <issue json>
-  local f a; a=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"$3" 2>/dev/null) || a=''
-  while IFS= read -r f; do
-    [ -z "$f" ] || healscap "$1" "$2" "$a" "$f" >/dev/null \
-      || { echo "conveyor: card $1: its findings at the follow-up depth cap could not be written to $SELFHEALS, or a P0 or P1 of them filed as its own card" >&2; return 1; }
-  done
-}
 # <finding>, the pack's pipelineFiles on stdin: prints 1 when the finding names one of them, or a file under one. Each
 # path is read as git would: "." parts and doubled slashes dropped, ".." taking the part before it, so another
 # spelling of a listed file is that file, and a longer name that starts with one (a.sh.bak) is not. A name may hold

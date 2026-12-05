@@ -885,6 +885,7 @@
 {"area": "followups", "test": "fulanded.test.sh"}
 {"area": "followups", "test": "fupipeheal.test.sh"}
 {"area": "followups", "test": "fup2.test.sh"}
+{"area": "followups", "test": "fudepth.test.sh"}
 {"area": "card", "test": "review.test.sh"}
 {"area": "card", "test": "waitnames.test.sh"}
 {"area": "card", "test": "reviewland.test.sh"}

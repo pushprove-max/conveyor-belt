@@ -235,7 +235,7 @@ afterreview() {
   if [ -n "$stop" ] && [ -n "$priv" ]; then after=priv
   elif [ "$res" = GO ] && [ -z "$earlier" ]; then after=go
   elif [ -n "$stop" ]; then
-    # A card whose issue is a follow-up at the depth cap (fudepth(), lib/followups.sh) files none: as it lands, its P2 and P3 findings go on the self-heals list and each P0 or P1 gets its own card (capheals(), lib/followups.sh). A depth that cannot be read counts as the cap.
+    # A card whose issue is a follow-up at the depth cap (fudepth(), lib/fufile.sh) files none: as it lands, its P2 and P3 findings go on the self-heals list and each P0 or P1 gets its own card (capheals(), lib/fufile.sh). A depth that cannot be read counts as the cap.
     after=last; last=1; isfu=1; d=$(fudepth "$issue") && [ "$d" -lt "$MAX_DEPTH" ] && isfu=''
   # A NO-GO with no finding (an UNPROVEN line alone, say) has nothing for a fix session to fix, or to number: the card blocks with the reviewer's own line (its first UNPROVEN line, else its VERDICT line), cut at 200 characters.
   elif ! grep -Evq "$NOTFINDING" "$wt.review"; then after=nofinding; why=$(grep -m1 '^UNPROVEN:' "$wt.review" || grep -m1 '^VERDICT:' "$wt.review")

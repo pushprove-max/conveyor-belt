@@ -347,8 +347,8 @@ healsharm() { # <id>...
   rc=$?; [ -z "$tl" ] || exec {tl}>&-
   return $rc
 }
-# <card> <issue> <area | ""> <finding>: a harm finding of a card at the follow-up depth cap (capheals(), followups(),
-# lib/followups.sh). A P2 or P3 goes on the self-heals list (healsadd()) with FUCAP as its reason and effect harm, or cleanup when marked [cleanup] (cleanmark()). A P0
+# <card> <issue> <area | ""> <finding>: a harm finding of a card at the follow-up depth cap (capheals(), lib/fufile.sh;
+# followups(), lib/followups.sh). A P2 or P3 goes on the self-heals list (healsadd()) with FUCAP as its reason and effect harm, or cleanup when marked [cleanup] (cleanmark()). A P0
 # or P1 (P1 when it names none) goes there and is moved up at once (healsharm(), harmcap set to this finding: the card
 # has this text and level, whatever entry it matched, and its body names the cap), so it gets its own card and leaves
 # no list entry and no new dropped record; one already in a batch card is that card's. Prints the card it

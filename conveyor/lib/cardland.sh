@@ -684,7 +684,7 @@ cardland() {
 }
 # Once cardland()'s card has landed: the follow-ups of its last review (fileup) are filed (followups()) and its filed
 # line written after its landed line; or its P2 and P3 findings at the depth cap go on the self-heals list, each P0 or
-# P1 its own card (capheals(), dec). Bug: filed before land(), a landing by another card meanwhile refused it as STALE,
+# P1 its own card, its GitHub issues on a filed line (capheals(), dec). Bug: filed before land(), a landing by another card meanwhile refused it as STALE,
 # so it withdrew them and filed them again. A failed step leaves the landing: the card ends blocked, its review kept; 1.
 landfile() {
   if [ -n "$fileup" ]; then

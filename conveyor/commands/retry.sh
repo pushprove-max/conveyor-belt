@@ -220,7 +220,7 @@ usdraise() { # <issue> <dollars>
 # holds now. Auto is on (scope full) with the standing kind review-retry on; the issue's last blocked card is blocked by
 # its review after review-retry gave the issue back, and no retry by review-land came since (reviewlanded()); its
 # reason names no P0 and no word or item of auto.reserved or the owner's profile (landable(), lib/views.sh); its issue
-# is under the follow-up depth cap, as at the cap its finding could not be filed (fudepth(), lib/followups.sh: RLDEPTH,
+# is under the follow-up depth cap, as at the cap its finding could not be filed (fudepth(), lib/fufile.sh: RLDEPTH,
 # read from GitHub before the lock); and the owner gave its decision (needsask()'s blocked-<card>) in the ledger RLLED
 # no answer: that answer is theirs, never overridden; that open decision is then closed (below). Not a fresh retry,
 # which drops the kept patch. Its next card lands the kept patch (resumeplan(), lib/card.sh). Prints why not and fails,
