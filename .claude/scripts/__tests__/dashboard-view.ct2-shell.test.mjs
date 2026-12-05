@@ -528,7 +528,8 @@ test('v2(): the page\'s document is v2.html\'s, not the old Board\'s index.html'
 
 // Bug it catches: the shared helpers reading the old Board's index.html and app.css when imported, so a source with
 // neither (the swap to v2.html) failed every v2 case before its first assertion. A child process, as a module reads
-// its files once when it is first imported: here the two helpers in a copy of the tree with the two files gone.
+// its files once when it is first imported: here the two helpers in a copy of the tree with the two files gone. And
+// boot() given no page building the old index.html (the 3D tests' page), not v2.html with its shell's nav.
 test('v2(): a source with no index.html and no app.css still loads the helpers and draws v2.html\'s page', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ct2-no-old-board-'));
   try {
@@ -539,9 +540,11 @@ test('v2(): a source with no index.html and no app.css still loads the helpers a
     fs.symlinkSync(path.join(VIEW, '..', '..', 'node_modules'), path.join(root, 'node_modules'));
     for (const f of fs.readdirSync(VIEW)) if (f !== 'index.html' && f !== 'app.css') fs.symlinkSync(path.join(VIEW, f), path.join(view, f));
     const run = `const { v2, $ } = await import(${JSON.stringify(path.join(tests, 'dashboard-view.ct2-helpers.mjs'))});
-      const w = v2({ tab: 'overview' }); process.stdout.write(String(Boolean($(w, 'head link[href="ct-shell.css"]') && $(w, '#top-nav'))));`;
+      const w = v2({ tab: 'overview' }); process.stdout.write(String(Boolean($(w, 'head link[href="ct-shell.css"]') && $(w, '#top-nav'))));
+      const { boot } = await import(${JSON.stringify(path.join(tests, 'dashboard-view.helpers.mjs'))});
+      const b = boot({ tab: 'belt3d' }); process.stdout.write(' ' + String(Boolean($(b, 'head link[href="ct-shell.css"]') && $(b, '#nav-belt3d[aria-current="page"]'))));`;
     const out = execFileSync(process.execPath, ['--input-type=module', '-e', run], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
-    assert.equal(out, 'true', 'v2.html\'s page, with its strip, drawn with no index.html and no app.css');
+    assert.equal(out, 'true true', 'v2.html\'s page, with its strip, drawn by v2() and by boot() with no page given, with no index.html and no app.css');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
