@@ -33,6 +33,23 @@ t_metricsstopcxfix() {
     || fail "the stopped resumed Codex fix (base 9100 in, 4000 cached, 95 out; then a count of 9300, 4100, 100) was charged the build's tokens, or nothing read: $(st 'select(.step == "fix")')"
 }
 
+# Issue 2881. Bug it catches: a Claude fix that resumed the build's session, stopped by `control stop` after a result,
+# kept that result's modelUsage (the session's totals so far: read 1100) as its stopped line's byModel, which the
+# build's line already counts; stopped() takes off the totals session1() saved for the try (<output>.clbase, read 1000).
+t_metricsstopclfix() {
+  setup "[$(issue 7 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; local w=$T/$CASE/cards/c7
+  jq -cn '{card: "c7", issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: "", step: "start", result: "", of: "fix"}' >> "$ST/cards.jsonl"
+  jq -cn '{input_tokens: 2, cache_creation_input_tokens: 0, cache_read_input_tokens: 100, output_tokens: 3} as $u
+    | {type: "system", subtype: "init", session_id: "b1-2"}, {type: "assistant", session_id: "b1-2", message: {id: "f-m1", usage: $u}},
+      {type: "result", is_error: false, session_id: "b1-2", num_turns: 1, usage: $u,
+       modelUsage: {"claude-opus-5-5": {inputTokens: 12, cacheCreationInputTokens: 50, cacheReadInputTokens: 1100, outputTokens: 8}}}' > "$w.out"
+  jq -cn '{id: "b1-2", total: {"claude-opus-5-5": {inputTokens: 10, cacheCreationInputTokens: 50, cacheReadInputTokens: 1000, outputTokens: 5}}}' > "$w.out.clbase"
+  echo '{"model":"claude-opus-5-5"}' > "$w.live"
+  fx_in 'stopped c7 7'; [ "$RC" = 0 ] || fail "stopped() exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(st 'select(.step == "fix" and .result == "stopped") | [.usage.read, .stats.byModel["claude-opus-5-5"].read]' | jq -sc .)" = '[[100,100]]' ] \
+    || fail "the stopped resumed Claude fix's byModel is not its own tokens (read 100): $(st 'select(.step == "fix")')"
+}
+
 # A review stopped before its turn completed: what it used is the running total its session file holds.
 # serve ends at its own time limit, here and in the two cases below: each wait is for what it does, until that is
 # there or serve has ended.

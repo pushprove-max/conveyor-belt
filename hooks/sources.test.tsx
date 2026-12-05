@@ -52,6 +52,9 @@ test('a head with no limit in the data file says so, and a day with an unpriced 
   expect(text.split('\n')[1]).toMatch(/^weekly limit not read +0 on belt · 0 queued$/)
 })
 
+// The right side of the first ON THE BELT head in /units: the project and its count (#2877: it was `(2 of 1)` after
+// ON THE BELT).
+const beltRight = (s: State, w = 120) => section(tableText(s, w), 'ON THE BELT').split('\n')[0].replace(/^ON THE BELT +/, '')
 // Bug: /units named a card that waits on another card as not counted against the cap, but the cap counts every card
 // on the belt (issue 1538): the owner saw fewer cards against the cap than the belt held.
 test('/units gives every card on the belt against the cap, a waiting one too', () => {
@@ -59,17 +62,21 @@ test('/units gives every card on the belt against the cap, a waiting one too', (
   const text = tableText(s, 120)
   // Issue 287. Bug it catches: the cap was a hard-to-read line of its own under the head ("building 1 of the cap 1");
   // it is in the head now, with no card named as not counted.
-  expect(section(text, 'ON THE BELT').split('\n')[0]).toBe('ON THE BELT (2 of 1)')
+  expect(beltRight(s)).toBe('bookstore · 2/1 slots · 1 waiting')
   expect(section(text, 'ON THE BELT')).not.toMatch(/building|of the cap/)
   // Bug: the head counted every card on the belt, so a card that lands (the snapshot's offCap) or has landed (Push)
   // took a slot in the figure, as the loop does not count it (issue 1538). Each is named as not counted, beside the one
   // card that counts.
   const lands = (step: string, offCap = false) => board({ belt: [BELT[0], { ...BELT[1], step, offCap }], health: { loop: true, state: 'running', building: 1, builderCap: 7 } })
   for (const [step, offCap] of [['landing', true], ['push', false], ['issue', false]] as const)
-    expect(section(tableText(lands(step, offCap), 120), 'ON THE BELT').split('\n')[0]).toBe('ON THE BELT (1 of 7, 1 landing not counted)')
+    expect(beltRight(lands(step, offCap)), `a card in ${step}`).toBe('bookstore · 1/7 slots · 1 landing not counted')
   // Bug: a card in the step landing that the loop counts (rebuilt after a landing conflict, or waiting for a release
   // run: offCap false) was left out of the figure, so the owner saw a free slot where the loop had none.
-  expect(section(tableText(lands('landing'), 120), 'ON THE BELT').split('\n')[0]).toBe('ON THE BELT (2 of 7)')
+  expect(beltRight(lands('landing'))).toBe('bookstore · 2/7 slots')
+  // Bug (#2877): with no loop running (health.building null) the count was every card on the belt, so a landed card
+  // that waits for its push took a slot: `1/7 slots · 1 landing not counted`.
+  const stopped = board({ belt: [{ ...BELT[0], step: 'push' }], health: { loop: false, builderCap: 7 } })
+  expect(beltRight(stopped), 'health {loop: false, builderCap: 7}, one card in push').toBe('bookstore · 0/7 slots · 1 landing not counted')
   // Bug: the cap text in the head made its right side too wide for /units' 56 columns, so the belt and queue counts
   // were dropped.
   expect(tableText(s, 56).split('\n')[1]).toMatch(/ 2 on belt · 0 queued$/)
@@ -82,7 +89,7 @@ test('/units counts the loop\'s cards now against the cap while the snapshot is 
   const started = { card: 'c8-3865', issue: 3865, title: 'Started since', step: 'build', stepAt: ago(1), landed: false, fromRecords: true }
   const s = board({ belt: [BELT[1], started], recordsNewer: true, recordsNow: { building: 1, blocked: [], waiting: [] },
     health: { loop: true, state: 'running', building: 1, builderCap: 7 } })
-  expect(section(tableText(s, 120), 'ON THE BELT').split('\n')[0]).toBe('ON THE BELT (1 of 7)')
+  expect(beltRight(s)).toBe('bookstore · 1/7 slots')
 })
 
 // Bug: while the snapshot is behind, /units took whether a loop runs from the old snapshot's health.building. A loop
@@ -91,9 +98,8 @@ test('/units counts the loop\'s cards now against the cap while the snapshot is 
 // loop.json's count (watch-conveyor.sh).
 const behind = (building: number | null, now: number | null, newer = true) => board({ belt: [BELT[0]], recordsNewer: newer,
   recordsNow: { building: now, blocked: [], waiting: [] }, health: { state: 'running', building, builderCap: 7 } })
-const beltHead = (s: State) => section(tableText(s, 120), 'ON THE BELT').split('\n')[0]
 test('/units counts the cards of a loop started since the snapshot against the cap', () => {
-  expect(beltHead(behind(null, 1))).toBe('ON THE BELT (1 of 7)')
+  expect(beltRight(behind(null, 1))).toBe('bookstore · 1/7 slots')
 })
 // Issue 1583. Bug it catches: a snapshot made where the loop does not run (the Board on another machine, no loop.json)
 // carries recordsNow.building null; /units drew that unknown count as 0 (`0/8 slots` with 7 cards on the belt). It
@@ -106,7 +112,7 @@ test('/units takes health.building when the snapshot is behind and recordsNow.bu
   const s = board({ belt, recordsNewer: true, recordsNow: { building: null }, health: { state: 'running', building: 7, builderCap: 8 } })
   const feed = 'feed: recordsNow {building: null}, health.building 7, builderCap 8, 7 belt cards (1 in Push)'
   expect(matrixHead(s), feed).toMatch(/ 7\/8 slots$/)
-  expect(beltHead(s), feed).toBe('ON THE BELT (7 of 8, 1 landing not counted)')
+  expect(beltRight(s), feed).toBe('bookstore · 7/8 slots · 1 landing not counted')
 })
 // Bug it also catches: with both counts null, BUILD MATRIX counted a card in Push as a slot where ON THE BELT does not.
 test('/units takes the belt\'s count when recordsNow.building and health.building are both null', () => {
@@ -114,7 +120,7 @@ test('/units takes the belt\'s count when recordsNow.building and health.buildin
     recordsNow: { building: null, blocked: [], waiting: [] }, health: { state: 'running', building: null, builderCap: 7 } })
   const feed = 'feed: recordsNow.building null, health.building null, builderCap 7, 2 belt cards (1 in Push)'
   expect(matrixHead(s), feed).toMatch(/ 1\/7 slots$/)
-  expect(beltHead(s), feed).toBe('ON THE BELT (1 of 7, 1 landing not counted)')
+  expect(beltRight(s), feed).toBe('bookstore · 1/7 slots · 1 landing not counted')
 })
 // Issue 1992. Bug it catches: a stored snapshot (no recordsNow) kept the loop's health.building from before a turn that
 // filled many slots: BUILD MATRIX drew `2/15 slots` over 12 running cards, while ON THE BELT counted the belt's 12.
@@ -123,15 +129,15 @@ test('/units never counts fewer slots than the belt\'s cards that take one, and 
   const stale = board({ belt: cards(12), health: { loop: true, state: 'running', building: 2, builderCap: 15 } })
   const feed = 'feed: no recordsNow, health.building 2, builderCap 15, 12 belt cards that take a slot'
   expect(matrixHead(stale), feed).toMatch(/ 12\/15 slots$/)
-  expect(beltHead(stale), feed).toBe('ON THE BELT (12 of 15)')
+  expect(beltRight(stale), feed).toBe('bookstore · 12/15 slots')
   // Bug it also catches: ON THE BELT counted only the belt's rows where BUILD MATRIX gave the loop's larger count.
   const ahead = board({ belt: cards(6), health: { loop: true, state: 'running', building: 7, builderCap: 15 } })
   const more = 'feed: no recordsNow, health.building 7, builderCap 15, 6 belt cards that take a slot'
   expect(matrixHead(ahead), more).toMatch(/ 7\/15 slots$/)
-  expect(beltHead(ahead), more).toBe('ON THE BELT (7 of 15)')
+  expect(beltRight(ahead), more).toBe('bookstore · 7/15 slots')
 })
 test('/units takes loop.json\'s card count when only loop.json is newer than the snapshot', () => {
-  expect(beltHead(behind(1, 0, false)), 'only loop.json newer: recordsNewer false, recordsNow.building 0').toBe('ON THE BELT (0 of 7)')
+  expect(beltRight(behind(1, 0, false)), 'only loop.json newer: recordsNewer false, recordsNow.building 0').toBe('bookstore · 0/7 slots')
 })
 
 // Issue 195. Bug it catches: a card the machine held back did not say why. Issue 346: the machine room is removed, so
@@ -166,18 +172,21 @@ test('/units says a queued issue waits for release <version> while the release l
   expect(section(out, 'QUEUE'), 'snapshot: queue.next[0] with no release').not.toMatch(/waits for release/)
 })
 
-// Issue 287. Bug it catches: with two projects the cap was not shown, so the view differed by machine. Each project's
-// count is after its name.
-test('with more than one project, the head gives each project\'s count after its name', () => {
+// Issue 287. Bug it catches: with two projects the cap was not shown, so the view differed by machine. #2877: each
+// project has its own head, its count after its name, on one line.
+test('with more than one project, each project\'s head gives its count after its name', () => {
   const two = state(fetched([
     ['bookstore', snapshot({ belt: [{ ...BELT[0], step: 'push' }], health: { loop: true, state: 'running', building: 0, builderCap: 3, machine: { cap: 4 } } })],
     ['gadgetlab', snapshot({ belt: [{ ...BELT[1], card: 'c5-7', issue: 7 }], health: { loop: true, state: 'running', machine: { cap: 4 } } })],
   ]))
-  const lines = section(tableText(two, 72), 'ON THE BELT').split('\n')
-  expect(lines[0].trimEnd()).toBe('ON THE BELT (bookstore 0 of 3, 1 landing not counted · gadgetlab 1)')
-  // At /units' 56 columns the head wraps at a project, never cutting one off.
-  const narrow = section(tableText(two, 56), 'ON THE BELT').split('\n')
-  expect(narrow.slice(0, 2).map(l => l.trimEnd())).toEqual(['ON THE BELT (bookstore 0 of 3, 1 landing not counted','  gadgetlab 1)'])
+  // At /units' 56 columns the landing count does not fit beside ON THE BELT: it goes on a dim line under the head, never
+  // dropped (#2877: it was dropped).
+  for (const [w, right] of [[72, 'bookstore · 0/3 slots · 1 landing not counted'], [56, 'bookstore · 0/3 slots']] as const) {
+    const lines = tableText(two, w).split('\n')
+    const heads = lines.filter(l => l.startsWith('ON THE BELT'))
+    expect(heads, `the heads at ${w} columns`).toEqual([`ON THE BELT${' '.repeat(w - 11 - right.length)}${right}`, `ON THE BELT${' '.repeat(w - 11 - 22)}gadgetlab · 1 building`])
+    expect(lines.filter(l => l.includes('landing not counted')), `the landing count at ${w} columns`).toEqual([w === 72 ? heads[0] : '  1 landing not counted'])
+  }
 })
 
 // Bug: a release's whole suite (about 15 minutes) runs and /units shows nothing of it, so the owner asks the Foreman
@@ -463,7 +472,7 @@ test('ON THE BELT gives each card four lines: its title, start, overall time and
   ] }), 62))
   for (const l of part) expect(cols(l)).toBeLessThanOrEqual(62)
   expect(part).toEqual([
-    'ON THE BELT (3)',
+    `ON THE BELT${' '.repeat(62 - 11 - 22)}bookstore · 3 building`,
     expect.stringMatching(new RegExp(`^ #3863 Measure everything +${clockOf(NOW - 40 * 60_000)} · 40m · \\$7\\.06$`)),
     ' Fix · step 3 of 6  ▰▰▰▱▱▱▱▱▱▱',
     // What was measured fits at 62 columns on these two: the times of the done steps, and the round of a review.
@@ -755,7 +764,7 @@ test('a follow-up shows its short title and its parent; a title no short one can
 })
 
 test('ON THE BELT with no open card says so', () => {
-  expect(section(tableText(board(), 80), 'ON THE BELT')).toBe('ON THE BELT\n  the belt is empty')
+  expect(section(tableText(board(), 80), 'ON THE BELT')).toBe(`ON THE BELT${' '.repeat(80 - 11 - 22)}bookstore · 0 building\n  the belt is empty`)
 })
 
 test('QUEUE lists the next five, numbered, the title cut to fit and the priority right-aligned, then what each skipped label holds back', () => {
@@ -1177,7 +1186,8 @@ test('a snapshot that cannot be read is one plain note saying why, in /units and
 test('a session in the second project: its cards carry no name, the first\'s carry theirs, and its Fast lane finds its card', () => {
   const text = TWO_PROJECTS.replace('\t/r/HOME\tbakery\n', '\t/r/HOME\tgadgetlab\n').replace('fast\tnone', 'fast\tok\tc20261110T040000-gadgetlab-7\t1\t0\tGear ratio chart')
   const s = state(text)
-  expect(tableText(s, 100)).toMatch(/\n bakery#12 Bread oven timer [^]*\n #7 Gear ratio chart /)
+  // ON THE BELT puts the own project's head first (#2877).
+  expect(tableText(s, 100)).toMatch(/\n #7 Gear ratio chart [^]*\n bakery#12 Bread oven timer /)
   expect(fastText(s)).toMatch(/ · card on the belt: review 1 of 3$/)
 })
 
@@ -1465,7 +1475,7 @@ test('the pane at 24 columns: a card\'s estimated dollars, on the belt and lande
   const est = { usd: 4.12, usdKnown: 4.12, notPriced: 0, estimate: true }
   const lines = paneModel(board({ belt: [{ ...BELT[1], ...est }], landed: [{ ...LANDED[0], ...est }] }), 24, 0).map(plain)
   for (const l of lines) expect(cols(l), `line "${l}" at 24 columns`).toBeLessThanOrEqual(24)
-  // The rows of BUILD MATRIX and LANDED TODAY: the pane's ON THE BELT, above them, names #3864 first.
+  // The rows of BUILD MATRIX and LANDED TODAY, from the BUILD MATRIX head on.
   const matrix = lines.findIndex(l => l.startsWith('BUILD MATRIX'))
   for (const id of ['#3864', '#3862']) {
     const at = lines.findIndex((l, i) => i > matrix && l.includes(id))
@@ -2239,23 +2249,29 @@ test('PICK ORDER puts a parent\'s title under its row at 40 columns, when the co
   expect(part.slice(at, at + 2), `parent rows at 40 columns: ${part.join(' | ')}`).toEqual(['#647     1 of 3 done · #636 in flight', '         Ship the parts'])
 })
 
-// Issue 1449 (R432). Bug it catches: with one project the head is one part, which wrapParts could not split, and
-// fitWidth cut it at 40 columns, losing "not counted)".
-test('the ON THE BELT head of one project wraps at its comma at 40 columns, with "not counted)" whole', () => {
-  const s = board({ belt: [BELT[0], { ...BELT[1], step: 'landing', offCap: true }], health: { loop: true, state: 'running', building: 1, builderCap: 7 } })
-  const lines = section(tableText(s, 40), 'ON THE BELT').split('\n').slice(0, 2).map(l => l.trimEnd())
-  expect(lines, `head at 40 columns: ${lines.join(' | ')}`).toEqual(['ON THE BELT (1 of 7,', '  1 landing not counted)'])
+// Bugs it catches (#2877): a head wider than the pane wrapped mid-phrase; then (with section(), which cuts its title for
+// its right side and drops one too wide whole) the head dropped its landing and follow-up counts, and at 24 columns
+// its project and slots too. `ON THE BELT` stays whole: what does not fit beside it goes on dim lines under it,
+// whole parts, never cut or dropped. Then (follow-up of #2877) at 71 columns the landing count went under the head
+// with the follow-up count, though it fits beside the slots: a count that fits stays on the head.
+test('a project\'s ON THE BELT head keeps ON THE BELT, its project, slots, landing and follow-up counts at every width', () => {
+  const s = board({ belt: [{ ...BELT[0], followup: true }, { ...BELT[1], step: 'landing', offCap: true }], health: { loop: true, state: 'running', building: 1, builderCap: 7 } })
+  const head = (w: number, n: number) => section(tableText(s, w), 'ON THE BELT').split('\n').slice(0, n)
+  // The right side has the width less `ON THE BELT` (11) and a gap of 2.
+  expect(head(72, 2), 'at 72 columns').toEqual([`ON THE BELT${' '.repeat(72 - 11 - 59)}bookstore · 1/7 slots · 1 landing not counted · 1 follow-up`, expect.stringMatching(/^ #/)])
+  expect(head(71, 2), 'at 71 columns').toEqual([`ON THE BELT${' '.repeat(71 - 11 - 45)}bookstore · 1/7 slots · 1 landing not counted`, '  1 follow-up'])
+  expect(head(34, 3), 'at 34 columns').toEqual([`ON THE BELT${' '.repeat(34 - 11 - 21)}bookstore · 1/7 slots`, '  1 landing not counted', '    1 follow-up'])
+  expect(head(24, 5), 'at 24 columns').toEqual(['ON THE BELT', '  bookstore · 1/7 slots', '    1 landing not', '    counted', '    1 follow-up'])
 })
 
-// Issue 1449 (R434). Bug it catches: a project's part ("bookstore 0 of 3, 1 landing not counted") wider than 40 columns
-// with the head's lead was cut by fitWidth, hiding the landing count.
-test('the ON THE BELT head of two projects wraps inside a project at 40 columns, keeping its landing count whole', () => {
-  const two = state(fetched([
-    ['bookstore', snapshot({ belt: [{ ...BELT[0], step: 'push' }], health: { loop: true, state: 'running', building: 0, builderCap: 3 } })],
-    ['gadgetlab', snapshot({ belt: [{ ...BELT[1], card: 'c5-7', issue: 7 }], health: { loop: true, state: 'running' } })],
-  ]))
-  const lines = section(tableText(two, 40), 'ON THE BELT').split('\n').slice(0, 2).map(l => l.trimEnd())
-  expect(lines, `head at 40 columns: ${lines.join(' | ')}`).toEqual(['ON THE BELT (bookstore 0 of 3,', '  1 landing not counted · gadgetlab 1)'])
+// Bug it catches (follow-up of #2877): the head checked the waiting count against the whole line, so where the landing
+// count did not fit, `1 waiting` was dropped for good, though it fits beside the slots. At /units' 56 columns the
+// right side has 43: `bookstore · 0/7 slots · 1 waiting` (33) fits, and the landing count goes under it.
+test('ON THE BELT keeps the waiting count beside the slots when the landing count goes under the head', () => {
+  const s = board({ belt: [{ ...BELT[1], step: 'landing', offCap: true }], health: { loop: true, state: 'running', building: 0, waitingCount: 1, builderCap: 7 } })
+  const head = section(tableText(s, 56), 'ON THE BELT').split('\n').slice(0, 2)
+  expect(head, 'health {building 0, waitingCount 1, builderCap 7}, one card in Push, at 56 columns')
+    .toEqual([`ON THE BELT${' '.repeat(56 - 11 - 33)}bookstore · 0/7 slots · 1 waiting`, '  1 landing not counted'])
 })
 
 // Issue 1449 (R437). Bug it catches: a retried follow-up in a project with a long name (lead, ref and flags 55 columns)
@@ -2285,4 +2301,17 @@ test('QUEUE at 40 columns breaks a project-named dependency ref at its spaces, n
   const lines = section(tableText(two, 40), 'QUEUE').split('\n').map(l => l.trimEnd())
   expect(lines.filter(l => l.length > 40), `QUEUE lines at 40 columns: ${lines.join(' | ')}`).toEqual([])
   expect(lines.join(' ').replace(/\s+/g, ' '), `QUEUE at 40 columns: ${lines.join(' | ')}`).toContain('gadgetlab#80 (held), conveyor-belt#1449 (skipped by a rule)')
+})
+
+// Bug it catches: with the state folder outside the checkout (the host file's stateDir), the snapshot names a blocked
+// card's log from the cards folder as ../<folders>/kept/<card>/<card>.<log>, and the board left that log out, so the
+// card showed no log link. Only that shape may leave the checkout: another card's kept log, a .. after a folder, a
+// log name the engine does not write, or a test file out of the checkout stays out.
+test('a blocked card keeps its log kept outside the checkout, and no other path out of it', () => {
+  const kept = { label: 'log', path: '../state/kept/c2-3850/c2-3850.test', line: null }
+  const out = ['../state/kept/c9-1/c9-1.test', '../state/kept/../kept/c2-3850/c2-3850.test', '../state/kept/c2-3850/c2-3850.secret']
+    .map(path => ({ label: 'log', path, line: null }))
+  const paths = [...out, { label: 'test', path: kept.path, line: 3 }, kept]
+  const s = board({ needsYou: { waiting: [], blocked: [{ ...BLOCKED, paths }] } })
+  expect(s.snap?.needs.map(n => [n.card, n.paths])).toEqual([['c2-3850', [kept]]])
 })

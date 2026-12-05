@@ -6,17 +6,9 @@
 // guard and Queue anyway, and Depends on… in Held & Queued. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { T0, clone, deliver, next, settle, later, P, CONTROL, full, bcard, column, inCol, act, note, cases, record, ruled, rulesP, produced, figure, nextUp } from './dashboard-view.helpers.mjs';
-import { $, v2, shown, queue } from './dashboard-view.ct2-helpers.mjs';
+import { $, v2, shown, queue, pulseHead as head } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-// The machine head, in Machine Pulse opened as a user opens it (its pill on the strip). Throws when it stays hidden,
-// so a check never reads the Pause or Resume of a closed popover.
-const head = (w) => {
-  if ($(w, '#pulse-pop').hidden) $(w, '#pill-pulse').click();
-  const h = $(w, '#machine-head');
-  if ($(w, '#pulse-pop').hidden || h.hidden) throw new Error('Machine Pulse does not open on its pill, or its machine head stays hidden');
-  return h;
-};
 // Each panel in the view that shows it (shown()): Projects and Foremen at Telemetry's Projects & Foremen, Pause and
 // stop (the loop bar) at Live Floor's On the Belt.
 const project = (w) => shown(w, 'machine').querySelector('.project[data-project="sample"]');

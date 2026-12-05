@@ -468,7 +468,7 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
    are all one width: a timer ticking from "9 min" to "10 min" moves no line under it (as .track-now does for "now:").
    Where its row can still wrap, the text holds a width that a usual value fits (below), so a tick does not move the row's
    other parts either. The per-second update writes to these, or to text inside them, only (the Belt view's labels are
-   inside .b3-lb and .b3-ro; dashboard-view.live-texts.test.mjs). */
+   inside .b3-lb and .b3-ro; dashboard-view.ct2-live-texts.test.mjs). */
 .since, .live-quiet, .live-cost, .board-took, .tl-total, .tl-dur, .tl-tip, .expires, [data-age-from], #clock, #updated, .b3-lb, .b3-ro, .b3-row-min { white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* The card's "N overall" in its head row, a Needs-you "… ago" in a meta row and a phone's Belt list time: room for
    "10 h 05 min overall", "10 h 05 min ago" and "10 h 05 min". The cost, its dollars and its tokens together: room for

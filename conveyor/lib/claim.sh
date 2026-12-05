@@ -1284,7 +1284,7 @@ land() { # <card> <issue> <worktree> <commit message> [extra json for the landed
   landone "$@" {hk}>&-; rc=$?; exec {hk}>&-; return $rc
 }
 landone() { # <the arguments of land()>
-  local err sha l p base tip want x i h tn m o b='[]' a=("$@") g=() ls=() wts=() shas=() paths=() cov='' # cov: the batch's commits so far whose landed lines a push reads as reviewed (contractcovered())
+  local err sha l p base tip want x i h tn m o cw b='[]' a=("$@") g=() ls=() wts=() shas=() paths=() cov='' # cov: the batch's commits so far whose landed lines a push reads as reviewed (contractcovered())
   # Another card has the landing turn (turnon()): none of this one's cards lands before it.
   if tn=$(turnon); then for ((i = 0; i < ${#a[@]}; i += 5)); do [ "${a[i]}" != "$tn" ] || tn=''; done; [ -z "$tn" ] || { echo "$TURNHELD"; return 1; }; fi
   [ $# -le 5 ] || b=$(for ((i = 0; i < $#; i += 5)); do printf '%s\n' "${a[i]}"; done | jq -Rsc 'split("\n") | map(select(. != ""))')
@@ -1336,8 +1336,14 @@ landone() { # <the arguments of land()>
     # runs it (from each base a push can start at): a later card of a batch lands on the commit before it, which its own
     # checks never read. A refusal or a check that cannot run lands nothing, and the card is no longer ready, so no batch
     # takes it again; it goes back to its landing gate (contractgate(), from cardland(), lib/cardland.sh). The batch's
-    # cards before it that a push reads as reviewed once their landed lines are written (cov) start no check.
-    contractrange . "$tip" "$sha" "$cov" || { readyrm "$3"; echo "$CONTRACTNO$1's change on the commit it would land on, or could not run; nothing was landed: ${CONTRACT_OUT:0:600}"; return 1; }
+    # cards before it that a push reads as reviewed once their landed lines are written (cov) start no check. A card whose
+    # refusal the owner waived at its landing gate (contractWaived, contractgate()) runs none: its landed line keeps the
+    # mark, which the push's check reads (waivedlanded, jq/reviewed.jq), and the owner's reason in its reason too
+    # (CONTRACTWAIVED). Bug: the line kept the reason alone, so a push whose range held that commit refused it.
+    cw=$(jq -r '.contractWaived | strings' <<<"$x") && x=$(jq -c --arg w "$cw" --arg t "$CONTRACTWAIVED" 'del(.contractWaived)
+      + if $w == "" then {} else {contractWaived: $w, reason: ([.reason | strings | select(. != "")] + [$t + $w] | join("; "))} end' <<<"$x") \
+      || { echo "cannot read the card's landed line"; return 1; }
+    [ -n "$cw" ] || contractrange . "$tip" "$sha" "$cov" || { readyrm "$3"; echo "$CONTRACTNO$1's change on the commit it would land on, or could not run; nothing was landed: ${CONTRACT_OUT:0:600}"; return 1; }
     p=false; ! product "$sha" || p=true
     ls+=("$(jq -c --arg s "$sha" --argjson p "$p" '. + {sha: $s, product: $p}' <<<"$x")"); wts+=("$3"); shas+=("$sha"); tip=$sha
     ! contractcovered "$x" || cov+=$sha$'\n'

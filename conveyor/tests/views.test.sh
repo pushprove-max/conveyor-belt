@@ -42,7 +42,7 @@ t_snapshot() { snapshotstart
   # no issue waits on one whose card was shut: shutDeps is an empty list (deps.test.sh t_depsshut holds one).
   # No Pick settings decision is due: pick is an empty list. No card was picked by that rule: its seats are null (#1047).
   # Issue 8 is open, so the blocked c8 says who opened it (by); issue 7 is not, so the waiting c7 has no by. No card
-  # asks the owner a decision: asks is an empty list (dashboard-view.needs-ask.test.mjs holds one that asks).
+  # asks the owner a decision: asks is an empty list (dashboard-view.ct2-needs-ask.test.mjs holds one that asks).
   [ "$(q '.needsYou | del(.before, .pipeline, .engine, .testRules, .prices, .stopped) | map_values(map(del(.reviews, .track, .metrics, .parent, .start, .pickedAt, .priorSec, .totalSec, .earlier)))')" = "{\"asks\":[],\"waiting\":[{\"card\":\"c7\",\"issue\":7,\"title\":\"T7\",\"sentence\":\"a new button\",\"since\":\"${d}T00:05:00Z\",\"doneWhen\":null,\"split\":null,\"seats\":null,\"stalls\":0,\"files\":{\"count\":null,\"paths\":null},\"patch\":null,\"shots\":null}],\"blocked\":[{\"card\":\"c8\",\"issue\":8,\"title\":\"T8\",\"reason\":\"review 1: no answer\",\"tail\":\"\",\"since\":\"${d}T00:04:00Z\",\"doneWhen\":null,\"split\":null,\"seats\":null,\"stalls\":0,\"waitsOn\":null,\"by\":{\"login\":\"o\",\"role\":\"you\",\"pastContributor\":false}}],\"pick\":[],\"farDeps\":[],\"shutDeps\":[]}" ] \
     || fail "needsYou: $(q .needsYou)"
   [ "$(q '.belt | map("\(.card) \(.issue) \(.title) \(.step) \(.review) \(.of) \(.stepAt[14:16]) \(.model) \(.tokens.claude) \(.tokens.codex) \(.usd) \(.reading)") | join(", ")')" \

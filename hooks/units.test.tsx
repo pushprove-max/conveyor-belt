@@ -2,8 +2,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { draw as drawLine, register as loadAgain } from './units'
-import { rowLines } from './units-actions'
-import { OLD_MAP_FETCH, boardOf, paneParts, parseFetch, rebuildingNote } from './sources'
+import { cutLabels, rowLines } from './units-actions'
+import { OLD_MAP_FETCH, boardOf, paneParts, parseFetch, rebuildingNote, tableText } from './sources'
 import { cols, onDesktop } from './elements'
 import type { State } from './sources'
 import { TWO_PROJECTS } from './fixtures/units-two-projects'
@@ -44,6 +44,8 @@ const NO_STAMP = '#!/usr/bin/env bash'
 // The line of units-fetch.sh that runs one of the Board's actions (`act`): the Actions tab sends nothing through a
 // fetch without it.
 const KNOWS_ACT = 'if [ "$mode" = act ]; then'
+// The line of units-fetch.sh that finds or copies a card's path to open (`file`).
+const KNOWS_FILE = 'if [ "$mode" = file ]; then'
 
 // writes: the key of each of the mod's atoms written, in order.
 type World = { files: Map<string, { text: string; at: number }>; reads: string[]; writes: string[]; fetch: string; fetchRc: number; fetchCut?: boolean; boardDir: string | null; boardUrl: string; runs: { argv: string[]; cwd?: string }[]; status: (string | undefined)[]; toasts: string[]; registered: string[]; opened: string[]; clock: ReturnType<typeof mock.clock>; placed?: boolean; hold?: Promise<void>; run: (argv: readonly string[], cwd?: string) => any; actions: string; needsJs: string }
@@ -84,7 +86,7 @@ const world = (on: On, seat: keyof typeof SEATS, fetch: string, files: Record<st
     w.reads.push(e.path)
     // The plugin's own fetch script, unless the test wrote one: a script that knows `stamp` and `act`. The plugin's
     // actions.json: w.actions, and its panels/needs.js: w.needsJs (a test has no disk to read the plugin's own from).
-    const f = w.files.get(e.path) ?? (e.path.endsWith('/hooks/units-fetch.sh') ? { text: `${KNOWS_STAMP}\n${KNOWS_ACT}`, at: 0 }
+    const f = w.files.get(e.path) ?? (e.path.endsWith('/hooks/units-fetch.sh') ? { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 }
       : e.path.endsWith('/.claude/dashboard/actions.json') ? { text: w.actions, at: 0 }
       : e.path.endsWith('/.claude/dashboard/panels/needs.js') ? { text: w.needsJs, at: 0 } : undefined)
     if (!f) throw new Error(`ENOENT ${e.path}`)
@@ -145,7 +147,7 @@ test('/units prints the header, the four sections and the two lanes from one fet
   const text = await units($)
   expect(text).toMatch(/^CONVEYOR +today \$7\.00  ● buildbox\nweekly limit 34% · resets 5h 0m +1 on belt · 1 queued\n/)
   expect(text).toMatch(/\nNEEDS YOU \(1\)\n◆ #3861 Fast lane +12m\n    your yes: Staff land a lane change as a card\.\n/)
-  expect(text).toMatch(/\nON THE BELT \(1\)\n #3863 Rebuild the dashboard +no reading yet\n Build · step 1 of 6  ▱{10}\n ◐ build\n/)
+  expect(text).toMatch(/\nON THE BELT +bookstore · 1 building\n #3863 Rebuild the dashboard +no reading yet\n Build · step 1 of 6  ▱{10}\n ◐ build\n/)
   expect(text).toMatch(/\nQUEUE  1\n 1 #3900 Next up +P1\n/)
   expect(text).toMatch(/\nLANDED TODAY  1 · \$7\.00\n \S+ [AP]M ✓ #3862 One snapshot record +2 reviews  \$4\.20\n/)
   expect(text).toMatch(/\nFAST LANE      nothing open\nRESEARCH LANE  working · last activity 1m ago$/)
@@ -176,14 +178,16 @@ test('the Research lane of a worktree whose path is over 200 characters finds it
 })
 
 // /units is every project's on the machine, not only the plugin's own: a host file with two projects (bakery and
-// gadgetlab; units-fetch.test.sh checks the fetch prints TWO_PROJECTS for that host file) shows both.
-test('/units from a host file with two projects shows both: the first one\'s paused loop and card, the second\'s card under its name', async ($, on) => {
+// gadgetlab; units-fetch.test.sh checks the fetch prints TWO_PROJECTS for that host file) shows both. Bug it also
+// catches (#2877): the text answer's ON THE BELT put both projects' counts in one head and their cards in one list;
+// each project now has its own head, as in the pane's On the belt tab.
+test('/units from a host file with two projects shows both: the first one\'s paused loop and card, the second\'s card under its own head', async ($, on) => {
   const w = world(on, 'main', TWO_PROJECTS)
   await start($, 'main')
   await w.clock.settle()
   const text = await units($)
   expect(text).toMatch(/^CONVEYOR · bakery paused +today \$3\.50  ● lab\n/)
-  expect(text).toMatch(/\nON THE BELT \(bakery 1 · gadgetlab 1\)\n #12 Bread oven timer +[^\n]*\n[^]*\n gadgetlab#7 Gear ratio chart +/)
+  expect(text).toMatch(/\nON THE BELT +bakery · 1 building\n #12 Bread oven timer +[^\n]*\n[^]*\n\nON THE BELT +gadgetlab · 1 building\n gadgetlab#7 Gear ratio chart +/)
 })
 
 // Bug it catches (#1923): a project with the rule Skip the Test step on (its snapshot's testSkip true) drew a Test (T)
@@ -217,7 +221,7 @@ test('an empty board prints every section with its empty line, a missing data fi
     `weekly limit not read${' '.repeat(100 - 21 - 20)}0 on belt · 0 queued`,
     'judge declined no findings today',
     '', 'NEEDS YOU  nothing',
-    '', 'ON THE BELT', '  the belt is empty',
+    '', `ON THE BELT${' '.repeat(100 - 11 - 22)}bookstore · 0 building`, '  the belt is empty',
     '', 'QUEUE', '  the queue is empty',
     '', 'LANDED TODAY', '  nothing landed today',
     '', 'FAST LANE      nothing open',
@@ -236,7 +240,7 @@ test('a fetch that fails or prints nothing readable is the same one line, never 
   const w = world(on, 'main', answer(FULL))
   await start($, 'main')
   await w.clock.settle()
-  expect(await units($)).toContain('ON THE BELT (1)')
+  expect(await units($)).toMatch(/\nON THE BELT +bookstore · 1 building\n/)
   w.fetchRc = 3
   await units($)
   await w.clock.settle()
@@ -298,18 +302,18 @@ test('the pane draws at the width it is given, over 72 too, from bodyColumns or 
   expect(narrow.match(/^.*?DAY SPEND \$\d+\.\d\d/)?.[0]).toHaveLength(56)
 })
 
-// The pane's Board tab for a snapshot (with these notes added) at a width, in pane order: its lines (paneParts)
-// through the pane's own draw, as each Progress's props and each Text's text and colour, row by row (rows) and all
-// together; desktop: each line as the pane hands it to Desktop (onDesktop). The kit's mounted tree draws each
-// Progress as Box and Text, and a spinner's colour is not in that tree, so the case reads the parts the mod hands
-// the engine.
+// The pane's On the belt tab (tab 'belt') or Board tab ('rest') for a snapshot (with these notes added) at a width, in
+// pane order: its lines (paneParts) through the pane's own draw, as each Progress's props and each Text's text and
+// colour, row by row (rows) and all together; desktop: each line as the pane hands it to Desktop (onDesktop). The
+// kit's mounted tree draws each Progress as Box and Text, and a spinner's colour is not in that tree, so the case
+// reads the parts the mod hands the engine.
 type Drawn = { progress?: Record<string, unknown>; text?: string; color?: string }
-const paneDrawn = (snap: string, w: number, notes: string[] = [], desktop = false) => {
+const paneDrawn = (snap: string, w: number, notes: string[] = [], desktop = false, tab: 'belt' | 'rest' = 'belt') => {
   const b = boardOf(parseFetch(answer(snap)))
   const s: State = { now: NOW, ...b, notes: [...b.notes, ...notes], limit: null, fast: { state: 'unread' }, research: { state: 'none' } }
   const Text = (p: object) => ({ type: 'Text', props: p })
   const Progress = (p: object) => ({ type: 'Progress', props: p })
-  const rows: Drawn[][] = paneParts(s, w, 0).rest.map((l, i) => (drawLine(Text, desktop ? onDesktop(l) : l, `p${i}`, undefined, undefined, Progress) as any[]).map(x => {
+  const rows: Drawn[][] = paneParts(s, w, 0)[tab].map((l, i) => (drawLine(Text, desktop ? onDesktop(l) : l, `p${i}`, undefined, undefined, Progress) as any[]).map(x => {
     const { key: _k, children, ...p } = x.props ?? {}
     return x.type === Progress || x.type === 'Progress' ? { progress: p } : { text: [children].flat().join(''), color: p.color }
   }))
@@ -403,7 +407,7 @@ test('a running belt card\'s step line is one spinner with the step name once an
 // colour and no Progress. The pane is 100 columns, so no note wraps.
 test('the rebuilding note is a Progress while a build runs and plain warning text with no Progress while none runs', () => {
   const note = rebuildingNote('bookstore', 27 * 60), other = rebuildingNote('bakery', 5 * 60)
-  const drawn = (over: object) => paneDrawn(snapshot(over), 100, [note, other])
+  const drawn = (over: object) => paneDrawn(snapshot(over), 100, [note, other], false, 'rest')
   const plainNote = (d: ReturnType<typeof paneDrawn>, n: string) => d.texts.some(t => t.text === n && t.color === 'warning')
   for (const [why, over] of [['health.building 1', { health: { loop: true, building: 1 } }], ['recordsNow 2 while behind', { health: { loop: true, building: 0 }, recordsNow: { building: 2 } }],
     ['building 2, 1 of them waiting', { health: { loop: true, building: 2, waitingCount: 1 } }]] as const) {
@@ -428,11 +432,12 @@ test('the rebuilding note is a Progress while a build runs and plain warning tex
 // pane's rows are read from its Box tree (the kit keeps a terminal Progress as its own node, with its text only in its
 // row's Box): on the terminal the step row is one Progress (`Running…`, the engine's text for a Progress with no
 // value) holding the step text, then the text bar; on Desktop it is the bar's label and value text, with no spinner
-// and no text bar. The step row comes under the card's title row and above BUILD MATRIX.
-test('the pane draws ON THE BELT with each card\'s step line, above BUILD MATRIX, as a spinner and text bar on the terminal and one bar on Desktop', async ($, on) => {
+// and no text bar. The step row comes under the card's title row, in the On the belt tab.
+test('the pane\'s On the belt tab draws ON THE BELT with each card\'s step line, as a spinner and text bar on the terminal and one bar on Desktop', async ($, on) => {
   world(on, 'main', answer(snapshot({ belt: [{ ...BELT, step: 'review', review: 1 }] })))
   await start($, 'main')
   await units($)
+  await key($, '3')
   const rows: Record<string, PaneBox[]> = {}
   for (const surface of ['terminal', 'desktop']) {
     const ui = await ($ as any).ui.mount({ plugin: 'conveyor-belt', surface, component: 'Pane', requestId: 'units', props: { title: 'Conveyor', isFocused: false, bodyColumns: 72, placement: 'dock' } })
@@ -443,8 +448,8 @@ test('the pane draws ON THE BELT with each card\'s step line, above BUILD MATRIX
     const texts = (rows[surface] ?? []).map(b => b.text)
     const at = (re: RegExp) => texts.findIndex(t => re.test(t))
     expect(texts.filter(t => /step 2 of 6/.test(t)), `the ${surface} pane's step rows`).toEqual([step])
-    expect([at(/^ON THE BELT/) < at(/#3863 Rebuild the dashboard/), at(/#3863 Rebuild the dashboard/) + 1 === at(/step 2 of 6/), at(/step 2 of 6/) < at(/^BUILD MATRIX/)],
-      `the ${surface} pane's order: head, title row, step row, BUILD MATRIX`).toEqual([true, true, true])
+    expect([at(/^ON THE BELT/) >= 0 && at(/^ON THE BELT/) < at(/#3863 Rebuild the dashboard/), at(/#3863 Rebuild the dashboard/) + 1 === at(/step 2 of 6/)],
+      `the ${surface} pane's order: head, title row, step row`).toEqual([true, true])
   }
   const termRow = (rows.terminal ?? []).find(b => /step 2 of 6/.test(b.text))
   expect(kids(termRow ?? {}).map(c => c.type), 'the terminal step row\'s parts').toEqual(['Progress', 'Text', 'Text', 'Text'])
@@ -458,6 +463,7 @@ test('on the terminal a belt card\'s title line at the pane\'s width keeps its w
   world(on, 'main', answer(snapshot({ belt: [{ ...BELT, usd: 3.48, reading: true }] })))
   await start($, 'main')
   await units($)
+  await key($, '3')
   const W = 60
   const ui = await ($ as any).ui.mount({ plugin: 'conveyor-belt', surface: 'terminal', component: 'Pane', requestId: 'units', props: { title: 'Conveyor', isFocused: false, bodyColumns: W, placement: 'dock' } })
   const boxes = (await ui.findAll({ type: 'Box' })) as PaneBox[]
@@ -467,9 +473,41 @@ test('on the terminal a belt card\'s title line at the pane\'s width keeps its w
     : k.type === 'Button' ? cols(`[ ${String(k.props?.label ?? '')} ]`) : cols(textOf(k))), 0)
   const body = boxes.filter(b => /^p\d+$/.test(String(b.key)))
   const title = body.find(b => b.text.includes('#3863'))
-  expect(body.length > 5, 'the terminal pane\'s body rows').toBe(true)
+  // The On the belt tab's rows: the head, the card's title row and its step row.
+  expect(body.length, 'the terminal pane\'s body rows').toBe(3)
   expect(body.filter(b => width(b) > W).map(b => `${width(b)}: ${b.text}`), 'the terminal body rows wider than the pane').toEqual([])
   expect([title?.text.endsWith(' $3.48'), title ? width(title) <= W : false], `the terminal title row: ${title?.text}`).toEqual([true, true])
+})
+
+// Bug it catches (#2877): ON THE BELT was a section of the Board tab, its head put every project's counts in one
+// bracket that wrapped mid-phrase, and the cards of all projects were one list, so nothing marked where one project's
+// cards ended. Now it is a tab of its own (key 3, its label counts the cards), with a section head per project as
+// BUILD MATRIX draws them: the own project (gadgetlab, second in the host file) first, its slots on the right, a
+// blank line between two projects, and each card under its own project's head. A project with no card (toolshed) has
+// no head: one dim line with its slots after the last head (a tab that dropped it hid that the project is idle).
+test('on the terminal the On the belt tab (key 3) has a head per project, own project first, each card under its head; the Board tab has no ON THE BELT', async ($, on) => {
+  const idle = 'toolshed\t{"needsYou":{"waiting":[],"blocked":[]},"belt":[],"queue":{"next":[],"held":{}},"landed":[],"health":{"loop":true,"state":"running","building":0,"builderCap":2},"cost":{"today":0}}\n'
+  world(on, 'main', TWO_PROJECTS.replace('\t/r/HOME\tbakery\n', '\t/r/HOME\tgadgetlab\n') + idle)
+  await start($, 'main')
+  await units($)
+  const board = await paneLines($, 72)
+  expect(board.filter(l => l.includes('On the belt')), 'the tab line on the Board tab').toEqual([' Board  1 [ Actions ] 2 [ On the belt · 2 ] 3'])
+  // A belt title line reads `#7 Gear…`; a BUILD MATRIX row has its steps between the ID and the title.
+  expect(board.filter(l => /ON THE BELT|#12 Bread|#7 Gear/.test(l)), 'ON THE BELT and its cards\' title lines on the Board tab').toEqual([])
+  expect(board.some(l => l.startsWith('BUILD MATRIX')), 'the Board tab keeps BUILD MATRIX').toBe(true)
+  expect(await key($, '3'), 'a tab Button with the hotkey 3').toBe(true)
+  const belt = await paneLines($, 72)
+  expect(belt.filter(l => l.includes('On the belt')), 'the tab line on the On the belt tab').toEqual(['[ Board ] 1 [ Actions ] 2  On the belt · 2  3'])
+  const head = (right: string) => `ON THE BELT${' '.repeat(72 - 11 - right.length)}${right}`
+  const at = (re: RegExp) => belt.findIndex(l => re.test(l))
+  const [own, ownCard, other, otherCard] = [at(/^ON THE BELT .*gadgetlab/), at(/#7 Gear ratio chart/), at(/^ON THE BELT .*bakery/), at(/bakery#12 Bread oven timer/)]
+  expect([belt[own], belt[other]], 'the two heads').toEqual([head('gadgetlab · 1 building'), head('bakery · 1 building')])
+  expect([own < ownCard, ownCard < other, belt[other - 1], other < otherCard], 'own head, its card, a blank line, the other head, its card')
+    .toEqual([true, true, ' ', true])
+  const toolshed = at(/toolshed/)
+  expect([belt[toolshed], toolshed > otherCard, belt.filter(l => /^ON THE BELT .*toolshed/.test(l))], 'the idle project\'s dim line after the last head, and no head of its own')
+    .toEqual(['  toolshed 0/2 slots', true, []])
+  expect(belt.filter(l => l.startsWith('BUILD MATRIX')), 'BUILD MATRIX on the On the belt tab').toEqual([])
 })
 
 // A node of the mounted pane's tree, as findAll gives it: `children` are its nested nodes, with their keys in props.
@@ -509,7 +547,7 @@ test('on the terminal the part under the tab row is one Box with overflowY="scro
   expect(top.slice(0, -2).map(c => String(c.props?.key)), 'the head rows above the tabs').toEqual(top.slice(0, -2).map((_, i) => `t${i}`))
   expect(top.length > 2 && JSON.stringify(tabs).includes('tab-actions'), 'the tab row is the child before the scroll Box').toBe(true)
   expect([last?.props?.key, last?.props?.overflowY], 'the last child of the pane').toEqual(['body', 'scroll'])
-  expect(body?.text, 'the scroll Box holds the Board tab').toMatch(/ON THE BELT[^]*BUILD MATRIX[^]*LANDED TODAY/)
+  expect(body?.text, 'the scroll Box holds the Board tab').toMatch(/BUILD MATRIX[^]*LANDED TODAY/)
 })
 
 // Bug it catches: the Desktop Code tab got overflowY, which is terminal only (Desktop scrolls the whole pane), or a
@@ -523,7 +561,7 @@ test('on Desktop the pane draws the same tree with no overflowY', async ($, on) 
   expect([desk.root.type, desk.root.props?.flexDirection], 'the Desktop pane root').toEqual(['Box', 'column'])
   // The whole tree, from the outer column to each run of each row: a Box more or less at any depth is a difference.
   expect(shape(desk.root), 'the Desktop tree against the terminal tree').toEqual(shape(term.root))
-  expect(desk.body?.text, 'the body Box holds the Board tab').toMatch(/ON THE BELT[^]*BUILD MATRIX[^]*LANDED TODAY/)
+  expect(desk.body?.text, 'the body Box holds the Board tab').toMatch(/BUILD MATRIX[^]*LANDED TODAY/)
 })
 
 // Issue 1461 (O381). Bug it catches: Claude Code keeps a dock 33 columns wide (body 32), but the pane drew at 40
@@ -752,7 +790,7 @@ test('register, session start, a poll publishes; register again with no session 
   await w.clock.settle()
   expect(fetches(w).length).toBe(1)
   expect(await draw($, 'Pane')).toContain('1 ON BELT')
-  expect(await units($)).toContain('ON THE BELT (1)')
+  expect(await units($)).toMatch(/\nON THE BELT +bookstore · 1 building\n/)
   await w.clock.settle()
   expect(fetches(w).length).toBe(2)
 
@@ -770,7 +808,7 @@ test('register, session start, a poll publishes; register again with no session 
   expect(fetches(w).length).toBe(4)
   expect(again.board()?.belt).toHaveLength(1)
   const board = await again.units()
-  expect(board).toContain('ON THE BELT (1)')
+  expect(board).toMatch(/\nON THE BELT +bookstore · 1 building\n/)
   expect(board).not.toContain('reading the Conveyor snapshot')
 })
 
@@ -827,7 +865,7 @@ test('a load whose first begin fails begins again at the first render a minute l
   expect(w.registered).toEqual([])
   await w.clock.advance(1000)
   await draw($, 'Pane')
-  expect(await units($)).toContain('ON THE BELT (1)')
+  expect(await units($)).toMatch(/\nON THE BELT +bookstore · 1 building\n/)
   expect(w.registered).toEqual(['units'])
   expect(fetches(w).length).toBeGreaterThan(0)
 })
@@ -867,7 +905,7 @@ test('a card\'s own worktree shows no view and never fetches until /units is typ
   expect(await units($)).toBe('units: reading the Conveyor snapshot')
   await card.clock.settle()
   expect(fetches(card).length).toBe(1)
-  expect(await units($)).toContain('ON THE BELT (1)')
+  expect(await units($)).toMatch(/\nON THE BELT +bookstore · 1 building\n/)
   expect(card.status.filter(Boolean)).toEqual([])
 })
 
@@ -973,7 +1011,7 @@ test('with a fetch that does not answer, /units and /units pane on answer at onc
   release()
   await w.clock.settle()
   expect(await draw($, 'Pane')).toContain('1 ON BELT')
-  expect(await units($)).toContain('ON THE BELT (1)')
+  expect(await units($)).toMatch(/\nON THE BELT +bookstore · 1 building\n/)
 })
 
 test('with motion on, the mark of a card on the belt turns once a second, and stands still once the belt is empty', { options: { motion: 'on' } }, async ($, on) => {
@@ -1109,7 +1147,8 @@ test('the live feed\'s board takes the session\'s own project from the fetch: a 
   await start($, 'main')
   await units($)
   await w.clock.settle()
-  expect(await units($)).toMatch(/\n bakery#12 Bread oven timer [^]*\n #7 Gear ratio chart /)
+  // ON THE BELT puts the own project's head first (#2877).
+  expect(await units($)).toMatch(/\n #7 Gear ratio chart [^]*\n bakery#12 Bread oven timer /)
   expect(fetches(w).at(-1)?.argv).toContain('feed')
 })
 
@@ -1832,6 +1871,51 @@ test('plugin problems the Foreman noted: "N plugin problems noted" with a link t
   expect(await draw($, 'Pane')).toContain('! 2 plugin problems')
 })
 
+// Bugs it catches (review follow-ups of #2877): in a 24-column dock the plugin problems' link was one row of 61
+// columns, in Machine details and in the pane with no snapshot (foremanModel); a link broken over rows, whose only
+// URL was `file:///r/my%20main/co`, a wrong file; and a Link whose label was the URL cut to the pane, which Claude Code
+// 2.1.337 draws with hyperlinks off (FORCE_HYPERLINK=0) as the label, a space and the whole URL, a row wider than 24 again.
+// The terminal pane draws a Link with no label, so it shows the URL alone, and only where the whole URL fits; in a
+// narrower pane, a line that points to /units. Desktop at 24 columns and /units at 40 keep the whole URL as text (the
+// Desktop row lost it for the pointer line: review E2).
+test('in a 24-column dock the plugin problems link row fits the pane with hyperlinks off, in Machine details and with no snapshot', async ($, on) => {
+  const fetch = withForeman(['me', '4242', COMMIT_A, 'me', '1', COMMIT_A, UP]).replace('\nhost\t', '\npluginbugs\t2\t/r/my main/conveyor/state/foreman/plugin-bugs.md\nhost\t')
+  const link = 'file:///r/my%20main/conveyor/state/foreman/plugin-bugs.md'
+  await foremanWorld($, on, fetch)
+  await pressDetails($)
+  const drawn = async (surface: 'terminal' | 'desktop', bodyColumns: number) => {
+    const ui = await ($ as any).ui.mount({ plugin: 'conveyor-belt', surface, component: 'Pane', requestId: 'units', props: { title: 'Conveyor', isFocused: false, bodyColumns, placement: 'dock' } })
+    const links = ((await ui.findAll({ type: 'Link' })) as { props: Record<string, unknown> }[]).map(l => l.props as { href: string; label?: string })
+    const texts = ((await ui.findAll({ type: 'Text' })) as { text: string }[]).map(t => t.text)
+    await ui.unmount()
+    return { links, texts }
+  }
+  // The kit gives the element tree, not the terminal's cells, and FORCE_HYPERLINK=0 changes only how Claude Code draws
+  // a Link of that tree. So the case applies Claude Code 2.1.337's no-hyperlink form to each Link: the label, a space
+  // and the whole URL; with no label, the URL alone.
+  const shown = (l: { href: string; label?: string }) => (l.label === undefined ? l.href : `${l.label} ${l.href}`)
+  const term = await drawn('terminal', 24)
+  expect([term.links, term.texts.includes('its file: see /units')], 'terminal at 24: no Link, and the line that points to /units').toEqual([[], true])
+  const wide = await drawn('terminal', 72)
+  expect(wide.links.map(l => [l.href, shown(l) === link, cols(`  ${shown(l)}`) <= 72]), 'terminal at 72: the Link, its no-hyperlink text the URL alone, and whether it fits').toEqual([[link, true, true]])
+  const desk = await drawn('desktop', 24)
+  expect([desk.links, desk.texts.includes(link)], 'Desktop at 24: no Link, and the whole URL as text').toEqual([[], true])
+  // With no snapshot the pane's lines come from foremanModel. Each row as the pane's own draw makes it, with each Link
+  // in its no-hyperlink form, so a run that the draw makes a Link (u) counts its whole URL.
+  const f = parseFetch(fetch)
+  const s: State = { now: NOW, ...boardOf(f), snap: null, pluginBugs: f?.pluginBugs ?? null, limit: null, fast: { state: 'unread' }, research: { state: 'none' } }
+  const Text = (p: object) => ({ type: 'Text', props: p })
+  const Link = (p: object) => ({ type: 'Link', props: p })
+  const rows = (w: number) => paneParts(s, w, 0).rest.map((l, i) => (drawLine(Text, l, `n${i}`, undefined, undefined, undefined, Link) as any[])
+    .map(x => (x.type === Link || x.type === 'Link' ? shown(x.props): [x.props.children].flat().join(''))).join(''))
+  const narrow = rows(24)
+  expect([narrow.includes('  its file: see /units'), narrow.filter(t => cols(t) > 24)], 'the no-snapshot pane at 24, hyperlinks off: the pointer line, and the rows wider than 24').toEqual([true, []])
+  expect(rows(72).filter(t => t.includes(link)), 'the no-snapshot pane at 72, hyperlinks off: the Link row shows the URL once').toEqual([`  ${link}`])
+  for (const [what, st] of [['no snapshot', s], ['a snapshot', { ...s, snap: boardOf(f).snap }]] as const) {
+    expect(tableText(st, 40).split('\n'), `/units at 40 columns with ${what}`).toContain(`  ${link}`)
+  }
+})
+
 // Issue 383: /units ran the plugin copy's fetch, an older one than the engine that wrote waiter.pid with four fields;
 // it read `<session's process> <session>` as the waiter's session, which never equals this one, so /units said the
 // Foreman was not listening while it was. Here the plugin copy's fetch answers that misread, and the fetch of the
@@ -2093,7 +2177,7 @@ const openActions = async ($: any, on: On) => {
 test('the pane opens on the Board tab with no action button; 2 shows the Actions tab with CONTROLS, PUSH AND TESTS and NEEDS YOU', async ($, on) => {
   const w = await openActions($, on)
   const board = await buttons($)
-  expect(board.map(b => [b.key, b.props.hotkey]), 'the Board tab\'s buttons').toEqual([['tab-actions', '2'], ['details', 'm']])
+  expect(board.map(b => [b.key, b.props.hotkey]), 'the Board tab\'s buttons').toEqual([['tab-actions', '2'], ['tab-belt', '3'], ['details', 'm']])
   expect(board[0]?.props.label).toBe('Actions · 2 need you')
   expect(await key($, '2')).toBe(true)
   const text = await draw($, 'Pane', PANE)
@@ -2102,13 +2186,13 @@ test('the pane opens on the Board tab with no action button; 2 shows the Actions
   }
   const shown = await buttons($)
   expect(shown.map(b => [b.props.label, b.props.hotkey ?? null]), 'the Actions tab\'s buttons and keys').toEqual([
-    ['Board', '1'], ['Pause after current', 'p'], ['Stop now: requeue 1', 's'], ['Pause all projects', 'a'],
+    ['Board', '1'], ['On the belt · 1', '3'], ['Pause after current', 'p'], ['Stop now: requeue 1', 's'], ['Pause all projects', 'a'],
     ['Push landed', 'l'], ['Push now', 'n'], ['Run full test suite', 't'], ['Merge the pull request', 'g'],
     ['Approve', null], ['Decline', null], ['Retry', null], ['Hold', null], ['Close', null]])
   expect(acts(w)).toEqual([])
   // 1 goes back to the Board tab.
   expect(await key($, '1')).toBe(true)
-  expect((await buttons($)).map(b => b.key)).toEqual(['tab-actions', 'details'])
+  expect((await buttons($)).map(b => b.key)).toEqual(['tab-actions', 'tab-belt', 'details'])
 })
 
 // #2879 review: the fetch ran with no feed and named bakery its own at owner@buildbox (ownat); a feed then comes, or
@@ -2326,15 +2410,15 @@ const paneLines = async ($: any, bodyColumns: number) => {
 // The lines of the Actions tab from its CONTROLS head to the head after `last`.
 const between = (lines: string[], last: string) => lines.slice(lines.indexOf('CONTROLS'), lines.indexOf(last))
 
-// Bug it catches (issue 2086): tabs that showed no key `1` or `2`, so the keys that switch them were hidden, and an
-// Actions tab with no blank line before a section title, its sections run together.
-test('each tab shows its key, 1 and 2, and a blank line comes before each Actions section title', async ($, on) => {
+// Bug it catches (issue 2086): tabs that showed no key `1`, `2` or `3`, so the keys that switch them were hidden, and
+// an Actions tab with no blank line before a section title, its sections run together.
+test('each tab shows its key, 1, 2 and 3, and a blank line comes before each Actions section title', async ($, on) => {
   await openActions($, on)
   const board = await paneLines($, 72)
-  expect(board.filter(l => l.includes('Actions ·')), 'the tab line on the Board tab with two cards that need you').toEqual([' Board  1 [ Actions · 2 need you ] 2'])
+  expect(board.filter(l => l.includes('Actions ·')), 'the tab line on the Board tab with two cards that need you').toEqual([' Board  1 [ Actions · 2 need you ] 2 [ On the belt · 1 ] 3'])
   await key($, '2')
   const lines = await paneLines($, 72)
-  expect(lines.filter(l => l.includes('Actions ·')), 'the tab line on the Actions tab').toEqual(['[ Board ] 1  Actions · 2 need you  2'])
+  expect(lines.filter(l => l.includes('Actions ·')), 'the tab line on the Actions tab').toEqual(['[ Board ] 1  Actions · 2 need you  2 [ On the belt · 1 ] 3'])
   for (const title of ['CONTROLS', 'PUSH AND TESTS · bookstore', 'NEEDS YOU']) {
     const at = lines.indexOf(title)
     expect(at > 0 ? lines[at - 1] : `no line ${title}`, `the line before the section title ${title}`).toBe(' ')
@@ -2346,7 +2430,7 @@ test('with one card that needs you the tab reads Actions · 1 needs you', async 
   const w = world(on, 'main', answer(FULL))
   await start($, 'main')
   await w.clock.settle()
-  expect((await paneLines($, 72)).filter(l => l.includes('Actions ·')), 'the tab line with one card that needs you').toEqual([' Board  1 [ Actions · 1 needs you ] 2'])
+  expect((await paneLines($, 72)).filter(l => l.includes('Actions ·')), 'the tab line with one card that needs you').toEqual([' Board  1 [ Actions · 1 needs you ] 2 [ On the belt · 1 ] 3'])
   // Bug it catches (review follow-up): at the 24-column dock the button `[ Actions · 1 needs you ]` took 25 columns; it
   // now drops `needs you` there. The tab shown (23 columns) keeps its whole label.
   const tabLines = async (w: number) => (await paneLines($, w)).filter(l => l.includes('Actions') || l.includes('Board ') || l === '2')
@@ -2373,16 +2457,40 @@ test('at 30 columns each tab is on a line of its own, and below 30 each button',
   expect(lines.slice(at, at + 4), 'the NEEDS YOU line of #3850 at 29 columns').toEqual(['#3850 blocked: review 3 was …', '  [ Retry ]', '  [ Hold ]', '  [ Close ]'])
 })
 
-// Bugs it catches: the width check counted the tab shown as a button, so the two tabs stacked at 36 and 37 columns,
-// where their line (36 columns) fits; and at the 24-column dock the Actions button (24 columns) and its key took 26.
-test('the two tabs share a line at 36 columns, and at 24 a tab\'s key goes under it when it does not fit beside it', async ($, on) => {
+// Bugs it catches: the width check counted the tab shown as a button, so the tabs stacked at the width where their
+// line fits (58 columns with the On the belt tab, #2877); and at the 24-column dock the Actions button (24 columns)
+// and its key took 26.
+test('the three tabs share a line at 58 columns and stack at 57, and at 24 a tab\'s key goes under it when it does not fit beside it', async ($, on) => {
   await openActions($, on)
-  const tabLines = async (w: number) => (await paneLines($, w)).filter(l => l.includes('Actions ·') || l.includes('Board ') || l === '2')
-  expect(await tabLines(36), 'the tab lines on the Board tab at 36 columns').toEqual([' Board  1 [ Actions · 2 need you ] 2'])
-  expect(await tabLines(24), 'the tab lines on the Board tab at 24 columns').toEqual([' Board  1', '[ Actions · 2 need you ]', '2'])
+  const tabLines = async (w: number) => (await paneLines($, w)).filter(l => /Actions ·|Board |On the belt/.test(l) || l === '2')
+  expect(await tabLines(58), 'the tab lines on the Board tab at 58 columns').toEqual([' Board  1 [ Actions · 2 need you ] 2 [ On the belt · 1 ] 3'])
+  expect(await tabLines(57), 'the tab lines on the Board tab at 57 columns').toEqual([' Board  1', '[ Actions · 2 need you ] 2', '[ On the belt · 1 ] 3'])
+  expect(await tabLines(24), 'the tab lines on the Board tab at 24 columns').toEqual([' Board  1', '[ Actions · 2 need you ]', '2', '[ On the belt · 1 ] 3'])
   await key($, '2')
-  expect(await tabLines(36), 'the tab lines on the Actions tab at 36 columns').toEqual(['[ Board ] 1  Actions · 2 need you  2'])
-  expect(await tabLines(24), 'the tab lines on the Actions tab at 24 columns').toEqual(['[ Board ] 1', ' Actions · 2 need you  2'])
+  expect(await tabLines(58), 'the tab lines on the Actions tab at 58 columns').toEqual(['[ Board ] 1  Actions · 2 need you  2 [ On the belt · 1 ] 3'])
+  expect(await tabLines(24), 'the tab lines on the Actions tab at 24 columns').toEqual(['[ Board ] 1', ' Actions · 2 need you  2', '[ On the belt · 1 ] 3'])
+})
+
+// Bug it catches (review follow-up of #2877): at the 24-column dock a button and its key that did not fit after the
+// two-space indent still shared it, `  [ Pause after current ] p` (27 columns). The indent goes, and the key goes under
+// its button when the two do not fit side by side, as a tab's key does; a button wider than the pane alone,
+// `[ Merge the pull request ]` (26 columns), has its label cut.
+test('at the 24-column dock no Actions line is wider than the pane; a key that does not fit goes under its button', async ($, on) => {
+  await openActions($, on)
+  await key($, '2')
+  const all = await paneLines($, 24)
+  const lines = all.slice(all.indexOf('CONTROLS'))
+  // Only the lines that hold a button: a lead or a tail is a Text, which the terminal wraps at the pane's width.
+  expect(lines.filter(l => l.includes('[ ') && cols(l) > 24), 'the Actions button lines wider than 24 columns').toEqual([])
+  const at = lines.indexOf('[ Pause after current ]')
+  expect(lines.slice(at, at + 2), 'the Pause button and its key at 24 columns').toEqual(['[ Pause after current ]', 'p'])
+  expect(lines.filter(l => l.startsWith('[ Merge')), 'the Merge button at 24 columns').toEqual(['[ Merge the pull requ… ]'])
+  // Bug it catches (review): the armed prompt cut to `Press s again: stop…`, which hid what the second press does.
+  // The button reads `Press s again` and the whole of what it does goes on the line under the row.
+  expect(await key($, 's')).toBe(true)
+  const armed = await paneLines($, 24)
+  const at2 = armed.indexOf('  [ Press s again ] s')
+  expect(armed.slice(at2, at2 + 2), 'the armed Stop button with its key, then what a second press does, at 24 columns').toEqual(['  [ Press s again ] s', 'stop now and requeue 1 card'])
 })
 
 // Bug it catches: a button that shares the lead's line below 30 columns (`bakery  paused [ Resume ] p`, 28 columns, at
@@ -2418,10 +2526,10 @@ test('an Actions row is its lead, then each button with its key, spaced; the but
     'pull request #2011 · 2 [ Merge the pull request ] g',
     ' ',
   ])
+  // A project's CONTROLS row keeps its buttons on its name's line, its last label cut (issue 2880, the mockup's row).
   expect(between(await paneLines($, 60), 'NEEDS YOU'), 'CONTROLS and PUSH AND TESTS at 60 columns').toEqual([
     'CONTROLS',
-    'bookstore  running',
-    '  [ Pause after current ] p [ Stop now: requeue 1 ] s',
+    'bookstore  running [ Pause after current ] p [ Stop now… ] s',
     'every project [ Pause all projects ] a',
     ' ',
     'PUSH AND TESTS · bookstore',
@@ -2521,7 +2629,7 @@ test('with two projects, the keys press the own project\'s buttons only; another
   await w.clock.settle()
   await key($, '2')
   const shown = await buttons($)
-  expect(shown.filter(b => b.key !== 'tab-board').map(b => [b.key, b.props.label, b.props.hotkey ?? null]), 'the CONTROLS buttons of bakery (own, paused) and gadgetlab (running)').toEqual([
+  expect(shown.filter(b => b.key !== 'tab-board' && b.key !== 'tab-belt').map(b => [b.key, b.props.label, b.props.hotkey ?? null]), 'the CONTROLS buttons of bakery (own, paused) and gadgetlab (running)').toEqual([
     ['resume:bakery', 'Resume', 'p'], ['stop:bakery', 'Stop now: requeue 1', 's'],
     ['pause:gadgetlab', 'Pause after current', null], ['stop:gadgetlab', 'Stop now: requeue 1', null], ['full-test', 'Run full test suite', 't']])
   expect(await drawWide($)).toContain('every project its state is not read')
@@ -2537,6 +2645,37 @@ test('with two projects, the keys press the own project\'s buttons only; another
   expect(await key($, 'u')).toBe(false)
 })
 
+// Bug it catches (issue 2880): in a pane 57 columns wide a project's CONTROLS buttons went on the line under its name,
+// where the Actions tab mockup has them on one line with it, cut at the width. bakery's row fits whole; gadgetlab's
+// (66 columns) has its last label cut so that the line ends at 57. Below 30 columns rowLines still lays it out.
+test('at 57 columns each project\'s CONTROLS buttons share its name\'s line, the last label cut at the width', async ($, on) => {
+  world(on, 'main', TWO_PROJECTS.replace('"cost":{"today":1.5}}', '"cost":{"today":1.5},"control":{"mode":"pause"}}')
+    .replace('"cost":{"today":2}}', '"cost":{"today":2},"control":{"mode":"run"}}'))
+  await start($, 'main')
+  await key($, '2')
+  const lines = await paneLines($, 57)
+  const at = lines.indexOf('CONTROLS')
+  expect(lines.slice(at, at + 3), 'the CONTROLS lines of bakery (paused) and gadgetlab (running) at 57 columns').toEqual([
+    'CONTROLS',
+    'bakery  paused [ Resume ] p [ Stop now: requeue 1 ] s',
+    'gadgetlab  running [ Pause after current ] [ Stop now:… ]',
+  ])
+  expect(lines.every(l => cols(l) <= 57), `a line wider than 57 columns:\n${lines.join('\n')}`).toBe(true)
+})
+
+// Bugs it catches: a cut that left a line wider than the pane, cut a label to nothing, or put the buttons on the
+// name's line where they cannot fit even cut (null: rowLines wraps them). cutLabels is called directly for the edges.
+test('cutLabels: the last label is cut first, to no less than one character and …; null when nothing fits', () => {
+  const b = (label: string, extra = 4) => ({ label, extra })
+  expect(cutLabels(10, [b('Pause'), b('Stop now')], 40), 'a row that fits').toEqual(['Pause', 'Stop now'])
+  expect(cutLabels(10, [b('Pause'), b('Stop now')], 30), 'two labels, 3 columns over: only the last is cut').toEqual(['Pause', 'Stop…'])
+  expect(cutLabels(12, [b('Pause after'), b('Stop')], 30), 'the last cut to two, then the first').toEqual(['Pause…', 'S…'])
+  expect(cutLabels(16, [b('Pause'), b('Stop')], 30), 'each cut to two, the line just fits').toEqual(['P…', 'S…'])
+  expect(cutLabels(17, [b('Pause'), b('Stop')], 30), 'each cut to two, one column over').toBeNull()
+  expect(cutLabels(10, [], 40), 'no buttons').toBeNull()
+  expect(cutLabels(5, [b('Pause')], 29), 'below 30 columns').toBeNull()
+})
+
 // Bug it catches: an actions.json line of a shape the pane does not know (here stop with 3 presses, or a second entry
 // on one line) read anyway, so a press did what the file never said. Each is refused with its line, and no action is offered.
 test('an actions.json line of another shape is refused with its line number, and the Actions tab offers no action', async ($, on) => {
@@ -2549,7 +2688,7 @@ test('an actions.json line of another shape is refused with its line number, and
     await key($, '2')
     const text = await drawWide($)
     expect(text, `the Actions tab for actions.json:\n${bad}`).toContain(`units: .claude/dashboard/actions.json line ${n} `)
-    expect((await buttons($)).map(b => b.key), `the buttons for actions.json:\n${bad}`).toEqual(['tab-board'])
+    expect((await buttons($)).map(b => b.key), `the buttons for actions.json:\n${bad}`).toEqual(['tab-board', 'tab-belt'])
     await key($, '1')
   }
 })
@@ -2571,7 +2710,7 @@ test('the Actions tab offers what the Board does: the control mode, Stop now\'s 
   await start($, 'main')
   await key($, '2')
   expect((await buttons($)).map(b => b.props.label), 'the Actions tab\'s buttons for the snapshot\n' + SPARED).toEqual([
-    'Board', 'Pause after current', 'Stop now: requeue 1', 'Pause all projects', 'Push now'])
+    'Board', 'On the belt · 2', 'Pause after current', 'Stop now: requeue 1', 'Pause all projects', 'Push now'])
   const text = await drawWide($)
   expect(text, 'the failed push\'s line').toContain('#3871 push failed: push: the pre-push hook failed')
   expect(text).toContain('Conveyor pushes again by itself')
@@ -2712,4 +2851,95 @@ test('the Actions tab sends every action of actions.json for the snapshot of the
   expect(BOARD_ONLY.filter(id => !ids.includes(id)), 'BOARD_ONLY names only ids of actions.json').toEqual([])
   const want = [...new Set(ids.filter(id => !BOARD_ONLY.includes(id)))].sort()
   expect([...new Set(acts(w).map(a => a[1]))].sort(), `the actions the Actions tab sent for the snapshot, running then paused\n${same(false)}`).toEqual(want)
+})
+
+// The paths of a card blocked at Test (the snapshot's needsYou paths): its failed test file at its failing line, and
+// its log, named alone in the cards folder. The host is buildbox, over ssh (answer()), so a press copies the file.
+const LINK_PATHS = [{ label: 'test', path: 'conveyor/tests/deps.test.sh', line: 212 }, { label: 'log', path: 'c4-3850.test', line: null }]
+const LINK_COPY = `${HOME}/.cache/conveyor/units/c4-3850/c4-3850.test`
+// The world of a blocked card with those paths. copy: what the fetch's file mode answers (stubbed: the copy over ssh is
+// units-fetch-file.test.sh's), the copy's path, or its exit and reason; the opener (xdg-open on Linux) always opens.
+const LINK_SNAP = snapshot({ needsYou: { waiting: [], blocked: [{ ...BLOCKED, paths: LINK_PATHS }] } })
+const linkWorld = (on: On, copy: { out: string } | { rc: number; err: string }, files: Record<string, string> = {}) => {
+  const w = world(on, 'main', answer(LINK_SNAP), files)
+  on('session.info', () => ({ value: { transcriptPath: `${HOME}/t.jsonl`, platform: 'linux' } }))
+  const base = w.run
+  const out = (exitCode: number, stdout: string, stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
+  w.run = (argv, cwd) => {
+    if (argv[0] === 'bash' && argv[2] === 'file') return (w.runs.push({ argv: [...argv], cwd }), 'out' in copy ? out(0, `${copy.out}\n`) : out(copy.rc, '', `${copy.err}\n`))
+    if (argv[0] === 'xdg-open' || argv[0] === 'open') return (w.runs.push({ argv: [...argv], cwd }), out(0, ''))
+    return base(argv, cwd)
+  }
+  return w
+}
+const linkRuns = (w: World) => w.runs.filter(r => (r.argv[0] === 'bash' && r.argv[2] === 'file') || r.argv[0] === 'xdg-open' || r.argv[0] === 'open').map(r => r.argv.slice(r.argv[0] === 'bash' ? 2 : 0))
+const pressLink = async ($: any, w: World, href: string) => {
+  const ui = await mountPane($)
+  await ui.press({ key: 'paths:c4-3850', link: { href } })
+  await ui.unmount()
+  await w.clock.settle()
+}
+// Where the pane draws text about the card's links: whether the row of its Markdown (paths:c4-3850) is there, the text
+// of the rows down to that one, and the rows' text right under it, the wrapped line's parts joined at their spaces.
+const aroundLinks = async ($: any) => {
+  const ui = await mountPane($)
+  const rows = ((await ui.findAll({ type: 'Box' })) as PaneBox[]).filter(b => /^p\d+$/.test(String(b.key)))
+  await ui.unmount()
+  const at = rows.findIndex(b => kids(b).some(c => c.type === 'Markdown' && c.props?.key === 'paths:c4-3850'))
+  return { found: at >= 0, above: rows.slice(0, at + 1).map(b => b.text).join('\n'), under: rows.slice(at + 1).map(b => b.text.trim()).join(' ') }
+}
+
+// Bugs it catches: a blocked card's evidence shows as no link (or under no key the press reaches); a press on a link
+// of a card whose host is another machine opens the build machine's path, or opens before the copy is made, or opens
+// something other than the copy in the cache folder.
+test('a blocked card draws its paths as Markdown links; a press copies the file from the build machine and opens the copy', async ($, on) => {
+  const w = linkWorld(on, { out: LINK_COPY })
+  await start($, 'main')
+  await w.clock.settle()
+  const ui = await mountPane($)
+  const md = (await ui.findAll({ type: 'Markdown' })) as Found[]
+  const rows = ((await ui.findAll({ type: 'Box' })) as PaneBox[]).filter(b => /^p\d+$/.test(String(b.key)))
+  await ui.unmount()
+  expect(md.map(m => [m.key, m.props.text]), 'the Markdown under the blocked card').toEqual([['paths:c4-3850',
+    'test [conveyor/tests/deps.test.sh:212](file:conveyor/tests/deps.test.sh) · log [c4-3850.test](file:c4-3850.test)']])
+  // The row right after the blocked card's reason line is the one that holds that Markdown, and it is its only part.
+  const reason = rows.findIndex(b => /#3850/.test(b.text) && /review 3 was NO-GO/.test(b.text))
+  expect([reason >= 0, kids(rows[reason + 1] ?? {}).map(c => [c.type, c.props?.key])], 'the row under the blocked card\'s reason line')
+    .toEqual([true, [['Markdown', 'paths:c4-3850']]])
+  await pressLink($, w, 'file:c4-3850.test')
+  expect(linkRuns(w), 'the copy asked of the fetch, then the opener').toEqual([['file', 'bookstore', 'c4-3850', 'log', 'c4-3850.test'], ['xdg-open', LINK_COPY]])
+  expect(await drawWide($)).not.toContain('units: could not')
+})
+
+// Bug it catches: a copy that failed still opened a file (a stale copy, or the build machine's path), or failed with
+// no word of why, so a press seemed to do nothing, or drew its reason away from the links pressed (above them, or
+// under another card).
+test('a copy that fails draws the could-not-copy line under the links and opens nothing', async ($, on) => {
+  const w = linkWorld(on, { rc: 255, err: 'buildbox did not answer' })
+  await start($, 'main')
+  await w.clock.settle()
+  await pressLink($, w, 'file:conveyor/tests/deps.test.sh')
+  expect(linkRuns(w), 'the copy asked, and no opener').toEqual([['file', 'bookstore', 'c4-3850', 'test', 'conveyor/tests/deps.test.sh']])
+  const want = 'units: could not copy conveyor/tests/deps.test.sh from buildbox: buildbox did not answer'
+  const got = await aroundLinks($)
+  expect([got.found, got.above.includes('units: could not'), got.under.slice(0, want.length)], 'the links row, the line above or on it, and the rows right under it')
+    .toEqual([true, false, want])
+})
+
+// Bug it catches: a card of a live feed read at another machine and main (owner@oven, /r/other) had its file asked of
+// the host file's machine and main (buildbox, another card's file); the fetch is told where the card was read, and
+// refuses when the host file reads that record elsewhere (units-fetch-file.test.sh).
+test('a press on a link of a live feed card asks the fetch for the file where the feed read that card', async ($, on) => {
+  const base = JSON.parse(feed(LINK_SNAP))
+  const oven = { ...base, host: 'oven', ssh: 'owner@oven', records: [{ ...base.records[0], main: '/r/other' }] }
+  const w = linkWorld(on, { rc: 1, err: 'the card was read at owner@oven in /r/other' }, { [FEED]: JSON.stringify(oven) })
+  await start($, 'main')
+  await w.clock.settle()
+  await pressLink($, w, 'file:c4-3850.test')
+  expect(linkRuns(w), 'the copy asked with the feed card\'s machine and main, and no opener')
+    .toEqual([['file', 'bookstore', 'c4-3850', 'log', 'c4-3850.test', 'owner@oven', '/r/other']])
+  const want = 'units: could not copy c4-3850.test from oven: the card was read at owner@oven in /r/other'
+  const got = await aroundLinks($)
+  expect([got.found, got.above.includes('units: could not'), got.under.slice(0, want.length)], 'the links row, the line above or on it, and the rows right under it')
+    .toEqual([true, false, want])
 })

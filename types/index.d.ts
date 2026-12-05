@@ -17,8 +17,10 @@ declare module 'claude-code' {
       details: boolean
       now: number
       // The pane's tab and the Actions tab's presses (hooks/units-actions.tsx).
-      tab: 'board' | 'actions'
+      tab: 'board' | 'actions' | 'belt'
       presses: { armed: { addr: string; at: number } | null; said: Record<string, PaneSaid>; undoRow: string | null }
+      // The last press on a card's path link that opened nothing: the card (`<repo>/<card>`) and the line it draws.
+      linkFail: { card: string; text: string } | null
     }
   }
 }

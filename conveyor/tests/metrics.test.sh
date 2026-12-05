@@ -546,3 +546,32 @@ t_metricswait() {
   [ "$(jq -c '.belt[], .metrics.cards[] | select(.card == "c1") | .metrics.waitWhy' <<<"$out" | sort -u)" = '{"Depends on":60,"cap":120,"guard":60}' ] \
     || fail "the card of #1 does not give its wait by cause: $(jq -c '[.belt[], .metrics.cards[] | select(.card == "c1") | .metrics]' <<<"$out")"
 }
+
+# Issue 2881. Bug it catches: a resumed Claude call's line kept its result's modelUsage as stats.byModel, and on a
+# resumed session that is the session's totals so far, so each warm ping and resumed fix counted the build again. With
+# the totals the session had before the call (clb: {id, total}, clbase(), lib/claudelast.sh), each model's own tokens
+# are the result's less those: here read equals the call's usage read, for one model and for two. A model the call did
+# not run (Sonnet: its totals did not move) is no model of the call. clb of another session (a resume that was lost
+# and started fresh), and no clb (a call that was not resumed), keep the result's modelUsage as it is.
+t_metricsresumedbymodel() {
+  local mu1 mu2 b one two
+  mu() { jq -cn --argjson r "$1" --argjson o "$2" '{inputTokens: 10, cacheCreationInputTokens: 50, cacheReadInputTokens: $r, outputTokens: $o}'; }
+  out() { # <the result's modelUsage> <the call's usage read>
+    jq -cn --argjson m "$1" --argjson rd "$2" '{type: "system", subtype: "init", session_id: "s-1"},
+      {type: "result", is_error: false, num_turns: 1, session_id: "s-1", usage: {input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: $rd, output_tokens: 3}, modelUsage: $m}'; }
+  rd() { jq -cRn --arg m claude-opus-5-5 --arg e "" --argjson s 1 --argjson clb "$2" -f "$SRC/jq/sessionread.jq" <<<"$1" | tail -n 1; }
+  mu1=$(jq -cn --argjson o "$(mu 5000 40)" '{"claude-opus-5-5": $o}')
+  mu2=$(jq -cn --argjson o "$(mu 5000 40)" --argjson h "$(mu 700 9)" --argjson s "$(mu 300 2)" '{"claude-opus-5-5": $o, "claude-haiku-5-5": $h, "claude-sonnet-5-5": $s}')
+  # Before the call: Opus read 4900, Haiku 600, Sonnet 300 (all of Sonnet's); the call read 100 on Opus and 100 on Haiku.
+  b=$(jq -cn --argjson o "$(mu 4900 37)" --argjson h "$(mu 600 8)" --argjson s "$(mu 300 2)" '{id: "s-1", total: {"claude-opus-5-5": $o, "claude-haiku-5-5": $h, "claude-sonnet-5-5": $s}}')
+  one=$(rd "$(out "$mu1" 100)" "$b"); two=$(rd "$(out "$mu2" 200)" "$b")
+  [ "$(jq -c '[.usage.read, .stats.byModel, .stats.models]' <<<"$one")" = '[100,{"claude-opus-5-5":{"input":0,"write":0,"read":100,"output":3}},["claude-opus-5-5"]]' ] \
+    || fail "a resumed one-model call's byModel is not its own tokens (usage read 100): $one"
+  [ "$(jq -cS '[.usage.read, ([.stats.byModel[].read] | add), .stats.byModel, .stats.models]' <<<"$two")" \
+    = '[200,200,{"claude-haiku-5-5":{"input":0,"output":1,"read":100,"write":0},"claude-opus-5-5":{"input":0,"output":3,"read":100,"write":0}},["claude-haiku-5-5","claude-opus-5-5"]]' ] \
+    || fail "a resumed two-model call's byModel is not its own tokens (usage read 200, 100 a model; Sonnet did not run): $two"
+  [ "$(rd "$(out "$mu1" 100)" "$(jq -c '.id = "s-other"' <<<"$b")" | jq -c '.stats.byModel[].read')" = 5000 ] \
+    || fail "totals of another session were taken off this call's modelUsage"
+  [ "$(rd "$(out "$mu1" 100)" null | jq -c '.stats.byModel[].read')" = 5000 ] \
+    || fail "a call that was not resumed no longer keeps its result's modelUsage as byModel"
+}

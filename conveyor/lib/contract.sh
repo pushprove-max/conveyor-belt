@@ -119,17 +119,68 @@ contractrun() { # <worktree>
   contractrange "$1" "$base" "$head"
 }
 
+# CONTRACTWAIVE: the start of the owner's decision that lets a card's change land though the persisted-contract check
+# refuses it: `conveyor.sh decide <card> "WAIVE-CONTRACT: <why>"`, for a change the check reads by names, not by stored
+# shapes (a writer's control flow, say). Kept with the issue's other decisions, it holds for one card (contractwaived()).
+CONTRACTWAIVE='WAIVE-CONTRACT:'
+# The start of the reason on the landed line of a card that landed on the owner's waiver (landone(), lib/claim.sh).
+# shellcheck disable=SC2034 # read by landone() in lib/claim.sh
+CONTRACTWAIVED='the owner waived the persisted-contract check: '
+# The owner's waiver of the check for <card> of <issue> (0: a card with no GitHub issue), of <issue json>: the newest of
+# its kept decisions (the section of the owner's decisions at the end of its body, DECIDESEC in lib/lane.sh, and of a
+# GitHub issue's decisions file, decidedpart()) that names CONTRACTWAIVE, by the time of its heading (DECIDEAT). Its
+# text elsewhere in the body is the issue's, never a waiver. That decision waives when its first line is CONTRACTWAIVE
+# and a reason, and <card> is the one card picked at or after its time: of the issue's cards, kept and given back, or
+# of <card> alone for issue 0. Bug: a waiver held for each later card of the issue, so a `retry --fresh` after a waived
+# card blocked built another change, which landed on the old waiver with no owner's look. Bug: an older malformed
+# waiver blocked the card though the owner recorded a valid one after it. 0: prints the reason (300 characters at
+# most). 1: none, or one for another card (it prints which). 2: the newest names CONTRACTWAIVE in any other shape (no
+# reason, or not the decision's first line), or a record that does not read: prints which line, or why.
+contractwaived() { # <card> <issue> <issue json>
+  local d o p
+  d=$(decidedpart "$3") || { echo "the owner's decisions kept for the issue could not be read"; return 2; }
+  p=$(stdb ask issue retried "$2" -- issue cards "$2" 2>/dev/null | jq -Rnc --arg c "$1" --argjson n "$2" \
+    '[inputs | fromjson? | objects | select(.step == "picked" and .issue == $n and ($n != 0 or .card == $c)) | {card, time}]') \
+    || { echo "the card records could not be read for the cards picked after the owner's waiver"; return 2; }
+  o=$(jq -r --arg d "$d" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg w "$CONTRACTWAIVE" --arg c "$1" --argjson p "$p" "$DECIDESEC"'
+    def waivers($src): split("\n") as $o | ($o | decidesec($h)) as $s | select($s != null)
+      | range($s; $o | length) as $i | $o[$i] | select(index($w))
+      | ([range($s; $i) | select($o[.] | startswith($ap))] | last) as $a
+      | {at: (if $a then $o[$a] | ltrimstr($ap) else "" end)}
+      + if $a == $i - 2 and $o[$i - 1] == "" and test("^> " + $w + " +\\S")
+        then {why: (sub("^> " + $w + " +"; "") | .[0:300])} else {bad: "\($src), line \($i + 1): \(.[0:200])"} end;
+    [((.body | strings) // "" | waivers("the issue body")), ($d | waivers("the decisions kept for the issue"))]
+    | sort_by(.at) | last as $l | [$p[] | select(.time >= $l.at) | .card] as $k
+    | if $l == null then "1" elif $l.bad then "2 \($l.bad)" elif $k == [$c] then "0 \($l.why)"
+      else "1 the owner'"'"'s waiver of \($l.at) is for the one card picked after it, and \($k | join(", ")) were picked after it" end' <<<"$3") \
+    || { echo "the issue could not be read for the owner's decisions"; return 2; }
+  [ -z "${o:2}" ] || printf '%s\n' "${o:2}"
+  return "${o%% *}"
+}
+
 # The landing gate's check (cardtest(), lib/cardland.sh). 0: on to land. A refusal goes to one fix session
 # (CONTRACTFIX, with the check's message), then checked() (lib/donewhen.sh): 2, the fixed change goes back to review
 # (cfix, card()'s local, keeps each BLOCKED line a fix session was given). The check stops at the first writer with no
 # covering test, so a change with two such writers names the second only once the first is fixed: that refusal gets its
 # own fix session. A refusal whose BLOCKED line a fix session already had, or a check that could not run: the card
-# blocks with the check's message, 1.
+# blocks with the check's message, 1. A refusal the owner waived (contractwaived()) is on to land, 0, with no fix
+# session: the reason is kept as contractWaived in cwaived (card()'s local, for its own landing) and on its
+# <worktree>.ready (for a batch's), so the check of the commit it lands on (landone(), lib/claim.sh) does not refuse it
+# either, and its landed line keeps the reason and the mark, which the push's check reads (conveyor_waived() in
+# .claude/hooks/adversarial-review-gate.sh). A waiver that does not read blocks the card, naming its line.
+# shellcheck disable=SC2034 # cwaived is card()'s local, read by cardland() (lib/cardland.sh)
 contractgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <branch>
-  local c=$1 n=$2 wt=$3 out rc t b
+  local c=$1 n=$2 wt=$3 out rc t b w
+  cwaived=''
   contractrun "$wt"; rc=$?; out=$CONTRACT_OUT
   [ $rc != 0 ] || return 0
   [ $rc = 2 ] || { block "$c" "$n" "$wt" "contract: the persisted-contract check could not run, so nothing landed: ${out:0:2000}"; return 1; }
+  w=$(contractwaived "$c" "$n" "$4"); case $? in
+    0) cwaived=$w; readyput "$wt" '.extra.contractWaived = $w' --arg w "$w" || readyrm "$wt"
+      echo "conveyor: card $c: the persisted-contract check refuses its change, and $OWNER waived it for this card: $w"; return 0 ;;
+    1) [ -z "$w" ] || echo "conveyor: card $c: the persisted-contract check refuses its change, and $w" ;;
+    2)block "$c" "$n" "$wt" "contract: the owner's waiver of the persisted-contract check does not read, so nothing landed: $w"; return 1 ;;
+  esac
   b=$(grep -m 1 'BLOCKED:' <<<"$out")
   ! grep -qxF -e "$b" <<<"${cfix:-}" || { block "$c" "$n" "$wt" "contract: the persisted-contract check still refuses the change after its fix session; nothing landed: $b"$'\n'"${out:0:2000}"; return 1; }
   readyrm "$wt"; locked giveway "$c" "$wt" fixing

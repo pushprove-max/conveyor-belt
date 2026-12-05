@@ -382,7 +382,8 @@
   // (in Landed today, or on the belt for its push or the close of its issue) has no step left to set.
   // The card is read from this part (unshaped: building, review, needs, landed; first in the panel's own columns), by
   // its project and card id; a card this part does not list (another project's, or an older card of the day) shows
-  // none of them. The Card Inspector (panel inspect) shows them for a card of any project: one of another project is
+  // none of them, but a landed one (a Landed today row, or its Inspector) shows them from its own row, as rowFoot
+  // does: the part keeps only the day's newest landings. The Card Inspector (panel inspect) shows them for a card of any project: one of another project is
   // read from that project's part (projectOf; on a live feed the page asks for it, ctx.askProject, and says so until
   // it comes), and its Settings, Pick for me and Apply act on that project. With every project shown (the Board asks for a project) this part holds
   // the last project picked, so the lines come from the row's own snapshot: a belt row shows only "Waiting behind #N"
@@ -399,7 +400,8 @@
   const sameIn = (box, x) => Array.from(box.querySelectorAll(FOCUSABLE)).filter((y) => sigOf(y) === sigOf(x));
   // The focused control of the lines drawn before (was), as [it, the nth of its kind (tag, data-act, seat) there], or null.
   const focusIn = (was, a) => (was && a && a !== was && was.contains(a) ? [a, sameIn(was, a).indexOf(a)] : null);
-  function foot(li, panel, c, redraw, acts = true, own = null) {
+  // fold: the open state of the Done-when line where the panel keeps its own (doneWhen), else null.
+  function foot(li, panel, c, redraw, acts = true, own = null, fold = null) {
     if (typeof redraw === 'function') footers.set(panel, redraw);
     const was = li.querySelector(':scope > .board-foot'), focus = focusIn(was, li.ownerDocument.activeElement);
     if (was) was.remove();
@@ -408,12 +410,16 @@
     const of = cardRepo(c), P = projectOf(panel === 'inspect' ? of : S.d.repo);
     if (!P) { reading(li, panel, of, focus); return; }
     const got = footItem(panel, c, P);
-    if (!got) return;
+    if (!got) {
+      // A landed card past the part's newest landings: its own row carries its Done-when check, stalls, split and seats.
+      if (panel === 'landed' || (panel === 'inspect' && c && c.landed === true)) rowFoot(li, 'landed', c, S.ctx, focus, fold);
+      return;
+    }
     const { k, item, repo, landed } = got, box = S.ctx.h('div', 'board-foot'), where = `foot:${panel}:${repo}:${c.card}`;
     // An action in the lines says what it did here (say), not in the Board panel clicked last.
     ['click', 'input', 'change', 'keydown'].forEach((t) => box.addEventListener(t, () => { S.from = where; }, true));
-    doneWhen(box, item, P); stalls(box, item); splitNote(box, item);
-    if (k === 'building' || k === 'review') beltNote(box, item, S.ctx);
+    doneWhen(box, item, P, fold); stalls(box, item); splitNote(box, item);
+    if (k ==='building' || k === 'review') beltNote(box, item, S.ctx);
     footSeats(box, item, repo === P.repo ? P : null, acts && !landed, where);
     put(li, box, focus);
   }
@@ -421,14 +427,14 @@
   // snapshot (c), drawn with its panel's ctx (a page opened at every project has never drawn this part). A belt row
   // still says that it let another land first or took a slot beyond the cap. A Landed today row has its own Done-when
   // check, stalls, split and seats (the collector's landed row), with no buttons (a landed card has no step left to
-  // set) and no project's file links.
-  function rowFoot(li, panel, c, ctx, focus) {
+  // set) and no project's file links. fold: as foot's.
+  function rowFoot(li, panel, c, ctx, focus, fold = null) {
     if (!ctx || !c || typeof c !== 'object') return;
     if (panel === 'belt') put(li, beltNote(ctx.h('div', 'board-foot'), c, ctx), focus);
     if (panel !== 'landed') return;
     if (!S.ctx) S.ctx = ctx;  // a page opened at every project has never drawn this part
     const box = ctx.h('div', 'board-foot');
-    doneWhen(box, c, null); stalls(box, c); splitNote(box, c); seatsNote(box, c, null);
+    doneWhen(box, c, null, fold); stalls(box, c); splitNote(box, c); seatsNote(box, c, null);
     put(li, box, focus);
   }
   // The project a row's card c names, else the one steered.
@@ -523,8 +529,10 @@
     failed.forEach((x) => ul.append(T.fill(h('li', null), x, url, known, 'dw')));
     return ul;
   }
-  // P: the card's project (its file links), or null (no links).
-  function doneWhen(el, item, P) {
+  // P: the card's project (its file links), or null (no links). fold: { open(), set(open) }, the line's open state where
+  // a panel keeps its own (the Card Inspector: open until the owner closes it there); else the Board's, by card
+  // (S.dwOpen: closed until the owner opens it).
+  function doneWhen(el, item, P, fold = null) {
     const h = S.ctx.h, d = item.doneWhen, url = P ? P.d.repoUrl : null;
     if (!d || typeof d !== 'object' || num(d.items) === null) return;
     const failed = issues(d.failed).filter((x) => typeof x === 'string'), line = `Done when: ${num(d.met) ?? 0} of ${d.items} met`;
@@ -537,10 +545,11 @@
     if (failed.length) det.append(dwFailed(failed, url));
     if (card) {
       const stamp = JSON.stringify([d, item.step, item.stepAt, item.time]), got = S.dw.get(JSON.stringify([card, stamp])), at = card;
-      det.open = S.dwOpen.has(at);
+      const keep = fold || { open: () => S.dwOpen.has(at), set: (o) => { if (o) S.dwOpen.add(at); else S.dwOpen.delete(at); } };
+      det.open = keep.open();
       det.addEventListener('toggle', () => {
-        if (det.open === S.dwOpen.has(at)) return;  // the draw's own open, not the owner's
-        if (det.open) S.dwOpen.add(at); else S.dwOpen.delete(at);
+        if (det.open === keep.open()) return;  // the draw's own open, not the owner's
+        keep.set(det.open);
         if (det.open) readDoneWhen(item, stamp, true);
         relength();
       });

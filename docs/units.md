@@ -26,16 +26,7 @@ right-aligned and the title is what gives way.
   can pick now, and `held` is those that you hold. A card that a rule skips, or that waits on an open issue or a
   release, is in neither. A card on the belt that the queue still lists counts once, on the belt. When the figures
   do not fit beside the weekly limit, they go on a line of their own under the head, and wrap between whole figures.
-  With no follow-up, they do not show. While the loop runs with a builder
-  cap, the `ON THE BELT` head gives the cards on the belt and the cap. The count is never below the cards on the belt
-  that the cap counts, even when the loop's last count is lower. It also gives a card that lands or has landed,
-  which the cap does not count (`ON THE BELT (2 of 7, 1 landing not counted)`). When the snapshot is older than the
-  card records or the loop's own count, the head gives the count the loop gives now. When the loop gives no count, the
-  head gives the snapshot's count, or else the cards on the belt that the cap counts. With no card on the belt and no
-  count from the loop or the snapshot, the head shows `ON THE BELT` with no count. The Board uses the loop's count only when the snapshot is older than the card records. With more than
-  one project, each project's count follows its name (`ON THE BELT (bakery 1 of 3 · gadgetlab 1)`). When follow-up
-  cards are on the belt, their count follows (`ON THE BELT (3 of 7) · 2 follow-ups`). A card that landed and waits
-  for its push is not in it. In `/units` a
+  With no follow-up, they do not show. In `/units` a
   dim line under the head gives how many findings the review's judge declined today (`judge declined 3 findings today`), from the
   snapshot's declined list (its `declined` and `declinedRest` lines by the judge, by this machine's day, each line
   once).
@@ -138,8 +129,19 @@ right-aligned and the title is what gives way.
   with its block reason until the next snapshot, and then leaves it. A landed or shut card leaves both lists. When the Foreman session that wrote
   the note ends or loses the role, the note goes away within five minutes, and a card that is still blocked shows
   under `NEEDS YOU` again. With no such card, the heading does not show.
-- **ON THE BELT**: under the heading, the same count against the builder cap as the head, when the loop gives it; then
-  four lines a card and a blank line between cards.
+- **ON THE BELT**: a heading for each project with cards on the belt, as BUILD MATRIX has: `ON THE BELT` on the
+  left, and on the right the project and its slots in use against the builder cap (`bookstore · 3/4 slots`, or
+  `bookstore · 3 building` when the loop gives no cap), the same count as BUILD MATRIX. The count is never below the
+  cards on the belt that the cap counts, even when the loop's last count is lower. When the snapshot is older than the
+  card records, the count is the one the loop gives now. When the loop gives no count, the heading gives the
+  snapshot's count, or else the cards on the belt that the cap counts. The cap does not count a card that lands or
+  has landed: with a cap, `1 landing not counted` follows the slots. When follow-up cards are on the belt, their count
+  comes last: `bookstore · 6/8 slots · 1 follow-up`. A follow-up card that landed and waits for its push is not in that
+  count. When the pane is too narrow for all of it, the parts that do not fit go on dim lines under the heading, and
+  none is left out. The session's own project comes first, and a blank line comes between two projects. Under each heading are
+  that project's cards: four lines a card and a blank line between cards. After the last heading, each project with
+  no card on the belt has one dim line with its name and its slots. With no card on the belt, the first project's
+  heading shows, and under it `the belt is empty`.
   1. The issue and its short title in bold (a follow-up: what it fixes and the issue it came from, `Board: … ↳ #12`,
      never the raw `[P2] path:line …` title), then right-aligned when the card was picked up (local time, with the date
      when it is not today), its overall time so far (from its pick-up, never the time it sat queued; a card resumed
@@ -255,7 +257,6 @@ not be read, a fetch error and the snapshot age note. These wrap too, so no numb
 
 - The pass line of a whole-suite run that runs failed cases again goes on a line of its own. On a very narrow pane,
   `failed cases again:` and the pass go on two lines.
-- The `ON THE BELT` head breaks inside a project's part, at its commas and then at its spaces.
 - In PICK ORDER, a parent's title goes on lines under its row when its counts leave it no room, and a dependency's
   state under `Requires` breaks at its spaces. When a long project name leaves too little room beside the issue ID,
   the counts, the title and the states go on lines under the ID, indented by two spaces.
@@ -276,15 +277,16 @@ A word wider than the pane breaks between whole characters.
   lines: `ON BELT` and `READY` on the first, `WAITING` and `NEEDS YOU` on the second. `NEEDS YOU` is not cut off.
   With an open follow-up, the follow-ups figures of the `/units` head show on a line of their own under the band
   (`follow-ups 6 (2 on the belt · 2 queued · 1 held)`), and wrap between whole figures.
-- **The tabs**, under the count band: `Board` and the actions tab. The pane opens on Board in each session. Click a tab, or
-  press `1` (Board) or `2` (the actions tab) while the pane has the focus. Each tab has its key after it in dim text. When
-  cards need you, the actions tab shows how many after its name: `· 1 needs you`, `· 2 need you`. When that tab is
-  wider than the pane, it shows only the count: `· 1`. When the two tabs
-  do not fit on one line, each goes on a line of its own. When a tab's key does not fit next to it, the key goes on
-  the line under it. Board shows the parts below. The actions tab shows the
-  parts in [The actions tab](#the-actions-tab).
+- **The tabs**, under the count band: `Board`, the actions tab and `On the belt`. The pane opens on Board in each
+  session. Click a tab, or press `1` (Board), `2` (the actions tab) or `3` (On the belt) while the pane has the focus.
+  Each tab has its key after it in dim text. When cards need you, the actions tab shows how many after its name:
+  `· 1 needs you`, `· 2 need you`. When that tab is wider than the pane, it shows only the count: `· 1`. The On the
+  belt tab shows the number of cards on the belt after its name: `On the belt · 15`. When the tabs do not fit on one
+  line, each goes on a line of its own. When a tab's key does not fit next to it, the key goes on the line under it.
+  Board shows the parts below, except ON THE BELT. On the belt shows ON THE BELT. The actions tab shows the parts in
+  [The actions tab](#the-actions-tab).
   In the terminal, the head, the count band and the tabs stay at the top of the pane. The part under the tabs
-  scrolls: press PgUp or PgDn while the pane has the focus. Each tab keeps its scroll place when you go to the other
+  scrolls: press PgUp or PgDn while the pane has the focus. Each tab keeps its scroll place when you go to another
   tab and back. In the Code tab of Claude Desktop, the whole pane scrolls, with the head and the tabs.
 - **The status line**: the Foreman's state (`Foreman listening`, or `Foreman not listening` with the reason), a loop
   that is not picking (`shop paused`), and on the right `! 2 plugin problems` when the Foreman noted some. The count
@@ -292,10 +294,13 @@ A word wider than the pane breaks between whole characters.
   the problem leaves the count. A line in the file that already has `filed as #<n>` is not counted.
 - **`[ Machine details ]`**: closed at first. Click it, or press `m` while the pane has the focus, to open or close it.
   It shows the session that has the Foreman role, the waiter and the watchers, the link to the plugin problems file,
-  the test map line and the weekly limit.
+  the test map line and the weekly limit. When the link is wider than the pane, the pane shows `its file: see /units`
+  in its place. `/units` and the pane in Claude Desktop show the whole link.
 - The old-engine line and the whole-suite line, when there is one (while it runs, a second line with its counts, or the progress of the pass that runs failed cases again, when it has some), and the cards that need you, one line each. Then `FOREMAN HAS IT`, one line for each card that the Foreman works on, with its note. `NEEDS YOU` in the count band does not count these cards.
-- **ON THE BELT**: the same head as in `/units`, then two lines for each card: its title line, as in `/units`, and
-  under it the step line on one line: a spinner, the name of the step that runs and where the card is in its steps
+- **ON THE BELT**, in the On the belt tab: the same heading for each project as in `/units`, own project first and a
+  blank line between two projects, with the dim line of each other project after the last heading. Under each
+  heading, two lines for each card of that project: its title line, as in `/units`, and under it the step line on one
+  line: a spinner, the name of the step that runs and where the card is in its steps
   (`Review · step 2 of 6 · round 1`), then a bar of 10 cells for the steps done (`▰▰▱▱▱▱▱▱▱▱`). A project with the
   rule "Skip the Test step" on counts 5 steps. The steps done are the steps the track marks done or skipped. A card
   that waits for your decision or for another card, or whose Push failed, shows the same text with no spinner. In a
@@ -375,6 +380,38 @@ A section with nothing to show has one dim line: `nothing on the belt`, `nothing
 The pane and `/units` write times of day in the form that the Board's **Time** setting gives, or the `time` setting
 ([Settings](#settings)).
 
+### Links to the evidence
+
+Under a card that needs you, the pane shows one line of links to the files that tell why. In `/units` it is the
+same line as text.
+
+```text
+test tests/test_cart.py:212 · log c4-3850.test
+```
+
+- `test`: each test file that failed at the card's last Test step, with its first failing line when the test log
+  names one. At most 3.
+- `log`: the log of the step the card stopped at.
+- `changed`: for a card that waits for your yes to a visible change, the files of its change. At most 3.
+- `finding`: each open finding of the card's last review, with its file and line. At most 3.
+
+Click a link to open the file in your computer's default app (`open` on macOS, `xdg-open` on Linux). It does not
+open in Claude Code's file view. When the cards build on this computer, the file opens as it is. When they build on
+another computer (the `ssh` of the host file), the pane first copies the last 2 MB of the file to
+`~/.cache/conveyor/units/<card>/<file name>` on this computer, then opens the copy. Only your user can read the copy.
+When the copy fails, a line
+under the links tells why, and nothing opens:
+
+```text
+units: could not copy c4-3850.test from buildbox: buildbox did not answer
+```
+
+When the board comes from the Board's live feed, the file comes from the computer and main checkout where the feed
+read the card. When the host file reads that project on another computer or in another checkout, nothing is copied,
+and the line under the links names the two places.
+
+The links work the same way in the Code tab of Claude Desktop.
+
 ### The actions tab
 
 The actions tab has the actions of the Board's Overview, in three parts. A blank line comes before the title of each
@@ -442,10 +479,22 @@ comes between the parts:
 bookstore  running [ Pause after current ] p [ Stop now: requeue 1 ] s
 ```
 
-When the buttons do not fit after the text, they go together on the next line, indented. When they do not all fit
-there, the next buttons go on one more line. Dim text after the buttons, for example the last result of the full
+A project's line under CONTROLS keeps its buttons on the line with its name. When they do not fit, the button labels
+are cut to the width of the pane, the last label first, and each key stays:
+
+```
+gadgetlab  running [ Pause after current ] [ Stop now:… ]
+```
+
+A button that waits for its second press shows its full prompt, and its buttons go on the next line. When the
+labels do not fit even when cut to one letter, or the pane is under 30 columns wide, the buttons go on the next line
+as on the other lines.
+
+On the other lines, when the buttons do not fit after the text, they go together on the next line, indented. When
+they do not all fit there, the next buttons go on one more line. Dim text after the buttons, for example the last result of the full
 suite, goes on the next line, indented, when it does not fit; the buttons stay. In a pane under 30 columns wide, each
-button has a line of its own.
+button has a line of its own. When a button and its key do not fit there after the indent, the line has no indent, and
+when they still do not fit, the key goes on the line under the button. A button label wider than the pane is cut.
 
 Each press sends the same command as the Board's button. The pane does not show the buttons that a card has in On
 the belt on the Board: Skip tests, land, Skip tests, fix, Stop, keep work and Start over ([The Board](board.md)). The
@@ -453,7 +502,8 @@ file `.claude/dashboard/actions.json` sets which actions take two presses, the U
 
 - Stop now, Push landed, Push now, Run full test suite, Merge, Release without tests, Retry, Retry fresh, Fix,
   Close, Approve and Decline take two presses. After the first press the button reads `Press s again: stop now and requeue 3 cards`. A button
-  with no key reads `Click again: ...`. After 5 seconds with no second press, the button forgets the first press.
+  with no key reads `Click again: ...`. When the pane is too narrow for this, the button reads `Press s again`, and
+  the line under it says what the second press does. After 5 seconds with no second press, the button forgets the first press.
 - Pause, Resume, Pause all projects, Resume all projects, Hold and Queue take one press. The line that says it was
   done has `[ Undo ]`. The key `u` presses the newest Undo, when it is of the session's own project.
 - While the action is sent, the line shows `Sending…`. Then it shows what was done, or `Not done:` and the answer of

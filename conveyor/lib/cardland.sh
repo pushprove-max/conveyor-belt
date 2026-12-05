@@ -640,7 +640,7 @@ cardland() {
     # A case that joined during its last test run stages its links before it lands (redbrief()).
     began "$c" "$n" land; lst=$SECONDS; redbrief "$c" "$n" "$br"
     reading fresh >/dev/null 2>&1 # the after reading of the landed line, asked for outside the lock
-    [ -z "$fileup" ] || left=$(jq -c '. + {filing: true}' <<<"${left:-"{}"}") || { block "$c" "$n" "$wt" "the engine could not write filing on the landed line"; return; }; extra=$(landextra "$left" "$yesfrom" "$ro"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
+    [ -z "$fileup" ] || left=$(jq -c '. + {filing: true}' <<<"${left:-"{}"}") || { block "$c" "$n" "$wt" "the engine could not write filing on the landed line"; return; }; extra=$(landextra "$left" "$yesfrom" "$ro"); [ -z "$cwaived" ] || extra=$(jq -c --arg w "$cwaived" '. + {contractWaived: $w}' <<<"$extra"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
     if [ ${#mates[@]} != 0 ]; then mapfile -d '' t5 < <(fives "$c" "$n" "$wt" "$cmsg" "$extra"); else t5=("$c" "$n" "$wt" "$cmsg" "$extra"); fi
     # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()). A card alone that finds main moved lands in one landing turn when it can (landturn(), lib/claim.sh).
     if [ ${#mates[@]} = 0 ]; then landturn "${me:-}" "${t5[@]}"; else t=$(locked land "${t5[@]}"); fi; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || { landfile || return; go=landed; return; }

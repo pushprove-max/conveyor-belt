@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// The rule "Merge PR" on the Rules tab (the control record's prMerge, else the pack's push.prMerge) and the Control
-// tab's Merge of the open pull request of Land as pr (health's landingPr, #248). Shared setup: dashboard-view.helpers.mjs.
-import { test } from 'node:test';
+// The rule "Merge PR" in Control Tower v2's Rules view (the control record's prMerge, else the pack's push.prMerge)
+// and the Merge of the open pull request of Land as pr (health's landingPr, #248) in Push & Checks, on v2's page
+// (v2.html). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, rulesP, ruled, pushP, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, T0, cases } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
+const test = cases(import.meta.url);
 // The Rules part with the record's prMerge as given (none: a record from an engine before the rule) and the pack's;
 // the Board part with the open pull request as given.
 function data({ prMerge = null, pack = 'button', pr = null } = {}) {
@@ -16,6 +18,11 @@ function data({ prMerge = null, pack = 'button', pr = null } = {}) {
   d.panels.board.data.landingPr = pr;
   return d;
 }
+// v2's Rules view, and its Push & Checks view (the push panel, board-push), each with the data d.
+const rulesPage = (d) => { const w = v2({ query: '?tab=rules&view=rules' }); deliver(w, d); return w; };
+const pushPage = (d) => { const w = v2({ query: '?tab=overview&view=push' }); deliver(w, d); return w; };
+// Each panel as a user sees it (shown() throws when the view hides it): the Rules panel, its rule list, the push panel.
+const rulesP = (w) => shown(w, 'rules'), ruled = (w) => rulesP(w).querySelector('.rules-side'), pushP = (w) => shown(w, 'board-push');
 const PR = { number: 12, url: 'https://github.com/o/r/pull/12', cards: 3, merge: null };
 const part = (w) => pushP(w).querySelector('[data-push="merge"]');
 const pressed = (w) => ['pr-merge-button', 'pr-merge-release', 'pr-merge-idle'].map((a) => act(rulesP(w), a).getAttribute('aria-pressed'));
@@ -23,17 +30,15 @@ const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).m
 
 // Bugs this guards: the owner could not see or set Merge PR from the Board; a record that leaves it to the pack showed
 // Button for a pack that merges when idle; a change sent nothing, or the wrong value; an older engine was sent it.
-test('Rules: Merge PR shows the pack\'s value while the record sets none, and is set from its row', async () => {
-  const w = boot({ tab: 'rules' });
-  deliver(w, data({ pack: 'idle' }));
+test('v2 Rules: Merge PR shows the pack\'s value while the record sets none, and is set from its row', async () => {
+  const w = rulesPage(data({ pack: 'idle' }));
   assert.deepEqual(pressed(w), ['false', 'false', 'true'], 'the pack\'s idle is in force');
   assert.match(ruled(w).querySelector('[data-rule="pr-merge"]').textContent, /merged when Conveyor is idle/);
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'pr-merge-idle').click()), [], 'the choice in force sends nothing');
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'pr-merge-release').click()), [{ action: 'pr-merge', args: ['release'], repo: 'sample' }]);
   next(w, data({ prMerge: 'release', pack: 'idle' }));
   assert.deepEqual(pressed(w), ['false', 'true', 'false'], 'the record wins over the pack');
-  const old = boot({ tab: 'rules' });
-  deliver(old, data({ prMerge: 'none' }));
+  const old = rulesPage(data({ prMerge: 'none' }));
   assert.ok(['pr-merge-button', 'pr-merge-release', 'pr-merge-idle'].every((a) => act(rulesP(old), a).disabled), 'an older engine is sent none');
 });
 
@@ -42,9 +47,8 @@ test('Rules: Merge PR shows the pack\'s value while the record sets none, and is
 // review): Merge sent no number, so the host merged whatever pull request was open then, not the #12 the confirm showed.
 // Bug (#2024): Merge sent no time zone, so a merge GitHub's limit refused gave its reset time in the host's zone, not
 // the browser's (the helpers set TZ to America/New_York).
-test('Control: Merge shows the open pull request with its cards and link, and merges on a second click', async () => {
-  const w = boot({ tab: 'control' });
-  deliver(w, data({ pr: PR }));
+test('v2 Push & Checks: Merge shows the open pull request with its cards and link, and merges on a second click', async () => {
+  const w = pushPage(data({ pr: PR }));
   // The words of the mockup's Landing PR line: its label, PR #12 and its landed cards.
   assert.match(part(w).textContent, /^Landing PRPR #12\(3 landed cards\)/);
   assert.equal(part(w).querySelector('a').getAttribute('href'), PR.url);
@@ -58,9 +62,8 @@ test('Control: Merge shows the open pull request with its cards and link, and me
 
 // Bug this guards (#2011, review E1): the first click for #12 armed Merge under one key for every pull request, so
 // when a refresh replaced #12 with #13, the next click merged #13 with no click that asked for #13.
-test('Control: a first click on Merge for #12 does not arm Merge for #13 after a refresh', async () => {
-  const w = boot({ tab: 'control' });
-  deliver(w, data({ pr: PR }));
+test('v2 Push & Checks: a first click on Merge for #12 does not arm Merge for #13 after a refresh', async () => {
+  const w = pushPage(data({ pr: PR }));
   assert.deepEqual(await sent(w, () => act(pushP(w), 'merge-pr').click()), [], 'the first click for #12 only asks');
   next(w, data({ pr: { ...PR, number: 13 } }));
   assert.match(part(w).textContent, /#13/);
@@ -77,9 +80,8 @@ const merge = async (w) => { await sent(w, () => act(pushP(w), 'merge-pr').click
 // Bug this guards (#1932): after a Merge GitHub took, the pull request and its Merge button stayed until the next
 // collect, and the owner clicked Merge again and again; a snapshot dated after the merge that still read it open
 // (begun before it) brought it back.
-test('Control: a merged pull request leaves at the answer, and a snapshot that still lists it does not bring it back', async () => {
-  const w = boot({ tab: 'control' });
-  deliver(w, data({ pr: PR }));
+test('v2 Push & Checks: a merged pull request leaves at the answer, and a snapshot that still lists it does not bring it back', async () => {
+  const w = pushPage(data({ pr: PR }));
   w.reply = merged();
   assert.deepEqual(await merge(w), [{ action: 'merge-pr', args: ['12', '--time', 'America/New_York'], repo: 'sample' }]);
   assert.equal(part(w), null, 'after the answer, with no new snapshot: no #12 and no Merge');
@@ -98,9 +100,8 @@ test('Control: a merged pull request leaves at the answer, and a snapshot that s
 // Bug this guards (#1998): after an ok Merge the row of the merged pull request came back while the data still named
 // it, and each later click got "no pull request ... is open"; the line said "Done" in place of the reply (such as
 // "pull request #12 is already merged"). An ok reply means merged: only data naming another number brings a row back.
-test('Control: an ok Merge hides its pull request while the data still names it, and shows the reply', async () => {
-  const w = boot({ tab: 'control' });
-  deliver(w, data({ pr: PR }));
+test('v2 Push & Checks: an ok Merge hides its pull request while the data still names it, and shows the reply', async () => {
+  const w = pushPage(data({ pr: PR }));
   w.reply = { ...merged(null), text: () => Promise.resolve('pull request #12 is already merged (2026-11-30T11:49:56Z, by the Merge button)\n') };
   await merge(w);
   assert.equal(pushP(w).querySelector('.board-note').textContent, 'pull request #12 is already merged (2026-11-30T11:49:56Z, by the Merge button)');
@@ -114,9 +115,8 @@ test('Control: an ok Merge hides its pull request while the data still names it,
 });
 
 // Bug this guards (#1932 D2): a second click while the merge was out sent a second merge-pr.
-test('Control: a click on Merge while the merge is out sends nothing', async () => {
-  const w = boot({ tab: 'control' });
-  deliver(w, data({ pr: PR }));
+test('v2 Push & Checks: a click on Merge while the merge is out sends nothing', async () => {
+  const w = pushPage(data({ pr: PR }));
   let answer;
   w.reply = { ok: true, status: 200, text: () => new Promise((r) => { answer = r; }), headers: { get: () => String(Math.ceil(T0 / 1000)) } };
   await sent(w, () => act(pushP(w), 'merge-pr').click());
@@ -131,18 +131,16 @@ test('Control: a click on Merge while the merge is out sends nothing', async () 
 });
 
 // Bug this guards (#1932): a Merge GitHub refused took the pull request off the page, so the owner could not try again.
-test('Control: a refused Merge keeps the pull request and its button', async () => {
-  const w = boot({ tab: 'control' });
-  deliver(w, data({ pr: PR }));
+test('v2 Push & Checks: a refused Merge keeps the pull request and its button', async () => {
+  const w = pushPage(data({ pr: PR }));
   w.reply = { ok: false, status: 409, text: () => Promise.resolve('Pull request is not mergeable') };
   await merge(w);
   assert.equal(act(pushP(w), 'merge-pr').disabled, false, 'Merge stays, to try again');
 });
 
 // Bug this guards (D4): a merge GitHub refused left the owner with no reason why the pull request is still open.
-test('Control: a refused merge shows GitHub\'s reason beside Merge', () => {
-  const w = boot({ tab: 'control' });
-  deliver(w, data({ pr: { ...PR, merge: { time: '2026-11-18T12:00:00Z', by: 'button', sha: 'a'.repeat(40), result: 'refused', reason: 'Pull request is not mergeable: required checks failed' } } }));
+test('v2 Push & Checks: a refused merge shows GitHub\'s reason beside Merge', () => {
+  const w = pushPage(data({ pr: { ...PR, merge: { time: '2026-11-18T12:00:00Z', by: 'button', sha: 'a'.repeat(40), result: 'refused', reason: 'Pull request is not mergeable: required checks failed' } } }));
   assert.match(part(w).textContent, /GitHub refused the last merge: Pull request is not mergeable: required checks failed/);
   assert.equal(act(pushP(w), 'merge-pr').disabled, false, 'the owner can try again');
 });

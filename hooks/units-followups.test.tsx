@@ -4,7 +4,7 @@ import { boardOf, paneModel, parseFetch, parseLimit, tableText } from './sources
 import type { State } from './sources'
 import { cols, plain } from './elements'
 
-// The follow-ups in /units and its pane (#2004): the head's follow-ups figures, the follow-up count after ON THE BELT,
+// The follow-ups in /units and its pane (#2004): the head's follow-ups figures, the follow-up count in ON THE BELT's head,
 // and under QUEUE the follow-up cards to build next. Bug: /units showed none of them, so a belt of review follow-ups
 // read as plain work and the next follow-up cards to build were not listed. The texts fed here are what the fetch prints.
 
@@ -51,14 +51,17 @@ test('the head gives the follow-ups figures and ON THE BELT the follow-up cards 
   const l = lines(snapshot(FU), 140)
   const limit = l.find(x => x.startsWith('weekly limit'))
   expect(limit?.endsWith(`4 on belt · 2 queued · ${FIGURES}`)).toBe(true)
-  expect(l.find(x => x.startsWith('ON THE BELT'))).toBe('ON THE BELT (4) · 2 follow-ups')
+  expect(l.find(x => x.startsWith('ON THE BELT'))).toMatch(/^ON THE BELT +bookstore · 4 building · 2 follow-ups$/)
 })
 
 // Two projects: each record counts its own follow-ups (a card id or an issue number is only one project's), and the
-// head adds them up.
-test('with two projects the follow-ups figures add up both records', () => {
-  const l = tableText(state([['bookstore', snapshot(FU)], ['gadgetlab', snapshot(FU)]]), 160).split('\n')
-  expect(l.find(x => x.startsWith('weekly limit'))?.endsWith('follow-ups 12 (4 on the belt · 4 queued · 2 held)')).toBe(true)
+// head adds them up. Bug it also catches (#2877): each project's ON THE BELT head gives its own follow-up cards (2), not
+// the sum of both (4).
+test('with two projects the follow-ups figures add up both records, and each project\'s ON THE BELT head gives its own', () => {
+  const l = tableText(state([['bookstore', snapshot(FU)], ['gadgetlab', snapshot({ ...FU, belt: FU.belt.slice(0, 3) })]]), 160).split('\n')
+  expect(l.find(x => x.startsWith('weekly limit'))?.endsWith('follow-ups 11 (3 on the belt · 4 queued · 2 held)')).toBe(true)
+  expect(l.filter(x => x.startsWith('ON THE BELT')).map(x => x.replace(/^ON THE BELT +/, '')), 'the two heads')
+    .toEqual(['bookstore · 4 building · 2 follow-ups', 'gadgetlab · 3 building · 1 follow-up'])
 })
 
 // Bug it catches: the pinned card c9-y listed after c9-x, its pick order lost; or a row with its [P1] tag or place.
@@ -107,7 +110,7 @@ test('in a narrow view the follow-ups figures go on a line of their own under th
   expect(l[at]?.endsWith('4 on belt · 2 queued')).toBe(true)
   expect(l[at + 1]).toBe(FIGURES)
   expect(l.every(x => cols(x) <= w)).toBe(true)
-  expect(l.find(x => x.startsWith('ON THE BELT'))).toBe('ON THE BELT (4) · 2 follow-ups')
+  expect(l.find(x => x.startsWith('ON THE BELT'))).toMatch(/^ON THE BELT +bookstore · 4 building · 2 follow-ups$/)
 })
 
 // Bug it catches (#2004, review): the pane drew its old count band and went from PICK ORDER to the count of cards
@@ -125,6 +128,6 @@ test('with no follow-up card /units and its pane show none of the follow-up line
   const plainSnap = snapshot({ belt: [FU.belt[2]], queue: { next: [FU.queue.next[1]], cards: [FU.queue.cards[7]] } })
   const l = lines(plainSnap, 140)
   expect(l.filter(x => /follow-up/.test(x))).toEqual([])
-  expect(l.find(x => x.startsWith('ON THE BELT'))).toBe('ON THE BELT (1)')
+  expect(l.find(x => x.startsWith('ON THE BELT'))).toMatch(/^ON THE BELT +bookstore · 1 building$/)
   expect(pane(plainSnap, 100).filter(x => /follow-up/.test(x))).toEqual([])
 })

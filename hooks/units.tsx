@@ -4,10 +4,10 @@ import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
 import { actionsEl, tabsEl } from './units-actions'
 import type { Tab } from './units-actions'
-import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, seatFromGit, seenOf, tableText, toasts } from './sources'
+import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, pathHref, seatFromGit, seenOf, tableText, toasts } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
 import type { Line } from './elements'
-import type { Fetched, OwnAt, Research, Seen, State } from './sources'
+import type { EvPath, Fetched, Need, OwnAt, Research, Seen, State } from './sources'
 
 // Conveyor's board: what needs you, the cards on the belt, the queue, what landed today and the two lanes, as
 // `/units` and a side pane; with the pane on, a toast for a card that newly needs you or lands. One fetch a minute
@@ -19,12 +19,14 @@ const state = atom({ plugin: 'conveyor-belt', key: 'state' } as const, null)
 const frame = atom({ plugin: 'conveyor-belt', key: 'frame' } as const, 0)
 // The pane's Machine details: opened and closed by its Button (a click, or `m` while the pane has the focus).
 const details = atom({ plugin: 'conveyor-belt', key: 'details' } as const, false)
-// The pane's tab, Board or Actions (hooks/units-actions.tsx): picked by a click or by 1 or 2 while the pane has the
-// focus; 'board' at the start of each session, never saved.
+// The pane's tab, Board, Actions or On the belt (hooks/units-actions.tsx): picked by a click or by 1, 2 or 3 while the
+// pane has the focus; 'board' at the start of each session, never saved.
 const tab = atom({ plugin: 'conveyor-belt', key: 'tab' } as const, 'board' as Tab)
 // The time the views count from while the board stands still: the second's clock writes it alone, so a running
 // step's seconds count on with no new state or toast check. A newer state's own `now` wins.
 const clockNow = atom({ plugin: 'conveyor-belt', key: 'now' } as const, 0)
+// The last press on a path link under a card that needs you that opened nothing (openPath): the card and its line.
+const linkFail = atom({ plugin: 'conveyor-belt', key: 'linkFail' } as const, null)
 const drawnAt = async ($: EngineInterface, s: State): Promise<State> => {
   // The engine's clock at the draw: a snapshot's age note counts to it, not to the time of the last fetch.
   const n = Math.max(await read($, clockNow), await $.clock.now().catch(() => 0))
@@ -639,6 +641,34 @@ const failed = async ($: EngineInterface) => {
   retryAt = (await $.clock.now().catch(() => 0)) + POLL_MS
   begun = undefined
 }
+// A press on a path link under a card that needs you (sources.ts pathsText): the fetch finds the file where the
+// snapshots are asked, here as it is or copied from a build machine to the cache folder (units-fetch.sh file), and
+// this computer's opener (open on macOS, xdg-open elsewhere) opens what it printed. One that opens nothing says why
+// under the card's links (linkFail) and opens nothing; one that opens takes that line away.
+const openPath = async ($: EngineInterface, n: Need, p: EvPath, host: string) => {
+  const cwd = main ?? '', at = `${n.repo}/${n.card}`
+  const fetch = await fetchPath($, cwd)
+  const text = await $.fs.read(fetch).catch(() => undefined)
+  let why = '', path = ''
+  if (typeof text !== 'string' || !text.includes('"$mode" = file')) why = `units: could not copy ${p.path} from ${host}: ${fetch} has no file mode (the project's engine is older)`
+  else if (n.from && (n.from.ssh === null || !n.from.main)) why = `units: could not copy ${p.path} from ${host}: the live feed does not name the machine or checkout of this card`
+  else {
+    // The session's own project's cards carry no project name (own, as the fetch names it). A live feed's card names
+    // where it was read (n.from): the fetch finds the file only when the host file reads that record there.
+    const src = n.from ? [n.from.ssh ?? '', n.from.main] : []
+    const r = await $.process.run(['bash', fetch, 'file', n.repo || own, n.card, p.label, p.path, ...src], { cwd, timeoutMs: 75_000 }).catch(() => undefined)
+    path = r && r.exitCode === 0 ? r.stdout.trim() : ''
+    const reason = (r ? (r.stderr || r.stdout).replace(/\s+/g, ' ').trim() : '') || (r ? `exit ${r.exitCode}` : 'the command did not run')
+    if (!path || path.includes('\n')) why = `units: could not copy ${p.path} from ${host}: ${reason}`
+  }
+  if (!why) {
+    const platform = (await $.session.info().catch(() => undefined))?.platform
+    const o = await $.process.run([platform === 'macos' ? 'open' : 'xdg-open', path], { cwd, timeoutMs: 15_000 }).catch(() => undefined)
+    if (!o || o.exitCode !== 0) why = `units: could not open ${path}: ${(o?.stderr ?? '').replace(/\s+/g, ' ').trim() || (o ? `exit ${o.exitCode}` : 'the opener did not run')}`
+  }
+  await update($, linkFail, cur => (why ? { card: at, text: why } : cur?.card === at ? null : cur))
+}
+
 const ensureBegun = ($: EngineInterface) => (begun ??= (async () => {
   if ((await $.clock.now()) < retryAt) begun = undefined
   else await begin($)
@@ -690,7 +720,7 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     void ensureBegun($)
     const s = (await read($, state)) as State | null
-    const { Box, Text, Button, Progress } = $.ui.resolve(e)
+    const { Box, Text, Button, Progress, Link, Markdown } = $.ui.resolve(e)
     // The pane's own width, with no upper or lower limit: the terminal gives it as `bodyColumns` (a dock can be as
     // narrow as 24 columns); a surface that leaves that out gives the pane's size as `viewport`. 56 only when neither
     // is given: a width wider than the dock's wraps every row.
@@ -699,11 +729,16 @@ export const register: Register = (on, options) => {
     const f = await read($, frame)
     const open = (await read($, details)) === true
     const flip = () => { void update($, details, v => !v).catch(() => undefined) }
-    const now = await drawnAt($, s)
-    const { top, rest } = paneParts(now, w, f, open)
+    const now = { ...(await drawnAt($, s)), linkFail: await read($, linkFail) }
+    const { top, rest, belt } = paneParts(now, w, f, open)
+    // A press on a card's path link (its Markdown is keyed paths:<card>): the path whose link it is opens (openPath).
+    const link = (key: string, href: string) => {
+      const n = now.snap?.needs.find(x => `paths:${x.card}` === key), p = n?.paths?.find(x => pathHref(x) === href)
+      return n && p ? openPath($, n, p, now.host).catch(() => undefined) : undefined
+    }
     // On Desktop a run with a Desktop form takes it (onDesktop): a belt card's step line is one native bar.
     const desktop = e.surface === 'desktop'
-    const lines = (ls: Line[], k: string) => ls.map((l, i) => <Box key={`${k}${i}`} flexDirection="row">{l.length ? draw(Text, desktop ? onDesktop(l) : l, `${k}${i}`, Button, flip, Progress) : <Text> </Text>}</Box>)
+    const lines = (ls: Line[], k: string) => ls.map((l, i) => <Box key={`${k}${i}`} flexDirection="row">{l.length ? draw(Text, desktop ? onDesktop(l) : l, `${k}${i}`, Button, flip, Progress, Link, Markdown, link) : <Text> </Text>}</Box>)
     // The tabs, under the count band, only with a board: with no snapshot there is no count band and nothing to act on.
     const snap = now.snap
     const cur = snap ? await read($, tab) : 'board'
@@ -717,7 +752,7 @@ export const register: Register = (on, options) => {
         {lines(top, 't')}
         {snap ? tabsEl({ Box, Text, Button }, snap, cur, w, pick) : null}
         <Box key="body" flexDirection="column" {...scroll}>
-          {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctx, now.boardUrl ?? '') : lines(rest, 'p')}
+          {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctx, now.boardUrl ?? '') : lines(snap && cur === 'belt' ? belt : rest, 'p')}
         </Box>
       </Box>
     )
@@ -727,7 +762,11 @@ export const register: Register = (on, options) => {
 // Each styled run is its own Text, so one line carries several colours. A run with an address (k) is a Button: the
 // terminal draws its label as `[ label ]`, the run's own text. A run with Progress props (p) is a Progress: the
 // terminal draws a spinner or a bar, Desktop its running mark or a native bar; a surface with no Progress gets its text.
-export const draw = (Text: any, line: Line, key: string, Button?: any, press?: () => void, Progress?: any) => line.map((x, i) => (x.k && Button
+// A run with a Markdown form (md) is that Markdown, a press on one of its links given to link with its key.
+export const draw = (Text: any, line: Line, key: string, Button?: any, press?: () => void, Progress?: any, Link?: any, Markdown?: any, link?: (key: string, href: string) => unknown) => line.map((x, i) => (x.md && Markdown
+  ? <Markdown key={x.md.key} text={x.md.text} onLinkPress={(l: { href: string }) => link?.(x.md?.key ?? '', l.href)} />
+  : x.k && Button
   ? <Button key={x.k} label={x.t.replace(/^\[ | \]$/g, '')} hotkey="m" onPress={press} />
+  : x.u && Link ? <Link key={`${key}-${i}`} href={x.u} />
   : x.p && Progress ? <Progress key={`${key}-${i}`} {...x.p} {...(x.c ? { color: x.c } : {})} />
   : <Text key={`${key}-${i}`} color={x.c} bold={x.b} dimColor={x.d} inverse={x.i}>{x.t}</Text>))

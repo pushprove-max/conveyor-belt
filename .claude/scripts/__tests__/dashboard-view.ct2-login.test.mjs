@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Board's login page (login.html, login.js). Shared setup: dashboard-view.helpers.mjs.
+// The login page (login.html, login.js) in front of Control Tower v2's page: its own page, which loads nothing of the
+// Board's page, and goes to the Board ('/') once logged in. Shared setup: dashboard-view.helpers.mjs (read).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
