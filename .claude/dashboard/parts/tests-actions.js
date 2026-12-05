@@ -441,8 +441,13 @@
     const said = editCounts(e).map(([n, word]) => S.ctx.text.count(n, word, 'bad'));
     return said.length ? said : [S.ctx.chip('Edited, nothing weakened', 'ok')];
   }
-  // An edit's card by its issue, "#NN" (a link to it), never by the card's id (#130): "a card" when it has none.
-  const editIssue = (e, any) => (num(e.issue) !== null ? S.ctx.issueLink({ issue: e.issue, url: any ? any.replace(/\d+$/, String(e.issue)) : null }) : S.ctx.h('span', 'issue', 'a card'));
+  // An edit's card by its issue, "#NN" (a link to it in the project's GitHub repoUrl, else in the repository of any, an
+  // issue URL of a test run; no link when neither is on record), never by the card's id (#130): "a card" when it has none.
+  function editIssue(e, any) {
+    if (num(e.issue) === null) return S.ctx.h('span', 'issue', 'a card');
+    const repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl, url: any });
+    return S.ctx.issueLink({ issue: e.issue, url: repo ? `${repo}/issues/${e.issue}` : null });
+  }
   // One edit: its card's issue, the file (withFile), its time and its counts.
   function editLine(e, withFile, any) {
     const h = S.ctx.h, li = h('li', 'tests-edit fact-row'), counts = h('span', 'tests-edit-counts fact-row');

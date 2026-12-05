@@ -90,6 +90,19 @@ test('v2 Tests actions: the preview table shows each match with its guard result
     [['Filed', ['over usual', 'conveyor/tests/merge.test.sh']], ['Stopped', ['over usual', '.claude/scripts/__tests__/x.test.mjs']]]);
 });
 
+// Bug it guards: a filed issue drawn with no link when no kept test run has an issue URL, though the payload names the
+// project's GitHub repository (repoUrl): the link was built only from a run's issue URL.
+test('v2 Tests actions: a Filed auto-file line links its issue in the project\'s repoUrl when no test run has an issue URL', () => {
+  const w = page('settings'), d = snap(), t = d.panels.tests.data;
+  t.tests.files.forEach((f) => { f.runs = f.runs.map((r) => ({ ...r, url: null })); });
+  t.repoUrl = 'https://github.com/example/sample-project';
+  deliver(w, d);
+  const issue = auto(w).querySelector('.tests-auto-line .issue');
+  assert.equal(issue.textContent, '#480');
+  assert.equal(issue.tagName, 'A', issue.outerHTML);
+  assert.equal(issue.href, 'https://github.com/example/sample-project/issues/480');
+});
+
 // Bug it guards: a rule changed by a typed value alone, or saved by a command the engine does not take.
 test('v2 Tests actions: a rule field shows Unsaved when changed, and Save posts the engine rule command', async () => {
   const w = page('settings');

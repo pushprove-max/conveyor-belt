@@ -208,3 +208,22 @@ test('Tests history: a file an Optimize merged shows under Removed by Optimize w
   assert.equal(kept.tagName, 'BUTTON');
   assert.ok(guide('board.md').includes('The name of a file that Optimize removed is plain text'), 'docs/board.md says the removed file has no button');
 });
+
+// Bug it guards: an Optimize that split a file into two (as the engine records one, conveyor/tests/speedproof.test.sh)
+// drew only its first file as the Fix, in the opened row's Timeline and in Recent actions.
+test('Tests history: a split into two files names both files as code in the Timeline\'s and Recent actions\' Fix', () => {
+  const A = 'conveyor/tests/merge-a.test.sh', B = 'conveyor/tests/merge-b.test.sh', d = history();
+  Object.assign(d.panels.tests.data.tests.files.find((f) => f.file === MERGE).optimize[0], { fix: 'split', into: [A, B] });
+  // The Timeline is in File Explorer's opened row; Recent actions in Edits, Removed & Actions: one page of each.
+  const w = v2({ query: '?tab=tests&view=history' });
+  deliver(w, d);
+  const fixOf = (el) => Array.from(el.querySelectorAll('.fact-measure')).find((m) => m.querySelector('.fact-label').textContent === 'Fix').querySelector('.fact-value');
+  const timeline = Array.from(open(show(d), MERGE).querySelectorAll('.tests-tl .tests-opt')).find((i) => i.dataset.issue === '600');
+  const recent = tp(w).querySelector('.tests-results .tests-result-row[data-issue="600"]');
+  for (const [where, el] of [['Timeline', timeline], ['Recent actions', recent]]) {
+    assert.ok(el, `${where} lists #600`);
+    const v = fixOf(el);
+    assert.equal(v.textContent, `split into ${A}, ${B}`, `${where}: ${v.outerHTML}`);
+    assert.deepEqual(Array.from(v.querySelectorAll('code.fact-file'), (c) => c.textContent), [A, B], `${where}: ${v.outerHTML}`);
+  }
+});
