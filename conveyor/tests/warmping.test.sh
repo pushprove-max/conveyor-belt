@@ -354,7 +354,9 @@ t_warmpingstage() {
 # gives those and its own (read 100 on Opus, 50 on Haiku). The build's output (<worktree>.out) still has the build's
 # totals, smaller than the ping's: the fix's line's byModel is its own tokens alone, read 150 in all as its usage, only
 # when clbase() takes the record's newer totals; with the build's, Opus has the ping's tokens too. The record then
-# keeps the session's new totals for the next resume. Writes the ping's exit status to $T/$CASE/pingrc.
+# keeps the session's new totals for the next resume. Writes the ping's exit status to $T/$CASE/pingrc, the record's
+# end (set 60 s back, so a fresh one shows) and ctx before the ping to $T/$CASE/preping, and its end, ctx and Opus
+# totals after the ping, before the fix replaces the record, to $T/$CASE/postping.
 pingfix() { # <ping usage: input write read output, as JSON> <the ping's Opus totals: input write read output>
   warmfix 60000 "$(declare -f pingstub)"'
     pingstub || exit 8
@@ -367,8 +369,10 @@ pingfix() { # <ping usage: input write read output, as JSON> <the ping's Opus to
     out b-m1 "[10,50,1000,5]" "{\"claude-opus-5-5\": $(mu 10 50 1000 5), \"claude-haiku-5-5\": $hk}" > "$w.out"
     claudelast "$w" claude "$(jq -r .model "$w.claudelast")" "$(jq -r .account "$w.claudelast")" build || exit 8
     jq -c .mu "$w.claudelast" > "$T/$CASE/buildmu"
+    cl ".end -= 60" && jq -c "{end, ctx}" "$w.claudelast" > "$T/$CASE/preping" || exit 8
     out msg-ping "'"$1"'" "{\"claude-opus-5-5\": $(mu '"$2"'), \"claude-haiku-5-5\": $hk}" > "$STUB/claude-ping-events"
     warmping "$w"; echo $? > "$T/$CASE/pingrc"; rm -f "$STUB/claude-ping-events"
+    jq -c "{end, ctx, opus: .mu[\"claude-opus-5-5\"]}" "$w.claudelast" > "$T/$CASE/postping" || exit 8
     out f-m1 "[2,0,150,4]" "{\"claude-opus-5-5\": $(mu '"$2"' | jq -c ".inputTokens += 2 | .cacheReadInputTokens += 100 | .outputTokens += 3"), \"claude-haiku-5-5\": $(mu 4 20 550 4)}" > "$STUB/fixout"
     resumed "cat \"\$STUB/fixout\"; exit 0"
 '
@@ -389,10 +393,17 @@ t_warmfixbymodel() {
 }
 # Issue 2881, E1. Bug it catches: a ping that found the cache cold (read 0, write 600 on Opus) failed and left the
 # record's totals as the build's, yet a fix within FIXRESUMEAGE still resumes the session, so it counted the ping's
-# writes again.
+# writes again. And a failed ping that saved its totals (mu) wrote a fresh end or its own ctx too, so a fix resumed
+# a session whose cache had gone cold.
 t_warmfixbymodelcold() {
   pingfix '[3,600,0,1]' '13 650 1000 6'
   [ "$(cat "$T/$CASE/pingrc")" = 1 ] || fail "warmping() of a ping that read no cache (write 600) did not fail: $(cat "$T/$CASE/run.out")"
+  local pre post
+  pre=$(cat "$T/$CASE/preping") && post=$(cat "$T/$CASE/postping") || fail "the record before or after the ping was not read: $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c '{end, ctx}' <<<"$post")" = "$pre" ] \
+    || fail "warmping() of a ping that read no cache changed the record's end or ctx: before $pre, after $post"
+  [ "$(jq -c '.opus | [.cacheCreationInputTokens, .cacheReadInputTokens]' <<<"$post")" = '[650,1000]' ] \
+    || fail "warmping() of a ping that read no cache did not save its result's Opus totals (write 650, read 1000) as mu: $post"
 }
 
 # Issue 2881. Bug it catches: a warm ping's line kept its result's modelUsage, the session's totals so far, as
