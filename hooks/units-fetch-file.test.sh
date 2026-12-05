@@ -104,5 +104,20 @@ same 'a path out of the checkout of any other shape is refused: another card, a 
   "$(printf '\nERR not a path in the checkout: %s\nexit 2' ../state/kept/c8/c8.out ../state/kept/../kept/c7/c7.out ../state/kept/c7/c7.out)" \
   "$(file "$M/bakery" bakery c7 log ../state/kept/c8/c8.out)$(file "$M/bakery" bakery c7 log ../state/kept/../kept/c7/c7.out)$(file "$M/bakery" bakery c7 test ../state/kept/c7/c7.out)"
 
+# The Before and After pictures of a card waiting for a yes (label shot), in kept/<card>/shots/ of the state folder.
+# Bugs it catches: a picture looked up in the checkout, not copied to the cache folder from a build machine, a name of
+# another shape (a path, a JPEG) read, or a picture over 2 MiB copied that the pane cannot draw.
+SHOT=$(printf 'a%.0s' {1..40}).png BIG=$(printf 'b%.0s' {1..40}).png
+mkdir -p "$M/state/kept/c7/shots" && printf 'png bytes' > "$M/state/kept/c7/shots/$SHOT"
+head -c 2097153 /dev/zero > "$M/state/kept/c7/shots/$BIG"
+same 'a screenshot is found in the state folder here, and copied to the cache folder from a build machine' \
+  "$(printf '%s\nERR \nexit 0' "$M/state/kept/c7/shots/$SHOT") $(printf '%s\nERR \nexit 0' "$COPY/$SHOT") png bytes" \
+  "$(file "$M/bakery" bakery c7 shot "$SHOT") $(file "$M/other" bakery c7 shot "$SHOT") $(cat "$COPY/$SHOT")"
+same 'a screenshot over 2 MiB is refused with the reason, and no copy is left' \
+  "$(printf '\nERR the screenshot is over 2 MiB\nexit 3') no" "$(file "$M/other" bakery c7 shot "$BIG") $([ -e "$COPY/$BIG" ] && echo yes || echo no)"
+same 'a screenshot name that is not a kept PNG is refused' \
+  "$(printf '\nERR not a kept PNG screenshot name: %s\nexit 2' "shots/$SHOT" "${SHOT%.png}.jpg")" \
+  "$(file "$M/bakery" bakery c7 shot "shots/$SHOT")$(file "$M/bakery" bakery c7 shot "${SHOT%.png}.jpg")"
+
 [ "$fails" = 0 ] || { echo "units-fetch-file: $fails failed" >&2; exit 1; }
 echo "units-fetch-file: all passed"

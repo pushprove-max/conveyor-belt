@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
-import { actionsOf, parseActions, parseFixes } from './actions'
+import { CARD_KEYS, actionsOf, parseActions, parseFixes } from './actions'
 import type { Act, Def, Fix, Row } from './actions'
 import { C, cols, fitWidth, plain } from './elements'
-import type { Snap } from './sources'
+import type { Line as Drawn } from './elements'
+import { linkLines, needLinesOf, noteLines } from './sources'
+import type { Need, Snap, State } from './sources'
 
 // The /units pane's five tabs, Board, Actions, On the belt, Needs you and Landed (hooks/units.tsx draws them under the
-// count band and keeps the tab), the Actions tab's presses, and the named actions you bind your own keys to.
+// count band and keeps the tab), the Actions tab's presses, the Needs you tab's cards (needsEl), and the named actions you
+// bind your own keys to.
 export type Tab = 'board' | 'actions' | 'belt' | 'needs' | 'landed'
 // The tabs in their order: the keys 1 to 5 pick them.
 export const TABS: Tab[] = ['board', 'actions', 'belt', 'needs', 'landed']
@@ -134,9 +137,12 @@ let lastPick: ((t: Tab) => void) | null = null
 // The pane drawn with no tab row (no snapshot): the keys 1 to 5 go on until a tab row is drawn again.
 export function noTabs() {
   lastPick = null
+  noNeeds()
 }
-// The pane's tab row (tabsEl) with its other tabs shown or hidden (moreOpen); a tab picked hides them.
+// The pane's tab row (tabsEl) with its other tabs shown or hidden (moreOpen); a tab picked hides them. On another tab
+// than Needs you, the letters of its card in focus go on (needKeys).
 export async function tabsRow($: EngineInterface, ui: { Box: El; Text: El; Button: El }, snap: Snap, cur: Tab, w: number, pick: (t: Tab) => void) {
+  if (cur !== 'needs') noNeeds()
   const set = (open: boolean) => void update($, moreOpen, () => open).catch(() => undefined)
   lastPick = t => { set(false); pick(t) }
   return tabsEl(ui, snap, cur, w, lastPick, { open: (await read($, moreOpen)) === true, set })
@@ -145,8 +151,9 @@ export async function tabsRow($: EngineInterface, ui: { Box: El; Text: El; Butto
 // The keys 1 to 5 in the terminal pane `pane` pick the tabs, those a narrow tab row folds under `+<n> more` too (a
 // Button's hotkey works only while it is drawn): each key runs the pick of the last tab row drawn (lastPick), which
 // hides the other tabs. With no tab row drawn (not yet, or not since the pane lost its snapshot), or with Ctrl or
-// Meta, the key goes on.
+// Meta, the key goes on. Then the Needs you tab's letters and focus (needKeys).
 export function tabKeys(on: Parameters<Register>[0], pane: string) {
+  needKeys(on, pane)
   lastPick = null
   for (const [i, t] of TABS.entries()) {
     on('ui.key', { component: 'Pane', requestId: pane, key: String(i + 1) }, async ($, e, next) => {
@@ -260,21 +267,28 @@ export const cutLabels = (lead: number, buttons: { label: string; extra: number 
   return over > 0 ? null : out
 }
 
-// The Actions tab: CONTROLS, PUSH AND TESTS (the session's own project) and NEEDS YOU, a row each thing: its lead, its
-// buttons, each with its key in dim text, and its tail, laid out by rowLines. The keys of actions.json press the own
-// project's buttons only; another project's and a card's take a click. board: the Board's address (State boardUrl).
-export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; Button: El }, snap: Snap, now: number, w: number, ctx: Ctx, board = '') {
-  const { Box, Text, Button } = ui
-  const got = await defsOf($)
-  const defs = 'defs' in got ? got.defs : new Map<string, Def>()
-  const fx = await fixesOf($)
-  const p = await read($, presses)
-  const own = snap.own ?? ''
-  const rowEl = (section: string) => (r: Row) => {
+// What a row is drawn with: actions.json (defs), the presses, the own project, the width. keyOf: the key of each
+// button, in place of actions.json's (the Needs you tab's card in focus, CARD_KEYS). bare: the row is drawn with no lead
+// (the Needs you tab's card shows it), but its answer keeps the lead, so a row the next snapshot no longer lists is
+// still drawn with its answer and Undo.
+type RowEnv = { ui: { Box: El; Text: El; Button: El }; defs: Map<string, Def>; p: Presses; own: string; w: number; ctx: Ctx; keyOf?: (a: Act) => string | undefined; bare?: boolean }
+// One row of the Actions tab, of a section: its lead, its buttons, each with its key in dim text, and its tail, laid
+// out by rowLines; then its answer and Undo. The keys of actions.json press the own project's buttons only; another
+// project's and a card's take a click (a card on the Needs you tab: keyOf).
+function rowElOf($: EngineInterface, e: RowEnv) {
+  const row = rowOf($, e)
+  return (section: string) => (r: Row) => row(section)(r).el
+}
+// rowElOf's row and the screen rows it takes, counted from the same layout it is drawn with: the Needs you tab keeps
+// its place by them (needsEl rows).
+function rowOf($: EngineInterface, e: RowEnv) {
+  const { defs, p, own, w, ctx, keyOf, bare } = e, { Box, Text, Button } = e.ui
+  return (section: string) => (r: Row): { el: El; rows: number } => {
     const said = p.said[r.addr]
     const line = lineOf(section, r)
     // A lone lead (Row alone) is cut to the width, and no part goes on its line.
-    const lead = r.alone ? plain(fitWidth([{ t: r.lead }], w)) : r.lead
+    const alone = r.alone && !bare
+    const lead = bare ? '' : alone ? plain(fitWidth([{ t: r.lead }], w)) : r.lead
     // The parts after the lead: each button, `[ label ]`, with its key in dim text after it, then the tail.
     // stack: a button with a key, as its button and its key, a line each, for a line too narrow for the two side by side.
     const items: { k: string; w: number; els: El[]; stack?: El[] }[] = []
@@ -284,7 +298,7 @@ export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; But
       const shown = r.acts.flatMap(a => {
         const def = defs.get(a.id)
         if (!def) return []
-        const key = def.key && a.repo === own ? def.key : undefined
+        const key = keyOf ? keyOf(a) : def.key && a.repo === own ? def.key : undefined
         // The label is cut so that its button, `[ label ]`, is no wider than the pane. An armed button too narrow
         // for its whole prompt reads only `Press <key> again`, and what the second press does goes under the row.
         const ask = key ? `Press ${key} again` : 'Click again'
@@ -294,7 +308,7 @@ export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; But
         return [{ a, def, key, armed, label, extra: 4 + (key ? 1 + cols(key) : 0) }]
       })
       // A project's CONTROLS row (cutLabels); a row with an armed button keeps its whole prompt and wraps.
-      const cut = section === 'CONTROLS' && r.addr.startsWith('loop:') && !r.alone && !shown.some(s => s.armed)
+      const cut = section === 'CONTROLS' && r.addr.startsWith('loop:') && !alone && !shown.some(s => s.armed)
         ? cutLabels(cols(lead), shown, w) : null
       for (const [i, { a, def, key, label: whole }] of shown.entries()) {
         const label = cut?.[i] ?? whole
@@ -305,15 +319,22 @@ export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; But
     }
     const buttons = items.length
     if (r.tail) items.push({ k: 'tail', w: cols(r.tail), els: [<Text key="tail" dimColor>{r.tail}</Text>] })
-    const lines = rowLines(r.alone ? Infinity : cols(lead), items, buttons, w)
+    const lines = rowLines(alone ? Infinity : cols(lead), items, buttons, w)
     const u = said?.undo
-    return (
+    // A part too wide for its line after INDENT is alone on it (rowLines): it goes with no INDENT, and a button
+    // still too wide with its key beside it has the key under it, as a tab's key goes (tabsEl).
+    const loneOf = (l: typeof items, n: number) => (n && l[0] && INDENT.length + l[0].w > w ? l[0] : null)
+    const stacked = (l: typeof items, n: number) => { const lone = loneOf(l, n); return !!lone && lone.w > w && !!lone.stack }
+    // The rows: a line each (a stacked button two), the second-press text and the answer wrapped as the terminal
+    // wraps them (noteLines), and Undo under an answer too wide to have it beside.
+    const saidRow = !!u && !!said && cols(said.text) + 12 <= w
+    const rows = lines.reduce((x, l, n) => x + (stacked(l, n) ? 2 : 1), 0) + (again ? noteLines(again, w).length : 0)
+      + (said ? saidRow ? 1 : noteLines(said.text, w).length + (u ? 1 : 0) : 0)
+    return { rows, el: (
       <Box key={r.addr} flexDirection="column">
         {lines.map((l, n) => {
-          // A part too wide for its line after INDENT is alone on it (rowLines): it goes with no INDENT, and a button
-          // still too wide with its key beside it has the key under it, as a tab's key goes (tabsEl).
-          const lone = n && l[0] && INDENT.length + l[0].w > w ? l[0] : null
-          if (lone) return <Box key={`line${n}`} flexDirection={lone.w > w && lone.stack ? 'column' : 'row'}>{lone.w > w && lone.stack ? lone.stack : lone.els}</Box>
+          const lone = loneOf(l, n)
+          if (lone) return <Box key={`line${n}`} flexDirection={stacked(l, n) ? 'column' : 'row'}>{stacked(l, n) ? lone.stack : lone.els}</Box>
           return (
             <Box key={`line${n}`} flexDirection="row">
               {n ? <Text key="indent">{INDENT}</Text> : <Text key="lead">{lead}</Text>}
@@ -323,19 +344,33 @@ export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; But
         })}
         {again ? <Text key="again" color={C.you}>{again}</Text> : null}
         {said ? (
-          <Box flexDirection={u && cols(said.text) + 12 <= w ? 'row' : 'column'}>
+          <Box flexDirection={saidRow ? 'row' : 'column'}>
             <Text color={said.text.startsWith('Not done') ? C.bad : said.sending ? C.work : C.ok}>{said.text}</Text>
             {u ? <Button key={`undo:${r.addr}`} label="Undo" {...(p.undoRow === r.addr && u.repo === own ? { hotkey: 'u' } : {})}
               onPress={() => void send($, ctx, u, line, null).catch(() => undefined)} /> : null}
           </Box>
         ) : null}
       </Box>
-    )
+    ) }
   }
-  // A section's rows, then each answer of it whose row the snapshot no longer lists, with its lead and no button.
-  const withGone = (title: string, rows: Row[]): Row[] => [...rows, ...Object.entries(p.said)
-    .filter(([addr, x]) => x.section === title && !rows.some(r => r.addr === addr))
-    .map(([addr, x]) => ({ addr, lead: x.lead ?? '', acts: [], tail: '', ...(x.alone ? { alone: true } : {}) }))]
+}
+
+// Each answer of a section whose row the snapshot no longer lists (rows: the section's rows), with its lead and no button.
+const goneRows = (p: Presses, title: string, rows: Row[]): Row[] => Object.entries(p.said)
+  .filter(([addr, x]) => x.section === title && !rows.some(r => r.addr === addr))
+  .map(([addr, x]) => ({ addr, lead: x.lead ?? '', acts: [], tail: '', ...(x.alone ? { alone: true } : {}) }))
+
+// The Actions tab: CONTROLS, PUSH AND TESTS (the session's own project) and NEEDS YOU, a row each thing (rowElOf), then
+// each answer of a section whose row is gone (goneRows).
+// board: the Board's address (State boardUrl).
+export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; Button: El }, snap: Snap, now: number, w: number, ctx: Ctx, board = '') {
+  const { Box, Text } = ui
+  const got = await defsOf($)
+  const defs = 'defs' in got ? got.defs : new Map<string, Def>()
+  const fx = await fixesOf($)
+  const p = await read($, presses)
+  const rowEl = rowElOf($, { ui, defs, p, own: snap.own ?? '', w, ctx })
+  const withGone = (title: string, rows: Row[]): Row[] => [...rows, ...goneRows(p, title, rows)]
   return (
     <Box key="actions" flexDirection="column">
       {'error' in got ? <Text color={C.bad}>{got.error}</Text> : null}
@@ -352,4 +387,189 @@ export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; But
       })}
     </Box>
   )
+}
+
+// The Needs you tab's open card, whose actions are drawn under it (a press on a card opens it, a second closes it), and
+// the card in focus (the pane's ui.focus on the card or on one of its buttons: needKeys), which takes the letters of
+// CARD_KEYS; null for none.
+const needOpen = atom({ plugin: 'conveyor-belt', key: 'needOpen' } as const, null)
+const needFocus = atom({ plugin: 'conveyor-belt', key: 'needFocus' } as const, null)
+// The Actions tab's section of a card's row: an answer given on the Needs you tab keeps it, with the row's lead, so both
+// tabs still draw the answer and its Undo once the next snapshot no longer lists the card (a Hold done, a card closed).
+const NEEDS = 'NEEDS YOU'
+// The card of each element the Needs you tab drew (the card's Button and its buttons), and what a letter of CARD_KEYS
+// does on the card in focus: null while the tab is not drawn or no card of it has the focus.
+const focusCard = new Map<string, string>()
+let lastNeed: ((key: string) => boolean) | null = null
+// The pane drawn with no Needs you tab (tabsRow, noTabs): the letters go on.
+function noNeeds() {
+  lastNeed = null
+}
+
+// A card's picture, by `<repo>/<card>/<file>`: its PNG (base64), its bytes and pixels a side; 'reading' while it is
+// asked; or the time it was found missing (no picture to draw, a file of another kind, or over the limits below), as a
+// picture that did not come is asked again PIC_RETRY_MS later. Kept for the load: each file is named by its content.
+type Png = { png: string; bytes: number; width: number; height: number }
+const pics = new Map<string, Png | { missing: number } | 'reading'>()
+// Counts the pictures read: the Needs you tab reads it, so it is drawn again when one comes.
+const picsRead = atom({ plugin: 'conveyor-belt', key: 'pics' } as const, 0)
+// An Image draws a PNG of up to 4096 px a side, and the Images of one tree hold 2 MiB of bytes in all.
+const PIC_SIDE = 4096
+const PIC_BYTES = 2 * 1024 * 1024
+const PIC_RETRY_MS = 60_000
+// base64 bytes as a PNG: its signature, then its whole IHDR chunk (length 13, its width and height, its CRC: the first
+// 33 bytes), as Claude Code checks an Image's png before it draws the tree; null for any other file, one cut short,
+// over 2 MiB, or over PIC_SIDE px a side: an Image Claude Code refuses fails the whole pane.
+export const pngOf = (b64: string): Png | null => {
+  let head = ''
+  try { head = atob(b64.slice(0, 44)) } catch { return null }
+  if (head.length < 33 || head.slice(0, 12) !== '\x89PNG\r\n\x1a\n\x00\x00\x00\x0d' || head.slice(12, 16) !== 'IHDR') return null
+  const at = (i: number) => head.charCodeAt(i) * 2 ** 24 + head.charCodeAt(i + 1) * 2 ** 16 + head.charCodeAt(i + 2) * 2 ** 8 + head.charCodeAt(i + 3)
+  const bytes = Math.floor(b64.replace(/=+$/, '').length * 3 / 4), width = at(16), height = at(20)
+  return bytes <= PIC_BYTES && width > 0 && height > 0 && width <= PIC_SIDE && height <= PIC_SIDE ? { png: b64, bytes, width, height } : null
+}
+// A file card n names (label: its path's label, or shot for a picture), found by the fetch's file mode: here as it is,
+// or copied from a build machine to ~/.cache/conveyor/units/<card>/ (units-fetch.sh file), with the path it printed;
+// else why there is none. A fetch with no file mode is not run (it would take `file` for a whole fetch), nor is one for
+// a live feed's card that does not name where it was read: the fetch finds the file only when the host file reads that
+// record there (n.from). The session's own project's cards carry no project name: repo is the own one, as the fetch
+// names it. Used by a press on a card's link (units.tsx openPath) and by the Needs you tab's pictures (readPic).
+export async function fileOf($: EngineInterface, fetch: string, cwd: string, n: Need, repo: string, label: string, path: string): Promise<{ path: string } | { why: string }> {
+  const text = await $.fs.read(fetch).catch(() => undefined)
+  if (typeof text !== 'string' || !text.includes('"$mode" = file')) return { why: `${fetch} has no file mode (the project's engine is older)` }
+  if (n.from && (n.from.ssh === null || !n.from.main)) return { why: 'the live feed does not name the machine or checkout of this card' }
+  const src = n.from ? [n.from.ssh ?? '', n.from.main] : []
+  const r = await $.process.run(['bash', fetch, 'file', repo, n.card, label, path, ...src], { cwd, timeoutMs: 75_000 }).catch(() => undefined)
+  const got = r && r.exitCode === 0 ? r.stdout.trim() : ''
+  if (got && !got.includes('\n')) return { path: got }
+  return { why: (r ? (r.stderr || r.stdout).replace(/\s+/g, ' ').trim() : '') || (r ? `exit ${r.exitCode}` : 'the command did not run') }
+}
+// Reads a picture of card n (fileOf, label shot); its bytes are read from where the fetch found or copied it.
+async function readPic($: EngineInterface, ctx: Ctx, n: Need, repo: string, file: string, k: string) {
+  pics.set(k, 'reading')
+  const fetch = await ctx.fetch().catch(() => '')
+  const f = fetch ? await fileOf($, fetch, ctx.main, n, repo, 'shot', file) : { why: '' }
+  const b = 'path' in f ? await $.fs.read(f.path, { as: 'bytes', length: PIC_BYTES + 1 }).catch(() => undefined) : undefined
+  const got = typeof b?.base64 === 'string' ? pngOf(b.base64) : null
+  pics.set(k, got ?? { missing: await $.clock.now().catch(() => 0) })
+  await update($, picsRead, v => v + 1)
+}
+
+// The Needs you tab: under its head (the NEEDS YOU line, or `NEEDS YOU  nothing`), each card that needs you is one
+// Button keyed need:<card>, a card: a Box of its NEEDS YOU lines and, for a card waiting for a yes to a visible change
+// (Need yes; its pictures: Need shots), its Before and After Images, side by side where each is 16 columns or more, as png bytes. alt: `Before:
+// <base commit>` (`Before: none taken` when the snapshot names no base commit) and `After: the card's change`, drawn in
+// place of a picture that is missing, over 4096 px a side, or over what the tree's Images may still hold. Its links go
+// after it, as a card holds no Markdown. A press opens its actions under it: its NEEDS YOU row of the Actions tab
+// (actionsOf), drawn by rowElOf with no lead, so the same buttons and two-press confirms; the card in focus has the
+// letters of CARD_KEYS on them. After the cards, each answer of a card the snapshot no longer lists, with its Undo
+// (goneRows). lines: units.tsx's drawing of Lines; board: the Board's address (State boardUrl).
+// rows: what the tab draws, a Line a screen row (a picture's rows and the open card's actions as blank ones, as many as
+// their drawing takes: rowOf), and the card each row is of (null for the head and errors): units.tsx keeps the tab's
+// place by its card.
+export async function needsEl($: EngineInterface, ui: { Box: El; Text: El; Button: El; Image?: El }, s: State, snap: Snap, w: number, ctx: Ctx,
+  head: Drawn[], lines: (ls: Drawn[], k: string) => El[], board = ''): Promise<{ el: El; rows: { lines: Drawn[]; cards: (string | null)[] } }> {
+  const { Box, Text, Button, Image } = ui
+  const got = await defsOf($)
+  const defs = 'defs' in got ? got.defs : new Map<string, Def>()
+  const fx = await fixesOf($)
+  const p = await read($, presses)
+  const [open, focus] = [await read($, needOpen), await read($, needFocus)]
+  await read($, picsRead)
+  const own = snap.own ?? ''
+  const rows = actionsOf(snap, s.now, 'fixes' in fx ? fx.fixes : [], board).find(x => x.title === 'NEEDS YOU')?.rows ?? []
+  focusCard.clear()
+  lastNeed = null
+  // The card's content is a column narrower than the pane: the terminal keeps one at its left for the focus bar.
+  const cw = Math.max(1, w - 1), side = cw >= 2 * 16 + 1, pw = Math.min(255, side ? Math.floor((cw - 1) / 2) : cw)
+  let room = PIC_BYTES
+  // A picture and the screen rows it takes (its Image and its name, or its alt). file: null for a Before not taken.
+  const picEl = (repo: string, n: Need, name: 'Before' | 'After', file: string | null, alt: string): [El, number] => {
+    const k = `${repo}/${n.card}/${file}`, pic = file === null ? undefined : pics.get(k)
+    if (file !== null && (pic === undefined || (typeof pic === 'object' && 'missing' in pic && s.now - pic.missing >= PIC_RETRY_MS))) void readPic($, ctx, n, repo, file, k).catch(() => undefined)
+    const ok = Image && typeof pic === 'object' && 'png' in pic && pic.bytes <= room ? pic : null
+    // An alt wraps at its picture's width, as the terminal wraps it (noteLines).
+    if (!ok) return [<Text key={name} dimColor>{alt}</Text>, noteLines(alt, pw).length]
+    room -= ok.bytes
+    const tall = Math.max(1, Math.min(24, Math.round(pw * ok.height / ok.width / 2)))
+    return [(
+      <Box key={name} flexDirection="column">
+        <Image key={`pic:${n.card}:${name}`} source={{ png: ok.png }} columns={pw} rows={tall} alt={alt} />
+        <Text key="name" dimColor>{name}</Text>
+      </Box>
+    ), tall + 1]
+  }
+  // The map of screen rows to cards: each part adds the rows its drawing takes, as it is drawn, a blank Line a row (a
+  // Line of links, a Markdown run, is given whole: units.tsx's rowAt counts the rows it wraps to).
+  const errors = [got, fx].flatMap(x => ('error' in x ? [x.error] : []))
+  const drawn: Drawn[] = [], of: (string | null)[] = []
+  const add = (ls: Drawn[], card: string | null) => { drawn.push(...ls); of.push(...ls.map(() => card)) }
+  const blank = (n: number) => Array.from({ length: n }, (): Drawn => [])
+  add([...head, ...blank(errors.reduce((x, t) => x + noteLines(t, w).length, 0))], null)
+  const cards = snap.needs.map((n, i) => {
+    const repo = n.repo || own, key = `need:${n.card}`
+    const r = rows.find(x => x.addr === `need:${repo}/${n.card}`) ?? null
+    focusCard.set(key, n.card)
+    for (const x of [...(r?.acts ?? []).map(a => a.addr), ...(r ? [`undo:${r.addr}`] : [])]) focusCard.set(x, n.card)
+    const mine = focus === n.card
+    if (mine && r) {
+      lastNeed = (letter: string) => {
+        const a = r.acts.find(x => CARD_KEYS[x.id] === letter), def = a && defs.get(a.id)
+        if (!a || !def) return false
+        void update($, needOpen, () => n.card).then(() => press($, ctx, a, { addr: r.addr, lead: r.lead, section: NEEDS, ...(r.alone ? { alone: true } : {}) }, def)).catch(() => undefined)
+        return true
+      }
+    }
+    // Every card waiting for a yes is one for a visible change: one whose snapshot kept no picture (shots: null, as
+    // in a pack with no review.screenshots, or none of a kept PNG) draws both alts.
+    const shots = n.shots
+    const pair = n.yes ? [picEl(repo, n, 'Before', shots?.before ?? null, shots?.base ? `Before: ${shots.base.slice(0, 7)}` : 'Before: none taken'),
+      picEl(repo, n, 'After', shots?.after ?? null, 'After: the card\'s change')] : []
+    const act = open === n.card && r ? rowOf($, { ui, defs, p, own, w, ctx, keyOf: a => (mine ? CARD_KEYS[a.id] : undefined), bare: true })(NEEDS)(r) : null
+    const body = needLinesOf(s, n, cw, true, []), links = linkLines(s, n, w)
+    const tall = pair.length ? side ? Math.max(...pair.map(x => x[1])) : pair.reduce((x, y) => x + y[1], 0) : 0
+    add([[], ...body, ...blank(tall), ...links, ...blank(act?.rows ?? 0)], n.card)
+    return (
+      <Box key={`card:${n.card}`} flexDirection="column">
+        <Text key="gap"> </Text>
+        <Button key={key} onPress={() => void update($, needOpen, v => (v === n.card ? null : n.card)).catch(() => undefined)}>
+          <Box flexDirection="column">
+            {lines(body, `n${i}-`)}
+            {pair.length ? <Box key="pics" flexDirection={side ? 'row' : 'column'}>{side ? [pair[0]?.[0], <Text key="sp"> </Text>, pair[1]?.[0]] : pair.map(x => x[0])}</Box> : null}
+          </Box>
+        </Button>
+        {lines(links, `l${i}-`)}
+        {act?.el ?? null}
+      </Box>
+    )
+  })
+  // A card's answer once the snapshot no longer lists the card (a held pipeline change is not a card of this tab).
+  const gone = goneRows(p, NEEDS, rows).filter(r => r.addr.startsWith('need:'))
+  const el = (
+    <Box key="needs" flexDirection="column">
+      {lines(head, 'p')}
+      {errors.map((t, i) => <Text key={`error${i}`} color={C.bad}>{t}</Text>)}
+      {cards}
+      {gone.length ? <Box key="gone" flexDirection="column">{gone.map(rowElOf($, { ui, defs, p, own, w, ctx })(NEEDS))}</Box> : null}
+    </Box>
+  )
+  return { el, rows: { lines: drawn, cards: of } }
+}
+
+// The letters of CARD_KEYS in the terminal pane `pane` press that action on the Needs you tab's card in focus, and
+// open the card so a first press of a two-press action shows its prompt. With no such card or action drawn, or with
+// Ctrl or Meta, the key goes on. The pane's focus says which card is in focus (focusCard). Registered by tabKeys.
+function needKeys(on: Parameters<Register>[0], pane: string) {
+  lastNeed = null
+  on('ui.focus', { component: 'Pane', requestId: pane }, async ($, e, next) => {
+    const card = (e.element && focusCard.get(e.element)) || null
+    if ((await read($, needFocus)) !== card) await update($, needFocus, () => card)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+  for (const k of new Set(Object.values(CARD_KEYS))) {
+    on('ui.key', { component: 'Pane', requestId: pane, key: k }, async ($, e, next) => {
+      if (!lastNeed || e.ctrl || e.meta || !lastNeed(k)) return next(e)
+      return {}
+    }).catch(($, e, next) => next(e))
+  }
 }

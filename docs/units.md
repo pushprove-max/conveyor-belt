@@ -291,13 +291,14 @@ A word wider than the pane breaks between whole characters.
   `+4 more` button. Press it to see the other four tabs, one a line, under it. Press it again, or pick a tab, to hide
   them. In the terminal, the keys `1` to `5` work when those tabs are hidden too. When a tab's key does not fit next to it, the key goes
   on the line under it.
-  Board shows the parts below, except ON THE BELT. On the belt shows ON THE BELT. Needs you shows the `NEEDS YOU`
-  lines of Board. Landed shows `LANDED TODAY` with each landed card that the snapshot holds, not only the five most
+  Board shows the parts below, except ON THE BELT. On the belt shows ON THE BELT. Needs you shows each card of the
+  `NEEDS YOU` lines of Board as a card you press ([The Needs you tab](#the-needs-you-tab)). Landed shows `LANDED TODAY` with each landed card that the snapshot holds, not only the five most
   recent. The snapshot holds only the most recent cards: when more landed today, a `+<n> more` line under the cards
   counts them. The actions tab shows the parts in [The actions tab](#the-actions-tab).
   In the terminal, the head, the count band and the tabs stay at the top of the pane. The part under the tabs
-  scrolls: press PgUp or PgDn while the pane has the focus. Each tab but the actions tab keeps its scroll place when you
-  go to another tab and back. The actions tab opens at its top. A dim line under that part says so: it starts `PgUp PgDn scroll`, and says that the tab keeps its
+  scrolls: press PgUp or PgDn while the pane has the focus. Each tab but the actions tab keeps its scroll place when
+  you go to another tab and back: Needs you opens at the top of the card that was at the top. The actions tab opens at
+  its top. A dim line under that part says so: it starts `PgUp PgDn scroll`, and says that the tab keeps its
   place when you go to the actions tab and back. In the Code tab of Claude Desktop, the whole pane scrolls, with the
   head and the tabs, and that line does not show.
 - **The status line**: the Foreman's state (`Foreman listening`, or `Foreman not listening` with the reason), a loop
@@ -427,6 +428,39 @@ read the card. When the host file reads that project on another computer or in a
 and the line under the links names the two places.
 
 The links work the same way in the Code tab of Claude Desktop.
+
+### The Needs you tab
+
+Each card that needs you is one card that you can press. The card shows the same lines as under `NEEDS YOU` on
+Board. Its links show under the card. Press the card to open its buttons under it. Press it again to close them. The
+buttons are the same as in [The actions tab](#the-actions-tab), and a button that asks for two presses asks for two
+here too.
+
+In the terminal, when a card has the focus (move it with Tab or a click), a letter presses the card's button:
+
+| Key | Button |
+| --- | --- |
+| `a` | Approve |
+| `d` | Decline |
+| `r` | Retry |
+| `f` | Fix |
+| `h` | Hold |
+| `c` | Close |
+
+The letter opens the card, so a button that asks for two presses shows `Press a again: approve #2012`. Press the
+letter again to do the action. The open card's buttons show their letters in dim text. Retry fresh has no letter.
+When a button takes the card off the list (Hold or Close), its line stays under the cards, here and on the actions
+tab, with its answer. After Hold, the line also has an `[ Undo ]` button. Close has no Undo.
+
+A card that waits for your yes to a visible change shows two pictures, side by side when the pane is wide enough:
+Before, the screen at the card's base commit, and After, the screen with the card's change. They are the first
+Before and After pair that the card kept for its current change. Where a picture cannot show, its text shows in
+its place: `Before: 4958fb6` (the base commit) or `After: the card's change`. `Before: none taken` shows when the
+snapshot gives no base commit. When the card kept no pictures, as in a project that takes no screenshots, the two
+texts show. That text shows when the picture is not there, while it is copied, when it is not a PNG file, when it is over 4096 pixels on a side, and when the
+pictures on the tab are over 2 MiB together. When the snapshots come from a build machine, each picture is copied
+first to `~/.cache/conveyor/units/<card>/`, as a file of a link is. A picture that did not come is asked for again
+a minute later.
 
 ### The actions tab
 
