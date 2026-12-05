@@ -387,8 +387,8 @@ the repository has no commit-graph.
 Setup and `doctor` also check the root of your main checkout for the two files that give Conveyor's sessions your
 project's context. When you run setup from a linked worktree, that is the main checkout, not the worktree.
 `conveyor.sh setup` only reports a missing file. `/conveyor-belt:setup` writes it in the main checkout when you say
-yes (below). `CLAUDE.md` is read by the builder, the fixer, the Foreman and the lanes. `AGENTS.md` is read by
-the Codex reviewer. Each one gets an `ok:` line when it is there and a `missing:` line when it is not. A missing one
+yes (below). `CLAUDE.md` is read by the Foreman and the lanes. The builder and the fixer do not read it: they read
+the card rules: Conveyor's core rules, and your `.conveyor/card-rules.md` when you have one. `AGENTS.md` is read by the Codex reviewer. Each one gets an `ok:` line when it is there and a `missing:` line when it is not. A missing one
 does not stop Conveyor, but its sessions then know your project only from the card rules. For each missing one,
 `/conveyor-belt:setup` asks if it should write an optimized one. On yes, it writes the file from your project: what
 the project is, its layout, its languages, how its tests run, its conventions and where its other docs are. It keeps

@@ -84,8 +84,9 @@ t_doctor() {
   # #2118. Bug: setup wrote no commit-graph and did not set core.commitGraph, so doctor warned after setup.
   grep -qxF "ok: git's commit-graph of $S, which git log, merge-base and rebase read" <<<"$out" || fail "doctor after setup did not say the commit-graph is in use: $out"
   # Bug (#91), with both files there: setup prints an ok: line for each of CLAUDE.md and AGENTS.md, doctor the same
-  # lines, and neither changes them.
-  [ "$(agentlines "$said")" = "ok: CLAUDE.md, the project's instructions for Conveyor's Claude sessions (builder, fixer, Foreman, lanes)
+  # lines, and neither changes them. Bug (#2901): the CLAUDE.md line said the builder and the fixer read it, but card
+  # sessions run with no setting sources and read the card rules instead.
+  [ "$(agentlines "$said")" = "ok: CLAUDE.md, the project's instructions for the Foreman and the lanes (card sessions, the builder and the fixer, read the card rules, not this file)
 ok: AGENTS.md, the project's instructions for the Codex reviewer" ] || fail "setup did not print an ok: line for each of CLAUDE.md and AGENTS.md: $said"
   [ "$(agentlines "$said")" = "$(agentlines "$out")" ] || fail "doctor did not print setup's lines for CLAUDE.md and AGENTS.md: setup: $said; doctor: $out"
   [ "$(cat "$S/CLAUDE.md")" = '# Sample' ] && [ "$(cat "$S/AGENTS.md")" = 'Read CLAUDE.md.' ] && [ -z "$(git -C "$S" status --porcelain -- CLAUDE.md AGENTS.md)" ] \

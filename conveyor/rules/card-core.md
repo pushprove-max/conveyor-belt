@@ -1,6 +1,6 @@
 Always:
 - The smallest change that fully solves the issue. No feature, abstraction or option the issue does not ask for; do add the checks and error handling the changed code needs to be correct.
-- Before you end, read your staged change once as the reviewer will, and check these six. Fix what you find; that is part of the issue.
+- Before you end, read `git diff HEAD` and new files (`git status -suall`) as the reviewer will. Check these six; fix what you find.
   1. Odd data: each input the change reads, cuts or converts is tested empty, missing, stale and with two or more items.
   2. Each changed behaviour has a test that fails without the fix, and each new test says which bug it catches. A test that only finds text in a source file does not test behaviour, unless no behaviour can be run, such as a stylesheet rule in a test with no layout; such a test says why in a one-line comment. A test that only repeats a constant or a default value tests nothing.
   3. Every caller and every sibling of each shared function you changed is still right and covered.

@@ -185,8 +185,8 @@ tunables() {
 yesrule() { # [the control record, when the caller has read it]
   [ "$(jq -r '.rules.visible' <<<"${1:-$(ctl 2>/dev/null)}" 2>/dev/null)" != false ]
 }
-# The fixed header of a brief; its dependencies sentence names the pack's linkFromMain, and is left out when that is
-# empty. Its last lines, on the owner's yes to a visible change, are left out with "off" (yesrule()).
+# The fixed header of a brief; its dependencies sentence (the pack's linkFromMain) is left out when that is empty, its
+# run-the-touched-tests one with teststeponly() on, and its last lines, on a visible change's yes, with "off" (yesrule()).
 header() { # [off]
   local l t='the loop runs the changed tests itself
 before the card lands.'
@@ -197,7 +197,7 @@ before the card lands.'
 the Test step does not run the changed tests before the card lands.'
   printf '%s' "Make the change this issue asks for, in this worktree, and nothing beyond it.${l:+
 Dependencies are in place: each of these is linked from the main checkout: $l.}"'
-Run only the tests your change touches, once, '"$RUNLOOP; $t $WAITLOOP"'
+'"$(teststeponly || printf '%s' "Run only the tests your change touches, once, $RUNLOOP; $t ")$WAITLOOP"'
 Do not commit, push or deploy. If it needs a new dependency, stop and say so.
 If main already does all that the issue asks, each Done-when line and each test it asks for included, change nothing and end your reply with one line
 `ALREADY-DONE: <where it is fixed: file and what it does>`. Where main fixes the code but has no test or check that the issue asks for, add it: a reviewer holds that line to each thing the issue asks for. If the change needs the owner'"'"'s decision, change nothing and write one line `NEEDS-OWNER: <the decision>` just before your `## Done when` section.'
