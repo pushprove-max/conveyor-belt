@@ -141,7 +141,7 @@ t_voidhost() {
   got=$(vr 1) && [ "$got" = "exit 1: a problem of the host, not of a test: $why" ] \
     || fail "a run with a file that did not start for want of room and a file that failed (logs: $(cat "$w.testlog"/* | tr '\t\n' ':|')) was not taken as a run with no result naming why: '$got'"
   : > "$w.test"
-  got=$( ( eval "$(sed -n '/^testfails() {/,/^}/p; /^RECJQ=/p' "$SRC/lib/testrun.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^tapjq() {/p' "$SRC/lib/failat.sh")"
+  got=$( ( eval "$(sed -n '/^testfails() {/,/^}/p; /^RECJQ=/p' "$SRC/lib/testrun.sh"; sed -n '/^CUTJQ=/p' "$SRC/lib/failat.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^tapjq() {/p' "$SRC/lib/failat.sh")"
     packget() { return 1; }; testfails "$w.test" 1 | jq -c '{files: [.files[].file], passed, notRun}' ) )
   [ "$got" = '{"files":["f.test.sh"],"passed":[],"notRun":null}' ] \
     || fail "the failures of a run with h.test.sh not started for want of room and f.test.sh failed (logs: $(cat "$w.testlog"/* | tr '\t\n' ':|')) are not f.test.sh alone, with h.test.sh neither passed nor stopped at a first failure: $got"
@@ -214,7 +214,7 @@ t_voidhosttimeout() {
   mkdir -p "$w.testlog" && printf '%s\n' 'TESTRUN files=2' '== a.test.sh' '-- timeout a.test.sh' '== h.test.sh' '-- FAIL h.test.sh' > "$w.testlog/files" \
     && printf '%s\n' '== a.test.sh' '== h.test.sh' "TESTRUN host"$'\t'"h.test.sh"$'\t'"no room" '-- notrun h.test.sh' > "$w.testlog/test-changed.log" \
     && : > "$w.test" || fail "the run's logs could not be made"
-  got=$( ( eval "$(sed -n '/^testfails() {/,/^}/p; /^RECJQ=/p' "$SRC/lib/testrun.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^tapjq() {/p' "$SRC/lib/failat.sh")"
+  got=$( ( eval "$(sed -n '/^testfails() {/,/^}/p; /^RECJQ=/p' "$SRC/lib/testrun.sh"; sed -n '/^CUTJQ=/p' "$SRC/lib/failat.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^tapjq() {/p' "$SRC/lib/failat.sh")"
     packget() { return 1; }; TEST_TIMEOUT=60 testfails "$w.test" 124 | jq -c '{timeout: .timeout.file, stopped, files: [.files[].file], passed, host}' ) )
   [ "$got" = '{"timeout":"a.test.sh","stopped":["a.test.sh"],"files":[],"passed":[],"host":["h.test.sh"]}' ] \
     || fail "the failures of a run that timed out in a.test.sh with h.test.sh not started for want of room (logs: $(cat "$w.testlog"/* | tr '\t\n' ':|')) do not name a.test.sh alone as stopped and h.test.sh as host: $got"
@@ -229,7 +229,7 @@ t_voidshutfail() {
   mkdir -p "$w.testlog" && printf '%s\n' 'TESTRUN files=1' '== a.test.sh' > "$w.testlog/files" \
     && printf '%s\n' '== a.test.sh' 'not ok one' '-- FAIL a.test.sh' > "$w.testlog/test-changed.log" \
     && : > "$w.test" || fail "the run's logs could not be made"
-  got=$( ( eval "$(sed -n '/^voidrun() {/,/^}/p; /^testfails() {/,/^}/p; /^RECJQ=/p' "$SRC/lib/testrun.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^hostonly() {/,/^}/p' "$SRC/lib/testlist.sh"; sed -n '/^tapjq() {/p' "$SRC/lib/failat.sh")"
+  got=$( ( eval "$(sed -n '/^voidrun() {/,/^}/p; /^testfails() {/,/^}/p; /^RECJQ=/p' "$SRC/lib/testrun.sh"; sed -n '/^CUTJQ=/p' "$SRC/lib/failat.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^hostonly() {/,/^}/p' "$SRC/lib/testlist.sh"; sed -n '/^tapjq() {/p' "$SRC/lib/failat.sh")"
     packget() { return 1; }; TEST_TIMEOUT=60 voidrun "$w" 124 && echo void; TEST_TIMEOUT=60 testfails "$w.test" 124 | jq -c '{timeout: .timeout.file, files: [.files[].file]}' ) )
   [ "$got" = '{"timeout":null,"files":["a.test.sh"]}' ] \
     || fail "a run (exit 124) whose only file logged -- FAIL in its runner's log before the limit fired in cleanup (logs: $(cat "$w.testlog"/* | tr '\t\n' ':|')) was taken as one with no result, or its failure is lost: $got"

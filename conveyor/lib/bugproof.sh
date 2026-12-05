@@ -263,8 +263,8 @@ mapadd() { # <worktree> <main worktree>
 # once more, and when that run gives none either, the result's first line is "the proof run on main gave no result for
 # <file>: <the run's last lines>" and the check fails with exit 2 (the card is blocked, as a build session cannot
 # repair the runner). A run that cannot be made (no worktree in BUGPREPS tries, bugprep(), or the files do not apply)
-# blocks the card (exit 2), as a build session cannot repair it and a check that did not run proves nothing (but for a
-# change with no test file, which fails as before): the result's first line says so. A change to test files alone (a test fix for a
+# blocks the card (exit 2), as a build session cannot repair it and a check that did not run proves nothing (a change
+# with no test file too, as its issue's Done-when tests run there): the result's first line says so. A change to test files alone (a test fix for a
 # red main), or to test files and pages that no test reads (pagesonly()), is not run and fails nothing (its card's
 # `bugproof` line, result skipped, says why): with no fix to take out, its tests run on the same code and pass. The result
 # says it is test-only, and the review judges its tests. So is a change to product files whose part in them is comments
@@ -359,10 +359,9 @@ bugproof() { # <card> <worktree> <issue json>
       && out=$(testsel "$mwt" narrow) && [[ $out != *$'\n'* ]]; then
       bugnamed "$@"
     fi
-  elif [ ${#fs[@]} = 0 ]; then
-    printf '%s.\n' "${BUGWHY^}" > "$2.unfixed"
   else
-    # Fails closed: a check that could not run proves nothing, so the card is blocked (exit 2), never passed.
+    # Fails closed: a check that could not run proves nothing, so the card is blocked (exit 2), never passed. So is a
+    # card with no test file of its own: the worktree is where bugnamed() runs the tests its issue's Done-when names.
     stop="its test files could not be run on main's code at ${sha:-a commit that could not be read}: its worktree could not be made in $BUGPREPS tries"
     printf '%s: %s\nThe check says nothing of them, so the card is blocked.\n' "${stop^}" "${out:0:600}" > "$2.unfixed"
   fi

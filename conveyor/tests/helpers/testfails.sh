@@ -10,7 +10,7 @@ logfails() { # <exit> [<testTimeout>]
 }
 # The readers of a test's output (lib/failat.sh): the frame patterns, their jq, tapjq() (the jq of TAP's result lines),
 # partjq() (a failure's other parts), atsource(), failout() (a failed file's own output) and wtline(), for eval.
-frameread() { sed -n '/^FRAMERX=/p; /^PYFRAMERX=/p; /^FRAMEJQ=/p; /^tapjq() {/p; /^partjq() {/p; /^atsource() {/,/^}/p; /^failout() {/,/^}/p; /^wtline() {/,/^}/p' "$SRC/lib/failat.sh"; }
+frameread() { sed -n '/^FRAMERX=/p; /^PYFRAMERX=/p; /^FRAMEJQ=/p; /^CUTJQ=/p; /^tapjq() {/p; /^partjq() {/p; /^atsource() {/,/^}/p; /^failout() {/,/^}/p; /^wtline() {/,/^}/p' "$SRC/lib/failat.sh"; }
 # The test fix's prompt: testfixprompt() (lib/card.sh) and the notes it gives, failnotes() (lib/failat.sh), for eval.
 fixpromptread() { sed -n '/^testfixprompt() {/,/^}/p' "$SRC/lib/card.sh"; sed -n '/^FAILNOTESMAX=/p; /^failnotes() {/,/^}/p' "$SRC/lib/failat.sh"; }
 # logfails() with the files and cases the run passed.

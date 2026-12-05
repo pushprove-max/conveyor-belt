@@ -64,7 +64,7 @@ suite() { # <dir>
     CONVEYOR_TEST_SLOTS=$HERE/../conveyor/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_SUITE_MODE=parallel timeout "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$1.test" 2>&1
 }
 full=$(jq -r '.test.full' "$HERE/project.json")
-failsof() { ( eval "$(sed -n '/^testfails() {/,/^}/p' "$HERE/../conveyor/lib/testrun.sh"; sed -n '/^testlogs() {/,/^}/p' "$HERE/../conveyor/lib/session.sh")"
+failsof() { ( eval "$(sed -n '/^testfails() {/,/^}/p' "$HERE/../conveyor/lib/testrun.sh"; sed -n '/^CUTJQ=/p' "$HERE/../conveyor/lib/failat.sh"; sed -n '/^testlogs() {/,/^}/p' "$HERE/../conveyor/lib/session.sh")"
   packget() { printf -v "$2" '%s' "$full"; } # the pack's test.full
   TEST_TIMEOUT=600 testfails "$1" "$2" test.full ); } # <output file> <exit>: the engine's failures of a run of the suite
 # Bug (#1007): the engine put each failed case of a red suite under the suite's command, so its run alone ran the

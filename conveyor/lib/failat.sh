@@ -75,6 +75,10 @@ failnotes() { # <testfails() json, or empty> <verdicts() json, or empty> <the wh
 FRAMERX='^\s*(?:at\s+)?(?:.*\()?(?:file://)?(?<p>/[^():]*[^():\s]):(?<n>[0-9]+):[0-9]+\)?(?:\s*\{)?\s*$'
 # A frame of a Python traceback (python3, unittest): `File "<path>", line <line>, in <fn>`, p the absolute path, n the line.
 PYFRAMERX='^\s*File "(?<p>/[^"]+)", line (?<n>[0-9]+)(?:, in .*)?$'
+# The jq def cut: a case's line as testfails() (lib/testrun.sh) keeps it, cut to 200 characters at a word (one word
+# longer than that is cut at 200). bugcase.sh bugcases() cuts an output line the same way to find a case's own line.
+# shellcheck disable=SC2034 # read by lib/testrun.sh testfails() and lib/bugcase.sh bugcases()
+CUTJQ='def cut: if length <= 200 then . else (.[0:201] | sub("\\s+\\S*$"; "")) as $w | if ($w | length) > 200 then .[0:200] else $w end end;'
 # The jq of a frame, with $rx (FRAMERX), $pyrx (PYFRAMERX), $wd and $wdr (the worktree, as given and its physical path)
 # (testfails(), failat()). frame: of a line, null when it is no frame, else {f, n, py}: f the path in the worktree
 # (null for a frame of a file outside it or under node_modules), n the line, py whether it is Python's. A stack's place

@@ -44,12 +44,13 @@ bugtf() { # <run worktree> <exit>
 # of those files, a file that failed with no case named, and a file its clock stopped (<run worktree>.late); with no
 # logs, each of those files, as the run says only its exit. When the issue gives the bug's own error (bugerror()), only
 # the cases whose own failure output holds that text, exact in case, colour codes taken out: a case's, its failure line
-# (the first line that, its indent taken off, is the line its record keeps, whole: a nested TAP case's is indented; a
-# line over 200 characters, which testfails() keeps cut, by its start) and the lines under it up to the next result
-# line of its file; a whole file's, its lines (bugsec()). So a case whose name begins another's never takes that
-# case's output, and a case
-# that fails for another reason is no proof because another case of the run printed the error. Prints [] for a run
-# that passed or was given no file.
+# (of the lines that hold the case's whole name, as written or with TAP's `\#` and `\\` read: the first that, its indent
+# taken off, is the line its record keeps, whole: a nested TAP case's is indented; with none, the first that is that
+# line cut as testfails() cuts a line over 200 characters, CUTJQ in lib/failat.sh) and the lines under it up to the
+# next result line of its file; a whole file's, its lines (bugsec()). So a case whose line begins another's, short or
+# long, never takes that case's output, nor does a case whose record is another's line cut, and a case that fails for
+# another reason is no proof because another case of the run printed the error. Prints [] for a run that passed or was
+# given no file.
 bugcases() { # <run worktree> <exit> <issue json> [<test file>...]
   local w=$1 rc=$2 is=$3 err tf u; shift 3
   { [ "$rc" != 0 ] && [ $# != 0 ]; } || { echo '[]'; return 0; }
@@ -62,12 +63,14 @@ bugcases() { # <run worktree> <exit> <issue json> [<test file>...]
         ($late | split("\n")[] | select(. as $f | IN($g[]; $f)) | {name: ., file: ., case: ""})] | unique_by([.file, .case]) end' --args "$@") \
     || { echo '[]'; return 0; }
   [ -n "$err" ] || { jq -c 'map(del(.line))' <<<"$u"; return 0; }
-  { sed 's/\x1b\[[0-9;]*m//g' "$w.test" 2>/dev/null || :; } | tr -d '\000\r' | jq -cRn --argjson u "$u" --arg err "$err" "$BUGSECJQ"'
+  { sed 's/\x1b\[[0-9;]*m//g' "$w.test" 2>/dev/null || :; } | tr -d '\000\r' | jq -cRn --argjson u "$u" --arg err "$err" "$BUGSECJQ$CUTJQ"'
     def res: test("^\\s*((not )?ok\\b|[✔✖] |FAIL \\[)|^\\((pass|fail)\\) ");
     [inputs] as $o
     | [$u[] | . as $c | bugsec($o; $c.file) as $sec
       | (if $c.case == "" then $sec
-         else ($sec | map(sub("^\\s+"; "") | . as $l | ($l | sub(" \\(at .*\\)$"; "")) == $c.line or (($l | length) > 200 and ($l | startswith($c.line)))) | index(true)) as $i
+         else ($sec | map(sub("^\\s+"; "") | (contains($c.case) or (gsub("\\\\(?<c>[\\\\#])"; .c) | contains($c.case))) as $n
+             | [$n and (sub(" \\(at .*\\)$"; "") == $c.line), $n and (cut | sub(" \\(at .*\\)$"; "") == $c.line)])
+           | (map(.[0]) | index(true)) // (map(.[1]) | index(true))) as $i
            | if $i == null then [] else $sec[$i:] | .[:1] + (.[1:] | upto(res)) end end) as $text
       | select($text | join("\n") | contains($err)) | del(.line)]' 2>/dev/null || echo '[]'
 }

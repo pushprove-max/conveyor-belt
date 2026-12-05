@@ -74,6 +74,34 @@ t_bugcaseprefix() {
   bugrefused "$BUGCASE_UNPASSED"
 }
 
+# Bug it catches: any failure line over 200 characters was matched by its start, though only a line testfails() cut is
+# kept short, so plugin case `read`, which fails for another reason, took the bug's error from the longer line
+# `(fail) read [0.3ms] again ...`, which fails first, and proved the fix by passing with it while that case still fails.
+t_bugcaselong() {
+  local long; long="(fail) read [0.3ms] again $(printf 'and again %.0s' {1..20})"
+  bugerr $'Bug error: index out of range' 'echo "'"$long"'"; echo "  index out of range"; if grep -qx two a.txt; then echo "(pass) read [0.2ms]"; else echo "(fail) read [0.3ms]"; echo "  cannot find module"; fi; exit 1'
+  bugrefused "$BUGCASE_UNPASSED"
+}
+
+# Bug it catches: a TAP case whose failure line is over 200 characters, which testfails() keeps cut at a word, was not
+# found by its cut line, so its own output, which holds the bug's error, was not read and the case was refused. It
+# passes with the fix, so the check holds and locks the test.
+t_bugcaselongtap() {
+  local name; name="reads $(printf 'the second word %.0s' {1..14})"
+  bugerr $'Bug error: index out of range' 'if grep -qx two a.txt; then echo "ok 1 - '"$name"'"; else echo "not ok 1 - '"$name"'"; echo "  error: index out of range"; exit 1; fi'
+  [ "$RC" = 0 ] && [ "$(cat "$FXWT/.claude/bugfix-lock" 2>&1)" = $'.claude/bugfix-lock\na.test.sh' ] \
+    || fail "a case whose long failure line testfails() cut, failing with the bug's own error and passing with the fix, did not prove it (exit $RC, reason '$BW'): $(head -n 20 "$FXWT.unfixed" 2>&1)"
+}
+
+# Bug it catches: nested TAP case `<p>`, whose 200-character failure line `not ok 1 - <p>` is the cut of case
+# `<p> again`'s longer line, took the bug's error from `<p> again`, which fails first, and proved the fix by passing
+# with it while `<p> again` still fails and `<p>` fails for another reason.
+t_bugcasecutshared() {
+  local p; p="reads $(printf 'w%.0s' {1..183})"
+  bugerr $'Bug error: index out of range' 'echo "# Subtest: one"; echo "    not ok 1 - '"$p"' again"; echo "      error: index out of range"; echo "not ok 1 - one"; echo "# Subtest: two"; if grep -qx two a.txt; then echo "    ok 1 - '"$p"'"; echo "ok 2 - two"; else echo "    not ok 1 - '"$p"'"; echo "      error: cannot find module"; echo "not ok 2 - two"; fi; exit 1'
+  bugrefused "$BUGCASE_UNPASSED"
+}
+
 # Bug it catches: a named case that the run with the fix skipped (TAP `# SKIP`) counted as passed, as its file exited 0.
 t_bugcaseskipped() {
   bugtest 'if grep -qx two a.txt; then echo "ok 1 - a # SKIP"; else echo "not ok 1 - a"; exit 1; fi'
@@ -117,6 +145,23 @@ t_bugcaseprep() {
     || fail "a worktree that could not be made in two tries did not block the card (exit 2) with nothing locked: $(cat "$T/$CASE/run.out") tries $(wc -l < "$T/$CASE/tries2" 2>&1): $(head -n 3 "$FXWT.unfixed")"
 }
 
+# Bug it catches: a card with no test file of its own, proved by the test file its issue's Done-when names
+# (bugnamed()), was sent back to its build (exit 1, no test file) when the worktree of main's code could not be made in
+# two tries, as if it had no test, in place of being blocked (exit 2) as a card with test files is.
+t_bugnamedprep() {
+  setup '[]'
+  local ISSUE
+  # shellcheck disable=SC2034 # ISSUE is read by the commands fx_in runs
+  ISSUE=$(jq -cn '{number: 7, body: "body\n\n## Done when\nw.test.sh fails on main and passes with the fix."}')
+  fx_wt "printf '#!/usr/bin/env bash\n# a new word\n' > s.sh" s.sh $'#!/usr/bin/env bash\n# an old word' w.test.sh true
+  fx_in 'deps() { echo try >> "$T/$CASE/tries"; return 1; }
+    bugproof c7 "$FXWT" "$ISSUE"; echo "always $?"'
+  grep -qx 'always 2' "$T/$CASE/run.out" && [ "$(wc -l < "$T/$CASE/tries")" = 2 ] \
+    && head -n 1 "$FXWT.unfixed" | grep -q "could not be run on main's code at [0-9a-f]*: its worktree could not be made in 2 tries" \
+    && [ ! -e "$FXWT/.claude/bugfix-lock" ] \
+    || fail "a Done-when test card whose worktree could not be made in two tries did not block (exit 2) with nothing locked: $(cat "$T/$CASE/run.out") tries $(wc -l < "$T/$CASE/tries" 2>&1): $(head -n 3 "$FXWT.unfixed")"
+}
+
 # Bug it catches: after a finding unlocked a proved test (bugunlock()), a fix session could weaken it (here to a grep that passes without the fix)
 # and cardreview() went on to the review and the landing on the old proof. cardreview() is called as card() calls it
 # after a fix round, the steps before and after the check stubbed: first with the proved test as the proof ran it (no
@@ -136,4 +181,28 @@ t_bugcasereprove() {
   [ "$(cat "$T/$CASE/reached" 2>&1)" = reviewed ] && [ "$(cat "$T/$CASE/runs1" 2>&1)" = "$runs" ] && [ "$(grep -c '/cards/mainrun/' "$STUB/mainran")" -gt "$runs" ] \
     && [ "$(head -n 1 "$T/$CASE/blocked" 2>&1)" = 'review 2: the new tests pass without the fix, so they do not prove it' ] \
     || fail "the unchanged test was proved again, or the weakened one went on to review (reached: $(cat "$T/$CASE/reached" 2>&1), runs on main $runs, after the first review call $(cat "$T/$CASE/runs1" 2>&1), at the end $(grep -c '/cards/mainrun/' "$STUB/mainran")):$(cat "$T/$CASE/blocked" "$T/$CASE/run.out" 2>&1 | head -n 20)"
+}
+
+# Bug it catches: block() kept the card's patch but not its proof's record of the proved test files (.bugproved), and
+# resumeplan() did not bring it to the retry's worktree, so a retry's session could weaken a proved test and its
+# cardreview() went on to the review with no proof. The proved card c7 is blocked, card c9 resumes its kept patch in a
+# new worktree, its session weakens the test, and cardreview() is called as card() calls it.
+t_bugcaseresume() {
+  bugtest 'grep -qx two a.txt'
+  [ "$RC" = 0 ] && [ -s "$FXWT.bugproved" ] || fail "the proof did not hold and keep its test (exit $RC): $(cat "$FXWT.unfixed")"
+  fx_in 'block c7 7 "$FXWT" "review 3: a finding" || exit 3
+    n=7 c=c9 br="" wt=$CARDS/c9 issue="{\"number\": 7, \"labels\": [{\"name\": \"bug\"}]}" vrule=off heldto="" inh=""
+    from="" fromk="" was="" mode="" note="" fin="" finend="{}" pro="[]" rounds=0 err=""
+    git -C "$R" worktree add -q --detach "$wt" HEAD || exit 3
+    prior() { jq -cn --arg k "$ST/kept/c7" "{card: \"c7\", kept: \$k, reason: \"review 3: a finding\", by: \"\", review: \"\"}"; } # as after `retry 7`, which needs a GitHub issue
+    resumeplan || exit 4; echo "mode $mode"
+    echo "grep -q . a.txt" > "$wt/a.test.sh"
+    sprompt="" sf="" sk="" pk="" pt="" kept="" grown=1 refix="" pass=2
+    redbrief() { :; }; trialflag() { :; }; lintgate() { return 0; }; began() { :; }; reusable() { return 1; }
+    pretest() { echo reviewed >> "$T/$CASE/reached"; go=end; return 0; }
+    block() { printf "%s\n" "$4" > "$T/$CASE/blocked"; }
+    go=""; cardreview'
+  grep -qx 'mode session' "$T/$CASE/run.out" && [ ! -e "$T/$CASE/reached" ] \
+    && [ "$(head -n 1 "$T/$CASE/blocked" 2>&1)" = 'review 2: the new tests pass without the fix, so they do not prove it' ] \
+    || fail "the retry's weakened proved test went on to review, or was not blocked by its proof run again (exit $RC, reached: $(cat "$T/$CASE/reached" 2>&1)):$(cat "$T/$CASE/blocked" "$T/$CASE/run.out" 2>&1 | head -n 20)"
 }

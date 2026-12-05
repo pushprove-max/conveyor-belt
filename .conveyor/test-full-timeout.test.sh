@@ -44,7 +44,7 @@ kill -ALRM "$pid"; wait "$pid"; rc=$?
 # leaves no test-full.log: the timeout is the suite's, and its run alone runs the suite whole. In parallel this fails when the
 # log is written as the run goes and names a file once it starts (the serial case is in test-full.test.sh).
 full=$(jq -r '.test.full' "$HERE/project.json")
-got=$( eval "$(sed -n '/^testfails() {/,/^}/p' "$HERE/../conveyor/lib/testrun.sh"; sed -n '/^testlogs() {/,/^}/p' "$HERE/../conveyor/lib/session.sh")"
+got=$( eval "$(sed -n '/^testfails() {/,/^}/p' "$HERE/../conveyor/lib/testrun.sh"; sed -n '/^CUTJQ=/p' "$HERE/../conveyor/lib/failat.sh"; sed -n '/^testlogs() {/,/^}/p' "$HERE/../conveyor/lib/session.sh")"
   packget() { printf -v "$2" '%s' "$full"; } # the pack's test.full
   TEST_TIMEOUT=60 testfails "$T/run.test" "$rc" test.full | jq -r '.timeout.file' )
 [ "$got" = "$full" ] || { echo "not ok - a stopped parallel suite's timeout (exit $rc) is not the suite's but $got: $(cat "$T/run.test")"; exit 1; }

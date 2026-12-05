@@ -229,7 +229,7 @@ t_bugnoresultnested() {
   printf '== conveyor/conveyor.test.sh\n-- ok conveyor/conveyor.test.sh\n' > "$w.testlog/r"
   printf '== conveyor/conveyor.test.sh (cases: fixed)\nok fixed\nthe area map does not name conveyor/tests/new.test.sh\n' > "$w.test"
   local got
-  got=$( eval "$(sed -n '/^testfails() {/,/^}/p; /^noresult() {/,/^}/p' "$SRC/lib/testrun.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh")"
+  got=$( eval "$(sed -n '/^testfails() {/,/^}/p; /^noresult() {/,/^}/p' "$SRC/lib/testrun.sh"; sed -n '/^CUTJQ=/p' "$SRC/lib/failat.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh")"
     packget() { return 1; }; TEST_TIMEOUT=600 noresult "$w" 1 conveyor/tests/new.test.sh conveyor/tests/none.test.sh )
   [ "$got" = conveyor/tests/none.test.sh ] \
     || fail "noresult() did not take a case logged under the runner as the case file's result: '$got'"
