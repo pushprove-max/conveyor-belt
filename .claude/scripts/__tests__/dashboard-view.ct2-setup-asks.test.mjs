@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Setup box changes only the rules it asks (#1968): a Review of new rules, with or without a project or a preset
-// to start from, sends no change to a rule the record confirmed before, each action goes with setup: true, the host's
-// refusal shows, and a record that names no rule confirmed while it holds settings keeps them. The steps and what each
-// sends: dashboard-view.ct2-onboard.test.mjs. Shared setup: dashboard-view.helpers.mjs.
+// The Setup box on Control Tower v2's Rules destination (v2.html) changes only the rules it asks (#1968): a Review of
+// new rules, with or without a project or a preset to start from, sends no change to a rule the record confirmed
+// before, each action goes with setup: true, the host's refusal shows, and a record that names no rule confirmed while
+// it holds settings keeps them. The steps and what each sends: dashboard-view.ct2-onboard.test.mjs. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { clone, boot, deliver, next, full, settle, act, rulesP, cases, startFrom } from './dashboard-view.helpers.mjs';
+import { clone, deliver, next, full, settle, act, rulesP, cases, startFrom } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8'));
@@ -33,7 +35,7 @@ function snap(onboarded) {
 }
 // Every rule the Rules tab draws for this record: the record that confirms each of them but NEW is set up but for NEW.
 const ROWS = (() => {
-  const w = boot({ query: '?tab=rules&project=sample' }), d = snap(null);
+  const w = v2({ query: '?tab=rules&project=sample' }), d = snap(null);
   delete d.panels.rules.data.control.onboarded;
   deliver(w, d);
   return Array.from(rulesP(w).querySelectorAll('.rules-row'), (r) => r.dataset.rule);
@@ -61,7 +63,7 @@ function keeps(w, what) {
 // Bug it catches: a Review of the two new rules sent changes of rules confirmed before (Land as, Merge PR, Start), or
 // sent its actions without setup: true, so the host could not refuse them.
 test('Setup asks: Review, then Finish, sends only the two new rules and onboarded, with setup: true', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = v2({ query: '?tab=rules&project=sample' });
   deliver(w, snap(SETUP));
   open(w);
   assert.equal(box(w).querySelector('.onboard-count').textContent, '0 of 2 rules set');
@@ -71,7 +73,7 @@ test('Setup asks: Review, then Finish, sends only the two new rules and onboarde
 
 // Bug it catches: a project picked under Start from a preset or a project gave its values for rules the box does not ask.
 test('Setup asks: Copy from another project gives values only for the two new rules', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = v2({ query: '?tab=rules&project=sample' });
   deliver(w, snap(SETUP));
   open(w);
   from(w, 'widgetshop');
@@ -81,7 +83,7 @@ test('Setup asks: Copy from another project gives values only for the two new ru
 
 // Bug it catches: a preset gave its values for rules the box does not ask.
 test('Setup asks: a preset gives values only for the two new rules', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = v2({ query: '?tab=rules&project=sample' });
   deliver(w, snap(SETUP));
   open(w);
   from(w, 'preset:other');
@@ -104,7 +106,7 @@ const inLive = (ks) => ks.filter((k) => LIVE.includes(k));
 // record's list, the two new rules not yet confirmed, sends no Land as, Merge PR or Start, and its Finish writes the
 // live record's list in its order. Rows the record predates count as confirmed, so the box asks only the two.
 test('Setup asks: a Review on the live record\'s list sends none of the three and writes that list in its order', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = v2({ query: '?tab=rules&project=sample' });
   deliver(w, snap({ at: AT, rules: LIVE.filter((k) => !NEW.includes(k)).concat(ROWS.filter((k) => !LIVE.includes(k))) }));
   open(w);
   assert.equal(box(w).querySelector('.onboard-count').textContent, '0 of 2 rules set');
@@ -117,7 +119,7 @@ test('Setup asks: a Review on the live record\'s list sends none of the three an
 // Such a box's Finish writes the rules in the Rules tab's order, Push on landing before Send landed cards to, which the live record
 // does not have: the box that wrote it asked only the two new rules.
 test('Setup asks: a box opened on every rule writes onboarded in another order than the live record', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = v2({ query: '?tab=rules&project=sample' });
   deliver(w, snap({ at: AT, rules: [] }));
   assert.ok(!box(w).hidden, 'a record that confirms no rule opens the setup');
   const ob = inLive((await finish(w)).find((b) => b.action === 'onboarded').args);
@@ -133,7 +135,7 @@ test('Setup asks: a box opened on every rule writes onboarded in another order t
 // the owner's Queue and Pull request. A path the old Board had. Its Finish writes another list than the live record
 // holds (the test above), but Next then Later on it writes no list at all: the next test.
 test('Setup asks: a box opened on every rule asks only the new ones once the record confirms the rest', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = v2({ query: '?tab=rules&project=sample' });
   deliver(w, snap({ at: AT, rules: [] }));
   assert.ok(!box(w).hidden, 'a record that confirms no rule opens the setup');
   from(w, 'preset:other');
@@ -151,7 +153,7 @@ test('Setup asks: a box opened on every rule asks only the new ones once the rec
 // setup: true: the host refuses it for a rule the record confirms when it reads it (confirmed_land_as_refused,
 // dashboard-server-setup.test.sh), and takes it on a record that confirms none, as here.
 test('Setup asks: Next then Later on a box opened on every rule, then a Review, writes the live record\'s list', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = v2({ query: '?tab=rules&project=sample' });
   deliver(w, snap({ at: AT, rules: [] }));
   assert.ok(!box(w).hidden, 'a record that confirms no rule opens the setup');
   from(w, 'preset:other');
@@ -183,7 +185,7 @@ test('Setup asks: Next then Later on a box opened on every rule, then a Review, 
 // pointed one step on: Landing and push was passed over, and Finish confirmed Land as without sending it.
 test('Setup asks: a rule confirmed while the setup is open keeps the step shown', async () => {
   const ASK = ['followupdepth', 'land-as', 'guard'], rest = (ks) => ({ at: AT, rules: ROWS.filter((k) => !ks.includes(k)) });
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = v2({ query: '?tab=rules&project=sample' });
   deliver(w, snap(rest(ASK)));
   open(w);
   const head = () => box(w).querySelector('.onboard-body h3').textContent;
@@ -201,7 +203,7 @@ test('Setup asks: a rule confirmed while the setup is open keeps the step shown'
 // Bug it catches: Finish sent onboarded in a run of its own, which read the panel acted in last; a click on the Rules
 // panel while the step's changes were out sent onboarded without setup: true, so the host could not check it.
 test('Setup asks: Finish sends onboarded with setup: true after a click on the Rules panel', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = v2({ query: '?tab=rules&project=sample' });
   deliver(w, snap(SETUP));
   open(w);
   for (let i = 0; i < 10 && act(box(w), 'onboard-next').textContent !== 'Finish'; i += 1) { act(box(w), 'onboard-next').click(); await settle(); await settle(); }
@@ -222,7 +224,7 @@ test('Setup asks: Finish sends onboarded with setup: true after a click on the R
 // Bug it catches: a Review open on the two new rules, which the record read next confirms (saved from another page)
 // while it names another rule new, stayed open on the two, and Next would send them again.
 test('Setup asks: a Review whose rules the record read next confirms shuts, and the line names the rule left', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = v2({ query: '?tab=rules&project=sample' });
   deliver(w, snap(SETUP));
   open(w);
   assert.equal(box(w).querySelector('.onboard-count').textContent, '0 of 2 rules set');
@@ -235,7 +237,7 @@ test('Setup asks: a Review whose rules the record read next confirms shuts, and 
 
 // Bug it catches: the box hid the host's refusal of a setup action for a rule confirmed before.
 test('Setup asks: the host\'s refusal shows in the box, and the setup stays', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = v2({ query: '?tab=rules&project=sample' });
   deliver(w, snap(SETUP));
   open(w);
   w.reply = { ok: false, status: 409, text: () => Promise.resolve('land-as is already set; the setup does not change it') };
@@ -249,10 +251,10 @@ test('Setup asks: the host\'s refusal shows in the box, and the setup stays', as
 // onboarded key reads; rules empty; or no rules list) showed each rule at its default, and Next sent `land-as default`
 // and `start collaborator held` over the record's Pull request and Queue. Start at Queue, its default, sends its
 // default, which changes nothing. A rule the record holds at its default shows the default:
-// dashboard-view.setup-preset.test.mjs.
+// dashboard-view.ct2-setup-preset.test.mjs.
 for (const [name, onboarded] of [['onboarded null', null], ['an empty list', { at: AT, rules: [] }], ['no rules list', { at: AT }]]) {
   test(`Setup asks: a record that names no rule confirmed (${name}) shows and keeps its own values`, async () => {
-    const w = boot({ query: '?tab=rules&project=sample' });
+    const w = v2({ query: '?tab=rules&project=sample' });
     const d = snap(onboarded);
     d.panels.rules.data.control.startCollaborator = 'queue';
     deliver(w, d);

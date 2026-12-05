@@ -23,16 +23,18 @@ capfiles() { local f; while IFS= read -r f; do [ -z "$f" ] || ! capown "$f" || r
 # With a finding of its own card (capown(), cardland() then gave the landed line filing), the filed line is written
 # when all are filed, with no number too, as it ends that filing; a filed line that cannot be written fails it.
 capheals() { # <card> <issue number> <issue json>
-  local f a o rc=0 own='' nums=(); a=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"$3" 2>/dev/null) || a=''
+  local f a o rc=0 own='' nums=() cm=(); a=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"$3" 2>/dev/null) || a=''
   while IFS= read -r f; do
     [ -n "$f" ] || continue
+    ! commitonly "$f" || { cm+=("$f"); continue; } # only about the landed commit's message: logged on the filed line (commitonly), never filed
     ! capown "$f" || own=1
     o=$(healscap "$1" "$2" "$a" "$f") || rc=1
     [[ ! $o =~ ^#([0-9]+)$ ]] || nums+=("${BASH_REMATCH[1]}")
     [ "$rc" = 0 ] || break
   done
-  if [ ${#nums[@]} != 0 ] || { [ -n "$own" ] && [ "$rc" = 0 ]; }; then
-    record "$1" "$2" filed ok "$(jq -cn '{followups: ($ARGS.positional | map(tonumber))}' --args "${nums[@]}")" || rc=1
+  if [ ${#nums[@]} != 0 ] || { { [ -n "$own" ] || [ ${#cm[@]} != 0 ]; } && [ "$rc" = 0 ]; }; then
+    record "$1" "$2" filed ok "$(jq -cn --argjson cm "$(jq -cn '$ARGS.positional' --args "${cm[@]}")" \
+      '{followups: ($ARGS.positional | map(tonumber))} + (if $cm == [] then {} else {commitonly: $cm} end)' --args "${nums[@]}")" || rc=1
   fi
   [ "$rc" = 0 ] || { echo "conveyor: card $1: its findings at the follow-up depth cap could not be written to $SELFHEALS, or a P0 or P1 of them filed as its own card, or its filed line written" >&2; return 1; }
 }

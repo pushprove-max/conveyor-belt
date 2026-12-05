@@ -2,7 +2,7 @@
 // The setup of a repository not yet onboarded (issue 250), on Control Tower v2's Rules destination (v2.html): drawn
 // above its panels, in steps (the Rules groups), that asks every project rule and shows on each Board load until
 // Finish writes `onboarded` to the control record. Where it is drawn, its focus moves and the mark of the Rules tab:
-// dashboard-view.setup-b.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
+// dashboard-view.ct2-setup-b.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { clone, deliver, next, settle, full, act, rulesP, record, CONTROL, cases, rulesByPart } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';

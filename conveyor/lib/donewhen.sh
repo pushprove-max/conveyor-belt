@@ -54,13 +54,13 @@ checkskept() { [ ! -d "$1.checks" ] || cp -R "$1.checks" "$1.testlog/checks" 2>/
 # each under 300 characters, the first 10; never Co-Authored-By or a token the pack's commit.forbid names. The pack's
 # commit.trailers names the ones a change owes: a rule's token when a path the change adds matches its when (an ERE).
 # A kept `Rollout:` line is also a rollout action of the card (rollouts(), lib/prompts.sh; card() puts it on the landed line).
-trailers() { # <worktree>: the kept lines, one a line
-  local f
-  packget commit.forbid f || return 1
-  [ -e "$1.trailers" ] || return 0
-  jq -Rrn --argjson f "$f" '([$f[], "Co-Authored-By"] | map(ascii_downcase)) as $no
-    | [inputs | rtrimstr("\r") | select(test("^[A-Za-z][A-Za-z-]*: .*\\S") and length < 300) | select(split(":")[0] | ascii_downcase | IN($no[]) | not)]
-    | .[:10][]' "$1.trailers"
+# trailersdropped(): each other non-blank line but a forbidden token's, which the landing never drops in silence (lib/cardtrail.sh).
+trailers() { trailerlines "$1" kept; }; trailersdropped() { trailerlines "$1" dropped; } # <worktree>: those lines, one a line
+trailerlines() { # <worktree> <kept | dropped>
+  local f; packget commit.forbid f || return 1; [ -e "$1.trailers" ] || return 0
+  jq -Rrn --argjson f "$f" --arg w "$2" '([$f[], "Co-Authored-By"] | map(ascii_downcase)) as $no | def forbid: test("^[A-Za-z][A-Za-z-]*:") and (split(":")[0] | ascii_downcase | IN($no[]));
+    [inputs | rtrimstr("\r")] as $l | [range($l | length) | select($l[.] | test("^[A-Za-z][A-Za-z-]*: .*\\S") and length < 300 and (forbid | not))][:10] as $k
+    | if $w == "kept" then $l[$k[]] else $l[range($l | length) | select(IN($k[]) | not)] | select(test("\\S") and (forbid | not)) end' "$1.trailers"
 }
 # The section of the sessions' prompt that names the file and the pack's rules, each with its ask.
 trailerbrief() { # <worktree>

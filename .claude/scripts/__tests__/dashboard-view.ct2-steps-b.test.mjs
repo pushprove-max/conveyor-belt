@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// "Show the time of every step" as one row a step: its name, a chip of its state, its time in its own column and an 8px
-// bar on the card's one time axis. A time drawn on a bar or beside it in the lane was cut or sat on the next bar, and
-// a step that has no time showed a "0 s" bar. Shared setup: dashboard-view.helpers.mjs.
+// "Show the time of every step" on Control Tower v2's page (v2.html) as one row a step: its name, a chip of its state,
+// its time in its own column and an 8px bar on the card's one time axis. A time drawn on a bar or beside it in the lane
+// was cut or sat on the next bar, and a step that has no time showed a "0 s" bar. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { css, T0, iso, boot, panel, deliver, tick, trackOf, counts, full, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { css, T0, iso, panel, deliver, tick, trackOf, counts, full, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -20,7 +22,7 @@ const CHIP = { done: 'Done', now: 'Running', failed: 'Failed', todo: 'To come', 
 const TONE = { done: 'chip-ok', now: 'chip-info', failed: 'chip-bad', todo: 'chip-quiet', skipped: 'chip-quiet' };
 
 function drawn() {
-  const w = boot(), data = full();
+  const w = v2(), data = full();
   data.panels.belt.data.cards[0].track = trackOf('++.>..', 'fix 1', { since: at(995), records: RECORDS });
   deliver(w, data);
   openEvery(w, panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));

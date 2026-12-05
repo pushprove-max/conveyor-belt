@@ -3854,7 +3854,7 @@ test('Fix is offered for a reason in panels/needs.js FIXES and sends fix with it
   expect(acts(w), 'commands after two clicks of Fix on #3850').toEqual([['bookstore', 'fix', '3850', '--fresh']])
 })
 
-// The snapshot of the Board's case of the same actions (.claude/scripts/__tests__/dashboard-view.same-actions.test.mjs),
+// The snapshot of the Board's case of the same actions (.claude/scripts/__tests__/dashboard-view.ct2-same-actions.test.mjs),
 // as the fetch gives it: the own project running, one landed card not pushed, a full test suite and no run of it under
 // way, an open pull request, #12 waiting for your yes, #13 blocked for a reason that has a Fix, the split part c9-0
 // blocked on no sibling, the held pipeline change #90 and release 1.3.0 refused (its record not released). paused: the same, with the project and the machine paused, so

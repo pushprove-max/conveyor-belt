@@ -495,6 +495,7 @@ class CardRecord(Shape):
     rounds: Any = ABSENT
     followups: ANums = ABSENT
     outside: Annotated[list[Outside], nonempty] | None = ABSENT
+    commitonly: Annotated[Strs, nonempty] | None = ABSENT  # findings only about the landed commit's message, never filed (commitonly(), lib/followups.sh)
     sec: ANum = ABSENT
     visible: AStr = ABSENT
     branch: AStr = ABSENT
@@ -517,8 +518,7 @@ class CardRecord(Shape):
     yesFrom: ANum = ABSENT
     contractWaived: AStr = ABSENT  # landed: the owner's reason to let it past the persisted-contract check (landone())
     zeroTests: Literal[True] = ABSENT  # landed: with no linked test after it went back once for one (lib/zerotests.sh)
-    # The unmet Done-when items a landed card keeps its issue open for, on its landed and issue lines (lib/dwopen.sh).
-    open: AStrs = ABSENT
+    open: AStrs = ABSENT  # the unmet Done-when items a landed card keeps its issue open for, on its landed and issue lines (lib/dwopen.sh)
     paths: AStrs = ABSENT
     pid: ANum = ABSENT
     started: AStr = ABSENT
@@ -679,7 +679,7 @@ def card_rules(r):
         step != "landed" or (len(g("sha")) > 0 and isinstance(g("product"), bool) and g("done") is None)
         or (g("done") == "main" and g("sha") == "" and g("product") is None),
         all(g(k) is None or step == "landed" for k in ("done", "zeroTests")),
-        g("outside") is None or step == "filed",
+        all(g(k) is None or step == "filed" for k in ("outside", "commitonly")),
         g("offService") is None or step == "worktree" or (step == "start" and of == "split"),
         g("rollout") is None or step == "review" or (step == "landed" and len(g("rollout")) > 0),
         all(g(k) is None or step == "picked" for k in ("tip", "testFile", "noIssue")),

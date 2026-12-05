@@ -51,11 +51,30 @@ t_planfiles() {
     || fail "planissues plan.md did not file the three issues in order, each @<k> as its number, each body ending with the Plan: line, with the built label off: $(cat "$STUB/filed")"
   [ "$(loop control | jq -c '.held | map(select(. > 100000))')" = '[100101,100102,100103]' ] && [ ! -s "$STUB/subs" ] \
     || fail "planissues plan.md did not hold each issue, or attached one to a parent: $(loop control | jq -c .held) $(cat "$STUB/subs" 2>&1)"
+  # #2801: a body with no `Labels:` line is a feature. Bug caught: each issue of a plan got the pack's type label (bug),
+  # and so the bug check on main's code that a feature card does not need.
+  [ "$(jq -sc 'map(.labels | map(.name) | index("bug"))' "$STUB/filed")" = '[null,null,null]' ] \
+    || fail "planissues plan.md filed a body with no Labels: line with the bug label: $(cat "$STUB/filed")"
   grep -qF 'not filed, as the plan'\''s "## Not filed" section says (tell the owner): Export the list as CSV' "$T/$CASE/out" \
     || fail "planissues plan.md did not print the plan's Not filed item: $(cat "$T/$CASE/out")"
   # The Foreman's filing hook takes a plan as filed only from this line in the run's output, by the plan's absolute
   # path as this run read it (filing_plan.py): a path as the caller wrote it may be relative to another folder.
   grep -qxF "Plan filed: $(cd "$T/$CASE" && pwd -P)/plan.md 4f5ce0fd3a66" "$T/$CASE/out" || fail "planissues plan.md did not print its Plan filed: line with the plan's absolute path once filed: $(cat "$T/$CASE/out")"
+}
+
+# #2801: a body's `Labels:` line gives its labels. Issue one asks for the type label; issue two names area:engine,
+# though the first file it names is in area:docs. Bugs caught: the area label came only from the first file a body
+# names, so a plan's engine card that named a Board file first was filed as a Board card; and a body could not ask
+# for the type label. A `Labels:` line in a fenced block is an example, not read.
+t_planlabels() {
+  setup "[$(issue 10 2026-11-01)]"
+  tune --argjson m '{"paths": {"lib/": "area:engine", "docs/": "area:docs"}, "other": "area:plugin"}' '.labels.areaPaths = $m'
+  planfile "$T/$CASE/plan.md"
+  loop planissues "$T/$CASE/plan.md" 'One' "$PI_B1"$'\n\nLabels: bug' \
+    'Two' $'See `docs/a.md` and `lib/b.sh`.\n'"$PI_B2"$'\n```\nLabels: area:docs\n```\n  Labels: area:engine' 'Three' "$PI_B3" > "$T/$CASE/out" 2>&1; RC=$?
+  [ "$RC" = 0 ] && [ "$(jq -sc 'map(.labels | map(.name) | map(select(. == "bug" or startswith("area:"))))' "$STUB/filed")" \
+    = '[["bug","area:plugin"],["area:engine"],["area:plugin"]]' ] \
+    || fail "planissues with Labels: bug on body one and Labels: area:engine on body two did not file those labels (exit $RC): $(cat "$T/$CASE/out") $(cat "$STUB/filed" 2>&1)"
 }
 
 # Each refusal files nothing. Bugs caught: an @<k> of an issue not before the body (k its own index) went to GitHub
@@ -76,6 +95,12 @@ t_planrefuse() {
   planfile "$p"
   pi_refused 2 'issue 2: the line "Depends on: @2" names @2' 'body 2 naming @2' "$p" 'One' "$PI_B1" 'Two' "${PI_B2/@1/@2}" 'Three' "$PI_B3"
   pi_refused 2 'issue 2: the line "Depends on: @1oops" is not a list of @<k> and #N' 'body 2 naming @1oops' "$p" 'One' "$PI_B1" 'Two' "${PI_B2/@1/@1oops}" 'Three' "$PI_B3"
+  # #2801: a `Labels:` line is read only in the shape it knows. Bug caught: a label it does not know, or a second area
+  # label, went to GitHub, or a second `Labels:` line was ignored.
+  pi_refused 2 'issue 2: the line "Labels: wontfix" is not a comma-separated list' 'Labels: wontfix' "$p" 'One' "$PI_B1" 'Two' "$PI_B2"$'\nLabels: wontfix' 'Three' "$PI_B3"
+  pi_refused 2 'issue 1: the line "Labels: area:a, area:b" is not' 'two area labels' "$p" 'One' "$PI_B1"$'\nLabels: area:a, area:b' 'Two' "$PI_B2" 'Three' "$PI_B3"
+  pi_refused 2 'issue 1: the line "Labels: bug," is not' 'a trailing comma' "$p" 'One' "$PI_B1"$'\nLabels: bug,' 'Two' "$PI_B2" 'Three' "$PI_B3"
+  pi_refused 2 'issue 3 has 2 lines that start with "Labels:"' 'two Labels: lines' "$p" 'One' "$PI_B1" 'Two' "$PI_B2" 'Three' "$PI_B3"$'\nLabels: bug\nLabels: area:x'
   printf '%s\n' '- Sort the list by date, reworded' >> "$p"
   pi_refused 2 'plan line 19: the "## Not filed" bullet "Sort the list by date, reworded" names no item' 'a Not filed bullet of no item' "$p" 'One' "$PI_B1"
   printf '%s\n' '# A plan' 'Prose only.' '```' '- fenced' '```' > "$p"

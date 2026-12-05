@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// The rule Split large issues on the Board (#270): its row on the Rules tab (the control record's rules.split: off,
-// shadow or on), the umbrella in Held, and the Health measure of the checked cards.
-// Shared setup: dashboard-view.helpers.mjs.
+// The rule Split large issues (#270) on Control Tower v2's page (v2.html): its row on the Rules destination (the
+// control record's rules.split: off, shadow or on), the umbrella in Held on Queue's board, and the Health Status
+// measure of the checked cards. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, rulesP, ruled, panel, withOpen, dragTo, P, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, rulesP, ruled, panel, withOpen, dragTo, P, cases } from './dashboard-view.helpers.mjs';
+import { v2, queue, telemetryPage } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -22,7 +23,7 @@ const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).m
 // Bugs this guards: the owner could not set the rule from the Board; the row did not show its three settings with the
 // one in force, nor what Shadow means; a change sent nothing, or a word the engine does not take.
 test('Rules: Split large issues shows Off, Shadow and On, says what Shadow does, and sends the setting chosen', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = v2({ tab: 'rules' });
   deliver(w, rules('shadow'));
   assert.deepEqual(pressed(w), ['false', 'true', 'false'], 'shadow is the setting in force');
   assert.match(row(w).textContent, /shadow: the verdict is recorded, and the issue is built whole/);
@@ -35,7 +36,7 @@ test('Rules: Split large issues shows Off, Shadow and On, says what Shadow does,
 
 // Bug this guards: a record with no rules.split (an engine before the rule) was sent a rule it refuses.
 test('Rules: Split large issues, unset, is not sent to an engine that does not know it', () => {
-  const w = boot({ tab: 'rules' });
+  const w = v2({ tab: 'rules' });
   deliver(w, rules('none'));
   assert.ok(['split-off', 'split-shadow', 'split-on'].every((a) => act(rulesP(w), a).disabled), 'an older engine is sent none of them');
   assert.match(row(w).textContent, /needs a newer Conveyor/);
@@ -46,7 +47,7 @@ test('Rules: Split large issues, unset, is not sent to an engine that does not k
 // value the record holds), and a click on On sends it, from the setup (setup: true). It is asked on the first step,
 // Queue & intake, with the other rows of that Rules group the record holds.
 test('Setup: a project not yet onboarded is asked Split large issues, with On as its default', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = v2({ tab: 'rules' });
   const d = rules('off');
   d.panels.rules.data.control.onboarded = null;
   deliver(w, d);
@@ -62,7 +63,7 @@ test('Setup: a project not yet onboarded is asked Split large issues, with On as
 // hold and built nothing, with no word on why; an issue waiting on it named only the umbrella; and a slice in Held only
 // because it waits on another issue was labelled held.
 test('Board: an umbrella of a split shows its slices with their state and no Queue; a plain held issue keeps its Queue', async () => {
-  const w = boot({ tab: 'control' });
+  const w = queue();
   // #9 split into #7 (landed today), #63 (in review), #21 (queued), #76 (held by you), #77 (in Held only as it waits on
   // #76) and #99 (closed on an earlier day).
   const d = withOpen({ held: [
@@ -93,7 +94,7 @@ test('Board: an umbrella of a split shows its slices with their state and no Que
 
 // Bug this guards: the shadow trial had no figures: how many were kept or would split, and how their first reviews went.
 test('Health: the split check row gives kept and would-split cards with their first-review GO rate and fix rounds', () => {
-  const w = boot();
+  const w = telemetryPage('health');
   const d = full();
   d.panels.health.data.records[0].split = { kept: { cards: 8, reviewed: 8, go: 7, fixes: 2 }, wouldSplit: { cards: 2, reviewed: 2, go: 1, fixes: 3 }, split: 1 };
   deliver(w, d);

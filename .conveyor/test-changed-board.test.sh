@@ -27,7 +27,7 @@ printf 't_aone() {\n  :\n}\n' > "$R/conveyor/tests/a.test.sh"; echo 'echo one' >
 # This checkout's links of the page's stylesheet, app.js and guide (.conveyor/test-links.json), so the links of the
 # other files changed below do not add to their lists.
 jq '{".claude/dashboard/app.css": .[".claude/dashboard/app.css"], ".claude/dashboard/app.js": .[".claude/dashboard/app.js"], "docs/board.md": .["docs/board.md"],
-  ".claude/scripts/__tests__/dashboard-view.selfheals.test.mjs": .[".claude/scripts/__tests__/dashboard-view.selfheals.test.mjs"]}' \
+  ".claude/scripts/__tests__/dashboard-view.ct2-selfheals.test.mjs": .[".claude/scripts/__tests__/dashboard-view.ct2-selfheals.test.mjs"]}' \
   "$HERE/test-links.json" > "$R/.conveyor/test-links.json" || { echo "not ok - the page's test links could not be read"; exit 1; }
 mkdir -p "$R/docs"; cp "$ROOT/docs/board.md" "$R/docs/board.md"; cp "$ROOT/docs-claims.test.sh" "$R/docs-claims.test.sh"
 # Tests no list names: a new one that imports the fixture and draws Landed is selected by both rules; one that only
@@ -122,15 +122,15 @@ grep -vxF -f <(jq -r '.["docs/board.md"][]' "$R/.conveyor/test-links.json") <<<"
   | (cd "$ROOT" && xargs -r grep -lF "guide('board.md')" --) | grep -q . \
   || no "a card's list (listcmd()) for a change to docs/board.md alone holds no test that reads the page beyond its links: $(tr '\n' ' ' <<<"$ran")"
 
-# Bug: a retired word in dashboard-view.selfheals.test.mjs broke main, as dashboard-local.test.sh scans that file for
+# Bug: a retired word in dashboard-view.ct2-selfheals.test.mjs broke main, as dashboard-local.test.sh scans that file for
 # retired words; the link named conveyor/tests/healsact.test.sh instead, so a card that changed the selfheals test
 # alone ran only that test, and the scan never ran. The change is a comment line alone, as the scan reads comments too.
 # Bug: a comment-only change selected no test before its links were read, so a retired word in a comment landed.
-got=$(listed "$D/dashboard-view.selfheals.test.mjs" "import assert from 'node:assert/strict';" \
+got=$(listed "$D/dashboard-view.ct2-selfheals.test.mjs" "import assert from 'node:assert/strict';" \
   "// A comment added.
 import assert from 'node:assert/strict';")
-has "$got" dashboard-local.test.sh && grep -qxF "comment-only change: $D/dashboard-view.selfheals.test.mjs, its linked tests alone" "$T/out" \
-  || no "a comment line added to dashboard-view.selfheals.test.mjs alone does not list dashboard-local.test.sh, which scans its comments: $(tr '\n' ' ' <<<"$got") $(cat "$T/out")"
+has "$got" dashboard-local.test.sh && grep -qxF "comment-only change: $D/dashboard-view.ct2-selfheals.test.mjs, its linked tests alone" "$T/out" \
+  || no "a comment line added to dashboard-view.ct2-selfheals.test.mjs alone does not list dashboard-local.test.sh, which scans its comments: $(tr '\n' ' ' <<<"$got") $(cat "$T/out")"
 
 # pkgtests. Bug it catches: a change that added .claude/dashboard/package.json with {"type":"commonjs"} listed no
 # test, so the failed import of belt3d-scene.js in dashboard-view.belt3d-scene.test.mjs went unseen. The list mode

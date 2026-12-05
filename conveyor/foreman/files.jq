@@ -121,6 +121,10 @@ def endword($p; $d): "(\($p)|'\($p)'|\"\($d)\")";
 # digit or `_`, so no `..` takes it back to the list. gh's `{owner}` and `{repo}` are whole names too: gh fills them
 # with the current repository's.
 def ipath: "(https?://\(sch)+)?(/api/v3)?/?repos/(\\{owner\\}|\(sch)+)/(\\{repo\\}|\(sch)+)/issues/(comments|[0-9]+)(/\\w[\\w-]*)*(\\?\(wch)*)?";
+# opath: a path of a repository's settings or other parts (`repos/<owner>/<repo>/environments/production`), written
+# out, with no part that is `issues` in any case (so not the issues list, nor `import/issues`), `.` or `..` (so no part
+# takes it back to the list), and no query.
+def opath: "(https?://\(sch)+)?(/api/v3)?/?repos/(\\{owner\\}|(?!\\.\\.?(?!\(sch)))\(sch)+)/(\\{repo\\}|(?!\\.\\.?(?!\(sch)))\(sch)+)(/(?!(?i:issues)(?!\(sch)))(?!\\.\\.?(?!\(sch)))\(sch)+)+";
 # What must stay true for a curl post this lets through: each word reaches curl as written, as one word, so no word
 # can add a URL, a flag or a redirection. lch: the only characters a bare word may hold, those bash passes as text
 # anywhere in a word (no expansion, brace list, glob, tilde, quote, redirection, history or comment character); sval:
@@ -134,13 +138,15 @@ def sval: "(\(lch)+|'[^']*'|\"([^\"$`\\\\]|\(dvar))*\")";
 def curlsend: curlopt("-[sSLfiIknv]*[HoudX]|--(header|output|user|request|data|data-raw|data-binary|data-ascii|json)(?![\\w-])"; sval);
 def otherhost: "https?://(?!\(sch)*(?i:github))\(sch)+(:[0-9]+)?(?!\(lch)*(?i:/repos/|/graphql|/api/v3|\\.\\.))(/\(lch)*)?";
 # unfiled: the commands that file no issue dropped: a `gh api` on one issue or the comments (`repos/<owner>/<repo>/issues/<n>`
-# or `.../issues/comments`, any method, the path written out), a `gh api` GET of any path (in double quotes, variables
+# or `.../issues/comments`, any method, the path written out), a `gh api` on a repository path with no issues part
+# (opath, any method), a `gh api` GET of any path (in double quotes, variables
 # in it), a curl or wget GET of one URL (in double quotes, variables in it), and a curl of one URL on a host that is
 # not GitHub's (curlsend, otherhost). A command with a space out of quotes that bash ends no word at (any but a space, a
 # tab or a newline, such as the no-break space of a decoded %20) is kept: the readers would read two words where bash
 # passes one.
 def unfiled: qcmds | map(select((gsub("'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\""; "") | test("[^\\S \t\n]"))
     or (test(api(anyflag; endword(ipath; ipath)))
+    or test(api(anyflag; endword(opath; opath)))
     or test(api(getflag; endword("(?!-)\(wch)+"; "(?!-)(\(wch)|\(dvar))+")))
     or test(call("curl"; curlget; endword("https?://\(wch)+"; "https?://(\(wch)|\(dvar))+")))
     or test(call("curl"; curlsend; endword(otherhost; otherhost)))

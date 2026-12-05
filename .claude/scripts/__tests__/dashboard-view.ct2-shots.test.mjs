@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Needs you: the project's own screenshots of a visible change, beside its Approve (#308). Shared setup:
-// dashboard-view.helpers.mjs, and dashboard-view.ct2-helpers.mjs for v2.html's page, where Compare opens a modal.
+// Needs you on Control Tower v2's page (v2.html): the project's own screenshots of a visible change, beside its
+// Approve (#308), where Compare opens a modal. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, next, full, cases, read } from './dashboard-view.helpers.mjs';
+import { panel, deliver, next, full, cases, read } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -19,7 +19,7 @@ const row = (w) => panel(w, 'needs').querySelector('li[data-key="waiting:c1-12"]
 // screenshots of it; an image kept for an older patch of the card was shown as the change being approved, or stayed
 // on the row once the card's patch was no longer the one it was made from.
 test('Needs you: a waiting card shows its screenshots above Approve, and none kept for another patch', () => {
-  const w = boot();
+  const w = v2({ tab: 'overview' });
   deliver(w, data(B));
   assert.ok(row(w).querySelector('.yes button[data-act="approve"]'), 'the approval is there');
   assert.equal(row(w).querySelector('img'), null, 'no screenshot of an older patch is shown');
@@ -37,7 +37,7 @@ test('Needs you: a waiting card shows its screenshots above Approve, and none ke
 // Bug: the approval loaded only each screenshot's file, never its beforeFile, so the owner saw the change with no
 // Before image, and nothing said which main a Before image shows (baseCommit: an earlier main than now).
 test('Needs you: a screenshot with a Before one shows both, the Before first, and names the base commit', () => {
-  const w = boot(), BEFORE = `${'d'.repeat(40)}.png`, d = data(A);
+  const w = v2({ tab: 'overview' }), BEFORE = `${'d'.repeat(40)}.png`, d = data(A);
   Object.assign(d.panels.needs.data.cards.waiting[0].shots, { baseCommit: B, shots: [{ file: PNG, caption: 'pay/button.png', beforeFile: BEFORE }] });
   deliver(w, d);
   const imgs = [...row(w).querySelectorAll('.yes-shots li.shot img')];
@@ -126,15 +126,6 @@ test('Needs you v2: a single screenshot opens its dialog with the issue, project
   assert.equal(dlg.querySelector('code.shot-name').textContent, 'pay/button.png', 'the caption');
   button(dlg, 'Done').click();
   assert.ok(dlg.hidden && w.document.activeElement === open, 'Done closes it and gives the focus back to the screenshot');
-});
-// Bug: on a page with no overlay slot (index.html), Compare opened a view that said it was modal but let the focus
-// leave it. There, a pair has no Compare and each image stays a link to the image.
-test('Needs you: with no overlay slot, a pair has no Compare and its images are links', () => {
-  const w = boot();
-  deliver(w, pairs());
-  const item = row(w).querySelector('li.shot-pair');
-  assert.equal(button(item, 'Compare'), undefined);
-  assert.equal(item.querySelectorAll('a[href^="shot?"] > img').length, 2);
 });
 // Bug: the curtain's stage took its height from the Before image, so a taller After image was cut off at the bottom.
 // A stylesheet rule: jsdom has no layout, so the test reads the rule that puts both images in one grid cell.

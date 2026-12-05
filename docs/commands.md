@@ -341,7 +341,7 @@ The loop:
 Cards:
 
 - `parts <parent> <issue>...` attaches the issues as GitHub sub-issues of the parent. `parts <parent> --new <title> <body>...` files the parts in order, each held and each waiting on the one before it, and attaches them ([Issues](#issues)).
-- `planissues <plan-file> [--mockup <file | ->] <title> <body> [<title> <body>]...` files the issues of an approved plan, held, in the order given. It files nothing when an item of the plan is in no body and not in the plan's `## Not filed` section. With `--mockup`, it also files nothing when a mockup line that draws a control is in no body's `Mockup lines:` range and not on the plan's `Mockup not built:` line ([Foreman](foreman.md#filing-a-plan)). With `--mockup -`, it reads the mockup from stdin. The Foreman runs it as `foreman.sh ask <project> planissues <plan-file> --mockup <file> ...`, which sends the mockup from the Foreman's machine.
+- `planissues <plan-file> [--mockup <file | ->] <title> <body> [<title> <body>]...` files the issues of an approved plan, held, in the order given, with no type label unless a body's `Labels:` line names it; that line can also name the area label ([Foreman](foreman.md#filing-a-plan)). It files nothing when an item of the plan is in no body and not in the plan's `## Not filed` section. With `--mockup`, it also files nothing when a mockup line that draws a control is in no body's `Mockup lines:` range and not on the plan's `Mockup not built:` line ([Foreman](foreman.md#filing-a-plan)). With `--mockup -`, it reads the mockup from stdin. The Foreman runs it as `foreman.sh ask <project> planissues <plan-file> --mockup <file> ...`, which sends the mockup from the Foreman's machine.
 - `retry <issue>` gives a blocked card back; with `--fresh`, its next card builds from nothing. `shut <issue>` stops an open card and shuts it, or shuts a blocked card, with the reason "shut by the owner": the loop does not pick the issue again until you run `retry <issue>`. The Board's Close closes the issue, then runs `shut <issue> --closed`: the loop picks the issue again after it is opened again, unless the control record still holds it. Close leaves a held issue held, so when you open it again, also release it with `control release <issue>`. `unblock <issue> --hold` holds a
   blocked card's issue and keeps its work. A main-red fix
   card has no issue. It shows as "Main is red (<commit>)". A card from the Tests page with the Rules tab's Tests page
@@ -407,8 +407,9 @@ Tests:
   have, is `skipped: missing <file>` with the rest of the reason that [Lint](configuration.md#lint) gives. Then it
   lists the findings on the lines that the change added or changed, and every finding of a command with
   `ratchet: false`. These make it exit 1. A finding with a `complexity` code on such a line is listed under "the gate decides these" and does
-  not change the exit code. Findings on other lines are only counted. It exits 2 when a command ends in an execution
-  error and no finding made it exit 1.
+  not change the exit code. Findings on other lines are only counted. In a card's worktree, a finding that the card's
+  lint gate found on its change also makes it exit 1, on any line, while it is still there. It exits 2 when a command
+  ends in an execution error and no finding made it exit 1.
 - `precheck [<issue> <reply file>]` runs, in the worktree it is called in, what the engine checks after a build or fix
   session: the pack's `test.checkCommand`, the commit trailers that the pack's `commit.trailers` requires of the
   files the change adds, and, with an issue number and a file that holds the reply so far, the form of the reply's

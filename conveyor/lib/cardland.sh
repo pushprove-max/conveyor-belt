@@ -6,7 +6,7 @@
 # These steps declare no variable of their own: each one they read or set is card()'s, or a global, which card() and
 # its steps in lib/card.sh set and read too.
 # shellcheck disable=SC2154,SC2034
-. "$HERE/lib/contract.sh" || exit 1
+. "$HERE/lib/contract.sh" && . "$HERE/lib/cardtrail.sh" || exit 1
 # The gates after a review that lets the card land: the owner's yes, the trailers, the rollout actions and the commit
 # message, then its ready file. go: '' (on to land) or next (a trailer session changed the change: review it again).
 cardready() {
@@ -43,19 +43,19 @@ cardready() {
   # The visible-change gate after the review (visgate()): a stop blocks the card, its reason in err.
   visgate || { block "$c" "$n" "$wt" "$err" post; return; }
   [ -z "$pf" ] || { lintstopbody "$issue" "$ph" "$vl" > "$wt.body"; block "$c" "$n" "$wt" "${LINTYES}it changes lint policy: $pf" post; return; }
-  # The trailers the pack requires of the files this change adds (commit.trailers): one session per card writes
-  # those the card has not; still missing, the card blocks, never committing without them. A session that changed
-  # the change or its trailers goes round to be reviewed again.
-  owe=$(owing "$wt") || { block "$c" "$n" "$wt" "the engine could not read the commit trailers that the pack requires. Each when value must be a valid extended regular expression. Nothing landed"; return; }
-  if [ -n "$owe" ] && [ -z "$tsess" ]; then
+  # The trailers the pack requires of the files this change adds (commit.trailers), and the lines of its trailers file
+  # that trailers() drops (lib/cardtrail.sh): one session per card writes them; still missing or dropped, the card
+  # blocks, never committing without them. A session that changed the change or its trailers goes round to be reviewed again.
+  owe=$(owing "$wt") && tdrop=$(trailersdropped "$wt") || { block "$c" "$n" "$wt" "the engine could not read the commit trailers that the pack requires. Each when value must be a valid extended regular expression. Nothing landed"; return; }
+  if [ -n "$owe$tdrop" ] && [ -z "$tsess" ]; then
     tsess=1; old=$(cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" fix || return 0; cmsg=$(trailers "$wt") || { block "$c" "$n" "$wt" "the engine could not read the commit trailers of the card, so nothing landed"; return; }
     began "$c" "$n" fix
-    redbrief "$c" "$n" "$br"; t=$(session "$wt" "$sprompt"$'\n\n# A commit trailer is missing: write it and change nothing else\nThis change adds files that need a line in '"$wt.trailers"$', and that file has none for them:'"$(jq -r '"\n- `\(.token): <text>`: \(.ask) It adds \(.paths | join(", "))."' <<<"$owe")" fix) \
+    redbrief "$c" "$n" "$br"; t=$(session "$wt" "$sprompt$(trailerask "$wt" "$owe" "$tdrop")" fix) \
       || { block "$c" "$n" "$wt" "fix: $t"; return; }
-    checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "missing commit trailers: $(jq -r .token <<<"$owe" | paste -sd ' ' -)" '. + {reason: $r}' <<<"$t")" || return
-    cardgit "$wt" add -A && [ "$(cardgit "$wt" write-tree)" = "$old" ] && [ "$(trailers "$wt")" = "$cmsg" ] || { ! cardhung "$c" "$n" "$wt" fix || return 0; go=next; return; }
+    checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "$(trailerwhy "$owe" "$tdrop")" '. + {reason: $r}' <<<"$t")" || return
+    tdrop=$(trailersdropped "$wt") && cardgit "$wt" add -A && [ "$(cardgit "$wt" write-tree)" = "$old" ] && [ "$(trailers "$wt")" = "$cmsg" ] || { ! cardhung "$c" "$n" "$wt" fix || return 0; go=next; return; }
   fi
-  [ -z "$owe" ] || { block "$c" "$n" "$wt" "a commit trailer the pack requires is missing after its one fix session; nothing landed: $(jq -rs 'map("\(.token) (it adds \(.paths | join(", ")))") | join("; ")' <<<"$owe")"; return; }
+  [ -z "$owe$tdrop" ] || { block "$c" "$n" "$wt" "$(trailerstop "$owe" "$tdrop")"; return; }
   # The trailers the commit carries are these, read here where they were reviewed and checked: nothing after changes them.
   cmsg=$(trailers "$wt") || { block "$c" "$n" "$wt" "the engine could not read the commit trailers of the card, so nothing landed"; return; }
   # Its rollout actions (rollouts()): those of its newest review that decides them, its last review's file (the kept
@@ -691,9 +691,9 @@ landfile() {
     fileup=''; ups=$(followups "$c" "$issue" "$wt.review") \
       || { BLOCKFILING=1 block "$c" "$n" "$wt" "the card landed, but the engine could not file its follow-ups. The findings are in the kept review: $ups"; return 1; }
     # Its filed line says why the loop whose findings it files ended: after a GO on a port, the earlier loop's;
-    # outside: the outside findings filed, {finding, issue}.
+    # outside: the outside findings filed, {finding, issue}; commitonly: those no card can fix, none filed (commitonly(), lib/followups.sh).
     fe=$ended; [ "$res" != GO ] || [ -z "$earlyend" ] || fe=$earlyend
-    record "$c" "$n" filed ok "$(jq -c --argjson u "$ups" --slurpfile o <(cat "$wt.outfiled" 2>/dev/null) '. + {followups: $u} + (if $o == [] then {} else {outside: $o} end)' <<<"${fe:-"{}"}")"
+    record "$c" "$n" filed ok "$(jq -c --argjson u "$ups" --slurpfile o <(cat "$wt.outfiled" 2>/dev/null) --arg cm "$(cat "$wt.commitonly" 2>/dev/null)" '. + {followups: $u} + (if $o == [] then {} else {outside: $o} end) + (if $cm == "" then {} else {commitonly: ($cm | split("\n"))} end)' <<<"${fe:-"{}"}")"
   fi
   [ -z "$dec" ] || capheals "$c" "$n" "$issue" <<<"$dec" \
     || { BLOCKFILING=1 block "$c" "$n" "$wt" "the card landed, but the engine could not write its leftover findings to the self-heals list, or file a P0 or P1 of them as its own card. The findings are in the kept review"; return 1; }

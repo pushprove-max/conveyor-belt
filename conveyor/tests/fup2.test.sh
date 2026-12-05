@@ -78,3 +78,24 @@ t_fup2pipeclean() {
       'map([.finding, .why, .effect]) == [[$c, $w, "cleanup"], [$p, $w, "harm"], [$q, $w, "harm"]]' "$ST/selfheals.jsonl" > /dev/null \
     || fail "followups of c1-7 (depth 1, pipelineFiles [a.txt]) with the findings '$c', '$p' and '$q' did not list them with PIPEHEAL as cleanup, harm and harm (exit $RC): $(cat "$T/$CASE/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1)"
 }
+
+# Bug (#2749): a finding whose only fix is the landed commit's message or trailers was filed as a follow-up, which no
+# card can do (a commit on main does not change), so it always blocked. After the landing (landfile(), the caller of
+# followups()) and at the depth cap (capheals()), such a finding files no card and is logged on the card's filed line
+# as commitonly. Odd data: one that names the card's trailers file by line is commit-only too, and so is one whose
+# proof cites code (the #2749 review's own shape, $r); one about trailers whose claim names a code file, with a line
+# or without one, is filed as before.
+t_fucommitonly() {
+  local p='[P2] The landed commit lacks the Rollout: trailer the builder wrote; put it back in the commit message.'
+  local q='[P1] cards/c1-7.trailers:1 the Rollout trailer is past the length limit' o='[P2] src/msg.sh:57 trailers() drops a long trailer line with no word'
+  local s='[P2] The trailer reader in src/msg.sh drops long lines' k='[P1] The commit message of the card has no Rollout: trailer'
+  local r='[P1] The landed commit abc1234 still lacks the Rollout: trailer. Proof: the DONE-OUTSIDE path closes it with no commit (`src/msg.sh:768-775`).'
+  setup "[$(issue 7 2026-01-01)]"
+  printf '%s\n' "$p" "$q" "$r" "$o" "$s" 'VERDICT: NO-GO' > "$STUB/r.review"
+  fx_in 'c=c1-7 n=7 issue=$(jq -c ".[0]" "$STUB/issues.json") wt=$STUB/r fileup=1 dec="" res=NO-GO ended="" earlyend=""; landfile && printf "%s\n" "$k" | capheals c2-7 7 "$issue"'
+  [ "$RC" = 0 ] && jq -se --arg p "$p" --arg q "$q" --arg r "$r" --arg o "$o" --arg s "$s" --arg k "$k" \
+      'length == 1 and (.[0].body | contains($o) and contains($s) and (contains($p) or contains($q) or contains($r) or contains($k) | not))' "$STUB/filed" > /dev/null \
+    || fail "after the landing of c1-7 with the findings '$p', '$q', '$r', '$o' and '$s', and capheals of c2-7 with '$k', the one follow-up filed does not hold '$o' and '$s' alone (exit $RC): $(cat "$T/$CASE/run.out") filed: $(jq -c '{title, body}' "$STUB/filed" 2>&1)"
+  [ "$(st 'select(.step == "filed") | [.card, (.followups | length), .commitonly] | tojson')" = "$(jq -nc --arg p "$p" --arg q "$q" --arg k "$k" --arg r "$r" '["c1-7", 1, [$p, $q, $r]], ["c2-7", 0, [$k]]')" ] \
+    || fail "the filed lines of c1-7 and c2-7 do not log the commit-only findings '$p', '$q', '$r' and '$k' as commitonly: $(st 'select(.step == "filed")' 2>&1)"
+}

@@ -1,29 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
-// The dashboard page's Rules part: the rules (the Rules tab) and what they produce (Queue forecast, on Overview).
-// Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules part on its page in jsdom: the rules (Rules › Rules) and what they produce (Queue › Queue
+// Forecast). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import * as H from './dashboard-view.helpers.mjs';
+import { v2, shown, showAt } from './dashboard-view.ct2-helpers.mjs';
 
-const { T0, clone, boot, state, deliver, next, settle, P, CONTROL, MODELS, CLIS, full, act, record, panel, cases, pickProject } = H;
-// A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
-// this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
-const guide = (name) => readFileSync(new URL(`../../../${name.includes('/') ? name : `docs/${name}`}`, import.meta.url), 'utf8').replace(/\*\*/g, '').replace(/\s+/g, ' ');
+const { T0, clone, state, deliver, next, settle, P, CONTROL, MODELS, CLIS, full, act, record, cases } = H;
 const test = cases(import.meta.url);
-// The Rules panel is on the Rules tab and Queue forecast on Overview: each accessor opens its panel's tab first (a tab
-// switch sends nothing, and the Rules part keeps its state across it).
-const on = (w, t) => { const b = w.document.getElementById(`tab-${t}`); if (b.getAttribute('aria-selected') !== 'true') b.click(); };
-const rulesP = (w) => { on(w, 'rules'); return H.rulesP(w); };
-const ruled = (w) => { on(w, 'rules'); return H.ruled(w); };
-const produced = (w) => { on(w, 'overview'); return H.produced(w); };
-const figure = (w, k) => { on(w, 'overview'); return H.figure(w, k); };
-const nextUp = (w) => { on(w, 'overview'); return H.nextUp(w); };
+// v2's page at Rules › Rules, the view of the rules' groups.
+const page = () => v2({ query: '?tab=rules&view=rules' });
+// The Rules panel is at Rules › Rules and Queue Forecast at Queue › Queue Forecast: each accessor shows its panel as a
+// user does first (a view switch sends nothing, and the Rules part keeps its state across it).
+const rulesP = (w) => { shown(w, 'rules'); return H.rulesP(w); };
+const ruled = (w) => { shown(w, 'rules'); return H.ruled(w); };
+const produced = (w) => { shown(w, 'rules-produce'); return H.produced(w); };
+const figure = (w, k) => { shown(w, 'rules-produce'); return H.figure(w, k); };
+const nextUp = (w) => { shown(w, 'rules-produce'); return H.nextUp(w); };
 const rulesText = (w) => `${ruled(w).textContent}\n${produced(w).textContent}`;
 
 test('Rules: one row a rule on the left, what the snapshot says they produce on the right', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   assert.deepEqual(Array.from(ruled(w).querySelectorAll('.rules-row'), (r) => r.dataset.rule), ['build', 'never', 'dep-guard', 'followupdepth', 'start', 'start-collaborator', 'start-outside', 'flakyheld', 'split',
+    'reviewsmax', 'reviewsmin', 'minorstop', 'reviewstops',
     'builder', 'reviewer', 'judge', 'judge-always', 'pick', 'account', 'review-account', 'serena', 'cap', 'lanes', 'cores',
     'lint', 'testskip', 'teststep', 'teststeponly', 'failfast', 'suite-mode', 'atonce', 'suite', 'visible', 'push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'guard',
     'standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block', 'standing-review-retry', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues',
@@ -95,7 +94,7 @@ test('Rules: one row a rule on the left, what the snapshot says they produce on 
 test('Rules: a new snapshot keeps where "What these rules produce" was scrolled to', () => {
   // The box, its own panel, scrolls inside when taller than the window (app.css .rules-produce); a snapshot that drew
   // it anew threw it back to its top at every live update. A snapshot now keeps it in place (parts/rules-place.js).
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   const was = produced(w);
   assert.ok(was.classList.contains('rules-produce'), 'the box carries the class its scrolling hangs on');
@@ -109,7 +108,7 @@ test('Rules: a new snapshot keeps where "What these rules produce" was scrolled 
 });
 
 test('Rules: turning a Build choice off, or a Never build label, says how many queued issues it would skip before it is made', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   assert.equal(ruled(w).querySelector('[data-rule="build"] .rules-would').textContent,
     'Turning P2 off would skip 2 of the 3 queued issues. Turning Follow-ups off would skip 1 of the 3 queued issues.');
@@ -123,7 +122,7 @@ test('Rules: turning a Build choice off, or a Never build label, says how many q
 });
 
 test('Rules: P3 is a Build switch like P2, on when the record has no P3 key, and the Board never says P3 is never built', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   assert.equal(Object.prototype.hasOwnProperty.call(d.panels.rules.data.control.rules, 'P3'), false, 'the record is one saved before P3 had a switch');
   d.panels.rules.data.queue.push({ repo: 'example', card: null, issue: 25, title: 'Lowest', url: null, priority: 'P3', followup: false, retried: false, areas: [] });
@@ -141,7 +140,7 @@ test('Rules: P3 is a Build switch like P2, on when the record has no P3 key, and
 });
 
 test('Rules: an area rule is the pack\'s area prefix and a name', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.areaPrefix = 'team/';
   d.panels.rules.data.control.rules.never = ['team/infra'];
@@ -156,7 +155,7 @@ test('Rules: an area rule is the pack\'s area prefix and a name', async () => {
 });
 
 test('Rules: each rule sends its one change through POST control; the host\'s record shows at once, the forecast with the next snapshot', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   const sends = async (fn, body) => { fn(); await settle(); assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { ...body, repo: 'sample' } }]); };
   assert.equal(rulesP(w).querySelector('.rules-top').textContent, 'The Board saves a rule when you change it. It saves the Builder, Reviewer and Judge models when you press Save.Last change here: none yet', 'no change made here yet');
@@ -243,7 +242,7 @@ test('Rules: each rule sends its one change through POST control; the host\'s re
 
 // The account a project's cards use, and its reviews': one of the host file's accounts, or the default login.
 test('Rules: the account and review account are chosen from the host\'s accounts', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.accounts = ['first', 'second'];
   deliver(w, d);
@@ -262,7 +261,7 @@ test('Rules: the account and review account are chosen from the host\'s accounts
   // The default is sent as no name: no word stands for it, so an account named default can be chosen too.
   await pick('account', '', { action: 'account', args: [] });
   // A host file with no accounts: nothing to choose, and it says so.
-  const none = boot({ tab: 'rules' });
+  const none = page();
   deliver(none, full());
   assert.equal(act(rulesP(none), 'account'), null);
   assert.match(rulesP(none).textContent, /The build machine has no other account, so cards use the build machine's own login\./);
@@ -270,9 +269,10 @@ test('Rules: the account and review account are chosen from the host\'s accounts
 
 // The review's judge was set in the pack (on or off, the kinds) and by a command (its model): the owner could not see
 // or change it here. Each project has its own. Bug (#441): the reviewer's CLI was never offered, so with a Codex
-// reviewer the owner could not pick a Codex judge; one picked is said to be of the reviewer's family.
+// reviewer the owner could not pick a Codex judge; one picked is said to be of the reviewer's family. v2's project
+// choice is Scope (showAt).
 test('Rules: the Judge row shows each project\'s judge (on or off, CLI, model, effort, kinds), offers every CLI, the reviewer\'s too, and saves to that project\'s control record', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   // sample: a Codex reviewer and a judge never set. widgetshop: a Claude reviewer, so a Codex judge; on, with a
   // model and an effort named and two kinds always accepted.
@@ -284,9 +284,9 @@ test('Rules: the Judge row shows each project\'s judge (on or off, CLI, model, e
   Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: { ...clone(d.panels.rules.data), repo: 'widgetshop', control: wctl, modelSettings: wmodels } } });
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
   deliver(w, d);
-  pickProject(w, 'sample');
+  showAt(w, 'sample');
   const row = () => ruled(w).querySelector('[data-rule="judge"]'), kindRow = () => ruled(w).querySelector('[data-rule="judge-always"]');
-  const shown = () => ({
+  const shownJudge = () => ({
     on: ['judge-on', 'judge-off'].map((a) => act(row(), a).getAttribute('aria-pressed')).join(' '),
     cli: act(row(), 'judge-cli').value, model: act(row(), 'judge-model').value, effort: act(row(), 'judge-effort').value,
     offered: Array.from(act(row(), 'judge-cli').options, (o) => o.textContent),
@@ -296,7 +296,7 @@ test('Rules: the Judge row shows each project\'s judge (on or off, CLI, model, e
   const set = (a, v) => { const s = act(row(), a); s.value = v; s.dispatchEvent(new w.Event('change')); };
   const type = (v) => { const f = act(kindRow(), 'judge-kind'); f.value = v; f.dispatchEvent(new w.Event('input')); act(kindRow(), 'judge-kind-add').click(); };
   // sample: off, at the default, which names the model the judge would run on; every installed CLI is offered.
-  assert.deepEqual(shown(), { on: 'false true', cli: '', model: '', effort: '', offered: ['Default (claude-opus-5-5)', 'claude', 'codex', 'opencode'], kinds: [] });
+  assert.deepEqual(shownJudge(), { on: 'false true', cli: '', model: '', effort: '', offered: ['Default (claude-opus-5-5)', 'claude', 'codex', 'opencode'], kinds: [] });
   assert.match(row().textContent, /claude-opus-5-5 · medium/, 'the model and effort in force');
   assert.match(kindRow().textContent, /always accepts no kind/);
   assert.doesNotMatch(row().textContent, /same family/, 'a Claude judge is not of the Codex reviewer\'s family');
@@ -304,56 +304,56 @@ test('Rules: the Judge row shows each project\'s judge (on or off, CLI, model, e
   assert.deepEqual(w.posts, [], 'the choice in force sends nothing');
   w.reply = record({ judgeOn: true });
   await sends(() => act(row(), 'judge-on').click(), { action: 'judge', args: ['on'] }, 'sample');
-  assert.equal(shown().on, 'true false', 'the host\'s record shows at once');
+  assert.equal(shownJudge().on, 'true false', 'the host\'s record shows at once');
   assert.match(rulesP(w).querySelector('.rules-last-what').textContent, /Last change here: judge on/);
   // Claude Code lists no models: its models are the pack's for the review, and each is sent by Save.
   set('judge-cli', 'claude');
   w.reply = record({ judgeOn: true, judge: { cli: 'claude', model: 'claude-sonnet-5-5', effort: null } });
   set('judge-model', 'claude-sonnet-5-5');
   await sends(() => act(row(), 'judge-save').click(), { action: 'judge', args: ['claude', 'claude-sonnet-5-5'] }, 'sample');
-  assert.deepEqual([shown().cli, shown().model], ['claude', 'claude-sonnet-5-5']);
+  assert.deepEqual([shownJudge().cli, shownJudge().model], ['claude', 'claude-sonnet-5-5']);
   assert.equal(act(row(), 'judge-cli').options[0].textContent, 'Default (claude-opus-5-5)', 'the default still names the model it would run on');
   w.reply = record({ judgeOn: true, judge: { cli: 'claude', model: 'claude-sonnet-5-5', effort: 'high' } });
   set('judge-effort', 'high');
   await sends(() => act(row(), 'judge-save').click(), { action: 'judge', args: ['claude', 'claude-sonnet-5-5', 'high'] }, 'sample');
-  assert.equal(shown().effort, 'high');
+  assert.equal(shownJudge().effort, 'high');
   // The Codex reviewer's CLI: offered, saved, and the row says the judge is of the reviewer's family.
   w.reply = record({ judgeOn: true, judge: { cli: 'codex', model: 'gpt-6-astra', effort: null } });
   set('judge-cli', 'codex');
   set('judge-model', 'gpt-6-astra');
   await sends(() => act(row(), 'judge-save').click(), { action: 'judge', args: ['codex', 'gpt-6-astra'] }, 'sample');
-  assert.deepEqual([shown().cli, shown().model], ['codex', 'gpt-6-astra']);
+  assert.deepEqual([shownJudge().cli, shownJudge().model], ['codex', 'gpt-6-astra']);
   assert.match(row().textContent, /codex gpt-6-astra · /, 'the Codex judge is in force');
   assert.match(row().textContent, /same family as the reviewer/);
   w.reply = record({ judgeOn: true, judge: null });
   set('judge-cli', '');
   await sends(() => act(row(), 'judge-save').click(), { action: 'judge', args: ['default'] }, 'sample');
-  assert.deepEqual([shown().cli, shown().model], ['', '']);
+  assert.deepEqual([shownJudge().cli, shownJudge().model], ['', '']);
   assert.match(row().textContent, /claude-opus-5-5 · medium/);
   // The kinds are saved whole: one more, and one that is no word is not sent.
   w.reply = record({ judgeOn: true, judgeAlways: ['security'] });
   await sends(() => type('security'), { action: 'judge', args: ['always', 'security'] }, 'sample');
-  assert.deepEqual(shown().kinds, ['security']);
+  assert.deepEqual(shownJudge().kinds, ['security']);
   assert.equal(act(kindRow(), 'judge-kind').value, '','the field is cleared once the host took it');
   type('two words'); await settle();
   assert.deepEqual(w.posts, [], 'a kind the host would refuse is not sent');
   assert.match(rulesP(w).querySelector('.rules-note').textContent, /finding kind/);
   // widgetshop: its own judge, and a change there is sent for it alone.
-  pickProject(w, 'widgetshop');
-  assert.deepEqual(shown(), { on: 'true false', cli: 'codex', model: 'gpt-6-astra', effort: 'high', offered: ['Default (gpt-6.1-sol)', 'claude', 'codex', 'opencode'], kinds: ['security', 'data'] });
+  showAt(w, 'widgetshop');
+  assert.deepEqual(shownJudge(), { on: 'true false', cli: 'codex', model: 'gpt-6-astra', effort: 'high', offered: ['Default (gpt-6.1-sol)', 'claude', 'codex', 'opencode'], kinds: ['security', 'data'] });
   w.reply = record({ ...wctl, judgeAlways: ['security'] });
   await sends(() => kindRow().querySelectorAll('[data-act="judge-kind-remove"]')[1].click(), { action: 'judge', args: ['always', 'security'] }, 'widgetshop');
-  assert.deepEqual(shown().kinds, ['security']);
+  assert.deepEqual(shownJudge().kinds, ['security']);
   w.reply = record({ ...wctl, judgeAlways: [] });
   await sends(() => act(kindRow(), 'judge-kind-remove').click(), { action: 'judge', args: ['always'] }, 'widgetshop');
-  assert.deepEqual(shown().kinds, [], 'none clears them');
+  assert.deepEqual(shownJudge().kinds, [], 'none clears them');
   w.reply = record({ ...wctl, judgeAlways: [], judgeOn: false });
   await sends(() => act(row(), 'judge-off').click(), { action: 'judge', args: ['off'] }, 'widgetshop');
-  assert.equal(shown().on, 'false true');
+  assert.equal(shownJudge().on, 'false true');
 });
 
 test('Rules: a control keeps the keyboard focus through the change it sends', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   let answer;
   w.reply = { ok: true, status: 200, text: () => new Promise((r) => { answer = r; }) };
@@ -374,7 +374,7 @@ test('Rules: a control keeps the keyboard focus through the change it sends', as
 // The owner pressed Judge On; the record held it, but the page went back to Off: a snapshot begun before the host
 // took the change was drawn over it, so the setting looked unsaved and was pressed again.
 test('Rules: a changed setting shows its new value at once and keeps it until a snapshot begun after the host took it', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   const judge = () => ['judge-on', 'judge-off'].map((a) => act(rulesP(w), a).getAttribute('aria-pressed')).join(' ');
   const cap = () => act(rulesP(w), 'cards at once-up').previousSibling.textContent;
@@ -426,7 +426,7 @@ test('Rules: a changed setting shows its new value at once and keeps it until a 
 // CLI the host has, then one of the models that CLI lists there (a typed name for one that lists none); a role the host
 // can no longer start says so.
 test('Rules: each role picks a CLI the host has, then one of its models; picking a CLI refills the list, and both are sent and shown in force', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   const row = (k) => ruled(w).querySelector(`[data-rule="${k}"]`);
   const values = (k, a) => Array.from(act(row(k), a).options, (o) => o.value);
@@ -463,7 +463,7 @@ test('Rules: each role picks a CLI the host has, then one of its models; picking
   set('builder', 'builder-cli', 'opencode');
   assert.deepEqual(values('builder', 'builder-effort'), [''], 'the OpenCode builder is offered no effort');
   // A role set to a CLI the host no longer has: shown as set, marked not installed, and said to be unable to start.
-  const gone = boot({ tab: 'rules' });
+  const gone = page();
   const d = full();
   d.panels.rules.data.control.reviewer = { cli: 'opencode', model: 'prov/m-2', effort: null };
   d.panels.rules.data.modelSettings.reviewer = { ...clone(MODELS.reviewer), model: 'opencode:prov/m-2', agent: 'opencode', modelFrom: 'control',
@@ -474,7 +474,7 @@ test('Rules: each role picks a CLI the host has, then one of its models; picking
   assert.match(r.textContent, /cannot start: opencode is not installed on this host/);
   // Bug: a judge whose CLI is gone was shown as Default once the host answered another change (here, turning the judge
   // on), though the record still sets it: its CLI, not installed, is not the Codex reviewer's, so it stays set.
-  const jg = boot({ tab: 'rules' });
+  const jg = page();
   const dj = full();
   const jset = { cli: 'opencode', model: 'prov/m-2', effort: null };
   dj.panels.rules.data.control.judge = jset;
@@ -493,7 +493,7 @@ test('Rules: each role picks a CLI the host has, then one of its models; picking
 // Bug: a model typed in for a CLI that lists none was put back to the saved one by the next snapshot (a card landing
 // redraws the tab), so the owner lost what they were typing.
 test('Rules: a model being typed in under Other… stays in its field across a snapshot, and is sent by Save', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   const m = act(ruled(w), 'builder-model'); m.value = '*other'; m.dispatchEvent(new w.Event('change'));
   const typed = () => act(ruled(w), 'builder-model-other');
@@ -513,7 +513,7 @@ test('Rules: a model being typed in under Other… stays in its field across a s
 
 // Bug: a model typed in for one project was shown in place of the next project's saved model when another was picked.
 test('Rules: a model picked and not saved for one project is not shown for another project picked, and is still there back on the first', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   const other = { ...clone(d.panels.rules.data), repo: 'widgetshop' };
   other.control = { ...other.control, model: { cli: 'claude', model: 'claude-fable-5-2', effort: 'high' } };
@@ -521,20 +521,20 @@ test('Rules: a model picked and not saved for one project is not shown for anoth
   Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: other } });
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
   deliver(w, d);
-  pickProject(w, 'sample');
+  showAt(w, 'sample');
   const model = () => act(rulesP(w), 'builder-model');
   model().value = 'claude-haiku-5-5'; model().dispatchEvent(new w.Event('change'));
-  pickProject(w, 'widgetshop');
+  showAt(w, 'widgetshop');
   assert.equal(model().value, 'claude-fable-5-2', 'the other project shows its own saved model');
   assert.equal(act(rulesP(w), 'builder-save').hidden, true, 'and nothing unsaved');
-  pickProject(w, 'sample');
+  showAt(w, 'sample');
   assert.equal(model().value, 'claude-haiku-5-5', 'the first project\'s pick is kept');
   assert.equal(act(rulesP(w), 'builder-save').hidden, false);
   assert.deepEqual(w.posts, [], 'nothing is sent');
 });
 
 test('Rules: a refused change puts each setting back to its old value, with the refusal beside it', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.accounts = ['first', 'second'];
   deliver(w, d);
@@ -553,17 +553,17 @@ test('Rules: a refused change puts each setting back to its old value, with the 
     ['review-account', choose('review-account', 'first'), value('review-account'), '', 'first'],
     ['start', () => act(rulesP(w), 'start-held').click(), pressed('start-held'), 'false', 'true'],
   ];
-  for (const [row, change, shown, old, now] of CASES) {
+  for (const [row, change, shownNow, old, now] of CASES) {
     let refuse;
     w.reply = { ok: false, status: 409, text: () => new Promise((r) => { refuse = r; }) };
-    assert.equal(shown(), old, `${row}: before`);
+    assert.equal(shownNow(), old, `${row}: before`);
     change();
-    assert.equal(shown(), now, `${row}: the new value shows while the change is out`);
+    assert.equal(shownNow(), now, `${row}: the new value shows while the change is out`);
     await settle();
     assert.equal(w.posts.splice(0).length, 1, `${row}: sent once`);
     refuse('conveyor: the record is locked');
     await settle();
-    assert.equal(shown(), old, `${row}: refused, the old value is back`);
+    assert.equal(shownNow(), old, `${row}: refused, the old value is back`);
     const said = rulesP(w).querySelectorAll('.rules-refused');
     assert.equal(said.length, 1, `${row}: one refusal, the last one`);
     assert.equal(said[0].closest('.rules-row').dataset.rule, row, `${row}: the refusal is beside its control`);
@@ -585,7 +585,7 @@ test('Rules: a refused change puts each setting back to its old value, with the 
 
 // A feed that arrived while the raise was out holds an older cap; the refusal puts back the 3 shown before the raise.
 test('Rules: a refused change shows the value from before it, not one a feed brought while it was out', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   const cap = () => act(rulesP(w), 'cards at once-up').previousSibling.textContent;
   let refuse;
@@ -603,17 +603,17 @@ test('Rules: a refused change shows the value from before it, not one a feed bro
 
 // Judge On saved for one project, another picked and this one picked again before a feed has it: still On.
 test('Rules: a saved setting keeps its new value through picking another project and back', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const two = (now) => {
     const d = full(now);
     Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: { ...clone(d.panels.rules.data), repo: 'widgetshop' } } });
     d.panels.machine.data.repos = ['sample', 'widgetshop'];
     return d;
   };
-  const pick = (repo) => pickProject(w, repo);
+  const pick = (repo) => showAt(w, repo);
   const judge = () => ['judge-on', 'judge-off'].map((a) => act(rulesP(w), a).getAttribute('aria-pressed')).join(' ');
   deliver(w, two());
-  pickProject(w, 'sample');
+  pick('sample');
   let answer;
   w.reply = { ...record({}), text: () => new Promise((r) => { answer = r; }) };
   act(rulesP(w), 'judge-on').click();
@@ -638,7 +638,7 @@ test('Rules: a saved setting keeps its new value through picking another project
 });
 
 test('Rules: the guard warning shows only when the forecast says the guard pauses the loop before the queue ends', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   assert.equal(produced(w).querySelector('.rules-warn'), null, 'the queue ends before the guard: no warning');
   const crossing = full();

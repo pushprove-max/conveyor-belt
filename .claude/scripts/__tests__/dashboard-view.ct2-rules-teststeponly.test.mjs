@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's rule "Run tests in the Test step only": the control record's rules.teststeponly, sent as
-// `control rules teststeponly=<on|off>`. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom, at Rules › Rules: the rule "Run tests in the Test step
+// only", the control record's rules.teststeponly, sent as `control rules teststeponly=<on|off>`. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, deliver, next, settle, full, act, rulesP, ruled } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, rulesP, ruled } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
+// v2's page at Rules › Rules, the view of the rules' groups.
+const page = () => v2({ query: '?tab=rules&view=rules' });
 // The Rules part with the record's rules.teststeponly as given; undefined leaves the field out.
 function data(on) {
   const d = full(), r = d.panels.rules.data;
@@ -23,7 +27,7 @@ const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).m
 test('Rules: Run tests in the Test step only is in Testing & checks beside the other test rule, Off by default, and a choice sends it', async () => {
   const dflt = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8')).rules.teststeponly;
   assert.equal(dflt, false, 'the rule starts off');
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(dflt));
   assert.ok(ruled(w).querySelector('[data-set="testing"] [data-rule="teststep"] + [data-rule="teststeponly"]'), 'the row is in Testing & checks, right after Test step');
   assert.match(row(w).textContent, /Run tests in the Test step only/);
@@ -39,7 +43,7 @@ test('Rules: Run tests in the Test step only is in Testing & checks beside the o
 
 // Bug this guards: a record from an engine before the rule was sent a rule its engine refuses.
 test('Rules: Run tests in the Test step only, unknown to the record, is not sent', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(undefined));
   assert.match(row(w).textContent, /needs a newer Conveyor/);
   assert.ok(Array.from(row(w).querySelectorAll('button')).every((b) => b.disabled), 'no choice is offered');

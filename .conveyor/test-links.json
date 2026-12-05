@@ -759,7 +759,7 @@
     ".claude/scripts/__tests__/dashboard.test.sh",
     "conveyor/tests/metrics.test.sh"
   ],
-  ".claude/scripts/__tests__/dashboard-view.rules.test.mjs": [
+  ".claude/scripts/__tests__/dashboard-view.ct2-rules.test.mjs": [
     "conveyor/tests/metrics.test.sh"
   ],
   ".claude/scripts/__tests__/dashboard-view.tests-noissue.test.mjs": [
@@ -1066,7 +1066,7 @@
     "conveyor/foreman/foreman-standing.test.sh",
     "conveyor/foreman/foreman.test.sh"
   ],
-  ".claude/scripts/__tests__/dashboard-view.selfheals.test.mjs": [
+  ".claude/scripts/__tests__/dashboard-view.ct2-selfheals.test.mjs": [
     ".claude/scripts/__tests__/dashboard-local.test.sh"
   ],
   "conveyor/tests/needsreleased.test.sh": [

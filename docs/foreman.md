@@ -332,8 +332,9 @@ files in starts new issues held, follow-ups too. That is the record of the repos
 Else it is the record of the checkout the command runs in. The records of other projects do not change. A command that files no
 issue runs as usual: `gh issue edit` and the other `gh issue` subcommands, a `gh api` call on one issue or on comments
 (`repos/<owner>/<name>/issues/<number>` or `.../issues/comments`, with any method, the owner and name written out or as
-`{owner}/{repo}`, and a body in quotes with code spans, `$` or line breaks in it), a
-`gh api` read with no field, a `curl` or `wget` read of one URL with no body and no method, a `curl` that sends a body to one URL on a host that is
+`{owner}/{repo}`, and a body in quotes with code spans, `$` or line breaks in it), a `gh api` call with any method on
+another path of a repository, written out with no `issues` part (such as `repos/<owner>/<name>/environments/production`
+with `--input <file>`), a `gh api` read with no field, a `curl` or `wget` read of one URL with no body and no method, a `curl` that sends a body to one URL on a host that is
 not GitHub's (such as a local proxy at `http://127.0.0.1:4000/...`, with a header value from a variable in double
 quotes), and a search such as `rg` or `grep` whose quoted pattern has `gh issue create` in it. A filing command that is
 not one plain `gh issue create` (see below) does not run, also when the host file has only one record. The Foreman is
@@ -550,6 +551,14 @@ refusal names `ask <project> planissues`. Once all the issues are filed, the com
 `Plan filed: <the plan's full path> <the same 12 hex>`. The path is where the command read the plan: a relative plan
 path is read in the project's main checkout. A plan whose full path holds a control character, such as a line break,
 stops the command before it files an issue.
+
+Each issue of a plan gets the last priority label. It does not get the type label that `labels.type` in the pack sets
+(such as `bug`), because the issues of a plan are usually features. Its area label is the area of the first file the
+body names, as for a card the Foreman files. To change these labels, a body can have one `Labels:` line outside a fenced
+block, for example `Labels: bug, area:engine`. The line holds the type label, one label that starts with
+`labels.areaPrefix`, or both, with a comma between them. The issue gets the type label only when the line names it,
+and gets the area label the line names. Any other `Labels:` line, or a second one in the same body, stops the command
+before it files an issue.
 
 The filing hook does not hold back a feature issue when the Foreman's session has opened a plan file. The Foreman
 can still file a plan's issues one at a time with `gh issue create` or `foreman.sh ask <project> card`.
