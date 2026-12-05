@@ -736,7 +736,9 @@ When the data does not come, they say why.
   the cards that the card records hold blocked or waiting for your yes now, and On the belt counts the cards that the
   loop builds now (none when the loop does not run). When **Show** is set to that project, its row in **Projects and
   Foremen** on Rules shows the same count in its "cards building now" as On the belt.
-- **A blocked card.** A blocked card shows, in this order: why it failed, in one sentence; the first finding of its
+- **A blocked card.** A blocked card shows, in this order: why it failed, in one sentence (a card its tests stopped
+  shows a red **Tests failed** chip, the count of failed tests, the count of fix rounds, and the first 3 test names as
+  code, with an **N more** button that shows the other names in the line); the first finding of its
   review, the first failed test file with its first failure line, or, when a run of the project's checks failed before
   any test ran, the output of those checks; the next step; what **Fix** does, when it has Fix; then its
   buttons. Under the buttons, open **The full reason and every step** to read the other findings and
@@ -1718,7 +1720,13 @@ these cards wait.
 ## Held issues and dependencies
 
 **Held and queued issues** has two columns: **Held (not built)** and **Queue (builds next)**. An issue that is not being built is in Held (not built) for one of four reasons: **Held by you**, **Held by a label**,
-**Skipped by a rule** or **Waiting on #N**. "Why an issue is held, and how to free it", under the Held (not built) heading, says where to change each. Its last line names the rules that skip issues: Build issues and Never build, on the Rules page.
+**Skipped by a rule** or **Waiting on #N**. "Waiting on" shows a yellow **Waiting** chip, then each issue as a link to it.
+An issue in another repository ("owner/repo#7") is a link to that repository's issue. Each issue that the snapshot
+gives a state for shows that state as a chip after it, for example **blocked** in red. A state that names the issues
+that issue waits for ("waiting for #5, owner/repo#2") shows each of them as a link too. A
+card that waits on more than 3 issues shows 3 and an **N more** button that shows the others in the line. A list
+that you opened stays open when the Board updates. A rule that
+skips an issue shows its name as code. "Why an issue is held, and how to free it", under the Held (not built) heading, says where to change each. Its last line names the rules that skip issues: Build issues and Never build, on the Rules page.
 With the rule **Auto-push landed cards** off, an open issue whose card landed is not work to build. All open issues shows it
 as **Landed, not pushed**, and the count of open issues names it apart. "Holds keep N issues back" does not count
 it, and the row of its parent issue shows it as landed. The push closes it.
@@ -1750,11 +1758,11 @@ starts at **Ascending**.
 
 An issue that [Split large issues](configuration.md#split-large-issues) split is the umbrella of its slices. It stays
 in Held until each slice lands, and then Conveyor closes it. Its card says "Split into #a, #b; closes when they land"
-and lists each slice with its state: landed, building with its step (for example "building: testing"), blocked,
-waiting or held. The umbrella has no **Queue**, and
+and lists each slice with its state as a chip: landed, building with its step (for example "building: testing"),
+blocked, waiting or held. Each slice number is a link to its issue. The umbrella has no **Queue**, and
 a drag to Queue does not release it: queue its slices, which keep their own **Queue**. An issue that waits on an umbrella says so, as "Waiting on #12 (its slices
-#20, #21)". When the slices are cards with no GitHub issue, the umbrella shows "Held as the umbrella of a split: waits
-for <card ids>" in place of **Held by you**, and has no **Queue**. The card ids are the slices that the umbrella
+#20, #21)". Each slice is a link to it. More than 3 slices show 3 and an **N more** button that shows the others in the line. When the slices are cards with no GitHub issue, the umbrella shows "Held as the umbrella of a split: waits
+for <card ids>" in place of **Held by you**, and has no **Queue**. Each card id is a chip. The card ids are the slices that the umbrella
 waits for: a slice whose current card you shut with a plain `conveyor.sh shut <card id>` is not in the list. A slice
 that a grown slice was cut into stays in the list until it lands, and so does a slice whose card Conveyor shut. While the split holds the umbrella,
 `conveyor.sh control release <umbrella issue>` refuses it and changes nothing, as does a **Queue** pressed on the Board
@@ -2084,7 +2092,8 @@ issue number, as a link, and the issue title.
 - An earlier attempt of the card is one closed line above its steps. An attempt that ended shows **Earlier attempt**,
   its start and end times, its time, a red **Ended** chip, and under them the part **Ended because** with the first
   sentence of the reason. An attempt that a review blocked shows "Earlier attempt: <times>, <time>, blocked:" and what
-  blocked it. Open the line to see the full reason and the attempt's own steps.
+  blocked it, with "blocked" as a red chip. Hover over a step's row to see its name, its state as a chip, its time
+  and, for a failed step, why it failed. Open the line to see the full reason and the attempt's own steps.
 - In Metrics, a step line of 110 characters or more whose parts are joined with " · " or "; " shows one small item for
   each part, the first in bold. The same is true for such a cell in a Metrics or Cost table.
 - Each step is one row: its name, a chip with its state (Done, Running, Failed, To come or Skipped), its bar and its

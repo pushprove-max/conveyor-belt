@@ -4,7 +4,7 @@
 // that count, a new Needs you item marked once. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { css, T0, SEEN, iso, clone, deliver, next, settle, P, STEPS, trackOf, counts, full, cases, outText, openEvery } from './dashboard-view.helpers.mjs';
+import { css, T0, SEEN, iso, clone, deliver, next, settle, P, STEPS, trackOf, counts, full, cases, outText, openEvery, countTiles } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -320,7 +320,9 @@ test('a card the Test step blocked after its fix rounds says the round count bes
   blocked.push({ ...clone(blocked[0]), card: 'c8-14', issue: 14, reason: 'the changed tests failed again after their 1 fix round (exit 1); nothing landed.',
     track: ran({ of: 4, timeout: null, files: [{ file: 'b.test.sh', cases: [{ name: 'beta', line: 'FAIL [beta]' }] }] }) });
   deliver(w, data);
-  const said = (card) => needs(w).querySelector(`li[data-key="blocked:${card}"] .why-said`).textContent;
+  const saidEl = (card) => needs(w).querySelector(`li[data-key="blocked:${card}"] .why-said`), said = (card) => saidEl(card).textContent;
   assert.equal(said('c2-13'), 'The tests timed out in a.test.sh after 3 fix rounds', `a timeout, for the reason: ${blocked[0].reason}`);
-  assert.equal(said('c8-14'), '1 test failed after 1 fix round: beta', `a failed case, for the reason: ${blocked[1].reason}`);
+  // The failed cases are drawn as parts (parts/app-track.js saidEl): the round count is a count tile beside the cases.
+  assert.deepEqual([countTiles(saidEl('c8-14')), Array.from(saidEl('c8-14').querySelectorAll('code'), (c) => c.textContent)], [['1 test', '1 fix round'], ['beta']],
+    `a failed case, for the reason: ${blocked[1].reason}`);
 });

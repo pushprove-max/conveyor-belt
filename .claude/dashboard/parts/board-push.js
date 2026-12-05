@@ -493,6 +493,10 @@
     if ((c = of('review'))) return { state: 'building', step: `review ${c.review || '?'} of ${c.of || 3}`, card: c, col: 'review' };
     return null;
   }
+  // A part's or a slice's state ({state, step}: partState, sliceState), or the state of an issue a card waits on (the
+  // snapshot's waitsOn, with no step), as its chip: "building: <step>" while built with a step;
+  // landed ok, building info, blocked bad, any other (waiting, held) quiet.
+  const partChip = (p) => S.ctx.chip(p.state === 'building' && p.step ? `building: ${p.step}` : p.state,{ landed: 'ok', building: 'info', blocked: 'bad' }[p.state]);
   function partState(ref, closed, raw) {
     const m = /^#(\d+)$/.exec(ref), n = m ? Number(m[1]) : null;
     const of = (k, keep = () => true) => (n === null ? null : (raw[k] || []).find((x) => x && x.issue === n && keep(x)) || null);
@@ -577,7 +581,7 @@
         const title = p.card ? p.card.title : p.title;
         li.append(h('span', 'issue', p.ref));
         if (title) li.append(h('span', 'board-part-title', title));
-        li.append(S.ctx.chip(p.state === 'building' ? `building: ${p.step}` : p.state, { landed: 'ok', building: 'info', blocked: 'bad', waiting: 'quiet' }[p.state]));
+        li.append(partChip(p));
         if (p.card && num(p.card.issue) !== null && (p.col === 'held' || p.col === 'queue')) li.append(cardLink(p.card.issue, p.col));
         // A part being built, blocked or landed opens its card in a drawer (parts/board-drawers.js), on a page with drawers.
         else { const b = drawerButton(p); if (b) li.append(b); }
@@ -594,6 +598,6 @@
       clearFilters, unshaped, drawerButton, draw, readOf } = shared);
     window.DASH_APP.pushPair = healthPair;
     window.DASH_APP.yieldNote = yieldNote;
-    return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, guarded, split, slicesOf, sliceState, parents };
+    return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, guarded, split, slicesOf, sliceState, partChip, parents };
   });
 })();

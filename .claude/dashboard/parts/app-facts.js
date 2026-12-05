@@ -53,24 +53,53 @@
     }
     return ['file', 'test', 'rule', 'lane', 'commit'].includes(kind) ? h('code', `why-code fact-${kind}`, text) : h('span', null, text);
   }
-  // A list of names of one kind (tests, files), each as named() draws it: the first 3, then one button "N more"
-  // that shows the others in its place and gives the focus to the list. Names that are not text, or are empty, are
-  // left out. hrefOf(i), when given, gives the href of the list's item i, as named() takes it (an issue's or a card's
-  // link): by place, so two items with the same text in two projects keep their own links.
-  function names(kind, list, hrefOf) {
-    const all = (Array.isArray(list) ? list : []).map((x, i) => [x, i]).filter(([x]) => typeof x === 'string' && x), el = h('span', 'fact-names');
-    const one = ([x, i]) => named(kind, x, typeof hrefOf === 'function' ? hrefOf(i) : undefined);
-    el.append(...all.slice(0, 3).map(one));
-    if (all.length > 3) {
-      const more = h('button', 'btn fact-more', `${all.length - 3} more`);
-      more.type = 'button';
-      more.addEventListener('click', () => {
-        more.replaceWith(...all.slice(3).map(one));
-        el.tabIndex = -1;
-        el.focus();
-      });
-      el.append(more);
-    }
+  // How many names a list shows before its "N more" button (names).
+  const NAMES_SHOWN = 3;
+  // A list of names, in one of two forms, told apart by the first argument (a kind is text):
+  // names(kind, list, hrefOf): names of one kind (tests, files), each as named() draws it, side by side. Names that are
+  // not text, or are empty, are left out. hrefOf(i), when given, gives the href of the list's item i, as named() takes
+  // it (an issue's or a card's link): by place, so two items with the same text in two projects keep their own links.
+  // names(items, kind, part): each item drawn by part (a node, or text), else as it is when it is a node, else
+  // named(kind, item); ", " between them. An empty or missing list is an empty span.
+  // Both forms are drawn by nameList, the one list with an "N more" button.
+  function names(...args) {
+    if (typeof args[0] !== 'string') return namesOfItems(...args);
+    const [kind, list, hrefOf] = args;
+    const all = (Array.isArray(list) ? list : []).map((x, i) => [x, i]).filter(([x]) => typeof x === 'string' && x);
+    return nameList(all.map(([x, i]) => named(kind, x, typeof hrefOf === 'function' ? hrefOf(i) : undefined)), '');
+  }
+  function namesOfItems(items, kind, part) {
+    const draw = (x) => (typeof part === 'function' ? part(x) : x instanceof window.Node ? x : named(kind, String(x)));
+    return nameList((Array.isArray(items) ? items : []).map(draw), ', ');
+  }
+  // The lists opened with "N more", each by the texts of its names: a redraw of the same names draws the list open,
+  // so it is the same as the list on the page, and the Board keeps that one open in place (parts/board-rows.js keeps
+  // a part drawn the same). Two lists of the same names open together at the next redraw.
+  const opened = new Set();
+  // What takes the focus in a name (a link, a button).
+  const FOCUSABLE = 'a[href], button';
+  // The drawn names (nodes or text), sep between them: the first NAMES_SHOWN, then one button "N more" that puts the
+  // others in its place, in their order. The focus goes to the first of them that takes it, else to the list, so Tab
+  // goes on through the names it opened.
+  function nameList(drawn, sep) {
+    const nodes = drawn.map((x) => (x instanceof window.Node ? x : document.createTextNode(String(x))));
+    const el = h('span', 'fact-names'), key = nodes.map((x) => x.textContent).join('\n');
+    const add = (xs, from) => xs.forEach((x, i) => { if (sep && from + i) el.append(sep); el.append(x); });
+    const open = nodes.length > NAMES_SHOWN && opened.has(key);
+    add(open ? nodes : nodes.slice(0, NAMES_SHOWN), 0);
+    if (open) el.tabIndex = -1;
+    if (open || nodes.length <= NAMES_SHOWN) return el;
+    const rest = nodes.slice(NAMES_SHOWN), more = h('button', 'btn fact-more', `${rest.length} more`);
+    more.type = 'button';
+    more.addEventListener('click', () => {
+      opened.add(key);
+      more.remove();
+      add(rest, NAMES_SHOWN);
+      el.tabIndex = -1;
+      const to = rest.map((x) => (x.nodeType !== 1 ? null : x.matches(FOCUSABLE) ? x : x.querySelector(FOCUSABLE))).find(Boolean);
+      (to || el).focus();
+    });
+    el.append(more);
     return el;
   }
 

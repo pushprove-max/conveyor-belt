@@ -5,7 +5,7 @@
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
   let S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
-    unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, unshaped,
+    unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
     ownCols, projectOf, seats, seatsNote, draw, guarded, sorted;
 
   // ---- the cards ----
@@ -16,13 +16,27 @@
   // The hold a split puts on its umbrella when its slices are cards with no GitHub issue (sliceCards): the split's, not
   // the owner's, so it names the slice cards it still waits for (each not landed nor ended in the snapshot), a shut one as
   // shut; a landed one and one ended by a plain shut are not waited for (umbrellas()). null for any other issue.
-  function splitHold(x) {
+  // splitWaits gives it as {w, done}: w the slice cards waited for ({card, shut}), done the words when there is none;
+  // splitHold as its words.
+  function splitWaits(x) {
     const s = issues(x && x.sliceCards).filter((c) => c && typeof c.card === 'string');
     if (!s.length) return null;
-    const w = s.filter((c) => c.state !== 'landed' && c.state !== 'ended').map((c) => (c.state === 'shut' ? `${c.card} (shut)` : c.card));
+    const w = s.filter((c) => c.state !== 'landed' && c.state !== 'ended').map((c) => ({ card: c.card, shut: c.state === 'shut' }));
     // Each slice landed or was ended by a plain shut: the loop closes it at its next turn (umbrellas()).
-    const done = `each slice landed${s.some((c) => c.state === 'ended') ? ' or was shut' : ''}; the loop closes it at its next turn`;
-    return `Held as the umbrella of a split: ${w.length ? `waits for ${w.join(', ')}` : done}`;
+    return { w, done: `each slice landed${s.some((c) => c.state === 'ended') ? ' or was shut' : ''}; the loop closes it at its next turn` };
+  }
+  const SPLIT_HELD = 'Held as the umbrella of a split: ';
+  function splitHold(x) {
+    const s = splitWaits(x);
+    return s && `${SPLIT_HELD}${s.w.length ? `waits for ${s.w.map((c) => (c.shut ? `${c.card} (shut)` : c.card)).join(', ')}` : s.done}`;
+  }
+  // splitHold drawn as a chip (tone): each slice card it waits for a card chip, 3 and an "N more" button for the others.
+  function splitChip(x, tone) {
+    const ctx = S.ctx, s = splitWaits(x), c = ctx.chip(SPLIT_HELD, tone);
+    if (!s.w.length) { c.lastChild.append(s.done); return c; }
+    const one = (w) => { const el = ctx.h('span', null); el.append(ctx.text.named('card', w.card), w.shut ? ' (shut)' : ''); return el; };
+    c.lastChild.append('waits for ', ctx.text.names(s.w, null, one));
+    return c;
   }
   function chipsOf(x) {
     // The four states an owner can change, each in one word everywhere: Held by you, Held by a label, Skipped by a rule
@@ -202,22 +216,28 @@
     return a;
   }
   // "Waiting on #12, #15": each issue a link to it, so the card it waits on is one click away; another
-  // repository's ("owner/repo#7") is said as that, as text. Each one the snapshot gives a state for (waitsOn) says
-  // why it does not move: "Waiting on #12 (held)". One that is an umbrella waits on its slices, and says so:
-  // "Waiting on #12 (its slices #20, #21)".
+  // repository's ("owner/repo#7") is said as that, a link to it too (refOf). Each one the snapshot gives a state for
+  // (waitsOn) says why it does not move, as a chip: "Waiting on #12 held". A state that names the issues it waits for
+  // ("waiting for #5, o/r#2") is a "waiting for" chip and each of those a link. One that is an umbrella waits on its
+  // slices, and says so: "Waiting on #12 (its slices #20, #21)". Drawn as parts: the state a warn "Waiting" chip, then
+  // " on " and the issues, 3 of them and an "N more" button for the others (app-facts.js names).
   function waitingChip(ns, url, on) {
-    const c = S.ctx.chip('Waiting on ', 'quiet'), words = c.lastChild;
+    const ctx = S.ctx, c = ctx.h('span', 'fact-row board-wait');
+    const link = refOf(url);
     const state = (n) => {
       const um = slicesOf(issues(S.d.open && S.d.open.held).find((x) => x && x.issue === n));
-      if (um.length) return ` (its slices ${um.map((x) => `#${x}`).join(', ')})`;
-      const w = issues(on).find((x) => x && x.issue === n); return w && typeof w.state === 'string' && w.state ? ` (${w.state})` : '';
+      if (um.length) return [' (its slices ', ctx.text.names(um, null, link), ')'];
+      const w = issues(on).find((x) => x && x.issue === n), st = w && typeof w.state === 'string' ? w.state : '';
+      const m = /^waiting for (\S.*)$/.exec(st);
+      if (m) return [' ', partChip({ state: 'waiting for' }), ' ', ctx.text.names(m[1].split(', '), null, link)];
+      return st ? [' ', partChip({ state: st })] : [];
     };
-    ns.forEach((n, i) => {
-      if (i) words.append(', ');
-      if (typeof n === 'string') { words.append(n); return; }
-      // The card's own issue address, its number swapped: issueLink takes only a GitHub issue address, else plain text.
-      words.append(S.ctx.issueLink({ issue: n, url: typeof url === 'string' ? url.replace(/\/\d+$/, `/${n}`) : null }), state(n));
-    });
+    const one = (n) => {
+      const s = ctx.h('span', 'board-wait-on');
+      s.append(link(n), ...(typeof n === 'number' ? state(n) : []));
+      return s;
+    };
+    c.append(ctx.chip('Waiting', 'warn'), ' on ', ctx.text.names(issues(ns), null, one));
     c.dataset.reason = 'waits';
     return c;
   }
@@ -263,12 +283,34 @@
   // The tag of a queued row of a kind whose lanes all hold a card while lending is off (the snapshot's queue.laneBusy,
   // lanebusy() in conveyor/pylib/snapshot/snapbelt.py): "Waits for Card 1 to Card 4", lanes in a row as a range, others
   // as a list. null for a kind not in it, and for an item of another shape (its lanes not a list of lane numbers).
-  function laneWait(kind) {
+  // laneNames gives its lanes' names ([first, last] for a range) and run; laneChip draws it with each lane as code.
+  function laneNames(kind) {
     const b = typeof kind === 'string' ? issues(S.d && S.d.laneBusy).find((x) => x && typeof x === 'object' && x.kind === kind) : null;
     const ln = b ? issues(b.lanes) : [];
     if (!ln.length || !ln.every((n) => Number.isInteger(n) && n > 0)) return null;
     const run = ln.length > 1 && ln.every((n, i) => i === 0 || n === ln[i - 1] + 1);
-    return `Waits for ${run ? `Card ${ln[0]} to Card ${ln[ln.length - 1]}` : ln.map((n) => `Card ${n}`).join(', ')}`;
+    return { run, names: (run ? [ln[0], ln[ln.length - 1]] : ln).map((n) => `Card ${n}`) };
+  }
+  function laneWait(kind) {
+    const l = laneNames(kind);
+    return l && `Waits for ${l.names.join(l.run ? ' to ' : ', ')}`;
+  }
+  function laneChip(kind) {
+    const l = laneNames(kind), named = S.ctx.text.named;
+    if (!l) return null;
+    const c = S.ctx.chip('Waits for ', 'quiet');
+    l.names.forEach((n, i) => c.lastChild.append(i ? (l.run ? ' to ' : ', ') : '', named('lane', n)));
+    return c;
+  }
+  // The chip of a Held card's reason r (its words t, chipsOf): a split's hold names its slice cards as card chips
+  // (splitChip), a rule's skip its rule as code; any other is its words. Your hold warns; the others are quiet.
+  function heldChip(item, r, t) {
+    const tone = r.kind === 'you' ? 'warn' : 'quiet';
+    if ((r.kind === 'you' || r.kind === 'card') && t === splitHold(item)) return splitChip(item, tone);
+    if ((r.kind !== 'rule' && r.kind !== 'standing') || typeof r.rule !== 'string' || !r.rule) return S.ctx.chip(t, tone);
+    const c = S.ctx.chip('Skipped by a rule: ', tone);
+    c.lastChild.append(S.ctx.text.named('rule', r.rule));
+    return c;
   }
   // The tags of a card in Held or Queue: its priority, a follow-up, a retry, and why it is held or what it waits on.
   function cardTags(col, item) {
@@ -278,7 +320,7 @@
     if (item.retried) tags.append(ctx.chip('Retried', 'quiet'));
     if (col === 'held') chipsOf(item).forEach((t, i) => {
       const r = issues(item.reasons)[i];
-      const c = r.kind === 'waits' ? waitingChip(issues(r.waitsFor), item.url) : ctx.chip(t, r.kind === 'you' ? 'warn' : 'quiet');
+      const c = r.kind === 'waits' ? waitingChip(issues(r.waitsFor), item.url, item.waitsOn) : heldChip(item, r, t);
       c.dataset.reason = r.kind; tags.append(c);
     });
     else if (waiting(item)) tags.append(waitingChip(item.waitsFor, item.url, item.waitsOn));
@@ -293,8 +335,8 @@
   function queueTags(tags, item) {
     const ctx = S.ctx;
     // Every lane that takes its kind holds a card: it waits for one of them to end.
-    const lw = waiting(item) ? null : laneWait(item.cardKind);
-    if (lw) tags.append(ctx.chip(lw, 'quiet'));
+    const lw = waiting(item) ? null : laneChip(item.cardKind);
+    if (lw) tags.append(lw);
     // The machine holds this card back (its cap, its load or its free memory): why, with the reading.
     if (typeof item.room === 'string' && item.room) tags.append(ctx.chip(item.room, 'warn'));
     // The release limit keeps it off the belt until that release is out or stopped (the snapshot's release: its version).
@@ -303,18 +345,31 @@
   // A split issue (the rule Split large issues On), or a parent of GitHub sub-issues, is held as the umbrella of its
   // slices until each one lands or is already done on main: never built itself, so it has no Queue; each slice with its state.
   function sliceList(el, item) {
-    const h = S.ctx.h, um = slicesOf(item);
+    const h = S.ctx.h, um = slicesOf(item), link = refOf(item.url);
     if (!um.length) return;
-    el.append(h('p', 'board-from board-umbrella', `Split into ${um.map((x) => `#${x}`).join(', ')}; closes when they land`));
+    const p = h('p', 'board-from board-umbrella');
+    p.append('Split into ', S.ctx.text.names(um, null, link), '; closes when they land');
+    el.append(p);
     const ul = h('ul', 'board-slices'), raw = unshaped();
     um.forEach((n) => {
-      // A slice being built names its step, as the umbrella's part does (parts/board-push.js parents()).
-      const st = sliceState(n, raw), li = h('li', 'board-slice', `#${n} ${st.state === 'building' ? `building: ${st.step}` : st.state}`);
+      // A slice being built names its step, as the umbrella's part does (parts/board-push.js parents()): its state chip.
+      const st = sliceState(n, raw), li = h('li', 'board-slice');
+      li.append(link(n), ' ', partChip(st));
       li.dataset.slice = String(n); li.dataset.state = st.state;
       ul.append(li);
     });
     el.append(ul);
   }
+  // An issue a card names (r: n or "#n" of this card's repository, "owner/repo#n" of another) as a link to it, from the
+  // card's own issue address url: its number swapped, and for another repository its owner and repository too.
+  // issueLink takes only a GitHub issue address, else the issue's plain text; any other r is its text.
+  const refOf = (url) => (r) => {
+    const own = typeof r === 'number' ? r : /^#[1-9][0-9]*$/.test(String(r)) ? Number(String(r).slice(1)) : null;
+    const m = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$/.exec(String(r)), at = typeof url === 'string' ? url : null;
+    if (own !== null) return S.ctx.issueLink({ issue: own, url: at && at.replace(/\/\d+$/, `/${own}`) });
+    if (m) return S.ctx.issueLink({ issue: Number(m[2]), name: m[0], url: at && at.replace(/[^/]+\/[^/]+\/issues\/\d+$/, `${m[1]}/issues/${m[2]}`) });
+    return String(r);
+  };
   // A card in Held or Queue (card).
   function waitingCard(el, col, item) {
     const h = S.ctx.h, tags = cardTags(col, item);
@@ -322,7 +377,9 @@
     if (num(item.next) !== null) el.append(h('p', 'board-from', item.next === 1 ? 'Next in the queue' : `#${item.next} in the queue`));
     sliceList(el, item);
     if (S.released.has(item.issue) && waitsOf(item).length && !(ctl() && issues(ctl().held).includes(item.issue))) {
-      const n = h('p', 'board-from', `Released from hold. Still waits on ${waitsOf(item).map((x) => `#${x}`).join(', ')}.`);
+      // Each issue it still waits on a link to it, 3 and an "N more" button for the others.
+      const n = h('p', 'board-from');
+      n.append('Released from hold. Still waits on ', S.ctx.text.names(waitsOf(item), null, refOf(item.url)), '.');
       n.setAttribute('role', 'status');
       el.append(n);
     }
@@ -613,7 +670,11 @@
   // How many times a build, fix or review of the card made no progress and the engine ended it (stalls). None shows nothing.
   function stalls(el, item) {
     const n = num(item.stalls);
-    if (n) el.append(S.ctx.h('p', 'board-from board-stalls', `Stalled ${n === 1 ? 'once' : `${n} times`}: ended for no progress`));
+    if (!n) return;
+    // Its state a warn chip; why it ended stays words.
+    const p = S.ctx.h('p', 'board-from board-stalls');
+    p.append(S.ctx.chip(`Stalled ${n === 1 ? 'once' : `${n} times`}`, 'warn'), ': ended for no progress');
+    el.append(p);
   }
   // What the rule Split large issues made of the card's issue (split {result, slices, filed, cards}): with the rule On,
   // the follow-ups it was split into (issues filed, or cards with no issue under Split parts); in shadow, how many
@@ -625,7 +686,7 @@
   }
   window.DASH_APP.part('board-cards', function (shared) {
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
-      unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, unshaped,
+      unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
       ownCols, projectOf, seats, seatsNote, draw, guarded, sorted } = shared);
     return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid, startOn, laneWait, drawn };
   });

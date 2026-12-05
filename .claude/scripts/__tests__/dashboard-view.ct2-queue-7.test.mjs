@@ -374,7 +374,7 @@ test('Held & Queued: a waiting card in Held carries "Waits on #N"; released, it 
   ] };
   deliver(w, d);
   assert.ok(inCol(w, 'held').includes(44));
-  assert.deepEqual(Array.from(bcard(w, 44).querySelectorAll('.chip[data-reason]'), (c) => c.textContent), ['Held by you', 'Waiting on #20']);
+  assert.deepEqual(Array.from(bcard(w, 44).querySelectorAll('[data-reason]'), (c) => c.textContent), ['Held by you', 'Waiting on #20']);
   w.reply = record({ held: [76] });
   act(bcard(w, 44), 'release').click();
   await settle(); await settle();
@@ -418,9 +418,10 @@ test('another repository\'s dependency is said as owner/repo#N in Held & Queued 
     issues: [{ issue: 76, title: 'Split the PROD stack', priority: 'P2', labels: [], dependsOn: [20, 'other/repo#600'] }] };
   const w = queue();
   deliver(w, d);
-  const chip = bcard(w, 76).querySelector('.chip[data-reason="waits"]');
+  const chip = bcard(w, 76).querySelector('[data-reason="waits"]');
   assert.equal(chip.textContent, 'Waiting on #20, other/repo#600');
-  assert.deepEqual(Array.from(chip.querySelectorAll('a'), (a) => a.textContent), ['#20'], 'only this project\'s issue is a link to it');
+  assert.deepEqual(Array.from(chip.querySelectorAll('a'), (a) => [a.textContent, a.href]),
+    [['#20', `${P}/20`], ['other/repo#600', 'https://github.com/other/repo/issues/600']], 'each issue a link to it, in its own repository');
   act(bcard(w, 76), 'depends').click();
   await settle();
   assert.deepEqual(Array.from(bcard(w, 76).querySelectorAll('[data-act="dep-remove"]'), (x) => x.textContent), ['× #20']);

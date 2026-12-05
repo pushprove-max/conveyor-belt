@@ -41,7 +41,7 @@ test('Held & Queued: a rule-skipped card links to Rules, which opens the Rules v
   const wait = { repo: 'sample', issue: 44, title: 'Second half', url: `${P}/44`, priority: 'P2', labels: [], reasons: [{ kind: 'waits', waitsFor: [20, 22] }] };
   const w = at('board');
   deliver(w, withOpen({ count: 10, split: { ...OPEN.split, labelOrRule: 4 }, held: clone(OPEN.held).concat([wait]) }));
-  const chip = bcard(w, 44).querySelector('.chip[data-reason="waits"]');
+  const chip = bcard(w, 44).querySelector('[data-reason="waits"]');
   assert.equal(chip.textContent, 'Waiting on #20, #22');
   assert.deepEqual(Array.from(chip.querySelectorAll('a.issue'), (a) => a.href), [`${P}/20`, `${P}/22`], 'each issue it waits on is a link to it');
   const link = bcard(w, 23).querySelector('a[data-act="rules-open"]');

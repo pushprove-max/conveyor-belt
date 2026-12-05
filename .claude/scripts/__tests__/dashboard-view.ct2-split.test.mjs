@@ -78,7 +78,10 @@ test('Board: an umbrella of a split shows its slices with their state and no Que
   b.landed.push({ repo: 'sample', card: 'c6-9', issue: 9, title: 'Big one', url: `${P}/9`, step: 'closed', usd: 0, reviews: 0, split: { result: 'split', slices: 6, filed: [7, 63, 21, 76, 77, 99] } });
   deliver(w, d);
   const card = (n) => panel(w, 'board').querySelector(`.board-col[data-col="held"] .bcard[data-issue="${n}"]`);
-  assert.match(card(9).querySelector('.board-umbrella').textContent, /^Split into #7, #63, #21, #76, #77, #99; closes when they land$/);
+  // The slices are a list of names (app-facts.js names): the first 3 shown, the other 3 behind a "3 more" button.
+  const um = card(9).querySelector('.board-umbrella'), more = um.querySelector('button.fact-more');
+  assert.deepEqual([Array.from(um.querySelectorAll('a.issue'), (a) => a.textContent), more.textContent], [['#7', '#63', '#21'], '3 more']);
+  assert.match(um.textContent, /^Split into #7, #63, #213 more; closes when they land$/);
   assert.deepEqual(Array.from(card(9).querySelectorAll('.board-slice'), (x) => x.textContent),
     ['#7 landed', '#63 building: review 2 of 3', '#21 waiting', '#76 held', '#77 waiting', '#99 landed'],
     'each slice with its state (one being built with its step); one in Held only for a wait is waiting, not held');
@@ -89,7 +92,14 @@ test('Board: an umbrella of a split shows its slices with their state and no Que
   await settle();
   assert.deepEqual(w.posts.splice(0), [], 'no release is sent for an umbrella');
   assert.match(panel(w, 'board').querySelector('.board-note').textContent, /#9 is not built itself: it closes when #7, #63, #21, #76, #77, #99 land\. Queue those instead\./);
-  assert.match(card(30).querySelector('[data-reason="waits"]').textContent, /^Waiting on #9 \(its slices #7, #63, #21, #76, #77, #99\)$/);
+  // Bug this guards: the wait line on an umbrella printed its slices as plain text, all at once, with no link.
+  const wait = card(30).querySelector('[data-reason="waits"]'), slicesMore = wait.querySelector('button.fact-more');
+  const links = () => Array.from(wait.querySelectorAll('a.issue'), (a) => [a.textContent, a.getAttribute('href')]);
+  assert.match(wait.textContent, /^Waiting on #9 \(its slices #7, #63, #213 more\)$/);
+  assert.deepEqual(links(), [9, 7, 63, 21].map((n) => [`#${n}`, `${P}/${n}`]));
+  slicesMore.click();
+  assert.deepEqual([links(), wait.querySelector('button.fact-more')], [[9, 7, 63, 21, 76, 77, 99].map((n) => [`#${n}`, `${P}/${n}`]), null],
+    '"3 more" opens the other slices in its place, each a link');
 });
 
 // Bug this guards: the shadow trial had no figures: how many were kept or would split, and how their first reviews went.

@@ -441,6 +441,8 @@ test("a card's steps are bars in order on one time axis, the set-up folded, a re
     assert.equal(items[1].querySelector(':scope > .tl-dur').textContent, '10 min', "a short bar's time is in its column");
     assert.ok(items.every((li) => !li.querySelector('.tl-lane .tl-dur, .tl-bar .tl-dur')), 'no time is drawn on a bar or in its lane');
     assert.equal(items[1].querySelector('.tl-tip').textContent, 'Build: done, 10 min, 11:01 AM to 11:11 AM', 'clock times in local time');
+    // Bug it catches: the tip said the step's state as a plain word; it is a chip in the row's colour (barWords).
+    assert.equal(items[1].querySelector('.tl-tip > .chip-ok').textContent, 'done', 'the state in the tip is an ok chip');
     assert.equal(shown(w, 'belt').querySelector('.tl-total').textContent, '1 h 00 min from 11:00 AM to now · waited 30 min in the queue before',
       'the wait is said apart from the axis');
     // The set-up is one bar that opens to its four steps.
@@ -610,6 +612,8 @@ test('an earlier attempt blocked by a long finding says how it ended in short te
   const det = openEvery(w, shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
   const old = det.querySelector(':scope > details.tl-earlier');
   assert.equal(old.querySelector('summary').textContent, 'Earlier attempt: 11:00 AM to 11:20 AM, 44 min, blocked: the fix did not hold after 1 round');
+  // Bug it catches: "blocked" was a plain word in the line; it is a bad chip (earlierLines).
+  assert.equal(old.querySelector('summary > .chip-bad').textContent, 'blocked', 'the state of the earlier attempt is a bad chip');
   const why = old.querySelector(':scope > .why-block');
   assert.ok(why, 'the finding is under the line');
   assert.equal(why.querySelector('.finding-claim').textContent, claim);

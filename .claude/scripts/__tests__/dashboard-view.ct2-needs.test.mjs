@@ -6,7 +6,7 @@
 // dashboard-view.ct2-helpers.mjs. A page loads only the panels its case reads (boot's `list`): it then evaluates and
 // frames fewer panels than a page of every panel.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, trackOf, counts, act, record, clone, cases, P, LIST, TAB, family } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, trackOf, counts, act, record, clone, cases, P, LIST, TAB, family, countTiles } from './dashboard-view.helpers.mjs';
 import { v2, shown, showAt } from './dashboard-view.ct2-helpers.mjs';
 const test = cases(import.meta.url);
 
@@ -38,7 +38,10 @@ test('v2 Needs you: a blocked card leads with why it failed in one sentence and 
     reason: 'build: `make pay` failed at web/pay.ts:12. Nothing landed.' });
   const w = needsPage(d);
   const t = blockedRow(w);
-  assert.equal(lines(t)[0], '2 tests failed: pays once, refunds', 'the reason first');
+  // The reason first, as parts (parts/app-track.js saidEl): the Tests failed chip, the count and the cases' names.
+  const lead = t.children[1];
+  assert.deepEqual([lead.classList.contains('why-said'), lead.querySelector('.chip').textContent, countTiles(lead), Array.from(lead.querySelectorAll('code'), (c) => c.textContent)],
+    [true, 'Tests failed', ['2 tests'], ['pays once', 'refunds']], 'the reason first');
   assert.equal(t.querySelector('details.why'), null, 'the explanation is not folded');
   // Bug #472: the failing cases and their first failure lines were behind a tap; the first is shown.
   const cases = (el) => Array.from(el.querySelectorAll('.why-block .test-case'), (x) => x.textContent);
