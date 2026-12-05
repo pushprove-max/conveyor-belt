@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// On Control Tower v2's page (v2.html): the status mark says Live only while the feed is open, and the tab title counts
+// On Control Tower v2's page (index.html): the status mark says Live only while the feed is open, and the tab title counts
 // the cards stopped for you (#597). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { clone, deliver, seen, full, cases } from './dashboard-view.helpers.mjs';

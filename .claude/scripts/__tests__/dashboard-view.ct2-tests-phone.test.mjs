@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Tests pages on a phone (issue 556): the figures, the filters and the table ran past the panel to
-// about 1,120 px, and the File column was squeezed to one letter a line. v2.html loads app.css for these rules. jsdom
+// about 1,120 px, and the File column was squeezed to one letter a line. index.html loads app.css for these rules. jsdom
 // lays nothing out and the owner allows no browser test, so these cases read app.css, as the other Board layout tests do.
 import test from 'node:test';
 import assert from 'node:assert/strict';

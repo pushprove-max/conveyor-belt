@@ -2,7 +2,7 @@
 // Control Tower v2's Rules destination on its page in jsdom, with antigravity (agy) installed on the loop's host and
 // its models in the pack's models.allowed: the Builder, Reviewer and Judge model rows and the Pick settings seats at
 // Rules › Rules, and Model prices at Rules › Model Prices. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { dirname } from 'node:path';

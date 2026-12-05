@@ -748,7 +748,7 @@
     // A file selected that the snapshot no longer lists is no longer selected; with none selected, the bar's answers go.
     S.sel.forEach((x) => { if (!files.some((f) => f.file === x)) S.sel.delete(x); });
     if (!S.sel.size) { S.answers = null; if (asking('many')) S.ask = null; }
-    manyModal();  // on v2.html, Optimize's preview: opened, filled or closed (parts/tests-actions.js)
+    manyModal();  // on index.html, Optimize's preview: opened, filled or closed (parts/tests-actions.js)
     const wasRecent = el.querySelector('.tests-results');
     if (wasRecent) S.recentOpen = wasRecent.open;
     // Drawn inside placed() (a function, not the parts): it keeps the handlers the draw adds to a field (heard): the
@@ -759,7 +759,7 @@
       if (has('map')) parts.push(...(obj(S.d.testMap) ? [mapPart(S.d.testMap)] : []), suitePart());
       if (has('patterns')) parts.push(patternsPart());  // Commit patterns: parts/tests-patterns.js
       if (!t) {
-        // v2.html's Commit Patterns view draws its box alone: it reads no test figures.
+        // index.html's Commit Patterns view draws its box alone: it reads no test figures.
         if (has('table') || has('map') || has('history')) parts.push(h('p', 'warn-note', 'Conveyor could not read the test figures of this project. Its pack does not read, or the build machine runs an older Conveyor.'));
         return parts;
       }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Pushing on Control Tower v2's page (v2.html), in jsdom: the Rules view's push rule ("Push when a card lands"); Live
+// Pushing on Control Tower v2's page (index.html), in jsdom: the Rules view's push rule ("Push when a card lands"); Live
 // Floor's Push & Checks (board-push), what landed and is not pushed with Push landed, and the full test suite with Run
 // full test suite and Push anyway; a push that failed its check on Needs you; and Telemetry's Health Status rows that
-// push. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// push. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, later, full, act, rulesP, ruled, panel, pushP, record, $, T0, iso, cases, STORE, OVERVIEW_IDS, OVERVIEW_SIZES, OVERVIEW_CLOSED } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';

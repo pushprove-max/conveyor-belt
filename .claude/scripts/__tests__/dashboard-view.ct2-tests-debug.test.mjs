@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › File Explorer (v2.html): the debug runs (parts/tests-debug.js). Debug on a case of a
+// Control Tower v2's Tests › File Explorer (index.html): the debug runs (parts/tests-debug.js). Debug on a case of a
 // file's Failures or flaky list opens the "Debug a case" box, whose Start sends testaction debug; the Debug run box
 // shows each debugger's report side by side, with its Evidence lines as the server compared them against main, and File
 // this fix, Full report, Stop and Stop all. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS
 // with the Tests model claude · claude-sonnet-5-5 · medium, the CLIs claude and codex, and the flaky case mergeclean
-// kept off; fail(): one failed step) and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// kept off; fail(): one failed step) and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';

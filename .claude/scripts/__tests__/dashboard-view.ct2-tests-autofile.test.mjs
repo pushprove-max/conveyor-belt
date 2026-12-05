@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests destination (v2.html), its actions (#521), the second part: on File Explorer, no Tests model
+// Control Tower v2's Tests destination (index.html), its actions (#521), the second part: on File Explorer, no Tests model
 // and the issue preview; on Test Settings & Auto-file, Auto-file (the switch, the preview, the log, a rule's field). The
 // first part is dashboard-view.ct2-tests-actions.test.mjs. Shared setup: dashboard-view.helpers.mjs (TESTS: three
-// files; TA: the snapshot with the actions) and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// files; TA: the snapshot with the actions) and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, act, cases, iso, TA, T0 } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

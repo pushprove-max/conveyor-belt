@@ -715,7 +715,7 @@ the session runs, the session start tells you to do this.
 ## Settings
 
 `time`, in `/config` under the plugin: `12-hour` (`3:04 PM`, the default) or `24-hour` (`15:04`). When the Board runs on
-this machine and you set its **Time** in Customize, the pane uses the Board's setting in place of `time`, within a
+this machine and you set its **Time** in Preferences, the pane uses the Board's setting in place of `time`, within a
 minute. The pane uses the **Time** that a browser last sent. A browser sends its **Time** each time you set it, and
 on opening the Board only one time: the first time, and only when its **Time** is not the default and the Board has
 no **Time** from a browser yet.

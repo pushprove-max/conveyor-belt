@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Health panel's tabs (panels/health.js, which asks for it by name: DASH_APP.use; on v2.html, Telemetry's Health
+// The Health panel's tabs (panels/health.js, which asks for it by name: DASH_APP.use; on index.html, Telemetry's Health
 // Status, Performance and Machine Tuning views pick the tab, with no tab bar of the panel's own): Status, the panel's checks,
 // Performance (parts/health-perf.js), and Machine tuning, the settings of a machine that slow down tools, hooks and tests (GET tuning[?target=local]:
 // dashboard.sh --tuning, {target, localAvailable, host, os, summary, scannedMs, command, items, fine}, conveyor/lib/tuning.sh
@@ -93,13 +93,13 @@
   // stops its live reads at once, before the panel is drawn again. Performance's machine switcher has the same targets;
   // its local bottleneck callout opens Machine tuning on the machine it read (tune), and the focus goes to the Machine
   // tuning tab of the panel (S.el), as a click on that tab gives it: the redraw removes the callout's button.
-  // On v2.html the view in view picks the tab (window.CT_SHELL.healthTab, of the view parts/ct-shell.js puts on the
-  // page's root), and the view ribbon is the tab bar: null on index.html, which keeps the panel's own tab bar.
+  // On index.html the view in view picks the tab (window.CT_SHELL.healthTab, of the view parts/ct-shell.js puts on the
+  // page's root), and the view ribbon is the tab bar: null on a page with no v2 shell, which keeps the panel's own tab bar.
   const viewTab = () => {
     const r = document.documentElement.dataset;
     return window.CT_SHELL && r.ctDest !== undefined ? window.CT_SHELL.healthTab(r.ctDest, r.ctSub) : null;
   };
-  // On v2.html the callout opens Telemetry's Machine Tuning view in place (the shell reads the address again at
+  // On index.html the callout opens Telemetry's Machine Tuning view in place (the shell reads the address again at
   // popstate), on the machine read, with the focus on that view's button.
   function tuneView(target) {
     S.target = target;
@@ -114,7 +114,7 @@
     focusTab(S.el && S.el.querySelector('.metrics-tabs[aria-label="Health"]'), 'tuning');
   } });
   // Sets the tab (on Machine tuning, of the target given, else of the one picked last); open() then draws the panel
-  // again, and the panel's draw on v2.html (tabbed) sets the tab of the view with no second draw.
+  // again, and the panel's draw on index.html (tabbed) sets the tab of the view with no second draw.
   function show(ctx, id, target = S.target) {
     S.tab = id;
     if (id !== 'perf') perf().leave();

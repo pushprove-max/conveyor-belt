@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's page (v2.html): an old ?tab= address, the page keys app.js keeps (/ and Ctrl), and the KPI
+// Control Tower v2's page (index.html): an old ?tab= address, the page keys app.js keeps (/ and Ctrl), and the KPI
 // ribbon's tiles (head.js, drawn by app.js in #stats). Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Rules part on its page in jsdom: the rules (Rules › Rules) and what they produce (Queue › Queue
-// Forecast). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// Forecast). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import * as H from './dashboard-view.helpers.mjs';
 import { v2, shown, showAt } from './dashboard-view.ct2-helpers.mjs';

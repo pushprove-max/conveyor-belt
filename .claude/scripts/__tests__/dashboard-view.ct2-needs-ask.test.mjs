@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Needs you's cards whose build session asked the owner a decision (panels/needs.js, parts/needs-ask.js), in Control
-// Tower v2's Action Dock (v2.html): the question and one button for each option, each sent as POST /control decide
+// Tower v2's Action Dock (index.html): the question and one button for each option, each sent as POST /control decide
 // <card> <option number> --asked <time>, as `conveyor.sh decide` takes it, and the asking card in the count of the
 // strip's Needs you pill. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Rules destination's Onboarding & Setup view (#2540: parts/rules-setup.js, parts/rules-studio.js) on Control
-// Tower v2's page (v2.html): the setup's checklist rail and Step 0's starter cards, a Review of new rules that waits on
+// Tower v2's page (index.html): the setup's checklist rail and Step 0's starter cards, a Review of new rules that waits on
 // the Rules view, and the Setup complete card. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

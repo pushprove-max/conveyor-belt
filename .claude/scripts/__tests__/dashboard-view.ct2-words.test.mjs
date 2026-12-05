@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2 (v2.html), issue 415 (the Board UX audit's UX5, UX8 and UX37): a message for what cannot be read
+// Control Tower v2 (index.html), issue 415 (the Board UX audit's UX5, UX8 and UX37): a message for what cannot be read
 // says what is not seen and the one thing to try, in the Board's words; a reason an issue is not built leads to where
 // it is changed; an empty queue says what is held; a session's action is said in words, its command on tap. Shared
 // setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.

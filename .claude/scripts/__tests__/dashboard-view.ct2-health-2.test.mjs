@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// More of the Health panel on Control Tower v2's page (v2.html), at Telemetry's Health Status: the Conveyor's version
+// More of the Health panel on Control Tower v2's page (index.html), at Telemetry's Health Status: the Conveyor's version
 // row, no Machine room row, a kept snapshot's age, the cards not pushed, and the Board on one machine (each panel). The
 // rest of Health Status:
 // dashboard-view.ct2-health.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
-// (v2.html's page).
+// (index.html's page).
 import assert from 'node:assert/strict';
 import { T0, iso, panel, deliver, tick, full, cases, OVERVIEW } from './dashboard-view.helpers.mjs';
 import { telemetryPage as page, failingRows, dd, v2, shown } from './dashboard-view.ct2-helpers.mjs';

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The two views of Control Tower v2's Queue (v2.html) that set the pick order, Held & Queued (the Board: Move up,
+// The two views of Control Tower v2's Queue (index.html) that set the pick order, Held & Queued (the Board: Move up,
 // Move down, a drag) and All Open Issues (Order first), each send a whole `control order` built from the pins they
 // show. Bug they catch: each kept only the record its own answer brought, so an order sent from one after the other's
 // change, before the next snapshot, was built from the older pins and dropped the pin the other had just set. Shared

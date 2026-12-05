@@ -3,7 +3,7 @@
 // takes hold (issue 410, the Board UX audit's UX11): a Build choice that would skip queued issues takes a second click
 // with the count in its button, the last change made here is a line of its own with Undo, the current choice is the
 // pressed state alone, and the area labels and finding kinds are offered to pick from. Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page; Scope picks the project shown).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page; Scope picks the project shown).
 import assert from 'node:assert/strict';
 import { clone, deliver, next, settle, later, full, act, record, rulesP, ruled, CONTROL, cases } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';

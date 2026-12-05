@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Declined panel on Control Tower v2's page (v2.html), at Live Floor's Declined Findings: how a reason is drawn;
+// The Declined panel on Control Tower v2's page (index.html), at Live Floor's Declined Findings: how a reason is drawn;
 // what an F<n> of the judge's reason means; when a line leaves the panel; "Dismiss all shown (n)" and "Dismiss all
 // (n)"; the views between the open lines, every line and one card's lines; and the self-heals lists it leaves to the
 // Self-heals page. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.

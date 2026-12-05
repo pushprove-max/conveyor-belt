@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Issues by who opened them, on Control Tower v2's page (v2.html): the submitter chip (`You`, `@login · collaborator`,
+// Issues by who opened them, on Control Tower v2's page (index.html): the submitter chip (`You`, `@login · collaborator`,
 // `@login · outside`), Open Issues' Opened by filter, sort and column, the three start rows of Rules' Picking group,
 // and Needs you's walk-through of the held issues of others, in the Action Dock. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.

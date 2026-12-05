@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's page in jsdom, at Live Floor › On the Belt: a card's review step shows one findings list (#1374),
-// from the record's review text. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's
+// from the record's review text. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's
 // page).
 import assert from 'node:assert/strict';
 import { T0, iso, deliver, next, trackOf, full, cases, openEvery, counts, outText, settle } from './dashboard-view.helpers.mjs';

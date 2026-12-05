@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Rules › Presets on its page (v2.html), in jsdom: the one Presets panel (redesign B, #1885;
+// Control Tower v2's Rules › Presets on its page (index.html), in jsdom: the one Presets panel (redesign B, #1885;
 // parts/rules-presets.js): the line Preset in use, the list (Find, All / Built-in / Saved, Used by) and the preset
 // picked (its diff, Apply, Edit). Each change is one `preset` action of POST control. Overwrite and the line Last
 // change here: dashboard-view.ct2-presets-2.test.mjs. Shared setup: dashboard-view.helpers.mjs and

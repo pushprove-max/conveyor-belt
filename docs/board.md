@@ -28,14 +28,14 @@ conveyor.sh board
 
 It installs the Board from the release of Conveyor that setup installed, with the virtualenv that setup filled. It
 asks for no password, because **No login on this device** (below) lets you in from this machine. To log in from other
-devices, add an admin on the Board's account page. The new user sets their password from a one-time link. The
-account page lists your trusted devices. Each device shows its name and its id, so two devices with
-the same name do not look the same. A device with no name shows only its id. The device you use now has the
-**This device** mark, so you do not revoke it by mistake. Text in backticks in a device name shows as code, as on the
-Board. If another user logs in in a different tab, the account page and Account do not make a change for the user
-they still show. They show "another user is logged in now: open Account again". A change from a page that was open before an update of
-the Board shows "this page is out of date: reload it". The account page has the Board's head. Its tabs open the Board and show the same counts as the Board's tabs,
-and the page uses the density and theme that you set in Customize. The Board
+devices, click **Account** in the top strip and add an admin with **Add user** in **Account & Security**. The new user
+sets their password from a one-time link. **Account & Security** lists your trusted devices. Each device shows its
+name and its id, so two devices with the same name do not look the same. A device with no name shows only its id. The
+device you use now has the **This device** mark, so you do not revoke it by mistake. Text in backticks in a device
+name shows as code, as on the Board. If another user logs in in a different tab, Account does not make a change for
+the user that it still shows. It shows "another user is logged in now: open Account again". A change from a page that
+was open before an update of the Board shows "this page is out of date: reload it". The Board has no separate account
+page: a request for `account.html` gets no page. The Board
 runs as a user service and prints the address to open. `conveyor.sh doctor` also names the address, or says that the
 Board is not running. When the project takes a new release, setup, `conveyor.sh install-service` and the engine's
 own update start a Board on an older release again on the new one. If the Board still runs older code than the
@@ -48,7 +48,7 @@ command line.
 
 When a Claude Code session starts in a project with a Conveyor pack, the Board opens in your browser. It opens once
 for each Claude Code session start. A `/clear`, a resume or a compact in that session opens no new tab. A Foreman
-claim in that session opens no new tab either. To stop this, set **Open at start** to Off in Customize (below), or
+claim in that session opens no new tab either. To stop this, set **Open at start** to Off in Preferences (below), or
 set the plugin option `boardAutoOpen` to false in `/plugin`.
 
 The address that opens in the browser is always `https://localhost:<port>/`. When the host file says
@@ -66,12 +66,13 @@ The login page asks for the user and the password first. For a user with codes o
 as an admin named "this device". This device is a connection from a loopback address (`127.0.0.0/8` or `::1`, as the
 server's socket sees it) to `localhost` or a loopback address on the Board's port. No header, such as
 `X-Forwarded-For`, counts. Every other device logs in. Turn the switch off when a tunnel or a proxy on the same machine
-serves the Board, because its requests come from a loopback address. An admin sets the switch on the account page.
+serves the Board, because its requests come from a loopback address. An admin sets the switch in **Account &
+Security**, on its **No login on this device** tab.
 
 ## Tabs and panels
 
-On a narrow screen, the row of tabs is wider than the screen and shows no scroll bar: swipe it sideways to reach the other
-tabs.
+On a narrow screen, the row of destination tabs in the top strip is wider than the screen and shows no scroll bar:
+swipe it sideways to reach the other tabs.
 
 The page is never wider than the window. On a tablet, the status and the times go to a second line under the head, and
 the buttons go to a third line. On a phone, the panels are in one column, the head's buttons are in **Menu**, and each
@@ -79,10 +80,12 @@ button, tab, field and fold is large enough to tap with a finger. A wide table s
 file path or command breaks onto the next line in its panel, for example in a Self-heals row, a Health row or a cell of
 the Cost panel's **Cost by card group and builder model** table.
 
-**User Guide**, to the right of **Customize** in the head, opens the Conveyor user guide in a new browser tab.
+**User Guide**, in the top strip, opens the Conveyor user guide in a new browser tab. On a phone, it is in **Menu**.
 
-The tabs are Overview, 3D View, Rules, Tests, Self-heals and Benchmarks, in this order. Overview is the live page: you
-see a thing and act on it there. Rules holds each thing that you set once.
+The Board's address opens Control Tower v2 ([Control Tower v2](#control-tower-v2)). Its destinations are Live Floor,
+Queue, 3D View, Tests, Self-heals, Benchmarks, Telemetry and Rules. On this page, a tab is the destination of the same
+name, and the Overview tab's panels are on Live Floor, Queue and Telemetry. Live Floor is the live page: you see a
+thing and act on it there. Rules holds each thing that you set once.
 
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
 to build**, **Landed today** and **Needs you**. When the head line is too narrow for all of them, tiles drop from the
@@ -98,7 +101,7 @@ give its count. The card that split an issue into slices landed nothing, so no l
 tile show the same count. The panel shows the count of the day before its older cards show. Until then, its sum says
 "cost not read for every card yet". When **Show** names one project, the panel count is the count of that project.
 Under the sum, each project has a line with its landed cards, their cost, the findings that the judge accepted
-and declined, and the fix rounds. In the Control Tower (`v2.html`), each row has **Inspect**, which opens the Card
+and declined, and the fix rounds. In the Control Tower, each row has **Inspect**, which opens the Card
 Inspector of that card with no buttons. With every project shown, a row still shows its Done-when check and seats.
 
 When the Board opens, it gets the data of the project that it shows (with every project shown, the project that it
@@ -202,6 +205,13 @@ the note under **Pause all projects** say what the button does, at each width.
     cards), `childUsd` (the spend of the slice cards), `usd` (both) and `leftOut`.
     `conveyor.sh snapshot` gives `blockedSpend` and `splitOutcome` under `metrics`, and `conveyor.sh history` gives
     them as `metrics.blockedSpend` and `metrics.splitOutcome`.
+  - **Metrics** data also gives `resume` and `warm` for the cards that ended in the 7 days. `resume` counts the fix
+    sessions: `fixes`, `resumedFix` (the fixes that continued the review's session), `cold` (the fixes that started a
+    new session), `resumeLost` (the fixes whose continued session was lost), `resumedFixRate`, `warmUsd` and `coldUsd`
+    (the spend of each kind) and `leftOut` (the fixes with no price). `warm` counts the keep-warm pings that the model
+    charged for: `pings`, `used` (the next fix of the card continued the session), `unused` (the next fix started a new
+    session, or no fix came because the review said GO), `usedUsd`, `unusedUsd` and `leftOut`.
+    `conveyor.sh snapshot` gives them under `metrics`.
   - **Metrics** has a **Reviewers (30 days)** table above **Recent cards**. It has one row for each reviewer model and effort
     of the last 30 days. Each row shows the reviews, the findings, and how many findings the judge accepted, declined
     and found outside the card's change. A finding that the judge sends to the self-heals list or the docs list
@@ -228,7 +238,7 @@ the note under **Pause all projects** say what the button does, at each width.
     columns, each open parent issue is one row: its title, its parts done of all with a bar, and each part being built
     with its step. Open the row to see each part as landed, building, waiting or blocked. A part in Held or Queue has
     **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)). In the Control Tower
-    (`v2.html`), a part that is building, blocked or landed has **Show its card** too. It opens the card in a drawer
+    v2, a part that is building, blocked or landed has **Show its card** too. It opens the card in a drawer
     at the right: **Card #N** with its step, start time, cost and seats and **Open on Live Floor**; **Blocked #N**
     with the step that failed, its failure, the command output, **Open Needs you** and **Retry #N** (click it two
     times; it retries the card in the project that the drawer names); or **Landed #N** with its start time, landing
@@ -333,8 +343,8 @@ foot has **Show fewer**, which shows the first rows again. A batch of cards is o
 you and Declined, **Show 5 more** adds the new rows under the rows that you see, and those rows do not change: an
 F-number explanation that you opened in Declined stays open.
 
-A panel's head moves and collapses it, and its width menu sets it to Small, Wide or Full. Customize shows or hides
-each panel. It never hides Needs you. A collapsed panel still keeps its count in its head and in its tab up to date.
+Every panel shows, in a fixed order and width. A panel's head collapses it. A collapsed panel still keeps its count in
+its head and in its destination up to date.
 When you open it, it shows its latest data. After the next update of the Board, a collapsed panel shows no buttons in
 its head, for example **Dismiss all** in Declined. Until that update, the buttons stay. They come back when you open
 it, with the latest count.
@@ -371,15 +381,15 @@ lines**.
 click it again. If you do not click it again in 5 s, it shows **Build this finding (costs a build)** again and the next click only asks
 again.
 
-Customize also sets how the Board writes times and dates, in this browser:
+Preferences, in the top strip, sets how the Board writes times and dates, in this browser:
 
 - **Time**: 12-hour ("3:04 PM", the default) or 24-hour ("15:04").
 - **Date**: mm/dd/yyyy (the default) or dd/mm/yyyy.
 
-All the Board's times and dates use these settings, the Account page and the Belt 3D clock too. A change shows at once.
-The `/units` pane on the Board's machine also uses the last **Time** you set.
+All the Board's times and dates use these settings, **Account & Security** and the Belt 3D clock too. A change shows at
+once. The `/units` pane on the Board's machine also uses the last **Time** you set.
 
-Customize also has **Open at start**: On (the default) or Off. With Off, a Claude Code session start does not open
+Preferences also has **Open at start**: On (the default) or Off. With Off, a Claude Code session start does not open
 the Board in the browser, in any project on this machine. The Board keeps this choice for all browsers, so each one shows the same value.
 
 The status mark in the head tells you how new the data is:
@@ -484,12 +494,12 @@ sets **Show** to that project, the
 same as picking it in the machine bar. **Projects and Foremen** on Rules lists every project's rows, so it stays as it
 is.
 
-## Control Tower v2 preview
+## Control Tower v2
 
-The Control Tower v2 page is a preview of the new Board. To open it, add `?ui=v2` to the Board's address, or open
-`v2.html`. The Board you know stays on its own address until the new page takes its place.
+The Board's address opens Control Tower v2. The old Board, with its panel grid, its head, its tab bar and
+**Customize**, does not open.
 
-The top left shows the Conveyor logo and the name **Conveyor** on its moving belt, as on the Board you know. Click it
+The top left shows the Conveyor logo and the name **Conveyor** on its moving belt. Click it
 to open **Live Floor**. On a phone, only the name and its belt show. When your system asks for less motion, the belt
 stands still.
 
@@ -541,7 +551,7 @@ On the right of the strip:
   member** and no **Remove**. The first click that turns **No login on this device** off puts the switch back on and
   shows a warning: click it again to turn it off.
 - **Preferences** holds the theme, the density, the time, the date and **Open at start**. The panels have a fixed
-  order and width on this page. A change here does not change the layout that you keep on the Board you know.
+  order and width.
 - **Keys** lists the keys of the page: `1` to `8`, `n` (show or hide the Needs you dock), `/` (the Queue filter), `⌘K`, `t` (Dark or Light
   theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note at the bottom right says what `t` or
   `d` changed.
@@ -725,12 +735,11 @@ When the data does not come, they say why.
   and After pairs: name the files `<name>.before.<ext>` and `<name>.after.<ext>`, or put them in the folders
   `before/` and `after/` with the same name. The Board shows each pair as one item with its name, Before first.
   When the two images are the same, the item shows "No visible change". On the
-  [Control Tower v2 page](#control-tower-v2-preview), click **Compare** or one of the two images to open the pair in
+  [Control Tower v2 page](#control-tower-v2), click **Compare** or one of the two images to open the pair in
   a large view. In it, click **Curtain slider** to show the After image over the Before image, and move the slider to
   change how much of each shows. Click **Side by side** to go back, and **Done** to close the view. The view closes
   when the Board no longer shows the pair. A file that has no pair shows alone. On the Control Tower v2 page, click
-  it to open it in a large view, with the issue, the project and the file name. Click **Done** to close the view. On
-  the other Board, each image opens alone in a new tab. The images stay on the machines of the Board and Conveyor. Conveyor does not take
+  it to open it in a large view, with the issue, the project and the file name. Click **Done** to close the view. The images stay on the machines of the Board and Conveyor. Conveyor does not take
   screenshots of the change, so a project without them shows none.
 - **Queue and Close.** Each entry under "Pipeline changes held for you" has a **Queue** button, which releases
   the issue (`conveyor.sh control release`), and a **Close** button.
@@ -1049,8 +1058,7 @@ projects, the bar is not shown, and the tab shows all its panels with the projec
 Under the view buttons, a summary strip shows five tiles: **Active preset**, **Belt & lanes**, **Models & AI**,
 **Landing & push** and **Spend & limits**. Each tile shows a value in force: the preset and how many rules differ from
 it, the cards at once, the Builder model, where landed cards go, and the weekly limit pause. Click **Active preset** to
-show the Presets view. Click another tile to show the Rules view at that group. When the panel of a view is hidden in
-**Customize**, a line under the bar says so and tells you to use **Customize** to show it again.
+show the Presets view. Click another tile to show the Rules view at that group.
 
 ### All projects
 
@@ -1613,7 +1621,7 @@ your yes: read it again to build it** ([Held again after an edit](configuration.
 A card that Conveyor held again after an edit shows the warning chip **Changed by @login after your yes: read it again
 to build it** in the Held column and a **Show the change** button. The button shows the text at your release (**At
 your yes**) beside the text now (**Now**), each one row for each line, with **Copy the text**. On a phone, **At your
-yes** is above **Now**. In the Control Tower (`v2.html`), the two texts show side by side as a diff: each line is
+yes** is above **Now**. In the Control Tower, the two texts show side by side as a diff: each line is
 beside its line, a changed line is marked, and the right side is **Now (edited by @login)**. Click it again (**Hide
 the change**) to close them. Read the new text, then
 use **Queue** to release the issue again.
@@ -2392,7 +2400,7 @@ files. The commit of the card of the first slower run comes first. The other com
 commit was made in the window, the facts say so. The model must weigh every commit in the window. It must not blame
 a card only because that card's run was the first slower one. The model cannot run git. When the diffs are too long,
 the model gets their start and a note that says which lines and files are left out. All times are in the time zone
-of your browser, on the clock that is set in **Time** in Customize when you click Explain the slowdown.
+of your browser, on the clock that is set in **Time** in Preferences when you click Explain the slowdown.
 
 Mutation check puts the file at the front of the idle queue (`conveyor.sh mutate ask`). It does not start a check.
 `conveyor.sh serve` runs the checks of the queue one at a time, and only while no card needs a test slot. When a card
@@ -2535,7 +2543,7 @@ panel's **Diff scan warnings** box opens this panel.
 
 The Benchmarks tab shows the [SWE-bench Verified](benchmarks.md) runs of the project and their arms. A row of buttons
 at its top opens its seven pages (the left and right arrow keys, Home and End also move between them): **Scoreboard**, **Versions & Drift**, **Compare**, **Live Run**, **Task**, **Task Map** and
-**Plan a Run**. On the Control Tower page (`v2.html`), the view ribbon under the destinations opens these pages, in
+**Plan a Run**. On the Control Tower page, the view ribbon under the destinations opens these pages, in
 place of that row. Each page starts with the question that it answers, then a verdict: one sentence that answers the
 question from the figures, and the reason. The tab reads the runs from the build machine when you open it, and again
 when a run moves on. The Board keeps the runs that it read for some minutes: until a run moves on, a run is archived, restored or

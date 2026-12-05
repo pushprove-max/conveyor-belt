@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { VIEW, T0, STORE, iso, clone, css, BELT3D_IDS, OVERVIEW, OVERVIEW_IDS, boot, panel, state, expand, order, settle, deliver, next, tick, full, tabBtn, trackOf, fig, cases } from './dashboard-view.helpers.mjs';
+import { VIEW, T0, STORE, iso, clone, css, BELT3D_IDS, OVERVIEW, boot, panel, state, expand, order, settle, deliver, next, tick, full, navBtn, trackOf, fig, cases } from './dashboard-view.helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
@@ -485,7 +485,7 @@ test('belt3d: with no WebGL the panel says so in one line, keeps its counts, and
   assert.equal(note.hidden, false);
   assert.match(note.textContent, /^This browser gives no WebGL, so the Board cannot draw the floor\. Every other panel works as before\.$/);
   assert.equal(count(w, 'run'), 3, 'the header strip still counts');
-  tabBtn(w, 'overview').click();
+  navBtn(w, 'live').click();
   // A panel that starts collapsed is drawn only when it opens (#1973), so each is opened before it is read.
   for (const id of OVERVIEW) { expand(w, id); assert.equal(state(w, id), 'ready', `${id} draws`); }
 });
@@ -635,11 +635,11 @@ test('belt3d: with no Fullscreen API, or one that refuses, the button makes the 
   tp.querySelector('.tool.full').click();
   await settle();
   assert.ok(troot.classList.contains('b3-filling'), 'filling the window');
-  tabBtn(t, 'overview').click();
+  navBtn(t, 'live').click();
   await settle();
   assert.ok(!tp.isConnected, 'the Belt 3D panel is out of the page');
   assert.ok(!troot.classList.contains('b3-filling'), 'another tab: the page scrolls again');
-  tabBtn(t, 'belt3d').click();
+  navBtn(t, 'belt3d').click();
   await settle();
   assert.ok(tp.isConnected && !tp.classList.contains('b3-fill'), 'back on its tab, the panel is in its place');
   assert.equal(tp.querySelector('.tool.full').getAttribute('aria-label'), 'Show Belt 3D full screen');
@@ -727,8 +727,8 @@ const setVisibility = (w, v) => Object.defineProperty(w.document, 'visibilitySta
 for (const [name, first, hide, show, hidden, one] of [
   ['the page is out of view, and goes on when it is back', 0, (w) => setVisibility(w, 'hidden'),
     (w) => { setVisibility(w, 'visible'); w.document.dispatchEvent(new w.Event('visibilitychange')); }, 'the page is hidden', true],
-  ['another tab is shown, and goes on when its tab is back', 1, (w) => tabBtn(w, 'overview').click(),
-    (w) => { tabBtn(w, 'belt3d').click(); tick(w, 1000); }, 'Overview is shown', false],
+  ['another tab is shown, and goes on when its tab is back', 1, (w) => navBtn(w, 'live').click(),
+    (w) => { navBtn(w, 'belt3d').click(); tick(w, 1000); }, 'Overview is shown', false],
 ]) {
   test(`belt3d: the frame loop stops while ${name}`, async () => {
     const w = await open3d(full());
@@ -763,7 +763,7 @@ test('belt3d: a settled scene asks for no frame in 2 s; an update, a camera move
     ['the pointer on a card', (x) => x.scene3d.o.hover('sample:c3-63', 200, 120)],
     ['a resize of the window', (x) => x.dispatchEvent(new x.Event('resize'))],
     ['a new size of the stage', (x) => x.scene3d.o.wake()],
-    ['the panel back in sight', (x) => { tabBtn(x, 'overview').click(); tick(x, 1000); tabBtn(x, 'belt3d').click(); tick(x, 1000); }],
+    ['the panel back in sight', (x) => { navBtn(x, 'live').click(); tick(x, 1000); navBtn(x, 'belt3d').click(); tick(x, 1000); }],
   ]) {
     w.scene3d.still = false;
     act(w);
@@ -808,9 +808,12 @@ test('belt3d: a kept layout from when Belt 3D was on Overview loads Overview wit
   const w = boot({ store });
   deliver(w, full());
   assert.equal(panel(w, 'belt3d'), null, 'Overview does not draw Belt 3D');
-  assert.deepEqual(order(w), ['needs', 'belt', ...OVERVIEW_IDS.filter((id) => id !== 'needs' && id !== 'belt')], 'the kept order without it, then the panels it does not name');
+  // v2's Live Floor keeps its own order: the old Board's kept order is not followed.
+  const fresh = boot();
+  deliver(fresh, full());
+  assert.deepEqual(order(w), order(fresh), 'the order of a page with no kept layout');
   for (const id of OVERVIEW) assert.equal(state(w, id), 'ready', `${id} draws`);
-  tabBtn(w, 'belt3d').click();
+  navBtn(w, 'belt3d').click();
   assert.deepEqual(order(w), BELT3D_IDS);
   assert.equal(panel(w, 'belt3d').querySelector('.panel-body').hidden, false, 'its tab starts at its default');
 });

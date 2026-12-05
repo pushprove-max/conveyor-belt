@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Needs you Action Dock (parts/ct-shell.js, ct-shell.css) on v2.html's page, in jsdom: the panel in
+// Control Tower v2's Needs you Action Dock (parts/ct-shell.js, ct-shell.css) on index.html's page, in jsdom: the panel in
 // the dock on every view, its head (count, Expand, Close), its filters and their counts, and n, the pill, the tile
 // and a jump that show and hide it. The filters' rules are checked with no page in dashboard-logic.ct2-shell.test.mjs;
 // the panel's own rows and answers in the Needs you files (dashboard-view.needs*.test.mjs), but for the Foreman's
 // note on a blocked card, which is checked here at the end. Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';

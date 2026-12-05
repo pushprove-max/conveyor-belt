@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Metrics panel on Control Tower v2's page (v2.html), at Telemetry › Metrics & Projections.
+// The Metrics panel on Control Tower v2's page (index.html), at Telemetry › Metrics & Projections.
 // By running hour, against the owner's approved mockup (#1774, slice 3 of 4): given a record with metrics.rates,
 // metrics.projection and toReset and the machine's limit projection, the panel draws the mockup's sections in its
 // order, with its headings and the fixture's figures, for 24 hours and for 7 days (7 days open at first), with All

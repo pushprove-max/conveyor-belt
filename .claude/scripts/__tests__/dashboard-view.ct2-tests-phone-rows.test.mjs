@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › File Explorer (v2.html), its table on a phone (issue 2679): app.css hides its head row
+// Control Tower v2's Tests › File Explorer (index.html), its table on a phone (issue 2679): app.css hides its head row
 // and shows each file as a block, so each figure shows under its heading (data-label), each long Status note is cut at
 // 2 lines with the whole text in its title, and a Sort select over the table sorts in place of the hidden headings.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part's three timed files) and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, act, cases, cssAt, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

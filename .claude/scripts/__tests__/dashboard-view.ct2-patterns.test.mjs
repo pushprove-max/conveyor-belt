@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests views Commit Patterns and Diff Scan (v2.html): Commit Patterns shows the Tests panel's
+// Control Tower v2's Tests views Commit Patterns and Diff Scan (index.html): Commit Patterns shows the Tests panel's
 // Commit patterns box alone (parts/tests-patterns.js, window.CT_SHELL.testsParts) and the other Tests views leave it
 // out; Diff Scan shows the release-diffscan panel (parts/release-scan.js), a row for each project that releases with
 // Conveyor. The box's controls are dashboard-view.ct2-patterns-2.test.mjs's and its self-heal triage
 // dashboard-view.ct2-patterns-3.test.mjs's; the Diff Scan's states are dashboard-view.ct2-release-scan.test.mjs's. Shared
-// setup: dashboard-view.helpers.mjs (TA.snap()) and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// setup: dashboard-view.helpers.mjs (TA.snap()) and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, settle, act, cases, panel, TA } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';

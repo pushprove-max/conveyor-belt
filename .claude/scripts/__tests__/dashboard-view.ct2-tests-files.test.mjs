@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › File Explorer (v2.html) (#520): the figures and the table of test files, its filters, a
+// Control Tower v2's Tests › File Explorer (index.html) (#520): the figures and the table of test files, its filters, a
 // row opened, and a file's "slow on purpose" mark saved from its row. No test file has a CPU budget (#349). Shared
 // setup: dashboard-view.helpers.mjs (TESTS: three files, merge.test.sh slower than usual) and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { P, TESTS, clone, deliver, next, settle, full, act, panel, cases } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';

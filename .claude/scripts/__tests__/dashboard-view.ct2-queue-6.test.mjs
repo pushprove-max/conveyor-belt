@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Queue's tag on a queued row whose kind waits because every lane that takes it holds a card (the snapshot's
-// queue.laneBusy, laneWait() in parts/board-cards.js), on Control Tower v2's page (v2.html) at Queue's view Held &
+// queue.laneBusy, laneWait() in parts/board-cards.js), on Control Tower v2's page (index.html) at Queue's view Held &
 // Queued. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { T0, deliver, next, full, column, cases } from './dashboard-view.helpers.mjs';

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Board speed 6b on Control Tower v2's page (v2.html): the live feed's snapshot holds only the shown project's parts (no
+// Board speed 6b on Control Tower v2's page (index.html): the live feed's snapshot holds only the shown project's parts (no
 // others in the Board's, Rules', Tests' and Benchmarks' parts, no Self-heals list). The page asks GET part for what a
 // project or destination it shows lacks, keeps the answer, and shows the panels' loading state until it comes. A
 // project is shown with Show (the strip's Scope: showAt()); a destination's count is its badge on the top bar.
-// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { clone, full, iso, T0, P, panel, tile, cases, settle, state, later, heading } from './dashboard-view.helpers.mjs';
 import { v2, $, showAt } from './dashboard-view.ct2-helpers.mjs';

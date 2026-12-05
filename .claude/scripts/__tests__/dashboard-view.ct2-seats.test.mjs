@@ -2,7 +2,7 @@
 // Control Tower v2's per-card settings (#387) on its page in jsdom, at Queue › Held & Queued: each card and queued
 // issue shows its builder, reviewer and judge, marks those of its own, changes them (POST control card), and Pick for
 // me asks the project's judge and changes nothing until Apply. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { css, deliver, settle, full, bcard as onBoard, act, cases, clone } from './dashboard-view.helpers.mjs';
 import { v2, shown, showAt } from './dashboard-view.ct2-helpers.mjs';

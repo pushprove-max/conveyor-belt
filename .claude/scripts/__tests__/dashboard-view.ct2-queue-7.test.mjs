@@ -2,7 +2,7 @@
 // Issue 409, the pause controls made clear: the pause controls named by scope and cost, and a paused loop saying who
 // paused it and how to resume (UX10); a dependency's title beside its number and a cycle refused in plain words
 // (UX19); one filter row, and a column the filter empties saying so with Clear (UX20). On Control Tower v2's page
-// (v2.html), at Queue's view Held & Queued. Then dependencies: the waiting list in Queue Forecast, the dependency
+// (index.html), at Queue's view Held & Queued. Then dependencies: the waiting list in Queue Forecast, the dependency
 // guard and Queue anyway, and Depends on… in Held & Queued. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { T0, clone, deliver, next, settle, later, P, CONTROL, full, bcard, column, inCol, act, note, cases, record, ruled, rulesP, produced, figure, nextUp } from './dashboard-view.helpers.mjs';

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Rules › Rules view (v2.html): the rule "Visible changes need your yes" (the control record's
+// Control Tower v2's Rules › Rules view (index.html): the rule "Visible changes need your yes" (the control record's
 // rules.visible): on, off and unset. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

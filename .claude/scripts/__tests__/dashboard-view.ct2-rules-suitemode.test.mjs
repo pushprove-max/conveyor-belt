@@ -2,7 +2,7 @@
 // Control Tower v2's Rules destination on its page in jsdom, at Rules › Rules: the rule "Release suite mode", the
 // control record's suiteMode, how a release's suite runs its test files when the press names no mode, sent as
 // `control suite-mode <serial | parallel>`. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
-// (v2.html's page).
+// (index.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

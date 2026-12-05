@@ -614,7 +614,8 @@ After the lint commands, the landing gate runs the persisted-contract check when
 (the hook names `--contract-range`). The check is the copy in the Conveyor install that the project uses: the
 commit the pack pins, or the newest commit taken on this machine. So a change that the pre-push hook would refuse does
 not land. A refusal goes to a fix session with the check's message. Then the card goes to a review again. The check
-names one writer at a time, so a refusal that names a different writer gets its own fix session. A refusal that a fix
+also runs before each review session, so the fix of a refusal comes before a review reads the change. The
+check names one writer at a time, so a refusal that names a different writer gets its own fix session. A refusal that a fix
 session already had blocks the card with the reason `contract: the persisted-contract check still refuses the change
 after its fix session; nothing landed: <the check's BLOCKED line>`. With batches on, a card that waits to land runs the same
 check after its lint. A refusal stops its checks and tests, no batch takes it, and its landing gate deals with it.
@@ -782,7 +783,15 @@ A continued fix for review findings gets only its own part of the prompt: the se
 earlier attempts at the issue, the fix instructions and the findings, not the card's brief again. It gets the whole brief, as a new session does, when the last
 session compacted its context at any time, when the card's brief changed since that session got it (new rules, or a new
 issue text for a main-red card), or when Conveyor cannot tell (OpenCode and `agy`). A continued fix for failed tests gets the same
-brief as a new session. Its line in the card's steps shows `resumedFix: true`. In all other
+brief as a new session. Its line in the card's steps shows `resumedFix: true`.
+A fix session for a mechanical check continues the card's last session in the same way, on the builder's seat. These
+are the fixes for docs lines, the project's checks, lint, the persisted-contract check, a change with no linked test,
+a change split for its size, and missing commit trailers. Some of these checks run before the review, some in the
+Test step, and the trailer check runs before the card lands. When the card's brief is still in that session, the fix
+gets only its own part of the prompt. A session that the mutation check continues also gets only the mutants and its
+fix instructions. A Claude fix continues the last session only when the fix has the same
+tools, Serena and route as that session had. A continued Claude fix that gets only its own part of the prompt does
+not get the Serena line again. In all other
 cases, the fix starts a new session. When the CLI cannot find the last session, the fix runs one more time as a new
 session, with the whole brief, and its line shows `resumeLost: true`. A continued fix that stops making progress runs again as a new
 session, and its line still shows `resumedFix: true`. When the model API refuses a later try of the fix, the line
@@ -1108,7 +1117,10 @@ reviewer writes this step as a `ROLLOUT:` line: the action, what fails without i
 writes one as a `Rollout:` line of the card's commit trailers. Conveyor does not keep a trailer line that is too long,
 that comes after the tenth line, or that does not have the form `<Token>: <text>`. When the card has such a line, it gets
 one fix session that must write the line again. If the line is still there after that session, the card stops before it
-lands, and the reason shows the first 80 characters of each such line. A rollout action is not a finding. It does not stop the
+lands, and the reason shows the first 80 characters of each such line. Conveyor checks the trailers before each review
+session too, so that fix comes before a review reads the change. If a later fix makes a new trailer line necessary,
+the card gets one more session, before its next review or before it lands. A trailer line that is missing after that
+session stops the card before a review reads the change. A rollout action is not a finding. It does not stop the
 card, and the judge does not read it. A later review that gives GO decides the reviewer's actions: it gets the actions
 in force, and drops each one that it does not write again, for example one that a fix made obsolete. The card's commit
 message has each action in force as a `Rollout:` line, so the push carries it, and the Landed today panel shows it

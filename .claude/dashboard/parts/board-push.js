@@ -311,7 +311,7 @@
   }
   // Push & Checks' controls (pushTest), one section a project of pushScope, each named by its project's tag when there
   // are more than one. whole: the Board's part as the page holds it (board.js's S.raw). ask: the panel's ctx while it
-  // is in view (on its tab, and not marked data-ct-off, as v2.html marks a panel of another view), else null. In view,
+  // is in view (on its tab, and not marked data-ct-off, as index.html marks a panel of another view), else null. In view,
   // the page asks for each project's record it lacks (ctx.askProject), and a line under the controls says which are
   // asked for, or why one did not come. The answer draws the panel again through the page's own draw of it
   // (ask.redraw), which keeps the state it is in: a load error of a project steered while the ask was out stays, where
@@ -338,7 +338,7 @@
     });
     return out;
   }
-  // Push & Checks asks for the projects it lacks only while it is in view (pushTests). v2.html shows a panel of the tab
+  // Push & Checks asks for the projects it lacks only while it is in view (pushTests). index.html shows a panel of the tab
   // by taking data-ct-off off it, with no new draw: the panel of el (its body, board.js's render) is drawn again then,
   // so it asks at once. Through the page's own draw of it (ctx.redraw), whole, from the part it has: that draw keeps the
   // state it is in (a load error, the project choice), where the Board's last record is another project's.
@@ -478,7 +478,7 @@
   // state (landed: closed, landed today, or landed and not pushed; building, with its step; blocked; waiting: any other) and, for
   // a part whose card is in Held or Queue (a blocked part too, when Held lists it), a link to that card. A part whose
   // card is only in On the belt, Needs you or Landed today, which this panel does not draw, has Show its card on a page
-  // with drawers (v2.html: parts/board-drawers.js); else no link.
+  // with drawers (index.html: parts/board-drawers.js); else no link.
   // raw: every column's cards (unshaped); a part's card is looked up there, in the column it is in, closed or not.
   // A part's card on the belt (Building or Review), with the step it is at; null when neither column lists it.
   function beltState(of) {

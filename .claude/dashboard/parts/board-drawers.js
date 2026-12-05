@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The drawers of an umbrella's parts on v2.html (the Queue's Umbrellas view): a part being built, a blocked part and a
+// The drawers of an umbrella's parts on index.html (the Queue's Umbrellas view): a part being built, a blocked part and a
 // landed part each have Show its card, which opens its card in a drawer at the right (CT_OVERLAYS.dialog,
 // parts/ct-overlays.js) from the Board's own columns: the snapshot's building, review, blocked and landed cards. Esc
 // or Close shuts it and gives the focus back to Show its card. A page with no drawers (index.html) has no such button.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Health's lists, Health's one-line errors and a blocked Fast lane landing read as plain rows and lines, not one block
-// of text, on Control Tower v2's page (v2.html): Health at Telemetry's Health Status, Lanes at Live Floor's Lanes. Bug
+// of text, on Control Tower v2's page (index.html): Health at Telemetry's Health Status, Lanes at Live Floor's Lanes. Bug
 // it catches: the Flaky tests list ran its cases together in one paragraph, a git error showed as git printed it, and a
 // blocked landing's reason ran on beside its chip, so the owner had to read raw text to find what failed. A test
 // step's log keeping its mono block is in dashboard-view.ct2-dock-2. Shared setup: dashboard-view.helpers.mjs and

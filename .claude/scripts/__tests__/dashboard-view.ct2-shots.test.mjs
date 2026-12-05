@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Needs you on Control Tower v2's page (v2.html): the project's own screenshots of a visible change, beside its
+// Needs you on Control Tower v2's page (index.html): the project's own screenshots of a visible change, beside its
 // Approve (#308), where Compare opens a modal. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { panel, deliver, next, full, cases, read, cssAt } from './dashboard-view.helpers.mjs';
@@ -109,7 +109,7 @@ test('Needs you v2: a pair image opens Compare, and a refresh that drops the scr
   assert.equal($(w, '#shot-compare'), null, 'the dialog of stale screenshots is gone');
   assert.ok($(w, '#overlay-bg').hidden, 'and the overlay slot is free');
 });
-// Bug (review F2): on v2.html a click on a single screenshot (one with no pair) opened the raw image in a new tab, not
+// Bug (review F2): on index.html a click on a single screenshot (one with no pair) opened the raw image in a new tab, not
 // the mockup's in-page dialog (M6652-6666) with the card's issue and project, the caption and Done.
 test('Needs you v2: a single screenshot opens its dialog with the issue, project and caption; Done closes it', () => {
   const w = v2({ tab: 'overview' });

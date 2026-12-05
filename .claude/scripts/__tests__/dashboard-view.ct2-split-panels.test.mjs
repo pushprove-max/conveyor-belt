@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's page (v2.html): the Board part and the Rules part are each drawn as more than one panel (issue 9),
+// Control Tower v2's page (index.html): the Board part and the Rules part are each drawn as more than one panel (issue 9),
 // each panel with its own section, its own line for what an action in it did, and a redraw from the live feed. Each
 // panel is read as a user sees it, in its view (shown()). Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { clone, iso, T0, deliver, full, act, cases, settle, panel, order, CONTROL } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Self-heals page (v2.html) in jsdom, its tiles as filters (issue 1691): a click on Seen again or
+// Control Tower v2's Self-heals page (index.html) in jsdom, its tiles as filters (issue 1691): a click on Seen again or
 // Leave in 7 days shows the entries the tile counts, pressed and named above the rows, with a clear control; a click on
 // Moved up to harm shows its entries in the rows the same way (issue 2616). The page's other parts are
 // dashboard-view.ct2-heals.test.mjs's, its Batch Composer dashboard-view.ct2-heals-2.test.mjs's. Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { T0, iso, panel, deliver, next, full, P, cases } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

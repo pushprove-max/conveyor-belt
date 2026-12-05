@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// The history (#524) on Control Tower v2's page (v2.html): the Landed, Metrics, Cost and Declined panels read the
+// The history (#524) on Control Tower v2's page (index.html): the Landed, Metrics, Cost and Declined panels read the
 // older entries the live snapshot no longer carries from GET history. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { T0, iso, panel, expand, deliver, next, later, settle, full, clone, hidePanel, P, CARD_METRICS, cases } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › File Explorer (v2.html): the layout and the selection (issue 73): the checkboxes, the bar
+// Control Tower v2's Tests › File Explorer (index.html): the layout and the selection (issue 73): the checkboxes, the bar
 // of the files selected with Judge, Optimize and Run on all of them in one POST, the answer for each file and the files
 // left out with why; the figures that filter; and the column hints. Optimize's preview is the modal in the overlay slot
 // (its own behaviour is in dashboard-view.ct2-tests.test.mjs). The Test settings panel is in
 // dashboard-view.ct2-tests-limits.test.mjs. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three files of
-// TESTS, with the Tests model and the actions) and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// TESTS, with the Tests model and the actions) and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, act, cases, clone, css, iso, T0, TA } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';

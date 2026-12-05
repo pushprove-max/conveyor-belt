@@ -2,7 +2,7 @@
 // Control Tower v2's Rules destination on its page in jsdom: the row "Auto-file harm batches" at Rules › Rules, in the
 // group Automation & Foreman: the control record's rules.harmbatch (whether the loop files harm batch cards,
 // healsharmbatch() in lib/healsharmbatch.sh), sent as `control rules harmbatch=on|off`. Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, act, rulesP, cases } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

@@ -2,7 +2,7 @@
 // The hold while the owner scrolls (issue 1976, parts/app-hold.js) on Control Tower v2's page in jsdom: a live panel
 // event, a feed snapshot and arrangeSoon() wait until 200 ms go by with no scroll, then the newest of each is drawn and
 // arrange() runs once; a click draws at once; each panel and row is contained for layout. Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { T0, iso, clone, panel, expand, deliver, settle, full, css, cssRule, cases, advance } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
@@ -196,7 +196,7 @@ test('a /history reply during a scroll lays the older entries in only when the s
   assert.ok(titles().includes('Older card'), `drawn when the scroll ends: ${titles()}`);
 });
 
-// A stylesheet test: jsdom lays nothing out, so the rule values are what can be checked. v2.html loads app.css too.
+// A stylesheet test: jsdom lays nothing out, so the rule values are what can be checked. index.html loads app.css too.
 // Bug it catches: with no containment, a change inside one panel laid out and painted the whole page again; and a
 // contained Tests panel held its fixed selection bar in place of the screen, so the bar scrolled away with the panel.
 test('app.css contains each panel for layout and paint, and each row for layout, but not the panel with the fixed bar', () => {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// A page in a background tab (#567), on Control Tower v2's page (v2.html): it keeps what comes and draws nothing until
+// A page in a background tab (#567), on Control Tower v2's page (index.html): it keeps what comes and draws nothing until
 // it is shown again. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { T0, iso, clone, OVERVIEW, panel, pending, deliver, refresh, tick, seen, full, cases } from './dashboard-view.helpers.mjs';

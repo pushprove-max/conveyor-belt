@@ -77,6 +77,23 @@
           | {key: $v, value: {cards: $pp.cards, children: $ks.cards, parentUsd: $pp.usd, childUsd: $ks.usd,
               usd: ($pp.usd + $ks.usd | . * 10000 | round / 10000), leftOut: ($pp.leftOut + $ks.leftOut)}})
       | from_entries;
+    # The fix sessions and keep-warm pings of card rows $cs, each card's own steps (.steps, in the order of its lines).
+    # resume: fixes, resumedFix (the fixes that resumed the review's session: rows.jq keeps a fix step's resumedFix and
+    # resumeLost), cold (the other fixes, a new session with the whole brief), resumeLost (the fixes whose resume was
+    # lost), resumedFixRate (resumedFix of fixes, null with no fix), warmUsd and coldUsd (the priced dollars of each kind)
+    # and leftOut (the fixes with no price). warm: the paid pings (a warm step: a warm line with a usage, rows.jq), each
+    # paired with the next fix step of its card: used when that fix has resumedFix, else unused (that fix ran cold, or no
+    # fix came: the review said GO, or the loop ended); with usedUsd, unusedUsd and leftOut, as resume's.
+    def resumeroll($cs):
+      def usd: [.[].usd | numbers] | add // 0 | . * 10000 | round / 10000;
+      [$cs[] | [.steps[]? | select(.step | IN("fix", "warm"))] as $s | range($s | length) as $i | $s[$i]
+        | if .step == "warm" then .used = ([$s[$i + 1:][] | select(.step == "fix")][0].resumedFix == true) else . end] as $x
+      | [$x[] | select(.step == "fix")] as $f | [$f[] | select(.resumedFix == true)] as $w | [$f[] | select(.resumedFix != true)] as $c
+      | [$x[] | select(.step == "warm")] as $p | [$p[] | select(.used)] as $u | [$p[] | select(.used | not)] as $n
+      | {resume: {fixes: ($f | length), resumedFix: ($w | length), cold: ($c | length), resumeLost: ([$f[] | select(.resumeLost == true)] | length),
+          resumedFixRate: ($f | share(.resumedFix == true)), warmUsd: ($w | usd), coldUsd: ($c | usd), leftOut: ([$f[] | select(.usd == null)] | length)},
+         warm: {pings: ($p | length), used: ($u | length), unused: ($n | length), usedUsd: ($u | usd), unusedUsd: ($n | usd),
+           leftOut: ([$p[] | select(.usd == null)] | length)}};
     # $sw: the samples' wait causes by issue ({"<issue>": [{t, why}]}, t in epoch seconds: sample(), lib/records.sh).
     def cardm($now; $blocks; $st; $sf; $sw; $every; $yes): . as $c | .x.log as $log | ($log[0] // {}) as $p
       | def secs($k): [$log[] | select(.step == $k or .failed == $k) | .took | numbers] | if length == 0 then null else add end;
@@ -230,7 +247,7 @@
         | [range($u | length) as $i | ($f[$i] + (if any($up[]; . == $i) then 1 else 0 end)) / 10000];
       def lday: strflocaltime("%Y-%m-%d");
       ($now | hstart) as $h0 | ($t0p | hstart) as $hp
-      | {build: "build", rebase: "build", review: "review", judge: "judge", seats: "judge", split: "judge", fix: "fix", warm: "fix"} as $kind
+      | {build: "build", rebase: "build", review: "review", judge: "judge", seats: "judge", split: "judge", grown: "judge", fit: "judge", fix: "fix", warm: "fix"} as $kind
       # Each hour a step that ran in the stretches $iv ([[<from>, <to>], ...], oldest first) ran in, with the share of its
       # seconds in it; with no seconds, all in the hour of its end.
       | def spans($iv): ($iv | map(.[1] - .[0]) | add) as $t

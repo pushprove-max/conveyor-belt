@@ -192,8 +192,8 @@
     if (asking('many') && !window.CT_OVERLAYS) el.append(manyPreview());
     return el;
   }
-  // On v2.html Optimize's preview is a modal in the middle of the page, in the one overlay slot (parts/ct-overlays.js),
-  // as the mockup draws it; on index.html, which has no slot, the bar draws it (selBar). The modal is filled when
+  // On index.html Optimize's preview is a modal in the middle of the page, in the one overlay slot (parts/ct-overlays.js),
+  // as the mockup draws it; on a page with no slot, the bar draws it (selBar). The modal is filled when
   // Optimize asks for the preview, not at each refresh, so a refresh keeps what is typed in it; each draw of the Tests
   // panel calls this. Esc, Close or another overlay closes it, which ends the preview as Cancel does.
   let modal = null;
@@ -331,11 +331,12 @@
     if (f && ((S.filter !== 'all' && !marks(f).some((m) => m[0] === S.filter)) || !shows(f, q))) { S.filter = 'all'; S.query = ''; }
     S.open.add(file);
   }
-  // On v2.html a Tests view draws its parts alone (CT_SHELL.testsParts of the view on the page's root); index.html all.
+  // On index.html a Tests view draws its parts alone (CT_SHELL.testsParts of the view on the page's root); a page
+  // with no v2 shell draws all.
   const viewHas = (r = document.documentElement.dataset, on = window.CT_SHELL && r.ctDest !== undefined ? window.CT_SHELL.testsParts(r.ctDest, r.ctSub) : null) => (k) => !on || on.includes(k);
   function goto(file) {
     reveal(file); S.keep = { act: 'open', file };
-    // On v2.html a view with no table (Edits, Removed & Actions) opens File Explorer, where the row is (the shell reads
+    // On index.html a view with no table (Edits, Removed & Actions) opens File Explorer, where the row is (the shell reads
     // the address again at popstate), as parts/health-tuning.js opens Machine Tuning.
     if (!viewHas()('table')) {
       window.history.pushState(null, '', window.CT_SHELL.addressOf(window.location.href, 'tests', 'explorer'));

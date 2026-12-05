@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Rules destination on its page in jsdom, at Rules › Rules: the Builder, Reviewer and Judge rows
 // (CLI, model and effort), picked from lists and sent by Save. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, act, record, rulesP, pricesP, ruled, CLAUDE4, cases } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

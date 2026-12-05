@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2 (v2.html): the rule of the Tests page's cards with no GitHub issue (#1330, the control record's
+// Control Tower v2 (index.html): the rule of the Tests page's cards with no GitHub issue (#1330, the control record's
 // rules.testissues): its switch Tests page actions in Rules › Rules, Automation & Foreman, part Foreman acts without
 // asking & Skip GitHub issues (#1346: On is testissues=off), sent as `control rules testissues=on|off`, and, with it On,
 // the Tests destination's actions that make a card, which start the card at once (test-issue: `conveyor.sh testissue`
 // starts a card of no issue when the rule is off) in place of the issue preview. Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, act, rulesP, cases, iso, T0, TA } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';

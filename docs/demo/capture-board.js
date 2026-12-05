@@ -12,6 +12,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
+import { address, ready, SEL, testAnswer, testOpened, testRow, testTab } from './board-views.js';
 import { film, installClock } from './frame-clock.js';
 import { BELT3D, createTimeline, TEST_ANSWERS } from './timeline.js';
 
@@ -109,16 +110,16 @@ function record(page, name, length) {
 
 // One beat: a fresh timeline and page at story second t0, recorded while act(page) runs; with length, the clip is
 // fitted to that many seconds (record), which is then its section's data-duration in index.html. height: the
-// window's, H unless a beat needs more.
-async function beat(browser, base, name, { t0, speed = 1, tab = 'overview', scroll = null, length = 0, height = H }, act) {
+// window's, H unless a beat needs more. view: the Board's view it opens (board-views.js VIEWS).
+async function beat(browser, base, name, { t0, speed = 1, view = 'live', scroll = null, length = 0, height = H }, act) {
   story.tl = createTimeline();
   setClock(t0, speed);
   const ctx = await browser.createBrowserContext();
   const page = await ctx.newPage();
   await page.setViewport({ width: W, height, deviceScaleFactor: 1 });
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
-  await page.goto(`${base}/index.html?tab=${tab}`, { waitUntil: 'networkidle2' });
-  await page.waitForSelector('#grid[aria-busy="false"]');
+  await page.goto(address(base, view), { waitUntil: 'networkidle2' });
+  await page.waitForSelector(ready(view));
   if (scroll) await page.evaluate((sel) => { const el = document.querySelector(sel); if (el) window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 12); }, scroll);
   await sleep(400);
   setClock(t0, speed);
@@ -179,7 +180,7 @@ async function belt3d(browser, base) {
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
   const start = Date.now();
   await page.evaluateOnNewDocument(installClock, start);
-  await page.goto(`${base}/index.html?tab=belt3d`, { waitUntil: 'networkidle2' });
+  await page.goto(address(base, 'belt3d'), { waitUntil: 'networkidle2' });
   // Each frame's snapshot, its times read from the page's clock (timeline.js counts them back from Date.now).
   const snapshot = (t, at) => {
     const wall = Date.now;
@@ -193,7 +194,7 @@ async function belt3d(browser, base) {
   };
   const f = film(page, { fps: FPS, start, t0: from, speed: pace, snapshot, shoot });
   // The page loads its floor (three.js) on the wall's time; it is stepped until the floor is drawn, then a second more.
-  for (let i = 0; !(await page.$('#grid[aria-busy="false"] #panel-belt3d canvas')); i += 1) {
+  for (let i = 0; !(await page.$(`${ready('belt3d')} ${SEL.belt3d} canvas`)); i += 1) {
     if (i > 200) throw new Error('belt3d: the floor was not drawn');
     await f.warm(1 / FPS);
     await sleep(50);
@@ -258,82 +259,88 @@ async function main() {
   const browser = await puppeteer.launch({ headless: true, args: ['--password-store=basic', '--no-first-run', '--no-sandbox', `--window-size=${W},${H}`] });
   try {
     if (process.env.DEMO_SHOT) {
-      // A still of one tab at one story second, to check the timeline: DEMO_SHOT=<tab>:<t> node capture-board.js <dir>
-      const [tab, t] = process.env.DEMO_SHOT.split(':');
+      // A still of one view (a board-views.js VIEWS key) at one story second, to check the timeline:
+      // DEMO_SHOT=<view>:<t> node capture-board.js <dir>
+      const [view, t] = process.env.DEMO_SHOT.split(':');
+      const to = address(base, view);
       story.tl = createTimeline(); setClock(Number(t), 0);
       const page = await browser.newPage();
       await page.setViewport({ width: W, height: H });
       await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
-      await page.goto(`${base}/index.html?tab=${tab}`, { waitUntil: 'networkidle2' });
+      await page.goto(to, { waitUntil: 'networkidle2' });
+      await page.waitForSelector(ready(view));
       await sleep(1500);
-      await page.screenshot({ path: path.join(OUT, `shot-${tab}-${t}.png`), fullPage: true });
+      await page.screenshot({ path: path.join(OUT, `shot-${view}-${t}.png`), fullPage: true });
       return;
     }
-    // 4. Overview: the cards move along the belt, the counters tick, #42 lands and its commit appears.
-    await beat(browser, base, 'beat4', { t0: -1, speed: 1, scroll: '#panel-belt' }, async () => { await until(8.5); });
+    // 4. Live Floor: the cards move along the belt, the counters tick, #42 lands and its commit appears.
+    await beat(browser, base, 'beat4', { t0: -1, speed: 1, scroll: SEL.belt }, async () => { await until(8.5); });
     // 5. #41's detail: review 1 finds a P1, the fix round runs, review 2 is clean, it lands. The page can trail the
-    // story clock on a busy machine, so the clip ends only once the page shows #41 landed.
-    await beat(browser, base, 'beat5', { t0: 0, speed: 2, scroll: '#panel-belt', length: 8.5 }, async (page) => {
-      await page.evaluate(() => {
-        const row = Array.from(document.querySelectorAll('#panel-belt .rows > li')).find((li) => li.textContent.includes('#41'));
+    // story clock on a busy machine, so the clip ends only once the page shows #41 landed: on Live Floor › On the Belt,
+    // its row goes from the belt once it has landed and pushed (Landed Today is another view).
+    await beat(browser, base, 'beat5', { t0: 0, speed: 2, scroll: SEL.belt, length: 8.5 }, async (page) => {
+      await page.evaluate((rows) => {
+        const row = Array.from(document.querySelectorAll(rows)).find((li) => li.textContent.includes('#41'));
         const d = row && row.querySelector('details.track-detail');
         if (d) d.open = true;
-      });
+      }, SEL.beltRows);
       await until(16.5);
-      await page.waitForFunction(() => (document.querySelector('#panel-landed') || {}).textContent?.includes('#41'), { timeout: 20000 });
+      await page.waitForFunction((rows) => !Array.from(document.querySelectorAll(rows)).some((li) => li.textContent.includes('#41')), { timeout: 20000 }, SEL.beltRows);
       await sleep(500);
     });
-    // 6. Needs you: #44 is blocked with its work kept; Retry (two clicks) and it is back on the belt.
+    // 6. Needs you: #44 is blocked with its work kept; Retry (two clicks) in the Action Dock and it is back on the belt.
     await beat(browser, base, 'beat6', { t0: 2, speed: 0.6, length: 6 }, async (page) => {
       await sleep(1200);
-      await click(page, '#panel-needs [data-act="retry"]');
-      await click(page, '#panel-needs [data-act="retry"]');
+      await click(page, SEL.retry);
+      await click(page, SEL.retry);
       await sleep(1500);
-      await point(page, '#panel-belt .panel-title');
+      await point(page, SEL.beltTitle);
       await sleep(1800);
     });
-    // 7. The controls: the cards-at-once setting changed, here to 6 (three clicks up), and the builder model
-    // switched (both are on the Rules tab in this Board), then on the Overview tab an issue held, then released (the
-    // arrow keys on its card).
-    await beat(browser, base, 'beat7', { t0: 3, speed: 0.3, tab: 'rules', length: 9.5 }, async (page) => {
+    // 7. The controls: the cards-at-once setting changed, here to 6 (three clicks up, Rules › Belt), and the builder
+    // model switched (Rules › Models), then on Queue › Held & Queued an issue held, then released (the arrow keys on
+    // its card).
+    await beat(browser, base, 'beat7', { t0: 3, speed: 0.3, view: 'rulesBelt', length: 9.5 }, async (page) => {
       await sleep(300);
-      for (let i = 0; i < 3; i += 1) await click(page, '[data-act="cards at once-up"]');
-      await pick(page, '[data-act="builder-model"]', 'claude-opus-5-5');
-      await click(page, '[data-act="builder-save"]');
+      for (let i = 0; i < 3; i += 1) await click(page, SEL.capUp);
+      await click(page, SEL.modelsGroup);
+      await pick(page, SEL.builderModel, 'claude-opus-5-5');
+      await click(page, SEL.builderSave);
       await sleep(300);
-      await click(page, '#tab-overview');
+      await click(page, SEL.queueNav);
+      await page.waitForSelector(ready('queue'));
       await sleep(500);
-      await key(page, '.bcard[data-issue="45"]', 'ArrowLeft');
+      await key(page, SEL.heldCard, 'ArrowLeft');
       await sleep(900);
-      await key(page, '.bcard[data-issue="45"]', 'ArrowRight');
+      await key(page, SEL.heldCard, 'ArrowRight');
       await sleep(900);
     });
-    // 8. Rules: P2 off (two clicks: it would skip queued issues) and on again, follow-ups on.
-    await beat(browser, base, 'beat8', { t0: 3, speed: 0.3, tab: 'rules', length: 6 }, async (page) => {
+    // 8. Rules › Queue: P2 off (two clicks: it would skip queued issues) and on again, follow-ups on.
+    await beat(browser, base, 'beat8', { t0: 3, speed: 0.3, view: 'rulesQueue', length: 6 }, async (page) => {
       await sleep(300);
-      await click(page, '[data-act="rule-P2"]');
-      await click(page, '[data-act="rule-P2"]');
+      await click(page, SEL.ruleP2);
+      await click(page, SEL.ruleP2);
       await sleep(900);
-      await click(page, '[data-act="rule-P2"]');
+      await click(page, SEL.ruleP2);
       await sleep(600);
-      await click(page, '[data-act="rule-followups"]');
+      await click(page, SEL.ruleFollowups);
       await sleep(1000);
     });
-    // 9. Tests: each file's CPU s, median, last runs and status. A file slower than usual opens to its runs,
-    // and Explain the slowdown runs and shows its answer; then Judge this test runs on a second file and shows its
+    // 9. Tests › File Explorer: each file's CPU s, median, last runs and status. A file slower than usual opens to its
+    // runs, and Explain the slowdown runs and shows its answer; then Judge this test runs on a second file and shows its
     // verdict (timeline.js TEST_ANSWERS).
-    const row = (f) => `tr.tests-row[data-file="${f}"] [data-act="open"]`;
-    const opened = (f, sel) => `tr.tests-open[data-file="${f}"] ${sel}`;
-    await beat(browser, base, 'tests', { t0: 3, speed: 1, tab: 'tests', length: 11 }, async (page) => {
+    await beat(browser, base, 'tests', { t0: 3, speed: 1, view: 'tests', length: 11 }, async (page) => {
       await sleep(1500);
       for (const [how, file] of Object.entries(TEST_ANSWERS).map(([how, a]) => [how, a.file])) {
-        await click(page, row(file));
+        await click(page, testRow(file));
         await sleep(600);
         // Explain the slowdown is in the row's More menu; Judge is on the row.
-        if (how === 'explain') { await click(page, opened(file, '[data-act="more"]')); await sleep(400); }
-        await click(page, opened(file, `[data-act="${how}"]`));
-        await page.waitForSelector(opened(file, '.tests-box .tests-result'), { timeout: 20000 });
-        await point(page, opened(file, '.tests-out'));
+        if (how === 'explain') { await click(page, testOpened(file,'[data-act="more"]')); await sleep(400); }
+        await click(page, testOpened(file,`[data-act="${how}"]`));
+        // The answer once the action ended; an ended Judge's is on the row's Judge tab, closed until clicked.
+        await page.waitForSelector(testAnswer(file, how), { timeout: 20000 });
+        if (testTab(how) !== 'overview') await click(page, testOpened(file, `[data-act="tab-${testTab(how)}"]`));
+        await point(page, testAnswer(file, how));
         await sleep(1500);
       }
     });

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Self-heals tab's Harm or self-heals control, under What is a self-heal? (parts/heals-page.js asks for it by name,
-// DASH_APP.use). On v2.html it is a button that opens the help dialog in the Board: a modal in the one overlay slot
+// DASH_APP.use). On index.html it is a button that opens the help dialog in the Board: a modal in the one overlay slot
 // (parts/ct-overlays.js; Esc and Done close it and give the focus back to the button) that shows the rules of the list
 // it opens from, as they are drawn then, and a link to the full rules in docs/cards.md. On index.html, which has no
 // overlay slot, it is that link.

@@ -2,7 +2,7 @@
 // Control Tower v2's Rules destination, part 3, on its page in jsdom: the rule Pick settings (#763) at Rules › Rules,
 // its row in the Models & AI group (the control record's rules.pick: off, shadow or on) and the seats' model lists
 // (packPick). The seats a card shows and the Cost panel's pick table: dashboard-view.ct2-landed and ct2-cost.
-// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, act, rulesP, ruled, cases, CLAUDE4 } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Self-heals page (v2.html) in jsdom, its Batch Composer (parts/heals-sheet.js, issue 1562) in the
+// Control Tower v2's Self-heals page (index.html) in jsdom, its Batch Composer (parts/heals-sheet.js, issue 1562) in the
 // drawer over the list: File a batch card and File docs sweep card, opened from an area card, the checked rows' bar,
 // the detail panel and the docs list; the entries kept or left out, the card's title and level, the card count the
 // build machine gives, and the filing (`heals batch|docs`) with the kept entries alone. The drawer itself (the overlay
 // slot, the address, Back) is dashboard-view.ct2-heals.test.mjs's. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { T0, iso, panel, deliver, next, tick, full, settle, P, css, cssAt, cases, later as fire } from './dashboard-view.helpers.mjs';
 import { v2, drawer } from './dashboard-view.ct2-helpers.mjs';

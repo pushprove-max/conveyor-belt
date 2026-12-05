@@ -7,7 +7,7 @@
 // the other (`only in mockup: <kind> <text>`, `only in page: <kind> <text>`) and each item in both whose place in the
 // page order differs (`order: <kind> <text>`). Exit 0 with no difference, 1 with any, 2 when a file cannot be read.
 // The page argument may carry an address part, which the page reads as a browser would, to show one view
-// (`v2.html?tab=rules&group=models`); --data <snapshot.json> gives the page that snapshot as its data.js, and the page
+// (`index.html?tab=rules&group=models`); --data <snapshot.json> gives the page that snapshot as its data.js, and the page
 // is read once it drew it. With neither, the page is read as it loads, with no view chosen and no data.
 // Text in <script>, <style>, <template> and in an element with `hidden` or aria-hidden="true" is left out. jsdom has no
 // layout: spacing, colours and wrapping are not compared.

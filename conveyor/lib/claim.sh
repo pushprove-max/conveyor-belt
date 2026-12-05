@@ -195,12 +195,16 @@ FASTFIT_ASK='Two changes to the same lines of code clash in a three-way merge. I
 # Returns 0 when it fitted, 1 when it ran and did not fit, 2 when it did not run (the judge off, no conflict or no
 # merge given, no temp folder, or fastprep failed: no judge call, as for a binary or modify/delete conflict, which has
 # no conflict markers): settle()'s fit line reads which.
+# It sets the caller's fj to judgecall()'s line when that is one JSON object with sec (a call ran, paid for, whether the
+# merge fitted or not): its model, effort, tokens and usage go on the fit line (fitrec()); else fj is empty.
 fastfit() { # <worktree> <files that conflict, one a line> <onto: main's commit> <the merge with its conflict markers, a tree>
-  local d q rc=2
+  local d q rc=2 j=''
+  fj=''
   judgeon >/dev/null 2>&1 && [ -n "$2" ] && [ -n "$4" ] && d=$(mktemp -d) || return 2
   q=$(claimpy fastprep "$1" "$d" "$3" "$2" 2>/dev/null) && rc=1 \
-    && CALLSTEP=fix CALLACT='the fast resolver merges the conflicts' judgecall "$1" "$FASTFIT_ASK" "$q" >/dev/null 2>&1 \
+    && { j=$(CALLSTEP=fix CALLACT='the fast resolver merges the conflicts' judgecall "$1" "$FASTFIT_ASK" "$q" 2>/dev/null); } \
     && claimpy fastapply "$1" "$d" "$4" 2>/dev/null && rc=0
+  fj=$(jq -sc 'if length == 1 and (.[0] | type) == "object" and (.[0] | has("sec")) then .[0] else empty end' <<<"$j" 2>/dev/null) || fj=''
   rm -rf "$d"
   [ $rc = 0 ] || git -C "$1" reset -q --hard "$3" 2>/dev/null
   return $rc
@@ -239,10 +243,16 @@ fithigh() { # <worktree> <files that conflict, one a line> <the merge with its m
 # One fit of a card's change onto a main that moved (settle(), rebatch()) goes on the card's records: step fit, result
 # ok or failed, fitKind clean, threeway, union, judge or session, and sec, the seconds since the fit began. With no
 # start, no line: a stacked card's fit (settle()) goes onto another card's change, not main; its later move onto main is
-# a fit only when main moved since the stack was made.
-fitrec() { # <card> <issue> <ok|failed> <kind> <SECONDS at the fit's start, or "">
-  [ -n "$5" ] || return 0
-  record "$1" "$2" fit "$3" "$(jq -cn --arg k "$4" --argjson s "$((SECONDS - $5))" '{fitKind: $k, sec: $s}')"
+# a fit only when main moved since the stack was made. A fast resolver's judge call that ran (<judge>: fastfit()'s fj)
+# puts its model, effort, tokens, usage (or unread) and stats (the models that ran it: stats.byModel, which a Claude
+# judge can name apart from the model asked) on the line, as a split line holds its judge's, so spent()
+# (lib/records.sh) and the Board (jq/rows.jq) price it at the models that ran; with no start, the paid call still gets a line, its sec the call's.
+fitrec() { # <card> <issue> <ok|failed> <kind> <SECONDS at the fit's start, or ""> [<judge>]
+  local s=null
+  [ -n "$5" ] || [ -n "${6:-}" ] || return 0
+  [ -z "$5" ] || s=$((SECONDS - $5))
+  record "$1" "$2" fit "$3" "$(jq -cn --arg k "$4" --argjson s "$s" --argjson j "${6:-null}" '{fitKind: $k, sec: ($s // $j.sec)}
+    + ($j // {} | {model, effort, tokens, usage, stats, unread} | with_entries(select(.value != null)))')"
 }
 # After a merge at landing (settle(): a clean three-way merge, a union merge or the session that brings the card onto
 # main; card(): the rebuild and the port), before any test runs: every file the staged change at <worktree> changes
@@ -406,7 +416,7 @@ waitlap() { # <card> <worktree> [name] [new]
 # and sec say how), else 0. Each merge here (a clean three-way one, a union one, or the session's) sets parsecheck:
 # card() then checks that the merged files parse (parses()) before any test runs.
 settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to begin> <issue json>; sets card()'s caught, trc, sec, waitsec, behind and parsecheck; reads its ph and vl
-  local me=$BASHPID w waited='' ws wb wn='' wo old err t lp moved=0 away b bl bf bt bs bp bw bwa be out mt cf tf docs dp onto stk rd rt fs ff still
+  local me=$BASHPID w waited='' ws wb wn='' wo old err t lp moved=0 away b bl bf bt bs bp bw bwa be out mt cf tf docs dp onto stk rd rt fs ff still fj=''
   ! jq -e '.away == true and (.to | type) == "number"' "$3.claim" >/dev/null 2>&1 || caught=''
   rm -f "$3.waitlap" # a lap an earlier call left open is no wait of this one
   while :; do
@@ -592,7 +602,7 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     # Each fit goes on a fit line of the card's records (fitrec()): kind clean (0), threeway (3), union (4), judge (the
     # fast resolver, below) or session, ok or failed, and its seconds from the move's start (fs; a session's from its own).
     # Stacked (stk), it goes onto that card's change, not main; leaving its stack for the main it was on (still), main
-    # did not move under it: no fit line (fs empty).
+    # did not move under it: no fit line (fs empty), but for a fast resolver's judge call that ran (fitrec()).
     fs=$SECONDS; [ -z "$stk$still" ] || fs=''
     t=$(claimpy move "$3" "$onto" "$old" "$tf" 2>&1); case $? in
       0) fitrec "$1" "$2" ok clean "$fs"; return $moved ;;
@@ -606,10 +616,10 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     # finds the merge high-consequence, no second review (the owner's pick, 2026-11-18): as after a union merge, its tests are not taken as passed (fastapply takes the pass
     # off <worktree>.ready: testedhere()), so the merged files' parse check and its tests run on them before it lands.
     # A fast resolver that did not run (2: the judge off, or no conflict marker to ask about) writes no fit line; one
-    # that ran and did not fit writes failed.
-    fastfit "$3" "$cf" "$onto" "$mt"; ff=$?; [ $ff != 1 ] || fitrec "$1" "$2" failed judge "$fs"
+    # that ran and did not fit writes failed. Either line holds its judge call's usage (fj), once.
+    fastfit "$3" "$cf" "$onto" "$mt"; ff=$?; [ $ff != 1 ] || fitrec "$1" "$2" failed judge "$fs" "$fj"
     if [ $ff = 0 ]; then
-      fitrec "$1" "$2" ok judge "$fs"
+      fitrec "$1" "$2" ok judge "$fs" "$fj"
       echo "conveyor: card $1: the fast resolver merged its conflicts with main in $(printf '%s' "$cf" | grep -c .) file(s), with no fitting session; its tests run again on the merged files"
       # Issue 2908: a merge of a high-consequence file, or of more than FITLINES conflict lines (fithigh()), gives way
       # to one review of the merged conflicts before it lands (2), that review's section in <worktree>.fitseen

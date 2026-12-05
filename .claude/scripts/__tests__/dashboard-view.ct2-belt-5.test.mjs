@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// A card on Control Tower v2's page (v2.html), how it moves along its steps: its row and track as its step changes,
+// A card on Control Tower v2's page (index.html), how it moves along its steps: its row and track as its step changes,
 // its Test step, its times, the step in progress, and its steps as bars on one time axis, at Live Floor's On the Belt
 // and Landed Today. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';

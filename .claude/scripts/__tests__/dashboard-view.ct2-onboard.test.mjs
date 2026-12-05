@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The setup of a repository not yet onboarded (issue 250), on Control Tower v2's Rules destination (v2.html): drawn
+// The setup of a repository not yet onboarded (issue 250), on Control Tower v2's Rules destination (index.html): drawn
 // above its panels, in steps (the Rules groups), that asks every project rule and shows on each Board load until
 // Finish writes `onboarded` to the control record. Where it is drawn, its focus moves and the mark of the Rules tab:
 // dashboard-view.ct2-setup-b.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.

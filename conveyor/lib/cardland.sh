@@ -43,19 +43,9 @@ cardready() {
   # The visible-change gate after the review (visgate()): a stop blocks the card, its reason in err.
   visgate || { block "$c" "$n" "$wt" "$err" post; return; }
   [ -z "$pf" ] || { lintstopbody "$issue" "$ph" "$vl" > "$wt.body"; block "$c" "$n" "$wt" "${LINTYES}it changes lint policy: $pf" post; return; }
-  # The trailers the pack requires of the files this change adds (commit.trailers), and the lines of its trailers file
-  # that trailers() drops (lib/cardtrail.sh): one session per card writes them; still missing or dropped, the card
-  # blocks, never committing without them. A session that changed the change or its trailers goes round to be reviewed again.
-  owe=$(owing "$wt") && tdrop=$(trailersdropped "$wt") || { block "$c" "$n" "$wt" "the engine could not read the commit trailers that the pack requires. Each when value must be a valid extended regular expression. Nothing landed"; return; }
-  if [ -n "$owe$tdrop" ] && [ -z "$tsess" ]; then
-    tsess=1; old=$(cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" fix || return 0; cmsg=$(trailers "$wt") || { block "$c" "$n" "$wt" "the engine could not read the commit trailers of the card, so nothing landed"; return; }
-    began "$c" "$n" fix
-    redbrief "$c" "$n" "$br"; t=$(session "$wt" "$sprompt$(trailerask "$wt" "$owe" "$tdrop")" fix) \
-      || { block "$c" "$n" "$wt" "fix: $t"; return; }
-    checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "$(trailerwhy "$owe" "$tdrop")" '. + {reason: $r}' <<<"$t")" || return
-    tdrop=$(trailersdropped "$wt") && cardgit "$wt" add -A && [ "$(cardgit "$wt" write-tree)" = "$old" ] && [ "$(trailers "$wt")" = "$cmsg" ] || { ! cardhung "$c" "$n" "$wt" fix || return 0; go=next; return; }
-  fi
-  [ -z "$owe$tdrop" ] || { block "$c" "$n" "$wt" "$(trailerstop "$owe" "$tdrop")"; return; }
+  # The commit trailers the change owes, on the change that lands (trailergate(), lib/cardtrail.sh): missing or
+  # dropped, the card blocks; a trailer session that changed the change or its trailers goes round to be reviewed again.
+  trailergate; sx=$?; [ -z "$go" ] || return $sx; go=end
   # The trailers the commit carries are these, read here where they were reviewed and checked: nothing after changes them.
   cmsg=$(trailers "$wt") || { block "$c" "$n" "$wt" "the engine could not read the commit trailers of the card, so nothing landed"; return; }
   # Its rollout actions (rollouts()): those of its newest review that decides them, its last review's file (the kept
@@ -185,7 +175,7 @@ cardlanding() {
     case $go in again) go=end; continue ;; end) return $sx ;; *) return ;; esac
   done
 }
-# After a merge onto main (settle(), the rebuild, the port), before any check or test runs (cardtest(), pretest()): every
+# After a merge onto main (settle(), the rebuild, the port), before a review or any check or test (prereview(), cardtest(), pretest()): every
 # file it changed still parses (parses()). One that does not goes to one fix session, given each such file and its
 # error; still failing after it, the card blocks. Nothing lands meanwhile. Its tests then run whole, a merge in
 # doubt (<worktree>.whole, tests()): no pass of the change before the merge is kept (rerunsince()). parsecheck is
@@ -202,6 +192,15 @@ mergeparse() {
     || { block "$c" "$n" "$wt" "fix: $t"; return; }
   checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "a file no longer parses after the merge onto main: $(sed -n 's/: `.*` failed:$//p' <<<"$out" | paste -sd ' ' -)" '. + {reason: $r}' <<<"$t")" || return
   go=next
+}
+# Just before each review session (cardreview(), lib/card.sh, beside pretest(), after the review gate's fixes), the checks with no model call, each with its own fix
+# session: one found after the review voids that review and its judge. A pending parse check (mergeparse()): pretest() reaches it only when tests run (bug: a fast
+# resolver's or a landing conflict's merge went to a review unparsed); the trailer gate (trailergate pre) and the persisted-contract check (contractgate()). cardready()
+# and cardtest() still run them on the change that lands. go: '' (on to the review), next (a fix round with no review, so pass is not counted) or end.
+prereview() {
+  go=end; mergeparse; sx=$?; [ -z "${parsecheck:-}" ] || { [ "$go" != next ] || { pass=$((pass - 1)); docpass=''; }; return $sx; }
+  trailergate pre; sx=$?; [ -z "$go" ] || { [ "$go" != next ] || { pass=$((pass - 1)); docpass=''; }; return $sx; }
+  go=end; contractgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br"; case $? in 0) go='' ;; 2) pass=$((pass - 1)); docpass=''; go=next ;; esac
 }
 # Before any check or test: the parse check after a merge onto main, the landing gate, the product checks and the
 # project's checks; then its changed tests, alone or in a batch. go: '' (the run ended, its exit in rc), again (the
@@ -236,7 +235,7 @@ cardtest() {
     record "$c" "$n" test fail "$(jq -cn --arg k "$t" --arg o "$out" '{reason: "the project'"'"'s checks failed (test.checkCommand: \($k)); no test file ran",
       checks: true, failures: {of: 0, files: [{file: $k, cases: []}], timeout: null}, tail: ($o | .[-4000:])}')"
     rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
-    redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); t=$(session "$wt" "$sprompt${t:+$'\n\n'$t}"$'\n\n'"$CHECKFIX"$'\n'"$out" fix) || { block "$c" "$n" "$wt" "fix: $t"; return; }
+    redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); t=${t:+$t$'\n\n'}$CHECKFIX$'\n'$out; t=$(WARMRESUME=1 session "$wt" "$sprompt"$'\n\n'"$t" fix builder "$t" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return; }
     checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c '. + {reason: "the project'"'"'s checks failed (test.checkCommand)"}' <<<"$t")" || return
     go=next; return
   fi

@@ -17,7 +17,7 @@
 //     Move up to harm (`conveyor.sh heals harm`, a card each: confirmed by a second click) and Drop now (`heals drop`,
 //     also confirmed) take an entry off the page at once; the dropped entries are under the list's footer;
 //   the docs list by area, whose entries never expire (no days-left ring);
-//   the batch sheet (parts/heals-sheet.js), a drawer over the page on v2.html, else in its place: an area card's Review batch, the bar's File a
+//   the batch sheet (parts/heals-sheet.js), a drawer over the page on index.html, else in its place: an area card's Review batch, the bar's File a
 //     batch card, the detail panel's Add to the <area> batch and a docs area's File docs sweep card open it.
 // A refresh updates the page in place (render): each row, area card, tile and chip stays the node it was.
 // What heals (kindOf): cleanup, already guarded and harm (a real bug) are the judge's kinds; a self-heals entry's way
@@ -204,7 +204,7 @@
       ['drop', dropSaid(null)],
       ['logs', 'A finding seen in real logs or records is harm, also when it heals itself. A finding with no kind is harm.'],
     ].forEach(([k, text]) => { const li = h('li', null, text); li.dataset.about = k; ul.append(li); });
-    const more = h('p', 'sh-about-more');  // Harm or self-heals: the help dialog on v2.html (parts/heals-help.js)
+    const more = h('p', 'sh-about-more');  // Harm or self-heals: the help dialog on index.html (parts/heals-help.js)
     more.append('The full rules: ', help.control(ul), ' in docs/cards.md.');
     box.append(sum, ul, more);
     return box;
@@ -664,7 +664,7 @@
       });
     });
   }
-  // ---- the batch sheet (parts/heals-sheet.js, drawn from S): a drawer over the page on v2.html, else in its place ----
+  // ---- the batch sheet (parts/heals-sheet.js, drawn from S): a drawer over the page on index.html, else in its place ----
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept.
   const openSheet = (list, repo, area, keys) => sheet.open(list, repo, area, keys);
   let sheet = null, audit = null, chk = null, help = null;

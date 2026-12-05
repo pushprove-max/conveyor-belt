@@ -2,7 +2,7 @@
 // The dashboard page's cards: the rest of Needs you (an answer names its card's repository, a whole test failing on
 // main, a plugin commit not taken, an issue waiting for the yes, a held pipeline change), Declined, a review's judge
 // line, a card passed on re-run, a slow-test note, and Needs you and the belt from a snapshot behind the card records,
-// on Control Tower v2's page (v2.html): Needs you is its Action Dock. Shared setup: dashboard-view.helpers.mjs and
+// on Control Tower v2's page (index.html): Needs you is its Action Dock. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 // Its cases run one after another in one thread, not in cases()'s workers: each worker loads jsdom and warms its code
 // again, and for these 14 cases that cost about twice the CPU of one thread (#586).

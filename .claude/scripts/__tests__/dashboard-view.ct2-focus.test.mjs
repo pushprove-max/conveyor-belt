@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // A Board refresh never moves the reader's place (#557): a draw that puts the focus back on the new copy of a control
 // sets preventScroll, or a reader who clicked a control and then scrolled away was pulled back to it at each refresh.
-// Read from the code of every file in .claude/dashboard, v2.html's own parts (parts/ct-*.js) with them: jsdom lays
+// Read from the code of every file in .claude/dashboard, index.html's own parts (parts/ct-*.js) with them: jsdom lays
 // nothing out, so no draw in it scrolls.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -19,7 +19,7 @@ const ACTION = {
   'login.js': ["byId(on ? 'login-code-input' : 'login-secret')", '(user.value ? secret : user)', 'secret', 'input', 'input', "byId('login-code-input')"],
   'panels/metrics.js': ['again'],
   // Health's tab bar: a click, an arrow key, Home or End on a tab (or Open Machine tuning) focuses the tab it picks;
-  // on v2.html, Open Machine tuning focuses the Machine Tuning view's button.
+  // on index.html, Open Machine tuning focuses the Machine Tuning view's button.
   'parts/health-tuning.js': ['again', 'b'],
   // The card inspector's tab a click picks.
   'parts/belt-inspect.js': ['b'],

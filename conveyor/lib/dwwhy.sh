@@ -77,7 +77,7 @@ checkedrest() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> 
   [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
   [ $r != 0 ] || { warmon "$1" "$2" "$3"; return 0; }
   began "$1" "$2" fix; dwt=$(treeof "$3") # the tree the last Done-when check read: the first one's, or a DOCSFIX's dwagain()
-  t=$(session "$3" "$5"$'\n\n'"$CHECKFIX"$'\n'"$out" fix) || { block "$1" "$2" "$3" "fix: $t"; return 1; }
+  t=$CHECKFIX$'\n'$out; t=$(WARMRESUME=1 session "$3" "$5"$'\n\n'"$t" fix builder "$t" "$5") || { block "$1" "$2" "$3" "fix: $t"; return 1; }
   dwagain "$1" "$2" "$3" "$4" "$dwt" "$6" "$t" "the project's checks failed (test.checkCommand)" || return 1
   ownerwait "$1" "$2" "$3" fix || return 1
   out=$(treecheck "$3"); r=$?

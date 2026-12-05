@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Self-heals workspace (issue 2783) on its page, in jsdom: the live page's parts (parts/heals-page.js,
-// heals-audit.js, heals-check.js) as v2.html draws them, and the Batch Composer (parts/heals-sheet.js) as a drawer in
+// heals-audit.js, heals-check.js) as index.html draws them, and the Batch Composer (parts/heals-sheet.js) as a drawer in
 // the overlay slot (parts/ct-overlays.js) over the page, whose address Back and a reload follow. What the composer
 // holds and files is dashboard-view.ct2-heals-2.test.mjs's, the tiles as filters ct2-heals-3's. Then the page's entry rows a page at a time,
 // its harm entries, its area cards' kind pills and Check which are fixed. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { T0, iso, deliver, next, settle, full, panel, act, cssAt, cssRule, P, cases } from './dashboard-view.helpers.mjs';
@@ -52,7 +52,7 @@ const review = (w) => q(w, '.sh-area[data-area="area:board"] [data-act="heals-ba
 const turn = async () => { await new Promise((ok) => setImmediate(ok)); await new Promise((ok) => setTimeout(ok, 0)); await settle(); };
 const back = async (w) => { w.history.back(); await turn(); };
 
-// Bugs it catches: v2.html left out a part of the live Self-heals page: Audit self-heal patterns or Check which are
+// Bugs it catches: index.html left out a part of the live Self-heals page: Audit self-heal patterns or Check which are
 // fixed on the title line, the sixth tile and the check box, a Real bug that showed days left (it never expires), a
 // harm tile whose rows kept Select all shown or showed a move whose card ended, or a fixed drop with no "by #NN".
 test('v2 Self-heals: the live parts show, a Real bug stays until fixed, the harm tile filters the list, a fix says by #NN', () => {
@@ -169,7 +169,7 @@ test('v2 Self-heals: the empty list takes a stale composer out of the address', 
   assert.ok(!drawer(w) || drawer(w).hidden, 'a later entry of that area opens no composer');
 });
 
-// Bugs it catches: the docs list's File docs sweep card opened no drawer on v2.html, or drew the sheet in place of the
+// Bugs it catches: the docs list's File docs sweep card opened no drawer on index.html, or drew the sheet in place of the
 // page, or the address did not name the docs sweep; or its filing buttons sat in the header, not in the footer that
 // stays in view with the project and the entries kept.
 test('v2 Self-heals: File docs sweep card opens its composer in the drawer over the list, its filing in the footer', () => {

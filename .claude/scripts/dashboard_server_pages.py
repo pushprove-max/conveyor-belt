@@ -324,7 +324,7 @@ class Pages:
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             return globals()['io'].BytesIO(body)
-        return self.file_head()
+        return self.send_error(404) if globals()['retired_page'](self) else self.file_head()  # the auth part's
 
     def own_page(self):
         """Whether a write comes from this server's own page. A JSON content type makes a browser ask first (a

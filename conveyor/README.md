@@ -607,7 +607,11 @@ only when both ran on the same model. For each, the last session must have ended
 seconds ago or less, with a context under 120,000 tokens. Otherwise the fix starts a new session. A continued fix for review findings gets only
 its own part of the prompt: the section What the review will check, the earlier attempts at the issue, the fix instructions and the findings. It does not get the card's
 brief again. It gets the whole prompt when the last session compacted its context at any time, when the card's brief changed since
-that session got it, or when Conveyor cannot tell (OpenCode and `agy`). A resumed fix that the CLI cannot find runs once more as a new session, with the whole prompt
+that session got it, or when Conveyor cannot tell (OpenCode and `agy`). The fixes for the mechanical checks (docs
+lines, the project's checks, lint, the persisted-contract check, no linked test, the size split and missing commit
+trailers, before the review, in the Test step or before the card lands) continue the session in the same way on the
+builder's seat, with only their own part of the prompt, as does a session that the mutation check continues. A Claude
+fix continues it only when its tools, Serena and route are the same as the session had. A resumed fix that the CLI cannot find runs once more as a new session, with the whole prompt
 ([Review and the judge](../docs/cards.md#review-and-the-judge)). When a card lands or stops and Conveyor removes its
 worktree, it also removes the card's session transcripts, the folder `projects/<the worktree path with dashes>` in that
 account's Claude folder (`~/.claude` for the default login). Other folders in `projects/` stay. It also deletes the
@@ -2085,8 +2089,13 @@ findings makes the command's result an execution error.
 then on each pass of the review loop `cardreview()` (the review), `cardfix()` (a fix round, or on to land),
 `cardready()` (the owner's yes, the trailers and the ready file), `cardlanding()` (the checks, the tests, in
 `cardtest()` and `cardfailed()`, and the land step, in `cardland()`) and `landconflict()` (the one rebuild or port of a
-change whose landing conflicts). The steps from `cardready()` on are in `lib/cardland.sh`. The texts of the trailer
-gate of `cardready()` are in `lib/cardtrail.sh`.
+change whose landing conflicts). The steps from `cardready()` on are in `lib/cardland.sh`. The trailer gate
+(`trailergate()`) and its texts are in `lib/cardtrail.sh`.
+
+Before a review session, `cardreview()` runs the checks that need no model (`prereview()`): the parse check of a merge
+onto main when one is due, the trailer gate and the persisted-contract check. Each fix session there is a fix round
+with no review. `cardready()` and the landing gate run the trailer gate and the contract check again on the change that
+lands.
 
 The review gate (`lintgate`) is at the top of each pass of the review loop, in `cardreview()`: after the change is
 staged, before the choice between a kept review and a review session. With the rule Lint check on, it runs the ratchet on the

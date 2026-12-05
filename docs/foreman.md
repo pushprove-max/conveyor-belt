@@ -161,7 +161,7 @@ names a file for the start's output. `conveyor.sh board` then starts the Board f
 when it answers. The session is the Foreman all the same, also when the start fails. When something answers on the
 port but fails the check of the Board's certificate, the claim says that, with curl's exit code, and opens nothing.
 `conveyor.sh board` then replaces a certificate whose key does not name its curve and starts the Board again. The plugin option `boardAutoOpen` (set in `/plugin`) turns this off, as it turns
-off the Board that opens when a session starts. So does **Open at start** set to Off in the Board's Customize.
+off the Board that opens when a session starts. So does **Open at start** set to Off in the Board's Preferences.
 
 ## Status and wakes
 

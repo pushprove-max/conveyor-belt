@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// "Show output" stays open through a refresh, on Control Tower v2's page (v2.html). The owner opened a step's output on
+// "Show output" stays open through a refresh, on Control Tower v2's page (index.html). The owner opened a step's output on
 // a card's timeline and it closed again each time the step's output grew: the redraw made every output toggle new and
 // closed. Needs you kept its row but never drew a longer output into it, and Lanes drew its rows anew, its output
 // closed. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.

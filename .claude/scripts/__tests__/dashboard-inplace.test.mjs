@@ -4,7 +4,7 @@
 // already has, shows the new text in it, adds and takes out only the rows that came or left, and calls no
 // replaceChildren on its body or on a kept row. Bug it catches: each 15 s refresh rebuilt a panel's rows, so the page
 // jumped, flashed and lost open folds while the owner read it. Later parts of #1930 add their panels to PANELS.
-// Shared setup: dashboard-view.helpers.mjs; the page is v2.html, as v2() of dashboard-view.ct2-helpers.mjs builds it.
+// Shared setup: dashboard-view.helpers.mjs; the page is index.html, as v2() of dashboard-view.ct2-helpers.mjs builds it.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';

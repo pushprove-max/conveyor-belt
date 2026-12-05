@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Release view: its diff scan warnings (parts/release-scan.js) on v2.html's page, in jsdom. The
+// Control Tower v2's Release view: its diff scan warnings (parts/release-scan.js) on index.html's page, in jsdom. The
 // snapshot's release.patternWarnings, release-prep's scan from the newest tag (lib/relscan.sh), as a callout above the
 // version and Release <version> while count is 1 or more. A warning stops nothing: Release stays as the suite and the
 // notes leave it. And the Tests > Diff Scan view of the same scan. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, full, panel, act, settle, cases } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

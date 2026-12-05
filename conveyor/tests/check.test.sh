@@ -88,3 +88,21 @@ t_checkzerotests() {
   got=$(checkrecs < "$T/$CASE/lines" | cut -f1 | tr '\n' ' ')
   [ "$got" = '2 3 ' ] || fail "the record check of a landed line with zeroTests, a test line with it and a landed line with it false ($(cat "$T/$CASE/lines")) refused the lines: '$got' (expected '2 3 ')"
 }
+
+# Issue 2942 (D3): the record check takes the judge call's model, effort, sec, tokens and usage on a fit line (fitrec(),
+# lib/claim.sh: the fast resolver's call, with its stats) and on a grown line, kept or split (growcheck(), lib/slices.sh),
+# as on a split line, and refuses such a line whose sec or model is not of its type, naming the line (a fit line's sec is
+# its step's rule: the field named is step; a model of the wrong type is named model).
+# Bug it catches: the fit and grown lines that now hold their judge's usage were refused by the record check (the engine's
+# append refuses them, so the paid call is on no record), or a sec or model of the wrong type passed on them.
+t_checkjudgeuse() {
+  local base='"card":"c7","issue":7,"time":"2026-01-01T00:00:00Z","sha":"","reason":""' got
+  local u='"model":"claude-opus-5-5","effort":"high","tokens":{"claude":50000,"codex":0},"usage":{"input":0,"write":0,"write1h":0,"read":0,"output":50000},"stats":{"models":["claude-opus-5-5"]}'
+  local g='"grown":{"mode":"shadow","files":5,"limit":3,"verdict":"failed","why":"the judge call failed (exit 1)"}'
+  mkdir -p "$T/$CASE"
+  printf '{%s,%s}\n' "$base" '"step":"fit","result":"failed","fitKind":"judge","sec":2,'"$u" "$base" '"step":"fit","result":"ok","fitKind":"judge","sec":4,'"$u" \
+    "$base" '"step":"grown","result":"kept","sec":4,'"$u,$g" "$base" '"step":"grown","result":"split","sec":4,'"$u,${g/\"failed\"/\"split\"}" \
+    "$base" '"step":"fit","result":"ok","fitKind":"judge","sec":"4",'"$u" "$base" '"step":"grown","result":"kept","sec":4,"model":5,'"${u#*,},$g" > "$T/$CASE/lines"
+  got=$(checkrecs < "$T/$CASE/lines" | cut -f1,2 | tr '\t\n' ': ')
+  [ "$got" = '5:step 6:model ' ] || fail "the record check of fit and grown lines with their judge's usage ($(cat "$T/$CASE/lines")) gave: '$got' (expected '5:step 6:model ')"
+}

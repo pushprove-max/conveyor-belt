@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The rule "Merge PR" in Control Tower v2's Rules view (the control record's prMerge, else the pack's push.prMerge)
 // and the Merge of the open pull request of Land as pr (health's landingPr, #248) in Push & Checks, on v2's page
-// (v2.html). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
+// (index.html). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, act, T0, cases } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';

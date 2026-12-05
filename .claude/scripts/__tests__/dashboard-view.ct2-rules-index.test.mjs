@@ -2,7 +2,7 @@
 // Control Tower v2's Rules destination on its page in jsdom: the Rules panel at Rules › Rules as indexed settings
 // (#861), a search box and seven groups on the left, the group's rules on the right, each rule's choices one segmented
 // control; and Queue › Queue Forecast. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
-// (v2.html's page).
+// (index.html's page).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { deliver, next, settle, full, act, rulesP, record, css, cssRule, cases, expand, iso, T0 } from './dashboard-view.helpers.mjs';

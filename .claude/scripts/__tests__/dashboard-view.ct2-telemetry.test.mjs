@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Telemetry on Control Tower v2 (v2.html) in jsdom: the Health Status, Performance and Machine Tuning views each show
+// Telemetry on Control Tower v2 (index.html) in jsdom: the Health Status, Performance and Machine Tuning views each show
 // their tab of the Health panel (panels/health.js, parts/health-tuning.js, parts/health-perf.js) with the view ribbon
 // as the tab bar, and the Telemetry badge counts Health's failing checks (parts/ct-shell.js). Metrics & Projections,
 // Cost & Judge Replay and Projects & Foremen each show their panel open (panels/metrics.js, cost.js, machine.js), and
@@ -8,7 +8,7 @@
 // now. Performance's own view is dashboard-view.ct2-telemetry-2.test.mjs's, Machine Tuning's is
 // dashboard-view.ct2-telemetry-3.test.mjs's. The rule of which tab a
 // view shows is tested with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup: dashboard-view.helpers.mjs
-// and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, full, panel, settle, later, advance, cases, EMPTY, CARD_METRICS, T0, iso, pending, tick, cssRule, tile, next, act, fail, clone, openEvery, TA } from './dashboard-view.helpers.mjs';
 import { v2, $, live, snap, dayLimited, flat } from './dashboard-view.ct2-helpers.mjs';

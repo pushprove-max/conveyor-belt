@@ -2,7 +2,7 @@
 // Control Tower v2's Rules destination on its page in jsdom: the Judge row's "May decline as a rare case" at Rules ›
 // Rules: the control record's judgeRare, the levels (P0 to P3) at which the judge may decline a finding as a rare
 // case, sent whole as `control judge rare <level>...` (none: `rare none`). Shared setup: dashboard-view.helpers.mjs
-// and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// and dashboard-view.ct2-helpers.mjs (index.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, ruled, rulesP, act } from './dashboard-view.helpers.mjs';

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The reader's place on a phone (issue 1929): a resize of the window's height alone, as the address bar shows or
 // hides on a scroll, laid the page out again mid-scroll. The case of the place through a refresh round is Belt's inner
-// scroll in dashboard-inplace.test.mjs. On Control Tower v2's page (v2.html).
-// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// scroll in dashboard-inplace.test.mjs. On Control Tower v2's page (index.html).
+// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { clone, full, cases, STUB_RO } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

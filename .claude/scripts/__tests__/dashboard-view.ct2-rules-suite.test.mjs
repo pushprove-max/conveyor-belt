@@ -3,7 +3,7 @@
 // control record's suiteMachine, the machine a release's whole suite runs on (this machine, a Namespace Devbox or a
 // Linux box over ssh), sent as `control suite-machine <kind ...>`, and the Check button, which sends
 // `suite-machine-check` and shows each line of its answer. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page; Scope picks the project shown).
+// dashboard-view.ct2-helpers.mjs (index.html's page; Scope picks the project shown).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, act, ruled, rulesP, css, pricesP } from './dashboard-view.helpers.mjs';

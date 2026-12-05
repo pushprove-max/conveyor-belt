@@ -4,7 +4,7 @@
 // the Belt concurrency card alone, which the Lanes row in the Rules view links to, and All projects (the all-projects
 // daily dollar limit: the host file's dayUsd, the machine part's dayUsd and state) first in the Projects view, with its
 // three rows and Save. The lanes planner's own sends are dashboard-view.rules-lanes.test.mjs's.
-// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, act, cases, full, ruled, settle, panel, order, css } from './dashboard-view.helpers.mjs';
 import { v2, $, dayLimited, flat } from './dashboard-view.ct2-helpers.mjs';

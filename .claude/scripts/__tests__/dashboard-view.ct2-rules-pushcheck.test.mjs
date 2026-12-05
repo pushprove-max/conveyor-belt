@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Rules destination on its page in jsdom, at Rules › Rules: the rule "Test before a push" (#395),
 // the pack's push.check, as the snapshot gives it, unless the control record's pushCheck sets one; sent as
-// `control push-check on|off`. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's
+// `control push-check on|off`. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's
 // page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

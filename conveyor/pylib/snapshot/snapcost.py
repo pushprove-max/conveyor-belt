@@ -2,7 +2,7 @@
 """The cost and metrics parts of the snapshot's last jq (lib/snapshot.sh snapshot(), the comments there): the dollars of
 today, the 7 days and a landed card, the steps with no price, each card's dollars, the rule Pick settings' picks and
 trials; the totals of today, the 7 days and the 7 before, each day's, the slots by hour, the cards, blockedSpend,
-splitOutcome, the rates and the projection."""
+splitOutcome, resume and warm, the rates and the projection."""
 import math
 import time
 
@@ -242,9 +242,28 @@ def splitgroups(s):
     return gs
 
 
+def resumeroll(cs):
+    """resumeroll (jq/metrics.jq): the fix sessions and keep-warm pings of the cards cs, {resume, warm} (the comment there)."""
+    fx, ps = [], []
+    for c in cs:
+        st = [x for x in each(c.get("steps"), True) if isinstance(x, dict) and x.get("step") in ("fix", "warm")]
+        for i, x in enumerate(st):
+            if x["step"] == "fix":
+                fx.append(x)
+            else:
+                nx = next((y for y in st[i + 1:] if y["step"] == "fix"), {})
+                ps.append((x, nx.get("resumedFix") is True))
+    w, cold = [x for x in fx if x.get("resumedFix") is True], [x for x in fx if x.get("resumedFix") is not True]
+    u, n, pp = [x for x, k in ps if k], [x for x, k in ps if not k], [x for x, _ in ps]
+    return {"resume": {"fixes": len(fx), "resumedFix": len(w), "cold": len(cold), "resumeLost": sum(x.get("resumeLost") is True for x in fx),
+                       "resumedFixRate": share(fx, lambda x: x.get("resumedFix") is True), "warmUsd": priced(w), "coldUsd": priced(cold),
+                       "leftOut": leftout(fx)},
+            "warm": {"pings": len(ps), "used": len(u), "unused": len(n), "usedUsd": priced(u), "unusedUsd": priced(n), "leftOut": leftout(pp)}}
+
+
 def metrics(s):
     """metrics: the totals of today, the 7 days and the 7 before, each day's, the slots by hour, the cards, blockedSpend,
-    splitOutcome, the rates and the projection."""
+    splitOutcome, resume and warm, the rates and the projection."""
     i, h = s.i, s.h
     nowt = fromdate(h.get("time"))
     dy, sn, pv = i["day"], i["since"], i["prev"]
@@ -264,6 +283,8 @@ def metrics(s):
                            for c in s.all0 if day(alt(g(c, "x", "endAt"), c.get("stepAt"))) >= sn], lambda r: r["at"])[::-1],
          "blockedSpend": blockedspend(ended(s, lambda d: d >= sn), i["bwhy"], i["yes"], i["shuts"]),
          "splitOutcome": splitoutcome(splitgroups(s))}
+    # resume and warm: the fixes and keep-warm pings of the cards that ended in the 7 days (resumeroll(), jq/metrics.jq).
+    m.update(resumeroll(ended(s, lambda d: d >= sn)))
     cu = alt(g(alt(g(alt(s.ctl, {}), "rules"), {}), "cardusd"), 0)
     m["rates"] = rates(s.all0, s.laterk, i["smp"], i["pu"], i["every"], s.waits, nowt, i["t0w"], i["t0p"], m["week"], m["prev"], cu if cu > 0 else None)
     m["projection"] = projection(s, m["rates"]["h24"], nowt)

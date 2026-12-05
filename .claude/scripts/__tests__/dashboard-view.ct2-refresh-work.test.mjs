@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// The work a refresh does on Control Tower v2's page, counted (#562), on v2.html's page in jsdom: a read of the layout
+// The work a refresh does on Control Tower v2's page, counted (#562), on index.html's page in jsdom: a read of the layout
 // after a write lays the page out again, and a scroll over a page laid out many times each second stutters. v2 lays
 // the panels of the view in view out in its #grid with the same arrange() (parts/app-layout.js). Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, full, settle, cases, STUB_RO } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

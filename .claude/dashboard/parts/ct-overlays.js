@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's overlays (v2.html): one slot for the strip's popovers, the modals and the drawers, so the overlay
+// Control Tower v2's overlays (index.html): one slot for the strip's popovers, the modals and the drawers, so the overlay
 // that opens closes the one before it; the command palette (⌘K or Ctrl+K), the Keys modal (?), the t and d keys and
 // the toast stack. A modal or a drawer holds the focus: Tab and Shift+Tab stay in it, the workspace, the KPI ribbon and
 // the view ribbon are inert, and the page's one-key shortcuts do nothing. An anchored popover does neither. Esc closes
-// the overlay in the slot and gives the focus back to the control that opened it. v2.html loads this file after
+// the overlay in the slot and gives the focus back to the control that opened it. index.html loads this file after
 // parts/ct-shell-rules.js (the palette's entries: window.CT_SHELL) and before parts/ct-shell.js, whose start calls
 // CT_OVERLAYS.start with app.js's names and the shell's go.
 (() => {

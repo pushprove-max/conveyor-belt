@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's page writes nothing while idle (issue 1972), on v2.html's page in jsdom: each draw set its
+// Control Tower v2's page writes nothing while idle (issue 1972), on index.html's page in jsdom: each draw set its
 // attributes, texts and styles again whether or not the value changed, and each write, of the same value too, made the
 // browser work out the style of that part of the page again, so the page stuttered with no input. Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { T0, iso, clone, panel, tick, full, act, cases } from './dashboard-view.helpers.mjs';
 import { v2, $, pulse } from './dashboard-view.ct2-helpers.mjs';

@@ -71,8 +71,8 @@
     try { window.localStorage.setItem(TIME_SENT_KEY, '1'); } catch { /* then a kept 24-hour is sent again on the next visit */ }
     post('time', { time: app.prefs.time }).catch(() => {});
   }
-  // A page with a fixed layout (v2.html: parts/ct-shell.js sets app.fixedLayout) saves its preferences alone: the
-  // layout index.html keeps (each tab's order, hidden panels, lengths and collapsed ones) stays as it was saved.
+  // A page with a fixed layout (index.html: parts/ct-shell.js sets app.fixedLayout) saves its preferences alone: the
+  // layout kept in the same store (each tab's order, hidden panels, lengths and collapsed ones) stays as it was saved.
   function save() {
     const keep = app.fixedLayout ? stored() : { tabs: app.layouts };
     try { window.localStorage.setItem(STORE_KEY, JSON.stringify({ ...keep, ...app.prefs })); } catch { /* the layout then lasts for this visit */ }
@@ -188,7 +188,7 @@
   // Panel id opened when it is collapsed, for a control that jumps into it: a panel's ctx.expand and an overlay's (app-feed.js).
   function expand(id) { if (modules.has(id) && app.layouts[tabOf(id)].collapsed.includes(id)) toggle('collapsed', id, false); }
   // Restore puts the tab in view back as it was by default, with the density, theme, time and date. A page with a fixed
-  // layout (v2.html) keeps its own order: the default order names the panel in its Action Dock, which the grid then took.
+  // layout (index.html) keeps its own order: the default order names the panel in its Action Dock, which the grid then took.
   function reset() {
     change(() => {
       const d = defaults(app.tab);

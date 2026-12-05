@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › Commit Patterns view (v2.html): the Commit patterns box (#2665, parts/tests-patterns.js)
+// Control Tower v2's Tests › Commit Patterns view (index.html): the Commit patterns box (#2665, parts/tests-patterns.js)
 // and its controls. The watermark and the landed patterns' rates, the scan modes and the model of one run, each sent as
 // POST control pattern-scan with its exact flags, Run scan disabled with no Tests model and no model picked, a running
 // scan's bar, text, Stop and Copy, and the drawer of the newest scan that ended done, whose Dismiss and File are the
 // only controls that send. The view itself (the box alone, its tiers and triage parts): dashboard-view.ct2-patterns.
-// Shared setup: dashboard-view.helpers.mjs (TA.snap()) and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// Shared setup: dashboard-view.helpers.mjs (TA.snap()) and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, act, cases, clone, TA } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';

@@ -40,11 +40,12 @@ t_p2warmcold() {
 
 # Review of #2903, F2: while the build session stays warm through the API wait, the fix round of review 1's P2 resumes
 # that session (--resume with the id in <worktree>.claudelast), through the real cardfix(), session() and session1().
-# Bug it catches: session1() found the session warm but started the fix fresh, without its id.
+# Bug it catches: session1() found the session warm but started the fix fresh, without its id. The record holds the
+# tools and route a Claude build records (cltools(), lib/claudelast.sh), as a Claude fix resumes only a session of the same.
 t_p2warmresume() {
   setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo two >> a.txt' b.txt base; echo '{}' > "$FXWT.settings"
   printf '%s\n' '[P2] a.txt:2 the count is one short' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
-  afterrun "$(issue 7 2026-01-01)" 's=$(seat fix) && jq -cn --argjson s "$s" --argjson e "$EPOCHSECONDS" "{id: \"b1-2\", agent: \$s.agent, model: \$s.model, account: \"\", end: \$e, ctx: 60000}" > "$wt.claudelast"' \
+  afterrun "$(issue 7 2026-01-01)" 's=$(seat fix) && jq -cn --argjson s "$s" --argjson e "$EPOCHSECONDS" --argjson t "$(cltools "$wt")" "{id: \"b1-2\", agent: \$s.agent, model: \$s.model, account: \"\", end: \$e, ctx: 60000} + \$t" > "$wt.claudelast"' \
     'c=c7 n=7 rline="{}" fixed=0 sprompt="" br=""; apihold() { :; }; cardfix || :'
   local s; s=$(head -n 1 "$STUB/sessions" 2>&1)
   [[ " $s " == *" --resume b1-2 "* ]] || fail "the warm fix of review 1's P2 did not resume the build session b1-2: ${s:-no session} $(cat "$T/$CASE/run.out")"

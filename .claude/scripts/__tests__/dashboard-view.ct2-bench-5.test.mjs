@@ -3,7 +3,7 @@
 // sections in the mockup's order with its headings and the fixture's figures, in the mockup's Sample view (BH.study(),
 // 7 arms on 50 tasks) and its "Your data now" view (BH.few(), 2 runs of 1 task kept before the grade's report); the
 // Scoreboard's tiers by the noise of sqrt(2n) tasks; and the view ribbon as a tablist. The runs come from GET bench,
-// not the snapshot. Each view is picked from v2.html's view ribbon. Shared setup: dashboard-view.helpers.mjs (BH) and
+// not the snapshot. Each view is picked from index.html's view ribbon. Shared setup: dashboard-view.helpers.mjs (BH) and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { settle, act, cases, next, BH, T0, iso } from './dashboard-view.helpers.mjs';
@@ -21,7 +21,7 @@ const q = (w, s) => page(w).querySelector(s);
 const rows = (el) => Array.from(el.querySelectorAll('tbody tr'), (r) => Array.from(r.children, text));
 const stats = (w) => Array.from(page(w).querySelectorAll('.bench-stat'), (s) => Array.from(s.children, text));
 const box = (w, title) => Array.from(page(w).querySelectorAll('.bench-box')).find((b) => b.querySelector('.bench-h') && b.querySelector('.bench-h').firstChild.textContent.trim() === title);
-// v2.html at Benchmarks with set served (BH.open), its reads answered; at the view p when given.
+// index.html at Benchmarks with set served (BH.open), its reads answered; at the view p when given.
 async function opened(set, p) {
   const w = v2({ query: '?tab=bench' });
   BH.open(w, set);

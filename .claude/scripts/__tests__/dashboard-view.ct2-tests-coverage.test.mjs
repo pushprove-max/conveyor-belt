@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Overview (v2.html): a card's timeline on the Belt shows the changed lines no test reached (#309),
+// Control Tower v2's Overview (index.html): a card's timeline on the Belt shows the changed lines no test reached (#309),
 // from the coverage report its test run wrote (the test record's coverage, testlist.sh uncovered()). Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { T0, iso, panel, deliver, trackOf, full, cases, openEvery } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

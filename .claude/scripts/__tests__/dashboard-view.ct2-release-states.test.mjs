@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Release view: the Release panel's states that its run record alone does not show plainly, on
-// v2.html's page in jsdom: a release refused over a failed suite, a full test run that passed on main's head, a version
+// index.html's page in jsdom: a release refused over a failed suite, a full test run that passed on main's head, a version
 // already released, the mode question on a box, Run suite again (issue 1430), and Release without tests. The panel's
 // other cases are in dashboard-view.ct2-release.test.mjs. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, full, panel, act, settle, later, cases } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

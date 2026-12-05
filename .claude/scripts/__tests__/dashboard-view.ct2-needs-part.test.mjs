@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Needs you's Retry fresh and Change Done-when on a blocked split part (panels/needs.js, parts/needs-amend.js), in
-// Control Tower v2's Action Dock (v2.html): the part is named and sent by its card id, as POST /control retry <card id>
+// Control Tower v2's Action Dock (index.html): the part is named and sent by its card id, as POST /control retry <card id>
 // --fresh and part <card id> amend <items>. A split part's name on the belt, in Needs you and in Landed, with its place
 // (<n>/<of>) (parts/app-text.js issueLink()). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';

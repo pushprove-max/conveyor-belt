@@ -235,3 +235,47 @@ t_fitrecjudge() {
   [ ! -e "$STUB/sessions" ] && [ "$(fitlines c7)" = "fit ok judge," ] \
     || fail "a fast resolver merge that fitted did not write one fit ok judge line, or a session ran: $(fitlines c7) $(cat "$T/$CASE/run.out")"
 }
+
+# The fast resolver's stand-in, as fastfit() sets fj when its judge call ran: asked for claude-sonnet-5-5, its stats
+# say claude-opus-5-5 ran it, 50000 output tokens ($1 at Opus's list price, $0.50 at Sonnet's), its own sec 4. It
+# exits <exit>; the worktree goes back on main when it does not fit.
+FITJUDGE='{"model":"claude-sonnet-5-5","effort":"high","sec":4,"tokens":{"claude":50000,"codex":0},"usage":{"input":0,"write":0,"write1h":0,"read":0,"output":50000},"stats":{"models":["claude-opus-5-5"]}}'
+fitjudge() { echo "fastfit() { fj='$FITJUDGE'; [ $1 = 0 ] || git -C \"\$1\" reset -q --hard \"\$3\"; return $1; }"; }
+
+# Issue 2942 (D1). Bug it catches: the fast resolver's judge call that ran and did not fit, a paid call, left no usage
+# on the card's records, so spent() and the card's dollar limit (cardusd) left it out. Its fit failed judge line holds
+# the call's model, effort, tokens and usage, and the fit's own sec; the session's fit ok session line holds none; the
+# steps spent() prices (cardsteps()) hold the fit line, at that call's $1.
+# Bug it catches (review E1): the fit line left out the judge's stats, so a call asked for Sonnet that ran on Opus was
+# priced at Sonnet's $0.50, not the $1 of the model that ran it.
+t_fitrecusage() {
+  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo seven > a.txt' a.txt main
+  echo eight > "$R/a.txt"; git -C "$R" commit -qam "title 8 (#8)" || fail "#8 could not land"
+  fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck="" trc="" sec="" ph="" vl=""
+    '"$(fitjudge 1)"'; session() { printf "eight\nseven\n" > "$1/a.txt" && echo "{}"; }
+    settle c7 7 "$FXWT" "Build the issue." land "{}"; echo "settle: $?"; cardsteps c7 > "$STUB/steps"
+    jq -c "map(.step)" "$STUB/steps"; jq -c "map(select(.step == \"fit\"))" "$STUB/steps" | stepsusd'
+  local got; got=$(st 'select(.card == "c7" and .step == "fit") | [.result, .fitKind, .model, .stats.models, .effort, .tokens.claude, .usage.output, .sec < 4] | @json' | tr '\n' ' ')
+  [ "$got" = '["failed","judge","claude-sonnet-5-5",["claude-opus-5-5"],"high",50000,50000,true] ["ok","session",null,null,null,0,null,true] ' ] \
+    || fail "the fit lines of a fast resolver's call that ran and did not fit, then the session's, are not the call's usage then none: $got $(cat "$T/$CASE/run.out")"
+  # The stand-in session's own step line holds no usage, so the card's whole total has no price: the fit step's is read.
+  [ "$(tail -n 2 "$T/$CASE/run.out" | tr '\n' ' ')" = '["fit","fix"] 1.0 ' ] \
+    || fail "spent()'s steps of c7 (cardsteps()) do not hold the fit line of its fast resolver's call at \$1: $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 2942 (D1). Bug it catches: a stacked card's fit writes no fit line (t_fitrecstacked), so a fast resolver's judge
+# call that ran there, paid for, was on no record. c7 and its stack's base (c8) both change a.txt's first line: the
+# conflict goes to the stand-in, which fits; one fit ok judge line holds the call's usage, its sec the call's 4.
+t_fitrecstackeduse() {
+  local b s=$T/$CASE/s8
+  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo seven > a.txt' a.txt $'one\ntwo'
+  git -C "$R" worktree add -q --detach "$s" main && printf 'ONE\ntwo\n' > "$s/a.txt" && git -C "$s" commit -qam c8 && b=$(git -C "$s" rev-parse HEAD) \
+    || fail "the stack's base could not be made"
+  fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck="" ph="" vl=""
+    claim() { echo "{\"on\":\"c8\",\"paths\":[\"a.txt\"]}"; }; stackto() { echo '"$b"'; }
+    '"$(fitjudge 0)"'; session() { echo session >> "$STUB/sessions"; return 1; }
+    settle c7 7 "$FXWT" "Build the issue." land "{}"; echo "settle: $?"'
+  local got; got=$(st 'select(.card == "c7" and .step == "fit") | [.result, .fitKind, .sec, .usage.output] | @json' | tr '\n' ' ')
+  [ "$got" = '["ok","judge",4,50000] ' ] && [ ! -e "$STUB/sessions" ] \
+    || fail "a stacked card's fast resolver call that ran did not write one fit ok judge line with its usage and sec: $got $(cat "$T/$CASE/run.out")"
+}

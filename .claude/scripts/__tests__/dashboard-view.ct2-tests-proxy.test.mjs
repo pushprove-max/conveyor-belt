@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › File Explorer (v2.html): the proxy checks (#780): the Proxy checks chip on a file's row
+// Control Tower v2's Tests › File Explorer (index.html): the proxy checks (#780): the Proxy checks chip on a file's row
 // with its lines and the comment that says why beside it, and the Proxy checks filter. Shared setup:
 // dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS, with the Tests model and the actions) and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { cssAt, deliver, cases, TA, panel, setSize } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

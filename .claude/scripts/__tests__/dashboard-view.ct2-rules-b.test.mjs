@@ -4,7 +4,7 @@
 // rail of Step 0 and the seven groups) and Rules › Model Prices (the :fast editor and Add model), each with the
 // mockup's button labels. The behaviour of each part on its own: dashboard-view.ct2-rules-presets.test.mjs,
 // dashboard-view.ct2-setup-studio.test.mjs and dashboard-view.ct2-rules-prices.test.mjs.
-// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { deliver, settle, full, act, panel, pricesP, clone, cases, css } from './dashboard-view.helpers.mjs';

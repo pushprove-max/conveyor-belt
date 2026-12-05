@@ -2,7 +2,7 @@
 // Control Tower v2's Rules destination on its page in jsdom, at Rules › Rules: the rule "Serena (code search in card
 // sessions)" (Models), the control record's rules.serena, a checkbox a role, sent as `control rules serena=<roles>|off`,
 // with the snapshot's serena (what the build machine found) under it. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, act, rulesP, ruled } from './dashboard-view.helpers.mjs';

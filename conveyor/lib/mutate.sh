@@ -234,9 +234,10 @@ with every part it asks for. The check runs again on your change.'
 # (lib/donewhen.sh) writes its line: mutgate() at build on <worktree>, its whole change staged first. A fix that
 # changed nothing (the worktree's tree is the one session() kept before it, <worktree>.before) is not checked; a build
 # that changed nothing changes no test file, so mutgate() checks nothing. While
-# a file scores under rules.mutmin, the session is resumed on <step> and <seat> (MUTRESUME: session1(), lib/session.sh,
+# a file scores under rules.mutmin, the session is resumed on <step> and <seat> (WARMRESUME: session1(), lib/session.sh,
 # resumes the card's warm session through fixresume(), else starts a fresh one), told the sessions' prompt, MUTFIX
-# (above) and the check's reason, and the check runs again: MUTRESUMES times at most. The dollar limits read
+# (above) and the check's reason (a warm session that still holds the sessions' prompt is told MUTFIX and the reason
+# alone, its delta), and the check runs again: MUTRESUMES times at most. The dollar limits read
 # the sessions before a resume as one more <step> line (SPENTMORE, made by line(), lib/records.sh). A score still under the
 # minimum, or a check that could not run (why goes to stderr, the log), does not fail the step. A build's resume may
 # ask the owner a decision (ASKOK; askall(), lib/decision.sh, as buildsession() does), given every session of the step
@@ -256,7 +257,7 @@ mutsession() { # <card> <issue> <worktree> <the sessions' prompt> <step: build o
     [ $x != 2 ] || echo "conveyor: card $1: its mutation check (rule Mutation checks) could not run, and the $5 step goes on: $MUTWHY" >&2
     [ $x = 1 ] && [ $r -lt $MUTRESUMES ] || break
     r=$((r + 1))
-    t=$(MUTRESUME=1 ASKOK=$ask SPENTMORE=$(line "$1" "$2" "$5" ok "$(jq -c 'del(.ok)' <<<"$f")") session "$3" "$4"$'\n\n'"$MUTFIX"$'\n'"$MUTWHY" "$5" "$6") || { askspent "$3" "$f" "$why" "$5"; printf '%s\n' "$t"; return 1; }
+    t=$(WARMRESUME=1 ASKOK=$ask SPENTMORE=$(line "$1" "$2" "$5" ok "$(jq -c 'del(.ok)' <<<"$f")") session "$3" "$4"$'\n\n'"$MUTFIX"$'\n'"$MUTWHY" "$5" "$6" "$MUTFIX"$'\n'"$MUTWHY" "$4") || { askspent "$3" "$f" "$why" "$5"; printf '%s\n' "$t"; return 1; }
     f=$(jq -c --argjson f "$(jq -c --arg r "$why" '{reason: $r, spent: del(.ok)}' <<<"$f")" "$BOTHTRIES" <<<"$t")
     f=$(askall "$1" "$2" "$3" "$f") || { printf '%s\n' "$f"; return 1; } # f folds every session of the step, so the dollar limits and a blocked line read them all
   done

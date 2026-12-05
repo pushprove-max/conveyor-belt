@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Self-heals tab's batch sheet (parts/heals-page.js asks for it by name, DASH_APP.use, with what it shares). On
-// v2.html it is a drawer at the right, in the one overlay slot (parts/ct-overlays.js), over the page, which stays drawn
+// index.html it is a drawer at the right, in the one overlay slot (parts/ct-overlays.js), over the page, which stays drawn
 // under it: the list keeps its scroll. On index.html, which has no overlay slot, it is drawn in place of the page. An
 // area card's Review batch, the bar's File a batch card, the detail panel's Add to the <area> batch and a docs area's
 // File docs sweep card open it (open). The address names the open sheet (?sheet=<list>|<project>|<area>): Back closes
@@ -10,7 +10,7 @@
 (() => {
   let S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft;
   const OV = () => window.CT_OVERLAYS;
-  // The drawer that holds the sheet on v2.html, made at its first open; null on index.html.
+  // The drawer that holds the sheet on Control Tower v2 (index.html), made at its first open; null before it.
   let drawer = null;
   const root = () => (OV() ? drawer : S.el);
   const addrOf = (sh) => `${sh.list}|${sh.repo}|${sh.area || ''}`;

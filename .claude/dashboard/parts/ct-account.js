@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Account & Security dialog (v2.html, #account): the strip's Account button, Menu's Account and
+// Control Tower v2's Account & Security dialog (index.html, #account): the strip's Account button, Menu's Account and
 // security and the palette's entry open it, in the one overlay slot (parts/ct-overlays.js). It reads GET /me and, for
 // an admin, GET /users, and writes with POST /me, POST /users and POST /logout, as account.html does. Its tabs follow
 // who is logged in (rules.tabsOf): a member has Your account alone, and /users is never asked; an admin has Your
@@ -8,7 +8,7 @@
 // Each change to another user or to one of their devices acts on a second click (app.twice), never a browser dialog.
 // The first click that turns No login on this device off snaps the switch back on, with a warning. An authenticator
 // setup under way (its QR and code, then its recovery codes) stays as it is while the dialog reads the account again.
-// Everything the server sent reaches the page as text, never as markup. v2.html loads this file after
+// Everything the server sent reaches the page as text, never as markup. index.html loads this file after
 // parts/ct-overlays.js and before parts/ct-shell.js, whose start calls CT_ACCOUNT.start.
 (() => {
   'use strict';

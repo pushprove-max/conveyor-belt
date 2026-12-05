@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// A card's lines on Control Tower v2's page (v2.html), at Live Floor's On the Belt and Landed Today: what started a
+// A card's lines on Control Tower v2's page (index.html), at Live Floor's On the Belt and Landed Today: what started a
 // fix, its reviews, its cost so far, what it waits on, and cards that landed in one batch. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';

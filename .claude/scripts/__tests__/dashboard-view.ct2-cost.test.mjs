@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Cost on Control Tower v2's page (v2.html), at Telemetry's Cost & Judge Replay: its first-review GO line, and a
+// Cost on Control Tower v2's page (index.html), at Telemetry's Cost & Judge Replay: its first-review GO line, and a
 // refresh that leaves in place what did not change (issue 2012), in Cost and in Live Floor's On the Belt; the ~ of
 // an estimated cost wherever v2 shows one (#1585); and Landed's and Cost's rows kept by card through a new part or
 // history (issue 547); the rule Pick settings' table of picked cards, its trials and the judge replay (#763).

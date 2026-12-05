@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Rules destination on its page in jsdom: the rule "Test files at once" at Rules › Rules, the
 // control record's suiteAtOnce, the most test files a parallel release suite runs together, sent as
-// `control atonce <n>`. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// `control atonce <n>`. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { deliver, next, settle, full, act, rulesP, ruled, cases } from './dashboard-view.helpers.mjs';

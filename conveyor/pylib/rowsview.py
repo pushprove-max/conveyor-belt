@@ -379,7 +379,9 @@ def stepline(x, pt):
     more = {k: x.get(k) for k in ("result", "effort", "counts", "tests", "stats", "unread", "alsoUsed")}
     more.update(ran=x.get("sec"), route=x.get("route"), wait=alt(x.get("slotWait"), x.get("wait")) if _step(x) == "test" else None,
                 waitAt=x.get("slotWaitAt") if _step(x) == "test" else None, runEnd=x.get("runEnd") if _step(x) == "test" else None,
-                judgeWrites=_writes(x.get("judge")))
+                judgeWrites=_writes(x.get("judge")),
+                resumedFix=True if _step(x) == "fix" and x.get("resumedFix") is True else None,
+                resumeLost=True if _step(x) == "fix" and x.get("resumeLost") is True else None)
     return {**out, **nonull(more)}
 
 
@@ -390,7 +392,9 @@ def spentline(x, pt):
            "tokens": {"claude": alt(g(tk, "claude"), 0), "codex": alt(g(tk, "codex"), 0)}, "usage": sp.get("usage")}
     if truth(sp.get("model")):
         out["model"] = sp["model"]
-    more = {"result": "fail", **{k: sp.get(k) for k in ("effort", "stats", "unread", "alsoUsed")}, "ran": sp.get("sec"), "route": sp.get("route")}
+    more = {"result": "fail", **{k: sp.get(k) for k in ("effort", "stats", "unread", "alsoUsed")}, "ran": sp.get("sec"), "route": sp.get("route"),
+            "resumedFix": True if sp.get("step") == "fix" and sp.get("resumedFix") is True else None,
+            "resumeLost": True if sp.get("step") == "fix" and sp.get("resumeLost") is True else None}
     return {**out, **nonull(more)}
 
 
@@ -424,7 +428,8 @@ def _nomark(s, x, gt):
     step = _step(x)
     if s.get("n") == 0 and isnum(s.get("n")):
         s["first"] = {k: x.get(k) for k in FIRST}
-    elif _is(*SESSIONS)(x) or (step in ("judge", "split") and "sec" in x) or (step == "warm" and isinstance(x.get("usage"), dict)):
+    elif _is(*SESSIONS)(x) or (step in ("judge", "split", "grown") and "sec" in x) or (step in ("warm", "fit") and isinstance(x.get("usage"), dict)) \
+            or (step == "fit" and isinstance(x.get("unread"), str)):
         s["s1"] = jadd(s.get("s1"), [stepline(x, gt)])
     elif step == "blocked" and isinstance(x.get("spent"), dict):
         s["s2"] = jadd(s.get("s2"), [spentline(x, gt)])

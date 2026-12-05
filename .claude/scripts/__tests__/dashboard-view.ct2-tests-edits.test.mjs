@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests destination (v2.html): Test edits by cards (#76), what each landed card did to a test file
+// Control Tower v2's Tests destination (index.html): Test edits by cards (#76), what each landed card did to a test file
 // main had (the engine's testedits, testfiles.test.sh tfedits), its Weakened and All edits filters, and an opened row's
 // own edits. Shared setup: dashboard-view.helpers.mjs (TESTS: e2e, merge and x) and dashboard-view.ct2-helpers.mjs
-// (v2.html's page).
+// (index.html's page).
 import assert from 'node:assert/strict';
 import { TESTS, clone, deliver, full, act, panel, cases } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Issue 407, from the Board's user-experience audit, on Control Tower v2's page (v2.html): Needs you, in the Action
+// Issue 407, from the Board's user-experience audit, on Control Tower v2's page (index.html): Needs you, in the Action
 // Dock, is the one home for what needs the owner, every button that changes real work follows one guard rule, every
 // action shows its result at once, a blocked card leads with why it failed, and a push failing while it is tried again
 // is said under Needs you's tick. Each case names the bug it catches. Shared setup: dashboard-view.helpers.mjs and

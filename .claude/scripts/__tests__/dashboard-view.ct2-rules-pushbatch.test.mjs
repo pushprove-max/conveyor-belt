@@ -3,7 +3,7 @@
 // tests" (Landing and push), the control record's rules.pushbatch, sent as `control rules pushbatch=<on|off>`, with
 // when its run starts (rules.pushbatchwhen: a number of landings or a UTC time HH:MM) and which tests it runs
 // (rules.pushbatchtests: linked or all). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
-// (v2.html's page).
+// (index.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

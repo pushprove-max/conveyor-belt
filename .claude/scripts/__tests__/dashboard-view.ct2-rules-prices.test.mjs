@@ -3,7 +3,7 @@
 // and the pack's prices, added models and aliases, each changed in its tile or line through `conveyor.sh prices` (POST
 // control); and the model's display name on the belt and in Metrics. Its layout (redesign B):
 // dashboard-view.ct2-prices.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
-// (v2.html's page).
+// (index.html's page).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { dirname } from 'node:path';

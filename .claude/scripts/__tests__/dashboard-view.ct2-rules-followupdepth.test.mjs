@@ -2,7 +2,7 @@
 // Control Tower v2's Rules destination on its page in jsdom: the row "Follow-up depth" at Rules › Rules, in the group
 // Which issues to build: the control record's rules.followupdepth (the follow-up depth cap, fudepthcap() in
 // conveyor/lib/paths.sh), sent as `control rules followupdepth=<n>`. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, act, rulesP, full, cases } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

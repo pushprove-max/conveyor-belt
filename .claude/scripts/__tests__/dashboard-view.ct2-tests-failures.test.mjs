@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › File Explorer (v2.html): the failures (#188). "Fails often" counts the failures no card's
+// Control Tower v2's Tests › File Explorer (index.html): the failures (#188). "Fails often" counts the failures no card's
 // change caused, those a card's change caused show apart as "failed on N card changes", each failure says its kind in
 // the row and its detail, and Fix failures previews an issue that asks a card to make the file succeed reliably. Shared
 // setup: dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS with the Tests model; fail(): one failed test
-// step) and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// step) and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';

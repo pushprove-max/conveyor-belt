@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// What the Board keeps through a reload, on Control Tower v2's page (v2.html): list lengths, Needs-you drafts and the
+// What the Board keeps through a reload, on Control Tower v2's page (index.html): list lengths, Needs-you drafts and the
 // Board filter, in sessionStorage. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';

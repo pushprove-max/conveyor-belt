@@ -2,7 +2,7 @@
 // Control Tower v2's Rules destination on its page in jsdom: the row "Auto-file docs sweeps" at Rules › Rules, in the
 // group Automation & Foreman: the control record's rules.docsweeps (whether the loop files docs sweep cards,
 // healssweep() in lib/heals.sh), sent as `control rules docsweeps=on|off`. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, act, rulesP, cases } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

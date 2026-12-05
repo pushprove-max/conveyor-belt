@@ -240,11 +240,18 @@ export const VIEW = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'
 export const read = (name) => fs.readFileSync(path.join(VIEW, name), 'utf8');
 // The kinds of Needs you, as dashboard.sh sends them (needs.kinds): the list the Foreman watcher reads too.
 export const KINDS = JSON.parse(fs.readFileSync(path.join(VIEW, '..', 'scripts', 'dashboard_needs.json'), 'utf8'));
-// The old Board's page and stylesheet, null when the source has none (the swap to v2.html removes them): a case that
-// reads one fails at that read, and a v2.html case (dashboard-view.ct2-helpers.mjs), which reads neither, still runs.
-const oldFile = (name) => (fs.existsSync(path.join(VIEW, name)) ? read(name) : null);
-export const html = oldFile('index.html');
-export const css = oldFile('app.css');
+// The Board's page, index.html (Control Tower v2), that boot() builds when given no other; and its own scripts, each
+// it loads after panels/index.js and before boot.js starts the page (the shell), in its order.
+export const html = read('index.html');
+const V2_FILES = (() => {
+  const all = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g), (m) => m[1]);
+  const from = all.indexOf('panels/index.js'), to = all.indexOf('boot.js');
+  assert.ok(from >= 0 && to > from, `index.html loads panels/index.js and then boot.js: ${all.join(', ')}`);
+  return all.slice(from + 1, to);
+})();
+// index.html's stylesheet app.css, null when the source has none: a case that reads it fails at that read, and a case
+// that reads none still runs.
+export const css = fs.existsSync(path.join(VIEW, 'app.css')) ? read('app.css') : null;
 const appCss = () => { assert.ok(css !== null, 'the source has no app.css'); return css; };
 // jsdom lays nothing out and applies every @media rule as if it matched, so a case that reads the styles of a window
 // of a given width uses cssAt(): each @media block of app.css (or of the sheet given) that matches a window `width` px wide, unwrapped, and
@@ -365,6 +372,7 @@ export const STUB_RO = 'window.observers = []; window.ResizeObserver = class { c
 
 // One page in jsdom. `store` is what an earlier visit left in localStorage; `list` and `extra` stand in for
 // panels/index.js and for panel files of the test's own; `tab` is the tab the address opens (none: the page's own).
+// `at`: the address's path after the host ('index.html'; '' for the Board's root address, /).
 // `session`, when given, is the page's sessionStorage (one a test shares between two pages, or one that throws).
 // `loader`: the page loads its files as a browser does, panels/index.js and boot.js (bootFiles; list and extra are
 // not used); one in `failing` fails to load. `serverTime` is the Time the server keeps ({time}: its time.json, which
@@ -373,15 +381,15 @@ export const STUB_RO = 'window.observers = []; window.ResizeObserver = class { c
 // parts/<name>.js) to the change a test makes to its text before the page runs it, as a later version of that part
 // would be. `channel`: the page's BroadcastChannel (jsdom has none), one class two pages share as two tabs do.
 // `open`: the panels the owner opens (expand) before any data, for a case that reads one that starts collapsed: a
-// collapsed panel is not drawn (app-feed.js, draw()). `page` (with `loader`): the page file (v2.html) whose body and
+// collapsed panel is not drawn (app-feed.js, draw()). `page` (with `loader`): the page file (index.html) whose body and
 // root class the page takes and whose own scripts then run in its order (loadPage()). `doc`: the page file's text the
-// document is built from (its head stays); none: `page`'s, or index.html's.
-export function boot({ doc = null, store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null, patch = {}, channel = null, open = [], page = null } = {}) {
+// document is built from (its head stays); none: `page`'s, or index.html's, whose own scripts (V2_FILES) then run before
+// `extra`, as the browser loads them.
+export function boot({ doc = null, store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null, patch = {}, channel = null, open = [], page = null, at = 'index.html' } = {}) {
   const { JSDOM, VirtualConsole } = dom();
   const virtualConsole = new VirtualConsole();
   const src = doc || (page ? read(page) : html);
-  assert.ok(src, 'the source has no index.html: give boot() the page to build (doc)');
-  const w = new JSDOM(src, { url: `https://dash.test/index.html${tab ? `?tab=${tab}` : query}`, runScripts: 'outside-only', virtualConsole }).window;
+  const w = new JSDOM(src, { url: `https://dash.test/${at}${tab ? `?tab=${tab}` : query}`, runScripts: 'outside-only', virtualConsole }).window;
   w.navigations = 0;
   // jsdom cannot navigate: a page that goes to the login, or reloads itself, is seen as this report.
   virtualConsole.on('jsdomError', (e) => { if (/navigation/.test(e.message)) w.navigations += 1; else throw e; });
@@ -561,6 +569,7 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
   w.DASH_PANELS = list.slice();
   w.DASH_BENCH_PAGES = PAGE_LISTS.DASH_BENCH_PAGES;  // panels/index.js's list of the Benchmarks pages
   for (const id of list) if (fs.existsSync(path.join(VIEW, 'panels', `${id}.js`))) w.eval(read(`panels/${id}.js`));
+  if (!doc && !page) for (const f of V2_FILES) w.eval(read(f));
   if (extra) w.eval(extra);
   w.DASH_APP.start();
   for (const id of open) expand(w, id);
@@ -939,7 +948,8 @@ export const SAYS = {
 };
 
 // ---- lookups more than one file's cases use ----
-export const tabBtn = (w, t) => w.document.getElementById(`tab-${t}`);
+// index.html's top nav button of destination d (ct-shell-rules.js DESTS): live (Live Floor, app.js tab overview), belt3d (3D View).
+export const navBtn = (w, d) => w.document.getElementById(`nav-${d}`);
 
 // The Board: the loop steered from the page, one POST control a change.
 export const board = (w) => panel(w, 'board');

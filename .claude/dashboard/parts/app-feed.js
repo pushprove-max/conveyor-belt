@@ -414,7 +414,7 @@
     });
   }
   // The machine head, under the tabs on every tab: head.js states it (machine: {part, draw(el, data, ctx)}) and it is
-  // drawn from that part, whichever tab is open; with no such part to draw (not read, or an error) it is not shown. Its links take app.panelHref (v2.html's own: ct-shell.js).
+  // drawn from that part, whichever tab is open; with no such part to draw (not read, or an error) it is not shown. Its links take app.panelHref (index.html's own: ct-shell.js).
   function drawMachine(part) {
     const el = byId('machine-head'), mod = app.headMod && app.headMod.machine;
     if (!el || !mod || typeof mod.draw !== 'function') return;

@@ -389,7 +389,8 @@ SNAPKEEP=20 PUSHKEEP=100
 # run's) and the steps with no price; splitOutcome, the cards by the split verdict in force for them (their own split
 # line, else the last one of their issue before they started), of the 7 days, {split, kept}, each {cards (those cards),
 # children (their slice cards, or the cards of the issues they filed), parentUsd, childUsd, usd: both,
-# leftOut} (HISTORY has both as metrics.blockedSpend and metrics.splitOutcome); and
+# leftOut} (HISTORY has both as metrics.blockedSpend and metrics.splitOutcome); resume and warm, the fixes and the
+# keep-warm pings of the cards that ended in the 7 days (resumeroll() in jq/metrics.jq); and
 # steps, each card with a step that ended in the last 25 h ({card, issue, name when it has one, steps: those steps'
 # {step, time, writes, judgeWrites}}), not cut at SNAPKEEP as cards is: the Board's cache-write alert names the card step of each
 # session that wrote cache in its 24 h by them, from more cards than the newest SNAPKEEP.

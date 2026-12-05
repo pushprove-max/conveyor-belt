@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's shell (v2.html, until the swap puts it on index.html): the Top Telemetry Strip (the 8
+// Control Tower v2's shell (index.html): the Top Telemetry Strip (the 8
 // destinations, Scope, Machine Pulse, Needs you and the utilities), the alert strip, the sub-view ribbon, the
 // steering bar, the Needs you Action Dock and the fixed layout of the panels. It draws round app.js and does not change it: the panels, the live
 // feed, the head's 7 tiles (head.js, in the KPI ribbon), the machine head (in Machine Pulse) and Preferences are
-// app.js's own, drawn from the same data as on index.html. v2.html loads this file after panels/index.js,
+// app.js's own, drawn from the same data as on the old Board. index.html loads this file after panels/index.js,
 // parts/ct-shell-rules.js and parts/ct-overlays.js, and before boot.js; boot.js calls DASH_APP.start() once every file is in, and the start
 // here runs app.js's start, then puts the shell round it. Its rules (the routes, the badges, the views' figures, the
 // weekly meter, the project steered and the tiles' links) are parts/ct-shell-rules.js's: window.CT_SHELL. Its

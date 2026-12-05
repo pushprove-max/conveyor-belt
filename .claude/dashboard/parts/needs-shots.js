@@ -80,7 +80,7 @@
     ul.append(...pairShots(list).map((g) => {
       if (g.pair) return pairEl(h, g, fig, srcOf, box);
       const item = h('li', 'shot');
-      // On a page with an overlay slot (v2.html) a single screenshot opens its dialog (view()), as the mockup draws it.
+      // On a page with an overlay slot (index.html) a single screenshot opens its dialog (view()), as the mockup draws it.
       item.append(window.CT_OVERLAYS ? thumb(h, srcOf(g.shot.file), g.shot.caption, (b) => view(h, c, ctx, g.shot, srcOf, box, b)) : fig(g.shot.file, g.shot.caption, ''));
       return item;
     }));
@@ -89,7 +89,7 @@
   }
   // A pair of screenshots (pairShots()) as one item, as the mockup draws it: its name, a Before / After chip, "No
   // visible change" when the two are one image, a Compare button and the Before and After images side by side, each
-  // of which opens Compare too. Compare is a modal of the page's overlay slot (CT_OVERLAYS, v2.html): on a page with
+  // of which opens Compare too. Compare is a modal of the page's overlay slot (CT_OVERLAYS, index.html): on a page with
   // none, the pair has no Compare and each image is a link to the image.
   function pairEl(h, g, fig, srcOf, box) {
     const item = h('li', 'shot shot-pair'), head = h('div', 'shot-head'), side = h('div', 'shot-side');

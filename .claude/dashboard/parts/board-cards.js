@@ -354,7 +354,7 @@
     if (!open) return;
     const before = typeof c.before === 'string' ? c.before : 'Not kept: the text at your yes was not saved', now = typeof c.now === 'string' ? c.now : '';
     const box = h('div', 'rules-change');
-    // v2.html (html.ct: its ct-shell.css draws .diff-split) draws the mockup's side-by-side diff (sideDiff,
+    // index.html (html.ct: its ct-shell.css draws .diff-split) draws the mockup's side-by-side diff (sideDiff,
     // parts/app-format.js): each line beside its line, a changed line marked, and who edited it on the side Now.
     if (document.documentElement.classList.contains('ct')) box.append(S.ctx.text.sideDiff('At your yes', before, `Now (edited by @${c.by})`, now));
     else {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The four limits of the rule Split large issues on Control Tower v2's Rules destination (v2.html): a row each under
+// The four limits of the rule Split large issues on Control Tower v2's Rules destination (index.html): a row each under
 // the rule's switch, from the snapshot's packSplit ({doneWhen, files, areas, chars}, each {n, from}), set with the
 // action split-limits (`conveyor.sh split-limits`). Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.

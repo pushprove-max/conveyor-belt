@@ -267,8 +267,12 @@ export function createTimeline(wallStart = Date.now()) {
   }
 
   // A control action from the page (POST /control {action, args}): the new control record, as the host answers it,
-  // or an Error with the host's refusal. A test action (testaction <judge | explain> <file>) answers as
+  // or an Error with the host's refusal. A test action (testaction <judge | explain> <file>, or explain with --time: testAsk) answers as
   // `conveyor.sh testaction` does: a line, then the action's id; the demo has an answer for one file of each.
+  // A test action's [how, file] from its arguments, in the two shapes `conveyor.sh testaction` takes
+  // (lib/testaction.sh testaction()): <how> <file>, and explain --time <zone> <hours> <file>, as the Board sends an
+  // explain (parts/tests-mutation.js actArgs). Any other shape is [], which act() refuses.
+  const testAsk = (a) => (a.length === 2 ? a : a.length === 5 && a[0] === 'explain' && a[1] === '--time' ? [a[0], a[4]] : []);
   function act(action, args, t) {
     const a = (args || []).map(String);
     if (action === 'cap') control.cap = a[0] === 'off' ? 3 : Number(a[0]);
@@ -277,11 +281,11 @@ export function createTimeline(wallStart = Date.now()) {
     else if (action === 'release') control.held = control.held.filter((n) => !a.includes(String(n)));
     else if (action === 'rules') a.forEach((kv) => { const [k, v] = kv.split('='); control.rules[k] = v === 'on'; });
     else if (action === 'retry' && a[0] === '44') retriedAt = t;
-    else if (action === 'testaction' && TEST_ANSWERS[a[0]] && TEST_ANSWERS[a[0]].file === a[1]) {
-      const id = (0x7e3a9c51d2b0 + asked.length).toString(16);
-      asked.unshift({ id, how: a[0], at: t });
-      return `conveyor: started ${a[0]} of ${a[1]}\n${id}`;
-    } else return new Error(`the demo takes no ${action}`);
+    else if (action === 'testaction' && TEST_ANSWERS[testAsk(a)[0]] && TEST_ANSWERS[testAsk(a)[0]].file === testAsk(a)[1]) {
+      const [how, file] = testAsk(a), id = (0x7e3a9c51d2b0 + asked.length).toString(16);
+      asked.unshift({ id, how, at: t });
+      return `conveyor: started ${how} of ${file}\n${id}`;
+    } else return new Error(`the demo takes no ${action} ${a.join(' ')}`);
     return JSON.parse(JSON.stringify(control));
   }
   return { snapshot, act };

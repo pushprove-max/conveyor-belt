@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › File Explorer (v2.html): the other fix actions (#189). Fix hollow cases on a Hollow file,
+// Control Tower v2's Tests › File Explorer (index.html): the other fix actions (#189). Fix hollow cases on a Hollow file,
 // Fix the waiting on a file that Waits, and Make it run and Delete it on a file Never run, whose row says why it did
 // not run. Each opens the issue preview with its evidence and the Done-when its card's check proves. Shared setup:
 // dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS, with the Tests model; merge.test.sh waits, 2.5 times
-// its CPU seconds on the clock) and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// its CPU seconds on the clock) and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, act, cases, iso, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

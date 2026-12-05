@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Time (12-hour or 24-hour) and Date (mm/dd/yyyy or dd/mm/yyyy), set in Preferences (issue 458): the
 // times and dates the panels write follow them, and a change shows at once. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { STORE, T0, $, panel, deliver, next, full, saved, clone, issuesP, cases, iso, trackOf, settle, openEvery } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

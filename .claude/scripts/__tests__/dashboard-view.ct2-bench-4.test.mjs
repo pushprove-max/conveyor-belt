@@ -3,7 +3,7 @@
 // approved mockup): each view's sections in the mockup's order with its headings and the fixture's figures, in the
 // mockup's Sample view (BH.study(), 7 arms on 50 tasks; BH.live(), the same arms in a run going) and its "Your data now"
 // view (BH.few(), 2 runs of 1 task); Compare's four boxes and verdict as the pickers change; Plan a run's slider, cost
-// and Start; Stop. Each view is picked from v2.html's view ribbon. Shared setup: dashboard-view.helpers.mjs (BH) and
+// and Start; Stop. Each view is picked from index.html's view ribbon. Shared setup: dashboard-view.helpers.mjs (BH) and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ const { bp, page, heads, TASKS } = BH;
 const picked = (w) => Array.from(w.document.querySelectorAll('#subribbon [data-sub][aria-selected="true"]'), (b) => b.dataset.sub);
 // The view p (a key of DASH_BENCH_PAGES) picked from the view ribbon.
 const go = (w, p) => $(w, `#sub-${p}`).click();
-// v2.html at Benchmarks.
+// index.html at Benchmarks.
 const bench = () => v2({ query: '?tab=bench' });
 const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 const q = (w, s) => page(w).querySelector(s);
@@ -28,7 +28,7 @@ const box = (w, title) => Array.from(page(w).querySelectorAll('.bench-box')).fin
 const fours = (w) => Array.from(page(w).querySelectorAll('.bench-four'), (b) => [b.lastChild.textContent, Number(b.firstChild.textContent)]);
 const kv = (el) => Array.from(el.querySelectorAll('dt'), (d) => [d.textContent, text(d.nextElementSibling)]);
 const pick = async (w, a, v) => { const s = act(bp(w), a); s.value = v; s.dispatchEvent(new w.Event('change')); await settle(); await settle(); };
-// v2.html at Benchmarks with set served (BH.open), its reads answered; at the view p when given.
+// index.html at Benchmarks with set served (BH.open), its reads answered; at the view p when given.
 async function opened(set, p) {
   const w = bench();
   BH.open(w, set);

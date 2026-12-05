@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Queue, its view Held & Queued (the Board panel; the loop bar and Push and tests at their Live
-// Floor views), on v2.html's page: the host's answer against the
+// Floor views), on index.html's page: the host's answer against the
 // snapshots, and every open issue in its column, Held with its reasons and filters, and a long column. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';

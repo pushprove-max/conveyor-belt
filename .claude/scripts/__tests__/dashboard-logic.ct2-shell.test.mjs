@@ -2,7 +2,7 @@
 // Control Tower v2's rules (parts/ct-shell-rules.js, window.CT_SHELL), with no page: the destination an address
 // opens, a destination's address, the panels each view shows, the badges, the views' figures, the weekly meter, the
 // project steered, the KPI tiles' links, the Needs you count in Scope, the command palette and the Action Dock's
-// filters. What v2.html does with
+// filters. What index.html does with
 // them: dashboard-view.ct2-shell.test.mjs and dashboard-view.ct2-overlays.test.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,7 +13,7 @@ const SRC = fs.readFileSync(new URL('../../dashboard/parts/ct-shell-rules.js', i
 const LISTS = fs.readFileSync(new URL('../../dashboard/panels/index.js', import.meta.url), 'utf8');
 const CT = (() => { const win = {}; new Function('window', LISTS)(win); new Function('window', SRC)(win); return win.CT_SHELL; })();
 const TABS = { live: 'overview', queue: 'overview', belt3d: 'belt3d', tests: 'tests', selfheals: 'selfheals', benchmarks: 'bench', telemetry: 'overview', rules: 'rules' };
-// The Overview tab's panels on v2.html, in their order: the machine's projects panel is among them there.
+// The Overview tab's panels on index.html, in their order: the machine's projects panel is among them there.
 const OVERVIEW = ['machine', 'board-loop', 'board', 'board-push', 'rules-issues', 'rules-produce', 'needs', 'belt', 'landed', 'release', 'declined', 'health', 'lanes', 'cost', 'metrics'];
 
 // ---- the routes ----
@@ -26,7 +26,7 @@ test('routes: the address of each of the 8 destinations, at each of its views, o
     assert.equal(tab, TABS[dest], `${dest} shows app.js's ${TABS[dest]} tab, which the server's PART_TABS names`);
     const views = (CT.SUBS[dest] || []).map((s) => s[0]);
     for (const sub of views.length ? views : [null]) {
-      const u = new URL(CT.addressOf('https://dash.test/v2.html', dest, sub));
+      const u = new URL(CT.addressOf('https://dash.test/index.html', dest, sub));
       assert.equal(u.searchParams.get('tab'), tab, `${dest}/${sub}: ${u}`);
       assert.deepEqual(CT.route(tab, u.searchParams.get('view'), u.hash.slice(1), {}), { dest, sub }, `${dest}/${sub}: ${u}`);
     }
@@ -58,7 +58,7 @@ test('routes: old addresses and odd views open the view that shows what they nam
 // Bugs it catches: Queue and Telemetry kept Release's #release-notes when you left Live Floor (a reload then opened
 // Release again); a view kept on a tab with no such view; and the filter, the sort or a walk dropped on a move.
 test('routes: a destination\'s address keeps every other parameter, drops a stale hash, and keeps Rules\' view only on Rules', () => {
-  const from = 'https://dash.test/v2.html?tab=overview&view=release&project=sample&psort=1&walk=c1&declined=c2&notesOf=sample&repo=sample#release-notes';
+  const from = 'https://dash.test/index.html?tab=overview&view=release&project=sample&psort=1&walk=c1&declined=c2&notesOf=sample&repo=sample#release-notes';
   const q = new URL(CT.addressOf(from, 'queue', 'board'));
   assert.deepEqual([q.searchParams.get('tab'), q.searchParams.get('view'), q.hash], ['overview', 'board', ''], String(q));
   for (const k of ['project', 'psort', 'walk', 'declined', 'notesOf', 'repo']) assert.ok(q.searchParams.has(k), `${k} kept: ${q}`);
@@ -66,9 +66,9 @@ test('routes: a destination\'s address keeps every other parameter, drops a stal
   assert.equal(new URL(CT.addressOf(from, 'telemetry', 'cost')).hash, '', 'Telemetry drops it');
   const b3 = new URL(CT.addressOf(from, 'belt3d', null));
   assert.deepEqual([b3.searchParams.get('tab'), b3.searchParams.has('view')], ['belt3d', false], String(b3));
-  const rules = 'https://dash.test/v2.html?tab=rules&view=prices';
+  const rules = 'https://dash.test/index.html?tab=rules&view=prices';
   assert.equal(new URL(CT.addressOf(rules, 'rules', null)).searchParams.get('view'), 'prices', 'staying on Rules keeps its view');
-  assert.equal(new URL(CT.addressOf('https://dash.test/v2.html?tab=tests&view=explorer', 'rules', null)).searchParams.has('view'), false, 'a Tests view is no Rules view');
+  assert.equal(new URL(CT.addressOf('https://dash.test/index.html?tab=tests&view=explorer', 'rules', null)).searchParams.has('view'), false, 'a Tests view is no Rules view');
   assert.equal(CT.addressOf(rules, 'nowhere', 'x'), rules, 'not a destination: the address as it was');
 });
 
@@ -76,7 +76,7 @@ test('routes: a destination\'s address keeps every other parameter, drops a stal
 // app.js has no tab of that name; and such a link with a view the destination has not kept it, or lost the other
 // parameters.
 test('routes: a destination\'s key in ?tab= gives that destination\'s own address, which opens it; any other tab gives none', () => {
-  const at = (q) => CT.destAddress(`https://dash.test/v2.html${q}`);
+  const at = (q) => CT.destAddress(`https://dash.test/index.html${q}`);
   const opens = (href) => { const u = new URL(href); return CT.route(u.searchParams.get('tab'), u.searchParams.get('view'), '', {}); };
   const cmp = new URL(at('?tab=benchmarks&view=compare&repo=sample'));
   assert.deepEqual([cmp.searchParams.get('tab'), cmp.searchParams.get('view'), cmp.searchParams.get('repo')], ['bench', 'compare', 'sample'], String(cmp));
@@ -136,13 +136,13 @@ test('testsParts: each Tests view of the Tests panel has its own parts; any othe
   assert.equal(CT.testsParts(undefined, undefined), null, 'nothing read');
 });
 
-// Bug it catches: a KPI tile opened with a key held (a new tab) going to index.html, the old Board, in place of v2's
+// Bug it catches: a KPI tile opened with a key held (a new tab) going to its tab with no view, in place of v2's
 // view that shows its panel.
 test('tile links: v2\'s address of the view that shows the panel, with the page\'s other parameters and the panel\'s anchor', () => {
-  const href = 'https://dash.test/board/v2.html?tab=tests&view=explorer&project=sample#release-notes';
+  const href = 'https://dash.test/board/index.html?tab=tests&view=explorer&project=sample#release-notes';
   const at = CT.landing('cost', 'overview', OVERVIEW);
-  assert.equal(CT.tileHref(href, 'cost', 'overview', at), 'https://dash.test/board/v2.html?tab=overview&view=cost&project=sample#panel-cost');
-  assert.equal(CT.tileHref(href, 'x', 'selfheals', null), 'https://dash.test/board/v2.html?tab=selfheals&project=sample#panel-x', 'no view: the tab alone');
+  assert.equal(CT.tileHref(href, 'cost', 'overview', at), 'https://dash.test/board/index.html?tab=overview&view=cost&project=sample#panel-cost');
+  assert.equal(CT.tileHref(href, 'x', 'selfheals', null), 'https://dash.test/board/index.html?tab=selfheals&project=sample#panel-x', 'no view: the tab alone');
 });
 
 // ---- the badges, the figures, the weekly meter and the project steered ----

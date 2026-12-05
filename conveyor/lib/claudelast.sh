@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The card's last Claude, OpenCode, Codex or agy session, so that a fix session (a review fix, seat fix, or a test fix, seat
-# testFix), or a session resumed by the rule Mutation checks (mutsession(), lib/mutate.sh), resumes it while its prompt cache is warm (session1(), lib/session.sh, which sources this file, as lib/push.sh
+# testFix), a session resumed by the rule Mutation checks (mutsession(), lib/mutate.sh), or a mechanical gate fix on the
+# builder seat (WARMRESUME: the docs, project checks, lint, persisted-contract, zero-tests, size-split and trailer fixes), resumes it while its prompt cache is warm (session1(), lib/session.sh, which sources this file, as lib/push.sh
 # does for claudepurge(), ocpurge() and agypurge()). <worktree>.claudelast is one JSON object: id (the session id its output names,
 # SESSID for Claude, OCSESSID for OpenCode; a Codex session's thread_id, cxthread(); an agy session's conversation id,
 # AGYCONVID), agent (claude, opencode, codex or antigravity),
@@ -15,7 +16,7 @@
 # login and for OpenCode, Codex and agy), step and told (the prompts that session was told, each turn's after the
 # one before, for fixwarm()), and for a Claude session disallowed, mcp and proxyNow (the --disallowedTools builder()
 # gave it, BUILDNOTOOLS with SERENA_NO; the MCP config of its --mcp-config, null for none; and whether it ran through
-# the fallback proxy, PROXY_NOW, lib/control.sh; for warmping()), and mu (the session's totals by model so far, CLMU, a
+# the fallback proxy, PROXY_NOW, lib/control.sh; for warmping()) and route (cltools(), for fixresume()), and mu (the session's totals by model so far, CLMU, a
 # ping's too; left out when no result gave them; for clbase()). It is written when a Claude, OpenCode, Codex or agy build, fix (on either seat)
 # or rebase session ends, and removed when a session on another agent ends, or when the output names no id (for an
 # OpenCode or agy session, no context either). It goes with the card's other worktree files (tidy(), lib/push.sh). A Codex
@@ -53,12 +54,10 @@ ISOTS='def ts: strings | capture("^(?<s>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9
 # The session's prompt cache was last written then, not when the CLI exited: its Stop hook may run long after.
 CLEND=$ISOTS'[inputs | fromjson? | objects | select(.type == "assistant" and .message.model? != "<synthetic>") | .timestamp | ts] | last | numbers | floor'
 claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt its last try was told>] [<the session ids of the step's earlier tries whose output showed a compaction (session1())>]
-  local id='' ctx='' roll='' cp='' old oc told='' tl='{}' mc=null mu='' end=$EPOCHSECONDS e
+  local id='' ctx='' roll='' cp='' old oc told='' tl='{}' mu='' end=$EPOCHSECONDS e
   case $2 in
-    # A Claude session's tools: its --disallowedTools and its MCP config (the Serena serenaargs() gave builder(), else
-    # none), and its route (the fallback proxy when PROXY_NOW is set), for warmping(); none when that config cannot be read.
-    claude) { [ -z "${SERENA_A[*]-}" ] || mc=$(jq -ce 'objects' "$1.mcp.json" 2>/dev/null); } \
-        && tl=$(jq -cn --arg d "$BUILDNOTOOLS${SERENA_NO-}" --argjson mc "$mc" --arg pn "${PROXY_NOW:-}" '{disallowed: $d, mcp: $mc, proxyNow: ($pn != "")}') || tl='{}'
+    # A Claude session's tools and route (cltools()), for warmping() and fixresume(); none when they cannot be read.
+    claude) tl=$(cltools "$1") || tl='{}'
       id=$(jq -rRn "$SESSID" "$1.out" 2>/dev/null)
       ctx=$(jq -rRn "$CLCTX" "$1.out" 2>/dev/null); mu=$(jq -cRn "$CLMU" "$1.out" 2>/dev/null)
       cp=$(jq -Rn "$CPBOUND" "$1.out" 2>/dev/null); [ -z "$id" ] || [[ " ${7:-} " != *" $id "* ]] || cp=true
@@ -163,13 +162,34 @@ cxlastpurge() { # <worktree>
 # <worktree>.claudelast names when that session ran on the same agent (a record with no agent is a Claude one), model
 # and account folder, ended FIXRESUMEAGE seconds ago or less, and its context (a number) is under FIXRESUMECTX; else
 # nothing, and the fix starts fresh (a missing file, one that is not one JSON object, an id that is not of letters,
-# digits and dashes, or for OpenCode and agy not of OCIDRE's form).
-fixresume() { # <worktree> <model> <account folder> [agent: claude (the default), opencode, codex or antigravity]
-  jq -rs --arg m "$2" --arg a "$3" --arg ag "${4:-claude}" --arg ore "$OCIDRE" --argjson now "$EPOCHSECONDS" --argjson age "$FIXRESUMEAGE" --argjson cx "$FIXRESUMECTX" \
+# digits and dashes, or for OpenCode and agy not of OCIDRE's form). With <tools> given (session1(), lib/session.sh,
+# after serenaargs(): cltools() of the session about to start), a Claude session is resumed only when its record holds
+# the same disallowed, mcp, proxyNow and route: other tools or another route miss the session's whole prompt cache. A record
+# with no such fields, or a <tools> that is not one JSON object, starts fresh. With no <tools> (fixcanresume(), which
+# asks before the fix's serenaargs() runs) they are not read.
+fixresume() { # <worktree> <model> <account folder> [agent: claude (the default), opencode, codex or antigravity] [<tools>]
+  local tl=null
+  [ $# -lt 5 ] || tl=$(jq -ce 'objects | select(keys == ["disallowed", "mcp", "proxyNow", "route"])' <<<"$5" 2>/dev/null) || tl=false
+  jq -rs --arg m "$2" --arg a "$3" --arg ag "${4:-claude}" --arg ore "$OCIDRE" --argjson now "$EPOCHSECONDS" --argjson age "$FIXRESUMEAGE" --argjson cx "$FIXRESUMECTX" --argjson tl "$tl" \
     'select(length == 1) | .[0] | objects
       | select((.agent // "claude") == $ag and ($ag == "claude" or $ag == "opencode" or $ag == "codex" or $ag == "antigravity")
         and (.id | type) == "string" and (.id | test(if $ag == "opencode" or $ag == "antigravity" then $ore else "^[0-9A-Za-z-]+$" end)) and .model == $m and .account == $a
-        and (.end | type) == "number" and $now - .end <= $age and (.ctx | type) == "number" and .ctx < $cx) | .id' "$1.claudelast" 2>/dev/null
+        and (.end | type) == "number" and $now - .end <= $age and (.ctx | type) == "number" and .ctx < $cx
+        and ($ag != "claude" or $tl == null or (has("mcp") and has("route") and {disallowed, mcp, proxyNow, route} == $tl))) | .id' "$1.claudelast" 2>/dev/null
+}
+# The tools and route of a Claude session that starts now, one JSON object: disallowed (the --disallowedTools builder()
+# gives it, BUILDNOTOOLS with SERENA_NO), mcp (the MCP config of its --mcp-config, the Serena serenaargs() gave it, in
+# <worktree>.mcp.json; null for none), proxyNow (whether it runs through the fallback proxy, PROXY_NOW, lib/control.sh)
+# and route (the route proxyenv() gives it now: proxyroute()'s word, "" when no proxy is set, and for "proxy" the
+# claudeProxy it goes through, claudeproxy(), with no roles: its kind, baseUrl, key names and toolSearch).
+# claudelast() records it, and fixresume() compares it. Fails when SERENA_A is set and that config cannot be read, or
+# the route is "proxy" and its claudeProxy cannot be read.
+cltools() { # <worktree>
+  local mc=null r p=''
+  [ -z "${SERENA_A[*]-}" ] || mc=$(jq -ce 'objects' "$1.mcp.json" 2>/dev/null) || return 1
+  proxypack; r=$(proxyroute); [ "$r" != proxy ] || p=$(claudeproxy)
+  jq -cne --arg d "$BUILDNOTOOLS${SERENA_NO-}" --argjson mc "$mc" --arg pn "${PROXY_NOW:-}" --arg r "$r" --arg p "$p" \
+    '{disallowed: $d, mcp: $mc, proxyNow: ($pn != ""), route: (if $r == "proxy" then $p | fromjson | objects | del(.roles) else $r end)}' 2>/dev/null
 }
 # What a session on a seat's <agent> and <model> runs with, and fixresume() matches: its model (a Codex model named by
 # its family is the newest of it: codexmodel()), its account folder (a Claude session's is ACCT's: acctenv(); OpenCode,

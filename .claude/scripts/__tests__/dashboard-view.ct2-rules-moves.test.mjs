@@ -2,7 +2,7 @@
 // Control Tower v2's Queue destination on its page in jsdom: the moved rows of All Open Issues at Queue › All Open
 // Issues (issue 177): a row Queue, Hold or their Undo moved stays shown as moved until a snapshot made after the change
 // shows it. Bug: the row went at once, a snapshot made before the change drew it again as held, and the next one took
-// it away. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// it away. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { T0, deliver, next, settle, full, act, record, issuesP, clone, tick, cases } from './dashboard-view.helpers.mjs';
