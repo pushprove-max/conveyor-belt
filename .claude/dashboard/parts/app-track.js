@@ -37,11 +37,13 @@
     if (s.lintFix === 'done' && s.state === 'done') return 'Build · lint fixed';
     return null;
   }
-  // Fix or Land step s's name, with its round n; null for another step, or for one that keeps its own name.
+  // Fix or Land step s's name, with its round n, or Land's while the card gets ready; null for another step, or for one that keeps its own name.
   function fixName(s, n) {
     const lint = s.lintFix === 'now' && s.state === 'now';
     if (s.name === 'Fix' && lint) return `Fix ${Math.max(n, 1)}: lint findings`;
     if (s.name === 'Land' && lint) return 'Land · lint fix';
+    // Between a passed review and the Test or Land step (the fit check, the lint after the review, a wait: track.jq ready).
+    if (s.name === 'Land' && s.ready === true && s.state === 'now') return 'Land: getting ready';
     if (s.name === 'Fix' && n >= 1 && (n > 1 || s.state === 'now')) return `Fix ${n}`;
     return null;
   }

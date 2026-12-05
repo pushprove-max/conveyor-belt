@@ -320,7 +320,7 @@ html.b3-filling .action-dock { display: none; }
   background: var(--surface-2); border: 1px solid var(--border); border-left: 3px solid var(--info); border-radius: var(--radius-sm); font: inherit; }
 .pcard { cursor: pointer; }
 .pcard:hover { border-color: var(--info); }
-.pcard-top, .pcard-chips, .belt-notes, .insp-top, .insp-judge, .pcard-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.pcard-top, .pcard-chips, .belt-notes, .belt-now, .insp-top, .insp-judge, .pcard-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 /* The name of the card a card waits behind stays on the chip's line ("Waiting behind <name>"). */
 .chip[data-note="gaveway"] .declined-line { display: inline; }
 .pcard-ref, .pcard-model, .pcard-refs, .pcard-last, .pcard-facts, .pcard-run-head { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); }

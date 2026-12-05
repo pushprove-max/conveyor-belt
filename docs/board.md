@@ -2066,6 +2066,14 @@ issue number, as a link, and the issue title.
   "Build · lint fixed". A lint fix before the landing, or before a review after a fix, is a Fix step: "Fix 2: lint
   findings". A lint fix before a review after a rebuild shows on the Land step: "Land · lint fix"
   ([Lint](configuration.md#lint)).
+- After a review passes, the card gets ready to land. It checks that its change still fits main, runs lint, and can
+  wait before its Test or Land step. In that time the Land step shows "Land: getting ready" as running, and Build
+  shows as done. The card's row shows a chip such as "Review 3 passed", then a chip that says what the card does:
+  "Checking that the change still fits main", "Lint", or "Waiting for" and what it waits for (the landing turn, room
+  under the card cap or the release). The Test step stays to come until its tests run.
+- When the card's records do not say what it does, as for a card from before these records, the row says "Between
+  steps". No step shows as running: each step that ended shows as done. A card that has built never shows Build with
+  "Writing the brief".
 - Each lint check shows in the card's steps as **lint**, closed under its bar, on one line: "5 lint commands · 3 pass
   · 2 with no file or no finding of this change". Open it to see a row for each command: a short name (the
   script's file name, such as `lint-shell.sh`; the size check as "Size, limit 800 lines"; for an inline command, its
