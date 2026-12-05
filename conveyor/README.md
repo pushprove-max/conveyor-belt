@@ -2156,6 +2156,11 @@ write for that generic hook. Each hook of `.conveyor/hooks.json` always runs. A 
 string `tool_name`, an object `tool_input`, a string `command` and `file_path` (when it has them), and no per-edit
 `file_path`, runs every hook. A skipped hook writes no row to the hook fire log.
 
+`dependency-addition-guard.sh` refuses a new package until the owner approves it. In a card session, only the
+owner's Yes to a picker headed `Dep <package>` in the main checkout approves it. The `CONVEYOR_DEP_APPROVED`
+setting (in the `env` of `.claude/settings.local.json`) and the `CONVEYOR_DEP_APPROVED=1` command prefix work only in
+the owner's session, and the refusal in a card session does not name them.
+
 When the jq builtin of `tools/sh-accel/load.sh` is already built in the cache, the dispatcher and each bash hook it
 starts run jq in the shell, with no jq process. A hook call never compiles the builtin. With no build in the cache, or a
 build that does not load, each jq call runs the jq on `PATH`. The missing build does not itself record a hook failure.

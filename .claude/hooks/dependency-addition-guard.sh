@@ -19,6 +19,7 @@
 #   CONVEYOR_DEP_APPROVED=<pkg>[,<pkg>]   (.claude/settings.local.json env)
 # No prefixes, no wildcards, so approving one package cannot approve its
 # neighbour, and an unapproved name in the same edit still blocks.
+# Both forms are the owner's: a card session (CONVEYOR_CARD set) gets neither, and its refusals do not name them.
 #
 # Deliberately allowed: bare `npm install` / `npm ci` (lockfile-driven),
 # version bumps of EXISTING deps in package.json.
@@ -41,7 +42,7 @@ TOOL=$(echo "$INPUT" | jq -r '.tool_name // empty')
 block() {
   echo "BLOCKED: adding a new dependency ($1) requires the owner's explicit approval first." >&2
   echo "Rule 2: check the stdlib, an already-installed package, or an existing helper in shared/ or src/utils/ before reaching for a new package." >&2
-  echo "If the owner has approved this exact package, install it with the token as the COMMAND PREFIX: CONVEYOR_DEP_APPROVED=1 npm install <pkg> (one command per approval; package.json direct edits stay blocked -- the install writes it)." >&2
+  [ -n "${CONVEYOR_CARD:-}" ] || echo "If the owner has approved this exact package, install it with the token as the COMMAND PREFIX: CONVEYOR_DEP_APPROVED=1 npm install <pkg> (one command per approval; package.json direct edits stay blocked -- the install writes it)." >&2
   echo "Or: the owner answers Yes today to a picker headed exactly \"Dep <pkg>\" in the main checkout, for each package it adds." >&2
   echo "If you need this package, record it as a main-only deferred item (one line under ## Main-only (deferred) in the evidence file) and go on without it; do not ask main." >&2
   exit 2
@@ -232,8 +233,9 @@ if [ "$TOOL" = "Bash" ]; then
   # an approved one must NOT inherit approval. Approval covers ONE simple
   # command: with separators present, the approved first segment is stripped
   # and the REMAINDER re-enters matching, so `APPROVED=1 npm install ok &&
-  # npm install sneaky` still blocks on sneaky.
-  if echo "$CMD" | grep -qE '^[[:space:]]*CONVEYOR_DEP_APPROVED=1[[:space:]]'; then
+  # npm install sneaky` still blocks on sneaky. A card session (CONVEYOR_CARD) gets no prefix approval: the prefix is
+  # the owner's, and a card that wrote it would approve its own package.
+  if [ -z "${CONVEYOR_CARD:-}" ] && echo "$CMD" | grep -qE '^[[:space:]]*CONVEYOR_DEP_APPROVED=1[[:space:]]'; then
     CMD=$(printf '%s' "$CMD" | tr '\n' ';')
     case "$CMD" in
       *';'*|*'&'*|*'|'*)
@@ -299,7 +301,7 @@ block_manifest() {
   owner_approved "$1" && return 0
   echo "BLOCKED: adding a new dependency ('$1' in $FILE_PATH) requires the owner's explicit approval first." >&2
   echo "Rule 2: check the stdlib, an already-installed package, or an existing helper in shared/ or src/utils/ before reaching for a new package." >&2
-  echo "Once the owner has approved THIS package: CONVEYOR_DEP_APPROVED=$1 (exact, comma-separated for several) in .claude/settings.local.json env, or install it with CONVEYOR_DEP_APPROVED=1 npm install <pkg> as the command prefix." >&2
+  [ -n "${CONVEYOR_CARD:-}" ] || echo "Once the owner has approved THIS package: CONVEYOR_DEP_APPROVED=$1 (exact, comma-separated for several) in .claude/settings.local.json env, or install it with CONVEYOR_DEP_APPROVED=1 npm install <pkg> as the command prefix." >&2
   echo "Or: the owner answers Yes today to a picker headed exactly \"Dep $1\" in the main checkout." >&2
   echo "If you need this package, record it as a main-only deferred item (one line under ## Main-only (deferred) in the evidence file) and go on without it; do not ask main." >&2
   exit 2
@@ -323,7 +325,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/edit-payload.sh" 2>/dev/null
 hook_payload_loaded 2>/dev/null || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load .claude/hooks/lib/edit-payload.sh, so it cannot screen this write. Restore it (git checkout .claude/hooks/lib/edit-payload.sh) and retry." >&2; exit 2; }
 CONTENT=$(hook_new_text "$INPUT")
 [ -z "$CONTENT" ] && exit 0
-APPROVED=",${CONVEYOR_DEP_APPROVED:-},"
+# A card session (CONVEYOR_CARD) reads no approval from the environment: only the owner's picker approves its package.
+APPROVED=,
+[ -n "${CONVEYOR_CARD:-}" ] || APPROVED=",${CONVEYOR_DEP_APPROVED:-},"
 # Both readers below place an edit at the first match of its old text. A Codex
 # hunk lands where its `@@` anchor says, which this hook never sees, so old text
 # that is in the file more than once is refused (readers exit 3), not guessed.

@@ -116,7 +116,7 @@ row "q-$today-100000-1-666666" "Dep other-pkg" "Yes" >> "$LOG"
 check "a Yes to the normalised name lets in another spelling" 0 "$(req "Other.Pkg==1.0")"
 # An option line is approved only whole: a tab inside it must not split off a package name the owner said Yes to.
 row "q-$today-100000-1-444444" "Dep requests" "Yes" >> "$LOG"
-check "a package approval lets in no include line that names it after a tab" 2 "$(CONVEYOR_DEP_APPROVED=requests req $'-r\trequests\n')"
+check "a package approval lets in no include line that names it after a tab" 2 "$(unset CONVEYOR_CARD; CONVEYOR_DEP_APPROVED=requests req $'-r\trequests\n')"
 ) > "$T/out.req" 2>&1 & started req
 
 # Each part's checks, in the parts' order; a part that ended before its last line (an unset name under set -u) fails.
