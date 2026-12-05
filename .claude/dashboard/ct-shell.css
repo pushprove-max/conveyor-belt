@@ -189,7 +189,7 @@ html.b3-filling .action-dock { display: none; }
 .ct-meter-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--warn); }
 /* Wider than the other popovers: the machine head's name, state chip and two measures (head.js) keep one line at a
    desktop width, and wrap on a phone. */
-#pulse-pop { width: min(500px, calc(100vw - 24px)); }
+#pulse-pop { width: min(520px, calc(100vw - 24px)); }
 /* The machine head (head.js) whole in Machine Pulse, at every width; its Show and Sort are Scope's. */
 #pulse-pop .machine { padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
 #pulse-pop .machine > * { display: inline-flex; }

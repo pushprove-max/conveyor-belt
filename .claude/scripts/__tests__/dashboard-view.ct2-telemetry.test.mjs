@@ -412,7 +412,9 @@ test('v2 Telemetry: the machine line, its folded phone line and the Cost today t
 test('v2 Telemetry: paused by the all-projects daily limit: the chip, the link to All projects, the line, the tile and the projects\' chip', () => {
   const w = page('projects', dayLimited(LIMIT));
   const chip = 'Paused by the all-projects daily limit';
-  assert.equal(flat(machineHead(w).querySelector('.chip')), chip);
+  // The head's chip is short, so its row keeps one line in Machine Pulse; its full words are the hover.
+  assert.equal(flat(machineHead(w).querySelector('.chip')), 'Paused by limit');
+  assert.equal(machineHead(w).querySelector('.chip').title, chip);
   const raise = machineHead(w).querySelector('.machine-raise');
   assert.equal(raise.textContent, 'Raise or turn off the limit');
   // Bug it catches: All projects shows in the Rules Projects view only, so a link with no view opened a view without it.

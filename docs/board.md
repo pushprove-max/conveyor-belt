@@ -139,11 +139,12 @@ the note under **Pause all projects** say what the button does, at each width.
     the daily limit counts only exact prices: the reason under it shows the spend that the limit counts. Cards in progress finish. Conveyor starts no new card until the next day, or until you
     raise or turn off the limit.
     When today's spend of every project reaches 90% of the all-projects daily limit, the machine head shows the chip
-    **Paused by the all-projects daily limit**, the link **Raise or turn off the limit**, which opens
+    **Paused by limit** (hover it for the full words, "Paused by the all-projects daily limit"), the link **Raise or turn off the limit**, which opens
     [All projects](#all-projects), and the line "Paused: today's spend of every project, $720.40, reached 90% of the
     $800.00 all-projects daily limit. The 3 cards running finish. No project starts a new card until midnight, or
     until you raise or turn off the limit on the Rules tab." **Cost today** shows its "of $800.00" in the warning
-    colour. Each project and Foreman that this limit pauses shows the same chip on its row of **Projects and Foremen**.
+    colour. Each project and Foreman that this limit pauses shows the chip
+    **Paused by the all-projects daily limit** on its row of **Projects and Foremen**.
     When the weekly Claude reading reaches the percent of **Pause at the weekly Claude limit** (Rules tab), the state
     shows **Paused by guard**. A line under it shows the reading, the guard and when picks resume: "Picks held by the
     usage guard: 62% of 50%; picks resume when the weekly reading falls under 50%, or the guard is set above 62% or
