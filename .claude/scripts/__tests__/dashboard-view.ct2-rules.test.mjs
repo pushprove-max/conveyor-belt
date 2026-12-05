@@ -92,7 +92,7 @@ test('Rules: one row a rule on the left, what the snapshot says they produce on 
 });
 
 test('Rules: a new snapshot keeps where "What these rules produce" was scrolled to', () => {
-  // The box, its own panel, scrolls inside when taller than the window (app.css .rules-produce); a snapshot that drew
+  // The box, its own panel, scrolls inside when taller than the window (ct-shell.css .rules-produce); a snapshot that drew
   // it anew threw it back to its top at every live update. A snapshot now keeps it in place (parts/rules-place.js).
   const w = page();
   deliver(w, full());

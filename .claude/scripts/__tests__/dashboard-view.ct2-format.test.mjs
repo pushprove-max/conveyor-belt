@@ -4,8 +4,7 @@
 // a finding's title and card, and the card's "Reviewed lines" fold. Each case boots one page. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { boot, cases, deliver, full, panel, settle } from './dashboard-view.helpers.mjs';
+import { boot, cases, css, deliver, full, panel, settle } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const REPO = 'https://github.com/example/repo';
@@ -138,9 +137,9 @@ test('sideDiff: same lines face each other, a changed line faces its change, a l
   // A source check, as jsdom has no layout: the grid has two columns, and at 720 px or less (the mockup's phone
   // width) one, with the right head and the right cells ordered after every left one, so the two panes stack whole.
   // Bug it catches: the stacked rule was removed and a phone got two cramped half-width panes.
-  const css = readFileSync(new URL('../../dashboard/ct-shell.css', import.meta.url), 'utf8');
   assert.match(css, /\.diff-split \{ display: grid; grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\);/, 'the split is a two-column grid');
-  const phone = /@media \(max-width: 720px\) \{([^@]*?)\n\}/.exec(css)?.[1] ?? '';
+  // The sheet has more than one 720 px block (the Rules lanes' comes first): the one that names the split.
+  const phone = Array.from(css.matchAll(/@media \(max-width: 720px\) \{([^@]*?)\n\}/g), (m) => m[1]).find((b) => b.includes('.diff-split')) ?? '';
   assert.match(phone, /\.diff-split \{ grid-template-columns: minmax\(0, 1fr\); \}/, `at 720 px or less the split is one column: ${phone}`);
   assert.match(phone, /\.diff-split > \.diff-pane-head \+ \.diff-pane-head, \.diff-split > \.d-row\[data-side="right"\] \{ order: 1;/, 'the right pane goes after the left one');
   // Odd data: two empty texts are one empty row each; a side with no lines left faces the other's rows.

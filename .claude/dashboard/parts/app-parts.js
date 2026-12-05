@@ -12,7 +12,7 @@
   const bindNames = () => ({ chip, codeBox, fill, h, labelledPart } = app);
   // The shortest text drawn as a list of its sentences, and the shortest Metrics or Cost text drawn as its parts.
   const SENTENCES_MIN = 150, JOINED_MIN = 110;
-  // A code span longer than this is drawn as its own code block (app.css .finding-code), not in the line.
+  // A code span longer than this is drawn as its own code block (ct-shell.css .finding-code), not in the line.
   const CODE_MAX = 56;
   // The texts drawn as one list item a sentence: Health's next steps, a state's detail (stateBlock), a rule's words (on
   // the Rules tab and in the setup), a foot line and a hint.

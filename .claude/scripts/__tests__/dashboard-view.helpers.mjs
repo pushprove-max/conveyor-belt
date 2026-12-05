@@ -249,12 +249,15 @@ const V2_FILES = (() => {
   assert.ok(from >= 0 && to > from, `index.html loads panels/index.js and then boot.js: ${all.join(', ')}`);
   return all.slice(from + 1, to);
 })();
-// index.html's stylesheet app.css, null when the source has none: a case that reads it fails at that read, and a case
-// that reads none still runs.
-export const css = fs.existsSync(path.join(VIEW, 'app.css')) ? read('app.css') : null;
-const appCss = () => { assert.ok(css !== null, 'the source has no app.css'); return css; };
+// index.html's one stylesheet, ct-shell.css: the Board's look first, then Control Tower v2's shell.
+export const css = read('ct-shell.css');
+// Its first part, the Board's look, before the section "Control Tower v2's shell": the rules its header comment states
+// (the motion and the colour variables) hold there.
+const SHELL_MARK = "/* ---- Control Tower v2's shell ---- */";
+assert.ok(css.includes(SHELL_MARK), `ct-shell.css has its section ${SHELL_MARK}`);
+export const lookCss = css.slice(0, css.indexOf(SHELL_MARK));
 // jsdom lays nothing out and applies every @media rule as if it matched, so a case that reads the styles of a window
-// of a given width uses cssAt(): each @media block of app.css (or of the sheet given) that matches a window `width` px wide, unwrapped, and
+// of a given width uses cssAt(): each @media block of ct-shell.css (or of the sheet given) that matches a window `width` px wide, unwrapped, and
 // none of the others. A media condition is a comma list of `(min-width: Npx)` and `(max-width: Npx)` joined by `and`;
 // any other feature (prefers-color-scheme, prefers-reduced-motion) is false: the page is checked with the defaults.
 const mediaMatches = (cond, width) => cond.split(',').some((one) => one.trim().split(/\s+and\s+/).every((f) => {
@@ -262,7 +265,7 @@ const mediaMatches = (cond, width) => cond.split(',').some((one) => one.trim().s
   if (!m) return false;
   return m[1] === 'min' ? width >= Number(m[2]) : width <= Number(m[2]);
 }));
-export function cssAt(width, sheet = appCss()) {
+export function cssAt(width, sheet = css) {
   const src = sheet.replace(/\/\*[\s\S]*?\*\//g, '');
   let out = '', i = 0;
   for (let at = src.indexOf('@media', i); at >= 0; at = src.indexOf('@media', i)) {
@@ -275,17 +278,17 @@ export function cssAt(width, sheet = appCss()) {
   }
   return out + src.slice(i);
 }
-// The declarations of the first rule of app.css whose selector list names sel, as { property: value }: for a
-// stylesheet test, as jsdom lays nothing out. It fails the case when app.css has no such rule.
+// The declarations of the first rule of ct-shell.css whose selector list names sel, as { property: value }: for a
+// stylesheet test, as jsdom lays nothing out. It fails the case when ct-shell.css has no such rule.
 export function cssRule(sel) {
-  const plain = appCss().replace(/\/\*[\s\S]*?\*\//g, '');
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
   const block = plain.split('}').map((b) => b.split('{')).find((p) => p.length === 2 && p[0].split(',').map((s) => s.trim()).includes(sel));
-  assert.ok(block, `app.css has a rule for ${sel}`);
+  assert.ok(block, `ct-shell.css has a rule for ${sel}`);
   return Object.fromEntries(block[1].split(';').filter((d) => d.includes(':')).map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]));
 }
-// The text of app.css's first block that starts with `start` (a theme's :root), and the --variables it sets, as
+// The text of ct-shell.css's first block that starts with `start` (a theme's :root), and the --variables it sets, as
 // { name: value }; and the WCAG contrast ratio of two #rrggbb colours, for the cases that check text against its ground.
-export const cssBlock = (start) => { const i = appCss().indexOf(start); assert.ok(i >= 0, `no ${start}`); return css.slice(i, css.indexOf('}', i)); };
+export const cssBlock = (start) => { const i = css.indexOf(start); assert.ok(i >= 0, `no ${start}`); return css.slice(i, css.indexOf('}', i)); };
 export const cssVars = (text) => Object.fromEntries(Array.from(text.matchAll(/--([a-z0-9-]+):\s*([^;]+);/g), (m) => [m[1], m[2].trim()]));
 function luminance(hex) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));

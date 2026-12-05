@@ -87,7 +87,7 @@ test('v2 Held & Queued: Held left of Queue, Area and Label from the open issues,
 // not move a card from Held (left) to Queue (right) and back.
 test('v2 Held & Queued: Start now acts on the second click, Depends on… shows on every card with titles, and the arrows move cards', async () => {
   const w = page();
-  // jsdom has no layout, so this reads the row that holds it: app.css hides .board-moves above phone width, and
+  // jsdom has no layout, so this reads the row that holds it: ct-shell.css hides .board-moves above phone width, and
   // Depends on… there is gone from every desktop card.
   for (const n of [76, 40, 24, 20, 21, 50]) assert.equal(act(bcard(w, n), 'depends')?.closest('.board-moves'), null, `#${n} has Depends on… outside .board-moves`);
   act(bcard(w, 76), 'depends').click();

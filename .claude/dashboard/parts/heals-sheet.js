@@ -166,7 +166,7 @@
     });
     acts.append(cancel, held, queue);
     head.append(main);
-    // The footer (sticky, app.css: it stays in view as the entries scroll): the project, the entries kept, the cards
+    // The footer (sticky, ct-shell.css: it stays in view as the entries scroll): the project, the entries kept, the cards
     // they make once counted, and the filing buttons.
     const facts = [`Project: ${sh.repo}`, `${plural(v.kept.length, 'entry', 'entries')} kept`].concat(docs || n === null ? [] : [`${plural(n, 'card', 'cards')} estimated`]);
     foot.append(h('p', 'sh-sheet-said', facts.join(' · ')), acts);

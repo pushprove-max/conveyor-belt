@@ -5,7 +5,7 @@
 // a project, the panels no destination draws and the setup's line on Rules only. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, deliver, full, withOpen, panel, expand, board, bcard, column, issuesP, OPEN, clone, settle, cases, css, cssAt, queueCards, read, factText } from './dashboard-view.helpers.mjs';
+import { T0, deliver, full, withOpen, panel, expand, board, bcard, column, issuesP, OPEN, clone, settle, cases, css, cssAt, queueCards, factText } from './dashboard-view.helpers.mjs';
 import { v2, CT, shown as reveal, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -15,8 +15,8 @@ function page(d, view = 'board') {
   deliver(w, d);
   return w;
 }
-// The sheets index.html loads, in its order, put in the page (jsdom applies no @media rule: this is the desktop width).
-const SHEETS = [css, read('ct-shell.css')];
+// The sheet index.html loads, put in the page (jsdom applies no @media rule: this is the desktop width).
+const SHEETS = [css];
 const styled = (w) => { for (const s of SHEETS) w.document.head.append(Object.assign(w.document.createElement('style'), { textContent: s })); };
 // Whether el shows under the sheets: neither it nor a parent is hidden or display: none.
 const shows = (w, el) => { for (let e = el; e; e = e.parentElement) if (e.hidden || w.getComputedStyle(e).display === 'none') return false; return true; };
@@ -134,7 +134,7 @@ test('Held & Queued: a pinned card with no GitHub issue has Move up, Move down a
   const acts = (id) => Array.from(pin(id).querySelectorAll('button'), (b) => b.dataset.act);
   assert.deepEqual(queueRows(w), ['cA', 'cB', '20', '22'], 'order [21, cA, cB], Queue [20, 22]: the card ids lead');
   assert.deepEqual([acts('cA'), acts('cB')], [['pin-down', 'unpin'], ['pin-up', 'unpin']], 'the first pin has no Move up, the last no Move down');
-  // Bug it catches: the buttons in a board-moves div, which app.css hides above 700 px (jsdom applies no media query, so
+  // Bug it catches: the buttons in a board-moves div, which ct-shell.css hides above 700 px (jsdom applies no media query, so
   // this is the desktop width): a pinned card id had no control on desktop.
   styled(w);
   for (const id of ['cA', 'cB']) assert.notEqual(w.getComputedStyle(pin(id).querySelector('button').parentElement).display, 'none', `the buttons of pin ${id} show at desktop width`);
@@ -211,7 +211,7 @@ test('Held & Queued: a card held again after an edit shows the text at your yes 
   const card = () => column(w, 'held').querySelector('.bcard[data-issue="76"]');
   assert.match(card().textContent, /Changed by @someone after your yes/);
   assert.equal(card().querySelector('.rules-change'), null, 'closed until asked for');
-  // Bug it catches too: Show the change in the card's .board-moves, which app.css hides above phone width, so on
+  // Bug it catches too: Show the change in the card's .board-moves, which ct-shell.css hides above phone width, so on
   // desktop the owner could queue the edited issue again without seeing the edit.
   styled(w);
   assert.ok(shows(w, card().querySelector('[data-act="show-change"]')), 'Show the change of held #76 (changed by @someone) shows at desktop width');
@@ -234,7 +234,7 @@ test('Held & Queued: at 720 px or less, Show the change stacks the text at your 
   w.document.getElementById('dock-close-btn').click();
   assert.equal(w.document.getElementById('action-dock').hidden, true, 'the Action Dock is closed');
   // jsdom applies no @media rule: the page gets the sheets index.html loads, in its order, each with every @media rule that
-  // matches a 700 px window unwrapped (cssAt), as at 700 px: app.css folds the Held column there.
+  // matches a 700 px window unwrapped (cssAt), as at 700 px: ct-shell.css folds the Held column there.
   for (const s of SHEETS) w.document.head.append(Object.assign(w.document.createElement('style'), { textContent: cssAt(700, s) }));
   // index.html opens on Live Floor, which hides Held & Queued: the owner goes there with its buttons, then opens the
   // Held column, folded at 700 px, with its Show.

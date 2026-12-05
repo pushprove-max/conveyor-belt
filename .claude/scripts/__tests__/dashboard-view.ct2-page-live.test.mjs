@@ -116,11 +116,10 @@ test('v2 page: one type scale, one spacing scale and one colour set, all variabl
   const rules = css.slice(css.indexOf('* { box-sizing'));
   // Issue 575: a comment that names an issue as '#521' reads as a hex colour below, so comments write 'issue 521'.
   for (const [c] of css.matchAll(/\/\*[\s\S]*?\*\//g)) assert.doesNotMatch(c, /#\d/, `a comment names an issue as #N, not 'issue N': ${c}`);
-  assert.doesNotMatch(rules, /#[0-9a-fA-F]{3,8}\b/, 'no colour is written outside the variables');
-  // Both sheets index.html loads: a px size in ct-shell.css (the KPI strip's 13px figure) passed while only app.css was read.
-  for (const [sheet, text] of [['app.css', rules], ['ct-shell.css', read('ct-shell.css')]]) {
-    for (const [, size] of text.matchAll(/font-size:\s*([^;}]+)/g)) assert.match(size.trim(), /^var\(--fs-[a-z0-9]+\)$|^16px$/, `${sheet}: a font size off the scale: ${size}`);
-  }
+  // A mask's gradient (the top row's fade, issue 2949) is read for its alpha alone and paints no colour: it is left out.
+  assert.doesNotMatch(rules.replace(/(?:-webkit-)?mask-image:[^;]*;/g, ''), /#[0-9a-fA-F]{3,8}\b/, 'no colour is written outside the variables');
+  // The whole sheet, its shell part too: a px size there (the KPI strip's 13px figure) passed while only the look was read.
+  for (const [, size] of css.matchAll(/font-size:\s*([^;}]+)/g)) assert.match(size.trim(), /^var\(--fs-[a-z0-9]+\)$|^16px$/, `ct-shell.css: a font size off the scale: ${size}`);
   assert.match(rules, /:focus-visible \{ outline: 2px solid var\(--focus\); outline-offset: 2px;/, 'focus is visible on everything that takes it');
 });
 

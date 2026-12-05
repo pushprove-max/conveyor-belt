@@ -620,7 +620,7 @@
       ul.append(li);
     });
     if (!log.length) ul.append(h('li', 'board-from', 'Auto-file filed nothing and stopped nothing yet.'));
-    // The preview and the log are boxes of their own (app.css), apart from the settings rows.
+    // The preview and the log are boxes of their own (ct-shell.css), apart from the settings rows.
     const did = h('div', 'tests-set-box tests-auto-did');
     did.append(h('p', 'board-head', 'What auto-file did'), ul);
     return did;

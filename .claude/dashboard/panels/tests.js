@@ -46,7 +46,7 @@
 // issue, Weakened marked; its judge runs), with the filter chips All, Runs, Optimize, Test edits and Judge. Judge: its
 // newest ended judge, its verdict once at the top, then its report (without its VERDICT line), its hollow cases and
 // the causes of its failures (its CAUSE lines).
-// Mutation: its check. A pane is never taller than the window under the page head (app.css). Its Optimize issues
+// Mutation: its check. A pane is never taller than the window under the page head (ct-shell.css). Its Optimize issues
 // (#74): each issue the Board filed for it (the snapshot's optimize: Optimize, and older speed-up, issues), with its
 // "#NN" link and its state (open, building, blocked with the reason, landed with the commit, closed without landing);
 // landed, the fix its card made (sped up, split, merged into <file>, deleted), its proof's CPU s before → after (with

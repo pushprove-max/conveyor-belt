@@ -319,7 +319,7 @@ test('v2 Telemetry: Metrics side by side shows Blocked, 1st-GO %, Per landed and
   assert.deepEqual(rows.map((r) => r.slice(1, 9)), [['7', '2', '62.5%', '$14.00', '$2.00', '20', '0.35', '$0.70'], ['0', '—', '—', '$0.00', '—', '—', '—', '—'],
     ['7', '—', '50%', '$14.00', '$2.00', '—', '—', '—']], `each row's figures, a figure not given a dash, never 0: ${JSON.stringify(rows)}`);
   // Bug it catches: the ten columns are wider than a 320 px phone, and a table with no box of its own that scrolls
-  // across was cut at the panel's edge. jsdom lays nothing out, so the box's rule is read from app.css.
+  // across was cut at the panel's edge. jsdom lays nothing out, so the box's rule is read from ct-shell.css.
   assert.ok(side.parentElement.matches('.metrics-scroll'), `the table sits in its scroll box: ${side.parentElement.className}`);
   assert.equal(cssRule('.metrics-scroll')['overflow-x'], 'auto', 'the box scrolls across');
 });

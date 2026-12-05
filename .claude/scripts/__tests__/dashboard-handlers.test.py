@@ -179,8 +179,8 @@ class Basics(Case):
 
     def test_login_page(self):
         # The login page is the Board's: its own stylesheet, the Board's icon, its title, and no host project's name. A
-        # browser with no login loads those files and the page's script, and nothing else: the old Board's app.css,
-        # which the page no longer loads, is behind the login like every other file. Bugs: a file the page loads left
+        # browser with no login loads those files and the page's script, and nothing else: the Board's ct-shell.css,
+        # which the login page does not load, is behind the login like every other file. Bugs: a file the page loads left
         # out of LOGIN_FILES is a 302 to /login, so the page shows unstyled; one left in is public for no use.
         r = dh.get('/login')
         for want in ('<link rel="stylesheet" href="login.css">', '<link rel="icon" type="image/svg+xml" href="icon.svg">',
@@ -191,7 +191,7 @@ class Basics(Case):
         for f in ('login.css', 'icon.svg', 'login.js'):
             r = dh.get('/' + f)
             self.assertEqual((r.status, r.text), (200, dh.read(os.path.join(OUT, f))), f'login_files_are_public: GET /{f}')
-        for p in ('/login.html', '/account.js', '/app.css'):
+        for p in ('/login.html', '/account.js', '/ct-shell.css'):
             self.assertEqual(dh.get(p).status, 302, f'only_the_login_files_are_public: GET {p}')
 
 

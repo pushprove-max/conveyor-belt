@@ -13,7 +13,7 @@ const rulesPage = (q = '') => v2({ query: `?tab=rules${q}` });
 const box = (w) => w.document.getElementById('onboard');
 const shown = (w) => !!box(w) && !box(w).hidden;
 // After Set up or Review: the box shows and the Setup view is picked. Bug it catches: the click cleared the box's
-// hidden but left another Rules view on, where app.css hides the box (dashboard-view.ct2-rules-studio.test.mjs).
+// hidden but left another Rules view on, where ct-shell.css hides the box (dashboard-view.ct2-rules-studio.test.mjs).
 const opened = (w) => shown(w) && w.document.getElementById('grid').dataset.rulesView === 'setup';
 const line = (w) => w.document.getElementById('onboard-line');
 // A project set up before gets no box by itself: its line's Review opens it on the new rules.

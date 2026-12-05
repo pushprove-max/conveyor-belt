@@ -625,7 +625,7 @@
         note.setAttribute('aria-live', 'polite');
         el.replaceChildren(h('div', 'rules'), note);
       }
-      // Queue forecast and the Presets list scroll inside (app.css): a snapshot or a redraw keeps their place.
+      // Queue forecast and the Presets list scroll inside (ct-shell.css): a snapshot or a redraw keeps their place.
       const tops = ['.rules-produce', '.pre-tscroll'].map((sel) => { const was = el.querySelector(sel); return [sel, was ? was.scrollTop : 0]; });
       // Its sections are put in place (parts/rules-place.js): a kept row stays the node it is, with its new text.
       placed(el.querySelector('.rules'), () => PANELS.find((x) => x[0] === id)[3](all), lock, ctx);

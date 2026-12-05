@@ -34,7 +34,7 @@ line() {
 }
 
 # O347: the tab row scrolls sideways with no bar, so on a narrow screen the tabs past the edge are reached by a swipe.
-has .claude/dashboard/app.css '.tabs-list { overflow-x: auto; scrollbar-width: none; }' 'the tab row no longer scrolls sideways, or shows a bar'
+has .claude/dashboard/ct-shell.css '.top-nav { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 3px; overflow-x: auto; scrollbar-width: none;' 'the tab row no longer scrolls sideways, or shows a bar'
 has docs/board.md 'swipe it sideways to reach the other tabs' 'the guide left out the sideways swipe'
 # O369, #1582, #2109: a card with no issue has `fu #N`, `sp #N (n/of)` (or `sp #N` with no place), `red <commit>`, `test <file>`, `card <N>` or `card` for its ID, and its work in Title.
 has docs/units.md 'A card with no issue shows its kind and its parent' 'the guide names only the issue as the matrix ID'

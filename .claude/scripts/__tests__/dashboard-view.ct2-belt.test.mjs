@@ -691,7 +691,7 @@ test('a card in Tests shows Skip tests, land; Skip tests, fix comes only after a
 
 // Bug it catches: a card's buttons in one row that runs off a phone's screen (the row without the class of the
 // wrapping rule, or that rule without wrap), or a button under the 44px tap target there (the rule gone, or a button
-// that its selector does not match). A stylesheet case: jsdom lays nothing out, so it reads app.css at a phone's width
+// that its selector does not match). A stylesheet case: jsdom lays nothing out, so it reads ct-shell.css at a phone's width
 // and a desk's (cssAt).
 test('the row of a card\'s buttons wraps, and on a phone each button is 44px high', () => {
   const w = actsPage(['land', 'fix', 'shut']);

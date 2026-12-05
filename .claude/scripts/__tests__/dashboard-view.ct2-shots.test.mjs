@@ -2,7 +2,7 @@
 // Needs you on Control Tower v2's page (index.html): the project's own screenshots of a visible change, beside its
 // Approve (#308), where Compare opens a modal. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { panel, deliver, next, full, cases, read, cssAt } from './dashboard-view.helpers.mjs';
+import { panel, deliver, next, full, cases, css, cssAt } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -163,7 +163,6 @@ test('Needs you v2: a screenshot thumbnail is never wider than its row on a narr
 // Bug: the curtain's stage took its height from the Before image, so a taller After image was cut off at the bottom.
 // A stylesheet rule: jsdom has no layout, so the test reads the rule that puts both images in one grid cell.
 test('Needs you: the curtain stage stacks both images in one grid cell', () => {
-  const css = read('app.css');
   assert.match(css, /^\.shot-stage \{[^}]*display: grid;/m);
   assert.match(css, /^\.shot-stage > \.shot-clip \{ grid-area: 1 \/ 1; \}/m);
 });

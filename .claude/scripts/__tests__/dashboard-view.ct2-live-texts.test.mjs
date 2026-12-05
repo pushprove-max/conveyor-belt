@@ -3,16 +3,16 @@
 // line and back as it ticked, so its card grew and shrank by a line and the page under it moved. Each live text is
 // one unwrapped run of fixed-width digits (white-space: nowrap, tabular-nums), and the per-second update writes to no
 // other text, on Control Tower v2's page (index.html). jsdom does no layout, so the rules are read from the stylesheets
-// index.html loads, app.css then ct-shell.css, in that order. Shared setup: dashboard-view.helpers.mjs and
+// index.html loads, ct-shell.css. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { css as app, read, T0, iso, tick, full, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { css as sheet, T0, iso, tick, full, cases, openEvery } from './dashboard-view.helpers.mjs';
 import { live as feedOpen, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-const css = `${app}\n${read('ct-shell.css')}`.replace(/\/\*[\s\S]*?\*\//g, '');
+const css = sheet.replace(/\/\*[\s\S]*?\*\//g, '');
 
-// Every live text, as app.css names it. A Belt view label is written inside .b3-lb or .b3-ro, which hold it unwrapped.
+// Every live text, as ct-shell.css names it. A Belt view label is written inside .b3-lb or .b3-ro, which hold it unwrapped.
 const LIVE = ['.since', '.live-quiet', '.live-cost', '.board-took', '.tl-total', '.tl-dur', '.tl-tip', '.expires', '[data-age-from]', '#clock', '#updated', '.b3-lb', '.b3-ro', '.b3-row-min'];
 
 // The declarations of every rule whose selector list names `sel` exactly, merged in order (a later one wins).

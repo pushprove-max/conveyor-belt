@@ -6,12 +6,10 @@
 // its harm entries, its area cards' kind pills and Check which are fixed. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { T0, iso, deliver, next, settle, full, panel, act, cssAt, cssRule, P, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, deliver, next, settle, full, panel, act, css as CSS, cssAt, cssRule, P, cases } from './dashboard-view.helpers.mjs';
 import { v2, $, key, showAt, drawer } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-const CSS = readFileSync(new URL('../../dashboard/app.css', import.meta.url), 'utf8');
 const REPO = 'https://github.com/example/sample-project';
 const DAY = 86400000;
 const H = (x) => `h0000000000${x}`;
@@ -250,9 +248,9 @@ test('v2 Self-heals: the filing controls sit in a footer that stays in view, wit
   assert.deepEqual(Array.from(foot.querySelectorAll('button'), (b) => b.dataset.act), ['sheet-cancel', 'sheet-held', 'sheet-queue']);
   assert.equal(sheet.querySelector('.sh-sheet-head button'), null, 'no filing control in the header');
   assert.equal(words(foot.querySelector('.sh-sheet-said')), 'Project: sample · 2 entries kept · 1 card estimated');
-  // jsdom has no layout, so the sticky rule that keeps the footer in view as the drawer scrolls is read from app.css.
+  // jsdom has no layout, so the sticky rule that keeps the footer in view as the drawer scrolls is read from ct-shell.css.
   assert.match(CSS, /\.sh-sheet-bar \{[^}]*position: sticky; bottom: 0;/);
-  // Likewise read from app.css (no layout): a short sheet fills the drawer and its entries take the space left, so the
+  // Likewise read from ct-shell.css (no layout): a short sheet fills the drawer and its entries take the space left, so the
   // footer sits at the drawer's bottom, not just under the last entry.
   assert.match(CSS, /\.sh-drawer > \.sh-sheet \{ flex: 1 0 auto; display: flex; flex-direction: column; \}/);
   assert.match(CSS, /\.sh-drawer > \.sh-sheet > \.sh-sheet-split \{ flex-grow: 1; \}/);
@@ -402,7 +400,7 @@ test('v2 Self-heals harm entries: a Real bugs chip after All counts and filters 
   const w = listOf(HARM);
   const chips = qa(w, '.sh-chip');
   assert.deepEqual(chips.slice(0, 2).map((c) => [c.dataset.kind, c.textContent]), [['all', 'All 5'], ['harm', 'Real bugs 2']], 'Real bugs N comes right after All');
-  // jsdom draws no layout, so the dot's tone can only be read from the rule of app.css that colours it.
+  // jsdom draws no layout, so the dot's tone can only be read from the rule of ct-shell.css that colours it.
   assert.equal(cssRule('.sh-k-harm .sh-dot').background, 'var(--bad)', 'the chip\'s dot is in the page\'s red tone');
   // Bug it catches too: the rule was read alone, so a Real bugs chip drawn without sh-k-harm or its dot still passed.
   assert.ok(chips[1].querySelector('.sh-dot')?.matches('.sh-k-harm .sh-dot'), `the Real bugs chip's dot is one the red rule colours: ${chips[1].outerHTML}`);
@@ -468,7 +466,7 @@ test('v2 Self-heals area pills: a click on a kind pill shows that area\'s entrie
   const w = listOf(PILLS);
   const p = pill(w, 'area:board', 'wait');
   assert.deepEqual(Array.from(p.children, (c) => [c.className, c.textContent]), [['sh-kind-name', 'Waits longer'], ['sh-kind-n', '2']], 'the kind and the count are two parts, no space in their text');
-  // jsdom draws no layout, so the gap can only be read from the rule of app.css that spaces the count.
+  // jsdom draws no layout, so the gap can only be read from the rule of ct-shell.css that spaces the count.
   assert.equal(cssRule('.sh-kind-n')['margin-left'], 'var(--sp-1)', 'the layout spaces the count from the kind');
   assert.equal(p.tagName, 'BUTTON');
   assert.equal(filterSaid(w), null, 'no filter line with no pill pressed');
@@ -705,7 +703,7 @@ test('v2 Check which are fixed: a done check shows its tiles, the Fixed, file un
 // did not call fixed. o2, marked open by Sonnet, left the list since for a batch card (the snapshot shows it nowhere),
 // and u1, marked fixed with its file unchanged, was dropped as fixed by a landing (#90). Bugs it guards: Still open
 // counted the entries the snapshot shows, 1 over "1 Haiku · 0 Sonnet" where the check's record says 2 (1 and 1); and
-// u1's dropped row credited the check ("Fixed on main · check of") for the landing's fix: its mark alone passes.
+// u1's dropped row credited the check ("Fixed on main · check of") for the landing's fix: its mark alone is enough.
 test('v2 Check which are fixed: the Last check of an open entry has no Drop as fixed or Keep', () => {
   const u1 = { ...CHECKED[0], repo: 'sample', dropped: { time: AT, why: 'fixed', filed: 90 } };
   const w = openLists({ ...checked('sample', DONE, [CHECKED[1]]), dropped: [...CHECK_DROPPED, u1] });

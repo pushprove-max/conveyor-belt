@@ -108,7 +108,7 @@
     const dep = button('Depends on…', 'btn-quiet', 'depends', `Set the issues ${t} depends on`, () => { S.dep = open ? null : item.issue; S.depText = ''; draw(); });
     dep.setAttribute('aria-expanded', String(open));
     // Start now and Depends on… have no drag in their place, so they are on the card at every width, not in the moves
-    // (app.css shows .board-moves at phone width only).
+    // (ct-shell.css shows .board-moves at phone width only).
     if (startable(item)) card.append(startNow(item));
     const own = h('div', 'board-acts');
     own.append(dep);

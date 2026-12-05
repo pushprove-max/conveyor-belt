@@ -6,7 +6,7 @@
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { deliver, next, settle, full, act, rulesP, panel, clone, iso, T0, CONTROL, css, cssAt, read, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, rulesP, panel, clone, iso, T0, CONTROL, css, cssAt, cases }from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -445,15 +445,15 @@ test('v2 Presets: Find keeps its focus and caret and Saved keeps the focus as th
 
 // Bug this guards (review F1): on a wide screen the sticky preset side stuck at --sp-3 from the top, under the sticky
 // head (v2's .topbar, top 0), so its top part slid behind the head. jsdom lays nothing out and loads no linked sheet,
-// so the styles a 1200px window uses (cssAt) of app.css and of ct-shell.css (the head's) are read off the pane: it
+// so the styles a 1200px window uses (cssAt) of ct-shell.css (the head's too) are read off the pane: it
 // sticks below the head's height (--head-h) and is no taller than what is left.
 test('v2 Presets: on a wide screen the preset side sticks below the sticky head and fits the window under it', () => {
   const w = open();
   deliver(w, data());
-  const style = w.document.createElement('style'); style.textContent = `${cssAt(1200)}\n${cssAt(1200, read('ct-shell.css'))}`; w.document.head.append(style);
+  const style = w.document.createElement('style'); style.textContent = cssAt(1200); w.document.head.append(style);
   act(pp(w), 'preset-pick-saved-3').click();
   act(pp(w), 'preset-edit-saved-3').click();
-  // A fixture head height (--head-h) of 90px, not v2's own 56px strip (ct-shell.css --ct-top-h): above app.css's
+  // A fixture head height (--head-h) of 90px, not v2's own 56px strip (ct-shell.css --ct-top-h): above the sheet's
   // 64px fallback, so a pane that ignores --head-h fails the checks below.
   w.document.documentElement.style.setProperty('--head-h', '90px');
   const s = w.getComputedStyle(pp(w).querySelector('.pre-detail')), head = w.getComputedStyle(w.document.querySelector('.topbar'));
@@ -467,12 +467,12 @@ test('v2 Presets: on a wide screen the preset side sticks below the sticky head 
 
 // Bug this guards (review F1 of the follow-up): the Presets panel body had overflow-x: auto, which makes its
 // overflow-y auto too, so the panel body, with no height limit, was the sticky pane's scroll container and the pane
-// scrolled away with the page. jsdom lays nothing out, so each ancestor's overflow at 1200px (app.css and v2's
+// scrolled away with the page. jsdom lays nothing out, so each ancestor's overflow at 1200px (index.html's
 // ct-shell.css) is read: none may scroll.
 test('v2 Presets: on a wide screen the sticky preset side has the page as its scroll container, not the panel body', () => {
   const w = open();
   deliver(w, data());
-  const style = w.document.createElement('style'); style.textContent = `${cssAt(1200)}\n${cssAt(1200, read('ct-shell.css'))}`; w.document.head.append(style);
+  const style = w.document.createElement('style'); style.textContent = cssAt(1200); w.document.head.append(style);
   act(pp(w), 'preset-pick-built-0').click();
   act(pp(w), 'preset-duplicate-built-0').click();
   const pane = pp(w).querySelector('.pre-detail');

@@ -286,12 +286,12 @@ test('a card in its Test step says whether its tests came from the test map or b
 });
 
 // Bug: the running card's "now:" text wrapped onto a second and third line as the action streamed, so the card, the
-// panel and the page grew and shrank under the reader. The line is one line high and cuts the text (app.css,
+// panel and the page grew and shrank under the reader. The line is one line high and cuts the text (ct-shell.css,
 // .track-now): the cut text must still be readable in full, in Live Activity, and the rule that keeps it to one line
 // must hold.
 test('the "now:" text opens its full action in Live Activity and the step line never wraps', () => {
   const w = v2();
-  const data = full(), action = `Reading ${'.claude/dashboard/panels/belt.js and app.css, '.repeat(9)}to the end`.slice(0, 400);
+  const data = full(), action = `Reading ${'.claude/dashboard/panels/belt.js and ct-shell.css, '.repeat(9)}to the end`.slice(0, 400);
   data.panels.belt.data.cards[0].live = { turns: 4, lastOutputAt: iso(T0 - 4000), action };
   data.panels.belt.data.cards[0].track.reason = 'pre-push hook refused';
   deliver(w, data);

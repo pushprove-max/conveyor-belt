@@ -237,13 +237,13 @@
     const usd = parts.some((p) => p.usd === null) ? null : K.sum(parts.map((p) => p.usd)), mins = K.sum(parts.map((p) => p.minutes)), g = K.obj(K.hist().guard) || {};
     const held = arms.some((a) => a.guard && g[a.guard] === true), b = startButton(n, arms, usd);
     // A guard reached now would stop the run; else the plan's use of the week against the share left (weekChip). An arm
-    // with no guard (swe_guards: a Codex arm) has none to reach. A short chip: the chip keeps its text on one line (app.css .chip).
+    // with no guard (swe_guards: a Codex arm) has none to reach. A short chip: the chip keeps its text on one line (ct-shell.css .chip).
     const guardSaid = held ? K.chip('would reach the guard; the run stops there', 'bad') : arms.some((a) => a.guard) ? weekChip(arms, parts) : K.chip(K.NOT_KEPT, 'quiet');
     const todo = K.sum(parts.map((p) => p.todo)), cmd = `conveyor.sh bench swe ${argsOf(n, arms).map(shellSaid).join(' ')}`;
     // The usage guard in the heading, as the mockup's; then the size, the four estimate tiles, the Arm check report, the
     // buttons with the belt's container limits, and the command in a box with Copy command (off with no arm ticked).
     const s = K.box(['Before you start', K.add(h('span', 'bench-guard bench-small'), ['Usage guard ', guardSaid])], `${K.plural(arms.length, 'arm')} × ${K.plural(n, 'task')}`, 'bench-before');
-    // The box takes the classes of a code block's box (codeBox, parts/app-format.js), styled on both pages by app.css.
+    // The box takes the classes of a code block's box (codeBox, parts/app-format.js), styled on both pages by ct-shell.css.
     const cmdBox = h('div', 'term-box code-box bench-cmdbox'), head = h('div', 'term-head'), copy = K.B.ctx.copyActs(cmd, 'Copy command'), body = h('div', 'term-body tests-md-code');
     const cb = copy.querySelector('button');
     cb.dataset.act = 'copy-cmd'; cb.disabled = !arms.length;

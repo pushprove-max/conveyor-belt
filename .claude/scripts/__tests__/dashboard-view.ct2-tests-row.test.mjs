@@ -61,13 +61,13 @@ test('Tests row: Overview opens first with the diagnosis, the next step as the p
   assert.equal(w.document.activeElement, act(opened(w, MERGE), 'tab-timeline'));
   // Bug it catches: the page head, which stays at the top of the window, covered the opened row's text as the page
   // scrolled; a pane is at most the window under the head, and scrolls inside. Drawn through jsdom's cascade with
-  // app.css's one-line .tests-pane rules (the whole file costs jsdom far more to match). jsdom drops a value that
+  // ct-shell.css's one-line .tests-pane rules (the whole file costs jsdom far more to match). jsdom drops a value that
   // holds var(), so each var() is filled in: --head-h as app-feed.js sets it from the head's height, the others from :root.
   const root = w.document.documentElement;
   root.style.setProperty('--head-h', '100px');
   const value = (name, fallback) => root.style.getPropertyValue(name) || (new RegExp(`^ {2}.*${name}: ([^;]+);`, 'm').exec(css) || [])[1] || fallback;
   const rules = css.split('\n').filter((l) => /^\.tests-pane\b.*\{.*\}$/.test(l)).join('\n');
-  assert.ok(rules, 'app.css has one-line rules for .tests-pane');
+  assert.ok(rules, 'ct-shell.css has one-line rules for .tests-pane');
   const sheet = w.document.createElement('style');
   sheet.textContent = rules.replace(/var\((--[\w-]+)(?:, ([^)]+))?\)/g, (_, name, fallback) => value(name, fallback));
   w.document.head.append(sheet);

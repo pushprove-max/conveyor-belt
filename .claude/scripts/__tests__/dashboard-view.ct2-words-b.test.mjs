@@ -5,7 +5,7 @@
 // the head line's tiles with their longer labels still fit the head line. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, deliver, next, settle, full, expand, act, tiles, shownTiles, trackOf, $, css, read, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, deliver, next, settle, full, expand, act, tiles, shownTiles, trackOf, $, css, cases } from './dashboard-view.helpers.mjs';
 import { v2, v2Open, pulseHead, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -297,13 +297,13 @@ test('Overview: a part with no data (no snapshot behind, no open issue, no block
 test('Projects & Foremen: the Foremen that could not be read have no help line', noPartData('projects'));
 
 // Bug it catches: the note under "Pause <project> after current" (Pause and stop, in Live Floor's On the Belt) hidden
-// at desktop width, as it was before at each width but a phone's. The page has index.html's stylesheets, app.css then
+// at desktop width, as it was before at each width but a phone's. The page has index.html's stylesheet,
 // ct-shell.css; jsdom applies no @media rule, so what shows is what a desktop shows. The old Board's note under "Pause
 // all projects" (its head) is not checked: v2's Machine Pulse hides it at each width (ct-shell.css, #pulse-pop .machine).
 test('at desktop width the note under Pause <project> after current shows', () => {
   const w = v2({ width: 1440 });
   deliver(w, one());
-  const st = w.document.createElement('style'); st.textContent = `${css}\n${read('ct-shell.css')}`; w.document.head.append(st);
+  const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st);
   const n = shown(w, 'board-loop').querySelector('.board-bar .phone-note');
   assert.match(n.textContent, /^Pause after current: /);
   for (let e = n; e; e = e.parentElement) assert.notEqual(w.getComputedStyle(e).display, 'none', `${e.className || e.tagName} of the note "${n.textContent.slice(0, 40)}" shows`);
@@ -328,5 +328,7 @@ test('at a head line 760px wide, no tile\'s right edge is past the head line\'s 
     right += width(t);
     assert.ok(right <= 760, `the tile ${t.dataset.stat} ends at ${right}px, past the head line's 760px: ${shownTiles(w).join()}`);
   }
-  assert.ok(['today', 'needs'].every((k) => shownTiles(w).includes(k)), `Cost today and Needs you always show: ${shownTiles(w).join()}`);
+  assert.ok(shownTiles(w).includes('today'), `Cost today always shows: ${shownTiles(w).join()}`);
+  // Up to 1100px Needs you is the top row's pill alone, with no tile (issue 2959, parts/ct-top.js place()).
+  assert.ok(!shownTiles(w).includes('needs'), `no Needs you tile at 760px: ${shownTiles(w).join()}`);
 });

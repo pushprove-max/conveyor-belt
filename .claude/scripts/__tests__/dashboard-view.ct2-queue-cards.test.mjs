@@ -3,8 +3,7 @@
 // and the waiting cards with no GitHub issue (the snapshot's queue.cards). Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { deliver, next, settle, panel, P, CONTROL, full, act, produced, figure, issuesP, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, panel, P, CONTROL, css, full, act, produced, figure, issuesP, cases } from './dashboard-view.helpers.mjs';
 import { v2, shown as reveal } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -82,8 +81,7 @@ test('Rules: text in backticks in a card title is a code span, with no backtick 
   assert.equal(title.textContent, 'P2 testpick() takes a held card. It must not.');
   assert.deepEqual(Array.from(title.querySelectorAll('.chip[data-tag]'), (x) => x.dataset.tag), ['P2']);
   assert.deepEqual(Array.from(title.querySelectorAll('code.why-code'), (x) => x.textContent), ['testpick()']);
-  // jsdom draws no layout, so that the title's sentences share its line can only be read from the rule of app.css.
-  const css = readFileSync(new URL('../../dashboard/app.css', import.meta.url), 'utf8');
+  // jsdom draws no layout, so that the title's sentences share its line can only be read from the rule of ct-shell.css.
   assert.match(css, /\.rules-side \[data-card\] \.declined-line \{ display: inline; \}/);
 });
 

@@ -205,7 +205,7 @@ test('v2 Rules › Setup Wizard: the rail is off while a step saves, so the save
 
 // Bug it catches (E2 of the review): the rail button's reset (color: inherit, font: inherit) came after the active
 // step's rule, so the step shown had the weight and color of the others; or the active rule lost its weight. jsdom
-// computes the cascade of app.css on the page, so the case reads each rail button's computed weight and color.
+// computes the cascade of ct-shell.css on the page, so the case reads each rail button's computed weight and color.
 test('v2 Rules › Setup Wizard: the active step on the rail is bold and its color is not the others\'', async () => {
   const w = v2({ query: '?tab=rules&view=setup&project=sample' }), d = full();
   d.panels.rules.data.control = { ...clone(DEFAULTS), onboarded: null };

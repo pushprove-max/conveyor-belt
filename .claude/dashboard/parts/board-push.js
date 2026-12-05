@@ -537,7 +537,7 @@
       if (!find()) { const all = elOf(PART).querySelector(`.board-col[data-col="${col}"] .show-more [data-act="list-all"]`); if (all) all.click(); }
       const c = find();
       if (!c) return;
-      // On a phone (app.css) Held is folded until its button opens it: open the column first.
+      // On a phone (ct-shell.css) Held is folded until its button opens it: open the column first.
       const fold = c.closest('.board-col:not(.open)')?.querySelector(':scope > .board-head .board-fold');
       if (fold) fold.click();
       const g = c.closest('details');

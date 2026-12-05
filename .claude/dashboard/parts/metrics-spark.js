@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// An inline SVG builder and sparkline in the Metrics tiles' style (app.css .spark), and the Metrics charts' legend and
+// An inline SVG builder and sparkline in the Metrics tiles' style (ct-shell.css .spark), and the Metrics charts' legend and
 // bar of segments, for the Metrics tiles (panels/metrics.js, which passes the builder on to parts/metrics-rates.js),
 // the Metrics sections (parts/metrics-rates.js) and the Health panel's Performance tab
 // (parts/health-perf.js), which ask for it by name (DASH_APP.use('metrics-spark')). boot.js loads it before the panels.

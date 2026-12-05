@@ -205,8 +205,8 @@ test('All projects is first in Rules › Projects with its three rows, and Save 
   const [limit, own, kept] = rows;
   assert.deepEqual(Array.from(limit.querySelectorAll('.rules-tog'), (b) => [b.textContent, b.getAttribute('aria-pressed')]), [['Off', 'false'], ['On', 'true']]);
   assert.equal(limit.querySelector('input').value, '800');
-  // Bug it catches: the Rules rows' flex line (.rules-ctl, later in app.css) put the controls, bar and spend line side
-  // by side. jsdom lays nothing out, so the computed display under app.css is what can be read.
+  // Bug it catches: the Rules rows' flex line (.rules-ctl, later in ct-shell.css) put the controls, bar and spend line side
+  // by side. jsdom lays nothing out, so the computed display under ct-shell.css is what can be read.
   const style = w.document.createElement('style'); style.textContent = css; w.document.head.append(style);
   assert.equal(w.getComputedStyle(limit.querySelector('.allp-ctl')).display, 'grid', 'the limit row\'s parts one under another');
   assert.equal(limit.querySelector('.allp-meter').classList.contains('over'), false, 'running: not the paused colour');
@@ -221,7 +221,7 @@ test('All projects is first in Rules › Projects with its three rows, and Save 
   assert.ok(flat(own).includes('Whichever limit is reached first pauses.'));
   assert.ok(flat(kept).includes('Another machine keeps its own limit.'));
   // Bug it catches: the $ above its field (.allp-money wrapped or set to flex-direction: column, .rules-field's flex
-  // later in app.css widened the field) or after it (row-reverse). jsdom lays nothing out: the $ and the field are the
+  // later in ct-shell.css widened the field) or after it (row-reverse). jsdom lays nothing out: the $ and the field are the
   // two items, in that order, of one flex row that does not wrap.
   const money = limit.querySelector('.allp-money'), ms = w.getComputedStyle(money);
   assert.deepEqual([/flex$/.test(ms.display), ms.flexDirection, ms.flexWrap, Array.from(money.children, (c) => c.tagName === 'INPUT' ? c.id : c.textContent), w.getComputedStyle(limit.querySelector('.allp-usd')).flexGrow],

@@ -4,8 +4,7 @@
 // press on a judge chip that opens that kind's findings under the row, and "Fix loop ended" under each review that
 // ended a fix loop. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { deliver, next, settle, full, panel, counts, cases, VIEW } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, panel, counts, cases, css } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -101,9 +100,9 @@ test('a new review keeps the focus on a link in a card row\'s open judge list', 
 
 // Bug it catches: a long review row whose parts leave the arrow's line and take a larger text size than a short row's
 // (the parts box with a content width wraps under the arrow), or the card's cost in the meta row not in the cost colour.
-// jsdom has no layout and no cascade, so the look is read from app.css's rules.
-test('app.css: a review row keeps the arrow on its line and one text size; the card\'s cost takes the cost colour', () => {
-  const css = readFileSync(`${VIEW}/app.css`, 'utf8'), esc = (s) => s.replace(/[.>]/g, '\\$&');
+// jsdom has no layout and no cascade, so the look is read from ct-shell.css's rules.
+test('ct-shell.css: a review row keeps the arrow on its line and one text size; the card\'s cost takes the cost colour', () => {
+  const esc = (s) => s.replace(/[.>]/g, '\\$&');
   const rule = (sel) => (new RegExp(`(?:^|\\} )${esc(sel)} \\{([^}]*)\\}`, 'm').exec(css) || [])[1] || '';
   assert.match(rule('.review-parts'), /flex: 1 1 0;/, 'the parts box takes no content width, so it never wraps off the arrow');
   assert.match(rule('.review-parts'), /min-width: 0;/);

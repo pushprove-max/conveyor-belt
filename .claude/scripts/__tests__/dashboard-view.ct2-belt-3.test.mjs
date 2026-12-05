@@ -4,7 +4,7 @@
 // parts/board-cards.js): Held & Queued has no Building, Review, Needs you or Landed today column, so these rows carry
 // the card's Done-when check and its stalls. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, deliver, next, settle, full, act, read, cases, css, cssAt } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, deliver, next, settle, full, act, cases,css, cssAt } from './dashboard-view.helpers.mjs';
 import { v2, shown, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -69,9 +69,9 @@ test('On the belt says "Waiting behind <name>" for a card that gave way to a car
   assert.equal(gave && gave.textContent, 'Waiting behind Split part of a.sh', 'sample:c3-63 with gaveWay "Split part of `a.sh`"');
   assert.equal(gave.querySelector('code') && gave.querySelector('code').textContent, 'a.sh', 'sample:c3-63: the name\'s backticked text as a code span');
   assert.equal(gave.dataset.tip, 'It let Split part of a.sh land first. While it waits, it fits its change onto main.', 'sample:c3-63 with gaveWay "Split part of `a.sh`"');
-  // The name stays on the line of "Waiting behind": app.css draws each sentence of a finding (.declined-line) as a
-  // block. The page's two stylesheets, as index.html links them.
-  const style = w.document.createElement('style'); style.textContent = `${css}\n${read('ct-shell.css')}`; w.document.head.append(style);
+  // The name stays on the line of "Waiting behind": ct-shell.css draws each sentence of a finding (.declined-line) as a
+  // block. The page's stylesheet, as index.html links it.
+  const style = w.document.createElement('style'); style.textContent = css; w.document.head.append(style);
   assert.equal(w.getComputedStyle(gave.querySelector('.declined-line')).display, 'inline', 'sample:c3-63 with gaveWay "Split part of `a.sh`": the name stays on the line of "Waiting behind", not a block of its own');
 });
 

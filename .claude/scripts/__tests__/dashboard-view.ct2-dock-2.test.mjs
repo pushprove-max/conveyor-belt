@@ -34,7 +34,7 @@ test('a blocked card shows the step it failed at with its seconds, its track and
   assert.equal(steps[2].querySelector('.step-time').textContent, '12 min');
   assert.equal(steps[4].getAttribute('aria-label'), 'Land: to come');
   // At phone width, the steps keep their marks and names and hide their times, drawn through jsdom's cascade with
-  // app.css (a done step's label keeps its time: dashboard-view.ct2-belt-5). The sheets are app.css's one-line rules
+  // ct-shell.css (a done step's label keeps its time: dashboard-view.ct2-belt-5). The sheets are ct-shell.css's one-line rules
   // that name a step's time, mark or name: the whole file costs jsdom far more to parse and match. jsdom applies no
   // @media rule, so the phone sheet is the rules of the 700px blocks, unwrapped.
   const stepRules = (lines) => lines.filter((l) => /^(?![@\s]).*\.step-(time|mark|name)\b.*\{.*\}$/.test(l)).join('\n');

@@ -429,7 +429,7 @@
   }
   // When the bar is too narrow for every tile, tiles go by their drop, lowest first; one with none always shows, and
   // the tiles never wrap: the ones that always show are the least room the tiles take. The head line is a grid row
-  // that never wraps (app.css), so that least room widens the tiles' column; it never moves them to a line of their own.
+  // that never wraps (ct-shell.css), so that least room widens the tiles' column; it never moves them to a line of their own.
   // What a fit measures: each tile's text and which of its parts are hidden, the Restart button beside them, the density
   // and the window's width (fitHead() itself hides whole tiles, so those are left out).
   const fitKey = () => [window.innerWidth, app.prefs.density, byId('restart') ? byId('restart').hidden : '', ...app.headView.tiles.map((t) => `${t.a.textContent}|${Array.from(t.a.querySelectorAll('*'), (e) => (e.hidden ? 1 : 0)).join('')}`)].join('\n');
@@ -457,7 +457,7 @@
     tiles.filter((t) => t.spec.drop).sort((a, b) => a.spec.drop - b.spec.drop).forEach((t) => {
       if (total > room) { total -= width.get(t); t.a.hidden = true; }
     });
-    // The sticky head's height, for a box that fits the window under it (Queue forecast, app.css).
+    // The sticky head's height, for a box that fits the window under it (Queue forecast, ct-shell.css).
     const top = box.closest('.top');
     if (top) doc.documentElement.style.setProperty('--head-h', `${Math.ceil(top.getBoundingClientRect().height)}px`);
   }

@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Tests pages on a phone (issue 556): the figures, the filters and the table ran past the panel to
-// about 1,120 px, and the File column was squeezed to one letter a line. index.html loads app.css for these rules. jsdom
-// lays nothing out and the owner allows no browser test, so these cases read app.css, as the other Board layout tests do.
+// about 1,120 px, and the File column was squeezed to one letter a line. index.html loads ct-shell.css for these rules. jsdom
+// lays nothing out and the owner allows no browser test, so these cases read ct-shell.css, as the other Board layout tests do.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { css as sheet } from './dashboard-view.helpers.mjs';
 
-const css = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../dashboard/app.css'), 'utf8')
-  .replace(/\/\*[\s\S]*?\*\//g, '');
+const css = sheet.replace(/\/\*[\s\S]*?\*\//g, '');
 
 // A phone's width in px. These cases read the rules that apply at it.
 const PHONE = 390;
-// Each style rule of app.css with the at-rules it sits in: [{ sels, body, at: ['@media (max-width: 700px)', ...] }].
+// Each style rule of ct-shell.css with the at-rules it sits in: [{ sels, body, at: ['@media (max-width: 700px)', ...] }].
 function parse(sheet) {
   const out = [], at = [];
   let sels = null;
@@ -25,7 +22,7 @@ function parse(sheet) {
   return out;
 }
 const rules = parse(css);
-// The Board's named containers, each the body of one panel: { name: the panel's id }, from the rules of app.css that
+// The Board's named containers, each the body of one panel: { name: the panel's id }, from the rules of ct-shell.css that
 // make a panel's body a container (`.panel[data-panel="<id>"] > .panel-body { container: <name> / inline-size; }`).
 const CONTAINERS = Object.fromEntries([...css.matchAll(/\.panel\[data-panel="([a-z-]+)"\]\s*>\s*\.panel-body\s*\{\s*container:\s*([a-z][a-z0-9-]*)\s*\/\s*inline-size;?\s*\}/g)]
   .map(([, panel, name]) => [name, panel]));
@@ -35,13 +32,13 @@ const CONTAINERS = Object.fromEntries([...css.matchAll(/\.panel\[data-panel="([a
 // when it is the body of that panel, and never holds when it is another panel's, as the element is not in it), and a
 // @media of prefers-color-scheme: dark or prefers-reduced-motion: reduce (a phone at its default: no). Any other
 // throws with it: a word after @media (not, only, screen), a container name of not, and, or, only or none among them,
-// and a container name that no panel body of app.css is.
+// and a container name that no panel body of ct-shell.css is.
 function holds(q, panel) {
   const m = /^@(media|container(?: (?!(?:not|and|or|only|none) )[a-z][a-z0-9-]*)?) (\(.+)$/.exec(q);
   const [kind, name] = m ? m[1].split(' ') : [];
   if (kind === 'media' && /^\((prefers-color-scheme: dark|prefers-reduced-motion: reduce)\)$/.test(m[2])) return false;
   const parts = m ? m[2].split(' and ').map((p) => /^\((min|max)-width: (\d+)px\)$/.exec(p)) : [null];
-  if (parts.some((p) => !p) || (name && !Object.hasOwn(CONTAINERS, name))) throw new Error(`app.css: an at-rule these cases cannot read: ${q}`);
+  if (parts.some((p) => !p) || (name && !Object.hasOwn(CONTAINERS, name))) throw new Error(`ct-shell.css: an at-rule these cases cannot read: ${q}`);
   if (name && CONTAINERS[name] !== panel) return false;
   return parts.every(([, k, n]) => (k === 'min' ? PHONE >= Number(n) : PHONE <= Number(n)));
 }
@@ -149,7 +146,7 @@ test('Tests on a phone: holds() refuses an at-rule with a word it cannot read, a
   assert.equal(holds('@container (max-width: 380px)'), false, 'holds("@container (max-width: 380px)")');
   // Bug: a named container was taken as the phone's width whatever panel it is, so a phone override of a Tests page
   // grid put under `@container rules-panel (...)`, the Rules panel's body, passed these cases and applied nowhere on
-  // the Tests page. A container that is no panel body of app.css is a name not read, so it throws.
+  // the Tests page. A container that is no panel body of ct-shell.css is a name not read, so it throws.
   assert.equal(holds('@container rules-panel (max-width: 520px)', 'tests'), false, 'holds("@container rules-panel (max-width: 520px)", "tests"): the Rules panel holds nothing of the Tests page');
   assert.throws(() => holds('@container tests-nowhere (max-width: 520px)'), (e) => e.message.includes('@container tests-nowhere (max-width: 520px)'),
     'holds("@container tests-nowhere (max-width: 520px)") throws and names it');
@@ -161,9 +158,9 @@ test('Tests on a phone: holds() refuses an at-rule with a word it cannot read, a
 // nowhere on it. This runs that sheet.
 test('Tests on a phone: a phone override of a Tests panel grid under Test settings\' container does not count', () => {
   const from = '@media (max-width: 700px) { .tests-debug-cols {', to = '@container test-settings (max-width: 520px) { .tests-debug-cols {';
-  assert.ok(css.includes(from), `app.css has "${from}"`);
+  assert.ok(css.includes(from), `ct-shell.css has "${from}"`);
   const moved = parse(css.replace(from, to));
-  assert.ok(shrinks('.tests-debug-cols', 'tests'), '.tests-debug-cols shrinks in tests with app.css as it is');
+  assert.ok(shrinks('.tests-debug-cols', 'tests'), '.tests-debug-cols shrinks in tests with ct-shell.css as it is');
   assert.equal(shrinks('.tests-debug-cols', 'tests', moved), false, `.tests-debug-cols with its override moved to "${to}"`);
 });
 

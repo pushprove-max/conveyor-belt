@@ -50,7 +50,7 @@
     return `Paused: today's spend of every project${spent} reached 90% of the${n(d.dayUsd) > 0 ? ` ${ctx.money(d.dayUsd)}` : ''} all-projects daily limit. ${running} No project starts a new card until midnight, or until you raise or turn off the limit on the Rules tab.`;
   }
   let sent = null;  // the machine control sent last: {text, state: the state it was sent in, to: the state the host took it to, or null}
-  let folded = true;  // on a phone, the machine head is its one line (app.css) until tapped open
+  let folded = true;  // on a phone, the machine head is its one line (ct-shell.css) until tapped open
   function machine(el, d, ctx) {
     const h = ctx.h, repos = Array.isArray(d.repos) ? d.repos.filter((r) => typeof r === 'string') : [];
     if (sent && sent.state !== d.state) sent = null;
@@ -82,7 +82,7 @@
     cost.classList.add('machine-cost');
     cost.title = `Today's cost of every project: ${spent}${limit ? ` of the ${limit} all-projects limit` : ''}`;
     const gap = () => (n(d.todayLeftOut) > 0 ? [ctx.chip(`${plural(d.todayLeftOut, 'step has', 'steps have')} no price`, 'warn')] : []);
-    // On a phone (app.css) the head is this one line until a tap opens the rest; wider, the line is not shown. Its
+    // On a phone (ct-shell.css) the head is this one line until a tap opens the rest; wider, the line is not shown. Its
     // parts wrap (.fact-row) on a narrow phone.
     const fold = h('button', 'machine-fold'), act = h('span', 'machine-fold-act'), line = h('span', 'fact-row machine-fold-line');
     fold.type = 'button'; fold.dataset.act = 'machine-fold';
@@ -111,7 +111,7 @@
       b.type = 'button'; b.dataset.act = `machine-${act}`;
       b.title = act === 'pause' ? 'No project starts a new card; cards running finish. No project\'s own pause or cap changes.' : 'Each project picks again as its own record says.';
       b.addEventListener('click', () => { b.disabled = true; send(act); });
-      // What it does, printed at phone width (app.css, .phone-note), where no hover text shows.
+      // What it does, printed at phone width (ct-shell.css, .phone-note), where no hover text shows.
       parts.push(b, h('span', 'phone-note', b.title));
     }
     // Paused: who paused it and how to start it again, in one line. By the all-projects limit, a link to where it is

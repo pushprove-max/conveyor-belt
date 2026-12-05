@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests table's sort (panels/tests.js COLS): the head row, a sort button a column, and on a phone, where app.css
+// The Tests table's sort (panels/tests.js COLS): the head row, a sort button a column, and on a phone, where ct-shell.css
 // hides the head row (issue 2679), the Sort select over the table, an option a column. Both sort through sortBy, so a
 // column picked in the select sorts the rows as a first click on its heading does. Part of panels/tests.js, which asks
 // for it by name (DASH_APP.use) and gives it what it uses; boot.js loads it before the panels.
@@ -41,7 +41,7 @@
       th.setAttribute('aria-sort', on ? (dir === 'asc' ? 'ascending' : 'descending') : 'none');
       if (key === 'file') th.append(...selectAll(shownFiles, 'select-all'));
       const b = button(`${words}${on ? (dir === 'asc' ? ' ▲' : ' ▼') : ''}`, 'btn-quiet tests-sort', `sort-${key}`, `Sort by ${words}`, () => sortBy(key, `sort-${key}`));
-      // The hint shows on hover and on focus (app.css), and is read with the heading.
+      // The hint shows on hover and on focus (ct-shell.css), and is read with the heading.
       const tip = h('span', 'tests-hint', hint);
       tip.id = `tests-hint-${key}`; tip.setAttribute('role', 'tooltip');
       b.setAttribute('aria-describedby', tip.id);
@@ -49,7 +49,7 @@
     });
     return head;
   }
-  // The bar over the table, shown on a phone only (app.css), in place of the hidden head row: the checkbox that selects
+  // The bar over the table, shown on a phone only (ct-shell.css), in place of the hidden head row: the checkbox that selects
   // every file that matches (selectAll), the Sort select, an option a column of COLS, the one sorted by with its arrow
   // (with no sort picked, "Sort by", which cannot be picked again, as no heading undoes a sort), and Reverse, which
   // reverses the sort as a second click on its heading does.

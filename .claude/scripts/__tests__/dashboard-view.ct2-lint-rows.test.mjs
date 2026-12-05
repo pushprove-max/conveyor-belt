@@ -210,7 +210,7 @@ test('a failed deepEqual of a pooled case prints its expected and actual values 
 });
 
 // Bug it guards (#1884, D4): on a phone a lint command's name, chip and time were squeezed on one row. The name has a
-// line of its own, the chip and the time under it. A text check of app.css, which index.html loads: jsdom has no layout
+// line of its own, the chip and the time under it. A text check of ct-shell.css, which index.html loads: jsdom has no layout
 // to measure.
 test('on a phone a lint command shows its name on one line, then its chip and its time', () => {
   const phone = /@media \(max-width: 700px\) \{[^}]*\.lint-cmd-head, \.test-file-head \{ grid-template-columns: max-content max-content; \}\s*\.lint-cmd-head > \.lint-cmd-word,[^{]*\{ grid-column: 1 \/ -1; \}/;

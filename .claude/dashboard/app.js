@@ -37,7 +37,7 @@
   // No data has loaded, so the page does not know of a build machine (remote()): it names none.
   const NOTHING = 'The page could not load the Board\'s data, so there is nothing to show yet. Press Restart the Board\'s feed, above.';
   const MOTION_MS = 260;    // every animation this script runs stays under 300 ms
-  const FOLD_MS = 140;      // a collapsing panel's body fades out (app.css .folding), then the panels below close up
+  const FOLD_MS = 140;      // a collapsing panel's body fades out (ct-shell.css .folding), then the panels below close up
   const SVG = 'http://www.w3.org/2000/svg';
   const ICONS = {
     grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
@@ -462,8 +462,9 @@
     doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheet.hidden) { show(false); open.focus(); } });
   }
   // On a phone the head's buttons (Account, the feed's restart, Customize, User Guide) are one Menu button's list
-  // (app.css): a tap opens it, and a second tap, Esc or a tap outside it closes it. A tap on a button in it leaves it
-  // open, so the restart's second click is in reach. Wider, Menu is not shown and the list is the row of buttons.
+  // (the old Board's .top-actions): a tap opens it, and a second tap, Esc or a tap outside it closes it. A tap on a button
+  // in it leaves it open, so the restart's second click is in reach. Wider, Menu is not shown and the list is the row of
+  // buttons. v2's page has no .top-actions (its Menu is #btn-mobile-menu, parts/ct-shell.js), so this returns at once.
   function wireMenu() {
     const box = doc.querySelector('.top-actions'), btn = box && box.querySelector('.top-menu');
     if (!btn) return;

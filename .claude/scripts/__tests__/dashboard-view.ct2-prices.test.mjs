@@ -217,7 +217,7 @@ test('v2 Model prices B: removing a price an alias was given prices the alias\'s
     [['gpt-6-astra'], ['Built-in'], ['Each model in use has a price']]);
 });
 
-// jsdom applies no media query, so the phone rule is read from app.css, which index.html loads. Bug it catches: at 600px
+// jsdom applies no media query, so the phone rule is read from ct-shell.css, which index.html loads. Bug it catches: at 600px
 // two 220px tiles fit side by side, as the phone rule kept the auto-fit columns.
 test('v2 Model prices B: on a phone the seat tiles are one column', () => {
   const phone = Array.from(css.matchAll(/@media \(max-width: 700px\) \{([^@]*?)\n\}/g), (m) => m[1]).find((b) => b.includes('.rules-price-search'));

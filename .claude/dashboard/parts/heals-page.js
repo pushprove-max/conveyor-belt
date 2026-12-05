@@ -12,7 +12,7 @@
 //   a card for each area (its group and name from its label, its count, an age bar in three parts of the days, the kinds
 //     with their counts, and how far it is from a batch); a click on a kind pill filters the entries to that area's
 //     entries of that kind (issue 1692);
-//   the entries, a list beside a detail panel (stacked under it at phone width, app.css): search, sort and a filter
+//   the entries, a list beside a detail panel (stacked under it at phone width, ct-shell.css): search, sort and a filter
 //     chip for each kind; a row is picked by a click and shown in the panel; checked rows get a bar with Move up to harm.
 //     Move up to harm (`conveyor.sh heals harm`, a card each: confirmed by a second click) and Drop now (`heals drop`,
 //     also confirmed) take an entry off the page at once; the dropped entries are under the list's footer;
@@ -344,7 +344,7 @@
     a.rs.forEach((r) => kinds.set(r.kind, (kinds.get(r.kind) || 0) + 1));
     ctx.setText(top.lastChild, String(n));
     swap(age, ageBar(a));
-    // A pill is a button: its kind and its count are two parts (app.css spaces them), and a click filters the entries
+    // A pill is a button: its kind and its count are two parts (ct-shell.css spaces them), and a click filters the entries
     // to what it counts (a second click ends the filter).
     ctx.list(pills, [['harm']].concat(KINDS, [[null]]).map(([k]) => k).filter((k) => kinds.has(k)), (k) => k || '', (k) => {
       const id = pillId(a.repo, a.area, k), p = h('button', `sh-kind sh-k-${k || 'none'}`), label = k ? NAMES[k] : `kind ${NOT_READ}`;

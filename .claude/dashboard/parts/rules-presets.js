@@ -10,7 +10,7 @@
 // - The list, on the left: Find, All / Built-in / Saved, and a card for each preset (its kind, Active when in use here,
 //   what it does in full, up to 4 summary chips of its rules, its changes against the rules now, the projects that use
 //   it, Delete on yours). A press on a card picks it; a press on its Delete does not.
-// - The preset picked, on the right (it stays in view on a wide screen as the cards scroll: app.css): each rule it
+// - The preset picked, on the right (it stays in view on a wide screen as the cards scroll: ct-shell.css): each rule it
 //   would change, by group, its value now and with the preset, a box to skip it, Apply (Also apply to: each other
 //   project its own write and its own Undo), Edit and Delete or Duplicate to edit, Export, Copy the command, Used by. A
 //   seat whose CLI the build machine lacks (fix and testFix too) and an account the host file does not list are kept:
@@ -360,7 +360,7 @@
     return f ? { name: named(f), drift: Object.values(ROWS).filter((ks) => ks.some((k) => f.changed.includes(k))).length } : null;
   }
   // ---- Presets: one panel above the rules (redesign B, #1885) ----
-  // The panel: the line Preset in use, then the list and the preset picked side by side (one under the other on a tablet or a phone: app.css). With no presets in the snapshot (an older Conveyor) it says so.
+  // The panel: the line Preset in use, then the list and the preset picked side by side (one under the other on a tablet or a phone: ct-shell.css). With no presets in the snapshot (an older Conveyor) it says so.
   function presetsPanel() {
     const h = S.ctx.h, el = h('section', 'pre-area'), bk = book(), rec = ctlNow(), left = h('div', 'pre-listbox'), two = h('div', 'pre-two');
     // The panel's own line (what an action here did, with its Undo: say()) is moved above the list; it is the same element on every draw, so its text
@@ -411,7 +411,7 @@
   // The line Preset in use: its chip (None with none; one no longer in the list by its id, said so), what this project has, Put back with rules changed since,
   // and the actions that start from the rules now or from nothing. Overwrite (overwrite(), with a preset of yours) saves the rules now over the one chosen (P.over)
   // as its next version: `preset save <name> --id <id> --version <n>`, no --set, which the host refuses after a save since. A built-in is not in its menu: the host refuses one.
-  // Overwrite's box is last, where a phone draws it on a line of its own (app.css), so the keyboard reaches it last too.
+  // Overwrite's box is last, where a phone draws it on a line of its own (ct-shell.css), so the keyboard reaches it last too.
   function inUseLine(rec, f) {
     const h = S.ctx.h, b = h('div', 'pre-bar'), repo = S.d.repo, on = !!f;
     b.append(h('span', 'board-label', 'Preset in use'), on ? S.ctx.chip(named(f), 'info') : S.ctx.chip('None', 'quiet'));

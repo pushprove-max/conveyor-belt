@@ -28,7 +28,7 @@
   const LANE_KINDS = { issue: 'GitHub issues', followup: 'Review follow-ups', test: 'Test fixes', red: 'Main-red fixes', release: 'Release fixes', hand: 'Hand branches', heal: 'Self-heals' };
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const kindOf = (c) => (Object.prototype.hasOwnProperty.call(LANE_KINDS, c.cardKind) ? c.cardKind : 'issue');
-  // The lane card c started on ("Card 3", its picked line's), in its kind's colour (app.css .lk-*), the kind named on
+  // The lane card c started on ("Card 3", its picked line's), in its kind's colour (ct-shell.css .lk-*), the kind named on
   // hover and to a screen reader: never the colour alone. The list row and a Stages card draw it.
   function laneChip(ctx, c) {
     const k = kindOf(c), lc = ctx.chip(`Card ${c.lane}`, 'quiet');
@@ -302,7 +302,7 @@
         // (textParts), so its text is not the title's.
         const said = c.title || 'untitled', heads = [['link', [c.issue, c.name, c.part, c.url], () => ctx.issueLink(c)], ['title', null, () => h('span', 'title')]];
         if (typeof c.parent === 'number' && c.parent > 0) heads.push(['parent', c.parent, () => h('span', 'parent', `↳ #${c.parent}`)]);
-        // The lane it started on ("Card 3", its picked line's), in its kind's colour (app.css .lk-*), the kind named
+        // The lane it started on ("Card 3", its picked line's), in its kind's colour (ct-shell.css .lk-*), the kind named
         // on hover and to a screen reader: never the colour alone.
         if (Number.isInteger(c.lane) && c.lane >= 1) heads.push(['lane', [c.lane, kindOf(c)], () => laneChip(ctx, c)]);
         heads.push(['times', [c.start, c.pickedAt, c.totalSec, c.priorSec, c.earlier], () => times(c, ctx)]);
@@ -330,7 +330,7 @@
         // The dollars and the tokens (the builder's and the reviewer's together) are the finished steps and the running one so far; before
         // any token is read there is no figure, and when the running session's route reports no usage until it ends (atEnd), it says so.
         const tok = c.tokens && num(c.tokens.claude) && num(c.tokens.codex) ? c.tokens.claude + c.tokens.codex : null;
-        // One unwrapped piece of the meta row, dollars and tokens together a held width (app.css, .live-cost): it counts on as refreshes come.
+        // One unwrapped piece of the meta row, dollars and tokens together a held width (ct-shell.css, .live-cost): it counts on as refreshes come.
         // A proof run that waits for a test slot (its live action, testrun.sh) runs no tests yet.
         const slotWait = c.step === 'proof' && c.live && typeof c.live.action === 'string' && c.live.action.startsWith('waiting for a test slot');
         // The effort the step runs at beside its model, as the seat lines name it (board.js seatText()); none known, the model alone.
@@ -371,7 +371,7 @@
         const parts = [['since', since, () => ctx.since(since, ' in this step')]];
         const prog = ctx.testProgress(t);
         if (prog) parts.push(['prog', prog, () => h('span', 'test-progress', prog)]);
-        // The line is one line high (app.css, .track-now): a text cut to fit there carries its full text as its title,
+        // The line is one line high (ct-shell.css, .track-now): a text cut to fit there carries its full text as its title,
         // and a tap opens it (a phone shows no title).
         const full = (cls, text) => ctx.tip(h('span', cls, text), text);
         if (t && t.reason) parts.push(['failed', t.reason, () => full('failed', `Push failed: ${t.reason}`)]);

@@ -613,12 +613,12 @@ CERT_SUM=$(cksum < "$CERT_DIR/cert.pem")
 inst > /dev/null || fail "--install failed the second time"
 [ "$(cksum < "$CERT_DIR/cert.pem")" = "$CERT_SUM" ] || fail "install_keeps_the_certificate: a second install replaced the certificate"
 # Bug caught: an upgrade kept the installed copy of each page file the source had lost, so the old Board stayed served.
-# The upgrade here is the swap (index.html changes; app.css and app.js go), over four files an earlier install left
-# behind: account.html (the source no longer has it, so an old install's copy stays), and three more, one in a folder
-# no list names (its whole source folder went earlier). The runtime data (data.js, alive.js, a file in cache/) stays.
+# The upgrade here is the swap (index.html changes; app.js goes), over five files an earlier install left behind:
+# app.css and account.html (the source no longer has them, so an old install's copies stay), and three more, one in a
+# folder no list names (its whole source folder went earlier). The runtime data (data.js, alive.js, a file in cache/) stays.
 D=$MAIN/.claude/dashboard; cp -R "$D" "$T/view-before"; dk=$(cksum < "$OUT/data.js")
-for f in account.html old-board.js panels/gone.js vendor/old/deep/gone.js alive.js cache/kept.js; do mkdir -p "$(dirname "$OUT/$f")"; echo old > "$OUT/$f"; done
-echo '<!-- the new page -->' >> "$D/index.html"; rm "$D/app.css" "$D/app.js"
+for f in app.css account.html old-board.js panels/gone.js vendor/old/deep/gone.js alive.js cache/kept.js; do mkdir -p "$(dirname "$OUT/$f")"; echo old > "$OUT/$f"; done
+echo '<!-- the new page -->' >> "$D/index.html"; rm "$D/app.js"
 inst > "$T/inst.log" 2>&1 || fail "the upgrade to the swapped Board failed: $(cat "$T/inst.log")"
 for f in app.css app.js account.html old-board.js panels/gone.js vendor/old/deep/gone.js; do [ ! -e "$OUT/$f" ] || fail "the upgrade left $f, which the source no longer has"; done
 [ "$(cksum < "$OUT/data.js")" = "$dk" ] && [ -s "$OUT/alive.js" ] && [ -s "$OUT/cache/kept.js" ] || fail "the upgrade deleted runtime data: $(ls -AR "$OUT")"
@@ -680,7 +680,7 @@ lan=$(ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | awk '{prin
 rm -f "$OUT/data.js"  # a fresh install: the page is up before the first collect lands
 # A page fix landed in the primary checkout reaches the running loop on its next cycle, with no reinstall;
 # a page file that did not change is not rewritten.
-printf '/* landed page fix */\n' >> "$MAIN/.claude/dashboard/app.css"
+printf '/* landed page fix */\n' >> "$MAIN/.claude/dashboard/ct-shell.css"
 printf '// landed panel fix\n' >> "$MAIN/.claude/dashboard/panels/belt.js"
 touch -d '-1 hour' "$OUT/index.html"
 idx_stat=$(stat -c '%i %Y' "$OUT/index.html")
@@ -748,7 +748,7 @@ grep -qxF -- '--user --no-block restart dashboard.service' "$T/systemctl-calls" 
   || stop "loop_runs_the_update: the cycle must restart the service on new code: $(cat "$OUT/update.json" "$T/loop.log" 2>&1)"
 [ "$(git -C "$MAIN" rev-parse HEAD)" = "$(git -C "$MPUSH" rev-parse HEAD)" ] && jq -e '.error == null and .moved.restart == true' "$OUT/update.json" >/dev/null \
   || stop "loop_runs_the_update: the cycle must fast-forward the checkout and say so in update.json: $(cat "$OUT/update.json" 2>&1)"
-cmp -s "$MAIN/.claude/dashboard/app.css" "$OUT/app.css" && cmp -s "$MAIN/.claude/dashboard/panels/belt.js" "$OUT/panels/belt.js" \
+cmp -s "$MAIN/.claude/dashboard/ct-shell.css" "$OUT/ct-shell.css" && cmp -s "$MAIN/.claude/dashboard/panels/belt.js" "$OUT/panels/belt.js" \
   || stop "loop_refreshes_the_page: a changed page file, a panel's included, must be served after the next cycle"
 [ "$(stat -c '%i %Y' "$OUT/index.html")" = "$idx_stat" ] || stop "loop_refreshes_the_page: an unchanged page file must not be rewritten"
 # The heartbeat carries a stamp of the installed page files, so a page left open sees an update and reloads.

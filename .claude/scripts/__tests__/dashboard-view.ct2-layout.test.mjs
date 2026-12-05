@@ -7,7 +7,7 @@
 // (parts/ct-shell.js fixLayout): no move, width, length grip or kept order, so the old Board's checks of those went
 // with it. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { css, cssAt, T0, STORE, iso, clone, panel, saved, settle, deliver, next, later, P, CARD_METRICS, full, act, moreText, cases,
+import { css, lookCss, cssAt, T0, STORE, iso, clone, panel, saved, settle, deliver, next, later, P, CARD_METRICS, full, act, moreText, cases,
   trackOf, openEvery } from './dashboard-view.helpers.mjs';
 import { v2, $, shown } from './dashboard-view.ct2-helpers.mjs';
 
@@ -49,8 +49,10 @@ test('under reduced motion nothing animates', () => {
   assert.match(css, /:root\[data-motion="off"\] \*[^{]*\{ animation: none !important; transition: none !important; \}/);
 });
 
-// A stylesheet test: jsdom runs no animation, so the rules of app.css (which index.html loads) are read as text.
+// A stylesheet test: jsdom runs no animation, so the rules of the Board's look (the first part of ct-shell.css, which
+// index.html loads) are read as text.
 test('the stylesheet animates transform and opacity only; outside the name\'s belt, each under 300 ms and none loops', () => {
+  const css = lookCss;
   for (const [, list] of css.matchAll(/transition:\s*([^;]+);/g)) {
     for (const part of list.split(',')) assert.match(part.trim(), /^(transform|opacity|none)\b/, `a transition of something else: ${part}`);
   }
@@ -461,7 +463,7 @@ test('Needs you: a blocked card\'s closed steps are drawn on open, and a redraw 
 });
 
 // ---- long paths and wide tables stay inside their panel ----
-// jsdom lays nothing out and applies no @media rule, so page() adds the rules of app.css that match a window of the
+// jsdom lays nothing out and applies no @media rule, so page() adds the rules of ct-shell.css that match a window of the
 // given width (cssAt) and each case reads the computed styles of the drawn panel. edit(d) changes the snapshot before
 // it is sent; open names the closed panels to draw.
 function page(width, id, edit = () => {}, open = []) {
@@ -542,13 +544,14 @@ const DRAWN = { overview: ['.btn', '.tool', '.stat', '.panel summary', '.panel b
 const tall = (w, el) => { const s = w.getComputedStyle(el); return Math.max(parseFloat(s.minHeight) || 0, parseFloat(s.height) || 0); };
 // Bug it catches: at 390px a control under 44px, too small for a finger: a .btn at 36px, a .tool at 40px, or a part's
 // own smaller height (.machine .btn at 32px) over the phone's rule. A control v2 hides (ct-shell.js fixLayout) is not
-// one a finger can reach.
+// one a finger can reach. The top row (.topbar) is left out: the owner approved 36px for each of its controls in the
+// mockup of #2949 (ct-shell.css, the tablet and phone block), so its Menu at 36px is by design, not a short control.
 for (const tab of ['overview', 'rules']) {
   test(`at 390px each listed control on ${tab} is 44px high or more`, () => {
     const w = page(390, tab === 'rules' ? 'rules' : 'belt');
     const short = [], seen = new Set();
     for (const sel of CONTROLS) for (const el of w.document.querySelectorAll(sel)) {
-      if (el.closest('[hidden], [data-ct-off]')) continue;
+      if (el.closest('[hidden], [data-ct-off], .topbar')) continue;
       seen.add(sel);
       if (tall(w, el) < 44) short.push(`${sel} "${el.textContent.trim().slice(0, 30)}" ${tall(w, el)}px`);
     }

@@ -361,7 +361,7 @@
     const bars = groups.map((g) => { const b = barOf(g), i = all.indexOf(g[0]), f = g.length !== 1 ? null : i === all.length - 1 && g[0].state === 'now' ? fixNow(t) : fixOf(all, i); return f ? Object.assign(b, { name: f.name, said: f.why }) : b; });
     return { bars, wait };
   }
-  // The row of bar b in "Show the time of every step": its name, a chip of its state, its time and its lane on the time axis (app.css,
+  // The row of bar b in "Show the time of every step": its name, a chip of its state, its time and its lane on the time axis (ct-shell.css,
   // .tl-item), then what its steps say. at: the track (t), the card, the timeline drawn before (mine), the steps
   // (all), and the repository for the findings (repoUrl, repo).
   // A step between a review and the landing (Fits main, Lint, Between steps): its result chip (track.py records),
@@ -470,7 +470,7 @@
     const at = (ms) => when(new Date(ms).toISOString());
     const text = (timed ? `${took(span / 1000)} from ${at(from)} to ${open ? 'now' : at(to)}${work < span / 1000 - 60 ? `, ${took(work)} of it in steps` : ''}` : `${took(work)} in steps`)
       + (num(wait) ? ` · waited ${took(wait)} in the queue before` : '');
-    // The line is one line high and may be cut (app.css, .tl-total): its full text is its tip.
+    // The line is one line high and may be cut (ct-shell.css, .tl-total): its full text is its tip.
     if (total.textContent !== text) { total.textContent = text; tip(total, text); }
   }
   // Each bar's time, place and length on the axis and its words, at the draw. The axis is fixed then: while a step
@@ -597,7 +597,7 @@
     return `${(sp > 60 ? cut.slice(0, sp) : cut).replace(/[\s,:;]+$/, '')}…`;
   }
   // The sentence a blocked card leads with, then its explanation, shown without a tap in a block labelled "Why it
-  // blocked" (app.css .why-block), by the kind of block: a review block ("the fix for [P1] ... did not hold after 1
+  // blocked" (ct-shell.css .why-block), by the kind of block: a review block ("the fix for [P1] ... did not hold after 1
   // round") draws its finding as the Declined panel does (level, linked place, claim, proof); a test block its failing
   // files and cases with their first failure lines (testFails); any other the reason as recorded, in full. A sentence
   // that already says the whole reason has no block. Code spans and file paths are drawn as fill draws them, linked in

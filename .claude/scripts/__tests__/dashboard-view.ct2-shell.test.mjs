@@ -6,11 +6,8 @@
 // The rules it draws from are checked with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { VIEW, read, boot, deliver, next, full, tick, settle, cases, saved, STORE, iso, P, T0, pending, refresh, clone, fig, tile, act, heading, cssAt } from './dashboard-view.helpers.mjs';
+import { VIEW, read, boot, deliver, next, full, tick, settle, cases, saved, STORE, iso, P, T0, pending, refresh, clone, fig, tile, act, heading, css, cssAt } from './dashboard-view.helpers.mjs';
 import { V2, CT, v2, snap, live, $, key, two, showAt, shown as inView } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -41,8 +38,41 @@ test('index.html: its own scripts, in its order, start the page with the shell r
   deliver(w, full());
   assert.deepEqual(Array.from(w.document.querySelectorAll('#top-nav [data-nav]'), (b) => b.dataset.nav), CT.DESTS.map((d) => d[0]));
   assert.deepEqual([current(w), shown(w)], [['live'], ['board-loop', 'belt']]);
-  // The stylesheets' order is not run in jsdom (it lays nothing out): the page's links are what can be checked.
-  assert.deepEqual(Array.from(V2.matchAll(/<link rel="stylesheet" href="([^"]+)"/g), (m) => m[1]), ['app.css', 'ct-shell.css']);
+  // The page's one stylesheet, ct-shell.css, and no link to the old Board's app.css, which is gone (a link to it would
+  // ask the server for a missing file on each load). jsdom lays nothing out: the page's links are what can be checked.
+  assert.deepEqual(Array.from(V2.matchAll(/<link rel="stylesheet" href="([^"]+)"/g), (m) => m[1]), ['ct-shell.css']);
+});
+
+// Bug it catches: a stylesheet still styling the old Board's head and menus (.top and its meta, actions and menu, the
+// tab row .tabs, .brand-sub, the Rules menu and its notes, the Customize box .sheet that is now a popover, the retired
+// account page's setup-link box and its forms, form.row-meta), which no page draws now: dead rules that the next change
+// to a live class of the same name would collide with. Each stylesheet of the Board's folder is read, comments left out.
+test('the Board\'s stylesheets: no rule for a class only the old Board drew', () => {
+  const OLD = ['top', 'top-meta', 'top-actions', 'top-menu', 'top-menu-list', 'tabs', 'brand-sub', 'meta', 'rules-menu', 'rules-link', 'info-note', 'rules-by', 'rules-groups', 'rules-group-mark', 'rules-ask',
+    'setup-link', 'setup-link-say', 'sheet'];
+  const sheets = fs.readdirSync(VIEW, { recursive: true }).filter((f) => String(f).endsWith('.css'));
+  assert.ok(sheets.includes('ct-shell.css'), `the Board's stylesheets: ${sheets}`);
+  const left = sheets.flatMap((f) => {
+    const text = read(f).replace(/\/\*[\s\S]*?\*\//g, '');
+    const named = OLD.filter((c) => new RegExp(`\\.${c}(?![\\w-])`).test(text)).map((c) => `${f}: .${c}`);
+    return /form\.row-meta(?![\w-])/.test(text) ? [...named, `${f}: form.row-meta`] : named;
+  });
+  assert.deepEqual(left, []);
+});
+
+// Bug it catches: ct-shell.css still styling the old masonry grid (its 3 and 2 columns, a panel's wide or full span,
+// a dragged panel) or showing a panel's drag, width, move or length control or Customize's Restore default layout row
+// (.sheet-restore), which v2's one fixed column has no use for. app.js and app-feed.js still draw those, so the one rule
+// that may name them is the one that hides them. A rule test: jsdom has no layout, so the stylesheet's rules are read.
+test('ct-shell.css: no masonry grid rule, and a panel\'s layout controls are only ever hidden', () => {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@media[^{]*\{/g, '');
+  const rules = Array.from(text.matchAll(/([^{}]+)\{([^}]*)\}/g), (m) => [m[1].trim(), m[2].trim()]);
+  const CONTROL = /\.drag(?![\w-])|\.move(?![\w-])|\.panel-length(?![\w-])|\.tool\.size(?![\w-])|\.panel\.dragging|\[data-size="(?:wide|full)"\]|\.sheet-restore(?![\w-])/;
+  const shown = rules.filter(([sel, body]) => CONTROL.test(sel) && body !== 'display: none;').map(([sel]) => sel);
+  assert.deepEqual(shown, [], 'a rule that styles a panel layout control of the old Board');
+  const grid = rules.filter(([sel, body]) => /(?:^|[\s,])\.grid(?![\w-])/.test(sel) && !sel.includes('.chart-svg')
+    && /grid-template-columns: (?!minmax\(0, 1fr\);)/.test(body)).map(([sel, body]) => `${sel} { ${body} }`);
+  assert.deepEqual(grid, [], 'a .grid rule with more than one column');
 });
 
 // Bugs it catches: a destination button that opens the wrong app.js tab (the server then sends that tab's parts), Queue
@@ -198,7 +228,7 @@ test('v2 page: over 1100px the strip keeps its scroll at the start and at a new 
 });
 
 // Bugs it catches: on a small phone (320px) the name and the pills taking a row each, so the header is three rows in a
-// 101px box; a jump to a panel that stops under the taller header (app.css scroll-padding-top reads --head-h, which no
+// 101px box; a jump to a panel that stops under the taller header (ct-shell.css scroll-padding-top reads --head-h, which no
 // v2 part measures: its 64px default); and the last destination held in the strip's 28px fade. These are stylesheet
 // rules and jsdom lays nothing out, so the rules of each width are read from the sheet (cssAt()).
 test('v2 stylesheet: a phone\'s row 1 cannot wrap, a jump stops under the real header, the strip ends past its fade; none over 1100px', () => {
@@ -565,28 +595,10 @@ test('v2(): the page\'s document is index.html\'s, Control Tower v2', () => {
   assert.ok($(w, 'head link[href="ct-shell.css"]'), `index.html's head: ${w.document.head.innerHTML.slice(0, 300)}`);
 });
 
-// Bug it catches: the shared helpers reading app.css when imported, so a source with none failed every v2 case before
-// its first assertion. A child process, as a module reads its files once when it is first imported: here the two
-// helpers in a copy of the tree with app.css gone. And boot() given no page building a page that is not index.html
-// with its shell's nav (the 3D tests' page).
-test('v2(): a source with no app.css still loads the helpers and draws index.html\'s page', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ct2-no-old-board-'));
-  try {
-    const tests = path.join(root, '.claude', 'scripts', '__tests__'), view = path.join(root, '.claude', 'dashboard');
-    fs.mkdirSync(tests, { recursive: true }); fs.mkdirSync(view);
-    for (const f of ['dashboard-view.helpers.mjs', 'dashboard-view.ct2-helpers.mjs']) fs.copyFileSync(path.join(VIEW, '..', 'scripts', '__tests__', f), path.join(tests, f));
-    fs.symlinkSync(path.join(VIEW, '..', 'scripts', 'dashboard_needs.json'), path.join(root, '.claude', 'scripts', 'dashboard_needs.json'));
-    fs.symlinkSync(path.join(VIEW, '..', '..', 'node_modules'), path.join(root, 'node_modules'));
-    for (const f of fs.readdirSync(VIEW)) if (f !== 'app.css') fs.symlinkSync(path.join(VIEW, f), path.join(view, f));
-    const run = `const { v2, $ } = await import(${JSON.stringify(path.join(tests, 'dashboard-view.ct2-helpers.mjs'))});
-      const w = v2({ tab: 'overview' }); process.stdout.write(String(Boolean($(w, 'head link[href="ct-shell.css"]') && $(w, '#top-nav'))));
-      const { boot } = await import(${JSON.stringify(path.join(tests, 'dashboard-view.helpers.mjs'))});
-      const b = boot({ tab: 'belt3d' }); process.stdout.write(' ' + String(Boolean($(b, 'head link[href="ct-shell.css"]') && $(b, '#nav-belt3d[aria-current="page"]'))));`;
-    const out = execFileSync(process.execPath, ['--input-type=module', '-e', run], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
-    assert.equal(out, 'true true', 'index.html\'s page, with its strip, drawn by v2() and by boot() with no page given, with no app.css');
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+// Bug it catches: boot() given no page building a page that is not index.html with its shell's nav (the 3D tests' page).
+test('boot(): with no page given it draws index.html\'s page', () => {
+  const b = boot({ tab: 'belt3d' });
+  assert.ok($(b, 'head link[href="ct-shell.css"]') && $(b, '#nav-belt3d[aria-current="page"]'), `the page's head: ${b.document.head.innerHTML.slice(0, 300)}`);
 });
 
 // ---- The page's head (issue 408): the restart only where the fault is, the KPI tiles' one colour and their words for

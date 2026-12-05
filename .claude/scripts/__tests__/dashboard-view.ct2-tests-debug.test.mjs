@@ -177,7 +177,7 @@ test('v2 Tests debug: File this fix, on the round Start began, sends test-issue 
 
 // Bug it guards: on a phone, Full report put a long `diff --git` line in a <pre> with no overflow rule, so the line ran
 // past its column and scrolled the whole Tests table (.tests-scroll) and not the report's box. jsdom lays nothing out,
-// so this renders Full report with app.css and reads the diff's computed overflow-x: auto lets the grid item of
+// so this renders Full report with ct-shell.css and reads the diff's computed overflow-x: auto lets the grid item of
 // .tests-box (one column of minmax(0, 1fr)) shrink to the box and scroll there.
 test('v2 Tests debug: Full report puts a long diff line in a box of its own that scrolls sideways', async () => {
   const LONG = `diff --git a/${'conveyor/tests/'.repeat(20)}merge.test.sh b/${'conveyor/tests/'.repeat(20)}merge.test.sh\n+x\n`;
