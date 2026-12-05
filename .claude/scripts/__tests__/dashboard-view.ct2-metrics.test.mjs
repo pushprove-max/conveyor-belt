@@ -1,16 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Metrics panel against the owner's approved mockup (#1774, slice 3 of 4): given a record with metrics.rates,
+// The Metrics panel on Control Tower v2's page (v2.html), at Telemetry › Metrics & Projections.
+// By running hour, against the owner's approved mockup (#1774, slice 3 of 4): given a record with metrics.rates,
 // metrics.projection and toReset and the machine's limit projection, the panel draws the mockup's sections in its
 // order, with its headings and the fixture's figures, for 24 hours and for 7 days (7 days open at first), with All
 // numbers, the side-by-side table and the recent cards under them. An idle hour is a grey band in both trend charts
-// and a grey cell in the grid, and a window with no running hour shows "—" with "no running hour yet". The tests use
-// jsdom only (no browser). Shared setup: dashboard-view.helpers.mjs.
+// and a grey cell in the grid, and a window with no running hour shows "—" with "no running hour yet".
+// The Reviewers table: a row for each reviewer model and effort of the record's reviewerRates (the snapshot's,
+// conveyor/lib/snapshot.sh reviewerrates()), with the figures as the part holds them.
+// The tests use jsdom only (no browser). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, full, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, panel, deliver, full, cases } from './dashboard-view.helpers.mjs';
+import { telemetryPage, shown } from './dashboard-view.ct2-helpers.mjs';
 import { RATES } from '../../../hooks/fixtures/metrics-rates.mjs';
 
 const test = cases(import.meta.url);
 const HOUR = 3600000, DAYMS = 86400000;
+// v2's page at Metrics & Projections with the data d; shown() throws when the view hides the Metrics panel.
+function page(d) {
+  const w = telemetryPage('metrics');
+  deliver(w, d);
+  shown(w, 'metrics');
+  return w;
+}
 
 // One window of metrics.rates (conveyor/jq/metrics.jq rates()), its buckets n of `step` ms from `from`, the bucket
 // numbers in `idle` with no running hour (null rates, as the snapshot gives them). The step times are those of 7 days
@@ -160,9 +171,8 @@ function figures(w, e) {
 // out of the mockup's order, with other headings, figures other than the snapshot's, or the 24 hours' figures under
 // 7 days. 7 days is open at first; 24 hours redraws every section from h24. All numbers, the side-by-side table and
 // the recent cards stay under the sections.
-test('metrics by running hour: the mockup\'s sections in order with the fixture\'s figures, 7 days then 24 hours', () => {
-  const w = boot();
-  deliver(w, data());
+test('v2 metrics by running hour: the mockup\'s sections in order with the fixture\'s figures, 7 days then 24 hours', () => {
+  const w = page(data());
   assert.equal(periodTab(w, '24 hours').getAttribute('aria-selected'), 'false', '7 days is open at first');
   figures(w, FIGURES.d7);
   const kids = Array.from(body(w).children), at = (sel) => kids.findIndex((k) => k.matches(sel));
@@ -184,9 +194,8 @@ test('metrics by running hour: the mockup\'s sections in order with the fixture\
 
 // Bug it catches: the tiles' sparklines were read by no test, so a tile wrapper that drew none, or one with its class,
 // preserveAspectRatio or aria-label lost, passed. Each of the six tiles has its sparkline, one value a bucket, in either period.
-test('metrics by running hour: each period tile has its sparkline, its class, its aspect and its label', () => {
-  const w = boot();
-  deliver(w, data());
+test('v2 metrics by running hour: each period tile has its sparkline, its class, its aspect and its label', () => {
+  const w = page(data());
   const TILES = [['rate', 'spark s1', 'Cards per running hour'], ['burn', 'spark s2', 'Cost per running hour'], ['cost', 'spark s2', 'Cost per landed card'],
     ['cycle', 'spark', 'Cycle time'], ['go', 'spark', 'Passed first review'], ['block', 'spark', 'Block rate']];
   const sparks = (period, n) => TILES.forEach(([k, cls, label]) => {
@@ -205,11 +214,10 @@ test('metrics by running hour: each period tile has its sparkline, its class, it
 
 // Bug it catches: Most costly cards drew its rows as a .rows list, which the panel's length control counts as its own
 // rows: with five recent cards and two costly ones, the panel cut itself at the costly cards and said "5 of 7".
-test('metrics by running hour: Most costly cards are not counted as rows of the panel\'s length', () => {
+test('v2 metrics by running hour: Most costly cards are not counted as rows of the panel\'s length', () => {
   const d = data(), m = d.panels.metrics.data;
   [11, 12, 13].forEach((n) => m.cards.push({ ...m.cards[0], card: `c6-${n}`, issue: n, title: `Landed ${n}` }));
-  const w = boot();
-  deliver(w, d);
+  const w = page(d);
   assert.equal(chartOf(w, 'costly').querySelectorAll('li.row').length, 2, 'the fixture has two costly cards');
   assert.equal(body(w).classList.contains('scrolls'), false, 'five recent cards fit the default length of five');
   assert.equal(panel(w, 'metrics').querySelector('.panel-foot').hidden, true, 'no "5 of 7" foot');
@@ -218,17 +226,16 @@ test('metrics by running hour: Most costly cards are not counted as rows of the 
 
 // Bug it catches: the live Passed first review tile set only title, and the Board opens a tip on a tap only for
 // data-tip, so a phone never saw the rule, in 7 days or 24 hours.
-test('metrics by running hour: a tap on the Passed first review tile label opens its tip, in either period', () => {
-  const w = boot();
-  deliver(w, data());
+test('v2 metrics by running hour: a tap on the Passed first review tile label opens its tip, in either period', () => {
+  const w = page(data());
   const tip = 'A first review counts as passed when the judge accepted none of its findings.';
-  const shown = () => { const b = w.document.getElementById('tip'); return b && !b.hidden ? b.textContent : null; };
+  const open = () => { const b = w.document.getElementById('tip'); return b && !b.hidden ? b.textContent : null; };
   for (const p of ['7 days', '24 hours']) {
     periodTab(w, p).click();
     w.document.body.click();
-    assert.equal(shown(), null, `${p}: no tip open before the tap`);
+    assert.equal(open(), null, `${p}: no tip open before the tap`);
     body(w).querySelector('[data-tile="go"] .figure-label').click();
-    assert.equal(shown(), tip, `${p}: a tap on the Passed first review tile label opens its tip`);
+    assert.equal(open(), tip, `${p}: a tap on the Passed first review tile label opens its tip`);
   }
 });
 
@@ -237,8 +244,7 @@ test('metrics by running hour: a tap on the Passed first review tile label opens
 function noRecentCards(cards) {
   const d = data();
   d.panels.metrics.data.cards = cards;
-  const w = boot();
-  deliver(w, d);
+  const w = page(d);
   const p = panel(w, 'metrics'), what = `cards: ${JSON.stringify(cards)}`;
   assert.deepEqual(headings(w), SECTIONS('average per running hour, by day'), `${what}: every section is drawn`);
   assert.equal(body(w).querySelector('h3.group-title'), null, `${what}: no Recent cards list`);
@@ -246,16 +252,15 @@ function noRecentCards(cards) {
   assert.equal(p.dataset.rows, '0', `${what}: the sections are not counted as rows`);
   assert.equal(p.querySelector('.panel-foot').hidden, true, `${what}: no "5 of N" foot`);
 }
-test('metrics by running hour: with no measurements per card (cards: null) the sections are not rows of the panel\'s length', () => noRecentCards(null));
-test('metrics by running hour: with no recent cards (cards: []) the sections are not rows of the panel\'s length', () => noRecentCards([]));
+test('v2 metrics by running hour: with no measurements per card (cards: null) the sections are not rows of the panel\'s length', () => noRecentCards(null));
+test('v2 metrics by running hour: with no recent cards (cards: []) the sections are not rows of the panel\'s length', () => noRecentCards([]));
 
 // Bug it catches: an idle hour (no step ran, no card landed) drew as a bar or a point of 0, as if the loop had run and
 // done nothing, or was left out of the grid; and a period with no running hour gave a rate of 0 or NaN in place of
 // "—" with "no running hour yet".
-test('metrics by running hour: an idle hour is a grey band in both trend charts and a grey cell in the grid; no running hour is "—"', () => {
+test('v2 metrics by running hour: an idle hour is a grey band in both trend charts and a grey cell in the grid; no running hour is "—"', () => {
   const d = data(), r = d.panels.metrics.data.records[0];
-  const w = boot();
-  deliver(w, d);
+  const w = page(d);
   const bands = (k) => Array.from(chartOf(w, k).querySelectorAll('rect.paused'), (b) => Number(b.getAttribute('x')));
   // 7 days: day 3 of 7 (index 2) idle; the band is the bucket's own column (40 + 2 × 468/7).
   for (const k of ['cards', 'usd']) assert.deepEqual(bands(k).map((x) => Math.round(x)), [174], `the idle day is the one grey band of ${k}`);
@@ -270,8 +275,7 @@ test('metrics by running hour: an idle hour is a grey band in both trend charts 
   r.rates.h24 = { ...r.rates.h24, runningHours: 0, landed: 0, usd: 0, cardsPerHour: null, usdPerHour: null, perLandedUsd: null,
     totals: { cards: 0, landed: 0, blocked: 0, cycleSec: { p50: null, p90: null }, firstReviewPass: null, blockRate: null },
     buckets: r.rates.h24.buckets.map((b) => ({ ...b, runningHours: 0, cardsPerHour: null, usdPerHour: null, perLandedUsd: null, cycleSec: null, firstReviewPass: null, blockRate: null })) };
-  const u = boot();
-  deliver(u, d);
+  const u = page(d);
   Array.from(panel(u, 'metrics').querySelectorAll('.metrics-period .metrics-tab')).find((b) => b.textContent === '24 hours').click();
   for (const k of ['rate', 'burn', 'cost', 'cycle']) {
     const t = body(u).querySelector(`[data-tile="${k}"]`);
@@ -284,15 +288,14 @@ test('metrics by running hour: an idle hour is a grey band in both trend charts 
 // Bug it catches: with two Conveyors, By project left out the one whose snapshot has no rates (or gave it the other's
 // figures), the tab of that one kept the period switch of the other, and a weekly limit not read drew a chart of
 // nothing or "NaN%".
-test('metrics by running hour: two projects, one with no rates, and a weekly limit not read', () => {
+test('v2 metrics by running hour: two projects, one with no rates, and a weekly limit not read', () => {
   const d = data(), m = d.panels.metrics.data;
   m.records.push({ ...m.records[0], repo: 'second', rates: null, projection: null, toReset: { cards: null, usd: null } });
   m.cards.forEach((c) => { c.repo = 'sample'; });
   m.limitHistory = [];
   m.records[0].toReset = { cards: null, usd: null };
   m.limitProjection = { ptsPerHour: null, projectedPct: null, hoursToReset: null };
-  const w = boot();
-  deliver(w, d);
+  const w = page(d);
   assert.deepEqual(rowsOf(w, 'projects'), [['sample', '1.25', '$5.00', '$4.00'], ['second', '—', '—', '—']]);
   const limit = body(w).querySelector('[data-tile="limit"]');
   assert.deepEqual([text(limit.querySelector('.num')), text(limit.querySelector('.tile-sub'))], ['—', 'the weekly limit was not read']);
@@ -307,9 +310,8 @@ test('metrics by running hour: two projects, one with no rates, and a weekly lim
 
 // Bug it catches: a snapshot from an engine with no metrics.rates drew empty sections or a period switch with
 // nothing under it; it keeps the panel's tiles and charts of the 7 days.
-test('metrics by running hour: a record with no rates has no sections and no period switch', () => {
-  const w = boot();
-  deliver(w, full());
+test('v2 metrics by running hour: a record with no rates has no sections and no period switch', () => {
+  const w = page(full());
   assert.equal(panel(w, 'metrics').querySelector('.metrics-period'), null);
   assert.ok(body(w).querySelector('[data-tile="landed"]') && !body(w).querySelector('[data-chart="steps"]'), 'the older tiles, and none of the sections');
 });
@@ -318,13 +320,11 @@ test('metrics by running hour: a record with no rates has no sections and no per
 function shared(edit = (r) => r) {
   const d = data();
   d.panels.metrics.data.records[0].rates = edit({ ...structuredClone(RATES), heat: [] });
-  const w = boot();
-  deliver(w, d);
-  return w;
+  return page(d);
 }
 // Bug it catches (#2045): the panel gave each figure's change on the period before but not the figure itself, so the
 // owner could not read what the 24 hours or the 7 days before had been; or it gave the other period's figures.
-test('metrics by running hour: Previous period gives each figure beside its figure of the period before, 4 and 2 landed', () => {
+test('v2 metrics by running hour: Previous period gives each figure beside its figure of the period before, 4 and 2 landed', () => {
   const w = shared();
   periodTab(w, '24 hours').click();
   const heads = Array.from(chartOf(w, 'previous').querySelectorAll('thead th'), text);
@@ -350,7 +350,7 @@ test('metrics by running hour: Previous period gives each figure beside its figu
 
 // Bug it catches: Previous period gave the dollars of a period with a step not priced as if they were the whole cost,
 // where the cost tile says the step was left out.
-test('metrics by running hour: Previous period says when a period\'s dollars leave a step out', () => {
+test('v2 metrics by running hour: Previous period says when a period\'s dollars leave a step out', () => {
   const w = shared((r) => ({ ...r, h24: { ...r.h24, prev: { ...r.h24.prev, leftOut: 1 } } }));
   periodTab(w, '24 hours').click();
   assert.deepEqual(rowsOf(w, 'previous').filter((r) => ['Dollars', 'Cost per landed card'].includes(r[0])),
@@ -359,9 +359,58 @@ test('metrics by running hour: Previous period says when a period\'s dollars lea
 
 // Bug it catches (#2045): a period with no landed card drew Time in each step as "—" with "not enough cards yet", where
 // the /units pane and the Desktop view say "none" for the median and the 90th percentile.
-test('metrics by running hour: a period with no landed card shows none for Median and 90th percentile', () => {
+test('v2 metrics by running hour: a period with no landed card shows none for Median and 90th percentile', () => {
   const w = shared((r) => ({ ...r, h24: { ...r.h24, landed: 0 } }));
   periodTab(w, '24 hours').click();
   assert.equal(text(chartOf(w, 'times').querySelector('.metric-none')), 'Median: none · 90th percentile: none', 'h24 with landed: 0');
   assert.equal(chartOf(w, 'times').querySelectorAll('.hbar').length, 0, 'no step bars with no landed card');
+});
+
+// ---- the Reviewers table ----
+const reviewers = (w) => panel(w, 'metrics').querySelector('table.metrics-reviewers');
+const reviewerRows = (w) => Array.from(reviewers(w).querySelectorAll('tbody tr'), (tr) => [tr.dataset.key, ...Array.from(tr.children, text)]);
+function withRates(rates) {
+  const d = full();
+  d.panels.metrics.data.records[0].reviewerRates = rates;
+  // The pack names one reviewer model, so its row shows that display name (modelName()); the other shows its ID.
+  d.panels.rules.data.prices = { ...d.panels.rules.data.prices, overrides: { 'claude-opus-5-5': { name: 'Opus 5.5' } } };
+  return d;
+}
+const TWO = [
+  { key: 'claude-opus-5-5/high', model: 'claude-opus-5-5', effort: 'high', reviews: 2, findings: 6, accepted: 3, declined: 2, outside: 1, declinedPct: 33, byKind: { 'rare case': 1, 'claim wrong': 2 } },
+  { key: 'gpt-5.5-codex/', model: 'gpt-5.5-codex', effort: null, reviews: 1, findings: 0, accepted: 0, declined: 0, outside: 0, declinedPct: null, byKind: {} },
+];
+
+// Bug it catches: the Board had no view of the judge's rulings by reviewer, so a reviewer whose findings the judge
+// mostly declines could not be seen. Each reviewer model is a row with its figures, its declined share and its kinds
+// (most first); a share with no finding shows "—", never 0%.
+test('v2 metrics: the Reviewers table has a row for each reviewer model with the figures of reviewerRates', () => {
+  const w = page(withRates(TWO));
+  assert.ok(reviewers(w), `no Reviewers table in the Metrics panel for reviewerRates ${JSON.stringify(TWO)}`);
+  // Bugs it catches: a title other than the mockup's, and a populated table that no longer says archived cards are
+  // left out of its figures (reviewerrates() reads the live records only), so a user reads them as all-time counts.
+  assert.equal(text(reviewers(w).querySelector('caption')), 'Reviewers (30 days)', `the Reviewers caption for reviewerRates ${JSON.stringify(TWO)}`);
+  assert.equal(text(reviewers(w).querySelector('tfoot')), 'What the judge did with the findings of each reviewer. Archived cards are left out.',
+    `the Reviewers footnote for reviewerRates ${JSON.stringify(TWO)}`);
+  assert.deepEqual(Array.from(reviewers(w).querySelectorAll('thead th'), text),
+    ['Reviewer', 'Reviews', 'Findings', 'Accepted', 'Declined', 'Outside', 'Declined share', 'Declined by kind']);
+  const rows = reviewerRows(w);
+  assert.equal(rows.length, 2, `two reviewer models give two rows: ${JSON.stringify(rows)}`);
+  // Bug it catches: a row that showed another reviewer's name, or no effort, beside the right figures.
+  assert.deepEqual(rows[0], ['reviewer:claude-opus-5-5/high', 'Opus 5.5 · high', '2', '6', '3', '2', '1', '33%', 'claim wrong 2, rare case 1'],
+    `the first reviewer's row for ${JSON.stringify(TWO[0])}`);
+  assert.deepEqual(rows[1], ['reviewer:gpt-5.5-codex/', 'gpt-5.5-codex', '1', '0', '0', '0', '0', '—', '—'],
+    `the second reviewer's row (no effort, no display name) for ${JSON.stringify(TWO[1])}`);
+  // The phone layout labels each figure from its column (the stylesheet's ::before reads data-label).
+  assert.deepEqual(Array.from(reviewers(w).querySelector('tbody tr').querySelectorAll('td'), (td) => td.dataset.label),
+    ['Reviews', 'Findings', 'Accepted', 'Declined', 'Outside', 'Declined share', 'Declined by kind']);
+});
+
+// Bug it catches: an empty list (no judged review in 30 days) drew an empty table that reads as a failure to load,
+// and a snapshot without reviewerRates (null, an older engine) drew a table of nothing.
+test('v2 metrics: the Reviewers table says when no review was judged, and is not drawn without reviewerRates', () => {
+  const w = page(withRates([]));
+  assert.deepEqual(reviewerRows(w), [['none', 'No review the judge ruled on in the last 30 days, archived cards left out.']], 'reviewerRates [] gives the one row that says so');
+  const v = page(withRates(null));
+  assert.equal(reviewers(v), null, 'reviewerRates null draws no Reviewers table');
 });
