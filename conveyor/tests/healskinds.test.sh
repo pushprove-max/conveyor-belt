@@ -14,6 +14,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/heals.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/release.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ownfiles.sh"
 
 kdocs() { jq -rc "$1" "$ST/docsdrift.jsonl" 2>/dev/null; } # <jq filter>: of each line of the docs list
 # What afterreview() decides for card c8's review (judgeone 8) as card() calls it, with the verdict judged() left,
@@ -335,7 +336,7 @@ t_kindssweep() {
 # Bug (issue 1870): the same for a docs sweep card that is a GitHub issue (#41): a turn filed a second issue of the
 # area while #41 was open, or, once GitHub says #41 is closed, filed none for the area's new entry.
 t_kindssweepissue() {
-  judging '[]'; ksweepon
+  judging '[]'; ksweepon; ownfiles docs/board.md
   jq -cn '{id: "d00000000000c", time: "2026-11-21T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:4 a held word. Proof: docs/board.md:4", why: "stale", effect: "docs drift", from: "review", batched: 41, swept: {area: "area:board", time: "2026-11-21T00:00:00Z"}},
     {id: "d00000000000d", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:5 a new word. Proof: docs/board.md:5", why: "stale", effect: "docs drift", from: "review"}' > "$ST/docsdrift.jsonl"
   kturn
@@ -352,7 +353,7 @@ t_kindssweepissue() {
 # card record names it. area:board gets no loop sweep, area:engine gets its own, and the Board's sweep (heals docs) is
 # the owner's own action and still files one for area:board in that day.
 t_kindssweepday() {
-  judging '[]'; ksweepon
+  judging '[]'; ksweepon; ownfiles docs/board.md docs/cards.md
   jq -cn '{id: "d00000000000c", time: "2026-11-21T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:engine", finding: "[P3] docs/cards.md:4 a held word. Proof: docs/cards.md:4", why: "stale", effect: "docs drift", from: "review", batched: 41, swept: {area: "area:board", time: (now - 7200 | todate)}},
     {id: "d00000000000d", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:5 a new word. Proof: docs/board.md:5", why: "stale", effect: "docs drift", from: "review"},
     {id: "d00000000000e", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:engine", finding: "[P3] docs/cards.md:5 a new word. Proof: docs/cards.md:5", why: "stale", effect: "docs drift", from: "review"}' > "$ST/docsdrift.jsonl"
@@ -416,7 +417,7 @@ t_kindssweepbatched() {
 # the docs list still has that finding in its scope.
 t_kindsdocs() {
   local moved='[P3] docs/cards.md:2 the guide omits the docs list. Proof: docs/cards.md:2' e
-  judging '[]'
+  judging '[]'; ownfiles docs/board.md docs/cards.md
   jq -cn '{id: "d00000000000a", time: "2026-11-20T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:9 an old word. Proof: docs/board.md:9", why: "stale", effect: "docs drift", from: "review"}' > "$ST/docsdrift.jsonl"
   # The owner's own sweep files with the rule Docs sweeps off, as it is at first (issue 1894).
   [ "$(loop control | jq .rules.docsweeps)" = false ] || fail "rules.docsweeps is not false at first: $(loop control)"

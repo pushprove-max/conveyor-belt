@@ -9,6 +9,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ownfiles.sh"
 
 # The map of these cases: lib/ is the engine, lib/tests/ (longer, so it wins) the tests, docs/ the docs, else plugin.
 AMAP='{"paths": {"lib/": "area:engine", "lib/tests/": "area:tests", "docs/": "area:docs"}, "other": "area:plugin"}'
@@ -164,7 +165,7 @@ t_areacardtitle() {
 # Bug (review of #1693): a card whose body names only a file at the root (README.md, no / and no line), written plain
 # in a sentence, got the map's other, though the map has a line for that file: each scan of a path in prose needed a /.
 t_areacardroot() {
-  amap; tune '.labels.areaPaths.paths["README.md"] = "area:docs"'; printf '%s\n' 'Update README.md.' '' '## Cause' 'It is old.' "$AREADW" > "$STUB/body"
+  amap; ownfiles README.md; tune '.labels.areaPaths.paths["README.md"] = "area:docs"'; printf '%s\n' 'Update README.md.' '' '## Cause' 'It is old.' "$AREADW" > "$STUB/body"
   fx_in 'cardnew "Fix the page" "$(cat "$STUB/body")"'
   [ "$RC" = 0 ] && labels 1 | jq -e 'index("area:docs")' > /dev/null \
     || fail "cardnew 'Fix the page' with a body 'Update README.md.' (README.md mapped to area:docs) filed the labels $(labels 1) (exit $RC): $(cat "$T/$CASE/run.out")"
@@ -172,7 +173,7 @@ t_areacardroot() {
 # Bug (review of #1693): a root file the body names first (README.md) lost to a later plain path with a / in its
 # ## Cause (lib/a.sh), as fileof() chose a path by its kind before its place in the text: the card got area:engine.
 rootfirst() { # <how the body names README.md>
-  amap; tune '.labels.areaPaths.paths["README.md"] = "area:docs"'
+  amap; ownfiles README.md; tune '.labels.areaPaths.paths["README.md"] = "area:docs"'
   printf '%s\n' "Update $1." '' '## Cause' 'The examples use old defaults. The current defaults are in lib/a.sh.' "$AREADW" > "$STUB/body"
   fx_in 'cardnew "Fix the page" "$(cat "$STUB/body")"'
   [ "$RC" = 0 ] && [ "$(labels 1 | jq -c 'map(select(startswith("area:")))')" = '["area:docs"]' ] \
@@ -201,7 +202,7 @@ t_areasnapfile() {
 # had a file of the map's other and cardarea() never read the title's README.md. A root name counts only when the map
 # has a line for it.
 t_areacardsetting() {
-  amap; tune '.labels.areaPaths.paths["README.md"] = "area:docs"'; printf '%s\n' 'Name `labels.areaPaths` in it.' '' '## Cause' 'It is old.' "$AREADW" > "$STUB/body"
+  amap; ownfiles README.md; tune '.labels.areaPaths.paths["README.md"] = "area:docs"'; printf '%s\n' 'Name `labels.areaPaths` in it.' '' '## Cause' 'It is old.' "$AREADW" > "$STUB/body"
   fx_in 'cardnew "Update README.md" "$(cat "$STUB/body")"'
   [ "$RC" = 0 ] && labels 1 | jq -e 'index("area:docs")' > /dev/null \
     || fail "cardnew 'Update README.md' with a body 'Name \`labels.areaPaths\` in it.' (README.md mapped to area:docs) filed the labels $(labels 1) (exit $RC): $(cat "$T/$CASE/run.out")"
