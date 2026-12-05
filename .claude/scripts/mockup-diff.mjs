@@ -11,10 +11,14 @@
 // is read once it drew it. With neither, the page is read as it loads, with no view chosen and no data.
 // Text in <script>, <style>, <template> and in an element with `hidden` or aria-hidden="true" is left out. jsdom has no
 // layout: spacing, colours and wrapping are not compared.
+// mockup-diff.mjs --frames <mockup.html>: the mockup's <pre> frames (a terminal view drawn as fixed-width text) as
+// plain text, each under its heading and width line (frames()); nothing, and exit 0, for a mockup with no <pre>.
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+// The terminal-cell width rule /units counts with (frames()): it sets CONVEYOR_CELLS.
+import '../../hooks/cells.js';
 
 const { JSDOM, VirtualConsole, requestInterceptor } = createRequire(import.meta.url)('jsdom');
 
@@ -165,16 +169,47 @@ function served(file, data, opts, at) {
   return drawn;
 }
 
+// readCapped(file): the text of file. Throws when it is missing, not a file or over the stored-mockup limit.
+function readCapped(file) {
+  const st = fs.statSync(file);
+  if (!st.isFile()) throw new Error(`${file} is not a file`);
+  const max = limitOf(fs.readFileSync(MOCKUP_SH, 'utf8'));
+  if (st.size > max) throw new Error(`${file} is over ${max} bytes`);
+  return fs.readFileSync(file, 'utf8');
+}
+
+// frames(html): the text of each <pre> element of a mockup (its fixed-width frames of a terminal view), each led by
+// `## <the text of the nearest heading before it>` (`##` when none is; a heading as kindOf() reads it) and
+// `width <the longest line's columns>`, a blank line between two frames; '' when there is no <pre>. The HTML is parsed
+// with no script run: the tags go and the entities are decoded. Columns are terminal cells as the terminal views count
+// them (cols() of hooks/cells.js); trailing newlines of a frame are dropped.
+export function frames(html) {
+  const { cols } = globalThis.CONVEYOR_CELLS;
+  const dom = new JSDOM(html);
+  try {
+    const doc = dom.window.document;
+    const out = [];
+    let heading = '';
+    for (const el of doc.body ? doc.body.querySelectorAll('*') : []) {
+      if (el.tagName !== 'PRE') {
+        if (kindOf(el) === 'heading') heading = flat(textOf(el));
+        continue;
+      }
+      if (el.parentElement && el.parentElement.closest('pre')) continue;
+      const text = el.textContent.replace(/\n+$/, '');
+      const width = Math.max(0, ...text.split('\n').map(cols));
+      out.push(`${`## ${heading}`.trimEnd()}\nwidth ${width}\n${text}`);
+    }
+    return out.join('\n\n');
+  } finally { dom.window.close(); }
+}
+
 // load(arg, data): the document of page argument arg (a file, with an address part: address()) once its scripts ran;
 // with data (snapshot() text), once the page read it as its data.js and drew it. Throws when the file is missing, not
 // a file or too big, or when a page given data does not read its data.js in wait ms.
 export async function load(arg, data = null, wait = DATA_WAIT_MS) {
   const { file, at } = address(arg);
-  const st = fs.statSync(file);
-  if (!st.isFile()) throw new Error(`${file} is not a file`);
-  const max = limitOf(fs.readFileSync(MOCKUP_SH, 'utf8'));
-  if (st.size > max) throw new Error(`${file} is over ${max} bytes`);
-  const html = fs.readFileSync(file, 'utf8');
+  const html = readCapped(file);
   const opts = { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: new VirtualConsole() };
   let drawn = null;
   if (data === null) Object.assign(opts, { url: pathToFileURL(path.resolve(file)).href + at, resources: LOCAL_ONLY });
@@ -197,7 +232,13 @@ export async function load(arg, data = null, wait = DATA_WAIT_MS) {
 
 // main(args): {code, out}; the command prints out and ends with code.
 export async function main(args) {
-  const usage = { code: 2, out: 'usage: mockup-diff.mjs <mockup.html> <page.html>[?<address>] [--data <snapshot.json>]' };
+  const usage = { code: 2, out: 'usage: mockup-diff.mjs <mockup.html> <page.html>[?<address>] [--data <snapshot.json>] | --frames <mockup.html>' };
+  if (args.includes('--frames')) {
+    if (args.length !== 2 || args[0] !== '--frames') return usage;
+    let html;
+    try { html = readCapped(args[1]); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${args[1]}: ${e.message}` }; }
+    return { code: 0, out: frames(html) };
+  }
   const at = args.indexOf('--data');
   if (at >= 0 && (at !== 2 || args.length !== 4)) return usage;
   if (at < 0 && args.length !== 2) return usage;
@@ -218,6 +259,7 @@ export async function main(args) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { code, out } = await main(process.argv.slice(2));
-  (code === 2 ? process.stderr : process.stdout).write(`${out}\n`);
+  // No output (--frames of a mockup with no <pre>) prints nothing, not an empty line.
+  if (out) (code === 2 ? process.stderr : process.stdout).write(`${out}\n`);
   process.exit(code);
 }

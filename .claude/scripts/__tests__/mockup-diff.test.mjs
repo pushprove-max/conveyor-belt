@@ -156,3 +156,44 @@ test('the command reads the Board page with its scripts run and ends with exit 1
   assert.match(r.stdout, /^only in mockup: button Only here$/m);
   assert.doesNotMatch(r.stdout, /only in (mockup|page): tab Overview/);
 });
+
+// --frames (#2916): a card with a terminal-view mockup reads its <pre> frames as text. Bug it catches: a frame put under
+// the wrong heading (the first or the last one, not the nearest before it), its tags or entities kept, a width that
+// counts bytes, code points or the wrong line (a wide character is 2 cells, a combining mark 0, as cols() of
+// hooks/cells.js counts the terminal view), a role="heading" heading missed, or a frame of the mockup left out.
+test('--frames prints each <pre> frame as text under its nearest heading and its width', async () => {
+  const f = file(`<h1>Units</h1><p>intro</p><h2>Build &amp; <em>step</em></h2><div><pre>Build  <b>━━━━━━</b>  step 1 of 6
+<span class="dim">a &lt; b</span></pre></div><div role="heading">Footer</div><p>x</p><pre>
+q quit
+終了 終了
+ééééééé
+</pre><h3>After</h3>`);
+  const { code, out } = await main(['--frames', f]);
+  assert.equal(code, 0, out);
+  const accents = 'é'.repeat(7);
+  assert.equal(out, `## Build & step\nwidth 26\nBuild  ━━━━━━  step 1 of 6\na < b\n\n## Footer\nwidth 9\nq quit\n終了 終了\n${accents}`);
+});
+
+// Bug it catches: a mockup with no frame giving a heading line, an empty line or a non-zero exit, which a card's brief
+// would show as a frame; or a Node warning on stderr (a typeless .ts module loaded for the width rule, as
+// hooks/elements.ts once was). The process run is the one place the printed output (not only main()'s text) shows as empty.
+test('--frames of a mockup with no <pre> prints nothing on stdout or stderr and exits 0', () => {
+  const r = spawnSync(process.execPath, [SCRIPT, '--frames', file('<h1>Board</h1><code>x</code>')], { encoding: 'utf8', timeout: 60000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '');
+  assert.equal(r.stderr, '');
+});
+
+// Bug it catches: --frames reading a file over the stored-mockup limit, or taking a second file or a misplaced flag.
+test('--frames refuses a missing or too big file and any other argument shape', async () => {
+  const big = path.join(dir, 'bigframes.html');
+  fs.writeFileSync(big, Buffer.alloc(limitOf(fs.readFileSync(MOCKUP_SH, 'utf8')) + 1, 32));
+  for (const bad of [path.join(dir, 'none.html'), big]) {
+    const { code, out } = await main(['--frames', bad]);
+    assert.equal(code, 2, `${bad}: ${out}`);
+    assert.ok(out.includes(bad), out);
+  }
+  for (const args of [['--frames'], [file('<pre>x</pre>'), '--frames'], ['--frames', file('<pre>x</pre>'), file('')]]) {
+    assert.equal((await main(args)).code, 2, args.join(' '));
+  }
+});
