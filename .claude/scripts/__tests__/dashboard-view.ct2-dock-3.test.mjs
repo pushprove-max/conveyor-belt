@@ -478,6 +478,8 @@ test('Needs you: a blocked card whose reason has a runnable fix shows Fix, which
     const fix = () => row(k).querySelector('button[data-act="fix"]');
     assert.deepEqual(Array.from(row(k).querySelectorAll('button'), (b) => b.textContent), ['Retry', 'Fix', 'Hold', 'Close'], k);
     assert.equal(row(k).querySelector('.fix-does').textContent, `Fix builds #${n} again from nothing, without its kept work, which Conveyor cannot use. That work moves to kept-dropped/ in the state folder.`);
+    // Bug: the Fix hint named the issue as plain text; it is a link to the issue's page.
+    assert.equal(row(k).querySelector('.fix-does a.fact-issue').getAttribute('href'), `${P}/${n}`, `${k}: the issue in the Fix hint is a link`);
     fix().click();
     await settle();
     assert.deepEqual(w.posts, [], `${k}: the first click only asks`);

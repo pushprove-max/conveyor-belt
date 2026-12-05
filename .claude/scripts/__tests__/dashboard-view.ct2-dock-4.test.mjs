@@ -53,7 +53,11 @@ test('Needs you: a whole test failing on main shows its issue, the failing cases
   assert.match(row.querySelector('.row-main').textContent, /#15.*The whole test fails on main.*Tests failing/s);
   assert.equal(row.querySelector('a.issue').href, `${P}/15`);
   assert.deepEqual([...row.querySelectorAll('.reason')].map((p) => p.textContent),
-    ['Failing cases: alpha, beta', `Failed at ${'b'.repeat(12)}. It last passed at ${'a'.repeat(12)}.`]);
+    ['2failing casesalphabeta', `Failed at ${'b'.repeat(12)}. It last passed at ${'a'.repeat(12)}.`]);
+  // Board facts as parts: the cases were a comma sentence; their count is a tile and each case is code.
+  const failing = row.querySelector('.reason');
+  assert.equal(failing.querySelector('.fact-count.fact-bad .fact-n').textContent, '2');
+  assert.deepEqual(Array.from(failing.querySelectorAll('code.fact-test'), (c) => c.textContent), ['alpha', 'beta']);
   // A record with none has no group, and one less to count.
   data.panels.needs.data.tests = [];
   next(w, data);

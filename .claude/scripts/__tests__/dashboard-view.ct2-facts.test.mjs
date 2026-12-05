@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Board facts as parts (parts/app-facts.js, added to window.DASH_APP.text): the count tile (count), the measure
-// (measure) and the named thing (named), each drawn on the page in jsdom. One page is booted for the file. Shared
+// (measure), the named thing (named) and a list of them (names), each drawn on the page in jsdom. One page is booted for the file. Shared
 // setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { boot, cases, css, cssAt } from './dashboard-view.helpers.mjs';
@@ -79,6 +79,26 @@ test('named: an issue or a card is a link chip; a file, a test, a rule, a lane o
   }
   const other = T().named('person', '<b>x</b>');
   assert.deepEqual([other.localName, other.className, other.textContent, other.children.length], ['span', '', '<b>x</b>', 0], 'any other kind is its text, as typed');
+});
+
+// Bug it catches: a long list of names drawn whole (or as a comma sentence), a "N more" with the wrong count, a button
+// that does not open the others in place or loses the focus to the page, or an empty name drawn as an empty code span.
+test('names: the first 3 as code and one button "N more" that opens the others in place; 3 or fewer have no button', () => {
+  const codes = (el) => Array.from(el.querySelectorAll('code.fact-test'), (c) => c.textContent);
+  const made = T().names('test', ['a', '', 'b', null, 'c', 'd', 'e']), el = w0.document.body.appendChild(made);
+  try {
+    assert.deepEqual(codes(el), ['a', 'b', 'c'], el.outerHTML);
+    const more = el.querySelector('button.fact-more');
+    assert.deepEqual([more.textContent, more.type], ['2 more', 'button']);
+    more.click();
+    assert.deepEqual(codes(el), ['a', 'b', 'c', 'd', 'e'], 'the others, in order, in its place');
+    assert.equal(el.querySelector('button'), null, 'the button goes once they show');
+    assert.equal(w0.document.activeElement, el, 'the focus stays in the list');
+  } finally { el.remove(); }
+  for (const list of [['a', 'b', 'c'], [], undefined]) {
+    const few = T().names('test', list);
+    assert.deepEqual([codes(few), few.querySelector('button')], [Array.isArray(list) ? list : [], null], `${JSON.stringify(list)}: no button`);
+  }
 });
 
 // The tile's, the number's and the word's colours of each kind's tile and of a tile with no kind, as the page

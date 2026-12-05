@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Board facts as parts, added to the text parts every panel shares (window.DASH_APP.text, findingText in app-text.js):
-// a count tile (count), a measure (measure) and a named thing (named), as the five rules of the Board's facts draw
+// a count tile (count), a measure (measure), a named thing (named) and a list of them (names), as the five rules of the Board's facts draw
 // them. A state stays the Board's chip; a reason in words stays a sentence. Each sets only text (textContent), class
 // names and attributes, and a bar's width through the style object: no HTML from the text and no style attribute in
 // the markup, so the page's CSP holds. Their look is ct-shell.css's (.fact-*). Part of app.js, which hands it `app` as it
@@ -52,12 +52,32 @@
     }
     return ['file', 'test', 'rule', 'lane', 'commit'].includes(kind) ? h('code', `why-code fact-${kind}`, text) : h('span', null, text);
   }
+  // A list of names of one kind (tests, files), each as named() draws it: the first 3, then one button "N more"
+  // that shows the others in its place and gives the focus to the list. Names that are not text, or are empty, are
+  // left out. hrefOf(i), when given, gives the href of the list's item i, as named() takes it (an issue's or a card's
+  // link): by place, so two items with the same text in two projects keep their own links.
+  function names(kind, list, hrefOf) {
+    const all = (Array.isArray(list) ? list : []).map((x, i) => [x, i]).filter(([x]) => typeof x === 'string' && x), el = h('span', 'fact-names');
+    const one = ([x, i]) => named(kind, x, typeof hrefOf === 'function' ? hrefOf(i) : undefined);
+    el.append(...all.slice(0, 3).map(one));
+    if (all.length > 3) {
+      const more = h('button', 'btn fact-more', `${all.length - 3} more`);
+      more.type = 'button';
+      more.addEventListener('click', () => {
+        more.replaceWith(...all.slice(3).map(one));
+        el.tabIndex = -1;
+        el.focus();
+      });
+      el.append(more);
+    }
+    return el;
+  }
 
   // Last, so that every name above is set before app.js reads what this part gives back.
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    Object.assign(app.findingText, { count, measure, named });
+    Object.assign(app.findingText, { count, measure, named, names });
     return {};
   });
 })();

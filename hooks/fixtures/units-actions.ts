@@ -33,6 +33,6 @@ export const ACTIONS = [
 export const NEEDS_FIXES = [
   "const FIXES = [",
   "  [/^(worktree: the kept patch of card \\S+ could not be taken out of the worktree|review [0-9]+: the engine could not compare the port with the kept patch)/,",
-  "    ['--fresh'], (n) => `Fix builds ${n} again from nothing, without its kept work, which Conveyor cannot use. That work moves to kept-dropped/ in the state folder.`],",
+  "    ['--fresh'], (n) => ['Fix builds ', n(), ' again from nothing, without its kept work, which Conveyor cannot use. That work moves to kept-dropped/ in the state folder.']],",
   "];",
 ].join('\n') + '\n'

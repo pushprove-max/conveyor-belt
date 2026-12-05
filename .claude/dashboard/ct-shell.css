@@ -642,6 +642,7 @@ summary > .fact-row { display: inline-flex; vertical-align: middle; }
 .fact-fill { display: block; height: 100%; background: var(--info); }
 .fact-id { padding: 1px 6px; border-radius: 6px; background: var(--info-bg); color: var(--accent); font: 600 var(--fs-sm) var(--mono); }
 a.fact-id { text-decoration: underline; }
+.fact-names { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
 /* A long file path, command or finding line with no space breaks inside its panel, not past it, in any row
    (a Self-heals title, fact or Fix line, a Health row and its reason): a flex or grid row does not set it for them. */
 .declined-line, .why-code, .finding-file { overflow-wrap: anywhere; min-width: 0; max-width: 100%; }

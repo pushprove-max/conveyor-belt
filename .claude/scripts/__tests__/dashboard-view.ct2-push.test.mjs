@@ -388,8 +388,12 @@ test('v2 Needs you: a push that failed its check, with its fix card landed, send
     fix: { card: 'c9-0', state: 'landed', needsYou: true },
     reason: 'push blocked: typecheck-web failed after #15. Its fix card c9-0 landed, and the rule Push when a card lands is off: push main with Push now. Not pushed: #15' });
   const w = needsPage(d);
-  const hint = shown(w, 'needs').querySelector('li[data-key="blocked:c9-15"] .hint').textContent;
-  assert.equal(hint, 'The fix for typecheck-web is on main: fix card c9-0 landed. Conveyor does not push it by itself while Auto-push landed cards is off or Conveyor is stopped. Use Push now.');
+  const hint = shown(w, 'needs').querySelector('li[data-key="blocked:c9-15"] .hint');
+  // Board facts as parts: the check is code with the chip "on main", the fix card a card chip with the chip "landed".
+  assert.deepEqual(Array.from(hint.querySelectorAll('.fact-row > *'), (x) => [x.localName, x.className, x.textContent]), [
+    ['span', 'fact-label', 'The fix for'], ['code', 'why-code fact-test', 'typecheck-web'], ['span', 'chip chip-ok', 'on main'],
+    ['span', 'fact-label', 'Fix card'], ['span', 'fact-id fact-card', 'c9-0'], ['span', 'chip chip-ok', 'landed']], hint.outerHTML);
+  assert.equal(hint.lastChild.textContent, ' Conveyor does not push it by itself while Auto-push landed cards is off or Conveyor is stopped. Use Push now.');
 });
 
 // Health with the Board checkout 3 commits ahead of origin/main, on one machine: its own project (the steered record,

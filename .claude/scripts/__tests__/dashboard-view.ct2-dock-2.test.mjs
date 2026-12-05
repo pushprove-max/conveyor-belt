@@ -26,7 +26,11 @@ test('a blocked card shows the step it failed at with its seconds, its track and
   deliver(w, data);
   const row = (key) => needs(w).querySelector(`li[data-key="${key}"]`);
   const blocked = row('blocked:c2-13');
-  assert.equal(blocked.querySelector('.stopped').textContent, 'Failed at Fix (step 3 of 6) after 12 min');
+  // Board facts as parts: the step it failed at is a state chip, which step of how many and how long it ran are measures.
+  const stopped = blocked.querySelector('.stopped');
+  assert.deepEqual(Array.from(stopped.children, (x) => [x.className, x.textContent.trim()]),
+    [['chip chip-bad', 'Failed at Fix'], ['fact-measure fact-share', 'Step3 of 6'], ['fact-measure', 'Ran for12 min']], stopped.outerHTML);
+  assert.equal(stopped.querySelector('.fact-fill').style.width, '50%', 'step 3 of 6 is half the bar');
   const steps = Array.from(blocked.querySelectorAll('ol.track6 > li.step6'));
   assert.deepEqual(steps.map((s) => s.querySelector('.step-name').textContent), STEPS, 'the same six steps as on the belt');
   assert.equal(steps.map((s) => ({ done: '+', now: '>', skipped: '-', failed: '!', todo: '.' }[s.dataset.state])).join(''), '++!...');

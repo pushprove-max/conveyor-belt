@@ -720,7 +720,17 @@ When the data does not come, they say why.
   their full proof, what Retry does, the card's output, the step where it failed, its track, every step and its
   reviews. It stays open or closed as you left it when the Board reads Conveyor again. A card that the project's
   checks blocked a second time, after their one fix session, has no failed test run: the output of the checks is in
-  that closed part, not next to the one-sentence reason.
+  that closed part, not next to the one-sentence reason. The step where it failed shows as a red chip, such as
+  **Failed at Test**, then **Step** (such as "4 of 6", with a bar) and, when Conveyor knows how long the step ran, **Ran for**. The issue
+  that the Retry and Fix lines name is a link to its page.
+- **A push that fails while Conveyor tries again.** When nothing else needs you, a line under the check mark shows
+  the green chip **Nothing needs you**, a tile with the count of pushes that fail and are tried again, and, when a fix
+  card for one is on the belt, **Fix card** with the issue of each fix card as a link and the chip **on the belt**.
+  Only the first three fix cards show. When there are more, a button such as **2 more** shows the others in its place.
+  When the fix card of a push that fails a check has landed, the blocked card shows the check as code with the chip
+  **on main**, and the fix card with the chip **landed**.
+- **The whole test fails on main.** The row shows a tile with the count of failing cases, then the first three
+  cases as code. When there are more, a button such as **4 more** shows the others in its place.
 - **A card that asks you.** When a card's build session asks you a decision
   ([A decision the build asks you](cards.md#a-decision-the-build-asks-you)), the card shows under **Cards that ask
   you** with its question and one button for each option, in order. Until you answer, its track on the belt reads
