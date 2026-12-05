@@ -265,6 +265,16 @@ at git in that checkout.
 Some guards of Conveyor do not start on a call that they cannot refuse, for example `git-safety.sh` on a command with
 no `git`. Each guard of `.conveyor/hooks.json` always runs.
 
+The Edit and Write guard `plan-before-edit.sh` is off by default. To turn it on, set `CONVEYOR_PLAN_REQUIRED=1` in
+the environment that runs `conveyor.sh`; the card's sessions get it from there. When it is on, it refuses each Edit,
+Write and MultiEdit call until the session writes its plan to the file `plan` in the card's briefs folder. The plan
+must have a `## Cause` or `## Design` section, a `## Invariants` section and a `## Tests` section. Each section must
+hold at least 20 characters of real text: a line that starts with a placeholder such as `TODO` or `TBD` does not
+count. A heading in a code block or a quote is not a section. The guard always lets the session write the plan file
+and the card's `.conveyor/decision.json`. It refuses a call that it cannot read, a plan that is a link, a plan with an
+HTML comment, and a path that a link takes out of the briefs folder. The refusal names each section that is missing or
+too short, with its line.
+
 When the same guard fails a second time in one session, the session stops at once and the card blocks. The reason
 names the guard and the cause, for example `build: guard git-safety.sh is failing: it crashed with exit 1: <error>`. The card
 shows on the Board's Needs you with that reason, so you see `guard <name> is failing`. Repair the guard, then retry the
