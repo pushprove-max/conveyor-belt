@@ -32,6 +32,7 @@ while [ $# -gt 0 ]; do [ "$1" != --settings ] || f=$2; shift; done
 echo "env=${CLAUDE_CODE_PROMPT_CACHE_TTL:-unset} settings=$([ -z "$f" ] && echo none || jq -r '.env.CLAUDE_CODE_PROMPT_CACHE_TTL // "unset"' "$f")" >> "$STUB/ttl"
 echo "env=${BASH_MAX_TIMEOUT_MS:-unset} settings=$([ -z "$f" ] && echo none || jq -r '.env.BASH_MAX_TIMEOUT_MS // "unset"' "$f")" >> "$STUB/cap"
 echo "env=${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-unset} settings=$([ -z "$f" ] && echo none || jq -r '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW // "unset"' "$f")" >> "$STUB/win"
+[ -z "$f" ] || jq -c '[.env.BASH_MAX_OUTPUT_LENGTH, .permissions.deny]' "$f" >> "$STUB/outcut"
 echo '{"type":"result","is_error":false,"result":"F1 DECLINE: wrong","num_turns":1,"usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}}'
 EOF
   chmod +x "$STUB/claude"
@@ -88,6 +89,11 @@ t_cap5m() {
   # 400000-token auto-compact window from its settings file, the review (no settings file) from its environment.
   [ "$(cat "$STUB/win" 2>/dev/null)" = "env=unset settings=400000"$'\n'"env=400000 settings=none" ] \
     || fail "the build's settings or the review's environment has no CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000: $(cat "$STUB/win" 2>&1) $(cat "$T/$CASE/out")"
+  # Bug (#2883): a build session held each long Bash output, and each whole lockfile, minified or map file it read, and
+  # read it again on every later request. The build starts with a settings file that cuts a Bash output at 12000
+  # characters and denies those eight reads.
+  [ "$(cat "$STUB/outcut" 2>/dev/null)" = '["12000",["Read(**/package-lock.json)","Read(**/yarn.lock)","Read(**/pnpm-lock.yaml)","Read(**/Cargo.lock)","Read(**/poetry.lock)","Read(**/*.min.js)","Read(**/*.min.css)","Read(**/*.map)"]]' ] \
+    || fail "the build session did not start with BASH_MAX_OUTPUT_LENGTH 12000 and the eight read deny rules: $(cat "$STUB/outcut" 2>&1) $(cat "$T/$CASE/out")"
 }
 # Bug: with the 1-hour cache, a cap fixed at 4 minutes (the file's own 240000) would stay: both get 55 minutes, from
 # the cache lifetime, the same in the build's settings and the review's environment.

@@ -145,6 +145,15 @@ A Claude build or fix session cannot use the tools that schedule work, send mess
 progress for the pack's `tunables.stuck`. A card and its issue each have a limit on cost
 ([Dollar limits](configuration.md#dollar-limits)).
 
+Each tool output stays in a session's context, and the session reads it again on each later request. To keep that
+context small, the card settings (`conveyor/card-settings.json`) cut a long Bash output at `BASH_MAX_OUTPUT_LENGTH`
+in their `env`. Their `permissions.deny` rules stop a build or fix session from reading generated files:
+`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `Cargo.lock`, `poetry.lock`, and `*.min.js`, `*.min.css` and
+`*.map` files. The card rules, which Claude Code, Codex and OpenCode sessions all get, tell a session to put
+independent reads and searches in one turn and to search before it reads. A file of over 400 lines is read by line
+range. A command's long output goes to a file in the card's briefs folder, and the session reads only the part it
+needs.
+
 Before a build or fix session ends, the card rules tell it to read its staged change as the reviewer will and to check
 six points: odd data (empty, missing, stale and two or more items), a test that fails without the fix for each
 changed behaviour, the callers and siblings of each shared function it changed, each doc, comment and rule text that

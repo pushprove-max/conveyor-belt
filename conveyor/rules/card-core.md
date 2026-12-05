@@ -48,6 +48,6 @@ Your own test runs, in a build or fix session:
 Keep the session's context small (each tool result is read again every turn):
 - Test commands run through `testbrief.sh -- <command>` (the command guard adds it), which prints the failures with line numbers, the summary and the log's path; read the log by line range or search it, never whole.
 - Other commands with over 3,500 characters of output print whole lines from their start up to 2,000 characters, the range of lines left out, whole lines from their end up to 1,200 characters (each line cut at 300 characters) and the path of a file with it all. For the middle, read a line range of the saved file with `sed -n` or search it with `rg` on that file, never `cat` of the whole file. Put `CONVEYOR_WHOLE=1` in a command only when it must print whole.
-- Search before you read, and read a file of over 400 lines by line range, not whole: it stays in every later turn.
+- Search before you read, and read a file of over 400 lines by line range, not whole: it stays in every later turn. Put independent reads and searches in one turn. Send a command's long output to a file under `$CONVEYOR_BRIEFS` and read the part you need.
 - Where `ast-grep` is on the PATH and parses the project's language, use `ast-grep run -p '<pattern>' -l <language>` for definitions, callers and code patterns; text search for strings, comments and docs.
 - When a step is many similar actions (the same change across files, many checks or lookups), write one script that does them all and run it once, then read its summary, not each result.

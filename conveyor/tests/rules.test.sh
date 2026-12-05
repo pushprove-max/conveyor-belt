@@ -107,6 +107,10 @@ t_packrules() {
     || fail "the pack's hook entries in the card's settings are not lib/test-hooks.json's as written: $(jq -c '.hooks.PreToolUse[-2:]' "$s")"
   # Card sessions are headless and never pause, so a 1-hour cache write (2x the input price against 1.25x) buys nothing.
   [ "$(jq -r '.env.CLAUDE_CODE_PROMPT_CACHE_TTL' "$s")" = 5m ] || fail "the card's session was not given the 5-minute prompt cache lifetime: $(jq -c .env "$s")"
+  # Bug (#2883): a long Bash output, or a whole lockfile, minified or map file a session read, stayed in its context and
+  # was read again on every later request. The settings cut a Bash output at 12000 characters and deny those reads.
+  [ "$(jq -c '[.env.BASH_MAX_OUTPUT_LENGTH, .permissions.deny]' "$s")" = '["12000",["Read(**/package-lock.json)","Read(**/yarn.lock)","Read(**/pnpm-lock.yaml)","Read(**/Cargo.lock)","Read(**/poetry.lock)","Read(**/*.min.js)","Read(**/*.min.css)","Read(**/*.map)"]]' ] \
+    || fail "the card's settings do not cut a Bash output at 12000 characters or do not deny the eight generated-file reads: $(jq -c '[.env, .permissions.deny]' "$s")"
   # A card session opens no Board: its settings, the pack's hooks with them, carry no SessionStart hook and no opener.
   [ "$(jq -c '[.hooks.SessionStart, ([.. | .command? // empty | select(test("board-open"))] | length)]' "$s")" = '[null,0]' ] \
     || fail "the card's settings carry a SessionStart hook or the Board opener: $(jq -c .hooks "$s")"
