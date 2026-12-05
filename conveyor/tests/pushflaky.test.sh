@@ -37,7 +37,7 @@ pfstatus() {
 # Each run of the check adds a line to $STUB/later; the check fails (FAILED privacy) when $STUB/later-fails is there.
 pearly() {
   printf '%s\n' '#!/usr/bin/env bash' 'set -e' 'echo run >> "$STUB/hookruns"' \
-    '[ "$(wc -l < "$STUB/hookruns")" != 1 ] || { cat "$STUB/hook-says" >&2; exit 1; }' \
+    '[ $(($(wc -l < "$STUB/hookruns"))) != 1 ] || { cat "$STUB/hook-says" >&2; exit 1; }' \
     'echo privacy >> "$STUB/later"' '[ ! -e "$STUB/later-fails" ] || { echo "push-checks: FAILED privacy" >&2; exit 1; }' \
     > "$R/.git/hooks/pre-push" || fail "the pre-push hook could not be written"
 }
@@ -50,7 +50,7 @@ t_pushflaky() {
   [ "$(origin)" = "$l1" ] || fail "the push was held: $(cat "$T/$CASE/push.out")"
   # Issue 2909 D2. Bug it catches: the push went on with --no-verify, so the hook's later privacy check, which its
   # first run exited before, never ran.
-  [ "$(cat "$STUB/ran" 2>&1)" = lib/a.test.sh ] && [ "$(wc -l < "$STUB/hookruns")" = 2 ] && [ "$(cat "$STUB/later" 2>&1)" = privacy ] \
+  [ "$(cat "$STUB/ran" 2>&1)" = lib/a.test.sh ] && [ $(($(wc -l < "$STUB/hookruns"))) = 2 ] && [ "$(cat "$STUB/later" 2>&1)" = privacy ] \
     || fail "the file did not run alone once, or the hook did not run again, once, to its later privacy check: ran $(cat "$STUB/ran" 2>&1), hook $(cat "$STUB/hookruns"), later $(cat "$STUB/later" 2>&1)"
   [ "$(jq -c '.entries | map([.case, .source])' "$ST/flaky.json")" = "[[\"lib/a.test.sh\",\"push ${l1:0:12}\"]]" ] \
     || fail "the file is not on the flaky-test record: $(cat "$ST/flaky.json" 2>&1)"
@@ -178,10 +178,33 @@ t_pushflakyother() {
 t_pushflakylater() {
   local base l1
   pfix; pearly; touch "$STUB/later-fails"; pnow
-  [ "$(origin)" = "$base" ] && [ "$(cat "$STUB/ran" 2>&1)" = lib/a.test.sh ] && [ "$(wc -l < "$STUB/hookruns")" = 2 ] && [ "$(cat "$STUB/later" 2>&1)" = privacy ] \
+  [ "$(origin)" = "$base" ] && [ "$(cat "$STUB/ran" 2>&1)" = lib/a.test.sh ] && [ $(($(wc -l < "$STUB/hookruns"))) = 2 ] && [ "$(cat "$STUB/later" 2>&1)" = privacy ] \
     || fail "a hook whose later privacy check fails was pushed past, or did not run again to the check: origin $(origin), ran $(cat "$STUB/ran" 2>&1), hook $(cat "$STUB/hookruns"), later $(cat "$STUB/later" 2>&1): $(cat "$T/$CASE/push.out")"
   [ "$(st 'select(.step == "push") | [.kind, .check] | join(" ")')" = 'check privacy' ] || fail "the push line does not hold the push naming privacy: $(st 'select(.step == "push")')"
   [ ! -e "$STUB/filed" ] && [ ! -s "$ST/flaky.json" ] || fail "a push held by its privacy check was recorded flaky: $(cat "$STUB/filed" "$ST/flaky.json" 2>&1)"
+}
+
+# Review follow-up of #2909, F1. Bug it catches: pearly's hook compared the text of `wc -l` with 1, and macOS's wc pads
+# the count (`       1`), so the hook passed its first run there and the cases that use it failed. The hook runs
+# once with a wc in front of PATH that pads as macOS's does: it must fail at the test and stop before the privacy check.
+t_pushflakymacwc() {
+  local base l1 d=$T/$CASE/macwc
+  pfix; pearly
+  mkdir -p "$d" && printf '%s\n' '#!/usr/bin/env bash' 'n=0; while IFS= read -r _; do n=$((n + 1)); done; printf "%8d\n" "$n"' > "$d/wc" \
+    && chmod +x "$d/wc" || fail "the padding wc could not be written"
+  ! PATH=$d:$PATH bash "$R/.git/hooks/pre-push" > "$T/$CASE/hook.out" 2>&1 && grep -qF -- '-- FAIL lib/a.test.sh' "$T/$CASE/hook.out" && [ ! -e "$STUB/later" ] \
+    || fail "pearly's hook, run once with a wc that pads its count: it did not fail at the test before the privacy check: $(cat "$T/$CASE/hook.out"), later $(cat "$STUB/later" 2>&1)"
+}
+
+# Review follow-up of #2909, F2. Bug it catches: a hook that fails again on its run again, naming only a test file that
+# passes alone, was given one more run alone and one more hook run, over and over (the rh guard in push()). pfix's hook
+# fails each run naming lib/a.test.sh: the file runs alone once, the hook runs twice, and the push is held, not flaky.
+t_pushflakytwice() {
+  local base l1
+  pfix; pnow
+  [ "$(origin)" = "$base" ] && [ "$(cat "$STUB/ran" 2>&1)" = lib/a.test.sh ] && [ $(($(wc -l < "$STUB/hookruns"))) = 2 ] \
+    || fail "a hook that failed again on its run again naming lib/a.test.sh: pushed, or not one run alone and two hook runs: origin $(origin), ran $(cat "$STUB/ran" 2>&1), hook $(cat "$STUB/hookruns"): $(cat "$T/$CASE/push.out")"
+  [ ! -e "$STUB/filed" ] && [ ! -s "$ST/flaky.json" ] || fail "a hook that failed twice was recorded flaky: $(cat "$STUB/filed" "$ST/flaky.json" 2>&1)"
 }
 
 # R108 of #1389. Bug it catches: a check named in brackets (FAILED (fast-checks)) was read as a count, as unittest's
