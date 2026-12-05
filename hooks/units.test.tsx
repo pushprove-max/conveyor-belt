@@ -3207,6 +3207,17 @@ test('a chord setting that Claude Code never passes on, by its defaults or keybi
   expect(chordBlocked('ctrl+e u', nulledLater), 'ctrl+e u, ctrl+e p bound in Global then null in Chat').toContain('no bound chord starts with ctrl+e')
   const allX = Object.fromEntries(DEFAULT_CHORDS.map(c => [c, null]))
   expect(chordBlocked('ctrl+x n', { bindings: [{ context: 'Global', bindings: allX }] }), 'ctrl+x n, every default ctrl+x chord set to null').toContain('no bound chord starts with ctrl+x')
+  // Bug it catches: DEFAULT_CHORDS left out defaults of Claude Code 2.1.337 (ctrl+x = for chat:increaseEffort), so with
+  // the others set to null the toast said no chord starts ctrl+x, though ctrl+x = still starts it at the prompt.
+  const allButEffort = Object.fromEntries(DEFAULT_CHORDS.filter(c => c !== 'ctrl+x =').map(c => [c, null]))
+  expect(chordBlocked('ctrl+x n', { bindings: [{ context: 'Global', bindings: allButEffort }] }), 'ctrl+x n, every default but ctrl+x = set to null').toBe('')
+  // Bug it catches: a key spelled with an alias Claude Code 2.1.337 reads as the same key (control for ctrl, meta for
+  // alt, modifiers in any order) counted as another chord: its null took away no action, and its binding bound nothing.
+  const nulledAlias = { bindings: [{ context: 'Global', bindings: { 'ctrl+e p': 'app:toggleTodos' } }, { context: 'Chat', bindings: { 'control+e p': null } }] }
+  expect(chordBlocked('ctrl+e u', nulledAlias), 'ctrl+e u, ctrl+e p bound in Global then "control+e p" null in Chat').toContain('no bound chord starts with ctrl+e')
+  const boundAlias = { bindings: [{ context: 'Chat', bindings: { 'Shift+Control+E  P': 'app:toggleTodos' } }] }
+  expect(chordBlocked('ctrl+shift+e p', boundAlias), 'ctrl+shift+e p, bound as "Shift+Control+E  P"').toContain('a chord Claude Code binds')
+  expect(chordBlocked('meta+e p', { bindings: [{ context: 'Chat', bindings: { 'alt+e p': null } }] }), 'meta+e p, "alt+e p" set to null').toContain('a chord Claude Code binds')
   // Bug it catches (E2 of this card's review): a null in a context that is not active at the chat prompt took away the
   // Global action of ctrl+e p, so a false toast; and an action only there counted as starting ctrl+e, so no toast.
   const nulledElsewhere = { bindings: [{ context: 'Global', bindings: { 'ctrl+e p': 'app:toggleTodos' } }, { context: 'Settings', bindings: { 'ctrl+e p': null } }] }

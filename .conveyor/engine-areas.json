@@ -2359,6 +2359,7 @@
 {"area": "card", "test": "skiptests.test.sh"}
 {"area": "testrun", "test": "teststep.test.sh"}
 {"area": "testrun", "test": "fsmonenv.test.sh"}
+{"area": "testrun", "test": "packread.test.sh"}
 {"area": "testaction", "test": "areas.test.sh"}
 {"area": "testaction", "test": "wakeloop.test.sh"}
 {"area": "testaction", "test": "fullstop.test.sh"}

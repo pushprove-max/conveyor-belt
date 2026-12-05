@@ -227,7 +227,7 @@ cardtest() {
   # The project's checks first (donewhen.sh treecheck(): kept for the tree the last session's check ran on, so not run again
   # there). When they fail, the step ends before any test file runs, its line holding one failure that names
   # the check and its output. That is not its tests failing: no test-fix round (tfix) is used and the card
-  # is not blocked for it; one fix session is told the output, and donewhen.sh checked() runs the checks again on its change.
+  # is not blocked for it; one fix session is told the output (after the card prompt and its shots line, mockupshots(), lib/mockup.sh, as cardfix() puts it), and donewhen.sh checked() runs the checks again on its change.
   # The line is marked checks: no test ran, so the card's first run of its tests is still its first (testlist.sh testedbefore()).
   out=$(treecheck "$wt"); t=$(testroute checks $?)
   [ "$t" != block ] || { block "$c" "$n" "$wt" "the engine could not run the project's checks: $out"; return; }
@@ -236,7 +236,7 @@ cardtest() {
     record "$c" "$n" test fail "$(jq -cn --arg k "$t" --arg o "$out" '{reason: "the project'"'"'s checks failed (test.checkCommand: \($k)); no test file ran",
       checks: true, failures: {of: 0, files: [{file: $k, cases: []}], timeout: null}, tail: ($o | .[-4000:])}')"
     rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
-    redbrief "$c" "$n" "$br"; t=$(session "$wt" "$sprompt"$'\n\n'"$CHECKFIX"$'\n'"$out" fix) || { block "$c" "$n" "$wt" "fix: $t"; return; }
+    redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); t=$(session "$wt" "$sprompt${t:+$'\n\n'$t}"$'\n\n'"$CHECKFIX"$'\n'"$out" fix) || { block "$c" "$n" "$wt" "fix: $t"; return; }
     checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c '. + {reason: "the project'"'"'s checks failed (test.checkCommand)"}' <<<"$t")" || return
     go=next; return
   fi
@@ -518,8 +518,8 @@ cardfailed() {
     tmain=''
     [ "$route" = fix ] || { testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$((${tfix:-0} + 1))" "$rc" "${out:-null}" || :; keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests failed again $(if [ "$route" = repeat ]; then testrepeatwhy; else printf 'after their %s fix rounds' "$tfix"; fi) (exit $rc$(jq -r '.notRun // [] | if . == [] then empty else "; the run stopped at its first failure, so these files did not run: " + join(", ") end' <<<"${out:-null}" 2>/dev/null)); nothing landed."$'\n'"$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000')"; return; }
     tfix=$((${tfix:-0} + 1)); lintfixed=''; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix; tfixbefore "$wt" "${out:-}" || :; testsigkeep "$wt" "${out:-null}" || : # testsigkeep(): this run's signature, which a run after the fix round that repeats it blocks on (testroute()); tfixbefore(): the tree before the first of the test-fix rounds in a row, and what failed, for the review after them (lib/failat.sh): with no base it gets no section
-    # On the testFix seat (seat(): the builder's unless the control record sets testFix), at the effort of that seat, as every fix session of the card. Its prompt holds the earlier entries of the attempts record; this failure's entry is written after it, as the prompt gives its output (testattempt(), lib/attempts.sh). The failure after the last fix round (block, above) has its entry too, before the block's. t: the run's verdicts (above), for the prompt's notes (failnotes(), lib/failat.sh); td: the prompt without the card prompt, which session1() tells a warm session it resumes that did not compact and holds the card prompt.
-    local tp td; redbrief "$c" "$n" "$br"; tp=$(testfixprompt "$sprompt" "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")" "$t"); td=$(testfixprompt '' "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")" "$t"); td=${td#"${td%%[!$'\n']*}"}; testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$tfix" "$rc" "${out:-null}" || :; t=$(session "$wt" "$tp" fix testFix "$td" "$sprompt") \
+    # On the testFix seat (seat(): the builder's unless the control record sets testFix), at the effort of that seat, as every fix session of the card. Its prompt and its warm delta have the shots line (sh: mockupshots(), lib/mockup.sh) after the card prompt, as cardfix() puts it. Its prompt holds the earlier entries of the attempts record; this failure's entry is written after it, as the prompt gives its output (testattempt(), lib/attempts.sh). The failure after the last fix round (block, above) has its entry too, before the block's. t: the run's verdicts (above), for the prompt's notes (failnotes(), lib/failat.sh); td: the prompt without the card prompt, which session1() tells a warm session it resumes that did not compact and holds the card prompt.
+    local tp td sh; redbrief "$c" "$n" "$br"; sh=$(mockupshots "$wt"); tp=$(testfixprompt "$sprompt${sh:+$'\n\n'$sh}" "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")" "$t"); td=$(testfixprompt "$sh" "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")" "$t"); td=${td#"${td%%[!$'\n']*}"}; testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$tfix" "$rc" "${out:-null}" || :; t=$(session "$wt" "$tp" fix testFix "$td" "$sprompt") \
       || { block "$c" "$n" "$wt" "fix: $t"; return; }
     fixed=$((fixed + 1)); t=$(mutsession "$c" "$n" "$wt" "$tp" fix testFix "$t") || { block "$c" "$n" "$wt" "fix: $t"; return; } # mutsession(): the rule Mutation checks at build or both (lib/mutate.sh)
     checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" || return

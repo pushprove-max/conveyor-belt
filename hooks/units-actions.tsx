@@ -255,10 +255,13 @@ export function chordsOf(options: Record<string, unknown>): { chords: [string, N
   }
   return { chords, errors }
 }
-// The chords Claude Code 2.1.337 binds with no keybindings.json, in all its contexts. Claude Code has no call that lists
-// its bindings, so this list is kept in step with its defaults.
-export const DEFAULT_CHORDS = ['ctrl+x a', 'ctrl+x b', 'ctrl+x ctrl+a', 'ctrl+x ctrl+b', 'ctrl+x ctrl+e', 'ctrl+x ctrl+k', 'ctrl+x ctrl+r',
-  'ctrl+x ctrl+s', 'ctrl+x down', 'ctrl+x enter', 'ctrl+x left', 'ctrl+x r', 'ctrl+x right', 'ctrl+x tab', 'ctrl+x up', 'ctrl+x x']
+// The chords Claude Code 2.1.337 binds with no keybindings.json, in all its contexts. Claude Code has no call that lists its bindings, so this list is kept in step with its defaults.
+export const DEFAULT_CHORDS = ['ctrl+x -', 'ctrl+x 1', 'ctrl+x 2', 'ctrl+x 3', 'ctrl+x =', 'ctrl+x a', 'ctrl+x b', 'ctrl+x ctrl+-', 'ctrl+x ctrl+=', 'ctrl+x ctrl+_', 'ctrl+x ctrl+a',
+  'ctrl+x ctrl+b', 'ctrl+x ctrl+e', 'ctrl+x ctrl+k', 'ctrl+x ctrl+r', 'ctrl+x ctrl+s', 'ctrl+x down', 'ctrl+x enter', 'ctrl+x left', 'ctrl+x r', 'ctrl+x right', 'ctrl+x tab', 'ctrl+x up', 'ctrl+x x']
+// A chord as Claude Code 2.1.337 reads a keybindings.json key: control is ctrl; opt, option and meta are alt; command, super and win are cmd; each key's modifiers in order before it.
+const ALIAS = new Map([['control', 'ctrl'], ['opt', 'alt'], ['option', 'alt'], ['meta', 'alt'], ['command', 'cmd'], ['super', 'cmd'], ['win', 'cmd']]), MOD = /^(ctrl|alt|cmd|shift)$/
+const keyOf = (k: string) => { const p = k.split('+').map(x => ALIAS.get(x.trim()) ?? x.trim()); return [...p.filter(x => MOD.test(x)).sort(), ...p.filter(x => !MOD.test(x))].join('+') }
+const chordOf = (k: string) => k.trim().toLowerCase().split(/\s+/).map(keyOf).join(' ')
 // The keybindings.json contexts Claude Code 2.1.337 reads at the chat prompt, where a /units chord is pressed.
 const PROMPT_CONTEXTS: readonly string[] = ['Global', 'Chat']
 // Why Claude Code raises no ui.key for a chord (CHORD), '' when it raises one: the chord is bound, or no bound chord
@@ -267,7 +270,8 @@ const PROMPT_CONTEXTS: readonly string[] = ['Global', 'Chat']
 // prompt only when a chord that starts with it has an action there: Claude Code 2.1.337 reads only the contexts
 // active at the prompt (PROMPT_CONTEXTS) and takes the last entry for a chord, the defaults first, so a later null
 // entry there takes away a default's or an earlier entry's action, and a block of another context neither adds nor
-// takes away one. A user file of another shape adds nothing.
+// takes away one. A user file of another shape adds nothing. Each chord, the setting's too, is compared as Claude Code
+// reads it (chordOf): `control+e p` is the chord `ctrl+e p`.
 export function chordBlocked(chord: string, user: unknown): string {
   const bound = new Set(DEFAULT_CHORDS), starts = new Set(DEFAULT_CHORDS)
   const blocks = (user as { bindings?: unknown } | null)?.bindings
@@ -276,16 +280,17 @@ export function chordBlocked(chord: string, user: unknown): string {
     if (!map || typeof map !== 'object' || Array.isArray(map)) continue
     const atPrompt = PROMPT_CONTEXTS.includes((b as { context?: unknown }).context as string)
     for (const [k, v] of Object.entries(map)) {
-      const c = k.trim().toLowerCase().replace(/\s+/g, ' ')
+      const c = chordOf(k)
       bound.add(c)
       if (!atPrompt) continue
       if (v !== null) starts.add(c)
       else starts.delete(c)
     }
   }
-  if (bound.has(chord)) return 'a chord Claude Code binds (by default or in keybindings.json), so Claude Code keeps it'
+  const read = chordOf(chord) // the chord as Claude Code reads it, compared; the setting's own spelling, told
+  if (bound.has(read)) return 'a chord Claude Code binds (by default or in keybindings.json), so Claude Code keeps it'
   const first = chord.split(' ')[0]
-  if (![...starts].some(c => c.startsWith(`${first} `))) return `and no bound chord starts with ${first}, so Claude Code does not pass the chord on`
+  if (![...starts].some(c => c.startsWith(`${read.split(' ')[0]} `))) return `and no bound chord starts with ${first}, so Claude Code does not pass the chord on`
   return ''
 }
 // The settings' errors (chordsOf), shown as toasts once a load (namedErrors), and the chords to hold to the bindings

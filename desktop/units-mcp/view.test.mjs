@@ -162,6 +162,14 @@ test('each path of a card that needs you shows as monospace text with a Copy but
   await settle()
   assert.deepEqual(copied, ['conveyor/tests/deps.test.sh:212'], 'Copy on the test path of #399 puts its text on the clipboard')
   assert.equal(buttons[0].textContent, 'Copied')
+  // Bug it catches: every Copy button sent one path (the first one's), so each kind of path is copied once, by its own
+  // button: the log of #399, the changed file of #415 and the finding of gadgetlab#80.
+  buttons[1].click()
+  card('#415').querySelector('button.copy').click()
+  card('gadgetlab#80').querySelector('button.copy').click()
+  await settle()
+  assert.deepEqual(copied, ['conveyor/tests/deps.test.sh:212', 'c20261126T100000-bakery-399.test', '.claude/dashboard/queue.js', 'lib/machine.sh:607'],
+    'Copy on the log of #399, the changed file of #415 and the finding of gadgetlab#80 each put its own path on the clipboard')
   refuse = true
   buttons[1].click()
   await settle()
@@ -177,6 +185,9 @@ test('a card waiting for your decision shows in Needs you with its question, its
   v.push(ASKED)
   await settle()
   assert.equal(figures(v.doc)[3], 'Needs you 8', 'the Needs you figure for units-answer.txt with one ask')
+  // Bug it catches: the asks went after the cards waiting for your yes, or every approval went before every ask; the
+  // cards that wait on you are one group, oldest first, so #420, asked before #415 and #412 waited, comes first.
+  assert.deepEqual(rows(v.doc), ['#420', '#415', '#412', 'gadgetlab#80', 'gadgetlab#81'], 'the needs-you rows for units-answer.txt with one ask')
   const card = [...v.doc.querySelectorAll('#needs > li')].find(li => li.querySelector('.issue').textContent === '#420')
   assert.ok(card, `no row for the ask #420 in the inline rows ${JSON.stringify(rows(v.doc))}`)
   assert.equal(card.querySelector('.chip').textContent, 'waits for your decision', 'the chip of ask #420')
