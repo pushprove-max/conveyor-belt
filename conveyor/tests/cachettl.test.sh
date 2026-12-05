@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# The limit is the whole file's in a card's test step (lib/fileeach.sh), and each of its 14 cases waits there for a test
+# The limit is the whole file's in a card's test step (lib/fileeach.sh), and each of its 16 cases waits there for a test
 # slot of its own. They run in some 16 s one after another, but on a busy step the waits for slots took the file past
 # 120 s (times the load factor) with no case failed: all 3 flaky sightings were that time-out (#1772).
 # Engine cases: a Claude call that runs without the card settings (--setting-sources "" and no --settings) gets the
 # card settings' prompt cache lifetime, so it does not write its cache at the 1-hour price; a build session keeps the
 # value of its own settings file. Both get the Bash tool's wait cap for that lifetime (BASH_MAX_TIMEOUT_MS) and the
 # auto-compact window (CLAUDE_CODE_AUTO_COMPACT_WINDOW). The step line's cacheFirst (the cache read and write of a session's first answer) is
-# read, kept over the tries of a step, and passed by the record check.
+# read, kept over the tries of a step, and passed by the record check; a Codex review line's (its first turn's input and
+# cached input) too.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -142,4 +143,25 @@ t_cachefirstcheck() {
   bad=$(printf '%s\n' "$b,\"cacheFirst\":{\"read\":20000,\"write\":5000}}" "$b,\"cacheFirst\":{\"read\":\"x\",\"write\":5}}" "$b,\"cacheFirst\":{\"read\":1}}" "$b,\"cacheFirst\":[]}" \
     | checkrecs) || fail "the record check did not run"
   [ "$(cut -f1 <<<"$bad" | tr '\n' ' ')" = '2 3 4 ' ] || fail "the check does not pass a whole cacheFirst (line 1) and refuse a text, a missing or a non-object one (lines 2 to 4); it refused: $bad"
+}
+# Bug (#2882): a Codex review line kept its turn totals only, so no one could tell whether its uncached input was new
+# content or a missed prefix. REVIEWREAD (lib/session.sh) keeps its first turn's {input, cached}: the first turn's, not
+# the sum or the last of two turns; none when no turn completed and the running total ($run) is read instead.
+t_cachefirstcodexreview() {
+  setup '[]'; local u='{"type":"turn.completed","usage":{"input_tokens":%s,"cached_input_tokens":%s,"output_tokens":5}}\n'
+  # shellcheck disable=SC2059 # $u is the format, one usage line
+  printf "$u$u" 1000 600 2000 1400 > "$T/$CASE/two" && : > "$T/$CASE/none" || fail "the Codex events could not be written"
+  fx_in 'rr() { jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run "$1" "$REVIEWREAD" "$2" | jq -c "if has(\"cacheFirst\") then .cacheFirst else \"none\" end"; }
+    for x in "$(rr null "$T/$CASE/two")" "$(rr "{\"input_tokens\":400,\"cached_input_tokens\":100,\"output_tokens\":3}" "$T/$CASE/none")" "$(rr null "$T/$CASE/none")"; do
+      printf "%s " "${x:-empty}"; done'
+  [ "$(cat "$T/$CASE/run.out")" = '{"input":1000,"cached":600} "none" empty ' ] \
+    || fail "REVIEWREAD on two turns, on none with a running total, on none with no total: cacheFirst $(cat "$T/$CASE/run.out"), not the first turn's {input 1000, cached 600}, then none, then no line"
+}
+# Bug (#2882): the record check knew only a Claude line's cacheFirst {read, write}, so a Codex review line with its first
+# turn's {input, cached} was refused and set aside. A whole one passes; a text, a half or a mix of the two shapes is refused.
+t_cachefirstcodexcheck() {
+  local b='{"card":"c1","issue":1,"reason":"","result":"ok","sha":"","step":"review","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":1}' bad
+  bad=$(printf '%s\n' "$b,\"cacheFirst\":{\"input\":1000,\"cached\":600}}" "$b,\"cacheFirst\":{\"input\":\"x\",\"cached\":6}}" "$b,\"cacheFirst\":{\"input\":1}}" \
+    "$b,\"cacheFirst\":{\"input\":1,\"cached\":1,\"read\":1}}" | checkrecs) || fail "the record check did not run"
+  [ "$(cut -f1 <<<"$bad" | tr '\n' ' ')" = '2 3 4 ' ] || fail "the check does not pass a whole Codex cacheFirst (line 1) and refuse a text, a half or a mixed one (lines 2 to 4); it refused: $bad"
 }
