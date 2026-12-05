@@ -24,7 +24,9 @@ const moreOpen = atom({ plugin: 'conveyor-belt', key: 'tabsMore' } as const, fal
 type Said = { text: string; sending?: boolean; undo?: Act | null; lead?: string; section?: string; alone?: boolean }
 // The line an answer is for: its row's address, its lead, its section's title and whether its lead is alone (Row alone).
 type Line = { addr: string; lead: string; section: string; alone?: boolean }
-type Presses = { armed: { addr: string; at: number } | null; said: Record<string, Said>; undoRow: string | null }
+// n: each arm's number (arms: the last given), and spent: the number of the arm a second press last sent, so another
+// named key's press that read that arm before it was sent (KeyAt) arms again and does not send it twice.
+type Presses = { armed: { addr: string; at: number; n?: number } | null; said: Record<string, Said>; undoRow: string | null; arms?: number; spent?: number }
 export const presses = atom({ plugin: 'conveyor-belt', key: 'presses' } as const, { armed: null, said: {}, undoRow: null } as Presses)
 // A first press of a two-press action is forgotten after ARM_MS, as the Board's ARM_MS.
 export const ARM_MS = 5000
@@ -53,8 +55,9 @@ function fixesOf($: EngineInterface) {
 // card's action (a.from) goes with --from, where its snapshot was read: the fetch sends it only when the host file
 // reads that record there. One whose feed does not name that, or a fetch with no --from (it would send it where the
 // host file points, another machine's card), is never sent.
+const keptOf = (line: Line) => ({ lead: line.lead, section: line.section, ...(line.alone ? { alone: true } : {}) })
 async function send($: EngineInterface, ctx: Ctx, a: Act, line: Line, undo: Act | null) {
-  const row = line.addr, kept = { lead: line.lead, section: line.section, ...(line.alone ? { alone: true } : {}) }
+  const row = line.addr, kept = keptOf(line)
   await update($, presses, p => ({ ...p, armed: null, said: { ...p.said, [row]: { text: 'Sending…', sending: true, ...kept } } }))
   const fetch = await ctx.fetch()
   const text = await $.fs.read(fetch).catch(() => undefined)
@@ -71,17 +74,33 @@ async function send($: EngineInterface, ctx: Ctx, a: Act, line: Line, undo: Act 
   await update($, presses, p => ({ ...p, said: { ...p.said, [row]: said }, undoRow: said.undo ? row : p.undoRow === row ? null : p.undoRow }))
 }
 
+// The time of a named key's press and the armed button then, read before its press fetches the board (pressNamed).
+type KeyAt = { at: number; armed: Presses['armed'] }
 // One press of a button: a two-press action's first press arms it; a second within ARM_MS sends it. A one-press action
 // is sent at once, and its done line offers its Undo (actions.json undo). A line whose action is out takes no press.
-async function press($: EngineInterface, ctx: Ctx, a: Act, line: Line, def: Def) {
+// key: a named key's press, whose ARM_MS counts from the key, not from the end of the fetch before this call; the
+// first press's arm is stamped now, when its toast tells you to press again. The arm is read and taken in one update,
+// and an arm once sent (spent) sends no more: two presses that read the same arm send it once.
+async function press($: EngineInterface, ctx: Ctx, a: Act, line: Line, def: Def, key?: KeyAt) {
   const now = await $.clock.now()
-  const p = await read($, presses)
-  if (p.said[line.addr]?.sending) return
-  if (def.presses === 2 && !(p.armed?.addr === a.addr && now - p.armed.at <= ARM_MS)) {
-    await update($, presses, q => ({ ...q, armed: { addr: a.addr, at: now } }))
-    $.clock.after(ARM_MS, () => void update($, presses, q => (q.armed?.addr === a.addr && q.armed.at === now ? { ...q, armed: null } : q)).catch(() => undefined))
-    return
-  }
+  // What the update's last run decided (update runs it again on a miss): nothing, arm number n, or send.
+  const out: { go: 'none' | 'arm' | 'send'; n: number } = { go: 'none', n: 0 }
+  await update($, presses, p => {
+    out.go = 'none'
+    if (p.said[line.addr]?.sending) return p
+    const armed = key ? key.armed : p.armed, at = key ? key.at : now
+    if (def.presses === 2 && !(armed?.addr === a.addr && at - armed.at <= ARM_MS && (armed.n === undefined || armed.n !== p.spent))) {
+      out.go = 'arm'
+      out.n = (p.arms ?? 0) + 1
+      return { ...p, arms: out.n, armed: { addr: a.addr, at: now, n: out.n } }
+    }
+    out.go = 'send'
+    return { ...p, armed: null, ...(def.presses === 2 && armed?.n !== undefined ? { spent: armed.n } : {}),
+      said: { ...p.said, [line.addr]: { text: 'Sending…', sending: true, ...keptOf(line) } } }
+  })
+  const n = out.n
+  if (out.go === 'arm') $.clock.after(ARM_MS, () => void update($, presses, q => (q.armed?.addr === a.addr && q.armed.n === n ? { ...q, armed: null } : q)).catch(() => undefined))
+  if (out.go !== 'send') return
   const undo = def.presses === 1 && def.undo ? { ...a, addr: `undo:${a.addr}`, id: def.undo, label: 'Undo', again: '', done: 'Undone.' } : null
   await send($, ctx, a, line, undo)
 }
@@ -170,17 +189,75 @@ export function tabKeys(on: Parameters<Register>[0], pane: string) {
   }
 }
 
-// The named actions, with no default chord: you bind each in ~/.claude/keybindings.json, and Claude Code 2.1.337 raises
-// the chord in `ui.key` with the bound action, at the prompt: the terminal only. Its keybindings.json keeps only its own
-// actions and `command:<name>` ones (the others it drops), so a binding names `command:` and the action's name, in the
-// "Chat" context, and the hook matches that whole string. open is `/units pane on`; the others press the session's own
-// project's pane button of that actions.json id and label.
-export const NAMED_OPEN = 'command:conveyor-belt:units.open'
-export const NAMED: Record<string, { id: string; label: string }> = {
-  'command:conveyor-belt:units.pushNow': { id: 'push-now', label: 'Push now' },
-  'command:conveyor-belt:units.pauseAfterCurrent': { id: 'pause', label: 'Pause after current' },
+// The named actions, with no default chord: each takes the chord its plugin setting (/config) names. Claude Code 2.1.337
+// raises `ui.key` for no chord bound in keybindings.json (a `command:` or null binding too); a chord that nothing binds and that
+// ends in a letter it raises as one key, spelled whole (`ctrl+x n`), in the terminal only, when its first key starts
+// some bound chord (ctrl+x does). open is `/units pane on`; the others press the session's own project's pane button
+// of that actions.json id and label.
+export const NAMED = [
+  { name: 'conveyor-belt:units.open', setting: 'unitsOpen' },
+  { name: 'conveyor-belt:units.pushNow', setting: 'unitsPushNow', id: 'push-now', label: 'Push now' },
+  { name: 'conveyor-belt:units.pauseAfterCurrent', setting: 'unitsPauseAfterCurrent', id: 'pause', label: 'Pause after current' },
+] as const
+export type Named = (typeof NAMED)[number]
+// A chord as ui.key spells it: a key with one or more modifiers, a space and a letter.
+const CHORD = /^(?:(?:ctrl|alt|meta|shift)\+)+[^\s+]+ [a-z]$/
+// The chords of the named actions' settings: an empty or missing setting has none; a setting that is not one chord
+// (CHORD) or names the chord of an earlier one has none, and an error says so.
+export function chordsOf(options: Record<string, unknown>): { chords: [string, Named][]; errors: string[] } {
+  const chords: [string, Named][] = [], errors: string[] = []
+  for (const n of NAMED) {
+    const raw = String(options[n.setting] ?? '').trim()
+    const chord = raw.toLowerCase().replace(/\s+/g, ' ')
+    const had = chords.find(([c]) => c === chord)
+    if (!raw) continue
+    if (!CHORD.test(chord)) errors.push(`units: the setting ${n.setting} is "${raw}", not two keys that end in a letter, such as ctrl+x n: ${n.name} has no key`)
+    else if (had) errors.push(`units: the setting ${n.setting} is "${raw}", the chord of ${had[1].setting} already: ${n.name} has no key`)
+    else chords.push([chord, n])
+  }
+  return { chords, errors }
 }
-export const NAMED_KEYS = [NAMED_OPEN, ...Object.keys(NAMED)]
+// The chords Claude Code 2.1.337 binds with no keybindings.json, in all its contexts. Claude Code has no call that lists
+// its bindings, so this list is kept in step with its defaults.
+const DEFAULT_CHORDS = ['ctrl+x a', 'ctrl+x b', 'ctrl+x ctrl+a', 'ctrl+x ctrl+b', 'ctrl+x ctrl+e', 'ctrl+x ctrl+k', 'ctrl+x ctrl+r',
+  'ctrl+x ctrl+s', 'ctrl+x down', 'ctrl+x enter', 'ctrl+x left', 'ctrl+x r', 'ctrl+x right', 'ctrl+x tab', 'ctrl+x up', 'ctrl+x x']
+// Why Claude Code raises no ui.key for a chord (CHORD), '' when it raises one: the chord is bound, or no bound chord
+// starts with its first key. Bound: named by the defaults or by keybindings.json `user` in any context, with any value:
+// Claude Code resolves a chord named with null as unbound and keeps it too. A user file of another shape adds nothing.
+export function chordBlocked(chord: string, user: unknown): string {
+  const bound = new Set(DEFAULT_CHORDS)
+  const blocks = (user as { bindings?: unknown } | null)?.bindings
+  for (const b of Array.isArray(blocks) ? blocks : []) {
+    const map = (b as { bindings?: unknown } | null)?.bindings
+    if (!map || typeof map !== 'object' || Array.isArray(map)) continue
+    for (const k of Object.keys(map)) bound.add(k.trim().toLowerCase().replace(/\s+/g, ' '))
+  }
+  if (bound.has(chord)) return 'a chord Claude Code binds (by default or in keybindings.json), so Claude Code keeps it'
+  const first = chord.split(' ')[0]
+  if (![...bound].some(c => c.startsWith(`${first} `))) return `and no bound chord starts with ${first}, so Claude Code does not pass the chord on`
+  return ''
+}
+// The settings' errors (chordsOf), shown as toasts once a load (namedErrors), and the chords to hold to the bindings
+// then (chordBlocked): Claude Code's keybindings.json, in CLAUDE_CONFIG_DIR, else ~/.claude.
+let chordErrors: string[] = []
+let chordsSet: [string, Named][] = []
+export async function namedErrors($: EngineInterface) {
+  const errs = chordErrors, set = chordsSet
+  chordErrors = []
+  chordsSet = []
+  if (set.length) {
+    const home = (await $.env.get('HOME').catch(() => undefined)) || ''
+    const dir = (await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined)) || (home && `${home}/.claude`)
+    const text = dir ? await $.fs.read(`${dir}/keybindings.json`).catch(() => '') : ''
+    let user: unknown = null
+    try { user = text ? JSON.parse(String(text)) : null } catch { user = null }
+    for (const [c, n] of set) {
+      const why = chordBlocked(c, user)
+      if (why) errs.push(`units: the setting ${n.setting} is "${c}", ${why}: ${n.name} has no key`)
+    }
+  }
+  for (const t of errs) await $.ui.toast(t)
+}
 // What a named action presses on: the board the pane draws, its time, and where its actions run.
 export type Board = { snap: Snap; now: number; ctx: Ctx }
 const lineOf = (section: string, r: Row): Line => ({ addr: r.addr, lead: r.lead, section, ...(r.alone ? { alone: true } : {}) })
@@ -188,7 +265,7 @@ const lineOf = (section: string, r: Row): Line => ({ addr: r.addr, lead: r.lead,
 // A press of a named action (NAMED): the same press as a click on the pane's button of the own project (press), so a
 // two-press action's first press arms that button and a second within ARM_MS, from the chord or the button, sends it.
 // Answers what the toast says: what to press next, the action's answer, or why nothing was sent.
-export async function pressNamed($: EngineInterface, n: { id: string; label: string }, b: Board | null): Promise<string> {
+export async function pressNamed($: EngineInterface, n: { id: string; label: string }, b: Board | null, key: KeyAt): Promise<string> {
   if (!b) return `units: ${n.label}: the board could not be read; nothing was sent`
   const got = await defsOf($)
   if ('error' in got) return got.error
@@ -198,7 +275,7 @@ export async function pressNamed($: EngineInterface, n: { id: string; label: str
     for (const r of s.rows) {
       const a = r.acts.find(x => x.id === n.id && x.repo === own)
       if (!a || !def) continue
-      await press($, b.ctx, a, lineOf(s.title, r), def)
+      await press($, b.ctx, a, lineOf(s.title, r), def, key)
       const p = await read($, presses)
       if (p.armed?.addr === a.addr) return `${a.label}: press the same keys again within ${ARM_MS / 1000} s to ${a.again}`
       return p.said[r.addr]?.text ?? ''
@@ -224,14 +301,25 @@ const freshBoard = async (l: Load) => {
   return l.board()
 }
 
-// The ui.key hook of the named actions (NAMED_KEYS, hooks/units.tsx registers one each). The hook answers at once, as
-// Claude Code passes a key on after 50 ms; the press goes on after it, and its answer is a toast.
-export async function namedKey($: EngineInterface, e: { action?: string }, next: (e: any) => Promise<{}>, l: Load) {
-  if (!e.action || !NAMED_KEYS.includes(e.action)) return next(e)
-  const n = NAMED[e.action]
-  const go = async () => (!(await l.begin()) ? NO_PACK : n ? pressNamed($, n, await freshBoard(l)) : openText(await l.open()))
+// The ui.key hook of a named action's chord (hooks/units.tsx registers one for each of namedChords). The hook answers at
+// once, as Claude Code passes a key on after 50 ms; the press goes on after it, and its answer is a toast. The press's
+// time and the armed button are read first, before the press waits for the load and the board.
+export async function namedKey($: EngineInterface, n: Named, l: Load) {
+  const go = async () => {
+    const key = { at: await $.clock.now(), armed: (await read($, presses)).armed }
+    if (!(await l.begin())) return NO_PACK
+    return 'id' in n ? pressNamed($, n, await freshBoard(l), key) : openText(await l.open())
+  }
   void go().then(t => (t ? $.ui.toast(t) : undefined)).catch(() => undefined)
   return {}
+}
+// The chords the settings name (chordsOf), each to get a ui.key hook; the settings' errors wait for namedErrors. A
+// changed setting reloads the plugin, which runs register, and this, again.
+export function namedChords(options: Record<string, unknown>) {
+  const got = chordsOf(options)
+  chordErrors = got.errors
+  chordsSet = got.chords
+  return got.chords
 }
 
 // A row's lines, each a list of the parts after its lead (w: a part's columns; the first `buttons` parts are its

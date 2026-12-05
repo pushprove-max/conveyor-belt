@@ -20,7 +20,7 @@ declare module 'claude-code' {
       // (hooks/units-actions.tsx).
       tab: 'board' | 'actions' | 'belt' | 'needs' | 'landed'
       tabsMore: boolean
-      presses: { armed: { addr: string; at: number } | null; said: Record<string, PaneSaid>; undoRow: string | null }
+      presses: { armed: { addr: string; at: number; n?: number } | null; said: Record<string, PaneSaid>; undoRow: string | null; arms?: number; spent?: number }
       // The Needs you tab: the card whose actions are open, the card in focus, and how many pictures were read.
       needOpen: string | null
       needFocus: string | null

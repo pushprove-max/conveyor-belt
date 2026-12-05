@@ -2,7 +2,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
-import { NAMED_KEYS, actionsEl, fileOf, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
+import { actionsEl, fileOf, namedChords, namedErrors, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
 import type { Tab } from './units-actions'
 import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, pathHref, rowAt, seatFromGit, seenOf, tableText, toasts } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
@@ -708,12 +708,12 @@ export const register: Register = (on, options) => {
     return { text: s ? tableText(await drawnAt($, s), Math.max(40, Number(e.presentation?.columns) || 56)) : WAITING }
   }).catch(($, e, next) => next(e))
   tabKeys(on, PANE)
-  for (const action of NAMED_KEYS) on('ui.key', { action }, async ($, e, next) => namedKey($, e, next, { begin: async () => (await ensureBegun($), !!main), polled: anyWanted, fetch: () => tick($), open: () => paneOn($, true),
+  for (const [key, n] of namedChords(options)) on('ui.key', { key }, async $ => namedKey($, n, { begin: async () => (await ensureBegun($), !!main), polled: anyWanted, fetch: () => tick($), open: () => paneOn($, true),
     board: () => read($, state).then(s => s && drawnAt($, s as State)).then(d => (d?.snap ? { snap: d.snap, now: d.now, ctx: ctxOf($) } : null)) })).catch(($, e, next) => next(e))
-  // /units draws nothing above the prompt. This render only begins the load: it runs on every redraw, so a reload
-  // with no session.start (the pane option turned on in /config) opens a pane that is not open yet.
+  // /units draws nothing above the prompt. This render, run at each redraw, begins the load and tells a bad chord
+  // setting once (namedErrors), so a reload with no session.start (an option changed in /config) does both too.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    void ensureBegun($)
+    void Promise.all([ensureBegun($), namedErrors($).catch(() => undefined)])
     return next(e)
   }).catch(($, e, next) => next(e))
 

@@ -2,7 +2,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { draw as drawLine, register as loadAgain } from './units'
-import { cutLabels, rowLines } from './units-actions'
+import { chordBlocked, chordsOf, cutLabels, rowLines } from './units-actions'
 import { OLD_MAP_FETCH, boardOf, boardOfFeed, paneParts, parseFetch, rebuildingNote, tableText } from './sources'
 import { cols, onDesktop } from './elements'
 import type { Feed, State } from './sources'
@@ -51,13 +51,13 @@ const KNOWS_FROM = 'if [ "${1:-}" = --from ]; then'
 const KNOWS_FILE = 'if [ "$mode" = file ]; then'
 
 // writes: the key of each of the mod's atoms written, in order.
-type World = { files: Map<string, { text: string; at: number }>; reads: string[]; writes: string[]; fetch: string; fetchRc: number; fetchCut?: boolean; boardDir: string | null; boardUrl: string; runs: { argv: string[]; cwd?: string }[]; status: (string | undefined)[]; toasts: string[]; registered: string[]; opened: string[]; clock: ReturnType<typeof mock.clock>; placed?: boolean; hold?: Promise<void>; run: (argv: readonly string[], cwd?: string) => any; actions: string; needsJs: string }
+type World = { files: Map<string, { text: string; at: number }>; reads: string[]; writes: string[]; fetch: string; fetchRc: number; fetchCut?: boolean; boardDir: string | null; boardUrl: string; runs: { argv: string[]; cwd?: string }[]; status: (string | undefined)[]; toasts: string[]; registered: string[]; opened: string[]; clock: ReturnType<typeof mock.clock>; placed?: boolean; hold?: Promise<void>; run: (argv: readonly string[], cwd?: string) => any; actions: string; needsJs: string; env: Record<string, string> }
 
 // env: the session's environment variables the mod reads (none set unless given).
 const world = (on: On, seat: keyof typeof SEATS, fetch: string, files: Record<string, string> = {}, installed = true, env: Record<string, string> = {}): World => {
   const clock = mock.clock(on, { now: NOW })
   mock.env(on, env)
-  const w: World = { files: new Map(), reads: [], writes: [], fetch, fetchRc: 0, boardDir: BOARD, boardUrl: 'https://localhost:8790/', runs: [], status: [], toasts: [], registered: [], opened: [], clock, run: () => undefined, actions: ACTIONS, needsJs: NEEDS_FIXES }
+  const w: World = { files: new Map(), reads: [], writes: [], fetch, fetchRc: 0, boardDir: BOARD, boardUrl: 'https://localhost:8790/', runs: [], status: [], toasts: [], registered: [], opened: [], clock, run: () => undefined, actions: ACTIONS, needsJs: NEEDS_FIXES, env }
   for (const [p, text] of Object.entries(files)) w.files.set(p, { text, at: NOW - 1000 })
   if (installed) w.files.set(`${MAIN}/.conveyor/project.json`, { text: '', at: 0 })
   const [gitDir, top] = SEATS[seat]
@@ -841,6 +841,8 @@ const reloaded = (w: World, options: Record<string, string> = {}) => {
   const $r: any = {
     plugin: { name: 'conveyor-belt', root: '/r/plugin' },
     session: { root: async () => MAIN, id: async () => 'me' },
+    // The session's environment, as world() was given it.
+    env: { get: async (k: string) => w.env[k] },
     process: { run: async (argv: string[], init?: { cwd?: string }) => (await w.run(argv, init?.cwd)).value },
     fs: {
       stat: async (p: string) => { const f = file(p); return { kind: 'file', size: f.text.length, mtimeMs: f.at, isLink: false } },
@@ -884,18 +886,22 @@ const reloaded = (w: World, options: Record<string, string> = {}) => {
     // hands the key on.
     key: (k: string, mods = {}) => hook('ui.key', m => m?.component === 'Pane' && m?.requestId === 'units' && m?.key === k)($r,
       { key: k, component: 'Pane', requestId: 'units', ...mods }, async () => 'passed on'),
-    // A chord bound in keybindings.json to a named action (`command:<name>`), pressed at the prompt (no pane in focus):
-    // the hook of that action, given the chord with its bound action as Claude Code raises it; `passed on` when it
-    // hands the key on.
-    chord: (k: string, action: string) => hook('ui.key', m => m?.action === action)($r,
-      { key: k, action, component: 'Prompt', requestId: 'site:prompt' }, async () => 'passed on'),
+    // A chord pressed at the prompt (no pane in focus), as Claude Code 2.1.337 raises one that nothing in
+    // keybindings.json binds: one key spelled whole (`ctrl+x n`) and no action (a bound chord raises no ui.key). The
+    // reload's hook for that key, given the chord; `no hook` when the reload has none for it, so the key goes on.
+    chord: (k: string) => {
+      const h = hooks.find(x => x.event === 'ui.key' && x.match?.key === k && !x.match?.component)?.hook
+      return h ? h($r, { key: k, component: 'Prompt', requestId: 'site:prompt' }, async () => 'passed on') : 'no hook'
+    },
     // The pane's focus ring moved to the element keyed `element`: the pane's ui.focus hook, given it.
     focus: (element: string) => hook('ui.focus', m => m?.component === 'Pane' && m?.requestId === 'units')($r,
       { component: 'Pane', requestId: 'units', element, origin: 'keyboard' }, async () => ({})),
     // An atom of the reloaded load, by its key.
     atom: (key: string) => values.get(`conveyor-belt/${key}/`)?.value,
+    // The band's render, as each redraw runs it: where a load says what its settings got wrong.
+    drawAbove: () => hook('ui.render', m => m?.component === 'AbovePrompt')($r, { component: 'AbovePrompt', surface: 'terminal', props: {} }, async () => ({})),
     drawPane: () => hook('ui.render', m => m?.component === 'Pane')($r, { component: 'Pane', surface: 'terminal', props: { title: 'Conveyor', isFocused: false, bodyColumns: 72, placement: 'dock' } }, async () => ({})),
-    units: async () => (await hook('command.run', m => m?.command === 'units')($r, { command: 'units', args: '', origin: { kind: 'composer' }, presentation: { layout: 'main', columns: 100 } }, async () => ({ text: 'engine' }))).text as string,
+    units: async (args = '') => (await hook('command.run', m => m?.command === 'units')($r, { command: 'units', args, origin: { kind: 'composer' }, presentation: { layout: 'main', columns: 100 } }, async () => ({ text: 'engine' }))).text as string,
   }
 }
 
@@ -2965,13 +2971,17 @@ const buttonsIn = (n: any): { label: string; onPress: () => void }[] => !n || ty
   : Array.isArray(n) ? n.flatMap(buttonsIn)
   : [...(n.type === 'Button' && typeof n.onPress === 'function' ? [{ label: String(n.props?.label), onPress: n.onPress }] : []), ...buttonsIn(n.children)]
 
-// The named actions (#2868, slice 3): a chord bound in ~/.claude/keybindings.json to command:conveyor-belt:units.pushNow,
-// command:conveyor-belt:units.pauseAfterCurrent or command:conveyor-belt:units.open (Claude Code 2.1.337 drops a bound
-// action that is neither its own nor `command:`), pressed at the prompt with no pane in focus. The
-// mount kit raises no ui.key, so each chord goes to the ui.key hook of the reloaded load (this file's register), as in
-// the keys 1 to 5 case. Bugs it catches: a named action that sends on its first chord (no confirm); one that arms a
-// confirm of its own, so a chord and then the pane's button do not send; one that sends another act than the pane's
-// button; a chord with no button to press that sends anything; and an open that does not open the pane.
+// The named actions' chords, as the user sets them in /config: unbound chords, which Claude Code 2.1.337 raises in
+// ui.key as one key (a chord bound in keybindings.json, `command:` too, raises none).
+const CHORDS = { unitsOpen: 'ctrl+x u', unitsPushNow: 'ctrl+x n', unitsPauseAfterCurrent: 'ctrl+x p' }
+
+// The named actions (#2868, slice 3): the chord of each, set in /config and bound to nothing, pressed at the prompt
+// with no pane in focus. The mount kit raises no ui.key, so each chord goes to the ui.key hook of the reloaded load
+// (this file's register), as in the keys 1 to 5 case. Bugs it catches: a hook that waits for a bound action, which
+// 2.1.337 never raises (review F1 of #2868: the chord did nothing); a named action that sends on its first chord (no
+// confirm); one that arms a confirm of its own, so a chord and then the pane's button do not send; one that sends
+// another act than the pane's button; a chord with no button to press that sends anything; and an open that does not
+// open the pane.
 test('named actions run the pane button\'s act with its confirm from the prompt, and open opens the pane', async ($, on) => {
   const w = await openActions($, on)
   // The pane's own buttons, n twice and p: the acts each chord must send.
@@ -2983,7 +2993,7 @@ test('named actions run the pane button\'s act with its confirm from the prompt,
   w.runs.length = 0
   w.files.set('/r/plugin/.claude/dashboard/actions.json', { text: ACTIONS, at: 0 })
   w.files.set('/r/plugin/hooks/units-fetch.sh', { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 })
-  const again = reloaded(w)
+  const again = reloaded(w, CHORDS)
   // This file's instance began in the reload test above, and an instance begins once: its board is set, as there.
   const board = (snap: string): State => {
     const f = parseFetch(answer(snap))
@@ -2991,7 +3001,7 @@ test('named actions run the pane button\'s act with its confirm from the prompt,
   }
   again.publish(board(ACTING))
   // Push now: the first chord only arms the pane's own Push now button, and says so; that button's press then sends.
-  expect(await again.chord('ctrl+k n', 'command:conveyor-belt:units.pushNow'), 'the Push now chord').toEqual({})
+  expect(await again.chord('ctrl+x n'), 'the Push now chord').toEqual({})
   await w.clock.settle()
   expect(acts(w), 'acts after one Push now chord').toEqual([])
   expect(w.toasts.at(-1)).toBe('Push now: press the same keys again within 5 s to push now, with no full suite run')
@@ -3006,27 +3016,27 @@ test('named actions run the pane button\'s act with its confirm from the prompt,
   // Two chords send it as well, and the toast is the button's done line.
   w.runs.length = 0
   for (let i = 0; i < 2; i++) {
-    await again.chord('ctrl+k n', 'command:conveyor-belt:units.pushNow')
+    await again.chord('ctrl+x n')
     await w.clock.settle()
   }
   expect(acts(w), 'acts after two Push now chords').toEqual([push])
   expect(w.toasts.at(-1)).toBe('Push now started.')
   // Pause after current takes one press, as its button does.
   w.runs.length = 0
-  expect(await again.chord('ctrl+k p', 'command:conveyor-belt:units.pauseAfterCurrent'), 'the Pause after current chord').toEqual({})
+  expect(await again.chord('ctrl+x p'), 'the Pause after current chord').toEqual({})
   await w.clock.settle()
   expect(acts(w), 'acts after one Pause after current chord').toEqual([pause])
   expect(w.toasts.at(-1)).toBe('Paused bookstore after current: the cards in progress finish.')
   // Nothing landed and not pushed: the pane has no Push now button, and two chords send nothing and say why.
   w.runs.length = 0
   again.publish(board(snapshot({ health: { state: 'running', loop: true, machine: null, unpushed: [] }, control: { mode: 'run' } })))
-  for (let i = 0; i < 2; i++) await again.chord('ctrl+k n', 'command:conveyor-belt:units.pushNow')
+  for (let i = 0; i < 2; i++) await again.chord('ctrl+x n')
   await w.clock.settle()
   expect(acts(w), 'acts after two Push now chords with nothing to push').toEqual([])
   expect(w.toasts.at(-1)).toBe('units: Push now is not on the Actions tab for bookstore now; nothing was sent')
   // Open: the pane opens, as /units pane on opens it.
   const opened = w.opened.length
-  expect(await again.chord('ctrl+k u', 'command:conveyor-belt:units.open'), 'the open chord').toEqual({})
+  expect(await again.chord('ctrl+x u'), 'the open chord').toEqual({})
   await w.clock.settle()
   expect(w.opened.slice(opened), 'panes opened by the open chord').toEqual(['units'])
 })
@@ -3039,18 +3049,138 @@ test('with the pane off and no board read, named Push now and Pause after curren
   w.runs.length = 0
   w.files.set('/r/plugin/.claude/dashboard/actions.json', { text: ACTIONS, at: 0 })
   w.files.set('/r/plugin/hooks/units-fetch.sh', { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 })
-  const again = reloaded(w, { pane: 'off' })
+  const again = reloaded(w, { pane: 'off', ...CHORDS })
   expect(again.board(), 'the board before any chord').toBeUndefined()
   for (let i = 0; i < 2; i++) {
-    await again.chord('ctrl+k n', 'command:conveyor-belt:units.pushNow')
+    await again.chord('ctrl+x n')
     await w.clock.settle()
   }
   expect(fetches(w).length, 'fetches the two Push now chords ran').toBeGreaterThan(0)
   expect(acts(w), 'acts after two Push now chords with the pane off').toEqual([['bookstore', 'push-now']])
   w.runs.length = 0
-  await again.chord('ctrl+k p', 'command:conveyor-belt:units.pauseAfterCurrent')
+  await again.chord('ctrl+x p')
   await w.clock.settle()
   expect(acts(w), 'acts after one Pause after current chord with the pane off').toEqual([['bookstore', 'pause']])
+})
+
+// Review F2 of #2868. Bug it catches: with the pane off each named press fetches the board first, and Push now's second
+// press measured its 5 s at the end of that fetch (and the first press was forgotten while it ran), so a second chord
+// 1 s after the toast whose fetch took 6 s armed Push now again and sent nothing. The second fetch is held 6 s here.
+test('with the pane off, a second Push now chord 1 s after the toast sends though its fetch takes 6 s', async ($, on) => {
+  const w = await openActions($, on)
+  w.runs.length = 0
+  w.files.set('/r/plugin/.claude/dashboard/actions.json', { text: ACTIONS, at: 0 })
+  w.files.set('/r/plugin/hooks/units-fetch.sh', { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 })
+  const again = reloaded(w, { pane: 'off', ...CHORDS })
+  // This file's instance began once, and the open chord of the case above turned the pane on for its session: off
+  // again, as with the pane off no poll keeps the board fresh and each chord fetches it.
+  await again.units('pane off')
+  await w.clock.settle()
+  await again.chord('ctrl+x n')
+  await w.clock.settle()
+  expect(w.toasts.at(-1), 'the toast of the first chord').toBe('Push now: press the same keys again within 5 s to push now, with no full suite run')
+  await w.clock.advance(1000)
+  let release = () => {}
+  w.hold = new Promise<void>(r => { release = r })
+  const fetched = fetches(w).length
+  await again.chord('ctrl+x n')
+  await w.clock.advance(6000)
+  expect(fetches(w).length, 'fetches the second chord started (its act not yet)').toBe(fetched + 1)
+  expect(acts(w), 'acts while the second chord\'s fetch is out').toEqual([])
+  w.hold = undefined
+  release()
+  await w.clock.settle()
+  expect(acts(w), 'acts after a second chord 1 s after the toast, its fetch 6 s').toEqual([['bookstore', 'push-now']])
+})
+
+// Review E1 of #2868's follow-up. Bug it catches: with the pane off, two more Push now chords 1 s and 2 s after the toast
+// both read the same arm before their fetches; the second chord's fetch ends first and sends, and the third chord's
+// queued fetch ends after that send is done, while the board still offers Push now. The third chord sent a second
+// request on the arm the second one used. Each fetch is held on its own gate; the act is not held.
+test('with the pane off, a third Push now chord whose fetch ends after the second chord sent sends nothing more', async ($, on) => {
+  const w = await openActions($, on)
+  w.runs.length = 0
+  w.files.set('/r/plugin/.claude/dashboard/actions.json', { text: ACTIONS, at: 0 })
+  w.files.set('/r/plugin/hooks/units-fetch.sh', { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 })
+  const again = reloaded(w, { pane: 'off', ...CHORDS })
+  await again.units('pane off')
+  await w.clock.settle()
+  await again.chord('ctrl+x n')
+  await w.clock.settle()
+  expect(acts(w), 'acts after the first chord').toEqual([])
+  const base = w.run
+  let gate: Promise<void> | undefined
+  w.run = (argv, cwd) => (argv[0] === 'bash' && argv[2] !== 'act' && gate ? gate.then(() => base(argv, cwd)) : base(argv, cwd))
+  let openA = () => {}, openB = () => {}
+  gate = new Promise<void>(r => { openA = r })
+  await w.clock.advance(1000)
+  await again.chord('ctrl+x n')
+  await w.clock.advance(1000)
+  await again.chord('ctrl+x n')
+  // The third chord's fetch is queued behind the second's: it starts once that ends, and waits on gate B.
+  gate = new Promise<void>(r => { openB = r })
+  openA()
+  await w.clock.settle()
+  expect(acts(w), 'acts once the second chord\'s fetch ended').toEqual([['bookstore', 'push-now']])
+  openB()
+  await w.clock.settle()
+  w.run = base
+  expect(acts(w), 'acts once the third chord\'s fetch ended too').toEqual([['bookstore', 'push-now']])
+  expect(w.toasts.at(-1), 'the third chord\'s toast').toBe('Push now: press the same keys again within 5 s to push now, with no full suite run')
+})
+
+// Review F1 of #2868. Bugs it catches: a named action with a chord the user did not set (it has none by default); a
+// setting Claude Code never raises as one key (no modifier, a last key that is no letter, three keys) taken as a
+// chord, so its key did nothing and nothing said why; two settings with one chord; and a bad setting told at each redraw.
+test('a named action has a chord only when its setting is two keys ending in a letter, and a bad setting is told once', async ($, on) => {
+  expect(chordsOf({}), 'no setting').toEqual({ chords: [], errors: [] })
+  expect(chordsOf({ unitsOpen: '', unitsPushNow: '  ' }), 'empty settings').toEqual({ chords: [], errors: [] })
+  const got = chordsOf({ unitsOpen: ' Ctrl+X  U ', unitsPushNow: 'x n', unitsPauseAfterCurrent: 'ctrl+x 1' })
+  expect(got.chords.map(([c, n]) => [c, n.name]), 'chords of one good and two bad settings').toEqual([['ctrl+x u', 'conveyor-belt:units.open']])
+  expect(got.errors, 'errors of the two bad settings').toEqual([
+    'units: the setting unitsPushNow is "x n", not two keys that end in a letter, such as ctrl+x n: conveyor-belt:units.pushNow has no key',
+    'units: the setting unitsPauseAfterCurrent is "ctrl+x 1", not two keys that end in a letter, such as ctrl+x n: conveyor-belt:units.pauseAfterCurrent has no key',
+  ])
+  const same = chordsOf({ unitsOpen: 'ctrl+x n m', unitsPushNow: 'ctrl+x n', unitsPauseAfterCurrent: 'CTRL+X N' })
+  expect(same.chords.map(([c, n]) => [c, n.name]), 'chords of three keys and of one chord twice').toEqual([['ctrl+x n', 'conveyor-belt:units.pushNow']])
+  expect(same.errors.slice(1), 'the error of a chord set twice').toEqual([
+    'units: the setting unitsPauseAfterCurrent is "CTRL+X N", the chord of unitsPushNow already: conveyor-belt:units.pauseAfterCurrent has no key',
+  ])
+  // The load: no hook for a bad setting's key, and its error a toast at the first redraw only.
+  const w = world(on, 'main', answer(snapshot()))
+  const again = reloaded(w, { unitsPushNow: 'n' })
+  expect(await again.chord('n'), 'the key of a bad setting').toBe('no hook')
+  await again.drawAbove()
+  await again.drawAbove()
+  await w.clock.settle()
+  expect(w.toasts.filter(t => t.includes('unitsPushNow')), 'toasts of the bad setting after two redraws').toEqual([
+    'units: the setting unitsPushNow is "n", not two keys that end in a letter, such as ctrl+x n: conveyor-belt:units.pushNow has no key',
+  ])
+})
+
+// Reviews E2 and E3 of #2868's follow-up. Bugs it catches: a chord whose first key starts no bound chord (ctrl+e with
+// Claude Code's defaults), or a chord that keybindings.json names (command:, or null, which 2.1.337 resolves as unbound
+// and keeps: E3), taken with no toast, though Claude Code raises no ui.key for any of them; and a chord a user binding
+// makes good (its first key starts the user's chord) told as bad.
+test('a chord setting that Claude Code never passes on, by its defaults or keybindings.json, is told at the first redraw', async ($, on) => {
+  const user = { bindings: [
+    { context: 'Chat', bindings: { 'ctrl+k ctrl+t': 'app:toggleTodos', 'ctrl+x p': 'command:conveyor-belt:units.pauseAfterCurrent', 'ctrl+x n': null } },
+    { context: 'Global', bindings: { 'ctrl+x b': null } },
+  ] }
+  expect(chordBlocked('ctrl+x n', null), 'a free ctrl+x chord, no keybindings.json').toBe('')
+  expect(chordBlocked('ctrl+x b', null), 'a default chord').toContain('a chord Claude Code binds')
+  expect(chordBlocked('ctrl+x b', user), 'a default chord the user file sets to null').toContain('a chord Claude Code binds')
+  expect(chordBlocked('ctrl+x p', user), 'a chord bound with command:').toContain('a chord Claude Code binds')
+  expect(chordBlocked('ctrl+x b', { bindings: 'x' }), 'a default chord, a user file of another shape').toContain('a chord Claude Code binds')
+  const w = world(on, 'main', answer(snapshot()), { [`${HOME}/.claude/keybindings.json`]: JSON.stringify(user) }, true, { HOME })
+  const again = reloaded(w, { unitsOpen: 'ctrl+k u', unitsPushNow: 'ctrl+x n', unitsPauseAfterCurrent: 'ctrl+e p' })
+  await again.drawAbove()
+  await again.drawAbove()
+  await w.clock.settle()
+  expect(w.toasts.filter(t => t.startsWith('units: the setting')), 'toasts of the chord settings after two redraws').toEqual([
+    'units: the setting unitsPushNow is "ctrl+x n", a chord Claude Code binds (by default or in keybindings.json), so Claude Code keeps it: conveyor-belt:units.pushNow has no key',
+    'units: the setting unitsPauseAfterCurrent is "ctrl+e p", and no bound chord starts with ctrl+e, so Claude Code does not pass the chord on: conveyor-belt:units.pauseAfterCurrent has no key',
+  ])
 })
 
 // Bug it catches: a narrow pane that ran the tabs and a line's buttons off its right edge, or buttons that fit

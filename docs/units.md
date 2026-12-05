@@ -574,33 +574,31 @@ a line that names the line, and no `[ Fix ]`.
 
 ### Your own keys
 
-In the terminal you can bind your own keys to three actions. They have no key until you bind one:
+In the terminal you can give three actions your own keys. Each action has no key until you set one in `/config`,
+under the plugin:
 
-- `conveyor-belt:units.open` opens the pane, the same as `/units pane on`.
-- `conveyor-belt:units.pushNow` presses `[ Push now ]` of the session's own project.
-- `conveyor-belt:units.pauseAfterCurrent` presses `[ Pause after current ]` of the session's own project.
+- `unitsOpen`: `conveyor-belt:units.open` opens the pane, the same as `/units pane on`.
+- `unitsPushNow`: `conveyor-belt:units.pushNow` presses `[ Push now ]` of the session's own project.
+- `unitsPauseAfterCurrent`: `conveyor-belt:units.pauseAfterCurrent` presses `[ Pause after current ]` of the
+  session's own project.
 
-Bind them in `~/.claude/keybindings.json`, in the `Chat` context, with `command:` before the name. Claude Code
-ignores a binding to a name with no `command:`. For example:
-
-```json
-{ "bindings": [
-  { "context": "Chat", "bindings": {
-    "ctrl+k u": "command:conveyor-belt:units.open",
-    "ctrl+k p": "command:conveyor-belt:units.pauseAfterCurrent",
-    "ctrl+k n": "command:conveyor-belt:units.pushNow"
-  } }
-] }
-```
+Each setting is a chord of two keys that ends in a letter, for example `ctrl+x u`, `ctrl+x p` and `ctrl+x n`. Claude
+Code gives the plugin only a chord that nothing binds, so do not put the chord in `~/.claude/keybindings.json`. A
+line for it there, `command:` or `null` too, keeps the key from the plugin. The first key of the chord must start a chord that
+Claude Code binds. `ctrl+x` does. When a setting is not such a chord, two settings have the same chord, Claude Code
+binds the chord, or no bound chord starts with its first key, that action has no key, and a toast says why. The
+plugin reads `keybindings.json` when it loads, so a later change there gets no toast.
 
 The keys work at the prompt. The pane does not have to be open or have the focus, and a session that starts with the
 pane off reads the board when you press a key. Each key does the same as a press of its button:
 
 - `conveyor-belt:units.open` opens the pane at the first press.
 - `conveyor-belt:units.pauseAfterCurrent` pauses at the first press, as its button does.
-- `conveyor-belt:units.pushNow` takes two presses, as its button does. After the first `ctrl+k n`, a toast says
+- `conveyor-belt:units.pushNow` takes two presses, as its button does. After the first press, a toast says
   `Push now: press the same keys again within 5 s to push now, with no full suite run`. A press of the key or of the
-  pane's button in those 5 seconds sends it.
+  pane's button in those 5 seconds sends it. The 5 seconds count to the time you press the key, also when the board
+  read after it takes longer. One first press sends Push now one time only: another press after it was sent is a
+  new first press.
 
 A toast then shows what was done or `Not done:` and the answer, and the line on the actions tab shows it too. When the
 actions tab has no such button for the session's own project now (for example nothing landed and not pushed, or the
@@ -667,6 +665,9 @@ no **Time** from a browser yet.
 The pane has its option in `/config`, under the plugin: `pane`, `auto`, `on` or `off`. `auto` is on in main, where the
 Foreman runs, off in every other worktree (a card's, a lane's). `/units pane on|off` sets it for the current session.
 `/units` has no other view: any other word after `/units` shows that only the pane exists.
+
+`unitsOpen`, `unitsPushNow` and `unitsPauseAfterCurrent`, in `/config` under the plugin, are the keys of three actions,
+empty by default ([Your own keys](#your-own-keys)).
 
 The toasts go with the pane: with the pane on, a toast shows when a card newly needs you (`#3861 needs your yes`,
 `#3850 is blocked`) or lands (`#3860 landed`, `#3858 closed as already fixed`, `#3880 was split`). With the pane off, no toast shows.
