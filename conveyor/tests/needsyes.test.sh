@@ -107,8 +107,10 @@ t_needsyesshutedit() {
   printf '%s\n' "CONVEYOR_MAIN='$R' CONVEYOR_CARDS='$d/cards' bash '$SRC/conveyor.sh' shut '$CYCARD' > '$d/shut.out' 2>&1" \
     "echo \$? > '$d/shut.rc'; timeout $n sh -c 'echo done > \"\$1\"' _ '$d/shut.fifo'" > "$d/shut.sh"
   # The approval's retry waits for the shut's end before it does anything (BASH_ENV runs before conveyor.sh's code).
-  # The runner's own BASH_ENV (the shell builtins, lib.sh) runs first, and stays for the retry's children.
-  printf '%s\n' "${BASH_ENV:+. '$BASH_ENV'}" "[ \"\${0##*/}\" != conveyor.sh ] || [ \"\${1:-}\" != retry ] \\" \
+  # The runner's own BASH_ENV (the shell builtins, lib.sh) runs first, and stays for the retry's children. That loader
+  # sources the BASH_ENV it took the place of (this file) after its load (tools/sh-accel/load.sh): the guard, a variable
+  # of this shell alone, ends that second run at once, so the two do not source each other until bash runs out of stack.
+  printf '%s\n' '[ -z "${retrywaitin:-}" ] || return 0; retrywaitin=1' "${BASH_ENV:+. '$BASH_ENV'}" "[ \"\${0##*/}\" != conveyor.sh ] || [ \"\${1:-}\" != retry ] \\" \
     "  || { export BASH_ENV='${BASH_ENV:-}'; read -r -t $n _ <> '$d/shut.fifo' && : > '$d/retry.waited'; }" > "$d/retrywait.sh"
   # stub: #7's body edit kept, as nyissue's, and on the first one the owner's shut of its card started while gh runs
   printf '%s\n' '[ "$4" != --body-file ] || { cat -- "$5" > "$STUB/edited.$n"' \

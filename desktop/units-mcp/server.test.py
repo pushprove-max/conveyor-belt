@@ -4,6 +4,7 @@ resources/read, with the project's installed fetch (hooks/units-fetch.sh) giving
 fixtures/units-answer.txt and the Board's folder a weekly limit. The text must be the head /units prints for the same
 answer and limit (hooks/sources.ts, run here by node), the tool must name the view,
 and the structured content must carry each record's snapshot with its own fields."""
+import base64
 import datetime
 import importlib.util
 import json
@@ -248,6 +249,105 @@ class NeedPaths(unittest.TestCase):
         self.assertIsNotNone(server.read_snapshot(snap({'asks': [{'card': 'a0'}, {'card': 'a1'}]})), 'a snapshot with two asks')
         self.assertIsNone(server.read_snapshot(snap({'asks': 'x'})), 'a snapshot whose asks is a string')
         self.assertIsNone(server.read_snapshot(snap({'asks': ['a0']})), 'a snapshot whose asks is a list of strings')
+
+
+def png(size, side=8):
+    """A PNG's head (signature, IHDR of side px a side) padded to size bytes: what png_b64 checks."""
+    head = server.PNG_HEAD + side.to_bytes(4, 'big') * 2
+    return head + b'\0' * (size - len(head))
+
+
+BEFORE, AFTER, OLD = ('a' * 40 + '.png'), ('b' * 40 + '.png'), ('c' * 40 + '.png')
+BASE = '4958fb6' + '0' * 33
+
+
+def waiting(card, patch='p1', kept='p1', shots=None, base=BASE):
+    """A card waiting for a yes, with the shots kept for patch kept (snapshot yesshots)."""
+    s = {'patch': kept, 'shots': [{'file': AFTER, 'beforeFile': BEFORE}] if shots is None else shots}
+    return {'card': card, 'patch': patch, 'shots': {**s, **({'baseCommit': base} if base else {})}}
+
+
+class Pictures(unittest.TestCase):
+    """Each visible-change card's Before and After pictures in the structured content (pictures)."""
+
+    def test_a_card_has_its_two_pictures_and_the_alt_of_one_over_400_kb(self):
+        # Bug it catches (#2868 D5): the Chat view shows no picture of a visible change, so the owner approves it
+        # unseen; or a picture over 400 KB goes in the structured content and its alt does not show.
+        # The sizes are the issue's 400 KB, not server.PIC_BYTES: a wrong limit grows its own inputs with it.
+        files = {BEFORE: png(1000), AFTER: png(400 * 1024 + 1)}
+        j = {'needsYou': {'waiting': [waiting('a1')], 'blocked': []}}
+        got = server.pictures([('a', j)], lambda repo, card, f: files[f] if (repo, card) == ('a', 'a1') else None)
+        self.assertEqual(got, [{'repo': 'a', 'card': 'a1',
+                                'before': {'alt': 'Before: 4958fb6', 'png': base64.b64encode(files[BEFORE]).decode()},
+                                'after': {'alt': "After: the card's change", 'png': None}}], 'pictures of a1')
+        # The size limit is the raw file's: 400 KB is in, one byte more is out.
+        self.assertIsNotNone(server.png_b64(png(400 * 1024)), 'a PNG of 400 KB')
+
+    def test_a_picture_that_cannot_show_gives_its_alt(self):
+        # Bug it catches: a file that is not a PNG, a picture not found, shots of an older patch, a Before with no
+        # base commit (it could show any earlier main), or a card with no shots draws a picture or no alt.
+        files = {BEFORE: b'GIF89a' + b'\0' * 100, AFTER: png(100)}
+        read = lambda repo, card, f: files.get(f)
+        j = {'needsYou': {'waiting': [waiting('t1'), waiting('t2', patch='p2'), waiting('t3', base=None), {'card': 't4'},
+                                      waiting('t5', shots=[{'file': 'x.png'}, {'file': OLD}, {'file': AFTER, 'beforeFile': BEFORE}])],
+                          'blocked': [waiting('t6')]}}
+        got = [(x['card'], x['before'], x['after']['png'] is not None) for x in server.pictures([('a', j)], read)]
+        none = {'alt': 'Before: none taken', 'png': None}
+        self.assertEqual(got, [
+            ('t1', {'alt': 'Before: 4958fb6', 'png': None}, True),  # its Before is a GIF
+            ('t2', none, False),  # shots kept for patch p1, the patch is p2 now
+            ('t3', none, True),  # no base commit: no Before
+            ('t4', none, False),  # no shots kept
+            ('t5', {'alt': 'Before: 4958fb6', 'png': None}, True),  # the pair with a Before, not the first file (OLD)
+        ], 'pictures of t1 to t5; t6 is blocked, not waiting for a yes')
+
+    def test_two_projects_keep_their_own_cards_pictures(self):
+        # Bug it catches: a second project's card takes the first one's picture, or is read under the wrong repo.
+        asked = []
+        read = lambda repo, card, f: asked.append((repo, card, f)) or (png(50) if repo == 'b' else None)
+        recs = [('a', {'needsYou': {'waiting': [waiting('a1')], 'blocked': []}}), ('b', {'needsYou': {'waiting': [waiting('b1')], 'blocked': []}})]
+        got = [(x['repo'], x['card'], x['after']['png'] is not None) for x in server.pictures(recs, read)]
+        self.assertEqual(got, [('a', 'a1', False), ('b', 'b1', True)])
+        self.assertEqual(asked, [('a', 'a1', BEFORE), ('a', 'a1', AFTER), ('b', 'b1', BEFORE), ('b', 'b1', AFTER)])
+
+    def test_kept_pictures_are_read_once_and_a_missing_one_a_minute_later(self):
+        # Bug it catches: each 30 s read of the view runs the fetch again for every picture (over ssh for a build
+        # machine); a picture that did not come is never asked for again; a card that needs you no more keeps its
+        # pictures in the server for its life.
+        asked, have = [], {AFTER: png(50)}
+        pics = server.Pics(lambda repo, card, f: asked.append(f) or have.get(f))
+        for now in (0, 30, 59):
+            get = pics.reader(now)
+            self.assertEqual((get('a', 'a1', AFTER), get('a', 'a1', BEFORE)), (png(50), None), f'the read at {now} s')
+            pics.done()
+        self.assertEqual(asked, [AFTER, BEFORE], 'the reads up to 59 s: each file once')
+        have[BEFORE] = png(60)
+        get = pics.reader(60)
+        self.assertEqual(get('a', 'a1', BEFORE), png(60), 'the Before at 60 s, asked for again')
+        pics.done()
+        self.assertEqual(asked, [AFTER, BEFORE, BEFORE])
+        pics.reader(61)
+        pics.done()
+        self.assertEqual(pics.kept, {}, 'a call that asks for no picture keeps none')
+
+    def test_read_shot_asks_the_fetchs_file_mode_and_only_a_fetch_that_has_one(self):
+        # Bug it catches: the picture is not found where /units finds it (the fetch's file mode, which copies it from
+        # a build machine), or an older fetch with no file mode runs a whole fetch for each picture.
+        with tempfile.TemporaryDirectory() as tmp:
+            fetch, shot, args = (os.path.join(tmp, f) for f in ('units-fetch.sh', 'shot.png', 'args'))
+            with open(shot, 'wb') as f:
+                f.write(png(server.PIC_BYTES + 10))
+            with open(fetch, 'w') as f:
+                f.write(f'mode=$1; shift\nif [ "$mode" = file ]; then printf "%s|" "$PWD" "$@" > {args}; echo {shot}; fi\n')
+            got = server.read_shot(fetch, tmp, 'bakery', 'c1-412', BEFORE)
+            self.assertEqual(len(got), server.PIC_BYTES + 1, 'the bytes read: one more than a picture may have, no more')
+            with open(args) as f:
+                self.assertEqual(f.read(), f'{tmp}|bakery|c1-412|shot|{BEFORE}|', 'the fetch run, in the checkout')
+            os.remove(args)
+            with open(fetch, 'w') as f:
+                f.write(f'touch {args}; echo {shot}\n')
+            self.assertIsNone(server.read_shot(fetch, tmp, 'bakery', 'c1-412', BEFORE), 'a fetch with no file mode')
+            self.assertFalse(os.path.exists(args), 'a fetch with no file mode is not run')
 
 
 class FetchPath(unittest.TestCase):

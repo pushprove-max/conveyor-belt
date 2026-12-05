@@ -100,7 +100,7 @@ t_pyviewsrows() {
   rm -f "$T/$CASE/hk"
   fx_in 'rows > /dev/null; echo "rows $?"; linesum "$READ" "$T/$CASE/hk" "$T/$CASE/h" "$HEALTHLINE"; echo "health $?"'
   grep -qx 'rows 1' "$T/$CASE/run.out" && grep -qx 'health 1' "$T/$CASE/run.out" && grep -q '^views.py: rows: line 10 of the card lines: field visible: 5 is not of its type' "$T/$CASE/run.out" \
-    && grep -q '^views.py: health: line 10 of the card lines: field visible: 5' "$T/$CASE/run.out" \
+    && grep -qF "conveyor: linesum $ST/cards.jsonl: line 10 of the card lines: field visible: 5" "$T/$CASE/run.out" \
     || fail "a fix line whose visible is a number did not stop the rows and health's lines, naming the line and the field: $(cat "$T/$CASE/run.out")"
 }
 

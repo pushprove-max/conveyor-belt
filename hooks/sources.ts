@@ -70,9 +70,10 @@ export type ForemanNote = { note: string; ask: boolean; since: number | null }
 // pushed again until a fix lands on main (checkheld(), conveyor/lib/push.sh). fixLanded: on such a card, set once its fix
 // card has landed (needsYou.blocked fix.state landed), to that card ('' when the snapshot names none): the fix is on main.
 // paths: the files the card names as its evidence (EvPath), drawn as links under its reason line. from: on a live
-// feed's card with paths, where its snapshot was read (boardOfFeed): the ssh target (empty for this machine, null when
-// the feed does not name it) and the record's main; absent on the host's own board, which the host file names. shots: a
-// card waiting for a yes to a visible change, its Before and After pictures (shotsPart); from is set for it too.
+// feed's card, where its snapshot was read (boardOfFeed): the ssh target (empty for this machine, null when the feed
+// does not name it) and the record's main; absent on the host's own board, which the host file names. Its files are
+// read, and its actions sent, only there. shots: a card waiting for a yes to a visible change, its Before and After
+// pictures (shotsPart).
 export type Need = Card & Times & { yes: boolean; text: string; since: number | null; parent: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; foreman?: ForemanNote | null; waitsOn?: string | null; push?: boolean; check?: string; fixLanded?: string; paths?: EvPath[]; shots?: Shots; from?: { ssh: string | null; main: string } }
 // One file a card that needs you names (the snapshot's needsYou paths, at most 8): a failed test file with its first
 // failing line, the log of the step it stopped at, a file its change touches, or an open review finding's file and
@@ -220,8 +221,8 @@ export type Push = {
 // cards the Foreman works on (a note that is not a question to the owner), apart from needs. projects: every record of
 // the host file in its order, its snapshot read or not (the METRICS lines' by project; absent: those of loops).
 export type Snap = { projects?: string[]; own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; cardsReady?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number }[]; rates?: Rates[]; pipeline?: Pipeline[] }
-// A follow-up held for a finding on a pipeline file, in Needs you (the snapshot's needsYou.pipeline).
-export type Pipeline = { repo: string; issue: number; title: string }
+// A follow-up held for a finding on a pipeline file, in Needs you (the snapshot's needsYou.pipeline). from: as a Need's.
+export type Pipeline = { repo: string; issue: number; title: string; from?: Need['from'] }
 export type Fast = { state: 'none' | 'unread' | 'norecord' } | { state: 'ok'; branch: string; ahead: number; dirty: number; subject: string }
 export type Research = { state: 'none' } | { state: 'ok'; lastAt: number | null }
 // projectedPct: the limit file's projection.projectedPct, the used percent the limit reaches at the reset at the rates of
@@ -687,10 +688,12 @@ export const OLD_OWN_FETCH = "units: no project gets the keys on the live feed's
 export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: string | null, ownAt: OwnAt | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> & Partial<Pick<State, 'testMap'>> => {
   const mine = ownAt && sameMachine(f, ownAt.ssh) && f.records.some(r => r.repo === own && r.main === ownAt.main) ? own : ''
   const b = boardFrom(f.host, f.records, mine, f.live)
-  // A card's paths and pictures are found on the machine and main its snapshot was read at, not where the session's
-  // host file points.
+  // A card's paths and pictures are found, and its actions (a held pipeline change's too) sent, on the machine and main
+  // its snapshot was read at, not where the session's host file points.
   const ssh = f.local ? '' : f.ssh || null
-  if (b.snap) b.snap.needs = b.snap.needs.map(n => (n.paths || n.shots ? { ...n, from: { ssh, main: f.records.find(r => r.repo === (n.repo || mine))?.main ?? '' } } : n))
+  const from = (repo: string) => ({ ssh, main: f.records.find(r => r.repo === (repo || mine))?.main ?? '' })
+  if (b.snap) b.snap.needs = b.snap.needs.map(n => ({ ...n, from: from(n.repo) }))
+  if (b.snap?.pipeline) b.snap.pipeline = b.snap.pipeline.map(p => ({ ...p, from: from(p.repo) }))
   if (own && !ownAt) b.notes.push(OLD_OWN_FETCH)
   // stream.rebuilding holds only records whose own stream is up: another record's feed that is down does not hide one.
   b.notes.unshift(...(f.rebuilding ?? []).filter(x => x.lag > 60).map(x => rebuildingNote(x.repo, x.lag)))

@@ -40,7 +40,8 @@ jq -cn '{time: (now | todate), pct: 42.5}' >> "$ST/limit.jsonl"
 EOF
   # loop: the records only a card writes are checked here (its worktree, brief, landed and pushed lines, the review's and the test run's measurements on them, the loop's samples)
   loop run >/dev/null || fail "run exited non-zero"
-  [ "$(st 'select(.step == "build") | [.stats, (.sec | type)] | tojson')" = '[{"turns":3,"apiSec":3,"tools":{"Bash":2,"Read":1},"refused":1,"cacheHit":0.97,"models":["claude-opus-5-5"],"byModel":{"claude-opus-5-5":{"input":0,"write":0,"read":0,"output":0}}},"number"]' ] \
+  # requests 2 and two lt50k reads: the two answers a1 and a2 of the stream above (sessionread.jq), kept on the build's line.
+  [ "$(st 'select(.step == "build") | [.stats, (.sec | type)] | tojson')" = '[{"turns":3,"apiSec":3,"tools":{"Bash":2,"Read":1},"refused":1,"cacheHit":0.97,"models":["claude-opus-5-5"],"byModel":{"claude-opus-5-5":{"input":0,"write":0,"read":0,"output":0}},"requests":2,"readBands":{"lt50k":{"n":2,"read":0},"k50to150k":{"n":0,"read":0},"gt150k":{"n":0,"read":0}}},"number"]' ] \
     || fail "the build's session stats: $(st 'select(.step == "build")')"
   # cacheHit 0.6: the codex events above read 60 of their 100 input tokens from the cache (REVIEWREAD, lib/session.sh).
   [ "$(st 'select(.step == "review") | [.result, .counts, .model, (.sec | type), .stats] | tojson')" = '["GO",{"P0":0,"P1":0,"P2":0,"P3":0},"x","number",{"cacheHit":0.6,"turns":1,"tools":{"command_execution":2}}]' ] \

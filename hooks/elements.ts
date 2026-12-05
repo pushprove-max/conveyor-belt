@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // What every /units view is drawn with: styled text runs, theme colours, widths in terminal cells and the few formats
 // (dollars, ages, clock times, model names) the sections share. Nothing here knows the snapshot.
+// The width rule in terminal cells (cols(), below): it sets CONVEYOR_CELLS.
+import './cells.js'
 // i: drawn inverse (a filled label). k: the run is a Button with that address (the pane's Machine details toggle).
 // p: the pane draws the run as a Progress with these props and the colour c (with no value, a spinner; with a value
 // and max, a bar); t is its text where no Progress is drawn (the /units text and a surface with no Progress).
@@ -27,17 +29,11 @@ export const usd = (n: number) => `$${n.toFixed(2)}`
 // A count of tokens: 950, 412k, 1.3M.
 export const tokens = (n: number) => (n < 1000 ? `${n}` : n < 999_500 ? `${Math.round(n / 1000)}k` : `${(n / 1e6).toFixed(1)}M`)
 
-// Width in terminal cells, as wcwidth counts them: per whole character (grapheme), 0 when every code point is
-// zero-width or combining, 2 for emoji presentation or East Asian Wide/Fullwidth, else 1. `.length` is wrong for all three.
-const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-const ZERO = /^[\p{Mn}\p{Me}\p{Cf}]+$/u
-const WIDE = /[\p{Emoji_Presentation}\u{FE0F}\u{1100}-\u{115F}\u{2E80}-\u{A4CF}\u{AC00}-\u{D7A3}\u{F900}-\u{FAFF}\u{FE30}-\u{FE4F}\u{FF00}-\u{FF60}\u{FFE0}-\u{FFE6}\u{20000}-\u{3FFFD}]/u
-const cell = (g: string) => (ZERO.test(g) ? 0 : WIDE.test(g) ? 2 : 1)
-export const cols = (t: string) => {
-  let n = 0
-  for (const { segment } of GRAPHEMES.segment(t)) n += cell(segment)
-  return n
-}
+// Width in terminal cells (cols) and of one whole character (cell): the one rule, shared with the mockup frames of
+// .claude/scripts/mockup-diff.mjs, is in ./cells.js, which sets CONVEYOR_CELLS.
+const CELLS = (globalThis as unknown as { CONVEYOR_CELLS: { GRAPHEMES: Intl.Segmenter; cell: (g: string) => number; cols: (t: string) => number } }).CONVEYOR_CELLS
+const { GRAPHEMES, cell } = CELLS
+export const cols = CELLS.cols
 
 // A line cut to `w` columns between whole characters, ending in `…`; a line that fits is returned as it is.
 // Named fitWidth, not fit: a test-skip check reads any call of `fit(` as a focused test.

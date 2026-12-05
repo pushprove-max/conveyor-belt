@@ -8,6 +8,13 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/review.sh" # afterrun(): cardfix() on the after_nogo checkpoint
+
+# The brief line that asks a build or fix for pictures of its mockup and page (issue 2918), in the owner's words, so a
+# change to its text fails the cases. Its command word is joined here: .conveyor/no-browser-tests.sh refuses a test
+# file that names the command and its subcommand together, as a test that runs it would.
+SHOTSW=shots
+SHOTSL="If your change touches an HTML page, run conveyor.sh $SHOTSW <mockup> <page> once it is done, read the pictures, and name each difference in spacing, colour and wrapping in your reply under \"Look:\". Fix each one that the issue does not explain. For a change with no page (a terminal view, an engine change), skip it."
 
 # mkhtml <file> <bytes> [<first line>]: an HTML file of that many bytes, its first line given or `<!doctype html>`.
 mkhtml() {
@@ -65,13 +72,15 @@ t_mockupforeman() {
     && fail "foreman.sh ask alpha mockup 9 of a missing file did not fail: $out"
   [ ! -e "$T/$CASE/cmd" ] && [ ! -e "$ST/mockups/9.html" ] || fail "foreman.sh ask alpha mockup 9 of a missing file asked the engine: $out"
 }
-# mockuprun <issue> [<issue with a stored mockup>]: a card of <issue> run to its end, a 1 KB mockup stored for the
-# second issue first. Its build keeps its worktree path ($STUB/wt), the copy beside it ($STUB/mockup-at-build) and its
-# brief ($STUB/build-brief); the reviewer's prompt is kept in $STUB/asked.
+# mockuprun <issue> [<issue with a stored mockup>] [<body>] [<mockup html>]: a card of <issue> (its body given, else
+# issue()'s) run to its end, a mockup (the html given, else 1 KB) stored for the second issue first. Its build keeps its
+# worktree path ($STUB/wt), the copy beside it ($STUB/mockup-at-build), the frames file beside it
+# ($STUB/frames-at-build) and its brief ($STUB/build-brief); the reviewer's prompt is kept in $STUB/asked.
 mockuprun() {
-  setup "[$(issue "$1" 2026-01-01)]"
-  [ -z "${2:-}" ] || { mkdir -p "$ST/mockups" && mkhtml "$ST/mockups/$2.html" 1024; } || fail "the mockup of issue $2 could not be stored"
-  printf '%s\n' 'printf "%s" "$PWD" > "$STUB/wt"; cp "$PWD.mockup.html" "$STUB/mockup-at-build" 2>/dev/null; cp "$STUB/brief" "$STUB/build-brief"; echo two >> a.txt' > "$STUB/build"
+  setup "[$(issue "$1" 2026-01-01 | jq -c --arg b "${3:-}" 'if $b == "" then . else .body = $b end')]"
+  [ -z "${2:-}" ] || { mkdir -p "$ST/mockups" && if [ -n "${4:-}" ]; then printf '%s\n' "$4" > "$ST/mockups/$2.html"; else mkhtml "$ST/mockups/$2.html" 1024; fi; } \
+    || fail "the mockup of issue $2 could not be stored"
+  printf '%s\n' 'printf "%s" "$PWD" > "$STUB/wt"; cp "$PWD.mockup.html" "$STUB/mockup-at-build" 2>/dev/null; cp "$PWD.mockup.frames.txt" "$STUB/frames-at-build" 2>/dev/null; cp "$STUB/brief" "$STUB/build-brief"; echo two >> a.txt' > "$STUB/build"
   # stub: the codex stub's review keeps the prompt it is given, so the case reads the review brief.
   sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
   echo "$GO" > "$STUB/review.1"
@@ -81,23 +90,156 @@ mockuprun() {
 }
 # Bug caught: a card could not open its issue's mockup (the brief named no file it could read), so it reported the
 # mockup's Done-when item not met; and the copy beside the worktree outlived the card.
+# Bug caught (issue 2918): the build of a card with an HTML mockup was not told to take pictures with the shots
+# command after the mockup line, so it never saw spacing, colour or wrapping; or the review, which reads no picture,
+# was told so too.
 t_mockupcard() {
-  local wt l
+  local wt l mb sb
   mockuprun 7 7
   wt=$(<"$STUB/wt")
   cmp -s "$ST/mockups/7.html" "$STUB/mockup-at-build" || fail "the build of issue 7 had no $wt.mockup.html with the stored mockup's bytes"
   l="Mockup (the approved spec): $wt.mockup.html. Compare the page you change with it."
   grep -qxF -- "$l" "$STUB/build-brief" || fail "the build brief of issue 7 lacks the line: $l"
   grep -qxF -- "$l" "$STUB/asked" || fail "the review brief of issue 7 lacks the line: $l"
+  mb=$(grep -nxF -- "$l" "$STUB/build-brief" | head -n 1 | cut -d: -f1) sb=$(grep -nxF -- "$SHOTSL" "$STUB/build-brief" | head -n 1 | cut -d: -f1)
+  [ -n "$sb" ] && [ "$sb" -gt "${mb:-0}" ] || fail "the build brief of issue 7 (an HTML mockup) lacks the shots line after the mockup line (mockup line $mb, shots line ${sb:-none}): $SHOTSL"
+  ! grep -qF -- "$SHOTSL" "$STUB/asked" || fail "the review brief of issue 7 has the shots line: $SHOTSL"
   [ ! -d "$wt" ] || fail "the card of issue 7 did not end: its worktree $wt is still there"
   [ ! -e "$wt.mockup.html" ] || fail "$wt.mockup.html is still there after the card of issue 7 ended"
+  # Issue 2916: a mockup with no <pre> has no terminal frames, so no frames file and no frames line.
+  [ ! -e "$STUB/frames-at-build" ] || fail "the build of issue 7, whose mockup has no <pre>, had a .mockup.frames.txt: $(head -c 200 "$STUB/frames-at-build")"
+  ! grep -qF 'Its terminal frames as text' "$STUB/build-brief" "$STUB/asked" || fail "a brief of issue 7, whose mockup has no <pre>, has a frames line"
 }
-# Bug caught: a card of an issue with no stored mockup got another issue's mockup, or a brief line naming a file that is not there.
+# Bug caught (issue 2916): a card whose mockup draws a terminal view in <pre> frames got only the HTML, so a view built
+# unlike its frame passed its build and review; and the frames file outlived the card. The frames are given as text
+# (tags gone, entities decoded, an upper-case PRE too), each under its nearest heading and its width, and the build
+# and review briefs name the file right after the mockup line.
+# Bug caught (issue 2917): the frames text dropped the classes of a frame's runs and read no <style> rule, so a view
+# with the right words and the wrong look (a head not bold, a cost not coloured) passed its build and review. Each
+# classed run is a mark (nested ones nest, a `{` of the text doubled), the file opens with `## Styles` (a class's two
+# rules joined, a var() value with its :root value, `no rule` for a class with none), and both briefs say how to read
+# the marks and that a run with another emphasis is a P2 finding.
+t_mockupframes() {
+  local wt l exp m b
+  m=$'<!doctype html><html><head><style>:root { --term-dim: #8a93a6; }\n.t .dim { color: var(--term-dim); padding: 0; }\n'
+  m+=$'pre .dim { font-weight: 700; }</style></head><body>\n<h2>Units <em>pane</em></h2>\n<p>x</p><header>no</header>\n<PRE class="t">\n'
+  m+=$'Build  ━━━━━━  step 1 of 6\n<span class="dim">a &lt;b&gt; <b class=c>&amp;</b> c</span>&#9472;&#x2501;{\n</pre>\n<h3>Footer</h3><pre>q quit</pre>\n</body></html>'
+  mockuprun 7 7 '' "$m"
+  wt=$(<"$STUB/wt")
+  exp=$'## Styles\ndim: color: var(--term-dim) (#8a93a6); font-weight: 700\nc: no rule\n\n'
+  exp+=$'## Units pane\nwidth 26\nBuild  ━━━━━━  step 1 of 6\n{dim}a <b> {c}&{/} c{/}─━{{\n\n## Footer\nwidth 6\nq quit'
+  [ "$(cat "$STUB/frames-at-build" 2>&1)" = "$exp" ] || fail "the build of issue 7 had not the frames text beside its worktree; it had: $(cat "$STUB/frames-at-build" 2>&1)"
+  l="Its terminal frames as text: $wt.mockup.frames.txt. A terminal view you change matches its frame line for line: the parts of each line in the frame's order, its labels and its marks. Name each line that differs and why."
+  l+=" The marks in braces are the look: give each run of the view the same emphasis as its mark's line under ## Styles (colour role, bold, filled, underlined), with the view's own style names, and add a test that reads the view's styles for each marked run. A mark whose rule only highlights what is new in the mockup is no style of the view: name it and leave it out."
+  for b in build-brief asked; do
+    grep -A1 -xF "Mockup (the approved spec): $wt.mockup.html. Compare the page you change with it." "$STUB/$b" | tail -n 1 | grep -qxF -- "$l" \
+      || fail "the $b of issue 7 lacks, right after its mockup line, the line: $l"
+    grep -qxF 'The review reports a line of a changed terminal view that differs from its frame, with no reason in the issue, as a P2 finding.' "$STUB/$b" \
+      || fail "the $b of issue 7 lacks the P2 line for a terminal view unlike its frame"
+    grep -qxF 'The review reports a marked run of a changed terminal view that has another emphasis than its mark, with no reason in the issue, as a P2 finding.' "$STUB/$b" \
+      || fail "the $b of issue 7 lacks the P2 line for a marked run with another emphasis than its mark"
+  done
+  [ ! -e "$wt.mockup.frames.txt" ] || fail "$wt.mockup.frames.txt is still there after the card of issue 7 ended"
+}
+# Bug caught (issue 2916): frames text over 200,000 characters was written for the card to read whole, or a byte count
+# refused text of fewer characters. Frames of exactly 200,000 characters (each ━ three bytes) are written with their
+# line; one more character and no file and no frames line, with the mockup line and exit 0 still.
+# Bug caught (issue 2917): the limit counted the frame's text with no marks, so a file over it with its marks and its
+# `## Styles` section was written. The frame is one classed run, so 47 characters of the file are marks and heads.
+# It also catches a mockup read with jq -R, which split a ━ at its read buffer into extra U+FFFD characters.
+t_mockupframesmax() {
+  local d=$T/$CASE/in k
+  setup '[]'
+  mkdir -p "$d" "$ST/mockups" || fail "the folders could not be made"
+  # "## Styles\na: no rule\n" (21) + "\n" (1) + "## H\n" (5) + "width N\n" (13) + "{a}" (3) + the frame + "{/}\n" (4):
+  # 200,000 characters with a frame of 199,953.
+  for k in 7:199953 8:199954; do
+    { printf '<h1>H</h1><pre><span class="a">'; head -c "${k#*:}" /dev/zero | tr '\0' a | sed 's/a/━/g'; printf '</span></pre>\n'; } > "$ST/mockups/${k%:*}.html" || fail "mockup ${k%:*} could not be made"
+  done
+  fx_in "for k in 7 8; do cardmockup $d/w-\$k \$k '{}' > $d/\$k.out; echo \$? > $d/\$k.rc; done"
+  [ "$(cat "$d/7.rc")" = 0 ] && [ "$(jq -n --rawfile f "$d/w-7.mockup.frames.txt" '$f | length')" = 200000 ] && grep -qF "Its terminal frames as text: $d/w-7.mockup.frames.txt." "$d/7.out" \
+    || fail "frames of 200,000 characters were not written with their line (exit $(cat "$d/7.rc")): $(head -c 300 "$d/7.out") $(head -c 300 "$T/$CASE/run.out")"
+  [ "$(cat "$d/8.rc")" = 0 ] && [ ! -e "$d/w-8.mockup.frames.txt" ] && ! grep -qF 'terminal frames' "$d/8.out" && grep -qF "Mockup (the approved spec): $d/w-8.mockup.html." "$d/8.out" \
+    || fail "frames of 200,001 characters were written, or their line or the mockup line was wrong (exit $(cat "$d/8.rc")): $(head -c 300 "$d/8.out")"
+}
+# Bug caught (issue 2915): a review follow-up filed as an issue, with no mockup of its own, built and was reviewed with
+# no mockup though the issue it follows (#7, closed, so not among the open issues) had one stored.
+t_mockupfollow() {
+  local wt l
+  mockuprun 8 7 $'Follow-up to #7 (Conveyor card c0-7). The card landed without a fix for the finding below. Fix it in this issue.\n\n## Findings\n\n- F1: x'
+  wt=$(<"$STUB/wt")
+  cmp -s "$ST/mockups/7.html" "$STUB/mockup-at-build" || fail "the build of follow-up #8 of #7 had no $wt.mockup.html with #7's stored mockup"
+  l="Mockup (the approved spec): $wt.mockup.html. Compare the page you change with it."
+  grep -qxF -- "$l" "$STUB/build-brief" || fail "the build brief of follow-up #8 of #7 lacks the line: $l"
+  grep -qxF -- "$l" "$STUB/asked" || fail "the review brief of follow-up #8 of #7 lacks the line: $l"
+}
+# Bug caught (issue 2915): a follow-up of a follow-up got no mockup, as only the issue its own body names was looked
+# up; a follow-up of an issue with no stored mockup got one anyway; the walk up the chain did not stop at 5 steps; a
+# parent that could not be read (deleted) blocked the card, though only an unrelated issue (7) has a mockup, where
+# before the chain was read its brief was made with no mockup. Issue 7 has a mockup; follow-up issue 8 follows 7, 9 follows 8, 20 to 24
+# make a chain 24 -> 20 -> 7 that is 6 steps from a card that follows 24; issue 30 (no mockup) follows 31 (none, no follow-up).
+t_mockupchain() {
+  local d=$T/$CASE/in k fu='(Conveyor card c1). The card landed without a fix for the finding below.'
+  setup "$(jq -cn --arg fu "$fu" '[{n: 8, p: 7}, {n: 9, p: 8}, {n: 20, p: 7}, {n: 21, p: 20}, {n: 22, p: 21}, {n: 23, p: 22}, {n: 24, p: 23}, {n: 30, p: 31}]
+    | map({number: .n, title: "t", body: "Follow-up to #\(.p) \($fu)", labels: [], authorAssociation: "OWNER"}) + [{number: 31, title: "t", body: "body of 31", labels: [], authorAssociation: "OWNER"}]')"
+  mkdir -p "$d" "$ST/mockups" && mkhtml "$ST/mockups/7.html" 100 '<p>7</p>' || fail "the mockup could not be stored"
+  for k in 9:card 23:deep 24:far 30:nomock 40:unread; do jq -cn --arg b "Follow-up to #${k%%:*} $fu" '{number: 0, body: $b}' > "$d/${k#*:}.json"; done
+  # #40 is deleted: its read fails with gh's exit 1, as GitHub's does, not an empty answer that ends the walk another way.
+  echo 40 > "$STUB/deleted"
+  # <name>: card follows follow-up #9 (of #8, of #7): 7's, as a card with no issue; deep is 5 steps from #7: 7's; far is 6: none;
+  # nomock follows #30, of #31, neither with a mockup: none; unread follows #40, whose read fails: none, no failure.
+  fx_in "for k in card deep far nomock unread; do
+    cardmockup $d/w-\$k 0 \"\$(<$d/\$k.json)\" > $d/\$k.out; echo \$? > $d/\$k.rc
+  done"
+  for k in card deep; do
+    [ "$(cat "$d/$k.rc")" = 0 ] && grep -qxF "Mockup (the approved spec): $d/w-$k.mockup.html. Compare the page you change with it." "$d/$k.out" \
+      && cmp -s "$ST/mockups/7.html" "$d/w-$k.mockup.html" || fail "case $k did not get #7's mockup up its follow-up chain (exit $(cat "$d/$k.rc")): $(cat "$d/$k.out") $(cat "$T/$CASE/run.out")"
+  done
+  for k in far nomock unread; do
+    [ "$(cat "$d/$k.rc")" = 0 ] && [ ! -s "$d/$k.out" ] && [ ! -e "$d/w-$k.mockup.html" ] \
+      || fail "case $k, with no stored mockup it can read within 5 steps up its chain, got one or failed (exit $(cat "$d/$k.rc")): $(cat "$d/$k.out")"
+  done
+}
+# Bug caught (issue 2915): GitHub's limit refused the read of the issue a review follow-up's parent follows, made to
+# find its mockup, and the card blocked, where a refused read of its own issue gives it back (ghback()). Follow-up #5
+# (in the open issues, read with no GitHub call) follows #4, which follows #3 (stored mockup), and the gh stub refuses
+# every issue read after the pick, so the read of #4 up the chain is refused in cardopen(), the real caller.
+t_mockuplimit() {
+  local at=$((EPOCHSECONDS + 1800)) c
+  setup "[$(issue 5 2026-11-01T00:00:00Z | jq -c '.body = "Follow-up to #4 (Conveyor card c1). Fix it."')]"
+  mkdir -p "$ST/mockups" && mkhtml "$ST/mockups/3.html" 100 '<p>3</p>' || fail "the mockup could not be stored"
+  fx_in 'i=$(cat "$STUB/issues.json"); read -r c _ < <(locked pick "" "" "$i") && echo "$c" > "$STUB/card" && echo "$i" > "$ISSUES" && echo '"$at"' > "$STUB/ratelimit" && card "$c" 5'
+  c=$(cat "$STUB/card" 2>/dev/null)
+  grep -qF 'refused the read of issue #4' "$T/$CASE/run.out" || fail "the limit did not stop the mockup read of #4 up the chain, so this case does not reach it: $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ -n "$c" ] || fail "card of follow-up #5 did not end cleanly (exit $RC): $(cat "$T/$CASE/run.out")"
+  ! grep -qs '"step":"blocked"' "$ST"/*.jsonl || fail "card $c of follow-up #5, whose mockup read up the chain GitHub's limit refused, was blocked: $(grep -h '"step":"blocked"' "$ST"/*.jsonl)"
+  [ "$(jq -rs --arg c "$c" 'map(select(.card == $c) | .step) | .[0]' "$ST/retried.jsonl" 2>/dev/null)" = picked ] && [ -s "$ST/ghlimit" ] \
+    || fail "card $c of follow-up #5 was not given back to the queue: retried $(cat "$ST/retried.jsonl" 2>&1); run $(cat "$T/$CASE/run.out")"
+}
+# Bug caught: a card of an issue with no stored mockup got another issue's mockup, or a brief line naming a file that is
+# not there; or (issue 2918) its build was told to take pictures of a mockup it does not have.
 t_mockupnone() {
   mockuprun 8 9
   [ ! -e "$STUB/mockup-at-build" ] || fail "the build of issue 8, which has no stored mockup, had a .mockup.html beside its worktree (issue 9's is stored)"
   ! grep -qF 'Mockup (the approved spec)' "$STUB/build-brief" || fail "the build brief of issue 8, which has no stored mockup, has a mockup line"
   ! grep -qF 'Mockup (the approved spec)' "$STUB/asked" || fail "the review brief of issue 8, which has no stored mockup, has a mockup line"
+  ! grep -qF -- "$SHOTSL" "$STUB/build-brief" || fail "the build brief of issue 8, which has no stored mockup, has the shots line: $SHOTSL"
+}
+# Bug caught (issue 2918): the fix of review findings, on a card with an HTML mockup, was not told to take pictures, so
+# a look fault the review found was fixed blind; or its cold prompt put the line before the card prompt's mockup line,
+# or its warm delta (a resumed session told no card prompt) left it out.
+t_mockupshotsfix() {
+  local ml mb sb
+  ckpt after_nogo
+  : > "$FXWT.mockup.html" || fail "the mockup copy $FXWT.mockup.html could not be made"
+  ml="Mockup (the approved spec): $FXWT.mockup.html. Compare the page you change with it."
+  afterrun "$(issue 7 2026-01-01)" '' \
+    'c=c7 n=7 rline="" fixed=0 br=""; sprompt=$'"'"'Conveyor card c7.\n\n# Rules\nthe rules\n\n'"'"'"'"$ml"'"
+    session() { printf "%s\n" "$2" > "$T/$CASE/fix"; printf "%s\n" "$5" > "$T/$CASE/fixwarm"; echo "{\"sec\":3}"; }; checked() { record "$1" "$2" "$6" ok "$7"; }; cardfix'
+  mb=$(grep -nxF -- "$ml" "$T/$CASE/fix" | head -n 1 | cut -d: -f1) sb=$(grep -nxF -- "$SHOTSL" "$T/$CASE/fix" | head -n 1 | cut -d: -f1)
+  [ -n "$mb" ] && [ -n "$sb" ] && [ "$sb" -gt "$mb" ] \
+    || fail "the cold fix prompt of card c7, with a mockup copy, lacks the shots line after the mockup line (mockup line ${mb:-none}, shots line ${sb:-none}): $(cat "$T/$CASE/fix" 2>/dev/null) @@ $(cat "$T/$CASE/run.out")"
+  grep -qxF -- "$SHOTSL" "$T/$CASE/fixwarm" || fail "the warm fix delta of card c7, with a mockup copy, lacks the shots line: $(cat "$T/$CASE/fixwarm" 2>/dev/null)"
 }
 # Bug caught: a slice of a split issue, filed as an issue or as a card with no issue, built with no mockup when only its
 # parent had one; a card of issue 0 that is no slice got one; a copy left from an earlier start stayed when the issue

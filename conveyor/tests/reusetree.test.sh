@@ -51,7 +51,7 @@ RT_MOVE='git -C "$wt" reset -q --hard && sed -i 5s/0/1/ "$wt/f.sh" && git -C "$w
 # Pass 2, on the same tree, must reuse pass 1 (so the case runs the reuse path); pass 3, after the move, must not.
 t_reusetreereview() {
   rt_card
-  fx_in 'c=c7 n=7 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" ps="" mode="" kept="" grown=1 fin="" vmode="" pass=1 rounds=0 rv=$REVIEW prv="" refix="" fixtree="" go=""
+  fx_in 'c=c7 n=7 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" ps="" mode="" kept="" grown=1 fin="" pretold="" vmode="" pass=1 rounds=0 rv=$REVIEW prv="" refix="" fixtree="" go=""
     issue=$(jq -c ".[0]" "$STUB/issues.json")
     redbrief() { :; }; trialflag() { :; }; lintgate() { return 0; }; minor() { :; }; judgeon() { echo "[]"; }
     reviewed() { echo "$pass" >> "$T/$CASE/sessions"; printf "%s\n" "USER-VISIBLE: no" "VERDICT: GO" > "$1.review"; echo "{}"; }

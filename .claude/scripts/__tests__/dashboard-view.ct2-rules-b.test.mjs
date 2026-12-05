@@ -2,8 +2,8 @@
 // Control Tower v2's Rules destination, part 2 (issue 2790) on its page, in jsdom: Rules › Presets (the editor of all
 // 62 preset fields in the seven groups, the settings a preset holds with no row), Rules › Setup Wizard (the checklist
 // rail of Step 0 and the seven groups) and Rules › Model Prices (the :fast editor and Add model), each with the
-// mockup's button labels. The behaviour of each part on its own: dashboard-view.rules-presets.test.mjs,
-// dashboard-view.setup-studio.test.mjs and dashboard-view.rules-prices.test.mjs.
+// mockup's button labels. The behaviour of each part on its own: dashboard-view.ct2-rules-presets.test.mjs,
+// dashboard-view.setup-studio.test.mjs and dashboard-view.ct2-rules-prices.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

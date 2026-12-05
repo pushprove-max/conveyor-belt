@@ -8,6 +8,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/lintgate.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codelink.sh"
 # A page of the repository says <text> (lines joined, spaces folded). Each case file that calls it defines its own, named after the file: the bug check puts only the card's test files on main's code, where a helper in lib.sh is missing, and the runner sources the case files into one shell, where one name cannot be defined twice.
 pagesays_lintgate() { tr '\n' ' ' < "$SRC/../$1" | tr -s ' ' | grep -qF -- "$2" || fail "$1 does not say \"$2\": $3"; } # <page> <text> <what the run showed>
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
@@ -465,7 +466,7 @@ t_lintgateempty() {
 t_lintgateland() {
   local i
   i=$(issue 7 2026-01-01)
-  gatesetup "[$i]"
+  gatesetup "[$i]"; codelink web/pay.ts
   # The first card runs with the rule off, so its kept patch, approved, holds the finding.
   jq '.rules.lint = false' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the rule off"
   gatesessions 'mkdir -p web; echo pay >> web/pay.ts; echo BAD >> a.txt' "sed -i '/BAD/d' a.txt"

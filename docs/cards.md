@@ -220,11 +220,49 @@ read, the build or the fix stops with a block that names the patterns store.
 When an issue has an approved mockup (`conveyor.sh mockup`, [Commands](commands.md)), its card gets a copy as it
 starts: `<worktree>.mockup.html`, beside the card's worktree, not in it, so the change never holds it. The build, fix
 and review briefs each have the line `Mockup (the approved spec): <worktree>.mockup.html. Compare the page you change
-with it.` A slice of a split issue with no mockup of its own gets the mockup of its parent issue. Any other card with
-no GitHub issue gets none. A mockup that you store again while a card runs reaches only the next card of the issue.
+with it.` A slice of a split issue with no mockup of its own gets the mockup of its parent issue. A review follow-up,
+as an issue or as a card with no issue, gets the mockup of the issue it follows. For a follow-up of a follow-up, the
+card goes back up the chain, up to 5 steps, and takes the first mockup it finds. If the card cannot read an issue
+in that chain, it gets no mockup from that issue. If GitHub's limit stops that read, the card goes back to the queue,
+as it does when GitHub's limit stops the read of its own issue. Any other card with no GitHub issue gets none. A mockup that you store again while a card runs reaches only the next card of the issue.
 A retried card gets a new copy. The copy goes when the card ends. With no mockup, the brief has no mockup line. A
 card that blocks keeps its copy with its kept patch. A retried card that would land that patch with no review gets a
 review first, with no build, when the mockup you stored since is not the one the kept review read.
+
+A mockup can draw a terminal view as fixed-width text in `<pre>` elements. Then the card also gets
+`<worktree>.mockup.frames.txt` beside the copy. It holds the text of each `<pre>`, with tags removed and entities
+decoded. Above each frame are a line `## <the nearest heading before it>` and a line `width <the longest line's
+characters>`. In a frame, each element with a `class` shows as a mark: `{<class>}<its text>{/}`. Marks nest as the
+elements do, and an element with no class has no mark. A `{` or `}` of the frame's own text shows as `{{` or `}}`.
+When a frame has a mark, the file starts with a `## Styles` section. It has a line `<class>: <declarations>` for each
+class, in the order the frames first use them. The declarations come from each rule in the mockup's `<style>` whose
+selector ends with `.<class>`, in file order. Only `color`, `background`, `font-weight`, `font-style` and
+`text-decoration` are listed. A `var(--name)` value is followed by its `:root` value in brackets. A class with no
+such rule has the line `<class>: no rule`. To get the frames with no marks and no `## Styles` section, run `node
+.claude/scripts/mockup-diff.mjs --frames --plain <mockup.html>`.
+
+The build, fix and review briefs have this line after the mockup line: `Its terminal frames as text:
+<worktree>.mockup.frames.txt. A terminal view you change matches its frame line for line: the parts of each line in
+the frame's order, its labels and its marks. Name each line that differs and why.` The line then says to give each
+marked run of the view the same emphasis as its mark's line under `## Styles`, and to add a test that reads the
+view's styles for each marked run. The review reports a line of a changed terminal view that differs from its frame
+as a P2 finding, unless the issue gives a reason for it. It also reports a marked run with another emphasis than its
+mark as a P2 finding, unless the issue gives a reason for it. Spacing between lines, fonts and exact colour values
+are not compared, because a terminal uses the colours of its theme. A mockup with no `<pre>`, or with a frames file
+over 200,000 characters with its marks, gives no frames file and no frames line. The frames file goes when the card
+ends, as the copy does.
+
+A card can take pictures of its mockup and of the page it changes with `conveyor.sh shots <mockup> <page>`
+([Commands](commands.md)). The pictures go to `<worktree>.shots/`, beside the worktree, so the change never holds
+them, and they go when the card ends. This is the only browser a card may start: no test starts a browser. The
+machine runs one such browser at a time, and each card runs `shots` at most 3 times. When `shots` takes no pictures,
+the card goes on without them.
+
+When a card has a mockup, its build and fix briefs have this line after the mockup line: `If your change touches an
+HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in
+spacing, colour and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For a change
+with no page (a terminal view, an engine change), skip it.` A card with no mockup does not get the line. The review
+brief never has the line, because the reviewer does not read pictures.
 
 A Claude, OpenCode or Antigravity build session that makes no progress, or that the model API refuses, continues once in the same session
 (`claude --resume`, `opencode run --session`, `agy --conversation`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line

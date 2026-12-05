@@ -213,12 +213,16 @@ t_prreleaseclosed() {
   [ "$(cat "$STUB/full-at" 2>&1)" = "$m" ] || fail "with #7 closed unmerged, release-prep did not run the suite on origin's main ($m): $(cat "$STUB/full-at" 2>&1): $out"
 }
 # The fixture of a Merge PR release: the pack sets pr and Merge PR release, main holds plugin.json (p, 1.0.0) tagged
-# v1.0.0 and notes for 1.1.0, and card 1 is pushed into pull request #7. gh posts a commit status as GitHub does.
+# v1.0.0 and notes for 1.1.0, and card 1 is pushed into pull request #7. gh posts a commit status as GitHub does; the
+# shared gh stub answers the rest (the repository's visibility, which the release's privacy check reads fresh).
 la_prrelsetup() {
   setup '[]'; la_prstub
+  mv "$STUB/gh.issues" "$STUB/gh.shared" || fail "the shared gh stub could not be kept"
+  # stub: GitHub's releases, issue state and commit statuses, which the shared gh stub does not answer
   printf '%s\n' '#!/usr/bin/env bash' 'case $1 in release) echo "$*" >> "$STUB/gh-calls" ;; issue) echo "{\"state\":\"CLOSED\"}" ;;' \
     '  api) if [ "$2" = -X ]; then echo "$*" >> "$STUB/gh-calls"; else s=${2#*/commits/}; s=${s%%/*}' \
-    '    grep -q "statuses/$s .*state=success" "$STUB/gh-calls" 2>/dev/null && echo "[{\"context\":\"conveyor/release-suite\",\"state\":\"success\"}]" || echo "[]"; fi ;; esac' > "$STUB/gh.issues"
+    '    grep -q "statuses/$s .*state=success" "$STUB/gh-calls" 2>/dev/null && echo "[{\"context\":\"conveyor/release-suite\",\"state\":\"success\"}]" || echo "[]"; fi ;;' \
+    '  *) exec "$STUB/gh.shared" "$@" ;; esac' > "$STUB/gh.issues" && chmod +x "$STUB/gh.issues" || fail "the gh stub was not made"
   tune '.push.landAs = "pr" | .test.full = "git rev-parse HEAD > \"$STUB/full-at\""'
   mkdir -p "$R/.claude-plugin" "$R/docs/releases" && jq -n '{name: "p", version: "1.0.0"}' > "$R/.claude-plugin/plugin.json" \
     && jq -n '{name: "m", plugins: [{name: "p", source: {source: "url", url: "https://github.com/o/p.git", ref: "v1.0.0"}}]}' > "$R/.claude-plugin/marketplace.json" \

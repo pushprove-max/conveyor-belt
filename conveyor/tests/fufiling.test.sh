@@ -9,6 +9,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/review.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/engine.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ownfiles.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -212,7 +213,7 @@ t_fucapown() {
 # as a P2, not held, with no cost line, though its proof names a pipeline file.
 t_fucapstale() {
   local s='[P2] hooks/index.tsx:10 the count is wrong' p='[P1] hooks/index.tsx:10 the count is wrong. Proof: the hook in conveyor/lib/followups.sh counts it twice'
-  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Follow-up depth: 3"')]"; tune '.pipelineFiles = ["conveyor/lib/followups.sh"]'
+  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Follow-up depth: 3"')]"; ownfiles hooks/index.tsx conveyor/lib/followups.sh; tune '.pipelineFiles = ["conveyor/lib/followups.sh"]'
   fx_in 'healsadd c0-7 7 "" "sorted" "$s" sort >/dev/null && printf "%s\n" "$p" | capheals c1-7 7 "$(jq -c ".[0]" "$STUB/issues.json")"'
   local why="capheals c1-7 7 with the finding '$p', after a sort listed '$s'"
   [ "$RC" = 0 ] && jq -e -s --arg p "$p" 'length == 1 and (.[0].labels | map(.name) | index("P1")) != null and (.[0].body | contains($p) and test("\nCost to every card: not assessed"))' "$STUB/filed" > /dev/null \
@@ -540,8 +541,8 @@ t_fuparkedland() {
   local old=$T/$CASE/data/conveyor/versions/old1/conveyor br=c20260101T000000-main-7 w k rc
   setup "[$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up depth: 3"')]"; export XDG_DATA_HOME=$T/$CASE/data
   copy_engine "$old" --with-tests && mkfifo "$STUB/go" \
-    && sed -i 's|healscap "$1" "$2" "$a" "$f"|{ : > "$STUB/paused"; read -r _ < "$STUB/go"; healsadd "$1" "$2" "$a" "$FUCAP" "$f" review; }|' "$old/lib/followups.sh" \
-    && grep -q 'healsadd "$1" "$2" "$a" "$FUCAP" "$f" review; }' "$old/lib/followups.sh" \
+    && sed -i 's|o=$(healscap "$1" "$2" "$a" "$f")|o=$({ : > "$STUB/paused"; read -r _ < "$STUB/go"; healsadd "$1" "$2" "$a" "$FUCAP" "$f" review; })|' "$old/lib/fufile.sh" \
+    && grep -q 'healsadd "$1" "$2" "$a" "$FUCAP" "$f" review; })' "$old/lib/fufile.sh" \
     && git -C "$R" worktree add -q -b "$br" "$T/$CASE/lane" main && echo two >> "$T/$CASE/lane/a.txt" && git -C "$T/$CASE/lane" commit -qam "fix: two" \
     || fail "the older install old1 or the branch $br could not be made"
   printf '%s\n' '[P2] a.txt:1 wrong word' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"

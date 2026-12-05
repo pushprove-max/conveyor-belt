@@ -25,7 +25,7 @@ t_fitrecstale() {
   # stand-ins: no release run, no landing turn and no cap here.
   fx_in 'cd "$R" || exit 9
     releasewait() { :; }; landwait() { :; }; redbrief() { :; }; began() { :; }; landextra() { :; }; caphold() { :; }; reading() { :; }
-    go="" br="" sprompt="" issue="" last="" ups="" left="" dec="" yesfrom="" ro="[]" mates=() tskip="" cland=""
+    go="" br="" sprompt="" issue="" last="" ups="" left="" dec="" yesfrom="" ro="[]" mates=() tskip="" cland="" fileup="" cwaived=""
     c=c8 n=8 wt=${FXWT%/*}/c8 cmsg=$'"'"'title 8 (#8)\n\nCloses #8'"'"'; cardland; echo "c8 $go"
     c=c7 n=7 wt=$FXWT cmsg=$'"'"'title 7 (#7)\n\nCloses #7'"'"'; cardland; echo "c7 $go"
     caught="" trc="" sec="" waitsec=0 behind="[]" parsecheck="" ph="" vl=""
@@ -77,7 +77,7 @@ t_fitrecbatchcard() {
   local CARDS; batchcards; cp "$CARDS/c8.ready" "$T/$CASE/c8.ready"
   fx_in 'cd "$R" || exit 9; contractrange() { [ "$2" = "$(git rev-parse main)" ]; }; CONTRACT_OUT=""
     releasewait() { :; }; landwait() { :; }; redbrief() { :; }; began() { :; }; landextra() { :; }; caphold() { :; }; reading() { :; }
-    go="" br="" sprompt="" issue="" last="" ups="" left="" dec="" yesfrom="" ro="[]" tskip="" cland=""
+    go="" br="" sprompt="" issue="" last="" ups="" left="" dec="" yesfrom="" ro="[]" tskip="" cland="" fileup="" cwaived=""
     c=c7 n=7 wt=$CARDS/c7 cmsg="title 7 (#7)"
     mates=(c7 c8); cardland; echo "land: $go ${#mates[@]}"
     echo other > other.txt && git add other.txt && git commit -qm "another card" || exit 9

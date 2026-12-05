@@ -60,7 +60,9 @@ snapkeyed_norm() {
 # whole-list scans made of it: any byte that differs changes it. A failure prints the new one, to diff with
 # snapkeyed_norm() of that the engine before the change makes. The sha was taken again from pylib.snapshot's build
 # (commit 0ec7475dd): against the last bash build its output differs only in the fields added since (modelEfforts,
-# queue.laneBusy, release.patternWarnings, repeatNotes, tests.patternScan) and in a whole price written 8, not 8.0. D2: a keyed lookup that misses its key
+# queue.laneBusy, release.patternWarnings, repeatNotes, tests.patternScan) and in a whole price written 8, not 8.0. Taken
+# again after commit 3da053989's: no value differs, and the fields added since are needsYou's paths, packReviews,
+# reviewStops, the metrics' firstReviewGo and firstReviewOf, the presets' review rules and selfheals.check. D2: a keyed lookup that misses its key
 # keeps what the scan left out: c1, which a later run of issue 5 follows ($later), would show in the cost rows, the
 # picks and the costly cards beside c2, its dollars counted twice; issue 6 ($taken in health()) would wait for the
 # owner's yes, and issue 9 ($taken in upnext.jq) would be listed to pick again. One that finds a key it should not
@@ -74,8 +76,8 @@ t_snapkeyedsame() {
   snapkeyed_fx
   got=$(snapkeyed_norm <<<"$out") || fail "the snapshot of the fixed record is not JSON: $out"
   sum=$(p_sha256 <<<"$got")
-  [ "$sum" = 7c743abf778b7bde09166bb6387ee51df422f61705c8e4518e7b529729b0e8c2 ] \
-    || fail "snapshot --fresh of the fixed record (snapkeyed_fx) differs from the one the whole-list scans made (sha256 $sum, not 7c743abf…): $(jq -c . <<<"$got")"
+  [ "$sum" = 7567e1a972464c42f1cb82fc7f1cd3a3066f4e8e1df1ae3d7badd09cde07d462 ] \
+    || fail "snapshot --fresh of the fixed record (snapkeyed_fx) differs from the one the whole-list scans made (sha256 $sum, not 7567e1a9…): $(jq -c . <<<"$got")"
   exec {fd}<"$T/$CASE/pool/1" && flock -n "$fd" || fail "the case cannot hold slot 1 of its pool $T/$CASE/pool"
   held=$(snapkeyed_snap 1); exec {fd}<&-
   [ "$(jq -c '[.testSlots, .health.cores.slots]' <<<"$held")" = '[{"used":1,"of":1},1]' ] \

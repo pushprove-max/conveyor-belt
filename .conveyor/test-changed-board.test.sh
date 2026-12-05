@@ -90,13 +90,13 @@ got=$(listed .claude/dashboard/app.js)
 has "$got" dashboard-view.ct2-focus.test.mjs \
   || no "a code change to app.js does not list dashboard-view.ct2-focus.test.mjs: $(tr '\n' ' ' <<<"$got")"
 
-# Bug: a card that changed only docs/board.md did not list dashboard-view.rules-index.test.mjs, which reads that page
+# Bug: a card that changed only docs/board.md did not list dashboard-view.ct2-rules-index.test.mjs, which reads that page
 # and checks the order of its two top lines of the Rules panel, as no link named it. The same card also did not list
 # the two other tests that read the guide (dashboard-server-plugin.test.sh, docs-claims.test.sh). A card that adds or
 # changes no test file runs the list listcmd() (conveyor/lib/cardlist.sh) makes of the files listed here: its cap,
 # each file .conveyor/test-links.json links to the change, and the files the listing names beyond it (alsoin()).
 got=$(listed docs/board.md)
-for t in dashboard-view.rules-index.test.mjs dashboard-server-plugin.test.sh; do
+for t in dashboard-view.ct2-rules-index.test.mjs dashboard-server-plugin.test.sh; do
   has "$got" "$t" || no "a change to docs/board.md alone does not list $t, which reads it: $(tr '\n' ' ' <<<"$got")"
 done
 grep -qxF docs-claims.test.sh <<<"$got" \
@@ -112,7 +112,7 @@ ran=$(export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/cards XDG_CONFIG_HOME=$T/cfg XDG
   && eval "$(grep '^\. "\$HERE/lib/' "$ROOT/conveyor/commands/run.sh" | sed "s#\$HERE#$ROOT/conveyor#")" \
   && listcmd "$R" && printf '%s\n' "$TEST_FILES") 2>&1 || no "listcmd() of a change to docs/board.md alone failed: $ran"
 git -C "$R" reset -q && git -C "$R" checkout -q -- . && rm -rf "$R/.conveyor/project.json" "$R/conveyor/state" "$R.testlist"
-for t in "$D/dashboard-view.rules-index.test.mjs" "$D/dashboard-server-plugin.test.sh" docs-claims.test.sh; do
+for t in "$D/dashboard-view.ct2-rules-index.test.mjs" "$D/dashboard-server-plugin.test.sh" docs-claims.test.sh; do
   grep -qxF "$t" <<<"$ran" || no "a card's list (listcmd()) for a change to docs/board.md alone leaves out $t, which reads it: $(tr '\n' ' ' <<<"$ran")"
 done
 # Bug: a card's run of docs/board.md ran only its links, none of the tests that read the page and are not linked. A

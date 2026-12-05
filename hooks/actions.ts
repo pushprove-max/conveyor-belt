@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The /units pane's Actions tab (hooks/units.tsx draws it): CONTROLS, PUSH AND TESTS and NEEDS YOU, each line with the
-// buttons the Board gives the same thing. A press runs `units-fetch.sh act <repo> <action> [<arg>...]`, which sends the
+// buttons the Board gives the same thing. A press runs `units-fetch.sh act [--from <ssh target> <main>] <repo> <action>
+// [<arg>...]` (--from: a live feed's card or held pipeline change, Act from), which sends the
 // command the Board's server sends for that action (.claude/scripts/control_cli.py). Which actions take a second press,
 // what an action's Undo sends and its key are .claude/dashboard/actions.json's, read by parseActions; the labels are
 // the pane's own, as the Board keeps its own.
@@ -16,8 +17,9 @@ const { skipOf, notAbove, VERSION } = (globalThis as unknown as { DASH_RELEASE_S
 
 export type Def = { id: string; presses: 1 | 2; undo: string | null; key: string | null }
 // One button: its address (addr, unique in the tab), the action id and the arguments sent with it, the project it
-// acts on, what it reads before a press and after a first one (again), and the line a done press shows.
-export type Act = { addr: string; id: string; args: string[]; repo: string; label: string; again: string; done: string }
+// acts on, what it reads before a press and after a first one (again), and the line a done press shows. from: on a
+// live feed's card, where its snapshot was read (Need from): the press is sent only there.
+export type Act = { addr: string; id: string; args: string[]; repo: string; label: string; again: string; done: string; from?: Need['from'] }
 // One line: its address, what it says, its buttons and a dim note after them. alone: the lead is a line of its own,
 // cut to the width, and the buttons go on the next (a blocked card).
 export type Row = { addr: string; lead: string; acts: Act[]; tail: string; alone?: boolean }
@@ -165,8 +167,13 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
     ]
     sections.push({ title: `PUSH AND TESTS · ${own}`, rows })
   }
-  // A card's buttons; the Needs you tab draws them under its card (hooks/units-actions.tsx needsEl).
+  // A card's buttons; the Needs you tab draws them under its card (hooks/units-actions.tsx needsEl). A live feed's card
+  // gives each its from.
   const card = (x: Need): Row => {
+    const r = cardRow(x)
+    return x.from ? { ...r, acts: r.acts.map(a => ({ ...a, from: x.from })) } : r
+  }
+  const cardRow = (x: Need): Row => {
     const n = { ...x, repo: recOf(x.repo) }
     const t = named(n), k = `${n.repo}/${n.card}`, args = [target(n)]
     const left = (word: string) => `${word}: ${t} leaves Needs you in about a minute.`
@@ -193,13 +200,15 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
       ...(n.issue > 0 ? [act(`hold:${k}`, 'unblock', n.repo, 'Hold', '', left('Held'), args)] : []),
       act(`close:${k}`, 'close', n.repo, 'Close', `close ${t} for good`, left('Closed'), args)] }
   }
-  // A follow-up held for a finding on a pipeline file: Queue (release) or Close, as on the Board.
+  // A follow-up held for a finding on a pipeline file: Queue (release) or Close, as on the Board. A live feed's gives
+  // each its from, as a card's.
   const held = (x: Pipeline): Row => {
     const p = { ...x, repo: recOf(x.repo) }
     const k = `${p.repo}/#${p.issue}`, t = `#${p.issue}`
-    return { addr: `pipeline:${k}`, lead: `${t} held pipeline change: ${p.title}`, tail: '', acts: [
+    const acts = [
       act(`release:${k}`, 'release', p.repo, 'Queue', '', `Queued: ${t} leaves Needs you in about a minute.`, [String(p.issue)]),
-      act(`close:${k}`, 'close', p.repo, 'Close', `close ${t} for good`, `Closed: ${t} leaves Needs you in about a minute.`, [String(p.issue)])] }
+      act(`close:${k}`, 'close', p.repo, 'Close', `close ${t} for good`, `Closed: ${t} leaves Needs you in about a minute.`, [String(p.issue)])]
+    return { addr: `pipeline:${k}`, lead: `${t} held pipeline change: ${p.title}`, tail: '', acts: x.from ? acts.map(a => ({ ...a, from: x.from })) : acts }
   }
   sections.push({ title: 'NEEDS YOU', rows: [...snap.needs.map(card), ...(snap.pipeline ?? []).map(held)] })
   return sections

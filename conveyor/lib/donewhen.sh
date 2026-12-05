@@ -26,10 +26,10 @@ checks() { # <worktree>; prints the lines of every check that fails, and fails w
 # tracked and untracked files (git add -A in a copy of its index, so the card's own index is not touched): a later
 # call on the same tree prints the kept output and gives the kept result, and does not run the command again. Exit 0
 # when they pass or the pack sets no command (nothing printed); 1 when they fail, with the command and its output
-# (the first 20000 characters); 2 when the key cannot be read or the result cannot be kept, saying why.
+# (the first 20000 characters); 2 when the key cannot be read (packok()'s reason) or the result cannot be kept, saying why.
 treecheck() { # <worktree>
   local cc k h t r out d=$1.checks
-  packget test.checkCommand cc || { echo "the project pack's test.checkCommand could not be read"; return 2; }
+  packget test.checkCommand cc 2>/dev/null || { out=$(packok 2>&1 >/dev/null); echo "the project pack's test.checkCommand could not be read${out:+: $out}"; return 2; }
   [ -n "$cc" ] || return 0
   h=$(git -C "$1" rev-parse HEAD 2>/dev/null) || { echo "the worktree's commit could not be read for the checks"; return 2; }
   t=$(treeof "$1") || { echo "the worktree's tree could not be read for the checks"; return 2; }

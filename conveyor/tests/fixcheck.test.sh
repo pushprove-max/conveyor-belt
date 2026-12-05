@@ -9,6 +9,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codelink.sh"
 
 # The waits check of f.test.sh, its runs counted in $STUB/wait-runs: each run prints a TESTRUN line of 3 s on the
 # clock for 10 CPU s, and the run whose number <slow run> gives 30 s (none with 0).
@@ -261,7 +262,7 @@ t_hollowlandyes() {
   i=$(issue 7 2026-01-01 bug | jq -c '.title = "Fix the hollow cases of the test file h.test.sh" | .body += "\n- HOLLOW: one | no-assert | it asserts nothing\n- HOLLOW: two | text-only | it only greps a file\n"')
   setup "[$i]"
   printf 't_one() { true; }\nt_two() { grep -q x f; }\n' > "$R/h.test.sh"; echo 't_three() { [ 1 = 1 ] || fail one; }' > "$R/g.test.sh"
-  git -C "$R" add h.test.sh g.test.sh && git -C "$R" commit -qm 'tests' && git -C "$R" push -q origin main || fail "main's files"
+  git -C "$R" add h.test.sh g.test.sh && codelink web/pay.ts
   echo 'git rm -q h.test.sh; mkdir -p web; echo pay >> web/pay.ts; jq -cn '\''{type: "result", result: "COVERED-BY: g.test.sh: t_three | one\nCOVERED-BY: g.test.sh: t_three | two"}'\''' > "$STUB/build"
   printf '%s\n' 'USER-VISIBLE: yes: guests see a new Pay button' 'VERDICT: GO' > "$STUB/review.1"
   loop run > /dev/null || fail "first run exited non-zero"

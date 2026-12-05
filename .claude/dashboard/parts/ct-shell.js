@@ -282,7 +282,7 @@
     const tone = (chip && (/chip-(ok|warn|bad)/.exec(chip.className) || [])[1]) || 'warn';
     const word = !m || !chip ? 'Not read' : limited() ? 'Limit paused' : chip.textContent;
     const { slots, cost, day, left } = pulseFigures(m), said = headEl().querySelector('.machine-slots');
-    b.title = [app.answerer() === 'the build machine' ? 'Build machine' : 'This machine', said ? said.textContent : '', left].filter(Boolean).join(' · ');
+    app.setAttr(b, 'title', [app.answerer() === 'the build machine' ? 'Build machine' : 'This machine', said ? said.textContent : '', left].filter(Boolean).join(' · '));
     if (!keyed(b, [tone, word, slots, cost, day, left])) return;
     b.replaceChildren(h('span', `pulse-dot ${tone}`), h('span', 'ct-mono pulse-word', word), h('span', 'ct-dim', '·'), h('span', 'ct-mono', `${slots} slots`),
       h('span', 'ct-dim', '·'), h('span', 'ct-mono', `${cost}${day}`));
@@ -632,7 +632,7 @@
     CT.dockSections(groups.map((g) => g.dataset.group), counts).forEach((s) => {
       const head = heads.get(s.key) || h('h3', 'dock-sec'), gs = s.groups.map((k) => groups.find((g) => g.dataset.group === k));
       heads.delete(s.key);
-      head.dataset.dockSec = s.key;
+      app.setData(head, 'dockSec', s.key);
       if (keyed(head, [s.title, s.n, s.tone])) head.replaceChildren(h('span', null, s.title), app.chip(String(s.n), s.tone));
       app.setHidden(head, gs.every((g) => g.hidden));
       app.setAttr(head, 'data-dock-off', CT.dockShows(dock.filter, s.key) ? null : '');

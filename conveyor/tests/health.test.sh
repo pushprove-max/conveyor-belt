@@ -92,7 +92,8 @@ t_waitsum() {
 t_waitkept() {
   local h
   wssettle
-  [ "$(st 'select(.card == "c8-8") | "\(.step):\(.of // "")"' | tail -n 2 | tr '\n' ' ')" = "fix: start:land " ] \
+  # fit: the fit line of that session (fitrec(), lib/claim.sh), before the wait's start line.
+  [ "$(st 'select(.card == "c8-8") | "\(.step):\(.of // "")"' | tail -n 3 | tr '\n' ' ')" = "fix: fit: start:land " ] \
     || fail "a wait that follows a session of a card that kept its claim wrote no start line: $(st 'select(.card == "c8-8") | "\(.step):\(.of // "")"' | tr '\n' ' ')"
   h=$(CONVEYOR_NOW=$(($(jq -r '.at | fromdate' "$STUB/live2") + 61)) tuned '.tunables.waitLimitMin = 1' loop health) || fail "health failed: $h"
   [ "$(jq -c '.stuck | map(select(.issue == 8) | [.step, .waitedMin, .waitsOn.issue, (.waitedOn | map(.issue))])' <<<"$h")" = '[["waiting",1,9,[7,9]]]' ] \

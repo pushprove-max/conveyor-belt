@@ -528,6 +528,12 @@ fromtext() { # <issue number>
 sliceparent() { # <issue json>
   jq -r '.body // "" | split("\n")[0]' <<<"$1" 2>/dev/null | sed -nE 's/^Follow-up of #([1-9][0-9]{0,8}): slice [0-9]+ of [0-9]+\. Conveyor card .*/\1/p'
 }
+# The issue N a review follow-up follows (its body opens "Follow-up to #N (Conveyor card ", fufile() in
+# lib/fufile.sh), filed as an issue or as a card with no issue; nothing for any other issue, and for #0 (a follow-up
+# of a card with no parent). cardmockup() (lib/mockup.sh) and inherit() (lib/prompts.sh) call it.
+fuparent() { # <issue json>
+  jq -r '.body // "" | split("\n")[0]' <<<"$1" 2>/dev/null | sed -nE 's/^Follow-up to #([1-9][0-9]{0,8}) \(Conveyor card .*/\1/p'
+}
 # Parent issue <n> of a slice, held to one fact: a part gets only text the owner approved, of an issue Conveyor split.
 # The opening line of a part is only a claim, so <n> is read only when wassplit() finds that a card split it: a card
 # picked it, so the owner wrote or released it. It is then read as a card is built

@@ -25,16 +25,18 @@ crpack() {
          + [range($r) | {name: "busy-\(.)", state: "running", started: ($now - 90 | todate), sec: null}] + [range($q) | {name: "wait-\(.)", state: "queued", started: null, sec: null}])}' > "$STUB/run.json"
     rm -f "$ST/checkrun.json"  # its last answer, kept for 10 s
   }
+  # F carries the fields of the snapshot's Facts (pylib/snapshot/facts.py) that checkrun() reads: progress() runs the
+  # command on main, cards and binpath, and a fake without cards failed each case with an AttributeError (#2923).
   crjson() {
     PYTHONPATH=$SRC python3 -S -c 'import json, sys
 from pylib.snapshot import release
 from pylib.snapshot.jqv import enc
 class F:
-    main, st = sys.argv[1], sys.argv[2]
+    main, st, cards, binpath = sys.argv[1:5]
     def get(self, k):
         with open(self.main + "/.conveyor/project.json", encoding="utf-8") as fh:
             return json.load(fh).get(k)
-print(enc(release.checkrun(F())))' "$R" "$ST"
+print(enc(release.checkrun(F())))' "$R" "$ST" "$T/$CASE/cards" "$PATH"
   }
   cr() { crjson | jq -c ".checkRun | $1"; }
 }

@@ -11,6 +11,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/resume.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ownfiles.sh"
 
 # rlblocked <finding> [<auto scope>] [<issue body>]: issue #7 with two cards blocked by their review, each with its kept
 # patch (a.txt gets the line two) and its kept review, a NO-GO on <finding>: c0-7, which review-retry gave back (its
@@ -275,12 +276,12 @@ t_reviewlandprofile() {
 # Bug guarded (#1612, review): with follow-ups filed as GitHub issues while the Foreman files issues (`control filing
 # on`), every issue opened after the mark is held at its first sight (adopted(), lib/control.sh), so the released
 # follow-up of the finding a retry by review-land names was held all the same: followups() releases it.
-# rlfiling <finding>: followups() with rlfind <finding>, follow-ups as GitHub issues and filing on, then adopted() on
-# its follow-up, as the next snapshot reads it; fails when that follow-up is held.
+# rlfiling <finding> [<main's own file>...]: followups() with rlfind <finding>, follow-ups as GitHub issues and filing
+# on, then adopted() on its follow-up, as the next snapshot reads it; fails when that follow-up is held.
 rlfiling() {
   local f=$1 num
   rlblocked '[P1] a.txt:2 drops the line'
-  tune '.pipelineFiles = ["b.txt"]'
+  ownfiles "${@:2}"; tune '.pipelineFiles = ["b.txt"]'
   loop control rules followupissues=on > /dev/null && loop control filing on > /dev/null || fail "followupissues=on or filing on was refused"
   printf '%s\n' "$f" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/r.review"
   RLF=$f fx_in 'rlfind=$RLF; followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review" > "$T/$CASE/nums" && adopted "$(ctl)" "$(jq -c "map({number: .})" "$T/$CASE/nums")" | jq -c .held > "$T/$CASE/held"'
@@ -291,7 +292,7 @@ rlfiling() {
 t_reviewlandfiling() { rlfiling '[P1] b.txt:2 drops the line'; }
 # Bug guarded (#1612, review of its follow-up): rlpick() answered only for a finding on a pipeline file, so a finding
 # on README.md (outside pipelineFiles: b.txt) was not released, and the filing mark held its follow-up.
-t_reviewlandfilingdoc() { rlfiling '[P1] README.md:2 drops the line'; }
+t_reviewlandfilingdoc() { rlfiling '[P1] README.md:2 drops the line' README.md; }
 # The retry by review-land reads the owner's answer to the card's decision, then moves the card's lines. What must stay
 # true: no answer of the owner is saved once that read let the card be given back, as needsask() takes no step for the
 # answer to a card no longer blocked, and the card would land over it. The other writer is the Board's answer

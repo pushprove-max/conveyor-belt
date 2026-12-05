@@ -93,8 +93,9 @@ t_releasepauseacct() {
   export XDG_CONFIG_HOME=$T/$CASE/config; mkdir -p "$XDG_CONFIG_HOME/conveyor" "$T/$CASE/acct1" "$T/$CASE/acct2"
   jq -cn --arg a "$T/$CASE/acct1" --arg b "$T/$CASE/acct2" '{accounts: [{name: "first", configDir: $a}, {name: "second", configDir: $b}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
   setup '[]'; rpcards; nprec "$RPWAIT"
-  loop control pause > /dev/null && loop control guard 50 > /dev/null && old=$(loop control account first 2>/dev/null) \
-    && now=$(loop control account second 2>/dev/null) || fail "control pause, guard 50, account first or account second was refused"
+  # The record after each account (control with no action prints it; an action prints one line).
+  loop control pause > /dev/null && loop control guard 50 > /dev/null && loop control account first > /dev/null && old=$(loop control 2>/dev/null) \
+    && loop control account second > /dev/null && now=$(loop control 2>/dev/null) || fail "control pause, guard 50, account first or account second was refused"
   fx_in 'locked pick "" 10 "" "$old"'
   [ "$RC" = 0 ] && [ -z "$(grep -v '^conveyor:' "$T/$CASE/run.out" | grep -v '^wait$')" ] \
     || fail "paused, given 10 % read for account first (pick \"\" 10 \"\" '$old') after the account became second, a card was picked: $(cat "$T/$CASE/run.out")"

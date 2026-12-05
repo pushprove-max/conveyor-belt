@@ -2,10 +2,10 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { draw as drawLine, register as loadAgain } from './units'
-import { cutLabels, rowLines } from './units-actions'
-import { OLD_MAP_FETCH, boardOf, paneParts, parseFetch, rebuildingNote, tableText } from './sources'
+import { DEFAULT_CHORDS, chordBlocked, chordsOf, cutLabels, rowLines } from './units-actions'
+import { OLD_MAP_FETCH, boardOf, boardOfFeed, paneParts, parseFetch, rebuildingNote, tableText } from './sources'
 import { cols, onDesktop } from './elements'
-import type { State } from './sources'
+import type { Feed, State } from './sources'
 import { TWO_PROJECTS } from './fixtures/units-two-projects'
 // The Board's actions.json and the FIXES of its panels/needs.js, as those files are (units-actions-fixture.test.sh).
 import { ACTIONS, NEEDS_FIXES } from './fixtures/units-actions'
@@ -44,17 +44,20 @@ const NO_STAMP = '#!/usr/bin/env bash'
 // The line of units-fetch.sh that runs one of the Board's actions (`act`): the Actions tab sends nothing through a
 // fetch without it.
 const KNOWS_ACT = 'if [ "$mode" = act ]; then'
+// The line of units-fetch.sh that takes a live feed's card's machine and main (`act --from`): a feed card's press is
+// sent through no fetch without it.
+const KNOWS_FROM = 'if [ "${1:-}" = --from ]; then'
 // The line of units-fetch.sh that finds or copies a card's path to open (`file`).
 const KNOWS_FILE = 'if [ "$mode" = file ]; then'
 
 // writes: the key of each of the mod's atoms written, in order.
-type World = { files: Map<string, { text: string; at: number }>; reads: string[]; writes: string[]; fetch: string; fetchRc: number; fetchCut?: boolean; boardDir: string | null; boardUrl: string; runs: { argv: string[]; cwd?: string }[]; status: (string | undefined)[]; toasts: string[]; registered: string[]; opened: string[]; clock: ReturnType<typeof mock.clock>; placed?: boolean; hold?: Promise<void>; run: (argv: readonly string[], cwd?: string) => any; actions: string; needsJs: string }
+type World = { files: Map<string, { text: string; at: number }>; reads: string[]; writes: string[]; fetch: string; fetchRc: number; fetchCut?: boolean; boardDir: string | null; boardUrl: string; runs: { argv: string[]; cwd?: string }[]; status: (string | undefined)[]; toasts: string[]; registered: string[]; opened: string[]; clock: ReturnType<typeof mock.clock>; placed?: boolean; hold?: Promise<void>; run: (argv: readonly string[], cwd?: string) => any; actions: string; needsJs: string; env: Record<string, string> }
 
 // env: the session's environment variables the mod reads (none set unless given).
 const world = (on: On, seat: keyof typeof SEATS, fetch: string, files: Record<string, string> = {}, installed = true, env: Record<string, string> = {}): World => {
   const clock = mock.clock(on, { now: NOW })
   mock.env(on, env)
-  const w: World = { files: new Map(), reads: [], writes: [], fetch, fetchRc: 0, boardDir: BOARD, boardUrl: 'https://localhost:8790/', runs: [], status: [], toasts: [], registered: [], opened: [], clock, run: () => undefined, actions: ACTIONS, needsJs: NEEDS_FIXES }
+  const w: World = { files: new Map(), reads: [], writes: [], fetch, fetchRc: 0, boardDir: BOARD, boardUrl: 'https://localhost:8790/', runs: [], status: [], toasts: [], registered: [], opened: [], clock, run: () => undefined, actions: ACTIONS, needsJs: NEEDS_FIXES, env }
   for (const [p, text] of Object.entries(files)) w.files.set(p, { text, at: NOW - 1000 })
   if (installed) w.files.set(`${MAIN}/.conveyor/project.json`, { text: '', at: 0 })
   const [gitDir, top] = SEATS[seat]
@@ -86,7 +89,7 @@ const world = (on: On, seat: keyof typeof SEATS, fetch: string, files: Record<st
     w.reads.push(e.path)
     // The plugin's own fetch script, unless the test wrote one: a script that knows `stamp` and `act`. The plugin's
     // actions.json: w.actions, and its panels/needs.js: w.needsJs (a test has no disk to read the plugin's own from).
-    const f = w.files.get(e.path) ?? (e.path.endsWith('/hooks/units-fetch.sh') ? { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 }
+    const f = w.files.get(e.path) ?? (e.path.endsWith('/hooks/units-fetch.sh') ? { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FROM}\n${KNOWS_FILE}`, at: 0 }
       : e.path.endsWith('/.claude/dashboard/actions.json') ? { text: w.actions, at: 0 }
       : e.path.endsWith('/.claude/dashboard/panels/needs.js') ? { text: w.needsJs, at: 0 } : undefined)
     if (!f) throw new Error(`ENOENT ${e.path}`)
@@ -594,9 +597,10 @@ test('on Desktop the pane draws the same tree with no overflowY', async ($, on) 
   expect(desk.scrolls.map(b => b.key), 'the Boxes with overflowY on Desktop').toEqual([])
   expect([desk.root.type, desk.root.props?.flexDirection], 'the Desktop pane root').toEqual(['Box', 'column'])
   // The whole tree, from the outer column to each run of each row: a Box more or less at any depth is a difference.
-  // The terminal's scroll footer (the test below) is the one part Desktop leaves out.
-  const termTree = { ...term.root, children: kids(term.root).filter(c => c.props?.key !== 'foot') }
-  expect(shape(desk.root), 'the Desktop tree against the terminal tree').toEqual(shape(termTree))
+  // The terminal's scroll footer (the test below) is the one part Desktop leaves out, and the tab row the one part
+  // Desktop draws its own way (a segmented row: its own case, #2868).
+  const but = (root: PaneNode, ...left: string[]) => ({ ...root, children: kids(root).filter(c => !left.includes(String(c.props?.key))) })
+  expect(shape(but(desk.root, 'tabs')), 'the Desktop tree against the terminal tree').toEqual(shape(but(term.root, 'foot', 'tabs')))
   expect(desk.body?.text, 'the body Box holds the Board tab').toMatch(/BUILD MATRIX[^]*LANDED TODAY/)
 })
 
@@ -838,6 +842,8 @@ const reloaded = (w: World, options: Record<string, string> = {}) => {
   const $r: any = {
     plugin: { name: 'conveyor-belt', root: '/r/plugin' },
     session: { root: async () => MAIN, id: async () => 'me' },
+    // The session's environment, as world() was given it.
+    env: { get: async (k: string) => w.env[k] },
     process: { run: async (argv: string[], init?: { cwd?: string }) => (await w.run(argv, init?.cwd)).value },
     fs: {
       stat: async (p: string) => { const f = file(p); return { kind: 'file', size: f.text.length, mtimeMs: f.at, isLink: false } },
@@ -881,18 +887,25 @@ const reloaded = (w: World, options: Record<string, string> = {}) => {
     // hands the key on.
     key: (k: string, mods = {}) => hook('ui.key', m => m?.component === 'Pane' && m?.requestId === 'units' && m?.key === k)($r,
       { key: k, component: 'Pane', requestId: 'units', ...mods }, async () => 'passed on'),
-    // A chord bound in keybindings.json to a named action (`command:<name>`), pressed at the prompt (no pane in focus):
-    // the hook of that action, given the chord with its bound action as Claude Code raises it; `passed on` when it
-    // hands the key on.
-    chord: (k: string, action: string) => hook('ui.key', m => m?.action === action)($r,
-      { key: k, action, component: 'Prompt', requestId: 'site:prompt' }, async () => 'passed on'),
+    // A chord pressed at the prompt (no pane in focus), as Claude Code 2.1.337 raises one that nothing in
+    // keybindings.json binds: one key spelled whole (`ctrl+x n`) and no action (a bound chord raises no ui.key). The
+    // reload's hook for that key, given the chord; `no hook` when the reload has none for it, so the key goes on.
+    chord: (k: string) => {
+      const h = hooks.find(x => x.event === 'ui.key' && x.match?.key === k && !x.match?.component)?.hook
+      return h ? h($r, { key: k, component: 'Prompt', requestId: 'site:prompt' }, async () => 'passed on') : 'no hook'
+    },
     // The pane's focus ring moved to the element keyed `element`: the pane's ui.focus hook, given it.
     focus: (element: string) => hook('ui.focus', m => m?.component === 'Pane' && m?.requestId === 'units')($r,
       { component: 'Pane', requestId: 'units', element, origin: 'keyboard' }, async () => ({})),
     // An atom of the reloaded load, by its key.
     atom: (key: string) => values.get(`conveyor-belt/${key}/`)?.value,
+    // The band's render, as each redraw runs it: where a load says what its settings got wrong.
+    drawAbove: () => hook('ui.render', m => m?.component === 'AbovePrompt')($r, { component: 'AbovePrompt', surface: 'terminal', props: {} }, async () => ({})),
     drawPane: () => hook('ui.render', m => m?.component === 'Pane')($r, { component: 'Pane', surface: 'terminal', props: { title: 'Conveyor', isFocused: false, bodyColumns: 72, placement: 'dock' } }, async () => ({})),
-    units: async () => (await hook('command.run', m => m?.command === 'units')($r, { command: 'units', args: '', origin: { kind: 'composer' }, presentation: { layout: 'main', columns: 100 } }, async () => ({ text: 'engine' }))).text as string,
+    units: async (args = '') => (await hook('command.run', m => m?.command === 'units')($r, { command: 'units', args, origin: { kind: 'composer' }, presentation: { layout: 'main', columns: 100 } }, async () => ({ text: 'engine' }))).text as string,
+    // The app's right-click menu on the Desktop Code tab: the ContextMenu render hook's Buttons (buttonsIn).
+    menu: async () => buttonsIn(await hook('ui.render', m => m?.component === 'ContextMenu')({ ...$r, ui: { ...$r.ui, resolve: () => ({ Box: 'Box', Text: 'Text', Button: 'Button', Link: 'Link' }) } },
+      { component: 'ContextMenu', surface: 'desktop', props: {} }, async () => 'passed on')),
   }
 }
 
@@ -2739,6 +2752,39 @@ test('a card\'s letters press its actions on the Needs you card in focus only: t
   expect(await again.key('c'), 'c on the Board tab').toBe('passed on')
 })
 
+// #2868 F2. The live feed is owner@oven's, while the host file reads bookstore at owner@buildbox (ownat); #3861 waits
+// for a yes on both. Bug it catches: two presses of `a` on the oven card sent `act bookstore approve 3861`, with no word
+// of where the card was read, and the fetch ran it on buildbox. The press now names the card's machine and main
+// (--from), which the fetch's act checks against the host file (units-fetch-act.test.sh); a fetch too old to take
+// --from is sent nothing, as it would approve on buildbox.
+test('a letter on a live feed card of another machine sends the card\'s machine and main, and through an older fetch nothing', async ($, on) => {
+  const fetchSh = '/r/plugin/hooks/units-fetch.sh'
+  const w = world(on, 'main', answer(ACTING), { '/r/plugin/.claude/dashboard/actions.json': ACTIONS, '/r/plugin/.claude/dashboard/panels/needs.js': NEEDS_FIXES,
+    [fetchSh]: `${KNOWS_ACT}\n${KNOWS_FROM}` })
+  const again = reloaded(w)
+  const f = parseFetch(answer(ACTING))
+  const oven: Feed = { host: 'buildbox', local: false, ssh: 'owner@oven', records: [{ repo: 'bookstore', main: MAIN, json: JSON.parse(ACTING) }], live: true, heardAt: NOW, error: '' }
+  again.publish({ now: NOW, ...boardOfFeed(oven, f?.own ?? '', '', null, f?.ownAt ?? null), pluginBugs: null, limit: null, fast: { state: 'unread' }, research: { state: 'none' } })
+  await again.drawPane()
+  expect(await again.key('4'), 'key 4: the Needs you tab').toEqual({})
+  await w.clock.settle()
+  await again.focus('need:c1-3861')
+  for (const k of ['a', 'a']) {
+    await again.drawPane()
+    expect(await again.key(k), `${k} on the oven card in focus`).toEqual({})
+    await w.clock.settle()
+  }
+  expect(acts(w), 'commands after a, a on the oven card').toEqual([['--from', 'owner@oven', MAIN, 'bookstore', 'approve', '3861']])
+  w.files.set(fetchSh, { text: KNOWS_ACT, at: 0 })
+  for (const k of ['d', 'd']) {
+    await again.drawPane()
+    expect(await again.key(k), `${k} on the oven card, through a fetch with no --from`).toEqual({})
+    await w.clock.settle()
+  }
+  const said = Object.values((again.atom('presses') as any)?.said ?? {}).map((x: any) => x.text)
+  expect([acts(w).length, said.some(t => /^Not done: .* cannot check where this card was read/.test(t))], `commands and lines after d, d: ${said}`).toEqual([1, true])
+})
+
 // #2868 D2, D3. Bugs it catches: a card whose Before capture failed (the snapshot keeps its After screenshot with no
 // baseCommit: beforeshots()), or that names a base commit but no beforeFile, was dropped whole: its card drew no After
 // Image and no Before alt; and a card whose snapshot kept no pictures at all (shots: null, a pack with no
@@ -2766,6 +2812,41 @@ test('a visible-change card with no Before picture still holds its After Image, 
     ['need:c1-3861', [['pic:c1-3861:After', 'After: the card\'s change']], ['Before: none taken']],
     ['need:c2-3862', [['pic:c2-3862:After', 'After: the card\'s change']], ['Before: 4958fb6']],
     ['need:c3-3863', [], ['Before: none taken', 'After: the card\'s change']]])
+  await ui.unmount()
+})
+
+// #2868 F1. The snapshot names a Before file that the fetch's file mode does not find at first (exit 3, as a build
+// machine that has not copied it yet), then finds. Bugs it catches: a failed fetch that left the picture `reading`
+// forever, or never asked again, so the Before stayed its alt until the pane reloaded; and one asked again on each
+// draw before PIC_RETRY_MS (a minute), a fetch over ssh a second.
+test('a Before picture the fetch does not find is drawn as its alt, asked again a minute later, and then drawn', async ($, on) => {
+  const [before, after] = [shotName('e'), shotName('f')]
+  const w = world(on, 'main', answer(snapshot({ needsYou: { waiting: [seen('c5-3865', 3865, before, after)], blocked: [] } })),
+    { [`${KEPT}/${before}`]: pngB64(640, 400), [`${KEPT}/${after}`]: pngB64(800, 500) })
+  keptShots(w)
+  const found = w.run
+  let misses = 1
+  w.run = (argv, cwd) => argv[2] === 'file' && argv[6] === before && misses-- > 0
+    ? (w.runs.push({ argv: [...argv], cwd }), { value: { exitCode: 3, stdout: '', stderr: 'no such file there\n', isStdoutTruncated: false, isStderrTruncated: false } })
+    : found(argv, cwd)
+  await start($, 'main')
+  await units($)
+  const ui = await mountPane($)
+  await clickTab(ui, 'needs')
+  const seenNow = async () => {
+    await w.clock.settle()
+    await ui.redraw(PANE)
+    const card = ((await ui.findAll({ type: 'Button' })) as Shown[]).find(b => b.key === 'need:c5-3865') as Shown
+    // The alt drawn as text is a Text of the card (an Image's alt is its prop, not a Text).
+    const alt = within(card, 'Text').some(t => (t.children ?? []).filter(c => typeof c === 'string').join('') === 'Before: 4958fb6')
+    return [shotRuns(w).filter(r => r.endsWith(before)).length, within(card, 'Image').map(i => i.props.key), alt]
+  }
+  expect(await seenNow(), 'first draw: one fetch of the Before, it failed: its alt, the After Image').toEqual([1, ['pic:c5-3865:After'], true])
+  await w.clock.advance(30_000)
+  expect(await seenNow(), '30 s later: not asked again yet').toEqual([1, ['pic:c5-3865:After'], true])
+  await w.clock.advance(31_000)
+  await seenNow()
+  expect(await seenNow(), 'a minute after the miss: asked again, found, drawn').toEqual([2, ['pic:c5-3865:Before', 'pic:c5-3865:After'], false])
   await ui.unmount()
 })
 
@@ -2894,13 +2975,17 @@ const buttonsIn = (n: any): { label: string; onPress: () => void }[] => !n || ty
   : Array.isArray(n) ? n.flatMap(buttonsIn)
   : [...(n.type === 'Button' && typeof n.onPress === 'function' ? [{ label: String(n.props?.label), onPress: n.onPress }] : []), ...buttonsIn(n.children)]
 
-// The named actions (#2868, slice 3): a chord bound in ~/.claude/keybindings.json to command:conveyor-belt:units.pushNow,
-// command:conveyor-belt:units.pauseAfterCurrent or command:conveyor-belt:units.open (Claude Code 2.1.337 drops a bound
-// action that is neither its own nor `command:`), pressed at the prompt with no pane in focus. The
-// mount kit raises no ui.key, so each chord goes to the ui.key hook of the reloaded load (this file's register), as in
-// the keys 1 to 5 case. Bugs it catches: a named action that sends on its first chord (no confirm); one that arms a
-// confirm of its own, so a chord and then the pane's button do not send; one that sends another act than the pane's
-// button; a chord with no button to press that sends anything; and an open that does not open the pane.
+// The named actions' chords, as the user sets them in /config: unbound chords, which Claude Code 2.1.337 raises in
+// ui.key as one key (a chord bound in keybindings.json, `command:` too, raises none).
+const CHORDS = { unitsOpen: 'ctrl+x u', unitsPushNow: 'ctrl+x n', unitsPauseAfterCurrent: 'ctrl+x p' }
+
+// The named actions (#2868, slice 3): the chord of each, set in /config and bound to nothing, pressed at the prompt
+// with no pane in focus. The mount kit raises no ui.key, so each chord goes to the ui.key hook of the reloaded load
+// (this file's register), as in the keys 1 to 5 case. Bugs it catches: a hook that waits for a bound action, which
+// 2.1.337 never raises (review F1 of #2868: the chord did nothing); a named action that sends on its first chord (no
+// confirm); one that arms a confirm of its own, so a chord and then the pane's button do not send; one that sends
+// another act than the pane's button; a chord with no button to press that sends anything; and an open that does not
+// open the pane.
 test('named actions run the pane button\'s act with its confirm from the prompt, and open opens the pane', async ($, on) => {
   const w = await openActions($, on)
   // The pane's own buttons, n twice and p: the acts each chord must send.
@@ -2912,7 +2997,7 @@ test('named actions run the pane button\'s act with its confirm from the prompt,
   w.runs.length = 0
   w.files.set('/r/plugin/.claude/dashboard/actions.json', { text: ACTIONS, at: 0 })
   w.files.set('/r/plugin/hooks/units-fetch.sh', { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 })
-  const again = reloaded(w)
+  const again = reloaded(w, CHORDS)
   // This file's instance began in the reload test above, and an instance begins once: its board is set, as there.
   const board = (snap: string): State => {
     const f = parseFetch(answer(snap))
@@ -2920,7 +3005,7 @@ test('named actions run the pane button\'s act with its confirm from the prompt,
   }
   again.publish(board(ACTING))
   // Push now: the first chord only arms the pane's own Push now button, and says so; that button's press then sends.
-  expect(await again.chord('ctrl+k n', 'command:conveyor-belt:units.pushNow'), 'the Push now chord').toEqual({})
+  expect(await again.chord('ctrl+x n'), 'the Push now chord').toEqual({})
   await w.clock.settle()
   expect(acts(w), 'acts after one Push now chord').toEqual([])
   expect(w.toasts.at(-1)).toBe('Push now: press the same keys again within 5 s to push now, with no full suite run')
@@ -2935,27 +3020,27 @@ test('named actions run the pane button\'s act with its confirm from the prompt,
   // Two chords send it as well, and the toast is the button's done line.
   w.runs.length = 0
   for (let i = 0; i < 2; i++) {
-    await again.chord('ctrl+k n', 'command:conveyor-belt:units.pushNow')
+    await again.chord('ctrl+x n')
     await w.clock.settle()
   }
   expect(acts(w), 'acts after two Push now chords').toEqual([push])
   expect(w.toasts.at(-1)).toBe('Push now started.')
   // Pause after current takes one press, as its button does.
   w.runs.length = 0
-  expect(await again.chord('ctrl+k p', 'command:conveyor-belt:units.pauseAfterCurrent'), 'the Pause after current chord').toEqual({})
+  expect(await again.chord('ctrl+x p'), 'the Pause after current chord').toEqual({})
   await w.clock.settle()
   expect(acts(w), 'acts after one Pause after current chord').toEqual([pause])
   expect(w.toasts.at(-1)).toBe('Paused bookstore after current: the cards in progress finish.')
   // Nothing landed and not pushed: the pane has no Push now button, and two chords send nothing and say why.
   w.runs.length = 0
   again.publish(board(snapshot({ health: { state: 'running', loop: true, machine: null, unpushed: [] }, control: { mode: 'run' } })))
-  for (let i = 0; i < 2; i++) await again.chord('ctrl+k n', 'command:conveyor-belt:units.pushNow')
+  for (let i = 0; i < 2; i++) await again.chord('ctrl+x n')
   await w.clock.settle()
   expect(acts(w), 'acts after two Push now chords with nothing to push').toEqual([])
   expect(w.toasts.at(-1)).toBe('units: Push now is not on the Actions tab for bookstore now; nothing was sent')
   // Open: the pane opens, as /units pane on opens it.
   const opened = w.opened.length
-  expect(await again.chord('ctrl+k u', 'command:conveyor-belt:units.open'), 'the open chord').toEqual({})
+  expect(await again.chord('ctrl+x u'), 'the open chord').toEqual({})
   await w.clock.settle()
   expect(w.opened.slice(opened), 'panes opened by the open chord').toEqual(['units'])
 })
@@ -2968,18 +3053,416 @@ test('with the pane off and no board read, named Push now and Pause after curren
   w.runs.length = 0
   w.files.set('/r/plugin/.claude/dashboard/actions.json', { text: ACTIONS, at: 0 })
   w.files.set('/r/plugin/hooks/units-fetch.sh', { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 })
-  const again = reloaded(w, { pane: 'off' })
+  const again = reloaded(w, { pane: 'off', ...CHORDS })
   expect(again.board(), 'the board before any chord').toBeUndefined()
   for (let i = 0; i < 2; i++) {
-    await again.chord('ctrl+k n', 'command:conveyor-belt:units.pushNow')
+    await again.chord('ctrl+x n')
     await w.clock.settle()
   }
   expect(fetches(w).length, 'fetches the two Push now chords ran').toBeGreaterThan(0)
   expect(acts(w), 'acts after two Push now chords with the pane off').toEqual([['bookstore', 'push-now']])
   w.runs.length = 0
-  await again.chord('ctrl+k p', 'command:conveyor-belt:units.pauseAfterCurrent')
+  await again.chord('ctrl+x p')
   await w.clock.settle()
   expect(acts(w), 'acts after one Pause after current chord with the pane off').toEqual([['bookstore', 'pause']])
+})
+
+// Review F2 of #2868. Bug it catches: with the pane off each named press fetches the board first, and Push now's second
+// press measured its 5 s at the end of that fetch (and the first press was forgotten while it ran), so a second chord
+// 1 s after the toast whose fetch took 6 s armed Push now again and sent nothing. The second fetch is held 6 s here.
+test('with the pane off, a second Push now chord 1 s after the toast sends though its fetch takes 6 s', async ($, on) => {
+  const w = await openActions($, on)
+  w.runs.length = 0
+  w.files.set('/r/plugin/.claude/dashboard/actions.json', { text: ACTIONS, at: 0 })
+  w.files.set('/r/plugin/hooks/units-fetch.sh', { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 })
+  const again = reloaded(w, { pane: 'off', ...CHORDS })
+  // This file's instance began once, and the open chord of the case above turned the pane on for its session: off
+  // again, as with the pane off no poll keeps the board fresh and each chord fetches it.
+  await again.units('pane off')
+  await w.clock.settle()
+  await again.chord('ctrl+x n')
+  await w.clock.settle()
+  expect(w.toasts.at(-1), 'the toast of the first chord').toBe('Push now: press the same keys again within 5 s to push now, with no full suite run')
+  await w.clock.advance(1000)
+  let release = () => {}
+  w.hold = new Promise<void>(r => { release = r })
+  const fetched = fetches(w).length
+  await again.chord('ctrl+x n')
+  await w.clock.advance(6000)
+  expect(fetches(w).length, 'fetches the second chord started (its act not yet)').toBe(fetched + 1)
+  expect(acts(w), 'acts while the second chord\'s fetch is out').toEqual([])
+  w.hold = undefined
+  release()
+  await w.clock.settle()
+  expect(acts(w), 'acts after a second chord 1 s after the toast, its fetch 6 s').toEqual([['bookstore', 'push-now']])
+})
+
+// Review E1 of #2868's follow-up. Bug it catches: with the pane off, two more Push now chords 1 s and 2 s after the toast
+// both read the same arm before their fetches; the second chord's fetch ends first and sends, and the third chord's
+// queued fetch ends after that send is done, while the board still offers Push now. The third chord sent a second
+// request on the arm the second one used. Each fetch is held on its own gate; the act is not held.
+test('with the pane off, a third Push now chord whose fetch ends after the second chord sent sends nothing more', async ($, on) => {
+  const w = await openActions($, on)
+  w.runs.length = 0
+  w.files.set('/r/plugin/.claude/dashboard/actions.json', { text: ACTIONS, at: 0 })
+  w.files.set('/r/plugin/hooks/units-fetch.sh', { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 })
+  const again = reloaded(w, { pane: 'off', ...CHORDS })
+  await again.units('pane off')
+  await w.clock.settle()
+  await again.chord('ctrl+x n')
+  await w.clock.settle()
+  expect(acts(w), 'acts after the first chord').toEqual([])
+  const base = w.run
+  let gate: Promise<void> | undefined
+  w.run = (argv, cwd) => (argv[0] === 'bash' && argv[2] !== 'act' && gate ? gate.then(() => base(argv, cwd)) : base(argv, cwd))
+  let openA = () => {}, openB = () => {}
+  gate = new Promise<void>(r => { openA = r })
+  await w.clock.advance(1000)
+  await again.chord('ctrl+x n')
+  await w.clock.advance(1000)
+  await again.chord('ctrl+x n')
+  // The third chord's fetch is queued behind the second's: it starts once that ends, and waits on gate B.
+  gate = new Promise<void>(r => { openB = r })
+  openA()
+  await w.clock.settle()
+  expect(acts(w), 'acts once the second chord\'s fetch ended').toEqual([['bookstore', 'push-now']])
+  openB()
+  await w.clock.settle()
+  w.run = base
+  expect(acts(w), 'acts once the third chord\'s fetch ended too').toEqual([['bookstore', 'push-now']])
+  expect(w.toasts.at(-1), 'the third chord\'s toast').toBe('Push now: press the same keys again within 5 s to push now, with no full suite run')
+})
+
+// Review F1 of #2868. Bugs it catches: a named action with a chord the user did not set (it has none by default); a
+// setting Claude Code never raises as one key (no modifier, a last key that is no letter, three keys) taken as a
+// chord, so its key did nothing and nothing said why; two settings with one chord; and a bad setting told at each redraw.
+test('a named action has a chord only when its setting is two keys ending in a letter, and a bad setting is told once', async ($, on) => {
+  expect(chordsOf({}), 'no setting').toEqual({ chords: [], errors: [] })
+  expect(chordsOf({ unitsOpen: '', unitsPushNow: '  ' }), 'empty settings').toEqual({ chords: [], errors: [] })
+  const got = chordsOf({ unitsOpen: ' Ctrl+X  U ', unitsPushNow: 'x n', unitsPauseAfterCurrent: 'ctrl+x 1' })
+  expect(got.chords.map(([c, n]) => [c, n.name]), 'chords of one good and two bad settings').toEqual([['ctrl+x u', 'conveyor-belt:units.open']])
+  expect(got.errors, 'errors of the two bad settings').toEqual([
+    'units: the setting unitsPushNow is "x n", not two keys that end in a letter, such as ctrl+x n: conveyor-belt:units.pushNow has no key',
+    'units: the setting unitsPauseAfterCurrent is "ctrl+x 1", not two keys that end in a letter, such as ctrl+x n: conveyor-belt:units.pauseAfterCurrent has no key',
+  ])
+  const same = chordsOf({ unitsOpen: 'ctrl+x n m', unitsPushNow: 'ctrl+x n', unitsPauseAfterCurrent: 'CTRL+X N' })
+  expect(same.chords.map(([c, n]) => [c, n.name]), 'chords of three keys and of one chord twice').toEqual([['ctrl+x n', 'conveyor-belt:units.pushNow']])
+  expect(same.errors.slice(1), 'the error of a chord set twice').toEqual([
+    'units: the setting unitsPauseAfterCurrent is "CTRL+X N", the chord of unitsPushNow already: conveyor-belt:units.pauseAfterCurrent has no key',
+  ])
+  // The load: no hook for a bad setting's key, and its error a toast at the first redraw only.
+  const w = world(on, 'main', answer(snapshot()))
+  const again = reloaded(w, { unitsPushNow: 'n' })
+  expect(await again.chord('n'), 'the key of a bad setting').toBe('no hook')
+  await again.drawAbove()
+  await again.drawAbove()
+  await w.clock.settle()
+  expect(w.toasts.filter(t => t.includes('unitsPushNow')), 'toasts of the bad setting after two redraws').toEqual([
+    'units: the setting unitsPushNow is "n", not two keys that end in a letter, such as ctrl+x n: conveyor-belt:units.pushNow has no key',
+  ])
+})
+
+// Reviews E2 and E3 of #2868's follow-up. Bugs it catches: a chord whose first key starts no bound chord (ctrl+e with
+// Claude Code's defaults), or a chord that keybindings.json names (command:, or null, which 2.1.337 resolves as unbound
+// and keeps: E3), taken with no toast, though Claude Code raises no ui.key for any of them; and a chord a user binding
+// makes good (its first key starts the user's chord) told as bad.
+test('a chord setting that Claude Code never passes on, by its defaults or keybindings.json, is told at the first redraw', async ($, on) => {
+  const user = { bindings: [
+    { context: 'Chat', bindings: { 'ctrl+k ctrl+t': 'app:toggleTodos', 'ctrl+x p': 'command:conveyor-belt:units.pauseAfterCurrent', 'ctrl+x n': null } },
+    { context: 'Global', bindings: { 'ctrl+x b': null } },
+  ] }
+  expect(chordBlocked('ctrl+x n', null), 'a free ctrl+x chord, no keybindings.json').toBe('')
+  expect(chordBlocked('ctrl+x b', null), 'a default chord').toContain('a chord Claude Code binds')
+  expect(chordBlocked('ctrl+x b', user), 'a default chord the user file sets to null').toContain('a chord Claude Code binds')
+  expect(chordBlocked('ctrl+x p', user), 'a chord bound with command:').toContain('a chord Claude Code binds')
+  expect(chordBlocked('ctrl+x b', { bindings: 'x' }), 'a default chord, a user file of another shape').toContain('a chord Claude Code binds')
+  // Bug it catches (#2868's last review): a null-only continuation counted as a chord that starts ctrl+e, so no toast,
+  // though Claude Code 2.1.337 starts no chord on ctrl+e then.
+  const nullOnly = { bindings: [{ context: 'Chat', bindings: { 'ctrl+e p': null } }] }
+  expect(chordBlocked('ctrl+e u', nullOnly), 'ctrl+e u, with only "ctrl+e p": null on ctrl+e').toContain('no bound chord starts with ctrl+e')
+  expect(chordBlocked('ctrl+e u', { bindings: [{ context: 'Chat', bindings: { 'ctrl+e p': 'app:toggleTodos' } }] }), 'ctrl+e u, with ctrl+e p bound').toBe('')
+  // Bug it catches (E1 of this card's review): an earlier ctrl+e p action, or a default one, still counted as starting
+  // its first key after a later block sets that chord to null, so no toast.
+  const nulledLater = { bindings: [{ context: 'Global', bindings: { 'ctrl+e p': 'app:toggleTodos' } }, { context: 'Chat', bindings: { 'ctrl+e p': null } }] }
+  expect(chordBlocked('ctrl+e u', nulledLater), 'ctrl+e u, ctrl+e p bound in Global then null in Chat').toContain('no bound chord starts with ctrl+e')
+  const allX = Object.fromEntries(DEFAULT_CHORDS.map(c => [c, null]))
+  expect(chordBlocked('ctrl+x n', { bindings: [{ context: 'Global', bindings: allX }] }), 'ctrl+x n, every default ctrl+x chord set to null').toContain('no bound chord starts with ctrl+x')
+  // Bug it catches (E2 of this card's review): a null in a context that is not active at the chat prompt took away the
+  // Global action of ctrl+e p, so a false toast; and an action only there counted as starting ctrl+e, so no toast.
+  const nulledElsewhere = { bindings: [{ context: 'Global', bindings: { 'ctrl+e p': 'app:toggleTodos' } }, { context: 'Settings', bindings: { 'ctrl+e p': null } }] }
+  expect(chordBlocked('ctrl+e u', nulledElsewhere), 'ctrl+e u, ctrl+e p bound in Global then null in Settings').toBe('')
+  const boundElsewhere = { bindings: [{ context: 'Settings', bindings: { 'ctrl+e p': 'app:toggleTodos' } }] }
+  expect(chordBlocked('ctrl+e u', boundElsewhere), 'ctrl+e u, ctrl+e p bound only in Settings').toContain('no bound chord starts with ctrl+e')
+  const w = world(on, 'main', answer(snapshot()), { [`${HOME}/.claude/keybindings.json`]: JSON.stringify(user) }, true, { HOME })
+  const again = reloaded(w, { unitsOpen: 'ctrl+k u', unitsPushNow: 'ctrl+x n', unitsPauseAfterCurrent: 'ctrl+e p' })
+  await again.drawAbove()
+  await again.drawAbove()
+  await w.clock.settle()
+  expect(w.toasts.filter(t => t.startsWith('units: the setting')), 'toasts of the chord settings after two redraws').toEqual([
+    'units: the setting unitsPushNow is "ctrl+x n", a chord Claude Code binds (by default or in keybindings.json), so Claude Code keeps it: conveyor-belt:units.pushNow has no key',
+    'units: the setting unitsPauseAfterCurrent is "ctrl+e p", and no bound chord starts with ctrl+e, so Claude Code does not pass the chord on: conveyor-belt:units.pauseAfterCurrent has no key',
+  ])
+})
+
+// The Desktop Code tab (#2868 slice 4). A mount on the desktop surface of the pane or of the app's right-click menu.
+// menu: the menu's requestId, a new one for each menu opened.
+const mountDesk = ($: any, component: 'Pane' | 'ContextMenu', bodyColumns = 72, menu = 'menu') => $.ui.mount({ plugin: 'conveyor-belt', surface: 'desktop', component,
+  requestId: component === 'Pane' ? 'units' : menu, props: component === 'Pane' ? { ...PANE, bodyColumns } : {} })
+// The tab row's Buttons on Desktop: each Box under the row Box keyed tabs, by key, with its Buttons' keys, labels and
+// variants, and the Texts it holds.
+const deskTabs = async (ui: any) => {
+  const tabs = ((await ui.findAll({ type: 'Box' })) as Shown[]).find(b => b.key === 'tabs')
+  if (!tabs) throw new Error('the Desktop pane drew no Box keyed tabs')
+  return { dir: tabs.props.flexDirection, texts: within(tabs, 'Text').length,
+    rows: [tabs, ...within(tabs, 'Box')].map(b => [b.props.key, b.props.flexDirection, ((b.children ?? []) as Shown[]).filter(c => c?.type === 'Button').map(c => [c.props.key, c.props.label, c.props.variant])]).filter(r => (r[2] as unknown[]).length) }
+}
+
+// #2868 D1 (Desktop tabs). Bugs it catches: Desktop drew the terminal's tab row (the tab in use as an inverse Text, a
+// key in dim text after each tab), not a segmented row of Buttons with the tab in use marked primary; a row that ran
+// past the pane's width with no `+<n> more`; or a `+<n> more` whose press did not show the other tabs, or whose
+// tabs did not switch.
+test('on Desktop the tabs are a segmented row of Buttons; a narrow pane shows the tab in use and +4 more, whose press shows the others', async ($, on) => {
+  await loadFull($, on)
+  const wide = await mountDesk($, 'Pane', 72)
+  expect(await deskTabs(wide), 'the Desktop tab row at 72 columns').toEqual({ dir: 'row', texts: 0, rows: [['tabs', 'row', [
+    ['tab-board', 'Board', 'primary'], ['tab-actions', 'Actions', 'secondary'], ['tab-belt', 'On the belt · 1', 'secondary'],
+    ['tab-needs', 'Needs you · 1', 'secondary'], ['tab-landed', 'Landed · 1', 'secondary']]]] })
+  await wide.unmount()
+  const narrow = await mountDesk($, 'Pane', 24)
+  expect(await deskTabs(narrow), 'the Desktop tab row at 24 columns').toEqual({ dir: 'column', texts: 0, rows: [['tabhead', 'row', [
+    ['tab-board', 'Board', 'primary'], ['tab-more', '+4 more', 'secondary']]]] })
+  await narrow.press({ key: 'tab-more' })
+  expect((await deskTabs(narrow)).rows[1], 'the other tabs after a press on +4 more').toEqual(['tabmore', 'column', [
+    ['tab-actions', 'Actions', 'secondary'], ['tab-belt', 'On the belt · 1', 'secondary'], ['tab-needs', 'Needs you · 1', 'secondary'], ['tab-landed', 'Landed · 1', 'secondary']]])
+  // Landed · 1 (14 columns) and +4 more (11) are 25 columns: wider than the pane, so +4 more goes under it. Bug it
+  // catches: a folded row that put the two side by side whatever their width ran past the pane's right edge.
+  await narrow.press({ key: 'tab-landed' })
+  expect((await deskTabs(narrow)).rows, 'the tab row after Landed is picked: the others hidden again').toEqual([['tabhead', 'column', [
+    ['tab-landed', 'Landed · 1', 'primary'], ['tab-more', '+4 more', 'secondary']]]])
+  await narrow.unmount()
+})
+
+// #2868 D1 (Desktop cards). Bugs it catches: the Desktop Code tab drew NEEDS YOU as lines of text, not one Button a card
+// holding a Box (Desktop grows its native button around it), or its pictures as a file source (which Desktop draws as
+// its alt) in place of png bytes.
+test('on Desktop the Needs you tab draws each card as one Button holding a Box, with its Before and After Images as png bytes', async ($, on) => {
+  const w = world(on, 'main', answer(snapshot({ needsYou: { waiting: [seen('c1-3861', 3861, shotName('a'), shotName('b'))], blocked: [BLOCKED] } })), SHOT_FILES)
+  keptShots(w)
+  await start($, 'main')
+  await units($)
+  const ui = await mountDesk($, 'Pane')
+  await ui.press({ key: 'tab-needs' })
+  await w.clock.settle()
+  await ui.redraw({ ...PANE, bodyColumns: 72 })
+  const cards = ((await ui.findAll({ type: 'Button' })) as Shown[]).filter(b => b.key?.startsWith('need:'))
+  expect(cards.map(b => [b.key, (b.children as Shown[]).map(c => c.type), within(b, 'Image').map(i => [i.props.source, i.props.alt])]),
+    'the Desktop card Buttons, what each holds and its Images').toEqual([
+    ['need:c1-3861', ['Box'], [[{ png: pngB64(640, 400) }, 'Before: 4958fb6'], [{ png: pngB64(800, 500) }, 'After: the card\'s change']]],
+    ['need:c4-3850', ['Box'], []]])
+  await ui.unmount()
+})
+
+// The rows and the Links of a menu on the desktop surface: each Button's key and label, and each Link's label and href.
+const menuShown = async (ui: any) => ({ rows: ((await ui.findAll({ type: 'Button' })) as Shown[]).map(b => [b.key, b.props.label]),
+  links: ((await ui.findAll({ type: 'Link' })) as Shown[]).map(l => [l.props.label, l.props.href]) })
+
+// #2868 D4 (the Desktop right-click menu). The surface makes a row of each Button and each Link and draws nothing else
+// (Claude Code 2.1.337), so the group's name is in each row's label. Bugs it catches: no Conveyor group the menu
+// shows (a heading Text the surface leaves out); a row other than Push now, Pause after current, Stop now: requeue <n>
+// and Open the Board, or out of that order; a Push now or Stop now that sends at its first press (no confirm), whose
+// next menu does not say to click again, or that sends nothing at the second; a row that sends another act than the
+// pane's button; and Open the Board pointing elsewhere than the Board.
+test('the Desktop right-click menu has the Conveyor rows; Push now and Stop now ask for a second press before they send', async ($, on) => {
+  const w = await openActions($, on)
+  // One menu, its row of that label pressed; what that menu showed.
+  const pressRow = async (label: string) => {
+    const ui = await mountDesk($, 'ContextMenu')
+    const { rows, links } = await menuShown(ui)
+    const shown = { texts: ((await ui.findAll({ type: 'Text' })) as Shown[]).map(t => t.text), rows: rows.map(r => r[1]), links }
+    await ui.press({ key: rows.find(r => r[1] === label)?.[0] })
+    await w.clock.settle()
+    await ui.unmount()
+    return shown
+  }
+  // The menu stacks the plugin's group, then the engine's own rows (the kit's `engine` Text): no Text of the group.
+  expect(await pressRow('Conveyor · Push now'), 'the Conveyor group of the menu').toEqual({ texts: ['engine'],
+    rows: ['Conveyor · Push now', 'Conveyor · Pause after current', 'Conveyor · Stop now: requeue 1'], links: [['Conveyor · Open the Board', 'https://localhost:8790/']] })
+  expect([acts(w), w.toasts.at(-1)], 'after one press of Push now: nothing sent, and the toast asks for a second').toEqual(
+    [[], 'Push now: click it again within 5 s to push now, with no full suite run'])
+  // A menu asked after the first press: its Push now row says what the second press does, as the pane's button does.
+  expect((await pressRow('Conveyor · Click again: push now, with no full suite run')).rows, 'the rows of the menu after one Push now').toEqual(
+    ['Conveyor · Click again: push now, with no full suite run', 'Conveyor · Pause after current', 'Conveyor · Stop now: requeue 1'])
+  expect(acts(w), 'acts after the second press of Push now').toEqual([['bookstore', 'push-now']])
+  w.runs.length = 0
+  await pressRow('Conveyor · Stop now: requeue 1')
+  expect([acts(w), w.toasts.at(-1)], 'after one press of Stop now: nothing sent, and the toast asks for a second').toEqual(
+    [[], 'Stop now: requeue 1: click it again within 5 s to stop now and requeue 1 card'])
+  expect((await pressRow('Conveyor · Click again: stop now and requeue 1 card')).rows.at(-1), 'the Stop now row of the next menu').toBe(
+    'Conveyor · Click again: stop now and requeue 1 card')
+  expect(acts(w), 'acts after the second press of Stop now').toEqual([['bookstore', 'stop']])
+  // Pause after current takes one press, as its button does.
+  w.runs.length = 0
+  await pressRow('Conveyor · Pause after current')
+  expect(acts(w), 'acts after one press of Pause after current').toEqual([['bookstore', 'pause']])
+})
+
+const PUSHED = snapshot({ health: { state: 'running', loop: true, machine: null, unpushed: [] }, control: { mode: 'run' } })
+
+// Bugs it catches (#2868 D4 review): a session started with the pane off polls nothing. The menu read only the board the
+// pane holds: with no board it drew no Conveyor row, not even Open the Board. With a board read for an earlier menu,
+// a menu opened after the project changed drew that old board, here with no Push now though a card landed; and a press
+// on an old row sent on that old board. Claude Code keeps one menu id a window: a menu that asked a read once per id
+// drew the old board when reopened in the same window. A menu that asked a read again at each redraw would run more
+// than one fetch an open.
+test('with the pane off, each right-click menu reads the board for its rows, and a press reads the board again', { options: { pane: 'off' } }, async ($, on) => {
+  const w = world(on, 'main', answer(ACTING))
+  await start($, 'main')
+  await w.clock.settle()
+  expect(fetches(w), 'fetches before the menu').toEqual([])
+  const first = await mountDesk($, 'ContextMenu', 72, 'window-1')
+  await w.clock.settle()
+  const shown = await menuShown(first)
+  expect([fetches(w).length, shown.rows.map(r => r[1]), shown.links], 'the fetches the first menu asked, its rows and its Link').toEqual(
+    [1, ['Conveyor · Push now', 'Conveyor · Pause after current', 'Conveyor · Stop now: requeue 1'], [['Conveyor · Open the Board', 'https://localhost:8790/']]])
+  // The project pushed from the Board: a press on the first menu's Push now reads the board again, and sends nothing.
+  w.fetch = answer(PUSHED)
+  w.runs.length = 0
+  await first.press({ key: shown.rows[0]?.[0] })
+  await w.clock.settle()
+  expect([fetches(w).length, acts(w), w.toasts.at(-1)], 'fetches, acts and the toast after a press of an old Push now row').toEqual(
+    [1, [], 'units: Push now is not on the Actions tab for bookstore now; nothing was sent'])
+  // The menu closes. A card landed 1 s later, which the board held (the press's read) does not have: the menu opened
+  // again in the same window reads the board again, once, and has Push now.
+  await first.unmount()
+  w.fetch = answer(ACTING)
+  await w.clock.advance(1_000)
+  w.runs.length = 0
+  const again = await mountDesk($, 'ContextMenu', 72, 'window-1')
+  await w.clock.settle()
+  expect([fetches(w).length, (await menuShown(again)).rows.map(r => r[1])], 'the fetches the menu reopened in that window asked, and its rows').toEqual(
+    [1, ['Conveyor · Push now', 'Conveyor · Pause after current', 'Conveyor · Stop now: requeue 1']])
+  await again.unmount()
+})
+
+// Bug it catches: a menu that drew the board held from before while its own read was out offered rows the project may
+// no longer have; one that was not drawn again once the read ended showed no action row at all. The read is held (a
+// slow host).
+test('with the pane off, a menu draws only Open the Board while its board read is out, and its rows once the read ends', { options: { pane: 'off' } }, async ($, on) => {
+  const w = world(on, 'main', answer(ACTING))
+  await start($, 'main')
+  await w.clock.settle()
+  const old = await mountDesk($, 'ContextMenu', 72, 'menu-old')
+  await w.clock.settle()
+  await old.unmount()
+  let release = () => {}
+  w.hold = new Promise<void>(r => { release = r })
+  await w.clock.advance(1_000)
+  const ui = await mountDesk($, 'ContextMenu', 72, 'menu-slow')
+  expect(await menuShown(ui), 'the menu while the board read is out').toEqual({ rows: [], links: [['Conveyor · Open the Board', 'https://localhost:8790/']] })
+  w.hold = undefined
+  release()
+  await w.clock.settle()
+  expect((await menuShown(ui)).rows.map(r => r[1]), 'the rows of that menu once the read ended').toEqual(
+    ['Conveyor · Push now', 'Conveyor · Pause after current', 'Conveyor · Stop now: requeue 1'])
+  await ui.unmount()
+})
+
+// Bug it catches (#2868 D4 review): a press judged its second press at the time its board read ended, not at the
+// click. With the pane off each click reads the board first; a second click 1 s after the first, whose read took 6 s,
+// found the first press forgotten (5 s) and asked for a second press again. The read is held (a slow host) across the
+// first press's 5 s.
+test('with the pane off, a second click of Stop now within 5 s sends it though its board read ends later', { options: { pane: 'off' } }, async ($, on) => {
+  const w = world(on, 'main', answer(ACTING))
+  await start($, 'main')
+  await w.clock.settle()
+  const ui = await mountDesk($, 'ContextMenu', 72, 'menu-stop')
+  await w.clock.settle()
+  const stop = (await menuShown(ui)).rows.find(r => r[1] === 'Conveyor · Stop now: requeue 1')?.[0]
+  await ui.press({ key: stop })
+  await w.clock.settle()
+  expect([acts(w), w.toasts.at(-1)], 'after the first click').toEqual([[], 'Stop now: requeue 1: click it again within 5 s to stop now and requeue 1 card'])
+  await w.clock.advance(1_000)
+  let release = () => {}
+  w.hold = new Promise<void>(r => { release = r })
+  await ui.press({ key: stop })
+  await w.clock.advance(6_000)
+  w.hold = undefined
+  release()
+  await w.clock.settle()
+  await ui.unmount()
+  expect([acts(w), w.toasts.at(-1)], 'after a second click 1 s later whose read took 6 s').toEqual(
+    [[['bookstore', 'stop']], 'Stopped bookstore: 1 card went back to the queue.'])
+})
+
+// Bug it catches (#2868 review F2, F3): the confirm was keyed on the address `stop:<repo>` only, so a second click
+// after another card started sent Stop now for 2 cards, though the click confirmed `requeue 1 card`.
+test('with the pane off, a second click of Stop now after another card started asks again for the new count and sends nothing', { options: { pane: 'off' } }, async ($, on) => {
+  const w = world(on, 'main', answer(ACTING))
+  await start($, 'main')
+  await w.clock.settle()
+  const ui = await mountDesk($, 'ContextMenu', 72, 'menu-count')
+  await w.clock.settle()
+  const stop = (await menuShown(ui)).rows.find(r => r[1] === 'Conveyor · Stop now: requeue 1')?.[0]
+  await ui.press({ key: stop })
+  await w.clock.settle()
+  expect((await menuShown(ui)).rows.find(r => r[0] === stop)?.[1], 'the Stop now row after the first click').toBe('Conveyor · Click again: stop now and requeue 1 card')
+  w.fetch = answer(snapshot({ ...JSON.parse(ACTING), belt: [BELT, { ...BELT, card: 'c8-3880', issue: 3880, title: 'Another card' }] }))
+  await ui.press({ key: stop })
+  await w.clock.settle()
+  expect([acts(w), w.toasts.at(-1)], 'after the confirm of 1 card was clicked with 2 cards on the belt').toEqual(
+    [[], 'Stop now: requeue 2: click it again within 5 s to stop now and requeue 2 cards'])
+  await ui.unmount()
+})
+
+// Bug it catches (#2868 review F1): two menus mounted at once (two windows) draw each other again as each read writes
+// the state; a menu that took such a redraw for an open asked a new read each time, and the two fetched in a loop.
+test('with the pane off, a second window\'s menu opened while the first is still open reads the board once', { options: { pane: 'off' } }, async ($, on) => {
+  const w = world(on, 'main', answer(ACTING))
+  await start($, 'main')
+  await w.clock.settle()
+  const first = await mountDesk($, 'ContextMenu', 72, 'window-1')
+  await w.clock.settle()
+  await w.clock.advance(1_000)
+  const second = await mountDesk($, 'ContextMenu', 72, 'window-2')
+  await w.clock.settle()
+  await w.clock.advance(1_000)
+  await w.clock.settle()
+  const rows = ['Conveyor · Push now', 'Conveyor · Pause after current', 'Conveyor · Stop now: requeue 1']
+  expect([fetches(w).length, (await menuShown(first)).rows.map(r => r[1]), (await menuShown(second)).rows.map(r => r[1])],
+    'fetches of the two opens, with both menus mounted, and the rows of each').toEqual([2, rows, rows])
+  await second.unmount()
+  await first.unmount()
+})
+
+// Bug it catches (#2868 D4 review): the menu and the named keys offered a button the Actions tab hides while that row's
+// action is out; a press then sent nothing and the toast read that other action's `Sending…`. The act is held (a slow
+// host) while the menu is asked and the chord pressed.
+test('while an action is out, the menu leaves out its row\'s buttons and the chord says it is not on the Actions tab', async ($, on) => {
+  const w = await openActions($, on)
+  w.files.set('/r/plugin/.claude/dashboard/actions.json', { text: ACTIONS, at: 0 })
+  w.files.set('/r/plugin/hooks/units-fetch.sh', { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 })
+  const again = reloaded(w, CHORDS)
+  // The pane on in this load, so the menu draws from the board it polls (the reloaded load keeps no pane state of its own).
+  await again.units('pane on')
+  const f = parseFetch(answer(ACTING))
+  again.publish({ now: NOW, ...boardOf(f), pluginBugs: f?.pluginBugs ?? null, limit: null, fast: { state: 'unread' }, research: { state: 'none' } })
+  const before = (await again.menu()).map(r => r.label)
+  let release = () => {}
+  w.hold = new Promise<void>(r => { release = r })
+  w.runs.length = 0
+  ;(await again.menu()).find(r => r.label === 'Conveyor · Pause after current')?.onPress?.()
+  await w.clock.advance(0)
+  expect(acts(w), 'the act out').toEqual([['bookstore', 'pause']])
+  expect((await again.menu()).map(r => r.label), 'the menu while Pause after current is out').toEqual(
+    before.filter(l => !['Conveyor · Pause after current', 'Conveyor · Stop now: requeue 1'].includes(l)))
+  await again.chord('ctrl+x p')
+  await w.clock.advance(0)
+  expect([acts(w), w.toasts.at(-1)], 'acts and the toast after the chord while Pause after current is out').toEqual(
+    [[['bookstore', 'pause']], 'units: Pause after current is not on the Actions tab for bookstore now; nothing was sent'])
+  w.hold = undefined
+  release()
+  await w.clock.settle()
+  expect((await again.menu()).map(r => r.label), 'the menu once the act answered').toEqual(before)
 })
 
 // Bug it catches: a narrow pane that ran the tabs and a line's buttons off its right edge, or buttons that fit
@@ -3311,6 +3794,33 @@ test('Queue\'s done line and its Undo stay after the next snapshot drops the hel
   expect(await key($, 'u'), 'a Button with the key u after Queue').toBe(true)
   await w.clock.settle()
   expect(acts(w), 'commands after Queue, a new snapshot, then u').toEqual([['bookstore', 'release', '3890'], ['bookstore', 'hold', '3890']])
+})
+
+// Bug it catches: with the live feed read at owner@oven and the host file pointing at buildbox, Queue, its Undo and
+// Close on a held pipeline change sent `act bookstore release 3890` (hold, close) with no --from, so the fetch ran them
+// on buildbox. Each now names where the feed read the change, as a card's buttons do. The feed holds two projects, each
+// at its own main, so a change given another record's main (the first one's) fails too.
+test('Queue, its Undo and Close on a live feed\'s held pipeline change send the feed\'s machine and that project\'s main', async ($, on) => {
+  const held = (issue: number) => snapshot({ needsYou: { waiting: [], blocked: [], pipeline: [{ issue, title: 'Deploy step change' }] }, control: { mode: 'run' } })
+  const base = JSON.parse(feed(held(3890)))
+  const records = [{ ...base.records[0], main: '/r/other' }, { repo: 'gadgetlab', main: '/r/gadget', snap: JSON.parse(held(91)) }]
+  const w = world(on, 'main', answer(snapshot()), { [FEED]: JSON.stringify({ ...base, host: 'oven', ssh: 'owner@oven', records }) })
+  await start($, 'main')
+  await w.clock.settle()
+  await key($, '2')
+  const ui = await mountPane($)
+  await ui.press({ key: 'release:bookstore/#3890' })
+  await w.clock.settle()
+  await ui.press({ key: 'undo:pipeline:bookstore/#3890' })
+  await w.clock.settle()
+  for (let i = 0; i < 2; i++) await ui.press({ key: 'close:bookstore/#3890' })
+  await w.clock.settle()
+  await ui.press({ key: 'release:gadgetlab/#91' })
+  await ui.unmount()
+  await w.clock.settle()
+  const at = ['--from', 'owner@oven', '/r/other', 'bookstore']
+  expect(acts(w), 'commands after Queue, Undo, then Close twice on the oven feed\'s bookstore #3890, then Queue on its gadgetlab #91')
+    .toEqual([[...at, 'release', '3890'], [...at, 'hold', '3890'], [...at, 'close', '3890'], ['--from', 'owner@oven', '/r/gadget', 'gadgetlab', 'release', '91']])
 })
 
 // Bug it catches: Fix offered from a copy of the Board's FIXES (a fix the Board adds or drops never reached the pane),

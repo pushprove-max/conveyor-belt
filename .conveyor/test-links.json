@@ -449,7 +449,7 @@
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     ".claude/scripts/__tests__/dashboard-server-plugin.test.sh",
     ".claude/scripts/__tests__/dashboard-view.ct2-page-live.test.mjs",
-    ".claude/scripts/__tests__/dashboard-view.rules-index.test.mjs",
+    ".claude/scripts/__tests__/dashboard-view.ct2-rules-index.test.mjs",
     ".claude/scripts/__tests__/dashboard.test.sh",
     "conveyor/tests/landmerge.test.sh",
     "docs-claims.test.sh"
@@ -481,12 +481,6 @@
     ".claude/scripts/__tests__/dashboard.test.sh"
   ],
   ".claude/dashboard/panels/release.js": [
-    ".claude/scripts/__tests__/dashboard-cards.test.sh",
-    ".claude/scripts/__tests__/dashboard-local.test.sh",
-    ".claude/scripts/__tests__/dashboard.test.sh",
-    "conveyor/tests/metrics.test.sh"
-  ],
-  ".claude/scripts/__tests__/dashboard-view.release.test.mjs": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     ".claude/scripts/__tests__/dashboard.test.sh",
@@ -1034,7 +1028,7 @@
   "conveyor/tests/fail.test.sh": [
     ".claude/scripts/__tests__/dashboard-local.test.sh"
   ],
-  ".claude/scripts/__tests__/dashboard-view.rules-standing.test.mjs": [
+  ".claude/scripts/__tests__/dashboard-view.ct2-rules-standing.test.mjs": [
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     "conveyor/foreman/foreman.test.sh"
   ],

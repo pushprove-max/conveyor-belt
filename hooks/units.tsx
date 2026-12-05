@@ -2,8 +2,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
-import { NAMED_KEYS, actionsEl, fileOf, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
-import type { Tab } from './units-actions'
+import { actionsEl, fileOf, menuEl, namedChords, namedErrors, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
+import type { Load, Tab } from './units-actions'
 import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, pathHref, rowAt, seatFromGit, seenOf, tableText, toasts } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
 import type { Line } from './elements'
@@ -671,6 +671,8 @@ const ensureBegun = ($: EngineInterface) => (begun ??= (async () => {
   if ((await $.clock.now()) < retryAt) begun = undefined
   else await begin($)
 })().catch(() => failed($)))
+// What the named actions and the right-click menu need of this load (units-actions.tsx Load); board: the one the pane draws, null before the first.
+const loadOf = ($: EngineInterface): Load => ({ begin: async () => (await ensureBegun($), !!main), polled: anyWanted, fetch: () => tick($), open: () => paneOn($, true), board: () => read($, state).then(s => s && drawnAt($, s as State).then(d => (d.snap ? { snap: d.snap, now: d.now, read: (s as State).now, ctx: ctxOf($) } : null))), readAt: async () => ((await read($, state)) as State | null)?.now ?? null })
 
 export const register: Register = (on, options) => {
   option = { pane: String(options.pane ?? 'auto') }
@@ -708,12 +710,13 @@ export const register: Register = (on, options) => {
     return { text: s ? tableText(await drawnAt($, s), Math.max(40, Number(e.presentation?.columns) || 56)) : WAITING }
   }).catch(($, e, next) => next(e))
   tabKeys(on, PANE)
-  for (const action of NAMED_KEYS) on('ui.key', { action }, async ($, e, next) => namedKey($, e, next, { begin: async () => (await ensureBegun($), !!main), polled: anyWanted, fetch: () => tick($), open: () => paneOn($, true),
-    board: () => read($, state).then(s => s && drawnAt($, s as State)).then(d => (d?.snap ? { snap: d.snap, now: d.now, ctx: ctxOf($) } : null)) })).catch(($, e, next) => next(e))
-  // /units draws nothing above the prompt. This render only begins the load: it runs on every redraw, so a reload
-  // with no session.start (the pane option turned on in /config) opens a pane that is not open yet.
+  for (const [key, n] of namedChords(options)) on('ui.key', { key }, async $ => namedKey($, n, loadOf($))).catch(($, e, next) => next(e))
+  // The Desktop Code tab's right-click menu: its Conveyor group (menuEl), the pane on or off; e.requestId names the menu.
+  on('ui.render', { component: 'ContextMenu' }, async ($, e, next) => (await ensureBegun($), main && (await menuEl($, $.ui.resolve(e), loadOf($), await nameBoardUrl($, main), e.requestId))) || next(e)).catch(($, e, next) => next(e))
+  // /units draws nothing above the prompt. This render, run at each redraw, begins the load and tells a bad chord
+  // setting once (namedErrors), so a reload with no session.start (an option changed in /config) does both too.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    void ensureBegun($)
+    void Promise.all([ensureBegun($), namedErrors($).catch(() => undefined)])
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -774,7 +777,7 @@ export const register: Register = (on, options) => {
     return (
       <Box flexDirection="column">
         {lines(top, 't')}
-        {snap ? await tabsRow($, { Box, Text, Button }, snap, cur, w, pick) : null}
+        {snap ? await tabsRow($, { Box, Text, Button }, snap, cur, w, pick, desktop) : null}
         <Box key="body" flexDirection="column" {...scroll}>
           {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctxOf($), now.boardUrl ?? '') : needsTab ? needsTab.el : lines(snap ? body[cur] : rest, 'p')}
         </Box>

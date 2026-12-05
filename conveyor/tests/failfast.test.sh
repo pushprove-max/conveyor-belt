@@ -19,20 +19,29 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # staged test files, each run alone with bash (test.fileCommand): a.test.sh, whose first case `first` fails at once
 # (each run adds a line to $T/$CASE/a-runs), and b.test.sh, whose case `early` passes and whose case `late` runs only
 # once a.test.sh has failed and a few seconds more, and leaves $T/$CASE/late. So `late` runs only in a run that goes on
-# past the first failure.
+# past the first failure. With main, the two files are main's (ffonmain), not the card's change.
 ffwt() {
   local d=$T/$CASE
   export XDG_CONFIG_HOME=$d/config
   setup '[]'; git -C "$R" worktree add -q --detach "$d/wt" && mkdir -p "$XDG_CONFIG_HOME/conveyor" \
     && echo "{\"testSlots\": 3, \"testSlotsDir\": \"$d/slots\"}" > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the worktree and its pool"
 }
-ffcard() {
-  local d=$T/$CASE w=$T/$CASE/wt
+# ffonmain: <file>..., written in main's checkout, committed on main and linked to a.txt; the worktree moves to that
+# main, and the card's staged change is a line of a.txt, which selects them. A failure of a file the card's change
+# does not touch runs again at once (testagain()); one of a file it touches does not (#2906, flaky.sh stagedfails()).
+ffonmain() {
+  local w=$T/$CASE/wt
+  git -C "$R" add "$@" && linkset "$(jq -cn '{"a.txt": $ARGS.positional}' --args "$@")" && git -C "$w" checkout -q --detach main \
+    && echo two >> "$w/a.txt" && git -C "$w" add a.txt || fail "main's test files $* could not be committed and linked to the card's change"
+}
+ffcard() { # [main]
+  local d=$T/$CASE w=$T/$CASE/wt at=$T/$CASE/wt
   ffwt
-  printf '%s\n' "echo run >> '$d/a-runs'; echo 'FAIL [first]: broken'; : > '$d/a-done'; exit 1" > "$w/a.test.sh"
+  [ "${1:-}" != main ] || at=$R
+  printf '%s\n' "echo run >> '$d/a-runs'; echo 'FAIL [first]: broken'; : > '$d/a-done'; exit 1" > "$at/a.test.sh"
   printf '%s\n' 'echo "ok early"' "i=0; while [ ! -e '$d/a-done' ] && [ \$i -lt $(loadlimit 200) ]; do i=\$((i + 1)); sleep 0.05; done" \
-    "sleep $(loadlimit 3); : > '$d/late'; echo 'ok late'" > "$w/b.test.sh" # sleep: the later case, past the first failure by enough that a stop ends it first
-  git -C "$w" add a.test.sh b.test.sh || fail "the card's change could not be staged"
+    "sleep $(loadlimit 3); : > '$d/late'; echo 'ok late'" > "$at/b.test.sh" # sleep: the later case, past the first failure by enough that a stop ends it first
+  if [ "${1:-}" = main ]; then ffonmain a.test.sh b.test.sh; else git -C "$w" add a.test.sh b.test.sh || fail "the card's change could not be staged"; fi
   # The release's command names no file (a glob): a file a suite command names is its runner, on no card's list.
   tune '.test.fileCommand = "bash" | .test.full = "for f in *.test.sh; do echo \"== $f\"; bash \"$f\" || { r=1; [ \"${CONVEYOR_TEST_FAILFAST:-}\" != 1 ] || exit 1; }; done; exit ${r:-0}"'
 }
@@ -55,10 +64,11 @@ ffrun() { # [test.full]
 # Bug it catches (#1616): a card's Test step went on after its first failed case, and waited for every other selected
 # file to end before the fix session could start. With the rule on (the default), the step fails, b.test.sh's later
 # case never runs, and the result names a.test.sh's case `first` and b.test.sh as not run, never as passed. The flaky
-# check still runs the failure that ended the run again: a.test.sh ran twice, and the first run is kept (.first).
+# check still runs the failure that ended the run again: a.test.sh ran twice, and the first run is kept (.first). The
+# two files are main's (ffcard main): a failed file of the card's own change is not run again (#2906).
 t_failfastcard() {
   local rc w=$T/$CASE/wt l
-  ffcard
+  ffcard main
   ffrun; rc=$?
   [ "$rc" != 0 ] || fail "the card's Test step with a failing case passed: $(cat "$T/$CASE/out" "$w.test")"
   [ ! -e "$T/$CASE/late" ] || fail "the step ran b.test.sh's later case after a.test.sh's case failed: $(cat "$w.test")"
@@ -167,7 +177,7 @@ ${n}fxlate() { : > '$d/late'; }" # sleep: fxslow runs past the stop, unless the 
 # card, a.test.sh, selects its cases as the pack's test-changed.sh does: those of `fail` lines naming one of its
 # cases (CONVEYOR_TEST_RERUN), all of them when a `fail` line names it alone or none names it. Its case `first`
 # fails once, and the file stops there (CONVEYOR_TEST_FAILFAST); its case `later` leaves $T/$CASE/later. The step
-# passes on re-run, and `later` ran in it.
+# passes on re-run, and `later` ran in it. a.test.sh is main's (ffonmain): one of the card's change is not run again (#2906).
 t_failfastrerun() {
   local rc d=$T/$CASE
   ffwt
@@ -176,8 +186,8 @@ t_failfastrerun() {
     'for c in $s; do case $c in' \
     "  first) if [ -e '$d/flaky' ]; then echo 'ok first'; else : > '$d/flaky'; echo 'FAIL [first]: flaky'; exit 1; fi ;;" \
     "  later) : > '$d/later'; echo 'ok later' ;;" \
-    'esac; done' > "$d/wt/a.test.sh"
-  git -C "$d/wt" add a.test.sh || fail "the card's change could not be staged"
+    'esac; done' > "$R/a.test.sh"
+  ffonmain a.test.sh
   tune '.test.fileCommand = "bash"'
   ffrun; rc=$?
   [ "$rc" = 0 ] || fail "the card's Test step with a flaky first case did not pass on re-run (exit $rc): $(cat "$d/out" "$d/wt.test")"

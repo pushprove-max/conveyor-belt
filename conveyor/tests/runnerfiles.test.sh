@@ -33,7 +33,7 @@ t_rfrepo() {
   local out
   out=$(rfeng 'MAIN=$(cd "$SRC/.." && pwd -P) PACK=$MAIN/.conveyor/project.json; runnerfiles | paste -sd " " -') \
     || fail "runnerfiles() failed on this repository's pack: $out"
-  [ "$out" = '.conveyor/lint-shell.sh .conveyor/no-browser-tests.sh .conveyor/no-records-split.sh .conveyor/test-changed.sh .conveyor/test-full.sh .conveyor/test-lint.sh conveyor/conveyor.sh conveyor/conveyor.test.sh conveyor/jq/linkslive.jq conveyor/jq/ranlines.jq conveyor/unit/unit.sh' ] \
+  [ "$out" = '.conveyor/lint-shell.sh .conveyor/no-browser-tests.sh .conveyor/no-records-split.sh .conveyor/spdx.sh .conveyor/test-changed.sh .conveyor/test-full.sh .conveyor/test-lint.sh conveyor/conveyor.sh conveyor/conveyor.test.sh conveyor/jq/linkslive.jq conveyor/jq/ranlines.jq conveyor/lib/fileeach.sh conveyor/lib/testlines.sh conveyor/tools/fnclash.sh conveyor/unit/unit.sh' ] \
     || fail "this repository's pack (.conveyor/project.json) gave another runner list: $out"
 }
 

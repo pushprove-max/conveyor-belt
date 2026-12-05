@@ -13,6 +13,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/lintyes.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codelink.sh"
 
 # Issue #7 (three Done-when items, under split.doneWhen 9), the rule On, the judge answering <answer>; card c1-7 has
 # checked it (its split line holds the issue's text, verdict under), and the judge has not been asked.
@@ -79,7 +80,7 @@ t_splitforcedkeep() {
 # up the kept patch and land it, and a split would have left that patch to rot. No judge call, one build session in all
 # (the first card's), the kept patch landed.
 t_splitforcedyes() {
-  yessetup 'mkdir -p web; echo pay >> web/pay.ts' $'USER-VISIBLE: yes: guests see a new Pay button\nVERDICT: GO'
+  yessetup 'mkdir -p web; echo pay >> web/pay.ts' $'USER-VISIBLE: yes: guests see a new Pay button\nVERDICT: GO'; codelink web/pay.ts
   jq -c '.rules.split = "on"' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
   export CONVEYOR_SPLIT_CMD='cat > "$STUB/prompt"; echo x >> "$STUB/judged"; cat "$STUB/answer"'; echo "$SPLIT2" > "$STUB/answer"
   # loop: the stop for the yes, the retry that gives it back and the landing after the approval line are turns of a card's path

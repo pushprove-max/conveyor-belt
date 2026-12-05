@@ -8,6 +8,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judgeminor.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codelink.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -369,7 +370,7 @@ t_reviewassumed() {
 # that the checklist ran (trust), so no count could see how often it runs.
 t_trustprompt() {
   local a want got t p
-  setup "[$(issue 7 2026-01-01)]"
+  setup "[$(issue 7 2026-01-01)]"; codelink run.py
   a=$STUB/asked
   sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
   echo "printf '%s\n' 'import subprocess' 'subprocess.run([\"ls\"])' > run.py" > "$STUB/build"

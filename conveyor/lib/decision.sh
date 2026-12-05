@@ -116,7 +116,7 @@ askall() { # <card> <issue> <worktree> <fields>
 # waiting. The asking session is not on a line yet, so the dollar limits read it as one more build line (SPENTMORE,
 # spent(), lib/records.sh) before the resumed session starts. Prints the resumed session's fields, the asking session's
 # folded in as its first try (BOTHTRIES, lib/review.sh), so the build line prices both. Before the resume, the answer
-# (who chose which option, a won't-fix one too) is kept for the card's review and fix sessions (askkeep()). Fails, with
+# (who chose which option, a won't-fix one too) is kept for the card's review and fix sessions (answerkeep()). Fails, with
 # the reason the card is blocked with, the file removed and the asking session's fields in <worktree>.spent
 # (askspent()), so the blocked line prices it: a request past ASKMAX, a file of another shape, a session that is not a
 # Claude build session (no id to resume: only a Claude Code build may ask, rules/card-core.md), an answer that could
@@ -148,7 +148,7 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   if [[ $o == "$ASKWONTFIX"*[![:space:]]* ]]; then w="${w}option $a: $o"; else w=''; fi
   # ch: who chose which option, in the resumed session's message and in the decision kept for the card's later sessions.
   ch=$(jq -rn --arg a "$a" --arg o "$o" --arg w "$who" '"\(if $w == "" then "The owner" else ($w | .[0:1] | ascii_upcase) + ($w | .[1:]) end) chose option \($a): \($o)"') \
-    && f=$(askkeep "$c" "$2" "$(jq -r '"The build session asked: \(.question)"' <<<"$q")"$'\n'"$ch" 2>&1) \
+    && f=$(answerkeep "$c" "$2" "$(jq -r '"The build session asked: \(.question)"' <<<"$q")"$'\n'"$ch" 2>&1) \
     || { askspent "$wt" "$4"; echo "the answer to its decision could not be kept for its review and fix sessions: ${f:0:400}"; return 1; }
   f=$(askfiling "$c" "$o" "$(jq -r .question <<<"$q")") || { askspent "$wt" "$4"; echo "$f"; return 1; }
   # On stderr, the log's: what began() says (switchcode(): a card that takes a newer commit) is no part of the fields
@@ -173,7 +173,7 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
 # entry of MAINRED (reddecide(), lib/redfix.sh), which redbrief() (lib/card.sh) reads before each session. Any other
 # card keeps none. Bug: the answer went only to the resumed build session, so a fix round could follow a finding that
 # asks for the option the answer did not pick. Fails, with why on stderr, when it is not kept.
-askkeep() { # <card> <issue> <decision>
+answerkeep() { # <card> <issue> <decision>
   local at
   at=$(clock)
   if [ "$2" != 0 ]; then locked issuedecide "$2" "$at" "$3"

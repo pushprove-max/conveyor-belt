@@ -156,3 +156,93 @@ test('the command reads the Board page with its scripts run and ends with exit 1
   assert.match(r.stdout, /^only in mockup: button Only here$/m);
   assert.doesNotMatch(r.stdout, /only in (mockup|page): tab Overview/);
 });
+
+// --frames (#2916): a card with a terminal-view mockup reads its <pre> frames as text. Bug it catches: a frame put under
+// the wrong heading (the first or the last one, not the nearest before it), its tags or entities kept, a width that
+// counts bytes, code points or the wrong line (a wide character is 2 cells, a combining mark 0, as cols() of
+// hooks/cells.js counts the terminal view), a role="heading" heading missed, or a frame of the mockup left out.
+test('--frames prints each <pre> frame as text under its nearest heading and its width', async () => {
+  const f = file(`<h1>Units</h1><p>intro</p><h2>Build &amp; <em>step</em></h2><div><pre>Build  <b>━━━━━━</b>  step 1 of 6
+<span class="dim">a &lt; b</span></pre></div><div role="heading">Footer</div><p>x</p><pre>
+q quit
+終了 終了
+ééééééé
+</pre><h3>After</h3>`);
+  const { code, out } = await main(['--frames', f]);
+  assert.equal(code, 0, out);
+  const accents = 'é'.repeat(7);
+  // The classed run is a mark (#2917); its class has no rule in this mockup.
+  assert.equal(out, `## Styles\ndim: no rule\n\n## Build & step\nwidth 26\nBuild  ━━━━━━  step 1 of 6\n{dim}a < b{/}\n\n## Footer\nwidth 9\nq quit\n終了 終了\n${accents}`);
+});
+
+// Marks (#2917): a card matches the look of a terminal view to its frame. Bug it catches: the tags of a frame removed
+// with their classes (a head, a cost or a badge read as plain text), a nested run's mark lost or closed in the wrong
+// place, a mark for an element with no class, a `{` of the text read as a mark, or the width counting the marks.
+test('--frames keeps a classed run, a nested classed run and a doubled brace in a frame', async () => {
+  const f = file(`<h2>Units</h2><pre><span class="h">HEAD <b>x</b> <span class="c">$1</span></span> {a}
+<em>plain</em>  <span class="inv  ok">/units</span>
+</pre>`);
+  const { code, out } = await main(['--frames', f]);
+  assert.equal(code, 0, out);
+  assert.equal(out, '## Styles\nh: no rule\nc: no rule\ninv: no rule\nok: no rule\n\n## Units\nwidth 13\n{h}HEAD x {c}$1{/}{/} {{a}}\nplain  {inv ok}/units{/}');
+});
+
+// Bug it catches: the `## Styles` line of a class missing its second rule or taking rules out of file order, a
+// property other than the five of the look listed, a `var()` value given with no colour from :root (or from a
+// `:root[data-theme]` rule), a selector that only ends with the class's letters (`.th` for `h`) read as its rule, or
+// a class with no rule left out.
+test('--frames lists each class under ## Styles: its rules joined, var() values resolved, no rule for a class with none', async () => {
+  const f = file(`<style>:root { --term-head: #93abff; } :root[data-theme="dark"] { --term-head: #000; }
+.term .h { color: var(--term-head); padding: 2px; } /* .h { color: red } */ .th { color: green; }</style>
+<pre><span class="h">HEAD</span> <span class="spin">◐</span></pre>
+<style>@media (min-width: 1px) { pre .h, .k { font-weight: 700; text-decoration: none; margin: 0 } }</style>`);
+  const { code, out } = await main(['--frames', f]);
+  assert.equal(code, 0, out);
+  assert.equal(out.split('\n\n')[0], '## Styles\nh: color: var(--term-head) (#93abff); font-weight: 700; text-decoration: none\nspin: no rule');
+});
+
+// Bug it catches: --plain still printing marks or the `## Styles` section, which would make every line of the text
+// match of #2916 differ; or a `{` of the text doubled in plain text.
+test('--frames --plain prints the frame text with no marks and no ## Styles section', async () => {
+  const f = file('<style>.h { color: blue; }</style><h2>Units</h2><pre><span class="h">HEAD</span> {a}</pre>');
+  const { code, out } = await main(['--frames', '--plain', f]);
+  assert.equal(code, 0, out);
+  assert.equal(out, '## Units\nwidth 8\nHEAD {a}');
+});
+
+// Bug it catches: a mockup with no frame giving a heading line, an empty line or a non-zero exit, which a card's brief
+// would show as a frame; or a Node warning on stderr (a typeless .ts module loaded for the width rule, as
+// hooks/elements.ts once was). The process run is the one place the printed output (not only main()'s text) shows as empty.
+test('--frames of a mockup with no <pre> prints nothing on stdout or stderr and exits 0', () => {
+  const r = spawnSync(process.execPath, [SCRIPT, '--frames', file('<h1>Board</h1><code>x</code>')], { encoding: 'utf8', timeout: 60000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '');
+  assert.equal(r.stderr, '');
+});
+
+// Bug it catches: the command ended with process.exit() before Node finished writing to a pipe, so `--frames ... | wc -c`
+// of a large mockup (the stored /units mockup) printed 8,192 bytes and cut the last frame. A shell pipe, not
+// spawnSync's own reader, is run: spawnSync reads fast enough that the cut does not show.
+test('--frames piped to another command writes all of its output', async () => {
+  const f = file(`<h2>Big</h2><pre>${`${'x'.repeat(60)}\n`.repeat(400)}</pre><h2>Last</h2><pre>end of the last frame</pre>`);
+  const { out } = await main(['--frames', f]);
+  const r = spawnSync('bash', ['-c', '"$0" "$1" --frames "$2" | cat | wc -c', process.execPath, SCRIPT, f], { encoding: 'utf8', timeout: 60000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(Number(r.stdout.trim()), Buffer.byteLength(`${out}\n`), r.stdout);
+});
+
+// Bug it catches: --frames reading a file over the stored-mockup limit, or taking a second file or a misplaced flag
+// (--frames, or --plain anywhere but right after --frames).
+test('--frames refuses a missing or too big file and any other argument shape', async () => {
+  const big = path.join(dir, 'bigframes.html');
+  fs.writeFileSync(big, Buffer.alloc(limitOf(fs.readFileSync(MOCKUP_SH, 'utf8')) + 1, 32));
+  for (const bad of [path.join(dir, 'none.html'), big]) {
+    const { code, out } = await main(['--frames', bad]);
+    assert.equal(code, 2, `${bad}: ${out}`);
+    assert.ok(out.includes(bad), out);
+  }
+  const x = file('<pre>x</pre>');
+  for (const args of [['--frames'], [x, '--frames'], ['--frames', x, file('')], ['--frames', x, '--plain'], ['--frames', '--plain'], ['--plain', x], [x, x, '--plain']]) {
+    assert.equal((await main(args)).code, 2, args.join(' '));
+  }
+});

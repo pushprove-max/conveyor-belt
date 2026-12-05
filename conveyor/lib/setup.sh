@@ -1642,6 +1642,8 @@ doctor() {
   ! type -P jq >/dev/null || serenadoctor # Serena, for the rule Serena (lib/serena.sh): optional, so never a missing: line
   # The machine's lean settings (lib/lean.sh, loaded from this file's folder): optional too.
   ! type -P jq >/dev/null || { { declare -F leandoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && leandoctor && audoctor; }
+  # The browser of conveyor.sh shots (commands/shots.sh): optional, a card goes on without pictures, so a note.
+  { declare -F shotsnote >/dev/null || . "${BASH_SOURCE[0]%/*}/../commands/shots.sh"; } && shotsnote
   if [ ! -e "$HOST" ]; then no "the host file $HOST" "run /conveyor-belt:setup, which writes it"
   elif ! type -P jq >/dev/null; then echo "not checked: the host file $HOST: it is read with jq"
   elif ! jq -e 'type == "object"' "$HOST" >/dev/null 2>&1; then no "a readable host file at $HOST" "make it a JSON object"

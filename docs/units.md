@@ -452,6 +452,11 @@ letter again to do the action. The open card's buttons show their letters in dim
 When a button takes the card off the list (Hold or Close), its line stays under the cards, here and on the actions
 tab, with its answer. After Hold, the line also has an `[ Undo ]` button. Close has no Undo.
 
+When the board comes from the Board's live feed, an action on a card goes only to the computer and main checkout
+where the feed read the card. When the host file reads that project on another computer or in another checkout,
+nothing is sent, and the line names the two places. When the project's engine is too old to make this check, nothing
+is sent, and the line says to use the Board.
+
 A card that waits for your yes to a visible change shows two pictures, side by side when the pane is wide enough:
 Before, the screen at the card's base commit, and After, the screen with the card's change. They are the first
 Before and After pair that the card kept for its current change. Where a picture cannot show, its text shows in
@@ -509,7 +514,8 @@ NEEDS YOU
   if Push on landing is on. If it is off, use `[ Push now ]`. When the fix card for that check has landed, the line
   says the fix is on main and tells you to use `[ Push now ]`.
   A visible change has `[ Approve ]` and `[ Decline ]`. To add a condition or a reason, use the Board. A held
-  pipeline change has `[ Queue ]` and `[ Close ]`.
+  pipeline change has `[ Queue ]` and `[ Close ]`. On the live feed's board, these go only to the computer and main
+  checkout where the feed read the change, as a card's actions do.
 
 A blocked card under NEEDS YOU is one short line, then its buttons together on the next line, indented. The line
 names the step the card failed at and how long that step ran, when the snapshot gives them. Else it has the first
@@ -554,6 +560,8 @@ file `.claude/dashboard/actions.json` sets which actions take two presses, the U
   Close, Approve and Decline take two presses. After the first press the button reads `Press s again: stop now and requeue 3 cards`. A button
   with no key reads `Click again: ...`. When the pane is too narrow for this, the button reads `Press s again`, and
   the line under it says what the second press does. After 5 seconds with no second press, the button forgets the first press.
+  When the number of cards Stop now requeues changes after the first press, the next press sends nothing and asks
+  again with the new number.
 - Pause, Resume, Pause all projects, Resume all projects, Hold and Queue take one press. The line that says it was
   done has `[ Undo ]`. The key `u` presses the newest Undo, when it is of the session's own project.
 - While the action is sent, the line shows `Sending…`. Then it shows what was done, or `Not done:` and the answer of
@@ -569,23 +577,34 @@ a line that names the line, and no `[ Fix ]`.
 
 ### Your own keys
 
-In the terminal you can bind your own keys to three actions. They have no key until you bind one:
+In the terminal you can give three actions your own keys. Each action has no key until you set one in `/config`,
+under the plugin:
 
-- `conveyor-belt:units.open` opens the pane, the same as `/units pane on`.
-- `conveyor-belt:units.pushNow` presses `[ Push now ]` of the session's own project.
-- `conveyor-belt:units.pauseAfterCurrent` presses `[ Pause after current ]` of the session's own project.
+- `unitsOpen`: `conveyor-belt:units.open` opens the pane, the same as `/units pane on`.
+- `unitsPushNow`: `conveyor-belt:units.pushNow` presses `[ Push now ]` of the session's own project.
+- `unitsPauseAfterCurrent`: `conveyor-belt:units.pauseAfterCurrent` presses `[ Pause after current ]` of the
+  session's own project.
 
-Bind them in `~/.claude/keybindings.json`, in the `Chat` context, with `command:` before the name. Claude Code
-ignores a binding to a name with no `command:`. For example:
+Each setting is a chord of two keys that ends in a letter, for example `ctrl+x u`, `ctrl+x p` and `ctrl+x n`. Claude
+Code gives the plugin only a chord that nothing binds, so do not put the chord in `~/.claude/keybindings.json`. A
+line for it there, `command:` or `null` too, keeps the key from the plugin. The first key of the chord must start a chord that
+Claude Code binds at the chat prompt, in the `Global` or `Chat` context. `ctrl+x` does. A line set to `null` does not start a chord. In the `Global`
+or `Chat` context, it also removes the action of an earlier line or a default for the same chord. A line in another
+context does not start a chord at the chat prompt. When a setting is not such a chord, two settings have the same chord, Claude Code
+binds the chord, or no bound chord starts with its first key, that action has no key, and a toast says why. The
+plugin reads `keybindings.json` when it loads, so a later change there gets no toast.
+
+To start your chords with a key other than `ctrl+x`, bind a chord that starts with that key in
+`~/.claude/keybindings.json`, in the `Chat` or `Global` context. In this example, `ctrl+k ctrl+t` shows the to-do
+list, so `ctrl+k` starts a chord. Then `ctrl+k u`, `ctrl+k n` and `ctrl+k p` can be the three settings. The file has
+no line for these three chords:
 
 ```json
-{ "bindings": [
-  { "context": "Chat", "bindings": {
-    "ctrl+k u": "command:conveyor-belt:units.open",
-    "ctrl+k p": "command:conveyor-belt:units.pauseAfterCurrent",
-    "ctrl+k n": "command:conveyor-belt:units.pushNow"
-  } }
-] }
+{
+  "bindings": [
+    { "context": "Chat", "bindings": { "ctrl+k ctrl+t": "app:toggleTodos" } }
+  ]
+}
 ```
 
 The keys work at the prompt. The pane does not have to be open or have the focus, and a session that starts with the
@@ -593,13 +612,16 @@ pane off reads the board when you press a key. Each key does the same as a press
 
 - `conveyor-belt:units.open` opens the pane at the first press.
 - `conveyor-belt:units.pauseAfterCurrent` pauses at the first press, as its button does.
-- `conveyor-belt:units.pushNow` takes two presses, as its button does. After the first `ctrl+k n`, a toast says
+- `conveyor-belt:units.pushNow` takes two presses, as its button does. After the first press, a toast says
   `Push now: press the same keys again within 5 s to push now, with no full suite run`. A press of the key or of the
-  pane's button in those 5 seconds sends it.
+  pane's button in those 5 seconds sends it. The 5 seconds count to the time you press the key, also when the board
+  read after it takes longer. One first press sends Push now one time only: another press after it was sent is a
+  new first press.
 
 A toast then shows what was done or `Not done:` and the answer, and the line on the actions tab shows it too. When the
 actions tab has no such button for the session's own project now (for example nothing landed and not pushed, or the
-project is paused), the key sends nothing and a toast says why. In Claude Desktop the keys do nothing.
+project is paused), the key sends nothing and a toast says why. In Claude Desktop the keys do nothing: use the
+right-click menu ([In Claude Desktop](#in-claude-desktop)).
 
 ## In Claude Desktop
 
@@ -607,9 +629,18 @@ Claude Desktop's Chat tab can show the board as a card in the chat. Ask Claude f
 shows:
 
 - Five figures: On belt, Ready, Waiting, Needs you and Day spend.
-- The first five cards that need you, then `and N more` when there are more. As on the Board, a card that waits for
+- Three tabs: **Needs you** with its count, **On the belt** with the count of cards on the belt, and **Landed** with
+  the count of cards landed today. The card opens on Needs you. Click a tab, or move between them with the arrow
+  keys, to show its list. On the belt lists each card with its step. Landed lists today's cards of all projects,
+  newest first, each with `landed` or `closed` and its time.
+- The first five cards of the tab, then `and N more` when there are more. As on the Board, a card that waits for
   your decision is one of them, with its question and `waits for your decision`. It shows first, with the cards
   that wait for your yes, and Needs you counts it.
+- To the right of the text of a card that waits for your yes to a visible change, its Before and After pictures
+  side by side (under the text when the card is narrow), the same pair as in [The Needs you tab](#the-needs-you-tab). When a picture cannot show, its text shows in its place:
+  `Before: 4958fb6`, `Before: none taken` or `After: the card's change`. The text shows when the picture is not
+  there, is not a PNG file or is over 400 KB. When the snapshots come from a build machine, each picture is copied
+  first to `~/.cache/conveyor/units/<card>/`. A picture that did not come is asked for again a minute later.
 - Under a card that needs you, the paths of its [links to the evidence](#links-to-the-evidence), one a line: the
   label, then the path in a fixed-width font, for example `test tests/test_cart.py:212`, and a **Copy**
   button. Copy puts the path, with its line, on your clipboard, and the button then says `Copied`. When Claude
@@ -633,7 +664,8 @@ shows:
   the time of the last good read and why the read failed. When no read has worked yet, the card shows no board, and
   the foot line says `no read has worked yet:` with why the read failed.
 
-The card only reads. Claude also gets the board as text, the head lines that `/units` shows.
+The card only reads: it has no buttons that act on a card. To approve, retry or close a card, use the Board or the
+pane. Claude also gets the board as text, the head lines that `/units` shows.
 
 To install it, run `conveyor.sh setup desktop` in your project's checkout. It writes the file
 `conveyor-units.mcpb` in the `desktop` folder of the state folder. On macOS, it opens the file, and Claude Desktop
@@ -647,7 +679,30 @@ these variables.
 
 The Code tab of Claude Desktop runs the plugin itself, with `/units` and the pane, the same as Claude Code. It does
 not need this file. In the Code tab, the whole pane scrolls, and the head and the tabs do not stay at the top
-([The pane](#the-pane)). A session keeps the plugin version it started with. After a plugin update, run `/reload-plugins`,
+([The pane](#the-pane)). The tabs are one row of buttons side by side, and the tab in use is the filled one. When they
+do not fit the pane's width, the row shows the tab in use and `+4 more`, one under the other when the two do not fit
+side by side: click `+4 more` to show the other tabs under it. The
+Needs you tab shows each card as one button. A card that waits for your yes to a visible change also shows its Before
+and After pictures, as in Claude Code
+([The Needs you tab](#the-needs-you-tab)).
+
+In place of [Your own keys](#your-own-keys), the Code tab adds a Conveyor group to the right-click menu, for the
+session's own project. Each row of the group starts with `Conveyor ·`:
+
+- `Conveyor · Push now`, `Conveyor · Pause after current` and `Conveyor · Stop now: requeue N`: the same as their
+  buttons on the actions tab.
+- `Conveyor · Open the Board`: opens the Board.
+
+**Push now** and **Stop now** ask for a second click, as their buttons do. The first click only asks. Open the menu
+again within 5 seconds: the row then reads `Click again:` and what it does. Click it to send the action. The second
+click counts from when you click, also when the board takes longer than 5 seconds to read.
+
+A row shows only when the actions tab has its button now. For example, **Push now** is not there when nothing landed
+and was not pushed, and the rows of an action that is still out are not there until it answers. The menu works with
+the pane off too. Then each menu reads the board when it opens and shows only **Open the Board** until that read
+ends, and each click reads the board again before it sends. A toast shows what each click did.
+
+A session keeps the plugin version it started with. After a plugin update, run `/reload-plugins`,
 then `/clear`, to get the `/units` and the pane of the new version. When a newer version is installed than the one
 the session runs, the session start tells you to do this.
 
@@ -662,6 +717,9 @@ no **Time** from a browser yet.
 The pane has its option in `/config`, under the plugin: `pane`, `auto`, `on` or `off`. `auto` is on in main, where the
 Foreman runs, off in every other worktree (a card's, a lane's). `/units pane on|off` sets it for the current session.
 `/units` has no other view: any other word after `/units` shows that only the pane exists.
+
+`unitsOpen`, `unitsPushNow` and `unitsPauseAfterCurrent`, in `/config` under the plugin, are the keys of three actions,
+empty by default ([Your own keys](#your-own-keys)).
 
 The toasts go with the pane: with the pane on, a toast shows when a card newly needs you (`#3861 needs your yes`,
 `#3850 is blocked`) or lands (`#3860 landed`, `#3858 closed as already fixed`, `#3880 was split`). With the pane off, no toast shows.
@@ -717,8 +775,9 @@ The fetch is
   When the project's engine is too old to say which machine its record is on, no project gets the keys on the live
   feed's board, and a line under the board says to move `plugin.commit` in `.conveyor/project.json` to a newer engine.
 
-The same script sends one of the Board's actions: `hooks/units-fetch.sh act <repo> <action> [<arg>...]`, run in the
-main checkout. The actions are the ids of `.claude/dashboard/actions.json`, and the actions that their Undo sends.
+The same script sends one of the Board's actions: `hooks/units-fetch.sh act [--from <ssh target> <main>] <repo>
+<action> [<arg>...]`, run in the main checkout. With `--from`, the action is sent only when the host file reads that
+project on that computer and in that main checkout. The actions are the ids of `.claude/dashboard/actions.json`, and the actions that their Undo sends.
 The Board's own checks and its own command for that action are used, with the Board's Python, so the script refuses
 what the Board refuses. The command runs on the same machine as the snapshots. Exit 0 means done, and the host's
 answer is on stdout. Any other exit means not done, and the reason is on stderr.

@@ -399,7 +399,7 @@ t_decisionasks() {
   jq -cn --arg c "$c" --argjson q "$ASKJSON" '{card: $c, issue: 7, tokens: {claude: 0, codex: 0}, sha: "", reason: "", result: "ok"}
     | (. + {step: "picked", time: "2026-01-01T00:00:00Z", title: "Add a line"}), (. + {step: "decision", time: "2026-01-01T00:01:00Z", decision: $q})' > "$ST/cards.jsonl"
   out=$(loop snapshot --fresh) || fail "the snapshot exited non-zero"
-  jq -e --arg c "$c" --argjson q "$ASKJSON" '.needsYou.asks == [{card: $c, issue: 7, name: null, title: "Add a line", question: $q.question, options: $q.options, since: "2026-01-01T00:01:00Z"}]
+  jq -e --arg c "$c" --argjson q "$ASKJSON" '.needsYou.asks == [{card: $c, issue: 7, name: null, title: "Add a line", question: $q.question, options: $q.options, since: "2026-01-01T00:01:00Z", paths: []}]
     and ([.belt[] | select(.card == $c) | .step] == ["decision"])' <<<"$out" > /dev/null \
     || fail "the snapshot does not give c7's question and options in needsYou.asks: $(jq -c '{asks: .needsYou.asks, belt: [.belt[] | {card, step}]}' <<<"$out")"
   now=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)

@@ -16,6 +16,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/bugproof.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codelink.sh"
 
 # nopush is bugproof.test.sh's, in helpers/bugproof.sh, which this file sources. A change to bugproof.test.sh's
 # helpers or setup runs this file too, through its link in .conveyor/test-links.json.
@@ -260,7 +261,7 @@ t_optdeleteland() {
   optmain 4; nopush
   issue 7 2026-01-01 bug | jq -c '[.title = "Optimize the test file f.test.sh"]' > "$STUB/issues.json"
   echo 'echo slow' > "$R/f.test.sh"; echo 'echo other' > "$R/g.test.sh"
-  git -C "$R" add f.test.sh g.test.sh && git -C "$R" commit -qm 'a slow test' && git -C "$R" push -q origin main || fail "main's files"
+  git -C "$R" add f.test.sh g.test.sh && codelink f.test.sh
   sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
   printf '%s\n' 'COVERED-BY: g.test.sh: one' 'COVERED-BY: g.test.sh: two' "$GO" > "$STUB/review.1"; echo 'rm f.test.sh' > "$STUB/build"
   loop run >/dev/null || fail "run exited non-zero"

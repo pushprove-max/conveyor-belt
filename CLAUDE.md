@@ -57,4 +57,5 @@ These points cost the most when missed:
   step runs each area file it selects in its own process and test slot, with only its chosen cases, as many side by
   side as it holds slots (`conveyor/lib/fileeach.sh`). Its output prints each file whole, and its results, failures,
   flaky entries and CPU time name the area file, not the case.
-- No test starts a browser; Board tests use jsdom (`.conveyor/no-browser-tests.sh` fails a run that adds one).
+- No test starts a browser; Board tests use jsdom (`.conveyor/no-browser-tests.sh` fails a run that adds one). A card
+  takes pictures only with `conveyor.sh shots`, whose file is the check's one exception.

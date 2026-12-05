@@ -30,7 +30,7 @@
 # ssh, else why nothing was asked: nofile (no host file; the line then names the two paths looked at) or config (it
 # is not understood).
 # Usage: units-fetch.sh [feed <units-feed.json> | map <units-feed.json> | fresh <repo>... | stamp | foreman
-# | act <repo> <action> [<arg>...] | file <repo> <card> <label> <path>]. act: one of the Board's actions, run on the
+# | act [--from <ssh target> <main>] <repo> <action> [<arg>...] | file <repo> <card> <label> <path>]. act: one of the Board's actions, run on the
 # host (below). file: a file a card that needs you names, found or copied to open (below). foreman:
 # the Foreman's lines alone, nothing else read. map: as feed, but it ends after the testmap, maprec and maphost lines,
 # with no engine and no host line. /units runs the plugin's own fetch in this mode when the project's engine is older
@@ -176,15 +176,34 @@ rssh() { # <seconds> <command> [<ssh option>...]: the command on the build machi
   t=$((t - (SECONDS - s0))); [ "$t" -gt 0 ] || return 124
   timeout -k 2 "$t" ssh -o BatchMode=yes -o ConnectTimeout=5 "$@" "${mux[@]}" "$target" "$c" 2>/dev/null
 }
-# act <repo> <action> [<arg>...]: one action of .claude/dashboard/actions.json, sent as the Board sends it.
+# recat <repo> [<ssh target> <main>]: sets m, the main the host file reads repo at. With a machine (empty for this one)
+# and a main, a live feed's card's, where its snapshot was read: only when those are the host file's for that record,
+# as the act or the file goes where the host file says. Else the reason on stderr, and return 1.
+recat() {
+  m=$(jq -r --arg r "$1" 'first(.records[]? | select(.repo == $r) | .main | strings) // empty' <<<"$got" 2>/dev/null)
+  m=${m%"${m##*[!/]}"}
+  [ -n "$m" ] || { echo "the host file has no record $1" >&2; return 1; }
+  [ $# = 3 ] || return 0
+  local want=''; [ "$remote" = 0 ] || want=$target
+  [ "$2" = "$want" ] && [ "${3%"${3##*[!/]}"}" = "$m" ] \
+    || { echo "the card was read at ${2:-this computer} in $3, and the host file reads $1 at ${want:-this computer} in $m" >&2; return 1; }
+}
+# act [--from <ssh target> <main>] <repo> <action> [<arg>...]: one action of .claude/dashboard/actions.json, sent as
+# the Board sends it. With --from (a live feed's card: the machine, empty for this one, and the main its snapshot was
+# read at), it is sent only when those are the host file's for that record (recat); else exit 1, nothing sent.
 # .claude/scripts/control_cli.py, run with the Board's python (dashboard.sh's BOARD_PY) for this checkout's host file,
 # checks it and prints the command the Board's server runs for it; that command runs here or over ssh (rssh), as the
 # snapshots are asked. Exit 0 with the host's answer on stdout: done. Any other exit: refused or not done, with the
 # reason on stderr: control_cli.py's, or the host's (the last line of the command's stderr, as the Board shows it).
 # The wait is the one the server gives the action (control_timeout), which control_cli.py --timeout prints first.
 if [ "$mode" = act ]; then
-  [ $# -ge 2 ] || { echo 'usage: units-fetch.sh act <repo> <action> [<arg>...]' >&2; exit 2; }
+  # /units sends --from only to a fetch with this line (units-actions.tsx send).
+  from=() n=2
+  if [ "${1:-}" = --from ]; then n=5; fi
+  [ $# -ge "$n" ] || { echo 'usage: units-fetch.sh act [--from <ssh target> <main>] <repo> <action> [<arg>...]' >&2; exit 2; }
+  [ "$n" = 2 ] || { from=("$2" "$3"); shift 3; }
   [ -e "$cfg" ] && [ "$ok" = 0 ] || { echo 'units-fetch: conveyor/host.json is missing or not understood; nothing changed' >&2; exit 1; }
+  [ "${#from[@]}" = 0 ] || recat "$1" "${from[@]}" || exit 1
   py=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/board-venv/bin/python3
   [ -x "$py" ] || { echo "units-fetch: the Board's python $py is not there: run conveyor.sh setup; nothing changed" >&2; exit 1; }
   repo=$1 act=$2; shift 2
@@ -226,14 +245,7 @@ if [ "$mode" = file ]; then
     || [[ ! ${x#"$card".} =~ ^(out|review|test)$ || $x != "$card".* ]] || [[ $r != kept/"$card/$x" && $r != */kept/"$card/$x" ]] || away=1
   [[ -n $p && $p != /* && ( /$p/ != */../* || $away = 1 ) && $p != *[[:cntrl:]]* ]] || { echo "not a path in the checkout: $p" >&2; exit 2; }
   [ -e "$cfg" ] && [ "$ok" = 0 ] || { echo 'conveyor/host.json is missing or not understood' >&2; exit 1; }
-  m=$(jq -r --arg r "$repo" 'first(.records[]? | select(.repo == $r) | .main | strings) // empty' <<<"$got" 2>/dev/null)
-  m=${m%"${m##*[!/]}"}
-  [ -n "$m" ] || { echo "the host file has no record $repo" >&2; exit 1; }
-  if [ $# = 6 ]; then
-    want=''; [ "$remote" = 0 ] || want=$target
-    [ "$5" = "$want" ] && [ "${6%"${6##*[!/]}"}" = "$m" ] \
-      || { echo "the card was read at ${5:-this computer} in $6, and the host file reads $repo at ${want:-this computer} in $m" >&2; exit 1; }
-  fi
+  recat "$repo" "${@:5}" || exit 1
   c="m=$(printf %q "$m") p=$(printf %q "$p"); f=\$m/\$p"
   [ "$label" != log ] || { [[ $p == */* ]] && [ "$away" = 0 ]; } \
     || c="$c; d=\$(CONVEYOR_MAIN=\$m bash $(printf %q "$engine/conveyor/conveyor.sh") state-dir 2>/dev/null); k=\$(head -n 1 \"\$d/cards-folder\" 2>/dev/null); case \$k in conveyor-cards|conveyor-cards-*) ;; *) k=conveyor-cards ;; esac; f=\${m%/*}/\$k/\$p"

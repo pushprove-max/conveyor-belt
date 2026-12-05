@@ -9,6 +9,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ownfiles.sh"
 
 # Two open entries of area:engine and one a batch card holds, on the list.
 actlist() {
@@ -60,7 +61,7 @@ t_healsharmnoissue() {
 
 # An entry whose finding names conveyor/lib/run.sh, with conveyor/lib/ the pack's pipeline files.
 pipeentry() {
-  tune '.pipelineFiles = ["conveyor/lib/"]'
+  ownfiles conveyor/lib/run.sh; tune '.pipelineFiles = ["conveyor/lib/"]'
   jq -cn '{id: "h00000000a4", time: "2026-11-21T00:00:00Z", card: "c7", issue: 7, repo: "main", area: "area:engine", finding: "[P2] conveyor/lib/run.sh:680 a late retry. Proof: run.sh:680", why: "the next turn retries", effect: "self-heals", from: "review"}' >> "$ST/selfheals.jsonl"
 }
 

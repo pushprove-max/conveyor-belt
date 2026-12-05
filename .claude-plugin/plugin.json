@@ -45,6 +45,24 @@
         "24-hour"
       ],
       "default": "12-hour"
+    },
+    "unitsOpen": {
+      "type": "string",
+      "title": "Key: open the pane",
+      "description": "The chord of conveyor-belt:units.open, which opens the pane as /units pane on does: two keys that end in a letter, such as ctrl+x u, bound to nothing in keybindings.json. Empty: no key.",
+      "default": ""
+    },
+    "unitsPushNow": {
+      "type": "string",
+      "title": "Key: Push now",
+      "description": "The chord of conveyor-belt:units.pushNow, which presses Push now of this session's project (two presses): two keys that end in a letter, such as ctrl+x n, bound to nothing in keybindings.json. Empty: no key.",
+      "default": ""
+    },
+    "unitsPauseAfterCurrent": {
+      "type": "string",
+      "title": "Key: Pause after current",
+      "description": "The chord of conveyor-belt:units.pauseAfterCurrent, which presses Pause after current of this session's project: two keys that end in a letter, such as ctrl+x p, bound to nothing in keybindings.json. Empty: no key.",
+      "default": ""
     }
   },
   "engines": {

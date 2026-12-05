@@ -24,8 +24,14 @@ const moreOpen = atom({ plugin: 'conveyor-belt', key: 'tabsMore' } as const, fal
 type Said = { text: string; sending?: boolean; undo?: Act | null; lead?: string; section?: string; alone?: boolean }
 // The line an answer is for: its row's address, its lead, its section's title and whether its lead is alone (Row alone).
 type Line = { addr: string; lead: string; section: string; alone?: boolean }
-type Presses = { armed: { addr: string; at: number } | null; said: Record<string, Said>; undoRow: string | null }
+// n: each arm's number (arms: the last given), and spent: the number of the arm a second press last sent, so another
+// named key's press that read that arm before it was sent (KeyAt) arms again and does not send it twice.
+// armed.again: what the first press asked to confirm (Act again, which names Stop now's count).
+type Presses = { armed: { addr: string; at: number; n?: number; again?: string } | null; said: Record<string, Said>; undoRow: string | null; arms?: number; spent?: number }
 export const presses = atom({ plugin: 'conveyor-belt', key: 'presses' } as const, { armed: null, said: {}, undoRow: null } as Presses)
+// Whether the arm is for this button as it reads now: its address and the words it asked to confirm. A Stop now armed
+// for 1 card is not armed once 2 are on the belt, so its next press asks again and sends nothing.
+const armedOn = (armed: Presses['armed'], a: Act) => armed?.addr === a.addr && armed.again === a.again
 // A first press of a two-press action is forgotten after ARM_MS, as the Board's ARM_MS.
 export const ARM_MS = 5000
 // An action waits on the host as long as the Board's server gives it (units-fetch.sh act, control_timeout): 190 s at
@@ -49,33 +55,57 @@ function fixesOf($: EngineInterface) {
 }
 
 // The press's command: the fetch script's act mode, in the main checkout. An install whose fetch has no act mode (an
-// engine older than it) would take `act` for a whole fetch: it is never run, and the line says why.
+// engine older than it) would take `act` for a whole fetch: it is never run, and the line says why. A live feed's
+// card's action (a.from) goes with --from, where its snapshot was read: the fetch sends it only when the host file
+// reads that record there. One whose feed does not name that, or a fetch with no --from (it would send it where the
+// host file points, another machine's card), is never sent.
+const keptOf = (line: Line) => ({ lead: line.lead, section: line.section, ...(line.alone ? { alone: true } : {}) })
 async function send($: EngineInterface, ctx: Ctx, a: Act, line: Line, undo: Act | null) {
-  const row = line.addr, kept = { lead: line.lead, section: line.section, ...(line.alone ? { alone: true } : {}) }
+  const row = line.addr, kept = keptOf(line)
   await update($, presses, p => ({ ...p, armed: null, said: { ...p.said, [row]: { text: 'Sending…', sending: true, ...kept } } }))
   const fetch = await ctx.fetch()
   const text = await $.fs.read(fetch).catch(() => undefined)
   let said: Said
   if (typeof text !== 'string' || !text.includes('"$mode" = act')) said = { text: `Not done: ${fetch} has no act mode (the project's engine is older); use the Board`, ...kept }
+  else if (a.from && (a.from.ssh === null || !a.from.main)) said = { text: 'Not done: the live feed does not name the machine or checkout of this card; use the Board', ...kept }
+  else if (a.from && !text.includes('"${1:-}" = --from')) said = { text: `Not done: ${fetch} cannot check where this card was read (the project's engine is older); use the Board`, ...kept }
   else {
-    const r = await $.process.run(['bash', fetch, 'act', a.repo, a.id, ...a.args], { cwd: ctx.main, timeoutMs: ACT_MS }).catch(() => undefined)
+    const at = a.from ? ['--from', a.from.ssh ?? '', a.from.main] : []
+    const r = await $.process.run(['bash', fetch, 'act', ...at, a.repo, a.id, ...a.args], { cwd: ctx.main, timeoutMs: ACT_MS }).catch(() => undefined)
     const answer = (r ? (r.stderr || r.stdout).replace(/\s+/g, ' ').trim() : '') || (r ? `exit ${r.exitCode}` : 'the command did not run')
     said = r && r.exitCode === 0 ? { text: a.done, undo, ...kept } : { text: `Not done: ${answer}`, ...kept }
   }
   await update($, presses, p => ({ ...p, said: { ...p.said, [row]: said }, undoRow: said.undo ? row : p.undoRow === row ? null : p.undoRow }))
 }
 
+// The time of a named key's press and the armed button then, read before its press fetches the board (pressNamed).
+type KeyAt = { at: number; armed: Presses['armed'] }
 // One press of a button: a two-press action's first press arms it; a second within ARM_MS sends it. A one-press action
 // is sent at once, and its done line offers its Undo (actions.json undo). A line whose action is out takes no press.
-async function press($: EngineInterface, ctx: Ctx, a: Act, line: Line, def: Def) {
+// key: a named key's press, whose ARM_MS counts from the key, not from the end of the fetch before this call; the
+// first press's arm is stamped now, when its toast tells you to press again. A press sends only an arm whose words are
+// the button's now (armedOn), so Stop now never requeues more cards than were confirmed. The arm is read and taken in one update,
+// and an arm once sent (spent) sends no more: two presses that read the same arm send it once.
+async function press($: EngineInterface, ctx: Ctx, a: Act, line: Line, def: Def, key?: KeyAt) {
   const now = await $.clock.now()
-  const p = await read($, presses)
-  if (p.said[line.addr]?.sending) return
-  if (def.presses === 2 && !(p.armed?.addr === a.addr && now - p.armed.at <= ARM_MS)) {
-    await update($, presses, q => ({ ...q, armed: { addr: a.addr, at: now } }))
-    $.clock.after(ARM_MS, () => void update($, presses, q => (q.armed?.addr === a.addr && q.armed.at === now ? { ...q, armed: null } : q)).catch(() => undefined))
-    return
-  }
+  // What the update's last run decided (update runs it again on a miss): nothing, arm number n, or send.
+  const out: { go: 'none' | 'arm' | 'send'; n: number } = { go: 'none', n: 0 }
+  await update($, presses, p => {
+    out.go = 'none'
+    if (p.said[line.addr]?.sending) return p
+    const armed = key ? key.armed : p.armed, at = key ? key.at : now
+    if (def.presses === 2 && !(armed && armedOn(armed, a) && at - armed.at <= ARM_MS && (armed.n === undefined || armed.n !== p.spent))) {
+      out.go = 'arm'
+      out.n = (p.arms ?? 0) + 1
+      return { ...p, arms: out.n, armed: { addr: a.addr, at: now, n: out.n, again: a.again } }
+    }
+    out.go = 'send'
+    return { ...p, armed: null, ...(def.presses === 2 && armed?.n !== undefined ? { spent: armed.n } : {}),
+      said: { ...p.said, [line.addr]: { text: 'Sending…', sending: true, ...keptOf(line) } } }
+  })
+  const n = out.n
+  if (out.go === 'arm') $.clock.after(ARM_MS, () => void update($, presses, q => (q.armed?.addr === a.addr && q.armed.n === n ? { ...q, armed: null } : q)).catch(() => undefined))
+  if (out.go !== 'send') return
   const undo = def.presses === 1 && def.undo ? { ...a, addr: `undo:${a.addr}`, id: def.undo, label: 'Undo', again: '', done: 'Undone.' } : null
   await send($, ctx, a, line, undo)
 }
@@ -91,12 +121,14 @@ type El = any
 // `+<n> more` (on the line under it when the two do not fit), and a press on it shows the other tabs under it, a line
 // each. A tab whose key does not fit beside it has its key on the line under it.
 // more: whether the other tabs are shown (moreOpen), and how to show or hide them.
+// desktop: the Desktop Code tab draws the tabs as a segmented row (segmentsEl).
 export const tabsEl = (ui: { Box: El; Text: El; Button: El }, snap: Snap, cur: Tab, w: number, pick: (t: Tab) => void,
-  more: { open: boolean; set: (open: boolean) => void }) => {
+  more: { open: boolean; set: (open: boolean) => void }, desktop = false) => {
   const { Box, Text, Button } = ui
   const names: Record<Tab, string> = { board: 'Board', actions: 'Actions', belt: `On the belt · ${snap.belt.length}`,
     needs: `Needs you · ${snap.needs.length}`, landed: `Landed · ${snap.landedCount}` }
   const tabs = TABS.map((t, i): [Tab, string, string] => [t, names[t], String(i + 1)])
+  if (desktop) return segmentsEl(ui, tabs, cur, w, pick, more)
   // Each tab: the one shown ` label ` (2 columns more than its label), the other `[ label ]` (4 more), then a space and
   // its key; a space between two.
   const tabCols = (t: Tab, l: string) => cols(l) + (t === cur ? 2 : 4)
@@ -116,8 +148,7 @@ export const tabsEl = (ui: { Box: El; Text: El; Button: El }, snap: Snap, cur: T
   if (tabs.reduce((x, [t, l]) => x + 1 + tabCols(t, l) + 2, -1) <= w) {
     return <Box key="tabs" flexDirection="row">{tabs.map((x, i) => tabEl(x, i > 0, () => pick(x[0])))}</Box>
   }
-  const shown = tabs.filter(x => x[0] === cur), others = tabs.filter(x => x[0] !== cur)
-  const label = `+${others.length} more`
+  const { shown, others, label } = folded(tabs, cur)
   const oneLine = shown.reduce((x, [t, l]) => x + tabCols(t, l) + 2 + 1, cols(label) + 4) <= w
   return (
     <Box key="tabs" flexDirection="column">
@@ -131,6 +162,36 @@ export const tabsEl = (ui: { Box: El; Text: El; Button: El }, snap: Snap, cur: T
   )
 }
 
+// The tab row folded, on both surfaces: the tab shown, the other tabs, and the label of the Button that shows them.
+const folded = (tabs: [Tab, string, string][], cur: Tab) => {
+  const others = tabs.filter(x => x[0] !== cur)
+  return { shown: tabs.filter(x => x[0] === cur), others, label: `+${others.length} more` }
+}
+
+// The tabs on the Desktop Code tab: a segmented row, every tab a Button side by side with no gap and no key text, the
+// one shown `primary` and the others `secondary` (Desktop draws a Button natively, and no Text beside it). When they do
+// not fit the width (each Button its label and 4 columns), the row holds the tab shown and `+<n> more` (the one under
+// the other when the two do not fit), and a press on that shows the other tabs under it as a column, as on the terminal.
+const segmentsEl = (ui: { Box: El; Button: El }, tabs: [Tab, string, string][], cur: Tab, w: number, pick: (t: Tab) => void,
+  more: { open: boolean; set: (open: boolean) => void }) => {
+  const { Box, Button } = ui
+  const seg = ([t, label, key]: [Tab, string, string]) =>
+    <Button key={`tab-${t}`} label={label} hotkey={key} variant={t === cur ? 'primary' : 'secondary'} onPress={() => pick(t)} />
+  const width = (xs: [Tab, string, string][]) => xs.reduce((x, [, l]) => x + cols(l) + 4, 0)
+  if (width(tabs) <= w) return <Box key="tabs" flexDirection="row">{tabs.map(seg)}</Box>
+  const { shown, others, label } = folded(tabs, cur)
+  const oneLine = width([...shown, [cur, label, '']]) <= w
+  return (
+    <Box key="tabs" flexDirection="column">
+      <Box key="tabhead" flexDirection={oneLine ? 'row' : 'column'}>
+        {shown.map(seg)}
+        <Button key="tab-more" label={label} variant="secondary" onPress={() => more.set(!more.open)} />
+      </Box>
+      {more.open ? <Box key="tabmore" flexDirection="column">{others.map(seg)}</Box> : null}
+    </Box>
+  )
+}
+
 // The pick of the last tab row drawn (tabsRow), for the keys 1 to 5 (tabKeys); null until a tab row is drawn in this
 // load, and again once the pane is drawn with no tab row (noTabs).
 let lastPick: ((t: Tab) => void) | null = null
@@ -140,12 +201,12 @@ export function noTabs() {
   noNeeds()
 }
 // The pane's tab row (tabsEl) with its other tabs shown or hidden (moreOpen); a tab picked hides them. On another tab
-// than Needs you, the letters of its card in focus go on (needKeys).
-export async function tabsRow($: EngineInterface, ui: { Box: El; Text: El; Button: El }, snap: Snap, cur: Tab, w: number, pick: (t: Tab) => void) {
+// than Needs you, the letters of its card in focus go on (needKeys). desktop: the Desktop Code tab's segmented row.
+export async function tabsRow($: EngineInterface, ui: { Box: El; Text: El; Button: El }, snap: Snap, cur: Tab, w: number, pick: (t: Tab) => void, desktop = false) {
   if (cur !== 'needs') noNeeds()
   const set = (open: boolean) => void update($, moreOpen, () => open).catch(() => undefined)
   lastPick = t => { set(false); pick(t) }
-  return tabsEl(ui, snap, cur, w, lastPick, { open: (await read($, moreOpen)) === true, set })
+  return tabsEl(ui, snap, cur, w, lastPick, { open: (await read($, moreOpen)) === true, set }, desktop)
 }
 
 // The keys 1 to 5 in the terminal pane `pane` pick the tabs, those a narrow tab row folds under `+<n> more` too (a
@@ -155,6 +216,8 @@ export async function tabsRow($: EngineInterface, ui: { Box: El; Text: El; Butto
 export function tabKeys(on: Parameters<Register>[0], pane: string) {
   needKeys(on, pane)
   lastPick = null
+  // A load starts with no menu read (menuBoard): one asked under an earlier load's clock is none of its.
+  menuRead = null
   for (const [i, t] of TABS.entries()) {
     on('ui.key', { component: 'Pane', requestId: pane, key: String(i + 1) }, async ($, e, next) => {
       if (!lastPick || e.ctrl || e.meta) return next(e)
@@ -164,41 +227,154 @@ export function tabKeys(on: Parameters<Register>[0], pane: string) {
   }
 }
 
-// The named actions, with no default chord: you bind each in ~/.claude/keybindings.json, and Claude Code 2.1.337 raises
-// the chord in `ui.key` with the bound action, at the prompt: the terminal only. Its keybindings.json keeps only its own
-// actions and `command:<name>` ones (the others it drops), so a binding names `command:` and the action's name, in the
-// "Chat" context, and the hook matches that whole string. open is `/units pane on`; the others press the session's own
-// project's pane button of that actions.json id and label.
-export const NAMED_OPEN = 'command:conveyor-belt:units.open'
-export const NAMED: Record<string, { id: string; label: string }> = {
-  'command:conveyor-belt:units.pushNow': { id: 'push-now', label: 'Push now' },
-  'command:conveyor-belt:units.pauseAfterCurrent': { id: 'pause', label: 'Pause after current' },
+// The named actions, with no default chord: each takes the chord its plugin setting (/config) names. Claude Code 2.1.337
+// raises `ui.key` for no chord bound in keybindings.json (a `command:` or null binding too); a chord that nothing binds and that
+// ends in a letter it raises as one key, spelled whole (`ctrl+x n`), in the terminal only, when its first key starts
+// some bound chord (ctrl+x does). open is `/units pane on`; the others press the session's own project's pane button
+// of that actions.json id and label.
+export const NAMED = [
+  { name: 'conveyor-belt:units.open', setting: 'unitsOpen' },
+  { name: 'conveyor-belt:units.pushNow', setting: 'unitsPushNow', id: 'push-now', label: 'Push now' },
+  { name: 'conveyor-belt:units.pauseAfterCurrent', setting: 'unitsPauseAfterCurrent', id: 'pause', label: 'Pause after current' },
+] as const
+export type Named = (typeof NAMED)[number]
+// A chord as ui.key spells it: a key with one or more modifiers, a space and a letter.
+const CHORD = /^(?:(?:ctrl|alt|meta|shift)\+)+[^\s+]+ [a-z]$/
+// The chords of the named actions' settings: an empty or missing setting has none; a setting that is not one chord
+// (CHORD) or names the chord of an earlier one has none, and an error says so.
+export function chordsOf(options: Record<string, unknown>): { chords: [string, Named][]; errors: string[] } {
+  const chords: [string, Named][] = [], errors: string[] = []
+  for (const n of NAMED) {
+    const raw = String(options[n.setting] ?? '').trim()
+    const chord = raw.toLowerCase().replace(/\s+/g, ' ')
+    const had = chords.find(([c]) => c === chord)
+    if (!raw) continue
+    if (!CHORD.test(chord)) errors.push(`units: the setting ${n.setting} is "${raw}", not two keys that end in a letter, such as ctrl+x n: ${n.name} has no key`)
+    else if (had) errors.push(`units: the setting ${n.setting} is "${raw}", the chord of ${had[1].setting} already: ${n.name} has no key`)
+    else chords.push([chord, n])
+  }
+  return { chords, errors }
 }
-export const NAMED_KEYS = [NAMED_OPEN, ...Object.keys(NAMED)]
-// What a named action presses on: the board the pane draws, its time, and where its actions run.
-export type Board = { snap: Snap; now: number; ctx: Ctx }
+// The chords Claude Code 2.1.337 binds with no keybindings.json, in all its contexts. Claude Code has no call that lists
+// its bindings, so this list is kept in step with its defaults.
+export const DEFAULT_CHORDS = ['ctrl+x a', 'ctrl+x b', 'ctrl+x ctrl+a', 'ctrl+x ctrl+b', 'ctrl+x ctrl+e', 'ctrl+x ctrl+k', 'ctrl+x ctrl+r',
+  'ctrl+x ctrl+s', 'ctrl+x down', 'ctrl+x enter', 'ctrl+x left', 'ctrl+x r', 'ctrl+x right', 'ctrl+x tab', 'ctrl+x up', 'ctrl+x x']
+// The keybindings.json contexts Claude Code 2.1.337 reads at the chat prompt, where a /units chord is pressed.
+const PROMPT_CONTEXTS: readonly string[] = ['Global', 'Chat']
+// Why Claude Code raises no ui.key for a chord (CHORD), '' when it raises one: the chord is bound, or no bound chord
+// starts with its first key. Bound: named by the defaults or by keybindings.json `user` in any context, with any value:
+// Claude Code resolves a chord named with null as unbound and keeps it too. A first key starts a chord at the chat
+// prompt only when a chord that starts with it has an action there: Claude Code 2.1.337 reads only the contexts
+// active at the prompt (PROMPT_CONTEXTS) and takes the last entry for a chord, the defaults first, so a later null
+// entry there takes away a default's or an earlier entry's action, and a block of another context neither adds nor
+// takes away one. A user file of another shape adds nothing.
+export function chordBlocked(chord: string, user: unknown): string {
+  const bound = new Set(DEFAULT_CHORDS), starts = new Set(DEFAULT_CHORDS)
+  const blocks = (user as { bindings?: unknown } | null)?.bindings
+  for (const b of Array.isArray(blocks) ? blocks : []) {
+    const map = (b as { bindings?: unknown } | null)?.bindings
+    if (!map || typeof map !== 'object' || Array.isArray(map)) continue
+    const atPrompt = PROMPT_CONTEXTS.includes((b as { context?: unknown }).context as string)
+    for (const [k, v] of Object.entries(map)) {
+      const c = k.trim().toLowerCase().replace(/\s+/g, ' ')
+      bound.add(c)
+      if (!atPrompt) continue
+      if (v !== null) starts.add(c)
+      else starts.delete(c)
+    }
+  }
+  if (bound.has(chord)) return 'a chord Claude Code binds (by default or in keybindings.json), so Claude Code keeps it'
+  const first = chord.split(' ')[0]
+  if (![...starts].some(c => c.startsWith(`${first} `))) return `and no bound chord starts with ${first}, so Claude Code does not pass the chord on`
+  return ''
+}
+// The settings' errors (chordsOf), shown as toasts once a load (namedErrors), and the chords to hold to the bindings
+// then (chordBlocked): Claude Code's keybindings.json, in CLAUDE_CONFIG_DIR, else ~/.claude.
+let chordErrors: string[] = []
+let chordsSet: [string, Named][] = []
+export async function namedErrors($: EngineInterface) {
+  const errs = chordErrors, set = chordsSet
+  chordErrors = []
+  chordsSet = []
+  if (set.length) {
+    const home = (await $.env.get('HOME').catch(() => undefined)) || ''
+    const dir = (await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined)) || (home && `${home}/.claude`)
+    const text = dir ? await $.fs.read(`${dir}/keybindings.json`).catch(() => '') : ''
+    let user: unknown = null
+    try { user = text ? JSON.parse(String(text)) : null } catch { user = null }
+    for (const [c, n] of set) {
+      const why = chordBlocked(c, user)
+      if (why) errs.push(`units: the setting ${n.setting} is "${c}", ${why}: ${n.name} has no key`)
+    }
+  }
+  for (const t of errs) await $.ui.toast(t)
+}
+// What a named action presses on: the board the pane draws, its time, when it was read (the state's own now), and
+// where its actions run.
+export type Board = { snap: Snap; now: number; read: number; ctx: Ctx }
 const lineOf = (section: string, r: Row): Line => ({ addr: r.addr, lead: r.lead, section, ...(r.alone ? { alone: true } : {}) })
 
-// A press of a named action (NAMED): the same press as a click on the pane's button of the own project (press), so a
-// two-press action's first press arms that button and a second within ARM_MS, from the chord or the button, sends it.
-// Answers what the toast says: what to press next, the action's answer, or why nothing was sent.
-export async function pressNamed($: EngineInterface, n: { id: string; label: string }, b: Board | null): Promise<string> {
+// The own project's button of an actions.json id as the board's Actions tab shows it now, with its def and its row's
+// line; null when the tab shows none: no such button, an id with no def, or a row whose action is out (rowOf draws no
+// button on it).
+const ownAct = (b: Board, id: string, defs: Map<string, Def>, p: Presses): { a: Act; def: Def; line: Line } | null => {
+  const own = b.snap.own ?? '', def = defs.get(id)
+  if (!def) return null
+  for (const s of actionsOf(b.snap, b.now)) {
+    for (const r of s.rows) {
+      const a = r.acts.find(x => x.id === id && x.repo === own)
+      if (a) return p.said[r.addr]?.sending ? null : { a, def, line: lineOf(s.title, r) }
+    }
+  }
+  return null
+}
+
+// A press of a named action (NAMED, and a row of the right-click menu: menuEl): the same press as a click on the pane's
+// button of the own project (press), so a two-press action's first press arms that button and a second within ARM_MS,
+// from the chord, the menu or the button, sends it. Answers what the toast says: what to press next (again: how a
+// second press is made), the action's answer, or why nothing was sent.
+export async function pressNamed($: EngineInterface, n: { id: string; label: string }, b: Board | null, key: KeyAt, again = 'press the same keys again'): Promise<string> {
   if (!b) return `units: ${n.label}: the board could not be read; nothing was sent`
   const got = await defsOf($)
   if ('error' in got) return got.error
-  const def = got.defs.get(n.id)
-  const own = b.snap.own ?? ''
-  for (const s of actionsOf(b.snap, b.now)) {
-    for (const r of s.rows) {
-      const a = r.acts.find(x => x.id === n.id && x.repo === own)
-      if (!a || !def) continue
-      await press($, b.ctx, a, lineOf(s.title, r), def)
-      const p = await read($, presses)
-      if (p.armed?.addr === a.addr) return `${a.label}: press the same keys again within ${ARM_MS / 1000} s to ${a.again}`
-      return p.said[r.addr]?.text ?? ''
-    }
-  }
-  return `units: ${n.label} is not on the Actions tab for ${own || 'this session\'s project'} now; nothing was sent`
+  const found = ownAct(b, n.id, got.defs, await read($, presses))
+  if (!found) return `units: ${n.label} is not on the Actions tab for ${b.snap.own || 'this session\'s project'} now; nothing was sent`
+  const { a, def, line } = found
+  await press($, b.ctx, a, line, def, key)
+  const p = await read($, presses)
+  if (armedOn(p.armed, a)) return `${a.label}: ${again} within ${ARM_MS / 1000} s to ${a.again}`
+  return p.said[line.addr]?.text ?? ''
+}
+
+// The Conveyor group of the app's right-click menu on the Desktop Code tab (the ContextMenu hook in units.tsx), in
+// place of the terminal's named actions: Push now, Pause after current and Stop now, each the own project's button of
+// that actions.json id as the Actions tab shows it now (ownAct: one the tab does not show is left out), then Open the
+// Board, a Link to the Board's address (board; '' leaves it out). The surface makes a row of each Button and each Link
+// and draws nothing else, so a heading would not show: each row's label starts with the group's name (MENU_CAP). A
+// press is the pane button's press (pressNamed), with its two-press confirm: a menu asked after a first press labels
+// that row `Click again: <what it does>`, as the pane's button reads. Its rows come from menuBoard. null when there is
+// no row. menu: the menu's id (the event's requestId).
+const MENU = ['push-now', 'pause', 'stop']
+export const MENU_CAP = 'Conveyor · '
+export async function menuEl($: EngineInterface, ui: { Box: El; Button: El; Link: El }, l: Load, board: string, menu: unknown) {
+  const { Box, Button, Link } = ui
+  const [b, got, p] = [await menuBoard($, l, menu), await defsOf($), await read($, presses)]
+  const rows = b && !('error' in got) ? MENU.flatMap(id => ownAct(b, id, got.defs, p) ?? []) : []
+  if (!rows.length && !board) return null
+  // As a chord's press (namedKey): its time and the armed button are read before it waits for the board. Its board
+  // read is then the one the menu waits for (menuPressed).
+  const go = (n: { id: string; label: string }) => void (async () => {
+    const key = { at: await $.clock.now(), armed: (await read($, presses)).armed }
+    const said = await pressNamed($, n, await freshBoard(l), key, 'click it again')
+    if (typeof menu === 'string' && menu) await menuPressed(l, menu, key.at)
+    return said
+  })().then(t => (t ? $.ui.toast(t) : undefined)).catch(() => undefined)
+  return (
+    <Box key="conveyor" flexDirection="column">
+      {rows.map(({ a }) => <Button key={`menu:${a.addr}`} label={MENU_CAP + (armedOn(p.armed, a) ? `Click again: ${a.again}` : a.label)} onPress={() => go(a)} />)}
+      {board ? <Link key="board" href={board} label={`${MENU_CAP}Open the Board`} /> : null}
+    </Box>
+  )
 }
 
 // What the toast says after open: why the pane is not drawn, '' when it is.
@@ -208,8 +384,10 @@ const NO_PACK = 'units: this checkout has no Conveyor pack (.conveyor/project.js
 
 // What a named action needs of the /units load (hooks/units.tsx). begin: the load's start, false outside a checkout
 // with a Conveyor pack; polled: whether a poll keeps the board fresh (the pane is on); fetch: a fetch of the board, as
-// /units starts one; board: the board read, null before the first; open: `/units pane on`, answering its placement.
-export type Load = { begin: () => Promise<boolean>; polled: () => boolean; fetch: () => Promise<void>; board: () => Promise<Board | null>; open: () => Promise<Placed> }
+// /units starts one; board: the board read, null before the first; readAt: when the state was last read, null before
+// the first; open: `/units pane on`, answering its placement.
+export type Load = { begin: () => Promise<boolean>; polled: () => boolean; fetch: () => Promise<void>; board: () => Promise<Board | null>
+  readAt: () => Promise<number | null>; open: () => Promise<Placed> }
 
 // The board a named press presses on. A session with the pane off has no poll: its board is missing (never fetched)
 // or as old as its last fetch, so the press waits for a fetch of its own. Null when none could be read.
@@ -218,14 +396,56 @@ const freshBoard = async (l: Load) => {
   return l.board()
 }
 
-// The ui.key hook of the named actions (NAMED_KEYS, hooks/units.tsx registers one each). The hook answers at once, as
-// Claude Code passes a key on after 50 ms; the press goes on after it, and its answer is a toast.
-export async function namedKey($: EngineInterface, e: { action?: string }, next: (e: any) => Promise<{}>, l: Load) {
-  if (!e.action || !NAMED_KEYS.includes(e.action)) return next(e)
-  const n = NAMED[e.action]
-  const go = async () => (!(await l.begin()) ? NO_PACK : n ? pressNamed($, n, await freshBoard(l)) : openText(await l.open()))
+// The board a right-click menu draws its rows from (menuEl). With a poll (the pane on), the board it keeps fresh. With
+// none (the pane off), a board held from before would offer rows the project no longer has. What must stay true: a
+// menu draws rows only from a board read after it opened or after its last press. Claude Code keeps one menu id a
+// window (menu) and asks it again at each open, after each press of its rows, and when a state value it read changes.
+// menuRead is the last read a menu asked (at: its time) and the menus waiting for it. A menu waiting draws the read
+// once it is written, and waits no more. A render of any other menu is an open: it asks a new read and draws Open the
+// Board alone until that read writes the state, which draws it again with the rows. The menus that drew the read
+// before wait for the new one too, so menus drawn again by each other's reads draw them and stop. A press's own board
+// read is the read its menu waits for (menuPressed). A read that fails, or writes no state, leaves no read, so the
+// next render asks one. A read that gives no board, or a menu with no id, gives no row.
+type MenuRead = { at: number; waiting: Set<string>; drew: Set<string> }
+let menuRead: MenuRead | null = null
+const menuAsk = (at: number, menu: string): MenuRead => (menuRead = { at, waiting: new Set([menu, ...(menuRead?.drew ?? [])]), drew: new Set() })
+async function menuBoard($: EngineInterface, l: Load, menu: unknown) {
+  const b = await l.board()
+  if (l.polled()) return b
+  if (typeof menu !== 'string' || !menu) return null
+  const r = menuRead, at = await l.readAt()
+  if (r && (at === null || at < r.at)) return (r.waiting.add(menu), null)
+  if (r?.waiting.delete(menu)) return (r.drew.add(menu), b)
+  const next = menuAsk(await $.clock.now(), menu)
+  const drop = () => void (menuRead === next && (menuRead = null))
+  void l.fetch().then(async () => ((await l.readAt()) ?? -Infinity) < next.at && drop(), drop).catch(drop)
+  return null
+}
+// After a press of a menu's row with the pane off (its freshBoard read the board at or after at): that read is the
+// one the menu waits for, so the menu drawn after the press shows the board the press saw.
+const menuPressed = async (l: Load, menu: string, at: number) => {
+  if (!l.polled() && ((await l.readAt()) ?? -Infinity) >= at) menuAsk(at, menu)
+}
+
+// The ui.key hook of a named action's chord (hooks/units.tsx registers one for each of namedChords). The hook answers at
+// once, as Claude Code passes a key on after 50 ms; the press goes on after it, and its answer is a toast. The press's
+// time and the armed button are read first, before the press waits for the load and the board.
+export async function namedKey($: EngineInterface, n: Named, l: Load) {
+  const go = async () => {
+    const key = { at: await $.clock.now(), armed: (await read($, presses)).armed }
+    if (!(await l.begin())) return NO_PACK
+    return 'id' in n ? pressNamed($, n, await freshBoard(l), key) : openText(await l.open())
+  }
   void go().then(t => (t ? $.ui.toast(t) : undefined)).catch(() => undefined)
   return {}
+}
+// The chords the settings name (chordsOf), each to get a ui.key hook; the settings' errors wait for namedErrors. A
+// changed setting reloads the plugin, which runs register, and this, again.
+export function namedChords(options: Record<string, unknown>) {
+  const got = chordsOf(options)
+  chordErrors = got.errors
+  chordsSet = got.chords
+  return got.chords
 }
 
 // A row's lines, each a list of the parts after its lead (w: a part's columns; the first `buttons` parts are its
@@ -302,7 +522,7 @@ function rowOf($: EngineInterface, e: RowEnv) {
         // The label is cut so that its button, `[ label ]`, is no wider than the pane. An armed button too narrow
         // for its whole prompt reads only `Press <key> again`, and what the second press does goes under the row.
         const ask = key ? `Press ${key} again` : 'Click again'
-        const armed = p.armed?.addr === a.addr
+        const armed = armedOn(p.armed, a)
         if (armed && cols(`${ask}: ${a.again}`) + 4 > w) again = a.again
         const label = plain(fitWidth([{ t: armed ? (again ? ask : `${ask}: ${a.again}`) : a.label }], w - 4))
         return [{ a, def, key, armed, label, extra: 4 + (key ? 1 + cols(key) : 0) }]
