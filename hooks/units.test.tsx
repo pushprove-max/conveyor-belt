@@ -430,6 +430,15 @@ test('the rebuilding note is a Progress while a build runs and plain warning tex
     expect(plainNote(d, other), why).toBe(true)
   }
 })
+// Bug it catches: the pane drew the rebuilding note at the end of the Board tab, under LANDED TODAY, where the live
+// belt mockup puts it on the line right above BUILD MATRIX; a note of another kind stays at the end.
+test('the rebuilding note is the line right above BUILD MATRIX and another note stays under LANDED TODAY', () => {
+  const note = rebuildingNote('bookstore', 27 * 60), other = 'units: the bakery snapshot cannot be read'
+  const { rows } = paneDrawn(snapshot({ health: { loop: true, building: 1 } }), 100, [other, note], false, 'rest')
+  const at = (re: RegExp) => rows.findIndex(r => re.test(r.map(x => x.text ?? x.progress?.label ?? '').join('')))
+  expect([at(/^BUILD MATRIX/) - at(/snapshot is rebuilding/), at(/cannot be read/) > at(/^LANDED TODAY/)], 'the rows from the note to BUILD MATRIX, and the other note under LANDED TODAY')
+    .toEqual([1, true])
+})
 
 // Bugs it catches: the pane drew no ON THE BELT, so the step parts never reached a surface; and (#2877) Desktop drew
 // the terminal's step line, a spinner and a text bar, in place of its one native bar. Mounted on each surface, the
@@ -511,6 +520,11 @@ test('on the terminal the On the belt tab (key 3) has a head per project, own pr
   const toolshed = at(/toolshed/)
   expect([belt[toolshed], toolshed > otherCard, belt.filter(l => /^ON THE BELT .*toolshed/.test(l))], 'the idle project\'s dim line after the last head, and no head of its own')
     .toEqual(['  toolshed 0/2 slots', true, []])
+  // Bug it also catches: the idle line drawn twice, or bright like a card's row: the tab has one toolshed run, dim.
+  const ui = await mountPane($, { ...PANE, bodyColumns: 72 })
+  const idleRuns = ((await ui.findAll({ type: 'Text' })) as Found[]).filter(t => t.text.includes('toolshed'))
+  await ui.unmount()
+  expect(idleRuns.map(t => [t.text, t.props.dimColor]), 'each run of the On the belt tab that names toolshed, with its dimColor').toEqual([['  toolshed 0/2 slots', true]])
   expect(belt.filter(l => l.startsWith('BUILD MATRIX')), 'BUILD MATRIX on the On the belt tab').toEqual([])
 })
 
@@ -523,10 +537,10 @@ const clickTab = async (ui: any, t: string) => {
   await ui.press({ key: 'tab-more' })
   await ui.press({ key: `tab-${t}` })
 }
-// A node's type, key and flexDirection, and all its children's down to each run, overflowY left out. A Text and a
-// Progress are both a 'run' with its own parts left out: a run with Progress props is a Progress on the terminal and
-// a Text holding its mark on Desktop. A Box sits in no Text, so every Box of the tree is compared.
-const shape = (n: PaneNode): unknown => n.type === 'Text' || n.type === 'Progress' ? ['run', n.props?.key] : [n.type, n.props?.key, n.props?.flexDirection, kids(n).map(shape)]
+// A node's type, key and flexDirection, and all its children's down to each run, overflowY and text left out. Each run
+// keeps its type, so a Text drawn as a Progress (or as Desktop's form of one, a bar Box) is a difference. The FULL
+// Board tab draws no Progress on either surface: a belt card's step bar has its own case. Every Box is compared.
+const shape = (n: PaneNode): unknown => [n.type, n.props?.key, n.props?.flexDirection, kids(n).map(shape)]
 const loadFull = async ($: any, on: On) => {
   world(on, 'main', answer(FULL))
   await start($, 'main')
@@ -602,6 +616,10 @@ test('on Desktop the pane draws the same tree with no overflowY', async ($, on) 
   const but = (root: PaneNode, ...left: string[]) => ({ ...root, children: kids(root).filter(c => !left.includes(String(c.props?.key))) })
   expect(shape(but(desk.root, 'tabs')), 'the Desktop tree against the terminal tree').toEqual(shape(but(term.root, 'foot', 'tabs')))
   expect(desk.body?.text, 'the body Box holds the Board tab').toMatch(/BUILD MATRIX[^]*LANDED TODAY/)
+  // Bug it also catches: shape() took a Text and a Progress for one run, so a row whose Text was drawn as a Progress
+  // (a running mark where the terminal has plain text) still matched.
+  const row = (type: string): PaneNode => ({ type: 'Box', props: { flexDirection: 'row' }, children: [{ type, props: { label: 'Board' }, children: ['Board'] }] })
+  expect(shape(row('Progress')), 'a row whose Text is a Progress, against the same row with its Text').not.toEqual(shape(row('Text')))
 })
 
 // #2880 D2. Bug it catches: the terminal pane gave no hint that its body scrolls with PgUp and PgDn, or put that line
@@ -614,6 +632,8 @@ test('on the terminal the line under the scroll body says PgUp PgDn scroll; Desk
   expect(top.slice(-2).map(c => c.props?.key), 'the scroll Box, then the footer, last in the pane').toEqual(['body', 'foot'])
   // At 72 columns the line wraps at a space: its rows, joined again with that space, are the whole line.
   expect(term.feet.join(' '), 'the footer\'s rows').toBe('PgUp PgDn scroll · the tab keeps its place when you go to Actions and back')
+  // Bug it also catches: the 74-column line drawn as one row wider than the 72-column pane joins to the same text.
+  expect(term.feet.filter(f => cols(f) > 72), 'the footer rows wider than the 72-column pane').toEqual([])
   expect(term.body?.text ?? '', 'the scroll Box itself').not.toContain('PgUp')
   const desk = await paneBoxes($, 'desktop')
   expect([desk.root.text.includes('PgUp'), kids(desk.root).some(c => c.props?.key === 'foot')], 'a footer on Desktop').toEqual([false, false])
@@ -4026,6 +4046,14 @@ const reopenUnderPaths = async ($: any, on: On, env: Record<string, string>, bel
 test('at 24 columns Board reopens at the Box at the window\'s top under a blocked card\'s wrapped paths', async ($, on) => {
   const { at, move } = await reopenUnderPaths($, on, {}, 4)
   expect(move, 'the move asked for on the switch back to Board').toBe(`units: the board tab did not move to its place ({"to":{"key":"p${at + 2}"},"block":"start"})`)
+})
+// Bug it catches: with the window's top on the paths' second screen row, inside their one Box, Board reopened at the
+// paths' Box (p<at>, block start), its first row at the top. Claude Code moves only to a key's first or last row, so
+// the pane asks for the Box whose last row is the window's last: the 5 rows from at + 1 end on row at + 5, the one
+// row of p<at + 3> (the paths take rows at to at + 2, and each Box under them one row).
+test('at 24 columns Board reopens with the same row at the top when that row is inside a blocked card\'s wrapped paths', async ($, on) => {
+  const { at, move } = await reopenUnderPaths($, on, {}, 1)
+  expect(move, 'the move asked for on the switch back to Board').toBe(`units: the board tab did not move to its place ({"to":{"key":"p${at + 3}"},"block":"end"})`)
 })
 // The same with hyperlinks off (the owner's choice for F2: FORCE_HYPERLINK=0 counts each link's URL). Bug it catches:
 // the rows were counted from the labels alone (3), but Claude Code draws each link as its label, a space and its URL,

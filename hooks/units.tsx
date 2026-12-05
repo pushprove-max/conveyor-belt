@@ -4,7 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
 import { actionsEl, fileOf, menuEl, namedChords, namedErrors, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
 import type { Load, Tab } from './units-actions'
-import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, pathHref, rowAt, seatFromGit, seenOf, tableText, toasts } from './sources'
+import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, pathHref, rowAt, rowEnd, seatFromGit, seenOf, tableText, toasts } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
 import type { Line } from './elements'
 import type { EvPath, Fetched, Need, OwnAt, Research, Seen, State } from './sources'
@@ -146,8 +146,8 @@ let paneUp = false
 let prevSeen: Seen | null = null
 // Each tab's own scroll place in the terminal pane: the line (keyed Box) at the window's top. Claude Code keeps one offset for the
 // pane's one scroll Box, so a tab switch saves the row of the tab it leaves and asks for the place of the tab it opens
-// (pick, in the Pane's ui.render).
-let tabAt: Partial<Record<Tab, number>> = {}
+// (pick, in the Pane's ui.render). tabEnd: with the top inside a line that wraps, the line at the window's end (rowEnd).
+let tabAt: Partial<Record<Tab, number>> = {}, tabEnd: Partial<Record<Tab, number>> = {}
 // The Needs you tab's place: the card at the window's top (its Box, card:<card>, needsEl), null for the tab's top.
 let needAt: string | null = null
 let option: Record<Views, string> = { pane: 'auto' }
@@ -678,7 +678,7 @@ export const register: Register = (on, options) => {
   option = { pane: String(options.pane ?? 'auto') }
   // A changed option reloads the plugin and runs register again, so `motion` is read once here.
   motion = options.motion === 'on'
-  tabAt = {}
+  tabAt = {}, tabEnd = {}
   needAt = null
   // Until a poll reads the Board's Time (readTime).
   optionTime = options.time
@@ -751,7 +751,7 @@ export const register: Register = (on, options) => {
     // after the tab's own layout, but clamps an offset to the layout on screen at the request (Actions, often 0).
     // The offset counts screen rows; a card's paths (with URLs if FORCE_HYPERLINK=0) wrap: rowAt finds the top line.
     // Needs you (needsEl) goes back to the card whose row was at the window's top (needAt), while the snapshot lists it.
-    // Actions, and a tab with no saved row, open at the top; a saved row past the last goes to it.
+    // Actions, and a tab with no saved row, open at the top; a saved row past the last goes to it. A top inside a line: rowEnd.
     const at = Number(e.props.scroll?.offset) || 0
     const ctx = { main: main ?? '', fetch: () => fetchPath($, main ?? '') }
     const needsTab = snap && cur === 'needs' ? await needsEl($, { Box, Text, Button, Image }, now, snap, w, ctx, needs.slice(0, 1), lines, now.boardUrl ?? '') : null
@@ -759,11 +759,11 @@ export const register: Register = (on, options) => {
     const urls = terminal && (await Promise.resolve().then(() => $.env.get('FORCE_HYPERLINK')).catch(() => undefined)) === '0'
     const pick = (t: Tab) => {
       if (!terminal || t === cur) return void update($, tab, () => t).catch(() => undefined)
-      tabAt[cur] = rowAt(body[cur], w, at, urls)
+      tabAt[cur] = rowAt(body[cur], w, at, urls), tabEnd[cur] = cur === 'needs' ? -1 : rowEnd(body[cur], w, at, Number(e.props.scroll?.bodyRows) || 0, urls)
       if (cur === 'needs') needAt = needsTab?.rows.cards[tabAt[cur] ?? 0] ?? null
-      const row = Math.min(tabAt[t] ?? 0, body[t].length - 1)
+      const row = Math.min(tabAt[t] ?? 0, body[t].length - 1), end = tabEnd[t] ?? -1
       const card = t === 'needs' && needAt && snap?.needs.some(n => n.card === needAt) ? needAt : null
-      const to = card ? { to: { key: `card:${card}` }, block: 'start' as const } : row > 0 ? { to: { key: `p${row}` }, block: 'start' as const } : { to: 'start' as const }
+      const to = card ? { to: { key: `card:${card}` }, block: 'start' as const } : end >= 0 && end < body[t].length ? { to: { key: `p${end}` }, block: 'end' as const } : row > 0 ? { to: { key: `p${row}` }, block: 'start' as const } : { to: 'start' as const }
       // A move Claude Code refuses leaves the window where it was: the log names the move asked for, as asked.
       void update($, tab, () => t).then(() => $.ui.scroll({ in: PANE, ...to }))
         .catch(err => $.ui.log(`units: the ${t} tab did not move to its place (${JSON.stringify(to)}): ${err instanceof Error ? err.message : String(err)}`))

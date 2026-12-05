@@ -214,7 +214,8 @@ right-aligned and the title is what gives way.
   session's own stats; a step with no price says why, `not priced: no model recorded`). A reading that was not taken
   reads `missing`, never 0; a snapshot from before the measurements shows none of these lines. Not in the pane. The header's `today` is the priced steps' dollars, with `+ N steps not priced` when some are left out, and `~` before them when one of them is an estimate.
 - **FAST LANE**: the lane's open change (commits ahead of the default branch, uncommitted files) and its card: on the
-  belt with its step, needing you, landed, or not landed.
+  belt with its step, needing you, landed, or not landed. When the board is a live feed's that does not show this
+  checkout's project as its own, the card is not shown.
 - **RESEARCH LANE**: working or idle, with the time of its last activity.
 
 A lane with no worktree on this machine is not shown: not in `/units` and not in the pane.
@@ -275,8 +276,9 @@ A word wider than the pane breaks between whole characters.
   The head also shows the cards and the dollars per running hour of the last 24 hours, the same figures as the METRICS
   lines: `1.38 / h Cards / running h · $6.12 / h Cost / running h`, or `–` for 24 hours with no running hour. With one
   project, they show before `DAY SPEND` when the head has room for them. If not, they show under the head and wrap
-  between the figures. A figure wider than the pane breaks between its words. With more than one project, the figures
-  of each project start on a new line under the head, with the project name first. A project whose snapshot has no
+  between the figures. A figure wider than the pane breaks between its words. With more than one project in the host
+  file, the figures of each project start on a new line under the head, with the project name first, also when only
+  one project has figures or a snapshot cannot be read. A project whose snapshot has no
   rates shows no figures.
 - **The count band**, between two rules: `4 ON BELT · 0 READY · 5 WAITING · 0 NEEDS YOU`. `READY` counts the issues
   that the loop can pick now. `WAITING` counts the issues that wait on another card.
@@ -392,7 +394,8 @@ A word wider than the pane breaks between whole characters.
   have yet to land. Such a card landed nothing, so the counts of landed cards leave it out. A card with a step that has no price shows `$4.10 + 1 step not priced` as its cost where the row
   has room for it; if not, it shows `$4.10+`, and `$4.10 + 1 step not priced` on the line under its row. When the
   pane has no room for the cost beside the issue, the cost (or what shows in its place) goes
-  on the line under the row.
+  on the line under the row. For a card closed as already fixed, `already fixed  $0.40` goes on that line when it
+  fits; if not, `already fixed` and the cost each take a line.
 - The Fast and Research lanes, and the lines about what could not be read. A line about what could not be read wraps
   at its spaces. A word wider than the line breaks between whole characters.
 
@@ -800,7 +803,7 @@ asks no host for the snapshots, nor for the test map when the feed has it (below
 `units: the live stream is down (<why>); the board is as <host> was at <time>`. That note is only for a feed or ssh
 that is down. When a project's snapshot takes too long to make again, the stream stays live, and while the snapshot is
 more than a minute behind a note says `units: the <repo> snapshot is rebuilding (<n>m behind; counts are live)`, also
-when the feed of another project is down. In the pane, while the snapshot says that project's loop builds a card (its
+when the feed of another project is down. In the pane, this note is the line right above BUILD MATRIX. While the snapshot says that project's loop builds a card (its
 building count, the live one while the snapshot is behind, is more than its waiting count), the note shows as a spinner with the note's
 text: Claude Desktop's Code tab shows its running mark. While no card builds, the note is still text in the warning
 colour, with no spinner: a note that stays still means no build runs. The note goes away when the next snapshot comes. After a snapshot is stopped

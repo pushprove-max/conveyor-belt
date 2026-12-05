@@ -199,6 +199,12 @@ class StepBar(unittest.TestCase):
         # runs), so the bar says step 4 of 6 for a card with two steps done.
         self.check({'step': 'tests', 'track': track(['done', 'todo', 'todo', 'now', 'todo', 'todo'], 3)}, False, ('Test', 1, 6))
 
+    def test_the_tracks_current_step_wins_over_a_step_name_that_is_no_step(self):
+        # Bug it catches: the step taken from the card's step name alone (STEP_AT) and not from the track's at. A live
+        # proof run names its step `proof` (snapbelt.py), which is no step key, and its track puts it on Build
+        # (track.py), so that card lost its bar.
+        self.check({'step': 'proof', 'track': track(['now', 'todo', 'todo', 'todo', 'todo', 'todo'], 0)}, False, ('Build', 0, 6))
+
     def test_odd_cards_give_no_step_or_fall_back_to_the_cards_step(self):
         # Bug it catches: an unknown step, a track of another shape or a track with no step in progress gives a bar
         # for a step the card does not name, or raises.
