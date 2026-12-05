@@ -2252,15 +2252,26 @@ test('PICK ORDER puts a parent\'s title under its row at 40 columns, when the co
 // Bugs it catches (#2877): a head wider than the pane wrapped mid-phrase; then (with section(), which cuts its title for
 // its right side and drops one too wide whole) the head dropped its landing and follow-up counts, and at 24 columns
 // its project and slots too. `ON THE BELT` stays whole: what does not fit beside it goes on dim lines under it,
-// whole parts, never cut or dropped.
+// whole parts, never cut or dropped. Then (follow-up of #2877) at 71 columns the landing count went under the head
+// with the follow-up count, though it fits beside the slots: a count that fits stays on the head.
 test('a project\'s ON THE BELT head keeps ON THE BELT, its project, slots, landing and follow-up counts at every width', () => {
   const s = board({ belt: [{ ...BELT[0], followup: true }, { ...BELT[1], step: 'landing', offCap: true }], health: { loop: true, state: 'running', building: 1, builderCap: 7 } })
   const head = (w: number, n: number) => section(tableText(s, w), 'ON THE BELT').split('\n').slice(0, n)
   // The right side has the width less `ON THE BELT` (11) and a gap of 2.
   expect(head(72, 2), 'at 72 columns').toEqual([`ON THE BELT${' '.repeat(72 - 11 - 59)}bookstore · 1/7 slots · 1 landing not counted · 1 follow-up`, expect.stringMatching(/^ #/)])
-  expect(head(71, 2), 'at 71 columns').toEqual([`ON THE BELT${' '.repeat(71 - 11 - 21)}bookstore · 1/7 slots`, '  1 landing not counted · 1 follow-up'])
+  expect(head(71, 2), 'at 71 columns').toEqual([`ON THE BELT${' '.repeat(71 - 11 - 45)}bookstore · 1/7 slots · 1 landing not counted`, '  1 follow-up'])
   expect(head(34, 3), 'at 34 columns').toEqual([`ON THE BELT${' '.repeat(34 - 11 - 21)}bookstore · 1/7 slots`, '  1 landing not counted', '    1 follow-up'])
   expect(head(24, 5), 'at 24 columns').toEqual(['ON THE BELT', '  bookstore · 1/7 slots', '    1 landing not', '    counted', '    1 follow-up'])
+})
+
+// Bug it catches (follow-up of #2877): the head checked the waiting count against the whole line, so where the landing
+// count did not fit, `1 waiting` was dropped for good, though it fits beside the slots. At /units' 56 columns the
+// right side has 43: `bookstore · 0/7 slots · 1 waiting` (33) fits, and the landing count goes under it.
+test('ON THE BELT keeps the waiting count beside the slots when the landing count goes under the head', () => {
+  const s = board({ belt: [{ ...BELT[1], step: 'landing', offCap: true }], health: { loop: true, state: 'running', building: 0, waitingCount: 1, builderCap: 7 } })
+  const head = section(tableText(s, 56), 'ON THE BELT').split('\n').slice(0, 2)
+  expect(head, 'health {building 0, waitingCount 1, builderCap 7}, one card in Push, at 56 columns')
+    .toEqual([`ON THE BELT${' '.repeat(56 - 11 - 33)}bookstore · 0/7 slots · 1 waiting`, '  1 landing not counted'])
 })
 
 // Issue 1449 (R437). Bug it catches: a retried follow-up in a project with a long name (lead, ref and flags 55 columns)

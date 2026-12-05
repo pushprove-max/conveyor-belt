@@ -1345,18 +1345,19 @@ const beltTitle = (s: State, b: Belt, w: number): Line[] => {
 // parts where they fit), then `1 landing not counted` for its cards in Push when its loop gives a cap, then the
 // follow-up cards among its cards (Loop followups): `bookstore · 6/8 slots · 1 follow-up`. section() (spread) cuts
 // `ON THE BELT` to make room for its right side and drops one too wide whole, so none of it is lost: where it does
-// not fit beside `ON THE BELT` (the waiting parts give way first, as in BUILD MATRIX), the project and its slots stay
-// on the right and the landing and follow-up counts go on dim lines under the head; where the project and its slots
-// do not fit either, the head is `ON THE BELT` alone and all of them go on the dim lines (wrapParts).
+// not fit beside `ON THE BELT`, the project and its slots stay on the right, each later count (waiting parts, landing,
+// follow-ups, in that order) that still fits beside them stays there too, and the rest go on dim lines under the head;
+// where the project and its slots do not fit, the head is `ON THE BELT` alone and all of them go on the dim lines
+// (wrapParts).
 const BELT_HEAD = 'ON THE BELT'
 const projectHead = (l: Loop, w: number): Line[] => {
   const room = w - cols(BELT_HEAD) - 2
-  const more = [...(l.cap !== null && l.landing ? [`${l.landing} landing not counted`] : []), ...(l.followups ? [count(l.followups, 'follow-up')] : [])]
-  const one = withWait(room, wait => [`${l.repo} · ${slotsOf(l, wait)}`, ...more].join(' · '))
-  if (cols(one) <= room) return [section(BELT_HEAD, one, w)]
-  const base = `${l.repo} · ${slotsOf(l, false)}`
-  if (cols(base) <= room) return [section(BELT_HEAD, base, w), ...wrapParts(more, w, '  ')]
-  return [section(BELT_HEAD, '', w), ...wrapParts([l.repo, slotsOf(l, false), ...more], w, '  ')]
+  const more = [...waitPartsOf(l), ...(l.cap !== null && l.landing ? [`${l.landing} landing not counted`] : []), ...(l.followups ? [count(l.followups, 'follow-up')] : [])]
+  let head = `${l.repo} · ${slotsOf(l, false)}`
+  if (cols(head) > room) return [section(BELT_HEAD, '', w), ...wrapParts([l.repo, slotsOf(l, false), ...more], w, '  ')]
+  const under: string[] = []
+  for (const p of more) { if (cols(`${head} · ${p}`) <= room) head = `${head} · ${p}`; else under.push(p) }
+  return [section(BELT_HEAD, head, w), ...wrapParts(under, w, '  ')]
 }
 // ON THE BELT, drawn as BUILD MATRIX is (matrixModel): a section() head for each project with cards on the belt, own
 // project first and a blank line between two, that project's cards under it (cards()); then a dim line for each idle
@@ -1871,8 +1872,10 @@ const stepShown = (testSkip: boolean) => (_: unknown, i: number) => !testSkip ||
 // when it is above 0: they are off the belt, so not counted as building.
 const slotsOf = (l: Loop, wait = true) => {
   const n = slotCount(l)
-  return `${l.cap !== null ? `${n}/${l.cap} slots` : `${n} building`}${wait && l.waiting ? ` · ${l.waiting} waiting` : ''}${wait && l.prWait && l.landingPr ? ` · ${l.prWait} wait for PR #${l.landingPr}` : ''}`
+  return [l.cap !== null ? `${n}/${l.cap} slots` : `${n} building`, ...(wait ? waitPartsOf(l) : [])].join(' · ')
 }
+// slotsOf()'s waiting parts, each whole: `2 waiting`, `2 wait for PR #1962`, or none.
+const waitPartsOf = (l: Loop) => [...(l.waiting ? [`${l.waiting} waiting`] : []), ...(l.prWait && l.landingPr ? [`${l.prWait} wait for PR #${l.landingPr}`] : [])]
 // A text with its waiting part (text(true)) where it fits `room` columns whole, else the text with none (text(false)):
 // the waiting part goes first, so a narrow pane shows the project, its slots and the legend as before it was added.
 const withWait = (room: number, text: (wait: boolean) => string) => { const t = text(true); return cols(t) <= room ? t : text(false) }
