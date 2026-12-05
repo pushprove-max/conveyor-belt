@@ -322,7 +322,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
     if jq -e 'has("tokens")' <<<"$f" >/dev/null; then
       # One whose usage is only part of what it used (unread) keeps its events and err too; with no verdict, reviewed() does.
       ! jq -e 'has("unread")' <<<"$f" >/dev/null || [ "$(verdict "$1.review")" = none ] || reviewkeep "$1" "" >/dev/null
-      jq -c 'del(.ok)' <<<"$f" && return 0
+      jq -c 'del(.ok, .subtype)' <<<"$f" && return 0
     fi
     # One that reported no token usage, or failed (below), keeps its events and err as a failed Codex review's are (reviewkeep()): a run again overwrites both; clean() removes them with the card.
     kn=$(reviewkeep "$1" ""); s="review reported no token usage$kn"; [ "$(verdict "$1.review")" != none ] || no=2
@@ -340,7 +340,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
     fi
     signinstop review; s=$(nostartkept "$kn"); f=$(jq -c --argjson s "$NOSTART_START" '. + {start: $s}' <<<"$f")
   else routedone 1; fi
-  jq -c '{step: "review"} + del(.ok)' <<<"$f" > "$1.spent"
+  jq -c '{step: "review"} + del(.ok, .subtype)' <<<"$f" > "$1.spent"
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }
   echo "$s"; return "${no:-1}"
 }
