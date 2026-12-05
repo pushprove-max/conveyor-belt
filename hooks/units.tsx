@@ -2,7 +2,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
-import { actionsEl, noTabs, tabKeys, tabsRow } from './units-actions'
+import { NAMED_KEYS, actionsEl, namedKey, noTabs, tabKeys, tabsRow } from './units-actions'
 import type { Tab } from './units-actions'
 import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, pathHref, rowAt, seatFromGit, seenOf, tableText, toasts } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
@@ -134,6 +134,7 @@ const nameBoardUrl = async ($: EngineInterface, cwd: string) => {
 const NO_FEED_DIR = "units: the live feed's folder was not found (no Board job here, or its state folder cannot be named); reading the host"
 
 let main: string | undefined
+const ctxOf = ($: EngineInterface) => ({ main: main ?? '', fetch: () => fetchPath($, main ?? '') }) // units-actions.tsx Ctx
 let stopPoll: { cancel: () => void } | undefined
 let feedClock: { cancel: () => void } | undefined
 let checkClock: { cancel: () => void } | undefined
@@ -573,7 +574,7 @@ const publish = async ($: EngineInterface, make: (cur: State | null) => State) =
 const turn = async ($: EngineInterface) => update($, frame, f => (f + 1) % 4)
 
 // `ask` is `/units pane on`: it opens again even when the pane is already up, since the session's own open may have been left unplaced.
-// Returns the open's placement when it opened.
+// Returns the open's placement when it opened. paneOn: `/units pane on|off` and conveyor-belt:units.open (namedKey).
 const setViews = async ($: EngineInterface, ask = false) => {
   const pane = wanted('pane')
   let placed: { isPlaced?: boolean; reason?: string } | undefined
@@ -584,6 +585,7 @@ const setViews = async ($: EngineInterface, ask = false) => {
   }
   return placed
 }
+const paneOn = async ($: EngineInterface, on: boolean) => { overrides.pane = on; const placed = await setViews($, true); void tick($).catch(() => undefined); return placed }
 
 // The session's start: find the checkout, register /units, open the pane and start the polls. Registers nothing outside
 // a checkout with a Conveyor pack (.conveyor/project.json): the plugin applies to every project on the profile. A pull that changes the mod's
@@ -703,9 +705,7 @@ export const register: Register = (on, options) => {
     if (!main) return next(e)
     const [which, flip] = e.args.trim().toLowerCase().split(/\s+/)
     if (which === 'pane') {
-      overrides.pane = flip !== 'off'
-      const placed = await setViews($, true)
-      void tick($).catch(() => undefined)
+      const placed = await paneOn($, flip !== 'off')
       const notDrawn = placed && placed.isPlaced === false ? ` (not drawn: ${placed.reason ?? 'not placed'})` : ''
       return { text: `units pane: ${overrides.pane ? 'on' : 'off'} for this session${notDrawn}` }
     }
@@ -716,7 +716,8 @@ export const register: Register = (on, options) => {
     return { text: s ? tableText(await drawnAt($, s), Math.max(40, Number(e.presentation?.columns) || 56)) : WAITING }
   }).catch(($, e, next) => next(e))
   tabKeys(on, PANE)
-
+  for (const action of NAMED_KEYS) on('ui.key', { action }, async ($, e, next) => namedKey($, e, next, { begin: async () => (await ensureBegun($), !!main), polled: anyWanted, fetch: () => tick($), open: () => paneOn($, true),
+    board: () => read($, state).then(s => s && drawnAt($, s as State)).then(d => (d?.snap ? { snap: d.snap, now: d.now, ctx: ctxOf($) } : null)) })).catch(($, e, next) => next(e))
   // /units draws nothing above the prompt. This render only begins the load: it runs on every redraw, so a reload
   // with no session.start (the pane option turned on in /config) opens a pane that is not open yet.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -768,7 +769,6 @@ export const register: Register = (on, options) => {
         .catch(err => $.ui.log(`units: the ${t} tab did not move to its place (${JSON.stringify(to)}): ${err instanceof Error ? err.message : String(err)}`))
         .catch(() => undefined)
     }
-    const ctx = { main: main ?? '', fetch: () => fetchPath($, main ?? '') }
     // The head and the tab row stay put; everything under them is one Box. On the terminal it scrolls (PgUp, PgDn), and
     // the line under it says so (with a snapshot: with none there are no tabs, and the pane is one plain line); Desktop
     // scrolls the whole pane, and its Box takes no overflowY and has no such line.
@@ -779,7 +779,7 @@ export const register: Register = (on, options) => {
         {lines(top, 't')}
         {snap ? await tabsRow($, { Box, Text, Button }, snap, cur, w, pick) : null}
         <Box key="body" flexDirection="column" {...scroll}>
-          {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctx, now.boardUrl ?? '') : lines(snap ? body[cur] : rest, 'p')}
+          {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctxOf($), now.boardUrl ?? '') : lines(snap ? body[cur] : rest, 'p')}
         </Box>
         {terminal && snap ? <Box key="foot" flexDirection="column">{lines(noteLines(SCROLL_FOOT, w, { d: true }), 'f')}</Box> : null}
       </Box>

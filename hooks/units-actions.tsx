@@ -7,7 +7,7 @@ import { C, cols, fitWidth, plain } from './elements'
 import type { Snap } from './sources'
 
 // The /units pane's five tabs, Board, Actions, On the belt, Needs you and Landed (hooks/units.tsx draws them under the
-// count band and keeps the tab), and the Actions tab's presses.
+// count band and keeps the tab), the Actions tab's presses, and the named actions you bind your own keys to.
 export type Tab = 'board' | 'actions' | 'belt' | 'needs' | 'landed'
 // The tabs in their order: the keys 1 to 5 pick them.
 export const TABS: Tab[] = ['board', 'actions', 'belt', 'needs', 'landed']
@@ -157,6 +157,70 @@ export function tabKeys(on: Parameters<Register>[0], pane: string) {
   }
 }
 
+// The named actions, with no default chord: you bind each in ~/.claude/keybindings.json, and Claude Code 2.1.337 raises
+// the chord in `ui.key` with the bound action, at the prompt: the terminal only. Its keybindings.json keeps only its own
+// actions and `command:<name>` ones (the others it drops), so a binding names `command:` and the action's name, in the
+// "Chat" context, and the hook matches that whole string. open is `/units pane on`; the others press the session's own
+// project's pane button of that actions.json id and label.
+export const NAMED_OPEN = 'command:conveyor-belt:units.open'
+export const NAMED: Record<string, { id: string; label: string }> = {
+  'command:conveyor-belt:units.pushNow': { id: 'push-now', label: 'Push now' },
+  'command:conveyor-belt:units.pauseAfterCurrent': { id: 'pause', label: 'Pause after current' },
+}
+export const NAMED_KEYS = [NAMED_OPEN, ...Object.keys(NAMED)]
+// What a named action presses on: the board the pane draws, its time, and where its actions run.
+export type Board = { snap: Snap; now: number; ctx: Ctx }
+const lineOf = (section: string, r: Row): Line => ({ addr: r.addr, lead: r.lead, section, ...(r.alone ? { alone: true } : {}) })
+
+// A press of a named action (NAMED): the same press as a click on the pane's button of the own project (press), so a
+// two-press action's first press arms that button and a second within ARM_MS, from the chord or the button, sends it.
+// Answers what the toast says: what to press next, the action's answer, or why nothing was sent.
+export async function pressNamed($: EngineInterface, n: { id: string; label: string }, b: Board | null): Promise<string> {
+  if (!b) return `units: ${n.label}: the board could not be read; nothing was sent`
+  const got = await defsOf($)
+  if ('error' in got) return got.error
+  const def = got.defs.get(n.id)
+  const own = b.snap.own ?? ''
+  for (const s of actionsOf(b.snap, b.now)) {
+    for (const r of s.rows) {
+      const a = r.acts.find(x => x.id === n.id && x.repo === own)
+      if (!a || !def) continue
+      await press($, b.ctx, a, lineOf(s.title, r), def)
+      const p = await read($, presses)
+      if (p.armed?.addr === a.addr) return `${a.label}: press the same keys again within ${ARM_MS / 1000} s to ${a.again}`
+      return p.said[r.addr]?.text ?? ''
+    }
+  }
+  return `units: ${n.label} is not on the Actions tab for ${own || 'this session\'s project'} now; nothing was sent`
+}
+
+// What the toast says after open: why the pane is not drawn, '' when it is.
+type Placed = { isPlaced?: boolean; reason?: string } | undefined
+const openText = (p: Placed) => p?.isPlaced === false ? `units: the Conveyor pane is not drawn (${p.reason ?? 'not placed'})` : ''
+const NO_PACK = 'units: this checkout has no Conveyor pack (.conveyor/project.json); nothing was done'
+
+// What a named action needs of the /units load (hooks/units.tsx). begin: the load's start, false outside a checkout
+// with a Conveyor pack; polled: whether a poll keeps the board fresh (the pane is on); fetch: a fetch of the board, as
+// /units starts one; board: the board read, null before the first; open: `/units pane on`, answering its placement.
+export type Load = { begin: () => Promise<boolean>; polled: () => boolean; fetch: () => Promise<void>; board: () => Promise<Board | null>; open: () => Promise<Placed> }
+
+// The board a named press presses on. A session with the pane off has no poll: its board is missing (never fetched)
+// or as old as its last fetch, so the press waits for a fetch of its own. Null when none could be read.
+const freshBoard = async (l: Load) => {
+  if (!l.polled() || !(await l.board())) await l.fetch().catch(() => undefined)
+  return l.board()
+}
+
+// The ui.key hook of the named actions (NAMED_KEYS, hooks/units.tsx registers one each). The hook answers at once, as
+// Claude Code passes a key on after 50 ms; the press goes on after it, and its answer is a toast.
+export async function namedKey($: EngineInterface, e: { action?: string }, next: (e: any) => Promise<{}>, l: Load) {
+  if (!e.action || !NAMED_KEYS.includes(e.action)) return next(e)
+  const n = NAMED[e.action]
+  const go = async () => (!(await l.begin()) ? NO_PACK : n ? pressNamed($, n, await freshBoard(l)) : openText(await l.open()))
+  void go().then(t => (t ? $.ui.toast(t) : undefined)).catch(() => undefined)
+  return {}
+}
+
 // A row's lines, each a list of the parts after its lead (w: a part's columns; the first `buttons` parts are its
 // buttons, the rest its tail). The buttons go on the lead's line, a space before each, when they all fit there; else
 // the lead stands alone. Each part after them goes on the line before it when it fits, else on a new line after
@@ -208,7 +272,7 @@ export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; But
   const own = snap.own ?? ''
   const rowEl = (section: string) => (r: Row) => {
     const said = p.said[r.addr]
-    const line = { addr: r.addr, lead: r.lead, section, ...(r.alone ? { alone: true } : {}) }
+    const line = lineOf(section, r)
     // A lone lead (Row alone) is cut to the width, and no part goes on its line.
     const lead = r.alone ? plain(fitWidth([{ t: r.lead }], w)) : r.lead
     // The parts after the lead: each button, `[ label ]`, with its key in dim text after it, then the tail.

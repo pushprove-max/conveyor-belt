@@ -533,6 +533,40 @@ Merge and `u` Undo. Another project's buttons and the buttons of a card take a c
 and no buttons. When the Board's list of fixes in `.claude/dashboard/panels/needs.js` cannot be read, the tab shows
 a line that names the line, and no `[ Fix ]`.
 
+### Your own keys
+
+In the terminal you can bind your own keys to three actions. They have no key until you bind one:
+
+- `conveyor-belt:units.open` opens the pane, the same as `/units pane on`.
+- `conveyor-belt:units.pushNow` presses `[ Push now ]` of the session's own project.
+- `conveyor-belt:units.pauseAfterCurrent` presses `[ Pause after current ]` of the session's own project.
+
+Bind them in `~/.claude/keybindings.json`, in the `Chat` context, with `command:` before the name. Claude Code
+ignores a binding to a name with no `command:`. For example:
+
+```json
+{ "bindings": [
+  { "context": "Chat", "bindings": {
+    "ctrl+k u": "command:conveyor-belt:units.open",
+    "ctrl+k p": "command:conveyor-belt:units.pauseAfterCurrent",
+    "ctrl+k n": "command:conveyor-belt:units.pushNow"
+  } }
+] }
+```
+
+The keys work at the prompt. The pane does not have to be open or have the focus, and a session that starts with the
+pane off reads the board when you press a key. Each key does the same as a press of its button:
+
+- `conveyor-belt:units.open` opens the pane at the first press.
+- `conveyor-belt:units.pauseAfterCurrent` pauses at the first press, as its button does.
+- `conveyor-belt:units.pushNow` takes two presses, as its button does. After the first `ctrl+k n`, a toast says
+  `Push now: press the same keys again within 5 s to push now, with no full suite run`. A press of the key or of the
+  pane's button in those 5 seconds sends it.
+
+A toast then shows what was done or `Not done:` and the answer, and the line on the actions tab shows it too. When the
+actions tab has no such button for the session's own project now (for example nothing landed and not pushed, or the
+project is paused), the key sends nothing and a toast says why. In Claude Desktop the keys do nothing.
+
 ## In Claude Desktop
 
 Claude Desktop's Chat tab can show the board as a card in the chat. Ask Claude for Conveyor's board, and the card

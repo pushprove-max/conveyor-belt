@@ -818,12 +818,13 @@ test('with no feed, a fetch script with no stamp mode (an older pinned install) 
 // and the reload is this file's own instance of the module, fresh. A reload drops the first load's timers (here every
 // wait it has out never resolves) and runs register again with no session.start; the kit's engine gives no $ a module
 // can run on, so the fresh instance runs on a $ over the same world: its runs, files and clock, a state of its own.
-const reloaded = (w: World) => {
+// options: the plugin's options the reload is given (`pane`: the /config pane option).
+const reloaded = (w: World, options: Record<string, string> = {}) => {
   const hooks: { event: string; match?: any; hook: (...a: any[]) => any }[] = []
   loadAgain(((event: string, ...rest: any[]) => {
     hooks.push({ event, match: rest.length > 1 ? rest[0] : undefined, hook: rest.at(-1) })
     return { catch: () => undefined }
-  }) as any, {})
+  }) as any, options)
   const values = new Map<string, { value: unknown; version: number }>()
   const name = (r: any) => `${r.plugin}/${r.key}/${r.id ?? ''}`
   const file = (path: string) => { const f = w.files.get(path); if (!f) throw new Error(`ENOENT ${path}`); return f }
@@ -846,7 +847,7 @@ const reloaded = (w: World) => {
         return names.map(([p, f]) => ({ name: p.slice(dir.length + 1), kind: 'file', size: f.text.length, mtimeMs: f.at, isLink: false }))
       },
     },
-    clock: { now: async () => w.clock.now(), every },
+    clock: { now: async () => w.clock.now(), every, after: (ms: number, fn: () => void) => (void w.clock.sleep(ms).then(fn), { cancel: () => undefined }) },
     state: {
       get: async (r: any) => values.get(name(r)) ?? { value: undefined, version: 0 },
       set: async (r: any, value: unknown, o?: { ifVersion?: number }) => {
@@ -879,6 +880,11 @@ const reloaded = (w: World) => {
     // hands the key on.
     key: (k: string, mods = {}) => hook('ui.key', m => m?.component === 'Pane' && m?.requestId === 'units' && m?.key === k)($r,
       { key: k, component: 'Pane', requestId: 'units', ...mods }, async () => 'passed on'),
+    // A chord bound in keybindings.json to a named action (`command:<name>`), pressed at the prompt (no pane in focus):
+    // the hook of that action, given the chord with its bound action as Claude Code raises it; `passed on` when it
+    // hands the key on.
+    chord: (k: string, action: string) => hook('ui.key', m => m?.action === action)($r,
+      { key: k, action, component: 'Prompt', requestId: 'site:prompt' }, async () => 'passed on'),
     drawPane: () => hook('ui.render', m => m?.component === 'Pane')($r, { component: 'Pane', surface: 'terminal', props: { title: 'Conveyor', isFocused: false, bodyColumns: 72, placement: 'dock' } }, async () => ({})),
     units: async () => (await hook('command.run', m => m?.command === 'units')($r, { command: 'units', args: '', origin: { kind: 'composer' }, presentation: { layout: 'main', columns: 100 } }, async () => ({ text: 'engine' }))).text as string,
   }
@@ -2633,6 +2639,99 @@ test('keys 1 to 5 in the pane pick each tab, those folded under +4 more too, and
   await again.drawPane()
   expect(await again.key('5'), 'key 5 with no tab row drawn').toBe('passed on')
   expect(again.tab()[0], 'the tab after key 5 with no tab row drawn').toBe('board')
+})
+
+// Each Button in a tree the reloaded load's render hook drew: its label and its press (the element's onPress).
+const buttonsIn = (n: any): { label: string; onPress: () => void }[] => !n || typeof n !== 'object' ? []
+  : Array.isArray(n) ? n.flatMap(buttonsIn)
+  : [...(n.type === 'Button' && typeof n.onPress === 'function' ? [{ label: String(n.props?.label), onPress: n.onPress }] : []), ...buttonsIn(n.children)]
+
+// The named actions (#2868, slice 3): a chord bound in ~/.claude/keybindings.json to command:conveyor-belt:units.pushNow,
+// command:conveyor-belt:units.pauseAfterCurrent or command:conveyor-belt:units.open (Claude Code 2.1.337 drops a bound
+// action that is neither its own nor `command:`), pressed at the prompt with no pane in focus. The
+// mount kit raises no ui.key, so each chord goes to the ui.key hook of the reloaded load (this file's register), as in
+// the keys 1 to 5 case. Bugs it catches: a named action that sends on its first chord (no confirm); one that arms a
+// confirm of its own, so a chord and then the pane's button do not send; one that sends another act than the pane's
+// button; a chord with no button to press that sends anything; and an open that does not open the pane.
+test('named actions run the pane button\'s act with its confirm from the prompt, and open opens the pane', async ($, on) => {
+  const w = await openActions($, on)
+  // The pane's own buttons, n twice and p: the acts each chord must send.
+  await key($, '2')
+  for (const k of ['n', 'n', 'p']) await key($, k)
+  await w.clock.settle()
+  const [push, pause] = acts(w)
+  expect([push, pause], 'the acts of the pane\'s buttons n, n and p').toEqual([['bookstore', 'push-now'], ['bookstore', 'pause']])
+  w.runs.length = 0
+  w.files.set('/r/plugin/.claude/dashboard/actions.json', { text: ACTIONS, at: 0 })
+  w.files.set('/r/plugin/hooks/units-fetch.sh', { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 })
+  const again = reloaded(w)
+  // This file's instance began in the reload test above, and an instance begins once: its board is set, as there.
+  const board = (snap: string): State => {
+    const f = parseFetch(answer(snap))
+    return { now: NOW, ...boardOf(f), pluginBugs: f?.pluginBugs ?? null, limit: null, fast: { state: 'unread' }, research: { state: 'none' } }
+  }
+  again.publish(board(ACTING))
+  // Push now: the first chord only arms the pane's own Push now button, and says so; that button's press then sends.
+  expect(await again.chord('ctrl+k n', 'command:conveyor-belt:units.pushNow'), 'the Push now chord').toEqual({})
+  await w.clock.settle()
+  expect(acts(w), 'acts after one Push now chord').toEqual([])
+  expect(w.toasts.at(-1)).toBe('Push now: press the same keys again within 5 s to push now, with no full suite run')
+  await again.drawPane()
+  await again.key('2')
+  await w.clock.settle()
+  const armed = buttonsIn(await again.drawPane()).find(b => b.label.startsWith('Press n again'))
+  expect(armed?.label, 'the pane\'s Push now button after one chord').toBe('Press n again: push now, with no full suite run')
+  armed?.onPress()
+  await w.clock.settle()
+  expect(acts(w), 'acts after a Push now chord, then the pane\'s button').toEqual([push])
+  // Two chords send it as well, and the toast is the button's done line.
+  w.runs.length = 0
+  for (let i = 0; i < 2; i++) {
+    await again.chord('ctrl+k n', 'command:conveyor-belt:units.pushNow')
+    await w.clock.settle()
+  }
+  expect(acts(w), 'acts after two Push now chords').toEqual([push])
+  expect(w.toasts.at(-1)).toBe('Push now started.')
+  // Pause after current takes one press, as its button does.
+  w.runs.length = 0
+  expect(await again.chord('ctrl+k p', 'command:conveyor-belt:units.pauseAfterCurrent'), 'the Pause after current chord').toEqual({})
+  await w.clock.settle()
+  expect(acts(w), 'acts after one Pause after current chord').toEqual([pause])
+  expect(w.toasts.at(-1)).toBe('Paused bookstore after current: the cards in progress finish.')
+  // Nothing landed and not pushed: the pane has no Push now button, and two chords send nothing and say why.
+  w.runs.length = 0
+  again.publish(board(snapshot({ health: { state: 'running', loop: true, machine: null, unpushed: [] }, control: { mode: 'run' } })))
+  for (let i = 0; i < 2; i++) await again.chord('ctrl+k n', 'command:conveyor-belt:units.pushNow')
+  await w.clock.settle()
+  expect(acts(w), 'acts after two Push now chords with nothing to push').toEqual([])
+  expect(w.toasts.at(-1)).toBe('units: Push now is not on the Actions tab for bookstore now; nothing was sent')
+  // Open: the pane opens, as /units pane on opens it.
+  const opened = w.opened.length
+  expect(await again.chord('ctrl+k u', 'command:conveyor-belt:units.open'), 'the open chord').toEqual({})
+  await w.clock.settle()
+  expect(w.opened.slice(opened), 'panes opened by the open chord').toEqual(['units'])
+})
+
+// Bug it catches: a session that starts with the pane off (/config pane off, /units never typed) polls nothing, so its
+// board is empty; a named Push now or Pause after current that read only that empty board sent nothing, ever. The
+// reload with pane off holds no board: the chords must fetch one and then press as the pane's buttons do.
+test('with the pane off and no board read, named Push now and Pause after current fetch the board and press', async ($, on) => {
+  const w = await openActions($, on)
+  w.runs.length = 0
+  w.files.set('/r/plugin/.claude/dashboard/actions.json', { text: ACTIONS, at: 0 })
+  w.files.set('/r/plugin/hooks/units-fetch.sh', { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 })
+  const again = reloaded(w, { pane: 'off' })
+  expect(again.board(), 'the board before any chord').toBeUndefined()
+  for (let i = 0; i < 2; i++) {
+    await again.chord('ctrl+k n', 'command:conveyor-belt:units.pushNow')
+    await w.clock.settle()
+  }
+  expect(fetches(w).length, 'fetches the two Push now chords ran').toBeGreaterThan(0)
+  expect(acts(w), 'acts after two Push now chords with the pane off').toEqual([['bookstore', 'push-now']])
+  w.runs.length = 0
+  await again.chord('ctrl+k p', 'command:conveyor-belt:units.pauseAfterCurrent')
+  await w.clock.settle()
+  expect(acts(w), 'acts after one Pause after current chord with the pane off').toEqual([['bookstore', 'pause']])
 })
 
 // Bug it catches: a narrow pane that ran the tabs and a line's buttons off its right edge, or buttons that fit
