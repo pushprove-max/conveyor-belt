@@ -1310,9 +1310,9 @@ the input price. A price shows up to 4 decimal places.
   seat runs, or that Needs you counts and no other line shows, such as the Codex model that a family name (`sol`)
   runs. Its tile or line has **This is…**, which marks the ID as a known model: pick the model (the Board picks the
   likely one first). **Add as new model** opens Add model with the ID filled in. An alias of a model with no price,
-  or of a model with only its provider, has no price too. When the alias is in your pack, its line has **Not
-  <model>** in place of these buttons. It takes the alias off that model, and then the line has **This is…** and **Add
-  as new model**.
+  or of a model with only its provider, has no price too. A seat on that alias, or card sessions that used it, show
+  the alias, not its model. When the alias is in your pack, its tile or line has **Not <model>** in place of these
+  buttons. It takes the alias off that model, and then the tile or line has **This is…** and **Add as new model**.
 - A model's fast mode is a line in its tile or open line, with **Edit :fast**. A fast mode whose model has no price
   has a tile or line of its own. A seat that is set to a fast mode, by its ID or by an alias, shows the fast mode's
   price in its tile, and **Change this price** changes that price. When card sessions used that model at its

@@ -21,13 +21,15 @@ const lineOf = (w, m) => {
 };
 
 // Rules › Model Prices, with the reviewer offered the alias: gpt-local was added, given the alias, then cleared, so the
-// pack keeps its provider, name and alias but no rate. It also has gpt-6.1-sol, a built-in model, as an alias.
-function open() {
+// pack keeps its provider, name and alias but no rate. It also has gpt-6.1-sol, a built-in model, as an alias. seen:
+// the prices snapshot's seen IDs (none by default); reviewer: the reviewer's model, when given.
+function open(seen = [], reviewer = null) {
   const w = v2({ query: '?tab=rules&view=prices' });
   const d = full();
   d.panels.rules.data.prices = { builtIn: [row('gpt-6.1-sol', 2, 10, 0.1), row('gpt-6-astra', 10, 50, 1)],
-    overrides: { 'gpt-local': { provider: 'openai', name: 'Local', aliases: [ALIAS, 'gpt-6.1-sol'] } }, names: {}, seen: [] };
+    overrides: { 'gpt-local': { provider: 'openai', name: 'Local', aliases: [ALIAS, 'gpt-6.1-sol'] } }, names: {}, seen };
   d.panels.rules.data.modelSettings.reviewer.allowed.codex.push(ALIAS);
+  if (reviewer) d.panels.rules.data.modelSettings.reviewer.model = reviewer;
   deliver(w, d);
   return w;
 }
@@ -62,4 +64,31 @@ test('Rules: a pack alias with no price offers Not <model> alone, one step that 
   act(said(w), 'undo').click();
   await settle();
   assert.deepEqual(posted(w), [['alias', 'gpt-local', 'add', ALIAS]]);
+});
+
+// Bug: once a review ran the alias (it is in the snapshot's seen), priceUse() left it out of Seen but not priced as an
+// alias and priceOffered() left it out of No price as run, so no line offered Not Local after gpt-local's rates went.
+// Bug (E2): the alias's sessions were also counted on gpt-local, so Also ran had a gpt-local line too, with the same
+// sessions, and the head counted one unpriced model twice.
+test('Rules: an alias a review ran, whose model has no rate now, is one line that offers Not <model>', async () => {
+  const w = open([{ model: ALIAS, sessions: 2, routes: [], as: 'gpt-local' }]);
+  const also = prices(w).querySelector('.rules-price-sub').nextElementSibling;
+  const lines = Array.from(also.querySelectorAll(':scope > .rules-price'), (x) => x.dataset.model);
+  assert.ok(!lines.includes('gpt-local'), `no second line for the alias's model: ${lines.join(', ')}`);
+  const line = lineOf(w, ALIAS);
+  assert.match(line.textContent, /2 sessions in 30 days/);
+  act(line, 'price-unalias').click();
+  await settle();
+  assert.deepEqual(posted(w), [['alias', 'gpt-local', 'remove', ALIAS]]);
+});
+
+// Bug (E1): a seat on the alias was shown as gpt-local, a model, with model actions, and the alias's line was left
+// out as seated, so no place offered Not Local.
+test('Rules: a seat on an alias whose model has no rate shows the alias, with Not <model>', async () => {
+  const w = open([{ model: ALIAS, sessions: 2, routes: [], as: 'gpt-local' }], ALIAS);
+  const t = prices(w).querySelector('.rules-price-seat[data-seat="reviewer"]');
+  assert.equal(t.dataset.model, ALIAS);
+  act(t, 'price-unalias').click();
+  await settle();
+  assert.deepEqual(posted(w), [['alias', 'gpt-local', 'remove', ALIAS]]);
 });

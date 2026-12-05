@@ -164,10 +164,14 @@
     const models = [...new Set([...built.keys(), ...Object.keys(over)])].filter((m) => isModel(m) && !(m.endsWith(':fast') && isModel(m.slice(0, -5))));
     const rateOf = (m) => (priced(over[m]) ? over[m] : built.get(m) || null);
     // An alias whose model has no rate (none, or a pack model with only its provider left): known() gives it no price.
-    const unrated = (m) => aliasTo.has(m) && !rateOf(canon(m));
+    // A fast mode with no rate of its own is priced at twice its model's rate (seatPrice), so it is rated when its model is.
+    const unrated = (m) => { const c = aliasTo.has(m) ? canon(m) : null; return !!c && !rateOf(c) && !(c.endsWith(':fast') && rateOf(c.slice(0, -5))); };
+    // The ID a seat, a step's sessions and a line count id as: an alias with no rate is itself (its No price line or
+    // tile has its one action, Not <model>), else canon.
+    const priceAs = (id) => (unrated(id) ? id : canon(id));
     // The pack model whose alias id is, or null (a built-in alias, or no alias).
     const packOf = (id) => (packed.has(id) && aliasTo.get(id)) || null;
-    const P = { p, over, names, built, nameOf, aliasTo, canon, isModel, models, rateOf, unrated, packOf };
+    const P = { p, over, names, built, nameOf, aliasTo, canon, isModel, models, rateOf, unrated, priceAs, packOf };
     priceUse(P);
     priceOffered(P);
     return P;
@@ -176,13 +180,13 @@
   // seat's tile shows (seats: {builder, reviewer, judge}, null for a seat with no model: the model the seat's ID is
   // priced as, a fast mode too) and the rows the seats are counted on (seatRows); added to P.
   function priceUse(P) {
-    const { p, aliasTo, canon, isModel } = P;
+    const { p, aliasTo, canon, isModel, unrated, priceAs } = P;
     const ms = S.d.modelSettings && typeof S.d.modelSettings === 'object' ? S.d.modelSettings : {}, c = ctl() || {};
     const roles = new Map(), sessions = new Map(), raw = new Set(), ran = new Set();
     // A fast mode (an ID, the alias it is given or the model the steps' sessions are priced as ends in :fast) is marked
     // and counted on its model's row, which shows it, or on its own row when its model has none (priceFacts).
     const rowId = (c) => { const b = c.replace(/:fast$/, ''); return b !== c && isModel(b) ? b : c; };
-    const role = (id, t) => { raw.add(id); const c = canon(id), m = rowId(c), l = roles.get(m) || []; if (!l.includes(t)) l.push(t); roles.set(m, l); return c; };
+    const role = (id, t) => { raw.add(id); const c = priceAs(id), m = rowId(c), l = roles.get(m) || []; if (!l.includes(t)) l.push(t); roles.set(m, l); return c; };
     const seats = Object.fromEntries(ROLES.map((k) => { const s = ms[k]; return [k, s && typeof s.model === 'string' && s.model ? role(s.model, k) : null]; }));
     const ts = c.tests && typeof c.tests === 'object' && typeof c.tests.model === 'string' ? c.tests : null;
     if (ts) role(ts.cli === 'opencode' && !ts.model.startsWith('opencode:') ? `opencode:${ts.model}` : ts.model, 'Tests');
@@ -197,14 +201,15 @@
     const ranAt = new Set();
     seen.forEach((x) => {
       raw.add(x.model);
-      const at = atOf(x) || canon(x.model), m = rowId(at);
+      const at = unrated(x.model) ? x.model : atOf(x) || canon(x.model), m = rowId(at);
       sessions.set(m, (sessions.get(m) || 0) + x.sessions);
       if (x.lane !== true) { ran.add(m); ranAt.add(at); }
     });
     const inUse = (m) => roles.has(m) || sessions.has(m);
-    // Seen but not priced: an ID of the steps that no model and no alias prices (an OpenCode one keeps OpenCode's cost).
+    // Seen but not priced: an ID of the steps that no model and no alias prices, or an alias whose model has no rate now
+    // (unrated: No price leaves out an ID a step ran) (an OpenCode one keeps OpenCode's cost).
     // One only the research lane's sessions ran (lane) is not: the belt never runs it.
-    const unpriced = seen.filter((x) => x.lane !== true && atOf(x) === null && !aliasTo.has(x.model) && !x.model.startsWith('opencode:'));
+    const unpriced = seen.filter((x) => x.lane !== true && !x.model.startsWith('opencode:') && (unrated(x.model) || (atOf(x) === null && !aliasTo.has(x.model))));
     // An ID a seat's tile shows: the seat's own ID, or a fast mode of a seat's model (its tile has the fast line). A
     // seat on a fast mode does not show its model's standard price.
     const seatIds = new Set(Object.values(seats).filter(Boolean));
@@ -434,7 +439,7 @@
     if (!open) return li;
     const meta = h('div', 'rules-price-linemore'), als = kind === 'model' ? list(P.over[id] && P.over[id].aliases) : [];
     // An ID no model prices has its marks and sessions on the ID it is counted as (without a date or [1m]).
-    meta.append(h('code', 'rules-price-id', id), ...(kind === 'model' && !P.built.has(id) ? [S.ctx.chip('added', 'quiet')] : []), ...marks(P, kind === 'none' ? P.canon(id) : id),
+    meta.append(h('code', 'rules-price-id', id), ...(kind === 'model' && !P.built.has(id) ? [S.ctx.chip('added', 'quiet')] : []), ...marks(P, kind === 'none' ? P.priceAs(id) : id),
       ...(als.length ? [h('span', 'board-from', `also: ${als.join(', ')}`)] : []), ...(note ? [h('span', 'board-from', note)] : []));
     li.append(meta, ...more(P, id, kind, 'line'));
     return li;
@@ -511,14 +516,14 @@
   // (P.unpriced), and each model the steps ran that has no price now (one removed here since the snapshot named it).
   // A model the Tests step or the research lane is set to and no card's step ran is in the fold, with its mark.
   function alsoRan(P) {
-    const { ranAt, rowId, unpriced, seated, over, canon } = P;
+    const { ranAt, rowId, unpriced, seated, over, priceAs } = P;
     const ids = [...new Set([...ranAt].filter((id) => !seated(id)).map(rowId))];
     const rank = (m) => PROVIDERS.findIndex(([k]) => k === providerOf(m, over[m]));
     const known = ids.filter((id) => kindOf(P, id) !== 'none').sort((a, b) => rank(a) - rank(b) || byFamily(a, b)).map((id) => [id, kindOf(P, id)]);
     const none = [], had = new Set();
     unpriced.forEach((x) => {
-      if (seated(canon(x.model)) || had.has(x.model)) return;
-      had.add(x.model); had.add(canon(x.model));
+      if (seated(priceAs(x.model)) || had.has(x.model)) return;
+      had.add(x.model); had.add(priceAs(x.model));
       none.push([x.model, 'none', 'rules-unpriced', list(x.routes).includes('proxy') ? 'through the API proxy' : '']);
     });
     ids.filter((id) => kindOf(P, id) === 'none' && !had.has(id)).forEach((id) => none.push([id, 'none', 'rules-unpriced', '']));
