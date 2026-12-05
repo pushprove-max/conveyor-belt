@@ -160,9 +160,10 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                  else {ran: false, why: "the review had no finding"} end),
                # A NO-GO review's findings that came back after a fix round told to fix them (card.sh), {id, rounds}.
                survived: (if .step == "review" then .survived else null end),
-               # The review line that ended the fix loop, and the filed line: why it ended (stop), with this card's own reviews
+               # The review line that ended the fix loop, the filed line, and a loopend line (the stop of the review line
+               # before it: cardfix(), card.sh): why it ended (stop), with this card's own reviews
                # (the record's pass, given as own) and rounds then (card.sh loopstop()).
-               loopEnd: (if .step == "review" or .step == "filed" then loopend else null end),
+               loopEnd: (if .step == "review" or .step == "filed" or .step == "loopend" then loopend else null end),
                # A grown line (growcheck(), lib/slices.sh): the files of the change before, and after the split (On); its rule
                # (mode), the slices filed and the judge's why: the track names an On split with none filed "kept whole", with its why.
                # A split part's slice cards (cards): the snapshot's sliceCards of its umbrella waits for them too (SPLITGROWN, lib/grow.sh).
@@ -236,8 +237,9 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
              then .s1 += [$x | stepline($gt)]
            elif $x.step == "blocked" and ($x.spent | type) == "object" then .s2 += [$x | spentline($gt)] else . end)
           | .n += 1 | .gt = (if $x.step | IN("judge", "warm") then $gt else $x.time end)
-          # A refused landing or a fit (land, fit: landrefused() and fitrec(), lib/claim.sh) leaves the card at its stage.
-          | if $x.step | IN("landed", "closed", "blocked", "judge", "warm", "land", "fit") then . else .l =($x | {step, result} + (if .before then {before} else {} end) + (if .step == "decision" then {decision} else {} end)) end
+          # A refused landing or a fit (land, fit: landrefused() and fitrec(), lib/claim.sh), or a loopend line (the stop of
+          # the review before it: cardfix(), lib/card.sh), leaves the card at its stage.
+          | if $x.step | IN("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend") then . else .l =($x | {step, result} + (if .before then {before} else {} end) + (if .step == "decision" then {decision} else {} end)) end
           | .tc += $x.tokens.claude | .tx += $x.tokens.codex | .st += ($x.stalls // 0)
           # A failed run before the first review (before: "review", pretest(), lib/cardland.sh) is no failed Test step: the
           # review fixes after it are the review loop's, not the landing's.

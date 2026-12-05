@@ -73,6 +73,18 @@ class ReviewStops(unittest.TestCase):
         self.assertEqual(snapcost.reviewstops(odd), ZERO)
         self.assertEqual(stops([review("c1", 60, "go", "GO"), review("c1", 180)]), ZERO)
 
+    def test_cold_warm_fix_stop_from_loopend_line(self):
+        """Bug caught (review of #2903, F1): review 1's line, with no stop, is written before its warm-only fix round
+        waits for the model API; the session goes cold there, so cardfix() ends the loop as new-p2 and writes a
+        loopend line with that stop (lib/card.sh). The card was left out of newP2 when it had no filed line (it blocked
+        at the approval gate): c1, with no filed line, counts as newP2. A loopend line before the card's last review
+        (c2: a review followed it) changes nothing; a loopend line alone (c3, its review set aside) counts."""
+        end = lambda c, sec: json.dumps({"card": c, "issue": int(c[1:]), "step": "loopend", "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(T0 + sec)),
+                                         "result": "ok", "stop": "new-p2", "pass": 1, "rounds": 0})
+        self.assertEqual(stops([review("c1", 60), end("c1", 400)]), {**ZERO, "newP2": 1})
+        self.assertEqual(stops([end("c2", 30), review("c2", 60)]), ZERO)
+        self.assertEqual(stops([review("c3", 60)], [end("c3", 61)]), {**ZERO, "newP2": 1})
+
 
 class Pack:
     """Facts of a pack whose fields are got (packget, as Facts.get gives them: the schema's default already in place

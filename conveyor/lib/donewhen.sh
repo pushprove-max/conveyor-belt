@@ -390,7 +390,7 @@ exdetail() { # <card>
 # declined, outside and selfheals entries in the review's order (their n), each {text, sort: the list it is on, effect,
 # reason}; with no judge record on either, the review's [P<n>] lines (its tail, else its reason) with sort, effect and reason
 # null. answers are the line's answers on the findings fix rounds were told (answers()), each {id, answer, first:
-# {round, line}}; loopEnd is why the fix loop ended on it, as the snapshot gives it (loopend, jq/rows.jq), else null.
+# {round, line}}; loopEnd: why the fix loop ended on it (loopend, jq/rows.jq: its own, else a loopend line's before the next review, cardfix()), else null.
 # The page server gives it at GET /reviews (dashboard.sh --reviews, which runs history reviews).
 revdetail() { # <card>
   # judged($rv; $i): the judge record of review $i, or of the review it reuses (reused: that one's time, reusable(),
@@ -400,7 +400,7 @@ revdetail() { # <card>
       elif ($x.reused | type) == "string" then ([range($i) | select($rv[.].time == $x.reused)] | last) as $k
         | if $k == null then null else judged($rv; $k) end
       else null end;
-    {card: $c, reviews: ([inputs | fromjson? | objects | select(.card == $c and .step == "review")] as $rv
+    {card: $c, reviews: ([inputs | fromjson? | objects | select(.card == $c and (.step == "review" or .step == "loopend"))] as $al | [$al[] | select(.step == "review")] as $rv | [($al | to_entries[] | select(.value.step == "review") | .key), ($al | length)] as $ix
     | [$rv | to_entries[] | .key as $i | .value | judged($rv; $i) as $j
     | {round: ($i + 1), time, verdict: .result,
        findings: (if ($j.accepted | type) == "array"
@@ -408,7 +408,7 @@ revdetail() { # <card>
            | .value | arrays[] | objects | {n, text: .finding, sort: $k, effect, reason}] | sort_by(.n) | map(del(.n))
          else [(.tail // .reason) | strings | splits("\n") | select(test("^\\s*\\[P[0-9]+\\]")) | {text: ., sort: null, effect: null, reason: null}] end),
        answers: [.answers | arrays[] | objects | {id, answer, first: (.first | if type == "object" then {round, line} else null end)}],
-       loopEnd: loopend, bookSec: (.bookSec | if type == "number" then . else null end)}])}'
+       loopEnd: (loopend // ([$al[$ix[$i] + 1:$ix[$i + 1]][] | select(.step == "loopend") | loopend] | first)), bookSec: (.bookSec | if type == "number" then . else null end)}])}'
 }
 # The reply's D<n> lines as donewhen() kept them in <worktree>.donewhen, each with its state (met or not met), cut to
 # 300 characters: a JSON array, for the session's line (doneLines; the pull request of Land as pr lists them). With no

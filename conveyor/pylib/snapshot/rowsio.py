@@ -142,7 +142,8 @@ def archpush(lines):
 def judgedline(lines):
     """JUDGEDLINE: each review line, and each picked line of a main-red fix card, as the Declined part reads them; a
     review line also keeps its stop (why the card's reviews ended, when they did), for reviewStops
-    (snapcost.reviewstops())."""
+    (snapcost.reviewstops()); so does each loopend line, the stop of the review line before it, written with no stop
+    when a fix round followed it that only a warm session may run, whose session went cold (cardfix(), lib/card.sh)."""
     out = []
     for x in lines:
         if x == "":
@@ -150,7 +151,9 @@ def judgedline(lines):
         o = loads(x)
         if not isinstance(o, dict):
             continue
-        if o.get("step") == "review" or (o.get("step") == "picked" and isinstance(o.get("mainRed"), str)):
+        if o.get("step") == "loopend":
+            out.append({"card": o.get("card"), "step": "loopend", "time": o.get("time"), "stop": o.get("stop")})
+        elif o.get("step") == "review" or (o.get("step") == "picked" and isinstance(o.get("mainRed"), str)):
             b = {"card": o.get("card"), "step": o.get("step")}
             if o.get("step") == "picked":
                 b["mainRed"] = o.get("mainRed")

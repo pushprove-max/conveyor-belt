@@ -49,11 +49,13 @@ def reviewstops(lines, n=50):
     """reviewStops: why the last <n> cards that ended their reviews ended them, from the stop of each card's last
     review line. lines: the review lines in record order (rowsio.judgedline(): the archive's, the set-aside ones,
     then the live ones, as the Declined part reads them). Lines are ordered by time, and lines of one second by their
-    place in lines (the later written is the later). A card whose last review line has no stop named in STOPS (a fix
-    round follows) is left out."""
+    place in lines (the later written is the later). A loopend line counts as a review line: it is the stop of the
+    review line before it, written with no stop when a fix round that only a warm session may run followed, and that
+    session went cold (cardfix(), lib/card.sh). A card whose last such line has no stop named in STOPS (a fix round
+    follows) is left out."""
     last = {}
     for i, x in enumerate(lines):
-        if isinstance(x, dict) and x.get("step") == "review" and isinstance(x.get("time"), str) and x.get("card") is not None:
+        if isinstance(x, dict) and x.get("step") in ("review", "loopend") and isinstance(x.get("time"), str) and x.get("card") is not None:
             k, at = tostring(x.get("card")), (x["time"], i)
             if k not in last or at >= last[k][0]:
                 last[k] = (at, x.get("stop"))

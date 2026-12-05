@@ -807,7 +807,9 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
   one fix round when the fix can continue the build session (the session is still warm, as a fix for review findings
   continues it, above). That fix runs in the session that built the change. When that session goes cold before the
   fix starts (for example during a wait for the model API), no fix runs: the review ends the loop with `new-p2`, and
-  its findings are filed. The second review, a review with only P3
+  its findings are filed. The card's records then get a `loopend` line with the result `ok` and the stop `new-p2`.
+  The card's steps show that line. The review's track, `conveyor.sh history reviews` and the Board's count of why
+  the reviews ended show `new-p2` for that review. The second review, a review with only P3
   findings, a first review after that session went cold, or a retried card that carries fix rounds ends the loop
   with `new-p2`. This does not occur if one of the reasons above ends the loop
   at that review: `max-reviews` at its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. A fix

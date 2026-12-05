@@ -152,6 +152,26 @@ class Rows(unittest.TestCase):
         r = json.loads(jq.stdout)[0]
         self.assertEqual([r["step"], r["stage"], r["x"]["at"]], got[0], "rows.jq's stage of the card after its land and fit lines")
 
+    def test_a_loopend_line_gives_its_stop_and_leaves_the_card_at_its_stage(self):
+        """Bug caught (review of #2903, F1): the loopend line that cardfix() (lib/card.sh) writes after review 1's
+        line, with no stop, when the warm-only fix round found its session cold, gave its row no loopEnd, so the track
+        showed review 1 with no stop; or it was the card's last stage line, so the card read as at another stage than
+        its NO-GO review. Its row is the one with no such line, and its log line has the stop. rows.jq gives the same."""
+        base = [line("picked", time="2026-11-01T06:00:00Z", title="t"), line("build", time="2026-11-01T06:01:00Z"),
+                line("review", time="2026-11-01T06:02:00Z", result="NO-GO")]
+        end = line("loopend", time="2026-11-01T06:02:01Z", stop="new-p2", rounds=0, **{"pass": 1})
+        jq = subprocess.run(["jq", "-cs", "--argjson", "max", ROWARGS[0], *[a for n, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:])
+                                                                          for a in ("--arg", n, v)], "-f", os.path.join(CONVEYOR, "jq", "rows.jq")],
+                            input="\n".join(base + [end]) + "\n", capture_output=True, text=True, check=True)
+        got = []
+        for lines in (base, base + [end]):
+            code, out, err = run("rows", *ROWARGS, data="\n".join(lines) + "\n")
+            self.assertEqual((code, err), (0, ""))
+            got.append(json.loads(out)[0])
+        for r in (got[1], json.loads(jq.stdout)[0]):
+            self.assertEqual([r["step"], r["stage"], r["x"]["at"]], [got[0]["step"], got[0]["stage"], got[0]["x"]["at"]], "the loopend line moved the card's stage")
+            self.assertEqual(r["x"]["log"][-1].get("loopEnd"), {"stop": "new-p2", "own": 1, "rounds": 0}, "the loopend line's log row has no loopEnd")
+
     def test_a_push_after_a_failed_filing_leaves_the_card_blocked(self):
         """Bug caught: with automatic push on, a card that landed, then failed to file its follow-ups (a blocked line
         with filing: landfile(), lib/cardland.sh), then pushed showed as landed on the Board and in `cards`, its blocked
