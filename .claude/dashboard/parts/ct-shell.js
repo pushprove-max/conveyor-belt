@@ -357,7 +357,11 @@
     });
     const fleet = h('div', 'ct-row sub-fleet');
     fleet.append(h('span', null, one ? `Filtered to ${one}` : `Fleet: ${repos.length ? repos.join(' · ') : '—'}`), h('span', 'ct-dim', '|'), h('span', 'ct-mono', m && m.host ? m.host : '—'));
+    // A live count that changed draws the tabs again: the focus goes to the new copy of the view tab it was on.
+    const was = el.contains(document.activeElement) ? document.activeElement.dataset.sub : null;
     el.replaceChildren(tabs, fleet);
+    const again = was ? tabs.querySelector(`[data-sub="${was}"]`) : null;
+    if (again) again.focus({ preventScroll: true });
   }
   // On a view with a panel that holds one project, while every project is shown: the project those panels show, picked
   // here (?repo=) apart from Show's filter, which Filter whole Board sets to it.
@@ -645,8 +649,9 @@
       want.push(head, ...gs);
     });
     heads.forEach((x) => x.remove());
-    const now = Array.from(box.children).filter((x) => want.includes(x));
-    if (now.length !== want.length || now.some((x, i) => x !== want[i])) box.append(...want);
+    // They go before the line that says the snapshot is behind (ctx.behind, app-tabs.js), which stays under the groups.
+    const now = Array.from(box.children).filter((x) => want.includes(x)), tail = box.querySelector(':scope > .behind');
+    if (now.length !== want.length || now.some((x, i) => x !== want[i])) { if (tail) tail.before(...want); else box.append(...want); }
   }
   function drawDock() {
     const el = byId('action-dock'), p = docked();

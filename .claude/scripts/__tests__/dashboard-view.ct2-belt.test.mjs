@@ -145,6 +145,18 @@ test('Stages: a card has its time, cost, tokens, effort and `now:` to Live Activ
   assert.deepEqual(seen, Object.values(kinds).map((n) => `Card 2: ${n}`));
 });
 
+// Bug it catches: a tap on a Stages card's chip that has a tooltip ("Waiting behind #8") opened the tooltip and then
+// the card's Inspector over it, as the chip is neither a button nor a link.
+test('Stages: a tap on a card\'s "Waiting behind" chip opens its tooltip, not the Inspector', () => {
+  const w = v2({ tab: 'overview' }), d = data();
+  d.panels.belt.data.cards[0].gaveWay = 8;
+  deliver(w, d);
+  const chip = stagesOf(w).querySelector('[data-stage="Land"] .pcard [data-note="gaveway"]');
+  chip.click();
+  assert.deepEqual([$(w, '#tip').hidden, $(w, '#tip').textContent], [false, 'It let #8 land first. While it waits, it fits its change onto main.'], 'the chip\'s tooltip');
+  assert.ok(!insp(w) || insp(w).hidden, 'the Inspector stays shut after a tap on the chip');
+});
+
 // Bugs it catches: a count of the cap not cut to the project Show picks, or follow-ups counted from every project, or
 // from the follow-up cards on the belt in place of those queued and held (sample's c3-63 on the belt is not one: its
 // held c9-h is); and an idle project shown as the empty state with no count, no List | Stages toggle and no Push column.
@@ -329,6 +341,22 @@ test('Inspector: a card of another project has its Done-when items, and its Pick
   assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.args.slice(0, 2), p.body.repo]),
     [['card', ['5', 'pick'], 'widgetshop'], ['card', ['5', 'builder'], 'widgetshop'], ['card', ['5', 'reviewer'], 'widgetshop'], ['card', ['5', 'judge'], 'widgetshop']]);
   assert.equal(new URL(w.location.href).searchParams.get('repo'), null, 'acting on widgetshop does not steer it');
+});
+
+// Bug it catches: the Inspector took the card's lines out of their .board-foot, which routes what a seat action says
+// (S.from) and holds the line it is said on (.board-foot > .board-note), so Save with no edit said nothing there.
+test('Inspector: Save of a card of another project\'s Settings, with no edit, says "Nothing changed." in the Inspector', () => {
+  const d = data();
+  widgetshop(d);
+  const w = v2({ tab: 'overview' });
+  deliver(w, d);
+  inspectWidget(w);
+  tabTo(w, 'seats');
+  const body = () => insp(w).querySelector('.insp-body');
+  body().querySelector('[data-act="seats"]').click();
+  body().querySelector('[data-act="seats-save"]').click();
+  assert.deepEqual(Array.from(body().querySelectorAll('.board-note'), (n) => n.textContent), ['Nothing changed.'], 'the Inspector\'s line after Save');
+  assert.deepEqual(w.posts, [], 'nothing is sent');
 });
 
 // Bug it catches: on a live feed, whose snapshot holds the steered project's Board part alone, the Inspector of

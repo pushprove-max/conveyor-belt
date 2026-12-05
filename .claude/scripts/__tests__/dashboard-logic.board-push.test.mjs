@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 const parts = {};
 vm.runInNewContext(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dashboard', 'parts', 'board-push.js'), 'utf8'),
   { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } });
-const { pushScope, caseCounts } = parts['board-push']({});
+const { pushScope, caseCounts, autoPushHelp } = parts['board-push']({});
 // Its names, as arrays of this realm (the sandbox's arrays are not deepEqual to them).
 const repos = (x) => ({ recs: Array.from(x.recs, (d) => d.repo), missing: Array.from(x.missing) });
 const idle = (repo) => ({ repo, unpushed: [], fullTest: { command: true, running: null, last: null }, pushing: null, landingPr: null });
@@ -69,4 +69,17 @@ test('caseCounts: the number of failed cases, then each verdict\'s count in the 
     'a case with no verdict, an unknown one, or no case object is counted as not judged, as its row says');
   assert.equal(caseCounts([]), '0 failed cases', 'empty');
   assert.equal(caseCounts(undefined), '0 failed cases', 'missing');
+});
+
+// Bug it catches: with Auto-push landed cards and Batch pushes after combined tests both On, the help line under a
+// button that cannot work still said Conveyor pushes each card by itself, where it pushes them together.
+test('autoPushHelp: the cards pushed together with Batch pushes On, each by itself otherwise', () => {
+  const EACH = 'With the rule Auto-push landed cards On (Rules page), Conveyor pushes each card by itself.';
+  const ctl = (rules) => ({ mode: 'run', rules });
+  assert.equal(autoPushHelp(ctl({ push: true, pushbatch: true })),
+    'With the rules Auto-push landed cards and Batch pushes after combined tests On (Rules page), Conveyor pushes the cards together after their combined test run passes.');
+  assert.equal(autoPushHelp(ctl({ pushbatch: false })), EACH, 'Batch pushes Off');
+  assert.equal(autoPushHelp(ctl({})), EACH, 'pushbatch missing');
+  assert.equal(autoPushHelp(ctl({ pushbatch: 'true' })), EACH, 'pushbatch not a boolean');
+  for (const odd of [null, undefined, {}, [], { rules: null }, { rules: [] }]) assert.equal(autoPushHelp(odd), EACH, JSON.stringify(odd));
 });

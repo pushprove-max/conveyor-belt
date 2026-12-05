@@ -4,7 +4,7 @@
 // full test suite and Push anyway; a push that failed its check on Needs you; and Telemetry's Health Status rows that
 // push. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, later, full, act, rulesP, ruled, panel, pushP, T0, iso, cases, STORE, OVERVIEW_IDS, OVERVIEW_SIZES, OVERVIEW_CLOSED } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, later, full, act, rulesP, ruled, panel, pushP, record, $, T0, iso, cases, STORE, OVERVIEW_IDS, OVERVIEW_SIZES, OVERVIEW_CLOSED } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -107,6 +107,32 @@ test('v2 Push & Checks: Push now sits beside Push landed, sends push-now on a se
   next(w, data({ unpushed: [] }));
   assert.equal(act(pushP(w), 'push-now').disabled, true);
   assert.equal(part(w, 'landed').querySelector('.board-push-why').textContent, 'Cannot work now: nothing that landed waits for a push.');
+});
+
+// Bugs this guards: with Batch pushes after combined tests On, the help line under a button that cannot work said
+// Conveyor pushes each card by itself, from the snapshot (E3: the page drew a fixed note) and after Batch pushes was
+// turned On in Rules before the next snapshot had it (E2: the note read the snapshot, not the confirmed record).
+test('v2 Push & Checks: the help line under a disabled button says the cards push together while Batch pushes is On', async () => {
+  const EACH = 'With the rule Auto-push landed cards On (Rules page), Conveyor pushes each card by itself.';
+  const BATCH = 'With the rules Auto-push landed cards and Batch pushes after combined tests On (Rules page), Conveyor pushes the cards together after their combined test run passes.';
+  const help = (w) => part(w, 'landed').querySelector('.board-push-why + .help-line').textContent;
+  // Nothing waits for a push, so both push buttons are off with their reason.
+  const batch = (on) => { const d = data({ unpushed: [] }); [d.panels.board.data, d.panels.rules.data].forEach((p) => { p.control = { ...p.control, rules: { ...p.control.rules, pushbatch: on } }; }); return d; };
+  const w = control();
+  deliver(w, batch(false));
+  assert.equal(help(w), EACH, 'Batch pushes Off');
+  next(w, batch(true));
+  assert.equal(help(w), BATCH, 'Batch pushes On in the snapshot');
+  next(w, batch(false));
+  // Batch pushes turned On in Rules: the host answers with the record that has it, and no snapshot has it yet.
+  const was = batch(false).panels.rules.data.control;
+  w.reply = record({ ...was, rules: { ...was.rules, pushbatch: true } });
+  $(w, '#nav-rules').click();
+  $(w, '#sub-rules').click();
+  assert.deepEqual(await sent(w, () => act(rulesP(w), 'pushbatch-on').click()), [{ action: 'rules', args: ['pushbatch=on'], repo: 'sample' }]);
+  $(w, '#nav-live').click();
+  $(w, '#sub-push').click();
+  assert.equal(help(w), BATCH, 'Batch pushes On in the confirmed record, the snapshot still Off');
 });
 
 // Bugs this guards (issue 1078): for the whole pre-push hook the Board showed nothing of the push, so a slow push could

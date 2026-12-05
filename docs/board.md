@@ -1752,7 +1752,9 @@ place of the linked ones, except the runners of the whole suite.
 Then the push goes through the project's pre-push hook. If a test file or the hook fails, nothing is pushed and the
 card shows in Needs you with the failed check. It is greyed while a full test run is under way, or when nothing waits
 for a push. Push landed and Push now are both greyed while a push is under way, as one push runs at a time. A stale
-push does not grey them. Use Push now for a small change that the card's own tests and the pre-push hook cover. Use Push landed when you want the whole suite to run before the push: it pushes when
+push does not grey them. Under the reason a button is greyed, a line says how Conveyor pushes with **Auto-push landed
+cards** On: each card by itself, or, with **Batch pushes after combined tests** On too, the cards together after their
+combined test run passes. Use Push now for a small change that the card's own tests and the pre-push hook cover. Use Push landed when you want the whole suite to run before the push: it pushes when
 the suite is green, or when each failed case passes its rerun.
 
 Under the buttons, the Board shows the push. While it runs: the commit, what runs ("Tests before the push running",

@@ -707,13 +707,13 @@
     wireKeys();
     applyLayout();
     buildHead();
-    // Back and Forward may bring another project, filter or sort with the tab: every panel is drawn again from the
-    // data it has, as a pick does.
+    // Back and Forward may bring another project, filter or sort with the tab: every panel is drawn again from the data
+    // it has, as a pick does. A #<anchor> expands its panel as at start, if ?tab= names no tab or its tab (anchored()).
     window.addEventListener('popstate', () => {
-      const t = tabFromAddress(), was = tab;
+      const at = tabFromAddress(), a = anchored(at), t = at || a, was = tab;
       panels.forEach((p) => { p.drawn = undefined; });
       if (t) setTab(t, false);
-      if (tab === was && last) { idsOf(tab).forEach((id) => draw(panels.get(id), last.panels[partOf(id)])); arrangeSoon(); }
+      if (tab === was) { if (a) applyLayout(); if (last) { idsOf(tab).forEach((id) => draw(panels.get(id), last.panels[partOf(id)])); arrangeSoon(); } }
       drawHead();
     });
     watchResize();

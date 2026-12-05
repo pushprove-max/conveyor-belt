@@ -152,14 +152,16 @@ window.DASH_APP.panel({
       return ctx.chip(push && push.state === 'now' ? 'Pushing' : waits || 'Landed, not pushed yet', 'warn');
     };
     // On v2, Inspect: the card's Card Inspector (parts/belt-inspect.js), with the card as the row shows it now
-    // (li.card), its reviews as its rounds, landed, so no tab has a button.
+    // (li.card), its reviews as its rounds, landed, so no tab has a button. Each draw gives the Inspector the cards
+    // again (INSPECT.refresh, at the end), so an open one follows its card.
+    const inspected = (x) => Object.assign({}, x, { reviews: Array.isArray(x.rounds) ? x.rounds : [], landed: true });
     const inspectBtn = (li) => {
       const go = h('button', 'btn btn-quiet', 'Inspect');
       go.type = 'button'; go.dataset.act = 'inspect';
       go.title = 'Open the Card Inspector: steps and timeline, reviews, Done when and seats';
       go.addEventListener('click', () => {
         const x = li.card;
-        if (x) INSPECT.open(ctx, Object.assign({}, x, { reviews: Array.isArray(x.rounds) ? x.rounds : [], landed: true }), { from: go, belt: false });
+        if (x) INSPECT.open(ctx, inspected(x), { from: go, belt: false });
       });
       return go;
     };
@@ -230,5 +232,6 @@ window.DASH_APP.panel({
     // around them is drawn in place (ctx.patch), so a row keeps its focus.
     const box = ctx.more('cards', landings, show, undefined, el.querySelector(':scope > .show-more'));
     ctx.patch(el, [sum, totals, ul, box]);
+    if (INSPECT.v2()) INSPECT.refresh(ctx, d.cards.map(inspected), false);
   },
 });

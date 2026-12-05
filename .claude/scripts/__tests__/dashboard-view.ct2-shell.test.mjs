@@ -92,6 +92,39 @@ test('v2 page: #release-notes at start opens Live Floor\'s Release with the Rele
   assert.deepEqual([current(w), shown(w), query(w).get('view'), w.location.hash], [['live'], ['release'], 'release', '#release-notes']);
 });
 
+// Bug it catches: Back to an address ending #release-notes (after a reload on Tests) changed the tab, but left the
+// Release panel collapsed: the history handler did not apply the anchor, as the start does (app-tabs.js anchored()).
+test('v2 page: Back to an address ending #release-notes opens the Release panel, collapsed by default', async () => {
+  const w = v2({ query: '?tab=tests' });
+  deliver(w, full());
+  w.history.replaceState(null, '', '?tab=overview&view=release#release-notes');
+  w.history.pushState(null, '', '?tab=tests');
+  const back = new Promise((ok) => w.addEventListener('popstate', ok, { once: true }));
+  w.history.back();
+  await back;
+  const rel = $(w, '#grid > .panel[data-panel="release"]');
+  assert.deepEqual([current(w), shown(w), rel.dataset.collapsed], [['live'], ['release'], 'false'], `Back to ${w.location.href}`);
+});
+
+// Bug it catches: Back or Forward to another tab's entry that kept #release-notes (?tab=tests#release-notes) expanded
+// Release, so the owner's collapse was undone and Release was open again on the way back to its tab.
+test('v2 page: Back to another tab\'s address ending #release-notes leaves the Release panel collapsed', async () => {
+  const w = v2({ query: '?tab=overview' });
+  deliver(w, full());
+  const rel = () => $(w, '#grid > .panel[data-panel="release"]').dataset.collapsed;
+  assert.equal(rel(), 'true', 'Release starts collapsed');
+  w.history.pushState(null, '', '?tab=tests#release-notes');
+  w.history.pushState(null, '', '?tab=overview');
+  const pop = () => new Promise((ok) => w.addEventListener('popstate', ok, { once: true }));
+  let moved = pop();
+  w.history.back();
+  await moved;
+  moved = pop();
+  w.history.forward();
+  await moved;
+  assert.equal(rel(), 'true', `after Back to ?tab=tests#release-notes, then Forward to ${w.location.href}`);
+});
+
 // Bugs it catches: a jump to a panel of another destination (a KPI tile) that focused a panel the
 // destination in view hid, so nothing moved; one that took no place in Back; and a tile's first tap, which only says
 // why its figure is a dash, moving the destination. The Needs you pill: dashboard-view.ct2-dock.test.mjs.
@@ -162,6 +195,19 @@ test('v2 page: the ribbon\'s figures, and Rules\' views in the ribbon showing Ru
   $(w, '#sub-prices').click();
   assert.deepEqual([query(w).get('view'), $(w, '#panel-rules-prices').hasAttribute('data-view-off'), $(w, '#panel-rules').dataset.viewOff], ['prices', false, 'true']);
   assert.equal($(w, '#sub-prices').getAttribute('aria-selected'), 'true');
+});
+
+// Bug it catches: a live count of the view ribbon that changed (On the Belt's, as a card leaves) drew the ribbon's
+// buttons again, and the focused view tab left the page, so the keyboard focus went to the page's top.
+test('v2 page: a view tab keeps the keyboard focus when its count changes', () => {
+  const w = v2({ tab: 'overview' }), d = full();
+  deliver(w, d);
+  $(w, '#sub-active').focus();
+  const was = $(w, '#sub-active .sub-count').textContent;
+  d.panels.belt.data.cards.pop();
+  next(w, d);
+  assert.notEqual($(w, '#sub-active .sub-count').textContent, was, 'the count changed, so the ribbon was drawn again');
+  assert.equal(w.document.activeElement && w.document.activeElement.id, 'sub-active', 'the focus after the count changed');
 });
 
 // Bug it catches: Projects & Foremen opening Rules (a jump) in place of Telemetry's own view on ?tab=overview&view=projects.

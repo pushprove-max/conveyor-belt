@@ -45,6 +45,19 @@ test('On the belt says "Waiting behind #N" with what the card does meanwhile, an
   assert.ok(!beltRow(w, 'sample:c3-63').textContent.includes('beyond the cap'), 'sample:c3-63 with no beyond shows none');
 });
 
+// Bug it catches: the row's notes were drawn again only when gaveWay changed, so a card that started fixing its failed
+// tests while it waited (gaveWayFixing false to true) still said it fits its change onto main.
+test('On the belt\'s "Waiting behind #N" says the card fixes its tests once gaveWayFixing turns true', () => {
+  const w = v2({ tab: 'overview' });
+  const data = full(), c = data.panels.belt.data.cards.find((x) => x.card === 'c3-63');
+  Object.assign(c, { gaveWay: 41, gaveWayFixing: false });
+  deliver(w, data);
+  assert.equal(note(w, 'sample:c3-63', 'gaveway').dataset.tip, 'It let #41 land first. While it waits, it fits its change onto main.');
+  c.gaveWayFixing = true;
+  next(w, data);
+  assert.equal(note(w, 'sample:c3-63', 'gaveway').dataset.tip, 'It let #41 land first. While it waits, it fixes its failed tests.', 'gaveWayFixing true, gaveWay 41 as before');
+});
+
 // Bug it catches: a card that gave way to a card with no issue (issue 0, such as a main-red fix) showed "Waiting
 // behind #0"; the snapshot's gaveWay is then that card's name, and the row shows it, a code span for its backticks.
 test('On the belt says "Waiting behind <name>" for a card that gave way to a card with no issue, not "#0"', () => {
