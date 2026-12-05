@@ -1157,6 +1157,11 @@ A card whose tests already passed on what it holds, while it waited to land, is 
 `pass` with `reused: true` and no run. No passing output is kept. The Board's card shows the Test step's time as
 its wait and its run.
 
+On the main commit that a test pass or a review was made on, the pass stands, and the review is reused with no
+review session, only when the card's staged tree is exactly the same. The same edit in another place of a file is a
+new change: the earlier review and test pass do not stand for it. When main moved, a test pass stands on the same change at other line
+numbers, so a card that waits while other cards land keeps its pass.
+
 `conveyor.sh skip-tests <card id> land|fix` ends a card's Test step while its test run runs. It stops the run, and
 the run is not run again. With `land`, the card's `test` line has the result `skipped` and `skipped: "owner"`, and
 the card lands. Its `landed` line has the reason `Tests: skipped by the owner`, and its pull request line says the

@@ -682,7 +682,11 @@ readyrm() { # <worktree>
 # change that passed its tests and still applies to a main that moved is not tested again; each landing made every
 # other card run its tests anew, and one card landed per test run). The pass stands whatever test files the cards
 # landed since touch (owner, #1777): two changes that fail together show on main, as main red.
-testedhere() { jq -e --arg p "$(cardpatch "$1")" '.tested == true and $p != "" and .patch == $p' "$1.ready" >/dev/null 2>&1; } # <worktree>
+# Whether a card's tests passed on the change its worktree holds (<worktree>.ready, tested()): the same patch-id and, on
+# the main commit they ran on (head), the same staged tree too, as the patch-id has no line numbers (an edit moved to
+# another function has the same one); a marker with no tree there fails. After main moved, the patch-id alone decides,
+# so a card that waits while others land keeps its pass.
+testedhere() { local h t; h=$(git -C "$1" rev-parse HEAD 2>/dev/null) t=$(git -C "$1" write-tree 2>/dev/null); jq -e --arg p "$(cardpatch "$1")" --arg h "$h" --arg t "$t" '.tested == true and $p != "" and .patch == $p and $h != "" and (.head != $h or ($t != "" and .tree == $t))' "$1.ready" >/dev/null 2>&1; } # <worktree>
 # The passes of a card's test files that main's move leaves standing (tests(), lib/testrun.sh, before a card's run
 # whose list, <worktree>.rerun, has `main` lines: rerunsince(), lib/testlist.sh), by the test cache (lib/testcache.sh)
 # in place of main's changed files and their areas. With the pack's test.cache "manifest" and test.fileCommand set and

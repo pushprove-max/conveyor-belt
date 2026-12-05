@@ -548,10 +548,10 @@ cardreview() {
       || { block "$c" "$n" "$wt" "review $pass: the engine could not read the commit trailers of the card"; return; }
     # What this review reads, kept on its line: the staged change (its patch-id, and its tree, from which a judge replay rebuilds
     # it after a fix round replaced it, lib/replay.sh), the main commit and what it is shown beside the diff (seen: the trailers,
-    # D<n> lines and Assumed: lines above). A review due on the same three as the card's last review is that review again
+    # D<n> lines and Assumed: lines above). A review due on the same four (patch-id, tree, main, seen) as the card's last review is that review again
     # (reusable()), with no review session. Not the one review of a port, which reads the port's difference, not the change alone.
     cpid=$(cardpatch "$wt"); ctree=$(heldtree "$wt"); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null); cseen=$(git -C "$wt" hash-object --stdin <<<"$more")
-    if [ -z "$fin" ] && t=$(reusable "$c" "$cpid" "$chead" "$cseen"); then
+    if [ -z "$fin" ] && t=$(reusable "$c" "$cpid" "$chead" "$cseen" "$ctree"); then
       began "$c" "$n" review; echo "conveyor: card $c: its staged change, main, trailers, D<n> lines and Assumed: lines are those of its last review: that review stands, with no review session"; fixtree=$rtree rr=reused tb=false
     else
       pretest; sx=$?; [ -z "$go" ] || return $sx; go=end; began "$c" "$n" review; cpid=$(cardpatch "$wt"); ctree=$(heldtree "$wt"); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null) # first the card's changed tests, once before its first review session (pretest(), lib/cardland.sh): a fail goes to a test-fix round, and this pass ends with no review; a fail fitted onto a main that moved (cardfailed()) and passed there leaves the review another patch and main commit, read again; a pass leaves go '', set back to end, so a block below still ends the card
