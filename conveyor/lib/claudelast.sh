@@ -15,7 +15,8 @@
 # login and for OpenCode, Codex and agy), step and told (the prompts that session was told, each turn's after the
 # one before, for fixwarm()), and for a Claude session disallowed, mcp and proxyNow (the --disallowedTools builder()
 # gave it, BUILDNOTOOLS with SERENA_NO; the MCP config of its --mcp-config, null for none; and whether it ran through
-# the fallback proxy, PROXY_NOW, lib/control.sh; for warmping()). It is written when a Claude, OpenCode, Codex or agy build, fix (on either seat)
+# the fallback proxy, PROXY_NOW, lib/control.sh; for warmping()), and mu (the session's totals by model so far, CLMU, a
+# ping's too; left out when no result gave them; for clbase()). It is written when a Claude, OpenCode, Codex or agy build, fix (on either seat)
 # or rebase session ends, and removed when a session on another agent ends, or when the output names no id (for an
 # OpenCode or agy session, no context either). It goes with the card's other worktree files (tidy(), lib/push.sh). A Codex
 # session's file is kept while the record names it, for `codex exec resume`, and removed when the record goes or names
@@ -39,15 +40,18 @@ CPBOUND=$CPDEFS'any(inputs | fromjson? | objects; cpclaude)'
 # CLCTX: the context of a Claude output's last answer (input, cache read and cache write tokens); nothing when none.
 CLCTX='[inputs | fromjson? | objects | select(.type == "assistant") | .message.usage? | objects] | last
   | select(. != null) | [.input_tokens, .cache_read_input_tokens, .cache_creation_input_tokens] | select(all(type == "number")) | add'
+# CLMU: the session's totals by model so far a Claude output gives: its last result's modelUsage (one JSON object), as
+# a resumed session's result counts each call before it too; nothing when none.
+CLMU='[inputs | fromjson? | objects | select(.type == "result") | .modelUsage | objects] | last | objects'
 claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt its last try was told>] [<the session ids of the step's earlier tries whose output showed a compaction (session1())>]
-  local id='' ctx='' roll='' cp='' old oc told='' tl='{}' mc=null
+  local id='' ctx='' roll='' cp='' old oc told='' tl='{}' mc=null mu=''
   case $2 in
     # A Claude session's tools: its --disallowedTools and its MCP config (the Serena serenaargs() gave builder(), else
     # none), and its route (the fallback proxy when PROXY_NOW is set), for warmping(); none when that config cannot be read.
     claude) { [ -z "${SERENA_A[*]-}" ] || mc=$(jq -ce 'objects' "$1.mcp.json" 2>/dev/null); } \
         && tl=$(jq -cn --arg d "$BUILDNOTOOLS${SERENA_NO-}" --argjson mc "$mc" --arg pn "${PROXY_NOW:-}" '{disallowed: $d, mcp: $mc, proxyNow: ($pn != "")}') || tl='{}'
       id=$(jq -rRn "$SESSID" "$1.out" 2>/dev/null)
-      ctx=$(jq -rRn "$CLCTX" "$1.out" 2>/dev/null)
+      ctx=$(jq -rRn "$CLCTX" "$1.out" 2>/dev/null); mu=$(jq -cRn "$CLMU" "$1.out" 2>/dev/null)
       cp=$(jq -Rn "$CPBOUND" "$1.out" 2>/dev/null); [ -z "$id" ] || [[ " ${7:-} " != *" $id "* ]] || cp=true
       # No usage on any of its answers (CLCTX: a session that ended on its question to the owner, an output cut short): on record
       # still, ctx null, so askowner() (lib/decision.sh) can resume it with the owner's answer; no fix resumes it
@@ -75,13 +79,14 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt
   if [ -n "$old" ]; then
     oc=$(jq -r '.compacted' <<<"$old"); told=$(jq -r '.told | strings' <<<"$old")
     { [ "$cp" = true ] || [ "$oc" = true ]; } && cp=true || { [ "$oc" = false ] || cp=null; }
+    [ -n "$mu" ] || mu=$(jq -c '.mu | objects' <<<"$old" 2>/dev/null) # a turn with no result: the totals the session had stay
   fi
   told=${told:+$told$'\n\n'}${6:-}
   # The session file of the session the record named before, unless it is this one's.
   [ -n "$old" ] || cxlastpurge "$1"
   [ -n "$id" ] \
-    && printf '%s' "$told" | jq -cRs --arg id "$id" --arg ag "$2" --argjson end "$EPOCHSECONDS" --argjson ctx "$ctx" --argjson cp "$cp" --arg m "$3" --arg a "$4" --arg st "${5:-build}" --argjson tl "$tl" \
-      '{id: $id, agent: $ag, end: $end, ctx: $ctx, compacted: $cp, model: $m, account: $a, step: $st, told: .} + $tl' >"$1.claudelast.new" 2>/dev/null \
+    && printf '%s' "$told" | jq -cRs --arg id "$id" --arg ag "$2" --argjson end "$EPOCHSECONDS" --argjson ctx "$ctx" --argjson cp "$cp" --arg m "$3" --arg a "$4" --arg st "${5:-build}" --argjson tl "$tl" --argjson mu "${mu:-null}" \
+      '{id: $id, agent: $ag, end: $end, ctx: $ctx, compacted: $cp, model: $m, account: $a, step: $st, told: .} + $tl + (if $mu == null then {} else {mu: $mu} end)' >"$1.claudelast.new" 2>/dev/null \
     && mv -f "$1.claudelast.new" "$1.claudelast" || { rm -f "$1.claudelast" "$1.claudelast.new" "$roll"; }
 }
 # The thread a Codex stream opens with (the thread_id of its first thread.started event): letters, digits and dashes,
@@ -113,6 +118,23 @@ cxtry() { # <output file> <file> <now>
   if [ -z "$u" ] && [ -n "$b" ] && [ -n "$3" ]; then u=$(jq -c 'with_entries(if (.value | type) == "number" then .value = 0 else . end)' <<<"$3" 2>/dev/null); fi
   [ -z "$u" ] || printf '%s\n' "$u"
 }
+# The totals by model the Claude session <id> had before a try resumes it, as <worktree>.out.clbase ({id, total}),
+# for SESSIONREAD (its named argument clb, clbaseof()), which takes them off the try's result's modelUsage (the
+# session's totals so far): the larger of what <worktree>.out gives (CLMU: the step's try before, when it ran that
+# session) and the mu of <worktree>.claudelast when it names that session (its last step, and each ping since), as a
+# session's totals only grow. The file is removed first, and none is written with no <id> or no totals of it.
+clbase() { # <worktree> [<session id>]
+  local o='' r=''
+  rm -f "$1.out.clbase"; [ -n "${2:-}" ] || return 0
+  [ "$(jq -rRn "$SESSID" "$1.out" 2>/dev/null)" != "$2" ] || o=$(jq -cRn "$CLMU" "$1.out" 2>/dev/null)
+  r=$(jq -c --arg id "$2" 'objects | select(.id == $id) | .mu | objects' "$1.claudelast" 2>/dev/null)
+  jq -cn --arg id "$2" --argjson o "${o:-null}" --argjson r "${r:-null}" '[$o, $r | objects] | select(length > 0)
+    | max_by([.[] | objects | .inputTokens?, .cacheCreationInputTokens?, .cacheReadInputTokens?, .outputTokens? | numbers] | add // 0)
+    | {id: $id, total: .}' > "$1.out.clbase" 2>/dev/null
+  [ -s "$1.out.clbase" ] || rm -f "$1.out.clbase"; return 0
+}
+# The totals the session of <output file> had before it resumed (<output file>.clbase, clbase()): one JSON object, else null.
+clbaseof() { jq -cen 'first(inputs | objects)' "$1.clbase" 2>/dev/null || echo null; } # <output file>
 # The session file Codex keeps of the stream <events file> (its thread, cxthread()); nothing when there is none yet:
 # a review's running total (watch(), lib/session.sh), and a card's context now (busy_context(), lib/busy.sh).
 rollout() { # <events file>
@@ -186,11 +208,13 @@ warmdue() { # <worktree>
 # (SESSIONREAD: model, sec, tokens, usage, stats), with ok and pingedAt (when it ended: warmstop() records it once the
 # judge has run, and the Board draws the ping's bar to end there), go as one line to <worktree>.warm, for warmstop().
 # When it answered (a result that is no error, of that same session) and its last answer read the session's cache
-# (cache_read_input_tokens over 0), the record's end is now and its ctx that answer's context (CLCTX), so a fix after
-# the review resumes it (fixresume()). Fails, with ok false and its reason and the record unchanged, when it did not:
-# an answer that read no cache found the cache cold, so keepwarm() sends no more pings.
+# (cache_read_input_tokens over 0), the record's end is now, its ctx that answer's context (CLCTX) and its mu the
+# session's totals with the ping's (when the ping's result gives them), so a fix after
+# the review resumes it (fixresume()). Fails, with ok false and its reason, when it did not: the record keeps its end
+# and ctx, and takes only that mu (when a result of the session gives it); an answer that read no cache found the
+# cache cold, so keepwarm() sends no more pings.
 warmping() { # <worktree>
-  local id m a b pe f ok=false ctx o=$1.warm.out d mc pn rd why
+  local id m a b pe f ok=false ctx o=$1.warm.out d mc pn rd why cb mu
   id=$(jq -r .id "$1.claudelast" 2>/dev/null) && m=$(jq -r .model "$1.claudelast" 2>/dev/null) && a=$(jq -r '.account // ""' "$1.claudelast" 2>/dev/null) \
     && d=$(jq -er '.disallowed | strings | select(. != "")' "$1.claudelast" 2>/dev/null) && mc=$(jq -re '.mcp | if . == null then "" else objects | tojson end' "$1.claudelast" 2>/dev/null) \
     && pn=$(jq -re '.proxyNow | booleans | if . then "1" else "" end' "$1.claudelast" 2>/dev/null) || return 1
@@ -208,12 +232,21 @@ warmping() { # <worktree>
     [[ $rd =~ ^[0-9]+\ [0-9]+$ ]] || { ok=false; why="the ping's answer has no cache read and cache write tokens"; }
     [ "$ok" = false ] || [ "${rd%% *}" -gt 0 ] || { ok=false; why="the ping read none of the session's cache (cache write ${rd##* } tokens): the cache had gone cold"; }
   fi
-  f=$(jq -cRn --arg m "$m" --arg e "" --argjson s "$((pe - b))" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1)
+  # clb: the session's totals before the ping (the record's mu), which its stats.byModel leaves out (sessionread.jq)
+  cb=$(jq -c 'if (.mu | type) == "object" then {id, total: .mu} else null end' "$1.claudelast" 2>/dev/null) && [ -n "$cb" ] || cb=null
+  f=$(jq -cRn --arg m "$m" --arg e "" --argjson s "$((pe - b))" --argjson clb "$cb" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1)
   jq -e 'objects' <<<"$f" >/dev/null 2>&1 || f=$(jq -cn --arg m "$m" --argjson s "$((pe - b))" '{model: $m, sec: $s, unread: "the ping output could not be read"}')
   jq -c --argjson ok "$ok" --arg why "$why" --argjson e "$pe" 'del(.ok, .effort) + {ok: $ok, pingedAt: ($e | todate)} + (if $ok then {} else {reason: $why} end)' <<<"$f" >> "$1.warm" 2>/dev/null
-  [ "$ok" = true ] || return 1
+  # mu: the session's totals with the ping's (the last result of that session's modelUsage), for the next resume
+  # (clbase()), recorded when the ping failed too: a fix may still resume the session (fixresume()), and its totals then
+  # count the ping's tokens.
+  mu=$(jq -cRn --arg id "$id" '[inputs | fromjson? | objects | select(.type == "result" and .session_id == $id) | .modelUsage | objects] | last | objects' "$o" 2>/dev/null)
+  if [ "$ok" != true ]; then
+    [ -z "$mu" ] || { jq -c --argjson mu "$mu" '.mu = $mu' "$1.claudelast" > "$1.claudelast.new" 2>/dev/null && mv -f "$1.claudelast.new" "$1.claudelast"; } || rm -f "$1.claudelast.new"
+    return 1
+  fi
   ctx=$(jq -rRn "$CLCTX" "$o" 2>/dev/null)
-  jq -c --argjson e "$EPOCHSECONDS" --arg c "$ctx" '.end = $e | if $c | test("^[0-9]+$") then .ctx = ($c | tonumber) else . end' "$1.claudelast" > "$1.claudelast.new" 2>/dev/null \
+  jq -c --argjson e "$EPOCHSECONDS" --arg c "$ctx" --argjson mu "${mu:-null}" '.end = $e | if $c | test("^[0-9]+$") then .ctx = ($c | tonumber) else . end | if $mu == null then . else .mu = $mu end' "$1.claudelast" > "$1.claudelast.new" 2>/dev/null \
     && mv -f "$1.claudelast.new" "$1.claudelast" || { rm -f "$1.claudelast.new"; return 1; }
 }
 # Pings the session <worktree>.claudelast names each time it is due (warmdue()), at most twice, then ends: run in the

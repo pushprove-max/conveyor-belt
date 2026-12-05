@@ -1,4 +1,4 @@
-# SESSIONREAD in conveyor.sh: the fields of a session's line, from its stream-json output. Arguments: $m, $e, $s.
+# SESSIONREAD in conveyor.sh: the fields of a session's line, from its stream-json output. Arguments: $m, $e, $s, and for a resumed call clb (by name, below).
 [inputs | fromjson? // empty | objects] as $all
   | def n: if type == "number" then . else 0 end;
     def add0: reduce .[] as $u ({input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, h: 0};
@@ -25,8 +25,16 @@
   # By model: the last result's modelUsage, plus the answers after it, each under the model it names (an
   # answer naming none under the model launched): a turn cut off after a result, or a session cut off before
   # its first, is priced at the models that ran it, and none of its tokens is left out of the split.
-  | (try ((if ($r.modelUsage | type) == "object" then $r.modelUsage | with_entries(.value |= {input: (.inputTokens? | n),
-          write: (.cacheCreationInputTokens? | n), read: (.cacheReadInputTokens? | n), output: (.outputTokens? | n)}) else {} end)
+  # A resumed call's modelUsage is its session's totals so far: the totals that session had before the call (the
+  # named argument clb, {id, total}: clbase(), lib/claudelast.sh) come off each model's when the result is of the
+  # session clb names, so each model has the call's own tokens, and a model whose totals did not move did not run in it.
+  | def bymodel: with_entries(.value |= {input: (.inputTokens? | n),
+          write: (.cacheCreationInputTokens? | n), read: (.cacheReadInputTokens? | n), output: (.outputTokens? | n)});
+    ((try ($ARGS.named.clb | select(type == "object" and (.id | type) == "string" and .id == $r.session_id) | .total | objects | bymodel) catch null) // null) as $clb
+  | (try ((if ($r.modelUsage | type) == "object" then $r.modelUsage | bymodel
+            | if $clb == null then . else with_entries(.key as $k | ($clb[$k] // null) as $b
+                | if $b == null then . else .value |= with_entries(.value = ([.value - ($b[.key] // 0), 0] | max)) end
+                | select($b == null or (.value | add) > 0)) end else {} end)
       | reduce $tailmsg[] as $a (.; (if ($a.model | type) == "string" and $a.model != "" then $a.model else $m end) as $k
           | .[$k] = ((.[$k] // {input: 0, write: 0, read: 0, output: 0}) | .input += ($a.usage.input_tokens | n) | .output += ($a.usage.output_tokens | n)
             | .write += ($a.usage.cache_creation_input_tokens | n) | .read += ($a.usage.cache_read_input_tokens | n)))

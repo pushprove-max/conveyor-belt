@@ -205,7 +205,8 @@ EOF
 # Bug it catches: warmping() took the cache read from the result's usage, not the last answer's: here each result's
 # usage says the opposite of the answers (the stub's own fixtures copy one into the other, so they cannot tell). Odd
 # data: an answer with no usage, or an empty one, is no cache read; of two answers, the last one decides (a stale first
-# answer that read the cache does not). Each try must keep <worktree>.claudelast as it was unless the ping is ok.
+# answer that read the cache does not). Each try must keep <worktree>.claudelast as it was unless the ping is ok (its result gives no
+# modelUsage, so a failed ping has no session totals to record: t_warmfixbymodelcold).
 t_warmpingusage() {
   setup "[$(issue 7 2026-01-01)]"; pingstub || fail "the ping stub could not be put in $STUB"
   fx_in "$(cat <<'EOF'
@@ -344,4 +345,75 @@ t_warmpingstage() {
   w=$(jq -c "$q" "$T/$CASE/rows.warm") && c=$(jq -c "$q" "$T/$CASE/rows.cold") || fail "the rows could not be read: $(cat "$T/$CASE/rows.warm" "$T/$CASE/rows.cold")"
   [ "$c" = '{"step":"fix","stage":3,"review":[30]}' ] || fail "rows <picked, build at :20, judge, review NO-GO at :50> with no warm line did not give the fix stage and a 30 s review: $c"
   [ "$w" = "$c" ] || fail "rows <picked, build at :20, warm, judge, review NO-GO at :50, warm at :59> did not give the stage, step and review time of the same card with no warm line: with warm $w, with none $c"
+}
+
+# Issue 2881. Bug it catches: a fix that resumed the build's session kept its result's modelUsage, the session's
+# totals so far (the build's and the ping's with it), as stats.byModel, so the fix counted the build and the ping
+# again. The build's result gives the session's totals on Opus and Haiku, which claudelast() keeps (mu); the real
+# warmping() then pings that session (its result: the totals with the ping's, on Opus), and the resumed fix's result
+# gives those and its own (read 100 on Opus, 50 on Haiku). The build's output (<worktree>.out) still has the build's
+# totals, smaller than the ping's: the fix's line's byModel is its own tokens alone, read 150 in all as its usage, only
+# when clbase() takes the record's newer totals; with the build's, Opus has the ping's tokens too. The record then
+# keeps the session's new totals for the next resume. Writes the ping's exit status to $T/$CASE/pingrc.
+pingfix() { # <ping usage: input write read output, as JSON> <the ping's Opus totals: input write read output>
+  warmfix 60000 "$(declare -f pingstub)"'
+    pingstub || exit 8
+    mu() { jq -cn --argjson i "$1" --argjson w "$2" --argjson r "$3" --argjson o "$4" "{inputTokens: \$i, cacheCreationInputTokens: \$w, cacheReadInputTokens: \$r, outputTokens: \$o}"; }
+    out() { # <message id> <the call usage: input write read output> <the result modelUsage>
+      jq -cn --arg id "$1" --argjson u "$2" --argjson m "$3" "{input_tokens: \$u[0], cache_creation_input_tokens: \$u[1], cache_read_input_tokens: \$u[2], output_tokens: \$u[3]} as \$u
+        | {type: \"system\", subtype: \"init\", session_id: \"b1-2\"}, {type: \"assistant\", session_id: \"b1-2\", message: {id: \$id, usage: \$u}},
+          {type: \"result\", is_error: false, subtype: \"success\", result: \"OK\", session_id: \"b1-2\", num_turns: 1, usage: \$u, modelUsage: \$m}"; }
+    hk=$(mu 4 20 500 3)
+    out b-m1 "[10,50,1000,5]" "{\"claude-opus-5-5\": $(mu 10 50 1000 5), \"claude-haiku-5-5\": $hk}" > "$w.out"
+    claudelast "$w" claude "$(jq -r .model "$w.claudelast")" "$(jq -r .account "$w.claudelast")" build || exit 8
+    jq -c .mu "$w.claudelast" > "$T/$CASE/buildmu"
+    out msg-ping "'"$1"'" "{\"claude-opus-5-5\": $(mu '"$2"'), \"claude-haiku-5-5\": $hk}" > "$STUB/claude-ping-events"
+    warmping "$w"; echo $? > "$T/$CASE/pingrc"; rm -f "$STUB/claude-ping-events"
+    out f-m1 "[2,0,150,4]" "{\"claude-opus-5-5\": $(mu '"$2"' | jq -c ".inputTokens += 2 | .cacheReadInputTokens += 100 | .outputTokens += 3"), \"claude-haiku-5-5\": $(mu 4 20 550 4)}" > "$STUB/fixout"
+    resumed "cat \"\$STUB/fixout\"; exit 0"
+'
+  [ "$(wc -l < "$STUB/pings" 2>/dev/null)" = 1 ] || fail "warmping() did not ping the build's session once: $(cat "$STUB/pings" 2>&1)"
+  [[ $(warmcall 2) == *"--resume b1-2 "* ]] || fail "the fix did not resume the build's session: $(cat "$STUB/sessions")"
+  [ "$(jq -c 'keys' "$T/$CASE/buildmu")" = '["claude-haiku-5-5","claude-opus-5-5"]' ] || fail "claudelast() did not keep the build's totals by model (mu): $(cat "$T/$CASE/buildmu")"
+  [ "$(jq -cS '[.usage.read, ([.stats.byModel[].read] | add), (.stats.byModel | map_values({input, write, read, output}))]' "$T/$CASE/fix")" \
+    = '[150,150,{"claude-haiku-5-5":{"input":0,"output":1,"read":50,"write":0},"claude-opus-5-5":{"input":2,"output":3,"read":100,"write":0}}]' ] \
+    || fail "after a ping of usage $1 (Opus totals $2), the resumed fix's byModel is not its own tokens (read 100 on Opus, 50 on Haiku): $(cat "$T/$CASE/fix")"
+  [ "$(jq -c '.mu["claude-opus-5-5"].cacheReadInputTokens' "$T/$CASE/cards/c7.claudelast" 2>&1)" = "$(($(cut -d' ' -f3 <<<"$2") + 100))" ] \
+    || fail "after a ping of Opus totals $2, the record does not keep the session's totals after the fix (Opus read 100 more): $(cat "$T/$CASE/cards/c7.claudelast" 2>&1)"
+}
+# Issue 2881, E2. Bug it catches: clbase() took the build's totals in <worktree>.out over the newer ones a ping that
+# kept the session warm (read 600 on Opus) wrote to the record, so the fix counted the ping again.
+t_warmfixbymodel() {
+  pingfix '[3,40,600,1]' '13 90 1600 6'
+  [ "$(cat "$T/$CASE/pingrc")" = 0 ] || fail "warmping() of a warm session (read 600) failed: $(cat "$T/$CASE/run.out")"
+}
+# Issue 2881, E1. Bug it catches: a ping that found the cache cold (read 0, write 600 on Opus) failed and left the
+# record's totals as the build's, yet a fix within FIXRESUMEAGE still resumes the session, so it counted the ping's
+# writes again.
+t_warmfixbymodelcold() {
+  pingfix '[3,600,0,1]' '13 650 1000 6'
+  [ "$(cat "$T/$CASE/pingrc")" = 1 ] || fail "warmping() of a ping that read no cache (write 600) did not fail: $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 2881. Bug it catches: a warm ping's line kept its result's modelUsage, the session's totals so far, as
+# stats.byModel (a ping of 600 tokens read counted as the build's 1600), and a ping that kept the session warm did not
+# move the record's totals (mu), so the fix after it would count the ping again.
+t_warmpingbymodel() {
+  setup "[$(issue 7 2026-01-01)]"; pingstub || fail "the ping stub could not be put in $STUB"
+  fx_in "$(cat <<'EOF'
+    w=$T/$CASE/wt; mkdir -p "$w"
+    mu() { jq -cn --argjson i "$1" --argjson w "$2" --argjson r "$3" --argjson o "$4" '{"claude-opus-5-5": {inputTokens: $i, cacheCreationInputTokens: $w, cacheReadInputTokens: $r, outputTokens: $o}}'; }
+    jq -cn --argjson m "$(mu 13 90 1600 6)" '{input_tokens: 3, cache_creation_input_tokens: 40, cache_read_input_tokens: 600, output_tokens: 1} as $u
+      | {type: "system", subtype: "init", session_id: "b1-2"}, {type: "assistant", session_id: "b1-2", message: {id: "msg-ping", usage: $u}},
+        {type: "result", is_error: false, subtype: "success", result: "OK", num_turns: 1, session_id: "b1-2", usage: $u, modelUsage: $m}' > "$STUB/claude-ping-events"
+    jq -cn --argjson e "$((EPOCHSECONDS - 250))" --argjson mu "$(mu 10 50 1000 5)" '{id: "b1-2", agent: "claude", end: $e, ctx: 60000, compacted: false, model: "m", account: "", step: "build", told: "", disallowed: "Agent", mcp: null, proxyNow: false, mu: $mu}' > "$w.claudelast"
+    warmping "$w" || exit 4
+    jq -c '.stats.byModel | map_values({input, write, read, output})' "$w.warm" > "$T/$CASE/bm"
+    jq -c '.mu["claude-opus-5-5"].cacheReadInputTokens' "$w.claudelast" > "$T/$CASE/mu"
+EOF
+)"
+  [ "$RC" = 0 ] || fail "warmping() of a warm session exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/bm")" = '{"claude-opus-5-5":{"input":3,"write":40,"read":600,"output":1}}' ] \
+    || fail "the ping's byModel is not its own tokens (input 3, write 40, read 600, output 1): $(cat "$T/$CASE/bm")"
+  [ "$(cat "$T/$CASE/mu")" = 1600 ] || fail "the ping did not move the record's totals to its result's (read 1600): $(cat "$T/$CASE/mu")"
 }
