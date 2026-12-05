@@ -40,11 +40,14 @@ test('v2 Tests edits: Weakened shows only the edits with a count above zero, All
   assert.equal(tp(w).querySelector('.tests-files'), null, 'the table is on File Explorer, not here');
   assert.deepEqual([filter(w, 'weakened').textContent, filter(w, 'weakened').getAttribute('aria-pressed'), filter(w, 'all').textContent], ['Weakened 2', 'true', 'All edits 4']);
   assert.deepEqual(shown(section(w)), [['#44', MERGE], ['#41', MERGE]], 'Weakened: the edits with a count above zero, newest first');
-  assert.equal(section(w).querySelector('.tests-edit-counts').textContent, ' · 1 assertion removed, 1 expected value changed, 1 skip, only or todo mark added');
+  // Its counts as red count tiles (#2957): [the number, the word, the tile's classes].
+  assert.deepEqual(Array.from(section(w).querySelector('.tests-edit-counts').children, (c) => [c.querySelector('.fact-n').textContent, c.querySelector('.fact-word').textContent, c.className]),
+    [['1', 'assertion removed', 'fact-count fact-bad'], ['1', 'expected value changed', 'fact-count fact-bad'], ['1', 'skip, only or todo mark added', 'fact-count fact-bad']]);
   assert.match(section(w).querySelector('.tests-edit').textContent, /^#44/, 'it names the card\'s issue');
   filter(w, 'all').click();
   assert.deepEqual(shown(section(w)), [['#44', MERGE], ['#43', X], ['#42', E2E], ['#41', MERGE]]);
-  assert.deepEqual(Array.from(section(w).querySelectorAll('.tests-edit-counts'), (s) => s.textContent).slice(1, 3), [' · Edited, nothing weakened', ' · Edited, not read']);
+  assert.deepEqual(Array.from(section(w).querySelectorAll('.tests-edit-counts')).slice(1, 3).map((s) => [s.textContent, s.querySelector('.chip').className]),
+    [['Edited, nothing weakened', 'chip chip-ok'], ['Edited, not read', 'chip chip-warn']]);
   $(w, '#subribbon [data-sub="explorer"]').click();
   assert.equal(section(w), null, 'File Explorer shows the rows, not the edits section');
   const row = Array.from(tp(w).querySelectorAll('.tests-row')).find((r) => r.dataset.file === MERGE);

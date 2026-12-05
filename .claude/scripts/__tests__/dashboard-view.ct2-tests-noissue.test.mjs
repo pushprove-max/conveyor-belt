@@ -137,10 +137,10 @@ test('v2 Tests history: an Optimize card of no issue shows in its row\'s Timelin
   const w = explorer();
   deliver(w, d);
   const items = Array.from(open(w, MERGE).querySelectorAll('.tests-tl .tests-opt'));
-  assert.deepEqual(items.map((i) => i.querySelector('.tests-tl-what').textContent), ['No issue · landed as abc1234 · sped up · 11.0 → 6.0 CPU s (-45%) Helped']);
+  assert.deepEqual(items.map((i) => i.querySelector('.tests-tl-what').textContent), ['No issuelanded as abc1234Fixsped upCPU11.0 → 6.0 CPU s (-45%)Helped']);
   assert.equal(rowOf(w, GONE), undefined, 'the deleted file is not in the table');
   await view(w, 'history');
-  assert.match(tp(w).querySelector('.tests-removed .tests-gone').textContent, new RegExp(`^${GONE} · .+ · No issue · deleted .+ · its cases are now in ${X}$`));
+  assert.match(tp(w).querySelector('.tests-removed .tests-gone').textContent, new RegExp(`^${GONE}Its last run.+No issueFixdeletedLanded.+Its cases are now in${X}$`));
 });
 
 // Bug this guards: each Optimize card of no issue has issue null and name "No issue" (testfiles.sh), and that was its

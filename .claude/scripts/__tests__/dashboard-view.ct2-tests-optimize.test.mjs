@@ -140,17 +140,21 @@ test('Tests history: an opened row\'s Timeline lists its Optimize issues newest 
   const items = Array.from(open(w, MERGE).querySelectorAll('.tests-tl .tests-opt'));
   assert.deepEqual(items.map((i) => i.dataset.issue), ['610', '600'], 'newest first');
   const what = (i) => i.querySelector('.tests-tl-what').textContent;
-  assert.equal(what(items[0]), '#610 · filed, open');
+  // Its link, its state as a chip, then each fact a measure with its label (#2957): [label, value].
+  const facts = (i) => Array.from(i.querySelectorAll('.fact-measure'), (m) => [m.querySelector('.fact-label').textContent, m.querySelector('.fact-value').textContent]);
+  const chips = (i) => Array.from(i.querySelectorAll('.chip'), (c) => [c.textContent, c.className]);
+  assert.equal(what(items[0]), '#610filed, open');
+  assert.deepEqual(chips(items[0]), [['filed, open', 'chip chip-info']]);
   assert.equal(items[0].querySelector('a').href, `${P}/610`);
-  assert.equal(what(items[1]), '#600 · landed as abc1234 · sped up · 11.0 → 6.0 CPU s (-45%) · since it landed: 7.5 CPU s, the median of 2 runs Helped');
-  assert.equal(items[1].querySelector('.chip').textContent, 'Helped');
+  assert.deepEqual(facts(items[1]), [['Fix', 'sped up'], ['CPU', '11.0 → 6.0 CPU s (-45%)'], ['Since it landed', '7.5 CPU s, the median of 2 runs']]);
+  assert.deepEqual(chips(items[1]), [['landed as abc1234', 'chip chip-ok'], ['Helped', 'chip chip-ok']]);
   // An Optimize that left the file slower says so.
   const d = history();
   Object.assign(d.panels.tests.data.tests.files.find((f) => f.file === MERGE).optimize[0], { after: 12 });
   const w2 = show(d);
   const worse = Array.from(open(w2, MERGE).querySelectorAll('.tests-tl .tests-opt')).find((i) => i.dataset.issue === '600');
   assert.match(what(worse), /11\.0 → 12\.0 CPU s \(\+9%\)/);
-  assert.equal(worse.querySelector('.chip').textContent, 'Did not help');
+  assert.deepEqual(chips(worse)[1], ['Did not help', 'chip chip-warn']);
 });
 
 // Bug it guards (D6): the run where an Optimize took effect was not seen, so the change in time could not be read.
@@ -185,7 +189,15 @@ test('Tests history: a file an Optimize merged shows under Removed by Optimize w
   assert.equal(sec.querySelector('h3').textContent, 'Removed by Optimize');
   const item = sec.querySelector('.tests-gone');
   assert.equal(item.dataset.file, OLD);
-  assert.match(item.textContent, new RegExp(`^${OLD} · its last run 5\\.0 CPU s, its median 6\\.0 CPU s · #620 · merged .+ · its cases are now in ${MERGE}$`));
+  // The file as code, then its facts as measures (#2957), its issue between them.
+  assert.equal(item.querySelector('code.fact-file').textContent, OLD);
+  assert.match(item.textContent, new RegExp(`^${OLD}Its last run5\\.0 CPU sIts median6\\.0 CPU s#620FixmergedLanded.+Its cases are now in${MERGE}$`));
+  // Bug it guards: the file that took its cases was plain text, where the Board draws a file as code. In Recent actions
+  // the Fix of #620, "merged into" it, draws it as code too.
+  assert.deepEqual(Array.from(item.querySelectorAll('code.fact-file'), (c) => c.textContent), [OLD, MERGE]);
+  const fix = Array.from(tp(w).querySelectorAll('.tests-results .tests-result-row[data-issue="620"] .fact-measure')).find((m) => m.querySelector('.fact-label').textContent === 'Fix');
+  assert.equal(fix.querySelector('.fact-value').textContent, `merged into ${MERGE}`);
+  assert.equal(fix.querySelector('.fact-value code.fact-file').textContent, MERGE, fix.outerHTML);
   // Bug it guards (#1436), on the same render: the guide said to click a file name in Recent actions to open its row, but the
   // name of a file an Optimize removed has no row, so it is plain text and a click does nothing. The name of a file that has a row is a button.
   const names = Array.from(tp(w).querySelectorAll('.tests-results .tests-result-file'));

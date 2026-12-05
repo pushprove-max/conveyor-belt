@@ -13,6 +13,8 @@
   // The bar's one line when a list action's request got no answer: the build machine may have done some of its files.
   const LOST = "No answer came back. The build machine may have done some of them: check each file's row before you press it again.";
 
+  // A model seat as three measures: CLI, Model and Effort (In force, a running action's line).
+  const seatFacts = (cli, model, effort) => [['CLI', cli], ['Model', model], ['Effort', effort]].map(([k, x]) => S.ctx.text.measure(k, x));
   // ---- the Tests model: CLI, model (Other… for a typed name) and effort, as the Rules tab's roles ----
   function seatCtl() {
     const h = S.ctx.h, repo = S.d.repo, clis = obj(S.d.clis) || {}, inForce = tmodel();
@@ -46,7 +48,8 @@
     const save = button('Save', 'btn-primary', 'tmodel-save', 'Save the Tests model: CLI, model and effort', () => seatSave(repo));
     const cancel = button('Cancel', 'btn-quiet', 'tmodel-cancel', 'Put the Tests model back as it is in force', () => { S.tmodel.delete(repo); draw(); });
     // In force says what is saved only while the selects show another value (an unsaved change): else it repeats them.
-    const was = h('span', 'board-from tests-in-force', `In force: ${inForce ? `${inForce.cli} · ${inForce.model} · ${inForce.effort || 'default effort'}` : 'none'}`);
+    const was = h('span', 'tests-in-force fact-row');
+    was.append(h('span', 'board-label', 'In force'), ...(inForce ? seatFacts(inForce.cli, inForce.model, inForce.effort || 'default effort') : [h('span', 'board-from', 'none')]));
     function mark() { const on = unsaved(); [flag, save, cancel, was].forEach((x) => { x.hidden = !on; }); }
     mark();
     out.push(effort, flag, save, cancel, was);
@@ -279,14 +282,21 @@
   // name, "No issue", which issueLink() shows), as its cards left it (the snapshot's optimize) ----
   const optsOf = (f) => list(f.optimize).filter((o) => obj(o) && (num(o.issue) !== null || (o.issue === null && typeof o.name === 'string')))
     .sort((x, y) => (Date.parse(y.time) || 0) - (Date.parse(x.time) || 0));
+  // The state of an Optimize issue that is not blocked (optParts() says a blocked one's reason apart).
   function stateSaid(o) {
-    if (o.state === 'blocked') return `blocked: ${typeof o.reason === 'string' && o.reason ? o.reason : 'no reason recorded'}`;
     if (o.state === 'landed') return `landed${typeof o.sha === 'string' && o.sha ? ` as ${o.sha.slice(0, 7)}` : ''}`;
     return o.state === 'closed' ? 'closed without landing' : String(o.state || 'open');
   }
-  const intoSaid = (o) => list(o.into).filter((x) => typeof x === 'string').join(', ');
+  // The files that took its cases, each as code, joined with ", " (lead before them); null when none is on record.
+  function intoEl(o, lead) {
+    const files = list(o.into).filter((x) => typeof x === 'string');
+    if (!files.length) return null;
+    const el = S.ctx.h('span', 'tests-into', lead || null);
+    files.forEach((x, i) => el.append(...(i ? [', '] : []), S.ctx.text.named('file', x)));
+    return el;
+  }
   // The fix its card made: sped up, split into <files>, merged into <files> or deleted.
-  const fixSaid = (o) => ((o.fix === 'split' || o.fix === 'merged') && intoSaid(o) ? `${o.fix} into ${intoSaid(o)}` : typeof o.fix === 'string' ? o.fix : null);
+  const fixSaid = (o) => ((o.fix === 'split' || o.fix === 'merged') && intoEl(o) ? intoEl(o, `${o.fix} into `) : typeof o.fix === 'string' ? o.fix : null);
   // What a landed Optimize did (#130): its proof's CPU s before and after (with no after, the median of the file's runs
   // since it landed), the change, and whether it helped (the file got faster); null when its numbers are not on record.
   function gainOf(o) {
@@ -296,20 +306,28 @@
     return { before: b, after: a, change, helped: Math.round(change * 100) < 0 };
   }
   const gainSaid = (g) => `${one(g.before)} → ${one(g.after)} CPU s (${pct(g.change)})`;
-  const helpedSaid = (g) => (g.helped ? 'helped' : 'did not help');
   const helpedChip = (g) => S.ctx.chip(g.helped ? 'Helped' : 'Did not help', g.helped ? 'ok' : 'warn');
-  // Its numbers in a line: before → after with the change, and the median of the file's runs since it landed.
-  function numbersSaid(o, withHelped = true) {
-    const g = gainOf(o);
-    if (!g) return null;
-    const n = num(o.sinceRuns) || 0, since = num(o.since) === null || num(o.after) === null ? '' : ` · since it landed: ${one(o.since)} CPU s, the median of ${n} ${n === 1 ? 'run' : 'runs'}`;
-    return `${gainSaid(g)}${withHelped ? `, ${helpedSaid(g)}` : ''}${since}`;
-  }
-  // The mutants its file's tests caught before it landed and after (#79): the newest done mutation check of each, when
-  // both are on record.
-  function mutantsSaid(o) {
+  const STATE_TONE = { landed: 'ok', blocked: 'bad', closed: 'quiet' };
+  // An Optimize issue's facts after its link, as parts: its state as a chip ("filed, " before a state other than
+  // landed on the Timeline, a blocked one's reason after it); landed, its fix, its CPU s before → after with the
+  // change, Helped or Did not help, the median of the file's runs since it landed, and on the Timeline (timeline) the
+  // mutants its file's tests caught before it landed and after (#79: the newest done mutation check of each, when both
+  // are on record) as measures with a bar.
+  function optParts(o, timeline) {
+    const h = S.ctx.h, T = S.ctx.text, landed = o.state === 'landed', blocked = o.state === 'blocked';
+    const out = [S.ctx.chip(`${timeline && !landed ? 'filed, ' : ''}${blocked ? 'blocked' : stateSaid(o)}`, STATE_TONE[o.state] || 'info')];
+    if (blocked) out.push(h('span', 'board-from', typeof o.reason === 'string' && o.reason ? o.reason : 'no reason recorded'));
+    if (!landed) return out;
+    const fix = fixSaid(o), g = gainOf(o);
+    if (fix) out.push(T.measure('Fix', fix));
+    if (g) {
+      out.push(T.measure('CPU', gainSaid(g)), helpedChip(g));
+      const n = num(o.sinceRuns) || 0;
+      if (num(o.since) !== null && num(o.after) !== null) out.push(T.measure('Since it landed', `${one(o.since)} CPU s, the median of ${n} ${n === 1 ? 'run' : 'runs'}`));
+    }
     const b = obj(o.mutantsBefore), a = obj(o.mutantsAfter), ok = (m) => m && num(m.killed) !== null && num(m.of) !== null;
-    return ok(b) && ok(a) ? `Mutants caught before: ${b.killed} / ${b.of}, after: ${a.killed} / ${a.of}` : null;
+    if (timeline && ok(b) && ok(a)) out.push(T.measure('Mutants caught before', b.killed, b.of), T.measure('Mutants caught after', a.killed, a.of));
+    return out;
   }
   // The runs where a landed Optimize took effect: the first timed run of the file after it landed, to its issue. The
   // row keeps only the last runs: when fewer of them come after it than its sinceRuns (all the timed runs since it
@@ -364,12 +382,14 @@
       if (o) {
         li.dataset.issue = String(o.issue);
         li.dataset.item = `optimize|${o.issue ?? o.time}|${file}`;  // its key (tests-rows.js PLACE): a card of no issue by the time it was filed
-        line.append(S.ctx.issueLink(o), h('span', null, [stateSaid(o), o.state === 'landed' ? fixSaid(o) : null, numbersSaid(o)].filter(Boolean).join(' · ')));
+        line.append(S.ctx.issueLink(o), ...optParts(o, false));
       } else {
         li.dataset.id = a.id;
         if (running(a)) {
-          const lim = limitOf(a);
-          line.append(h('span', 'board-from', `${a.action === 'run' ? 'engine command, no session' : `${a.cli} · ${a.model} · ${a.effort}`} · Runs: ${mmss(used(a))}${lim ? ` of ${mmss(lim)}` : ''}`));
+          // Its seat as measures (an engine command its words), and its time used as Runs, of its limit with a bar.
+          const lim = limitOf(a), u = used(a);
+          line.append(...(a.action === 'run' ? [h('span', 'board-from', 'engine command, no session')] : seatFacts(a.cli, a.model, a.effort)),
+            lim ? S.ctx.text.measure('Runs', mmss(u), mmss(lim), u / lim) : S.ctx.text.measure('Runs', mmss(u)));
         } else if (queued(a)) line.append(h('span', 'board-from', queuedSaid(a)));
         else line.append(...result(a));
         if (live(a) && ID.test(a.id)) line.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'stop', `Stop: ${name}, ${a.file}`, () => stop(a)));
@@ -386,10 +406,14 @@
     const h = S.ctx.h, el = h('section', 'tests-removed'), ul = h('ul', 'tests-list');
     el.append(h('h3', 'board-head', 'Removed by Optimize'));
     gone.forEach((f) => {
-      const o = optsOf(f).find((x) => x.state === 'landed' && (x.fix === 'deleted' || x.fix === 'merged')) || {}, li = h('li', 'tests-gone');
+      const o = optsOf(f).find((x) => x.state === 'landed' && (x.fix === 'deleted' || x.fix === 'merged')) || {}, li = h('li', 'tests-gone fact-row'), T = S.ctx.text;
       li.dataset.file = f.file;
-      li.append(h('span', 'board-label', f.file), h('span', null, ` · its last run ${one(f.cpu)} CPU s, its median ${one(f.median)} CPU s · `), num(o.issue) === null && typeof o.name !== 'string' ? '' : S.ctx.issueLink(o),
-        h('span', null, ` · ${o.fix || 'removed'}${o.landed ? ` ${S.ctx.when(o.landed)}` : ''} · ${intoSaid(o) ? `its cases are now in ${intoSaid(o)}` : 'no test file is on record for its cases'}`));
+      li.append(T.named('file', f.file), T.measure('Its last run', `${one(f.cpu)} CPU s`), T.measure('Its median', `${one(f.median)} CPU s`));
+      if (num(o.issue) !== null || typeof o.name === 'string') li.append(S.ctx.issueLink(o));
+      li.append(T.measure('Fix', o.fix || 'removed'));
+      if (o.landed) li.append(T.measure('Landed', S.ctx.when(o.landed)));
+      const into = intoEl(o);
+      li.append(into ? T.measure('Its cases are now in', into) : h('span', 'board-from', 'No test file is on record for its cases.'));
       ul.append(li);
     });
     el.append(ul);
@@ -403,22 +427,32 @@
     ['casesDeleted', 'case deleted', 'cases deleted']];
   const weakened = (e) => EDITS.some(([k]) => (num(e[k]) || 0) > 0);
   const editsOf = () => list((tests() || {}).edits).filter((e) => obj(e) && typeof e.file === 'string');
+  // An edit's counts above 0, each [its number, its words for that number].
+  const editCounts = (e) => EDITS.filter(([k]) => (num(e[k]) || 0) > 0).map(([k, one1, more1]) => [e[k], e[k] === 1 ? one1 : more1]);
   function editSaid(e) {
     if (e.read === false) return 'Edited, not read';
-    const said = EDITS.filter(([k]) => (num(e[k]) || 0) > 0).map(([k, one1, more1]) => `${e[k]} ${e[k] === 1 ? one1 : more1}`);
+    const said = editCounts(e).map(([n, word]) => `${n} ${word}`);
     return said.length ? said.join(', ') : 'Edited, nothing weakened';
+  }
+  // The same as parts: each count a red count tile (it weakened the tests, as the Weakened chip), or the chip of an
+  // edit not read or of one that weakened nothing.
+  function editParts(e) {
+    if (e.read === false) return [S.ctx.chip('Edited, not read', 'warn')];
+    const said = editCounts(e).map(([n, word]) => S.ctx.text.count(n, word, 'bad'));
+    return said.length ? said : [S.ctx.chip('Edited, nothing weakened', 'ok')];
   }
   // An edit's card by its issue, "#NN" (a link to it), never by the card's id (#130): "a card" when it has none.
   const editIssue = (e, any) => (num(e.issue) !== null ? S.ctx.issueLink({ issue: e.issue, url: any ? any.replace(/\d+$/, String(e.issue)) : null }) : S.ctx.h('span', 'issue', 'a card'));
   // One edit: its card's issue, the file (withFile), its time and its counts.
   function editLine(e, withFile, any) {
-    const h = S.ctx.h, li = h('li', 'tests-edit');
+    const h = S.ctx.h, li = h('li', 'tests-edit fact-row'), counts = h('span', 'tests-edit-counts fact-row');
     li.dataset.file = e.file;
     // Its key (tests-rows.js PLACE): its card and file, as two cards can edit one file.
     li.dataset.item = `${e.card ?? e.issue ?? e.time}|${e.file}`;
     li.append(editIssue(e, any));
-    if (withFile) li.append(h('span', null, ' · '), h('span', 'board-label', e.file));
-    li.append(h('span', 'board-from', ` · ${S.ctx.when(e.time)}`), h('span', 'tests-edit-counts', ` · ${editSaid(e)}`));
+    if (withFile) li.append(S.ctx.text.named('file', e.file));
+    counts.append(...editParts(e));
+    li.append(h('span', 'board-from', S.ctx.when(e.time)), counts);
     return li;
   }
   function editsList(edits, label, withFile, any) {
@@ -574,9 +608,14 @@
   // What auto-file did (autofile), from the rules' record r.
   function autoLog(r) {
     const h = S.ctx.h;
-    const log = list(r.log).filter(obj), ul = h('ul', 'tests-auto-log');
+    const log = list(r.log).filter(obj), ul = h('ul', 'tests-auto-log'), T = S.ctx.text, any = anyIssueUrl(list(tests() && tests().files));
+    // Each as parts: its time, Filed with the issue's link or Stopped with the guard By, the rule and the file as code,
+    // and why as its sentence.
     log.forEach((l) => {
-      const li = h('li', 'tests-auto-line', `${S.ctx.when(l.time)} · ${l.event === 'filed' ? `Filed #${l.issue}` : `Stopped by ${l.guard}`} · rule ${l.rule} · ${l.file}${l.why ? ` · ${l.why}` : ''}`);
+      const li = h('li', 'tests-auto-line fact-row'), filed = l.event === 'filed';
+      li.append(h('span', 'board-from', S.ctx.when(l.time)), S.ctx.chip(filed ? 'Filed' : 'Stopped', filed ? 'ok' : 'warn'),
+        filed ? editIssue({ issue: l.issue }, any) : T.measure('By', String(l.guard)), T.measure('Rule', T.named('rule', String(l.rule))), T.named('file', String(l.file)));
+      if (l.why) li.append(h('span', 'board-from', String(l.why)));
       li.dataset.item = `${l.time}|${l.event}|${l.rule}|${l.file}`;  // its key (tests-rows.js PLACE)
       ul.append(li);
     });
@@ -620,7 +659,7 @@
       ta, ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send,
       copy, actArgs, stop, result, running, queued, live, queuedSaid, actNow, draftIssue, shows, asking, field,
       anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix, control } = shared);
-    return { actionsHead, selBar, manyModal, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
+    return { actionsHead, selBar, manyModal, optsOf, gainOf, helpedChip, optParts, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, fromAddress, seatSelect, viewHas };
   });
 })();

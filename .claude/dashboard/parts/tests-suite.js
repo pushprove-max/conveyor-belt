@@ -40,13 +40,17 @@
   }
   const running = () => actions().find((a) => a.action === 'suite-plan' && live(a)) || null;
 
-  // The newest whole-suite run, in words.
+  // The newest whole-suite run: its label over a row of measures, Wall time, CPU, Files and Ended (the last two only
+  // when the run has them).
   function runLine() {
-    const s = suite(), h = S.ctx.h;
+    const s = suite(), h = S.ctx.h, T = S.ctx.text;
     if (!s || (num(s.wall) === null && num(s.cpu) === null)) return h('p', 'tests-fact tests-speed-run', 'No full-suite run timed yet.');
-    const files = num(s.files) === null ? null : plural(s.files, 'file', 'files');
-    return h('p', 'tests-fact tests-speed-run', [`Latest full-suite run: ${clockTook(s.wall)} wall`, `${one(s.cpu)} CPU s`, files,
-      typeof s.time === 'string' ? S.ctx.when(s.time) : null].filter(Boolean).join(' · '));
+    const el = h('div', 'tests-fact tests-speed-run'), row = h('p', 'fact-row');
+    row.append(T.measure('Wall time', clockTook(s.wall)), T.measure('CPU', `${one(s.cpu)} s`));
+    if (num(s.files) !== null) row.append(T.measure('Files', String(s.files)));
+    if (typeof s.time === 'string') row.append(T.measure('Ended', S.ctx.when(s.time)));
+    el.append(h('p', 'board-label', 'Latest full-suite run'), row);
+    return el;
   }
   // How long that run waited for card test runs (its yieldSec: a Board full run's), as the Board's Control part says it
   // (DASH_APP.yieldNote, parts/board-push.js). null when it did not wait, or has no such field (a release's run).

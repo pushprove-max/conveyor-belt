@@ -638,7 +638,7 @@ failed count has a red number, a warning an amber one, and a good one a green on
 A count of 0 is dim. A row of tiles goes on to the next line when the window is narrow, and each tile shows whole.
 Where a panel shows a measure, its label is over its value, such as Wall time over 4 min. A measure of a part of a
 whole, such as 7 of 12 test files, also shows a small bar of that share after its value. In these parts, an issue or
-a card shows as a link chip, and a file, a test, a lane or a commit shows as code.
+a card shows as a link chip, and a file, a test, a rule, a lane or a commit shows as code.
 
 ### On the Belt
 
@@ -2151,7 +2151,8 @@ also shows how many test files the map could not map. A folded list gives each o
 map does not use these files to pick the tests of a card. The other states are "Not made yet", "Off" and "Failed", with the reason. An admin can click **Build the test map** to
 make the map now. Before you click, the part names the coverage tool and the time of the last whole-suite run. The
 build runs your whole suite once on the build machine, on a test slot. While it runs, a bar shows how many test files
-have run, and **Stop** ends the build. When the build ends, the part shows its result. The Board refuses the button to
+have run, and **Stop** ends the build. When the build ends, the part shows its result as a chip, then the measures
+Took and Ended, and the reason when it failed. The Board refuses the button to
 a member. When the map is off, when `test.map` names a map that your project keeps itself, or when your language has no coverage tool, the part tells you and shows no button.
 A map that your project keeps itself shows as "Project-maintained map", with how many source files and test files it maps.
 
@@ -2159,11 +2160,11 @@ When a made map is behind main, the part also shows **Update the test map**, bef
 also true after a failed run that kept the map. An
 update runs again only the test files that changed or cover a changed file
 (`conveyor.sh testmap update`, see [commands](commands.md)). Some changes make the update build the whole map. While
-a build or an update runs, both buttons give way to **Stop**. When an update ends, the part shows "Last update" and how
-many test files it ran again. Only an admin can update the map. A map at the head of main shows no update button.
+a build or an update runs, both buttons give way to **Stop**. When an update ends, the part shows "Last update" and
+the measure Ran again, with the number of test files it ran again. Only an admin can update the map. A map at the head of main shows no update button.
 
-The Suite speed box shows the newest full-suite run that ran every file: the time it took from start to end, its CPU
-seconds and its number of files. A run again of only some files does not count. With no such run, it shows "No
+The Suite speed box shows the newest full-suite run that ran every file, under the label "Latest full-suite run", as
+four measures: Wall time (the time it took from start to end), CPU (its CPU seconds), Files and Ended. A run again of only some files does not count. With no such run, it shows "No
 full-suite run timed yet." When that run is a Board full test run that waited for card tests, the box shows "Waited
 <time> for card test runs to get a test slot" below it. Type a number of minutes in **Target (min)** (10 at first). The box shows the CPU budget of
 that target: the cores of this machine, less the cores that `reserveCores` in the host file keeps for you, times the
@@ -2533,30 +2534,36 @@ Fault, Runs and diff of the report. The list
 under the reports shows the earlier debug runs of the file. Click one to show it.
 
 The Timeline lists each Optimize issue filed for the file, each older "Speed up the test file" issue, and each card
-that an action on the Tests page started for the file with no GitHub issue. Each shows its link and its state: open,
-building, blocked (with the reason), landed (with the commit), or closed without landing. A card with no issue shows
-"No issue" in place of the link. A landed issue or card also shows the fix of its card (sped up, split, merged into a
-file, or deleted), the CPU seconds of the file before → after the fix with the change as a percentage, and "Helped" or
-"Did not help". When the file ran since the fix landed, it also shows the median CPU seconds of those runs. The first
-run after the fix has a mark in the table's Last runs and in the Timeline, while the row still shows that run. When a
-mutation check of the file ended before the fix landed and another ended after it, a landed issue or card also shows
-the mutants caught before and after ("Mutants caught before: 9 / 20, after: 14 / 20").
+that an action on the Tests page started for the file with no GitHub issue. Each shows its link and its state as a
+chip: open, building, blocked (with the reason after it), landed (with the commit), or closed without landing. A card
+with no issue shows "No issue" in place of the link. A landed issue or card also shows the measure Fix (sped up,
+split, merged into a file, or deleted, with each file that took its cases as code), the measure CPU (the CPU seconds of the file before → after the fix with the
+change as a percentage), and "Helped" or "Did not help". When the file ran since the fix landed, the measure Since it
+landed shows the median CPU seconds of those runs. The first run after the fix has a mark in the table's Last runs and
+in the Timeline, while the row still shows that run. When a mutation check of the file ended before the fix landed and
+another ended after it, the Timeline also shows the measures Mutants caught before and Mutants caught after, such as
+9 of 20, each with a bar.
 
 Test edits by cards shows what each landed card did to a test file that the project already had, newest first. A
-new test file is not in it. Each entry shows the issue of the card, the file, when the card landed and the counts:
-assertions removed, expected values changed in kept assertions, skip, only or todo marks added, timeouts raised and
-cases deleted. Conveyor reads shell test files and JavaScript and TypeScript test files. A file of another kind shows
+new test file is not in it. Each entry shows the issue of the card, the file, when the card landed and the counts as
+red count tiles: assertions removed, expected values changed in kept assertions, skip, only or todo marks added,
+timeouts raised and cases deleted. An edit with none of these counts shows the chip "Edited, nothing weakened".
+Conveyor reads shell test files and JavaScript and TypeScript test files. A file of another kind shows the chip
 "Edited, not read". The Weakened filter, which shows first, shows the edits with one of these counts above zero. All
 edits shows every edit. Weakened edits on many cards show a pattern: tests that were made weaker to get green. The
 Timeline of an open row lists the edits of its own file.
 
 A file that an Optimize deleted, or merged into another file, is not in the table. "Removed by Optimize", below the
-table, shows it with its last numbers, its issue ("No issue" for a card with no GitHub issue) and the test files
-that now have its cases. For a deleted file,
+table, shows it with the measures Its last run and Its median, its issue ("No issue" for a card with no GitHub issue),
+the measures Fix and Landed, and the measure Its cases are now in, with the test files that now have its cases, as code. For a
+deleted file,
 these are the test files that the review of its card named.
 
 Recent actions is closed until you open it. Its heading shows how many actions run and how many are queued. It lists
-the test actions, the Optimize issues and the cards with no GitHub issue, newest first, each with its state. A card
+the test actions, the Optimize issues and the cards with no GitHub issue, newest first, each with its state. A test
+action that runs shows the measures CLI, Model and Effort, and the measure Runs: the time it used of its time limit,
+with a bar. Run this file now uses an engine command and no model, so it shows "engine command, no session" in place of
+CLI, Model and Effort. A card
 with no issue shows "No issue" in place of the issue link. Click a file name in it to open the row of that file. In a
 Tests view with no table of test files, the click opens **File Explorer** with that row open. The name of a file that Optimize removed is plain text, as that
 file has no row.
@@ -2600,7 +2607,8 @@ The Test settings panel, on the Tests tab after the Tests panel, has five sectio
 settings are saved:
 
 - **Test actions**: "Model for Tests actions", the CLI, model and effort that Judge and Explain the slowdown use. It
-  is saved in the control record. "In force" shows the saved model only while you have a change that is not saved.
+  is saved in the control record. "In force" shows the saved model, as the measures CLI, Model and Effort, only while
+  you have a change that is not saved.
   A suite plan (`conveyor.sh testaction suite-plan`) uses the same model. When a card runs 20 or more test files with
   `node --test` or pytest from the checkout's root, and `test.poolCommand` is not set, the plan gives the built-in worker of that runner as a
   `test.poolCommand` toggle. For files that a card runs with Vitest, Jest, Go or Rust, it gives a card instead
@@ -2613,7 +2621,8 @@ settings are saved:
   filed" (`conveyor/README.md`, The test-speed survey).
 - **Auto-file**: the switch for the test rules (`conveyor.sh testrules`), their guards and their fields, saved in the
   pack file. The preview of what the rules matched is under the switch, and the log of what they filed is at the end.
-  Each is in a box of its own (`conveyor/README.md`, Test actions).
+  Each log line shows its time, the chip "Filed" with the issue link or the chip "Stopped" with the measure By (the
+  guard), the measure Rule and the file, with the rule and the file as code, then the reason. Each is in a box of its own (`conveyor/README.md`, Test actions).
 
 ### Diff Scan
 
