@@ -538,3 +538,25 @@ JSON
   [ "$(st 'select(.step == "build")' | jq -c 'has("model")')" = false ] \
     || fail "an agy build stopped with no live file and no init event: its stopped line names a model: $(st 'select(.step == "build")')"
 }
+
+# Bug (#2941): an agy review and judge were told "You have no shell", though with ast-grep installed agyro() puts the
+# plugin's bin/ on agy's PATH and its read-only guard lets `cb-ast run` through: the reviewer never used it. With
+# ast-grep each prompt must name cb-ast run; with none, it still says there is no shell (cb-ast is not on PATH then).
+t_agyshellsay() {
+  local d=$T/$CASE x
+  command -v node >/dev/null || fail "node is needed for agyready(), as agy would run the guard hook"
+  setup '[]'; fx_wt 'echo three >> a.txt' a.txt two
+  # stub: agy is not installed where the tests run, and a real one would call Google's API; it keeps each prompt
+  printf '%s\n' '#!/usr/bin/env bash' 'cat >> "$STUB/agy-asked"; echo "-- end --" >> "$STUB/agy-asked"' > "$STUB/agy"
+  mkdir -p "$d/on/conveyor/board-venv/bin" "$d/off" && chmod +x "$STUB/agy" || fail "the fixture was not made"
+  printf '#!/bin/sh\necho 0.51.3\n' > "$d/on/conveyor/board-venv/bin/ast-grep"; chmod +x "$d/on/conveyor/board-venv/bin/ast-grep"
+  for x in on off; do
+    rm -f "$STUB/agy-asked"
+    fx_in "export XDG_DATA_HOME='$d/$x'; antigravityreview \"\$FXWT\" brief instructions gem-1 '' > /dev/null; sec=\$SECONDS agyjudge \"\$FXWT\" i f gem-1 ''"
+    [ "$(grep -c -- '-- end --' "$STUB/agy-asked" 2>/dev/null)" = 2 ] || fail "the agy review and judge (ast-grep $x) did not each run agy once: $(cat "$T/$CASE/run.out")"
+    if [ $x = on ]; then [ "$(grep -c "cb-ast run -p '<pattern>' -l <language>" "$STUB/agy-asked")" = 2 ] && ! grep -q 'You have no shell' "$STUB/agy-asked" \
+      || fail "with ast-grep installed, the agy review's and judge's prompts do not each name cb-ast run, or say there is no shell: $(grep -i 'shell' "$STUB/agy-asked")"
+    else [ "$(grep -c 'You have no shell' "$STUB/agy-asked")" = 2 ] && ! grep -q 'cb-ast' "$STUB/agy-asked" \
+      || fail "with no ast-grep, the agy review's and judge's prompts do not each say there is no shell, or name cb-ast: $(grep -i 'shell\|cb-ast' "$STUB/agy-asked")"; fi
+  done
+}

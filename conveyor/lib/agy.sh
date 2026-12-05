@@ -64,12 +64,21 @@ agyrun() { # <worktree> <prompt> <model> [effort] [conversation id to resume]
 # caller has written its read-only hooks file first (agyready <folder> readonly): every call but a read, a search or a
 # listing in <folder> or <folder>.rv (noshell()), or a search command the guard screens (readcmd(), agy/guard.mjs), is
 # refused. agy runs its commands in its sandbox (--sandbox), with the plugin's bin/ first on PATH when ast-grep is
-# installed (bin/ast-grep runs), as reviewtools() (lib/review.sh) gives a Claude review REVIEW_BIN, for cb-ast. Each
+# installed (sgbindir()), as reviewtools() (lib/review.sh) gives a Claude review REVIEW_BIN, for cb-ast. Each
 # caller runs it in a subshell: the cd and PATH stay there.
 agyro() { # <folder> <model> <effort> [flag ...]
-  local b=${HERE%/*}/bin
-  ! "$b/ast-grep" --version >/dev/null 2>&1 || export PATH="$b:$PATH"
+  local b
+  ! b=$(sgbindir) || export PATH="$b:$PATH"
   cd "$1" && slot_keepwords && agyexec "$REVIEW_TIMEOUT" "$2" "$3" --sandbox "${@:4}"
+}
+# The plugin's bin/ (cb-ast), when its bin/ast-grep runs (ast-grep is installed); fails when not. The one check of it
+# for agy's PATH and words (agyro(), agysay()), a review's and judge's PATH (reviewbin()) and the brief's searches (briefsgbin()).
+sgbindir() { local b=${HERE%/*}/bin; [ -n "${HERE:-}" ] && "$b/ast-grep" --version >/dev/null 2>&1 && echo "$b"; }
+# What an agy review or judge is told of its shell (noshell()'s <shell>): with bin/ast-grep running (bin/ on agyro()'s
+# PATH), the searches its read-only guard lets through (readcmd(), agy/guard.mjs), cb-ast run among them; else no shell.
+agysay() {
+  sgbindir >/dev/null || { echo 'You have no shell'; return; }
+  echo "Your shell runs one read-only search a call, with no chain or pipe: rg, grep, find, ls, git diff, show, status, log or grep, or cb-ast, a read-only ast-grep: cb-ast run -p '<pattern>' -l <language> [<path>...]. It refuses every other command"
 }
 # An agy session starts only with every guard in place, else it prints why and fails: agy on PATH, node for the guard
 # hook, the guard hook and what it runs (AGY_GUARD, agy/mcp.mjs, ../opencode/screen.mjs and guard.sh) and, for a
@@ -107,14 +116,14 @@ agyready() { # <worktree> [readonly]
     || { echo "the agy hooks file $1/.agents/hooks.json could not be written: an agy session would run without the command guards, so it does not start"; return 1; }
 }
 # One agy review, called by review() (lib/review.sh) and ending as it does, run as opencodereview() runs an OpenCode
-# one: the same prompt, with no shell (noshell()) and no copy of AGENTS.md (agy reads the worktree's by itself), the
+# one: the same prompt, with its shell said by agysay() (noshell()) and no copy of AGENTS.md (agy reads the worktree's by itself), the
 # same answer file and spent file, its fields AGYREAD's, its answer the response of its result (AGYANSWER), read only
 # when the result says it succeeded. It runs read-only (agyro()), with <worktree>.rv added to its folders; should a
 # write get through all the same, the worktree is put back to the change review() was given.
 antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
   local rc sec f s p no='' kn=''
   s=$(agyready "$1" readonly) || { echo "the reviewer is the Antigravity model $4, and its session cannot start: $s; or set another reviewer (conveyor.sh control reviewer)"; return 1; }
-  p=$(noshell "$1" "$2" "$3" "" noagents) || { echo "$p"; return 1; }
+  p=$(noshell "$1" "$2" "$3" "$(agysay)" noagents) || { echo "$p"; return 1; }
   serenaargs "$1" review antigravity # Serena by the rule Serena (lib/serena.sh): its .agents/mcp_config.json and SERENA_SAY
   sec=$SECONDS
   (agyro "$1" "$4" "$5" --add-dir "$1.rv" <<<"$p$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &
@@ -152,7 +161,7 @@ agyjudge() { # <worktree> <instructions> <the brief and the findings> <model> <e
     || { jq -cn '{failed: "the answer form of the judge (schema/judge.schema.json) could not be read"}'; return 1; }
   rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
   serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" antigravity # Serena for a card's judge, by the rule Serena (lib/serena.sh)
-  p=$2$SERENA_SAY$'\n\n'"You have no shell: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
+  p=$2$SERENA_SAY$'\n\n'"$(agysay): the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
   (agyro "$1" "$4" "$5" --add-dir "$1.rv" "${js[@]}" <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
   # A card's judge call (review, fix or build) keeps its conversation for tidy() to clean; a replay's or sort's
   # folder is no card worktree, and tidy() never runs on it.

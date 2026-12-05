@@ -87,9 +87,9 @@ EOF
   export XDG_DATA_HOME=$T/$CASE/data
   sgbrief
   local want
-  for want in '- `fa()`: defined in lib/a.sh; called in lib/b.sh' '- `fb()`: defined in tests/h.bats' \
-    '- `jc()`: called in lib/b.sh, src/Y.java' '- `ctl()`: defined in lib/a.sh; called in lib/b.sh' \
-    '- `g()`: defined in src/Y.java' '- `bayEdge()`: defined in js/s.js; called in js/s.js'; do
+  for want in '- `fa()`: defined in lib/a.sh:1; called in lib/b.sh:1' '- `fb()`: defined in tests/h.bats:1' \
+    '- `jc()`: called in lib/b.sh:2, src/Y.java:1' '- `ctl()`: defined in lib/a.sh:2; called in lib/b.sh:3' \
+    '- `g()`: defined in src/Y.java:1' '- `bayEdge()`: defined in js/s.js:1; called in js/s.js:2'; do
     grep -qxF -e "$want" "$T/$CASE/run.out" \
       || fail "with ast-grep installed, the brief for the fixture of sgbrief() has no line: $want; it is: $(cat "$T/$CASE/run.out")"
   done
@@ -106,10 +106,34 @@ t_briefsgnone() {
   export XDG_DATA_HOME=$T/$CASE/data
   sgbrief
   local want
-  for want in '- `fa()`: defined in lib/a.sh; called in lib/b.sh, lib/c.sh' '- `fb()`: defined in lib/s.sh, tests/h.bats, tests/old.bats' \
-    '- `jc()`: called in lib/b.sh, src/Y.java, src/Z.java' '- `kd()`: called in lib/c.sh' '- `ctl()`: defined in lib/a.sh' \
-    '- `g()`: called in , src/Y.java' '- `bayEdge()`: called in , js/s.js'; do
+  for want in '- `fa()`: defined in lib/a.sh:1; called in lib/b.sh:1, lib/c.sh:1' '- `fb()`: defined in lib/s.sh:1, tests/h.bats:1, tests/old.bats:1' \
+    '- `jc()`: called in lib/b.sh:2, src/Y.java:1, src/Z.java:1' '- `kd()`: called in lib/c.sh:2' '- `ctl()`: defined in lib/a.sh:2' \
+    '- `g()`: called in , src/Y.java:1' '- `bayEdge()`: called in , js/s.js:2'; do
     grep -qxF -e "$want" "$T/$CASE/run.out" \
       || fail "without ast-grep (none under $XDG_DATA_HOME), the brief for the fixture of sgbrief() has no line: $want; it is: $(cat "$T/$CASE/run.out")"
   done
+}
+
+# Bugs (#2941): the brief cut the line numbers its searches found, so a builder searched again for where fa() is
+# defined and called, or where a named file is named: each file must keep its first two lines (lib/b.sh calls fa() on
+# lines 2, 5 and 7: 2,5; it names lib/a.sh on line 1); a path the issue gives as ./tool, a top-level file whose bare
+# name the issue's path scan skips, found nothing, as ./ was not cut; and a path the issue gives as the end of a
+# tracked one (x/one.sh for deep/x/one.sh) found nothing, though only one file ends so. A suffix that two files end
+# with (dup.sh: p/dup.sh, q/dup.sh) says nothing of which, so it names neither.
+t_startbriefat() {
+  local ISSUE want
+  export XDG_DATA_HOME=$T/$CASE/data # no ast-grep: the text search's lines
+  setup '[]'
+  mkdir -p "$R/lib" "$R/deep/x" "$R/p" "$R/q" && printf 'x=0\ny=0\nfa() { :; }\n' > "$R/lib/a.sh" \
+    && printf '. lib/a.sh\nfa\n. deep/x/one.sh\nx=1\nfa 2\n. p/dup.sh\nfa 3\nsh tool\n' > "$R/lib/b.sh" \
+    && echo : > "$R/tool" && echo : > "$R/deep/x/one.sh" && echo : > "$R/p/dup.sh" && echo : > "$R/q/dup.sh" \
+    && git -C "$R" add -A && git -C "$R" commit -qm at || fail "the fixture could not be committed"
+  # shellcheck disable=SC2034 # read by the command fx_in() runs
+  ISSUE=$(issue 7 2026-01-01 | jq -c '.title = "Change fa()" | .body = "See `./lib/a.sh`, `./tool`, x/one.sh and dup.sh."')
+  fx_in 'startbrief "$R" "$ISSUE"'
+  for want in '- `fa()`: defined in lib/a.sh:3; called in lib/b.sh:2,5' '- `deep/x/one.sh`: named in lib/b.sh:3' '- `lib/a.sh`: named in lib/b.sh:1' \
+    '- `tool`: named in lib/b.sh:8'; do
+    grep -qxF -e "$want" "$T/$CASE/run.out" || fail "the brief of an issue naming fa(), ./lib/a.sh, ./tool, x/one.sh and dup.sh has no line: $want; it is: $(cat "$T/$CASE/run.out")"
+  done
+  ! grep -qF 'dup.sh`' "$T/$CASE/run.out" || fail "the brief took dup.sh, the end of p/dup.sh and q/dup.sh, for one of them: $(cat "$T/$CASE/run.out")"
 }
