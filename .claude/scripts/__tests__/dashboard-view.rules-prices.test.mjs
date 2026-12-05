@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Rules tab's Model prices: the built-in prices and the pack's prices, added models and aliases, each changed in
-// its tile or line through `conveyor.sh prices` (POST control). Its layout (redesign B): dashboard-view.prices-b.test.mjs.
+// its tile or line through `conveyor.sh prices` (POST control). Its layout (redesign B): dashboard-view.ct2-prices.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

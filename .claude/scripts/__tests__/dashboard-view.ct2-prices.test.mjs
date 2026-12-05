@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's Model prices as redesign B draws it (#1886; parts/rules-prices.js): the head line and its chip, one
-// tile a seat, Also ran in the last 30 days, and the other models folded with Find a model. Each change is a `prices`
-// action of POST control. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules › Model Prices on its page (v2.html), in jsdom: the panel as redesign B draws it (#1886;
+// parts/rules-prices.js): the head line and its chip, one tile a seat, Also ran in the last 30 days, and the other
+// models folded with Find a model. Each change is a `prices` action of POST control. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, pricesP as prices, cases, clone, css } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, pricesP as prices, cases, clone, css } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const type = (el, v) => { el.value = v; el.dispatchEvent(new el.ownerDocument.defaultView.Event('input')); };
@@ -27,7 +29,7 @@ const PRICES = {
   missing: [],
 };
 // The Rules tab: the builder and judge on Opus 5.5, the reviewer on GPT-6.1 Sol (the helpers' model settings); the
-// steps ran Haiku 5.5, which no seat has. with(r) changes the Rules part before it is delivered.
+// steps ran Haiku 5.5, which no seat has. change(r) changes the Rules part before it is delivered.
 function data(over = {}, change = () => {}) {
   const d = full(), r = d.panels.rules.data;
   r.prices = Object.assign(clone(PRICES), over);
@@ -35,11 +37,12 @@ function data(over = {}, change = () => {}) {
   change(r);
   return d;
 }
-function open(over, change) { const w = boot({ tab: 'rules' }); deliver(w, data(over, change)); return w; }
+// v2's page at Rules › Model Prices, the view of the panel.
+function open(over, change) { const w = v2({ query: '?tab=rules&view=prices' }); deliver(w, data(over, change)); return w; }
 
 // Bug: the panel was one table of every model, 1,296px high for 5 models in use, with nothing to say which seat runs
 // which. One tile a seat: two seats on one model show that model in both, each with its input and output price.
-test('Model prices B: three tiles, one a seat, each with its model and that model\'s input and output price', () => {
+test('v2 Model prices B: three tiles, one a seat, each with its model and that model\'s input and output price', () => {
   const w = open();
   assert.deepEqual(tiles(w).map(tileRead), [
     ['Builder', 'claude-opus-5-5', '$4', '$20', 'cache read $0.2 · cache write $5'],
@@ -51,7 +54,7 @@ test('Model prices B: three tiles, one a seat, each with its model and that mode
 });
 
 // Bug: nothing said whether a price was the built-in one or one set in the pack, and so whether a reset was possible.
-test('Model prices B: a price in overrides shows Set here and has Reset to built-in; one without shows Built-in and has none', () => {
+test('v2 Model prices B: a price in overrides shows Set here and has Reset to built-in; one without shows Built-in and has none', () => {
   const w = open({ overrides: { 'claude-opus-5-5': { input: 1, output: 5, cacheRead: 0.1 } } });
   assert.deepEqual([chips(tileOf(w, 'builder')), chips(tileOf(w, 'reviewer'))], [['Set here'], ['Built-in']]);
   act(tileOf(w, 'builder'), 'price-edit').click();
@@ -63,7 +66,7 @@ test('Model prices B: a price in overrides shows Set here and has Reset to built
 
 // Bug: a model the steps ran showed in the same long table as every model never used. One the steps ran that no seat
 // has is one line under Also ran; one in neither is in the closed fold alone.
-test('Model prices B: a model the steps ran that no seat has is one line under Also ran; a model in neither is only in the closed fold', () => {
+test('v2 Model prices B: a model the steps ran that no seat has is one line under Also ran; a model in neither is only in the closed fold', () => {
   const w = open();
   assert.equal(prices(w).querySelector('.rules-price-sub').textContent, 'Also ran in the last 30 days');
   assert.deepEqual(linesIn(also(w)), ['claude-haiku-5-5']);
@@ -83,7 +86,7 @@ test('Model prices B: a model the steps ran that no seat has is one line under A
 });
 
 // Bug: Change sent nothing from the tile it was opened in, or the other tile on the same model kept the old price.
-test('Model prices B: Change this price, a new input price and Save send prices set once, and both tiles of the model show it', async () => {
+test('v2 Model prices B: Change this price, a new input price and Save send prices set once, and both tiles of the model show it', async () => {
   const w = open();
   act(tileOf(w, 'builder'), 'price-edit').click();
   assert.equal(act(tileOf(w, 'judge'), 'price-input'), null, 'the price opens in the tile it was changed from');
@@ -97,7 +100,7 @@ test('Model prices B: Change this price, a new input price and Save send prices 
 
 // Bug: a model in use with no price had its cost missing with nothing on the panel to say so. The head chip counts it;
 // its tile says No price with — for each figure; a seat with no model says so.
-test('Model prices B: a model in use with no price makes the head chip count it, and its tile reads No price', () => {
+test('v2 Model prices B: a model in use with no price makes the head chip count it, and its tile reads No price', () => {
   const w = open();
   const head = () => chips(prices(w).querySelector('.rules-price-head'));
   assert.deepEqual(head(), ['Each model in use has a price']);
@@ -110,7 +113,7 @@ test('Model prices B: a model in use with no price makes the head chip count it,
 
 // Bug: every model the table knows was drawn at once. The open fold draws the first 8; Find a model draws the ones
 // that match (up to 40), by name. With no step run in 30 days there is no Also ran list.
-test('Model prices B: with 43 built-in models the open fold draws 8 lines, and Find with a model\'s name draws that model', () => {
+test('v2 Model prices B: with 43 built-in models the open fold draws 8 lines, and Find with a model\'s name draws that model', () => {
   const many = Array.from({ length: 40 }, (_, i) => row(`claude-test-${i + 1}-0`, 1, 2, 0.1));
   const w = open({ builtIn: [row('claude-opus-5-5', 4, 20, 0.2), row('gpt-6.1-sol', 2, 10, 0.1), row('claude-haiku-5-5', 0.1, 0.5, 0.01), ...many],
     names: { 'claude-test-17-0': 'Test Seventeen' }, seen: [] }, (r) => { r.modelSettings = Object.fromEntries(Object.entries(r.modelSettings).map(([k, s]) => [k, { ...s, allowed: {}, clis: {} }])); });
@@ -128,7 +131,7 @@ test('Model prices B: with 43 built-in models the open fold draws 8 lines, and F
 });
 
 // Bug: the fast mode's own price had nowhere to change it once the table went.
-test('Model prices B: a model with a fast mode has Edit :fast in its open line', () => {
+test('v2 Model prices B: a model with a fast mode has Edit :fast in its open line', () => {
   const w = open();
   const line = () => Array.from(fold(w).querySelectorAll('.rules-price-line')).find((x) => x.dataset.model === 'claude-sonnet-5-5');
   assert.equal(act(line(), 'price-fast-edit'), null, 'a closed line shows its name and prices alone');
@@ -140,7 +143,7 @@ test('Model prices B: a model with a fast mode has Edit :fast in its open line',
 
 // Bug: Remove of an added model the steps ran, on no seat, took its line off Also ran and left the head chip green,
 // as the snapshot still names the model it was priced as: the line stays, with No price, and the head chip counts it.
-test('Model prices B: a model the steps ran, removed here, stays under Also ran with No price and the head chip counts it', async () => {
+test('v2 Model prices B: a model the steps ran, removed here, stays under Also ran with No price and the head chip counts it', async () => {
   const w = open({ overrides: { 'acme-x-1': { provider: 'other', name: 'Acme X', input: 1, output: 2, cacheRead: 0.1 } },
     seen: [{ model: 'acme-x-1', sessions: 2, routes: [], as: 'acme-x-1' }] });
   const line = () => also(w).querySelector('[data-model="acme-x-1"]');
@@ -156,7 +159,7 @@ test('Model prices B: a model the steps ran, removed here, stays under Also ran 
 // Bug (E6): a seat on a fast mode (the reviewer on an alias priced as gpt-6.1-sol:fast) hid the model's standard use
 // too, so a card's standard-rate run of gpt-6.1-sol went into the fold, though the tile shows only the fast price.
 // The seat's own fast-mode run stays on its tile, with no line.
-test('Model prices B: a seat on a fast mode keeps its model\'s standard run under Also ran, and its own run off it', () => {
+test('v2 Model prices B: a seat on a fast mode keeps its model\'s standard run under Also ran, and its own run off it', () => {
   const alias = 'gpt-daybreak-blue-latest';
   const w = open({ overrides: { 'gpt-6.1-sol:fast': { input: 4, output: 20, cacheRead: 0.2, aliases: [alias] } },
     seen: [{ model: 'gpt-6.1-sol', sessions: 2, routes: [], as: 'gpt-6.1-sol' }, { model: alias, sessions: 1, routes: [], as: 'gpt-6.1-sol:fast' }] },
@@ -172,7 +175,7 @@ test('Model prices B: a seat on a fast mode keeps its model\'s standard run unde
 
 // Bug (F1): a run recorded as opus[1m], an alias of claude-opus-5-5, showed under Also ran at claude-opus-5's price,
 // as the Board cut [1m] before it looked up the alias and so took the opus alias; known() looks up opus[1m] first.
-test('Model prices B: a run on an alias with [1m] in it is priced at that alias\'s model, not at the alias with no [1m]', () => {
+test('v2 Model prices B: a run on an alias with [1m] in it is priced at that alias\'s model, not at the alias with no [1m]', () => {
   const w = open({ builtIn: [...PRICES.builtIn, row('claude-opus-5', 5, 25, 0.5)], aliases: { 'opus[1m]': 'claude-opus-5-5', opus: 'claude-opus-5' },
     seen: [{ model: 'opus[1m]', sessions: 2, routes: [], as: 'claude-opus-5-5' }] },
   (r) => { r.modelSettings.builder.model = 'claude-sonnet-5-5'; r.modelSettings.judge.model = 'claude-sonnet-5-5'; });
@@ -182,7 +185,7 @@ test('Model prices B: a run on an alias with [1m] in it is priced at that alias\
 // Bug: opus[1m] an alias of an added model whose rates were cleared (`prices clear`) showed under Also ran with No
 // price, as the Board took the first form that is a model; known() skips a model with no rate and prices the run
 // at the model opus names.
-test('Model prices B: a run on an alias of a model with its rates cleared is priced at the next form with a rate', () => {
+test('v2 Model prices B: a run on an alias of a model with its rates cleared is priced at the next form with a rate', () => {
   const w = open({ builtIn: [...PRICES.builtIn, row('claude-opus-5', 5, 25, 0.5)], aliases: { opus: 'claude-opus-5' },
     overrides: { 'acme-x-1': { provider: 'other', name: 'Acme X', aliases: ['opus[1m]'] } },
     seen: [{ model: 'opus[1m]', sessions: 2, routes: [], as: 'claude-opus-5' }] },
@@ -192,7 +195,7 @@ test('Model prices B: a run on an alias of a model with its rates cleared is pri
 
 // Bug: a seat set to claude-opus-5.5 read No price, though known() prices it as claude-opus-5-5 (each dot between two
 // digits of a claude- ID as a dash).
-test('Model prices B: a seat on a claude- ID with a dot in its version is priced as the dashed ID', () => {
+test('v2 Model prices B: a seat on a claude- ID with a dot in its version is priced as the dashed ID', () => {
   const w = open({}, (r) => { r.modelSettings.builder.model = 'claude-opus-5.5'; });
   assert.deepEqual(tileRead(tileOf(w, 'builder')).slice(1, 4), ['claude-opus-5-5', '$4', '$20'], `the builder tile: ${tileOf(w, 'builder').textContent}`);
   assert.deepEqual(chips(prices(w).querySelector('.rules-price-head')), ['Each model in use has a price']);
@@ -201,7 +204,7 @@ test('Model prices B: a seat on a claude- ID with a dot in its version is priced
 // Bug (E7): Remove of a price an alias was given (gpt-daybreak-blue-latest as its :fast entry) kept the snapshot's
 // stale target, so the steps' run on the alias read No price and the head chip counted it, though the alias falls back
 // to its built-in model's price.
-test('Model prices B: removing a price an alias was given prices the alias\'s run at its built-in model at once', async () => {
+test('v2 Model prices B: removing a price an alias was given prices the alias\'s run at its built-in model at once', async () => {
   const alias = 'gpt-daybreak-blue-latest', fast = `${alias}:fast`;
   const w = open({ aliases: { [alias]: 'gpt-6-astra' }, overrides: { [fast]: { input: 4, output: 20, cacheRead: 0.2, aliases: [alias] } },
     seen: [{ model: alias, sessions: 2, routes: [], as: fast }] });
@@ -214,9 +217,9 @@ test('Model prices B: removing a price an alias was given prices the alias\'s ru
     [['gpt-6-astra'], ['Built-in'], ['Each model in use has a price']]);
 });
 
-// jsdom applies no media query, so the phone rule is read from app.css. Bug it catches: at 600px two 220px tiles
-// fit side by side, as the phone rule kept the auto-fit columns.
-test('Model prices B: on a phone the seat tiles are one column', () => {
+// jsdom applies no media query, so the phone rule is read from app.css, which v2.html loads. Bug it catches: at 600px
+// two 220px tiles fit side by side, as the phone rule kept the auto-fit columns.
+test('v2 Model prices B: on a phone the seat tiles are one column', () => {
   const phone = Array.from(css.matchAll(/@media \(max-width: 700px\) \{([^@]*?)\n\}/g), (m) => m[1]).find((b) => b.includes('.rules-price-search'));
   assert.match(phone || '', /\.rules-price-seats \{ grid-template-columns: 1fr; \}/);
 });

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's one Presets panel (redesign B, #1885; parts/rules-presets.js): the line Preset in use, the list
-// (Find, All / Built-in / Saved, Used by) and the preset picked (its diff, Apply, Edit). Each change is one `preset`
-// action of POST control. Shared setup: dashboard-view.helpers.mjs.
-import { test } from 'node:test';
+// Control Tower v2's Rules › Presets on its page (v2.html), in jsdom: the one Presets panel (redesign B, #1885;
+// parts/rules-presets.js): the line Preset in use, the list (Find, All / Built-in / Saved, Used by) and the preset
+// picked (its diff, Apply, Edit). Each change is one `preset` action of POST control. Overwrite and the line Last
+// change here: dashboard-view.ct2-presets-2.test.mjs. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { boot, deliver, next, settle, full, act, rulesP, panel, order, clone, iso, T0, CONTROL, STORE, css, cssAt, pickProject } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, rulesP, panel, clone, iso, T0, CONTROL, css, cssAt, read, cases } from './dashboard-view.helpers.mjs';
+import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
+const test = cases(import.meta.url);
 // 8 built-in presets and 24 saved ones, the saved ones not in name order, as presets.json can hold them.
 const SET = { cap: 3, guard: 90, rules: { push: false } };
 const BUILT = Array.from({ length: 8 }, (_, i) => ({ id: `built-${i}`, name: `Built-in ${i + 1}`, from: null, version: 1, what: 'Comes with Conveyor.', builtin: true, set: { cap: i + 1 } }));
@@ -28,12 +31,13 @@ function data({ preset = null, unread = null, mine = SAVED } = {}) {
 const pp = (w) => panel(w, 'rules-presets');
 const rows = (w) => Array.from(pp(w).querySelectorAll('.pre-cards .pre-card[data-preset]'), (c) => c.querySelector('.pre-pick').textContent);
 const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => p.body); };
-const open = (q = '') => { const w = boot({ query: `?tab=rules&project=sample${q}` }); return w; };
+// v2's page at Rules › Presets for project sample (o: more of boot()'s options).
+const open = (o = {}) => v2({ query: '?tab=rules&view=presets&project=sample', ...o });
 
 // Bug this guards: the presets were a row of cards, one a preset, with no way to find one of many; the list must hold
 // every preset (built-ins in the snapshot's order, then yours by name), the choice Saved must keep only yours, and
 // Find must match a name or a description in any case.
-test('Presets: 32 presets draw 32 rows, Saved shows 24, and Find keeps the one that matches', () => {
+test('v2 Presets: 32 presets draw 32 rows, Saved shows 24, and Find keeps the one that matches', () => {
   const w = open();
   deliver(w, data());
   assert.deepEqual(rows(w), [...BUILT.map((p) => p.name), ...NAMES.slice().sort((a, b) => a.localeCompare(b))], 'every preset: the built-ins first, then the saved ones by name');
@@ -54,7 +58,7 @@ test('Presets: 32 presets draw 32 rows, Saved shows 24, and Find keeps the one t
 
 // Bug this guards: the preset in force was a word in a bar below the rules; the line Preset in use must name it, count
 // the rules changed since it was applied, and Put back must send the putback of those rules as it did before.
-test('Presets: Preset in use names the preset, counts 1 rule changed since, and Put back sends the putback', async () => {
+test('v2 Presets: Preset in use names the preset, counts 1 rule changed since, and Put back sends the putback', async () => {
   const w = open();
   // Night shift applied (cap 3, push off); the project put cap back to 2 since, and push is still off.
   const d = data({ preset: { id: 'saved-0', version: 1, at: iso(T0), set: SET, was: null } });
@@ -69,7 +73,7 @@ test('Presets: Preset in use names the preset, counts 1 rule changed since, and 
 // Bug this guards (#2046 D1): the line Preset in use drew "Save current rules as a preset" and "Export current rules",
 // not the approved mockup's texts; each button must read as the mockup does, and a screen reader must say the same
 // words (the renamed buttons kept their old aria-labels, so the name read out differed from the one shown).
-test('Presets: the line Preset in use reads "Save its rules as a preset" and "Export these rules"', () => {
+test('v2 Presets: the line Preset in use reads "Save its rules as a preset" and "Export these rules"', () => {
   const w = open();
   deliver(w, data());
   const bar = pp(w).querySelector('.pre-bar');
@@ -82,7 +86,7 @@ test('Presets: the line Preset in use reads "Save its rules as a preset" and "Ex
 
 // Bug this guards: the diff of a preset must list each rule whose value differs from the rules now, with both values,
 // and no row for a rule the project already has at the preset's value (guard 90 here).
-test('Presets: picking a preset draws one diff row a rule that differs, with now and the preset\'s value, and none for an equal rule', () => {
+test('v2 Presets: picking a preset draws one diff row a rule that differs, with now and the preset\'s value, and none for an equal rule', () => {
   const w = open();
   deliver(w, data());
   assert.match(pp(w).querySelector('.pre-detail').textContent, /No preset picked/);
@@ -99,17 +103,18 @@ test('Presets: picking a preset draws one diff row a rule that differs, with now
 // "Weekly pause" and "Issue order"): a preset that changes the weekly pause must show that row in the preset view by
 // its redesign B name, "Pause at the weekly Claude limit", with the value now and the preset's value, and no other row.
 // No Issue order row is drawn: a preset holds no order (lib/preset.sh PRESETTOP), and the order is set on Overview.
-test('Presets: a preset that changes the weekly pause shows the row "Pause at the weekly Claude limit", 90% → 95%', () => {
+test('v2 Presets: a preset that changes the weekly pause shows the row "Pause at the weekly Claude limit", 90% → 95%', () => {
   const w = open();
   deliver(w, data({ mine: [{ ...SAVED[0], set: { guard: 95 } }] }));
   act(pp(w), 'preset-pick-saved-0').click();
   const det = pp(w).querySelector('.pre-detail');
   const diff = Array.from(det.querySelectorAll('.pre-diff tbody tr[data-rule]'), (tr) => [tr.dataset.rule, tr.querySelector('.pre-rule').textContent, tr.querySelector('.pre-now').textContent, tr.querySelector('.pre-after').textContent]);
-  assert.deepEqual(diff, [['guard', 'Pause at the weekly Claude limit', '90%', '95%']], `the preset view's rows: ${JSON.stringify(diff)}`);});
+  assert.deepEqual(diff, [['guard', 'Pause at the weekly Claude limit', '90%', '95%']], `the preset view's rows: ${JSON.stringify(diff)}`);
+});
 
 // Bug this guards: a row whose box was cleared was applied anyway; Apply must send the apply with --skip for it, to
 // this project alone while Also apply to is not ticked.
-test('Presets: with one row\'s box cleared, Apply sends preset apply with --skip for that rule', async () => {
+test('v2 Presets: with one row\'s box cleared, Apply sends preset apply with --skip for that rule', async () => {
   const w = open();
   deliver(w, data());
   act(pp(w), 'preset-pick-saved-3').click();
@@ -121,7 +126,7 @@ test('Presets: with one row\'s box cleared, Apply sends preset apply with --skip
 
 // Bug this guards: which projects use a preset was a panel of its own; the list row and the preset picked must name
 // the project on this machine that has it applied, and "no project" for one that none has.
-test('Presets: a preset another project has applied shows that project under Used by', () => {
+test('v2 Presets: a preset another project has applied shows that project under Used by', () => {
   const w = open();
   deliver(w, data());
   const used = (id) => pp(w).querySelector(`.pre-card[data-preset="${id}"] .pre-used`).textContent;
@@ -132,14 +137,12 @@ test('Presets: a preset another project has applied shows that project under Use
 });
 
 // Bug this guards (#1885): the presets were four panels under the rules (Presets, Preview, Edit preset, Presets on this
-// machine) and a bar in the Rules panel; they are one panel, first on the tab, and the Rules panel has no preset bar,
-// no index item Presets and no heading action Export these rules.
-test('Presets: the Rules tab draws Presets before Rules, no old preset panel, and no preset bar in Rules', () => {
-  const w = open();
+// machine) and a bar in the Rules panel; they are one panel, and the Rules panel has no preset bar, no index item
+// Presets and no heading action Export these rules. Read at Rules › Rules (7 groups), the view of the Rules panel.
+test('v2 Presets: no old preset panel, and no preset bar, index item or Export these rules in the Rules panel', () => {
+  const w = v2({ query: '?tab=rules&view=rules&project=sample' });
   deliver(w, data());
   for (const id of ['rules-preview', 'rules-preset-edit', 'rules-preset-projects']) assert.equal(panel(w, id), null, `no panel ${id}`);
-  const ids = order(w);
-  assert.ok(ids.indexOf('machine-all') === 0 && ids.indexOf('rules-presets') === 1 && ids.indexOf('rules') === 2, `All projects, Presets, then Rules: ${ids.join(', ')}`);
   assert.equal(rulesP(w).querySelector('.pre-bar'), null, 'no preset bar in Rules');
   assert.equal(act(rulesP(w), 'rules-set-presets'), null, 'no index item Presets');
   assert.equal(act(rulesP(w), 'preset-export-rules'), null, 'no Export these rules');
@@ -147,7 +150,7 @@ test('Presets: the Rules tab draws Presets before Rules, no old preset panel, an
 
 // Bug this guards: a presets file that cannot be read left the list empty or unsaid; the warn line must say so and the
 // built-in presets must still be listed. And a machine with no presets at all says "No presets yet." and keeps New preset.
-test('Presets: with presets.unread set, the warn line is drawn and the built-in presets are listed', () => {
+test('v2 Presets: with presets.unread set, the warn line is drawn and the built-in presets are listed', () => {
   const w = open();
   deliver(w, data({ unread: 'presets.json cannot be read: it is not a presets file, so only the built-in presets are listed', mine: [] }));
   assert.match(pp(w).querySelector('.pre-listbox .warn-note').textContent, /cannot be read.*only the built-in presets are listed/);
@@ -155,7 +158,7 @@ test('Presets: with presets.unread set, the warn line is drawn and the built-in 
 });
 // Bug this guards: with no presets.json yet, the list showed an error line with the host path of the file. The plain
 // line says nothing of what the list shows: with Saved picked, or a Find that matches none, the list shows no preset.
-test('Presets: with no file of saved presets (unread null), a plain line says none is saved', () => {
+test('v2 Presets: with no file of saved presets (unread null), a plain line says none is saved', () => {
   const w = open();
   deliver(w, data({ mine: [] }));
   const box = pp(w).querySelector('.pre-listbox');
@@ -165,14 +168,14 @@ test('Presets: with no file of saved presets (unread null), a plain line says no
 });
 // Bug this guards: a snapshot kept from an engine before unread null (the Board is given the kept one first) still
 // put its no-file line, with the host path, on the page.
-test('Presets: the no-file line of a kept older snapshot shows as the plain line, with no path', () => {
+test('v2 Presets: the no-file line of a kept older snapshot shows as the plain line, with no path', () => {
   const w = open();
   deliver(w, data({ unread: 'presets.json cannot be read: there is no such file yet, so only the built-in presets are listed', mine: [] }));
   const box = pp(w).querySelector('.pre-listbox');
   assert.equal(box.querySelector('.pre-none-saved').textContent, 'No saved presets yet.');
   assert.doesNotMatch(box.textContent, /presets\.json|cannot be read/, 'no file path and no error');
 });
-test('Presets: with no presets, the list reads No presets yet. and New preset stays', () => {
+test('v2 Presets: with no presets, the list reads No presets yet. and New preset stays', () => {
   const w = open();
   const d = data();
   d.panels.rules.data.presets.presets = [];
@@ -183,7 +186,7 @@ test('Presets: with no presets, the list reads No presets yet. and New preset st
 
 // Bug this guards: Edit opened the editor in a panel of its own, far from the list; it must open on the right side,
 // draw each rule of the saved preset with its own control, and Save must send the preset with the value changed.
-test('Presets: Edit on a saved preset draws each of its rules with a control, and Save sends the changed value', async () => {
+test('v2 Presets: Edit on a saved preset draws each of its rules with a control, and Save sends the changed value', async () => {
   const w = open();
   deliver(w, data());
   act(pp(w), 'preset-pick-saved-3').click();
@@ -205,13 +208,13 @@ test('Presets: Edit on a saved preset draws each of its rules with a control, an
 
 // Bug this guards (review): Also apply to stayed checked when another project was picked, so Apply there also wrote
 // to the project where the box was checked, which the user never chose there.
-test('Presets: Also apply to checked on one project writes no other project from another project\'s view', async () => {
+test('v2 Presets: Also apply to checked on one project writes no other project from another project\'s view', async () => {
   const w = open();
   deliver(w, data());
   act(pp(w), 'preset-pick-saved-3').click();
   const also = () => act(pp(w), 'preset-also');
   also().checked = true; also().dispatchEvent(new w.Event('change'));
-  pickProject(w, 'other-app');
+  showAt(w, 'other-app');
   assert.equal(also().checked, false, 'the box checked on sample is not checked on other-app');
   const out = await sent(w, () => act(pp(w), 'preset-apply').click());
   assert.deepEqual(out.map((p) => p.repo), ['other-app'], `Apply on other-app writes other-app alone: ${JSON.stringify(out)}`);
@@ -219,7 +222,7 @@ test('Presets: Also apply to checked on one project writes no other project from
 
 // Bug this guards (review): each redraw (a preset picked, a box cleared, Close) made the list's scroll box again at
 // its top, so a preset picked far down the list went out of view.
-test('Presets: the list keeps its scroll place when a preset is picked, a box cleared, or Close pressed', () => {
+test('v2 Presets: the list keeps its scroll place when a preset is picked, a box cleared, or Close pressed', () => {
   const w = open();
   deliver(w, data());
   const box = () => pp(w).querySelector('.pre-tscroll');
@@ -235,7 +238,7 @@ test('Presets: the list keeps its scroll place when a preset is picked, a box cl
 
 // Bug this guards (review): after Apply the line above the list said only "Done.", not what was sent; it must name
 // the change, with an Undo of it.
-test('Presets: after Apply, the line above the list says what was sent, with Undo', async () => {
+test('v2 Presets: after Apply, the line above the list says what was sent, with Undo', async () => {
   const w = open();
   deliver(w, data());
   assert.equal(pp(w).querySelector('.rules-last'), null, 'no line before a change is sent from here');
@@ -249,7 +252,7 @@ test('Presets: after Apply, the line above the list says what was sent, with Und
 });
 
 // Bug this guards (review): the box of a diff row was its own small target; a press on the label round it must set it.
-test('Presets: a press on the label round a diff row\'s box clears the box', () => {
+test('v2 Presets: a press on the label round a diff row\'s box clears the box', () => {
   const w = open();
   deliver(w, data());
   act(pp(w), 'preset-pick-saved-3').click();
@@ -258,25 +261,10 @@ test('Presets: a press on the label round a diff row\'s box clears the box', () 
   assert.equal(act(pp(w), 'preset-apply').textContent, 'Apply 1 change to sample');
 });
 
-// Bug this guards (review): a layout kept by the old Board (Rules first, then the old preset panels) kept Presets
-// under Rules. A layout that names an old preset panel puts Presets back before Rules.
-const keptOrder = (ids) => ({ [STORE]: JSON.stringify({ tabs: { rules: { order: ids, sizes: {}, lengths: {}, collapsed: [], hidden: [] } } }) });
-test('Presets: a layout kept by the old Board shows Presets before Rules', () => {
-  const w = boot({ query: '?tab=rules&project=sample', store: keptOrder(['rules', 'rules-presets', 'rules-preview', 'rules-preset-edit', 'rules-preset-projects', 'machine', 'rules-prices']) });
-  deliver(w, data());
-  assert.deepEqual(order(w), ['machine-all', 'rules-presets', 'rules', 'machine', 'rules-prices']);
-});
-// The other side: a layout kept since, with Presets moved under Rules by the owner, is theirs.
-test('Presets: a layout kept since, with Presets under Rules, keeps that order', () => {
-  const w = boot({ query: '?tab=rules&project=sample', store: keptOrder(['machine', 'rules', 'rules-presets', 'rules-prices']) });
-  deliver(w, data());
-  assert.deepEqual(order(w), ['machine-all', 'machine', 'rules', 'rules-presets', 'rules-prices']);  // All projects: newer than the layout
-});
-
 // The phone tap targets and the sticky right side are stylesheet rules: jsdom has no layout, so the rules are read.
 // Bug this guards (review): a diff row's box missed 44px on a phone. And (#2539) a card's pick button lost its 44px,
 // or the preset picked scrolled out of view as the cards were browsed on a wide screen.
-test('Presets: on a phone a card\'s pick and a diff row\'s box are 44px, and on a wide screen the preset picked is sticky', () => {
+test('v2 Presets: on a phone a card\'s pick and a diff row\'s box are 44px, and on a wide screen the preset picked is sticky', () => {
   const phone = css.slice(css.indexOf('/* Phone: one preset card a line'));
   const block = phone.slice(0, phone.indexOf('\n}\n'));
   assert.match(block, /\.btn\.pre-pick, [^{]*\{ min-height: 44px; \}/, 'the card\'s pick button is 44px');
@@ -287,14 +275,14 @@ test('Presets: on a phone a card\'s pick and a diff row\'s box are 44px, and on 
 // Bug this guards (review F1): Also apply to, checked on sample, came back checked after a visit to other-app, and
 // stayed checked when a project joined the Board: its label named the new project, but Apply wrote only those named
 // at the check.
-test('Presets: Also apply to is cleared on a return to the project and when the other projects change', async () => {
+test('v2 Presets: Also apply to is cleared on a return to the project and when the other projects change', async () => {
   const w = open();
   deliver(w, data());
   act(pp(w), 'preset-pick-saved-3').click();
   const also = () => act(pp(w), 'preset-also');
   also().checked = true; also().dispatchEvent(new w.Event('change'));
-  pickProject(w, 'other-app');
-  pickProject(w, 'sample');
+  showAt(w, 'other-app');
+  showAt(w, 'sample');
   assert.equal(also().checked, false, 'checked on sample, then other-app, then sample: the box is not checked again');
   also().checked = true; also().dispatchEvent(new w.Event('change'));
   const d = data(), r = d.panels.rules.data;
@@ -309,14 +297,14 @@ test('Presets: Also apply to is cleared on a return to the project and when the 
 
 // Bug this guards (review F3): Undo from the line above the list wrote a new change that the panel did not know, so
 // only "Done." was left; and a reload lost the line, as the panel kept what it sent in memory alone.
-test('Presets: the line above the list names the Undo of a preset change, and a reload keeps the line', async () => {
+test('v2 Presets: the line above the list names the Undo of a preset change, and a reload keeps the line', async () => {
   const w = open();
   deliver(w, data());
   act(pp(w), 'preset-pick-saved-3').click();
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ ...CONTROL, preset: { id: 'saved-3', version: 1, at: '2026-11-28T19:19:01Z', set: SET, was: {} } })) };
   await sent(w, () => act(pp(w), 'preset-apply').click());
   const what = () => pp(w).querySelector('.pre-listbox .rules-last .rules-last-what');
-  const again = boot({ query: '?tab=rules&project=sample', store: Object.fromEntries(Object.keys(w.localStorage).map((k) => [k, w.localStorage.getItem(k)])) });
+  const again = open({ store: Object.fromEntries(Object.keys(w.localStorage).map((k) => [k, w.localStorage.getItem(k)])) });
   deliver(again, data());
   const line = pp(again).querySelector('.pre-listbox .rules-last .rules-last-what');
   assert.match(line ? line.textContent : 'no line', /^Last change here: applied Bug bash \(2 rules\)/, 'after a reload the line still names the apply');
@@ -326,7 +314,7 @@ test('Presets: the line above the list names the Undo of a preset change, and a 
 
 // Bug this guards (review F4): a rule Apply keeps as it is showed only why, not the preset's value. The proof input:
 // the built-in Solo applied, then the built-in Low spend picked, both as Conveyor ships them (conveyor/lib/presets.json).
-test('Presets: a diff row Apply keeps shows the preset\'s value and why it is kept', () => {
+test('v2 Presets: a diff row Apply keeps shows the preset\'s value and why it is kept', () => {
   const shipped = JSON.parse(fs.readFileSync(new URL('../../../conveyor/lib/presets.json', import.meta.url), 'utf8')).presets.map((p) => ({ ...p, builtin: true }));
   const solo = shipped.find((p) => p.id === 'solo');
   const w = open();
@@ -342,7 +330,7 @@ test('Presets: a diff row Apply keeps shows the preset\'s value and why it is ke
 // Bug this guards: with Skip the Test step on, the built-in Full belt's preview counted Only the Test step runs tests
 // On as a change Apply makes, while the engine keeps it (testskipkept, lib/preset.sh). The proof input: testskip on,
 // then Full belt picked as Conveyor ships it.
-test('Presets: with Skip the Test step on, Full belt keeps Only the Test step runs tests as it is', () => {
+test('v2 Presets: with Skip the Test step on, Full belt keeps Only the Test step runs tests as it is', () => {
   const shipped = JSON.parse(fs.readFileSync(new URL('../../../conveyor/lib/presets.json', import.meta.url), 'utf8')).presets.map((p) => ({ ...p, builtin: true }));
   const w = open();
   const d = data({ mine: shipped }), c = d.panels.rules.data.control;
@@ -355,7 +343,7 @@ test('Presets: with Skip the Test step on, Full belt keeps Only the Test step ru
 
 // Bug this guards (review F5): with the applied preset deleted from the list, Preset in use said None and gave no Put
 // back, though `preset putback` needs only the project's control.preset.
-test('Presets: a preset in force no longer in the list is named by its id, with Put back', async () => {
+test('v2 Presets: a preset in force no longer in the list is named by its id, with Put back', async () => {
   const w = open();
   deliver(w, data({ preset: { id: 'gone-preset', version: 2, at: iso(T0), set: SET, was: null } }));
   const bar = pp(w).querySelector('.pre-bar');
@@ -368,7 +356,7 @@ test('Presets: a preset in force no longer in the list is named by its id, with 
 // Bug this guards (review F2): on a phone Used by was cut with an ellipsis at 40vw, and its cell had no title, so a
 // second project's name could not be read. And (#2539) what a preset does was cut to one line. The cut is a
 // stylesheet rule: jsdom has no layout, so the rules of both, and every rule that names them, are read.
-test('Presets: Used by and what a preset does wrap and are not cut, and Used by names each project', () => {
+test('v2 Presets: Used by and what a preset does wrap and are not cut, and Used by names each project', () => {
   const rules = css.match(/[^{}]*\.pre-(used|sum)\b[^{}]*\{[^}]*\}/g) || [];
   assert.ok(rules.length >= 2, `the rules of .pre-used and .pre-sum are read: ${rules.join(' | ')}`);
   for (const rule of rules) assert.doesNotMatch(rule, /ellipsis|max-width|overflow: hidden|white-space: nowrap/, `not cut: ${rule}`);
@@ -383,7 +371,7 @@ test('Presets: Used by and what a preset does wrap and are not cut, and Used by 
 // Bug this guards (#2046): the Presets panel did not say which project of this machine uses which preset, nor let one
 // be changed from there. Each project is listed with its preset (Custom rules when its control record names none), and
 // Change preset sends the preset chosen to that project alone, as Apply does with no rule skipped.
-test('Presets: Presets on this machine lists each project with its preset, and Change preset applies the one chosen', async () => {
+test('v2 Presets: Presets on this machine lists each project with its preset, and Change preset applies the one chosen', async () => {
   const w = open();
   deliver(w, data());
   const sec = () => pp(w).querySelector('.pre-machine');
@@ -409,7 +397,7 @@ const chips = (el) => Array.from(el.querySelectorAll('.chip'), (c) => c.textCont
 // be compared at a glance. Each card must show its kind, Active when this project uses it, all of what it does, the
 // first 4 summary chips of its rules (no chip for a value that says nothing: no card limit, a dollar limit Off), its
 // changes and Used by; a press on the card picks it, and the right side shows its diff under the 7 groups' headings.
-test('Presets: a card shows its kind, Active, the full description and 4 summary chips, and a press shows its grouped diff', () => {
+test('v2 Presets: a card shows its kind, Active, the full description and 4 summary chips, and a press shows its grouped diff', () => {
   const w = open();
   deliver(w, data({ mine: [HL, BARE], preset: { id: 'hl', version: 1, at: iso(T0), set: HL.set, was: null } }));
   const hl = card(w, 'hl');
@@ -434,7 +422,7 @@ test('Presets: a card shows its kind, Active, the full description and 4 summary
 
 // Bug this guards (#2539): with the list drawn as cards, a draw put Find or the Saved choice in as a new copy without
 // the focus, so typing went nowhere and a keyboard user lost their place.
-test('Presets: Find keeps its focus and caret and Saved keeps the focus as the cards are drawn again', () => {
+test('v2 Presets: Find keeps its focus and caret and Saved keeps the focus as the cards are drawn again', () => {
   const w = open();
   deliver(w, data());
   const find = act(pp(w), 'preset-find');
@@ -456,17 +444,19 @@ test('Presets: Find keeps its focus and caret and Saved keeps the focus as the c
 });
 
 // Bug this guards (review F1): on a wide screen the sticky preset side stuck at --sp-3 from the top, under the sticky
-// head (.top, top 0), so its top part slid behind the head. jsdom lays nothing out, so the styles a 1200px window
-// uses (cssAt) are read off the pane: it sticks below the head's height (--head-h) and is no taller than what is left.
-test('Presets: on a wide screen the preset side sticks below the sticky head and fits the window under it', () => {
+// head (v2's .topbar, top 0), so its top part slid behind the head. jsdom lays nothing out and loads no linked sheet,
+// so the styles a 1200px window uses (cssAt) of app.css and of ct-shell.css (the head's) are read off the pane: it
+// sticks below the head's height (--head-h) and is no taller than what is left.
+test('v2 Presets: on a wide screen the preset side sticks below the sticky head and fits the window under it', () => {
   const w = open();
   deliver(w, data());
-  const style = w.document.createElement('style'); style.textContent = cssAt(1200); w.document.head.append(style);
+  const style = w.document.createElement('style'); style.textContent = `${cssAt(1200)}\n${cssAt(1200, read('ct-shell.css'))}`; w.document.head.append(style);
   act(pp(w), 'preset-pick-saved-3').click();
   act(pp(w), 'preset-edit-saved-3').click();
-  // The head's height as the page sets it (--head-h, app-feed.js): 90px.
+  // A fixture head height (--head-h) of 90px, not v2's own 56px strip (ct-shell.css --ct-top-h): above app.css's
+  // 64px fallback, so a pane that ignores --head-h fails the checks below.
   w.document.documentElement.style.setProperty('--head-h', '90px');
-  const s = w.getComputedStyle(pp(w).querySelector('.pre-detail')), head = w.getComputedStyle(w.document.querySelector('.top'));
+  const s = w.getComputedStyle(pp(w).querySelector('.pre-detail')), head = w.getComputedStyle(w.document.querySelector('.topbar'));
   const given = `1200px window, --head-h 90px, ${pp(w).querySelector('.pre-detail .pre-title').textContent} in the editor`;
   assert.deepEqual([head.position, head.top], ['sticky', '0px'], `the head sticks at the top (${given})`);
   assert.equal(s.position, 'sticky', `the pane sticks (${given})`);
@@ -477,11 +467,12 @@ test('Presets: on a wide screen the preset side sticks below the sticky head and
 
 // Bug this guards (review F1 of the follow-up): the Presets panel body had overflow-x: auto, which makes its
 // overflow-y auto too, so the panel body, with no height limit, was the sticky pane's scroll container and the pane
-// scrolled away with the page. jsdom lays nothing out, so each ancestor's overflow at 1200px is read: none may scroll.
-test('Presets: on a wide screen the sticky preset side has the page as its scroll container, not the panel body', () => {
+// scrolled away with the page. jsdom lays nothing out, so each ancestor's overflow at 1200px (app.css and v2's
+// ct-shell.css) is read: none may scroll.
+test('v2 Presets: on a wide screen the sticky preset side has the page as its scroll container, not the panel body', () => {
   const w = open();
   deliver(w, data());
-  const style = w.document.createElement('style'); style.textContent = cssAt(1200); w.document.head.append(style);
+  const style = w.document.createElement('style'); style.textContent = `${cssAt(1200)}\n${cssAt(1200, read('ct-shell.css'))}`; w.document.head.append(style);
   act(pp(w), 'preset-pick-built-0').click();
   act(pp(w), 'preset-duplicate-built-0').click();
   const pane = pp(w).querySelector('.pre-detail');
@@ -495,7 +486,7 @@ test('Presets: on a wide screen the sticky preset side has the page as its scrol
 // Bug this guards (review F2): on a wide screen the preset side scrolls in its place, but a draw (a key typed in Find,
 // a refresh) put in a new copy of it, so the editor or the diff jumped back to its top. The pane must stay the same
 // node, with the scroll place it had. jsdom keeps no scroll place, so the pane's is set as its own value.
-test('Presets: typing in Find and a refresh keep the scrolled editor and diff in their place', () => {
+test('v2 Presets: typing in Find and a refresh keep the scrolled editor and diff in their place', () => {
   const w = open();
   const d = data();
   deliver(w, d);
@@ -524,7 +515,7 @@ test('Presets: typing in Find and a refresh keep the scrolled editor and diff in
 // Bug this guards (self-heals list): New preset kept the scrolled editor's pane node, as both drafts use the same
 // unkeyed .pre-detail, so the new draft opened at the old editor's scroll place, not at its Name field. jsdom keeps no
 // scroll place, so the pane's is set as its own value.
-test('Presets: New preset after a scrolled editor opens at the top of the pane', () => {
+test('v2 Presets: New preset after a scrolled editor opens at the top of the pane', () => {
   const w = open();
   deliver(w, data());
   act(pp(w), 'preset-pick-saved-3').click();
@@ -539,7 +530,7 @@ test('Presets: New preset after a scrolled editor opens at the top of the pane',
 
 // Bug this guards (review F3): a description with a code span (`main`) showed its backticks on the card and on the
 // side, as it was put in as plain text, not through the Board's shared text part.
-test('Presets: a description with backticks shows a code span on the card and the side, with no backticks', () => {
+test('v2 Presets: a description with backticks shows a code span on the card and the side, with no backticks', () => {
   const w = open();
   const CODE = { id: 'code', name: 'Code', from: null, version: 1, builtin: false, what: 'Uses `main`.', set: { cap: 4 } };
   deliver(w, data({ mine: [CODE] }));
@@ -555,7 +546,7 @@ test('Presets: a description with backticks shows a code span on the card and th
 // Bug this guards (review F6): with no Lanes rule, a preset's lanes were put under Other rules in the diff, an eighth
 // group, and the editor had no Lanes row. Narrow (conveyor/tests/preset.test.sh: lanes [["issue"]], cap 2) on a
 // project with 3 lanes must show Lanes under Belt & lanes, no Other rules, and a Lanes row in the editor.
-test('Presets: a preset\'s lanes are in the diff under Belt & lanes, not Other rules, and the editor has a Lanes row', () => {
+test('v2 Presets: a preset\'s lanes are in the diff under Belt & lanes, not Other rules, and the editor has a Lanes row', () => {
   const w = open();
   const NARROW = { id: 'narrow', name: 'Narrow', from: null, version: 1, builtin: false, what: '', set: { lanes: [['issue']], cap: 2 } };
   const d = data({ mine: [NARROW] });
@@ -575,7 +566,7 @@ test('Presets: a preset\'s lanes are in the diff under Belt & lanes, not Other r
 
 // Bug this guards (#2539): the cards' redraw must leave the reads the same: Export of a preset, Export these rules and
 // Import each send one `preset` action of POST control, as before; Import opens its preset in the editor.
-test('Presets: Export, Export these rules and Import send the same preset actions', async () => {
+test('v2 Presets: Export, Export these rules and Import send the same preset actions', async () => {
   const w = open();
   deliver(w, data());
   act(pp(w), 'preset-pick-saved-3').click();
@@ -594,7 +585,7 @@ test('Presets: Export, Export these rules and Import send the same preset action
 
 // Bug this guards (#2606): a preset of yours could be deleted only from its editor, and a built-in, which the host
 // never deletes, must offer no Delete on its card or its side.
-test('Presets: a preset of yours shows Delete on its card and its side, a built-in on neither', () => {
+test('v2 Presets: a preset of yours shows Delete on its card and its side, a built-in on neither', () => {
   const w = open();
   deliver(w, data());
   const dels = (el) => Array.from(el.querySelectorAll('[data-act^="preset-delete"]'), (b) => [b.dataset.act, b.textContent]);
@@ -609,7 +600,7 @@ test('Presets: a preset of yours shows Delete on its card and its side, a built-
 
 // Bug this guards (#2606): a press on the card's Delete bubbled to the card and picked it, one click deleted, the
 // question did not say how many projects lose their preset, or the side still showed the deleted preset.
-test('Presets: two clicks on a card\'s Delete send preset delete, pick nothing, name the projects that use it and close it', async () => {
+test('v2 Presets: two clicks on a card\'s Delete send preset delete, pick nothing, name the projects that use it and close it', async () => {
   const w = open();
   deliver(w, data({ preset: { id: 'saved-0', version: 1, at: iso(T0), set: SET, was: null } }));
   const del = (id) => act(card(w, id), `preset-delete-card-${id}`), side = () => pp(w).querySelector('.pre-detail');

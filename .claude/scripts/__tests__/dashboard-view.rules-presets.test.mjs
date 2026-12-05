@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Rules tab's presets (parts/rules-presets.js) and the rule Test step (parts/rules-suite.js): the preset picked in
 // the Presets panel with Also apply to, the marks on the rows a project changed since its preset, and the editor; each
-// change is one `preset` action of POST control. The list and the line Preset in use: dashboard-view.presets-b.test.mjs.
+// change is one `preset` action of POST control. The list and the line Preset in use: dashboard-view.ct2-presets.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
