@@ -12,6 +12,9 @@ const test = cases(import.meta.url);
 const rulesPage = (q = '') => v2({ query: `?tab=rules${q}` });
 const box = (w) => w.document.getElementById('onboard');
 const shown = (w) => !!box(w) && !box(w).hidden;
+// After Set up or Review: the box shows and the Setup view is picked. Bug it catches: the click cleared the box's
+// hidden but left another Rules view on, where app.css hides the box (dashboard-view.rules-studio.test.mjs).
+const opened = (w) => shown(w) && w.document.getElementById('grid').dataset.rulesView === 'setup';
 const line = (w) => w.document.getElementById('onboard-line');
 // A project set up before gets no box by itself: its line's Review opens it on the new rules.
 const review = (w) => act(line(w), 'onboard-open').click();
@@ -75,7 +78,7 @@ test('v2 Setup: a project with no onboarded shows the setup; Later closes it for
   assert.equal(line(w).hidden, false, 'the line stays on Rules while not onboarded');
   assert.match(line(w).textContent, /Conveyor is not set up for this repository yet/);
   act(line(w), 'onboard-open').click();
-  assert.ok(shown(w), 'Set up opens it again');
+  assert.ok(opened(w), 'Set up opens it again');
 });
 
 // Bug guarded: a rule counted as set with nothing saved (a check that sent nothing, a refusal), a preselected choice
@@ -311,7 +314,7 @@ test('v2 Setup: a record whose onboarded.rules lacks one rule shows a Review lin
   assert.equal(act(line(w), 'onboard-open').getAttribute('aria-label'), 'Review the new rules',
     'the Review button of a record lacking the visible rule is named for Review');
   review(w);
-  assert.ok(shown(w));
+  assert.ok(opened(w));
   assert.match(box(w).querySelector('.onboard-title').textContent, /^New rules for /);
   assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Landing & push']);
   assert.deepEqual(asked(w), ['visible']);
@@ -331,7 +334,7 @@ test('v2 Setup: a record with rules.flakyheld asks Flaky-test issues start held,
   d.panels.rules.data.control.rules.flakyheld = false;
   deliver(w, d);
   review(w);
-  assert.ok(shown(w), 'Review opens the setup on the rule not yet confirmed');
+  assert.ok(opened(w), 'Review opens the setup on the rule not yet confirmed');
   assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Queue & intake']);
   assert.deepEqual(asked(w), ['flakyheld']);
   // Bug it catches too: the row showed On while its default button sent Off, so the owner confirmed a value not shown.
@@ -348,7 +351,7 @@ test('v2 Setup: a record with rules.docsweeps not in onboarded.rules asks Automa
   deliver(w, d);
   assert.match(line(w).textContent, /1 new rule to review\./, 'the line counts docsweeps as a new rule');
   review(w);
-  assert.ok(shown(w), 'Review opens the setup on the rule not yet confirmed');
+  assert.ok(opened(w), 'Review opens the setup on the rule not yet confirmed');
   assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Automation & Foreman']);
   assert.deepEqual(asked(w), ['docsweeps']);
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-docsweeps').click()), [{ action: 'rules', args: ['docsweeps=off'], repo: 'sample' }]);
@@ -373,7 +376,7 @@ test('v2 Setup: a project picked under Show is the one Set up sends to', async (
   act(box(w), 'onboard-later').click();
   showAt(w, 'widgetshop');
   act(line(w), 'onboard-open').click();
-  assert.ok(shown(w));
+  assert.ok(opened(w));
   assert.equal(box(w).querySelector('.onboard-title').textContent, 'Set up Conveyor for example/WidgetShop');
   nextB(w).click();  // past Step 0 (sample is a project to start from) to the first step
   assert.deepEqual(await sent(w, () => act(box(w), 'rule-P0').click()), [{ action: 'rules', args: ['P0=on', 'P1=on', 'P2=on', 'P3=on', 'followups=on'], repo: 'widgetshop' }]);
