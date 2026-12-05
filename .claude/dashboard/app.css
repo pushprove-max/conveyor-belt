@@ -343,36 +343,10 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .panel > .help-line { margin: var(--sp-2) var(--sp-4) 0; }
 .panel[data-collapsed="true"] > .help-line { display: none; }
 
-/* ---- the tabs: Overview and Control, under the head ---- */
-.tabs { padding: var(--sp-2) var(--sp-5) 0; background: var(--surface); border-bottom: 1px solid var(--border); }
-.tabs:empty { display: none; }
-.tabs-list { display: flex; gap: var(--sp-1); }
-/* The six tabs are wider than a phone: the list scrolls sideways inside the page (no bar drawn) and each tab keeps its
-   name on one line, so the page is never wider than the screen. On a wider screen they all fit and nothing moves. */
-.tabs-list { overflow-x: auto; scrollbar-width: none; }
-/* overflow-x clips up and down too: room for the focus ring (2px and its 2px offset) round a tab, taken back by the margin. */
-.tabs-list { padding: 4px; margin: -4px; }
-.tabs-list::-webkit-scrollbar { display: none; }
-.tab { flex: none; white-space: nowrap; }
-.tab { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 40px; padding: 0 var(--sp-4); font-size: var(--fs-sm); font-weight: 650; color: var(--muted);
-  background: transparent; border: 0; border-bottom: 3px solid transparent; border-radius: var(--radius-sm) var(--radius-sm) 0 0; cursor: pointer; }
-.tab:hover { background: var(--surface-2); color: var(--text); }
-.tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
-a.tab { text-decoration: none; }  /* the account page's tabs: links back to the Board */
 .top-actions [aria-current="page"] { color: var(--text); border-color: var(--accent); }
-/* The count is part of the tab's words ("Overview · 4"). The Overview's is the Needs you count: red, as that tile's,
-   and the only red here, so red means "act". */
-.tab { gap: var(--sp-1); }
-.tab-count { font-weight: 700; font-variant-numeric: tabular-nums; }
-.tab[data-tab="overview"] .tab-count { color: var(--bad); }
 
 /* ---- the grid and a panel's frame ---- */
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-4); padding: var(--sp-5); align-items: start; grid-auto-flow: row dense; }
-/* Once app.js has placed the panels they sit on a fine row grid, each spanning the rows its height takes, so
-   no column has an empty block between panels; the columns follow the width (three, two, one). */
-.grid[data-cols] { row-gap: 0; grid-auto-rows: 8px; }
-.grid[data-cols="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.grid[data-cols="1"] { grid-template-columns: minmax(0, 1fr); }
 /* Contained (issue 1976): a change inside one panel lays out and paints that panel alone, not the whole page. A
    contained panel holds a position: fixed part of it in place of the screen: such a panel drops it (.tests-selbar). */
 .panel { grid-column: span 1; align-self: start; display: flex; flex-direction: column; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); contain: layout paint; }

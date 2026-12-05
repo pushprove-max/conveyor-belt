@@ -14,7 +14,7 @@ const VIEW = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..',
 // the focus to where the reader acts, and may scroll it into view. Every other .focus( is a draw's and keeps the page.
 const ACTION = {
   'account.js': ['code', 'code'],
-  'app.js': ['p.grip', 'byId(`tab-${nt}`)', 'drag', '(tools.up.disabled ? tools.down : tools.up)', '(tools.down.disabled ? tools.up : tools.down)',
+  'app.js': ['p.grip', 'drag', '(tools.up.disabled ? tools.down : tools.up)', '(tools.down.disabled ? tools.up : tools.down)',
     'next', 'showAll', 'showAll', 'open', 'open', 'btn', 'row', 'close', 'back', 'f'],
   'login.js': ["byId(on ? 'login-code-input' : 'login-secret')", '(user.value ? secret : user)', 'secret', 'input', 'input', "byId('login-code-input')"],
   'panels/metrics.js': ['again'],

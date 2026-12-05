@@ -365,8 +365,7 @@ function loadPage(w, page, failing) {
   return w;
 }
 
-// jsdom has no ResizeObserver, and arrange() measures a panel again only when one says its head or body resized
-// (#1972). Given to boot() as `extra` (run before the page starts), this stub one keeps each observer in
+// jsdom has no ResizeObserver, and a panel asks for an arrange() round when one says its head or body resized. Given to boot() as `extra` (run before the page starts), this stub one keeps each observer in
 // window.observers ({fn, on: the elements it watches}); a test fires one (o.fn([])) where a browser would.
 export const STUB_RO = 'window.observers = []; window.ResizeObserver = class { constructor(fn) { this.fn = fn; this.on = []; window.observers.push(this); } observe(el) { this.on.push(el); } };';
 
