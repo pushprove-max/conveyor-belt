@@ -128,11 +128,11 @@ landextra() { # <left json> <yesfrom json, or none> <rollout json>
   [ "$3" = '[]' ] || x=$(jq -c --argjson r "$3" '. + {rollout: $r}' <<<"${x:-"{}"}")
   printf '%s\n' "$x"
 }
-# The sessions' and the reviewer's prompt (plan section 10, the reviewer gets the same text): the brief with the
-# rules after the header, before the issue. Each session and review is handed it with its own part after it.
+# The sessions' and the reviewer's prompt (plan section 10, the same text), each with its own part after it: the rules, then the brief from its line
+# `Conveyor card <card>. <header>`. Rules first: the Claude and OpenAI prompt caches match by prefix, so cards share them up to the first area rule file.
 cardprompt() { # <card> <header> <rules> <brief>
   local rhead="Conveyor card $1. $2"$'\n\n'
-  printf '%s' "$rhead"$'# Rules\n\n'"$3"$'\n\n'"${4#"$rhead"}"
+  printf '%s' $'# Rules\n\n'"$3"$'\n\n'"$rhead${4#"$rhead"}"
 }
 # The prompts of the sessions after the build, each the card's prompt (cardprompt()) with its own part after it: a fix
 # of review findings, a fix of the changed tests (the failing cases, then the last 200 lines of their output), and a rebuild or a port onto main. Each fix's card prompt ends with the latest entries of the attempts record of <key> (attemptsin(), lib/attempts.sh).

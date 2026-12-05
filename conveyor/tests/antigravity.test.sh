@@ -90,7 +90,7 @@ EOF
   [ "$(paste -sd ' ' "$STUB/agy-args")" = "-p  --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout 900s --model gem-1 --effort high --dangerously-skip-permissions" ] \
     && [ "$(cat "$STUB/agy-dir")" = "$wt" ] || fail "agy was not run headless, with slash commands and permission prompts off, on the model and effort in the worktree with the step's time limit: $(cat "$STUB/agy-args" "$STUB/agy-dir")"
   p=$(jq -sr 'select(length == 1 and .[0].event == "user") | .[0].message.content' "$STUB/agy-in")
-  head -n 1 <<<"$p" | grep -qF "Conveyor card $c." && grep -qF 'body of 7' <<<"$p" || fail "agy was not given the card's prompt as one stream-JSON message on stdin: $(head -c 300 "$STUB/agy-in")"
+  [ "$(head -n 1 <<<"$p")" = '# Rules' ] && grep -q "^Conveyor card $c\. " <<<"$p" && grep -qF 'body of 7' <<<"$p" || fail "agy was not given the card's prompt as one stream-JSON message on stdin: $(head -c 300 "$STUB/agy-in")"
   # The model is the one agy's init names (gem-1-0427), not the seat's (gem-1).
   [ "$(st 'select(.step == "build") | [.model, .effort, .tokens.claude, .usage, .stats.turns, .stats.tools] | tojson')" \
     = '["gem-1-0427","high",480,{"input":400,"write":0,"write1h":0,"read":600,"output":80},2,{"run_command":1}]' ] \

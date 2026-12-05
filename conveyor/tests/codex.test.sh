@@ -54,7 +54,7 @@ EOF
   [ "$(python3 -I -c 'import sys, tomllib, json; print(json.dumps(tomllib.loads("h = " + sys.argv[1].split("=", 1)[1])["h"]))' "$hook" | jq -c .)" \
     = "$(jq -cn --arg c "node '${code:-$SRC}/codex/guard.mjs' '$wt.settings' '$wt'" '[{matcher: "*", hooks: [{type: "command", command: $c, timeout: 600}]}]')" ] \
     || fail "Codex was not given the guard hook on every tool from the card's code (${code:-$SRC}): $hook"
-  head -n 1 "$STUB/cx-brief" | grep -qF "Conveyor card $c." && grep -qF 'body of 7' "$STUB/cx-brief" || fail "Codex was not given the card's prompt: $(head -c 300 "$STUB/cx-brief")"
+  [ "$(head -n 1 "$STUB/cx-brief")" = '# Rules' ] && grep -q "^Conveyor card $c\. " "$STUB/cx-brief" && grep -qF 'body of 7' "$STUB/cx-brief" || fail "Codex was not given the card's prompt: $(head -c 300 "$STUB/cx-brief")"
   # Bug (#1980): session1() gave a Codex session the claude wait text (waittext() on the wrong CLI); Codex has no
   # background run that wakes it, so its brief keeps the header's wait loop and per-test limit.
   # fixed limit: the brief's own text, which the case looks for word for word
