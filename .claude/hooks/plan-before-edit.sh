@@ -14,7 +14,8 @@
 # Refused, naming the line: a call hook_edit_paths does not read, a plan that is a link or changes between its open
 # and its check, a plan the one fence reader (unfenced(), conveyor/lib/issueform.sh) does not read (an HTML comment or
 # block, inside which GitHub shows no heading), and a plan with a required heading twice. A heading counts only on its
-# own line outside a code fence and a quote; a heading of level 1 or 2 ends a section.
+# own line outside a code fence and a quote; a heading of level 1 or 2 ends a section. A required heading may carry a
+# leading number (`## 1. Design`) and a trailing colon (`## Cause:`); any other word on its line makes it no match.
 #
 # Self-test: bash .claude/hooks/__tests__/plan-before-edit.test.sh
 set -uo pipefail
@@ -59,7 +60,7 @@ done <<<"$P64"
 [ -n "$first" ] || exit 0
 [ -n "$PLAN" ] || block "CONVEYOR_PLAN_REQUIRED=1 but CONVEYOR_BRIEFS is not set, so there is no plan file to read."
 
-need="Write your design plan to $PLAN first: a '## Cause' (or '## Design'), a '## Invariants' and a '## Tests' section, each with at least 20 characters of real content."
+need="Write your design plan to $PLAN first: a '## Cause' (or '## Design'), a '## Invariants' and a '## Tests' section, each with at least 20 characters of real content (spaces do not count)."
 { exec 3< "$PLAN"; } 2>/dev/null || block "there is no plan yet, so $first may not be written. $need"
 # Each check of the plan is made after the open, on what was opened: the descriptor is the file now at the plan's path
 # (p_fdis), which is no link and still resolves to itself. A check before the open would let a link put in the plan's
@@ -72,7 +73,7 @@ exec 3<&-
 # before its opening fence.
 MARKED=$(unfenced 0 '' "$TEXT" 1) || block "$PLAN cannot be read: $(unfenced 0 '' "$TEXT")" "$need"
 
-RE_HEAD='^ {0,3}##?([[:space:]]|$)' RE_NEED='^ {0,3}##[[:space:]]+(Cause|Design|Invariants|Tests)[[:space:]]*$'
+RE_HEAD='^ {0,3}##?([[:space:]]|$)' RE_NEED='^ {0,3}##[[:space:]]+([0-9]+\.[[:space:]]+)?(Cause|Design|Invariants|Tests):?[[:space:]]*$'
 # A placeholder line, after any list mark and any emphasis or code marks (*, _, `, ~; compared in lower case): one that
 # starts with a placeholder word (closing marks after it allowed), or holds only an ellipsis, a <...> or [...]
 # stand-in, or a fence (a block's closing fence, which the reader leaves unmarked).
@@ -88,7 +89,7 @@ while IFS= read -r line; do
       if [[ $line =~ $RE_HEAD ]]; then
         sec=''
         if [[ $line =~ $RE_NEED ]]; then
-          sec=${BASH_REMATCH[1]}
+          sec=${BASH_REMATCH[2]}
           [ -z "${AT[$sec]:-}" ] || block "$PLAN line $ln: a second '## $sec' heading (the first is on line ${AT[$sec]}); keep one of each."
           AT[$sec]=$ln FILL[$sec]=0
         fi
