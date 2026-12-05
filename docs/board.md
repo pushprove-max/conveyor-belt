@@ -2707,7 +2707,7 @@ map** read the arms in the same way. An archived run is not in it.
 - Four figures: the most tasks resolved, with the change from the version before; the Conveyor arm's cost for each
   resolved task; its median minutes for each task; and the tasks that no arm resolves.
 - **Jump to**: a button for each section below. A click scrolls to that section. **Run History** also opens the run
-  history.
+  history. After the buttons, count tiles give the shared tasks and the arms.
 - **Leaderboard**: the arms in tiers. An arm is in the same tier as the leader of its tier when the difference is
   under the noise. Each row shows the resolved tasks, the 95% range of the resolve rate, the clean fixes, the tasks
   where the patch broke other tests, the cost for each resolved task, the median minutes and how often the arm fired.
@@ -2715,7 +2715,8 @@ map** read the arms in the same way. An archived run is not in it.
 - **Value: resolve rate against cost**: each arm's resolve rate, with its 95% range, against its cost for each task.
   A dashed line joins the arms that no other arm beats on both.
 - **Hidden tests**: for each arm, a bar of its tasks by class: resolved, fixed but broke other tests, partial fix, no
-  fix and no patch. A table gives the fail-to-pass tests that succeeded, the pass-to-pass tests that broke and the
+  fix and no patch. Over the bar, count tiles give the resolved tasks in green and the tasks that broke tests in red.
+  When the results keep no hidden tests, **Hidden tests** shows "not kept" in place of the red tile. A table gives the fail-to-pass tests that succeeded, the pass-to-pass tests that broke and the
   partial fixes.
 - **Patch quality**: for the resolved tasks, the clean fixes, and the share of patches that are lint clean, at most
   twice the size of the reference fix, change a file that the reference fix does not change (strays), and prove the fix.
@@ -2729,13 +2730,15 @@ map** read the arms in the same way. An archived run is not in it.
   build, a review, a fix round, the test step, or a block. With no Conveyor arm in the runs, this box does not show.
 - **What it agrees on**: the shared tasks by how many arms resolve them.
 - **Next run to make**: the run that answers the biggest open question, with its cost and machine time ("not kept"
-  where a result did not keep one), and each arm that did not always fire. **Plan this run** opens **Plan a Run** with that run set.
+  where a result did not keep one), and each arm that did not always fire. When no arm has a result for the next tasks
+  of the pinned order, **No result yet for any arm** gives them, for example "Tasks 51 to 100". **Plan this run** opens **Plan a Run** with that run set.
 - **Run history**: folded at the foot of the page. Each run, newest first, with what ran, its tasks, its state, its
   start and its cost. A run that you stopped shows "stopped at" and the number of tasks it reached, for example
   "stopped at 31". An archived run shows "archived". Tick runs to **Archive**, **Restore** or **Delete** them. With
   fewer than 3 shared tasks, the page keeps the same folded run history. With fewer than 3 shared tasks, the note on
   the patches says "All five made the same one-line fix" when every arm changed the same code files by the same
-  lines, and shows "not kept" for the cost of the next run when a result did not keep it.
+  lines. Each next run has a count tile for its tasks, a count tile for its arms (or **Arms** "Conveyor only"), then
+  **Cost** and **Machine time**, or **Cost and machine time** "not kept" when a result did not keep them.
 
 **Versions & Drift** compares the versions of the Conveyor arm in the order of their releases. A version named by a commit
 comes after the releases. Each version reads its runs as **Scoreboard** reads an arm. The verdict judges the newest
@@ -2749,8 +2752,9 @@ for each version after the first, the steps whose engine files changed since the
 flipped or not. It shows a dash when no step changed, or when the page has not read them. The **Drift watch** compares the project's own cards before and after the last engine change
 (see [Drift watch](benchmarks.md#drift-watch)). Each figure shows **Moved, better** or **Moved, worse** when the two
 means are more than two standard errors apart, and **In its usual range** when they are not. It shows "not kept" when
-a group has no spread for the figure, or fewer than 5 cards. The verdict's line about the belt names the figures that
-moved past their usual range, and adds that the other figures stayed in it only when every figure is judged. When none moved, or the drift watch has not run, the line says "not kept". **Tasks that flipped** lists each task that one of the two newest versions resolved and
+a group has no spread for the figure, or fewer than 5 cards. The verdict's row **On the belt** shows each figure that
+moved past its usual range: its label over the newer mean against the older mean, and a chip with what it did, green
+when better and red when worse. The line after it adds that the other figures stayed in it only when every figure is judged. When none moved, or the drift watch has not run, the line says "not kept". **Tasks that flipped** lists each task that one of the two newest versions resolved and
 the other did not, with the first step where the two runs went apart. The page sends `bench swe diff` for
 each version and the version before it, the newest first and one at a time: then each task shows the engine commits that
 changed that step. `bench swe diff` reads the kept result of a task. A run with `--again` shows its own result, from another try, even when the outcome is the same. A task
@@ -2777,14 +2781,15 @@ kept" for a run from before the engine kept them. A result that the run
 reuses takes no time and costs nothing: the time left and the estimate count only the tasks that the run runs. A run
 with `--again` reuses no result, so they count each of its tasks. Four figures give the same: the task runs done, the
 time left at this pace, the cost spent so far, and **Not run**, the number of task runs that did not run. When there are
-some, **Not run** has a chip with their causes and "tried again next run". **Tasks by arm** has a row for each task and a column for each arm: resolved, unresolved, not run, waiting, or
+some, **Not run** has a chip for each cause and "tried again next run". **Tasks by arm** has a row for each task and a column for each arm: resolved, unresolved, not run, waiting, or
 the step and minutes of the work now. **Score so far** gives each arm's resolved count on the tasks that every arm
 graded, with its 95% range. A task that an arm did not run is left out for every arm. **Events tail**, under the two boxes, is a terminal box with the last events of the run, newest first: a line for each event, with its time, arm, task and result. **Stop the run** stops the
 whole run: the work in progress and the tasks that it did not reach yet. Finished results stay. After you click it,
 the button stays off until the build machine has ended the run and its containers. The page shows no answer to it, only a refusal. A
 Stop names its run, so a late Stop never stops a newer run.
 **Live Run** in the page row shows the run that goes, or else the last run. When no run
-goes, the page shows the last run: how it ended, and each arm's result, sessions, tokens, minutes and cost. A task
+goes, the page shows the last run: how it ended, and each arm's result, sessions, tokens, minutes and cost. When the
+run had more than 1 task, the verdict gives each arm's resolved tasks as a measure with a bar, for example "3 of 5". A task
 that has no grade shows "not kept", never unresolved. When the run did not start, or its process ended with no end
 recorded, the verdict shows "not kept" for the end, and the run history shows its state ("did not start" or
 "interrupted"). A run with no estimate to judge it by, or a figure that is not known, shows "not kept" in that place.
@@ -2794,13 +2799,15 @@ verdict gives how many arms resolve the task, and what that says: no arm resolve
 arm does (it tells the arms apart only on cost and time), or some do. A table gives each arm's result, minutes, hidden
 tests (for example "2 of 2 fail-to-pass · 41 of 41 pass-to-pass") and a note: the step where a Conveyor arm went wrong, or "did not fire" for another arm that did not fire.
 **Conveyor's card, step by step** shows the card's steps as a bar: the width of each step is its time ("Width is time:
-not kept" when the steps keep no time). **The review, in full** is folded. **This task over time** has a dot for each
+not kept" when the steps keep no time). Each part of the bar shows the step's name. Under the bar, each step shows its
+name, the result of a review or a test as a chip, and **Model** and **Tokens**, for example "300k tok", when they are
+kept. **The review, in full** is folded. **This task over time** has a dot for each
 run of the Conveyor arm on the task, by version. The facts give the repository, the difficulty, the size of the
 reference fix and the task image, for example "4.1 GB, kept", or "not kept" for a result from before the engine kept
 the size. Under the facts, **Back to** opens the page that you opened the task from, or **Scoreboard** when you open
 the task from a link. After the browser's Back or Forward, it names the page of the task shown. **Switch task** opens another shared task. Three more buttons follow:
 
-- **Open the patch** shows the files of one patch, with the lines each file adds and removes: the Conveyor arm's, or
+- **Open the patch** shows the files of one patch, each file as code with the lines it adds and removes: the Conveyor arm's, or
   the first arm's that kept one. Click it again to close it.
 - **Open the logs** shows the end of the log that each arm kept for the task: the output of its run on the task, in
   a terminal box with numbered lines, **Copy** and **Wrap**, and its failure lines on top. An arm that kept no log is
@@ -2820,7 +2827,7 @@ the task from a link. After the browser's Back or Forward, it names the page of 
 
   Only an admin can use it.
 
-**Task Map** shows all the tasks of SWE-bench Verified, grouped by repository, a square for each task. A square is
+**Task Map** shows all the tasks of SWE-bench Verified, grouped by repository, a square for each task. Each repository's name has count tiles for its tasks and for the tasks that ran. A square is
 coloured by how many arms resolve the task, or by the result of one arm that you pick in **Colour by**. A grey square
 has not run yet. Point at a square to see the task. Click a square to open the task on **Task**.
 
@@ -2847,7 +2854,8 @@ checked gets no new preflight. When all the other arms that you picked are ready
 again. It stays off with no arm picked, while all the arms that you picked are being checked, and
 while an action that you sent has no answer yet. After a check, the Board reads the arms again, so the arms show their
 new state, until a read answers and no arm is being checked. The **Arm check** report names the arms
-while they are being checked, then says that they are ready, or which arms are not ready and their state. A failed check says why it failed. A
+while they are being checked, then says that they are ready. Else it shows **Ready**, the arms that are ready (no
+**Ready** when no arm is ready), and **Not ready**, each arm that is not ready with its state as a chip. A failed check says why it failed. A
 refused check shows no report, and the report goes when you change the question or an arm. When a button is off, one line
 under the buttons says why. The cost is an estimate: each session costs the mean of
 this project's own priced card sessions, or of those on the arm's model when the arm has a model. When no session of

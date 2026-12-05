@@ -1600,6 +1600,7 @@ strong.text-pill { font-weight: 700; }
 /* Task: the card's steps, each as wide as its time. */
 .bench-swim { position: relative; height: 26px; margin: 4px 0 10px; border-radius: 6px; background: var(--surface-2); }
 .bench-swim span { position: absolute; top: 0; display: flex; align-items: center; height: 26px; padding: 0 6px; overflow: hidden; border-radius: 6px; font-size: var(--fs-xs); color: var(--bg); white-space: nowrap; }
+.bench-swim-facts { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: 0 0 10px; font-size: var(--fs-xs); }
 .bench-dots { gap: 6px; margin: var(--sp-2) 0 var(--sp-3); }
 .bench-vd { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
 /* Task map: one square a task, by repository. */

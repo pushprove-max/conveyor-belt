@@ -79,7 +79,7 @@
     return K.grid('4', K.stat(`${p.done}/${p.T}`, 'Task runs done', K.bar(p.T ? p.done / p.T : 0)),
       K.stat(K.fmtMin(p.eta), 'Left, at this pace', K.chip(ends ? `ends about ${K.B.ctx.clock(ends)}` : K.NOT_KEPT, 'quiet')),
       K.stat(K.usd(p.spent), 'Spent so far', K.chip(p.est.usd && p.spent !== null ? `${K.pct(p.spent / p.est.usd)} of the estimate` : K.NOT_KEPT, p.onBudget === false ? 'warn' : 'ok')),
-      K.stat(String(notRun), 'Not run', notRun ? K.chip(`${causes.length ? causes.join(', ') : K.NOT_KEPT} · tried again next run`, 'warn') : ''));
+      K.stat(String(notRun), 'Not run', notRun ? K.add(h('span', 'fact-row'), [...(causes.length ? causes : [K.NOT_KEPT]).map((c) => K.chip(c, 'warn')), h('span', 'bench-muted', 'tried again next run')]) : ''));
   }
   const CELL = { yes: ['bench-g-ok', ''], no: ['bench-g-bad', ''], nr: ['bench-g-nr', 'not run'] };
   function cellOf(c, r) {
@@ -147,7 +147,9 @@
   function lastRun(data) {
     const r = data.run, cols = K.paint(K.colsOf(r).map((c) => ({ ...c }))), n = K.num(r.n) || 0, tasks = K.list(data.tasks).filter(K.obj), took = K.elapsed(r);
     const all = cols.filter((c) => c.resolved === n && n).length, ran = Math.max(0, ...cols.map((c) => K.num(c.done) || 0)), refused = r.state === 'refused';
-    const res = n === 1 ? `${all === cols.length ? `All ${cols.length}` : `${all} of ${cols.length}`} resolved it.` : `${cols.map((c) => `${K.colName(c)} ${K.num(c.resolved) || 0} of ${n}`).join(', ')}.`;
+    // On 1 task, a sentence; on more, each arm's resolved tasks as a measure with its bar.
+    const res = n === 1 ? `${all === cols.length ? `All ${cols.length}` : `${all} of ${cols.length}`} resolved it.`
+      : K.add(h('span', 'fact-row'), cols.map((c) => K.B.ctx.text.measure(K.colName(c), String(K.num(c.resolved) || 0), String(n))));
     const v = lastLine(r, took);
     // The mockup's chips are resolved and unresolved: a cell with no result, or not run, was never graded, so it says not kept.
     const one = (c) => {
@@ -165,7 +167,7 @@
     if (tasks.length) s.append(K.button(tasks.length === 1 ? 'Open the task' : 'Open its first task', '', 'open-task', `Open the task ${tasks[0].id}`, () => K.openTask(tasks[0].id)));
     // A run whose process ended with no end recorded (gone, no ended) has the verdict's warn tone; the mockup gives it no Stop.
     const gone = r.gone === true && !r.ended;
-    const w = refused ? K.NOT_KEPT : `It ran ${ran === n ? K.plural(n, 'task') : `${ran} of ${K.plural(n, 'task')}`} with ${K.plural(cols.length, 'arm')}. ${res}`;
+    const w = refused ? K.NOT_KEPT : [`It ran ${ran === n ? K.plural(n, 'task') : `${ran} of ${K.plural(n, 'task')}`} with ${K.plural(cols.length, 'arm')}. `, res];
     return [K.verdict(refused ? 'bad' : gone ? 'warn' : 'quiet', 'No run goes now', v, w), s];
   }
   function liveRun() {
@@ -206,24 +208,41 @@
     return s;
   }
   const SWIM = { split: 'bench-s7', build: 'bench-s6', review: 'bench-s1', fix: 'bench-s2', rebase: 'bench-s2', test: 'bench-s3', landed: 'bench-s3', blocked: 'bench-fill-bad' };
-  function stepLabel(s) {
-    const t = K.obj(s.tokens), tok = t ? (K.num(t.claude) || 0) + (K.num(t.codex) || 0) : 0, more = [s.model, tok ? `${K.kTok(tok)} tok` : null].filter(Boolean);
-    const word = s.step === 'landed' ? 'land' : s.step;
-    return [word, s.step === 'review' || s.step === 'test' ? s.result : null, ...more].filter(Boolean).join(' · ');
+  const stepWord = (s) => (s.step === 'landed' ? 'land' : s.step);
+  const RESULT_TONE = { GO: 'ok', pass: 'ok', ok: 'ok', 'NO-GO': 'bad', fail: 'bad' };
+  const tokOf = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  // A step's facts, from a step record of the results (swe.sh's swe_cardsum): its word; a review's or a test's result
+  // as [word, tone] (GO, pass and ok ok, NO-GO and fail bad, any other quiet), else null; its model, else null; its
+  // tokens (claude and codex added), null when none are kept.
+  function stepSaid(s) {
+    const res = (s.step === 'review' || s.step === 'test') && typeof s.result === 'string' && s.result ? s.result : null;
+    const t = s.tokens && typeof s.tokens === 'object' ? tokOf(s.tokens.claude) + tokOf(s.tokens.codex) : 0;
+    return { word: stepWord(s), result: res ? [res, RESULT_TONE[res] || 'quiet'] : null,
+      model: typeof s.model === 'string' && s.model ? s.model : null, tokens: t || null };
+  }
+  // A step's facts under the timeline (a bar is too short to hold them), as stepSaid gives them: its word, its result as
+  // a chip, then Model and Tokens as measures, each only when kept.
+  function stepFacts(s) {
+    const f = stepSaid(s), T = K.B.ctx.text, el = h('span', 'fact-row bench-swim-step');
+    el.dataset.step = s.step;
+    el.append(h('b', null, f.word), ...(f.result ? [K.chip(...f.result)] : []),
+      ...(f.model ? [T.measure('Model', f.model)] : []), ...(f.tokens ? [T.measure('Tokens', `${K.kTok(f.tokens)} tok`)] : []));
+    return el;
   }
   // The card's steps as a timeline: each step as wide as the time from the step before it (the first from the task's
-  // start, its minutes before the last step); equal widths when a step has no time kept.
+  // start, its minutes before the last step); equal widths when a step has no time kept. Each bar has its step's word;
+  // facts has each step's facts (stepFacts), in the same order.
   function swim(c) {
     const steps = K.list(c.steps).filter((s) => K.obj(s) && SWIM[s.step]), t = steps.map((s) => Date.parse(s.time)), d = h('div', 'bench-swim');
     const end = t[t.length - 1], start = Number.isFinite(end) && K.num(c.minutes) !== null ? end - c.minutes * 60000 : null, timed = t.every(Number.isFinite) && start !== null;
     const w = steps.map((s, i) => (timed ? Math.max(0, t[i] - (i ? t[i - 1] : Math.min(start, t[0]))) : 1)), total = K.sum(w) || 1;
     let x = 0;
     steps.forEach((s, i) => {
-      const span = h('span', SWIM[s.step], stepLabel(s));
-      span.style.left = `${x / total * 100}%`; span.style.width = `calc(${w[i] / total * 100}% - 2px)`; span.title = stepLabel(s); span.dataset.step = s.step;
+      const span = h('span', SWIM[s.step], stepWord(s));
+      span.style.left = `${x / total * 100}%`; span.style.width = `calc(${w[i] / total * 100}% - 2px)`; span.title = stepWord(s); span.dataset.step = s.step;
       x += w[i]; d.append(span);
     });
-    return { d, timed };
+    return { d, timed, facts: K.add(h('div', 'bench-swim-facts'), steps.map(stepFacts)) };
   }
   function cardSteps(id, arms) {
     const a = arms.find((x) => x.kind === 'conveyor' && K.list((x.cells.get(id) || {}).steps).length);
@@ -232,7 +251,7 @@
     const f = K.fold(`review-${id}`, 'The review, in full');
     // The mockup shows the review's own text; a review of which none is kept, or no review, shows as not kept.
     (reviews.length ? reviews : [{}]).forEach((s) => f.append(h('p', 'bench-small', String(s.tail || s.reason || K.NOT_KEPT))));
-    return [h('h3', 'bench-h', 'Conveyor\'s card, step by step'), h('p', 'bench-hsub', `From the real run ${(a.from.get(id) || a.run).id} (${a.label}). Width is time${sw.timed ? '' : `: ${K.NOT_KEPT}`}.`), sw.d, f];
+    return [h('h3', 'bench-h', 'Conveyor\'s card, step by step'), h('p', 'bench-hsub', `From the real run ${(a.from.get(id) || a.run).id} (${a.label}). Width is time${sw.timed ? '' : `: ${K.NOT_KEPT}`}.`), sw.d, sw.facts, f];
   }
   // This task in each run of the Conveyor arm read (the newest 12 runs with one), oldest first.
   function overTime(id) {
@@ -306,8 +325,9 @@
     row.append(toggle('Open the patch', 'open-patch', pk, po), toggle('Open the logs', 'open-logs', lk, lo), btn);
     if (po) {
       const a = arms.find((x) => x.kind === 'conveyor' && K.list((x.cells.get(id) || {}).steps).length) || arms.find((x) => Array.isArray(x.cells.get(id).patch)), p = a && a.cells.get(id).patch;
-      const files = Array.isArray(p) ? (p.length ? p.map((x) => `${x.path} +${x.added} −${x.removed}`).join(', ') : 'empty') : K.NOT_KEPT;
-      out.push(K.add(h('p', 'bench-small bench-patch'), a ? [h('b', null, a.label), `: ${files}`] : [K.NOT_KEPT]));
+      // Each file of the patch as code with its lines added and removed.
+      const T = K.B.ctx.text, files = Array.isArray(p) ? (p.length ? p.map((x) => K.add(h('span'), [T.named('file', String(x.path)), ` +${x.added} −${x.removed}`])) : ['empty']) : [K.NOT_KEPT];
+      out.push(K.add(h('p', 'bench-small bench-patch'), a ? [h('b', null, a.label), ': ', K.add(h('span', 'fact-row'), files)] : [K.NOT_KEPT]));
     }
     if (lo) {
       const logs = arms.filter((a) => typeof a.cells.get(id).log === 'string' && a.cells.get(id).log);
@@ -370,7 +390,7 @@
     return Array.from(by2.entries()).sort((a, b) => b[1].length - a[1].length).map(([r, ts]) => {
       const g = h('div', 'bench-repo'), head = h('div', 'bench-small'), ran = ts.filter((id) => st.arms.some((a) => K.graded(a.cells.get(id)))).length;
       g.dataset.repo = r;
-      head.append(h('b', null, r), ' ', h('span', 'bench-muted', `${K.plural(ts.length, 'task')} · ${ran} run`));
+      head.append(h('b', null, r), ' ', K.add(h('span', 'fact-row bench-repo-n'), [K.B.ctx.text.count(ts.length, ts.length === 1 ? 'task' : 'tasks'), K.B.ctx.text.count(ran, 'run')]));
       g.append(head, K.add(h('div', 'bench-tmap'), ts.map((id) => square(id, st, by))));
       return g;
     });
@@ -397,6 +417,6 @@
   }
   window.DASH_APP.part('bench-run', function (shared) {
     K = shared;
-    return { run: liveRun, task, map: taskMap };
+    return { run: liveRun, task, map: taskMap, stepSaid };
   });
 })();

@@ -309,7 +309,9 @@ test('Plan a run, Check the arms first with Docker stopped: the failed arm\'s re
   clockTick(w, 5000);
   await settle(); await settle();
   const r = page(w).querySelector('.bench-armcheck');
-  assert.ok(r && /Not ready: Claude \+ Caveman \(failed: Docker did not answer/.test(text(r)), `the report says the arm failed and why: ${r && text(r)}`);
+  const not = r && Array.from(r.querySelectorAll('.fact-measure')).find((m) => m.querySelector('.fact-label').textContent === 'Not ready');
+  assert.ok(not && /^Claude \+ Caveman failed Docker did not answer/.test(text(not.querySelector('.fact-value'))), `the report says the arm failed and why under Not ready: ${r && text(r)}`);
+  assert.ok(Array.from(not.querySelectorAll('.chip')).some((c) => c.textContent.includes('failed')), 'failed is a chip');
   assert.deepEqual(Array.from(r.querySelectorAll('code'), (c) => c.textContent), ['docker info'], 'the code in the reason is a code span');
   assert.ok(!r.textContent.includes('`'), `no backtick shows: ${r.textContent}`);
 });

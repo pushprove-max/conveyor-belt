@@ -133,7 +133,10 @@
   const CLASSES = [['resolved', 'Resolved'], ['broke', 'Fixed, but broke other tests'], ['partial', 'Partial fix'], ['nofix', 'No fix'], ['nopatch', 'No patch (blocked, empty or did not fire)']];
   function classBar(r) {
     const row = h('div', 'bench-crow'), head = h('div', 'bench-row bench-space'), strip = h('div', 'bench-classes');
-    head.append(K.armSaid(r.a), h('span', 'bench-muted', r.cls === null ? `${r.k} resolved · hidden tests ${K.NOT_KEPT}` : `${r.k} resolved · ${r.of('broke')} broke tests`));
+    // The arm's score as count tiles: resolved (ok) and broke tests (bad), or Hidden tests not kept.
+    const T = K.B.ctx.text, said = h('span', 'fact-row bench-cscore');
+    said.append(T.count(r.k, 'resolved', 'ok'), r.cls === null ? T.measure('Hidden tests', K.NOT_KEPT) : T.count(r.of('broke'), 'broke tests', 'bad'));
+    head.append(K.armSaid(r.a), said);
     CLASSES.forEach(([k, l]) => { const v = r.of(k); if (!v) return; const x = h('span', `bench-c-${k}`); x.style.flex = String(v); x.title = `${l}: ${v}`; strip.append(x); });
     row.append(head, r.cls === null ? '' : strip);
     return row;
@@ -268,7 +271,7 @@
     if (tied) ul.append(tied.li);
     L.rows.filter((r) => r.fired !== null && r.fired < 0.95).forEach((r) => ul.append(K.add(h('li'), [h('b', null, r.a.label), ` fired in only ${K.pct(r.fired)} of tasks. Check its arm before the next run. `, K.chip('arm problem', 'warn')])));
     const done = new Set(K.keysOf().flatMap((k) => K.list(k.live))), hi = Math.min(K.setSize(), L.n + 50);
-    if (L.n < hi && !Array.from(done).some((i) => i >= L.n && i < hi)) ul.append(h('li', null, `Tasks ${L.n + 1} to ${hi} have no result yet for any arm.`));
+    if (L.n < hi && !Array.from(done).some((i) => i >= L.n && i < hi)) ul.append(K.add(h('li'), [K.B.ctx.text.measure('No result yet for any arm', `Tasks ${L.n + 1} to ${hi}`)]));
     s.append(...(ul.children.length ? [ul] : []), K.button('Plan this run', 'btn-primary', 'plan-next', 'Plan this run', () => { if (tied) Object.assign(K.B.plan, { q: tied.plan.q, n: tied.plan.n, arms: new Set(tied.plan.arms) }); K.go('plan'); }));
     return s;
   }
@@ -385,9 +388,12 @@
   function fewNext() {
     const s = K.box('Next run to make', 'Start with the question, not the number.'), ul = h('ul', 'bench-list'), b = plainCost(['conveyor', 'solo'], 50), w = plainCost(['conveyor'], 5);
     const vs = K.list(K.benchOf().versions).filter((v) => K.obj(v) && v.name !== 'main'), ver = vs.length ? vs[vs.length - 1].name : 'main', never = K.armsOf().filter((a) => a.state === 'unchecked').length;
-    const said = (c) => (c ? `about ${K.usd(c.usd)} and ${K.fmtMin(c.min)} of machine time` : K.NOT_KEPT);
-    ul.append(K.add(h('li'), [h('b', null, 'Is Conveyor better than Claude alone?'), ` 50 tasks, 2 arms: ${said(b)}. Shows a ${K.noiseSaid(50)}-task difference.`]),
-      K.add(h('li'), [h('b', null, `Does ${ver} work at all?`), ` 5 tasks, Conveyor only: ${said(w)}.`]));
+    // Each question over a row of its facts: the tasks and the arms as count tiles, the cost and the machine time as
+    // measures (one measure not kept when either is not known).
+    const T = K.B.ctx.text, row = (...x) => K.add(h('span', 'fact-row'), x);
+    const said = (c) => (c ? [T.measure('Cost', `about ${K.usd(c.usd)}`), T.measure('Machine time', K.fmtMin(c.min))] : [T.measure('Cost and machine time', K.NOT_KEPT)]);
+    ul.append(K.add(h('li'), [h('b', null, 'Is Conveyor better than Claude alone?'), row(T.count(50, 'tasks'), T.count(2, 'arms'), ...said(b)), `Shows a ${K.noiseSaid(50)}-task difference.`]),
+      K.add(h('li'), [h('b', null, `Does ${ver} work at all?`), row(T.count(5, 'tasks'), T.measure('Arms', 'Conveyor only'), ...said(w))]));
     if (never) ul.append(h('li', null, `The other ${K.plural(never, 'arm')} ${never === 1 ? 'was' : 'were'} never checked. A check costs 1 small task each.`));
     s.append(ul, K.button('Plan a run', 'btn-primary', 'plan-next', 'Plan a run', () => K.go('plan')));
     return s;
@@ -411,7 +417,7 @@
     const nav = h('nav', 'bench-box bench-row bench-jumps');
     nav.setAttribute('aria-label', 'Scoreboard quick jump');
     nav.append(h('b', 'bench-muted', 'Jump to'), ...JUMPS.map(([k, label]) => K.button(label, 'btn-quiet btn-sm', `jump-${k}`, `Jump to ${label}`, (e) => jumpTo(e, k))),
-      h('span', 'bench-muted bench-jumps-n', `${K.plural(L.n, 'shared task')} · ${K.plural(L.rows.length, 'arm')}`));
+      K.add(h('span', 'fact-row bench-jumps-n'), [K.B.ctx.text.count(L.n, L.n === 1 ? 'shared task' : 'shared tasks'), K.B.ctx.text.count(L.rows.length, L.rows.length === 1 ? 'arm' : 'arms')]));
     return nav;
   }
   function fullPage(st) {

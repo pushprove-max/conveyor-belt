@@ -610,6 +610,8 @@ export function factText(el) {
 }
 // The count tiles in an element, each as its words: ['4 failed cases', '1 flaky'].
 export const countTiles = (el) => Array.from(el.querySelectorAll('.fact-count'), factText);
+// The measures in an element, each as [label, value]: [['Cost', 'about $112'], ['Conveyor', '3 of 5']].
+export const measures = (el) => Array.from(el.querySelectorAll('.fact-measure'), (m) => [m.querySelector('.fact-label').textContent, m.querySelector('.fact-value').textContent.trim()]);
 export const settle = () => new Promise((r) => setImmediate(r));
 export const pending = (w, name) => w.document.head.querySelector(`script[src^="${name}"]`);
 // The page reads data.js by adding a script tag; the test answers it, as the browser would once the file ran.

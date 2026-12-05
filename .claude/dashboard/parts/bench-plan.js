@@ -183,20 +183,32 @@
     if (!r) return '';
     // The words as the Board draws text: an arm's reason in backticks (swe.sh's `docker info`) is a code span. Its
     // sentences are inline spans of class bench-armcheck-line (no style: one line, not .why-line's blocks).
-    const el = K.callout([h('b', null, 'Arm check'), ' ', K.B.ctx.text.fill(h('span'), r[0], null, new Set(), 'bench-armcheck')], r[1]);
+    const el = K.callout([h('b', null, 'Arm check'), ' ', K.B.ctx.text.fill(h('span'), r[0], null, new Set(), 'bench-armcheck'), r[2] ? checkFacts(r[2]) : ''], r[1]);
     el.classList.add('bench-armcheck');
     return el;
   }
   // The Arm check report's words and tone, from data: the arms checked as listed now (each {label, state, why}), whether
   // the check's answer or a read after it is out (sent), and the word for a state not kept. Checking while sent or while
-  // one of them is being checked; then ready, or which are not with their state (a failed one with its why, when kept).
-  // null with no arm.
+  // one of them is being checked; then ready, or, third, the facts of which are: the labels of the ready ones, and each
+  // one that is not with its state's word and tone (a failed one with its why, when kept; else ''). null with no arm.
   function checkSaid(arms, sent, notKept) {
     if (!arms.length) return null;
     const notReady = arms.filter((a) => a.state !== 'ready'), ready = arms.filter((a) => a.state === 'ready');
     if (sent || arms.some((a) => a.state === 'checking')) return [`Checking ${named(arms)} (1 small task each).`, ''];
     if (!notReady.length) return [`Checked ${named(arms)}: ready.`, 'ok'];
-    return [`Checked ${named(arms)}.${ready.length ? ` Ready: ${named(ready)}.` : ''} Not ready: ${notReady.map((a) => `${a.label} (${(ARM_STATE[a.state] || [notKept])[0]}${a.state === 'failed' && typeof a.why === 'string' && a.why.trim() ? `: ${a.why.trim()}` : ''})`).join(', ')}.`, 'warn'];
+    return [`Checked ${named(arms)}.`, 'warn', { ready: ready.map((a) => a.label), notReady: notReady.map((a) => {
+      const [word, tone] = ARM_STATE[a.state] || [notKept, 'quiet'];
+      return { label: a.label, word, tone, why: a.state === 'failed' && typeof a.why === 'string' ? a.why.trim() : '' };
+    }) }];
+  }
+  // The arms of a report that are not all ready, as facts: Ready, the arms that are, and Not ready, each arm that is
+  // not with its state as a chip and, for a failed one, its why (backticks a code span).
+  function checkFacts(f) {
+    const T = K.B.ctx.text, row = h('span', 'fact-row bench-armcheck-facts'), not = h('span', 'fact-row');
+    if (f.ready.length) row.append(T.measure('Ready', f.ready.join(', ')));
+    f.notReady.forEach((a) => not.append(K.add(h('span', 'bench-armcheck-arm'), [a.label, ' ', K.chip(a.word, a.tone), ...(a.why ? [' ', T.fill(h('span'), a.why, null, new Set(), 'bench-armcheck')] : [])])));
+    row.append(T.measure('Not ready', not));
+    return row;
   }
   // The page says why a button is off, under the buttons, as one line; with both on, the mockup's page has none.
   // While the answer to the last action is out, both buttons are off (K.B.busy) and the line says so.

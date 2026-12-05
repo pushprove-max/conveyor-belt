@@ -7,7 +7,7 @@
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { settle, act, cases, BH, T0, iso } from './dashboard-view.helpers.mjs';
+import { settle, act, cases, BH, T0, iso, countTiles, measures } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
@@ -360,7 +360,10 @@ test('Live run: a refused run says not kept for its end, and its cell says not k
 // problem. The Task page has the verdict, each arm's result, minutes, hidden tests and note, the Conveyor card's steps
 // with width as time, the reviews folded, the task across the Conveyor arm's versions and its facts.
 test('Task, 7 arms on one task of the study: the verdict, each arm, the card\'s timeline, the review, the versions and the facts', async () => {
-  const w = await opened(BH.study(), 'task');
+  // The build steps keep their model, as swe.sh's results do; the other steps keep none.
+  const set = BH.study();
+  set.shows[BH.STUDY].tasks.flatMap((t) => t.cells).flatMap((c) => c.steps || []).filter((s) => s.step === 'build').forEach((s) => { s.model = 'claude-sonnet'; });
+  const w = await opened(set, 'task');
   assert.equal(text(q(w, '.bench-answers')), 'This page answers: What happened on one task, arm by arm, and is the task itself the problem?');
   assert.deepEqual(heads(w), [`django · ${TASKS[0]}`, 'Each arm on this task', 'Conveyor\'s card, step by step', 'The review, in full', 'This task over time']);
   assert.equal(text(q(w, '.bench-vv')), BH.TITLE);
@@ -369,7 +372,17 @@ test('Task, 7 arms on one task of the study: the verdict, each arm, the card\'s 
   const spans = Array.from(page(w).querySelectorAll('.bench-swim span'));
   assert.deepEqual(spans.map((s) => s.dataset.step), ['build', 'review', 'fix', 'review', 'test', 'landed']);
   assert.deepEqual(spans.map((s) => Math.round(parseFloat(s.style.left))), [0, 52, 62, 71, 81, 90], 'the build took 11 of the 21 minutes, each step after it 2');
-  assert.equal(spans[0].textContent, 'build · 300k tok');
+  assert.deepEqual(spans.map((s) => s.textContent), ['build', 'review', 'fix', 'review', 'test', 'land'], 'each bar holds its step word only');
+  // Bug it catches: a step's facts joined into one bar label ("build · claude-sonnet · 300k tok"), with no label for the
+  // model or the tokens.
+  const facts = Array.from(page(w).querySelectorAll('.bench-swim-facts > .bench-swim-step'));
+  assert.deepEqual(facts.map((f) => [f.dataset.step, f.querySelector('b').textContent, Array.from(f.querySelectorAll('.chip'), (c) => [c.lastChild.textContent, c.className]), measures(f)]), [
+    ['build', 'build', [], [['Model', 'claude-sonnet'], ['Tokens', '300k tok']]],
+    ['review', 'review', [['NO-GO', ('chip chip-' + 'bad')]], [['Tokens', '20k tok']]],
+    ['fix', 'fix', [], [['Tokens', '20k tok']]],
+    ['review', 'review', [['GO', ('chip chip-' + 'ok')]], [['Tokens', '20k tok']]],
+    ['test', 'test', [['ok', ('chip chip-' + 'ok')]], [['Tokens', '20k tok']]],
+    ['landed', 'land', [], [['Tokens', '20k tok']]]]);
   // The mockup's fold holds the review's own text: no "Review 1:" label; a review with none kept (the GO) says not kept.
   const reviews = Array.from(q(w, 'details[data-fold^="review-"]').querySelectorAll('p'), text);
   assert.match(reviews[0], /^\[P1\] reverse_related\.py:310 through_fields is not made hashable/);
@@ -397,7 +410,8 @@ test('Task map, 50 of 500 tasks run: the coverage verdict, one square a task by 
   assert.deepEqual(heads(w), ['Coverage', 'All 500 tasks of SWE-bench Verified, by repository']);
   assert.equal(text(q(w, '.bench-vv')), '50 of 500 tasks have results. 13 of them no arm resolves.');
   assert.equal(text(q(w, '.bench-vw')), 'Django is 46% of the set, so a run of the first 50 tasks leans on Django. The hard tasks are where a new version can gain the most.');
-  assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-repo'), (g) => text(g.firstChild)).slice(0, 3), ['django 231 tasks · 24 run', 'sympy 75 tasks · 7 run', 'sphinx 44 tasks · 4 run']);
+  assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-repo'), (g) => [g.firstChild.firstChild.textContent, ...countTiles(g.firstChild)]).slice(0, 3),
+    [['django', '231 tasks', '24 run'], ['sympy', '75 tasks', '7 run'], ['sphinx', '44 tasks', '4 run']], 'each repository with its tasks and those run as count tiles');
   assert.equal(page(w).querySelectorAll('.bench-sq[data-t]').length, 500);
   assert.equal(page(w).querySelectorAll('button.bench-sq').length, 50);
   const sq = (t) => page(w).querySelector(`.bench-sq[data-t="${t}"]`);

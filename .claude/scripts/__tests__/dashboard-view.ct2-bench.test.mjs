@@ -8,7 +8,7 @@
 // and dashboard-view.ct2-bench-plan.test.mjs's. Shared setup: dashboard-view.helpers.mjs
 // (BH) and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { settle, act, cases, next, full, refresh, clone, read, BH } from './dashboard-view.helpers.mjs';
+import { settle, act, cases, next, full, refresh, clone, read, BH, countTiles } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -324,7 +324,7 @@ test('Scoreboard, 7 arms on 50 tasks: the Jump to row lists the 7 sections, and 
   assert.equal(nav.nextElementSibling.querySelector('.bench-h')?.firstChild.textContent, 'Leaderboard', 'just before the Leaderboard');
   assert.deepEqual(Array.from(nav.querySelectorAll('button'), (b) => b.textContent),
     ['Leaderboard', 'Value & Pareto', 'Hidden Tests', 'Patch Quality', 'LOC & Effort', 'Losses & Agreement', 'Run History']);
-  assert.equal(nav.lastElementChild.textContent, '50 shared tasks · 7 arms');
+  assert.deepEqual(countTiles(nav.lastElementChild), ['50 shared tasks', '7 arms'], 'the shared tasks and the arms as count tiles');
   // Each button against the heading of the section it scrolls to: a section with no scroll target scrolls nowhere.
   const heads = [['leaderboard', /^Leaderboard/], ['value', /^Value: resolve rate/], ['hidden', /^Hidden tests/],
     ['patch', /^Patch quality/], ['loc', /^Lines of code/], ['losses', /^Where Conveyor loses tasks/]];
