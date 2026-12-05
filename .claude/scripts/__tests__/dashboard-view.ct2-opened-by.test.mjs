@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Issues by who opened them on the Board: the submitter chip (`You`, `@login · collaborator`, `@login · outside`), the
-// open issues' Opened by filter, sort and column, the three start rows of Rules › Picking, and Needs you's
-// walk-through of the held issues of others. Shared setup: dashboard-view.helpers.mjs.
+// Issues by who opened them, on Control Tower v2's page (v2.html): the submitter chip (`You`, `@login · collaborator`,
+// `@login · outside`), Open Issues' Opened by filter, sort and column, the three start rows of Rules' Picking group,
+// and Needs you's walk-through of the held issues of others, in the Action Dock. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, settle, full, act, panel, P, issuesP, cases, pickProject } from './dashboard-view.helpers.mjs';
+import { deliver, settle, full, act, panel, P, issuesP, ruled, cases } from './dashboard-view.helpers.mjs';
+import { v2, $, shown, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -33,11 +35,14 @@ function opened() {
   return d;
 }
 const chipsOf = (el) => Array.from(el.querySelectorAll('.chip'), (c) => [c.textContent, c.className.replace('chip chip-', '')]);
-const walk = (w) => panel(w, 'needs').querySelector('[data-group="opened"]');
+// Needs you's Issues from others group, as the dock shows it (shown() throws when the page hides the panel).
+const walk = (w) => shown(w, 'needs').querySelector('[data-group="opened"]');
+// v2's page on Live Floor, with Needs you in its dock, and the snapshot d.
+const dockPage = (d) => { const w = v2({ tab: 'overview', reducedMotion: true }); deliver(w, d); return w; };
 
 // Bug it catches: the open issues list could not show only the issues of one group, nor keep that through a reload.
-test('All open issues: the Opened by filter from the address shows only its issues, the column says who, and the sort orders by it', () => {
-  const w = boot({ query: '?tab=overview&iby=collaborator' });
+test('v2 Open Issues: the Opened by filter from the address shows only its issues, the column says who, and the sort orders by it', () => {
+  const w = v2({ query: '?tab=overview&view=issues&iby=collaborator' });
   deliver(w, opened());
   const rows = () => Array.from(issuesP(w).querySelectorAll('.rules-issue'), (r) => Number(r.dataset.issue));
   assert.equal(act(issuesP(w), 'iby').value, 'collaborator', 'the filter read from the address');
@@ -60,13 +65,15 @@ test('All open issues: the Opened by filter from the address shows only its issu
 });
 
 // Bug it catches: Rules had one start row for every issue; a collaborator's start was set nowhere on the Board.
-test('Rules › Picking: Your issues, Collaborators\' issues (sends start collaborator) and Outside issues (Held, sends nothing)', async () => {
-  const w = boot({ tab: 'rules' });
+test('v2 Rules › Picking: Your issues, Collaborators\' issues (sends start collaborator) and Outside issues (Held, sends nothing)', async () => {
+  const w = v2({ query: '?tab=rules&view=rules' });
   const d = opened();
   d.panels.rules.data.control.startCollaborator = 'held';
   deliver(w, d);
+  ruled(w).querySelector('[data-act="rules-set-queue"]').click();
   const rules = panel(w, 'rules');
   const row = (k) => rules.querySelector(`.rules-row[data-rule="${k}"]`);
+  assert.equal(row('start-collaborator').closest('[hidden]'), null, 'the Picking rows are in view');
   assert.match(row('start').textContent, /^Your new issues start in/);
   assert.match(row('start-collaborator').textContent, /^Collaborators' issues start in/);
   assert.match(row('start-outside').textContent, /^Outside issues.*always starts held/);
@@ -81,12 +88,11 @@ test('Rules › Picking: Your issues, Collaborators\' issues (sends start collab
 });
 
 // Bug it catches: the held issues of others waited in no list the owner reads; the walk-through must release exactly
-// the issue it shows, and the top band must count the item.
-test('Needs you: N issues from others wait for your yes, the top band counts it, and Queue #N releases exactly that issue', async () => {
-  const w = boot({ reducedMotion: true });
-  deliver(w, opened());
+// the issue it shows, and the Needs you tile must count the item.
+test('v2 Needs you: N issues from others wait for your yes, the tile counts it, and Queue #N releases exactly that issue', async () => {
+  const w = dockPage(opened());
   assert.match(walk(w).textContent, /2 issues from collaborators and outside wait for your yes/);
-  assert.equal(w.document.querySelector('#stats .stat[data-stat="needs"] .stat-value').textContent, '3', 'one waiting card, one blocked card and this item');
+  assert.equal($(w, '#stats .stat[data-stat="needs"] .stat-value').textContent, '3', 'one waiting card, one blocked card and this item');
   act(walk(w), 'walk-read').click();
   assert.match(walk(w).textContent, /Issue 1 of 2\./);
   assert.deepEqual(chipsOf(walk(w)).map((c) => c[0]), ['P2', '@pat · collaborator']);
@@ -100,13 +106,12 @@ test('Needs you: N issues from others wait for your yes, the top band counts it,
   assert.equal(w.posts.length, 1, 'Next queues nothing');
   act(walk(w), 'walk-stop').click();
   act(walk(w), 'walk-later').click();
-  assert.equal(walk(w).hidden, true, 'Later puts the item off');
+  assert.equal(panel(w, 'needs').querySelector('[data-group="opened"]').hidden, true, 'Later puts the item off');
 });
 
 // Bug it catches: Queue #51 said "Queued #51." while the label awaiting-deploy still kept #51 out of the queue.
-test('Needs you: Queue #N on an issue a label also holds says the label still keeps it out of the queue', async () => {
-  const w = boot({ reducedMotion: true });
-  deliver(w, opened());
+test('v2 Needs you: Queue #N on an issue a label also holds says the label still keeps it out of the queue', async () => {
+  const w = dockPage(opened());
   act(walk(w), 'walk-read').click();
   act(walk(w), 'walk-next').click();
   act(walk(w), 'walk-queue').click();
@@ -118,9 +123,8 @@ test('Needs you: Queue #N on an issue a label also holds says the label still ke
 
 // Bug it catches: a Next clicked while Queue #50 waited for its reply moved the walk on once, then the reply moved it
 // on again, past an issue the owner never saw.
-test('Needs you: the reply to Queue #N does not move the walk on again after Next', async () => {
-  const w = boot({ reducedMotion: true });
-  deliver(w, opened());
+test('v2 Needs you: the reply to Queue #N does not move the walk on again after Next', async () => {
+  const w = dockPage(opened());
   let answer = null;
   w.reply = { ok: true, status: 200, text: () => new Promise((r) => { answer = () => r('released'); }) };
   act(walk(w), 'walk-read').click();
@@ -135,15 +139,14 @@ test('Needs you: the reply to Queue #N does not move the walk on again after Nex
 
 // Bug it catches: after Show moved to another project, the walk-through still showed a project's issue out of view,
 // and its Queue still released it.
-test('Needs you: a change of Show ends the walk-through', () => {
-  const w = boot({ reducedMotion: true });
+test('v2 Needs you: a change of Show ends the walk-through', () => {
   const d = opened();
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
-  deliver(w, d);
+  const w = dockPage(d);
   act(walk(w), 'walk-read').click();
   assert.match(walk(w).textContent, /Issue 1 of 2\./);
-  pickProject(w, 'widgetshop');
+  showAt(w, 'widgetshop');
   assert.equal(act(panel(w, 'needs'), 'walk-queue'), null, 'no Queue #N for a project Show hides');
-  pickProject(w, 'sample');
+  showAt(w, 'sample');
   assert.match(walk(w).textContent, /2 issues from collaborators and outside wait for your yes/, 'the walk-through ended');
 });

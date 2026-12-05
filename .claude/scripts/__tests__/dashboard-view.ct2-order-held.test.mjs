@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// Order first on held issues in All open issues (issue 2089). Bug: Order first sent only `control order`, so a held
-// issue stayed in the record's held list with a pin, the engine skipped it, and the Board said nothing of it. Order
-// first now releases each plain hold of yours after the pin, keeps every other hold, and the Board tags a pin that is
-// still held. Shared setup: dashboard-view.helpers.mjs.
+// Order first on held issues in All open issues (issue 2089), on Control Tower v2's page (v2.html). Bug: Order first
+// sent only `control order`, so a held issue stayed in the record's held list with a pin, the engine skipped it, and
+// the Board said nothing of it. Order first now releases each plain hold of yours after the pin, keeps every other
+// hold, and the Board tags a pin that is still held. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, settle, full, act, bcard, record, issuesP, expand, cases } from './dashboard-view.helpers.mjs';
+import { deliver, settle, full, act, bcard, record, issuesP, expand, cases } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// v2's page at Open Issues, the view of All open issues.
+const page = () => v2({ query: '?tab=overview&view=issues' });
 const bodies = (w) => w.posts.splice(0).map((p) => p.body);
 // The line's words, without the Undo button on it.
 const note = (w) => expand(w, 'rules-issues').querySelector('.board-note').textContent.replace(/\s*Undo$/, '');
@@ -29,6 +33,13 @@ function heldSnap(held, order) {
   b.held = [30, 31].map((n) => ({ repo: 'sample', card: null, issue: n, title: `Issue ${n}`, url: `${P}/${n}` }));
   return d;
 }
+// heldSnap's snapshot with 51 more plain holds of yours, #1000 to #1050: more than one release takes (RELEASE_MAX, 50).
+function many(ns) {
+  const d = heldSnap(ns, []), r = d.panels.rules.data;
+  r.open.issues = r.open.issues.concat(ns.map(issue));
+  r.open.held = r.open.held.concat(ns.map((n) => Object.assign(issue(n), { url: `${P}/${n}`, reasons: [{ kind: 'you' }] })));
+  return d;
+}
 const orderFirst = (w, ns) => {
   for (const n of ns) {
     const b = issuesP(w).querySelector(`.rules-issue[data-issue="${n}"] [data-act="pick"]`);
@@ -39,8 +50,8 @@ const orderFirst = (w, ns) => {
 
 // Bug it catches: Order first of a held issue sent only the pin, so #30 sat pinned and held and never built. Its
 // Undo then put back only the pins, so #30 stayed released.
-test('Order first of a plain held issue pins it, then releases it, and its Undo holds it again and unpins it', async () => {
-  const w = boot();
+test('v2 Open Issues: Order first of a plain held issue pins it, then releases it, and its Undo holds it again and unpins it', async () => {
+  const w = page();
   deliver(w, heldSnap([30], [21]));
   answers(w, record({ held: [30], order: [30, 21] }), record({ held: [], order: [30, 21] }));
   orderFirst(w, [30]);
@@ -63,8 +74,8 @@ test('Order first of a plain held issue pins it, then releases it, and its Undo 
 // (a release clears the split's hold and builds nothing), an issue opened by someone outside the project and one
 // changed after your yes stay held, and the line says how many.
 // A hold whose reason the snapshot does not show yet (#34) is not known to be plain, so it stays too.
-test('Order first keeps a split, an outside and a changed hold, releases only the plain one, and counts the held ones', async () => {
-  const w = boot();
+test('v2 Open Issues: Order first keeps a split, an outside and a changed hold, releases only the plain one, and counts the held ones', async () => {
+  const w = page();
   deliver(w, heldSnap([30, 31, 32, 33, 34], []));
   const order = [30, 31, 32, 33, 34];
   answers(w, record({ held: order, order, released: { 33: { at: '2026-11-30T00:00:00Z', changed: 'someone' } } }), record({ held: [31, 32, 33, 34], order }));
@@ -78,8 +89,8 @@ test('Order first keeps a split, an outside and a changed hold, releases only th
 });
 
 // Bug it catches: the line for one issue still held said "1 pinned issues ... Queue them".
-test('Order first with one pinned issue still held says so of one issue', async () => {
-  const w = boot();
+test('v2 Open Issues: Order first with one pinned issue still held says so of one issue', async () => {
+  const w = page();
   deliver(w, heldSnap([31], []));
   w.reply = record({ held: [31], order: [31] });
   orderFirst(w, [31]);
@@ -91,8 +102,8 @@ test('Order first with one pinned issue still held says so of one issue', async 
 // Bug it catches: Order first chose its releases and its count from the snapshot shown, not from the host's answer to
 // the pin. #30, a plain hold on screen, was held again after an edit since (the record's released.30.changed), and
 // #20, not held on screen, was held from the CLI since: the Board released #30 and said nothing of either.
-test('Order first releases and counts from the host\'s answer to the pin, not from the snapshot shown', async () => {
-  const w = boot();
+test('v2 Open Issues: Order first releases and counts from the host\'s answer to the pin, not from the snapshot shown', async () => {
+  const w = page();
   deliver(w, heldSnap([30], []));
   w.reply = record({ held: [20, 30], order: [30, 20], released: { 30: { at: '2026-11-30T00:00:00Z', changed: 'someone' } } });
   orderFirst(w, [30, 20]);
@@ -104,12 +115,9 @@ test('Order first releases and counts from the host\'s answer to the pin, not fr
 
 // Bug it catches: Order first of more plain holds than one release takes (RELEASE_MAX, 50) sent them in one release,
 // which the host refuses (dashboard_server_control.py), and its Undo held them again in one request too.
-test('Order first of 51 plain holds releases them 50 a request, and its Undo holds them again 50 a request', async () => {
-  const w = boot(), ns = Array.from({ length: 51 }, (_, i) => 1000 + i), s = ns.map(String);
-  const d = heldSnap(ns, []), r = d.panels.rules.data;
-  r.open.issues = r.open.issues.concat(ns.map(issue));
-  r.open.held = r.open.held.concat(ns.map((n) => Object.assign(issue(n), { url: `${P}/${n}`, reasons: [{ kind: 'you' }] })));
-  deliver(w, d);
+test('v2 Open Issues: Order first of 51 plain holds releases them 50 a request, and its Undo holds them again 50 a request', async () => {
+  const w = page(), ns = Array.from({ length: 51 }, (_, i) => 1000 + i), s = ns.map(String);
+  deliver(w, many(ns));
   answers(w, record({ held: ns, order: ns }), record({ held: [1050], order: ns }), record({ held: [], order: ns }));
   orderFirst(w, ns);
   for (let i = 0; i < 5; i += 1) await settle();
@@ -132,12 +140,9 @@ test('Order first of 51 plain holds releases them 50 a request, and its Undo hol
 // Bug it catches: each release batch after the first used the host's answer to the pin. #1050 was released from the
 // CLI, edited by its collaborator and held again by Conveyor (released.1050.changed) before the second batch, and the
 // Board released it again; its Undo also held an issue Order first did not release.
-test('Order first of 51 plain holds checks each release batch against the host\'s last answer', async () => {
-  const w = boot(), ns = Array.from({ length: 51 }, (_, i) => 1000 + i), s = ns.map(String);
-  const d = heldSnap(ns, []), r = d.panels.rules.data;
-  r.open.issues = r.open.issues.concat(ns.map(issue));
-  r.open.held = r.open.held.concat(ns.map((n) => Object.assign(issue(n), { url: `${P}/${n}`, reasons: [{ kind: 'you' }] })));
-  deliver(w, d);
+test('v2 Open Issues: Order first of 51 plain holds checks each release batch against the host\'s last answer', async () => {
+  const w = page(), ns = Array.from({ length: 51 }, (_, i) => 1000 + i), s = ns.map(String);
+  deliver(w, many(ns));
   answers(w, record({ held: ns, order: ns }),
     record({ held: [1050], order: ns, released: { 1050: { at: '2026-11-30T00:00:00Z', sum: 'a'.repeat(64), changed: 'someone' } } }));
   orderFirst(w, ns);
@@ -162,12 +167,9 @@ test('Order first of 51 plain holds checks each release batch against the host\'
 // came, and that release cleared the new hold. The batch now goes as `release --plain`, which the host refuses for a
 // hold set again after an edit (t_holdlogplain, conveyor/tests/holdlog.test.sh); here the host answers that it kept
 // #1050 held, and the Board must neither count #1050 as queued nor hold it again on Undo.
-test('Order first of 51 plain holds sends each release as --plain and believes the host\'s answer that it kept one held', async () => {
-  const w = boot(), ns = Array.from({ length: 51 }, (_, i) => 1000 + i), s = ns.map(String);
-  const d = heldSnap(ns, []), r = d.panels.rules.data;
-  r.open.issues = r.open.issues.concat(ns.map(issue));
-  r.open.held = r.open.held.concat(ns.map((n) => Object.assign(issue(n), { url: `${P}/${n}`, reasons: [{ kind: 'you' }] })));
-  deliver(w, d);
+test('v2 Open Issues: Order first of 51 plain holds sends each release as --plain and believes the host\'s answer that it kept one held', async () => {
+  const w = page(), ns = Array.from({ length: 51 }, (_, i) => 1000 + i), s = ns.map(String);
+  deliver(w, many(ns));
   answers(w, record({ held: ns, order: ns }), record({ held: [1050], order: ns }),
     record({ held: [1050], order: ns, released: { 1050: { at: '2026-11-30T00:00:00Z', sum: 'a'.repeat(64), changed: 'someone' } } }));
   orderFirst(w, ns);
@@ -189,15 +191,17 @@ test('Order first of 51 plain holds sends each release as --plain and believes t
 });
 
 // Bug it catches: a pinned issue that is still held showed nothing on its row or its card, so the owner could not see
-// why it did not build.
-test('a pinned held issue shows Pinned, still held on its row and its card; a pinned queued one does not', () => {
-  const w = boot();
+// why it did not build. The row is read on Open Issues, the card on Held & Queued, each as the owner shows it.
+test('v2 page: a pinned held issue shows Pinned, still held on its row and its card; a pinned queued one does not', () => {
+  const w = page();
   deliver(w, heldSnap([30, 31], [30, 21]));
   const tagged = (el) => Array.from(el.querySelectorAll('.chip')).some((c) => c.textContent.trim().endsWith('Pinned, still held'));
   const row = (n) => issuesP(w).querySelector(`.rules-issue[data-issue="${n}"]`);
   assert.ok(tagged(row(30)), 'row of #30 (held [30, 31], order [30, 21]) has the tag');
-  assert.ok(tagged(bcard(w, 30)), 'card of #30 (held [30, 31], order [30, 21]) has the tag');
   assert.ok(!tagged(row(21)), 'row of #21 (pinned, queued) has no tag');
+  assert.ok(!tagged(row(31)), 'row of #31 (held, not pinned) has no tag');
+  shown(w, 'board');
+  assert.ok(tagged(bcard(w, 30)), 'card of #30 (held [30, 31], order [30, 21]) has the tag');
   assert.ok(!tagged(bcard(w, 21)), 'card of #21 (pinned, queued) has no tag');
-  assert.ok(!tagged(row(31)) && !tagged(bcard(w, 31)), 'row and card of #31 (held, not pinned) have no tag');
+  assert.ok(!tagged(bcard(w, 31)), 'card of #31 (held, not pinned) has no tag');
 });
