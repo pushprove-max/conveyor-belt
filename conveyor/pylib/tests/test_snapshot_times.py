@@ -9,6 +9,7 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_times.py."""
 # unit: conveyor/pylib/snapshot/facts.py
 # unit: conveyor/pylib/watch.py
 import contextlib
+import errno
 import fcntl
 import importlib
 import io
@@ -33,9 +34,10 @@ TIME = r"[0-9]+\.[0-9]{3}"
 
 
 class Times(unittest.TestCase):
-    def run_(self, record, *extra, raises=None):
+    def run_(self, record, *extra, raises=None, out=None):
         """assemble.run() with a build that times records and rows and gives record, or with raises, raises it in
-        a third stage, archive, which run() must raise again: (exit, None when it raised; stdout, stderr)."""
+        a third stage, archive, which run() must raise again; with out, stdout is out, whose write of the record
+        raises OSError, which run() must raise again: (exit, None when it raised; stdout, stderr)."""
         def build(_f, _err):
             for s in ("records", "rows"):
                 with procs.stage(s):
@@ -46,10 +48,11 @@ class Times(unittest.TestCase):
             return record
         d = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
-        out, err = io.StringIO(), io.StringIO()
+        fails, err = raises or out is not None, io.StringIO()
+        out = io.StringIO() if out is None else out
         with mock.patch.object(assemble, "build", build), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            if raises:
-                with self.assertRaises(type(raises)):
+            if fails:
+                with self.assertRaises(type(raises) if raises else OSError):
                     assemble.run(d, [*snapfix.snapargs(d, d, LIMITS), *extra])
                 rc = None
             else:
@@ -76,6 +79,16 @@ class Times(unittest.TestCase):
         rc, out, err = self.run_({"a": 1}, "times=1", raises=EOFError("cut short"))
         self.assertEqual((rc, out), (None, ""))
         self.assertRegex(err, f"^snaptimes records={TIME} rows={TIME} archive={TIME} parts={TIME}\n$")
+
+    def test_line_of_a_build_whose_write_fails(self):
+        """Bug caught: a record built whole whose write raised (no space left as stdout flushes) gave no line, so the
+        failed build's line had none of its Python stages, nor the write it failed in."""
+        class Full(io.StringIO):
+            def flush(self):
+                raise OSError(errno.ENOSPC, "No space left on device")
+        rc, _out, err = self.run_({"a": 1}, "times=1", out=Full())
+        self.assertIsNone(rc)
+        self.assertRegex(err, f"^snaptimes records={TIME} rows={TIME} parts={TIME} write={TIME}\n$")
 
     def test_no_line_without_the_fact(self):
         """Bug caught: the line given to a caller that did not ask (a test's own build, which reads stderr with the

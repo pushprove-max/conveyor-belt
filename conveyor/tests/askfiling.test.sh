@@ -297,9 +297,10 @@ t_askpartshalf() {
   [ "$rc" = 1 ] && grep -qF 'the split ended 1 after it filed #100101: do not file those again' "$STUB/ask.err" \
     && [ "$(jq -s length "$STUB/filed")" = 1 ] && [ "$(cat "$STUB/subs")" = '7 100101' ] \
     || fail "ask alpha ${a[*]:0:3}, part two refused by gh, did not end 1 naming the filed part #100101 (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" "$STUB/subs" 2>&1)"
-  # Bug this also catches: the split's limit added GHWAIT (7) once a part, though each part makes 3 gh_write() calls
-  # (its create, its attach to #7 and the edit at its hold), so a long split was stopped partway.
-  [ "$(cat "$STUB/limits")" = 'ask 73' ] || fail "ask alpha ${a[*]:0:3} at ask limit 10 did not get 10 + 7 for each of 3 writes of each of 3 parts: $(cat "$STUB/limits" 2>&1)"
+  # Bug this also catches: the split's limit added GHWAIT (7) once a part, though each part makes 4 gh calls (its
+  # create, the read of its id and its attach to #7, attachparts(), and the edit at its hold), so a long split was
+  # stopped partway; with 3, the id read was left out.
+  [ "$(cat "$STUB/limits")" = 'ask 94' ] || fail "ask alpha ${a[*]:0:3} at ask limit 10 did not get 10 + 7 for each of 4 gh calls of each of 3 parts: $(cat "$STUB/limits" 2>&1)"
 }
 # A plan's filing (`ask alpha planissues`) on the real engine. Bugs this catches: the ask ran planissues as any other
 # command, so a body with no Benefit line went to the engine and was filed, the filing had the plain ask limit (10
@@ -333,15 +334,16 @@ t_askplan() {
     || fail "ask alpha planissues with 40 issues at ask limit 45 did not get the limit 45 + 60 for each of 2 writes of each issue, 4845 s (exit $rc): $(cat "$STUB/limits" "$STUB/ask.err" 2>&1)"
 }
 # The Bash twin of the filing limit (askfiling(), foreman/lib.sh), which the waiter's ask runs. Bug this catches: it
-# added GHWAIT once an issue though each issue makes 2 gh_write() calls (a split's part 3, with its attach), so the
-# finding's 40-issue plan (2,800 s of writes at 35 s each) was stopped at 2,445 s. askrun stands in to print the limit
-# it is given, as the real one is a `timeout` of it.
+# added GHWAIT once an issue though each issue makes 2 gh_write() calls (a split's part 4 gh calls, with the read of
+# its id and its attach), so the finding's 40-issue plan (2,800 s of writes at 35 s each) was stopped at 2,445 s; and a
+# 40-part split, three 55 s writes and a 20 s id read a part (7,400 s), was stopped at 7,245 s, its id read not counted.
+# askrun stands in to print the limit it is given, as the real one is a `timeout` of it.
 t_askfilinglimit() {
   local got
   got=$( (unset CONVEYOR_FOREMAN_ASK; . "$SRC/foreman/lib.sh" && askrun() { echo "lim $ASK_LIMIT"; return 1; } \
     && { ASK_LIMIT=45 ASKPARTS=40 ASKPLAN=1 askfiling alpha x; ASK_LIMIT=45 ASKPARTS=40 askfiling alpha x; ASK_LIMIT=45 askfiling alpha x; }) 2>/dev/null | grep '^lim ')
-  [ "$got" = $'lim 4845\nlim 7245\nlim 165' ] \
-    || fail "lib.sh askfiling at ASK_LIMIT 45 (a 40-issue plan, a 40-part split, one card) did not give the limits 4845, 7245 and 165: $got"
+  [ "$got" = $'lim 4845\nlim 9645\nlim 165' ] \
+    || fail "lib.sh askfiling at ASK_LIMIT 45 (a 40-issue plan, a 40-part split, one card) did not give the limits 4845, 9645 and 165: $got"
 }
 # The Bash twin's body count of `planissues <plan> --mockup <file> <title> <body>...` (ask(), foreman/lib.sh). Bug this
 # catches: it read the bodies from the third word on, so the mockup's path was checked as a body (no Benefit line) and a

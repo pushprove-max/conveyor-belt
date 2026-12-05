@@ -119,12 +119,17 @@ def run(folder, args, mine=lambda p: p, alone=False):
                 snaptimes(buildtimes(t), sys.stderr)
             raise
         ts = buildtimes(t)
-    if r is not None:
-        t = time.monotonic()
-        print(enc(r), flush=True)
-        ts["write"] = time.monotonic() - t
-    if o.get("times"):
-        snaptimes(ts, sys.stderr)
+    t = time.monotonic()
+    try:
+        if r is not None:
+            print(enc(r), flush=True)
+    finally:
+        # A write that raises (no space left as stdout flushes) still gives the stages, its own write too, before
+        # its traceback, as a build that raises does.
+        if r is not None:
+            ts["write"] = time.monotonic() - t
+        if o.get("times"):
+            snaptimes(ts, sys.stderr)
     return 1 if r is None else 0
 
 

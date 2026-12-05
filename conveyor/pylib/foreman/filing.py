@@ -114,10 +114,14 @@ def _plugin(pairs):
     """plugin_issue.refusal of a `gh issue create` the hook reads (filing_read), filed in the one record of pairs:
     (refusal, note). An ask that files (card, testissue, parts, planissues) is checked by common_filing.ask, which it
     runs; a command filed in no record files in no project that runs Conveyor. The research lane's filer
-    (lanes/research-file) gives the hook its gh command with its title and body file, so it is checked here too."""
+    (lanes/research-file) gives the hook its gh command with its title and body file, so it is checked here too. Of the
+    research lane (CONVEYOR_LANE research), a command or body filing_read refuses (a fence it cannot read) cannot be
+    checked, so it is refused with filing_read's reason, which only the Foreman's own filing checks (_refused) give."""
     f = filing_read(run.IN)
-    if f is None or f.refuse or f.card or f.ti or len(pairs) != 1:
+    if f is None or f.card or f.ti or len(pairs) != 1:
         return "", ""
+    if f.refuse:
+        return (f.refuse if os.environ.get("CONVEYOR_LANE") == "research" else ""), ""
     return plugin_issue.refusal(pairs[0][0], pairs[0][1], f.repo, f.title + "\n" + f.dw)
 
 
