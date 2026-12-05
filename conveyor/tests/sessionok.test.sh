@@ -87,6 +87,17 @@ t_sessionokbuildcut() {
   ! jq -e 'has("subtype") or has("cause") or has("ok")' "$T/$CASE/cards/c7.spent" > /dev/null || fail "the spent line kept ok, subtype or cause: $(cat "$T/$CASE/cards/c7.spent")"
   recok "$ST/cards.jsonl" "session1() on a budget-cut build"
 }
+# Bug it catches: a build that did its work (3 turns, tokens: no nostart()) and then exited 1 on a result of subtype
+# error_during_execution failed with "session failed (exit 1)" alone, so its reason did not name the subtype.
+t_sessionokbuildexit() {
+  setup "[$(issue 7 2026-01-01)]"
+  # stub: the build session prints the error result and exits 1, as Claude Code does after an error during execution
+  echo "jq -cn '{type: \"result\", is_error: true, subtype: \"error_during_execution\", num_turns: 3, usage: $SRU}'; exit 1" > "$STUB/build"
+  fx_in 'w=$CONVEYOR_CARDS/c7 && mkdir -p "$CONVEYOR_CARDS" && git -C "$R" worktree add -q --detach "$w" && echo "{}" > "$w.settings" || exit 3
+    if session1 "$w" brief build; then echo "SESSION: ok"; else echo "SESSION: failed"; fi'
+  grep -qx 'SESSION: failed' "$T/$CASE/run.out" && grep -qE '^session failed \(exit 1\); session did not end clean: its last result \(event [0-9]+\) says is_error true, subtype error_during_execution$' "$T/$CASE/run.out" \
+    || fail "session1 on exit 1 after a result of subtype error_during_execution did not fail naming the subtype: $(cat "$T/$CASE/run.out")"
+}
 # Bug it catches: a build whose reply was cut off at max_tokens, on exit 0 with a result of subtype success, failed
 # with the reason "an error result, or no result": the wrong cause, naming no event.
 t_sessionokbuildmax() {

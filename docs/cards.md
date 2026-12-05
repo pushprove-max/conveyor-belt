@@ -458,7 +458,9 @@ CLIs again for the two minutes, and then blocks the card with that reason. The c
 
 A build, fix or review session can end with no turn and no token. Its CLI then stopped before any work. The card's
 reason names the cause from the CLI's own error output: not logged in, a model the account does not have, a settings
-error, or a CLI that is not installed. The reason also says what to do. Under it are the last lines of that output,
+error, or a CLI that is not installed. The reason also says what to do. When the last result of a Claude build or fix
+session that ends with an error exit has a subtype other than `success` (such as `error_during_execution`), the
+reason names that subtype after `session did not end clean:`. Under it are the last lines of that output,
 each cut short. Conveyor writes your home folder as `~`. It leaves out text that looks like a credential. When the
 repository is public on GitHub, it also leaves out each line that the privacy check's patterns find.
 

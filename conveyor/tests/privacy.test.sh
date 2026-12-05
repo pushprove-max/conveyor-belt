@@ -214,6 +214,39 @@ t_privprivate() {
   grep -q "reads $H/user/notes.txt" "$STUB/filed" && [ "$(st 'select(.step == "landed") | .issue')" = 7 ] || fail "a private repo's follow-up was not filed: $(cat "$STUB/filed" 2>&1)"
   ! grep -q 'privacy' <<<"$out" || fail "a gh write in a private repository logged a privacy line: $out"
 }
+# Bug it catches: gh_write took the pack remote's visibility for a write that --repo, -R, GH_REPO or an api path
+# repos/<owner>/<name> sends to another repository, so a private project posted a home path unchecked to a public one.
+# The same text with no repository named goes to the pack remote's private repository, and is posted.
+t_privrepoother() {
+  local a
+  privsetup none; echo PRIVATE > "$STUB/visibility"
+  out=$(loop gh-write issue comment 7 --body "$(cat "$T/$CASE/body")" 2>&1) && [ "$(wc -l < "$STUB/comments")" = 1 ] \
+    || fail "the private pack remote's own write was not posted: $out"
+  for a in '--repo o/public' '-R o/public'; do
+    # shellcheck disable=SC2086 # $a: an option and its value, two words
+    out=$(loop gh-write $a issue comment 7 --body "$(cat "$T/$CASE/body")" 2>&1); [ $? = 3 ] && grep -q 'home path' <<<"$out" && [ "$(wc -l < "$STUB/comments")" = 1 ] \
+      || fail "gh-write $a issue comment 7 --body <a home path>, from a private project, was posted unchecked: $out"
+  done
+  out=$(GH_REPO=o/public loop gh-write issue comment 7 --body "$(cat "$T/$CASE/body")" 2>&1); [ $? = 3 ] && grep -q 'home path' <<<"$out" && [ "$(wc -l < "$STUB/comments")" = 1 ] \
+    || fail "GH_REPO=o/public gh-write issue comment 7 --body <a home path>, from a private project, was posted unchecked: $out"
+  out=$(loop gh-write api repos/o/public/issues/7/comments -f body="$(cat "$T/$CASE/body")" 2>&1); [ $? = 3 ] && grep -q 'home path' <<<"$out" \
+    || fail "gh-write api repos/o/public/issues/7/comments -f body=<a home path>, from a private project, was posted unchecked: $out"
+  # Bug: a target privhere() could not name (another repository's issue URL, a graphql mutation by node ID) skipped the
+  # check. The engine's own api form, repos/{owner}/{repo}/..., still goes to the private pack remote and is posted.
+  out=$(loop gh-write issue comment https://github.com/o/public/issues/7 --body "$(cat "$T/$CASE/body")" 2>&1); [ $? = 3 ] && grep -q 'home path' <<<"$out" && [ "$(wc -l < "$STUB/comments")" = 1 ] \
+    || fail "gh-write issue comment https://github.com/o/public/issues/7 --body <a home path>, from a private project, was posted unchecked: $out"
+  out=$(loop gh-write api graphql -f query="mutation { addComment(input: {subjectId: \"I\", body: \"$(cat "$T/$CASE/body")\"}) { clientMutationId } }" 2>&1); [ $? = 3 ] && grep -q 'home path' <<<"$out" \
+    || fail "gh-write api graphql -f query=<an addComment of a home path>, from a private project, was posted unchecked: $out"
+  # Bug: privhere() named the repository but not the host, so a write that --hostname or GH_HOST sends to another
+  # GitHub host (a public repository of the same owner and name there) was posted unchecked.
+  out=$(loop gh-write api --hostname ghe.example.com 'repos/{owner}/{repo}/issues/7/comments' -f body="$(cat "$T/$CASE/body")" 2>&1); [ $? = 3 ] && grep -q 'home path' <<<"$out" \
+    || fail "gh-write api --hostname ghe.example.com repos/{owner}/{repo}/issues/7/comments -f body=<a home path>, from a private project, was posted unchecked: $out"
+  out=$(GH_HOST=ghe.example.com loop gh-write issue comment 7 --body "$(cat "$T/$CASE/body")" 2>&1); [ $? = 3 ] && grep -q 'home path' <<<"$out" && [ "$(wc -l < "$STUB/comments")" = 1 ] \
+    || fail "GH_HOST=ghe.example.com gh-write issue comment 7 --body <a home path>, from a private project, was posted unchecked: $out"
+  out=$(loop gh-write api 'repos/{owner}/{repo}/issues/7/comments' -f body="$(cat "$T/$CASE/body")" 2>&1) \
+    || fail "gh-write api repos/{owner}/{repo}/issues/7/comments, the private pack remote's own write, was refused: $out"
+}
+
 # Bug (#2814): cliwords() left out each line the privacy check hits in a private repository too, whose words are not
 # published. The credential mask stays in every repository; in a public one the address's line is still left out.
 t_privcliwords() {
@@ -479,7 +512,9 @@ t_privmode() {
   local f r now old got
   setup '[]'; f=$ST/privacy-visibility.json
   now=$(jq -nr 'now | floor | todate'); old=$(jq -nr 'now - 3700 | floor | todate')
-  r=$(la_eng privrepo) && [ -n "$r" ] || fail "privrepo named no repository: $r"
+  # The pack remote's URL as setup writes it in main's git config, from the fixture and not from privrepo(), so a
+  # privrepo() that ignores the remote fails here (bug: the expected repository came from the code under test).
+  r=$T/$CASE/origin; got=$(la_eng privrepo) && [ "$got" = "$r" ] || fail "privrepo named '$got', not the pack remote's $r"
   pm() { rm -f "$STUB/visibility-asked"; got=$(la_eng privmode 2>"$T/$CASE/err") || fail "privmode failed: $got $(cat "$T/$CASE/err")"; }
   row() { jq -cn --arg r "$1" --arg v "$2" --arg a "$3" '{repo: $r, visibility: $v, at: $a}' > "$f"; }
   # A kept row of this repository, under an hour old: used, and GitHub (which says the other) is not asked.
@@ -517,7 +552,9 @@ t_privmode() {
 t_privmodefresh() {
   local f r now got
   setup '[]'; f=$ST/privacy-visibility.json; now=$(jq -nr 'now | floor | todate')
-  r=$(la_eng privrepo) && [ -n "$r" ] || fail "privrepo named no repository: $r"
+  # The pack remote's URL as setup writes it in main's git config, from the fixture and not from privrepo(), so a
+  # privrepo() that ignores the remote fails here (bug: the expected repository came from the code under test).
+  r=$T/$CASE/origin; got=$(la_eng privrepo) && [ "$got" = "$r" ] || fail "privrepo named '$got', not the pack remote's $r"
   jq -cn --arg r "$r" --arg a "$now" '{repo: $r, visibility: "private", at: $a}' > "$f" && echo PUBLIC > "$STUB/visibility" || fail "the fixture could not be made"
   got=$(la_eng privmode fresh 2>"$T/$CASE/err") && [ "$got" = public ] && [ "$(cat "$STUB/visibility-asked")" = "$r" ] \
     || fail "privmode fresh with a new private row kept gave '$got', or gh was not asked: $(cat "$T/$CASE/err")"

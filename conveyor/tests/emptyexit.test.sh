@@ -93,7 +93,7 @@ t_emptyapi() {
 # marker on the next try, which a stub of watch() cannot show); 2 (the stall's resume) costs $2 and ends empty; 3 (the
 # empty-end resume) makes a change. Its cap is 5 less 1 less 2: 2.
 t_emptystallusd() {
-  local c3
+  local c2 c3
   setup "[$(issue 7 2026-01-01)]"; fx_wt : b.txt one; tune '.tunables.stuck = 2 | .tunables.reviewPause = 1'
   cat > "$STUB/build" <<'EOT'
 n=$(wc -l < "$STUB/sessions")
@@ -105,6 +105,8 @@ EOT
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'export CONVEYOR_CLAUDEHEADLESS=0001; f=$(session "$FXWT" "Build the issue.") && printf "line=%s\n" "$f"'
   c3=$(sed -n '3s/.* --max-budget-usd \([^ ]*\).*/\1/p' "$STUB/sessions")
+  # Bug it catches too: the stall retry (try 2) got the card's whole $5 again, not 5 less the stalled try's 1.
+  c2=$(sed -n '2s/.* --max-budget-usd \([^ ]*\).*/\1/p' "$STUB/sessions"); [ "$c2" = 4 ] || fail "the stall retry's cap ('$c2') is not 4 of the card's \$5 after the stalled try spent \$1: $(cat "$STUB/sessions")"
   [ "$(wc -l < "$STUB/sessions")" = 3 ] && [ "$c3" = 2 ] \
     || fail "after a stalled try spent \$1 and its resume \$2 with no reply, the empty-end resume's cap ('$c3') is not 2 of the card's \$5: $(cat "$STUB/sessions") / $(cat "$T/$CASE/run.out")"
 }

@@ -2835,6 +2835,7 @@
 {"area": "helper-warmfix", "test": "sessionenv.test.sh"}
 {"area": "helper-warmfix", "test": "warmping.test.sh"}
 {"area": "helper-warmfix", "test": "testfixdiag.test.sh"}
+{"area": "helper-warmfix", "test": "transcript.test.sh"}
 {"area": "helper-lostwait", "file": "conveyor/tests/helpers/lostwait.sh"}
 {"area": "helper-lostwait", "test": "stall.test.sh"}
 {"area": "helper-lostwait", "test": "waitsaid.test.sh"}

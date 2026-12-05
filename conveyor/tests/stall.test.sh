@@ -532,12 +532,12 @@ t_lostwaitsaid() {
 # so any failed warm fix ran once more fresh: it fails as a fresh fix that errs does, with no third session. The error
 # has one turn, the boundary and the real CLI's usual error (an API error such as a 503): a check that needs more than
 # one turn to count the session as found sends each such error to a fresh run. One turn and no tokens fails as a CLI
-# that stopped before any work (nostart(), lib/session.sh), as on a fresh fix.
+# that stopped before any work (nostart(), lib/session.sh), as on a fresh fix, its reason naming the subtype (bug: not).
 t_warmfixerrturns() {
   warmfix 60000 'cl ".end -= 100"; jq -cn "{type: \"result\", subtype: \"error_during_execution\", is_error: true, num_turns: 1}" > "$STUB/err"
     resumed "cat \"\$STUB/err\"; exit 1"' 6
-  [ "$(wc -l < "$STUB/sessions")" = 2 ] && grep -q 'the claude CLI stopped before any work (exit 1)' "$T/$CASE/fix" \
-    || fail "a resumed fix that erred after 1 turn ran again, or did not fail: $(cat "$STUB/sessions") / $(cat "$T/$CASE/fix")"
+  [ "$(wc -l < "$STUB/sessions")" = 2 ] && grep -q 'the claude CLI stopped before any work (exit 1): .*; session did not end clean: .*, subtype error_during_execution$' "$T/$CASE/fix" \
+    || fail "a resumed fix that erred after 1 turn ran again, or did not fail, or its reason does not name the subtype error_during_execution: $(cat "$STUB/sessions") / $(cat "$T/$CASE/fix")"
 }
 # Bug it catches: a resumed fix that a guard failed twice, ending with no result, ran once more fresh, which starts
 # with no guard failure on record, so the guard never blocked the card. The stub's resumed session records the same

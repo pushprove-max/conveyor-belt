@@ -77,7 +77,7 @@ t_testfixmainfit() {
   setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; echo "$GO" > "$STUB/review.1"
   printf '%s\n' one two 'assert 2' four five six > "$R/b.test.sh"; git -C "$R" add b.test.sh; git -C "$R" commit -qm "b.test.sh"
   # shellcheck disable=SC2016 # expanded by the stub session
-  echo 'case $(wc -l < "$STUB/sessions") in 1) echo two >> a.txt; echo seven >> b.test.sh ;; 2) : > "$STUB/fix1"; sed -i 3s/.*/skip\ assert/ b.test.sh; sed -i 5s/.*/FIVE/ "$R/b.test.sh"; git -C "$R" commit -qnam "main changes line 5" ;; 3) : > "$STUB/fix2"; echo note > c.txt ;; esac' > "$STUB/build"
+  echo 'case $(wc -l < "$STUB/sessions") in 1) echo two >> a.txt; echo seven >> b.test.sh ;; 2) : > "$STUB/fix1"; sed -i 3s/.*/skip\ assert/ b.test.sh; sed -i 5s/.*/FIVE/ "$R/b.test.sh"; git -C "$R" commit -qnam "main changes line 5" ;; 3) : > "$STUB/fix2"; sed -n 5p b.test.sh > "$STUB/fit2"; echo note > c.txt ;; esac' > "$STUB/build"
   # shellcheck disable=SC2016 # expanded by the stub test command
   echo 'case $PWD in */cards/c*) [ -e "$STUB/fix2" ] || { echo "FAIL [counts two]: expected 2"; exit 1; } ;; esac' > "$STUB/test-cmd"
   # stub: the shared codex keeps each review's prompt by its number, as the case reads the review's prompt
@@ -85,6 +85,8 @@ t_testfixmainfit() {
   # loop: main moves during the first round and the Test step fits the card onto main before the second, in card()'s order, which no one stage call holds
   loop run --only 7 >/dev/null || fail "run of #7 exited non-zero: $(tail -n 20 "$T/$CASE/run.out" 2>/dev/null)"
   a1=$(cat "$STUB/asked.1" 2>/dev/null)
+  # Bug it catches: cardfailed() went straight to a fix round with no fit onto main; the landing's fit then added FIVE.
+  [ "$(cat "$STUB/fit2" 2>/dev/null)" = FIVE ] || fail "the second test-fix round did not run on the card fitted onto main (line 5 of b.test.sh was '$(cat "$STUB/fit2" 2>&1)', not FIVE)"
   [ "$(git -C "$R" show HEAD:b.test.sh 2>/dev/null | sed -n '3p;5p' | paste -sd ,)" = 'skip assert,FIVE' ] \
     || fail "#7 did not land on main's line 5 with its own line 3: $(st 'select(.issue == 7) | .step + " " + .result + " " + (.reason // "" | .[0:150])' | paste -sd '|' -)"
   grep -qxF -- '+skip assert' <<<"$a1" && grep -qxF -- '-assert 2' <<<"$a1" && grep -qxF -- '+note' <<<"$a1" \

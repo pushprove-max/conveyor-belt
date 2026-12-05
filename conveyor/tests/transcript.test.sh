@@ -10,6 +10,7 @@
 # shellcheck disable=SC2034 # the closure tool reads this line; the cases here do not use SRC, their helpers do
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/perf.sh" # perffn, which t_apisecfold reads a folded line's split through
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/warmfix.sh" # warmfix, which t_transcriptwarmmark runs a real warm fix through
 
 # One card of issue 10, its build on the default login, whose folder is the loop's own $HOME/.claude here: the build's
 # output names its session and holds no usage (its result has none). With <transcript>, the stub writes that file as
@@ -75,15 +76,17 @@ t_transcriptnone() {
 # login's projects folder ($HOME/.claude, here $T/$CASE/home) for the card's worktree. With <account>, the card's
 # worktree line names that account, the host file gives it the folder $T/$CASE/acct, and the transcript is there.
 # With <answer ids> (space-separated), the output also names those answers, and the card settings set the cache time 5m.
-stoprun() { # [transcript] [account] [answer ids]
+# With <resumed>, <worktree>.out.resumed holds it, as session1() writes it for a try that resumed a session. <step> is
+# the running step's start line's of (build when none is given).
+stoprun() { # [transcript] [account] [answer ids] [resumed: warm or retry] [step: build, fix or rebase]
   local w=$T/$CASE/cards/c1-7 d=$T/$CASE/home/.claude
   setup '[]'; mkdir -p "$w" "$T/$CASE/home" || fail "the card's worktree"
   if [ -n "${2:-}" ]; then
     d=$T/$CASE/acct; mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -n --arg n "$2" --arg d "$d" '{accounts: [{name: $n, configDir: $d}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file"
     jq -cn --arg a "$2" '{card: "c1-7", issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: "", step: "worktree", result: "ok", account: $a}' >> "$ST/cards.jsonl"
   fi
-  jq -cn '{card: "c1-7", issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: "", step: "start", result: "", of: "build"}' >> "$ST/cards.jsonl"
-  echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$TSID\",\"model\":\"m\"}" > "$w.out"
+  jq -cn --arg of "${5:-build}" '{card: "c1-7", issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: "", step: "start", result: "", of: $of}' >> "$ST/cards.jsonl"
+  echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$TSID\",\"model\":\"m\"}" > "$w.out"; [ -z "${4:-}" ] || echo "$4" > "$w.out.resumed"
   local i cs=''; for i in ${3:-}; do jq -cn --arg i "$i" '{type: "assistant", message: {id: $i}}' >> "$w.out"; done
   [ -z "${3:-}" ] || { cs="CARD_SETTINGS=$T/$CASE/settings.json; "; jq -cn '{env: {CLAUDE_CODE_PROMPT_CACHE_TTL: "5m"}}' > "$T/$CASE/settings.json"; }
   if [ -n "${1:-}" ]; then d=$d/projects/$(cd "$w" && pwd -P | sed 's/[^A-Za-z0-9]/-/g'); mkdir -p "$d" && printf '%s\n' "$1" > "$d/$TSID.jsonl" || fail "the transcript"; fi
@@ -98,6 +101,24 @@ t_transcriptstop() {
   [ "$(st 'select(.step == "build") | [.result, .usage, has("unread")]' | jq -c .)" = '["stopped",{"input":3,"write":100,"write1h":0,"read":0,"output":40},false]' ] \
     || fail "the stopped build's line does not hold the transcript's usage: $(st 'select(.step == "build")')"
   [ ! -e "$ST/kept/c1-7/c1-7.build.out" ] || fail "the output of a stopped build priced from its transcript was kept"
+}
+
+# Bug it catches: a fix that resumed the build's session warm (<worktree>.out.resumed warm), stopped after its init
+# event and before its first answer, had a stopped line of the transcript's usage and requests: the build's answers,
+# which the build's own line holds. Its line has no usage of its own yet. The marker is given here; that the real warm
+# fix writes it is t_transcriptwarmmark's. The running step is a fix (its start line's of), as a warm resume is.
+t_transcriptstopwarm() {
+  stoprun "$(jq -cn --arg s "$TSID" '{type: "assistant", sessionId: $s, message: {id: "msg_1", model: "claude-sonnet-5-5", usage: {input_tokens: 3, cache_creation_input_tokens: 100, cache_read_input_tokens: 0, output_tokens: 40}}}')" '' '' warm fix
+  [ "$(st 'select(.step == "fix") | [.result, has("usage"), .stats.requests]' | jq -c .)" = '["stopped",false,null]' ] \
+    || fail "the stopped warm fix's line took the resumed session's transcript: $(st 'select(.step == "fix")' | jq -c .)"
+}
+# Bug it catches: a real warm fix (session1() resuming the build's session, warmfix) that did not write
+# <worktree>.out.resumed warm while it ran: stopped() then read the build's answers from the transcript as the fix's.
+# The resumed claude stub copies the marker as it starts, the moment a stop would read it.
+t_transcriptwarmmark() {
+  warmfix 60000 "cl \".end -= 100\"; resumed 'cp \"$T/$CASE/cards/c7.out.resumed\" \"\$STUB/resumed-live\"'"
+  [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "the fix did not resume the warm build: $(cat "$STUB/sessions")"
+  [ "$(cat "$STUB/resumed-live" 2>&1)" = warm ] || fail "a running warm fix's <worktree>.out.resumed is not warm: $(cat "$STUB/resumed-live" 2>&1)"
 }
 
 # Bug it catches: stopped() looked for the transcript of a card started on a named account (`control account`) under
@@ -208,8 +229,9 @@ t_missesstop() {
 # <when> early: before it wrote its init event, its output still empty). The first
 # try writes a tool miss (a1, cache write 1200, 6 minutes after a0's tool call, under 5m) to the transcript, names a1
 # in its output and then ends as <first try's end> says: refused (the model API answers 429) or stalled (no output
-# for `stuck` seconds). FIFOs, not a poll, hold the second try until stopped() has written its line.
-msstoptry() { # <first try's end: refused or stalled> [<when>: early]
+# for `stuck` seconds). FIFOs, not a poll, hold the second try until stopped() has written its line. With <when>
+# answered, the second try answers once (a2, one request reading 80000 from the cache) before the stop.
+msstoptry() { # <first try's end: refused or stalled> [<when>: early or answered]
   setup '[]'; tune '.tunables.apiPause = 0.02 | .tunables.stuck = 2 | .tunables.reviewPause = 1'; fx_wt : b.txt one
   msev 'a0 10:00:00 0 1000 tool' 'user 10:06:00 tool' 'a1 10:06:02 0 1200 tool' > "$STUB/ms1" && mkfifo "$STUB/up" "$STUB/go" || fail "the fixtures"
   jq -cn '{env: {CLAUDE_CODE_PROMPT_CACHE_TTL: "5m"}}' > "$T/$CASE/settings.json"; echo "$1" > "$STUB/end"; echo "${2:-}" > "$STUB/at"
@@ -225,6 +247,7 @@ if [ "\$n" = 1 ]; then
   [ "\$(cat "\$STUB/end")" = refused ] || exec sleep 60 # sleep: a stalled try, which the engine ends after stuck seconds with no output
   echo '{"type":"result","is_error":true,"result":"API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"Rate limited\"}}"}'; exit 1
 fi
+[ "\$(cat "\$STUB/at")" != answered ] || echo '{"type":"assistant","session_id":"$TSID","message":{"id":"a2","model":"claude-opus-5-5","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":80000,"output_tokens":1},"content":[{"type":"text","text":"ok"}]}}'
 [ "\$(cat "\$STUB/at")" = early ] || hold
 echo two >> a.txt; echo '{"type":"result","subtype":"success","is_error":false,"session_id":"$TSID","result":"done","usage":{"input_tokens":3,"output_tokens":1}}'
 EOF
@@ -237,12 +260,27 @@ EOF
 # Bug it catches: stopped() read the misses of the try running at the stop alone (the output names only its answers),
 # so a build the model API refused (429) after a miss, stopped as its retry began, had a stopped line with no misses.
 t_missesstopapi() { msstoptry refused; }
-# Bug it catches: the same, for a build stopped as the try after a stall began.
-t_missesstopstall() { msstoptry stalled; }
+# Bug it catches: the same, for a build stopped as the try after a stall began. Also: that stop, before the retry's
+# first answer, counted the first try's two requests twice: once from the transcript of the resumed session, which
+# stopped() reads (transcribed()), and again from <worktree>.out.tried.
+t_missesstopstall() {
+  msstoptry stalled
+  [ "$(st 'select(.step == "build") | .stats.requests')" = 2 ] || fail "a build stopped in its stall retry before an answer gave requests $(st 'select(.step == "build") | .stats.requests'), want 2 (a0 and a1)"
+}
 # Bug it catches: a build the model API refused (429) after a miss, stopped as its retry began but before that retry
 # wrote its init event (its output emptied, the miss kept in <worktree>.out.tried), had no stopped line at all, as
 # stopped() found no output to read and returned.
 t_missesstopearly() { msstoptry refused early; }
+# Bug it catches: a build stopped in its stall retry after that retry's one request (a2, 80000 read) had a stopped
+# line of that request alone: session1() kept only the misses of the earlier try in <worktree>.out.tried, so the
+# first try's requests and their read bands were lost. The line counts both tries' requests, band by band: the first
+# try's two (a0 and a1 of its transcript, under 50K each) and a2.
+t_reqsstopstall() {
+  local want='[3,{"gt150k":{"n":0,"read":0},"k50to150k":{"n":1,"read":80000},"lt50k":{"n":2,"read":0}}]'
+  msstoptry stalled answered
+  [ "$(st 'select(.step == "build") | .stats | [.requests, .readBands]' | jq -cS .)" = "$want" ] \
+    || fail "a build stopped in its stall retry after a2 gave [requests, readBands] $(st 'select(.step == "build") | .stats | [.requests, .readBands]' | jq -cS .), want $want"
+}
 # Bug it catches: a build whose first try missed on m-y and was refused, then switched to m-x (`control model` in the
 # retry's wait) and stopped, had a stopped line with m-y's misses and m-x as its one model, so `history misses` priced
 # them at m-x; the cost of misses of tries on two models must be null. Misses of tries on one model stay priced. The
