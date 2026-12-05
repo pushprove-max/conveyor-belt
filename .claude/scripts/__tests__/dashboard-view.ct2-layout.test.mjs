@@ -1,0 +1,546 @@
+// SPDX-License-Identifier: Apache-2.0
+// The page's layout on Control Tower v2's page (v2.html): motion and reduced motion, the choices kept in Preferences
+// (density, theme, time, date, Restore), a panel's length, the five-row long lists, the steps of a closed "Show the
+// time of every step" drawn on its first open (issue 1973, D2), long paths and tables that stay inside their panel,
+// a phone's 44px controls and Queue's one list there, and what the layout reader drops. v2's layout is fixed
+// (parts/ct-shell.js fixLayout): no move, width, length grip or kept order, so the old Board's checks of those went
+// with it. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
+import assert from 'node:assert/strict';
+import { css, cssAt, T0, STORE, iso, clone, panel, saved, settle, deliver, next, later, P, CARD_METRICS, full, act, moreText, cases,
+  trackOf, openEvery } from './dashboard-view.helpers.mjs';
+import { v2, V2, $, shown } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+// Preferences (#customize, drawn by app.js's drawCustomize), opened from the top bar.
+const prefs = (w) => { $(w, '#customize-open').click(); return $(w, '#customize'); };
+// The ids of the panels v2's grid shows (not hidden by the reader; a panel of another view is still in the list).
+// The page's core, as app.js hands it to its parts (DASH_APP.core).
+const coreOf = (w) => { let app = null; w.DASH_APP.core((a) => { app = a; return {}; }); return app; };
+const listed = (w) => Array.from(w.document.getElementById('grid').children).filter((p) => !p.hidden).map((p) => p.dataset.panel);
+
+// ---- motion ----
+test('under reduced motion nothing animates', () => {
+  const w = v2({ reducedMotion: true, rects: true });
+  assert.equal(w.document.documentElement.dataset.motion, 'off');
+  deliver(w, full());
+  shown(w, 'cost');
+  // The round the first draw queued (each panel measured again at its new width): no motion.
+  while (w.frames.length) w.frames.shift()();
+  const data = full();
+  data.panels.cost.data.cards.todayUsd = 9;
+  next(w, data);
+  assert.equal(panel(w, 'cost').querySelector('[data-figure="today"] .num').textContent, '$9.00', 'a number shows its new value at once');
+  assert.equal(w.frames.length, 0, 'no frame was asked for');
+  // The first draw also set the history's minute timer (app.js, HISTORY_MS): only the timers the collapse sets count.
+  const before = w.timeouts.length;
+  panel(w, 'cost').querySelector('.tool.collapse').click();
+  assert.equal(panel(w, 'cost').querySelector('.panel-body').hidden, true, 'a collapsed body is gone at once');
+  assert.equal(panel(w, 'cost').querySelector('.panel-body').classList.contains('folding'), false);
+  assert.equal(w.timeouts.length, before, 'and no timer was set');
+  // The stylesheet turns off what it animates itself, by the system setting and by the page's own switch.
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\*, \*::before, \*::after \{ animation: none !important; transition: none !important; \}\s*\}/);
+  assert.match(css, /:root\[data-motion="off"\] \*[^{]*\{ animation: none !important; transition: none !important; \}/);
+});
+
+// A stylesheet test: jsdom runs no animation, so the rules of app.css (which v2.html loads) are read as text.
+test('the stylesheet animates transform and opacity only; outside the name\'s belt, each under 300 ms and none loops', () => {
+  for (const [, list] of css.matchAll(/transition:\s*([^;]+);/g)) {
+    for (const part of list.split(',')) assert.match(part.trim(), /^(transform|opacity|none)\b/, `a transition of something else: ${part}`);
+  }
+  for (const [, name, body] of css.matchAll(/@keyframes (\w+) \{((?:[^{}]*\{[^{}]*\})+)\s*\}/g)) {
+    for (const [, prop] of body.matchAll(/([a-z-]+)\s*:/g)) assert.ok(['opacity', 'transform'].includes(prop), `@keyframes ${name} animates ${prop}`);
+  }
+  assert.ok(css.includes('@keyframes rise') && css.includes('@keyframes ring'));
+  // The name's belt in the head (issue 343) is the one loop the owner approved.
+  const start = css.indexOf('/* ---- the name\'s belt ---- */'), end = css.indexOf('/* ---- end of the name\'s belt ---- */');
+  assert.ok(start > 0 && end > start, 'the name\'s belt is one marked section');
+  // Belt 3D's floor keeps the mockup's motion, which the owner approved (issue 345): longer fades, the details' slide
+  // and the live status dot's pulse, its one loop. It is one marked section too, holding nothing else that moves.
+  const f0 = css.indexOf('/* ---- the floor\'s motion ---- */'), f1 = css.indexOf('/* ---- end of the floor\'s motion ---- */');
+  assert.ok(f0 > end && f1 > f0, 'the floor\'s motion is one marked section');
+  const floor = css.slice(f0, f1);
+  assert.ok(floor.split('\n').filter((l) => /\b(transition|animation):/.test(l)).every((l) => /^\.b3-/.test(l)), 'it moves only the floor\'s own elements');
+  assert.deepEqual(Array.from(floor.matchAll(/animation: (\S+)[^;]*infinite/g), (m) => m[1]), ['b3-live'], 'its one loop is the live status dot\'s');
+  // The deck behind the floor keeps its mockup's loops, which the owner approved (issue 393): the grid's roll (3 s),
+  // the rings' turns (40 s, and 26 s the other way) and the readout's bar (8 s); its scan line is gone (issue 404).
+  // One marked section too, moving only the deck's own elements.
+  const d0 = css.indexOf('/* ---- the deck\'s motion ---- */'), d1 = css.indexOf('/* ---- end of the deck\'s motion ---- */');
+  assert.ok(d0 > f1 && d1 > d0, 'the deck\'s motion is one marked section');
+  const deck = css.slice(d0, d1);
+  assert.ok(deck.split('\n').filter((l) => /\b(transition|animation):/.test(l)).every((l) => /^\.b3-(grid|ring|ro)\b/.test(l)), 'it moves only the deck\'s own elements');
+  assert.deepEqual(Array.from(deck.matchAll(/animation: (\S+) (\S+) [^;]*infinite/g), (m) => `${m[1]} ${m[2]}`), ['b3-roll 3s', 'b3-spin 40s', 'b3-spin 26s', 'b3-bar 8s'],
+    'its loops are the approved ones, at their pace');
+  const rest = css.slice(0, start) + css.slice(end, f0) + css.slice(f1, d0) + css.slice(d1);
+  const times = Array.from(rest.matchAll(/\b(\d+)ms\b/g), (m) => Number(m[1]));
+  assert.ok(times.length > 0 && times.every((t) => t < 300), `every duration is under 300 ms: ${times}`);
+  assert.doesNotMatch(rest, /\b\d*\.?\d+s\b/, 'no duration is given in seconds');
+  assert.doesNotMatch(rest, /infinite/, 'nothing loops');
+});
+
+test('a collapsing panel fades its body out, then the panels below slide up; opened again, the body is back', () => {
+  const w = v2({ rects: true });
+  deliver(w, full());
+  const fold = panel(w, 'board-loop').querySelector('.tool.collapse'), body = panel(w, 'board-loop').querySelector('.panel-body');
+  // The first draw also set the history's minute timer (app.js, HISTORY_MS): only the timers the collapse sets count.
+  const before = w.timeouts.length;
+  fold.click();
+  assert.equal(fold.getAttribute('aria-expanded'), 'false', 'the control says collapsed at once');
+  assert.equal(body.hidden, false, 'the body is still there while it fades');
+  assert.ok(body.classList.contains('folding'));
+  assert.deepEqual(w.timeouts.slice(before).map((t) => t.ms), [140], 'the fade is timed, under 300 ms');
+  assert.match(css, /\.panel-body\.folding \{ opacity: 0; transform: translateY\(-6px\);[^}]*transition: transform 140ms var\(--ease\), opacity 140ms var\(--ease\); \}/);
+  // A refresh in the middle of the fade does not cut it short.
+  next(w, full());
+  assert.equal(body.hidden, false);
+  // jsdom lays nothing out, so the body's going moves no box here: the panel below (On the Belt) is given its new
+  // place by hand.
+  const below = panel(w, 'belt');
+  below.getBoundingClientRect = () => { const top = body.hidden ? 120 : 200; return { left: 0, top, right: 300, bottom: top + 90, width: 300, height: 90 }; };
+  later(w);
+  assert.equal(body.hidden, true);
+  assert.equal(body.classList.contains('folding'), false);
+  assert.match(below.style.transition, /^transform 260ms/, 'the panel below slides up to close the gap');
+  later(w);
+  // Collapsed and opened again before the fade ends: the body stays.
+  fold.click();
+  assert.equal(body.hidden, false);
+  fold.click();
+  assert.ok(body.classList.contains('folding'));
+  fold.click();
+  assert.equal(body.classList.contains('folding'), false);
+  later(w);
+  assert.equal(body.hidden, false, 'a panel opened again during the fade stays open');
+  assert.equal(fold.getAttribute('aria-expanded'), 'true');
+});
+
+test('a collapse control keeps the keyboard focus after it is used, and moves no panel in the page', () => {
+  const w = v2();
+  deliver(w, full());
+  for (const id of ['board-loop', 'belt']) {
+    const fold = panel(w, id).querySelector('.tool.collapse');
+    fold.focus(); fold.click();
+    assert.equal(w.document.activeElement, fold, `${id}: collapse keeps the focus`);
+    later(w);
+    assert.equal(w.document.activeElement, fold, `${id}: and still has it once the body is gone`);
+    fold.click();
+    assert.equal(w.document.activeElement, fold, `${id}: expand keeps the focus`);
+    assert.equal(panel(w, id).isConnected, true);
+  }
+  // No panel left its place, so none was taken out of the page and put back.
+  let moved = 0;
+  new w.MutationObserver((list) => { moved += list.length; }).observe(w.document.getElementById('grid'), { childList: true });
+  panel(w, 'belt').querySelector('.tool.collapse').click();
+  return settle().then(() => assert.equal(moved, 0, 'a collapse moves no panel in the page'));
+});
+
+// ---- the choices kept in Preferences: restored, reset ----
+test('by default the page is comfortable, with the system theme, and keeps nothing', () => {
+  const w = v2();
+  const root = w.document.documentElement;
+  assert.equal(root.dataset.density, 'comfortable');
+  assert.equal(root.dataset.theme, undefined, 'no theme chosen follows the system');
+  assert.equal(w.localStorage.getItem(STORE), null, 'nothing is kept until the owner changes something');
+  assert.equal(w.posts.length, 0);
+});
+
+test('Restore default layout in Preferences puts the kept choices back and keeps them that way', () => {
+  const fresh = v2(), ids = listed(fresh);
+  const closed = ids.filter((id) => panel(fresh, id).dataset.collapsed === 'true');
+  const store = { [STORE]: JSON.stringify({ density: 'compact', theme: 'dark', time: '24-hour', date: 'dd/mm/yyyy' }) };
+  const w = v2({ store });
+  const root = w.document.documentElement;
+  const picked = (name) => $(w, `#customize input[name="choice-${name}"]:checked`).value;
+  assert.equal(root.dataset.density, 'compact');
+  assert.equal(root.dataset.theme, 'dark');
+  assert.equal(w.document.getElementById('clock').textContent, '12:00:00', 'the kept 24-hour Time is in use before Restore');
+  prefs(w);
+  assert.deepEqual([picked('time'), picked('date')], ['24-hour', 'dd/mm/yyyy']);
+  panel(w, 'belt').querySelector('.tool.collapse').click();
+  later(w);
+  w.document.getElementById('restore-layout').click();
+  // Bug it catches: Restore that leaves a kept 24-hour Time or dd/mm/yyyy Date in use, on the page or in Preferences.
+  assert.equal(w.document.getElementById('clock').textContent, '12:00:00 PM', 'Restore puts Time back to 12-hour');
+  assert.deepEqual([picked('time'), picked('date')], ['12-hour', 'mm/dd/yyyy']);
+  // Bug it catches: Restore wrote the default order back, which names Needs you, so the grid took it out of the dock.
+  assert.equal($(w, '#panel-needs').parentElement.classList.contains('dock-body'), true, 'Needs you stays in the Action Dock');
+  assert.deepEqual(listed(w), ids);
+  for (const id of ids) {
+    assert.equal(panel(w, id).hidden, false);
+    assert.equal(panel(w, id).dataset.collapsed, String(closed.includes(id)), `${id}: open or closed as by default`);
+  }
+  assert.equal(root.dataset.density, 'comfortable');
+  assert.equal(root.dataset.theme, undefined);
+  assert.deepEqual(saved(w), { density: 'comfortable', theme: 'system', time: '12-hour', date: 'mm/dd/yyyy' });
+  const again = v2({ store: { [STORE]: w.localStorage.getItem(STORE) } });
+  assert.deepEqual([listed(again), again.document.documentElement.dataset.density], [ids, 'comfortable']);
+});
+
+test('a kept layout the page cannot use is ignored piece by piece, never a broken page', () => {
+  const all = listed(v2()).length;
+  for (const bad of ['{not json', 'null', '"text"', JSON.stringify({ order: ['ghost', 'belt', 'belt', 7], sizes: { belt: 'huge', health: 4 }, lengths: { belt: -1, health: 'many' }, collapsed: 'all', hidden: ['ghost'], density: 'tiny', theme: 'neon' }),
+    JSON.stringify({ tabs: { overview: { order: 'x', lengths: null }, control: 7, ghost: {} }, density: 3 })]) {
+    const w = v2({ store: { [STORE]: bad } });
+    assert.equal(listed(w).length, all, `every panel shows for ${bad}`);
+    assert.equal(panel(w, 'belt').dataset.length, '5', 'a length the page cannot use is the default');
+    assert.equal(panel(w, 'belt').dataset.size, 'wide');
+    assert.equal(w.document.documentElement.dataset.density, 'comfortable');
+    assert.equal(w.document.documentElement.dataset.theme, undefined);
+  }
+});
+
+// v2 then puts its fixed order, hidden and lengths over what the reader gave (ct-shell.js fixLayout), so the page above
+// cannot show whether the reader dropped them: the reader (app-layout.js readLayout) is run again on the page and its
+// layout read before that. Bug it catches: a reader that keeps a length of -1 or 'many', an unknown or repeated panel in
+// the order, or hides an unknown panel or one that is always shown (Needs you).
+test('the layout reader keeps only the lengths, order and hidden panels the page can use', () => {
+  const w = v2(), core = coreOf(w);
+  w.localStorage.setItem(STORE, JSON.stringify({ order: ['ghost', 'cost', 'cost', 7, 'belt'], sizes: { belt: 'huge' },
+    lengths: { belt: -1, health: 'many', cost: 8, landed: 0 }, hidden: ['ghost', 'needs', 'cost'] }));
+  core.readLayout();
+  // A copy in this file's realm: deepEqual takes an object of the page's window for another kind of object.
+  const l = JSON.parse(JSON.stringify(core.layouts.overview));
+  assert.deepEqual(l.lengths, { cost: 8 }, 'only the length the page can use is kept');
+  assert.deepEqual(l.order.slice(l.order.indexOf('cost'), l.order.indexOf('cost') + 2), ['cost', 'belt'], `the kept order, once each: ${l.order}`);
+  assert.equal(l.order.filter((id) => id === 'cost').length, 1, 'a repeated panel is listed once');
+  assert.ok(!l.order.includes('ghost') && !l.order.includes(7), `no unknown panel: ${l.order}`);
+  assert.deepEqual(l.hidden, ['cost'], 'an unknown panel and Needs you are not hidden');
+  assert.equal(l.sizes.belt, 'wide', 'a width the panel cannot take is its default');
+});
+
+test('density and theme are chosen in Preferences and kept', () => {
+  const w = v2();
+  const root = w.document.documentElement;
+  prefs(w);
+  const pick = (name, value) => { const r = $(w, `#customize input[name="choice-${name}"][value="${value}"]`); r.checked = true; r.dispatchEvent(new w.Event('change', { bubbles: true })); };
+  assert.deepEqual(Array.from(w.document.querySelectorAll('#customize input[name="choice-theme"]')).map((r) => r.value), ['system', 'light', 'dark']);
+  assert.deepEqual(Array.from(w.document.querySelectorAll('#customize input[name="choice-density"]')).map((r) => r.value), ['comfortable', 'compact']);
+  pick('density', 'compact');
+  assert.equal(root.dataset.density, 'compact');
+  pick('theme', 'dark');
+  assert.equal(root.dataset.theme, 'dark');
+  assert.equal($(w, '#customize input[name="choice-theme"][value="dark"]').checked, true);
+  pick('theme', 'light');
+  assert.equal(root.dataset.theme, 'light');
+  assert.deepEqual([saved(w).density, saved(w).theme], ['compact', 'light']);
+  pick('theme', 'system');
+  assert.equal(root.dataset.theme, undefined, 'system is no theme of the page\'s own');
+});
+
+// ---- a panel's length ----
+// On the belt with n cards: a list cut at its length (5 cards), with no Show more of its own.
+const beltOf = (n) => { const d = full(); const c = d.panels.belt.data.cards[0]; d.panels.belt.data.cards = Array.from({ length: n }, (_, i) => ({ ...clone(c), card: `c9-${100 + i}`, issue: 100 + i, title: `Issue ${i}` })); d.panels.belt.data.cap = n; return d; };
+const foot = (w, id) => panel(w, id).querySelector('.panel-foot');
+test('a long list scrolls inside its panel, says how many rows there are, and shows all with one control', () => {
+  const w = v2();
+  deliver(w, beltOf(23));
+  const body = panel(w, 'belt').querySelector('.panel-body');
+  assert.ok(body.classList.contains('scrolls'), 'the body scrolls; the head stays');
+  assert.match(body.style.maxHeight, /^\d+px$/, 'cut at its length');
+  assert.equal(foot(w, 'belt').hidden, false);
+  assert.equal(foot(w, 'belt').querySelector('.panel-rows').textContent, '5 of 23', 'the default length of On the belt is 5 rows');
+  assert.equal(panel(w, 'belt').querySelector('.panel-head').parentNode, panel(w, 'belt'), 'the head is outside the scrolling body');
+  const all = foot(w, 'belt').querySelector('.show-all');
+  assert.equal(all.textContent, 'Show all');
+  all.click();
+  assert.equal(body.classList.contains('scrolls'), false);
+  assert.equal(body.style.maxHeight, '');
+  assert.equal(foot(w, 'belt').querySelector('.panel-rows').textContent, 'All 23');
+  assert.equal(all.textContent, 'Show fewer');
+  all.click();
+  assert.equal(foot(w, 'belt').querySelector('.panel-rows').textContent, '5 of 23', 'back to the default length');
+  // A list that fits says nothing and has nothing to show.
+  next(w, beltOf(3));
+  assert.equal(foot(w, 'belt').hidden, true);
+  assert.equal(body.classList.contains('scrolls'), false);
+});
+
+test('a resize of the window cuts a panel to its length again at the height its rows wrap to', () => {
+  const w = v2();
+  // Each card on the belt is rowH tall from the top of its body; a narrower window wraps them taller.
+  w.rowH = 20;
+  const real = w.Element.prototype.getBoundingClientRect;
+  w.Element.prototype.getBoundingClientRect = function () {
+    const body = this.closest && this.closest('#panel-belt .panel-body');
+    if (body && this.matches('.rows > li')) {
+      const i = Array.from(body.querySelectorAll('.rows > li')).indexOf(this);
+      return { left: 0, right: 300, width: 300, top: i * w.rowH, bottom: (i + 1) * w.rowH, height: w.rowH };
+    }
+    return real.call(this);
+  };
+  deliver(w, beltOf(23));
+  const body = panel(w, 'belt').querySelector('.panel-body');
+  const at = (h) => `${Math.max(48, Math.ceil(5 * h + 16))}px`;
+  assert.equal(body.style.maxHeight, at(20), 'cut after its fifth row');
+  w.rowH = 45;
+  w.dispatchEvent(new w.Event('resize'));
+  while (w.frames.length) w.frames.shift()();
+  assert.equal(body.style.maxHeight, at(45), 'cut again after its fifth row, now taller');
+  assert.equal(foot(w, 'belt').querySelector('.panel-rows').textContent, '5 of 23');
+});
+
+// ---- a long list: the first five, then "Show 5 more" and "Show all (N)" (the owner, on the live Board) ----
+// A list of hundreds drowns the page: each long list shows the most relevant five first, and the owner asks for more.
+// Each list with k items, given in the order a host could send them (oldest or cheapest first where the page sorts);
+// rows(w) is that list's rows on the page, by issue number; top is the issue the page must show first. Each panel is
+// shown as a reader shows it (shown(): its view, or the Action Dock for Needs you).
+const LONG_LISTS = {
+  cost: {
+    fill: (d, k) => { d.panels.cost.data.cards.perCard = Array.from({ length: k }, (_, i) => ({ repo: 'example', card: `c${i}-${300 + i}`, issue: 300 + i, title: `Card ${i}`, url: `${P}/${300 + i}`, todayUsd: 0, weekUsd: i + 0.5, state: 'landed' })); },
+    rows: (w) => panel(w, 'cost').querySelectorAll('.row'), box: (w) => panel(w, 'cost'), top: (k) => 300 + k - 1, why: 'the costliest first',
+  },
+  metrics: {
+    fill: (d, k) => { d.panels.metrics.data.cards = Array.from({ length: k }, (_, i) => ({ repo: 'example', card: `c${i}-${300 + i}`, issue: 300 + i, title: `Card ${i}`, url: `${P}/${300 + i}`, state: 'landed', at: iso(T0 - (k - i) * 60000), metrics: CARD_METRICS })); },
+    rows: (w) => panel(w, 'metrics').querySelectorAll('.recent-cards > tbody > .row'), box: (w) => panel(w, 'metrics'), top: (k) => 300 + k - 1, why: 'the newest first',
+  },
+  landed: {
+    fill: (d, k) => { const c = d.panels.landed.data.cards[0]; d.panels.landed.data.cards = Array.from({ length: k }, (_, i) => ({ ...clone(c), card: `c${i}-${300 + i}`, issue: 300 + i, url: `${P}/${300 + i}`, time: iso(T0 - (i + 1) * 60000) })); },
+    rows: (w) => panel(w, 'landed').querySelectorAll('.rows > .row'), box: (w) => panel(w, 'landed'), top: () => 300, why: 'the newest first, as the collector gives them',
+  },
+  needs: {
+    fill: (d, k) => { d.panels.needs.data.cards.blocked = Array.from({ length: k }, (_, i) => ({ repo: 'example', card: `c${i}-${300 + i}`, issue: 300 + i, title: `Card ${i}`, reason: 'tests failed', since: iso(T0 - (k - i) * 60000), url: `${P}/${300 + i}` })); },
+    rows: (w) => panel(w, 'needs').querySelectorAll('[data-group="blocked"] .rows > .row'), box: (w) => panel(w, 'needs').querySelector('[data-group="blocked"]'), top: (k) => 300 + k - 1, why: 'the newest first',
+  },
+};
+const issueOf = (row) => Number(row.querySelector('.issue').textContent.slice(1));
+
+for (const [id, L] of Object.entries(LONG_LISTS)) {
+  test(`${id}: a long list shows five, then five more, then all; a list of four has no control`, () => {
+    const w = v2({ open: [id] });  // a collapsed panel is not drawn until it opens
+    // One page for both lists: the list of four first, before any paging click, then the list of twelve.
+    const s = full();
+    L.fill(s, 4);
+    deliver(w, s);
+    shown(w, id);
+    assert.equal(L.rows(w).length, 4, `${id}: a list of four shows four`);
+    assert.deepEqual(moreText(L.box(w)), [], `${id}: and no control`);
+    const d = full();
+    L.fill(d, 12);
+    next(w, d);
+    assert.equal(L.rows(w).length, 5, `${id}: five of twelve before a click`);
+    assert.equal(issueOf(L.rows(w)[0]), L.top(12), `${id}: ${L.why}`);
+    assert.deepEqual(moreText(L.box(w)), ['Show 5 more', 'Show all (12)'], id);
+    act(L.box(w), 'list-more').click();
+    assert.equal(L.rows(w).length, 10, `${id}: ten after Show 5 more`);
+    assert.deepEqual(moreText(L.box(w)), ['Show 5 more', 'Show all (12)'], `${id}: the wording stays on the last page`);
+    // The choice is kept for the page's life: a new snapshot of the same list still shows ten.
+    const again = clone(d);
+    again.updatedAt = iso(T0);
+    L.fill(again, 12);
+    again.panels.cost.data.cards.todayUsd = 4.5;
+    again.panels.landed.data.day = '2026-11-10';
+    again.panels.metrics.data.records[0].repo = 'example-2';
+    again.panels.needs.data.decisions = [];
+    next(w, again);
+    assert.equal(L.rows(w).length, 10, `${id}: the choice survives a redraw`);
+    act(L.box(w), 'list-all').click();
+    assert.equal(L.rows(w).length, 12, `${id}: all twelve`);
+    assert.deepEqual(moreText(L.box(w)), [], `${id}: all shown, no control`);
+  });
+}
+
+// Fails if a panel draws a long list whole: every list above shows at most five before a click.
+test('every long list goes through the shared helper: no panel shows more than five of a longer list before a click', () => {
+  const w = v2({ open: Object.keys(LONG_LISTS) });  // a collapsed panel is not drawn until it opens
+  const d = full();
+  for (const L of Object.values(LONG_LISTS)) L.fill(d, 40);
+  deliver(w, d);
+  for (const [id, L] of Object.entries(LONG_LISTS)) {
+    shown(w, id);
+    assert.equal(L.rows(w).length, 5, `${id} shows five of 40`);
+    assert.deepEqual(moreText(L.box(w)), ['Show 5 more', 'Show all (40)'], id);
+  }
+});
+
+// ---- a closed "Show the time of every step" holds no steps until it opens (issue 1973, D2) ----
+// Bug it catches: each closed row built every step bar, its tips and its output boxes at each draw though the reader
+// opened none, and a row that drew them on open drew them again at each open, or lost them at the next redraw of the
+// open row, or drew the card as it was before the last snapshot.
+const recs = (names) => names.map((name, i) => ({ name, state: 'done', sec: 60, at: iso(T0 - 1800000 + i * 60000) }));
+const labels = (det) => Array.from(det.querySelectorAll(':scope > ol.timeline > li.tl-item .tl-label'), (l) => l.firstChild.textContent);
+// Each snapshot is new data, as the feed gives it: the card with these recorded steps.
+const landedSnap = (names) => {
+  const data = full();
+  data.panels.landed.data.cards[0].track = trackOf('++++++', '', { at: null, since: null, records: recs(names) });
+  return data;
+};
+// waitingTitle: the other card of Needs you (a waiting one) changes, so the panel draws again with this card the same.
+const blockedSnap = (names, waitingTitle) => {
+  const data = full();
+  data.panels.needs.data.cards.blocked[0].track = { ...trackOf('++!...', ''), at: null, records: recs(names) };
+  if (waitingTitle) data.panels.needs.data.cards.waiting[0].title = waitingTitle;
+  return data;
+};
+
+test('Landed Today: a closed row holds no steps; its first open draws them, a later open reuses them, a redraw keeps them', () => {
+  const w = v2({ query: '?tab=overview&view=landed', open: ['landed'] }), first = landedSnap(['building', 'landing']), card = first.panels.landed.data.cards[0].card;
+  deliver(w, first);
+  const det = () => shown(w, 'landed').querySelector(`details.track-detail[data-card="${card}"]`);
+  assert.equal(det().open, false);
+  assert.deepEqual(Array.from(det().children, (n) => n.tagName), ['SUMMARY'], `a closed row is its summary alone: ${det().outerHTML}`);
+  // A new snapshot before it is ever opened: the kept shell opens to the card as the last snapshot has it.
+  next(w, landedSnap(['building', 'review 1 (GO)', 'landing']));
+  const shell = det();
+  assert.equal(openEvery(w, shell), shell, 'the shell is filled in place');
+  assert.deepEqual(labels(shell), ['Build', 'Review 1', 'Land'], 'its steps, from the newest snapshot');
+  const ol = shell.querySelector(':scope > ol.timeline');
+  shell.open = false;
+  shell.dispatchEvent(new w.Event('toggle'));
+  openEvery(w, shell);
+  assert.equal(shell.querySelector(':scope > ol.timeline'), ol, 'opened again, it shows the steps it drew, not new ones');
+  assert.equal(shell.querySelectorAll(':scope > ol.timeline').length, 1, 'its steps are drawn once');
+  // A redraw of the open row (the card changed) keeps it open and filled, with the card's new steps.
+  next(w, landedSnap(['building', 'review 1 (GO)', 'review 2 (GO)', 'landing']));
+  assert.equal(det().open, true, 'it stays open');
+  assert.deepEqual(labels(det()), ['Build', 'Review 1', 'Review 2', 'Land'], 'a redraw of an open row keeps it filled');
+  // Bug it catches: a row opened once and closed drew every step again at each redraw (its push result), closed.
+  det().open = false;
+  det().dispatchEvent(new w.Event('toggle'));
+  next(w, landedSnap(['building', 'review 1 (GO)', 'review 2 (GO)', 'landing', 'push']));
+  assert.deepEqual(Array.from(det().children, (n) => n.tagName), ['SUMMARY'], `a redraw of a closed row draws no steps: ${det().outerHTML}`);
+  assert.deepEqual(labels(openEvery(w, det())), ['Build', 'Review 1', 'Review 2', 'Land', 'Push'], 'opened again, it draws the newest steps');
+});
+
+test('Needs you: a blocked card\'s closed steps are drawn on open, and a redraw of the open row keeps them', () => {
+  const w = v2();
+  deliver(w, blockedSnap(['building']));
+  const det = () => shown(w, 'needs').querySelector('li[data-key="blocked:c2-13"] details.track-detail');
+  assert.deepEqual(Array.from(det().children, (n) => n.tagName), ['SUMMARY'], `a closed row is its summary alone: ${det().outerHTML}`);
+  // The row is kept through a new snapshot (ctx.renew); its shell opens to the card as the last snapshot has it.
+  next(w, blockedSnap(['building', 'review 1 (NO-GO)']));
+  assert.deepEqual(labels(openEvery(w, det())), ['Build', 'Review 1'], 'its steps, from the newest snapshot');
+  // Bug it catches: the row's record of how it was drawn still held the shell, so the first redraw for another card's
+  // change drew the fold anew and took the keyboard off the step it was on.
+  const opened = det(), step = opened.querySelector(':scope > ol.timeline > li.tl-item');
+  step.focus();
+  next(w, blockedSnap(['building', 'review 1 (NO-GO)'], 'Button copy, again'));
+  assert.equal(det(), opened, 'a redraw for another card keeps the open fold');
+  assert.equal(w.document.activeElement, step, 'and the step that has the keyboard');
+  next(w, blockedSnap(['building', 'review 1 (NO-GO)', 'fix 1']));
+  assert.equal(det().open, true, 'it stays open');
+  assert.equal(labels(det()).length, 3, `a redraw of an open row keeps it filled: ${labels(det())}`);
+  // Bug it catches: a fold opened once and closed drew every step again at each redraw of its row, closed.
+  det().open = false;
+  det().dispatchEvent(new w.Event('toggle'));
+  next(w, blockedSnap(['building', 'review 1 (NO-GO)', 'fix 1', 'review 2 (NO-GO)']));
+  assert.deepEqual(Array.from(det().children, (n) => n.tagName), ['SUMMARY'], `a redraw of a closed row draws no steps: ${det().outerHTML}`);
+  assert.equal(labels(openEvery(w, det())).length, 4, 'opened again, it draws the newest steps');
+});
+
+// ---- long paths and wide tables stay inside their panel ----
+// jsdom lays nothing out and applies no @media rule, so page() adds the rules of app.css that match a window of the
+// given width (cssAt) and each case reads the computed styles of the drawn panel. edit(d) changes the snapshot before
+// it is sent; open names the closed panels to draw.
+function page(width, id, edit = () => {}, open = []) {
+  const w = v2({ width, open }), d = full();
+  edit(d);
+  deliver(w, d);
+  const st = w.document.createElement('style'); st.textContent = cssAt(width); w.document.head.append(st);
+  shown(w, id);
+  return w;
+}
+const LONG = '.claude/scripts/__tests__/dashboard-view.rules-followupdepth.test.mjs';
+const LONG_SH = 'conveyor/lib/a-very-long-file-name-with-no-space-in-it.sh';
+// Each long-path part is set to break anywhere, to shrink in a flex or grid row and never be wider than its row.
+function breaks(w, el, what) {
+  assert.ok(el, `${what} is drawn`);
+  const s = w.getComputedStyle(el);
+  assert.deepEqual([s.overflowWrap, s.minWidth, s.maxWidth], ['anywhere', '0px', '100%'], `${what} breaks inside its panel`);
+}
+
+// Bug it catches: a Health row's file path (.finding-file, .why-code) ran past its panel, and its head's text
+// (.finding-text) was held to one cut line by white-space: nowrap, so overflow-wrap could not break it.
+test('at 1440px a long path in a Health row breaks onto more lines inside the panel', () => {
+  const w = page(1440, 'health', (d) => {
+    // Its repository on GitHub, so the file is drawn as a link (.finding-file).
+    Object.assign(d.panels.health.data.records[0], { repoUrl: 'https://github.com/example/sample',
+      flaky: [{ case: `${LONG}: one`, count: 2, cards: 0, issue: null, files: [LONG] }] });
+  });
+  // Show output builds its lines only once opened (#2628): opened as a reader does.
+  openEvery(w, w.document.querySelector('#panel-health details.output:has(> ul.flaky-list)'));
+  const text = Array.from(w.document.querySelectorAll('#panel-health .finding-text')).find((el) => el.textContent === LONG);
+  assert.ok(text, `the Health row names ${LONG}`);
+  assert.deepEqual([w.getComputedStyle(text).whiteSpace, w.getComputedStyle(text).overflowWrap], ['normal', 'anywhere'], `the row of ${LONG} wraps`);
+  breaks(w, text.querySelector('.finding-file'), `the file link of ${LONG}`);
+  breaks(w, text.querySelector('.finding-file .why-code'), `the code span of ${LONG}`);
+});
+
+// Bug it catches: a Self-heals row's title (.sh-row-title) was one line cut by white-space: nowrap, and its finding
+// line (.declined-line), code span and place (.sh-at) ran past the panel.
+test('at 1440px a long path in a Self-heals row breaks onto more lines inside the panel', () => {
+  const finding = `[P2] ${LONG_SH}:170 \`${LONG_SH}\` misses a card. Proof: ${LONG_SH}:170 reads the list first`;
+  const w = v2({ width: 1440, query: '?tab=selfheals' }), d = full();
+  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+    entries: [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', id: 'h0000000000a1', card: 'c3-a1', issue: 63, url: null,
+      from: 'review', seen: null, sightings: null, time: null, area: 'area:board', effect: 'self-heals', why: 'w', heal: 'again', finding }],
+    docs: { areas: [], entries: [] }, dropped: [] }];
+  deliver(w, d);
+  const st = w.document.createElement('style'); st.textContent = cssAt(1440); w.document.head.append(st);
+  const title = w.document.querySelector('#panel-selfheals .sh-entries .sh-row .sh-row-title');
+  assert.ok(title, 'the Self-heals row is drawn');
+  assert.deepEqual([w.getComputedStyle(title).whiteSpace, w.getComputedStyle(title).overflowWrap], ['normal', 'anywhere'], `the title of ${finding} wraps`);
+  breaks(w, title.querySelector('.declined-line'), `the finding line of ${finding}`);
+  breaks(w, title.querySelector('.why-code'), `the code span of ${finding}`);
+  const at = title.closest('.sh-row').querySelector('.sh-at'), s = w.getComputedStyle(at);
+  assert.deepEqual([s.overflowWrap, s.minWidth], ['anywhere', '0px'], `the place of ${finding} breaks inside its flex row`);
+});
+
+// Bug it catches: Cost's table of 8 columns (.tests-table.picks) was wider than its panel: its cells did not break
+// and the table had no box that scrolls it in its panel.
+test('at 1440px the Cost picks table breaks its cells and scrolls inside its panel', () => {
+  const w = page(1440, 'cost', (d) => {
+    d.panels.cost.data.cards.picks = [{ repo: 'sample', group: LONG_SH, model: 'claude-sonnet-5-5', effort: 'medium', cards: 2, landed: 1, usd: null, firstTry: 1, reviews: 1, open: 1 }];
+  }, ['cost']);
+  const table = w.document.querySelector('#panel-cost table.tests-table.picks');
+  assert.ok(table, 'the Cost panel draws its picks table');
+  assert.ok(table.parentElement.classList.contains('tests-scroll'), 'the panel draws the table in its scroll box');
+  assert.equal(w.getComputedStyle(table.parentElement).overflowX, 'auto', 'the picks table scrolls in its panel, not the page');
+  for (const cell of [table.querySelector('th'), table.querySelector(`tr[data-group="${LONG_SH}"] td:nth-child(2)`)]) {
+    assert.ok(cell, 'the picks table has a head and a row');
+    assert.equal(w.getComputedStyle(cell).overflowWrap, 'anywhere', `the cell "${cell.textContent}" breaks inside the panel`);
+  }
+});
+
+// The controls the owner listed for a phone, and each summary in a panel; the mockup adds a Rules group's toggle and
+// each button in a panel. Each tab's list: the controls the snapshot draws there, so the check is never of an empty page.
+const CONTROLS = ['.btn', '.tool', '.field', '.rules-tog', '.metrics-tab', '.board-fold', '.rules-index-item', '.machine-fold',
+  '.rules-group-toggle', '.stat', '.panel summary', '.panel button'];
+const DRAWN = { overview: ['.btn', '.tool', '.stat', '.panel summary', '.panel button'], rules: ['.btn', '.field', '.rules-tog', '.rules-index-item'] };
+const tall = (w, el) => { const s = w.getComputedStyle(el); return Math.max(parseFloat(s.minHeight) || 0, parseFloat(s.height) || 0); };
+// Bug it catches: at 390px a control under 44px, too small for a finger: a .btn at 36px, a .tool at 40px, or a part's
+// own smaller height (.machine .btn at 32px) over the phone's rule. A control v2 hides (ct-shell.js fixLayout) is not
+// one a finger can reach.
+for (const tab of ['overview', 'rules']) {
+  test(`at 390px each listed control on ${tab} is 44px high or more`, () => {
+    const w = page(390, tab === 'rules' ? 'rules' : 'belt');
+    const short = [], seen = new Set();
+    for (const sel of CONTROLS) for (const el of w.document.querySelectorAll(sel)) {
+      if (el.closest('[hidden], [data-ct-off]')) continue;
+      seen.add(sel);
+      if (tall(w, el) < 44) short.push(`${sel} "${el.textContent.trim().slice(0, 30)}" ${tall(w, el)}px`);
+    }
+    for (const sel of DRAWN[tab]) assert.ok(seen.has(sel), `${tab} draws a ${sel} to check`);
+    assert.deepEqual(short, [], `${tab} at 390px: each control is 44px high or more`);
+  });
+}
+
+// Bug it catches: at phone width Queue (Held & Queued) kept its two columns of cards, or hid the Hold, Release, Move up
+// and Move down buttons on its cards that take the place of dragging there; or showed them at desktop width; or v2.html
+// lost the viewport line, so a phone drew the page at desktop width and applied no phone rule.
+test('at 390px Queue is one list and its cards show their move buttons, which are off at 1440px', () => {
+  assert.match(V2, /<meta name="viewport" content="width=device-width, initial-scale=1">/);
+  const w = page(390, 'board');
+  const style = w.document.head.lastElementChild, board = w.document.querySelector('#panel-board .board');
+  const moves = board.querySelector('.board-moves');
+  assert.ok(moves, 'a card on Queue has its move buttons');
+  assert.equal(w.getComputedStyle(board).gridTemplateColumns, 'minmax(0px, 1fr)', 'one column at 390px');
+  assert.equal(w.getComputedStyle(moves).display, 'flex', 'the move buttons show at 390px');
+  style.textContent = cssAt(1440);
+  assert.equal(w.getComputedStyle(board).gridTemplateColumns, 'repeat(2, minmax(0px, 1fr))', 'two columns at 1440px');
+  assert.equal(w.getComputedStyle(moves).display, 'none', 'the move buttons are off at 1440px');
+});
+
+// Bug it catches: the open issues' rows wider than a phone pushed the page sideways; the panel's body scrolls instead.
+test('at 390px All Open Issues scrolls in its panel, not the page', () => {
+  const w = page(390, 'rules-issues');
+  assert.equal(w.getComputedStyle(w.document.querySelector('#panel-rules-issues .panel-body')).overflowX, 'auto');
+});
