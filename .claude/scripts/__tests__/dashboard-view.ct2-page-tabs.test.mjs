@@ -58,8 +58,10 @@ test('v2 page: the ribbon shows seven tiles in order with the figures of the sna
   assert.deepEqual(tiles(w).map((t) => t.querySelector('.stat-label').textContent), ['Cost today', 'Cost, 7 days', 'Cost per landed card', 'Cards building', 'Waiting to build', 'Landed today', 'Needs you']);
   assert.deepEqual(tiles(w).map((t) => fig(w, t.dataset.stat)), ['$4.25', '$14.00', '$1.00', '2 of 3', '3 · 4 held', '2', '2']);
   for (const t of tiles(w)) assert.equal(t.tagName, 'A', 'a tile is a link, reached by keyboard');
-  // Queued links to Held & Queued (the Board), On the belt to the belt: each to the panel's anchor in its view.
-  assert.deepEqual(tiles(w).map((t) => new w.URL(t.getAttribute('href'), w.location.href).hash), ['cost', 'cost', 'cost', 'belt', 'board', 'landed', 'needs'].map((id) => `#panel-${id}`));
+  // Queued links to Held & Queued (the Board), On the belt to the belt: each to the tab and view that show the panel,
+  // at its anchor. Bug it catches: a link that opens another view (Landed today at view=cost shows Cost, not Landed).
+  const at = (t) => { const u = new w.URL(t.getAttribute('href'), w.location.href); return [u.searchParams.get('tab'), u.searchParams.get('view'), u.hash]; };
+  assert.deepEqual(tiles(w).map(at), [['cost', 'cost'], ['cost', 'cost'], ['cost', 'cost'], ['belt', 'active'], ['board', 'board'], ['landed', 'landed'], ['needs', null]].map(([id, view]) => ['overview', view, `#panel-${id}`]));
 });
 
 // Held: the Board's split of the open issues (by the owner, by a label or rule) when the snapshot has it. Bug it
