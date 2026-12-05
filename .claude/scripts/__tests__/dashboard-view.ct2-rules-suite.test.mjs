@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's rule "Release suite runs on": the control record's suiteMachine, the machine a release's whole suite
-// runs on (this machine, a Namespace Devbox or a Linux box over ssh), sent as `control suite-machine <kind ...>`, and
-// the Check button, which sends `suite-machine-check` and shows each line of its answer. Shared setup:
-// dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom, at Rules › Rules: the rule "Release suite runs on", the
+// control record's suiteMachine, the machine a release's whole suite runs on (this machine, a Namespace Devbox or a
+// Linux box over ssh), sent as `control suite-machine <kind ...>`, and the Check button, which sends
+// `suite-machine-check` and shows each line of its answer. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs (v2.html's page; Scope picks the project shown).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, ruled, rulesP, css, pricesP, pickProject } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, ruled, rulesP, css, pricesP } from './dashboard-view.helpers.mjs';
+import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
+// v2's page at Rules › Rules, the view of the rules' groups.
+const page = () => v2({ query: '?tab=rules&view=rules' });
 const DEVBOX = { kind: 'devbox', size: '4x8', tag: 'conveyor-suite-sample', idleStop: '15m' };
 const SSH = { kind: 'ssh', target: 'me@box.example.com', dir: '~/conveyor-suite' };
 // What `suite-machine check --json` prints for a devbox: its one need is the Namespace login.
@@ -37,7 +41,7 @@ async function devboxShown(w, ok, record = DEVBOX) {
 // Bugs this guards: the owner could not choose where a release's suite runs from the Board; the row sat outside
 // Capacity; a choice showed the wrong machine's fields or another's texts; a choice sent another kind.
 test('Rules: Release suite runs on is in Testing & checks with three choices, the chosen one\'s texts, and a choice sends its kind', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(undefined));
   assert.equal(row(w).closest('[data-set]').dataset.set, 'testing', 'the row is in the Testing & checks group');
   assert.match(row(w).querySelector('.rules-key').textContent, /Release suite runs on.*the machine a release's full suite runs on/);
@@ -60,7 +64,7 @@ test('Rules: Release suite runs on is in Testing & checks with three choices, th
 // Bug this guards: the machine choice sent its change with no Undo of the value it replaced, so the Undo of the change
 // before it, or none, stayed; and the Undo, once pressed, left no Undo of the value it put back.
 test('Rules: a change of the suite machine is undone by putting the saved machine back, and that has its own Undo', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(SSH));
   await sent(w, () => act(row(w), 'suite-local').click());  // This machine, on an ssh rule
   const undo = () => rulesP(w).querySelector('[data-act="undo"]');
@@ -75,7 +79,7 @@ test('Rules: a change of the suite machine is undone by putting the saved machin
 
 // Bug this guards: the choices were buttons with no shown selection and no arrow-key move; a native radio group has both.
 test('Rules: the machine choices are one native radio group', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(undefined));
   const inputs = Array.from(row(w).querySelectorAll('input[type="radio"]'));
   assert.equal(inputs.length, 3);
@@ -85,7 +89,7 @@ test('Rules: the machine choices are one native radio group', () => {
 
 // Bugs this guards: the devbox choice lacked a field or text the owner asked for; the size menu sent another size.
 test('Rules: Release suite runs on, on a Namespace Devbox, shows its login, size, after-run choice, box and tools', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(undefined));
   await devboxShown(w, true);
   const t = row(w).textContent;
@@ -107,7 +111,7 @@ test('Rules: Release suite runs on, on a Namespace Devbox, shows its login, size
 
 // Bug this guards: the Box line left out when the devbox was set up, which the owner asked it to show.
 test('Rules: Release suite runs on, on a Namespace Devbox, the Box line shows when it was set up', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(undefined));
   const at = '2026-11-20T15:04:00Z';
   await devboxShown(w, true, { ...DEVBOX, setupAt: at });
@@ -120,7 +124,7 @@ test('Rules: Release suite runs on, on a Namespace Devbox, the Box line shows wh
 // its setupAt and the Box row said "set-up time not kept". Also (issue 1430): the row drawn while the Undo's save is out
 // (the guess of the record) left the set-up time out, so until the answer came the Box row said "set-up time not kept".
 test('Rules: Undo of a change from a set-up devbox sends its set-up time back with it, and the row drawn meanwhile keeps it', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(undefined));
   const at = '2026-11-20T15:04:00Z';
   await devboxShown(w, true, { ...DEVBOX, setupAt: at });
@@ -139,7 +143,7 @@ test('Rules: Undo of a change from a set-up devbox sends its set-up time back wi
 // limit and the suite did not start. The row lists the boxes the check read (the fake's), with "A new box for Conveyor",
 // sends the chosen one as --box (none for a new box), and an Undo puts the box back.
 test('Rules: a devbox\'s Use choice lists the account\'s devboxes, sends the one chosen, and Undo keeps it', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(undefined));
   const shown = async (record) => { w.reply = reply({ ...login(true), boxes: ['hand-made', 'spare'] }); next(w, data(record)); await settle(); w.posts.length = 0; };
   await shown(DEVBOX);
@@ -170,7 +174,7 @@ test('Rules: a devbox\'s Use choice lists the account\'s devboxes, sends the one
 // Bug this guards: a missing Devbox line (the account is at its limit, so no box is found) offered a "Set up now" button that
 // cannot fix it and stays off, as for a missing tool; the fix is to pick a box, which the line says.
 test('Rules: a missing Devbox line offers no Set up now', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(undefined));
   const rec = { ...login(true), boxes: ['hand-made'] };
   rec.needs.push({ need: 'Devbox', ok: false, detail: 'the account is at its devbox limit: pick an existing devbox with control suite-machine devbox --box <name>, or remove one' });
@@ -182,7 +186,7 @@ test('Rules: a missing Devbox line offers no Set up now', async () => {
 
 // Bug this guards: a Linux box over ssh could not be set from the Board, or was sent with a target the engine refuses.
 test('Rules: Release suite runs on, on a Linux box over ssh, takes a target and a folder and sends them', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(undefined));
   assert.deepEqual(await sent(w, () => act(row(w), 'suite-ssh').click()), [], 'a box with no target is not sent');
   assert.deepEqual(radios(w), [['This machine', false], ['Namespace Devbox', false], ['Linux box over ssh', true]]);
@@ -207,7 +211,7 @@ test('Rules: Release suite runs on, on a Linux box over ssh, takes a target and 
 // that logs in; the row took the login as present before any check read it; a login made in a terminal after a check
 // found none turned Check on only after the page was loaded again.
 test('Rules: Release suite runs on, with no Namespace login, shows devbox login, keeps Check off, and turns it on once the login is there', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   w.reply = reply(login(false));
   assert.deepEqual(await sent(w, () => deliver(w, data(DEVBOX))), [{ action: 'suite-machine-check', args: [], repo: 'sample' }],
     'a saved devbox is checked when the row is shown, to read the login');
@@ -230,7 +234,7 @@ test('Rules: Release suite runs on, with no Namespace login, shows devbox login,
 // refresh (the live feed sends one every few seconds) also returned before the login retry, so Check the box stayed
 // off after the owner logged in to Namespace.
 test('Rules: the login retry of a readAt-only refresh keeps the Model prices search in use while the login stays missing', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   await devboxShown(w, false);
   const by = act(pricesP(w), 'price-search');
   assert.ok(by, 'the Model prices search is shown');
@@ -254,7 +258,7 @@ test('Rules: the login retry of a readAt-only refresh keeps the Model prices sea
 // Bug this guards: a login retry that is out draws Check the box off for any draw in it (here, picking another project
 // with a saved ssh box); when its answer was the one already shown, nothing drew again, so the ssh box's Check stayed off.
 test('Rules: Check the box is on for another project picked while a login retry is out, whose answer is unchanged', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const two = (readAt) => {
     const d = data(DEVBOX), r = d.panels.rules.data, names = ['sample', 'widgetshop'];
     r.readAt = readAt;
@@ -264,14 +268,14 @@ test('Rules: Check the box is on for another project picked while a login retry 
   };
   await devboxShown(w, false);
   next(w, two('2026-11-22T00:00:00Z'));
-  pickProject(w, 'sample');  // with two projects and Show at every project, the Rules tab asks for a project (issue 1342)
+  showAt(w, 'sample');  // v2's project choice: Scope
   await settle();
   w.posts.length = 0;
   let answer = null;
   w.reply = { ok: true, status: 200, text: () => new Promise((r) => { answer = () => r(JSON.stringify(login(false))); }) };
   w.clock += 16000;
   assert.deepEqual(await sent(w, () => next(w, two('2026-11-22T00:00:30Z'))), [{ action: 'suite-machine-check', args: [], repo: 'sample' }], 'the retry is out');
-  pickProject(w, 'widgetshop');
+  showAt(w, 'widgetshop');
   assert.ok(act(row(w), 'suite-check').disabled, 'the ssh box\'s Check is off while the retry is out');
   answer();
   await settle();
@@ -281,7 +285,7 @@ test('Rules: Check the box is on for another project picked while a login retry 
 // Bug this guards: Check on a saved ssh box stayed on while its target was being edited, so it reported the saved box
 // as the edited one.
 test('Rules: Check the box is off while an ssh target is edited and not yet saved', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(SSH));
   assert.ok(!act(row(w), 'suite-check').disabled, 'the saved box can be checked');
   const target = act(row(w), 'suite-ssh-target');
@@ -294,7 +298,7 @@ test('Rules: Check the box is off while an ssh target is edited and not yet save
 // Bugs this guards: Check sent another action; a line of the check lost its chip; a missing tool offered no way to set
 // it up, or one for something test-machine.sh cannot install.
 test('Rules: Check the box shows each line with ok or missing, and Set up now for a missing tool', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(SSH));
   w.reply = reply({ kind: 'ssh', name: 'box.example.com', ok: false, cpus: 4, slots: 3, needs: [
     { need: 'ssh', ok: true, detail: 'me@box.example.com answers' }, { need: 'bash 5.1+', ok: true, detail: 'bash 5.2' },
@@ -315,7 +319,7 @@ test('Rules: Check the box shows each line with ok or missing, and Set up now fo
 
 // Bug this guards: a check the host refused showed nothing, so the owner saw no reason.
 test('Rules: Check the box shows why the host did not run the check', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(SSH));
   w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: the control record cannot be read') };
   await sent(w, () => act(row(w), 'suite-check').click());
@@ -324,7 +328,7 @@ test('Rules: Check the box shows why the host did not run the check', async () =
 
 // Bug this guards: the Test files at once row said the suite ran at this machine's slots when it runs on a devbox.
 test('Rules: Test files at once names the suite machine\'s slots', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(DEVBOX, 2));
   assert.match(ruled(w).querySelector('[data-rule="atonce"]').textContent, /Capped at the suite machine's slots: 4 on the devbox\./, 'the size\'s CPUs, 4 for 4x8');
   next(w, data(undefined, 1));
@@ -335,7 +339,7 @@ test('Rules: Test files at once names the suite machine\'s slots', () => {
 // 1.04:1 in the dark. A stylesheet test (jsdom draws no layout): the description's class in the rendered choice is the
 // one the checked-choice rule hands the choice's own text color, which is --on-accent on the --accent fill.
 test('Rules: the chosen suite machine\'s description is drawn in the choice\'s own text color', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(undefined));
   const what = row(w).querySelector('input[type="radio"]').parentElement.lastElementChild;
   assert.equal(what.className, 'board-from');

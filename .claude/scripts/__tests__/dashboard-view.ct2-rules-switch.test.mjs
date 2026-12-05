@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab says what a switch will do before it takes hold (issue 410, the Board UX audit's UX11): a Build
-// choice that would skip queued issues takes a second click with the count in its button, the last change made here
-// is a line of its own with Undo, the current choice is the pressed state alone, and the area labels and finding
-// kinds are offered to pick from. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom, at Rules › Rules: it says what a switch will do before it
+// takes hold (issue 410, the Board UX audit's UX11): a Build choice that would skip queued issues takes a second click
+// with the count in its button, the last change made here is a line of its own with Undo, the current choice is the
+// pressed state alone, and the area labels and finding kinds are offered to pick from. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page; Scope picks the project shown).
 import assert from 'node:assert/strict';
-import { clone, boot, deliver, next, settle, later, full, act, record, rulesP, ruled, CONTROL, cases, pickProject } from './dashboard-view.helpers.mjs';
+import { clone, deliver, next, settle, later, full, act, record, rulesP, ruled, CONTROL, cases } from './dashboard-view.helpers.mjs';
+import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// v2's page at Rules › Rules, the view of the rules' groups; o: more of v2's options (store).
+const page = (o = {}) => v2({ query: '?tab=rules&view=rules', ...o });
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 
 // Bug: a Build switch that skips queued issues took effect on one click; the warning that said so sat beside it, easy
 // to miss. Now the first click arms it and its button names how many it skips; only the second sends. One that skips
 // nothing still sends at once, and an armed one forgets the first click after a while.
 test('Rules: a Build choice that would skip queued issues takes a second click, its button naming the count', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   const p2 = () => act(rulesP(w), 'rule-P2');
   assert.equal(p2().textContent, 'P2');
@@ -24,7 +28,7 @@ test('Rules: a Build choice that would skip queued issues takes a second click, 
   assert.equal(rulesP(w).querySelector('.rules-note').textContent, 'Turning P2 off would skip 2 of the 3 queued issues. Click again to turn it off.');
   assert.deepEqual(await sent(w, () => p2().click()), [{ action: 'rules', args: ['P2=off'], repo: 'sample' }], 'the second click sends');
   // The arm lapses: a later first click arms again and sends nothing.
-  const fresh = boot({ tab: 'rules' });
+  const fresh = page();
   deliver(fresh, full());
   act(rulesP(fresh), 'rule-followups').click();
   assert.equal(act(rulesP(fresh), 'rule-followups').textContent, 'Turn Follow-ups off: skip 1');
@@ -42,7 +46,7 @@ test('Rules: a Build choice that would skip queued issues takes a second click, 
 // Bug (issue 442): Undo skipped the second click. After P2 off was undone from the head, the head's Undo sent P2=off on
 // one click, with no count. Now it asks as the switch does: the first click says what it skips, its button names the count.
 test('Rules: the head\'s Undo that would turn a Build choice off and skip queued issues takes a second click', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   const p2 = () => act(rulesP(w), 'rule-P2'), undo = () => act(rulesP(w).querySelector('.rules-last'), 'undo');
   p2().click();
@@ -57,7 +61,7 @@ test('Rules: the head\'s Undo that would turn a Build choice off and skip queued
 
 // Bug (issue 442): the Undo on the line that says a change was done sent P2=off on one click too.
 test('Rules: the done line\'s Undo that would turn a Build choice off and skip queued issues takes a second click', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const off = full();
   off.panels.rules.data.control.rules.P2 = false;
   deliver(w, off);
@@ -72,15 +76,15 @@ test('Rules: the done line\'s Undo that would turn a Build choice off and skip q
 // Bug (issue 442 review): the done line's Undo counted what it would skip in the project shown, not the one it undoes.
 // With another project picked whose queue skips nothing, one click sent P2=off to the first project unasked.
 test('Rules: the done line\'s Undo kept after another project is picked does not send to the first project', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.control.rules.P2 = false;
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
   Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: { ...clone(d.panels.rules.data), repo: 'widgetshop', queue: [] } } });
   deliver(w, d);
-  pickProject(w, 'sample');
+  showAt(w, 'sample');
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'rule-P2').click()), [{ action: 'rules', args: ['P2=on'], repo: 'sample' }]);
-  pickProject(w, 'widgetshop'); // the one project picker, in the machine head (issue 408)
+  showAt(w, 'widgetshop'); // v2's project choice: Scope
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), [], 'nothing is sent to sample');
   // The refused Undo stays on the line, for when sample is picked again.
   assert.equal(rulesP(w).querySelector('.rules-note').textContent, 'Not done: that Undo is for sample; pick it to undo the change there. Undo');
@@ -89,15 +93,15 @@ test('Rules: the done line\'s Undo kept after another project is picked does not
 // Bug (issue 448): an Undo that turns no Build choice off, kept after another project is picked, was sent to the first
 // project; the shown project is not the one it undoes, so it is refused the same way.
 test('Rules: the done line\'s Undo of a guard change kept after another project is picked is not sent', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
   Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: { ...clone(d.panels.rules.data), repo: 'widgetshop' } } });
   deliver(w, d);
-  pickProject(w, 'sample');
+  showAt(w, 'sample');
   w.reply = record({ guard: 95 });
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'guard-95').click()), [{ action: 'guard', args: ['95'], repo: 'sample' }]);
-  pickProject(w, 'widgetshop');
+  showAt(w, 'widgetshop');
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), [], 'nothing is sent to sample');
   // The refused Undo stays on the line, for when sample is picked again.
   assert.equal(rulesP(w).querySelector('.rules-note').textContent, 'Not done: that Undo is for sample; pick it to undo the change there. Undo');
@@ -106,7 +110,7 @@ test('Rules: the done line\'s Undo of a guard change kept after another project 
 // Bug: "Last change here" showed only once a change was made, as grey small print, with no way back. It is a line of
 // its own at all times, and a setting changed here has Undo, which sends the value the record held before.
 test('Rules: the last change here is always shown, with Undo that puts the setting back', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, full());
   const last = () => rulesP(w).querySelector('.rules-top .rules-last');
   assert.equal(last().textContent, 'Last change here: none yet', 'shown at rest');
@@ -129,7 +133,7 @@ test('Rules: the last change here is always shown, with Undo that puts the setti
     ['dep-guard-off', { action: 'dep-guard', args: ['on'] }],
   ];
   for (const [a, undo] of undoes) {
-    const p = boot({ tab: 'rules' });
+    const p = page();
     deliver(p, full());
     assert.equal((await sent(p, () => act(rulesP(p), a).click())).length, 1, `${a} sent`);
     assert.deepEqual(await sent(p, () => act(rulesP(p).querySelector('.rules-last'), 'undo').click()), [{ ...undo, repo: 'sample' }], `undo of ${a}`);
@@ -137,14 +141,14 @@ test('Rules: the last change here is always shown, with Undo that puts the setti
   // Another project shows none of this one's last change.
   const other = full();
   other.panels.rules.data = { ...other.panels.rules.data, repo: 'widgetshop' };
-  const again = boot({ tab: 'rules', store: { 'conveyor-board-rules-last': w.localStorage.getItem('conveyor-board-rules-last') } });
+  const again = page({ store: { 'conveyor-board-rules-last': w.localStorage.getItem('conveyor-board-rules-last') } });
   deliver(again, other);
   assert.equal(rulesP(again).querySelector('.rules-last').textContent, 'Last change here: none yet', 'another project\'s change is not shown, nor undone, here');
 });
 
 // Bug: the current choice was named "(set)" in each switch's label; the pressed state says it, as any toggle's does.
 test('Rules: no switch says "(set)"; the choice in force is the pressed one', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.control = { ...CONTROL, judgeOn: true, start: 'held', depGuard: false, rules: { ...CONTROL.rules, push: false, visible: false } };
   deliver(w, d);
@@ -160,7 +164,7 @@ test('Rules: no switch says "(set)"; the choice in force is the pressed one', ()
 // Each offers the values it knows to pick from: the area labels of the open issues not already never built, and the
 // finding kinds the review prompt names that are not already accepted.
 test('Rules: Never build offers the open issues\' area labels, and the judge\'s kinds field the known kinds, to pick from', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.control = { ...CONTROL, judgeOn: true, judgeAlways: ['security'] };
   deliver(w, d);

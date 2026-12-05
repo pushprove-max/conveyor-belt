@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's views (#2538, slice 1: parts/rules-studio.js): a bar above the panels with five view buttons, each
-// with a live count, a search of every rule and the preset in force; ?view= and ?rule= pick the view, #grid's
-// data-rules-view names it, and the project choice (All projects) hides the bar. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom: the Rules views (#2538, slice 1: parts/rules-studio.js),
+// a bar above the panels with six view buttons, each with a live count, a search of every rule and the preset in
+// force; ?view= and ?rule= pick the view, and #grid's data-rules-view names it. v2's own sidebar picks the view too
+// and hides the bar's buttons (ct-shell.css); these checks press them, as the views' code is the same. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page; Scope picks the project shown).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, rulesP, panel, clone, cssRule, cssBlock, cssVars, cssAt, cases, iso, T0, pickProject, contrast, STORE } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, rulesP, panel, clone, cssRule, cssBlock, cssVars, cssAt, cases, iso, T0, contrast, STORE } from './dashboard-view.helpers.mjs';
+import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// v2's page at Rules, with the address's query as given (?tab=rules alone: the view rules-studio.js picks).
+const page = (query = '?tab=rules', o = {}) => v2({ query, ...o });
 const grid = (w) => w.document.getElementById('grid');
 const bar = (w) => w.document.getElementById('rules-subnav');
-const barShown = (w) => !!bar(w) && !bar(w).hidden;
 const view = (w) => grid(w).dataset.rulesView;
 const viewBtn = (w, k) => act(bar(w), `rules-view-${k}`);
 const badge = (w, k) => { const c = viewBtn(w, k).querySelector('.panel-count'); return c ? c.textContent : null; };
@@ -31,10 +35,10 @@ function studio(now = T0) {
 
 // Bugs: a view button that showed another view or none, a view not kept in ?view= (a reload lost it), a count that is
 // not the panel's own figure (the Rules count must equal Modified from preset's, the Presets count the presets listed),
-// Projects left collapsed, or the bar drawn after the panels. The CSS rules are read as text: jsdom lays out no page,
-// so it cannot show which panel display: none hides.
-test('Rules views: each button shows its view in #grid[data-rules-view] and ?view=, with its live count; Projects opens Projects and Foremen', () => {
-  const w = boot({ tab: 'rules' });
+// or the bar drawn after the panels. The CSS rules are read as text: jsdom lays out no page, so it cannot show which
+// panel display: none hides. On v2, Projects and Foremen is on Overview, so Rules' Projects view shows All projects alone.
+test('Rules views: each button shows its view in #grid[data-rules-view] and ?view=, with its live count; Projects shows All projects', () => {
+  const w = page();
   deliver(w, studio());
   assert.ok(bar(w), 'the bar is drawn');
   assert.ok(bar(w).compareDocumentPosition(grid(w)) & w.Node.DOCUMENT_POSITION_FOLLOWING, 'the bar is above #grid');
@@ -47,24 +51,21 @@ test('Rules views: each button shows its view in #grid[data-rules-view] and ?vie
   assert.deepEqual([badge(w, 'rules'), modified], ['2', '2'], 'Rules counts the rows Modified from preset counts');
   assert.equal(badge(w, 'presets'), '2');
   assert.equal(badge(w, 'setup'), null, 'no rule to review: no count');
-  assert.equal(badge(w, 'projects'), '1');
   assert.deepEqual([badge(w, 'prices'), panel(w, 'rules-prices').querySelectorAll('.rules-unpriced').length], ['1', 1], 'Model prices counts the models it lists with no price');
   assert.equal(bar(w).querySelector('.rules-subnav-side .chip').textContent, 'Preset: Solo');
   // The rule that hides a panel the view leaves out is read as text: jsdom lays out no page.
   assert.equal(cssRule('#grid[data-rules-view] > .panel[data-view-off]').display, 'none', 'a panel left out does not show');
   assert.equal(cssRule('#onboard:has(~ #grid[data-rules-view]:not([data-rules-view="setup"]))').display, 'none', 'the setup box shows only in setup');
-  assert.equal(panel(w, 'machine').dataset.collapsed, 'true', 'Projects and Foremen starts collapsed');
-  for (const [k, id] of [['presets', 'rules-presets'], ['prices', 'rules-prices'], ['setup', null], ['projects', 'machine'], ['rules', 'rules']]) {
+  for (const [k, id] of [['presets', 'rules-presets'], ['prices', 'rules-prices'], ['setup', null], ['projects', null], ['rules', 'rules']]) {
     viewBtn(w, k).click();
     assert.equal(view(w), k, `${k}: #grid names it`);
     assert.equal(address(w, 'view'), k, `${k}: the address keeps it`);
     assert.deepEqual(Array.from(bar(w).querySelectorAll('[aria-pressed="true"]'), (b) => b.dataset.act), [`rules-view-${k}`]);
     // Bug it catches: All projects, the machine's own settings, pinned above each view pushed one project's rules below
-    // the fold; it shows above Projects only.
+    // the fold; it shows in Projects only.
     assert.deepEqual(shownPanels(w), (k === 'projects' ? ['panel-machine-all'] : []).concat(id ? [`panel-${id}`] : []), `${k}: only its panel is left in, and All projects in Projects`);
     // full()'s record has no onboarded key (an older engine): a line, not the Setup complete card.
     if (k === 'setup') assert.equal(bar(w).querySelector('.rules-subnav-note').textContent, 'This project\'s engine keeps no setup. Set its rules in the Rules view.');
-    if (k === 'projects') assert.equal(panel(w, 'machine').dataset.collapsed, 'false', 'the Projects view opens it');
   }
   viewBtn(w, 'projects').click();
   assert.equal(view(w), 'projects');
@@ -79,7 +80,7 @@ test('Rules views: each button shows its view in #grid[data-rules-view] and ?vie
 // Bug: the badges and the preset pill kept the snapshot's figures after a change made here, until the next snapshot:
 // a Test step set to the preset's Solo leaves one rule that differs, and the Rules count must say 1 at once.
 test('Rules views: a change made on the Board redraws the counts at once', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, studio());
   assert.equal(badge(w, 'rules'), '2');
   act(rulesP(w), 'teststep-solo').click();
@@ -89,7 +90,7 @@ test('Rules views: a change made on the Board redraws the counts at once', () =>
 // Bug: the panels a view hides still took rows in the grid, so Model prices started below the empty rows of the
 // panels above it. All projects shows in Projects only, so the view's panel starts on the first row.
 test('Rules views: the layout places only the view\'s panel: Model prices starts on the first row', () => {
-  const w = boot({ query: '?tab=rules&view=prices' });
+  const w = page('?tab=rules&view=prices');
   deliver(w, studio());
   frames(w);
   assert.equal(panel(w, 'rules-prices').dataset.row, '0', `Model prices is first, not below hidden panels: ${panel(w, 'rules-prices').style.gridRow}`);
@@ -101,32 +102,24 @@ test('Rules views: the layout places only the view\'s panel: Model prices starts
 // Bug: a link or a reload with ?view= or ?rule= opened another view: ?rule= must open Rules at the rule's group, over a
 // ?view= for another view; a ?view= the Board does not know falls back to the default.
 test('Rules views: ?view=prices opens Model prices; ?rule=lanes opens Rules at Belt & lanes; an unknown ?view= opens Rules', () => {
-  const w = boot({ query: '?tab=rules&view=prices' });
+  const w = page('?tab=rules&view=prices');
   deliver(w, studio());
   assert.equal(view(w), 'prices');
   assert.equal(viewBtn(w, 'prices').getAttribute('aria-pressed'), 'true');
-  const r = boot({ query: '?tab=rules&view=presets&rule=lanes' });
+  const r = page('?tab=rules&view=presets&rule=lanes');
   deliver(r, studio());
   assert.equal(view(r), 'rules');
   assert.equal(address(r, 'view'), 'rules');
   assert.equal(rulesP(r).querySelector('.rules-row[data-rule="lanes"]').closest('.rules-set').hidden, false, 'the group of Lanes shows');
-  const u = boot({ query: '?tab=rules&view=everything' });
+  const u = page('?tab=rules&view=everything');
   deliver(u, studio());
   assert.equal(view(u), 'rules');
-});
-
-// Bug: a Projects address left Projects and Foremen collapsed (only the button opened it).
-test('Rules views: ?view=projects opens Projects and Foremen', () => {
-  const w = boot({ query: '?tab=rules&view=projects' });
-  deliver(w, studio());
-  assert.equal(view(w), 'projects');
-  assert.equal(panel(w, 'machine').dataset.collapsed, 'false');
 });
 
 // Bug: with the Rules panel collapsed, a rule link picked the Rules view and left the panel shut, so the rule's group
 // did not show.
 test('Rules views: ?rule=lanes opens a collapsed Rules panel at Belt & lanes', () => {
-  const w = boot({ query: '?tab=rules&view=presets&rule=lanes' });
+  const w = page('?tab=rules&view=presets&rule=lanes');
   rulesP(w).querySelector('.tool.collapse').click();
   assert.equal(rulesP(w).dataset.collapsed, 'true', 'Rules starts collapsed');
   deliver(w, studio());
@@ -139,9 +132,9 @@ test('Rules views: ?rule=lanes opens a collapsed Rules panel at Belt & lanes', (
 
 // Bug: with every Rules data panel collapsed none had drawn, so no panel's ctx could expand Rules: the rule link picked
 // the Rules view and left it shut. Kept collapsed in the stored layout, as a reload finds it.
-const DATA_FOLDED = { [STORE]: JSON.stringify({ tabs: { rules: { collapsed: ['rules-presets', 'rules', 'rules-prices', 'machine'] } } }) };
+const DATA_FOLDED = { [STORE]: JSON.stringify({ tabs: { rules: { collapsed: ['rules-presets', 'rules', 'rules-prices'] } } }) };
 test('Rules views: ?rule=lanes opens Rules when Presets, Rules and Model prices all start collapsed', () => {
-  const w = boot({ query: '?tab=rules&view=presets&rule=lanes', store: DATA_FOLDED });
+  const w = page('?tab=rules&view=presets&rule=lanes', { store: DATA_FOLDED });
   assert.equal(rulesP(w).dataset.collapsed, 'true', 'Rules starts collapsed');
   deliver(w, studio());
   assert.equal(view(w), 'rules');
@@ -149,18 +142,10 @@ test('Rules views: ?rule=lanes opens Rules when Presets, Rules and Model prices 
   assert.equal(rulesP(w).querySelector('.rules-row[data-rule="lanes"]').closest('.rules-set').hidden, false, 'the group of Lanes shows');
 });
 
-// Bug: the same layout left Projects and Foremen shut on a ?view=projects reload.
-test('Rules views: ?view=projects opens Projects and Foremen when the Rules data panels all start collapsed', () => {
-  const w = boot({ query: '?tab=rules&view=projects', store: DATA_FOLDED });
-  deliver(w, studio());
-  assert.equal(view(w), 'projects');
-  assert.equal(panel(w, 'machine').dataset.collapsed, 'false', 'the Projects view opens it');
-});
-
 // Bug: ?view=setup on a project set up before, with new rules to review, showed an empty view: the setup opened only
 // from the Setup button.
 test('Rules views: ?view=setup opens the review of new rules, as the Setup button does', () => {
-  const w = boot({ query: '?tab=rules&view=setup' });
+  const w = page('?tab=rules&view=setup');
   const d = studio();
   d.panels.rules.data.control.onboarded = { at: iso(T0), rules: ['cap'] };
   deliver(w, d);
@@ -174,7 +159,7 @@ test('Rules views: ?view=setup opens the review of new rules, as the Setup butto
 // owner types keeps the field and its focus. Then the two fields must say the same: the panel's search or a group
 // picked there changes the bar's.
 test('Rules views: typing in Search any rule shows the Rules view and filters it live; a refresh keeps the focus', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, studio());
   act(rulesP(w), 'rules-modified').click();
   assert.equal(act(rulesP(w), 'rules-modified').getAttribute('aria-pressed'), 'true', 'Modified from preset is on');
@@ -199,38 +184,29 @@ test('Rules views: typing in Search any rule shows the Rules view and filters it
   assert.equal(act(bar(w), 'rules-subnav-find').value, '', 'a group picked clears the bar search, as it clears the panel one');
 });
 
-// Bugs: with All projects (the project choice) the bar hid the panel that holds the choice, as a view showed another
-// panel; the bar must hide, #grid must lose data-rules-view, and the choice must still pick a project. The Presets
-// count must be the picked project's (one preset here), not the first project's two.
-test('Rules views: All projects hides the bar and every panel shows; picking a project shows the bar again', async () => {
-  const w = boot({ query: '?tab=rules&view=prices' });
+// Bug: the Presets count was the first project's (two presets here), not the picked project's (one), and a project
+// picked lost the view in the address. On v2 Scope picks the project.
+test('Rules views: a project picked keeps the view, and the Presets count is that project\'s', async () => {
+  const w = page('?tab=rules&view=prices');
   const d = studio(), shop = { ...clone(d.panels.rules.data), repo: 'widgetshop' };
   shop.presets.presets.pop();
   Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: shop } });
   const m = d.panels.machine.data;
   Object.assign(m, { repos: ['sample', 'widgetshop'], projects: [m.projects[0], { ...m.projects[0], repo: 'widgetshop' }] });
   deliver(w, d);
-  assert.equal(barShown(w), false, 'no bar over the project choice');
-  assert.equal(view(w), undefined, 'every panel shows');
-  const pick = w.document.querySelector('#grid [data-act="pick-project"][data-project="widgetshop"]');
-  assert.ok(pick, 'the choice is drawn');
-  pick.click();
+  showAt(w, 'widgetshop');
   await settle();
-  assert.equal(w.document.querySelector('#machine-head [data-act="project"]').value, 'widgetshop');
-  assert.equal(barShown(w), true);
-  assert.equal(view(w), 'prices', 'the view in the address shows again');
+  assert.equal(view(w), 'prices', 'the view in the address shows');
   assert.equal(badge(w, 'presets'), '1', 'widgetshop lists one preset');
-  // Bug it catches: filtered to one project, the Projects button counted every project (2) where its panel lists 1.
-  assert.deepEqual([badge(w, 'projects'), panel(w, 'machine').querySelector('.panel-count').textContent], ['1', '1'], 'the Projects count is the panel\'s');
-  pickProject(w, '');
-  assert.equal(barShown(w), false, 'All projects in the head hides it again');
-  assert.equal(view(w), undefined);
+  showAt(w, 'sample');
+  await settle();
+  assert.equal(badge(w, 'presets'), '2', 'sample lists two');
 });
 
 // Bug: a project not set up opened on Rules with its setup hidden (the setup's box shows only in Setup); with no
 // ?view= it must open on Setup, count the rules to review, and the line's Set up must show the Setup view.
 test('Rules views: a project not set up opens on Setup with its count; Set up on the line shows Setup', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = studio();
   d.panels.rules.data.control.onboarded = null;
   deliver(w, d);
@@ -242,43 +218,6 @@ test('Rules views: a project not set up opens on Setup with its count; Set up on
   assert.equal(view(w), 'rules');
   act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   assert.equal(view(w), 'setup');
-});
-
-// Bug: with Rules hidden in Customize, Set up later still showed the Rules view, which then showed no panel, so the
-// focus went nowhere: the first view whose panel shows (Presets) must show, its heading focused.
-test('Rules views: Set up later with Rules hidden in Customize shows Presets and focuses its heading', () => {
-  const w = boot({ tab: 'rules', store: { [STORE]: JSON.stringify({ tabs: { rules: { hidden: ['rules'] } } }) } });
-  const d = studio();
-  d.panels.rules.data.control.onboarded = null;
-  deliver(w, d);
-  assert.equal(view(w), 'setup');
-  act(w.document.getElementById('onboard'), 'onboard-later').click();
-  assert.equal(view(w), 'presets');
-  const head = panel(w, 'rules-presets').querySelector('.panel-title');
-  assert.equal(w.document.activeElement, head, `the focus is on ${w.document.activeElement.id || w.document.activeElement.className}`);
-});
-
-// Bug: a tile or a view button whose panel is hidden in Customize showed an empty view and said nothing (Active preset
-// with Presets hidden; each group tile with Rules hidden). The bar must say the panel is hidden and where to show it.
-const notes = (w) => Array.from(bar(w).querySelectorAll('.rules-subnav-note'), (p) => p.textContent);
-test('Rules views: Active preset with Presets hidden in Customize says Presets is not on the page', () => {
-  const w = boot({ tab: 'rules', store: { [STORE]: JSON.stringify({ tabs: { rules: { hidden: ['rules-presets'] } } }) } });
-  deliver(w, studio());
-  assert.deepEqual(notes(w), [], 'the Rules view shows its panel: no note');
-  act(bar(w), 'rules-tile-preset').click();
-  assert.equal(view(w), 'presets');
-  assert.deepEqual(notes(w), ['Presets is not on the page. Use Customize to show it again.']);
-  viewBtn(w, 'prices').click();
-  assert.deepEqual(notes(w), [], 'a view whose panel shows has no note');
-});
-test('Rules views: each group tile with Rules hidden in Customize says Rules is not on the page', () => {
-  const w = boot({ tab: 'rules', store: { [STORE]: JSON.stringify({ tabs: { rules: { hidden: ['rules'] } } }) } });
-  deliver(w, studio());
-  for (const k of ['belt', 'models', 'landing', 'spend']) {
-    viewBtn(w, 'prices').click();
-    act(bar(w), `rules-tile-${k}`).click();
-    assert.deepEqual([view(w), notes(w)], ['rules', ['Rules is not on the page. Use Customize to show it again.']], `the ${k} tile`);
-  }
 });
 
 // Bug: text in the bar under 4.5:1 on its own ground in either theme: the bar, a count, the picked view, the search's
@@ -313,7 +252,7 @@ const used = (pct) => { const d = studio(); d.panels.rules.data.limit = { pct };
 // Bugs: a tile that showed another view or group, a value not the one in force, or a jump that kept the search text
 // or Modified from preset, so the group picked showed only some of its rules.
 test('Rules summary: the five tiles show the value in force and jump to Presets or to their group of Rules', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, studio());
   assert.deepEqual(Array.from(bar(w).querySelectorAll('.rules-summary .rules-tile'), (b) => [b.querySelector('.rules-tile-name').textContent, b.querySelector('.rules-tile-value').textContent]),
     [['Active preset', 'Solo, 2 rules differ'], ['Belt & lanes', '3 cards at once'], ['Models & AI', `Builder: ${w.DASH.panels.rules.data.modelSettings.builder.model}`],
@@ -338,7 +277,7 @@ test('Rules summary: the five tiles show the value in force and jump to Presets 
 
 // Bug: a name with a code span (a preset named with backticks) showed its backticks, in a tile and in the Undo bar.
 test('Rules summary: a preset name in backticks shows as a code span in its tile and in the Undo bar', () => {
-  const w = boot({ tab: 'rules' }), d = studio();
+  const w = page(), d = studio();
   d.panels.rules.data.presets.presets[0].name = 'Build `fast`';
   w.localStorage.setItem('conveyor-board-rules-last', JSON.stringify({ sample: { what: 'applied Build `fast`', at: iso(T0), repo: 'sample', undo: [['cap', ['2']]] } }));
   deliver(w, d);
@@ -349,7 +288,7 @@ test('Rules summary: a preset name in backticks shows as a code span in its tile
 
 // Bug: a tile pressed with the Rules panel collapsed showed an empty Rules view.
 test('Rules summary: a group tile opens a collapsed Rules panel at its group', () => {
-  const w = boot({ tab: 'rules', store: DATA_FOLDED });
+  const w = page('?tab=rules', { store: DATA_FOLDED });
   deliver(w, studio());
   tile(w, 'spend').click();
   assert.deepEqual([view(w), rulesP(w).dataset.collapsed], ['rules', 'false']);
@@ -359,7 +298,7 @@ test('Rules summary: a group tile opens a collapsed Rules panel at its group', (
 // Odd data. Bugs: a tile that threw, or said a value the record does not hold, with no preset in force, no models
 // named, no weekly pause and the Pull request choice; and a value that stayed stale after a change made here.
 test('Rules summary: no preset, no models and no pause each say so; a change shows in its tile at once', async () => {
-  const w = boot({ tab: 'rules' }), d = full(), r = d.panels.rules.data;
+  const w = page(), d = full(), r = d.panels.rules.data;
   delete r.modelSettings;
   r.control = { ...r.control, guard: null, landAs: 'pr', cap: 1 };
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ ...r.control, cap: 2 })) };
@@ -374,7 +313,7 @@ test('Rules summary: no preset, no models and no pause each say so; a change sho
 // Bugs: the groups were a list on the left with no mark of the groups that differ from the preset, a part of a group
 // was not a card, and a refresh took the focus off a pill, a tile or a control in a card.
 test('Rules pills: a dot marks each group with a rule that differs from the preset; pills, tiles and cards keep the focus across a refresh', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, studio());
   const pills = Array.from(rulesP(w).querySelectorAll('.rules-index .rules-index-item'));
   assert.deepEqual(pills.filter((b) => b.querySelector('.rules-dot')).map((b) => b.dataset.act), ['rules-set-belt', 'rules-set-testing'], 'Cards at once and the Test step differ');
@@ -399,7 +338,7 @@ test('Rules pills: a dot marks each group with a rule that differs from the pres
 // Bugs: Undo only in the Rules panel's head, gone from view in another view or far down the tab; or a bar's Undo that
 // skipped undoAsk (it turned a Build choice off and skipped queued issues on one click).
 test('Rules Undo bar: shows with an Undo in each view, and asks again before it skips queued issues', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, studio());
   assert.equal(barUndo(w), null, 'no change made here: no bar');
   assert.ok(grid(w).compareDocumentPosition(undoBar(w)) & w.Node.DOCUMENT_POSITION_FOLLOWING, 'the bar is under #grid');
@@ -432,7 +371,7 @@ test('Rules Undo bar: shows with an Undo in each view, and asks again before it 
 // Bugs: the bar's Undo after a click in the setup went as a setup action (setup: true, which the host refuses for
 // most changes); and a bar hidden while its Undo was armed kept that button, so the page's reload waited on it.
 test('Rules Undo bar: its Undo goes from the Rules panel after a setup click; hidden, it keeps no armed Undo', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, studio());
   const p2 = () => act(rulesP(w), 'rule-P2');
   p2().click();
@@ -441,7 +380,7 @@ test('Rules Undo bar: its Undo goes from the Rules panel after a setup click; hi
   assert.deepEqual(await sent(w, () => barUndo(w).click()), [{ action: 'rules', args: ['P2=on'], repo: 'sample' }], 'no setup: true');
   await sent(w, () => barUndo(w).click());
   assert.ok(undoBar(w).querySelector('[data-armed]'), 'armed: turning P2 off again skips queued issues');
-  w.document.getElementById('tab-overview').click();
+  w.document.getElementById('nav-live').click();  // v2's Live Floor, on the Overview tab
   assert.deepEqual([undoBar(w).hidden, undoBar(w).querySelector('[data-armed]')], [true, null], 'hidden on Overview, with no armed Undo left in it');
 });
 
@@ -449,7 +388,7 @@ test('Rules Undo bar: its Undo goes from the Rules panel after a setup click; hi
 // Presets or Projects, was said in the Rules panel, which those views hide. It is said in the panel the view shows, and
 // in a view with no Rules panel of its own (Projects) on the bar's own line.
 test('Rules Undo bar: the host\'s refusal of its Undo shows in the view it was clicked in', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, studio());
   const p2 = () => act(rulesP(w), 'rule-P2');
   p2().click();
@@ -469,7 +408,7 @@ test('Rules Undo bar: the host\'s refusal of its Undo shows in the view it was c
 // Bug (review E3): with the view's panel collapsed (Presets here), the bar's Undo still went from it, so the host's
 // refusal was said in its hidden body. It is said on the bar's own line.
 test('Rules Undo bar: the host\'s refusal of its Undo shows on the bar when the view\'s panel is collapsed', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, studio());
   const p2 = () => act(rulesP(w), 'rule-P2');
   p2().click();
@@ -490,25 +429,25 @@ test('Rules Undo bar: the host\'s refusal of its Undo shows on the bar when the 
 // project picked, one with no Undo: the bar showed the first project's answer there.
 test('Rules Undo bar: the answer to its Undo stays in Projects with no Undo left, for its own project only', async () => {
   const AT = '2026-11-28T19:19:01Z', last = { what: 'applied Bug bash (2 rules)', at: iso(T0 - 60000), repo: 'sample', undo: [['preset', ['undo', '--at', AT]]] };
-  const w = boot({ tab: 'rules', store: { 'conveyor-board-rules-last': JSON.stringify({ sample: last }) } });
+  const w = page('?tab=rules', { store: { 'conveyor-board-rules-last': JSON.stringify({ sample: last }) } });
   const d = studio(), m = d.panels.machine.data;
   Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: { ...clone(d.panels.rules.data), repo: 'widgetshop' } } });
   Object.assign(m, { repos: ['sample', 'widgetshop'], projects: [m.projects[0], { ...m.projects[0], repo: 'widgetshop' }] });
   deliver(w, d);
-  pickProject(w, 'sample');
+  showAt(w, 'sample');
   viewBtn(w, 'projects').click();
   assert.deepEqual(await sent(w, () => barUndo(w).click()), [{ action: 'preset', args: ['undo', '--at', AT], repo: 'sample' }], 'the bar\'s Undo sends the preset undo');
   const line = () => undoBar(w).querySelector(':scope > .rules-note'), text = () => (line() ? line().textContent : null);
   assert.equal(barUndo(w), null, 'no Undo is left for the new last change');
   const done = 'Done. Queue forecast updates in about a minute.';
   assert.deepEqual([undoBar(w).hidden, text()], [false, done], 'the success line of the bar\'s Undo shows in Projects');
-  pickProject(w, 'widgetshop');
+  showAt(w, 'widgetshop');
   assert.ok(undoBar(w).hidden && text() !== done, `widgetshop, with no Undo, shows no bar with sample's answer: hidden ${undoBar(w).hidden}, line ${text()}`);
 });
 
 // Bug: the bar's Undo of a Lanes change sent the lanes back over a `control lanes` saved since (lanesStill skipped).
 test('Rules Undo bar: hides over lanes changed since, and its Undo held from before sends nothing', async () => {
-  const w = boot({ tab: 'rules' }), lanes = (l) => { const d = studio(); d.panels.rules.data.control = { ...d.panels.rules.data.control, cap: 2, lanes: l }; return d; };
+  const w = page(), lanes = (l) => { const d = studio(); d.panels.rules.data.control = { ...d.panels.rules.data.control, cap: 2, lanes: l }; return d; };
   const d = lanes([[], []]);
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(d.panels.rules.data.control)) };
   deliver(w, d);

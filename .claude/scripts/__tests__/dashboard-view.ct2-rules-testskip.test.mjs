@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's Run the Test step row: the rule Skip the Test step, the control record's rules.testskip, shown the other way
-// round (On = testskip off) and sent as `control rules testskip=<on|off>`. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom, at Rules › Rules: the Run the Test step row, the rule Skip
+// the Test step, the control record's rules.testskip, shown the other way round (On = testskip off) and sent as
+// `control rules testskip=<on|off>`. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
+// (v2.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, deliver, next, settle, full, act, rulesP, ruled } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, rulesP, ruled } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
+// v2's page at Rules › Rules, the view of the rules' groups.
+const page = () => v2({ query: '?tab=rules&view=rules' });
 // The Rules part with the record's rules.testskip (and rules.teststeponly) as given; undefined leaves the field out.
 function data(skip, only) {
   const d = full(), r = d.panels.rules.data;
@@ -26,7 +31,7 @@ const REFUSED = 'testskip=on with teststeponly=on is refused: with no Test step,
 test('Rules: the Run the Test step row is in Testing & checks before Test step, On by default, and a choice sends testskip', async () => {
   const dflt = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8')).rules.testskip;
   assert.equal(dflt, false, 'the rule starts off');
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(dflt, false));
   assert.ok(ruled(w).querySelector('[data-set="testing"] [data-rule="testskip"] + [data-rule="teststep"]'), 'the row is in Testing & checks, right before Test step');
   assert.equal(row(w).querySelector('.board-label').textContent, 'Run the Test step');
@@ -57,7 +62,7 @@ test('Rules: the Run the Test step row is in Testing & checks before Test step, 
 // Bug this guards: the host refuses testskip=on with teststeponly=on, but the Board offered the choice that makes the
 // pair, so a click was only refused after it was sent, with no reason on the button.
 test('Rules: Run the Test step Off and Only the Test step runs tests On are disabled while the other rule is on, with the reason', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(false, true));
   const off = act(rulesP(w), 'testskip-step-off');
   assert.ok(off.disabled, 'with teststeponly on, Run the Test step Off is disabled');
@@ -76,7 +81,7 @@ test('Rules: Run the Test step Off and Only the Test step runs tests On are disa
 // and Skip Test step at 1 card at once On (teststep=solo) with Run tests in the Test step only On was offered, then
 // refused after it was sent. Each such choice is off, with a line in its row that names the rule that stops it.
 test('Rules: a test-rule choice the other rule stops is off, and its row says which rule stops it', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const conflict = (k) => Array.from(ruled(w).querySelectorAll(`[data-rule="${k}"] .rules-conflict`), (p) => p.textContent);
   const SOLOBAD = 'teststep=solo with teststeponly=on is refused: with no Test step, the sessions must run the tests. Turn one of the two back';
   const d = data(false, true);
@@ -99,7 +104,7 @@ test('Rules: a test-rule choice the other rule stops is off, and its row says wh
 
 // Bug this guards: a record from an engine before the rule was sent a rule its engine refuses.
 test('Rules: the Run the Test step row, with testskip unknown to the record, is not sent', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(undefined, false));
   assert.match(row(w).textContent, /needs a newer Conveyor/);
   assert.ok(Array.from(row(w).querySelectorAll('button')).every((b) => b.disabled), 'no choice is offered');
