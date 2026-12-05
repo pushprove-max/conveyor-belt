@@ -263,18 +263,35 @@ okempty() { # <worktree>
     /^-- (ok|FAIL|timeout|notrun) / { f = $0; sub(/^-- [^ ]+ /, "", f); if ($2 == "ok" && sub(/ \(cached\)$/, "", f)) print f; else if (f == cur) cur = "" }' \
     "${l[@]}" 2>/dev/null | jq -cRn '[inputs | select(. != "")] | unique' 2>/dev/null || echo '[]'
 }
+# The files the card's change (staged in <worktree>) adds, edits, renames or deletes, as a JSON list: the card's own
+# test files, which no failure of the card's makes a flaky entry, keeps off or passes on one run again (#2906). []
+# when <worktree> is not the top of a git worktree (the record's own unit fixtures); fails when the change cannot be read.
+cardstaged() { # <worktree>
+  local chg
+  chg=$(git -C "$1" rev-parse --show-prefix 2>/dev/null) && [ -z "$chg" ] || { echo '[]'; return 0; }
+  chg=$(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD 2>/dev/null) || return 1
+  jq -cRn '[inputs | select(. != "")]' <<<"$chg"
+}
+# Whether a run's failures (testfails() json: a file that failed, or one its own time limit stopped) name a file of the
+# card's change (cardstaged()); a change that cannot be read counts as one. tests()'s run again (testagain()) does not
+# run for such a run: one lucky pass would land the card's own flaky test, and the fix round sees the failure as it was.
+stagedfails() { # <worktree> <testfails() json>
+  local chg; chg=$(cardstaged "$1") || return 0
+  jq -e --argjson c "$chg" '[.files[]?.file, (.ownLimit // [])[]] | any(.[]; IN($c[]))' <<<"$2" > /dev/null 2>&1
+}
 # A card's test run that passed on re-run (<worktree>.first), recorded by tests() as it ends: one entry for each case
 # that had not passed, the card its source (the worktree's name; its issue the number that ends it, none for 0:
 # lib/pick.sh). A run again that failed, given its failures (testfails()), adds only the cases that passed in it (PASSEDAGAIN): their
 # file passed, or the case printed ok; a case it did not run, or that failed again, is no entry. Nor, either way, is a
-# case of a file the run again reported ok without running it (okempty(): #2139). A batch's run in the
+# case of a file the run again reported ok without running it (okempty(): #2139), nor of a file the card's change
+# touches (cardstaged(): its own test, #2906), none when the change cannot be read. A batch's run in the
 # card's worktree is the card's. A failure here is said and leaves the card as it is.
 flakyrun() { # <worktree> [testfails() of the run again, when it failed]
   local e c=${1##*/} n z
   n=${c##*-}; [[ $n =~ ^[1-9][0-9]*$ ]] || n=null # a main-red fix card or a land-branch card ends in -0: no issue
-  z=$(okempty "$1")
+  z=$(cardstaged "$1") && z=$(jq -cn --argjson a "$(okempty "$1")" --argjson b "$z" '$a + $b') || return 0
   # A unit is `<file>` or `<file>: <case>`: one of a file in $z is left out.
-  local nz='select(. as $u | any($z[]; $u == . or ($u | startswith(. + ": "))) | not)'
+  local nz='select(. as $u | any($z[]; . as $f | $u == $f or ($u | startswith($f + ": "))) | not)'
   if [ $# -ge 2 ]; then
     # The run's result goes in by file, not as an argument: one argument over 128 KiB fails to start jq on Linux.
     e=$(jq -ce --arg c "$c" --argjson n "$n" --argjson z "$z" --slurpfile l <(printf '%s' "${2:-null}") "$NOTPASSED$PASSEDAGAIN"'$l[0] as $l | [passedagain($l)[] | '"$nz"' | {case: ., card: $c, issue: $n}] | select(length > 0)' "$1.first" 2>/dev/null) || return 0
@@ -299,8 +316,7 @@ flakycard() { # <card> <worktree> <verdicts: [{case, file, verdict}]> <the units
   local chg e err n=${1##*-} w=()
   [ -n "$5" ] && [ "$4" != '[]' ] || return 0
   [[ $n =~ ^[1-9][0-9]*$ ]] || n=null
-  chg=$(git -C "$2" -c core.quotePath=false diff --cached --name-only --no-renames HEAD 2>/dev/null) || return 0
-  chg=$(jq -cRn '[inputs | select(. != "")]' <<<"$chg") || return 0
+  chg=$(cardstaged "$2") || return 0
   # The run's result goes in by file, not as an argument: one argument over 128 KiB fails to start jq on Linux.
   mapfile -t w < <(jq -r --slurpfile p <(printf '%s' "$4") --slurpfile l <(printf '%s' "${6:-null}") --argjson chg "$chg" "$NOTPASSED"'[$p[0][] | if .case == null then .file else "\(.file): \(.case)" end] as $ok
     | ($l[0] | objects // {}) as $l | ([($l.stopped | arrays // [])[], ($l.timeout.file? | strings)] - ({failures: ({files: []} + $l)} | notpassed)) as $lt
@@ -341,11 +357,19 @@ PASSEDAGAIN='def passedagain($l): if ($l | type) != "object" then [] else
 # line names the file. What it read of a case's issue is kept as its closedAt (flakysetat(), as flakyclosed() keeps
 # it), so the snapshot's off follows what card test steps do after the issue closes again on GitHub. The record is read
 # again and written under flaky()'s lock, so an entry another writer added meanwhile stays; a record that cannot be
-# locked or written keeps what it had, and the next card test step tries again.
+# locked or written keeps what it had, and the next card test step tries again. Nothing in a file the card's change
+# touches (cardstaged()) is kept off: the card's own test runs (#2906); with a change that cannot be read, nothing is.
+# Nor does a line an earlier run's list left for a case on the record in such a file keep it off: the `ok` (a case it
+# kept off shows as passed) or `off` line of the case, the `pass` or `off` line of a whole file, as the list is read again.
 flakyoff() { # <worktree>
-  local rec c n f k s add='' saw='' u lock
+  local rec c n f k s add='' saw='' u lock own drop=''
   rec=$(jq -ce 'objects' "$FLAKY" 2>/dev/null) || return 0
+  own=$(cardstaged "$1") && own=$(jq -r '.[]' <<<"$own") || return 0
   while IFS=$'\t' read -r c n f k; do
+    if grep -qxF -e "$f" <<<"$own"; then # a file of the card's change: its own test runs (#2906)
+      if [ "$k" = - ]; then drop+="pass"$'\t'"$f"$'\n'"off"$'\t'"$f"$'\n'; else drop+="ok"$'\t'"$f"$'\t'"$k"$'\n'"off"$'\t'"$f"$'\t'"$k"$'\n'; fi
+      continue
+    fi
     if [ "$n" != - ]; then
       s=$(timeout 20 gh issue view "$n" --json state,closedAt 2>/dev/null | jq -r '"\(.state // "")\t\(.closedAt // "")"' 2>/dev/null) || s=''
       if [ "$k" != - ]; then case ${s%%$'\t'*} in CLOSED) saw+="$c"$'\t'"$n"$'\t'"${s#*$'\t'}"$'\n' ;; OPEN) saw+="$c"$'\t'"$n"$'\t'$'\n' ;; esac; fi
@@ -367,6 +391,9 @@ flakyoff() { # <worktree>
       | (capture("^(?<f>.+?): (?<k>.+)$") // (select(. as $c | any($r.filed[]?; .case == $c and .issue != null)) | {f: ., k: "-"}))] | unique[] as $x
     | (if $x.k == "-" then $x.f else "\($x.f): \($x.k)" end) as $c
     | ([$r.filed[]? | select(.case == $c) | .issue][-1] // "-") as $n | [$c, $n, $x.f, $x.k] | @tsv' <<<"$rec") # "-": no issue filed, or no case: a whole file (a tab IFS would join an empty field)
+  if [ -n "$drop" ] && [ -e "$1.rerun" ]; then
+    { grep -vxF -f <(printf '%s' "$drop") "$1.rerun"; [ $? -le 1 ]; } > "$1.rerun.tmp" && mv -f "$1.rerun.tmp" "$1.rerun" || rm -f "$1.rerun.tmp"
+  fi
   [ -z "$add" ] || printf '%s' "$add" >> "$1.rerun"
   [ -n "$saw" ] && u=$(printf '%s' "$saw" | jq -cRn '[inputs | split("\t") | [.[0], (.[1] | tonumber), (.[2] // "")]]') \
     && [ "$(flakysetat "$rec" "$u")" != "$rec" ] || return 0

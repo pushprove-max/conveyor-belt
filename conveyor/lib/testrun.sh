@@ -254,7 +254,8 @@ testrec() { # <worktree> <exit> <seconds>
 # not start (testrec()). Adds its wait in testslot() alone to TEST_SLOTS, a running sum no run clears (stepwait(), lib/testcache.sh), and when it was, "<from>:<to> " in epoch seconds, to the list TEST_SLOTSAT.
 # A card's run (test.command) that ends with cases that did not pass (failed, or never finished: killed or timed out)
 # runs once more, still holding the slot, for those cases alone (the owner, 2026-11-13: a failure goes to a fix
-# session only when it fails again). What passed is not run again: <worktree>.rerun, which CONVEYOR_TEST_RERUN names
+# session only when it fails again), unless a file that did not pass is one the card's staged change touches
+# (testagain(), flaky.sh stagedfails(), #2906): that run's failure goes to the fix session. What passed is not run again: <worktree>.rerun, which CONVEYOR_TEST_RERUN names
 # to the command (README.md), says it (testlist.sh rerunlist()). The run after a fix session that left the staged change as it was,
 # byte for byte (a whitespace edit is a change, and cardpatch() sees it), runs only what had not passed. The run
 # after a session that changed it on the same HEAD (a fix: the owner, 2026-11-13, only failed tests run again and
@@ -425,11 +426,11 @@ testslot() { # <worktree>
         action: $a, waitFor: "slot"}' > "$1.live.tmp" 2>/dev/null && mv -f "$1.live.tmp" "$1.live"
     done
 }
-# testagain(): the run again of a first run that failed.
+# testagain(): the run again of a first run that failed, unless it failed a file of the card's change (flaky.sh stagedfails(), #2906): that run's failure and list stand, for the fix round.
 testagain() { # <worktree>
   if [ ! -s "$1.wide" ] && [ $rc != 0 ] && [ -n "$p" ] && f=$(testfails "$1.test" "$rc") && f=$(nopass "$1" "$f") && rerunlist "$1" "$p" "$f" "$b" "$t" \
     && { [ -z "$off" ] || printf '%s\n' "$off" >> "$1.rerun"; } \
-    && { [ -z "$TEST_FAST" ] || jq -r '.files[].file | "fail\t\(.)"' <<<"$f" >> "$1.rerun"; }; then
+    && { [ -z "$TEST_FAST" ] || jq -r '.files[].file | "fail\t\(.)"' <<<"$f" >> "$1.rerun"; } && ! stagedfails "$1" "$f"; then
     # A run that stopped at its first failure (TEST_FAST: listcmd()) ran none of a failed file's cases after its
     # failed one: the run again runs each failed file (a `fail` line naming no case), all its cases but those an `ok`
     # line names as passed when the command can leave out one case (the whole file when it cannot), so a pass of the

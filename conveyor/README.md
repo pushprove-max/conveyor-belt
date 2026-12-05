@@ -1176,7 +1176,9 @@ slot, for those cases alone: the cases that passed are not run again when the te
 test file that the command can only run whole, with `failfast` on or off, runs all its cases again. After a run that stopped at its first
 failure (`failfast`, above), it runs each failed file, and repeats the cases of that file that passed when the test
 command cannot leave them out. Only when a case still does not pass does the
-card go to its fix session; a card whose re-run passes goes on with no fix session. A card gets 3 such fix sessions
+card go to its fix session; a card whose re-run passes goes on with no fix session. A run where a test file that the
+card's change adds, edits, renames or deletes did not pass does not run again: the card goes to its fix session with
+that run's failures, so one lucky pass cannot land a new flaky test. A card gets 3 such fix sessions
 (fix rounds), and is blocked when a case still does not pass after the third. A fix session that leaves the
 card's staged change as it was is followed by a run of only the cases that had not passed, not the whole selection.
 A fix session (or any session) that changes the change is followed by a run of the cases that had not passed in the
@@ -2226,7 +2228,8 @@ that only the Test step's time limit stopped in the card's last run adds no entr
 that its own time limit stopped is a failure, and adds an entry as above. A file that a run again or the run on main
 shows as `ok` but did not run passed nothing, so it adds no entry. This is a file with the line `-- ok <file> (cached)`,
 or a file whose own run printed `TESTRUN files=0` (it selected no test). A later fix
-round of the same card adds no second entry.
+round of the same card adds no second entry. A test file that the card's change adds, edits, renames or deletes adds
+no entry from that card, and the card's test step does not keep any of its cases off.
 
 A case the record names as `<file>: <case>` is kept off card test steps until its flaky issue
 closes: while no issue is filed for it yet, while the last one is open or GitHub does not say, and after it closed

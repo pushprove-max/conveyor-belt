@@ -1152,9 +1152,12 @@ flags in a line the card itself adds gets one more fix round instead of a follow
 
 ## Tests
 
-A card's tests run before it lands. When some cases fail, they run once more before any fix session. A card whose
+A card's tests run before it lands. When some cases fail, and none of them is in a test file that the card's change
+adds or changes, they run once more before any fix session. A card whose
 re-run passes goes on with no fix, and the Board shows its Test step as "passed on re-run" (`conveyor/README.md`, The
-test step). A case that failed and then passed on the re-run goes on the flaky-test record. A file that was still
+test step). A case that failed and then passed on the re-run goes on the flaky-test record. When a test file that the
+card's change adds or changes fails, the tests do not run again: the card goes to a fix session, and the file gets no
+flaky entry. The card's Test step also runs the cases of that file that the flaky-test record keeps off. A file that was still
 running when the Test step's time limit stopped it is not flaky: it runs once more, and a pass then adds no flaky
 entry. A case that failed in it before the stop and then passed on the re-run still goes on the record.
 
