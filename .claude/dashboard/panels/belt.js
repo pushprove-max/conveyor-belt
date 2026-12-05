@@ -71,17 +71,18 @@
     return el;
   }
   // When the card was picked up, and its overall time from then to now (the earlier cards' seconds added: its tooltip
-  // then says so, and "Show the time of every step" shows those earlier attempts).
+  // then says so, and "Show the time of every step" shows those earlier attempts). Both are measures (ctx.text):
+  // Started and Overall.
   function times(c, ctx) {
-    const h = ctx.h, box = h('span', 'card-times');
+    const h = ctx.h, box = h('span', 'card-times fact-row');
     const start = c.start || c.pickedAt;
     if (!start) return box;
-    box.append(h('span', null, `started ${ctx.when(start)}`), h('span', null, ' · '));
+    box.append(ctx.text.measure('Started', ctx.when(start)));
     let all = null;
-    if (num(c.totalSec)) all = h('span', null, `${ctx.dur(c.totalSec)} overall`);
-    else if (c.pickedAt) all = ctx.since(c.pickedAt, ' overall', num(c.priorSec) ? c.priorSec : 0);
+    if (num(c.totalSec)) all = h('span', null, ctx.dur(c.totalSec));
+    else if (c.pickedAt) all = ctx.since(c.pickedAt, '', num(c.priorSec) ? c.priorSec : 0);
     else box.append(h('span', null, 'overall time not read'));
-    if (all) box.append(ctx.earlierTip(all, c.earlier));
+    if (all) box.append(ctx.text.measure('Overall', ctx.earlierTip(all, c.earlier)));
     return box;
   }
   // The pieces of a line in order, each [kind, value, make]: a piece whose kind and value are the ones shown stays that
@@ -405,15 +406,17 @@
         const model = c.fromRecords === true ? 'new card: details come with the next snapshot' : (c.model ?`${ctx.modelName(c.model)}${typeof c.effort === 'string' && c.effort ? ` at ${c.effort}` : ''}` : '') || (slotWait ? 'waiting for a test slot' : skipped && (c.step === 'tests' || c.step === 'landing') ? 'waiting to land' : c.step === 'tests' || c.step === 'proof' ? 'running tests' : 'no AI model in this step');
         if (redo(meta, [c.repo, model])) meta.replaceChildren(ctx.tag(c.repo), h('span', null, model), h('span', 'live-cost'));
         // The cost is the same node from one change to the next: the dollars are drawn again only when they changed (so
-        // they count on from the figure shown), the tokens' text is set in place.
+        // they count on from the figure shown), the tokens' number is set in place. As parts (ctx.text): the dollars the
+        // measure Cost so far, the tokens a count tile, left out until a token is read.
         const cost = meta.lastChild;
         if (redo(cost, [c.card, c.reading, c.atEnd, c.usd, c.estimate === true])) {
-          if (c.reading) cost.replaceChildren(ctx.number(`usd:${c.card}`, c.usd, (v) => ctx.money(v, c.estimate === true)), h('span'));
+          if (c.reading) cost.replaceChildren(ctx.text.measure('Cost so far', ctx.number(`usd:${c.card}`, c.usd, (v) => ctx.money(v, c.estimate === true))), ctx.text.count('', 'tokens'));
           else cost.replaceChildren(c.atEnd === true ? 'cost shown when the step ends' : 'no reading yet');
         }
         if (c.reading) {
-          const text = tok !== null ? ` · ${count(tok)} tokens so far` : typeof c.usd === 'number' ? ' so far' : '';
-          if (cost.lastChild.textContent !== text) cost.lastChild.textContent = text;
+          const tile = cost.lastChild, n = tok !== null ? count(tok) : '';
+          tile.hidden = tok === null;
+          if (tile.firstChild.textContent !== n) { tile.firstChild.textContent = n; tile.classList.toggle('fact-zero', tok === 0); }
         }
         // Its Test step that ran no test stays drawn, skipped as the track gives it, with the rule Skip the Test step on too.
         track.hidden = !ctx.track(track, t, skipped ? false : c.testSkip);

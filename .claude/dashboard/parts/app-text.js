@@ -247,7 +247,7 @@
     return { at: -1, label: '' };
   }
   // dwRow: a row of a Done-when item's block, its label bold then its body (dwItems() in board-cards.js; belt-reviews.js).
-  const findingText = { dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, get KINDS() { return KINDS; } };
+  const findingText = { dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).
@@ -677,8 +677,9 @@
     const n = item && item.issue, p = item && item.part, at = p && Number.isInteger(p.n) && Number.isInteger(p.of) && p.n >= 1 && p.n <= p.of && splitPart(item.name) ? ` (${p.n}/${p.of})` : '';
     return item && typeof item.name === 'string' && item.name ? item.name + at : typeof n === 'number' && n > 0 ? `#${n}` : 'branch';
   }
+  const issueUrl = (u) => typeof u === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+$/.test(u); // a GitHub issue's address (also app-facts.js issueRef)
   function issueLink(item) {
-    if (!item || typeof item.url !== 'string' || !/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+$/.test(item.url)) return h('span', 'issue', issueLabel(item));
+    if (!item || !issueUrl(item.url)) return h('span', 'issue', issueLabel(item));
     const a = h('a', 'issue', issueLabel(item)); a.href = item.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a;
   }
   // Reuses the node of every item that is still there (by key), so a row keeps its focus, its typed text and the

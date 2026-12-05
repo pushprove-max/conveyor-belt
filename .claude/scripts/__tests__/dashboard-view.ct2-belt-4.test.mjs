@@ -3,7 +3,7 @@
 // fix, its reviews, its cost so far, what it waits on, and cards that landed in one batch. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, next, P, trackOf, counts, full, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { deliver, next, P, trackOf, counts, full, cases, openEvery, measures, countTiles } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 // v2's page at Live Floor's On the Belt; shown() opens the view that shows each panel a check reads.
 const ACTIVE = '?tab=overview&view=active';
@@ -142,15 +142,19 @@ test('a card with no token read yet says no reading yet, never $0; one with a re
     const data = full();
     Object.assign(data.panels.belt.data.cards[0], over);
     next(w, data);
-    return shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] .row-meta').lastChild.textContent;
+    // As parts: the measure Cost so far, and the tokens a count tile shown once a token is read; else its words.
+    const el = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] .row-meta').lastChild;
+    return el.querySelector('.fact-measure') ? [...measures(el), ...countTiles(el).filter((_, i) => !el.querySelectorAll('.fact-count')[i].hidden)] : el.textContent;
   };
   deliver(w, full());
-  assert.equal(cost({}), '$1.25 · 412k tokens so far');
-  assert.equal(cost({ tokens: { claude: 1250000, codex: 0 } }), '$1.25 · 1.3M tokens so far');
-  assert.equal(cost({ tokens: null }), '$1.25 so far');
+  // Bug it catches (Board facts as parts): the cost was the sentence "$1.25 · 412k tokens so far".
+  assert.deepEqual(cost({}), [['Cost so far', '$1.25'], '412k tokens']);
+  assert.deepEqual(cost({ tokens: { claude: 1250000, codex: 0 } }), [['Cost so far', '$1.25'], '1.3M tokens'], 'the tile counts on in place');
+  assert.deepEqual(cost({ tokens: null }), [['Cost so far', '$1.25']], 'no token read: no tile');
+  assert.deepEqual(cost({ tokens: { claude: 1000, codex: 0 } }), [['Cost so far', '$1.25'], '1k tokens'], 'a token read again: the tile again');
   assert.equal(cost({ usd: null, reading: false }), 'no reading yet');
   assert.equal(cost({ usd: 0, reading: false }), 'no reading yet');
-  assert.equal(cost({ usd: null, reading: true }), 'not priced · 412k tokens so far');
+  assert.deepEqual(cost({ usd: null, reading: true }), [['Cost so far', 'not priced'], '412k tokens']);
   // Bug (#391): a build whose route streams every answer with usage 0 read "no reading yet" for its whole step, which
   // reads as a fault; the snapshot marks it atEnd, and the belt says when the cost comes.
   assert.equal(cost({ usd: null, reading: false, atEnd: true }), 'cost shown when the step ends');

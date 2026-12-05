@@ -335,7 +335,14 @@ the note under **Pause all projects** say what the button does, at each width.
 - **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
   Click a card to open its details. Under **Reviews**, each review is one row: its state chip, for example **Review
   2: changes asked**, and one mark for each severity count, for example **1 P1** and **2 P2**. The row has no judge
-  chips, and nothing in it opens a list of findings.
+  chips, and nothing in it opens a list of findings. A card that waits on others has a chip with only its state,
+  **Held** or **Waiting**. A card on the belt that waits for another card to land first also shows **Waiting**, in
+  the colour of the Waiting bay. Under **Waiting on** or **Held**, one line names each issue that the card waits on.
+  Each issue is a link to it on GitHub, also an issue of another repository, when the card has a GitHub issue. When
+  the Board has a card for that issue, in this project or in another, its title and its state as a chip follow, for
+  example **Queued** or **Held**. The line shows 3 issues and a button such as **13 more** that shows the others. The
+  last line shows the measure **Cost so far** and, for a card on the belt, a count tile such as **3 turns in this
+  step**.
 - **Rules**: **All projects** first, in the **Projects** view ([All projects](#all-projects)), then the panels **Presets**,
   **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
   **Model prices**, one at a time: a bar at the top picks the view ([Rules](#rules)). Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
@@ -392,7 +399,10 @@ last output can be up to 15 s behind. If the page cannot keep its live connectio
 every 15 s, and these figures can be up to 30 s behind.
 
 On the belt, a running card shows the model of its step with the effort beside it, for example "Claude Opus 5.5 at
-high". When the effort is not known, it shows the model alone.
+high". When the effort is not known, it shows the model alone. The head of the card's row shows two measures:
+**Started**, the time Conveyor picked the card, and **Overall**, its time from then to now. Beside the model, the
+measure **Cost so far** shows the card's dollars, and a count tile shows its tokens, for example **412k tokens**.
+Before Conveyor reads a token, the tile is not there.
 
 A new issue shows in Queue when the loop next asks GitHub for the open issues, before each pick. When the loop does not
 run, it shows when the Board's feed next asks GitHub. An issue that you release shows in Queue when the Board next reads
@@ -465,8 +475,8 @@ build machine for its state every 600 seconds, not every 60 seconds. Within 60 s
 every 60 seconds again.
 
 Sometimes a project's snapshot takes too long to make again. The feed then stays live, and the **Age of the data on
-this page** row in Health says `the <repo> snapshot is rebuilding (<n>m behind; counts are live)` while it is
-more than a minute behind. It says this also when the feed of another project is down. The counts on the belt are current. The other data of that project is as old as its last
+this page** row in Health shows "the <repo> snapshot", a yellow **rebuilding** chip, the measure **Behind** (for
+example "5m") and "counts are live" while it is more than a minute behind. It says this also when the feed of another project is down. The counts on the belt are current. The other data of that project is as old as its last
 snapshot.
 
 When Conveyor cannot make a new snapshot of a project, the **Snapshot (state record of Conveyor)** row in Health shows
@@ -948,6 +958,9 @@ When the data does not come, they say why.
   The Next step names only the buttons that can work now. When a push fails, the row has the same buttons while
   cards that landed wait for a push, also when the fix card is on main. When the fix card is on main and Conveyor
   does not run, the Next step says that Conveyor does not push it, and names the buttons to push it.
+- **Weekly spend** in Health shows for a machine that pays by API. With a weekly spending cap, it shows a pace chip,
+  for example **Under pace**, and the measure **Weekly cap spent**, for example "$412.50 of $1,000.00", with a bar of
+  the share spent. With no cap, it shows **No cap set** and the measure **Spent this week**.
 - Flaky tests and Test times have their own buttons (above). Each other Health row keeps its next step as text. The
   step is on the machine (sign in, start Conveyor, free disk space, send SIGCONT), is a choice of a value on the Rules
   tab (a reviewer and its model, the account that takes the work, a lower **Cards at once** for **Weekly spend** and
@@ -958,9 +971,12 @@ When the data does not come, they say why.
   main from GitHub." Click **Raw error** to read the error one row for each line, with **Copy the raw text** to copy
   it as it came.
 - **Work now**, at the foot of Health, shows what keeps the Conveyor machine busy now. Open it to read the machine.
-  Each card's busy processes come first, grouped by card and step, the heaviest CPU first. Then come the busy
+  Each card's busy processes come first, grouped by card and step, the heaviest CPU first. The head of each group
+  shows the card's issue (or the card id when it has no issue), its project, its step as a chip, for example **test
+  step**, and the measure **CPU**, for example "90% of a core". The issue is a link to it on GitHub when Health
+  knows the project's GitHub address, also on a Board of one project. Then come the busy
   processes that no card owns, such as another program or a stray test process. A closed card that still runs
-  processes shows **closed: left over**, with the command that stops them. **Read again** reads the machine again.
+  processes shows a yellow **closed: left over** chip, with the command that stops them. **Read again** reads the machine again.
   It is the same list as `conveyor.sh work`.
 - Health has three tabs. **Status** shows the checks above and **Work now**. **Performance** shows six tiles of the
   Conveyor machine, each with a small line chart: **CPU & forks/s**, **Memory & /tmp** (or **Memory & Swap**),

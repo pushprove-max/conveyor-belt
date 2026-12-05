@@ -129,6 +129,10 @@ test('Held: a waiting card says the state of each issue it waits on as a chip, a
   assert.deepEqual(chips, [['waiting for', 'chip chip-warn'], ['blocked', 'chip chip-bad'], ['waiting for a yes', 'chip chip-warn'],
     ['waiting for', 'chip chip-warn'], ['waiting for', 'chip chip-warn']], line.outerHTML);
   assert.deepEqual(Array.from(line.querySelectorAll('.fact-card'), (c) => c.textContent), [card], 'the card it names is a card\'s name');
+  // Bug it catches: names()' list place (its last argument) was read as the text between the names, so the card's
+  // address and " waits" stood between the issues. ", " stands between them.
+  const between = Array.from(line.querySelector(':scope > .fact-names').childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent);
+  assert.deepEqual(between, Array(ns.length - 1).fill(', '), line.textContent);
   assert.deepEqual(Array.from(line.querySelectorAll('a.issue'), (a) => [a.textContent, a.href]),
     [['#20', `${P}/20`], ['#5', `${P}/5`], ['o/r#2', 'https://github.com/o/r/issues/2'], ['#21', `${P}/21`],
       ['other/repo#600', 'https://github.com/other/repo/issues/600'], ['#22', `${P}/22`], ['#23', `${P}/23`], ['#6', `${P}/6`],

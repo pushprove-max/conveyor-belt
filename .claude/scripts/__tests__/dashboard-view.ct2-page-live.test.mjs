@@ -85,10 +85,10 @@ test('v2 page: a time keeps counting between refreshes without a re-render: the 
   const row = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
   const t = row.querySelector('.track-now time[data-since]'), all = row.querySelector('.card-times time[data-since]');
   assert.equal(t.textContent, '5 min in this step');
-  assert.equal(all.textContent, '40 min overall');
+  assert.equal(all.textContent, '40 min');
   tick(w, 120000);
   assert.equal(t.textContent, '7 min in this step');
-  assert.equal(all.textContent, '42 min overall');
+  assert.equal(all.textContent, '42 min');
   assert.equal(panel(w, 'belt').dataset.renders, '1');
 });
 

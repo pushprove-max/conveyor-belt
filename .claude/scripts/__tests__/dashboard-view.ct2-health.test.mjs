@@ -391,7 +391,11 @@ test('Health: a live stream whose snapshot is rebuilding stays Live and says how
   const text = dd(w, 'Age of the data on this page').textContent;
   const said = `the stream ${JSON.stringify(stream)}`;
   assert.match(text, /Live/, `${said}: ${text}`);
-  assert.match(text, /the bookstore snapshot is rebuilding \(5m behind; counts are live\)/, `${said}: ${text}`);
+  // Bug it catches (Board facts as parts): the note was the sentence "the bookstore snapshot is rebuilding (5m behind;
+  // counts are live)". Its state is a warning chip and how far behind a measure; the words stay.
+  const note = dd(w, 'Age of the data on this page').querySelector('.fact-row');
+  assert.deepEqual(Array.from(note.children, (e) => [factText(e).trim(), e.className]),
+    [['the bookstore snapshot', ''], ['rebuilding', 'chip chip-warn'], ['Behind 5m', 'fact-measure'], ['counts are live', '']], `${said}: ${text}`);
   // Bug too: the note began with the prefix of /[u]nits' own note, a word the Board has retired (dashboard-local.test.sh).
   assert.doesNotMatch(text, /bakery|the live stream is down|[u]nits:/, `${said}: ${text}`);
   // Bug (#1933 review): with two records, the other one's feed going down made the stream not live, and that hid this
@@ -401,7 +405,7 @@ test('Health: a live stream whose snapshot is rebuilding stays Live and says how
   part.data.stream = down;
   es.emit('panel', { id: 'health', part, updatedAt: iso(T0) });
   const downText = dd(w, 'Age of the data on this page').textContent;
-  assert.match(downText, /the bookstore snapshot is rebuilding \(5m behind; counts are live\)/, `the stream ${JSON.stringify(down)}: ${downText}`);
+  assert.match(factText(dd(w, 'Age of the data on this page')), /the bookstore snapshotrebuildingBehind 5mcounts are live/, `the stream ${JSON.stringify(down)}: ${downText}`);
   // Bug: that mixed stream's row had no expiry mark (only a live stream's had one), so once its last write was past
   // STREAM_EXPIRE_MS (90 s) the tick never drew it again and it kept saying the counts are live.
   tick(w, 91000);

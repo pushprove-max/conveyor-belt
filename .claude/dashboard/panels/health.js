@@ -320,18 +320,15 @@ window.DASH_APP.panel({
         check('Weekly spend', ctx.chip('Not read', 'warn'), capped ? `the weekly cap is ${ctx.money(api.limitUsd)}, but the Board could not price the spend this week` : 'the Board could not price the spend this week, and there is no weekly cap', resets).next =
           'The Board prices it again in about a minute.';
       } else if (capped) {
-        const usedPct = api.spentUsd / api.limitUsd * 100;
-        const spent = h('span', 'detail');
-        spent.append(ctx.number('api-spent', api.spentUsd, ctx.money), h('span', null, ` of the ${ctx.money(api.limitUsd)} weekly cap spent`));
+        const usedPct = api.spentUsd / api.limitUsd * 100; // the spend a measure (ctx.text), its bar the share spent
+        const spent = ctx.text.measure('Weekly cap spent', ctx.money(api.spentUsd), ctx.money(api.limitUsd), usedPct / 100);
         let pace = ctx.chip('Under pace', 'ok'), next = null;
         if (usedPct >= 100) { pace = ctx.chip('Over the cap', 'bad'); next = `Raise the weekly cap, or wait for the reset; ${SLOW}`; }
         else if (usedPct >= 90) { pace = ctx.chip('Nearly used up', 'bad'); next = `Raise the weekly cap, or wait for the reset; ${SLOW}`; }
         else if (typeof api.underUsd === 'number' && api.underUsd < 0) { pace = ctx.chip('Over pace', 'warn'); next = `At this pace the cap runs out before it resets; ${SLOW}`; }
-        check('Weekly spend', pace, bar(usedPct, `${Math.round(usedPct)} percent of the weekly spending cap spent`), spent, resets, partial).next = next;
+        check('Weekly spend', pace, spent, resets, partial).next = next;
       } else {
-        const spent = h('span', 'detail');
-        spent.append(ctx.number('api-spent', api.spentUsd, ctx.money), h('span', null, ' spent this week'));
-        check('Weekly spend', ctx.chip('No cap set', 'quiet'), spent, resets, partial);
+        check('Weekly spend', ctx.chip('No cap set', 'quiet'), ctx.text.measure('Spent this week', ctx.money(api.spentUsd)), resets, partial);
       }
     }
     // A reading older than OLD_READING_MS says when it was read and how long ago ("from 9:00 AM, 6 h 00 min ago"):
@@ -467,7 +464,7 @@ window.DASH_APP.panel({
       det.append(h('summary', null, `${fine.length} ${fine.length === 1 ? 'check' : 'checks'} fine`), list(fine));
       out.push(keyed(det, 'fine'));
     }
-    out.push(keyed(healthWorkView(ctx), 'work'));
+    out.push(keyed(healthWorkView(ctx, d), 'work'));
     // Under the Status, Performance and Machine tuning tabs (parts/health-tuning.js): out is the Status tab's. The checks failing (faults and warnings) are v2's Telemetry badge (parts/ct-shell.js healthFaults).
     ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el)); el.dataset.faults = String(rows.filter((r) => rank(r) < 2).length);
     // The Data row kept reads the stream of this draw when tick draws its age (dataRow).
@@ -681,10 +678,11 @@ function pluginPane(bugs, ctx) {
 // Work now: what keeps the Conveyor host busy now, as the page server reads it (GET work: `conveyor.sh work` of each
 // record): the busy processes by card and step, the heaviest first, a closed card's marked left over with the command
 // that stops them, then the busy work no card owns. Read when the owner first opens it and on "Read again", never with
-// the live feed; what was read, and whether it is open, are kept here through the panel's redraws.
+// the live feed; what was read, and whether it is open, are kept here through the panel's redraws (d: the panel's data).
 const healthWork = { open: false, busy: false, data: null, error: null };
-function healthWorkView(ctx) {
-  const h = ctx.h, w = healthWork;
+function healthWorkView(ctx, d) {
+  const h = ctx.h, w = healthWork, records = (d && Array.isArray(d.records) ? d.records : []).filter((r) => r && typeof r === 'object');
+  const recordOf = (project) => records.find((r) => r.repo === project) || (records.length === 1 ? records[0] : null); // a busy card's project's Health record: the one of its name, else a Board of one project's one record (a host file with no records names it "project", the engine by its checkout's folder)
   const read = () => {
     if (w.busy) return;
     w.busy = true; w.error = null;
@@ -711,7 +709,8 @@ function healthWorkView(ctx) {
     if (!groups.length && !other.length) det.append(h('p', 'work-state', 'Nothing is busy.'));
     groups.forEach((g) => {
       const div = h('div', g.closed ? 'work-group work-left' : 'work-group');
-      div.append(h('p', 'work-head', `Card ${g.issue ? `#${g.issue}` : g.card} (${g.project}), ${g.closed ? 'closed: left over' : `${g.step || 'unknown'} step`}: ${pct(g.cpu)}`), procs(g.processes));
+      const head = h('p', 'work-head fact-row'), repo = ctx.text.repoOf(recordOf(g.project)); // as parts (ctx.text): its issue (a link in its project's record's repoUrl; else card id), its step (or left-over work) a chip, its CPU a measure
+      head.append(ctx.text.named(g.issue ? 'issue' : 'card', g.issue ? `#${g.issue}` : String(g.card || ''), repo && Number.isInteger(g.issue) && g.issue > 0 ? `${repo}/issues/${g.issue}` : undefined), h('span', null, `(${g.project})`), g.closed ? ctx.chip('closed: left over', 'warn') : ctx.chip(`${g.step || 'unknown'} step`, 'info'), ctx.text.measure('CPU', pct(g.cpu))); div.append(head, procs(g.processes));
       if (g.stop) { const p = h('p', 'work-stop', 'Stop them: '); p.append(h('code', null, g.stop)); div.append(p); }
       det.append(div);
     });
@@ -770,7 +769,8 @@ function dataRow(dd, s, ctx) {
   // past its time is not read for it.
   const behind = Date.now() > until ? [] : (Array.isArray(s.rebuilding) ? s.rebuilding : [])
     .filter((x) => x && typeof x.repo === 'string' && typeof x.lag === 'number' && x.lag > 60)
-    .map((x) => h('span', 'detail', `the ${x.repo} snapshot is rebuilding (${Math.floor(x.lag / 60)}m behind; counts are live)`));
+    .map((x) => { const el = h('span', 'detail fact-row'); el.append( // as parts (ctx.text): its state a warning chip, how far behind a measure
+      h('span', null, `the ${x.repo} snapshot`), ctx.chip('rebuilding', 'warn'), ctx.text.measure('Behind', `${Math.floor(x.lag / 60)}m`), h('span', null, 'counts are live')); return el; });
   if (live && f.open) {
     dd.dataset.liveUntil = String(until);
     dd.replaceChildren(ctx.chip('Live', 'ok'), h('span', 'detail', 'each change as it happens'), ...behind, ...(dd.restart ? [dd.restart] : []));

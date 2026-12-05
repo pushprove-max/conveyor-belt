@@ -3,7 +3,7 @@
 // (shown()): Metrics, Cost and Health at Telemetry, Queue at Held & Queued, Lanes and Declined at Live Floor. Shared
 // setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, state, deliver, next, key, P, CARD_METRICS, METRIC_TOTALS, METRIC_DAYS, full, EMPTY, act, moreText, settle, cases, openEvery, factText, countTiles } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, state, deliver, next, key, P, CARD_METRICS, METRIC_TOTALS, METRIC_DAYS, full, EMPTY, act, moreText, settle, cases, openEvery, factText, countTiles, measures } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -515,23 +515,30 @@ test('v2 health shows the weekly spending cap and spend of a machine that pays b
   data.panels.health.data.limits[0].pct = null;
   deliver(w, data);
   let text = shown(w, 'health').textContent;
-  for (const s of ['Weekly spend', 'Under pace', '$412.50 of the $1,000.00 weekly cap spent', 'resets in 3 d 0 h']) assert.ok(text.includes(s), `health shows "${s}": ${text}`);
+  for (const s of ['Weekly spend', 'Under pace', 'resets in 3 d 0 h']) assert.ok(text.includes(s), `health shows "${s}": ${text}`);
   assert.ok(!text.includes('Not read') && !text.includes('7-day limit'), `no subscription line without a subscription reading: ${text}`);
-  assert.equal(shown(w, 'health').querySelector('.meter').getAttribute('aria-label'), '41 percent of the weekly spending cap spent');
+  // Bug it catches (Board facts as parts): the spend was the sentence "$412.50 of the $1,000.00 weekly cap spent" beside
+  // a bar of its own. It is one measure, its bar the share spent.
+  const spend = () => shown(w, 'health').querySelector('dt[data-check="Weekly spend"]').nextElementSibling;
+  assert.deepEqual(measures(spend()), [['Weekly cap spent', '$412.50 of $1,000.00']]);
+  assert.equal(spend().querySelector('.fact-fill').style.width, '41%');
+  assert.equal(spend().querySelector('.meter'), null, 'no second bar beside the measure');
   // Each state of the spend, in words; a subscription reading beside it still shows.
   const says = (over, want, not = []) => {
     const d = full();
     Object.assign(d.panels.health.data.limit, { billing: 'api', api: { ...api, ...over } });
     next(w, d);
-    text = shown(w, 'health').textContent;
+    text = factText(shown(w, 'health'));
     for (const s of [...want, '44% of the 7-day limit used']) assert.ok(text.includes(s), `health shows "${s}": ${text}`);
     for (const s of not) assert.ok(!text.includes(s), `health does not show "${s}": ${text}`);
   };
   says({ underUsd: -20 }, ['Over pace']);
-  says({ spentUsd: 950 }, ['Nearly used up', '$950.00 of the $1,000.00 weekly cap spent']);
-  says({ spentUsd: 1200 }, ['Over the cap']);
+  says({ spentUsd: 950 }, ['Nearly used up', 'Weekly cap spent $950.00 of $1,000.00']);
+  says({ spentUsd: 1200 }, ['Over the cap', 'Weekly cap spent $1,200.00 of $1,000.00']);
+  assert.equal(spend().querySelector('.fact-fill').style.width, '100%', 'a spend over the cap fills the bar, never past it');
   says({ complete: false }, ['the Board did not read and price every request']);
-  says({ limitUsd: null, goalUsd: null, underUsd: null }, ['No cap set', '$412.50 spent this week'], ['weekly cap spent']);
+  says({ limitUsd: null, goalUsd: null, underUsd: null }, ['No cap set', 'Spent this week $412.50'], ['Weekly cap spent']);
+  assert.equal(spend().querySelector('.fact-bar'), null, 'with no cap, the spend has no bar');
   says({ spentUsd: null }, ['Weekly spend', 'Not read', 'the weekly cap is $1,000.00, but the Board could not price the spend this week'], ['not priced']);
   // A subscription machine carries billing "subscription" and api null: no spend line.
   const sub = full();

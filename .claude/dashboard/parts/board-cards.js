@@ -233,7 +233,7 @@
       if (st === WAIT_YES) return [' ', ctx.chip(st, 'warn')];
       const m = /^waiting for (.+)$/.exec(st);
       if (m) {
-        const ref = (r) => (OWN_REF.test(r) || OTHER_REF.test(r) || SAME_REF.test(r) ? link(r) : ctx.text.named('card', r));
+        const ref = (r) => (ctx.text.issueRef(url, r) ? link(r) : ctx.text.named('card', r));
         return [' ', ctx.chip('waiting for', 'warn'), ' ', ctx.text.names(m[1].split(', '), null, ref, `${url} waits: ${n} waits for`)];
       }
       return st ? [' ', partChip({ state: st })] : [];
@@ -366,21 +366,9 @@
     });
     el.append(ul);
   }
-  // An issue a card names (r: n or "#n" of this card's repository, "owner/repo#n" of another, "repo #n" of another of
-  // the same owner, as snapshot/cards.py needs writes it) as a link to it, from the card's own issue address url: its
-  // number swapped, and for another repository its owner and repository, or its repository, too.
-  // issueLink takes only a GitHub issue address, else the issue's plain text; any other r is its text.
-  const OWN_REF = /^#[1-9][0-9]*$/, OTHER_REF = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$/;
-  const SAME_REF = /^((?=[0-9_.-]*[A-Za-z])[A-Za-z0-9_.-]+) #([1-9][0-9]*)$/;
-  const refOf = (url) => (r) => {
-    const own = typeof r === 'number' ? r : OWN_REF.test(String(r)) ? Number(String(r).slice(1)) : null;
-    const m = OTHER_REF.exec(String(r)), at = typeof url === 'string' ? url : null;
-    if (own !== null) return S.ctx.issueLink({ issue: own, url: at && at.replace(/\/\d+$/, `/${own}`) });
-    if (m) return S.ctx.issueLink({ issue: Number(m[2]), name: m[0], url: at && at.replace(/[^/]+\/[^/]+\/issues\/\d+$/, `${m[1]}/issues/${m[2]}`) });
-    const s = SAME_REF.exec(String(r));
-    if (s) return S.ctx.issueLink({ issue: Number(s[2]), name: s[0], url: at && at.replace(/[^/]+\/issues\/\d+$/, `${s[1]}/issues/${s[2]}`) });
-    return String(r);
-  };
+  // An issue a card names, as a link to it from the card's own issue address url (parts/app-facts.js issueRef reads its
+  // forms). issueLink takes only a GitHub issue address, else the issue's plain text; any other r is its text.
+  const refOf = (url) => (r) => { const x = S.ctx.text.issueRef(url, r); return x ? S.ctx.issueLink(x) : String(r); };
   // A card in Held or Queue (card).
   function waitingCard(el, col, item) {
     const h = S.ctx.h, tags = cardTags(col, item);

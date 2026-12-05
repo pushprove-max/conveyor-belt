@@ -408,13 +408,14 @@ button, input { font: inherit; color: inherit; }
    other parts either. The per-second update writes to these, or to text inside them, only (the Belt view's labels are
    inside .b3-lb and .b3-ro; dashboard-view.ct2-live-texts.test.mjs). */
 .since, .live-quiet, .live-cost, .board-took, .tl-total, .tl-dur, .tl-tip, .expires, [data-age-from], #clock, #updated, .b3-lb, .b3-ro, .b3-row-min { white-space: nowrap; font-variant-numeric: tabular-nums; }
-/* The card's "N overall" in its head row, a Needs-you "… ago" in a meta row and a phone's Belt list time: room for
-   "10 h 05 min overall", "10 h 05 min ago" and "10 h 05 min". The cost, its dollars and its tokens together: room for
-   "$100.00 · 999k tokens so far", so neither a dollar nor a token count growing a digit widens it. */
-.card-times .since { display: inline-block; min-width: 19ch; }
+/* The card's Overall measure in its head row, a Needs-you "… ago" in a meta row and a phone's Belt list time: room for
+   "10 h 05 min", "10 h 05 min ago" and "10 h 05 min". The cost, its measure of dollars and its count tile of tokens
+   (panels/belt.js) side by side: room for "$100.00" and "999k tokens", so neither a dollar nor a token count growing a
+   digit widens it. */
+.card-times .since { display: inline-block; min-width: 11ch; }
 .row-meta > .since { min-width: 15ch; }
 .b3-row-min { min-width: 11ch; }
-.live-cost { display: inline-block; min-width: 28ch; }
+.live-cost { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 28ch; }
 .row-main > .num { margin-left: auto; font-weight: 700; }
 
 /* A Declined line done with (dismissed, built or expired) is greyed. */
@@ -1095,7 +1096,9 @@ strong.text-pill { font-weight: 700; }
 .board-group > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-1) 0; cursor: pointer;
   font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .board-group > .board-cards { margin-top: var(--sp-1); }
-.card-times { font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
+/* Its Started and Overall measures (panels/belt.js times()) keep the mockup's room between them, so the two values do
+   not read as one. */
+.card-times { font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; column-gap: var(--sp-4); }
 
 /* The Rules tab: one row a rule on the left, what they produce on the right, the held issues
    grouped underneath, full width. It reuses the Board's labels, steppers and heads. */
@@ -1992,6 +1995,8 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
 .b3-repo { font-size: var(--fs-sm); font-weight: 500; letter-spacing: 0; color: var(--b3-muted); }
 .b3-detail h3 { margin: 18px 0 7px; padding-top: 14px; border-top: 1px solid var(--b3-hair); }
 .b3-detail p { margin: 3px 0; }
+/* A card a card waits on: its link, its title and its state chip together (belt3d.js dep). */
+.b3-dep { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
 .b3-ttl { font-size: var(--fs-md); }
 .b3-chip { display: inline-flex; align-items: center; gap: 7px; margin-top: 10px; padding: 3px 11px 3px 9px; border-radius: 99px; font-size: var(--fs-xs); font-weight: 600; color: var(--c);
   background: color-mix(in srgb, var(--c) 13%, transparent); border: 1px solid color-mix(in srgb, var(--c) 38%, transparent); }

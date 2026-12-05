@@ -53,8 +53,8 @@ test('each live text never wraps and has digits all one width; where its row wra
   }
   // The overall timer in the card's head row, a Needs-you "… ago" and the cost in a meta row, a phone's Belt list time
   // (rows that wrap): each holds room for its longest usual text, all of it. A width that fits only part of the text (the
-  // cost's dollars, not its "999k tokens so far") still lets a tick that adds a digit push the text onto a new line.
-  const held = { '.card-times .since': '10 h 05 min overall', '.row-meta > .since': '10 h 05 min ago', '.live-cost': '$100.00 · 999k tokens so far', '.b3-row-min': '10 h 05 min' };
+  // cost's dollars, not its "999k tokens" tile) still lets a tick that adds a digit push the text onto a new line.
+  const held = { '.card-times .since': '10 h 05 min', '.row-meta > .since': '10 h 05 min ago', '.live-cost': '$100.00  999k tokens', '.b3-row-min': '10 h 05 min' };
   for (const [sel, text] of Object.entries(held)) {
     const m = /^(\d+)ch$/.exec(decls(sel)['min-width'] || '');
     assert.ok(m, `${sel}: holds its width`);
@@ -71,8 +71,8 @@ test('the four texts the audit found are live texts: the card\'s overall timer, 
   const w = feedOpen({ query: '?tab=overview&view=active' }, data());
   const live = (el, what) => { assert.ok(el, `${what} is drawn`); assert.ok(el.matches(LIVE.join(', ')), `${what} (${el.className}) is a live text`); };
   const belt = shown(w, 'belt');
-  live(belt.querySelector('.row-main .card-times .since'), 'the "N overall" timer');
-  live(belt.querySelector('.row-meta .num').parentElement, 'the cost counter');
+  live(belt.querySelector('.row-main .card-times .since'), 'the Overall timer');
+  live(belt.querySelector('.row-meta .num').closest('.live-cost'), 'the cost counter'); // in its measure Cost so far
   const total = openEvery(w, belt.querySelector('.track-detail')).querySelector('.tl-total');
   live(total, 'the "Every step" total');
   tick(w, 61000);

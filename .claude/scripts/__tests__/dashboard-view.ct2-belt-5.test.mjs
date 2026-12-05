@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { css, T0, iso, clone, deliver, next, tick, P, STEPS, DETAIL, trackOf, timesOf, counts, full, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { css, T0, iso, clone, deliver, next, tick, P, STEPS, DETAIL, trackOf, timesOf, counts, full, cases, openEvery, measures, factText } from './dashboard-view.helpers.mjs';
 import { v2, $, shown, CT } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -367,17 +367,25 @@ test('a card shows its time in the step, its start and its overall time so far',
   assert.doesNotMatch(shown(w, 'belt').textContent, /usual|to landing|estimate/);
   assert.equal(row.querySelector('.meter'), null, 'no bar fills against a usual time');
   assert.equal(row.querySelector('.track-now').textContent, '5 min in this step3 of 12 test files');
-  assert.equal(row.querySelector('.card-times').textContent, 'started 11:20 AM · 40 min overall', 'in its head line: when it was picked up and its overall time');
+  // Bug it catches (Board facts as parts): the times were the sentence "started 11:20 AM · 40 min overall"; they are two
+  // measures, with the same values, and no other text.
+  const times = () => [measures(row.querySelector('.card-times')), factText(row.querySelector('.card-times'))];
+  assert.deepEqual(times(), [[['Started', '11:20 AM'], ['Overall', '40 min']], 'Started 11:20 AMOverall 40 min'], 'in its head line: when it was picked up and its overall time');
   // A card resumed from a kept patch counts the earlier card's time and shows its first start.
   const resumed = full();
   Object.assign(resumed.panels.belt.data.cards[0], timesOf(T0, 1200));
   next(w, resumed);
-  assert.equal(row.querySelector('.card-times').textContent, 'started 11:00 AM · 1 h 00 min overall');
+  assert.deepEqual(times()[0], [['Started', '11:00 AM'], ['Overall', '1 h 00 min']]);
   // Picked up on an earlier day: the date is given with the time.
   const old = full();
   Object.assign(old.panels.belt.data.cards[0], { start: '2026-11-08T20:15:00Z', pickedAt: '2026-11-08T20:15:00Z', priorSec: 0 });
   next(w, old);
-  assert.match(row.querySelector('.card-times').textContent, /^started 11\/08\/2026, 3:15 PM · 20 h 45 min overall$/);
+  assert.deepEqual(times()[0], [['Started', '11/08/2026, 3:15 PM'], ['Overall', '20 h 45 min']]);
+  // With no pick-up time to count from, the overall time is said not read, beside the start's measure.
+  const unread = full();
+  Object.assign(unread.panels.belt.data.cards[0], { start: iso(T0 - 600000), pickedAt: null, totalSec: null });
+  next(w, unread);
+  assert.deepEqual(times(), [[['Started', '11:50 AM']], 'Started 11:50 AMoverall time not read']);
   // A card that has landed stays on the belt until it is pushed and its issue is closed. It holds no builder slot:
   // the count against the cap is the cards still being built.
   const after = full();
@@ -547,7 +555,7 @@ test('a card with an earlier attempt shows it above its steps, and its overall t
   deliver(w, data);
   const row = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
   const all = row.querySelector('.card-times time');
-  assert.equal(all.textContent, '1 h 00 min overall', 'the overall time is the earlier 20 min and the 40 min since its own pick-up');
+  assert.equal(all.textContent, '1 h 00 min', 'the overall time is the earlier 20 min and the 40 min since its own pick-up');
   assert.match(all.title, /^Includes the earlier attempt/);
   const det = openEvery(w, row.querySelector('details.track-detail')), earlier = det.querySelectorAll(':scope > details.tl-earlier');
   assert.equal(earlier.length, 1);

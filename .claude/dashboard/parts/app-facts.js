@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Board facts as parts, added to the text parts every panel shares (window.DASH_APP.text, findingText in app-text.js):
 // a count tile (count), a measure (measure), a named thing (named) and a list of them (names), as the five rules of the Board's facts draw
-// them. A state stays the Board's chip; a reason in words stays a sentence. Each sets only text (textContent), class
+// them, and the issue a card names (issueRef). A state stays the Board's chip; a reason in words stays a sentence. Each sets only text (textContent), class
 // names and attributes, and a bar's width through the style object: no HTML from the text and no style attribute in
 // the markup, so the page's CSP holds. Their look is ct-shell.css's (.fact-*). Part of app.js, which hands it `app` as it
 // loads (DASH_APP.core); boot.js loads it after app-format.js.
@@ -108,11 +108,28 @@
     return el;
   }
 
+  // issueRef(url, r): an issue a card names (r: n or "#n" of this card's repository, "owner/repo#n" of another, "repo #n"
+  // of another of the same owner, as snapshot/cards.py needs writes it), as issueLink takes it: {issue, name, url}. name
+  // is r as written, for another repository's issue only; url is its GitHub address from the card's own issue address
+  // url (its number swapped, and for another repository its owner and repository, or its repository, too), null when url
+  // is no GitHub issue address. null when r is no such issue. The one reader of these forms (board-cards.js, belt3d.js).
+  const OWN_REF = /^#[1-9][0-9]*$/, OTHER_REF = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$/;
+  const SAME_REF = /^((?=[0-9_.-]*[A-Za-z])[A-Za-z0-9_.-]+) #([1-9][0-9]*)$/;
+  function issueRef(url, r) {
+    const at = app.findingText.issueUrl(url) ? url : null, s = String(r);
+    const own = typeof r === 'number' ? r : OWN_REF.test(s) ? Number(s.slice(1)) : null;
+    if (own !== null) return { issue: own, url: at && at.replace(/\/\d+$/, `/${own}`) };
+    const o = OTHER_REF.exec(s);
+    if (o) return { issue: Number(o[2]), name: o[0], url: at && at.replace(/[^/]+\/[^/]+\/issues\/\d+$/, `${o[1]}/issues/${o[2]}`) };
+    const m = SAME_REF.exec(s);
+    return m ? { issue: Number(m[2]), name: m[0], url: at && at.replace(/[^/]+\/issues\/\d+$/, `${m[1]}/issues/${m[2]}`) } : null;
+  }
+
   // Last, so that every name above is set before app.js reads what this part gives back.
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    Object.assign(app.findingText, { count, measure, named, names });
+    Object.assign(app.findingText, { count, measure, named, names, issueRef });
     return {};
   });
 })();

@@ -33,7 +33,7 @@ test('a Belt part where only one card\'s tokens changed redraws only that card\'
   const a = row(w, 'sample:c3-63'), b = row(w, 'widgetshop:c4-5');
   const head = a.querySelector('.row-main'), heads = nodes(head), others = nodes(b);
   const cost = a.querySelector('.live-cost'), action = a.querySelector('.live-action');
-  assert.match(cost.textContent, /412k tokens so far/);
+  assert.match(cost.textContent, /412ktokens/);
   // Issue 598: the live action was a span, out of the keyboard's reach. It is a button that takes focus and opens the
   // full command (Enter on a button clicks it).
   assert.equal(action.tagName, 'BUTTON');
@@ -59,7 +59,7 @@ test('a Belt part where only one card\'s tokens changed redraws only that card\'
   assert.ok(a2.querySelector('.row-main') === head, "card A's head is the same node");
   same(nodes(a2.querySelector('.row-main')), heads, "card A's head holds the same nodes");
   assert.ok(a2.querySelector('.live-cost') === cost, 'the cost is the same node');
-  assert.match(a2.querySelector('.live-cost').textContent, /912k tokens so far/, 'with the new figure');
+  assert.match(a2.querySelector('.live-cost').textContent, /912ktokens/, 'with the new figure');
   assert.ok(a2.querySelector('.live-action') === action, 'the live action is the same node');
   assert.equal(pop.hidden, false, 'its words stay open through the update and the tick');
 });
