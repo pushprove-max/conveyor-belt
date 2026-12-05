@@ -314,7 +314,6 @@ test("a review step says what the judge made of it, in flight and landed, and on
     r(3, 'NO-GO', true, { ran: false, why: 'the judge call failed (exit 1)' })];
   // Each review's judge line; '' for review 3, which the judge did not read: it has none.
   const SAID = ['judge: 1 accepted, 2 declined', 'passed (the judge declined all 1)', ''];
-  const LINES = SAID.filter(Boolean);
   const said = (el) => Array.from(el.querySelectorAll('.judged'), (n) => n.textContent);
   // In flight: the card's review lines, and each review step of its timeline.
   const flying = data.panels.belt.data.cards[0];
@@ -323,8 +322,8 @@ test("a review step says what the judge made of it, in flight and landed, and on
   // Landed: two cards of one project and one of another.
   const [one, two] = data.panels.landed.data.cards;
   // A card's fix rounds are its fixes, a fix before its first review too: two was fixed once before it was reviewed.
-  // one is the card in flight once it landed: its Landed row's declined count opens that card's lines in Declined (the
-  // belt's card row draws the judge's chips, parts/belt-reviews.js row(), and has no such jump).
+  // one is the card in flight once it landed: its timeline's declined count opens that card's lines in Declined (its
+  // review rows, on the belt and in Landed, draw the judge's chips, parts/belt-reviews.js row(), and have no such jump).
   Object.assign(one, { card: flying.card, issue: flying.issue, reviews: 3, rounds, fixes: 2, track: { ...trackOf('++++++', ''), records: flying.track.records } });
   Object.assign(two, { rounds: [r(1, 'NO-GO', true, { ran: true, accepted: 2, declined: 1, go: false })], fixes: 2 });
   data.panels.landed.data.cards.push({ ...clone(two), repo: 'widgetshop', card: 'c9-9', issue: 9, fixes: 1, rounds:[r(1, 'NO-GO', true, { ran: true, accepted: 2, declined: 0, go: false }), r(2, 'GO', false, { ran: false, why: 'the review had no finding' })] });
@@ -337,9 +336,10 @@ test("a review step says what the judge made of it, in flight and landed, and on
     ['Accepted 1, Declined 2', 'Declined 1', ''], 'each finished review of a card in flight');
   assert.deepEqual(Array.from(row.querySelectorAll('.tl-item'), (li) => said(li).join('')), SAID, 'each review step of its timeline');
   const landed = shown(w, 'landed').querySelector('.rows > li');
-  // Its reviews line (its rollout lines stand between it and the first line).
-  const reviewed = Array.from(landed.querySelectorAll(':scope > .row-meta')).find((p) => p.textContent.startsWith('Review 1:'));
-  assert.deepEqual(said(reviewed), LINES, 'each review of a landed card');
+  // Its review rows: the belt's judge chips (a 0 left out), and no judge line beside them.
+  assert.deepEqual(said(landed.querySelector(':scope > .reviews')), [], 'no judge line on a landed card\'s review rows');
+  assert.deepEqual(Array.from(landed.querySelectorAll(':scope > .reviews > li'), (li) => Array.from(li.querySelectorAll('.review-judge > *'), (b) => b.textContent).join(', ')),
+    ['Accepted 1, Declined 2', 'Declined 1', ''], 'each review of a landed card');
   // Opened first: the landed timeline is drawn only on its first open, and the check below reads it too.
   openEvery(w, landed.querySelector('details.track-detail'));
   assert.doesNotMatch(shown(w, 'belt').textContent + shown(w, 'landed').textContent, /judge did not run|judge call failed|review had no finding/,
@@ -347,14 +347,15 @@ test("a review step says what the judge made of it, in flight and landed, and on
   assert.deepEqual(Array.from(landed.querySelectorAll('.tl-item'), (li) => said(li).join('')), SAID, 'each review step of a landed card');
   // The day's totals, a line a project: its landings and spend, the judge's accepted and declined findings, and the fix rounds.
   assert.deepEqual(Array.from(shown(w, 'landed').querySelectorAll('.day-totals > p'), (li) => `${li.firstChild.textContent}: ${li.textContent.slice(li.firstChild.textContent.length)}`),
-    ['sample: 2 cards, $3.00 at list prices, 3 findings accepted, 4 declined, 4 fix rounds', 'widgetshop: 1 card, $0.50 at list prices, 2 findings accepted, 0 declined, 1 fix round']);
+    ['sample: 2 cards, $3.00 at list prices3 findings accepted4 declined4 fix rounds', 'widgetshop: 1 card, $0.50 at list prices2 findings accepted0 declined1 fix round']);
   // A count of none declined opens nothing; the declined count opens that card's lines in the Declined panel, alone.
   assert.equal(shown(w, 'landed').querySelectorAll('.rows > li')[2].querySelector('button[data-act="declined-of"]'), null, 'nothing declined: nothing to open');
   // Read where it is, not through shown(): the jump itself must open Declined Findings and show it.
   const titles = () => Array.from(panel(w, 'declined').querySelectorAll('.rows > .row .title'), (n) => n.textContent);
   // Closed, Declined findings draws no line until it opens (#1973): the lines below are the jump's own draw.
   assert.equal(titles().length, 0, 'closed, Declined findings shows no line yet');
-  const open = landed.querySelector('button[data-act="declined-of"]');
+  // The jump is on the landed card's review step in its timeline (its review rows have the judge chips in its place).
+  const open = landed.querySelector('.tl-item button[data-act="declined-of"]');
   assert.equal(open.textContent, '2 declined');
   // Declined findings starts closed: the jump opens it, or the lines it picked stay out of sight.
   assert.equal(panel(w, 'declined').dataset.collapsed, 'true', 'Declined findings starts closed');

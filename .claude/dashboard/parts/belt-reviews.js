@@ -229,7 +229,7 @@
     if (outcome === 'waiting') return text('Waiting for the next review.');
     return pill('⚠ Not fixed', 'warn', end ? `No fix round came after this review: ${end}.` : 'No fix round came after this review.');
   }
-  // A review's parts, wherever the Board draws a review (the Card Inspector, On the belt's card rows). head: its state
+  // A review's parts, wherever the Board draws a review (the Card Inspector, the card rows of On the belt and Landed). head: its state
   // chip (ctx.reviewChip), a mark a severity count ("1 P1", in the level's colour) and one red chip for the findings
   // that came back after their fix rounds (ctx.survived, all of them). judge: the judge's chips (BELT_RULES.breakdown;
   // JUDGE gives each its tone and list), none for a review the judge did not read. A chip with a count above 0 is a
@@ -254,7 +254,7 @@
     });
     return { head, judge };
   }
-  // A finished review on a card's row (On the belt): one row, its fold, whose line is the review's parts (parts(): a
+  // A finished review on a card's row (On the belt, Landed): one row, its fold, whose line is the review's parts (parts(): a
   // judge chip with 0 left out) with the judge chips at its end, then the list of the chip open (sorted()), then why the
   // fix loop ended on it (ctx.loopEnd, a line of its own). A press on a chip opens its list under the row and closes it
   // on a second press; a press on another chip of the review opens that one in its place. Which chip is open is kept by

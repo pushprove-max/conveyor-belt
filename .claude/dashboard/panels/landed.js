@@ -7,9 +7,9 @@
 // rounds is its reviews in order (round, verdict, counts by level), fixes its fix rounds, track its six steps, start when its
 // work was first picked up and tookSec its overall time from then to the landing (a card resumed from a kept patch
 // counts the earlier card's time); batch the cards it landed with in one landing, itself among them (null: alone).
-// A round also has fixed (a fix round followed it) and judge (what the judge made of it, shown by ctx.judged).
-// Under the day's sum, the day's totals, one line a project: its landings and their spend (as the day's sum), the findings the judge accepted and declined on the
-// reviews of the cards that landed today, and the fix rounds of those cards. The live part holds the day's newest
+// A round also has fixed (a fix round followed it) and judge (what the judge made of it, its judge chips).
+// Under the day's sum, the day's totals, one line a project: its landings and their spend (as the day's sum), then three
+// chips: the findings the judge accepted and declined on the reviews of the cards that landed today, and the fix rounds of those cards. The live part holds the day's newest
 // cards; the older ones come from the history (older below).
 // A card with no GitHub issue (issue 0) also has body, and filed and filedUrl once File on GitHub filed an issue from it.
 // What File on GitHub asked, by card ("<repo>/<card>"): {busy} while it is out, then {said}, the build machine's answer.
@@ -78,8 +78,11 @@ window.DASH_APP.panel({
     const totals = h('div', 'day-totals');
     per.forEach((t, repo) => {
       const li = h('p', 'foot');
+      // Its findings and fix rounds: three chips, the judge's two in the tones of its chips (BELT_RULES.JUDGE).
+      const J = window.BELT_RULES.JUDGE;
       li.append(ctx.tag(repo), ...spent(SPEND(t.cards, REPO_COUNT(d, repo, t.cards)), `total:${repo}`),
-        h('span', null, `, ${t.accepted} ${t.accepted === 1 ? 'finding' : 'findings'} accepted, ${t.declined} declined, ${t.fixes} ${t.fixes === 1 ? 'fix round' : 'fix rounds'}`));
+        ctx.chip(`${t.accepted} ${t.accepted === 1 ? 'finding' : 'findings'} accepted`, J.Accepted.tone), ctx.chip(`${t.declined} declined`, J.Declined.tone),
+        ctx.chip(`${t.fixes} ${t.fixes === 1 ? 'fix round' : 'fix rounds'}`, 'quiet'));
       totals.append(li);
     });
     // The rows are kept by card (ctx.list): a new part keeps the row of each card it still has, with its focus and
@@ -123,21 +126,31 @@ window.DASH_APP.panel({
       if (f && f.said) box.append(h('span', 'board-from', f.said));
       return box;
     };
-    // Its reviews in order (a review recorded with no counts shows its verdict alone), each a fold that opens to its
-    // findings (parts/belt-reviews.js); a card that landed on a NO-GO says how many findings became follow-ups. Null
-    // for a card with no reviews.
-    const reviewsLine = (c) => {
+    // Its reviews in order, one row a review as On the belt draws it (REVIEWS.row: the state chip, a mark a severity
+    // count, the "came back" chip, the judge chips with 0 left out, a chip's findings under the row, why the fix loop
+    // ended). The list is kept on the card's row (ctx.list), so an open list stays across a draw. Null for a card with
+    // no reviews.
+    const reviewRows = (li, c) => {
       const rounds = Array.isArray(c.rounds) ? c.rounds : [];
       if (!rounds.length) return null;
-      const left = rounds[rounds.length - 1].verdict === 'NO-GO' && Array.isArray(c.followups) && c.followups.length;
-      const line = h('div', 'row-meta');
-      rounds.forEach((r) => {
-        const f = ctx.findings(r), s = ctx.survived(r), e = ctx.loopEnd(r), j = ctx.judged(r, c.card);
-        const said = h('span', null, `Review ${r.round}: ${ctx.verdictSaid(r.verdict)}${f ? `, ${f}` : ''}${s ? `, ${s}` : ''}${e ? `, ${e}` : ''}`);
-        line.append(REVIEWS.fold(ctx, c, r, rounds.length, false, j ? [said, j] : [said]));
-      });
-      if (left) line.append(h('span', null, `${left} became ${left === 1 ? 'a follow-up' : 'follow-ups'}`));
-      return line;
+      const ul = li.querySelector(':scope > ul.reviews') || h('ul', 'reviews');
+      const done = rounds.map((r, i) => ({ r, key: `${i}:${JSON.stringify(r)}` }));
+      ctx.list(ul, done, (x) => x.key, ({ r }) => REVIEWS.row(ctx, c, r, done.length, false), (row) => REVIEWS.rowSync(row, done.length, false, c));
+      return ul;
+    };
+    // A card that landed on a NO-GO: how many findings became follow-ups, as one chip; with one follow-up, a link to it
+    // (the meta line names each when there are more). Null for none.
+    const followChip = (c) => {
+      const rounds = Array.isArray(c.rounds) ? c.rounds : [], ups = Array.isArray(c.followups) ? c.followups : [];
+      if (!rounds.length || rounds[rounds.length - 1].verdict !== 'NO-GO' || !ups.length) return null;
+      const chip = ctx.chip(`${ups.length} became ${ups.length === 1 ? 'a follow-up' : 'follow-ups'}`, 'info'), repo = ctx.text.repoOf(c);
+      const p = h('p', 'row-meta');
+      if (ups.length !== 1 || !repo || !Number.isInteger(ups[0]) || ups[0] < 1) { p.append(chip); return p; }
+      const a = h('a', `${chip.className} follow-chip`);
+      a.append(...chip.childNodes);
+      a.href = `${repo}/issues/${ups[0]}`; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      p.append(a);
+      return p;
     };
     // A card's state chip. The push and the close of the issue are the card's last step: "pushing" while it runs. With
     // push off no step runs (track.at null) and the track's label says what it waits for: "Landed, waiting for Push landed".
@@ -189,8 +202,9 @@ window.DASH_APP.panel({
       (Array.isArray(c.rollout) ? c.rollout : []).forEach((r) => {
         if (r && typeof r.action === 'string') parts.push(h('p', 'row-meta', `Before deploy: ${r.action}. Without it: ${r.fails}. At ${r.place}`));
       });
-      const line = reviewsLine(c);
-      if (line) parts.push(line);
+      const revs = reviewRows(li, c), up = followChip(c);
+      if (revs) parts.push(revs);
+      if (up) parts.push(up);
       // A changed card's row is drawn in place (#1940, ctx.patch): its parts drawn the same stay the nodes they are, so
       // its "Every step", the folds in it and a lint command's name that has the keyboard stay as they are. The card's
       // own lines (.board-foot: DASH_APP.cardFoot, drawn after) stay in the row as they are.

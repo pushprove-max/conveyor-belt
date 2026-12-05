@@ -32,16 +32,16 @@ test('Landed today: each project\'s line counts its landings and their spend, th
     shop(23, 0.4, { step: 'closed', sha: '', split: { result: 'split', slices: 2, filed: [31, 32], cards: null } }));
   Object.assign(L, { count: 4, byRepo: { sample: { count: 2 }, widgetshop: { count: 2 } } });
   deliver(w, d);
-  assert.deepEqual(lines(w), ['sample2 cards, $3.00 at list prices, 0 findings accepted, 0 declined, 0 fix rounds',
-    'widgetshop2 cards, ~$2.00 at list prices, 0 findings accepted, 0 declined, 0 fix rounds'], 'byRepo sample 2, widgetshop 2');
+  assert.deepEqual(lines(w), ['sample2 cards, $3.00 at list prices0 findings accepted0 declined0 fix rounds',
+    'widgetshop2 cards, ~$2.00 at list prices0 findings accepted0 declined0 fix rounds'], 'byRepo sample 2, widgetshop 2');
   // widgetshop's count names a third landing whose row is not read yet: no sum of the two read as its spend.
   L.byRepo.widgetshop.count = 3; L.count = 5;
   next(w, d);
-  assert.equal(lines(w)[1], 'widgetshop3 cards, cost not read for every card yet, 0 findings accepted, 0 declined, 0 fix rounds', 'byRepo widgetshop 3, 2 rows');
+  assert.equal(lines(w)[1], 'widgetshop3 cards, cost not read for every card yet0 findings accepted0 declined0 fix rounds', 'byRepo widgetshop 3, 2 rows');
   // No byRepo: each project's landing rows.
   delete L.byRepo; L.count = 4;
   next(w, d);
-  assert.equal(lines(w)[1], 'widgetshop2 cards, ~$2.00 at list prices, 0 findings accepted, 0 declined, 0 fix rounds', 'no byRepo');
+  assert.equal(lines(w)[1], 'widgetshop2 cards, ~$2.00 at list prices0 findings accepted0 declined0 fix rounds', 'no byRepo');
 });
 
 // Bug it catches: on Control Tower v2 a Landed today row had no Inspect, so a landed card's Card Inspector (its steps,

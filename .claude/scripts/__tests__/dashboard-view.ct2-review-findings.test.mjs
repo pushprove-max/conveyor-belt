@@ -37,7 +37,7 @@ test('v2 Landed Today: a landed card\'s Review 1 line opens to its two accepted 
     { round: 2, time: '2026-11-09T16:00:00Z', verdict: 'GO', findings: [], answers: [ok(A, 'E1'), ok(B, 'E2')], loopEnd: { stop: 'go', own: 2, rounds: 0 } }]);
   deliver(w, data);
   const det = () => panel(w, 'landed').querySelector('li[data-key="sample/c5-7"] details.review-fold');
-  assert.equal(det().querySelector('summary').textContent, 'Review 1: changes asked, 2 P1judge: 2 accepted, 0 declined', 'Review 1 of c5-7 is a fold whose summary is the line');
+  assert.equal(det().querySelector('summary').textContent, 'Review 1: changes asked2 P1Accepted 2', 'Review 1 of c5-7 is a fold whose summary is the review row');
   assert.equal(w.reviewsAsks, undefined, 'nothing is read before the line is opened');
   open(w, det());
   assert.equal(det().querySelector('.board-from').textContent, 'Reading the findings…');

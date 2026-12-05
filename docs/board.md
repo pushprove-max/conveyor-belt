@@ -101,8 +101,9 @@ give its count. The card that split an issue into slices landed nothing, so no l
 **Landed today** panel shows the row of that card, but its count and its sum do not count it, so the panel and the
 tile show the same count. The panel shows the count of the day before its older cards show. Until then, its sum says
 "cost not read for every card yet". When **Show** names one project, the panel count is the count of that project.
-Under the sum, each project has a line with its landed cards, their cost, the findings that the judge accepted
-and declined, and the fix rounds. In the Control Tower, each row has **Inspect**, which opens the Card
+Under the sum, each project has a line with its landed cards and their cost. Then three chips show the findings that
+the judge accepted, the findings that it declined and the fix rounds, each with its count, for example **3 findings
+accepted**, **4 declined** and **4 fix rounds**. In the Control Tower, each row has **Inspect**, which opens the Card
 Inspector of that card with no buttons. With every project shown, a row still shows its Done-when check and seats.
 
 When the Board opens, it gets the data of the project that it shows (with every project shown, the project that it
@@ -245,18 +246,17 @@ the note under **Pause all projects** say what the button does, at each width.
     times; it retries the card in the project that the drawer names); or **Landed #N** with its start time, landing
     time, overall time, reviews and cost and **Open Landed Today**. A part that was split again shows **Split, not
     built**. Press Esc or **Close** to close the drawer.
-  - Review rows: in **On the belt**, each finished review of a card has one row. The row shows the review and its
+  - Review rows: in **On the belt** and in **Landed today**, each finished review of a card has one row. The row shows the review and its
     result, for example **Review 1: changes asked**. Then it shows a mark for each severity count, for example **2
     P1**, and a red chip for the findings that came back after their fix rounds. At the right are the judge's chips:
     **Accepted**, **Declined**, **Outside** and **Self-heals**, each with its count. A chip with a count of 0 does
     not show. On a phone, the chips go under the row. All parts of the row have the same text size. Press a judge chip to see those
     findings under the row, as in the Card Inspector. Press it again to close the list. A review shows one list at a
     time. If the Board does not keep the findings of a review, the list says so. A review that ended a fix loop
-    shows **Fix loop ended** and the reason on a line under its row. The card's cost in the line above its steps has
-    the cost colour.
-  - Review lines: in **Landed today**, each finished review of a card has one line, for example "Review 1: changes
-    asked, 2 P1".
-  - Open a review row or line to see the findings of that review, each in its own block. The top
+    shows **Fix loop ended** and the reason on a line under its row. On the belt, the card's cost in the line above its
+    steps has the cost colour. In **Landed today**, when findings of a card became follow-ups, a chip under the rows
+    shows the count, for example **1 became a follow-up**. With one follow-up, click the chip to open its issue.
+  - Open a review row to see the findings of that review, each in its own block. The top
     of the block shows the priority, the ID (such as E1) when a review named the finding, the judge's kind, the
     first sentence and the file and line. On a phone the file and line are on a second line. Then the block has three
     rows. **Reviewer** shows the proof and the code that it quotes, with **Reviewed lines**. **Judge** shows how the

@@ -220,7 +220,7 @@ test('v2 Landed Today: a row shows the card\'s own steps, reviews, earlier attem
   assert.ok(tl, `its steps open from its record: ${det.outerHTML}`);
   assert.deepEqual(Array.from(tl.querySelectorAll('.tl-tip'), (x) => x.textContent), ['Build: done, 1 min, 11:29 AM to 11:30 AM',
     'Review 1: done, 1 min, 11:30 AM to 11:31 AM', 'Land: done, 1 min, 11:31 AM to 11:32 AM'], 'the steps and times of its records');
-  assert.equal(row.querySelector('div.row-meta').textContent, 'Review 1: changes askedReview 2: passed', 'each review round with its verdict');
+  assert.deepEqual(Array.from(row.querySelectorAll(':scope > .reviews > li .review-parts'), (p) => p.textContent), ['Review 1: changes asked', 'Review 2: passed'], 'each review round with its verdict');
   assert.ok(Array.from(row.querySelectorAll('[title]')).some((x) => /^Includes the earlier attempt/.test(x.title)), 'its overall time says it holds the earlier attempt');
   assert.equal(row.querySelector('summary[data-act="donewhen"]')?.textContent, 'Done when: 3 of 3 met', 'its Done-when line, from the Board part');
   assert.match(row.querySelector('.board-seats-line')?.textContent ?? '', /The Judge chose claude-fable-5-2/, 'its seats, from the Board part');
