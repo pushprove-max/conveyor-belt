@@ -29,7 +29,8 @@ dwkeep() { # <worktree> <file>
 # (kept then, before any such session replaced it), and the line carries its result as dwchecked() puts it (doneWhen,
 # doneWhenItems, doneLines): dwopen() (lib/dwopen.sh) and reviewseen() (<worktree>.donewhen, lib/card.sh) then read
 # the tree the card goes on with. With the same tree, no check runs and the line is as before; with <tree before>
-# unknown (empty), the check runs. Fails, the card blocked, when the check could not run.
+# unknown (empty), the check runs. Fails, the card blocked, when the check could not run, or when it fails an item
+# (.failed: a marker the session added), as dwchecked() blocks a check that fails after its fix session.
 dwagain() { # <card> <issue> <worktree> <issue json> <tree before> <reply> <the session's fields> <reason>
   local k='' e
   if [ -z "$5" ] || [ "$(treeof "$3")" != "$5" ]; then
@@ -37,4 +38,6 @@ dwagain() { # <card> <issue> <worktree> <issue json> <tree before> <reply> <the 
   fi
   record "$1" "$2" fix ok "$(dwfields "$1" "$3" fix "$k" '. + {reason: $r} + (if $k == null then {} else {doneWhen: $k, doneWhenItems: $i, doneLines: $d} end)' \
     --arg r "$8" <<<"$7")"
+  [ -z "$k" ] || [ "$(jq '.failed | length' <<<"$k")" = 0 ] \
+    || { block "$1" "$2" "$3" "the Done-when check failed after a fix session: $(jq -r '.failed | join("; ")' <<<"$k")"; return 1; }
 }

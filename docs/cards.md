@@ -338,7 +338,8 @@ the reply with `Docs kept: <page>:<line> <why>` (or `Docs kept: <name> <why>` fo
 can match by chance, so these lines never block the card. When this fix session, or the fix session for the
 project's checks (`test.checkCommand`), changes a file, Conveyor checks the `D<n>` lines of the reply again against
 the changed files. This is the reply that the last Done-when check read, not the fix session's reply. The review, the
-card's `Done when` line on the Board and the issue's close then use that new result.
+card's `Done when` line on the Board and the issue's close then use that new result. When that check fails an item, for
+example a marker that the fix session added and the reply does not name, the card is blocked with that item.
 
 A main-red fix card runs its cases on main one time before its build session. A case that fails that run keeps the
 card going. When every case passes that run, the card ends as `closed` with no session.

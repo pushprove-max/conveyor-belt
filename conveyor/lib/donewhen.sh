@@ -488,7 +488,7 @@ ownerwait() { # <card> <issue> <worktree> <step>
 # are, and the check runs again on its reply, its line carrying that result; a second failure blocks the card with the items listed.
 # Then the docs lines the change leaves untrue that the reply does not keep (docschecked()), and the project's checks
 # (treecheck()), before any review or test: a failure goes to one fix session told their
-# output, and they run again on its change; a second failure blocks the card with that output. A fix session of either that changes the tree has the Done-when check run again on it with the reply that check read (dwagain(), lib/dwwhy.sh). Fails when the card blocked.
+# output, and they run again on its change; a second failure blocks the card with that output. A fix session of either that changes the tree has the Done-when check run again on it with the reply that check read (dwagain(), lib/dwwhy.sh), and a failed item blocks the card. Fails when the card blocked.
 checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>
   local out t r dwt='' dwr=''
   dwchecked "$@" || return 1; dwt=$(treeof "$3"); dwr=$(lastreply "$3.out" whole) # the tree and reply that check read

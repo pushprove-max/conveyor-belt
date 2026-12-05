@@ -127,8 +127,21 @@ t_checkdwdocs() {
   [ "$(st 'select(.issue == 7 and .step == "fix") | [.doneWhen.met, .doneWhen.notes] | tojson' | paste -sd' ' -)" \
     = '[1,["D1: names gone.test.sh, which is not in this worktree"]] [1,null]' ] \
     || fail "the DOCSFIX and checks' fix lines do not hold the check of each one's tree: $(st 'select(.issue == 7 and .step == "fix")')"
-  ! grep -q 'which is not in this worktree' "$FXWT.donewhen" \
-    || fail "the review's Done-when notes still flag the file the checks' fix session put back: $(cat "$FXWT.donewhen")"
+  # The notes file must hold the reply's D1 line: a refresh that removes it and writes none passes a bare `! grep` (#2895 F1).
+  grep -qxF 'D1 met: gone.test.sh passes' "$FXWT.donewhen" && ! grep -q 'which is not in this worktree' "$FXWT.donewhen" \
+    || fail "the review's Done-when notes lost the D1 line or still flag the file the checks' fix session put back: $(cat "$FXWT.donewhen" 2>&1)"
+}
+
+# Bug (#2895 review F2): a fix session's edit that fails the refreshed Done-when check went on to review as `fix ok`.
+# The DOCSFIX session adds an unnamed TODO marker, which donewhen() puts in .failed while D1 still counts as met:
+# dwagain() must block the card with the failed item, before the checks' fix session (none runs here).
+t_checkdwmark() {
+  ccsetup 7
+  ccdw 'echo "TODO: a stand-in marker" >> ok.txt' ':'
+  [ "$(cat "$T/$CASE/run.out")" = 'checked 1' ] && [ "$(cc sessions)" = 1 ] && [ "$(cc dw)" = 2 ] \
+    || fail "a DOCSFIX edit that fails the Done-when check did not block the card: $(cat "$T/$CASE/run.out"), $(cc sessions) session(s), $(cc dw) check(s)"
+  st 'select(.issue == 7 and .step == "blocked") | .reason' | grep -qxF 'the Done-when check failed after a fix session: TODO added in ok.txt is not named in the reply' \
+    || fail "the block does not name the TODO marker the fix session added: $(st 'select(.issue == 7 and (.step == "fix" or .step == "blocked"))')"
 }
 
 # Bug (#2895): a CHECKFIX session that changed the tree left the build's Done-when check in place: it deletes the file
