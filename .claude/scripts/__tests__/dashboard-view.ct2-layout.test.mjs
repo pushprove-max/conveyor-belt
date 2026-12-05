@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { css, cssAt, T0, STORE, iso, clone, panel, saved, settle, deliver, next, later, P, CARD_METRICS, full, act, moreText, cases,
   trackOf, openEvery } from './dashboard-view.helpers.mjs';
-import { v2, V2, $, shown } from './dashboard-view.ct2-helpers.mjs';
+import { v2, $, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // Preferences (#customize, drawn by app.js's drawCustomize), opened from the top bar.
@@ -525,10 +525,13 @@ for (const tab of ['overview', 'rules']) {
 
 // Bug it catches: at phone width Queue (Held & Queued) kept its two columns of cards, or hid the Hold, Release, Move up
 // and Move down buttons on its cards that take the place of dragging there; or showed them at desktop width; or v2.html
-// lost the viewport line, so a phone drew the page at desktop width and applied no phone rule.
+// lost the viewport line, so a phone drew the page at desktop width and applied no phone rule. The viewport check reads
+// the parsed head, not v2.html's text, so a commented-out tag fails it.
 test('at 390px Queue is one list and its cards show their move buttons, which are off at 1440px', () => {
-  assert.match(V2, /<meta name="viewport" content="width=device-width, initial-scale=1">/);
   const w = page(390, 'board');
+  const viewport = w.document.head.querySelectorAll('meta[name="viewport"]');
+  assert.equal(viewport.length, 1, 'the page head has one viewport tag');
+  assert.equal(viewport[0].getAttribute('content'), 'width=device-width, initial-scale=1');
   const style = w.document.head.lastElementChild, board = w.document.querySelector('#panel-board .board');
   const moves = board.querySelector('.board-moves');
   assert.ok(moves, 'a card on Queue has its move buttons');
