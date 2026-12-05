@@ -410,7 +410,10 @@ narrows its list to more than 3 times `test.cardFiles`, the cap chooses that man
 most recently, then the linked files, then the others. Then the files that failed most recently in a test step run, then the others in the order of the test map. The 5 places go in
 this order too. The card's test step
 says this, and the Board shows the note with the step. If no test file is linked to the change, the card runs no
-test. The card's test line says so.
+test. The card's test line says so. When the change also changes code, the test line fails, and the card goes back to
+a fix session once, to add a test or link one. A change of documents or of comments alone does not go back. If the
+next test step again finds no linked test, the card lands, and its `landed` line has `zeroTests: true`. Until it goes
+back, no batch takes the card.
 
 The rule **Stop a card's tests at the first failure** is on in a new project. When it is on, the first failed case
 ends the card's test run. No other test file starts, and Conveyor stops the files that still run. The output, the

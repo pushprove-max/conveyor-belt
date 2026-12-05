@@ -253,7 +253,7 @@ cardtest() {
   # file (testrulespass(), after the test line is recorded).
   testedhere "$wt" || own=1
   [ -z "$own" ] || { ran=1; tests "$wt"; rc=$?; [ $rc != 0 ] || slowtests "$wt" || :; }
-  [ $rc != 0 ] || [ -z "$own" ] || tested "$wt"
+  [ $rc != 0 ] || [ -z "$own" ] || { zerobounce || return 0; tested "$wt"; } # a change of code with no linked test goes back once (lib/zerotests.sh)
   if [ $rc = 0 ] && [ -z "$away" ] && [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)" ]; then
     # Another card has the landing turn (gather() 2): it is queued, waiting on that card for the next batch (cardlanding()).
     out=$(locked gather "$c" "$wt" "$me"); t=$?; [ $t = 0 ] || out=''; [ $t != 2 ] || queued=1
@@ -446,18 +446,18 @@ cardfailed() {
     echo "conveyor: card $c: its test run gave no result ($t): the test step runs again"
     go=again; return
   fi
-  out=$(testfails "$wt.test" "$rc"); [ -z "$ownfix" ] || out=$(ownfails "$wt" "${out:-null}"); [ -z "${MUTWHY:-}" ] || out='' # with its first try's failures (lib/skiptests.sh); a failed mutation check (mutstep(), lib/mutate.sh) has none, and nothing runs on main
+  out=$(testfails "$wt.test" "$rc"); [ -z "$ownfix" ] || out=$(ownfails "$wt" "${out:-null}"); [ -z "${MUTWHY:-}" ] || out=''; [ ! -s "$wt.zerocase" ] || out=$(nopass "$wt" "${out:-"{}"}") # a changed test file that ran no case (lib/zerotests.sh) is a failure, which is the card's: nothing runs on main # with its first try's failures (lib/skiptests.sh); a failed mutation check (mutstep(), lib/mutate.sh) has none, and nothing runs on main
   # What still did not pass runs on main first (mainred.sh verdicts()): each failure's verdict goes on the test line.
-  [ -z "$ownfix${MUTWHY:-}" ] && t=$(verdicts "$c" "$wt" "${out:-null}") || t='{"verdicts":[]}'
+  [ -z "$ownfix${MUTWHY:-}" ] && [ ! -s "$wt.zerocase" ] && t=$(verdicts "$c" "$wt" "${out:-null}") || t='{"verdicts":[]}'
   # Where the failed run goes (testroute()). The machine is at fault (mainred.sh verdicts(): machine, issue 221), with no
   # failure the card's: its test line is `held`, not `fail` (the card's test step is not counted as failed), and it
   # waits for the machine hold (below).
   route=$(testroute verdicts "$t")
-  record "$c" "$n" test "$([ "$route" = machine ] && echo held || echo fail)" "$(failline "$wt" "$rc" "$sec" "${out:-null}" "$t" "$cr" | beforemark | mutmark | jq -c --argjson o "${ownfix:-0}" 'if $o == 1 then . + {skipped: "owner"} else . end')"
+  record "$c" "$n" test "$([ "$route" = machine ] && echo held || echo fail)" "$(failline "$wt" "$rc" "$sec" "${out:-null}" "$t" "$cr" | beforemark | mutmark | zeromark "$wt" | jq -c --argjson o "${ownfix:-0}" 'if $o == 1 then . + {skipped: "owner"} else . end')"
   testrulespass > /dev/null
   # A failure that is the card's, or one whose verdicts could not be read (the empty list above), taken as the card's:
   # whether main moved, and the fix round, are read after the test rules ran.
-  [ -n "$route" ] || route=$(testroute "$wt"); [ -z "$ownfix" ] || [ "$route" != moved ] || route=$(tmain=1 testroute "$wt") # the owner's skip-tests fix: a fix round, main moved or not
+  [ -n "$route" ] || route=$(testroute "$wt"); { [ -z "$ownfix" ] && [ ! -s "$wt.zerocase" ]; } || [ "$route" != moved ] || route=$(tmain=1 testroute "$wt") # the owner's skip-tests fix, or a changed test file that ran no case (lib/zerotests.sh): a fix round, main moved or not
   # Main is red: every failure the run again left fails on main too. The card waits in its test step, holding no
   # files (no fix session, no block) until main changes; then it is fitted onto main and tested again, as a card
   # whose main moved during its tests is. It is not put back on its old commit (#582): caught is cleared, so a
@@ -640,7 +640,7 @@ cardland() {
     # A case that joined during its last test run stages its links before it lands (redbrief()).
     began "$c" "$n" land; lst=$SECONDS; redbrief "$c" "$n" "$br"
     reading fresh >/dev/null 2>&1 # the after reading of the landed line, asked for outside the lock
-    { [ -z "$fileup" ] && ! capfiles <<<"$dec"; } || left=$(jq -c '. + {filing: true}' <<<"${left:-"{}"}") || { block "$c" "$n" "$wt" "the engine could not write filing on the landed line"; return; }; extra=$(landextra "$left" "$yesfrom" "$ro"); [ -z "$cwaived" ] || extra=$(jq -c --arg w "$cwaived" '. + {contractWaived: $w}' <<<"$extra"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
+    { [ -z "$fileup" ] && ! capfiles <<<"$dec"; } || left=$(jq -c '. + {filing: true}' <<<"${left:-"{}"}") || { block "$c" "$n" "$wt" "the engine could not write filing on the landed line"; return; }; extra=$(zeroextra "$wt" "$(landextra "$left" "$yesfrom" "$ro")"); [ -z "$cwaived" ] || extra=$(jq -c --arg w "$cwaived" '. + {contractWaived: $w}' <<<"$extra"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
     if [ ${#mates[@]} != 0 ]; then mapfile -d '' t5 < <(fives "$c" "$n" "$wt" "$cmsg" "$extra"); else t5=("$c" "$n" "$wt" "$cmsg" "$extra"); fi
     # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()). A card alone that finds main moved lands in one landing turn when it can (landturn(), lib/claim.sh).
     if [ ${#mates[@]} = 0 ]; then landturn "${me:-}" "${t5[@]}"; else t=$(locked land "${t5[@]}"); fi; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || { landfile && landgone "$n" "$c" || return; go=landed; return; }

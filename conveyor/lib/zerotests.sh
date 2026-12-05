@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: Apache-2.0
+# A card whose tests prove nothing (issue 2907). A test file the card adds or changes that runs no case, or only
+# skipped ones, fails the run with its own reason and goes to a test-fix round (nocasewhy(), zeromark()), not to a run
+# again. A change of code with no test file linked to it goes back to a fix session once to add or link a test
+# (zerobounce()); a card that then lands with no test still says so on its landed line (zeroextra()). Sourced by lib/testrun.sh.
+
+# What the fix session is told, after the brief, when the change's code has no linked test (zerobounce()).
+ZEROFIX='# No test file is linked to your change: add or link a test
+Your change changes code, but no test file is linked to the files it touches, so the Test step ran no test. Add a
+test that fails without your change and passes with it, or link a test file that covers it to the files the change
+touches. Do not change the code to suit a test. The card comes back here once only: with still no linked test, it
+lands, and its landed line says that it landed with no test.'
+# The reason on the test line of that step, and on the fix session's line.
+ZEROTEST='no test file is linked to the code the change touches, so the card goes back to a fix session once to add or link a test'
+
+# Why a card's run that passed gave no result (tests(), lib/testrun.sh), from nocases(): each test file the card adds
+# or changes that ran no case, or only skipped ones, named in <worktree>.zerocase, one a line (voidrun() takes such
+# a run as a result, and cardfailed() gives it to a test-fix round, with this reason on its test line: zeromark());
+# else the first file whose filter ran no case. A .zerocase that cannot be written leaves the run one with no result.
+# Fails when there is none.
+nocasewhy() { # <worktree>
+  local z o
+  z=$(nocases "$1") || return 1
+  o=$(grep -v $'\t' <<<"$z")
+  if [ -n "$o" ]; then
+    printf '%s\n' "$o" > "$1.zerocase" || echo "conveyor: $1.zerocase could not be written: the run is one with no result" >&2
+    printf 'zero cases: %s ran no case, or skipped each one, though the run passed; a test file the change adds or changes must run at least one case\n' \
+      "$(awk '{ s = s (NR > 1 ? ", " : "") $0 } END { print s }' <<<"$o")"
+  else
+    awk -F'\t' 'NR == 1 { c = $2; for (i = 3; i <= NF; i++) c = c ", " $i; print $1 ": its filter (" c ") ran no case, and the run passed" }' <<<"$z" | grep .
+  fi
+}
+# A failed test line's fields (on jq's input) with nocasewhy()'s reason when its run failed for a changed test file
+# that ran no case (<worktree>.zerocase and the reason in <worktree>.noresult), else as they are.
+zeromark() { # <worktree>
+  if [ -s "$1.zerocase" ] && [ -s "$1.noresult" ]; then jq -c --rawfile w "$1.noresult" '. + {reason: ($w | rtrimstr("\n"))}'; else cat; fi
+}
+# Whether the staged change of <worktree> changes code: a file that is not a document (.md, .txt, .rst, as
+# testpaths() of lib/issues.sh reads a document) and whose change is not of its comments or blank lines alone
+# (codesame(), lib/testlines.sh). Fails on a change of documents or comments alone, and when the change cannot be read.
+zerocode() { # <worktree>
+  local fs=() t
+  mapfile -t fs < <(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- . ':(exclude,icase)*.md' ':(exclude,icase)*.txt' ':(exclude,icase)*.rst' 2>/dev/null)
+  [ ${#fs[@]} != 0 ] && t=$(git -C "$1" write-tree 2>/dev/null) || return 1
+  [ "$(printf '%s\n' "${fs[@]}" | codesame "$1" HEAD "$t" | grep -c .)" -lt ${#fs[@]} ]
+}
+# cardtest() (lib/cardland.sh), after the card's own run passed: a run that ran nothing as no test file is linked to the
+# change (tests(): TEST_NONE) goes back to one fix session (ZEROFIX) when the change changes code (zerocode()), never
+# for documentation or comments alone, and never from pretest(). Once a card: <worktree>.zerotests says bounced once it
+# went back, and none while its last such run after that linked no test, which its landed line says (zeroextra()); a
+# run that links a test sets it to bounced again. A file that cannot be written sends the card back to no session, so
+# a card cannot go back for ever. Returns 1 when the step ends here (go next, or the card blocked), else 0. Reads and
+# sets card()'s locals (c, n, wt, issue, sprompt, br, sec, go).
+# shellcheck disable=SC2154,SC2034 # card()'s locals (bash's dynamic scope), as lib/cardland.sh reads and sets them
+zerobounce() {
+  local t
+  zeroowed "$wt" && echo bounced > "$wt.zerotests" || return 0
+  sec=$((SECONDS - sec)); stepwait end
+  record "$c" "$n" test fail "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --arg r "$ZEROTEST" '$x[0] + {reason: $r}')"
+  rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
+  redbrief "$c" "$n" "$br"; t=$(session "$wt" "$sprompt"$'\n\n'"$ZEROFIX" fix) || { block "$c" "$n" "$wt" "fix: $t"; return 1; }
+  checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "$ZEROTEST" '. + {reason: $r}' <<<"$t")" || return 1
+  go=next; return 1
+}
+# The cases each test file of a run ran, as a reporting runner that writes no case records counts them in the run's
+# output (<worktree>.test, a file's part from its `== <file>` line to its `-- ` end line): node:test's `# pass <n>` and
+# `# fail <n>` (TAP) or `ℹ pass <n>` and `ℹ fail <n>` (spec), the last of each; a skipped or todo case is in neither.
+# Prints `<file><TAB><passed + failed>` for each file with such a line; any other line counts nothing (nocases()).
+nocounts() { # <worktree>
+  awk '/^== / { f = substr($0, 4); next } /^-- / { f = ""; next }
+    f != "" && NF == 3 && ($1 == "#" || $1 == "ℹ") && ($2 == "pass" || $2 == "fail") && $3 ~ /^[0-9]+$/ { n[f, $2] = $3; k[f] = 1 }
+    END { for (f in k) print f "\t" (n[f, "pass"] + n[f, "fail"]) }' "$1.test" 2>/dev/null
+}
+# Whether the card of <worktree>, whose run just passed, still owes its one trip back for a test (zerobounce()): its run
+# linked no test (TEST_NONE), it has not gone back yet and its change changes code (zerocode()). Else it notes the
+# run in <worktree>.zerotests, as zerobounce() says, and fails. settle() (lib/claim.sh) asks it too: a card that owes
+# the trip is not marked tested while it waits, so no batch lands it before its own Test step sends it back.
+zeroowed() { # <worktree>
+  local s
+  s=$(cat "$1.zerotests" 2>/dev/null)
+  if [ -z "${TEST_NONE:-}" ]; then [ -z "$s" ] || echo bounced > "$1.zerotests" || :; return 1; fi
+  if [ -n "$s" ]; then echo none > "$1.zerotests" || echo "conveyor: $1.zerotests could not be written: its landed line will not say zeroTests" >&2; return 1; fi
+  zerocode "$1"
+}
+# A landed line's extra (json) with zeroTests: true when the card of <worktree> lands with no linked test after it went
+# back once for one (zerobounce(): none), else as given.
+zeroextra() { # <worktree> <extra json>
+  [ "$(cat "$1.zerotests" 2>/dev/null)" = none ] && jq -c '. + {zeroTests: true}' <<<"${2:-"{}"}" 2>/dev/null || printf '%s\n' "$2"
+}

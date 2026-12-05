@@ -1234,6 +1234,14 @@ counted. Any other failed run is a run with a result. This is also true when a f
 ran no case. That file is not kept as passed, and its cases run again. The run's other failures go on to main and the
 fix session as usual.
 
+A card's run that passes fails when a test file that the change adds or changes ran no case, or skipped each case.
+Conveyor reads this from the file's case records, where a skipped case is a record whose result is not `ok` or `fail`.
+For a runner that writes no case records, it reads the counts that node:test prints for the file (`# pass <n>` and
+`# fail <n>`, or `ℹ pass <n>` and `ℹ fail <n>`). This run has a result, so it does not run again as a run with no
+result, even when main moved during the run, or the card was tested in a batch. Nothing of it goes to main. The step's
+`test` line fails with a reason that starts `zero cases:` and names each such file, and the failure goes to a
+test-fix round.
+
 Before a failure goes to the fix session, what still did not pass after the run again runs on main (a fix session cannot repair main or the
 machine): in a worktree of main's commit as it is now, on a test
 slot, each failing file alone through the pack's `test.fileCommand`, its `CONVEYOR_TEST_RERUN` list naming every

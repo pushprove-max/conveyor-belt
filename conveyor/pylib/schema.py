@@ -516,13 +516,13 @@ class CardRecord(Shape):
     head: AStr = ABSENT
     yesFrom: ANum = ABSENT
     contractWaived: AStr = ABSENT  # landed: the owner's reason to let it past the persisted-contract check (landone())
+    zeroTests: Literal[True] = ABSENT  # landed: with no linked test after it went back once for one (lib/zerotests.sh)
     # The unmet Done-when items a landed card keeps its issue open for, on its landed and issue lines (lib/dwopen.sh).
     open: AStrs = ABSENT
     paths: AStrs = ABSENT
     pid: ANum = ABSENT
     started: AStr = ABSENT
-    # The card's process runs outside the machine's service (pidfields(), lib/records.sh).
-    offService: Literal[True] = ABSENT
+    offService: Literal[True] = ABSENT  # the card's process runs outside the machine's service (pidfields(), lib/records.sh)
     filing: Literal[True] = ABSENT  # landed: follow-ups filed next; blocked: that filing failed after it (landfile())
     tail: AStr = ABSENT
     firstTry: ADict = ABSENT
@@ -678,7 +678,7 @@ def card_rules(r):
         # A split part shut as done on main lands with done "main", no commit and no product.
         step != "landed" or (len(g("sha")) > 0 and isinstance(g("product"), bool) and g("done") is None)
         or (g("done") == "main" and g("sha") == "" and g("product") is None),
-        g("done") is None or step == "landed",
+        all(g(k) is None or step == "landed" for k in ("done", "zeroTests")),
         g("outside") is None or step == "filed",
         g("offService") is None or step == "worktree" or (step == "start" and of == "split"),
         g("rollout") is None or step == "review" or (step == "landed" and len(g("rollout")) > 0),

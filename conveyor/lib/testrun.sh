@@ -16,7 +16,7 @@
 . "${BASH_SOURCE[0]%/*}/failat.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/loadfactor.sh" && . "${BASH_SOURCE[0]%/*}/testgit.sh" && . "${BASH_SOURCE[0]%/*}/testtmpfs.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/fileeach.sh" || return 1
-. "${BASH_SOURCE[0]%/*}/cardlist.sh" && . "${BASH_SOURCE[0]%/*}/skiptests.sh" || return 1 # skiptests.sh: the owner's skip-tests
+. "${BASH_SOURCE[0]%/*}/cardlist.sh" && . "${BASH_SOURCE[0]%/*}/skiptests.sh" && . "${BASH_SOURCE[0]%/*}/zerotests.sh" || return 1 # skiptests.sh: the owner's skip-tests; zerotests.sh: a card whose tests prove nothing
 # Only the lines the jq of testfails() acts on reach it, so a log of millions of lines of noise (a loop, a stuck retry)
 # costs it no more than the same output without them: a `== ` line, a result line (`FAIL [`, `ok`, `not ok`, `✔`,
 # `✖`), the `---` of a TAP block (only straight after a result line, as tapyaml reads it) and its `...`, the
@@ -178,11 +178,11 @@ testfails() { # <test output file> <exit> [the pack's field of the run's command
 RECJQ='def recs($rec; $log): [$rec[] | objects | select((.case | type) == "string" and IN(.file; $log.files[]) and IN(.result; "ok", "fail"))] as $rd | reduce ([$rd[].file] | unique)[] as $f (.; .oks[$f] = [$rd[] | select(.file == $f and .result == "ok") | .case] | [.files[].cases[]] as $tc | .files |= map(if .file == $f then .cases = ([$rd[] | select(.file == $f and .result == "fail") | .case] | unique | map(. as $c | {name: $c, line: ([$tc[] | select(.name == $c) | .line][0] // "FAIL [\($c)]: its record says it failed")})) else . end));'
 
 # A test output that is no run's (the loop's own words for why nothing ran): the logs and times of the run before are not its.
-norun() { rm -rf "$1.testlog" "$1.first" "$1.testlist" "$1.noresult" "$1.uncovered"; TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; printf '%s\n' "$2" > "$1.test"; } # <worktree> <text>
+norun() { rm -rf "$1.testlog" "$1.first" "$1.testlist" "$1.noresult" "$1.zerocase" "$1.uncovered"; TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; printf '%s\n' "$2" > "$1.test"; } # <worktree> <text>
 # A run's output and the logs it wrote, copied as one: what failed is read from both (testfails()); its first run's
 # record when it went again (tests()); and its coverage (<worktree>.uncovered, testrec()), which a later run writes over.
-keeprun() { # <worktree> <output file to> <log folder to> <first run's record to> <coverage to> [<no-result reason to>]
-  rm -rf "$3" "$4" "$5" ${6:+"$6"}; cp -f "$1.test" "$2" && { [ ! -d "$1.testlog" ] || cp -R "$1.testlog" "$3"; } && { [ ! -e "$1.first" ] || cp -f "$1.first" "$4"; } && { [ ! -e "$1.uncovered" ] || cp -f "$1.uncovered" "$5"; } \
+keeprun() { # <worktree> <output file to> <log folder to> <first run's record to> <coverage to> [<no-result reason to> <its zero-case files to: nocasewhy()>]
+  rm -rf "$3" "$4" "$5" ${6:+"$6"} ${7:+"$7"}; { [ -z "${7:-}" ] || [ ! -e "$1.zerocase" ] || cp -f "$1.zerocase" "$7"; } && cp -f "$1.test" "$2" && { [ ! -d "$1.testlog" ] || cp -R "$1.testlog" "$3"; } && { [ ! -e "$1.first" ] || cp -f "$1.first" "$4"; } && { [ ! -e "$1.uncovered" ] || cp -f "$1.uncovered" "$5"; } \
     && { [ -z "${6:-}" ] || [ ! -e "$1.noresult" ] || cp -f "$1.noresult" "$6"; }
 }
 
@@ -305,7 +305,7 @@ testrec() { # <worktree> <exit> <seconds>
 # run left <worktree>.stop.
 tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alone|pretest]
   local cmd at rc r p='' b='' t='' f o l=() wn wb w=$SECONDS ws wa t0 ob mf mw off kp ko ka kc cw='' rl='' x RUNOFF='' TEST_DEPS='' TEST_BEFORE='' LISTNONE='' CAPNOTE='' TEST_CASES='' TEST_GIVEN=${TEST_GIVEN:-} TEST_FAST=''
-  TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; TEST_REFUSED=''; TEST_FILES=''; TEST_OWNSKIP=''; rm -f "$1.testlist" "$1.stop" "$1.wide" "$1.noresult"
+  TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; TEST_REFUSED=''; TEST_FILES=''; TEST_OWNSKIP=''; TEST_NONE=''; rm -f "$1.testlist" "$1.stop" "$1.wide" "$1.noresult" "$1.zerocase"
   # The files the run before timed (testlist.sh timed()): kept below when this run keeps its passes and so may not run them; not when a pass line holds those times already (<worktree>.timesrec, cardland.sh pretest(): the Tests page would count that run twice).
   mapfile -t l < <(testlogs "$1"); o=''; [ -e "$1.timesrec" ] || o=$({ cat "$1.oldtimes" "$1.times" "$1.reported"; [ ${#l[@]} = 0 ] || grep -h '^TESTRUN sec' "${l[@]}"; } 2>/dev/null)
   # The commit the last run's list was tested on (ob: its `base`; mf, for main's change, its `from` when it has one, as a batch's
@@ -324,8 +324,8 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   if [ -z "${2:-}" ] && [ "${3:-}" != alone ]; then # pretest: the card's own test files alone (OWNONLY: cardlist.sh listcmd()); the Test step keeps their passes
     OWNONLY=$([ "${3:-}" != pretest ] || echo 1) FAILSLEFT=$([ "${3:-}" = pretest ] || echo 1) MAINFROM=$mf listcmd "$1" "$REPORT_ARGS" 2>"$1.test" || { [ ! -s "$1.stop" ] || cat "$1.stop" >> "$1.test"; return 1; }
     cmd=$LISTCMD
-    # No test file linked to the change: nothing runs, and its output says so.
-    [ -z "$LISTNONE" ] || { printf 'conveyor: %s\n' "$NONELINKED" > "$1.test"; runnernote "$RUNOFF" >> "$1.test"; TEST_WAIT=0; TEST_RUN=0; return 0; }
+    # shellcheck disable=SC2034 # No test file linked to the change: nothing runs, and its output says so; TEST_NONE tells cardtest() (zerobounce(), lib/zerotests.sh).
+    [ -z "$LISTNONE" ] || { printf 'conveyor: %s\n' "$NONELINKED" > "$1.test"; runnernote "$RUNOFF" >> "$1.test"; TEST_WAIT=0; TEST_RUN=0; TEST_NONE=1; return 0; }
   fi
   if [ -z "${2:-}" ]; then
     p=$(git -C "$1" diff --cached --binary --no-renames HEAD 2>/dev/null | git hash-object --stdin)
@@ -361,10 +361,10 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   [ -z "$p" ] || keptadd "$1" "$rc" "$b"
   ownskip "$1" "$rc" "${2:-}${3:-}"; [ -n "$TEST_OWNSKIP" ] || { testagain "$1"; ownskip "$1" "$rc" "${2:-}${3:-}"; } # the owner's skip-tests ended the run (lib/skiptests.sh): it does not run again
   TEST_RUN=$((SECONDS - w))
-  # A card's run that passed with a file whose filter ran no case (nocases()) gave no result: its exit is 1 and
-  # <worktree>.noresult says why (voidrun()). Its list stays, and nothing of it is a pass on re-run (flakyrun(): f).
+  # A card's run that passed with a file whose filter ran no case, or a changed test file that ran none (nocases()), failed: its exit is 1 and
+  # <worktree>.noresult says why (nocasewhy(), lib/zerotests.sh: no result for voidrun(), or a changed test file's zero cases for a test-fix round). Its list stays, and nothing of it is a pass on re-run (flakyrun(): f).
   # In a run that failed, such a file is no pass either: nopass() above.
-  [ $rc != 0 ] || [ -n "${2:-}" ] || ! x=$(nocases "$1" | awk -F'\t' 'NR == 1 { c = $2; for (i = 3; i <= NF; i++) c = c ", " $i; print $1 ": its filter (" c ") ran no case, and the run passed" }' | grep .) || { printf '%s\n' "$x" > "$1.noresult"; printf 'conveyor: no result: %s\n' "$x" >> "$1.test"; rc=1; f=''; }
+  [ $rc != 0 ] || [ -n "${2:-}" ] || ! x=$(nocasewhy "$1") || { printf '%s\n' "$x" > "$1.noresult"; printf 'conveyor: %s%s\n' "$([ -s "$1.zerocase" ] || echo 'no result: ')" "$x" >> "$1.test"; rc=1; f=''; }
   # A card's run: the changed lines its coverage report says no test reached (testlist.sh uncovered()), the first run's report
   # (testlist.sh covkeep()) and a run again's together.
   [ -n "${2:-}" ] || uncovered "$1" "$t0"; rm -rf "$1.covfirst"
@@ -690,15 +690,14 @@ noresult() { # <worktree> <exit> <file>...
 # main-red record, a wait for main or a fix session; the test step runs again): it was killed by a signal (an exit
 # over 128: the service stopping or restarting), or its time ran out with no test file begun and not ended and none
 # failed (the runner itself, not a test, ran out of time; a file that failed and then ran out of time in its runner's
-# cleanup is a result), or its runner wrote logs that name nothing it ran (no `TESTRUN`, `== ` or `-- `
-# line), or its only failure is the test command itself (testfails()'s name for a run that logged no file, when its
+# cleanup is a result), or its runner wrote logs that name nothing it ran (no `TESTRUN`, `== ` or `-- ` line), or its only failure is the test command itself (testfails()'s name for a run that logged no file, when its
 # output names no failing case either), or a host problem kept a file from starting, whatever else failed (hostonly()). Or it
-# passed with a file whose filter ran no case (nocases(): <worktree>.noresult). Prints why; fails on a result.
+# passed with a file whose filter ran no case (nocases(): <worktree>.noresult). Prints why; fails on a result, as a run that passed with a changed test file that ran no case is (<worktree>.zerocase, nocasewhy(): lib/zerotests.sh).
 voidrun() { # <worktree> <exit>
   local l=() f cmd h
   [ "$2" != 0 ] || return 1
   [ "$2" -le 128 ] || { echo "exit $2: the run was killed by a signal"; return 0; }
-  [ ! -s "$1.noresult" ] || { cat "$1.noresult"; return 0; }
+  [ ! -s "$1.zerocase" ] || return 1; [ ! -s "$1.noresult" ] || { cat "$1.noresult"; return 0; }
   mapfile -t l < <(testlogs "$1" | grep -v '/cache$') # the loop's own file there (cacheoff()) is none of the runner's
   if [ "$2" = 124 ]; then
     f=$(testfails "$1.test" 124 | jq -r '.timeout.file // ([.files[].file | select(. != "")] | first) // empty' 2>/dev/null)
@@ -715,25 +714,26 @@ voidrun() { # <worktree> <exit>
     | jq -e --arg c "$cmd" '.files != [] and all(.files[]; .file == $c and .cases == [])' > /dev/null 2>&1 || return 1
   echo "exit $2: the run named no test that failed, only the test command"
 }
-# Each file of a run whose filter ran no case: its list (<worktree>.rerun) names cases of it (`fail<TAB><file>
-# <TAB><case>` lines, and no such line of it with no case), the logs say it ended ok, its runner said it writes a
-# record of each case it runs (a record {file} with no case in results/ of the log folder: tests/lib.sh; or that its
-# filter ran none: lib/filerun.sh), and no record of a case is of it (testfails()). A runner may exit 0 on a filter
-# that matches no case, and that is no pass. A file whose runner writes no records is read as before. Prints
-# `<file><TAB><case><TAB><case>...` for each; fails when there is none.
+# Each file of a run that ran no case, of those the logs say ended ok and whose runner said it writes a record of each
+# case it runs (a record {file} with no case in results/ of the log folder: tests/lib.sh; or that its filter ran none:
+# lib/filerun.sh): one whose list (<worktree>.rerun) names cases of it (`fail<TAB><file><TAB><case>` lines, and no
+# such line of it with no case) and no record of a case is of it (testfails()), printed `<file><TAB><case>...`; else a test file the card adds or changes
+# (owntests()) with no record of a case that ran (result ok or fail: a skipped case ran none), printed `<file>` alone. A runner may exit 0 on a filter
+# that matches no case, or on a file whose cases are all skipped, and that is no pass. Of a file whose runner writes no records, only a changed test file whose output counts no case run (nocounts()) is printed, `<file>` alone. Fails when there is none.
 nocases() { # <worktree>
-  local rs l=()
-  rs=$(cat "$1.testlog"/results/* 2>/dev/null | jq -rR 'fromjson? | objects | select(.file | type == "string") | [if .case == null then "runner" else "case" end, .file] | @tsv')
-  [ -n "$rs" ] && [ -s "$1.rerun" ] || return 1
+  local rs k l=()
+  rs=$(cat "$1.testlog"/results/* 2>/dev/null | jq -rR 'fromjson? | objects | select(.file | type == "string") | [if .case == null then "runner" elif IN(.result; "ok", "fail") then "ran" else "case" end, .file] | @tsv')
+  k=$(nocounts "$1"); [ -n "$rs$k" ] || return 1 # a file of a runner that writes no records: the cases its output counts (lib/zerotests.sh)
   mapfile -t l < <(testlogs "$1"); [ ${#l[@]} -gt 0 ] || return 1
   awk -F'\t' 'FILENAME == ARGV[1] { if ($1 == "fail" && $2 != "") { if ($3 == "") w[$2] = 1; else c[$2] = c[$2] "\t" $3 }; next }
-    FILENAME == ARGV[2] { if ($1 == "runner") rn[$2] = 1; else r[$2] = 1; next }
-    /^-- ok / { f = substr($0, 7); if ((f in c) && (f in rn) && !(f in w) && !(f in r) && !s[f]++) print f c[f] }' \
-    "$1.rerun" <(printf '%s\n' "$rs") "${l[@]}" | grep .
+    FILENAME == ARGV[2] { if ($1 == "runner") rn[$2] = 1; else r[$2] = 1; if ($1 == "ran") x[$2] = 1; next }
+    FILENAME == ARGV[3] { o[$0] = 1; next } FILENAME == ARGV[4] { if ($1 != "") k[$1] = $2; next }
+    /^-- ok / { f = substr($0, 7); if (s[f]++) next; if (!(f in rn)) { if ((f in o) && (f in k) && k[f] == 0) print f; next }; if ((f in c) && !(f in w) && !(f in r)) print f c[f]; else if ((f in o) && !(f in x)) print f }' \
+    <(cat "$1.rerun" 2>/dev/null) <(printf '%s\n' "$rs") <(owntests "$1") <(printf '%s\n' "$k") "${l[@]}" | grep .
 }
 # A failed run's record (testfails()) with each file nocases() names out of its passes and among its failures, with
-# the cases its filter named: such a file passed nothing, so the list (rerunlist()) keeps its `fail` lines for the run
-# again, not a `pass` line.
+# the cases its filter named (none for a changed test file that ran none): such a file passed nothing, so the list
+# (rerunlist()) keeps its `fail` lines for the run again, not a `pass` line.
 nopass() { # <worktree> <the run's record>
   jq -c --rawfile z <(nocases "$1") '[$z | split("\n")[] | select(. != "") | split("\t")] as $z | .passed -= [$z[][0]]
     | .files += [$z[] | {file: .[0], cases: [.[1:][] | {name: ., line: "its filter ran no case"}]}]' <<<"$2"

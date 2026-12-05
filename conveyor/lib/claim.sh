@@ -528,6 +528,13 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
           readyput "$3" '. + {stackred: true}' || rm -f "$3.ready"
           trc=''; began "$1" "$2" "$5"; continue
         fi
+        # Its run linked no test, and its change of code still owes its one trip back for one (zeroowed(),
+        # lib/zerotests.sh): not marked tested, but alone, so no batch lands it and it runs nothing more while it waits;
+        # its own Test step at its turn sends it back (cardtest()).
+        if [ "$trc" = 0 ] && zeroowed "$3"; then
+          readyput "$3" '. + {alone: true}' || rm -f "$3.ready"
+          echo "conveyor: card $1: $ZEROTEST: it is kept out of a batch, and goes back at its turn"; trc=''; began "$1" "$2" "$5"; continue
+        fi
         # Its tests passed: the rule Mutation checks at Test step checks its changed test files here too (mutstep(),
         # lib/mutate.sh), as a batch lands it with no Test step of its own. A file under the minimum fails its run (4,
         # tmut: cardlanding() keeps the check's fields for cardfailed()); a check that could not run blocks it. Its wait
@@ -846,7 +853,7 @@ fives() { # <card> <issue> <worktree> <commit message> <extra json> [skip]
   local m
   for m in "${mates[@]}"; do
     if [ "$m" = "$1" ]; then [ -n "${6:-}" ] || printf '%s\0' "$1" "$2" "$3" "$4" "$5"
-    else printf '%s\0' "$m" "$(jq -r .issue "$CARDS/$m.ready")" "$CARDS/$m" "$(jq -r .msg "$CARDS/$m.ready")" "$(jq -c .extra "$CARDS/$m.ready")"; fi
+    else printf '%s\0' "$m" "$(jq -r .issue "$CARDS/$m.ready")" "$CARDS/$m" "$(jq -r .msg "$CARDS/$m.ready")" "$(zeroextra "$CARDS/$m" "$(jq -c .extra "$CARDS/$m.ready")")"; fi
   done
 }
 # What a batch run need not run again (the owner, 2026-11-13: a test that passed is not run again; issue #346). Each
@@ -995,7 +1002,7 @@ batch() { # <card> <worktree> <the batch's cards, in order, the card among them>
   # in its batch.
   rm -f "$wt.batchtestlist"
   if [ -n "$apart" ] && [ -e "$wt.test" ]; then
-    keeprun "$wt" "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult" || return 1
+    keeprun "$wt" "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult" "$wt.batchzerocase" || return 1
     [ ! -e "$wt.testlist" ] || cp -f "$wt.testlist" "$wt.batchtestlist" || return 1
     bw=${TEST_WAIT:-} br=${TEST_RUN:-} bf=${TEST_FREE:-} bz=${TEST_REFUSED:-}
   fi
@@ -1009,7 +1016,7 @@ batch() { # <card> <worktree> <the batch's cards, in order, the card among them>
     if [ -n "$lost" ]; then
       unbatch "${good[@]}" "${s[@]}" $(for t in "${todo[@]}"; do echo "${t#* * }"; done)
       git -C "$wt" reset -q --hard && git -C "$wt" apply --index "$wt.bpatch" || { norun "$wt" "the card's change could not be put back in its worktree after its batch's tests"; return 1; }
-      rm -rf "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult" "$wt.batchtestlist"; echo "conveyor: card $c: its change no longer applied in its batch, so it is tested alone"; tests "$wt"; return
+      rm -rf "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult" "$wt.batchzerocase" "$wt.batchtestlist"; echo "conveyor: card $c: its change no longer applied in its batch, so it is tested alone"; tests "$wt"; return
     fi
     [ ${#in[@]} != 0 ] || continue
     bt=''; TEST_REFUSED=''; lr=''
@@ -1036,7 +1043,7 @@ batch() { # <card> <worktree> <the batch's cards, in order, the card among them>
         # this run's end and output (cardtest() reads TEST_OWNSKIP).
         if [ -n "$TEST_OWNSKIP" ]; then
           unbatch "${good[@]}" "${in[@]}"; for t in "${todo[@]}"; do read -ra k <<<"${t#* * }"; unbatch "${k[@]}"; done; mates=(); apart=''; TEST_BATCH=''
-          rm -rf "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult" "$wt.batchtestlist"
+          rm -rf "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult" "$wt.batchzerocase" "$wt.batchtestlist"
           git -C "$wt" reset -q --hard && git -C "$wt" apply --index "$wt.bpatch" && { rm -f "$wt.lent"; return "$rc"; }
           TEST_OWNSKIP=''; norun "$wt" "the card's change could not be put back in its worktree after its batch's tests"; return 1
         fi
@@ -1050,15 +1057,15 @@ batch() { # <card> <worktree> <the batch's cards, in order, the card among them>
     for m in "${in[@]}"; do
       # The card's run's times go with its output (testrec()): a later part's run sets them again.
       if [ -n "$lr" ]; then lintleave "$c" "$wt" "$m"
-      elif [ "$m" = "$c" ]; then lrc=$rc; keeprun "$wt" "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult"; bw=$TEST_WAIT br=$TEST_RUN bf=$TEST_FREE bz=$TEST_REFUSED bb=$bt
+      elif [ "$m" = "$c" ]; then lrc=$rc; keeprun "$wt" "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult" "$wt.batchzerocase"; bw=$TEST_WAIT br=$TEST_RUN bf=$TEST_FREE bz=$TEST_REFUSED bb=$bt
       elif [ $rc != 0 ]; then
-        keeprun "$wt" "$CARDS/$m.test" "$CARDS/$m.testlog" "$CARDS/$m.first" "$CARDS/$m.uncovered" "$CARDS/$m.noresult" && jq -c --argjson r "$rc" --argjson s "$t" --argjson w "${tw:-0}" --arg a "${ta:-}" --argjson e "${te:-null}" '. + {fail: $r, sec: $s, wait: $w, waitAt: $a, end: $e}' "$CARDS/$m.batch" > "$CARDS/$m.batch.new" && mv -f "$CARDS/$m.batch.new" "$CARDS/$m.batch"
+        keeprun "$wt" "$CARDS/$m.test" "$CARDS/$m.testlog" "$CARDS/$m.first" "$CARDS/$m.uncovered" "$CARDS/$m.noresult" "$CARDS/$m.zerocase" && jq -c --argjson r "$rc" --argjson s "$t" --argjson w "${tw:-0}" --arg a "${ta:-}" --argjson e "${te:-null}" '. + {fail: $r, sec: $s, wait: $w, waitAt: $a, end: $e}' "$CARDS/$m.batch" > "$CARDS/$m.batch.new" && mv -f "$CARDS/$m.batch.new" "$CARDS/$m.batch"
       fi
     done
   done
   git -C "$wt" reset -q --hard && git -C "$wt" apply --index "$wt.bpatch" || { unbatch "${good[@]}"; norun "$wt" "the card's change could not be put back in its worktree after its batch's tests"; return 1; }
   [ ! -e "$wt.batchtest" ] || { rm -f "$wt.uncovered"; [ ! -e "$wt.batchuncovered" ] || mv -f "$wt.batchuncovered" "$wt.uncovered"; }
-  [ ! -e "$wt.batchtest" ] || { rm -f "$wt.noresult"; [ ! -e "$wt.batchnoresult" ] || mv -f "$wt.batchnoresult" "$wt.noresult"; } # the card's own run says why it gave no result (voidrun())
+  [ ! -e "$wt.batchtest" ] || { rm -f "$wt.noresult" "$wt.zerocase"; [ ! -e "$wt.batchnoresult" ] || mv -f "$wt.batchnoresult" "$wt.noresult"; [ ! -e "$wt.batchzerocase" ] || mv -f "$wt.batchzerocase" "$wt.zerocase"; } # the card's own run says why it gave no result (voidrun()), or which changed test files ran no case (nocasewhy())
   rm -f "$wt.first"; [ ! -e "$wt.batchtest" ] || { rm -rf "$wt.testlog"; mv -f "$wt.batchtest" "$wt.test"; [ ! -d "$wt.batchtestlog" ] || mv -f "$wt.batchtestlog" "$wt.testlog"; [ ! -e "$wt.batchfirst" ] || mv -f "$wt.batchfirst" "$wt.first"; TEST_WAIT=$bw TEST_RUN=$br TEST_FREE=$bf TEST_REFUSED=$bz TEST_BATCH=$bb; }
   [ ! -e "$wt.batchtestlist" ] || mv -f "$wt.batchtestlist" "$wt.testlist"
   [ ${#good[@]} -lt 2 ] && [ "${good[0]:-$c}" = "$c" ] || mates=("${good[@]}")

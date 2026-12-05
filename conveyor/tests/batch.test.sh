@@ -191,6 +191,24 @@ t_batchsplit() {
   [ "$(sed -n '1p;10p;$p' "$R/a.txt" | tr '\n' ' ')" = "seven 10 eight " ] || fail "main does not hold #7's and #8's changes alone: $(cat "$R/a.txt")"
 }
 
+# Issue 2907 Done when 1, in a batch. #8 adds t8.test.sh and #7 (whose turn it is) adds t7.test.sh, each a file whose
+# output counts no case run (`# pass 0`, node:test's TAP); #9's change runs a.test.sh alone, which passes. The batch
+# #8, #7, #9 is red, and is split: #8 alone red, #7 and #9 red, #7 red, #9 passes. Bug it catches: batch() handed #8
+# its red run's output and no-result reason but not which changed test files ran no case (<worktree>.zerocase), and
+# put #7's own run back without it after #9's run cleared it, so voidrun() took each card's failure for a run with no
+# result and ran it again, where it goes to a test-fix round.
+t_batchzerocase() {
+  bmain
+  bwt 8 'echo eight >> a.txt; echo t > t8.test.sh' 100; bwt 7 'sed -i 1s/.*/seven/ a.txt; echo t > t7.test.sh' 200 true; bwt 9 'sed -i 10s/.*/nine/ a.txt' 300
+  # shellcheck disable=SC2016 # expanded where the test command runs
+  echo 'case ${CONVEYOR_TEST_FILE:-} in t7.test.sh|t8.test.sh) printf "# tests 1\n# pass 0\n# fail 0\n# skipped 1\n" ;; esac' >> "$STUB/test-cmd"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  bfx "$BRUN"'; for w in "$W" "$CARDS/c8-8"; do echo "zero ${w##*/}: $(cat "$w.zerocase" 2>&1)"; voidrun "$w" 1 > /dev/null; echo "void ${w##*/}: $?"; done'
+  bout 'gather: c8-8 c7-7 c9-9' && [ "$(bruns)" = 'c8-8 c7-7 c9-9,c8-8,c7-7 c9-9,c7-7,c9-9' ] || fail "the batch #8, #7, #9 was not split down to each card: $(bruns) $(cat "$T/$CASE/run.out")"
+  bout 'zero c7-7: t7.test.sh' && bout 'zero c8-8: t8.test.sh' && bout 'void c7-7: 1' && bout 'void c8-8: 1' \
+    || fail "#7 or #8 was not handed which of its changed test files ran no case, so its failure read as no result: $(grep -E '^(zero|void) ' "$T/$CASE/run.out")"
+}
+
 # The wait claim() gives a card on #7 for a.txt, as cl prints it. The claim cases set the order list batchsetup's
 # review sets, #8, #9, #7, #10: ordered cards never go past each other (claim()), so a card waits on #7 while #7
 # holds a.txt, unless their changes apply together.
