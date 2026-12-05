@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page's actions in progress (#100): each action shows, where it was clicked (its row, or the bar of the
-// files selected), that it was sent from the click while the build machine has not answered, then queued (how many
-// wait before it), running (its time) and its result, or why it was refused. Shared setup: dashboard-view.helpers.mjs
-// (TA.snap(): the three files of TESTS, with the Tests model).
+// Control Tower v2's Tests › File Explorer (v2.html): the actions in progress (#100): each action shows, where it was
+// clicked (its row, or the bar of the files selected), that it was sent from the click while the build machine has not
+// answered, then queued (how many wait before it), running (its time) and its result, or why it was refused. Shared
+// setup: dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS, with the Tests model) and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, act, cases, iso, T0, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, act, cases, iso, T0, TA } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, X, ID1, ID2, rec, snap, tp, rowOf, opened, open, reply } = TA;
 // The build machine's answer, held until the test lets it go: the page as it is while the POST waits.
 function held(w) { let go; w.reply = new Promise((r) => { go = r; }); return (r) => { go(r); return settle(); }; }
 const refused = (text) => ({ ok: false, status: 409, text: () => Promise.resolve(text) });
-const show = (d = snap()) => { const w = boot({ tab: 'tests' }); deliver(w, d); return w; };
+const show = (d = snap()) => { const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d); return w; };
 const boxOf = (w) => opened(w, MERGE).querySelector('.tests-box');
 const lineOf = (w) => opened(w, MERGE).querySelector('.tests-note-line');
 // A bar that only shows that it goes on (no value): sent, or queued.

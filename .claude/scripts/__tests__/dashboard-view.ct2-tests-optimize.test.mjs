@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page's results and Optimize history (issue 74): a judge's result formatted in its row, its verdict line
-// with Optimize with this verdict, a queued action in its row, Recent actions, and each file's Optimize issues with
-// their state and numbers, the run where one landed, and the files an Optimize removed. Shared setup:
-// dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS, with the Tests model and the actions).
+// Control Tower v2's Tests › File Explorer (v2.html): the results and Optimize history (issue 74): a judge's result
+// formatted in its row, its verdict line with Optimize with this verdict, a queued action in its row, Recent actions,
+// and each file's Optimize issues with their state and numbers, the run where one landed, and the files an Optimize
+// removed. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS, with the Tests model and the
+// actions) and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { boot, deliver, settle, act, cases, iso, T0, P, TA } from './dashboard-view.helpers.mjs';
+import { deliver, settle, act, cases, iso, T0, P, TA } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
@@ -20,7 +22,7 @@ const OLD = 'conveyor/tests/old.test.sh';
 const JUDGED = '**What it tests**\nIt checks the merge of two cards.\n\n1. The first case runs `conveyor/tests/merge.test.sh`.\n'
   + '2. The second case <script>window.ran = 1</script> waits.\n\n- one\n- two\n\nVERDICT: delete\n';
 const judged = (verdict, text = JUDGED) => rec({ state: 'done', end: iso(Date.now()), verdict, text });
-const show = (d) => { const w = boot({ tab: 'tests' }); deliver(w, d); return w; };
+const show = (d) => { const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d); return w; };
 // The engine's own check of an issue's form (issueform(), conveyor/lib/issueform.sh), as gh_write reads the body.
 const issueform = (body) => spawnSync('bash', ['-c', '. "$1" && issueform "$2"', '_', fileURLToPath(new URL('../../../conveyor/lib/issueform.sh', import.meta.url)), body], { encoding: 'utf8' });
 
@@ -100,17 +102,18 @@ test('Tests results: an opened row with a queued action shows "Queued, 1 ahead" 
 
 // Bug it guards (D4): the results sat open under all the rows, far from their files, with no count of what runs.
 // Recent actions starts collapsed, counts the running and queued actions, and a click on a file opens its row, also
-// when the search hides it.
-test('Tests results: Recent actions starts collapsed, counts running and queued, and a file in it opens its row', () => {
+// when the search hides it. On v2 the search is in File Explorer and Recent actions in Edits, Removed & Actions.
+test('Tests results: Recent actions starts collapsed, counts running and queued, and a file in it opens its row', async () => {
   const w = show(snap({ acts: [rec({ id: ID2, file: X, state: 'queued', start: null, asked: iso(T0) }), rec({ file: MERGE }), judged('keep')] }));
+  type(tp(w).querySelector('[data-act="search"]'), 'x.test');
+  assert.equal(rowOf(w, MERGE), undefined, 'the search hides it');
+  $(w, '#sub-history').click(); await settle();
   const sec = tp(w).querySelector('.tests-results');
   assert.equal(sec.tagName, 'DETAILS');
   assert.equal(sec.open, false, 'collapsed');
   assert.equal(sec.querySelector('summary').textContent, 'Recent actions: 1 running, 1 queued');
-  type(tp(w).querySelector('[data-act="search"]'), 'x.test');
-  assert.equal(rowOf(w, MERGE), undefined, 'the search hides it');
   const row = Array.from(tp(w).querySelectorAll('.tests-results .tests-result-row')).find((r) => r.dataset.id === ID1);
-  act(row, 'goto').click();
+  act(row, 'goto').click(); await settle();
   assert.ok(opened(w, MERGE), 'its row is open');
   assert.equal(w.document.activeElement, act(rowOf(w, MERGE), 'open'));
 });
@@ -171,16 +174,18 @@ test('Tests history: no run is marked when the first run after the landed Optimi
   assert.equal(open(w, MERGE).querySelector('.tests-run-opt'), null);
 });
 
-// Bug it guards (D7): a file an Optimize merged away lost its history, or stayed in the table as if main had it.
+// Bug it guards (D7): a file an Optimize merged away lost its history, or stayed in the table as if main had it. On
+// v2 the table is in File Explorer, and Removed by Optimize with Recent actions in Edits, Removed & Actions.
 test('Tests history: a file an Optimize merged shows under Removed by Optimize with its issue and the file that took its cases, and Recent actions names it as plain text', () => {
-  const w = show(history());
-  assert.equal(rowOf(w, OLD), undefined, 'not in the table');
+  assert.equal(rowOf(show(history()), OLD), undefined, 'not in the table');
+  const w = v2({ query: '?tab=tests&view=history' });
+  deliver(w, history());
+  assert.equal(tp(w).querySelector('.tests-files'), null, 'no table in Edits, Removed & Actions');
   const sec = tp(w).querySelector('.tests-removed');
   assert.equal(sec.querySelector('h3').textContent, 'Removed by Optimize');
   const item = sec.querySelector('.tests-gone');
   assert.equal(item.dataset.file, OLD);
   assert.match(item.textContent, new RegExp(`^${OLD} · its last run 5\\.0 CPU s, its median 6\\.0 CPU s · #620 · merged .+ · its cases are now in ${MERGE}$`));
-  assert.ok(tp(w).querySelector('.tests-files').compareDocumentPosition(sec) & 4, 'after the table');
   // Bug it guards (#1436), on the same render: the guide said to click a file name in Recent actions to open its row, but the
   // name of a file an Optimize removed has no row, so it is plain text and a click does nothing. The name of a file that has a row is a button.
   const names = Array.from(tp(w).querySelectorAll('.tests-results .tests-result-file'));

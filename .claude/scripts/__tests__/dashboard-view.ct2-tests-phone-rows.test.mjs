@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests table on a phone (issue 2679): app.css hides its head row and shows each file as a block, so each figure
-// shows under its heading (data-label), each long Status note is cut at 2 lines with the whole text in its title, and
-// a Sort select over the table sorts in place of the hidden headings. Shared setup: dashboard-view.helpers.mjs
-// (TA.snap(): the Tests part's three timed files).
+// Control Tower v2's Tests › File Explorer (v2.html), its table on a phone (issue 2679): app.css hides its head row
+// and shows each file as a block, so each figure shows under its heading (data-label), each long Status note is cut at
+// 2 lines with the whole text in its title, and a Sort select over the table sorts in place of the hidden headings.
+// Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part's three timed files) and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, act, cases, cssAt, TA } from './dashboard-view.helpers.mjs';
+import { deliver, act, cases, cssAt, TA } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, snap, tp, rowOf, open } = TA;
 const WHOLE = 'conveyor/conveyor.test.sh';
-const show = (d = snap()) => { const w = boot({ tab: 'tests' }); deliver(w, d); return w; };
+const show = (d = snap()) => { const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d); return w; };
 const names = (w) => Array.from(tp(w).querySelectorAll('.tests-row'), (r) => r.dataset.file);
 // The headings of the table's columns, in order, as its head row draws them from COLS (panels/tests.js).
 const heads = (w) => Array.from(tp(w).querySelectorAll('.tests-table thead .tests-sort'), (b) => b.getAttribute('aria-label').replace(/^Sort by /, ''));
