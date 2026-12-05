@@ -337,7 +337,7 @@ def _is(*steps):
 
 
 LOG = [(k, lambda x, c, k=k: x.get(k)) for k in ("step", "of", "result", "time", "counts", "created")] + [
-    ("sec", _when(_is("pushed", *CALLS), "sec")),
+    ("sec", _when(_is("pushed", "fit", *CALLS), "sec")),
     ("judgedAt", _when(_is("judge"), "judgedAt")),
     ("pingedAt", _when(_is("warm"), "pingedAt")),
     ("pr", _when(_is("pushed"), "pr")),
@@ -363,6 +363,9 @@ LOG = [(k, lambda x, c, k=k: x.get(k)) for k in ("step", "of", "result", "time",
     ("ranWhole", lambda x, c: alt(x.get("ranWhole"), []) if _firstpass(x) else None),
     ("before", _when(lambda x: _step(x) == "test" or (_step(x) == "start" and x.get("of") == "test"), "before")),
     ("waitFor", _when(_is("start"), "waitFor")),
+    # The waits a line holds, each {name, sec}, on every line that may hold them (HOLDSWAITS, lib/waits.sh, which the
+    # line's record checks): the timeline's "between steps" row, or the row of the step they were in (snapshot/track.py records()).
+    ("waits", lambda x, c: x.get("waits")),
     ("checkFailed", lambda x, c: True if _is("build", "fix", "rebase")(x) and jcmp(jlen(alt(opt(x.get("doneWhen"), "failed"), [])), 0) > 0 else None),
     ("stop", _stop),
     ("judge", lambda x, c: _judge(x)),

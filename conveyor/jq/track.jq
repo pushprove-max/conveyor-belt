@@ -217,12 +217,25 @@
          # queue's ends at the pick-up), so the Board draws each on a time axis; a review has its counts (findings by level) and its judge (as in reviews).
          records: ([{name: "queued", state: "done", sec: (($log[0] // {}) | try ((.time | fromdate) - (.created | fromdate)) catch null), at: ($log[0].time // null)}]
            + [$log | to_entries[] | .key as $k | .value as $l
-              | select($l.step != "start" or $l.of == "rebase")
+              # The waits the line holds (line(), lib/records.sh), each {name, sec}: only those with a name and seconds
+              # of 0 or more, so the Board never draws a wait as "undefined" (track.py lwaits()).
+              | ($l.waits | if type == "array" then map(select(type == "object" and (.name | type) == "string" and .name != ""
+                  and (.sec | type) == "number" and .sec >= 0) | {name, sec}) else [] end) as $ws
+              # A start line is no step of its own, but for a rebase's, and a Test or Land step's that holds waits: the
+              # time between the card's line before it and that step, its row "between steps".
+              | select($l.step != "start" or $l.of == "rebase" or (($l.of | IN("test", "land")) and $ws != []))
               | ([$log[:$k][] | select(.step == $l.step)] | length + 1) as $nth
-              | {name: (if $l.step == "picked" then "picked" elif $l.step == "worktree" then "worktree ready" elif $l.step == "deps" then "dependencies linked"
+              # A row "between steps" holds only time outside every step (track.py records()): a fit or lint line's waits
+              # ended before its step's start line, which holds none, a row before its own; every other line's waits
+              # are time in its own step, said on its row with no seconds of their own.
+              | ($l.step | IN("fit", "lint")) as $between
+              | (if $between and $ws != [] then {name: "between steps", state: "done", sec: ($ws | map(.sec) | add),
+                  at: (if $k > 0 then $log[$k - 1].time // null else null end), chip: ["waiting", "warn"], waits: $ws} else empty end),
+                {name: (if $l.step == "picked" then "picked" elif $l.step == "worktree" then "worktree ready" elif $l.step == "deps" then "dependencies linked"
                   elif $l.step == "brief" then "brief written" elif $l.step == "build" then "building"
                   elif $l.step == "review" then "review \($nth)" + (if ($l.result // "") == "" then "" else " (\($l.result))" end)
                   elif $l.step == "fix" then "fix \($nth)" elif $l.step == "test" then "tests " + (if $l.result == "pass" then "passed" elif $l.result == "held" then "held: the machine" elif $l.result == "skipped" then "skipped" else "failed" end)
+                  elif $l.step == "start" and $l.of != "rebase" then "between steps" elif $l.step == "fit" then "fits main"
                   elif $l.step == "start" then "landing (met a conflict)" elif $l.step == "rebase" then "rebuild" elif $l.step == "landed" then "landing"
                   elif $l.step == "closed" then "landing (issue closed)"
                   # A push that went on over a pre-push hook that failed naming test files that each passed alone (pushone()).
@@ -238,10 +251,13 @@
                     elif $l.result == "split" then "would split for its size: \($l.grown.files) files" else "kept at its size: \($l.grown.files) files" end)
                   else $l.step end),
                  state: (if ($l.step == "test" and $l.result == "fail") or ($l.step == "issue" and $l.result != "ok") or ($l.step == "review" and ($l.result | IN("fail", "stopped")))
-                   or ($l.step == "judge" and $l.result == "failed") or ($l.step == "blocked" and $l.stop != "yes") then "failed"
+                   or ($l.step == "judge" and $l.result == "failed") or ($l.step == "blocked" and $l.stop != "yes") or ($l.step == "fit" and $l.result == "failed") then "failed"
                    # A test line of result skipped (cardlanding(), lib/cardland.sh: no test ran) is skipped, never done.
                    elif $l.step == "test" and $l.result == "skipped" then "skipped" else "done" end),
-                 sec: (if $l.step == "picked" then null elif $l.step | IN("judge", "warm") then $l.sec // null else $l.took // null end),
+                 # A fit's seconds are its own (fitrec(), lib/claim.sh), but never past the line before it: a fitting session's
+                 # fix line comes first and holds the session's time (settle()). An older fit line with none, its time since the line before.
+                 sec: (if $l.step == "picked" then null elif $l.step | IN("judge", "warm") then $l.sec // null elif $l.step == "fit" then [$l.sec, $l.took] | map(numbers) | min
+                   else $l.took // null end),
                  # A judge's step ends when its call ended (judgedAt), not when its line was written after the lists' locks.
                  # A keep-warm ping ends when the ping ended (pingedAt), not when warmstop() wrote its line after the judge.
                  at: (if $l.step == "judge" then $l.judgedAt // $l.time elif $l.step == "warm" then $l.pingedAt // $l.time else $l.time end)}
@@ -249,7 +265,12 @@
                 + (if $l.step == "filed" then {n: ($l.n // 0)} + (if $l.outside then {outside: $l.outside} else {} end) elif $l.step == "review" then {counts: ($l.counts // null), judge: ($l.judge // null)}
                    elif $l.step == "test" then (if $l.result == "pass" and $l.rerun != null then {rerun: true} else {} end)
                      # cases: how many cases the run counted as it ran them (testrec() caseTotal, never selected.cases, a log's count of the cases it selected), when above 0, so a run's total stays shown once its live record goes.
-                     + ($l.caseTotal? | if type == "number" and . > 0 then {cases: .} else {} end) else {} end)
+                     + ($l.caseTotal? | if type == "number" and . > 0 then {cases: .} else {} end)
+                   # The result chip of the steps between a review and the landing, [word, kind]: a fit onto main, a lint
+                   # run, and the waits before a Test or Land step (each {name, sec}).
+                   elif $l.step == "fit" then {chip: (if $l.result == "failed" then ["conflict", "bad"] else ["fits", "ok"] end)}
+                   elif $l.step == "lint" then ({pass: ["pass", "ok"], findings: ["findings", "warn"], error: ["error", "bad"]}[$l.result // ""] | if . then {chip: .} else {} end)
+                   elif $l.step == "start" and $l.of != "rebase" then {chip: ["waiting", "warn"], waits: $ws} else {} end)
                 # A blocked line's sentence (why) and the end of its output, a failed test run's, review's or issue closing's reason (why),
                 # a worktree line's reason (why: how the card took up a kept patch), a lint line's reason (why: each
                 # command's result and seconds, `skipped: missing <tool>`, `tools ran as installed`), a NO-GO review's findings (output), a failed test run's failing files (failures) and the end of its output, and a
@@ -275,6 +296,7 @@
                     gate: (if $l.step == "lint" then $l.gate else null end),
                     # A lint line's commands, {n, run, result, sec, findings}: the Board shows a row a command in place of the reason.
                     lint: (if $l.step == "lint" and ($l.lintCommands | length) > 0 then $l.lintCommands else null end)}
+                   + (if $ws != [] and $l.step != "start" and ($between | not) then {waits: $ws} else {} end)
                    | with_entries(select(.value != null and .value != "")))]
            + (if $label == "" or $after == "wait" then [] else [{name: $label, sec: null} + (if $after | IN("pushfail", "pushheld", "issuefail")
                # A failed push or close of the issue: when it was last seen (the last line's time) and why, as the push step says.

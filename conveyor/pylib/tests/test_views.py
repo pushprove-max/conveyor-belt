@@ -29,6 +29,9 @@ views = importlib.import_module("pylib.views")
 daemon = importlib.import_module("pylib.daemon")
 track = importlib.import_module("pylib.snapshot.track")
 rpchelp = importlib.import_module("pylib.tests.rpchelp")
+jqv = importlib.import_module("pylib.snapshot.jqv")
+snapfix = importlib.import_module("pylib.tests.snapfix")
+jq, source = snapfix.jq, snapfix.source
 
 
 def line(step, time="2026-11-01T06:00:00Z", repo="r", **kw):
@@ -286,6 +289,80 @@ class Rows(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         got = [r["at"] for r in track.track(json.loads(out)[0], None, None)["records"] if r["name"].startswith("judge")]
         self.assertEqual(got, ["2026-11-01T00:00:45Z", "2026-11-01T00:00:59Z"])
+
+    def test_timeline_rows_between_a_review_and_the_landing(self):
+        """Bug caught: the timeline had no row for the fit onto main, a lint run's row no result, and the waits before
+        the Test step no row at all, so the time between a passed review and the landing showed as nothing (the rows
+        view dropped a fit's sec and a start line's waits, or the track left them out). Rows: "fits main" with its own
+        sec (not its time since the line before) and its result, "lint" with its result, "between steps" with each
+        wait. A card with no fit line (an older card) gets no "fits main" row, a card with no lint line (its project's
+        rule skips lint) no "lint" row, and a start line with no waits no "between steps" row. A
+        failed fit is a failed row, "conflict"; an older fit line with no sec has its time since the line before.
+        Bug caught (review E1): a card that waited on another card holds that wait on its fit line (settle(),
+        lib/claim.sh), and the rows view dropped it, so that wait had no "between steps" row. Bug caught (review E2):
+        a fitting session's fit line has the session's seconds, and its fix line before it too, so the timeline counted
+        the session twice: a fit's row never reaches past the line before it. Bug caught (review E4): a wait with an
+        empty name or seconds under 0 (the line schema lets both through) was drawn; it is left out, and a start line
+        with only such waits has no row. rows.jq and jq/track.jq give the same records (review E3: rows.jq's own fit sec and waits)."""
+        def card(c, *lines):
+            return [line(s, time=f"2026-11-01T00:{t}Z", card=c, **kw) for s, t, kw in
+                    [("picked", "00:00", {"title": "t"}), ("build", "10:00", {}), ("review", "20:00", {"result": "GO"}), *lines]]
+        new = card("c1", ("start", "20:01", {"of": "fit"}), ("fit", "20:04", {"sec": 2, "fitKind": "clean"}),
+                   ("start", "20:04", {"of": "lint"}), ("lint", "20:08", {"result": "pass"}),
+                   ("start", "20:55", {"of": "test", "waits": [{"name": "turn", "sec": 40}, {"name": "main", "sec": 5}]}),
+                   ("test", "21:30", {"result": "pass"}))
+        old = card("c2", ("start", "20:30", {"of": "test"}), ("test", "21:00", {"result": "pass"}),
+                   ("start", "21:10", {"of": "land"}))
+        bad = card("c3", ("fit", "20:09", {"result": "failed", "fitKind": "threeway"}), ("lint", "20:12", {"result": "findings"}),
+                   # A later step's start: with lint last, the running card's live label is "between steps" (labelof()).
+                   ("start", "20:13", {"of": "test"}))
+        waited = card("c4", ("start", "20:01", {"of": "land"}),("start", "20:40", {"of": "fit"}),
+                      ("fit", "20:42", {"sec": 2, "fitKind": "clean", "waits": [{"name": "cards", "sec": 38}, {"name": "", "sec": 2}]}),
+                      ("start", "20:42", {"of": "test", "waits": [{"name": "turn", "sec": -1}]}),
+                      # A wait for a test slot after the Test start, on the test line (tests(), lib/testrun.sh; line(),
+                      # lib/records.sh); a wait for the landing turn on the Land step's start line (landwait(), cardland()).
+                      ("test", "21:00", {"result": "pass", "waits": [{"name": "slot", "sec": 12}]}),
+                      ("start", "21:05", {"of": "land", "waits": [{"name": "turn", "sec": 4}]}))
+        # A review that holds its judge's wait (line(), lib/records.sh), whose call has its own row.
+        session = card("c5", ("review", "20:00", {"result": "GO", "waits": [{"name": "judge", "sec": 27}]}),
+                       ("start", "20:01", {"of": "fit"}), ("fix", "21:31", {}), ("fit", "21:33", {"sec": 92, "fitKind": "session"}))
+        code, out, err = run("rows", *ROWARGS, data="\n".join(new + old + bad + waited + session) + "\n")
+        self.assertEqual((code, err), (0, ""))
+        rows = {r["card"]: r for r in json.loads(out)}
+        keep = ("name", "state", "sec", "at", "chip", "waits")
+        def between(c):
+            recs = track.track(rows[c], None, None)["records"]
+            return [{k: r[k] for k in keep if k in r and (k != "at" or c == "c4")} for r in recs if r["name"] in ("fits main", "lint", "between steps")]
+        self.assertEqual(between("c4"), [
+            {"name": "between steps", "state": "done", "sec": 38, "at": "2026-11-01T00:20:40Z", "chip": ["waiting", "warn"],
+             "waits": [{"name": "cards", "sec": 38}]},
+            {"name": "fits main", "state": "done", "sec": 2, "at": "2026-11-01T00:20:42Z", "chip": ["fits", "ok"]},
+            {"name": "between steps", "state": "done", "sec": 5, "at": "2026-11-01T00:21:05Z", "chip": ["waiting", "warn"],
+             "waits": [{"name": "turn", "sec": 4}]}],
+            "a wait on another card, held on the fit line, ended at the fit's start line; a start line with no wait to read "
+            "has no row; a Land start's wait (review E6) a row; a test slot's wait no row (review E7)")
+        tests = [r for r in track.track(rows["c4"], None, None)["records"] if r["name"] == "tests passed"]
+        self.assertEqual([(r["sec"], r.get("waits")) for r in tests], [(18, [{"name": "slot", "sec": 12}])],
+                         "a test slot's wait is said on the Test row it was in (review E5), and its seconds are that row's (review E7)")
+        self.assertEqual(between("c5"), [{"name": "fits main", "state": "done", "sec": 2, "chip": ["fits", "ok"]}],
+                         "a fitting session's seconds are its fix row's, not the fit row's again; a review's judge wait, "
+                         "whose call has its own row, is no row between steps (review E8)")
+        self.assertEqual(between("c1"), [
+            {"name": "fits main", "state": "done", "sec": 2, "chip": ["fits", "ok"]},
+            {"name": "lint", "state": "done", "sec": 4, "chip": ["pass", "ok"]},
+            {"name": "between steps", "state": "done", "sec": 47, "chip": ["waiting", "warn"],
+             "waits": [{"name": "turn", "sec": 40}, {"name": "main", "sec": 5}]}], "a card with a fit, a lint run and a wait")
+        self.assertEqual(between("c2"), [], "an older card: no fit line, no lint line, start lines with no waits")
+        self.assertEqual(between("c3"), [{"name": "fits main", "state": "failed", "sec": 9, "chip": ["conflict", "bad"]},
+                                         {"name": "lint", "state": "done", "sec": 3, "chip": ["findings", "warn"]}],
+                         "a failed fit with no sec of its own, and a lint run with findings")
+        cards = [rows[c] for c in ("c1", "c2", "c3", "c4", "c5")]
+        rq = subprocess.run(["jq", "-cs", "--argjson", "max", ROWARGS[0], *[a for n, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:])
+                                                                          for a in ("--arg", n, v)], "-f", os.path.join(CONVEYOR, "jq", "rows.jq")],
+                            input="\n".join(new + old + bad + waited + session) + "\n", capture_output=True, text=True, check=True)
+        jrows = {r["card"]: r for r in json.loads(rq.stdout)}
+        want = jq(source("jq/track.jq") + " map(track(null; null) | .records)", [jrows[c["card"]] for c in cards])
+        self.assertEqual(jqv.enc([track.track(c, None, None)["records"] for c in cards]), want, "rows.jq and jq/track.jq's records")
 
     def test_kept_states_give_the_rows_of_the_whole_lines(self):
         """Bug caught: a card's row from its kept state (snaprows(), lib/snapshot.sh) and the lines past it is not

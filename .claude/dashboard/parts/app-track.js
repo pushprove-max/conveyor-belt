@@ -14,6 +14,17 @@
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
   const STEP_MARK = { done: '✓', now: '▶', skipped: '–', failed: '✗', todo: '·' };
   const STEP_CHIP = { done: ['Done', 'ok'], now: ['Running', 'info'], failed: ['Failed', 'bad'], todo: ['To come', 'quiet'], skipped: ['Skipped', 'quiet'] };
+  // The kinds a timeline row's result chip may have (track.py records: a fit's, a lint run's, a wait's).
+  const RESULT_KINDS = new Set(['ok', 'warn', 'bad']);
+  // The waits of a "between steps" row, each "<name>: <time>", joined by " · "; '' when it has none. The track keeps
+  // only waits with a name and seconds (track.py lwaits()).
+  const waitsSaid = (w) => (Array.isArray(w) ? w : []).map((x) => `${x.name}: ${took(x.sec)}`).join(' · ');
+  // The step before the timeline record i (fixOf: what a fix follows), read past the "between steps" rows, as a wait
+  // starts no fix; { name: '' } when none. It uses nothing of the page: window.DASH_TRACK_RULES gives it to
+  // dashboard-logic.ct2-track.test.mjs.
+  const stepBefore = (all, i) => (Array.isArray(all) ? all.slice(0, Math.max(0, i)) : [])
+    .filter((x) => x && typeof x === 'object' && x.name !== 'between steps').pop() || { name: '' };
+  window.DASH_TRACK_RULES = { stepBefore };
   const sixOf = (t) => (t && Array.isArray(t.steps) && t.steps.length === 6 && t.steps.every((s, i) => s && s.name === STEP_NAMES[i] && STEP_WORD[s.state]) ? t : null);
   // "Review 2 of 3", "Fix 2": a step that ran more than once, or the round in progress. Tests that passed only when the
   // cases that had not passed ran again: "Test passed on re-run", never a plain success. A fix the Done-when check on
@@ -156,7 +167,7 @@
     const s = all[i], m = /^fix (\d+)$/.exec(s.name), running = s.state === 'now' && /^fix\b/.test(s.name);
     if (!m && !running) return null;
     const said = (x) => (typeof x.reason === 'string' ? x.reason : '');
-    const reason = said(s), p = i > 0 ? all[i - 1] : { name: '' }, prev = p.name;
+    const reason = said(s), p = stepBefore(all, i), prev = p.name;
     const cause = fixCause(reason, p, running);
     const why = reason || (cause ? FIX_SAID[cause] : ''), { rounds, last } = roundsTo(all, i);
     const gate = m ? gateOf(all, i) : prev === 'lint' ? p.gate || null : null;
@@ -353,6 +364,16 @@
   // The row of bar b in "Show the time of every step": its name, a chip of its state, its time and its lane on the time axis (app.css,
   // .tl-item), then what its steps say. at: the track (t), the card, the timeline drawn before (mine), the steps
   // (all), and the repository for the findings (repoUrl, repo).
+  // A step between a review and the landing (Fits main, Lint, Between steps): its result chip (track.py records),
+  // and each wait's name and time.
+  function betweenSaid(b) {
+    const one = b.parts.length === 1 ? b.parts[0] : null, els = [];
+    if (!one) return els;
+    if (Array.isArray(one.chip) && typeof one.chip[0] === 'string' && RESULT_KINDS.has(one.chip[1])) els.push(chip(...one.chip));
+    const waits = waitsSaid(one.waits);
+    if (waits) els.push(h('span', 'tl-findings', waits));
+    return els;
+  }
   function barItem(b, at) {
     const li = h('li', 'tl-item'), label = h('span', 'tl-label', b.name), lane = h('span', 'tl-lane'), bar = h('span', 'tl-bar'), state = chip(...STEP_CHIP[b.state]);
     if (b.said) tip(label, b.said);
@@ -373,6 +394,7 @@
     const jd = judged(b, at.card), line = h('p', 'tl-review');
     line.append(...(b.verdict ? head : head.slice(1)));
     if (jd) line.append(jd);
+    line.append(...betweenSaid(b));
     const said = b.parts.flatMap((s) => stepSaid(b, s, at)), held = said.filter((e) => e.matches('.review-findings, .review-raw'));
     if (held.length) li.append(reviewFold(line, held, at.mine, held[0].dataset.step)); else if (line.childNodes.length) li.append(line);
     // The test run in progress says how far it has got.

@@ -2048,6 +2048,13 @@ issue number, as a link, and the issue title.
 - Each step is one row: its name, a chip with its state (Done, Running, Failed, To come or Skipped), its bar and its
   time at the right. A step with no time shows no time and no bar. The time of a running step counts on. On a phone,
   the name, chip and time are on one line and the bar is under them.
+- After a review passes, more rows come before the Test or Land step. **Fits main** shows if the change still
+  fits `main` ("fits" or "conflict") and its time. **Lint** shows the result of the lint commands ("pass", "findings"
+  or "error") and its time. **Between steps** shows how long the card waited for its next step, and each thing it
+  waited for with its time. A wait for another card to land comes before **Fits main**. A wait in a step, such as
+  a wait for a test slot, has no **Between steps** row: its name and time show on the row of that step. When a session fits the change
+  onto `main`, its time is on the **Fix** row only. An older card that has no record of its fit check has no **Fits main** row. A card on a
+  project whose rule skips lint has no **Lint** row.
 - The bar of a review step is named only "Review 2". Under the bar, a finished review has one line: its state chip,
   **Review 2: passed** or **Review 2: changes asked**, then one mark for each severity count, for example **1 P1** and
   **2 P2**, each in the colour of its level. A review the judge read then says "judge: N accepted, M declined". This

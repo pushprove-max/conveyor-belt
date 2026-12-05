@@ -194,3 +194,36 @@ test('"Every step" on Landed Today and Needs you stays open through a refresh', 
   assert.deepEqual(timelines(w, 'landed').map((d) => d.open), [false, true], "Landed: that card's timeline stays open, the other closed");
   assert.equal(timelines(w, 'needs')[0].open, true, 'Needs you: it stays open');
 });
+
+// Bug it catches: the timeline drew the time between a passed review and the landing as nothing, or the rows
+// "Fits main", "Lint" and "Between steps" without their result chip (track.py records' chip), their seconds or each
+// wait's name and time.
+test('"Every step" draws Fits main, Lint and Between steps with their result, their seconds and each wait', () => {
+  const w = show({ query: '?tab=overview&view=landed' });
+  const data = full();
+  data.panels.landed.data.cards[0].track = trackOf('++++++', '', { at: null, since: null, records: [...clone(DONE),
+    { name: 'fits main', state: 'done', sec: 3, at: at(998), chip: ['fits', 'ok'] },
+    { name: 'lint', state: 'done', sec: 4, at: at(1002), chip: ['pass', 'ok'] },
+    { name: 'between steps', state: 'done', sec: 47, at: at(1049), chip: ['waiting', 'warn'],
+      waits: [{ name: 'turn', sec: 40 }, { name: 'main', sec: 5 }] },
+    { name: 'tests passed', state: 'done', sec: 20, at: at(1069) }] });
+  // A fix that runs after the waits before a Land step: its cause is read past the "between steps" row (fixOf), so
+  // it is still named for the tests that passed before main moved, not left as "Fix 1".
+  data.panels.landed.data.cards[1].track = trackOf('++++>.', '', { records: [...clone(DONE),
+    { name: 'tests passed', state: 'done', sec: 20, at: at(1020) },
+    { name: 'between steps', state: 'done', sec: 9, at: at(1029), chip: ['waiting', 'warn'], waits: [{ name: 'turn', sec: 9 }] },
+    { name: 'fix', state: 'now', sec: null }] });
+  deliver(w, data);
+  const fixed = openEvery(w, timelines(w, 'landed')[1]);
+  const names = Array.from(fixed.querySelectorAll('.tl-label')).map((l) => l.textContent);
+  assert.ok(names.includes('Fix 1: main changed under it'), `the running fix's name: ${JSON.stringify(names)}`);
+  const tl = openEvery(w, timelines(w, 'landed')[0]);
+  const rows = Array.from(tl.querySelectorAll('.tl-item')).map((li) => [li.querySelector('.tl-label').textContent,
+    li.querySelector('.tl-dur').textContent, (li.querySelector('.tl-review') || { textContent: '' }).textContent]);
+  const row = (name) => rows.find((r) => r[0] === name) || null;
+  assert.deepEqual(row('Fits main'), ['Fits main', '3 s', 'fits'], `the rows drawn: ${JSON.stringify(rows)}`);
+  assert.deepEqual(row('Lint'), ['Lint', '4 s', 'pass']);
+  assert.deepEqual(row('Between steps'), ['Between steps', '47 s', 'waitingturn: 40 s · main: 5 s']);
+  const kinds = Array.from(tl.querySelectorAll('.tl-review .chip')).map((c) => c.className);
+  assert.ok(kinds.includes('chip chip-warn'), `the waiting chip is a warning chip: ${kinds}`);
+});
