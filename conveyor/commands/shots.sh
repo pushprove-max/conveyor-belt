@@ -1,0 +1,212 @@
+# SPDX-License-Identifier: Apache-2.0
+# `conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>]`: pictures of a card's approved
+# mockup and of the page it changes, in a real browser, so a card can see spacing, colour and wrapping, which the text
+# compare (.claude/scripts/mockup-diff.mjs, in jsdom) cannot. It writes four PNG files, the mockup and the page each at
+# SHOTS_WIDTHS CSS pixels wide, each the full page up to SHOTS_HIGH pixels high, to <worktree>.shots/ beside the
+# worktree it is run in (not in it), and prints their paths. The page argument takes an address part and --data as
+# mockup-diff.mjs does (its address() and snapshot(), reused). The folder and the run count go when the card ends
+# (mutclear(), lib/push.sh).
+# The owner's order of 2026-11-14 keeps every browser out of the tests: the Board's layout tests ran a Chromium a case,
+# side by side across cards with no limit, and blocked cards for hours. The owner allowed this one browser step of a
+# card on 2026-12-05. So it is limited, and this is the one file .conveyor/no-browser-tests.sh lets name a browser:
+# - One browser on the machine: an flock on shots.lock in the machine's shared folder (beside the host file), held from
+#   before the browser starts until its whole process group is gone. A second run waits SHOTS_WAIT seconds, then
+#   ends 3 and starts no browser.
+# - Its CPU counts: while it holds the lock it holds one test slot of the pool (lib/slots.sh), taken as a test run
+#   takes one, and the browser is pinned to that slot's core. A slot is waited for SHOTS_WAIT seconds too, then the
+#   run ends 1.
+# - A time limit: at SHOTS_LIMIT seconds the browser's process group is ended (TERM, then KILL 5 s later); the run ends
+#   4 and leaves no picture.
+# - At most SHOTS_MAX runs for one card (<worktree>.shots.count, read and raised under its own flock): the next ends 5.
+# - The browser is the newest Chromium that Playwright installed on the host (shotsbin); with none the run ends 6, and
+#   `conveyor.sh doctor` names it as a note (shotsnote).
+# Any other failure (a file that cannot be read: 2; a browser that took fewer than four pictures: 1) takes no picture
+# either. A card never blocks on a failed run. Sourced by conveyor.sh, and by doctor() (lib/setup.sh) for shotsnote
+# alone: only `conveyor.sh shots` takes pictures.
+SHOTS_WAIT=300 SHOTS_LIMIT=120 SHOTS_MAX=3 SHOTS_HIGH=6000 SHOTS_WIDTHS='1280 390'
+
+# The newest Chromium of Playwright's browsers folder (PLAYWRIGHT_BROWSERS_PATH, else the cache folder Playwright uses
+# on this OS; SHOTS_BROWSERS, set by a test, in place of both), one whose install finished: prints its program. 1 with none.
+shotsbin() {
+  local d=${SHOTS_BROWSERS:-${PLAYWRIGHT_BROWSERS_PATH:-}} f k n=-1 best=''
+  if [ -z "$d" ]; then if p_darwin; then d=$HOME/Library/Caches/ms-playwright; else d=${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright; fi; fi
+  for f in "$d"/chromium-[0-9]*/chrome-linux*/chrome "$d"/chromium-[0-9]*/chrome-mac*/*.app/Contents/MacOS/*; do
+    [ -f "$f" ] && [ -x "$f" ] || continue
+    k=${f#"$d"/chromium-}; k=${k%%/*}
+    [[ $k =~ ^[0-9]{1,9}$ ]] && [ -e "$d/chromium-$k/INSTALLATION_COMPLETE" ] && [ "$k" -gt "$n" ] && { n=$k; best=$f; }
+  done
+  [ -n "$best" ] && printf '%s\n' "$best"
+}
+# doctor()'s line for a host with no browser for shots: a note, as a card goes on without pictures.
+shotsnote() {
+  shotsbin >/dev/null || echo "note: no browser on this host, so conveyor.sh shots takes no pictures of a card's page; to add one, run npx playwright install chromium"
+}
+
+# The browser step: <program> started with no window, its DevTools protocol driven by node, one tab a picture. Writes
+# mockup-<width>.png and page-<width>.png to <out>; <profile> is its own profile folder. Exit 0 once all are written.
+shotsbrowse() { # <program> <out> <profile> <mockup> <page[?address]> <snapshot or ''>
+  node --input-type=module -e "$SHOTS_JS" "$1" "$2" "$3" "$4" "$5" "$6" "$HERE/../.claude/scripts/mockup-diff.mjs" "$SHOTS_WIDTHS" "$SHOTS_HIGH" < /dev/null
+}
+read -r -d '' SHOTS_JS <<'EOF' || : # read ends 1 at the text's end, which has no NUL
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const [bin, out, profile, mockup, page, data, diffjs, widths, high] = process.argv.slice(1);
+const W = widths.split(' ').map(Number);
+const H = Number(high);
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const { address, snapshot } = await import(pathToFileURL(diffjs).href);
+
+// The DevTools address the browser prints on stderr once it listens.
+function listening(child) {
+  return new Promise((res, rej) => {
+    let buf = '';
+    child.stderr.on('data', (d) => { buf += d; const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf); if (m) res(m[1]); });
+    child.on('exit', (c) => rej(new Error(`the browser ended (exit ${c}) before it listened: ${buf.slice(-300)}`)));
+  });
+}
+// One DevTools connection: send(method, params, session) and once(event, session).
+function connect(url) {
+  const ws = new WebSocket(url);
+  const asked = new Map(); const waits = []; let id = 0;
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id && asked.has(m.id)) { const [res, rej] = asked.get(m.id); asked.delete(m.id); if (m.error) rej(new Error(m.error.message)); else res(m.result); return; }
+    for (const w of waits.splice(0)) if (w.method === m.method && w.session === m.sessionId) w.res(m.params); else waits.push(w);
+  };
+  const send = (method, params = {}, sessionId) => new Promise((res, rej) => { id += 1; asked.set(id, [res, rej]); ws.send(JSON.stringify({ id, method, params, sessionId })); });
+  const once = (method, session) => new Promise((res) => waits.push({ method, session, res }));
+  return new Promise((res, rej) => { ws.onopen = () => res({ send, once }); ws.onerror = () => rej(new Error('the browser refused its DevTools connection')); });
+}
+// The page's folder over 127.0.0.1, its data.js the snapshot's text: a file outside the folder is a 404.
+async function serve(dir, text) {
+  const srv = http.createServer((req, res) => {
+    let rel = '';
+    try { rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, ''); } catch { rel = '\0'; }
+    const f = path.resolve(dir, rel);
+    if (rel === 'data.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(text); return; }
+    if (!f.startsWith(dir + path.sep) || !fs.statSync(f, { throwIfNoEntry: false })?.isFile()) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' });
+    fs.createReadStream(f).pipe(res);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  return srv;
+}
+// Once the page loaded (and, with a snapshot, read its data.js, which sets window.DASH), its full height after two
+// frames. A page given a snapshot has no EventSource, as in mockup-diff.mjs's jsdom: the Board reads data.js then,
+// not its live feed.
+const NOFEED = 'delete window.EventSource;';
+const settle = (wait) => `(async () => {
+  const t = Date.now();
+  while (${wait} && window.DASH === undefined && Date.now() - t < 10000) await new Promise((r) => setTimeout(r, 50));
+  await document.fonts.ready;
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  return Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
+})()`;
+async function shoot(b, url, name, width, wait) {
+  const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId: s } = await b.send('Target.attachToTarget', { targetId, flatten: true });
+  await b.send('Page.enable', {}, s);
+  if (wait) await b.send('Page.addScriptToEvaluateOnNewDocument', { source: NOFEED }, s);
+  await b.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }, s);
+  const loaded = b.once('Page.loadEventFired', s);
+  const nav = await b.send('Page.navigate', { url }, s);
+  if (nav.errorText) throw new Error(`${url} did not load: ${nav.errorText}`);
+  await loaded;
+  const { result } = await b.send('Runtime.evaluate', { expression: settle(wait), awaitPromise: true, returnByValue: true }, s);
+  const h = Math.max(1, Math.min(H, Math.ceil(Number(result.value) || 1)));
+  await b.send('Emulation.setDeviceMetricsOverride', { width, height: h, deviceScaleFactor: 1, mobile: false }, s);
+  const shot = await b.send('Page.captureScreenshot', { format: 'png' }, s);
+  fs.writeFileSync(path.join(out, `${name}-${width}.png`), Buffer.from(shot.data, 'base64'));
+  await b.send('Target.closeTarget', { targetId });
+}
+
+// Playwright's own flags where they matter: --password-store=basic and --use-mock-keychain, or the first page over
+// http waits about 25 s for the desktop's keyring; srgb, so a colour is the same on every host.
+const child = spawn(bin, ['--headless', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+  '--no-default-browser-check', '--password-store=basic', '--use-mock-keychain', '--disable-background-networking',
+  '--disable-component-update', '--disable-extensions', '--disable-dev-shm-usage', '--force-color-profile=srgb',
+  '--disable-gpu', '--hide-scrollbars', '--mute-audio', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+let srv = null;
+try {
+  const b = await connect(await listening(child));
+  const { file, at } = address(page);
+  let url = pathToFileURL(file).href + at;
+  if (data) {
+    srv = await serve(path.dirname(file), snapshot(data));
+    url = `http://127.0.0.1:${srv.address().port}/${encodeURIComponent(path.basename(file))}${at}`;
+  }
+  for (const w of W) await shoot(b, pathToFileURL(mockup).href, 'mockup', w, false);
+  for (const w of W) await shoot(b, url, 'page', w, Boolean(data));
+  await b.send('Browser.close').catch(() => {});
+} catch (e) {
+  process.stderr.write(`shots: ${e.message}\n`);
+  process.exitCode = 1;
+} finally {
+  srv?.close();
+  child.kill('SIGKILL');
+}
+process.exit(process.exitCode ?? 0);
+EOF
+
+shotsdue() { [ "$SECONDS" -ge "$SHOTS_DUE" ]; } # slot_take's stop (SLOT_STOP): the slot's wait has passed
+shotsusage() { echo "usage: conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>]" >&2; }
+# The run: see the head of this file. Exit 0 with the four paths printed, else 1 to 6, each with a line that says no
+# pictures were taken.
+shots() { # <mockup> <page[?address]> [--data <snapshot>]
+  local m p data='' wt bin n f lk lfd='' cfd='' sm='' rc pg w out
+  case $# in 2) ;; 4) [ "$3" = --data ] || { shotsusage; return 2; }; data=$4 ;; *) shotsusage; return 2 ;; esac
+  # conveyor.sh has moved to the main checkout by now: a relative path is of the folder it was called from (CALLED).
+  m=$1 p=$2; [[ $m == /* ]] || m=$CALLED/$m; [[ $p == /* ]] || p=$CALLED/$p; [ -z "$data" ] || [[ $data == /* ]] || data=$CALLED/$data
+  for f in "$m" "${p%%[?#]*}" ${data:+"$data"}; do
+    [ -f "$f" ] && [ -r "$f" ] || { echo "shots: $f is not a file that can be read; no pictures taken" >&2; return 2; }
+  done
+  wt=$(git -C "$CALLED" rev-parse --show-toplevel 2>/dev/null) && [ -n "$wt" ] || { echo "shots: $CALLED is in no worktree; no pictures taken" >&2; return 2; }
+  bin=$(shotsbin) || { echo "shots: no browser on this host" >&2; return 6; }
+  # The card's run count, read and raised under an flock on the count file itself, so two runs of one card at once
+  # never both read the same count and both run. An empty file (none, or made by this open) is none; any other line
+  # than a whole number is refused, so a count never resets.
+  { exec {cfd}>>"$wt.shots.count" && flock "$cfd"; } 2>/dev/null || { echo "shots: $wt.shots.count cannot be written; no pictures taken" >&2; return 1; }
+  n=0; [ ! -s "$wt.shots.count" ] || { n=$(head -n 1 "$wt.shots.count" 2>/dev/null); [[ $n =~ ^[0-9]{1,6}$ ]]; } \
+    || { exec {cfd}>&-; echo "shots: $wt.shots.count, line 1, is '${n:0:40}', not a count of runs; no pictures taken" >&2; return 5; }
+  [ "$n" -lt "$SHOTS_MAX" ] || { exec {cfd}>&-; echo "shots: this card has run shots $n times, the most a card may; no pictures taken" >&2; return 5; }
+  echo $((n + 1)) > "$wt.shots.count" || { exec {cfd}>&-; echo "shots: $wt.shots.count cannot be written; no pictures taken" >&2; return 1; }
+  exec {cfd}>&-
+  lk=${HOST%/*}/machine/shots.lock
+  { mkdir -p "${lk%/*}" && exec {lfd}>>"$lk"; } 2>/dev/null || { echo "shots: the lock $lk cannot be opened; no pictures taken" >&2; return 1; }
+  if ! flock -w "$SHOTS_WAIT" "$lfd"; then
+    exec {lfd}>&-; echo "shots: another card holds the browser; no pictures taken" >&2; return 3
+  fi
+  # The last run's pictures go once the lock is held, so a run that waits changes nothing of a run that holds it.
+  out=$wt.shots.new; rm -rf "$wt.shots" "$out" "$out.late" "$wt.shots.profile"
+  if ! mkdir -p "$out" "$wt.shots.profile"; then
+    exec {lfd}>&-; echo "shots: $out cannot be made; no pictures taken" >&2; return 1
+  fi
+  # A slot waited for SHOTS_WAIT seconds at most, as the lock is: a full pool never holds the lock with no end.
+  SHOTS_DUE=$((SECONDS + SHOTS_WAIT))
+  if ! { slot_pool && { [ -n "$SLOT_HOME" ] || { SLOT_STOP=shotsdue slot_take && sm=1; }; }; }; then
+    exec {lfd}>&-; rm -rf "$out" "$wt.shots.profile"; echo "shots: no test slot came free in $SHOTS_WAIT s; no pictures taken" >&2; return 1
+  fi
+  # The browser step and its time limit's watcher, each a process group of its own (set -m), so the watcher ends the
+  # step's whole group, and the watcher, holding neither the lock nor the slot, goes with its own.
+  set -m
+  ( { [ -z "$sm" ] || slot_mine; } && shotsbrowse "$bin" "$out" "$wt.shots.profile" "$m" "$p" "$data" ) & pg=$!
+  ( exec {lfd}>&- </dev/null >/dev/null 2>&1; [ -z "${SLOT_FD:-}" ] || exec {SLOT_FD}>&-; [ -z "${SLOT_CAPFD:-}" ] || exec {SLOT_CAPFD}>&-
+    sleep "$SHOTS_LIMIT"; : > "$out.late"; kill -TERM -- -"$pg"; sleep 5; kill -KILL -- -"$pg" ) & w=$!
+  set +m
+  wait "$pg"; rc=$?
+  # The lock goes only once nothing of the step is left: a process of its group outlives it otherwise.
+  kill -KILL -- -"$pg" 2>/dev/null; for ((n = 0; n < 50; n++)); do kill -0 -- -"$pg" 2>/dev/null || break; sleep 0.1; done
+  kill -KILL -- -"$w" 2>/dev/null; wait "$w" 2>/dev/null
+  rm -rf "$wt.shots.profile"; exec {lfd}>&-
+  [ -z "$sm" ] || slot_free
+  if [ -e "$out.late" ]; then rm -rf "$out" "$out.late"; echo "shots: the browser passed $SHOTS_LIMIT s; no pictures taken" >&2; return 4; fi
+  for w in $SHOTS_WIDTHS; do for f in mockup page; do [ -s "$out/$f-$w.png" ] || [ "$rc" != 0 ] || rc=1; done; done
+  if [ "$rc" != 0 ]; then rm -rf "$out"; echo "shots: the browser took no pictures (exit $rc); no pictures taken" >&2; return 1; fi
+  mv "$out" "$wt.shots" || { rm -rf "$out"; echo "shots: $wt.shots cannot be written; no pictures taken" >&2; return 1; }
+  for f in mockup page; do for w in $SHOTS_WIDTHS; do echo "$wt.shots/$f-$w.png"; done; done
+}
+[ "${1-}" != shots ] || { . "$HERE/lib/slots.sh" || exit 1; shots "${@:2}"; exit; }

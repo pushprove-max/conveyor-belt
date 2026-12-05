@@ -171,6 +171,7 @@ cmd test-settings test-settings.sh 'test-settings <what> [<file>] [<value>]'
 cmd split-limits split-limits.sh 'split-limits [doneWhen|files|areas|chars=<n | default>]...'
 cmd prices prices.sh 'prices set <model> <input> <output> <cache read> | prices clear <model>'
 cmd mockup mockup.sh 'mockup <issue> <file | ->'
+cmd shots shots.sh 'shots <mockup.html> <page.html> [--data <snapshot.json>]'
 cmd testrules testrules.sh -
 cmd testpaths testpaths.sh -
 cmd plugin-issue plugin-issue.sh -

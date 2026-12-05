@@ -229,6 +229,12 @@ A retried card gets a new copy. The copy goes when the card ends. With no mockup
 card that blocks keeps its copy with its kept patch. A retried card that would land that patch with no review gets a
 review first, with no build, when the mockup you stored since is not the one the kept review read.
 
+A card can take pictures of its mockup and of the page it changes with `conveyor.sh shots <mockup> <page>`
+([Commands](commands.md)). The pictures go to `<worktree>.shots/`, beside the worktree, so the change never holds
+them, and they go when the card ends. This is the only browser a card may start: no test starts a browser. The
+machine runs one such browser at a time, and each card runs `shots` at most 3 times. When `shots` takes no pictures,
+the card goes on without them.
+
 A Claude, OpenCode or Antigravity build session that makes no progress, or that the model API refuses, continues once in the same session
 (`claude --resume`, `opencode run --session`, `agy --conversation`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
 then shows `resumed: 1`. This needs the session id and at least one answer from the model in the session's output: a

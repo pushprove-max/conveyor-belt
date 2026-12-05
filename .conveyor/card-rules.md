@@ -35,7 +35,10 @@
   setting, with where it is set, never as a fixed number. `.conveyor/checks/readme-pages.sh` checks the tells it can read.
 - No browser tests, by the owner's order of 2026-11-14: no test starts a real or headless browser (Chromium, Chrome,
   playwright, puppeteer), and no Done-when asks for one. The Board's layout is not tested; its tests use jsdom.
-  `.conveyor/no-browser-tests.sh` fails any test run that adds one.
+  `.conveyor/no-browser-tests.sh` fails any test run that adds one. A card takes pictures of a page only with
+  `conveyor.sh shots` (the owner, 2026-12-05): its file, `conveyor/commands/shots.sh`, is the one file the check lets
+  name a browser. The check also fails a test that runs `conveyor.sh shots`, but the command's own test
+  (`conveyor/tests/shotscmd.test.sh`), whose cases stub the browser.
 - A Board change keeps the Board's rules (counts, eligibility, order, prices, labels, guards, what a state means) in
   functions that take data and return data, with no page, and tests them with plain unit tests in
   `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behaviour of the page itself:

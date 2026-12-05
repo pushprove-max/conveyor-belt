@@ -472,6 +472,20 @@ Tests:
   space, is refused with a reason, and nothing is stored. `-` in place of the file reads it from standard input. The
   Foreman runs it as `foreman.sh ask <project> mockup <issue> <file>`, which sends the file from the Foreman's machine.
   A card of the issue gets a copy beside its worktree ([How a card goes](cards.md#build)).
+- `shots <mockup.html> <page.html> [--data <snapshot.json>]` takes pictures of a mockup and of a page in a browser,
+  to show spacing, colour and wrapping. Run it in a card's worktree. It writes four PNG files to `<worktree>.shots/`,
+  beside the worktree: the mockup and the page, each 1280 and 390 CSS pixels wide and the full page up to 6,000 pixels
+  high. Then it prints their paths. The page can have an address part (`v2.html?tab=rules`), and `--data` gives the
+  page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The browser is the Chromium that
+  Playwright installed on the host. The machine runs one browser at a time, and the browser holds one test slot while
+  it runs. A run that fails takes no pictures, and the card goes on. These exit codes tell why:
+  - 3: another card held the browser for 300 seconds (`shots: another card holds the browser; no pictures taken`).
+  - 4: the browser ran past 120 seconds, and the command stopped it and all its processes.
+  - 5: the card already ran `shots` 3 times.
+  - 6: the host has no Playwright Chromium (`shots: no browser on this host`). `conveyor.sh doctor` shows this as a
+    note. To add the browser, run `npx playwright install chromium`.
+
+  The pictures and the run count go when the card ends.
 - `cardissue <card id>` is the Board's File on GitHub on a landed card with no GitHub issue. It files an issue with
   the card's title and text, closes it with a comment that names the commit, and prints its address.
 - `cardyes <card id> <line>` is the Board's Approve or Decline on a card with no GitHub issue that waits for your yes
