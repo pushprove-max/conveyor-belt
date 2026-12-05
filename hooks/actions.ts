@@ -21,6 +21,10 @@ export type Act = { addr: string; id: string; args: string[]; repo: string; labe
 // One line: its address, what it says, its buttons and a dim note after them. alone: the lead is a line of its own,
 // cut to the width, and the buttons go on the next (a blocked card).
 export type Row = { addr: string; lead: string; acts: Act[]; tail: string; alone?: boolean }
+// The letter of each action of a card that needs you, as the Needs you tab's mockup gives them: on that tab the key
+// presses the action on the card in focus. actions.json gives these actions no key: the Actions tab draws the buttons
+// of many cards at once, where one letter could not tell them apart. Retry fresh takes a click.
+export const CARD_KEYS: Readonly<Record<string, string>> = { approve: 'a', decline: 'd', retry: 'r', fix: 'f', unblock: 'h', close: 'c' }
 
 // A block reason's first sentence, with no markdown marks (bold, code, links, heading, quote and star-list marks): the
 // Board draws them; the pane would show them raw.
@@ -161,6 +165,7 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
     ]
     sections.push({ title: `PUSH AND TESTS · ${own}`, rows })
   }
+  // A card's buttons; the Needs you tab draws them under its card (hooks/units-actions.tsx needsEl).
   const card = (x: Need): Row => {
     const n = { ...x, repo: recOf(x.repo) }
     const t = named(n), k = `${n.repo}/${n.card}`, args = [target(n)]

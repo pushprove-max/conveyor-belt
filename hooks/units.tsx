@@ -2,7 +2,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
-import { NAMED_KEYS, actionsEl, namedKey, noTabs, tabKeys, tabsRow } from './units-actions'
+import { NAMED_KEYS, actionsEl, fileOf, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
 import type { Tab } from './units-actions'
 import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, pathHref, rowAt, seatFromGit, seenOf, tableText, toasts } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
@@ -148,6 +148,8 @@ let prevSeen: Seen | null = null
 // pane's one scroll Box, so a tab switch saves the row of the tab it leaves and asks for the place of the tab it opens
 // (pick, in the Pane's ui.render).
 let tabAt: Partial<Record<Tab, number>> = {}
+// The Needs you tab's place: the card at the window's top (its Box, card:<card>, needsEl), null for the tab's top.
+let needAt: string | null = null
 let option: Record<Views, string> = { pane: 'auto' }
 
 const wanted = (v: Views) => overrides[v] ?? (option[v] === 'on' ? true : option[v] === 'off' ? false : seatName !== 'worker')
@@ -654,20 +656,9 @@ const failed = async ($: EngineInterface) => {
 // under the card's links (linkFail) and opens nothing; one that opens takes that line away.
 const openPath = async ($: EngineInterface, n: Need, p: EvPath, host: string) => {
   const cwd = main ?? '', at = `${n.repo}/${n.card}`
-  const fetch = await fetchPath($, cwd)
-  const text = await $.fs.read(fetch).catch(() => undefined)
-  let why = '', path = ''
-  if (typeof text !== 'string' || !text.includes('"$mode" = file')) why = `units: could not copy ${p.path} from ${host}: ${fetch} has no file mode (the project's engine is older)`
-  else if (n.from && (n.from.ssh === null || !n.from.main)) why = `units: could not copy ${p.path} from ${host}: the live feed does not name the machine or checkout of this card`
-  else {
-    // The session's own project's cards carry no project name (own, as the fetch names it). A live feed's card names
-    // where it was read (n.from): the fetch finds the file only when the host file reads that record there.
-    const src = n.from ? [n.from.ssh ?? '', n.from.main] : []
-    const r = await $.process.run(['bash', fetch, 'file', n.repo || own, n.card, p.label, p.path, ...src], { cwd, timeoutMs: 75_000 }).catch(() => undefined)
-    path = r && r.exitCode === 0 ? r.stdout.trim() : ''
-    const reason = (r ? (r.stderr || r.stdout).replace(/\s+/g, ' ').trim() : '') || (r ? `exit ${r.exitCode}` : 'the command did not run')
-    if (!path || path.includes('\n')) why = `units: could not copy ${p.path} from ${host}: ${reason}`
-  }
+  const f = await fileOf($, await fetchPath($, cwd), cwd, n, n.repo || own, p.label, p.path)
+  let why = 'why' in f ? `units: could not copy ${p.path} from ${host}: ${f.why}` : ''
+  const path = 'path' in f ? f.path : ''
   if (!why) {
     const platform = (await $.session.info().catch(() => undefined))?.platform
     const o = await $.process.run([platform === 'macos' ? 'open' : 'xdg-open', path], { cwd, timeoutMs: 15_000 }).catch(() => undefined)
@@ -686,6 +677,7 @@ export const register: Register = (on, options) => {
   // A changed option reloads the plugin and runs register again, so `motion` is read once here.
   motion = options.motion === 'on'
   tabAt = {}
+  needAt = null
   // Until a poll reads the Board's Time (readTime).
   optionTime = options.time
   setClock(options.time)
@@ -728,7 +720,7 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     void ensureBegun($)
     const s = (await read($, state)) as State | null
-    const { Box, Text, Button, Progress, Link, Markdown } = $.ui.resolve(e)
+    const { Box, Text, Button, Progress, Link, Markdown, Image } = $.ui.resolve(e)
     // The pane's own width, with no upper or lower limit: the terminal gives it as `bodyColumns` (a dock can be as
     // narrow as 24 columns); a surface that leaves that out gives the pane's size as `viewport`. 56 only when neither
     // is given: a width wider than the dock's wraps every row.
@@ -752,18 +744,23 @@ export const register: Register = (on, options) => {
     const snap = now.snap
     const cur = snap ? await read($, tab) : 'board', terminal = e.surface === 'terminal'
     // On the terminal a switch saves the row of the tab it leaves (tabAt) and asks for the place of the tab it opens.
-    // Each tab but Actions draws a keyed Box a line (`p<row>`, lines below): Claude Code moves to a key not drawn yet
+    // Each tab but Actions and Needs you draws a keyed Box a line (`p<row>`, lines below): Claude Code moves to a key not drawn yet
     // after the tab's own layout, but clamps an offset to the layout on screen at the request (Actions, often 0).
     // The offset counts screen rows; a card's paths (with URLs if FORCE_HYPERLINK=0) wrap: rowAt finds the top line.
-    // Actions, and a tab with no saved row, open at their top; a saved row past the last row goes to the last row.
+    // Needs you (needsEl) goes back to the card whose row was at the window's top (needAt), while the snapshot lists it.
+    // Actions, and a tab with no saved row, open at the top; a saved row past the last goes to it.
     const at = Number(e.props.scroll?.offset) || 0
-    const body: Record<Tab, Line[]> = { board: rest, actions: [], belt, needs, landed }
+    const ctx = { main: main ?? '', fetch: () => fetchPath($, main ?? '') }
+    const needsTab = snap && cur === 'needs' ? await needsEl($, { Box, Text, Button, Image }, now, snap, w, ctx, needs.slice(0, 1), lines, now.boardUrl ?? '') : null
+    const body: Record<Tab, Line[]> = { board: rest, actions: [], belt, needs: needsTab?.rows.lines ?? [], landed }
     const urls = terminal && (await Promise.resolve().then(() => $.env.get('FORCE_HYPERLINK')).catch(() => undefined)) === '0'
     const pick = (t: Tab) => {
       if (!terminal || t === cur) return void update($, tab, () => t).catch(() => undefined)
       tabAt[cur] = rowAt(body[cur], w, at, urls)
+      if (cur === 'needs') needAt = needsTab?.rows.cards[tabAt[cur] ?? 0] ?? null
       const row = Math.min(tabAt[t] ?? 0, body[t].length - 1)
-      const to = row > 0 ? { to: { key: `p${row}` }, block: 'start' as const } : { to: 'start' as const }
+      const card = t === 'needs' && needAt && snap?.needs.some(n => n.card === needAt) ? needAt : null
+      const to = card ? { to: { key: `card:${card}` }, block: 'start' as const } : row > 0 ? { to: { key: `p${row}` }, block: 'start' as const } : { to: 'start' as const }
       // A move Claude Code refuses leaves the window where it was: the log names the move asked for, as asked.
       void update($, tab, () => t).then(() => $.ui.scroll({ in: PANE, ...to }))
         .catch(err => $.ui.log(`units: the ${t} tab did not move to its place (${JSON.stringify(to)}): ${err instanceof Error ? err.message : String(err)}`))
@@ -779,7 +776,7 @@ export const register: Register = (on, options) => {
         {lines(top, 't')}
         {snap ? await tabsRow($, { Box, Text, Button }, snap, cur, w, pick) : null}
         <Box key="body" flexDirection="column" {...scroll}>
-          {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctxOf($), now.boardUrl ?? '') : lines(snap ? body[cur] : rest, 'p')}
+          {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctxOf($), now.boardUrl ?? '') : needsTab ? needsTab.el : lines(snap ? body[cur] : rest, 'p')}
         </Box>
         {terminal && snap ? <Box key="foot" flexDirection="column">{lines(noteLines(SCROLL_FOOT, w, { d: true }), 'f')}</Box> : null}
       </Box>

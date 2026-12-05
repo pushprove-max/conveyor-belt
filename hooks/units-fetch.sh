@@ -208,11 +208,15 @@ fi
 # (a build log can hold what other users of this computer must not read), and prints that copy's path. Any other exit:
 # nothing to open, with the reason on stderr. With <ssh target> <main> (a live feed's card: the machine, empty for this
 # one, and the main its snapshot was read at), the file is found only when those are the host file's for that record.
+# Label shot: path is the name of a PNG screenshot the card waiting for a yes kept (the snapshot's needsYou.waiting
+# shots, named by its content), in kept/<card>/shots/ of the record's state folder (keepshots(), conveyor/lib/push.sh);
+# one over 2 MiB, more than the pane can draw, is refused (exit 3).
 if [ "$mode" = file ]; then
   [ $# = 4 ] || [ $# = 6 ] || { echo 'usage: units-fetch.sh file <repo> <card> <label> <path> [<ssh target> <main>]' >&2; exit 2; }
   repo=$1 card=$2 label=$3 p=$4
   [[ $card =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "not a card id: $card" >&2; exit 2; }
-  [[ $label =~ ^(test|log|changed|finding)$ ]] || { echo "not a path label: $label" >&2; exit 2; }
+  [[ $label =~ ^(test|log|changed|finding|shot)$ ]] || { echo "not a path label: $label" >&2; exit 2; }
+  [ "$label" != shot ] || [[ $p =~ ^[0-9a-f]{40,64}\.png$ ]] || { echo "not a kept PNG screenshot name: $p" >&2; exit 2; }
   # away: a blocked card's log kept in a state folder outside the checkout, named from the cards folder as the snapshot
   # names it (steplog(), conveyor/pylib/snapshot/livefiles.py): one or more ../, then no . or .. part, then
   # kept/<card>/<card>.<log>. It is the one path out of the checkout that is read.
@@ -233,7 +237,9 @@ if [ "$mode" = file ]; then
   c="m=$(printf %q "$m") p=$(printf %q "$p"); f=\$m/\$p"
   [ "$label" != log ] || { [[ $p == */* ]] && [ "$away" = 0 ]; } \
     || c="$c; d=\$(CONVEYOR_MAIN=\$m bash $(printf %q "$engine/conveyor/conveyor.sh") state-dir 2>/dev/null); k=\$(head -n 1 \"\$d/cards-folder\" 2>/dev/null); case \$k in conveyor-cards|conveyor-cards-*) ;; *) k=conveyor-cards ;; esac; f=\${m%/*}/\$k/\$p"
+  [ "$label" != shot ] || c="$c; d=\$(CONVEYOR_MAIN=\$m bash $(printf %q "$engine/conveyor/conveyor.sh") state-dir 2>/dev/null) && [ -n \"\$d\" ] || { echo \"no state folder there\"; exit 3; }; f=\$d/kept/$(printf %q "$card")/shots/\$p"
   c="$c; [ -f \"\$f\" ] || { echo \"no such file there\"; exit 3; }"
+  [ "$label" != shot ] || c="$c; [ \"\$(wc -c < \"\$f\")\" -le 2097152 ] || { echo \"the screenshot is over 2 MiB\"; exit 3; }"
   if [ "$remote" = 0 ]; then
     out=$(timeout -k 2 15 bash -c "$c; printf '%s\n' \"\$f\""); rc=$?
     [ "$rc" != 0 ] || { printf '%s\n' "$out"; exit 0; }

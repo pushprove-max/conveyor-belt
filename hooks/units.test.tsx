@@ -90,7 +90,8 @@ const world = (on: On, seat: keyof typeof SEATS, fetch: string, files: Record<st
       : e.path.endsWith('/.claude/dashboard/actions.json') ? { text: w.actions, at: 0 }
       : e.path.endsWith('/.claude/dashboard/panels/needs.js') ? { text: w.needsJs, at: 0 } : undefined)
     if (!f) throw new Error(`ENOENT ${e.path}`)
-    return { value: f.text }
+    // A file read as bytes (a card's picture) holds its base64 as its text.
+    return { value: e.as === 'bytes' ? { base64: f.text } : f.text }
   })
   on('fs.stat', (_, e) => {
     const f = w.files.get(e.path)
@@ -885,6 +886,11 @@ const reloaded = (w: World, options: Record<string, string> = {}) => {
     // hands the key on.
     chord: (k: string, action: string) => hook('ui.key', m => m?.action === action)($r,
       { key: k, action, component: 'Prompt', requestId: 'site:prompt' }, async () => 'passed on'),
+    // The pane's focus ring moved to the element keyed `element`: the pane's ui.focus hook, given it.
+    focus: (element: string) => hook('ui.focus', m => m?.component === 'Pane' && m?.requestId === 'units')($r,
+      { component: 'Pane', requestId: 'units', element, origin: 'keyboard' }, async () => ({})),
+    // An atom of the reloaded load, by its key.
+    atom: (key: string) => values.get(`conveyor-belt/${key}/`)?.value,
     drawPane: () => hook('ui.render', m => m?.component === 'Pane')($r, { component: 'Pane', surface: 'terminal', props: { title: 'Conveyor', isFocused: false, bodyColumns: 72, placement: 'dock' } }, async () => ({})),
     units: async () => (await hook('command.run', m => m?.command === 'units')($r, { command: 'units', args: '', origin: { kind: 'composer' }, presentation: { layout: 'main', columns: 100 } }, async () => ({ text: 'engine' }))).text as string,
   }
@@ -2516,8 +2522,9 @@ test('Pause then u runs pause then resume; the line reads Sending… while it is
 // The pane's lines as the terminal draws them, from the tree it was given: a column Box puts each child on a line of
 // its own, any other Box puts them side by side; a Button is `[ label ]`.
 type Node = string | { type: string; props?: Record<string, unknown>; children?: Node[] }
+// A card Button (one that holds a Box: the Needs you tab's) is its children.
 const asText = (n: Node): string => typeof n === 'string' ? n
-  : n.type === 'Button' ? `[ ${n.props?.label} ]`
+  : n.type === 'Button' && !(n.children ?? []).some(c => typeof c === 'object') ? `[ ${n.props?.label} ]`
   : (n.children ?? []).map(asText).join(n.type === 'Box' && n.props?.flexDirection === 'column' ? '\n' : '')
 const paneLines = async ($: any, bodyColumns: number) => {
   const ui = await mountPane($, { ...PANE, bodyColumns })
@@ -2599,12 +2606,253 @@ test('the Needs you tab is the Board tab\'s NEEDS YOU lines; the Landed tab list
   expect([from > 0, needsYou.some(l => l.includes('#3861')), needsYou.some(l => l.includes('#3850'))], `the Board tab's NEEDS YOU: ${JSON.stringify(needsYou)}`).toEqual([true, true, true])
   expect(board.filter(l => /#38(8\d)/.test(l)).length, 'the landed cards on the Board tab (its five most recent)').toBe(5)
   await clickTab(ui, 'needs')
-  expect((await tabsAndBody(ui)).body, 'the Needs you tab\'s body').toEqual(needsYou)
+  // Each card of the tab is drawn a column narrower, a blank line before it (its age pads less): the same words. The
+  // waiting card (#3861, a visible change whose snapshot kept no pictures) has the alts of its two pictures under it.
+  const squeeze = (ls: string[]) => ls.filter(l => l.trim()).map(l => l.replace(/ {2,}/g, ' ').trimEnd())
+  const lined = squeeze(needsYou), yes = lined.findIndex(l => l.includes('#3861'))
+  expect(squeeze((await tabsAndBody(ui)).body), 'the Needs you tab\'s body').toEqual([...lined.slice(0, yes + 1), 'Before: none taken After: the card\'s change', ...lined.slice(yes + 1)])
   await clickTab(ui, 'landed')
   const tab = (await tabsAndBody(ui)).body
   expect([tab[0]?.startsWith('LANDED TODAY · 8'), [3880, 3881, 3882, 3883, 3884, 3885].filter(n => !tab.some(l => l.includes(`#${n}`))), tab.at(-1)],
     `the Landed tab's body: ${JSON.stringify(tab)}`).toEqual([true, [], '  +2 more'])
   await ui.unmount()
+})
+
+// The base64 of a PNG of a size: its signature, its IHDR chunk, which gives the size (units-actions.tsx pngOf), and
+// IEND, each chunk with its CRC, as Claude Code checks an Image's png.
+const pngB64 = (width: number, height: number) => {
+  const be = (n: number) => String.fromCharCode(n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255)
+  const crc = (s: string) => {
+    let c = 0xffffffff
+    for (const ch of s) { c ^= ch.charCodeAt(0); for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1 }
+    return (c ^ 0xffffffff) >>> 0
+  }
+  const chunk = (type: string, data: string) => `${be(data.length)}${type}${data}${be(crc(type + data))}`
+  return btoa(`\x89PNG\r\n\x1a\n${chunk('IHDR', `${be(width)}${be(height)}\x08\x06\x00\x00\x00`)}${chunk('IEND', '')}`)
+}
+// Two cards waiting for a yes to a visible change, with the Before and After screenshots the snapshot names (yesshots:
+// a shots record kept for the card's patch as it is now, with its base commit), kept under KEPT; the second card's Before
+// is 5000 px wide. A PNG name is its content's hash, so each card's file names differ.
+const KEPT = '/r/state/kept'
+const BASE = `4958fb6${'0'.repeat(33)}`
+const seen = (card: string, issue: number, before: string, after: string) => ({ ...WAITING, card, issue, patch: 'p1',
+  shots: { patch: 'p1', baseCommit: BASE, shots: [{ file: after, caption: 'queue.png', beforeFile: before }] } })
+const shotName = (c: string) => `${c.repeat(40)}.png`
+const SHOT_FILES = { [`${KEPT}/${shotName('a')}`]: pngB64(640, 400), [`${KEPT}/${shotName('b')}`]: pngB64(800, 500),
+  [`${KEPT}/${shotName('c')}`]: pngB64(5000, 300), [`${KEPT}/${shotName('d')}`]: pngB64(640, 400) }
+// An element a mount's findAll finds, with its tag and children.
+type Shown = Found & { type: string; props: Record<string, any>; children: unknown[] }
+// The fetch's file mode with label shot prints where the picture is: KEPT here. (argv: bash, the fetch, file, the repo,
+// the card, the label, the file.)
+const keptShots = (w: World) => {
+  const base = w.run
+  w.run = (argv, cwd) => argv[2] !== 'file' ? base(argv, cwd)
+    : (w.runs.push({ argv: [...argv], cwd }), { value: { exitCode: 0, stdout: `${KEPT}/${argv[6]}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+}
+const shotRuns = (w: World) => w.runs.filter(r => r.argv[2] === 'file').map(r => r.argv.slice(4).join(' ')).sort()
+// Each element of a type under n, at any depth, in the order drawn (a child carries its key in props.key).
+const within = (n: Shown, type: string): Shown[] => ((n.children ?? []) as Shown[])
+  .flatMap(c => c && typeof c === 'object' ? [...(c.type === type ? [c] : []), ...within(c, type)] : [])
+
+// #2868 D2 (the Needs you tab's cards and pictures). Bugs it catches: NEEDS YOU drawn as lines of text, not one Button
+// a card holding a Box (key need:<card>); a card's actions drawn inside it, or not opened by a press, or sent at a first
+// press (no two-press confirm), or not sent at the second; pictures not read from yesshots through the fetch's file mode
+// (label shot), drawn outside the card Button, not given as png bytes, a picture over 4096 px a side given to an Image in
+// place of its alt, or the wrong alt.
+test('the Needs you tab: each card one Button holding a Box, its actions after it on a press, and its Before and After Images', async ($, on) => {
+  const w = world(on, 'main', answer(snapshot({ needsYou: { waiting: [seen('c1-3861', 3861, shotName('a'), shotName('b')), seen('c2-3862', 3862, shotName('c'), shotName('d'))],
+    blocked: [BLOCKED] }, belt: [BELT] })), SHOT_FILES)
+  keptShots(w)
+  await start($, 'main')
+  await units($)
+  const ui = await mountPane($)
+  await clickTab(ui, 'needs')
+  await w.clock.settle()
+  await ui.redraw(PANE)
+  expect(shotRuns(w), 'the fetch runs for the pictures').toEqual(
+    [['c1-3861', 'a'], ['c1-3861', 'b'], ['c2-3862', 'c'], ['c2-3862', 'd']].map(([c, x]) => `${c} shot ${shotName(x ?? '')}`))
+  const cards = ((await ui.findAll({ type: 'Button' })) as Shown[]).filter(b => b.key?.startsWith('need:'))
+  expect(cards.map(b => [b.key, (b.children as Shown[]).map(c => c.type)]), 'the card Buttons and what each holds').toEqual([
+    ['need:c1-3861', ['Box']], ['need:c2-3862', ['Box']], ['need:c4-3850', ['Box']]])
+  // The Images are read from inside each card Button, card by card: an Image drawn beside the card, or in another
+  // card's Box, is not found under its own card's key.
+  expect(cards.map(b => [b.key, within(b, 'Image').map(i => [i.props.key, i.props.source, i.props.alt])]),
+    'the Images in each card Button: both of the first card, the After of the second, none of the blocked card').toEqual([
+    ['need:c1-3861', [['pic:c1-3861:Before', { png: pngB64(640, 400) }, 'Before: 4958fb6'], ['pic:c1-3861:After', { png: pngB64(800, 500) }, 'After: the card\'s change']]],
+    ['need:c2-3862', [['pic:c2-3862:After', { png: pngB64(640, 400) }, 'After: the card\'s change']]],
+    ['need:c4-3850', []]])
+  expect(cards[1]?.text.includes('Before: 4958fb6'), `the second card draws the alt of its Before, 5000 px wide: ${cards[1]?.text}`).toBe(true)
+  const keys = async () => ((await ui.findAll({ type: 'Button' })) as Shown[]).filter(b => !b.key?.startsWith('tab-')).map(b => b.key)
+  expect(await keys(), 'no action Button before a press').toEqual(['need:c1-3861', 'need:c2-3862', 'need:c4-3850'])
+  await ui.press({ key: 'need:c1-3861' })
+  const open = await keys()
+  expect([open[0], /^approve:.*\/c1-3861$/.test(open[1] ?? ''), /^decline:.*\/c1-3861$/.test(open[2] ?? ''), open[3]], `the first card's actions after it once pressed: ${open}`)
+    .toEqual(['need:c1-3861', true, true, 'need:c2-3862'])
+  // The actions are outside the card: its Button holds no Button, and they are children of the card's Box, after it.
+  const opened = ((await ui.findAll({ type: 'Box' })) as Shown[]).find(b => b.key === 'card:c1-3861')
+  const card = ((await ui.findAll({ type: 'Button' })) as Shown[]).find(b => b.key === 'need:c1-3861')
+  expect([within(card as Shown, 'Button').length, within(opened as Shown, 'Button').map(b => b.props.key).slice(0, 3).map(k => String(k).replace(/:.*\//, ':'))],
+    'the Buttons in the pressed card Button, and in its Box: the card, then its actions').toEqual([0, ['need:c1-3861', 'approve:c1-3861', 'decline:c1-3861']])
+  await ui.press({ key: open[1] as string })
+  const approve = ((await ui.findAll({ type: 'Button' })) as Shown[]).find(b => b.key === open[1])
+  expect([approve?.props.label, w.runs.filter(r => r.argv[2] === 'act').length], 'Approve after one press: armed, nothing sent').toEqual(['Click again: approve #3861', 0])
+  await ui.press({ key: open[1] as string })
+  await w.clock.settle()
+  expect(acts(w), 'commands after a second press of Approve').toEqual([['bookstore', 'approve', '3861']])
+  await ui.unmount()
+})
+
+// Bugs it catches: a card's letter that acted with no card in focus, on another card than the one in focus, or on
+// another tab; one taken with Ctrl; a letter of an action the card does not have taken; and a letter that pressed with
+// no two-press confirm, or whose second press sent nothing. The keys go to the reloaded load's ui.key hooks, as for the tab keys above.
+test('a card\'s letters press its actions on the Needs you card in focus only: the first press arms and opens it', async ($, on) => {
+  // The reloaded load reads the fetch from the world's files: this one has the act mode, as the kit's own load's does.
+  const w = world(on, 'main', answer(ACTING), { '/r/plugin/.claude/dashboard/actions.json': ACTIONS, '/r/plugin/.claude/dashboard/panels/needs.js': NEEDS_FIXES,
+    '/r/plugin/hooks/units-fetch.sh': KNOWS_ACT })
+  const again = reloaded(w)
+  const f = parseFetch(answer(ACTING))
+  again.publish({ now: NOW, ...boardOf(f), pluginBugs: f?.pluginBugs ?? null, limit: null, fast: { state: 'unread' }, research: { state: 'none' } })
+  await again.drawPane()
+  expect(await again.key('4'), 'key 4: the Needs you tab').toEqual({})
+  await w.clock.settle()
+  await again.drawPane()
+  expect(await again.key('a'), 'a with no card in focus').toBe('passed on')
+  await again.focus('need:c1-3861')
+  await again.drawPane()
+  expect([await again.key('a', { ctrl: true }), await again.key('r')], 'Ctrl+a, and r on a card with no Retry').toEqual(['passed on', 'passed on'])
+  expect(await again.key('a'), 'a with the waiting card in focus').toEqual({})
+  await w.clock.settle()
+  const armed = String((again.atom('presses') as any)?.armed?.addr)
+  expect([/^approve:.*\/c1-3861$/.test(armed), again.atom('needOpen'), w.runs.filter(r => r.argv[2] === 'act').length],
+    `Approve of that card armed (${armed}), the card open, nothing sent`).toEqual([true, 'c1-3861', 0])
+  await again.drawPane()
+  expect(await again.key('a'), 'a again on the card in focus').toEqual({})
+  await w.clock.settle()
+  expect(acts(w), `commands after a second a: ${JSON.stringify(again.atom('presses'))}`).toEqual([['bookstore', 'approve', '3861']])
+  await again.focus('tab-board')
+  await again.drawPane()
+  expect(await again.key('c'), 'c once the focus left the cards').toBe('passed on')
+  expect(await again.key('1'), 'key 1: the Board tab').toEqual({})
+  await w.clock.settle()
+  await again.focus('need:c4-3850')
+  await again.drawPane()
+  expect(await again.key('c'), 'c on the Board tab').toBe('passed on')
+})
+
+// #2868 D2, D3. Bugs it catches: a card whose Before capture failed (the snapshot keeps its After screenshot with no
+// baseCommit: beforeshots()), or that names a base commit but no beforeFile, was dropped whole: its card drew no After
+// Image and no Before alt; and a card whose snapshot kept no pictures at all (shots: null, a pack with no
+// review.screenshots) drew neither alt.
+test('a visible-change card with no Before picture still holds its After Image, and draws the Before alt in its place', async ($, on) => {
+  const one = (card: string, issue: number, shots: Record<string, unknown>) => ({ ...WAITING, card, issue, patch: 'p1', shots: { patch: 'p1', ...shots } })
+  const w = world(on, 'main', answer(snapshot({ needsYou: { waiting: [
+    one('c1-3861', 3861, { beforeError: 'the base commit did not build', shots: [{ file: shotName('b'), caption: 'queue.png' }] }),
+    one('c2-3862', 3862, { baseCommit: BASE, shots: [{ file: shotName('d'), caption: 'queue.png' }] }),
+    { ...WAITING, card: 'c3-3863', issue: 3863, patch: null, shots: null },
+  ], blocked: [] } })), SHOT_FILES)
+  keptShots(w)
+  await start($, 'main')
+  await units($)
+  const ui = await mountPane($)
+  await clickTab(ui, 'needs')
+  await w.clock.settle()
+  await ui.redraw(PANE)
+  expect(shotRuns(w), 'the fetch runs: the After pictures alone').toEqual([`c1-3861 shot ${shotName('b')}`, `c2-3862 shot ${shotName('d')}`])
+  const cards = ((await ui.findAll({ type: 'Button' })) as Shown[]).filter(b => b.key?.startsWith('need:'))
+  // An alt drawn as text is a Text of the card (an Image's alt is its prop, not a Text).
+  const texts = (b: Shown) => within(b, 'Text').map(t => (t.children ?? []).filter(c => typeof c === 'string').join(''))
+  expect(cards.map(b => [b.key, within(b, 'Image').map(i => [i.props.key, i.props.alt]), ['Before: none taken', 'Before: 4958fb6', 'After: the card\'s change'].filter(t => texts(b).includes(t))]),
+    'each card: its Images, and the alts it draws as text').toEqual([
+    ['need:c1-3861', [['pic:c1-3861:After', 'After: the card\'s change']], ['Before: none taken']],
+    ['need:c2-3862', [['pic:c2-3862:After', 'After: the card\'s change']], ['Before: 4958fb6']],
+    ['need:c3-3863', [], ['Before: none taken', 'After: the card\'s change']]])
+  await ui.unmount()
+})
+
+// Bug it catches: Hold pressed on the Needs you tab kept its answer under a section of its own with no lead, so once
+// the next snapshot dropped the card (unblock takes it off Needs you), neither tab drew the done line and its Undo.
+test('Hold on a Needs you card: its done line and Undo stay on both tabs after the next snapshot drops the card', async ($, on) => {
+  const w = world(on, 'main', answer(snapshot({ needsYou: { waiting: [], blocked: [BLOCKED] }, control: { mode: 'run' } })))
+  await start($, 'main')
+  await w.clock.settle()
+  let ui = await mountPane($)
+  await clickTab(ui, 'needs')
+  await ui.press({ key: 'need:c4-3850' })
+  const hold = ((await ui.findAll({ type: 'Button' })) as Shown[]).find(b => /^hold:.*\/c4-3850$/.test(b.key ?? ''))
+  await ui.press({ key: String(hold?.key) })
+  await ui.unmount()
+  await w.clock.settle()
+  expect(acts(w).map(a => a[1]), 'the command of Hold').toEqual(['unblock'])
+  w.fetch = answer(snapshot({ control: { mode: 'run' } }))
+  await w.clock.advance(60_000)
+  await w.clock.settle()
+  const undo = async () => ((await ui.findAll({ type: 'Button' })) as Shown[]).filter(b => b.key?.startsWith('undo:')).map(b => b.key)
+  ui = await mountPane($)
+  const needsTab = { body: (await tabsAndBody(ui)).body.join('\n'), undo: await undo() }
+  await clickTab(ui, 'actions')
+  const actionsTab = { body: (await tabsAndBody(ui)).body.join('\n'), undo: await undo() }
+  await ui.unmount()
+  for (const [name, t] of Object.entries({ needsTab, actionsTab })) {
+    expect([t.body.includes('#3850'), t.undo.length === 1 && /^undo:need:.*\/c4-3850$/.test(String(t.undo[0]))],`${name} after the snapshot without #3850: ${t.body} ${t.undo}`).toEqual([true, true])
+  }
+})
+
+// Bug it catches: the Needs you tab drew no rows the pane could count, so a scroll down in it, a switch to Actions and
+// back opened it at its top, though the pane's foot says each tab keeps its place. The pane asks for the Box of the card
+// that was at the window's top; the test reads the request from the pane's log of the refused move, as the Board test.
+test('on the terminal Needs you goes back to the card at the window\'s top after a switch to Actions and back', async ($, on) => {
+  const log = logLines(on)
+  const w = world(on, 'main', answer(snapshot({ needsYou: { waiting: [WAITING, { ...WAITING, card: 'c7-3863', issue: 3863 }], blocked: [BLOCKED] }, control: { mode: 'run' } })))
+  await start($, 'main')
+  await w.clock.settle()
+  const ui = await mountPane($)
+  let line = log.logged()
+  await clickTab(ui, 'needs')
+  await line
+  const body = (await tabsAndBody(ui)).body
+  const top = body.findIndex(l => l.includes('#3850'))
+  await ui.redraw({ ...PANE, scroll: { offset: top, bodyRows: 5 } })
+  line = log.logged()
+  await clickTab(ui, 'actions')
+  await line
+  await ui.redraw({ ...PANE, scroll: { offset: 0, bodyRows: 5 } })
+  line = log.logged()
+  await clickTab(ui, 'needs')
+  await line
+  const back = ((await ui.findAll({ type: 'Box' })) as PaneBox[]).map(b => b.key)
+  await ui.unmount()
+  expect(top > 4, `the row of the third card in the tab: ${JSON.stringify(body)}`).toBe(true)
+  expect(log.logs.at(-1)?.replace(/\): .*/, ')'), 'the move asked for on the switch back').toBe('units: the needs tab did not move to its place ({"to":{"key":"card:c4-3850"},"block":"start"})')
+  expect(back, 'the Box of that card in the tab drawn after the switch back').toContain('card:c4-3850')
+})
+
+// Bug it catches: the tab's map of rows to cards counted an open card's actions as one row, but below 30 columns
+// each button has a row of its own (rowLines), so with the last of them at the window's top the switch back went to
+// the next card. The request is read from the pane's log of the refused move, as in the case above.
+test('on a narrow terminal Needs you goes back to the open card whose actions were at the window\'s top', async ($, on) => {
+  const log = logLines(on)
+  world(on, 'main', answer(snapshot({ needsYou: { waiting: [], blocked: [BLOCKED, { ...BLOCKED, card: 'c5-3851', issue: 3851 }] }, control: { mode: 'run' } })))
+  await start($, 'main')
+  const narrow = { ...PANE, bodyColumns: 24 }
+  const ui = await mountPane($, narrow)
+  let line = log.logged()
+  await clickTab(ui, 'needs')
+  await line
+  await ui.press({ key: 'need:c4-3850' })
+  const body = (await tabsAndBody(ui)).body
+  const top = body.findIndex(l => l.includes('[ Close ]'))
+  await ui.redraw({ ...narrow, scroll: { offset: top, bodyRows: 5 } })
+  line = log.logged()
+  await clickTab(ui, 'actions')
+  await line
+  await ui.redraw({ ...narrow, scroll: { offset: 0, bodyRows: 5 } })
+  line = log.logged()
+  await clickTab(ui, 'needs')
+  await line
+  await ui.unmount()
+  expect([top > 0, body.slice(0, top).some(l => l.includes('[ Hold ]')), body.slice(top + 1).some(l => l.includes('#3851'))],
+    `Close on a row under Hold, and the next card after it: ${JSON.stringify(body)}`).toEqual([true, true, true])
+  expect(log.logs.at(-1)?.replace(/\): .*/, ')'), 'the move asked for on the switch back').toBe('units: the needs tab did not move to its place ({"to":{"key":"card:c4-3850"},"block":"start"})')
 })
 
 // Bugs it catches: a pane whose register hooked no key 1 to 5; keys that worked only on a tab Button drawn, so in a
