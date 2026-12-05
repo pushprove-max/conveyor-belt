@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Account & Security dialog (index.html, #account): the strip's Account button, Menu's Account and
 // security and the palette's entry open it, in the one overlay slot (parts/ct-overlays.js). It reads GET /me and, for
-// an admin, GET /users, and writes with POST /me, POST /users and POST /logout, as account.html does. Its tabs follow
+// an admin, GET /users, and writes with POST /me, POST /users and POST /logout, as the old account page did. Its tabs follow
 // who is logged in (rules.tabsOf): a member has Your account alone, and /users is never asked; an admin has Your
 // account, Users (Admin) and No login on this device; "this device" (no login, on the machine the Board runs on) has
 // Users first. Make member and Remove are not offered on the last admin and are off on your own row (rules.guardOf).

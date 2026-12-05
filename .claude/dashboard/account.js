@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The account page (account.html): the logged-in user's own password, authenticator codes and trusted devices (GET and
+// The retired account page (no page loads this file now): the logged-in user's own password, authenticator codes and trusted devices (GET and
 // POST /me) and, for an admin only, the Users panel (GET and POST /users): every user with when they were created and
 // last logged in, their authenticator codes and devices; add a user (a one-time setup link, 24 h, so no password is
 // shown or sent), make a user admin or member, reset a password (a new setup link; ends their sessions), turn off

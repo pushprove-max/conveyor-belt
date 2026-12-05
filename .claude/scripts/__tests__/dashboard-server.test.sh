@@ -265,17 +265,17 @@ const window = { location: { assign() {}, origin: '' }, fetch(url) {
   asked.push(url);
   return url === 'me' ? json({ user: 'ana', role, created: null, lastLogin: null, mfa: false, password: true, devices: [] }) : json({ me: 'ana', users: [] });
 } };
-document.getElementById('panel-users').hidden = true; // as account.html serves it
+document.getElementById('panel-users').hidden = true; // as the old account page served it
 // The Board's shared chip and text parts (app.js, parts/app-text.js), which account.js draws with: their words alone.
 window.DASH_APP = { chip: (w, t) => Object.assign(document.createElement('span'), { className: `chip chip-${t}`, textContent: w }), text: { fill: (e, s) => Object.assign(e, { textContent: s }) } };
-// account.html loads parts/ct-account.js first: its rules (sentFor, unnamed, qrSrc) alone, as it draws nothing with no document.
+// The old account page loaded parts/ct-account.js first: its rules (sentFor, unnamed, qrSrc) alone, as it draws nothing with no document.
 require('vm').runInNewContext(require('fs').readFileSync(require('path').join(require('path').dirname(process.argv[2]), 'parts/ct-account.js'), 'utf8'), { window, URLSearchParams });
 require('vm').runInNewContext(src, { window, document });
 const p = els['panel-users'];
 setTimeout(() => console.log(`${asked.join(',')} ${p.removed ? 'removed' : p.hidden ? 'hidden' : 'shown'}`), 100);
 EOF
 }
-# account.html serves the panel hidden (set above). v2's Account dialog draws nothing of the account until /me answers:
+# The old account page served the panel hidden (set above). v2's Account dialog draws nothing of the account until /me answers:
 # dashboard-view.ct2-account.test.mjs.
 [ "$(page_as member)" = 'me removed' ] || fail "member_does_not_see_the_users_panel: $(page_as member)"
 [ "$(page_as admin)" = 'me,users shown' ] || fail "admin_sees_the_users_panel: $(page_as admin)"
@@ -299,7 +299,7 @@ const window = { location: { assign(to) { went = to; }, origin: 'https://example
 } };
 // The Board's shared chip and text parts (app.js, parts/app-text.js), which account.js draws with: their words alone.
 window.DASH_APP = { chip: (w, t) => Object.assign(document.createElement('span'), { className: `chip chip-${t}`, textContent: w }), text: { fill: (e, s) => Object.assign(e, { textContent: s }) } };
-// account.html loads parts/ct-account.js first: its rules (sentFor, unnamed, qrSrc) alone, as it draws nothing with no document.
+// The old account page loaded parts/ct-account.js first: its rules (sentFor, unnamed, qrSrc) alone, as it draws nothing with no document.
 require('vm').runInNewContext(require('fs').readFileSync(require('path').join(require('path').dirname(process.argv[2]), 'parts/ct-account.js'), 'utf8'), { window, URLSearchParams });
 require('vm').runInNewContext(src, { window, document });
 setTimeout(() => {
@@ -337,7 +337,7 @@ const row = () => (role === 'admin' ? ` users:${chips(els['users-body'].children
 // The Board's shared chip, text and time parts (app.js, parts/app-text.js), which account.js draws with: their words
 // alone (stamp draws the account's Created time).
 window.DASH_APP = { chip: (w, t) => Object.assign(document.createElement('span'), { className: `chip chip-${t}`, textContent: w }), text: { fill: (e, s) => Object.assign(e, { textContent: s }) }, stamp: () => 'then' };
-// account.html loads parts/ct-account.js first: its rules (sentFor, unnamed, qrSrc) alone, as it draws nothing with no document.
+// The old account page loaded parts/ct-account.js first: its rules (sentFor, unnamed, qrSrc) alone, as it draws nothing with no document.
 require('vm').runInNewContext(require('fs').readFileSync(require('path').join(require('path').dirname(process.argv[2]), 'parts/ct-account.js'), 'utf8'), { window, URLSearchParams });
 require('vm').runInNewContext(src, { window, document });
 setTimeout(() => {

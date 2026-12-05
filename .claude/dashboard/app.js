@@ -627,7 +627,7 @@
     };
     return { id, title: id, size: 'small', tab: 'overview', rows: 'all', statedRows: true, isEmpty: () => false, render: block, empty: block, error: block };
   }
-  // A page with the Board's head and no panels (account.html): the same tiles, status mark, times and restart, from the
+  // A page with the Board's head and no panels (the retired account page): the same tiles, status mark, times and restart, from the
   // same data, and the tabs as links to the Board, each with the Board's count (drawTabs()). A tile links to its panel
   // on the Board.
   function startHead() {
