@@ -64,4 +64,21 @@ same "decline over ssh: the wait the server gives decline (got ${w:-none})" yes 
 rm "$M/bin/timeout"
 printf '%s\n' '#!/usr/bin/env bash' 'exit 255' > "$M/bin/ssh"
 same 'a build machine that does not answer: said so, not done' "$(printf '\nERR lab did not answer\nexit 255')" "$(act "$M/other" bakery pause)"
+# #2868 F2: a live feed's card names where its snapshot was read (--from). Bug it catches: a press on a card of the
+# oven's feed (#12 waiting there too) approved #12 on lab, the host file's machine, as if it were lab's card.
+printf '%s\n' '#!/usr/bin/env bash' 'while [ "$1" = -o ]; do shift 2; done' '[ "$1" != -O ] || exit 255' \
+  'echo "$1" >> "$(dirname "$0")/targets"' 'sh -c "$2"' > "$M/bin/ssh"
+: > "$M/log"; : > "$M/bin/targets"
+same 'a feed card of another machine: refused with the reason, and nothing is asked of any host' \
+  "$(printf '\nERR the card was read at oven in %s, and the host file reads bakery at lab in %s\nexit 1' "$M/bakery" "$M/bakery") 0 0" \
+  "$(act "$M/other" --from oven "$M/bakery" bakery pause) $(wc -l < "$M/bin/targets" | tr -d ' ') $(wc -l < "$M/log" | tr -d ' ')"
+same 'a feed card of the host file machine on another main: refused' \
+  "$(printf '\nERR the card was read at lab in /r/other, and the host file reads bakery at lab in %s\nexit 1' "$M/bakery")" \
+  "$(act "$M/other" --from lab /r/other bakery pause)"
+same 'a feed card of the host file machine and main (a trailing / is the same main): sent there' \
+  "$(printf 'conveyor: paused\nERR \nexit 0')" "$(act "$M/other" --from lab "$M/bakery/" bakery pause)"
+: > "$M/bin/targets"
+same '--from with no action is refused, and nothing is asked' \
+  "$(printf '\nERR usage: units-fetch.sh act [--from <ssh target> <main>] <repo> <action> [<arg>...]\nexit 2') 0" \
+  "$(act "$M/other" --from lab "$M/bakery" bakery) $(wc -l < "$M/bin/targets" | tr -d ' ')"
 [ "$fails" = 0 ]

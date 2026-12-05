@@ -3,9 +3,9 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { draw as drawLine, register as loadAgain } from './units'
 import { cutLabels, rowLines } from './units-actions'
-import { OLD_MAP_FETCH, boardOf, paneParts, parseFetch, rebuildingNote, tableText } from './sources'
+import { OLD_MAP_FETCH, boardOf, boardOfFeed, paneParts, parseFetch, rebuildingNote, tableText } from './sources'
 import { cols, onDesktop } from './elements'
-import type { State } from './sources'
+import type { Feed, State } from './sources'
 import { TWO_PROJECTS } from './fixtures/units-two-projects'
 // The Board's actions.json and the FIXES of its panels/needs.js, as those files are (units-actions-fixture.test.sh).
 import { ACTIONS, NEEDS_FIXES } from './fixtures/units-actions'
@@ -44,6 +44,9 @@ const NO_STAMP = '#!/usr/bin/env bash'
 // The line of units-fetch.sh that runs one of the Board's actions (`act`): the Actions tab sends nothing through a
 // fetch without it.
 const KNOWS_ACT = 'if [ "$mode" = act ]; then'
+// The line of units-fetch.sh that takes a live feed's card's machine and main (`act --from`): a feed card's press is
+// sent through no fetch without it.
+const KNOWS_FROM = 'if [ "${1:-}" = --from ]; then'
 // The line of units-fetch.sh that finds or copies a card's path to open (`file`).
 const KNOWS_FILE = 'if [ "$mode" = file ]; then'
 
@@ -86,7 +89,7 @@ const world = (on: On, seat: keyof typeof SEATS, fetch: string, files: Record<st
     w.reads.push(e.path)
     // The plugin's own fetch script, unless the test wrote one: a script that knows `stamp` and `act`. The plugin's
     // actions.json: w.actions, and its panels/needs.js: w.needsJs (a test has no disk to read the plugin's own from).
-    const f = w.files.get(e.path) ?? (e.path.endsWith('/hooks/units-fetch.sh') ? { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FILE}`, at: 0 }
+    const f = w.files.get(e.path) ?? (e.path.endsWith('/hooks/units-fetch.sh') ? { text: `${KNOWS_STAMP}\n${KNOWS_ACT}\n${KNOWS_FROM}\n${KNOWS_FILE}`, at: 0 }
       : e.path.endsWith('/.claude/dashboard/actions.json') ? { text: w.actions, at: 0 }
       : e.path.endsWith('/.claude/dashboard/panels/needs.js') ? { text: w.needsJs, at: 0 } : undefined)
     if (!f) throw new Error(`ENOENT ${e.path}`)
@@ -2739,6 +2742,39 @@ test('a card\'s letters press its actions on the Needs you card in focus only: t
   expect(await again.key('c'), 'c on the Board tab').toBe('passed on')
 })
 
+// #2868 F2. The live feed is owner@oven's, while the host file reads bookstore at owner@buildbox (ownat); #3861 waits
+// for a yes on both. Bug it catches: two presses of `a` on the oven card sent `act bookstore approve 3861`, with no word
+// of where the card was read, and the fetch ran it on buildbox. The press now names the card's machine and main
+// (--from), which the fetch's act checks against the host file (units-fetch-act.test.sh); a fetch too old to take
+// --from is sent nothing, as it would approve on buildbox.
+test('a letter on a live feed card of another machine sends the card\'s machine and main, and through an older fetch nothing', async ($, on) => {
+  const fetchSh = '/r/plugin/hooks/units-fetch.sh'
+  const w = world(on, 'main', answer(ACTING), { '/r/plugin/.claude/dashboard/actions.json': ACTIONS, '/r/plugin/.claude/dashboard/panels/needs.js': NEEDS_FIXES,
+    [fetchSh]: `${KNOWS_ACT}\n${KNOWS_FROM}` })
+  const again = reloaded(w)
+  const f = parseFetch(answer(ACTING))
+  const oven: Feed = { host: 'buildbox', local: false, ssh: 'owner@oven', records: [{ repo: 'bookstore', main: MAIN, json: JSON.parse(ACTING) }], live: true, heardAt: NOW, error: '' }
+  again.publish({ now: NOW, ...boardOfFeed(oven, f?.own ?? '', '', null, f?.ownAt ?? null), pluginBugs: null, limit: null, fast: { state: 'unread' }, research: { state: 'none' } })
+  await again.drawPane()
+  expect(await again.key('4'), 'key 4: the Needs you tab').toEqual({})
+  await w.clock.settle()
+  await again.focus('need:c1-3861')
+  for (const k of ['a', 'a']) {
+    await again.drawPane()
+    expect(await again.key(k), `${k} on the oven card in focus`).toEqual({})
+    await w.clock.settle()
+  }
+  expect(acts(w), 'commands after a, a on the oven card').toEqual([['--from', 'owner@oven', MAIN, 'bookstore', 'approve', '3861']])
+  w.files.set(fetchSh, { text: KNOWS_ACT, at: 0 })
+  for (const k of ['d', 'd']) {
+    await again.drawPane()
+    expect(await again.key(k), `${k} on the oven card, through a fetch with no --from`).toEqual({})
+    await w.clock.settle()
+  }
+  const said = Object.values((again.atom('presses') as any)?.said ?? {}).map((x: any) => x.text)
+  expect([acts(w).length, said.some(t => /^Not done: .* cannot check where this card was read/.test(t))], `commands and lines after d, d: ${said}`).toEqual([1, true])
+})
+
 // #2868 D2, D3. Bugs it catches: a card whose Before capture failed (the snapshot keeps its After screenshot with no
 // baseCommit: beforeshots()), or that names a base commit but no beforeFile, was dropped whole: its card drew no After
 // Image and no Before alt; and a card whose snapshot kept no pictures at all (shots: null, a pack with no
@@ -2766,6 +2802,41 @@ test('a visible-change card with no Before picture still holds its After Image, 
     ['need:c1-3861', [['pic:c1-3861:After', 'After: the card\'s change']], ['Before: none taken']],
     ['need:c2-3862', [['pic:c2-3862:After', 'After: the card\'s change']], ['Before: 4958fb6']],
     ['need:c3-3863', [], ['Before: none taken', 'After: the card\'s change']]])
+  await ui.unmount()
+})
+
+// #2868 F1. The snapshot names a Before file that the fetch's file mode does not find at first (exit 3, as a build
+// machine that has not copied it yet), then finds. Bugs it catches: a failed fetch that left the picture `reading`
+// forever, or never asked again, so the Before stayed its alt until the pane reloaded; and one asked again on each
+// draw before PIC_RETRY_MS (a minute), a fetch over ssh a second.
+test('a Before picture the fetch does not find is drawn as its alt, asked again a minute later, and then drawn', async ($, on) => {
+  const [before, after] = [shotName('e'), shotName('f')]
+  const w = world(on, 'main', answer(snapshot({ needsYou: { waiting: [seen('c5-3865', 3865, before, after)], blocked: [] } })),
+    { [`${KEPT}/${before}`]: pngB64(640, 400), [`${KEPT}/${after}`]: pngB64(800, 500) })
+  keptShots(w)
+  const found = w.run
+  let misses = 1
+  w.run = (argv, cwd) => argv[2] === 'file' && argv[6] === before && misses-- > 0
+    ? (w.runs.push({ argv: [...argv], cwd }), { value: { exitCode: 3, stdout: '', stderr: 'no such file there\n', isStdoutTruncated: false, isStderrTruncated: false } })
+    : found(argv, cwd)
+  await start($, 'main')
+  await units($)
+  const ui = await mountPane($)
+  await clickTab(ui, 'needs')
+  const seenNow = async () => {
+    await w.clock.settle()
+    await ui.redraw(PANE)
+    const card = ((await ui.findAll({ type: 'Button' })) as Shown[]).find(b => b.key === 'need:c5-3865') as Shown
+    // The alt drawn as text is a Text of the card (an Image's alt is its prop, not a Text).
+    const alt = within(card, 'Text').some(t => (t.children ?? []).filter(c => typeof c === 'string').join('') === 'Before: 4958fb6')
+    return [shotRuns(w).filter(r => r.endsWith(before)).length, within(card, 'Image').map(i => i.props.key), alt]
+  }
+  expect(await seenNow(), 'first draw: one fetch of the Before, it failed: its alt, the After Image').toEqual([1, ['pic:c5-3865:After'], true])
+  await w.clock.advance(30_000)
+  expect(await seenNow(), '30 s later: not asked again yet').toEqual([1, ['pic:c5-3865:After'], true])
+  await w.clock.advance(31_000)
+  await seenNow()
+  expect(await seenNow(), 'a minute after the miss: asked again, found, drawn').toEqual([2, ['pic:c5-3865:Before', 'pic:c5-3865:After'], false])
   await ui.unmount()
 })
 

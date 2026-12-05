@@ -49,7 +49,10 @@ function fixesOf($: EngineInterface) {
 }
 
 // The press's command: the fetch script's act mode, in the main checkout. An install whose fetch has no act mode (an
-// engine older than it) would take `act` for a whole fetch: it is never run, and the line says why.
+// engine older than it) would take `act` for a whole fetch: it is never run, and the line says why. A live feed's
+// card's action (a.from) goes with --from, where its snapshot was read: the fetch sends it only when the host file
+// reads that record there. One whose feed does not name that, or a fetch with no --from (it would send it where the
+// host file points, another machine's card), is never sent.
 async function send($: EngineInterface, ctx: Ctx, a: Act, line: Line, undo: Act | null) {
   const row = line.addr, kept = { lead: line.lead, section: line.section, ...(line.alone ? { alone: true } : {}) }
   await update($, presses, p => ({ ...p, armed: null, said: { ...p.said, [row]: { text: 'Sending…', sending: true, ...kept } } }))
@@ -57,8 +60,11 @@ async function send($: EngineInterface, ctx: Ctx, a: Act, line: Line, undo: Act 
   const text = await $.fs.read(fetch).catch(() => undefined)
   let said: Said
   if (typeof text !== 'string' || !text.includes('"$mode" = act')) said = { text: `Not done: ${fetch} has no act mode (the project's engine is older); use the Board`, ...kept }
+  else if (a.from && (a.from.ssh === null || !a.from.main)) said = { text: 'Not done: the live feed does not name the machine or checkout of this card; use the Board', ...kept }
+  else if (a.from && !text.includes('"${1:-}" = --from')) said = { text: `Not done: ${fetch} cannot check where this card was read (the project's engine is older); use the Board`, ...kept }
   else {
-    const r = await $.process.run(['bash', fetch, 'act', a.repo, a.id, ...a.args], { cwd: ctx.main, timeoutMs: ACT_MS }).catch(() => undefined)
+    const at = a.from ? ['--from', a.from.ssh ?? '', a.from.main] : []
+    const r = await $.process.run(['bash', fetch, 'act', ...at, a.repo, a.id, ...a.args], { cwd: ctx.main, timeoutMs: ACT_MS }).catch(() => undefined)
     const answer = (r ? (r.stderr || r.stdout).replace(/\s+/g, ' ').trim() : '') || (r ? `exit ${r.exitCode}` : 'the command did not run')
     said = r && r.exitCode === 0 ? { text: a.done, undo, ...kept } : { text: `Not done: ${answer}`, ...kept }
   }

@@ -452,6 +452,11 @@ letter again to do the action. The open card's buttons show their letters in dim
 When a button takes the card off the list (Hold or Close), its line stays under the cards, here and on the actions
 tab, with its answer. After Hold, the line also has an `[ Undo ]` button. Close has no Undo.
 
+When the board comes from the Board's live feed, an action on a card goes only to the computer and main checkout
+where the feed read the card. When the host file reads that project on another computer or in another checkout,
+nothing is sent, and the line names the two places. When the project's engine is too old to make this check, nothing
+is sent, and the line says to use the Board.
+
 A card that waits for your yes to a visible change shows two pictures, side by side when the pane is wide enough:
 Before, the screen at the card's base commit, and After, the screen with the card's change. They are the first
 Before and After pair that the card kept for its current change. Where a picture cannot show, its text shows in
@@ -717,8 +722,9 @@ The fetch is
   When the project's engine is too old to say which machine its record is on, no project gets the keys on the live
   feed's board, and a line under the board says to move `plugin.commit` in `.conveyor/project.json` to a newer engine.
 
-The same script sends one of the Board's actions: `hooks/units-fetch.sh act <repo> <action> [<arg>...]`, run in the
-main checkout. The actions are the ids of `.claude/dashboard/actions.json`, and the actions that their Undo sends.
+The same script sends one of the Board's actions: `hooks/units-fetch.sh act [--from <ssh target> <main>] <repo>
+<action> [<arg>...]`, run in the main checkout. With `--from`, the action is sent only when the host file reads that
+project on that computer and in that main checkout. The actions are the ids of `.claude/dashboard/actions.json`, and the actions that their Undo sends.
 The Board's own checks and its own command for that action are used, with the Board's Python, so the script refuses
 what the Board refuses. The command runs on the same machine as the snapshots. Exit 0 means done, and the host's
 answer is on stdout. Any other exit means not done, and the reason is on stderr.
