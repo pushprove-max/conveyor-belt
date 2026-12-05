@@ -435,6 +435,12 @@ Tests:
   survey is off by default. Turn it on in the Board's Test settings, Test-speed survey, or with
   `test-settings survey weekly` or `test-settings survey monthly`.
 - `flaky add <case> <source> <note>` adds a flaky-test entry. `flaky off` adds one and files no issue.
+- `tests record <results file> [--sha <commit>] [--note <text>]` records the results of test files that you ran
+  yourself, so that the Tests page counts them as run. Each line of the results file is
+  `<test file><TAB><ok | fail>[<TAB><clock seconds>[<TAB><CPU seconds>]]`. The commit is the head of main when you
+  do not give `--sha`. The command adds one run to `suiteruns.jsonl` in the state folder. It writes nothing and
+  names the line when a line has a different form, when a result is not `ok` or `fail`, or when git does not list
+  the file at the commit.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root
