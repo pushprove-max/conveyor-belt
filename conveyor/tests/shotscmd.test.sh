@@ -60,9 +60,7 @@ t_shotscmdpaths() {
 t_shotscmdwait() {
   local out rc p1 p3 one
   shotsin 2 # a slot for each run: only the lock keeps the second from its browser
-  mkfifo "$T/$CASE/up" "$T/$CASE/go" "$T/$CASE/at" || fail "the case's FIFOs"
-  # A run with WAITER set says so (at) when it reaches the wait for the machine's lock (its descriptor, lfd, is shots's).
-  flock() { [ -z "${WAITER:-}" ] || [ "${*: -1}" != "${lfd:-}" ] || echo at > "$T/$CASE/at"; command flock "$@"; }
+  mkfifo "$T/$CASE/up" "$T/$CASE/go" || fail "the case's FIFOs"
   # The first run's step says it runs (up), then waits for the case (go); every step notes its worktree in runs.
   shotsbrowse() {
     echo "$CALLED" >> "$T/$CASE/runs"
@@ -75,9 +73,11 @@ t_shotscmdwait() {
   [ "$rc" = 3 ] && [ "$out" = "shots: another card holds the browser; no pictures taken" ] \
     || { echo go > "$T/$CASE/go"; wait "$p1"; fail "a second run while the first held the browser did not end 3 with its line (exit $rc): $out"; }
   [ ! -e "$T/$CASE/wt2.shots" ] || { echo go > "$T/$CASE/go"; wait "$p1"; fail "the second run, refused, left pictures: $(ls "$T/$CASE/wt2.shots")"; }
-  # A third run waits for the lock while the first still holds it; the first ends only once the third waits.
-  ( CALLED=$T/$CASE/wt2 SHOTS_WAIT=60 WAITER=1; shots m.html p.html > "$T/$CASE/third" 2>&1; echo $? > "$T/$CASE/third.rc" ) & p3=$!
-  read -r _ < "$T/$CASE/at"
+  # A third run waits for the lock while the first still holds it; the first ends only once the kernel lists the
+  # third's flock as the lock's waiter (lockwaits), or the third has ended: a mark made before its flock call could let
+  # the first end first, and an immediate try in place of the wait would then pass.
+  ( CALLED=$T/$CASE/wt2 SHOTS_WAIT=60; shots m.html p.html > "$T/$CASE/third" 2>&1; echo $? > "$T/$CASE/third.rc" ) & p3=$!
+  wait_until "lockwaits $p3 || [ -s '$T/$CASE/third.rc' ]" || { echo go > "$T/$CASE/go"; wait "$p1"; wait "$p3"; fail "the third run neither waited at the lock nor ended"; }
   one=$(cat "$T/$CASE/runs")
   echo go > "$T/$CASE/go"; wait "$p1"; wait "$p3"
   [ "$one" = "$T/$CASE/wt1" ] || fail "a run started a browser while the first held the lock: $one"
@@ -88,19 +88,19 @@ t_shotscmdwait() {
 
 # Bug caught: two runs of one card at once both read the same run count and both start a browser, so a card runs
 # more than the most it may. The first run is held between its read of the count and its write (in its head call), the
-# second is started then, and the first goes on only once the second reached its first lock.
+# second is started then, and the first goes on only once the kernel lists the second's flock as the count lock's waiter
+# (lockwaits), or the second has ended: a mark made before its flock call could let the first write the count first.
 t_shotscmdrace() {
   local p1 p2 w
   shotsin 2 # a slot for each run: only the count keeps the second from its browser
   w=$(shotsreal wt1); echo 2 > "$w.shots.count" || fail "the run count"
-  mkfifo "$T/$CASE/read" "$T/$CASE/go" "$T/$CASE/at" || fail "the case's FIFOs"
+  mkfifo "$T/$CASE/read" "$T/$CASE/go" || fail "the case's FIFOs"
   shotsbrowse() { echo run >> "$T/$CASE/runs"; shotsdraw "$@"; }
   head() { command head "$@"; local rc=$?; [ -z "${HOLD:-}" ] || [[ $* != *.shots.count ]] || { echo read > "$T/$CASE/read"; read -r _ < "$T/$CASE/go"; }; return $rc; }
-  flock() { [ -z "${MARK:-}" ] || { echo at > "$T/$CASE/at"; MARK=''; }; command flock "$@"; }
   ( HOLD=1; shots m.html p.html > "$T/$CASE/a" 2>&1; echo $? > "$T/$CASE/a.rc" ) & p1=$!
   read -r _ < "$T/$CASE/read"
-  ( MARK=1; shots m.html p.html > "$T/$CASE/b" 2>&1; echo $? > "$T/$CASE/b.rc" ) & p2=$!
-  read -r _ < "$T/$CASE/at"
+  ( shots m.html p.html > "$T/$CASE/b" 2>&1; echo $? > "$T/$CASE/b.rc" ) & p2=$!
+  wait_until "lockwaits $p2 || [ -s '$T/$CASE/b.rc' ]" || { echo go > "$T/$CASE/go"; wait "$p1"; wait "$p2"; fail "the second run neither waited at the count lock nor ended"; }
   echo go > "$T/$CASE/go"; wait "$p1"; wait "$p2"
   [ "$(wc -l < "$T/$CASE/runs")" = 1 ] && [ "$(sort "$T/$CASE/a.rc" "$T/$CASE/b.rc" | tr '\n' ' ')" = "0 5 " ] && [ "$(cat "$w.shots.count")" = 3 ] \
     || fail "two runs at once on a count of 2 did not end one run and one refusal (runs $(wc -l < "$T/$CASE/runs"), count $(cat "$w.shots.count")): $(cat "$T/$CASE/a" "$T/$CASE/b")"
