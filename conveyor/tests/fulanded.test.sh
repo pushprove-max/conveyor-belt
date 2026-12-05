@@ -36,9 +36,13 @@ t_fulandmoved() {
 # last call before land() (after cardland() read the passed mark), as another card lands then: main moves after the
 # card's checks and tests, so that land() refuses it. The refusal, the fit onto main and the landing after it are
 # card()'s own order (cardland(), then the fit, then cardland() again, then landfile()), which no function makes alone.
+# With $STUB/turnmove-cmd, that runs once too, as the checks of the card's landing turn start (turnchecks(), landturn():
+# issue 2747): main moves again, so the turn ends stale, not landed.
 rulemoved() {
   rulecard 7 'eval "$(declare -f landextra | sed "1s/^landextra/landextra0/")"
-    landextra() { [ -e "$STUB/moved" ] || { : > "$STUB/moved"; (cd "$R" && . "$STUB/move-cmd") >&2; }; landextra0 "$@"; }'
+    landextra() { [ -e "$STUB/moved" ] || { : > "$STUB/moved"; (cd "$R" && . "$STUB/move-cmd") >&2; }; landextra0 "$@"; }
+    eval "$(declare -f turnchecks | sed "1s/^turnchecks/turnchecks0/")"
+    turnchecks() { [ ! -e "$STUB/turnmove-cmd" ] || [ -e "$STUB/turnmoved" ] || { : > "$STUB/turnmoved"; (cd "$R" && . "$STUB/turnmove-cmd") >&2; }; turnchecks0 "$@"; }'
   [ -e "$STUB/moved" ] || fail "main was not moved before #7's land(): $(tail -n 20 "$T/$CASE/run.out")"
 }
 # Card #7's review, land (a refusal: a landing is "landed"), landed and filed steps, in the record's order, each with a space after it.
@@ -47,12 +51,13 @@ fuorder() { st 'select(.issue == 7 and (.step | IN("review", "land", "landed", "
 # #2746 D1: land() refuses the card once as STALE, then it lands. Bug it catches: the land loop withdrew (unfile()) the
 # follow-up its card had filed on each refusal and filed it again at the next landing, so one finding's issue was
 # opened, closed and opened again. Card #7's one review is a NO-GO of one new P3, which it lands with; main gets
-# other.txt before its first land().
+# other.txt before its first land(), and again.txt in the landing turn that follows, which would land it with no refusal.
 t_fulandstale() {
   judging "[$(issue 7 2026-01-01 P1)]" off
   printf '%s\n' '[P3] a.txt:1 the name says count but holds a sum. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
   echo 'echo two >> a.txt' > "$STUB/build"
   echo 'echo other > other.txt && git add other.txt && git commit -qm "card 8 lands (#8)"' > "$STUB/move-cmd"
+  echo 'echo again > again.txt && git add again.txt && git commit -qm "card 9 lands (#9)"' > "$STUB/turnmove-cmd"
   rulemoved
   [ "$(st 'select(.issue == 7 and .step == "land" and .result == "refused") | .reason')" = stale ] && [ "$(fuorder)" = 'review land landed filed ' ] \
     && [ "$(wc -l < "$STUB/filed")" -eq 1 ] && [ ! -e "$STUB/closed" ] && [ "$(st 'select(.step == "filed") | .followups | tojson')" = '[100101]' ] \

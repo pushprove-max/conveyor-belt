@@ -137,7 +137,7 @@ t_samefile() {
   [ "$(grep -c 'waits on card' "$T/$CASE/run.out")" = 1 ] && grep -qx 'conveyor: card c8-8 waits on card c7-7, which changes the same files: a.txt' "$T/$CASE/run.out" \
     || fail "settle() did not say #8 waits, once: $(cat "$T/$CASE/run.out")"
   grep -q '^The file .*\.patch, made against commit [0-9a-f]*\.$' "$STUB/caught" 2>/dev/null || fail "the session after the wait was not told main moved, with the card's patch"
-  [ "$(st 'select(.issue == 8) | [.step, .of // empty] | join(" ")' | tr '\n' ,)" = "picked,start land,start fix,fix," ] \
+  [ "$(st 'select(.issue == 8) | [.step, .of // empty] | join(" ")' | tr '\n' ,)" = "picked,start land,start fix,fix,fit," ] \
     && st 'select(.issue == 8 and .step == "fix") | .reason' | grep -q '^main moved since the card' || fail "steps of #8: $(st 'select(.issue == 8) | "\(.step) \(.of // "") \(.reason)"' | tr '\n' ,)"
   [ "$(tr '\n' ' ' < "$CARDS/c8-8/a.txt")" = "one seven eight " ] && [ "$(git -C "$CARDS/c8-8" rev-parse HEAD)" = "$(git -C "$R" rev-parse main)" ] \
     || fail "#8's change was not brought onto main with #7's"

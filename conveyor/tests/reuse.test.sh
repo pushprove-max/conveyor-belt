@@ -310,8 +310,8 @@ t_newp2firstwarm() {
     || fail "warm review 1 ($p2) did not go to a fix round, or review 2, a review 1 of $p3 alone, a session cold for 400 seconds, review 1 with 1 round carried or the P2 sorted as cleanup did not stop as new-p2: $got $(cat "$T/$CASE/run.out")"
 }
 
-# The tests before the first review (pretest(), cardland.sh). #7's own changed test a.test.sh fails its first run and the
-# run again (runs 1 and 2), then passes. Bugs it catches: the card paid for a review before its tests failed (a review
+# The tests before the first review (pretest(), cardland.sh). #7's own changed test a.test.sh fails its first run (run 1:
+# a file the card's change edits is not run again at once, #2906), then passes. Bugs it catches: the card paid for a review before its tests failed (a review
 # line before the first fix); the fail and pass lines before the review lack before: "review"; the test fix before the
 # review made the first review a last one (loopstop() test-fix: its P1 NO-GO landed filed, with no fix round); the pass
 # of that test fix was counted as a review (the GO review's line says pass 3).
@@ -319,7 +319,7 @@ t_pretestfail() {
   setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; steps() { st "select(.issue == 7 and $NOMARK) | \"\(.step) \(.result)\"" | tr '\n' ,; }
   # The build (session 1) and the fix of the review's finding (session 3) change a.txt; the test fix (session 2) does not.
   echo 'case $(wc -l < "$STUB/sessions") in 1) echo two >> a.txt; echo "# two" >> a.test.sh ;; 3) echo three >> a.txt ;; esac' > "$STUB/build"
-  echo 'echo x >> "$STUB/tests"; [ "$(wc -l < "$STUB/tests")" -gt 2 ] || { echo "a.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
+  echo 'echo x >> "$STUB/tests"; [ "$(wc -l < "$STUB/tests")" -gt 1 ] || { echo "a.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
   printf '%s\n' '[P1] a.txt:2 drops the count. Proof: line 2 reads two' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
   printf '%s\n' 'USER-VISIBLE: no' 'VERDICT: GO' > "$STUB/review.2"
   # loop: only card()'s loop shows the test fix before any review, then the review loop after it, and the Test step
@@ -406,9 +406,9 @@ t_pretesttimes() {
 # pretest() (the old one), though the review read the card on the moved main, so a later review could be reused wrongly.
 t_pretestmoved() {
   setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; echo "$GO" > "$STUB/review.1"; echo 'echo two >> a.txt; echo "# two" >> a.test.sh' > "$STUB/build" # its own test file: pretest() runs it
-  # Runs 1 and 2 (the run and tests()'s run again of its failed case at once) fail, and run 1 moves main: a run that
-  # failed only once passed on its run again, and cardfailed() never fitted the card onto main.
-  echo 'echo x >> "$STUB/tests"; r=$(wc -l < "$STUB/tests"); [ "$r" -gt 2 ] || { [ "$r" != 1 ] || { echo b > "$R/b.txt"; git -C "$R" add b.txt; git -C "$R" commit -qnm "main moves"; }; echo "a.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
+  # Run 1 fails and moves main: a.test.sh, which the card's change edits, is not run again at once (#2906), so the
+  # failure goes to cardfailed().
+  echo 'echo x >> "$STUB/tests"; r=$(wc -l < "$STUB/tests"); [ "$r" -gt 1 ] || { [ "$r" != 1 ] || { echo b > "$R/b.txt"; git -C "$R" add b.txt; git -C "$R" commit -qnm "main moves"; }; echo "a.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
   # loop: the review line, with its main commit, is written by card()'s review loop after pretest() and cardfailed()'s fit onto main
   loop run --only 7 >/dev/null || fail "run of #7 exited non-zero"
   local moved; moved=$(git -C "$R" log --format=%H -1 --grep='^main moves$')
@@ -423,8 +423,8 @@ t_pretestmoved() {
 # main (moved).
 t_pretesttmain() {
   setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt; echo "# seven" >> a.test.sh' b.txt base
-  # Runs 1 and 2 (the run and tests()'s run again of its failed case at once) fail, and run 1 moves main.
-  echo 'echo x >> "$STUB/tests"; r=$(wc -l < "$STUB/tests"); [ "$r" -gt 2 ] || { [ "$r" != 1 ] || { echo b > "$R/b.txt"; git -C "$R" commit -qnam "main moves"; }; echo "a.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
+  # Run 1 fails and moves main (a.test.sh, which the card's change edits, is not run again at once: #2906).
+  echo 'echo x >> "$STUB/tests"; r=$(wc -l < "$STUB/tests"); [ "$r" -gt 1 ] || { echo b > "$R/b.txt"; git -C "$R" commit -qnam "main moves"; echo "a.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" br="" sprompt="" pretested="" tbefore="" pretfix="" fin="" trc="" voids=0 pass=1 tfix="" fixed=0 tmain=""
     verdicts() { echo "{\"verdicts\":[{\"case\":\"a.test.sh: one\",\"verdict\":\"card\"}]}"; }; failline() { echo "{}"; }; testrulespass() { :; }
@@ -439,14 +439,15 @@ t_pretesttmain() {
 # check, so a test file a merge broke ran before the review, where cardtest() would have sent it to its parse fix.
 t_pretestparse() {
   setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt; echo "# seven" >> a.test.sh' b.txt base
-  echo 'echo x >> "$STUB/tests"; r=$(wc -l < "$STUB/tests"); [ "$r" -gt 2 ] || { [ "$r" != 1 ] || { echo b > "$R/b.txt"; git -C "$R" commit -qnam "main moves"; }; echo "a.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
+  # Run 1 fails and moves main (a.test.sh, which the card's change edits, is not run again at once: #2906).
+  echo 'echo x >> "$STUB/tests"; r=$(wc -l < "$STUB/tests"); [ "$r" -gt 1 ] || { echo b > "$R/b.txt"; git -C "$R" commit -qnam "main moves"; echo "a.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" br="" sprompt="" pretested="" tbefore="" pretfix="" fin="" voids=0 pass=1 tfix="" fixed=0 tmain="" parsecheck="" pfix=""
     verdicts() { echo "{\"verdicts\":[{\"case\":\"a.test.sh: one\",\"verdict\":\"card\"}]}"; }; failline() { echo "{}"; }; testrulespass() { :; }
     redbrief() { :; }; unmate() { :; }; locked() { :; }; settle() { parsecheck=1; return 0; }; checked() { :; }
     parses() { printf "%s\n" "a.test.mjs: \`node --check\` failed:" "SyntaxError"; return 1; }; session() { printf "%s\n" "$2" > "$STUB/parsefix"; echo "{}"; }
     pretest; echo "go=$go pass=$pass pretested=$pretested runs=$(wc -l < "$STUB/tests")"'
-  [ "$(grep '^go=' "$T/$CASE/run.out")" = "go=next pass=0 pretested= runs=2" ] && grep -q 'no longer parses' "$STUB/parsefix" 2>/dev/null \
+  [ "$(grep '^go=' "$T/$CASE/run.out")" = "go=next pass=0 pretested= runs=1" ] && grep -q 'no longer parses' "$STUB/parsefix" 2>/dev/null \
     || fail "after a fit onto main whose merge does not parse, pretest() ran the tests there, or did not go to the parse fix as a fix round with no review: $(cat "$T/$CASE/run.out") $(cat "$STUB/parsefix" 2>&1)"
   [ "$(cat "$FXWT.whole" 2>&1)" = 'merge in doubt: a file of the merge onto main did not parse' ] || fail "the parse fix did not mark the merge in doubt: $(cat "$FXWT.whole" 2>&1)"
 }
@@ -457,8 +458,8 @@ t_pretestparse() {
 # pretest()'s skip on a red main left tmain set, so that failure went to a fix round (fix), not to a fit onto main (moved).
 t_pretesttmainred() {
   setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt; echo "# seven" >> a.test.sh' b.txt base
-  # Runs 1 and 2 (the run and tests()'s run again of its failed case at once) fail, and run 1 moves main.
-  echo 'echo x >> "$STUB/tests"; r=$(wc -l < "$STUB/tests"); [ "$r" -gt 2 ] || { [ "$r" != 1 ] || { echo b > "$R/b.txt"; git -C "$R" commit -qnam "main moves"; }; echo "a.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
+  # Run 1 fails and moves main (a.test.sh, which the card's change edits, is not run again at once: #2906).
+  echo 'echo x >> "$STUB/tests"; r=$(wc -l < "$STUB/tests"); [ "$r" -gt 1 ] || { echo b > "$R/b.txt"; git -C "$R" commit -qnam "main moves"; echo "a.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" br="" sprompt="" pretested="" tbefore="" pretfix="" fin="" trc="" voids=0 pass=1 tfix="" fixed=0 tmain=""
     verdicts() { echo "{\"verdicts\":[{\"case\":\"a.test.sh: one\",\"verdict\":\"card\"}]}"; }; failline() { echo "{}"; }; testrulespass() { :; }
@@ -467,7 +468,7 @@ t_pretesttmainred() {
     jq -cn --arg s "$(git rev-parse HEAD)" '"'"'{reds: [{sha: $s, cases: [{case: "z.test.sh: other"}], card: "cnew"}]}'"'"' > "$MAINRED"
     pretest; echo "red: go=$go tmain=$tmain runs=$(wc -l < "$STUB/tests")"; rm -f "$MAINRED"
     echo c > b.txt; git commit -qnam "main moves again"; echo "route=$(testroute "$wt")"'
-  [ "$(grep -E '^(settle|go=|red:|route=)' "$T/$CASE/run.out" | paste -sd , -)" = "settle,go=next tmain=1,red: go= tmain= runs=2,route=moved" ] \
+  [ "$(grep -E '^(settle|go=|red:|route=)' "$T/$CASE/run.out" | paste -sd , -)" = "settle,go=next tmain=1,red: go= tmain= runs=1,route=moved" ] \
     || fail "after a fit onto a moved main that needed a conflict fix, pretest() on a main marked red did not go on to the review with tmain cleared, so a failure in the Test step after main moved again was not fitted onto main (route moved): $(cat "$T/$CASE/run.out")"
 }
 

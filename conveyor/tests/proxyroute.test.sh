@@ -94,8 +94,10 @@ EOT
   [ "$(jq -c '[.mode, .signin]' "$ST/control.json")" = "$(jq -cn --arg w "$why" '["pause", $w]')" ] || fail "the loop did not pause itself with the reason: $(cat "$ST/control.json")"
   [ "$(loop health | jq -c '[.state, .reason]')" = "$(jq -cn --arg w "$why" '["paused", $w]')" ] || fail "health does not say paused with the reason: $(loop health | jq -c '[.state, .reason]')"
   [ "$(tail -n 1 "$T/$CASE/out")" = "picked: " ] && [ -z "$(st 'select(.issue == 8)')" ] || fail "a second card was picked after the sign-in failure: $(cat "$T/$CASE/out")"
-  # Resumed: the record runs again, still prints as one record, and the blocked card is put back.
-  out=$(loop control resume 2>/dev/null) && jq -e '.mode == "run" and .signin == null' <<<"$out" >/dev/null || fail "control resume did not resume: $out"
+  # Resumed: the action says it saved, the record (control with no action prints it) runs again with no sign-in
+  # reason and still reads as one record, and the blocked card is put back.
+  out=$(loop control resume 2>/dev/null) && [ "$out" = 'conveyor: control resume: saved' ] && out=$(loop control 2>/dev/null) \
+    && jq -e '.mode == "run" and .signin == null' <<<"$out" >/dev/null || fail "control resume did not resume: $out"
   [ "$(jq -r 'select(.step == "blocked") | .issue' "$ST/retried.jsonl" 2>/dev/null)" = 7 ] && [ -z "$(st 'select(.issue == 7)')" ] \
     || fail "the resume did not put the blocked card back: $(cat "$ST/retried.jsonl" 2>&1)"
   # The same pick, resumed, takes the card put back: the pick above took none for the pause alone.

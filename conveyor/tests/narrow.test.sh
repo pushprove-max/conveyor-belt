@@ -534,9 +534,9 @@ t_narrowownrunner() {
 }
 # The issue: each per-file process has the file's own time limit, and is ended with everything it started. Bug it
 # catches: a test file that hangs held the card's whole run, and a process it started ran on after the run. a.test.sh
-# says `# timeout: 1`, and its run starts a child in the background and hangs: each of its two runs (the first, and the
-# run again of the file that failed) ends in about 1 s, a.test.sh fails as timed out, its child is gone, and b.test.sh,
-# next on the list, still runs. The limit is kept at 1 s, as the case waits it out twice.
+# says `# timeout: 1`, and its run starts a child in the background and hangs: its one run (a file of the card's change
+# that did not pass is not run again, #2906) ends in about 1 s, a.test.sh fails as timed out, its child is gone, and
+# b.test.sh, next on the list, still runs. The limit is kept at 1 s, as the case waits it out.
 t_narrowfiletimeout() {
   local c
   setup '[]'
@@ -551,7 +551,7 @@ t_narrowfiletimeout() {
   # limit with words after it was not read, and the file had the run's limit alone.
   narrowrun 'printf "%s\n" "# timeout: 1 -- a note after the limit" > a.test.sh && echo y > b.test.sh'
   lim=$(loadlimit 30 300) # under the file's 300 s hang
-  [ $((SECONDS - s)) -lt "$lim" ] && [ "$(cat "$T/$CASE/rc")" != 0 ] && [ "$(sort "$STUB/got" 2>&1)" = $'one:a.test.sh\none:a.test.sh\none:b.test.sh' ] \
+  [ $((SECONDS - s)) -lt "$lim" ] && [ "$(cat "$T/$CASE/rc")" != 0 ] && [ "$(sort "$STUB/got" 2>&1)" = $'one:a.test.sh\none:b.test.sh' ] \
     || fail "the hanging file was not stopped at its limit, or the next file did not run (exit $(cat "$T/$CASE/rc"), $((SECONDS - s))s; limit $lim s: 30 s times the load factor $CASE_LOAD): $(cat "$STUB/got" "$T/$CASE/run.out" 2>&1)"
   # E3 of #374's review. Bug it catches: the timed-out file was logged as a failed file and the run exited 1, so the
   # check on main counted a timeout there as main's failure, and the mutation check and the Board's Run action, which

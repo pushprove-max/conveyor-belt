@@ -11,6 +11,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codelink.sh"
 
 # Bug caught: a small issue cost a judge call. An issue under every threshold (two Done-when items, split.doneWhen 3)
 # is kept with no model call, and its split line says it was under them; the card goes on (0).
@@ -352,10 +353,12 @@ t_slicesonce() {
   [ "$(judged)" = 2 ] || fail "an edited issue was not checked again: $(judged) calls"
 }
 
+# The files FIVE writes, each linked to a test (codelink) by the whole cards below.
+GROWNSRC=(src/c1.sh src/c2.sh src/c3.sh src/s1.sh src/s2.sh)
 # The whole card of issue 7, as only a card proves that card() asks before its review: main has src/s1.sh, the build
 # makes FIVE (once: the fix session after a split builds nothing again), and the review is a GO.
 grownrun() { # <rule>
-  grown "$1"; echo 'main s1' > "$R/src/s1.sh"; git -C "$R" add src && git -C "$R" commit -qm s1 || fail "main's src/s1.sh"
+  grown "$1"; echo 'main s1' > "$R/src/s1.sh"; git -C "$R" add src && codelink "${GROWNSRC[@]}"
   echo "[ -e src/c1.sh ] || { $FIVE; }" > "$STUB/build"; echo "$GO" > "$STUB/review.1"
   loop run 1 >/dev/null
   [ "$(st 'select(.step == "landed") | .issue')" = 7 ] || fail "the card of issue 7 did not land: $(st .step | tr '\n' ' ')"
@@ -417,7 +420,7 @@ t_slicesgrown() {
 # the judge is asked before the second review, and the card lands the core files alone. Bug caught: a card asked only
 # before its first review (growcheck() on pass 1 alone) let a change that grew in a fix be reviewed and land whole.
 t_slicesgrownfix() {
-  grown on; echo 'main s1' > "$R/src/s1.sh"; git -C "$R" add src && git -C "$R" commit -qm s1 || fail "main's src/s1.sh"
+  grown on; echo 'main s1' > "$R/src/s1.sh"; git -C "$R" add src && codelink "${GROWNSRC[@]}"
   echo "if grep -q 'wrong word' \"\$STUB/brief\" && ! grep -q '^# The change was split for its size' \"\$STUB/brief\"; then $FIVE
     elif [ ! -e src/c1.sh ]; then echo c1 > src/c1.sh; fi" > "$STUB/build"
   printf '%s\n' '[P1] src/c1.sh:1 wrong word' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"
@@ -434,7 +437,7 @@ t_slicesgrownfix() {
 # and the card was reviewed and landed with the finding unlinted. The gate runs again after it, a lint fix removes the
 # finding, and the card lands clean (its last lint line the landing gate's). A whole card: only card() shows the gate's place after growcheck().
 t_slicesgrownlint() {
-  grown on; echo 'main s1' > "$R/src/s1.sh"; git -C "$R" add src && git -C "$R" commit -qm s1 || fail "main's src/s1.sh"
+  grown on; echo 'main s1' > "$R/src/s1.sh"; git -C "$R" add src && codelink "${GROWNSRC[@]}"
   printf '%s\n' 'r=0; for f; do grep -q BAD "$f" && { echo "$f:1: E1 a bad word"; r=1; }; done; exit $r' > "$STUB/lint"
   tune --arg r "bash $STUB/lint {files}" '.lint = {commands: [{files: ["src/*.sh"], run: $r}]}'
   echo "if grep -q '^# Lint findings: fix them' \"\$STUB/brief\"; then echo c1 > src/c1.sh
@@ -459,7 +462,7 @@ t_slicesgrowntrial() {
   slices on "$GROWN" "[$(big 10 | jq -c --arg l "$GYES" '.body = "Change src/app.sh.\n\nDone when:\n- first\n- second\n\n" + $l')]"
   tune '.split.growFiles = 3 | .models.allowed.claude += ["claude-sonnet-5-5"] | .pipelineFiles = ["src/s2.sh"] | .lint = {commands: [{files: ["src/*.sh"], run: "true {files}"}]}'
   loop control rules pick=on >/dev/null || fail "control rules pick=on was refused"
-  echo 'main s1' > "$R/src/s1.sh"; git -C "$R" add src && git -C "$R" commit -qm s1 || fail "main's src/s1.sh"
+  echo 'main s1' > "$R/src/s1.sh"; git -C "$R" add src && codelink "${GROWNSRC[@]}"
   echo "[ -e src/c1.sh ] || { $FIVE; }" > "$STUB/build"; echo "$GO" > "$STUB/review.1"
   # loop: only card()'s pass shows the flag set before the size check and the lines written after it
   loop run 1 >/dev/null

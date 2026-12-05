@@ -70,15 +70,19 @@ t_capland() {
 # Bug it catches (issue 1538): a card whose landing found main moved went back to its lint and product checks with its
 # land mark still on, so the loop left it out of the cap's count while it ran them. #17 is held in its land step (count
 # 0), main moves, and the landing finds it stale: the card is fitted onto main and runs its product checks again, held
-# there by the case. The count is 1 and the land mark is gone while it runs them.
+# there by the case. The count is 1 and the land mark is gone while it runs them. Main moves again during the landing
+# turn's checks (landturn(), issue 2747), which would land it with the land mark on, so that turn ends stale too.
 # It runs the real loop: the mark and the count are the loop's turn by turn, with the card's own process moving the mark
 # (cardland()); a direct call to the count reads only marks the case wrote itself.
 t_capstale() {
   capwaitsetup "$(jq -cs . <(issue 17 2026-01-03))"
   loop control cap 2 >/dev/null || fail "cap 2 was refused"
   echo 'echo "${PWD##*-}" > "f${PWD##*-}.txt"' > "$STUB/build"
-  # The product checks of the first pass run on; those of the pass after the stale landing wait for the case.
-  printf '%s\n' '[ -e "$STUB/checked" ] && { : > "$STUB/rechecked"; flock "$STUB/recheck.gate" true; }; : > "$STUB/checked"' > "$STUB/recheck.sh"
+  # The product checks of the first pass run on. The second run is in #17's landing turn (landturn(), lib/claim.sh),
+  # which would land it: it moves main again, so the turn ends stale. The third, after that stale landing, waits for the case.
+  printf '%s\n' 'c=$(($(cat "$STUB/checks" 2>/dev/null || echo 0) + 1)); echo "$c" > "$STUB/checks"' \
+    "[ \"\$c\" != 2 ] || { echo again > '$R/again.txt' && git -C '$R' add again.txt && git -C '$R' commit -qm 'main moves again'; }" \
+    '[ "$c" -lt 3 ] || { : > "$STUB/rechecked"; flock "$STUB/recheck.gate" true; }' > "$STUB/recheck.sh"
   tune --arg c "$STUB/recheck.sh" '.checks = [$c]'
   local lk
   # shellcheck disable=SC2034 # gate_limit is read by ungate() and capwaitrun()
@@ -101,15 +105,19 @@ t_capstale() {
 # must wait (<worktree>.capheld, caphold()) and run its checks again only once #18 no longer counts (it is in its land
 # step). The case holds #18 at its after reading of the limit, in its land step, and the second checks of #17 note
 # #18's land mark as they start: one let go while #18 was in its build notes none, and one let go in its review or Test
-# step notes review or test (E3 of a later review).
+# step notes review or test (E3 of a later review). Main moves again during #17's landing turn (issue 2747), so that
+# turn ends stale too.
 # It runs the real loop: the hold is let go by the loop's turn (capfree() in turncount()) as #18's own process moves
 # its marks, and the stale landing comes from cardland() itself; a direct call reads only marks the case wrote.
 t_capstaleheld() {
   capwaitsetup "$(jq -cs . <(issue 17 2026-01-03) <(issue 18 2026-01-04))"
   echo 'case $PWD in *-18) : > "$STUB/building18"; flock "$STUB/build18.gate" true ;; esac; echo "${PWD##*-}" > "f${PWD##*-}.txt"' > "$STUB/build"
-  # Each card's first product checks run on; a second run of #17's (after its stale landing) is marked, with #18's
-  # land mark as it stands then (none when #18 has no .nocap).
-  printf '%s\n' "n=\${PWD##*-}; [ ! -e \"\$STUB/checked\$n\" ] || { cat \"$T/$CASE/cards/\"*-18.nocap > \"\$STUB/at18\" 2>/dev/null || echo none > \"\$STUB/at18\"; : > \"\$STUB/rechecked\$n\"; }; : > \"\$STUB/checked\$n\"" > "$STUB/recheck.sh"
+  # Each card's first product checks run on. #17's second run is in its landing turn (landturn(), lib/claim.sh), which
+  # takes no look at the cap and would land it: it moves main again, so the turn ends stale. #17's run after its stale
+  # landing is marked, with #18's land mark as it stands then (none when #18 has no .nocap).
+  printf '%s\n' "n=\${PWD##*-}; c=\$((\$(cat \"\$STUB/checks\$n\" 2>/dev/null || echo 0) + 1)); echo \"\$c\" > \"\$STUB/checks\$n\"" \
+    "[ \"\$n.\$c\" != 17.2 ] || { echo again > '$R/again.txt' && git -C '$R' add again.txt && git -C '$R' commit -qm 'main moves again'; }" \
+    "[ \"\$n\" != 17 ] || [ \"\$c\" -lt 3 ] || { cat \"$T/$CASE/cards/\"*-18.nocap > \"\$STUB/at18\" 2>/dev/null || echo none > \"\$STUB/at18\"; : > \"\$STUB/rechecked\$n\"; }" > "$STUB/recheck.sh"
   tune --arg c "$STUB/recheck.sh" '.checks = [$c]'
   local lk
   # shellcheck disable=SC2034 # gate_limit is read by ungate() and capwaitrun()

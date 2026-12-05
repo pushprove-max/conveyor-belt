@@ -6,6 +6,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codelink.sh"
 
 # Bugs: a review that names a rollout action (a migration before the deploy) has it read as a finding, so a GO
 # becomes a NO-GO and a fix round, or it is counted; the action is lost (not on the review line, the landed line or
@@ -83,7 +84,7 @@ t_rolloutshape() {
 # Bug (R234): the retried card's NO-GO named migration 0003, which its GO replaced with 0004, and the landing after
 # `retry` read every review round of that card, so 0003 went into the commit too: only its last review counts.
 t_rolloutretry() {
-  setup "[$(issue 11 2026-01-01)]"
+  setup "[$(issue 11 2026-01-01)]"; codelink web/e.ts
   local yes='USER-VISIBLE: yes: guests see a new Pay button' mig='Run migration 0004 before the deploy | the new column is missing | e.txt:1' want
   echo 'echo "eleven$(wc -l < "$STUB/sessions")" > e.txt; mkdir -p web; echo eleven > web/e.ts' > "$STUB/build"
   printf '%s\n' '[P1] e.txt:1 the migration is wrong' 'ROLLOUT: Run migration 0003 before the deploy | the new column is missing | e.txt:1' "$yes" 'VERDICT: NO-GO' > "$STUB/review.1"
@@ -110,7 +111,7 @@ t_rolloutretry() {
 # for a fix, and the GO after it named 0005 in its place. The landing added the retried card's 0004 to the new GO's
 # 0005, so an operator would run a migration that no longer exists: a later review that names some replaces them.
 t_rolloutreplaced() {
-  setup "[$(issue 13 2026-01-01)]"
+  setup "[$(issue 13 2026-01-01)]"; codelink web/e.ts
   local yes='USER-VISIBLE: yes: guests see a new Pay button' old='Run migration 0004 before the deploy | the new column is missing | e.txt:1'
   local new='Run migration 0005 before the deploy | the new column is missing | e.txt:1'
   echo 'echo thirteen > e.txt; mkdir -p web; echo thirteen > web/e.ts' > "$STUB/build"
@@ -158,7 +159,7 @@ t_rolloutfixonly() {
 # landing took the retried card's 0004 and an operator would run a migration the change no longer has. A GO of the
 # whole change that names none clears them. review.rereviewWhole 0 makes the review after the fix one of the whole change.
 t_rolloutcleared() {
-  setup "[$(issue 15 2026-01-01)]"; tune '.review.rereviewWhole = 0'
+  setup "[$(issue 15 2026-01-01)]"; codelink web/e.ts; tune '.review.rereviewWhole = 0'
   local yes='USER-VISIBLE: yes: guests see a new Pay button' old='Run migration 0004 before the deploy | the new column is missing | e.txt:1'
   echo 'echo fifteen > e.txt; mkdir -p web; echo fifteen > web/e.ts' > "$STUB/build"
   printf '%s\n' "ROLLOUT: $old" "$yes" 'VERDICT: GO' > "$STUB/review.1"
@@ -183,7 +184,7 @@ t_rolloutcleared() {
 # (pro, resumeplan()), so the commit landed with a migration the change no longer has. It is told 0004 as in force, and
 # its GO that names none clears it.
 t_rolloutretryfix() {
-  setup "[$(issue 17 2026-01-01)]"
+  setup "[$(issue 17 2026-01-01)]"; codelink web/e.ts
   local yes='USER-VISIBLE: yes: guests see a new Pay button' old='Run migration 0004 before the deploy | the new column is missing | e.txt:1'
   sed -i 's|^cat > /dev/null; echo x >> "$STUB/reviews";|echo x >> "$STUB/reviews"; cat > "$STUB/prompt.$(wc -l < "$STUB/reviews")";|' "$STUB/codex"
   echo 'printf "%s\n" one two three four > e.txt; mkdir -p web; echo seventeen > web/e.ts' > "$STUB/build"
@@ -206,7 +207,7 @@ t_rolloutretryfix() {
 # built from nothing without the migration, and once it too waits for the yes and is retried, its landing read every
 # retried review of the issue, the discarded patch's among them, and put that migration in the commit.
 t_rolloutfresh() {
-  setup "[$(issue 12 2026-01-01)]"
+  setup "[$(issue 12 2026-01-01)]"; codelink web/e.ts
   local yes='USER-VISIBLE: yes: guests see a new Pay button' mig='Run migration 0004 before the deploy | the new column is missing | e.txt:1'
   echo 'echo twelve > e.txt; mkdir -p web; echo twelve > web/e.ts' > "$STUB/build"
   printf '%s\n' "ROLLOUT: $mig" "$yes" 'VERDICT: GO' > "$STUB/review.1"; printf '%s\n' "$yes" 'VERDICT: GO' > "$STUB/review.2"

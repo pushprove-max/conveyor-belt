@@ -149,7 +149,8 @@ t_replayjudge() {
   # change is in the message, but replay sent the finding text alone, so it judged with less than the live judge has.
   # The message is checked from the diff heading to its end: the diff's own lines and the last finding's (F2) lines
   # too, so an empty inline diff or a finding with no lines beside it fails here. The diff is the one the stub read
-  # from c1-7's replay worktree; it must hold the "three" line, so an empty one cannot match itself.
+  # from c1-7's replay worktree; it must hold the "three" line, so an empty one cannot match itself. Each finding's
+  # lines are the 10 each side of the line it cites (JUDGECONTEXT, lib/review.sh): the whole of a.txt's 7.
   grep -qx '+three' "$STUB/c1-7.diff" && [ "$(awk '/^== /{on = /c1-7$/} on' "$STUB/judged" | sed -n '/^# The staged change /,$p')" = '# The staged change (git diff --cached)
 '"$(cat "$STUB/c1-7.diff")"'
 
@@ -161,12 +162,17 @@ F1 [inside the diff; proof line: match] [P1] a.txt:2 F-one. Proof: p. At a.txt:2
     3: l3
     4: l4
     5: l5
+    6: l6
+    7: three
 F2 [outside the diff; proof line: none] [P2] a.txt:1 F-two
   Lines at a.txt:1 (the staged change):
     1: one
     2: l2
     3: l3
-    4: l4' ] \
+    4: l4
+    5: l5
+    6: l6
+    7: three' ] \
     || fail "the replay judge was not given the lines each finding cites, or the small staged change: $(awk '/^== /{on = /c1-7$/} on' "$STUB/judged")"
   [ "$(grep -cF 'really runs, its defect is already fixed on main, or, at P2 only, it is a rare case' "$STUB/judge-prompt")" = 3 ] \
     || fail "a replay judge's prompt does not hold the record's rare-case level P2: $(grep -n -i 'rare case' "$STUB/judge-prompt")"

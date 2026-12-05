@@ -591,6 +591,9 @@ t_switchsplit() {
   local new out
   slices on "$SPLIT2" "[$(big 5)]"; export XDG_DATA_HOME=$T/$CASE/data; new=$XDG_DATA_HOME/conveyor/versions/new2/conveyor
   copy_engine "$new" --with-tests && echo 'newmark() { :; }' >> "$new/lib/card.sh" || fail "no copy of the engine to switch to"
+  # A git repository of its own, as an install is (installed(), lib/install.sh): new2's filing of the slices reads the
+  # engine's files from it (pluginissue(), lib/issueform.sh), and refuses to file with none.
+  git -C "${new%/conveyor}" init -q && git -C "${new%/conveyor}" add -A && git -C "${new%/conveyor}" commit -qm new2 || fail "new2 is no git repository"
   adoptrec c-5 5 picked
   out=$(serveeng "$SRC" "OWN=1 RAN=old1; jq -n --argjson p \$\$ --arg d '$new' '{pid: \$p, commit: \"new2\", checkout: \$d}' > \"\$SAYS\" || exit 1
     cd \"\$R\" && card c-5 5; echo \"card exit \$?\"; declare -F newmark >/dev/null || echo 'none of the new code loaded'" 2>&1)
