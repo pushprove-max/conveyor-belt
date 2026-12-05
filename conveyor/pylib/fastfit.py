@@ -5,9 +5,11 @@ answer written back in their place.
 
   fastfit.py prompt <folder of the merged files> <list of the files, one a line>
   fastfit.py apply <worktree> <folder of the merged files> <list of the files> <the judge's answer>
+  fastfit.py changed < <a git diff -U0 from the merge with its markers to the fit>
 
 A conflict runs from a `<<<<<<<` line to its `>>>>>>>` line. apply fails, writing nothing, when the answer holds no
-JSON object, when it does not give each conflict a text, or when a text still holds a conflict marker.
+JSON object, when it does not give each conflict a text, or when a text still holds a conflict marker. changed prints
+how many lines the answer changed (fithigh(), lib/claim.sh): the + and - lines of the hunks, marker lines left out.
 """
 import json
 import os
@@ -95,14 +97,29 @@ def apply(worktree, folder, listing, path):
             f.write("\n".join(out))
 
 
+def changed(diff):
+    """The + and - lines of a git diff's hunks, file headers and conflict marker lines (MARK) left out."""
+    n, head = 0, False
+    for line in diff.split("\n"):
+        if line.startswith("diff --git "):
+            head = True
+        elif line.startswith("@@"):
+            head = False
+        elif not head and line[:1] in ("+", "-") and not MARK.match(line[1:]):
+            n += 1
+    return n
+
+
 def main(argv):
     try:
         if len(argv) == 3 and argv[0] == "prompt":
             prompt(argv[1], argv[2])
         elif len(argv) == 5 and argv[0] == "apply":
             apply(*argv[1:])
+        elif argv == ["changed"]:
+            print(changed(sys.stdin.read()))
         else:
-            print("usage: fastfit.py prompt <folder> <list> | apply <worktree> <folder> <list> <answer>", file=sys.stderr)
+            print("usage: fastfit.py prompt <folder> <list> | apply <worktree> <folder> <list> <answer> | changed < <diff>", file=sys.stderr)
             return 2
     except (OSError, ValueError, UnicodeDecodeError) as e:
         print(f"fastfit: {e}", file=sys.stderr)

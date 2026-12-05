@@ -89,5 +89,19 @@ class Apply(unittest.TestCase):
             fastfit.apply(self.tree, self.merged, listing, self.answer("{}"))
 
 
+class Changed(unittest.TestCase):
+    def test_counts_hunk_lines_of_two_files_but_not_markers_or_headers(self):
+        # Bug it catches: a marker line the answer removed, or a ---/+++ file header, counted as a changed line, so a
+        # small merge went to review (fithigh(), lib/claim.sh); or the second file's lines not counted.
+        lines = ["diff --git a/a.py b/a.py", "index 1..2 100644", "--- a/a.py", "+++ b/a.py",
+                 "@@ -2,7 +2,1 @@", "-<<<<<<< ours", "-main", "-||||||| base", "-base", "-=======",
+                 "-card", "->>>>>>> theirs", "+both", "diff --git a/b.py b/b.py", "--- a/b.py",
+                 "+++ b/b.py", "@@ -1 +1 @@", "-=======x", "+--- not a header"]
+        self.assertEqual(fastfit.changed("\n".join(lines)), 6)
+
+    def test_an_empty_diff_counts_none(self):
+        self.assertEqual(fastfit.changed(""), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

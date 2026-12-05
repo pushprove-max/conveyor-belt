@@ -3081,7 +3081,11 @@ When the merge leaves a conflict and the judge is on in the control record, the 
 call (the judge seat, no tools) gets only the conflicts, each with its base and a few lines around it, and answers with
 the merged text of each. It counts when no conflict marker is left, only lines inside the conflicts changed and a change
 is left. The merged files are checked to parse and the card's tests run on them before it lands, with no fitting
-session and no second review. Of the tests that passed before, only the tests of the merged files run again: a test
+session and no second review. One exception: a merged file that is in the pack's `pipelineFiles`, matches
+`review.trustPaths` or is a guard hook or its settings (`.claude/hooks/`, `hooks/`, `conveyor/card-settings.json`,
+`conveyor/guard-*.sh`, `conveyor/opencode/screen.mjs`), or an answer that changes more than 10 lines of the conflicts.
+Then the card goes back for one more review before it lands, and that review and its judge see the merged conflicts as
+a diff. A stop for the owner's yes to a lint policy change comes after that review. Of the tests that passed before, only the tests of the merged files run again: a test
 that reads only files that main changed with no conflict keeps its pass. When the merge is in doubt, or a fix session
 then changes a file that the fast resolver did not merge, the tests run as before. When the answer does not count, or the call fails, the session below fits the card, as before.
 Only when the merge leaves a conflict that the fast resolver does not fit (an earlier landing changed the same lines,
