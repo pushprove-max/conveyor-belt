@@ -20,7 +20,7 @@
 # - At most SHOTS_MAX runs for one card (<worktree>.shots.count, read and raised under its own flock): the next ends 5.
 # - The browser is the newest Chromium that Playwright installed on the host (shotsbin); with none the run ends 6, and
 #   `conveyor.sh doctor` names it as a note (shotsnote).
-# Any other failure (a file that cannot be read: 2; a browser that took fewer than four pictures: 1) takes no picture
+# Any other failure (a file that cannot be read, or the Board's page with no --data: 2; a browser that took fewer than four pictures: 1) takes no picture
 # either. A card never blocks on a failed run. Sourced by conveyor.sh, and by doctor() (lib/setup.sh) for shotsnote
 # alone: only `conveyor.sh shots` takes pictures.
 SHOTS_WAIT=300 SHOTS_LIMIT=120 SHOTS_MAX=3 SHOTS_HIGH=6000 SHOTS_WIDTHS='1280 390'
@@ -174,6 +174,11 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
   for f in "$m" "${p%%[?#]*}" ${data:+"$data"}; do
     [ -f "$f" ] && [ -r "$f" ] || { echo "shots: $f is not a file that can be read; no pictures taken" >&2; return 2; }
   done
+  # The Board's page (it loads app.js, which reads data.js) opened from disk has no data.js: its pictures would show
+  # the loading page or "could not read" and not the change, so it is refused before it uses a run.
+  if [ -z "$data" ] && grep -Eq "<script[^>]*src=[\"']?(\./)?app\.js[\"' >]" "${p%%[?#]*}"; then
+    echo "shots: ${p%%[?#]*} is the Board's page, which shows no data with no --data <snapshot.json>; no pictures taken" >&2; return 2
+  fi
   p=$(shotsdock "$p")
   wt=$(git -C "$CALLED" rev-parse --show-toplevel 2>/dev/null) && [ -n "$wt" ] || { echo "shots: $CALLED is in no worktree; no pictures taken" >&2; return 2; }
   bin=$(shotsbin) || { echo "shots: no browser on this host" >&2; return 6; }

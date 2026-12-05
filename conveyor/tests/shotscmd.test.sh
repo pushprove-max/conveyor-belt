@@ -102,6 +102,27 @@ t_shotscmdwait() {
     || fail "a run that waited for the lock did not get the browser once the first ended (exit $(cat "$T/$CASE/third.rc")): $(cat "$T/$CASE/third")"
 }
 
+# Bug caught (the review of issue 2957): the Board's page (it loads app.js, which reads data.js) is pictured with no
+# --data, so its pictures show "The Board could not read the rules" or the loading page, not the card's change, and use
+# one of the card's runs. Such a run must end 2 before the browser and the run count; with --data it still runs, and a
+# page that loads no app.js (a plain page, the guide) needs no --data.
+t_shotscmdnodata() {
+  local out rc w b
+  shotsin
+  shotsbrowse() { printf '%s\n' "$5|$6" >> "$T/$CASE/runs"; shotsdraw "$@"; }
+  w=$(shotsreal wt1) b=$(cd "$SRC/../.claude/dashboard" && pwd -P) || fail "the Board's folder"
+  # A snapshot with a panels object, as the Board's data.js has: the browser step refuses one with none (snapshot()).
+  echo '{"panels": {}}' > "$T/$CASE/wt1/s.json" || fail "the snapshot"
+  out=$(shots m.html "$b/index.html?tab=rules" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [ "$out" = "shots: $b/index.html is the Board's page, which shows no data with no --data <snapshot.json>; no pictures taken" ] \
+    || fail "shots m.html '$b/index.html?tab=rules' (no --data) did not end 2 with its line (exit $rc): $out"
+  [ ! -e "$T/$CASE/runs" ] && [ ! -e "$w.shots.count" ] || fail "a Board page with no --data started the browser or used a run: $(cat "$T/$CASE/runs" "$w.shots.count" 2>&1)"
+  out=$(shots m.html "$b/index.html?tab=rules" --data s.json 2>&1) && out=$(shots m.html "$b/guide.html" 2>&1) \
+    || fail "shots on the Board page with --data, or on the guide with none, did not run: $out"
+  [ "$(cat "$T/$CASE/runs")" = "$b/index.html?tab=rules&dock=closed|$T/$CASE/wt1/s.json"$'\n'"$b/guide.html?dock=closed|" ] \
+    || fail "the browser did not get the Board page with its snapshot and the guide with none: $(cat "$T/$CASE/runs")"
+}
+
 # Bug caught: two runs of one card at once both read the same run count and both start a browser, so a card runs
 # more than the most it may. The first run is held between its read of the count and its write (in its head call), the
 # second is started then, and the first goes on only once the kernel lists the second's flock as the count lock's waiter
