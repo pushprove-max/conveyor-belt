@@ -227,7 +227,7 @@ test('v2 page: an idle Board is Stale only once its data is older than one idle 
 });
 
 test('v2 page: a first load that fails says so in every panel; a later one keeps the last snapshot', () => {
-  // Each panel open: a collapsed panel is not drawn until it opens (dashboard-view.panel-collapsed.test.mjs).
+  // Each panel open: a collapsed panel is not drawn until it opens (dashboard-view.ct2-panel-collapsed.test.mjs).
   const w = v2({ list: [...OVERVIEW, ...BELT3D_IDS, 'board', 'machine', 'rules'], open: [...OVERVIEW_IDS, 'machine'] });
   pending(w, 'data.js').dispatchEvent(new w.Event('error'));
   assert.equal(w.document.getElementById('status').textContent, 'No data');

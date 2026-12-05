@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// A panel's part from the live feed is known by its rev (issue 1974): the server raises a panel's rev at each change
-// of that panel, so the page compares revs, not the part turned into text each time a panel event came. A part with
-// no rev (data.js, a server that sends none) is still compared by its text. Shared setup: dashboard-view.helpers.mjs.
+// A panel's part from the live feed is known by its rev (issue 1974), on v2's page: the server raises a panel's rev at
+// each change of that panel, so the page compares revs, not the part turned into text each time a panel event came. A
+// part with no rev (data.js, a server that sends none) is still compared by its text.
+// Shared setup: dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, panel, deliver, next, tick, full, settle, record, act, loopP, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, panel, deliver, next, tick, full, settle, record, act, cases } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const PROBE = 'panel-rev-probe';
 const renders = (w) => Number(panel(w, 'belt').dataset.renders);
+// The loop bar in the view that shows it (Live Floor's On the Belt), so a check never clicks a hidden panel.
+const loopP = (w) => shown(w, 'board-loop');
 // The page's own JSON.stringify, watched: each text it made that holds the probe put in the Belt part's data.
 function watch(w) {
   const made = [], real = w.JSON.stringify;
@@ -20,7 +24,7 @@ function watch(w) {
 }
 const beltPart = (data, n) => { const part = clone(data.panels.belt); part.data.probe = PROBE; part.data.cards[0].title = `Title ${n}`; return part; };
 function live() {
-  const w = boot({ feed: true }), es = w.sources[0], data = full();
+  const w = v2({ feed: true }), es = w.sources[0], data = full();
   es.readyState = 1; es.emit('open');
   return { w, es, data };
 }
@@ -79,7 +83,7 @@ test('a part with no rev, or a rev that is not a whole number from 1, is compare
 // Bug it catches: the page served from a static data.js has no feed and no revs: an equal data.js must draw nothing,
 // a changed one must draw again.
 test('a page with no event stream draws data.js again only when the part changed', () => {
-  const w = boot(), data = full();
+  const w = v2(), data = full();
   deliver(w, clone(data));
   const at = renders(w);
   next(w, clone(data));
@@ -93,7 +97,7 @@ test('a page with no event stream draws data.js again only when the part changed
 // Bug it catches: the Board weighs a part again while an answer is shown (same()), and made the whole part into text
 // (bareOf) for each new copy of it, though its rev said it was the part it had.
 test('the Board weighs a copy of its part with the same rev without making its text again', async () => {
-  const w = boot({ tab: 'control', feed: true }), es = w.sources[0], data = full();
+  const w = v2({ tab: 'control', feed: true }), es = w.sources[0], data = full();
   es.readyState = 1; es.emit('open');
   data.panels.board.data.probe = PROBE;
   es.emit('snapshot', Object.assign(data, { revs: { board: 4 } }));
@@ -108,8 +112,8 @@ test('the Board weighs a copy of its part with the same rev without making its t
   assert.ok(loopP(w).querySelector('.board-state').textContent.includes('Paused'), 'the pause is still shown');
 });
 
-// Bug it catches: each panel event counted the Self-heals entries again for the tab's mark, though the Declined part
-// had not changed.
+// Bug it catches: each panel event counted the Self-heals entries again for the Self-heals mark, though the Declined
+// part had not changed.
 test('the Self-heals count is read again only for a new Declined part', () => {
   const { w, es, data } = live();
   let reads = 0;
@@ -123,7 +127,7 @@ test('the Self-heals count is read again only for a new Declined part', () => {
     return m;
   };
   data.panels.declined.data.heals = [{ repo: 'sample', days: 30, entries: [{ repo: 'sample', id: 'h1', time: iso(T0) }] }];
-  // The tabs' marks are drawn in the frame after a panel event (headSoon): a few rounds, as a frame can ask for another.
+  // The marks are drawn in the frame after a panel event (headSoon): a few rounds, as a frame can ask for another.
   const frames = () => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.frames.splice(0).forEach((f) => f()); };
   es.emit('snapshot', data);
   frames();

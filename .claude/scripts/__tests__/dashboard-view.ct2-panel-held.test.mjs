@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// One failed read of a panel's part (#559). The Board emptied the panel at once: it shrank to a short message, all below
-// it moved up, and the next good read built it anew, so each open "Every step", output and inner scroll was closed or
-// reset. A panel that shows data now keeps it, with a short note above it; one that never had data shows the error alone.
-// Shared setup: dashboard-view.helpers.mjs.
+// One failed read of a panel's part (#559), on v2's page. The Board emptied the panel at once: it shrank to a short
+// message, all below it moved up, and the next good read built it anew, so each open "Every step", output and inner
+// scroll was closed or reset. A panel that shows data now keeps it, with a short note above it; one that never had data
+// shows the error alone. Shared setup: dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, state, deliver, next, trackOf, full, clone, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { T0, iso, panel, state, deliver, next, trackOf, full, clone, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const at = (s) => iso(T0 - 1000000 + s * 1000);
 
 test('a panel with data keeps it through a failed read, with a note, and the next good read keeps what was open', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   const card = data.panels.belt.data.cards[0];
   card.track = trackOf('++!>..', 'fix', { since: at(700), records: [
@@ -47,7 +48,7 @@ test('a panel with data keeps it through a failed read, with a note, and the nex
 });
 
 test('a panel that never had data shows the error state alone, with no note', () => {
-  const w = boot();
+  const w = v2();
   const data = full();
   data.panels.belt = { error: 'buildhost did not answer: timed out', data: null };
   deliver(w, data);
