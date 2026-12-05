@@ -6,9 +6,9 @@
 # (attemptkeys()). One line an attempt end, written by attempt() alone, at three places: the end of a review fix round
 # (cardfix(), lib/card.sh: kind fix), each failed Test step (cardfailed(), lib/cardland.sh: kind testfix) and a block
 # (block(), lib/push.sh: kind block); `retry --fresh` adds a line naming the folder its kept work went to (retry(),
-# lib/issues.sh: kind fresh). Lines are never edited; the files go when a card of the key lands (landone(),
-# lib/claim.sh). Read by attempts() (fixprompt(), testfixprompt(), lib/card.sh; carried(), lib/issues.sh, the brief
-# of a card with no GitHub issue too) and fuattempts() (a follow-up's body, followups(), lib/followups.sh).
+# lib/issues.sh: kind fresh). Lines are never edited; the files go when a card of the key lands (landgone(): after
+# its follow-ups are filed, when it files them). Read by attempts() (fixprompt(), testfixprompt(), lib/card.sh;
+# carried(), lib/issues.sh, the brief of a card with no GitHub issue too) and fuattempts() (a follow-up's body, followups(), lib/followups.sh).
 
 # The fields of a line, each cut to its limit: card, round, kind, approach (the session's reply: the fixer's FIXBACK
 # note, 600 characters), outcome (the review's verdict, the test result or the block reason, 400), findings (5 at most,
@@ -69,6 +69,9 @@ attemptlines() { # <key>
 attemptsgone() { # <key>
   local k f; while IFS= read -r k; do f=$(attemptfile "$k") && rm -f "$f"; done < <(attemptkeys "$1")
 }
+# The end of the record of <card> of <issue number> once it has landed: in landone() (lib/claim.sh), or for a card
+# whose landed line has filing, after landfile() (lib/cardland.sh) filed its follow-ups, which fuattempts() reads it for.
+landgone() { attemptsgone "$(attemptkey "$1" "$2")"; } # <issue number> <card>
 # Where the diff a line names (<worktree>.rounds/<round>.diff) is now: there, in its card's kept folder after a block
 # (block(), lib/push.sh), or in a folder under kept-dropped after `retry --fresh` (retry(), lib/issues.sh). Nothing
 # when it is gone.

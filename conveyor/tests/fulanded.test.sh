@@ -273,3 +273,42 @@ t_fulandready() {
     || fail "the Board's queue does not have #100101 alone once card c0-50 landed, then filed it: $(loop snapshot --fresh | jq -c .queue)"
   drypicks; [ "$p" = '100101 ' ] || fail "#100101 alone was not picked once card c0-50 landed, then filed it: $p"
 }
+
+# Card #7 lands from its last NO-GO with one P3 to file, its issue's attempts record holding one fix round. In one shell
+# of the engine: cardland() lands it (landone(), lib/claim.sh), then files that finding (landfile()); its waits, the
+# reading and the room under the cap are stand-ins, as in landturn.test.sh. [commands]: run first in that shell.
+fuatt() { # [commands]
+  setup "[$(issue 7 2026-01-01)]"
+  fx_wt 'echo two >> a.txt' b.txt base
+  printf '%s\n' '[P3] a.txt:1 the name says count but holds a sum. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 9
+    releasewait() { :; }; landwait() { :; }; redbrief() { :; }; began() { :; }; caphold() { :; }; reading() { :; }
+    attempt 7 "{\"card\": \"c6\", \"kind\": \"fix\", \"round\": 1, \"approach\": \"APPROACH-ONE moved the sum\"}" || exit 3
+    echo "{\"pid\":$BASHPID,\"paths\":[\"a.txt\"]}" > "$FXWT.claim" && echo "{\"issue\": 7, \"msg\": \"title 7 (#7)\", \"extra\": {}}" > "$FXWT.ready" \
+      && tested "$FXWT" || exit 3
+    '"${1:-}"'
+    c=c7 n=7 wt=$FXWT issue=$(jq -c ".[0]" "$STUB/issues.json") cmsg=$'"'"'title 7 (#7)\n\nCloses #7'"'"' last=1 isfu="" res=NO-GO merged="" earlier="" br="" mates=() me=$BASHPID
+    go="" sprompt="" ups="" left="" dec="" yesfrom="" ro="[]" tskip="" cland="" parsecheck="" fileup="" cwaived="" ended="" earlyend=""; cardland; echo "go $go"'
+}
+
+# #2899 D1, D3. Bug it catches: landone() deleted the attempts record of a card that files follow-ups before landfile()
+# filed them, so fuattempts() found nothing and the follow-up's body lost its parent's fix rounds. The record goes once
+# the filing is done (D2).
+t_fulandattempts() {
+  fuatt
+  [ "$(st 'select(.issue == 7 and .step == "landed") | .filing')" = true ] && [ -n "$(st 'select(.issue == 7 and .step == "filed")')" ] \
+    || fail "card #7 (one P3 to file) did not land, then file its follow-up (exit $RC): $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $(tail -n 20 "$T/$CASE/run.out")"
+  jq -r .body "$STUB/filed" | grep -qF 'Earlier attempts: 1 fix rounds on' && jq -r .body "$STUB/filed" | grep -qF 'APPROACH-ONE moved the sum' \
+    || fail "the follow-up of card #7, whose issue's attempts record held one fix round (APPROACH-ONE), does not name it (fuattempts()): $(cat "$STUB/filed")"
+  [ ! -e "$ST/attempts/7.jsonl" ] || fail "card #7 landed and filed its follow-up, but its attempts record was kept: $(cat "$ST/attempts/7.jsonl")"
+}
+
+# #2899 D2. Bug it catches: the attempts record went with the landing, so when the filing failed (the card blocks and
+# files again later) the follow-ups filed then lost it. followups() fails here, as when gh refuses the issue.
+t_fulandattemptsfail() {
+  fuatt 'followups() { echo "gh refused"; return 1; }'
+  [ -n "$(st 'select(.issue == 7 and .step == "landed")')" ] && [ -z "$(st 'select(.issue == 7 and .step == "filed")')" ] \
+    || fail "card #7 did not land with its filing refused (exit $RC): $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $(tail -n 20 "$T/$CASE/run.out")"
+  grep -qF 'APPROACH-ONE' "$ST/attempts/7.jsonl" 2>/dev/null || fail "card #7 landed, but its follow-up filing failed and its attempts record lost its fix round: $(cat "$ST/attempts/7.jsonl" 2>&1)"
+}

@@ -643,7 +643,7 @@ cardland() {
     [ -z "$fileup" ] || left=$(jq -c '. + {filing: true}' <<<"${left:-"{}"}") || { block "$c" "$n" "$wt" "the engine could not write filing on the landed line"; return; }; extra=$(landextra "$left" "$yesfrom" "$ro"); [ -z "$cwaived" ] || extra=$(jq -c --arg w "$cwaived" '. + {contractWaived: $w}' <<<"$extra"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
     if [ ${#mates[@]} != 0 ]; then mapfile -d '' t5 < <(fives "$c" "$n" "$wt" "$cmsg" "$extra"); else t5=("$c" "$n" "$wt" "$cmsg" "$extra"); fi
     # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()). A card alone that finds main moved lands in one landing turn when it can (landturn(), lib/claim.sh).
-    if [ ${#mates[@]} = 0 ]; then landturn "${me:-}" "${t5[@]}"; else t=$(locked land "${t5[@]}"); fi; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || { landfile || return; go=landed; return; }
+    if [ ${#mates[@]} = 0 ]; then landturn "${me:-}" "${t5[@]}"; else t=$(locked land "${t5[@]}"); fi; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || { landfile && landgone "$n" "$c" || return; go=landed; return; }
     # Not landed (main moved, a release run or a landing turn, a conflict): it lands no more now, so the loop counts it against
     # the cap again (capmark(), lib/run.sh) while it waits, rebuilds or runs its lint and checks again, until its next step begins.
     # Cards the loop started while it landed stay; before it works again (its lint, checks, tests or a session) it
@@ -775,8 +775,8 @@ landconflict() {
     parsecheck=1; go=next; return
   fi
   # A landing that failed after main did get the commit (its landed line could not be written) still files its
-  # follow-ups (landfile()), then blocks with its own reason.
-  [[ $t != "landed as "* ]] || landfile || return
+  # follow-ups (landfile()), its attempts record then gone (landgone()), then blocks with its own reason.
+  [[ $t != "landed as "* ]] || { landfile && landgone "$n" "$c"; } || return
   # A landing conflict keeps the issue body its review read (.body), so that the port of its kept patch is built from
   # nothing when the issue's section of what customers or staff will see changes later (resumeplan(), keptway()).
   # Bug: it kept none, and a port of the old change ran on a rewritten issue.
