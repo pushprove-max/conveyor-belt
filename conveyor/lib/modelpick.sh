@@ -132,12 +132,13 @@ cardgroup() {
 # build sessions (its first build, and a bug card's rebuild) must write a plan before they edit (CONVEYOR_PLAN_REQUIRED,
 # which builder() in lib/session.sh gives the hook .claude/hooks/plan-before-edit.sh), else 0. 1 for a retried card (it
 # resumes a blocked card; its issue has retried lines, as `retry` moved them there; or, with no GitHub issue (0), it
-# was given back of a card, testcardwas(), lib/testaction.sh, kept patch or not) and for an issue whose group
+# was given back of a card, testcardwas(), lib/testaction.sh, or is a main-red fix card given back of one, redwas(),
+# lib/redfix.sh, kept patch or not) and for an issue whose group
 # (cardgroup()) is medium, large or pipeline; 0 for a small docs or small code issue on its first try. An issue whose
 # group cannot be read gets 0, with why on stderr.
 planneed() {
   local g r=$3
-  if [ "$2" = 0 ]; then r+=$(testcardwas "$4"); else r+=$(stdb ask issue retried "$2" 2>/dev/null | jq -c --argjson n "$2" 'objects | select(.issue == $n)' 2>/dev/null); fi
+  if [ "$2" = 0 ]; then r+=$(testcardwas "$4"; redwas "$4"); else r+=$(stdb ask issue retried "$2" 2>/dev/null | jq -c --argjson n "$2" 'objects | select(.issue == $n)' 2>/dev/null); fi
   [ -z "$r" ] || { echo 1; return 0; }
   g=$(cardgroup "$1") || { echo "conveyor: the issue's size cannot be read, so its build plans before it edits only as a small card does: not at all" >&2; echo 0; return 0; }
   case $g in medium\ * | large\ * | *\ pipeline) echo 1 ;; *) echo 0 ;; esac
