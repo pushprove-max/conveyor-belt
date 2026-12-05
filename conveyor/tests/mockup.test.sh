@@ -65,11 +65,11 @@ t_mockupforeman() {
     && fail "foreman.sh ask alpha mockup 9 of a missing file did not fail: $out"
   [ ! -e "$T/$CASE/cmd" ] && [ ! -e "$ST/mockups/9.html" ] || fail "foreman.sh ask alpha mockup 9 of a missing file asked the engine: $out"
 }
-# mockuprun <issue> [<issue with a stored mockup>]: a card of <issue> run to its end, a 1 KB mockup stored for the
-# second issue first. Its build keeps its worktree path ($STUB/wt), the copy beside it ($STUB/mockup-at-build) and its
-# brief ($STUB/build-brief); the reviewer's prompt is kept in $STUB/asked.
+# mockuprun <issue> [<issue with a stored mockup>] [<body>]: a card of <issue> (its body given, else issue()'s) run to
+# its end, a 1 KB mockup stored for the second issue first. Its build keeps its worktree path ($STUB/wt), the copy beside
+# it ($STUB/mockup-at-build) and its brief ($STUB/build-brief); the reviewer's prompt is kept in $STUB/asked.
 mockuprun() {
-  setup "[$(issue "$1" 2026-01-01)]"
+  setup "[$(issue "$1" 2026-01-01 | jq -c --arg b "${3:-}" 'if $b == "" then . else .body = $b end')]"
   [ -z "${2:-}" ] || { mkdir -p "$ST/mockups" && mkhtml "$ST/mockups/$2.html" 1024; } || fail "the mockup of issue $2 could not be stored"
   printf '%s\n' 'printf "%s" "$PWD" > "$STUB/wt"; cp "$PWD.mockup.html" "$STUB/mockup-at-build" 2>/dev/null; cp "$STUB/brief" "$STUB/build-brief"; echo two >> a.txt' > "$STUB/build"
   # stub: the codex stub's review keeps the prompt it is given, so the case reads the review brief.
@@ -91,6 +91,58 @@ t_mockupcard() {
   grep -qxF -- "$l" "$STUB/asked" || fail "the review brief of issue 7 lacks the line: $l"
   [ ! -d "$wt" ] || fail "the card of issue 7 did not end: its worktree $wt is still there"
   [ ! -e "$wt.mockup.html" ] || fail "$wt.mockup.html is still there after the card of issue 7 ended"
+}
+# Bug caught (issue 2915): a review follow-up filed as an issue, with no mockup of its own, built and was reviewed with
+# no mockup though the issue it follows (#7, closed, so not among the open issues) had one stored.
+t_mockupfollow() {
+  local wt l
+  mockuprun 8 7 $'Follow-up to #7 (Conveyor card c0-7). The card landed without a fix for the finding below. Fix it in this issue.\n\n## Findings\n\n- F1: x'
+  wt=$(<"$STUB/wt")
+  cmp -s "$ST/mockups/7.html" "$STUB/mockup-at-build" || fail "the build of follow-up #8 of #7 had no $wt.mockup.html with #7's stored mockup"
+  l="Mockup (the approved spec): $wt.mockup.html. Compare the page you change with it."
+  grep -qxF -- "$l" "$STUB/build-brief" || fail "the build brief of follow-up #8 of #7 lacks the line: $l"
+  grep -qxF -- "$l" "$STUB/asked" || fail "the review brief of follow-up #8 of #7 lacks the line: $l"
+}
+# Bug caught (issue 2915): a follow-up of a follow-up got no mockup, as only the issue its own body names was looked
+# up; a follow-up of an issue with no stored mockup got one anyway; the walk up the chain did not stop at 5 steps; a
+# parent that could not be read (deleted) blocked the card, though only an unrelated issue (7) has a mockup, where
+# before the chain was read its brief was made with no mockup. Issue 7 has a mockup; follow-up issue 8 follows 7, 9 follows 8, 20 to 24
+# make a chain 24 -> 20 -> 7 that is 6 steps from a card that follows 24; issue 30 (no mockup) follows 31 (none, no follow-up).
+t_mockupchain() {
+  local d=$T/$CASE/in k fu='(Conveyor card c1). The card landed without a fix for the finding below.'
+  setup "$(jq -cn --arg fu "$fu" '[{n: 8, p: 7}, {n: 9, p: 8}, {n: 20, p: 7}, {n: 21, p: 20}, {n: 22, p: 21}, {n: 23, p: 22}, {n: 24, p: 23}, {n: 30, p: 31}]
+    | map({number: .n, title: "t", body: "Follow-up to #\(.p) \($fu)", labels: [], authorAssociation: "OWNER"}) + [{number: 31, title: "t", body: "body of 31", labels: [], authorAssociation: "OWNER"}]')"
+  mkdir -p "$d" "$ST/mockups" && mkhtml "$ST/mockups/7.html" 100 '<p>7</p>' || fail "the mockup could not be stored"
+  for k in 9:card 23:deep 24:far 30:nomock 40:unread; do jq -cn --arg b "Follow-up to #${k%%:*} $fu" '{number: 0, body: $b}' > "$d/${k#*:}.json"; done
+  # <name>: card follows follow-up #9 (of #8, of #7): 7's, as a card with no issue; deep is 5 steps from #7: 7's; far is 6: none;
+  # nomock follows #30, of #31, neither with a mockup: none; unread follows #40, which GitHub does not give: none, no failure.
+  fx_in "for k in card deep far nomock unread; do
+    cardmockup $d/w-\$k 0 \"\$(<$d/\$k.json)\" > $d/\$k.out; echo \$? > $d/\$k.rc
+  done"
+  for k in card deep; do
+    [ "$(cat "$d/$k.rc")" = 0 ] && grep -qxF "Mockup (the approved spec): $d/w-$k.mockup.html. Compare the page you change with it." "$d/$k.out" \
+      && cmp -s "$ST/mockups/7.html" "$d/w-$k.mockup.html" || fail "case $k did not get #7's mockup up its follow-up chain (exit $(cat "$d/$k.rc")): $(cat "$d/$k.out") $(cat "$T/$CASE/run.out")"
+  done
+  for k in far nomock unread; do
+    [ "$(cat "$d/$k.rc")" = 0 ] && [ ! -s "$d/$k.out" ] && [ ! -e "$d/w-$k.mockup.html" ] \
+      || fail "case $k, with no stored mockup it can read within 5 steps up its chain, got one or failed (exit $(cat "$d/$k.rc")): $(cat "$d/$k.out")"
+  done
+}
+# Bug caught (issue 2915): GitHub's limit refused the read of the issue a review follow-up's parent follows, made to
+# find its mockup, and the card blocked, where a refused read of its own issue gives it back (ghback()). Follow-up #5
+# (in the open issues, read with no GitHub call) follows #4, which follows #3 (stored mockup), and the gh stub refuses
+# every issue read after the pick, so the read of #4 up the chain is refused in cardopen(), the real caller.
+t_mockuplimit() {
+  local at=$((EPOCHSECONDS + 1800)) c
+  setup "[$(issue 5 2026-11-01T00:00:00Z | jq -c '.body = "Follow-up to #4 (Conveyor card c1). Fix it."')]"
+  mkdir -p "$ST/mockups" && mkhtml "$ST/mockups/3.html" 100 '<p>3</p>' || fail "the mockup could not be stored"
+  fx_in 'i=$(cat "$STUB/issues.json"); read -r c _ < <(locked pick "" "" "$i") && echo "$c" > "$STUB/card" && echo "$i" > "$ISSUES" && echo '"$at"' > "$STUB/ratelimit" && card "$c" 5'
+  c=$(cat "$STUB/card" 2>/dev/null)
+  grep -qF 'refused the read of issue #4' "$T/$CASE/run.out" || fail "the limit did not stop the mockup read of #4 up the chain, so this case does not reach it: $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ -n "$c" ] || fail "card of follow-up #5 did not end cleanly (exit $RC): $(cat "$T/$CASE/run.out")"
+  ! grep -qs '"step":"blocked"' "$ST"/*.jsonl || fail "card $c of follow-up #5, whose mockup read up the chain GitHub's limit refused, was blocked: $(grep -h '"step":"blocked"' "$ST"/*.jsonl)"
+  [ "$(jq -rs --arg c "$c" 'map(select(.card == $c) | .step) | .[0]' "$ST/retried.jsonl" 2>/dev/null)" = picked ] && [ -s "$ST/ghlimit" ] \
+    || fail "card $c of follow-up #5 was not given back to the queue: retried $(cat "$ST/retried.jsonl" 2>&1); run $(cat "$T/$CASE/run.out")"
 }
 # Bug caught: a card of an issue with no stored mockup got another issue's mockup, or a brief line naming a file that is not there.
 t_mockupnone() {

@@ -220,8 +220,11 @@ read, the build or the fix stops with a block that names the patterns store.
 When an issue has an approved mockup (`conveyor.sh mockup`, [Commands](commands.md)), its card gets a copy as it
 starts: `<worktree>.mockup.html`, beside the card's worktree, not in it, so the change never holds it. The build, fix
 and review briefs each have the line `Mockup (the approved spec): <worktree>.mockup.html. Compare the page you change
-with it.` A slice of a split issue with no mockup of its own gets the mockup of its parent issue. Any other card with
-no GitHub issue gets none. A mockup that you store again while a card runs reaches only the next card of the issue.
+with it.` A slice of a split issue with no mockup of its own gets the mockup of its parent issue. A review follow-up,
+as an issue or as a card with no issue, gets the mockup of the issue it follows. For a follow-up of a follow-up, the
+card goes back up the chain, up to 5 steps, and takes the first mockup it finds. If the card cannot read an issue
+in that chain, it gets no mockup from that issue. If GitHub's limit stops that read, the card goes back to the queue,
+as it does when GitHub's limit stops the read of its own issue. Any other card with no GitHub issue gets none. A mockup that you store again while a card runs reaches only the next card of the issue.
 A retried card gets a new copy. The copy goes when the card ends. With no mockup, the brief has no mockup line. A
 card that blocks keeps its copy with its kept patch. A retried card that would land that patch with no review gets a
 review first, with no build, when the mockup you stored since is not the one the kept review read.
