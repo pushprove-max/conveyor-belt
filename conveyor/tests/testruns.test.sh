@@ -316,18 +316,19 @@ t_trailers() {
   # A path git quotes owes it whole, and owes nothing once the trailer is written.
   [ "$(jq -c .paths "$d/owe.9")" = '["café/c-guard.test.ts"]' ] && [ ! -s "$d/owe.9.written" ] \
     || fail "a path git quotes escaped the rule, or its written trailer was not counted: $(cat "$d/owe.9" "$d/owe.9.written")"
-  # Bugs: the trailer the one fix session writes, asked for it, is not reviewed again; or it is lost from the commit
-  # when the tests delete the trailers file. A whole card: that the fix goes back to review, and that the commit takes
-  # the trailers as they were reviewed and not as the tests leave them, is card()'s own order of steps.
+  # Bugs: the trailer the one fix session writes, asked for it, is not reviewed; or it is lost from the commit
+  # when the tests delete the trailers file. A whole card: that the fix comes before the review (prereview(), issue
+  # 2938), which reads the trailer, and that the commit takes the trailers as they were reviewed and not as the tests
+  # leave them, is card()'s own order of steps.
   tune '.commit.trailers = [{"when": "(conformance|guard|parity|coverage)[^/]*\\.test\\.(ts|tsx)$", "token": "Mutation-verified", "ask": "Say what you broke and how the test went red."}]'
   echo "[$(issue 9 2026-01-01)]" > "$STUB/issues.json"; for i in 1 2; do echo "$GO" > "$STUB/review.$i"; done
   sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
   printf '%s\n' 'mkdir -p café; touch café/c-guard.test.ts' '[ "$(wc -l < "$STUB/sessions")" -lt 2 ] || echo "Mutation-verified: removed the check, the test went red" > "$PWD.trailers"' > "$STUB/build"
   echo 'rm -f "$PWD.trailers"' >> "$STUB/test-cmd"
   rulecard 9
-  [ "$(st '.step' | tr '\n' ' ')" = "picked worktree deps brief start build start test start review start fix start review start test start landed " ] \
-    && [ "$(wc -l < "$STUB/sessions") $(wc -l < "$STUB/reviews")" = "2 2" ] && grep -qx 'Mutation-verified: removed the check, the test went red' "$STUB/asked" \
-    || fail "the trailer the fix session wrote was not reviewed again: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
+  [ "$(st '.step' | tr '\n' ' ')" = "picked worktree deps brief start build start fix start test start review start test start landed " ] \
+    && [ "$(wc -l < "$STUB/sessions") $(wc -l < "$STUB/reviews")" = "2 1" ] && grep -qx 'Mutation-verified: removed the check, the test went red' "$STUB/asked" \
+    || fail "the trailer fix session did not come before the one review, or that review did not read the trailer it wrote:$(st '"\(.step) \(.reason)"' | tr '\n' ,)"
   # The whole message, so the trailer is checked in its place: after Closes, before the Conveyor card line.
   [ "$(git -C "$R" log -1 --format=%B main)" = "feat(product): title 9 (#9)"$'\n\n'"Closes #9"$'\n'"Mutation-verified: removed the check, the test went red"$'\n'"Conveyor card $(st 'select(.step == "landed") | .card')" ] \
     || fail "the trailer the fix session wrote did not land after Closes, though the tests deleted its file: $(git -C "$R" log -1 --format=%B main)"
@@ -335,14 +336,14 @@ t_trailers() {
 
 # Bug: a required trailer still missing after the one fix session that asked for it does not stop the card, so it
 # commits without the trailer, or it gets no such session. A whole card: that the block comes after that one fix
-# session, before the tests and the commit, is card()'s own order of steps.
+# session, before the review (prereview(), issue 2938), the tests and the commit, is card()'s own order of steps.
 t_trailermissing() {
   local head
   setup "[$(issue 8 2026-01-01)]"
   tune '.commit.trailers = [{"when": "(conformance|guard|parity|coverage)[^/]*\\.test\\.(ts|tsx)$", "token": "Mutation-verified", "ask": "Say what you broke and how the test went red."}]'
   echo "$GO" > "$STUB/review.1"; echo 'touch b-guard.test.ts' > "$STUB/build"; head=$(git -C "$R" rev-parse main)
   rulecard 8
-  [ "$(st '.step' | tr '\n' ' ')" = "picked worktree deps brief start build start test start review start fix blocked " ] && [ "$(wc -l < "$STUB/sessions")" = 2 ] \
+  [ "$(st '.step' | tr '\n' ' ')" = "picked worktree deps brief start build start fix blocked " ] && [ "$(wc -l < "$STUB/sessions")" = 2 ] \
     && grep -q 'Say what you broke and how the test went red. It adds b-guard.test.ts.' "$STUB/brief" \
     || fail "a card missing a required trailer did not get one fix session asking for it, then stop: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
   st 'select(.step == "blocked") | .reason' | grep -qF 'missing after its one fix session; nothing landed: Mutation-verified (it adds b-guard.test.ts)' \
@@ -352,7 +353,7 @@ t_trailermissing() {
 # Bug (#2749): a `Rollout:` line the card wrote in its trailers file that the trailer filter drops (here, one of 300
 # characters) was lost with no word, and the card landed without it. It gets one fix session told the dropped line,
 # and still dropped after it, the card blocks with nothing landed. A whole card, as t_trailermissing: the block comes
-# after that one fix session and before the tests and the commit, card()'s own order of steps. Each way the filter
+# after that one fix session and before the review, the tests and the commit, card()'s own order of steps. Each way the filter
 # drops a line is in the fixture: too long, not of the `<Token>: <text>` shape, and the eleventh kept-shape line
 # (Note-j; Note-i is the tenth and is kept). A gate that told only one of them fails here.
 t_trailerdropped() {
@@ -365,7 +366,7 @@ t_trailerdropped() {
   echo "printf two > b.txt; printf '%s\n' 'Mutation-verified: kept' '$long' '' 'Co-Authored-By: someone' $more > \"\$PWD.trailers\"" > "$STUB/build"
   echo "$GO" > "$STUB/review.1"; head=$(git -C "$R" rev-parse main)
   rulecard 8
-  [ "$(st '.step' | tr '\n' ' ')" = "picked worktree deps brief start build start review start fix blocked " ] && [ "$(wc -l < "$STUB/sessions")" = 2 ] \
+  [ "$(st '.step' | tr '\n' ' ')" = "picked worktree deps brief start build start fix blocked " ] && [ "$(wc -l < "$STUB/sessions")" = 2 ] \
     && grep -qF -- "- ${long:0:40}" "$STUB/brief" && grep -qxF -- '- not a trailer line' "$STUB/brief" && grep -qxF -- '- Note-j: nj' "$STUB/brief" \
     && ! grep -qxF -- '- Note-i: ni' "$STUB/brief" && ! grep -qF -- '- Co-Authored-By: someone' "$STUB/brief" \
     || fail "a card whose trailers file holds a dropped 300-character Rollout: line, a line not of the trailer shape and an eleventh trailer did not get one fix session told those three lines (and not the tenth trailer or the Co-Authored-By line), then stop: $(st '"\(.step) \(.reason)"' | tr '\n' ,) brief: $(tail -n 8 "$STUB/brief")"

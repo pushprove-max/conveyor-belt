@@ -614,7 +614,8 @@ After the lint commands, the landing gate runs the persisted-contract check when
 (the hook names `--contract-range`). The check is the copy in the Conveyor install that the project uses: the
 commit the pack pins, or the newest commit taken on this machine. So a change that the pre-push hook would refuse does
 not land. A refusal goes to a fix session with the check's message. Then the card goes to a review again. The check
-names one writer at a time, so a refusal that names a different writer gets its own fix session. A refusal that a fix
+also runs before each review session, so the fix of a refusal comes before a review reads the change. The
+check names one writer at a time, so a refusal that names a different writer gets its own fix session. A refusal that a fix
 session already had blocks the card with the reason `contract: the persisted-contract check still refuses the change
 after its fix session; nothing landed: <the check's BLOCKED line>`. With batches on, a card that waits to land runs the same
 check after its lint. A refusal stops its checks and tests, no batch takes it, and its landing gate deals with it.
@@ -1116,7 +1117,10 @@ reviewer writes this step as a `ROLLOUT:` line: the action, what fails without i
 writes one as a `Rollout:` line of the card's commit trailers. Conveyor does not keep a trailer line that is too long,
 that comes after the tenth line, or that does not have the form `<Token>: <text>`. When the card has such a line, it gets
 one fix session that must write the line again. If the line is still there after that session, the card stops before it
-lands, and the reason shows the first 80 characters of each such line. A rollout action is not a finding. It does not stop the
+lands, and the reason shows the first 80 characters of each such line. Conveyor checks the trailers before each review
+session too, so that fix comes before a review reads the change. If a later fix makes a new trailer line necessary,
+the card gets one more session, before its next review or before it lands. A trailer line that is missing after that
+session stops the card before a review reads the change. A rollout action is not a finding. It does not stop the
 card, and the judge does not read it. A later review that gives GO decides the reviewer's actions: it gets the actions
 in force, and drops each one that it does not write again, for example one that a fix made obsolete. The card's commit
 message has each action in force as a `Rollout:` line, so the push carries it, and the Landed today panel shows it

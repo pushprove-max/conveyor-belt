@@ -759,6 +759,7 @@
 {"area": "card", "test": "fitrecord.test.sh"}
 {"area": "claim", "test": "fitreview.test.sh"}
 {"area": "card", "test": "fitreview.test.sh"}
+{"area": "card", "test": "prereview.test.sh"}
 {"area": "push", "test": "fitreview.test.sh"}
 {"area": "claim", "test": "landturn.test.sh"}
 {"area": "card", "test": "landturn.test.sh"}
