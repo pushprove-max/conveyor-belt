@@ -206,8 +206,8 @@ class Cli(unittest.TestCase):
 
     def test_main(self):
         # Bug it catches: unfenced() (lib/issueform.sh) reads the reader's exit and output; a refusal that exits 0, or
-        # names no line, lets the filing hook read a body it cannot, and a byte that is not UTF-8 must come back as it
-        # went in.
+        # names no line, lets issueform() (gh_write's check) and `conveyor.sh parts` pass a body the reader cannot read,
+        # and a byte that is not UTF-8 must come back as it went in.
         self.assertEqual(self.run_main(["0", "", "1"], "a\n~~~\n\udcffx\n"), (0, "a\n\x02~~~\n\x01\udcffx\n"))
         self.assertEqual(self.run_main(["0", ""], "a\n<!--\n"), (2, "line 2: " + fences.TAG % "<!--" + "\n"))
         # Bug it catches: the benefit hold (lib/benefit.sh, mark 1) printed its own copy of the hold line; it now prints

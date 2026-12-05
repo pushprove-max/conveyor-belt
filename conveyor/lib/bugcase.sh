@@ -46,7 +46,9 @@ bugtf() { # <run worktree> <exit>
 # the cases whose own failure output holds that text, exact in case, colour codes taken out: a case's, its failure line
 # (of the lines that hold the case's whole name, as written or with TAP's `\#` and `\\` read: the first that, its indent
 # taken off, is the line its record keeps, whole: a nested TAP case's is indented; with none, the first that is that
-# line cut as testfails() cuts a line over 200 characters, CUTJQ in lib/failat.sh) and the lines under it up to the
+# line cut as testfails() cuts a line over 200 characters, CUTJQ in lib/failat.sh, and that has, after the case's name,
+# only a TAP directive, a time or nothing, else the first so cut: two cases' lines can cut to the same text, and the
+# first then gave its error to the other) and the lines under it up to the
 # next result line of its file; a whole file's, its lines (bugsec()). So a case whose line begins another's, short or
 # long, never takes that case's output, nor does a case whose record is another's line cut, and a case that fails for
 # another reason is no proof because another case of the run printed the error. Prints [] for a run that passed or was
@@ -65,12 +67,13 @@ bugcases() { # <run worktree> <exit> <issue json> [<test file>...]
   [ -n "$err" ] || { jq -c 'map(del(.line))' <<<"$u"; return 0; }
   { sed 's/\x1b\[[0-9;]*m//g' "$w.test" 2>/dev/null || :; } | tr -d '\000\r' | jq -cRn --argjson u "$u" --arg err "$err" "$BUGSECJQ$CUTJQ"'
     def res: test("^\\s*((not )?ok\\b|[✔✖] |FAIL \\[)|^\\((pass|fail)\\) ");
+    def endsat($k): [., gsub("\\\\(?<c>[\\\\#])"; .c)] | any(sub(" \\(at .*\\)$"; "") | contains($k) and (split($k) | last | test("^(\\s*(#.*|\\([0-9]+(\\.[0-9]+)?m?s\\)))?$")));
     [inputs] as $o
     | [$u[] | . as $c | bugsec($o; $c.file) as $sec
       | (if $c.case == "" then $sec
          else ($sec | map(sub("^\\s+"; "") | (contains($c.case) or (gsub("\\\\(?<c>[\\\\#])"; .c) | contains($c.case))) as $n
-             | [$n and (sub(" \\(at .*\\)$"; "") == $c.line), $n and (cut | sub(" \\(at .*\\)$"; "") == $c.line)])
-           | (map(.[0]) | index(true)) // (map(.[1]) | index(true))) as $i
+             | [$n and (sub(" \\(at .*\\)$"; "") == $c.line), $n and (cut | sub(" \\(at .*\\)$"; "") == $c.line), $n and endsat($c.case)])
+           | (map(.[0]) | index(true)) // (map(.[1] and .[2]) | index(true)) // (map(.[1]) | index(true))) as $i
            | if $i == null then [] else $sec[$i:] | .[:1] + (.[1:] | upto(res)) end end) as $text
       | select($text | join("\n") | contains($err)) | del(.line)]' 2>/dev/null || echo '[]'
 }
@@ -94,14 +97,17 @@ bugpassed() { # <bugtf() of the run with the fix> <exit> <cases json>
 # The part of bugmain() (lib/bugproof.sh) after its run without the fix proved something (held): the test files of the
 # cases that failed there (bugcases()) run again in bugproof()'s worktree (its mwt, at its sha) with the whole change
 # staged, and the check holds only when one of those same cases passes there (bugpassed()). Then the files of the cases
-# that pass, of those the run without the fix failed (bugfailed()), are locked (buglock()) and kept (bugkeep()); a case
+# that pass, of those the run without the fix failed (bugfailed()), are kept (bugkeep()), and those of them that are test
+# files (tf) locked (buglock()): a product file whose inline tests (ins) proved it holds the code a fix round must
+# change, so it is kept alone, and a session that changes it has the proof run again (bugreproof()). Bug: the inline
+# files were not kept, so a session could weaken their tests after the proof. A case
 # that does not pass empties held, BUGWHY UNPASSED. A change that cannot be put on main's code, or a run that is
 # stopped, sets stop (exit 2 of bugproof()). Appends the result to <worktree>.unfixed. Reads and sets bugproof()'s own
 # locals (mwt, sha, held, stop, fs, tf).
 # shellcheck disable=SC2154 # mwt, sha, fs and tf are bugproof()'s locals (lib/bugproof.sh), read by bash's dynamic scope
 bugwith() { # <card> <worktree> <issue json> <exit of the run without the fix>
-  local u p lk uf fx o
-  u=$(bugcases "$mwt" "$4" "$3" "${fs[@]}"); mapfile -t lk < <(bugfailed "$mwt" "$4" "${#fs[@]}" "${tf[@]}")
+  local u p lk lt uf fx o
+  u=$(bugcases "$mwt" "$4" "$3" "${fs[@]}"); mapfile -t lk < <(bugfailed "$mwt" "$4" "${#fs[@]}" "${fs[@]}")
   if [ "$u" = '[]' ]; then
     held='' BUGWHY=$UNFIXED; echo "No case of the files it was given failed there, so the run proves nothing." >> "$2.unfixed"; return 0
   fi
@@ -121,7 +127,8 @@ bugwith() { # <card> <worktree> <issue json> <exit of the run without the fix>
     if [ "$p" = '[]' ]; then echo "None of them passes with the fix: $UNPASSED."; echo 'The end of the run with the fix:'; echo '```'; tail -n 30 "$mwt.test" 2>/dev/null | tr -d '\000'; echo '```'; fi; } >> "$2.unfixed"
   [ "$p" != '[]' ] || { held='' BUGWHY=$UNPASSED; return 0; }
   mapfile -t lk < <(printf '%s\n' "${lk[@]}" | grep -xFf <(jq -r '.[].file' <<<"$p"))
-  buglock "$2" "${lk[@]}"; bugkeep "$2" "${lk[@]}"
+  mapfile -t lt < <([ ${#tf[@]} = 0 ] || printf '%s\n' "${lk[@]}" | grep -xFf <(printf '%s\n' "${tf[@]}"))
+  buglock "$2" "${lt[@]}"; bugkeep "$2" "${lk[@]}"
 }
 
 # The worktree bugproof() runs its test files in without the fix (its mwt, at its sha), made anew: main's code at the
@@ -147,7 +154,8 @@ bugprep() { # <worktree> [<test file>...]
   printf '%s' "$o"; return 1
 }
 
-# The proved test files of a card (the files bugwith() and bugnamed() lock), kept as <worktree>.bugproved, a line
+# The proved test files of a card (the files bugwith() and bugnamed() lock, and the product files whose inline tests
+# bugwith() proved), kept as <worktree>.bugproved, a line
 # `<git blob hash>\t<file>` each, the file as the worktree holds it then. With no file, none is kept. bugmoved() reads it.
 bugkeep() { # <worktree> [<test file>...]
   local w=$1 f; shift

@@ -516,7 +516,7 @@ PRIVROW='def row: [., ('"$UNESCAPE"')] | map(gsub("[\\n\\r]"; " ")) | join(" ");
 # <x>, --field=<x>, --input=<x>, --notes-file=<x>; - is standard input; and all of it again with its string escapes
 # decoded) is checked by privacy/check.sh, with the terms file the host file names (terms; ~/ is the user's home); a
 # file that cannot be read posts nothing. The terms file is optional: with no host file, or one that names none, the
-# check runs with no word list. In a public repository (privmode()), a hit, or a terms file named and not readable (or a
+# check runs with no word list. In a public repository (privmode(); any repository but the pack remote's: privhere()), a hit, or a terms file named and not readable (or a
 # host file that does not read, which may name one), posts nothing: the text is kept in <state>/privacy/, the reason
 # goes to stderr, and it returns 3. With private, the check does not run and the text is posted, with no warning.
 # Before that check, an `issue create` whose last --body, -b or
@@ -603,7 +603,7 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
   # "\\u002fhome" post /home. The raw text alone misses that: each decoding, until none is left, is checked as well.
   jq -Rrs "$UNESCAPE" "$h" > "$h.body.dec" && cat "$h.body.dec" >> "$h" \
     || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; rm -f "$h".body.*; return 3; }
-  terms=$(termsfile)
+  terms=$(termsfile); privhere "$repo" "$cmd" "$@" || mode=public # a write to another repository is checked as a public one's (privhere())
   if [ "$mode" != public ]; then hits='' # a private repository's text is posted with no check, and no warning
   elif [ -z "$terms" ] && termsnamed; then hits="the host file's terms file cannot be read"
   else hits=$("$HERE/privacy/check.sh" ${terms:+--terms "$terms"} "$h"); [ $? -le 1 ] || hits="the privacy check failed"; hits=${hits//"$h:"/line }; fi

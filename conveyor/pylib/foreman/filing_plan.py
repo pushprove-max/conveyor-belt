@@ -73,6 +73,8 @@ EXPANDS = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z0-9_@*#?$!-]*|`[^`]*`|\[
 # target the next word (`(<` of `$(<f)` is a parenthesis and then `<`).
 OPCHARS = set(";&|<>()`\n")
 REDIR = re.compile(r"(?:<<<|<<|<>|<&|<|&>>|&>|>>|>&|>\||>)\Z")
+# ANSI: an ANSI-C quoted span (`$'...'`), its text the group, a backslash's character kept in it (`$'a\'b'`).
+ANSI = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.DOTALL)
 # LINE_END: the text up to and with the first line break that is no line continuation's (`\` and a line break).
 LINE_END = re.compile(r"(?:\\\n|[^\n])*\n")
 # FAILED: the start of a Bash result that ended with an exit other than 0, as Claude Code writes it; FAIL_LINE: an
@@ -282,20 +284,30 @@ def _redirect(seen, op, fd, target):
 def _tokens(cmd):
     """The words of the Bash command cmd, each (text, whether it is an operator): a run of unquoted `;&|<>()`,
     backquotes or line breaks is an operator; a quoted or backslash-escaped one is part of a word, with its quotes
-    taken off, so a quoted `>` or `<` is a word and no redirection. A quote left open ends at the command's end. An fd
+    taken off, so a quoted `>` or `<` is a word and no redirection; `$'...'` is its text with its escapes read, as
+    Bash reads it (`$'E\\x4fF'` is EOF: filing_heredoc.ansi), and one whose escapes the reader does not read is `$` and
+    its text, with a line break after it as a here-document's delimiter (ANSI). A quote left open ends
+    at the command's end. A command substitution in double quotes runs, but in a here-document's delimiter, so its words are read as a command of their own after the command's words. An fd
     number (unquoted digits right before a redirection, not themselves a redirection's target) starts the operator
     (`2>`), as in Bash: `2 >f` and `"2">f` redirect fd 1. As Bash runs neither, a comment (an unquoted `#` that starts
     a word, to the line's end) is no word, and nor is the body of a here-document (filing_heredoc) but for the command
     substitutions in one whose delimiter is not quoted, which run."""
-    toks, buf, inword, plain, i, n = [], "", False, True, 0, len(cmd)
+    toks, buf, inword, plain, i, n, subs = [], "", False, True, 0, len(cmd), []  # subs: of each double quote, the
+    # commands Bash runs in it, each `$(...)` and backquoted one (filing_heredoc.subs), read after the command's words
     docs, want = [], None  # the here-documents whose bodies start after the next line break; want: one's `-`, its
     # delimiter the next word
     while i < n:
         c = cmd[i]
         if c == "#" and not inword:
             i = n if (e := cmd.find("\n", i)) < 0 else e
+        elif m := ANSI.match(cmd, i):  # Bash reads `$'E\x4fF'` as EOF (filing_heredoc.ansi); one whose text the
+            # reader cannot know keeps its `$` (EXPANDS: it may name any file) and, as a here-document's delimiter,
+            # ends in a line break, as no line can be: the body it ends is read as commands
+            s = filing_heredoc.ansi(m[1])
+            s = "$" + m[1] + ("\n" if want is not None else "") if s is None else s
+            buf, inword, plain, i = buf + s, True, False, m.end()
         elif c in "'\"":
-            s, i = _quoted(cmd, i)
+            s, i = _quote(cmd, i, subs, want)
             buf, inword, plain = buf + s, True, False
         elif cmd[i:i + 2] == "\\\n":  # a line continuation: Bash takes both out, so `2\<newline>>` is `2>`
             i += 2
@@ -308,7 +320,21 @@ def _tokens(cmd):
             buf, inword, i = buf + c, True, i + 1
     if inword:
         toks.append((buf, False))
+    for s in subs:
+        toks += [("\n", True), *_tokens(s)]
     return toks
+
+
+def _quote(cmd, i, subs, want):
+    """(the text, its quotes taken off, of the quote that opens at cmd[i]; the index after it), for _tokens. Of a
+    double quote, it ends it past a `"` in a `$(...)` in it (filing_heredoc.dquote), and adds to subs the commands Bash
+    runs in it (filing_heredoc.subs) but in a here-document's delimiter (want not None), where Bash runs none."""
+    if cmd[i] == "'":
+        return _quoted(cmd, i)
+    e = filing_heredoc.dquote(cmd, i + 1)
+    if want is None:
+        subs += filing_heredoc.subs(cmd[i + 1:e])
+    return _quoted(cmd[:e], i)[0], e + 1
 
 
 def _split(cmd, i, word, want, toks, docs):

@@ -265,7 +265,7 @@
   function autoPushHelp(c) {
     const rules = isObj(c) && isObj(c.rules) ? c.rules : {};
     return rules.pushbatch === true
-      ? 'With the rules Auto-push landed cards and Batch pushes after combined tests On (Rules page), Conveyor pushes the cards together after their combined test run passes.'
+      ? 'With the rules Auto-push landed cards and Batch pushes after combined tests On (Rules page), Conveyor pushes the cards together after their combined test run has passed.'
       : 'With the rule Auto-push landed cards On (Rules page), Conveyor pushes each card by itself.';
   }
   // The control record in force for rec()'s project: one a control answer brought (a rule turned on the Rules page)

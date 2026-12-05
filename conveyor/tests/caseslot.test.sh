@@ -79,6 +79,22 @@ t_caserecords() {
     || fail "the runner of conveyor/tests/x.test.sh, its cases rec_pass and rec_fail run at once, wrote these records: $got ($(cat "$d/out"))"
 }
 
+# Bug it catches: a case file run alone (its self-exec line sets CONVEYOR_SHELL_TEST_FILE, as the parallel full suite
+# runs it) with no CONVEYOR_TEST_FILE gave its records the runner's path (conveyor/tests/../conveyor.test.sh), which
+# git does not list, so the full test's judge (fullown(), lib/fulllimit.sh) did not run its failed case again.
+t_caserunfile() {
+  local d=$T/$CASE got
+  mkdir -p "$d/in" "$d/log"
+  t_rec_fail() { return 1; } # no case of the runner's (no t_ name has a _)
+  # shellcheck disable=SC2034 # read by the lines of lib.sh the eval runs and by run_case
+  ( unset CONVEYOR_TEST_FILE; CONVEYOR_TEST_LOG=$d/log CONVEYOR_SHELL_TEST_FILE=./conveyor/tests/x.test.sh T=$d/in
+    eval "$(sed -n '/^CASE_RUNFILE=/,/runner\.\$\$"; }$/p' "$SRC/tests/lib.sh")"
+    CASE=rec_fail; run_case ) > "$d/out" 2>&1
+  got=$(cat "$d/log/results/"* | jq -sc 'map({file, case}) | sort_by(.case // "")')
+  [ "$got" = '[{"file":"conveyor/tests/x.test.sh","case":null},{"file":"conveyor/tests/x.test.sh","case":"rec_fail"}]' ] \
+    || fail "the runner of ./conveyor/tests/x.test.sh run alone (CONVEYOR_SHELL_TEST_FILE) wrote records that do not name that file: $got ($(cat "$d/out"))"
+}
+
 # Issue 2053. With the subreaper builtin loaded (tools/sh-accel/load.sh) in the runner, which loads it in each case's
 # keeper too: the case <case> run as the runner runs it (run_case), with a time limit (so its keeper has its guard),
 # on a pool of 1. Each of python3, ps, pgrep and sleep on PATH is a stand-in that logs its call and runs the real one. Status

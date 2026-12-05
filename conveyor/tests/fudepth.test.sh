@@ -86,6 +86,23 @@ t_fucapfilingnow() {
   [ "$(jq -sc 'map(select(.card == "c7" and (.step | IN("landed", "filed"))) | [.step, .filing, .followups])' "$ST/cards.jsonl")" = '[["landed",true,null],["filed",null,[100301,100302]]]' ] \
     || fail "c7's landed line has no filing, or no filed line of #100301 and #100302 follows it: $(cat "$ST/cards.jsonl")"
 }
+# Bug it catches: cardland() gave the landed line filing for any finding at the depth cap, so a card with only a P2 and
+# a P3 (each goes on the self-heals list, no card of its own, and no filed line ends that filing) held each issue that
+# depends on it for good. The real cardland() and healscap() at the cap: each finding goes on the list, no issue filed.
+t_fucaplowland() {
+  ckpt ready_to_land
+  jq -c '.[0].body = "Follow-up depth: 3"' "$STUB/issues.json" > "$STUB/issues.new" && mv -f "$STUB/issues.new" "$STUB/issues.json" \
+    || fail "the issue of #7 could not be written"
+  printf '%s\n' '[P2] a.txt:1 the count is off by one' '[P3] a.txt:2 the word is wrong' 'VERDICT: NO-GO' > "$FXWT.review"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'releasewait() { :; }; landwait() { :; }; landgone() { :; }
+    cd "$R" && c=c7 n=7 wt=$FXWT issue=$(jq -c ".[0]" "$STUB/issues.json") last=1 isfu=1 res=NO-GO merged=1 earlier="" br="" mates=() me="" yesfrom="" ro="[]" cwaived="" tskip="" cmsg=$(jq -r .msg "$FXWT.ready"); cardland; echo "go $go"'
+  grep -qx 'go landed' "$T/$CASE/run.out" || fail "c7 at the cap with a P2 and a P3 did not land: $(cat "$T/$CASE/run.out")"
+  [ "$(jq -sc 'map(select(.card == "c7" and (.step | IN("landed", "filed"))) | [.step, .filing])' "$ST/cards.jsonl")" = '[["landed",null]]' ] \
+    || fail "c7's landed line, at the cap with only a P2 and a P3, has filing, or a filed line follows it: $(cat "$ST/cards.jsonl")"
+  [ "$(jq -sc 'map(.finding[:4]) | sort' "$ST/selfheals.jsonl" 2>&1)" = '["[P2]","[P3]"]' ] \
+    || fail "the P2 and the P3 of c7 at the cap are not both on the self-heals list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+}
 
 # Bug it catches: the landed line got filing (capfiles()) for findings that file no card of their own, so nothing ended
 # it, or not for a finding that does; and a P1 that files only a card id wrote no filed line, so its filing never

@@ -414,7 +414,7 @@
     });
   }
   // The machine head, under the tabs on every tab: head.js states it (machine: {part, draw(el, data, ctx)}) and it is
-  // drawn from that part, whichever tab is open; with no such part to draw (not read, or an error) it is not shown.
+  // drawn from that part, whichever tab is open; with no such part to draw (not read, or an error) it is not shown. Its links take app.panelHref (v2.html's own: ct-shell.js).
   function drawMachine(part) {
     const el = byId('machine-head'), mod = app.headMod && app.headMod.machine;
     if (!el || !mod || typeof mod.draw !== 'function') return;
@@ -424,7 +424,7 @@
     if (!d) return;
     try {
       mod.draw(el, d, { h, chip, money, post, undoLine, pausedSaid, project: projectOnly, sorted: projectSort, setProject, setProjectSort,
-        updatedAt: () => app.updatedAt, get answerer() { return answerer(); }, panelHref, goTo: (id) => (modules.has(id) ? (goTo(id), true) : false) });
+        updatedAt: () => app.updatedAt, get answerer() { return answerer(); }, panelHref: (id) => app.panelHref(id), goTo: (id) => (modules.has(id) ? (goTo(id), true) : false) });
     } catch { setHidden(el, true); }
   }
   // When the bar is too narrow for every tile, tiles go by their drop, lowest first; one with none always shows, and

@@ -656,12 +656,12 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
         || t="${t%%$'\n'*} [the engine could not put the change of the card back in the worktree. The kept patch is what the failed session left]$([[ $t != *$'\n'* ]] || printf '\n%s' "${t#*$'\n'}")"
       block "$1" "$2" "$3" "fix: $t"; return 1; }
     # A session that changed only the conflicts merged and did nothing more: its reply is not given the Done-when check
-    # (a merge reply leaves out the D<n> lines). One that changed anything else is checked, as any fix session, and its
-    # tests run whole, a merge in doubt (<worktree>.whole, tests()): no pass of the change before it is kept (rerunsince()).
+    # (a merge reply leaves out the D<n> lines). One that changed anything else is checked as a gate fix is (checkedgate(),
+    # lib/dwwhy.sh: the reply the last Done-when check read, again on the tree it left), and its tests run whole, a merge in doubt (<worktree>.whole, tests()): no pass of the change before it is kept (rerunsince()).
     t=$(jq -c --arg s "$stk" '. + {reason: (if $s == "" then "main moved since the card'"'"'s change was made, and the change no longer applied to it"
       else "stacked on card \($s), which changes the same files: the change was brought onto main with that card'"'"'s change" end)}' <<<"$t")
     if [ -n "$mt" ] && git -C "$3" add -A 2>/dev/null && inconflicts "$3" "$mt" "$cf"; then record "$1" "$2" fix ok "$t"
-    else rm -f "$3.rerun"; echo 'merge in doubt: the session that brought the change onto main edited it outside the conflicts' > "$3.whole"; checked "$1" "$2" "$3" "$6" "$4" fix "$t" || { fitrec "$1" "$2" failed session "$fs"; return 1; }; fi
+    else rm -f "$3.rerun"; echo 'merge in doubt: the session that brought the change onto main edited it outside the conflicts' > "$3.whole"; checkedgate "$1" "$2" "$3" "$6" "$4" fix "$t" || { fitrec "$1" "$2" failed session "$fs"; return 1; }; fi
     # A main-red fix card whose session left no change (main may already hold its fix, from another card) closes when
     # its cases pass on main, or blocks naming those that fail (redfix.sh rednochange(), issue 2623); its patch is
     # no change on main, so a newer fix card that holds its cases replaces it.
@@ -1091,7 +1091,7 @@ batch() { # <card> <worktree> <the batch's cards, in order, the card among them>
 # landing, and back names the commit the card's change goes back onto after it (card()). Returns 1 when the batch is
 # to be tested again, the worktree as it was; 2 when the card's change could not be put back in its worktree; 3 for a
 # red run (above). Each card whose change it fits onto main as it is now (k), for its landing or for that red run's batch,
-# gets a fit ok clean line (fitrec()); a card that leaves is fitted afterwards, its fit line then settle()'s.
+# gets a fit ok clean line (fitrec()), one for each fit whose checks pass before main moves again; a card that leaves is fitted afterwards, its fit line then settle()'s.
 rebatch() { # <card> <worktree> <issue>; card()'s mates is the batch
   local c=$1 wt=$2 ci=$3 m old new k=() left=() gone x fs=$SECONDS
   back=''
@@ -1128,7 +1128,8 @@ rebatch() { # <card> <worktree> <issue>; card()'s mates is the batch
         asitwas || return 2; echo "conveyor: card $c: $x failed on its batch's change on main as it is now, so the batch is tested again$m"; return 1
       fi
       # Main moved again during the checks: the batch is fitted onto main as it is now and they run there, not its tests.
-      m=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null) && [ "$m" != "$new" ] && { new=$m; continue; }
+      # The fit that passed them gets its fit lines first, and the next fit its own clock: bug, only the last fit was recorded.
+      m=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null) && [ "$m" != "$new" ] && { fitk; fs=$SECONDS; new=$m; continue; }
       if [ -z "$gone" ] && [[ " ${mates[*]} " == *" $c "* ]]; then
         git -C "$wt" reset -q --hard 2>/dev/null && git -C "$wt" apply --index "$wt.bpatch" 2>/dev/null || { asitwas || return 2; return 1; }
       else git -C "$wt" reset -q --hard 2>/dev/null || { asitwas || return 2; return 1; }; back=$old; fi
@@ -1337,7 +1338,7 @@ land() { # <card> <issue> <worktree> <commit message> [extra json for the landed
   landone "$@" {hk}>&-; rc=$?; exec {hk}>&-; return $rc
 }
 landone() { # <the arguments of land()>
-  local err sha l p base tip want x i h tn m o cw b='[]' a=("$@") g=() ls=() wts=() shas=() paths=() cov='' # cov: the batch's commits so far whose landed lines a push reads as reviewed (contractcovered())
+  local err sha l p base tip want x i h tn m o cw b='[]' a=("$@") g=() ls=() wts=() shas=() paths=() cov='' wv='' # cov: the batch's commits so far whose landed lines a push reads as reviewed (contractcovered()); wv: those it reads as waived
   # Another card has the landing turn (turnon()): none of this one's cards lands before it.
   if tn=$(turnon); then for ((i = 0; i < ${#a[@]}; i += 5)); do [ "${a[i]}" != "$tn" ] || tn=''; done; [ -z "$tn" ] || { echo "$TURNHELD"; return 1; }; fi
   [ $# -le 5 ] || b=$(for ((i = 0; i < $#; i += 5)); do printf '%s\n' "${a[i]}"; done | jq -Rsc 'split("\n") | map(select(. != ""))')
@@ -1390,13 +1391,16 @@ landone() { # <the arguments of land()>
     # checks never read. A refusal or a check that cannot run lands nothing, and the card is no longer ready, so no batch
     # takes it again; it goes back to its landing gate (contractgate(), from cardland(), lib/cardland.sh). The batch's
     # cards before it that a push reads as reviewed once their landed lines are written (cov) start no check. A card whose
-    # refusal the owner waived at its landing gate (contractWaived, contractgate()) runs none: its landed line keeps the
-    # mark, which the push's check reads (waivedlanded, jq/reviewed.jq), and the owner's reason in its reason too
-    # (CONTRACTWAIVED). Bug: the line kept the reason alone, so a push whose range held that commit refused it.
+    # refusal the owner waived at its landing gate (contractWaived, contractgate()) runs it with its commit, and each
+    # waived commit of the batch before it (wv), given as waived, as the push's check reads them: its landed line keeps the
+    # mark (waivedlanded, jq/reviewed.jq), and the owner's reason in its reason too (CONTRACTWAIVED). Bug: the line kept
+    # the reason alone, so a push whose range held that commit refused it. Bug: a waived card ran no check, so it landed
+    # on an unpushed, unwaived writer that its change gave a reader, and the push refused that writer.
     cw=$(jq -r '.contractWaived | strings' <<<"$x") && x=$(jq -c --arg w "$cw" --arg t "$CONTRACTWAIVED" 'del(.contractWaived)
       + if $w == "" then {} else {contractWaived: $w, reason: ([.reason | strings | select(. != "")] + [$t + $w] | join("; "))} end' <<<"$x") \
       || { echo "cannot read the card's landed line"; return 1; }
-    [ -n "$cw" ] || contractrange . "$tip" "$sha" "$cov" || { readyrm "$3"; echo "$CONTRACTNO$1's change on the commit it would land on, or could not run; nothing was landed: ${CONTRACT_OUT:0:600}"; return 1; }
+    [ -z "$cw" ] || wv+=$sha$'\n'
+    contractrange . "$tip" "$sha" "$cov" "$wv" || { readyrm "$3"; echo "$CONTRACTNO$1's change on the commit it would land on, or could not run; nothing was landed: ${CONTRACT_OUT:0:600}"; return 1; }
     p=false; ! product "$sha" || p=true
     ls+=("$(jq -c --arg s "$sha" --argjson p "$p" '. + {sha: $s, product: $p}' <<<"$x")"); wts+=("$3"); shas+=("$sha"); tip=$sha
     ! contractcovered "$x" || cov+=$sha$'\n'

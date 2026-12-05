@@ -504,7 +504,7 @@ RETIRED='\b([u]nits?|[p]ass(es)?|[m]erge queue|[c]hain)\b'
 # retired: the grep -n lines (<file>:<line>:<text>) on stdin that still name the retired workflow, the exemptions below
 # taken out. A word an exemption takes out becomes a space, so two parts left beside each other never form a word.
 retired() {
-  grep -v -E ':[0-9]+:\[[U]nit\]$' | grep -v -E '/dashboard-view\.(bench[^/]*|ct2-lint-rows\.test)\.mjs:[0-9]+:' \
+  grep -v -E ':[0-9]+:\[[U]nit\]$' | grep -v -E '/dashboard-view\.(ct2-bench[^/]*|ct2-lint-rows\.test)\.mjs:[0-9]+:' \
   | awk '{ p = $0; sub(/:[0-9]+:.*/, "", p); c = substr($0, length(p) + 1)
       gsub(/[FfPp][Aa][IiSs][LlSs]-[Tt][Oo]-[Pp][Aa][Ss][Ss]/, " ", c); gsub(/\/[u]nits( pane|\.test\.tsx)/, " ", c)
       if (p ~ /\/guide\.html$/) gsub(/[Uu][Nn][Ii][Tt][Ss]?|[Pp][Aa][Ss][Ss]([Ee][Ss])?/, " ", c); print p c }' \
@@ -523,7 +523,7 @@ gout=$(retired <<< "$gin")
 # Benchmarks panel shows (bench.js); a retired word beside them on the same line still fails.
 # Exempt anywhere: "/[u]nits pane" and its test "hooks/[u]nits.test.tsx", the Claude Code pane #2011 added, which is not
 # the retired workflow; a retired word beside them on the same line still fails.
-# Exempt: the Benchmarks tab's tests (dashboard-view.bench*.mjs). They check the tab's texts, which use SWE-bench's
+# Exempt: the Benchmarks tab's tests (dashboard-view.ct2-bench*.mjs). They check the tab's texts, which use SWE-bench's
 # own names for a test's result ("fail-to-[p]ass"), not the retired workflow; the tab's parts/ are not scanned either.
 # Exempt: the lint step's tests (dashboard-view.ct2-lint-rows.test.mjs). A lint command's result in the card's record is
 # "[p]ass", "findings", "error", "no files", "skipped: missing <tool>" or "skipped: missing <trigger file>, which main

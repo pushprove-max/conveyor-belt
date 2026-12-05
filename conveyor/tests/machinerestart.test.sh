@@ -180,10 +180,16 @@ t_restartrelrefused() {
 # pin newer than the machine's loop (the install and the service check faked), and beta's real release-run prep
 # starts as the restart stops the old loop. It fails if installservice() restarts with no servicego(), or if
 # relfreeze() holds alpha's release lock alone. svcrel <system>: the case, with uname -s saying <system> to the engine.
+# svcrestarted <system>: whether kicked() logged installservice()'s whole restart of the loop: systemctl --user restart;
+# on Darwin, launchctl bootout and a launchctl bootstrap after it (bug: a stop with no start passed as a restart).
+svcrestarted() {
+  local u; u=$(id -u)
+  if [ "$1" = Darwin ]; then awk -v o="launchctl bootout gui/$u/conveyor-machine" -v b="launchctl bootstrap gui/$u " '$0 == o { s = 1 } s && index($0, b) == 1 { ok = 1 } END { exit !ok }' "$T/$CASE/kicks" 2>/dev/null
+  else grep -qxF 'systemctl --user restart conveyor-machine.service' "$T/$CASE/kicks" 2>/dev/null; fi
+}
 svcrel() {
   relred
-  local pin stop; pin=$(printf 'b%.0s' {1..40})
-  if [ "$1" = Darwin ]; then stop="launchctl bootout gui/$(id -u)/conveyor-machine"; else stop="systemctl --user restart conveyor-machine.service"; fi
+  local pin; pin=$(printf 'b%.0s' {1..40})
   export XDG_DATA_HOME=$T/$CASE/data # the installs, and the list of those in use, are the case's own
   mkdir -p "$A/.conveyor" "$XDG_DATA_HOME/conveyor/versions/$pin/conveyor" && : > "$XDG_DATA_HOME/conveyor/versions/$pin/conveyor/conveyor.sh" \
     && jq --arg c "$pin" '.plugin.commit = $c' "$R/.conveyor/project.json" > "$A/.conveyor/project.json" || fail "alpha's pack, or the pin's install"
@@ -193,8 +199,8 @@ svcrel() {
     installed() { :; }; machined() { :; }; hostadd() { :; }; servicecheck() { :; }; boardrenew() { :; }
     machinecommit() { printf "a%.0s" {1..40}; }; olderthan() { :; }
     installservice'
-  [ "$RC" = 0 ] && grep -qxF "$stop" "$T/$CASE/kicks" 2>/dev/null \
-    || fail "install-service in alpha ($1), on a pin newer than the machine's loop, failed (exit $RC; a release run beta started as the old loop stopped refuses it) or did not stop the old loop with $stop: $(cat "$T/$CASE/kicks" "$T/$CASE/during.out" "$T/$CASE/run.out" 2>&1)"
+  [ "$RC" = 0 ] && svcrestarted "$1" \
+    || fail "install-service in alpha ($1), on a pin newer than the machine's loop, failed (exit $RC; a release run beta started as the old loop stopped refuses it) or did not restart the old loop:$(cat "$T/$CASE/kicks" "$T/$CASE/during.out" "$T/$CASE/run.out" 2>&1)"
   # macOS: beta's release-run prep at launchctl bootstrap, after the bootout, must be refused too.
   [ "$1" != Darwin ] || { [ "$(cat "$T/$CASE/during-boot.rc" 2>/dev/null)" = 2 ] && grep -qF 'release-prep or release is already running' "$T/$CASE/during-boot.out"; } \
     || fail "install-service ($1): release-run prep, started at launchctl bootstrap after the bootout of the old loop, was not refused by the release lock (the old loop may still run then): exit $(cat "$T/$CASE/during-boot.rc" 2>&1), $(cat "$T/$CASE/kicks" "$T/$CASE/during-boot.out" 2>&1)"
@@ -224,7 +230,8 @@ t_servicegoreltwice() {
     installed() { :; }; machined() { :; }; hostadd() { :; }; servicecheck() { :; }; boardrenew() { :; }
     machinecommit() { printf "a%.0s" {1..40}; }; olderthan() { :; }
     installservice'
-  [ "$RC" = 0 ] && ! grep -qF 'is under way' "$T/$CASE/run.out" && [ -s "$T/$CASE/kicks" ] \
+  # The restart call itself: daemon-reload and enable --now also log a call, with no restart (bug: any call passed).
+  [ "$RC" = 0 ] && ! grep -qF 'is under way' "$T/$CASE/run.out" && svcrestarted "$(uname -s)" \
     || fail "install-service in beta, whose release folder comes from CARDS and from its record, with no release run, refused or did not restart the service (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
 }
 # Bug it catches: install-service's restart (servicego()) had the same gap: an older pin's loop marked after its look

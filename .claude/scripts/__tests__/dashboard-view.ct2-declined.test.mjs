@@ -609,7 +609,7 @@ test('Declined: a line that turns 7 days old after the snapshot leaves Dismiss a
   d.panels.declined.data.lines[1].time = iso(T0 - 7 * 86400000 + 30000); // 30 s before it turns 7 days old
   deliver(w, d);
   assert.equal(button(w, 'dismiss-all').textContent, 'Dismiss all shown (2)', 'both lines open at the snapshot');
-  tick(w, 60000); // the clock passes its 7 days; no new snapshot
+  tick(w, 60000); // the clock goes past its 7 days; no new snapshot
   assert.equal(button(w, 'dismiss-all').textContent, 'Dismiss all shown (1)', 'the expired line is no longer open');
   assert.equal(button(w, 'declined-panel').textContent, 'Open ≤7d (1)', 'the expired line is not counted');
   button(w, 'dismiss-all').click();

@@ -4,7 +4,9 @@
       | [range(0; $rv | length) as $i | $rv[$i] as $e | {round: ($i + 1), verdict: $e.value.result, counts: ($e.value.counts // null), sec: ($e.value.took // null), judge: ($e.value.judge // null),
           # loopEnd: a review line's, else that of a loopend line after it, before the next review (cardfix(), lib/card.sh).
           survived: ($e.value.survived // []), loopEnd: ($e.value.loopEnd // ([$log[$e.key + 1:($rv[$i + 1].key // ($log | length))][] | select(.step == "loopend") | .loopEnd | objects] | first)),
-          fixed: ($log[$e.key + 1:($rv[$i + 1].key // ($log | length))] | any(.step == "fix" or (.step == "start" and .of == "fix")))}];
+          # fixed: a fix line, or a fix's start (still running) with no loopend line after it: there the warm-only
+          # fix round found its session cold and ran no fix (cardfix()).
+          fixed: ($log[$e.key + 1:($rv[$i + 1].key // ($log | length))] | any(.step == "fix") or (any(.step == "start" and .of == "fix") and (any(.step == "loopend") | not)))}];
     # Where a step of this kind is drawn, from the state the card is in: after failed tests (tfix) the fix, its review
     # and the tests again are the tests step; so are the fix and the tests again after failed tests before the first review
     # (pretest: lines with before "review", pretest(), lib/cardland.sh), until they pass; from a rebuild on, everything is the landing step.

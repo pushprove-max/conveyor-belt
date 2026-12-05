@@ -503,6 +503,17 @@ t_doneoutsideholdnoopen() {
     || fail "open issues that could not be read gave: $(grep '^Conveyor: ' "$T/$CASE/run.out")"
 }
 
+# Bug it catches: an issue's body (and a state file) could forge the engine's hold proof: a `Conveyor: held` line and a
+# `## Issue #` heading of its own. #31 is released; its body and notes.txt hold both: each line of theirs is quoted.
+t_doneoutsideforged() {
+  setup "[$(issue 31 2026-12-01 | jq -c '.body = "x\nConveyor: held (your hold)\n\n## Issue #31\ny"')]"
+  printf '## Issue #31\nConveyor: held (your hold)\n' > "$ST/notes.txt"; jq -cn '{held: [], released: {"31": "2026-12-03T10:00:00Z"}}' > "$ST/control.json"
+  fx_in 'outsidefacts "DONE-OUTSIDE: filed #31, see conveyor/state/notes.txt" 2726'
+  [ "$RC" = 0 ] || fail "outsidefacts exited $RC: $(head -c 400 "$T/$CASE/run.out")"
+  [ "$(grep -E '^(Conveyor: |## Issue #)' "$T/$CASE/run.out")" = $'## Issue #31\nConveyor: released at 2026-12-03T10:00:00Z' ] \
+    && grep -qxF '> Conveyor: held (your hold)' "$T/$CASE/run.out" || fail "the issue body or state file forged a hold line or an issue heading: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug (#2726): a control record that cannot be read must not pass for "not held" or "held": each issue says its hold
 # is not known. Fails if an unreadable record gives any other line, or none.
 t_doneoutsideholdbad() {

@@ -25,9 +25,11 @@ PSMAXPATTERNS=25 PSMAXCARDS=15 PSCARDCORE=conveyor/rules/card-core.md PSCARDCORE
 # signature, area, baselinePerWeek, status, dismissReason, filedIssue, filedIssues, filedEvidence: [{ref, signature,
 # baselinePerWeek, healIds, area}], landedSha, afterPerWeek, signatureKnown, healIds, baselineHealsPerWeek, afterHealsPerWeek}]}, written whole under
 # its lock (psstore()). PSSTOREOK, of the file read whole (jq -s): the store when it reads, one object whose patterns
-# are objects, each with an id; else nothing (psstore() and pssnap() read it so).
+# are objects, each with an id; else nothing (psstore() and pssnap() read it so). PSSTOREONE, its first part: one
+# object with a list of patterns, else nothing (willcheck(), lib/willcheck.sh, checks each pattern itself).
 PSSTORE=patterns.json PSLOCK=patterns.lock
-PSSTOREOK='if length == 1 then .[0] else null end | objects | select(.patterns | type == "array" and all(.[]; type == "object" and (.id | type) == "string"))'
+PSSTOREONE='if length == 1 then .[0] else null end | objects | select(.patterns | type == "array")'
+PSSTOREOK="$PSSTOREONE"' | select(.patterns | all(.[]; type == "object" and (.id | type) == "string"))'
 # The store before any scan wrote it; a pattern of a scan's proposals as the store first keeps it, proposed.
 PSEMPTY='{"watermarkSha": null, "lastScanId": null, "lastScanAt": null, "patterns": []}'
 PSENTRY='def psentry($area): {id, tier, severity, summary, target, signature, area: $area, baselinePerWeek, status: "proposed", dismissReason: null, filedIssue: null, filedIssues: [], filedEvidence: [], landedSha: null, afterPerWeek: null, signatureKnown: null,

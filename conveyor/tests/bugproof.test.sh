@@ -387,6 +387,14 @@ t_buginlinerust() {
   pagesays_bugproof docs/configuration.md 'It runs each such product file alone on main'"'"'s code' "src/lib.rs was run alone on main's code: $(cat "$STUB/mainran" 2>&1 | head -n 1)"
   ! tr '\n' ' ' < "$SRC/../docs/configuration.md" | tr -s ' ' | grep -qF 'It runs your test command on main' || fail "docs/configuration.md still says the inline test check runs your test command"
 }
+# Self-heals list, of #2905. Bug it catches: bugwith() gave bugfailed() the change's test files alone, so a product file
+# whose inline test proved the fix was not kept in <worktree>.bugproved, and a later session could weaken that test with
+# no proof run again (bugreproof()). src/lib.rs is kept, and not locked: it holds the code a fix round must change.
+t_buginlinekept() {
+  inlinewt src/lib.rs "$RUSTMAIN" $'pub fn f() -> i32 {\n    2\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn two() {\n        assert_eq!(super::f(), 2);\n    }\n}' "$RUSTRUN"
+  [ "$RC" = 0 ] && [ "$(cut -f2 "$FXWT.bugproved" 2>&1)" = src/lib.rs ] && ! grep -qxF src/lib.rs "$FXWT/.claude/bugfix-lock" 2>/dev/null \
+    || fail "the proved inline test's src/lib.rs was not kept in .bugproved, or was locked (exit $RC): $(cat "$FXWT.bugproved" "$FXWT/.claude/bugfix-lock" 2>&1)"
+}
 
 # #140 D1. Bug it catches: a Python doctest added to the docstring of the function a bug card fixes was no test the
 # check could run. The real doctest runner, on main's code with the new docstring and without the fix, fails, and the

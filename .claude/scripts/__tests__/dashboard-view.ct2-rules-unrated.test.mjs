@@ -22,12 +22,12 @@ const lineOf = (w, m) => {
 
 // Rules › Model Prices, with the reviewer offered the alias: gpt-local was added, given the alias, then cleared, so the
 // pack keeps its provider, name and alias but no rate. It also has gpt-6.1-sol, a built-in model, as an alias. seen:
-// the prices snapshot's seen IDs (none by default); reviewer: the reviewer's model, when given.
-function open(seen = [], reviewer = null) {
+// the prices snapshot's seen IDs (none by default); reviewer: the reviewer's model, when given; overrides: the pack's
+// prices in place of that one; more: built-in rows added to the two.
+function open(seen = [], reviewer = null, overrides = { 'gpt-local': { provider: 'openai', name: 'Local', aliases: [ALIAS, 'gpt-6.1-sol'] } }, more = []) {
   const w = v2({ query: '?tab=rules&view=prices' });
   const d = full();
-  d.panels.rules.data.prices = { builtIn: [row('gpt-6.1-sol', 2, 10, 0.1), row('gpt-6-astra', 10, 50, 1)],
-    overrides: { 'gpt-local': { provider: 'openai', name: 'Local', aliases: [ALIAS, 'gpt-6.1-sol'] } }, names: {}, seen };
+  d.panels.rules.data.prices = { builtIn: [row('gpt-6.1-sol', 2, 10, 0.1), row('gpt-6-astra', 10, 50, 1), ...more], overrides, names: {}, seen };
   d.panels.rules.data.modelSettings.reviewer.allowed.codex.push(ALIAS);
   if (reviewer) d.panels.rules.data.modelSettings.reviewer.model = reviewer;
   deliver(w, d);
@@ -39,6 +39,24 @@ function open(seen = [], reviewer = null) {
 test('Rules: an offered alias of a pack model with a provider and no rate is a No price line', () => {
   // The fixture's table has no Claude row, so the seats' Claude models are No price lines too: only the alias is checked.
   const offered = noPrice(open());
+  assert.ok(offered.includes(ALIAS), offered.join(', '));
+});
+
+// Bug: an alias of a fast mode whose rates were cleared (gpt-local:fast keeps its provider) was taken as priced at twice
+// its model's rate, as gpt-local has one, so Model Prices listed it under no heading; known() finds no price row for
+// gpt-local:fast (use_prices makes none for a fast mode of a pack-priced model), so Needs you counts it.
+test('Rules: an offered alias of a fast mode with no rate of its own is a No price line, though its model has one', () => {
+  const offered = noPrice(open([], null, { 'gpt-local': { provider: 'openai', name: 'Local', input: 1, output: 2, cacheRead: 0.1 },
+    'gpt-local:fast': { provider: 'openai', aliases: [ALIAS] } }));
+  assert.ok(offered.includes(ALIAS), offered.join(', '));
+});
+
+// Bug (E1): with your price of gpt-6-astra and none of its fast mode, an offered alias of gpt-6-astra:fast was taken as
+// priced at the built-in gpt-6-astra:fast row, so Model Prices hid it; use_prices drops that row, so known() finds
+// none and Needs you counts the alias.
+test('Rules: an offered alias of a built-in fast mode whose model you price is a No price line', () => {
+  const offered = noPrice(open([], null, { 'gpt-6-astra': { input: 12, output: 60, cacheRead: 1.2 }, 'gpt-6-astra:fast': { aliases: [ALIAS] } },
+    [row('gpt-6-astra:fast', 20, 100, 2)]));
   assert.ok(offered.includes(ALIAS), offered.join(', '));
 });
 

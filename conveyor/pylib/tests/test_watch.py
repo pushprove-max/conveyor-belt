@@ -161,7 +161,7 @@ class RunAsks(Base):
         s.snapshots = lambda: None  # no snapshot is built: the belt below stands as the last one sent
         s.githubs = s.first_github.set  # GitHub's first answer is in: the stream starts at once
         s.belt, s.models = belt, {}
-        asked, refresh = [], threading.Event()
+        asked, refresh, done = [], threading.Event(), threading.Event()
 
         def ask(why):
             asked.append(why)
@@ -169,16 +169,28 @@ class RunAsks(Base):
                 refresh.set()
                 raise Stop
 
+        # Bug it catches: with no refresh asked (the regression the cases name), the worker only stopped at a refresh,
+        # so it ran on into the next cases with their mocks gone. run() checks its loop at every poll (POLL): there it
+        # ends once the case is done, refresh or not.
+        check_loop = s.check_loop
+
+        def check(ask_ps):
+            if done.is_set():
+                raise Stop
+            return check_loop(ask_ps)
+
         def run():
             try:
                 s.run()
             except Stop:
                 pass
-        s.ask = ask
+        s.ask, s.check_loop = ask, check
         t = threading.Thread(target=run, daemon=True)
         t.start()
         got = refresh.wait(10)
+        done.set()
         t.join(10)
+        self.assertFalse(t.is_alive(), "run() did not end in 10 s once the case was done: its thread would run on into the next cases")
         return got, asked
 
     def test_run_asks_the_idle_refresh_with_no_card_in_flight(self):

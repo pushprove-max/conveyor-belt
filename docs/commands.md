@@ -267,7 +267,8 @@
   finding (`repeat`), and a conflict or test fix (`rebased`, `test-fix`, `lint-fix` or `land`).
 
   With the three defaults, a card gets 3 reviews at most, plus the extra reviews after a fix of a privacy hit or of a
-  P1 on a last review. The first review whose findings are all new and all P2 or P3 ends them
+  P1 on a last review. The first review whose findings are all new and all P2 or P3 ends them, unless it has a
+  `harm` P2 and the card has not yet had its one fix round in the warm build session
   ([When the fix loop ends](cards.md#when-the-fix-loop-ends)).
 
 ## Every command `conveyor.sh` takes
@@ -477,7 +478,9 @@ Tests:
   to show spacing, colour and wrapping. Run it in a card's worktree. It writes four PNG files to `<worktree>.shots/`,
   beside the worktree: the mockup and the page, each 1280 and 390 CSS pixels wide and the full page up to 6,000 pixels
   high. Then it prints their paths. The page can have an address part (`v2.html?tab=rules`), and `--data` gives the
-  page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The browser is the Chromium that
+  page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
+  with a `panels` object. Both commands refuse a file that has no `panels` object, such as the output of
+  `conveyor.sh snapshot`, because the page shows nothing from it. The browser is the Chromium that
   Playwright installed on the host. The machine runs one browser at a time, and the browser holds one test slot while
   it runs. A run that fails takes no pictures, and the card goes on. These exit codes tell why:
   - 3: another card held the browser for 300 seconds (`shots: another card holds the browser; no pictures taken`).
@@ -582,10 +585,13 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   `unsure`, with the reason of the model. A verdict with no reason counts as no verdict: when Sonnet gives none, the
   entry stays, marked `unsure`. An entry that a batch card holds is not checked, and the docs list is not
   checked. The check costs about $0.02 for each entry at list price. `healscheck.json` in the state folder gives
-  main's commit, the state, the progress of each step, the counts and the dollars of each model, failed calls included. One check runs at
+  main's commit, the state, the progress of each step, the counts, the dollars of each model, failed calls included,
+  and, once done, how many entries each model called open (`open` under `models`). One check runs at
   a time: a second `heals check` exits 2 and gives the start time of the check that runs.
 - `heals check stop` stops the check that runs. A stopped check drops nothing and marks nothing, and its record says
-  `stopped`. When no check runs, it exits 2.
+  `stopped`. When no check runs, it exits 2. `heals check stop <run id>` stops the check only when its `id` in
+  `healscheck.json` is `<run id>`. When another check runs, it exits 2 and stops nothing. The Board's Stop check
+  sends the id of the check that it shows.
 - `heals fixed <id>...` is for the entries that the check marked `fixed-unchanged`, when you agree that main fixed them.
   Each one leaves the list as fixed, and the dropped entries keep it with the check of the model.
 - `heals check keep <id>...` clears the `fixed-unchanged` mark of entries that you keep open. Each one stays on the list,
@@ -694,7 +700,9 @@ Reading the belt:
   prints the lines that the review findings of that card cite, and the start of each of its steps with `reloadSec`:
   the seconds that the card used to reload new Conveyor code there, also when it kept its old code. It is 0 when there
   was no reload, and null on a start record that does not have it. It also prints this for a card whose records went
-  to the archive. `history misses <card id>`
+  to the archive. `history records <card id>`, or `history <card id>`, prints each record line of that card, oldest first, one JSON object a
+  line, also when the lines went to the archive: its `land` and `fit` lines among them ([Cards](cards.md)).
+  `history misses <card id>`
   prints the `misses` field of each step of that card ([Cards](cards.md)), a step that failed and blocked the card
   too: each cause (`prefix`, `tool`, `wait`) with its count, its tokens and its cost in dollars (`usd`). With no card
   id, it prints the sum for each cause over the steps of the last 7 days, and the number of cards. The cost uses the

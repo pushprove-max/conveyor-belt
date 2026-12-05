@@ -3,7 +3,7 @@
 // its More menu, Judge this test and its box, the text as it comes, Stop and Copy; on Edits, Removed & Actions, the
 // result kept in Recent actions; on Test Settings & Auto-file, the Tests model. The rest (no Tests model, the issue
 // preview, Auto-file) is in dashboard-view.ct2-tests-autofile.test.mjs; the bar of the files selected is in
-// dashboard-view.tests-select.test.mjs. Shared setup: dashboard-view.helpers.mjs (TESTS: three files; TA: the snapshot
+// dashboard-view.ct2-tests-select.test.mjs. Shared setup: dashboard-view.helpers.mjs (TESTS: three files; TA: the snapshot
 // with the actions) and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, later, act, cases, iso, key, STORE, T0, TA } from './dashboard-view.helpers.mjs';

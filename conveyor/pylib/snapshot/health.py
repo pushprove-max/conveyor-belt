@@ -20,7 +20,7 @@ import re
 
 from ..control.core import clock
 from ..control.jq import canon
-from ..rowsview import JqError, alt, each, filingfail, fromdate, g, jcmp, truth
+from ..rowsview import NOTL, JqError, alt, each, filingfail, fromdate, g, jcmp, truth
 
 ISSUE = re.compile(r"-([0-9]+)$")
 DAY = 86400
@@ -51,13 +51,20 @@ def ending(ls):
     return ok[-1] if ok else None
 
 
+def stage(ls):
+    """A card's last stage line, as the rows readers read it: its last line but a closing line, a call beside the
+    review, a refused landing, a fit or a loopend (rowsview.NOTL), which leave the card at its stage; its last line
+    when it has no other."""
+    return ([x for x in ls if x.get("step") not in NOTL] or ls)[-1]
+
+
 def cards(rec):
-    """$c of health: each card that has a line other than a push, {card, issue, last, end}."""
+    """$c of health: each card that has a line other than a push, {card, issue, last, stage, end}."""
     out = []
     for ls in bycard(rec):
         ls = [x for x in ls if x.get("step") != "push"]
         if ls:
-            out.append({"card": ls[0].get("card"), "issue": ls[0].get("issue"), "last": ls[-1], "end": ending(ls)})
+            out.append({"card": ls[0].get("card"), "issue": ls[0].get("issue"), "last": ls[-1], "stage": stage(ls), "end": ending(ls)})
     return out
 
 
@@ -212,13 +219,13 @@ def lineparts(rec, old, ahead, now, ctl, yes, lintyes):
 
 
 def holder(h, cs, old):
-    """holder($h): the card h, its issue and where it is."""
+    """holder($h): the card h, its issue and where it is: its closing line's step, else its stage (stage())."""
     r = next((c for c in cs if c["card"] == h), None)
     o = next((x for x in old if x.get("card") == h), None)
     m = ISSUE.search(h) if isinstance(h, str) else None
     issue = next((v for v in (g(r, "issue"), g(o, "issue"), int(m.group(1)) if m else None) if truth(v)), None)
     if r is not None:
-        st = r["end"]["step"] if truth(r["end"]) else (r["last"].get("of") if r["last"].get("step") == "start" else r["last"].get("step"))
+        st = r["end"]["step"] if truth(r["end"]) else (r["stage"].get("of") if r["stage"].get("step") == "start" else r["stage"].get("step"))
     else:
         st = "queued" if truth(o) else "gone"
     return {"card": h, "issue": issue, "state": st}

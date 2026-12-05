@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page drawn in place (#1938, parts/rules-place.js placed with parts/tests-rows.js PLACE): a fold or a group
-// of rows (Recent actions, the files not mapped, an opened file's details, the Auto-file guards and rules) keeps its
-// node at a refresh, so it stays open, and a list's rows keep their nodes by the data they show, never by their place.
-// A button keeps its node and takes its new copy's handler. Each refresh here also checks that nothing in either panel
-// is drawn again with replaceChildren (spy); a kept control keeps the focus. The file table and Test limits rows are in dashboard-inplace.test.mjs.
-// Shared setup: dashboard-view.helpers.mjs (TA).
+// Control Tower v2's Tests destination (v2.html) drawn in place (#1938, parts/rules-place.js placed with
+// parts/tests-rows.js PLACE): a fold or a group of rows (Recent actions, the files not mapped, an opened file's details,
+// the Auto-file guards and rules) keeps its node at a refresh, so it stays open, and a list's rows keep their nodes by
+// the data they show, never by their place. A button keeps its node and takes its new copy's handler. Each refresh here
+// also checks that nothing in either panel is drawn again with replaceChildren (spy); a kept control keeps the focus.
+// Each case is on the view that shows its part: File Explorer (the table and an opened row), Test Map & Suite Speed
+// (the files not mapped), Edits, Removed & Actions (Recent actions, Test edits) and Test Settings & Auto-file. The
+// file table and Test limits rows are in dashboard-inplace.test.mjs. Shared setup: dashboard-view.helpers.mjs (TA) and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, clone, iso, cases, act, fail, P, T0, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, clone, iso, cases, act, fail, P, T0, TA } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, X, ID1, RULES, rec, snap, tp, sp, results, resultRow, open, opened, auto, type } = TA;
+// v2's page at the Tests view v (explorer, map, history or settings).
+const page = (v) => v2({ query: `?tab=tests&view=${v}` });
 // Each call of replaceChildren from now on on a node on the page in the Tests or Test settings panel: its class.
 function spy(w) {
   const own = w.Element.prototype.replaceChildren, on = [];
@@ -23,8 +29,8 @@ const fileOf = (d, f) => d.panels.tests.data.tests.files.find((x) => x.file === 
 
 // Bug it catches: a refresh that changed a running action's time replaced the open Recent actions fold and each row
 // in it, so the fold flashed and the row the user read was a new node.
-test('Tests in place: an open Recent actions fold and its action row stay the nodes they were, with the new time', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests in place: an open Recent actions fold and its action row stay the nodes they were, with the new time', () => {
+  const w = page('history');
   deliver(w, snap({ acts: [rec()] }));
   const fold = results(w), row = resultRow(w, ID1);
   fold.open = true;
@@ -39,8 +45,8 @@ test('Tests in place: an open Recent actions fold and its action row stay the no
 
 // Bug it catches: the Test map's fold of the files not mapped was put in anew at each refresh, so it closed while the
 // user read it.
-test('Tests in place: the open fold of the files not mapped stays open, the same node, its rows by their file', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests in place: the open fold of the files not mapped stays open, the same node, its rows by their file', () => {
+  const w = page('map');
   const map = (files) => { const d = snap(); d.panels.tests.data.testMap = { state: 'made', sources: 12, tests: 5, age: 0, made: iso(Date.now()), seconds: 9, build: null, notMapped: files.map((file) => ({ file, why: `${file} failed` })) }; return d; };
   deliver(w, map(['a.test.sh', 'b.test.sh']));
   const fold = tp(w).querySelector('.tests-map-not'), b = fold.querySelector('li:nth-child(2)');
@@ -55,8 +61,8 @@ test('Tests in place: the open fold of the files not mapped stays open, the same
 });
 
 // Bug it catches: an opened file's details (its tabs and its Overview) were put in anew at each refresh.
-test('Tests in place: an opened file\'s details and Overview stay the nodes they were', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests in place: an opened file\'s details and Overview stay the nodes they were', () => {
+  const w = page('explorer');
   const d = snap();
   deliver(w, d);
   const more = open(w, MERGE).querySelector('.tests-more'), ov = more.querySelector('.tests-overview');
@@ -71,8 +77,8 @@ test('Tests in place: an opened file\'s details and Overview stay the nodes they
 
 // Bug it catches: two cards that edit one test file: the newer edit came first and took the older edit's row node,
 // as rows were keyed by the file alone.
-test('Tests in place: a test edit keeps its row by its card and file when a newer edit of the file comes', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests in place: a test edit keeps its row by its card and file when a newer edit of the file comes', () => {
+  const w = page('history');
   const edit = (card, issue, time) => ({ card, issue, time, file: MERGE, read: true, removedAsserts: 1, changedExpected: 0, skipsAdded: 0, timeoutsRaised: 0, casesDeleted: 0 });
   const withEdits = (edits) => { const d = snap(); d.panels.tests.data.tests.edits = edits; return d; };
   const older = edit('c-1', 41, '2026-11-09T10:00:00Z');
@@ -89,8 +95,8 @@ test('Tests in place: a test edit keeps its row by its card and file when a newe
 
 // Bug it catches: a refresh replaced the Auto-file guards and rules (each holds fields), and keyed Files slow on purpose,
 // the Preview and the log by their place, so a row that came at the top took the next row's node.
-test('Test settings in place: Auto-file groups stay, and slow files, Preview and log rows keep their nodes by their data', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Test settings in place: Auto-file groups stay, and slow files, Preview and log rows keep their nodes by their data', () => {
+  const w = page('settings');
   const d = snap();
   deliver(w, d);
   const guards = auto(w).querySelector('.tests-auto-guards'), rule = auto(w).querySelector('.tests-rule[data-rule="over usual"]');
@@ -116,8 +122,8 @@ test('Test settings in place: Auto-file groups stay, and slow files, Preview and
 
 // Bug it catches: a file that came changed the All count, and the All button was put in anew; the header checkbox,
 // kept, still ran the handler of its first draw and selected only the files of before.
-test('Tests in place: the All filter and the header checkbox keep their nodes when a file comes, and the checkbox selects the files shown now', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests in place: the All filter and the header checkbox keep their nodes when a file comes, and the checkbox selects the files shown now', () => {
+  const w = page('explorer');
   const d = snap();
   deliver(w, d);
   const all = () => tp(w).querySelector('[data-act="filter"][data-filter="all"]'), box = () => act(tp(w), 'select-all');
@@ -137,8 +143,8 @@ test('Tests in place: the All filter and the header checkbox keep their nodes wh
 
 // Bug it catches: the Debug button made the Failures group a control, so a refresh that changed only the CPU time put
 // in the whole group anew, each failure row with it; a failure that came at the top took the next row's node.
-test('Tests in place: an opened file\'s Failures group, its rows and Debug buttons keep their nodes, and a kept Debug button opens its case', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests in place: an opened file\'s Failures group, its rows and Debug buttons keep their nodes, and a kept Debug button opens its case', () => {
+  const w = page('explorer');
   const d = snap();
   fileOf(d, MERGE).failures = [fail(509, 2, 'main', ['mergeclean'])];
   deliver(w, d);
@@ -161,8 +167,8 @@ test('Tests in place: an opened file\'s Failures group, its rows and Debug butto
 });
 
 // Bug it catches: a judge's verdict line holds Full report, so a refresh put the line in anew.
-test('Tests in place: the judge\'s verdict line and its Full report button keep their nodes', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests in place: the judge\'s verdict line and its Full report button keep their nodes', () => {
+  const w = page('explorer');
   const judged = rec({ state: 'done', end: iso(Date.now()), verdict: 'keep' }), d = snap({ acts: [judged] });
   deliver(w, d);
   const line = open(w, MERGE).querySelector('.tests-diag-verdict'), report = act(line, 'judge-report');
@@ -177,8 +183,8 @@ test('Tests in place: the judge\'s verdict line and its Full report button keep 
 
 // Bug it catches: an event was keyed by the time it shows, so an Optimize that landed (its time now the landing's)
 // lost its row; hollow cases and causes were keyed by their place, so one that came above took the next one's node.
-test('Tests in place: an Optimize row keeps its node when its issue lands, and a hollow case and a cause keep their rows when one comes above', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests in place: an Optimize row keeps its node when its issue lands, and a hollow case and a cause keep their rows when one comes above', () => {
+  const w = page('explorer');
   const judge = (causes) => rec({ state: 'done', end: iso(T0 - 60000), verdict: 'keep', text: 'VERDICT: keep\n', causes });
   const cause = { case: 'mergeclean', kind: 'shared state', reason: 'two cases write the same lock file' };
   const d = snap({ acts: [judge([cause])] }), merge = fileOf(d, MERGE);
@@ -210,20 +216,25 @@ test('Tests in place: an Optimize row keeps its node when its issue lands, and a
 // Bug it catches: a refresh focused the first control with the focused control's action: the Waits filter chip gave
 // the focus to All, the second Recent actions row's file button to the first row's, and the second rule's field to
 // the first rule's. The chip is Waits by name: the snapshot has a file Slow on purpose, a chip after Waits. Each
-// refresh also checks, with the spy, that nothing in the panels is drawn again with replaceChildren.
-test('Tests in place: a refresh leaves the focus on the control that had it, not on the first control with its action', () => {
-  const w = boot({ tab: 'tests' });
+// refresh also checks, with the spy, that nothing in the panels is drawn again with replaceChildren. Each control is
+// focused in the view that shows it (File Explorer, Edits, Removed & Actions, Test Settings & Auto-file), one page.
+test('v2 Tests in place: a refresh leaves the focus on the control that had it, not on the first control with its action', async () => {
+  const w = page('explorer');
   const d = snap({ acts: [rec(), rec({ id: 'fedcba987654', file: X, start: iso(Date.now() - 200000) })] });
   d.panels.tests.data.tests.rules.list.push({ name: 'flaky often', on: true, measure: 'flaky', limit: 2, runs: 1, minRuns: 0, days: 7 });
   deliver(w, d);
-  results(w).open = true;
   const waits = () => tp(w).querySelector('.tests-filters [data-act="filter"][data-filter="waits"]');
-  assert.ok(waits() && waits() !== tp(w).querySelector('.tests-filters [data-act="filter"]') && results(w).querySelectorAll('[data-act="goto"]').length === 2, 'the Waits filter chip, not the first chip, and two action rows with a file button show');
   // The rule's field is drawn anew at a refresh unless it has the focus and is drawn the same, so it is found again by
   // its rule; the chip and the button are kept.
-  [['the Waits filter chip', waits],
-    ['the second action row\'s file button', () => act(resultRow(w, 'fedcba987654'), 'goto')],
-    ['the second rule\'s limit field', () => auto(w).querySelector('.tests-rule[data-rule="flaky often"] [data-act="rule-limit-field"]')]].forEach(([name, find], i) => {
+  const steps = [
+    ['explorer', 'the Waits filter chip', waits,
+      () => assert.ok(waits() && waits() !== tp(w).querySelector('.tests-filters [data-act="filter"]'), 'the Waits filter chip, not the first chip, shows')],
+    ['history', 'the second action row\'s file button', () => act(resultRow(w, 'fedcba987654'), 'goto'),
+      () => { results(w).open = true; assert.equal(results(w).querySelectorAll('[data-act="goto"]').length, 2, 'two action rows with a file button show'); }],
+    ['settings', 'the second rule\'s limit field', () => auto(w).querySelector('.tests-rule[data-rule="flaky often"] [data-act="rule-limit-field"]'), () => {}]];
+  for (const [i, [view, name, find, ready]] of steps.entries()) {
+    if (i) { $(w, `#sub-${view}`).click(); await settle(); }
+    ready();
     const el = find();
     el.focus();
     const d2 = clone(d);
@@ -233,13 +244,13 @@ test('Tests in place: a refresh leaves the focus on the control that had it, not
     assert.deepEqual(calls, [], `no replaceChildren in the panels at the refresh with ${name} focused`);
     assert.equal(w.document.activeElement, find(), `${name} has the focus after a refresh that changed only the CPU figures`);
     if (i < 2) assert.equal(find(), el, `${name} is the node it was`);
-  });
+  }
 });
 
 // Bug it catches: the focused field a refresh keeps lost its input handler (placed() given the parts, not the draw), so a
 // rule's limit typed after the refresh left Save hidden and no Unsaved mark, and Save could not post it.
-test('Test settings in place: a rule\'s limit field kept focused at a refresh shows Save when typed in, and Save posts the value', async () => {
-  const w = boot({ tab: 'tests' }), d = snap();
+test('v2 Test settings in place: a rule\'s limit field kept focused at a refresh shows Save when typed in, and Save posts the value', async () => {
+  const w = page('settings'), d = snap();
   deliver(w, d);
   const rule = () => auto(w).querySelector('[data-rule="over usual"]'), el = act(rule(), 'rule-limit-field');
   el.focus();

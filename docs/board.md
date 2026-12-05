@@ -869,10 +869,10 @@ When the data does not come, they say why.
   **This machine is a bottleneck**, for the machine you picked) shows a busy CPU, a long wait for the disk, full
   memory, a /tmp (tmpfs) that is 40% full or more, a full disk or slow hooks. With none of these, **Host headroom looks
   clean** shows in its place. It names only the readings that the reading has, and names the readings it does not
-  have apart (macOS gives no /tmp reading). With no host reading at all, **No host reading** shows. Click **Open
+  have apart (macOS gives no I/O wait and no /tmp reading). With no host reading at all, **No host reading** shows. Click **Open
   Machine tuning** in any one to open the **Machine tuning** tab for the same machine. Then **Card wall-clock time** shows the
   time of the cards' steps in the time range as one bar: **AI wait**, **Tests**, **Hooks & tools**, **Git/worktree**
-  and **Slot/lock wait**, each with its time and share. Eight charts follow. Pick a lens to see only some of them:
+  and **Slot/lock wait**, each with its time and share. Eight charts follow, in two columns (one on a narrow screen). Pick a lens to see only some of them:
   **All**, **AI & CLI**, **Conveyor Pipeline** or **Machine OS**. Put the pointer on a point of a chart to see its
   time and value. A dashed line marks a change of the machine's tuning, with the words **Tuning applied**. The
   machine charts show the machine's samples. On **Live (5m)**, the machine charts also show the readings the tab got,
@@ -1310,7 +1310,8 @@ the input price. A price shows up to 4 decimal places.
   seat runs, or that Needs you counts and no other line shows, such as the Codex model that a family name (`sol`)
   runs. Its tile or line has **This is…**, which marks the ID as a known model: pick the model (the Board picks the
   likely one first). **Add as new model** opens Add model with the ID filled in. An alias of a model with no price,
-  or of a model with only its provider, has no price too. A seat on that alias, or card sessions that used it, show
+  or of a model with only its provider, has no price too. So does an alias of a fast mode with no price of its own.
+  A built-in fast mode price counts only while its model has no price of yours. A seat on that alias, or card sessions that used it, show
   the alias, not its model. When the alias is in your pack, its tile or line has **Not <model>** in place of these
   buttons. It takes the alias off that model, and then the tile or line has **This is…** and **Add as new model**.
 - A model's fast mode is a line in its tile or open line, with **Edit :fast**. A fast mode whose model has no price
@@ -1346,7 +1347,9 @@ provider (`anthropic/claude-sonnet-4-6`). A session with an alias is priced as i
 name on the Board. A new display name does not change the model's ID.
 
 Your prices, added models and aliases are saved in the pack (`prices` in `.conveyor/project.json`), so you commit them
-with the project. Each change has Undo.
+with the project. Each change has Undo. Undo puts back the old value only when the pack still holds the value your
+change left. When another save, for example from another tab, changed it after your change, Undo keeps that save and
+tells you why it did nothing.
 
 **Approve visible changes** is a switch per project, Off by default. On, a card whose change customers or staff
 will see stops until its issue has a `Visible change approved:` line, or a parent issue that it inherits the yes from
@@ -1902,7 +1905,8 @@ says "v<version> is already released".
 When the scan found 1 or more warnings, a **Diff scan warnings** box shows above the version and **Release**. It says
 the tag and the commit of the scan and how many warnings it found. Under that, it lists each warning that
 `release/run.json` keeps: its kind (trap, pattern or cascade), its pattern, its severity when it has one, its file and
-line, and what it found. When the scan found more warnings than the box lists, the last line says how many it does not
+line, and what it found. When the project is on GitHub, the file and line is a link to that line in the commit of the
+scan, so the link still finds the line after it moves on the main branch. When the scan found more warnings than the box lists, the last line says how many it does not
 list. **Open the Diff Scan** under the list opens the [Diff Scan](#diff-scan) panel on the Tests tab, with the focus on
 it.
 Read the warnings before you release. They do not stop the release, and **Release** stays as the notes and the suite
@@ -2519,8 +2523,8 @@ settings are saved:
 The Diff Scan panel, on the Tests tab, shows the last diff scan of `release-prep` for each project that releases with
 Conveyor ([Release](#release)). A row names the project, the tag and the commit of the scan, when `release-prep`
 started and how many warnings the scan found. Under that, a table lists each warning that `release/run.json` keeps: its
-kind, its pattern, its severity when it has one, its file and line, and what it found. When the scan found more warnings
-than the table lists, the last line says how many it does not list. The panel heading shows the number of warnings of all the
+kind, its pattern, its severity when it has one, its file and line, and what it found. When the project is on GitHub,
+the file and line is a link to that line in the commit of the scan. When the scan found more warnings than the table lists, the last line says how many it does not list. The panel heading shows the number of warnings of all the
 projects together. It shows no number when no scan found a warning: read each row to see if its scan ran.
 
 When the scan found no warnings, the row says "no scan warnings". The row also says when no scan ran yet, when the
@@ -2760,7 +2764,8 @@ With no entry, the tab says what the list is for.
   file did not change stays on the list, marked for you to read. Click it, and it says "Click again
   to check N entries (about $X)". The cost is that of the last check for each entry it read, or $0.02 for each entry
   when no check ran yet. Click again to start the check. While a check runs, the button is **Stop check**: click it,
-  then click it again. A stopped check drops nothing and marks nothing. When the tab shows more than one project, the
+  then click it again. It stops only the check that the tab shows: when another check started since, it stops nothing
+  and the note says why. A stopped check drops nothing and marks nothing. When the tab shows more than one project, the
   button is off, as **Audit self-heal patterns** is. When the build machine refuses, the note above the rows says why.
   After a check, the line "last check <date> <time>, N fixed of M" shows under the button. Entries of
   kind harm (**Real bug**) do not expire: they stay on the list however long nobody sees them. Under them,
@@ -2785,7 +2790,8 @@ With no entry, the tab says what the list is for.
   while it runs). Until the check is done, three step cards show how far each step is, with "done / of" and a bar:
   **1. Haiku reads each entry**, **2. Sonnet reads again** (each entry that Haiku did not call open) and **3. Did the
   file change?** (for each fixed entry). When it is done, four tiles give the result: **Fixed on main, dropped**,
-  **Fixed, file unchanged**, **Still open** (how many Haiku and how many Sonnet called open) and **Unsure**. Under
+  **Fixed, file unchanged**, **Still open** (how many Haiku and how many Sonnet called open, also the entries that
+  left the list since or went to a batch card) and **Unsure**. Under
   them, the entries that Haiku and Sonnet read with their cost, and the cost for each entry.
 - **By area**: a card for each area, with the area's group and name, its count, and an age bar in three parts of the
   days. The legend gives each part's days. A screen reader reads the count of each part. The card also shows the
@@ -2806,6 +2812,7 @@ With no entry, the tab says what the list is for.
   and the sort use all the entries), "Showing N of M" (the N rows on the page, of the M entries) and **Dropped entries (M)**, which opens the M entries that left the list, each with its
   file and line, why it left (expired after the days unseen, dropped by you, or moved up to harm), the judge's reason
   and the proof. An entry that a check dropped shows "Fixed on main · check of <date>" and Sonnet's reason.
+  An entry that a landed card fixed does not, also when a check marked it before.
   Before the kind of a checked entry, a chip gives the check's mark: "Check: fixed, file unchanged", or "Check: open"
   or "Check: unsure" with the date of the check.
 - **Detail panel**: click a row to show it beside the list. In a wide window, it stays in view while you scroll the

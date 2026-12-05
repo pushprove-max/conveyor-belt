@@ -493,7 +493,10 @@ user unit on Linux, a launchd agent on macOS. Install it while no card is in fli
 When the service already runs, `install-service` writes its file on the project's commit. If the running service is
 on an older commit, `install-service` starts it again on the new one: `systemctl --user restart` on Linux, `launchctl
 bootout` and `launchctl bootstrap` on macOS. The restart stops every project's loop and the cards in flight. Conveyor
-picks those cards again, and their work is kept. Then `install-service` checks the commit that the service runs. It
+picks those cards again, and their work is kept. If the old service left a loop or a card process behind, for example
+stopped (state T in `ps`) because the service manager killed it during its stop, the new service stops those processes
+when it starts. The log then shows the line `the machine's Conveyor before this one (pid <pid>) left processes of its
+own (<count>): they are ended`. Then `install-service` checks the commit that the service runs. It
 prints `the machine's Conveyor runs Conveyor commit <commit> now`. If the service is not on the new commit, it prints
 why and where the service's log is, and it exits with an error. Setup and `conveyor.sh take` do the same when they move
 the project to a newer commit than the service's. Setup does this before it writes a new field in the pack. An older

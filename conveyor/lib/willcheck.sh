@@ -36,18 +36,19 @@
 # file.
 . "${BASH_SOURCE[0]%/*}/slices.sh" || return 1 # SPLITSIZE
 . "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which a LIMIT CONFLICT finding is read through
+. "${BASH_SOURCE[0]%/*}/patternscan.sh" || return 1 # PSSTORE and PSSTOREONE, the patterns store's name and shape
 WILLCHECK_DAYS=30 WILLCHECK_TOP=5 WILLCHECK_MAX=2000
 WILLCHECK_HEAD='# What the review will check'
 # Each kind and the start of the REVIEWT bullet that is its rule (a leading `<label>:` of the bullet is not repeated).
 WILLCHECK_RULES='{"test": "every test the change adds", "docs": "tests and words:", "behaviour": "behaviour:"}'
-# The patterns store ($TESTACTS/patterns.json, psstore(), lib/patternscan.sh), read whole (jq -s) with $names: the
+# The patterns store ($TESTACTS/$PSSTORE, psstore(), lib/patternscan.sh), read whole (jq -s) with $names: the
 # lines of up to WILLCHECK_PATTERNS_TOP active patterns (status proposed or filed) whose target is a named file, or whose
 # area is a named path or a folder of one, most severe first, each cut at 180 characters. It reads only one object
-# whose patterns are objects, each with a string id and a status of proposed, filed, landed or dismissed, and an active
+# with a list of patterns (PSSTOREONE) whose patterns are objects, each with a string id and a status of proposed, filed, landed or dismissed, and an active
 # one with a severity P0 to P3, a summary that is not blank, a target and an area that is a path or null; any other
 # shape fails, with an error that names the pattern (its id, or its place when it has none).
 WILLCHECK_PATTERNS_TOP=2
-WILLCHECK_PATTERNS='if length != 1 or (.[0] | type) != "object" or (.[0].patterns | type) != "array" then error("it is not one object with a list of patterns") else .[0].patterns end
+WILLCHECK_PATTERNS='['"$PSSTOREONE"'] | if . == [] then error("it is not one object with a list of patterns") else .[0].patterns end
   | [to_entries[] | .key as $i | .value
     | if type != "object" or (.id | type) != "string" then error("pattern \($i + 1) is not an object with a string id")
       elif (.status | IN("proposed", "filed", "landed", "dismissed") | not) then error("pattern \(.id) has the status \(.status | tojson), not proposed, filed, landed or dismissed")
@@ -77,7 +78,7 @@ willcheck() { # <card> <issue json> [<numbered() lines of the review a fix sessi
     | [$n[] | if test("[./]") then ., (select($t[.] == null) | . as $x | [$f[] | select(endswith("/" + $x))] | select(length == 1) | .[0])
         else select($t[.] != null) end] | unique' <<<"$files") || return 1
   own=$(printf '%s' "${3:-}" | jq -sc 'map(objects | .line | strings)') || return 1
-  pf=${TESTACTS:-${STATE%/*}/testactions}/patterns.json; pats='[]'
+  pf=$TESTACTS/$PSSTORE; pats='[]'
   if [ -e "$pf" ]; then
     pats=$(jq -sc --argjson names "$names" "$WILLCHECK_PATTERNS" "$pf" 2>&1) \
       || { echo "willcheck: the patterns store $pf could not be read: $(sed 's/^jq: error (at [^)]*): //' <<<"${pats%%$'\n'*}")" >&2; return 1; }

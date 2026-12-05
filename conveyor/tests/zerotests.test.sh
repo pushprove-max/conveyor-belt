@@ -138,3 +138,20 @@ t_zerotestdocs() {
   [ ! -e "$STUB/sessions" ] || fail "the change of a document and a comment went back to a session: $(cat "$STUB/sessions")"
   [ "$(st 'select(.step == "landed") | .zeroTests')" = null ] || fail "the landed line of a change of a document and a comment says zeroTests: $(st 'select(.step == "landed")')"
 }
+
+# Self-heals list, of issue 2907's D1, on the counts nocounts() reads from a run's output (<worktree>.test), called
+# alone. Bugs it catches: a Python unittest file whose every case is skipped (`Ran 1 test`, `OK (skipped=1)`) counted
+# nothing, so it was not named; and node's line for a file that registers no case (`ok 1 - <file>` in TAP, `✔ <file>
+# (` in spec) counted as one case run (`# pass 1`). d.py, lib/f.mjs and g.mjs each run 0; e.py runs 2 of 3 (one
+# failed, one skipped); h.mjs runs its one real case.
+t_zerocountsodd() {
+  local w=$T/$CASE/w
+  mkdir -p "$T/$CASE"
+  printf '%s\n' '== d.py' 's' 'Ran 1 test in 0.000s' '' 'OK (skipped=1)' '-- ok d.py' \
+    '== e.py' 'Ran 3 tests in 0.002s' '' 'FAILED (failures=1, skipped=1)' '-- FAIL e.py' \
+    '== lib/f.mjs' 'TAP version 13' '# Subtest: lib/f.mjs' 'ok 1 - lib/f.mjs' '1..1' '# tests 1' '# pass 1' '# fail 0' '-- ok lib/f.mjs' \
+    '== g.mjs' '✔ /abs/g.mjs (28.2ms)' 'ℹ tests 1' 'ℹ pass 1' 'ℹ fail 0' '-- ok g.mjs' \
+    '== h.mjs' 'ok 1 - h.mjs reads' '# pass 1' '# fail 0' '-- ok h.mjs' > "$w.test"
+  [ "$( (. "$SRC/lib/zerotests.sh"; nocounts "$w") | sort | tr '\t\n' ':|')" = 'd.py:0|e.py:2|g.mjs:0|h.mjs:1|lib/f.mjs:0|' ] \
+    || fail "nocounts() of skipped Python cases, a failed one, and node's line for a file with no case: $( (. "$SRC/lib/zerotests.sh"; nocounts "$w") | tr '\t\n' ':|')"
+}

@@ -241,6 +241,45 @@ t_mockupshotsfix() {
     || fail "the cold fix prompt of card c7, with a mockup copy, lacks the shots line after the mockup line (mockup line ${mb:-none}, shots line ${sb:-none}): $(cat "$T/$CASE/fix" 2>/dev/null) @@ $(cat "$T/$CASE/run.out")"
   grep -qxF -- "$SHOTSL" "$T/$CASE/fixwarm" || fail "the warm fix delta of card c7, with a mockup copy, lacks the shots line: $(cat "$T/$CASE/fixwarm" 2>/dev/null)"
 }
+# Bug caught: the fix after failed tests (cardfailed(), lib/cardland.sh), on a card with a mockup copy, was not told to
+# take pictures, in its cold prompt (after the card prompt, "brief") or in its warm delta. The real cardfailed() on a
+# failed run whose route is a fix round; what it reads of the run and the steps around the session are stubs.
+t_mockupshotstestfix() {
+  local bb sb
+  ckpt after_build
+  : > "$FXWT.mockup.html" || fail "the mockup copy $FXWT.mockup.html could not be made"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'c=c7 n=7 br="" wt=$FXWT issue="{}" sprompt=brief rc=1 sec=1 tfix=0 fixed=0 own="" go="" t="" out="" route="" held=""
+    printf "%s\n" "== a.test.sh" "FAIL [one]: it broke" > "$wt.test"
+    depsmissing() { :; }; voidrun() { return 1; }; testfails() { echo "{\"files\":[{\"file\":\"a.test.sh\",\"cases\":[{\"name\":\"one\",\"line\":\"FAIL [one]: it broke\"}]}]}"; }
+    verdicts() { echo "{\"verdicts\":[{\"case\":\"a.test.sh: one\",\"verdict\":\"card\"}]}"; }; testroute() { [ "$1" = verdicts ] || echo fix; }
+    record() { :; }; failline() { echo "{}"; }; beforemark() { cat; }; mutmark() { cat; }; testrulespass() { :; }; redbrief() { :; }
+    locked() { :; }; began() { :; }; attemptkey() { :; }; testattempt() { :; }; mutsession() { echo "$7"; }; checked() { :; }; tfixseen() { :; }
+    session() { printf "%s\n" "$2" > "$T/$CASE/fix"; printf "%s\n" "$5" > "$T/$CASE/fixwarm"; echo "{}"; }
+    cardfailed; echo "go $go"'
+  grep -qx 'go next' "$T/$CASE/run.out" || fail "the failed tests of card c7 did not go to a fix round: $(cat "$T/$CASE/run.out")"
+  bb=$(grep -nx 'brief' "$T/$CASE/fix" | head -n 1 | cut -d: -f1) sb=$(grep -nxF -- "$SHOTSL" "$T/$CASE/fix" | head -n 1 | cut -d: -f1)
+  [ -n "$bb" ] && [ -n "$sb" ] && [ "$sb" -gt "$bb" ] \
+    || fail "the cold test-fix prompt of card c7, with a mockup copy, lacks the shots line after the card prompt (card prompt ${bb:-none}, shots line ${sb:-none}): $(cat "$T/$CASE/fix" 2>/dev/null)"
+  grep -qxF -- "$SHOTSL" "$T/$CASE/fixwarm" && ! grep -qx 'brief' "$T/$CASE/fixwarm" \
+    || fail "the warm test-fix delta of card c7, with a mockup copy, lacks the shots line or holds the card prompt: $(cat "$T/$CASE/fixwarm" 2>/dev/null)"
+}
+# Bug caught: the fix of the project's failed checks (cardtest(), lib/cardland.sh), on a card with a mockup copy, was
+# not told to take pictures. The real cardtest() up to that fix session; the gates before it and the checks are stubs.
+t_mockupshotscheckfix() {
+  ckpt after_build
+  : > "$FXWT.mockup.html" || fail "the mockup copy $FXWT.mockup.html could not be made"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'c=c7 n=7 br="" wt=$FXWT issue="{}" sprompt=brief tmain="" go="" t="" out=""
+    mergeparse() { parsecheck=""; return 0; }; lintgate() { return 0; }; contractgate() { return 0; }; pushgate() { return 0; }; checks() { :; }
+    locked() { :; }; began() { :; }; record() { :; }; redbrief() { :; }; checked() { :; }; packget() { return 1; }
+    treecheck() { echo "t.test.sh:1: a check failed"; return 1; }; testroute() { echo checkfix; }
+    session() { printf "%s\n" "$2" > "$T/$CASE/fix"; echo "{}"; }
+    cardtest; echo "go $go"'
+  grep -qx 'go next' "$T/$CASE/run.out" || fail "the failed checks of card c7 did not go to a fix session: $(cat "$T/$CASE/run.out")"
+  grep -qxF -- "$SHOTSL" "$T/$CASE/fix" && grep -qx 't.test.sh:1: a check failed' "$T/$CASE/fix" \
+    || fail "the check-fix prompt of card c7, with a mockup copy, lacks the shots line or the checks' output: $(cat "$T/$CASE/fix" 2>/dev/null)"
+}
 # Bug caught: a slice of a split issue, filed as an issue or as a card with no issue, built with no mockup when only its
 # parent had one; a card of issue 0 that is no slice got one; a copy left from an earlier start stayed when the issue
 # has no mockup now; a copy that could not be made gave no reason.

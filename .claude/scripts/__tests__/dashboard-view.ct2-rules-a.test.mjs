@@ -133,9 +133,29 @@ test('v2 Needs you: View in Lanes opens Rules › Lanes with its planner, and Ba
   const w = show('?tab=overview&view=active', d);
   $(w, '#panel-needs [data-group="unserved"] a[data-act="lanes-see"]').click();
   assert.deepEqual([view(w), active(w), setsShown(w), planner(w).hidden, short(w).hidden], ['lanes', 'lanes', ['belt'], false, true], 'Rules › Lanes, the planner shown');
+  assert.equal(new URL(w.location.href).searchParams.get('project'), 'sample', 'the jump shows the row\'s project');
   // jsdom moves back and fires popstate in a later task: the event is the barrier.
   await new Promise((go) => { w.addEventListener('popstate', go, { once: true }); w.history.back(); });
   assert.deepEqual([new URL(w.location.href).searchParams.get('tab'), view(w), active(w)], ['overview', 'active', 'active'], 'the Live Floor view left');
+  // Bug it catches too: the row's project was picked in the address left before the jump added a place in Back, so
+  // Back gave On the Belt cut to that project, where the owner had every project shown.
+  const q = new URL(w.location.href).searchParams;
+  assert.deepEqual([q.get('project'), q.get('repo')], [null, null], `every project, as the owner left it: ${w.location.href}`);
+});
+
+// Bug it catches: on Rules › Model prices with every project shown, the dock's View in Model prices named the same
+// view, so the jump pushed no place in Back and its project went in place of the address left: Back skipped the
+// all-project view.
+test('v2 Needs you: View in Model prices from Rules › Model prices adds a place in Back, and Back gives every project', async () => {
+  const d = full();
+  d.panels.needs.data.prices = [{ repo: 'sample', models: ['claude-new-9'] }];
+  const w = show('?tab=rules&view=prices', d), before = w.history.length;
+  $(w, '#panel-needs a[data-act="prices-see"]').click();
+  const q = () => new URL(w.location.href).searchParams;
+  assert.deepEqual([view(w), q().get('project'), w.history.length], ['prices', 'sample', before + 1], `the row's project, as a new place in Back: ${w.location.href}`);
+  // jsdom moves back and fires popstate in a later task: the event is the barrier.
+  await new Promise((go) => { w.addEventListener('popstate', go, { once: true }); w.history.back(); });
+  assert.deepEqual([q().get('tab'), view(w), q().get('project'), q().get('repo')], ['rules', 'prices', null, null], `every project, as the owner left it: ${w.location.href}`);
 });
 
 // Bug it catches: the Belt & lanes link to Rules › Lanes put Lanes in place of the Rules view in the browser's
@@ -259,6 +279,11 @@ test('All projects: a value typed while a Save is out stays in the field after t
   assert.match(flat(allP(w).querySelector('.board-note')), /^Saved: the all-projects daily limit is \$950\.00/);
   assert.equal(ctl('allp-usd').value, '1000', 'the value typed after Save');
   assert.equal(ctl('allp-save').disabled, false, 'once answered, Save is on for the value typed since');
+  // Bug it catches: Enter sent the limit but left Save on, so a click before the answer sent the same limit again.
+  ctl('allp-usd').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter' }));
+  assert.equal(ctl('allp-save').disabled, true, 'Enter sent the limit: Save is off until the answer');
+  ctl('allp-save').click();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'machine').map((p) => p.body.usd), [950, 1000], 'Enter then Save sent 1000 twice');
 });
 
 // Bug it catches: a spend refresh put focus back on the first Edit project limit (both rows share one act), so Enter

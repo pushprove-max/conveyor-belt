@@ -21,7 +21,8 @@ mkdir -p "$D/m/conveyor" "$D/r"
 cat > "$D/m/conveyor/conveyor.sh" <<'EOF'
 printf '%s\0' "$PWD" "$@" | jq -sRc 'split("\u0000")[:-1]' >> "$STUBD/calls"; echo done
 EOF
-# One machine's host file (dashboard-server-onemachine.test.sh) whose project is the stub checkout.
+# One machine's host file (dashboard-server-onemachine.test.sh) whose project's records are in $D/r, not the stub
+# engine checkout ($D/m).
 mkdir -p "$D/config/conveyor" "$D/auth" "$D/out" && echo page > "$D/out/index.html" \
   && jq -n --arg m "$D/r" '{records: [{repo: "proj", main: $m}]}' > "$D/config/conveyor/host.json" || exit 1
 LIMIT30=$(loadlimit 30) STUBD=$D CONVEYOR_DASHBOARD_AUTH=$D/auth/dashboard-auth.json CONVEYOR_RULING_LOG=$D/rulings.jsonl CONVEYOR_MAIN=$D/m \

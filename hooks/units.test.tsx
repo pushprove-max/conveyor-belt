@@ -430,6 +430,15 @@ test('the rebuilding note is a Progress while a build runs and plain warning tex
     expect(plainNote(d, other), why).toBe(true)
   }
 })
+// Bug it catches: the pane drew the rebuilding note at the end of the Board tab, under LANDED TODAY, where the live
+// belt mockup puts it on the line right above BUILD MATRIX; a note of another kind stays at the end.
+test('the rebuilding note is the line right above BUILD MATRIX and another note stays under LANDED TODAY', () => {
+  const note = rebuildingNote('bookstore', 27 * 60), other = 'units: the bakery snapshot cannot be read'
+  const { rows } = paneDrawn(snapshot({ health: { loop: true, building: 1 } }), 100, [other, note], false, 'rest')
+  const at = (re: RegExp) => rows.findIndex(r => re.test(r.map(x => x.text ?? x.progress?.label ?? '').join('')))
+  expect([at(/^BUILD MATRIX/) - at(/snapshot is rebuilding/), at(/cannot be read/) > at(/^LANDED TODAY/)], 'the rows from the note to BUILD MATRIX, and the other note under LANDED TODAY')
+    .toEqual([1, true])
+})
 
 // Bugs it catches: the pane drew no ON THE BELT, so the step parts never reached a surface; and (#2877) Desktop drew
 // the terminal's step line, a spinner and a text bar, in place of its one native bar. Mounted on each surface, the
@@ -511,6 +520,11 @@ test('on the terminal the On the belt tab (key 3) has a head per project, own pr
   const toolshed = at(/toolshed/)
   expect([belt[toolshed], toolshed > otherCard, belt.filter(l => /^ON THE BELT .*toolshed/.test(l))], 'the idle project\'s dim line after the last head, and no head of its own')
     .toEqual(['  toolshed 0/2 slots', true, []])
+  // Bug it also catches: the idle line drawn twice, or bright like a card's row: the tab has one toolshed run, dim.
+  const ui = await mountPane($, { ...PANE, bodyColumns: 72 })
+  const idleRuns = ((await ui.findAll({ type: 'Text' })) as Found[]).filter(t => t.text.includes('toolshed'))
+  await ui.unmount()
+  expect(idleRuns.map(t => [t.text, t.props.dimColor]), 'each run of the On the belt tab that names toolshed, with its dimColor').toEqual([['  toolshed 0/2 slots', true]])
   expect(belt.filter(l => l.startsWith('BUILD MATRIX')), 'BUILD MATRIX on the On the belt tab').toEqual([])
 })
 
@@ -523,10 +537,10 @@ const clickTab = async (ui: any, t: string) => {
   await ui.press({ key: 'tab-more' })
   await ui.press({ key: `tab-${t}` })
 }
-// A node's type, key and flexDirection, and all its children's down to each run, overflowY left out. A Text and a
-// Progress are both a 'run' with its own parts left out: a run with Progress props is a Progress on the terminal and
-// a Text holding its mark on Desktop. A Box sits in no Text, so every Box of the tree is compared.
-const shape = (n: PaneNode): unknown => n.type === 'Text' || n.type === 'Progress' ? ['run', n.props?.key] : [n.type, n.props?.key, n.props?.flexDirection, kids(n).map(shape)]
+// A node's type, key and flexDirection, and all its children's down to each run, overflowY and text left out. Each run
+// keeps its type, so a Text drawn as a Progress (or as Desktop's form of one, a bar Box) is a difference. The FULL
+// Board tab draws no Progress on either surface: a belt card's step bar has its own case. Every Box is compared.
+const shape = (n: PaneNode): unknown => [n.type, n.props?.key, n.props?.flexDirection, kids(n).map(shape)]
 const loadFull = async ($: any, on: On) => {
   world(on, 'main', answer(FULL))
   await start($, 'main')
@@ -602,6 +616,10 @@ test('on Desktop the pane draws the same tree with no overflowY', async ($, on) 
   const but = (root: PaneNode, ...left: string[]) => ({ ...root, children: kids(root).filter(c => !left.includes(String(c.props?.key))) })
   expect(shape(but(desk.root, 'tabs')), 'the Desktop tree against the terminal tree').toEqual(shape(but(term.root, 'foot', 'tabs')))
   expect(desk.body?.text, 'the body Box holds the Board tab').toMatch(/BUILD MATRIX[^]*LANDED TODAY/)
+  // Bug it also catches: shape() took a Text and a Progress for one run, so a row whose Text was drawn as a Progress
+  // (a running mark where the terminal has plain text) still matched.
+  const row = (type: string): PaneNode => ({ type: 'Box', props: { flexDirection: 'row' }, children: [{ type, props: { label: 'Board' }, children: ['Board'] }] })
+  expect(shape(row('Progress')), 'a row whose Text is a Progress, against the same row with its Text').not.toEqual(shape(row('Text')))
 })
 
 // #2880 D2. Bug it catches: the terminal pane gave no hint that its body scrolls with PgUp and PgDn, or put that line
@@ -614,6 +632,8 @@ test('on the terminal the line under the scroll body says PgUp PgDn scroll; Desk
   expect(top.slice(-2).map(c => c.props?.key), 'the scroll Box, then the footer, last in the pane').toEqual(['body', 'foot'])
   // At 72 columns the line wraps at a space: its rows, joined again with that space, are the whole line.
   expect(term.feet.join(' '), 'the footer\'s rows').toBe('PgUp PgDn scroll · the tab keeps its place when you go to Actions and back')
+  // Bug it also catches: the 74-column line drawn as one row wider than the 72-column pane joins to the same text.
+  expect(term.feet.filter(f => cols(f) > 72), 'the footer rows wider than the 72-column pane').toEqual([])
   expect(term.body?.text ?? '', 'the scroll Box itself').not.toContain('PgUp')
   const desk = await paneBoxes($, 'desktop')
   expect([desk.root.text.includes('PgUp'), kids(desk.root).some(c => c.props?.key === 'foot')], 'a footer on Desktop').toEqual([false, false])
@@ -2006,8 +2026,8 @@ test('plugin problems the Foreman noted: "N plugin problems noted" with a link t
   expect(await draw($, 'Pane')).toContain('! 2 plugin problems')
 })
 
-// Bugs it catches (review follow-ups of #2877): in a 24-column dock the plugin problems' link was one row of 61
-// columns, in Machine details and in the pane with no snapshot (foremanModel); a link broken over rows, whose only
+// Bugs it catches (review follow-ups of #2877): in a 24-column dock the plugin problems' link was one row of 59
+// columns (two spaces and the 57-column URL), in Machine details and in the pane with no snapshot (foremanModel); a link broken over rows, whose only
 // URL was `file:///r/my%20main/co`, a wrong file; and a Link whose label was the URL cut to the pane, which Claude Code
 // 2.1.337 draws with hyperlinks off (FORCE_HYPERLINK=0) as the label, a space and the whole URL, a row wider than 24 again.
 // The terminal pane draws a Link with no label, so it shows the URL alone, and only where the whole URL fits; in a
@@ -3187,6 +3207,17 @@ test('a chord setting that Claude Code never passes on, by its defaults or keybi
   expect(chordBlocked('ctrl+e u', nulledLater), 'ctrl+e u, ctrl+e p bound in Global then null in Chat').toContain('no bound chord starts with ctrl+e')
   const allX = Object.fromEntries(DEFAULT_CHORDS.map(c => [c, null]))
   expect(chordBlocked('ctrl+x n', { bindings: [{ context: 'Global', bindings: allX }] }), 'ctrl+x n, every default ctrl+x chord set to null').toContain('no bound chord starts with ctrl+x')
+  // Bug it catches: DEFAULT_CHORDS left out defaults of Claude Code 2.1.337 (ctrl+x = for chat:increaseEffort), so with
+  // the others set to null the toast said no chord starts ctrl+x, though ctrl+x = still starts it at the prompt.
+  const allButEffort = Object.fromEntries(DEFAULT_CHORDS.filter(c => c !== 'ctrl+x =').map(c => [c, null]))
+  expect(chordBlocked('ctrl+x n', { bindings: [{ context: 'Global', bindings: allButEffort }] }), 'ctrl+x n, every default but ctrl+x = set to null').toBe('')
+  // Bug it catches: a key spelled with an alias Claude Code 2.1.337 reads as the same key (control for ctrl, meta for
+  // alt, modifiers in any order) counted as another chord: its null took away no action, and its binding bound nothing.
+  const nulledAlias = { bindings: [{ context: 'Global', bindings: { 'ctrl+e p': 'app:toggleTodos' } }, { context: 'Chat', bindings: { 'control+e p': null } }] }
+  expect(chordBlocked('ctrl+e u', nulledAlias), 'ctrl+e u, ctrl+e p bound in Global then "control+e p" null in Chat').toContain('no bound chord starts with ctrl+e')
+  const boundAlias = { bindings: [{ context: 'Chat', bindings: { 'Shift+Control+E  P': 'app:toggleTodos' } }] }
+  expect(chordBlocked('ctrl+shift+e p', boundAlias), 'ctrl+shift+e p, bound as "Shift+Control+E  P"').toContain('a chord Claude Code binds')
+  expect(chordBlocked('meta+e p', { bindings: [{ context: 'Chat', bindings: { 'alt+e p': null } }] }), 'meta+e p, "alt+e p" set to null').toContain('a chord Claude Code binds')
   // Bug it catches (E2 of this card's review): a null in a context that is not active at the chat prompt took away the
   // Global action of ctrl+e p, so a false toast; and an action only there counted as starting ctrl+e, so no toast.
   const nulledElsewhere = { bindings: [{ context: 'Global', bindings: { 'ctrl+e p': 'app:toggleTodos' } }, { context: 'Settings', bindings: { 'ctrl+e p': null } }] }
@@ -4026,6 +4057,14 @@ const reopenUnderPaths = async ($: any, on: On, env: Record<string, string>, bel
 test('at 24 columns Board reopens at the Box at the window\'s top under a blocked card\'s wrapped paths', async ($, on) => {
   const { at, move } = await reopenUnderPaths($, on, {}, 4)
   expect(move, 'the move asked for on the switch back to Board').toBe(`units: the board tab did not move to its place ({"to":{"key":"p${at + 2}"},"block":"start"})`)
+})
+// Bug it catches: with the window's top on the paths' second screen row, inside their one Box, Board reopened at the
+// paths' Box (p<at>, block start), its first row at the top. Claude Code moves only to a key's first or last row, so
+// the pane asks for the Box whose last row is the window's last: the 5 rows from at + 1 end on row at + 5, the one
+// row of p<at + 3> (the paths take rows at to at + 2, and each Box under them one row).
+test('at 24 columns Board reopens with the same row at the top when that row is inside a blocked card\'s wrapped paths', async ($, on) => {
+  const { at, move } = await reopenUnderPaths($, on, {}, 1)
+  expect(move, 'the move asked for on the switch back to Board').toBe(`units: the board tab did not move to its place ({"to":{"key":"p${at + 3}"},"block":"end"})`)
 })
 // The same with hyperlinks off (the owner's choice for F2: FORCE_HYPERLINK=0 counts each link's URL). Bug it catches:
 // the rows were counted from the labels alone (3), but Claude Code draws each link as its label, a space and its URL,

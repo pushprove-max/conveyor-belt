@@ -298,3 +298,20 @@ test('Plan a run, Check the arms first for Claude + Caveman: the report says che
   assert.equal(report(), null, 'a refused check shows no report');
   assert.match(text(page(w).querySelector('[data-said="check"]')), /Not done: .*a run goes now/);
 });
+
+// Bug it catches: the Arm check report appended a failed arm's reason as plain text, so the backticks round
+// `docker info` in the reason of swe.sh's swe_setup showed as typed, not as a code span (DASH_APP.text.fill).
+test('Plan a run, Check the arms first with Docker stopped: the failed arm\'s reason shows its code as a code span', async () => {
+  const set = BH.study(), w = await opened(set), cav = set.hist.arms.find((a) => a.name === 'caveman'), body = w.benchBody;
+  w.benchBody = (url) => JSON.parse(JSON.stringify(body(url)));
+  act(bp(w), 'arm-caveman').click();
+  w.reply = BH.reply('caveman: checking c1');
+  act(bp(w), 'check-arms').click();
+  Object.assign(cav, { state: 'failed', why: 'Docker did not answer on the build machine. Check that `docker info` works, then check again.' });
+  clockTick(w, 5000);
+  await settle(); await settle();
+  const r = page(w).querySelector('.bench-armcheck');
+  assert.ok(r && /Not ready: Claude \+ Caveman \(failed: Docker did not answer/.test(text(r)), `the report says the arm failed and why: ${r && text(r)}`);
+  assert.deepEqual(Array.from(r.querySelectorAll('code'), (c) => c.textContent), ['docker info'], 'the code in the reason is a code span');
+  assert.ok(!r.textContent.includes('`'), `no backtick shows: ${r.textContent}`);
+});

@@ -295,7 +295,7 @@ t_ratesorigin() {
 #   s1 (#20) a $1 split call 10:00 into e1 (build, landed) and e2 (a build with no price, on the belt); s2 (#24) a $1
 #   split call 10:00 into the GitHub issue #25, whose card f1 built and landed; k1 (#21) kept, build, landed; k3 (#23)
 #   kept, its worktree could not be made (other), retried: k4 (#23, no split line) build, landed: it stays under kept,
-#   though k5 (#23, picked after k4 landed, on the belt) a forced check split 11:10 with no slice (bug: the issue's
+#   though k5 (#23, picked after k4 landed, on the belt) a forced check split 11:10 into h1 and h2, no line yet (bug: the issue's
 #   latest verdict, not the last before k4 started, put k4 under split); k2 (#22) kept 9 days
 #   ago, build. c1 (#26) kept 07:10, build, a failed session with no spent (other), retried; c2 (#26) a forced check
 #   split it 09:10 into the entry ga: c1 stays under kept. g1 (ga) blocked, retried as g2 (ga, a new card id, its entry
@@ -346,7 +346,7 @@ t_ratesblockspend() {
     l("k1"; 21; "09:00"; "landed"; "ok"; {sha: "a3", product: false}),
     pk("k3"; 23), l("k3"; 23; "07:30"; "split"; "kept"; {split: ($sp + {verdict: "keep"})}), bl("k3"; 23; "07:40"; "worktree: the worktree could not be made"),
     l("k4"; 23; "09:00"; "picked"; "ok"; {title: "k4"}), l("k4"; 23; "09:30"; "build"; "ok"; $B), l("k4"; 23; "10:30"; "landed"; "ok"; {sha: "a5", product: false}),
-    l("k5"; 23; "11:00"; "picked"; "ok"; {title: "k5"}), l("k5"; 23; "11:10"; "split"; "split"; {split: ($sp + {verdict: "split", cards: []})}),
+    l("k5"; 23; "11:00"; "picked"; "ok"; {title: "k5"}), l("k5"; 23; "11:10"; "split"; "split"; {split: ($sp + {verdict: "split", slices: [{title: "D", doneWhen: ["d"]} + $cv, {title: "E", doneWhen: ["e"]} + $cv], cards: ["h1", "h2"]})}),
     pk("c1"; 26), l("c1"; 26; "07:10"; "split"; "kept"; {split: ($sp + {verdict: "keep"})}), l("c1"; 26; "08:00"; "build"; "ok"; $B),
     bl("c1"; 26; "08:30"; "build: session failed (exit 1)"),
     l("c2"; 26; "09:00"; "picked"; "ok"; {title: "c2"}), l("c2"; 26; "09:10"; "split"; "split"; {split: ($sp + {verdict: "split", slices: [{title: "G", doneWhen: ["g"]} + $cv], cards: ["ga"]})}),

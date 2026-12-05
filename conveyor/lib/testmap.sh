@@ -611,14 +611,14 @@ testinputs() { # <test file> <commit> <its text>
 briefcap() { # <lines>
   awk 'NR <= 12 { printf "%s%s", (NR > 1 ? ", " : ""), $0 } NR > 12 { n++ } END { if (n) printf " and %d more", n }' <<<"$1"
 }
-# The files of <lines> (one a line) that refer to a named file, as the brief lists them: every code file, then test
-# files (testpaths(): a suite runner or a document is no test file), then data and text (JSON, YAML, TOML, CSV, text), each
+# The files of <lines> (one a line, each with or without its lines, briefat()'s file:12,40) that refer to a named file,
+# as the brief lists them: every code file, then test files (testpaths(): a suite runner or a document is no test file), then data and text (JSON, YAML, TOML, CSV, text), each
 # part in the order given, with only the tests and data cut at 12 (briefcap()). The code files are the callers a
 # builder needs, and a file that many source has more than 12 of equal rank (conveyor/lib/control.sh: 30 commands).
 briefrank() { # <lines>
   local r code
-  r=$(awk 'NR == FNR { t[$0]; next } { print (($0 in t) ? 1 : ($0 ~ /\.(json|jsonl|ya?ml|toml|csv|txt)$/) ? 2 : 0) "\t" $0 }' \
-    <({ testpaths <<<"$1" 2> /dev/null || :; echo; }) <(printf '%s\n' "$1") | sort -s -t$'\t' -k1,1n)
+  r=$(awk 'NR == FNR { t[$0]; next } { k = $0; sub(/:[0-9,]+$/, "", k); print ((k in t) ? 1 : (k ~ /\.(json|jsonl|ya?ml|toml|csv|txt)$/) ? 2 : 0) "\t" $0 }' \
+    <({ sed -E 's/:[0-9,]+$//' <<<"$1" | testpaths 2> /dev/null || :; echo; }) <(printf '%s\n' "$1") | sort -s -t$'\t' -k1,1n)
   code=$(awk '/^0\t/ { sub(/^0\t/, ""); printf "%s%s", (n++ ? ", " : ""), $0 }' <<<"$r")
   r=$(awk '!/^0\t/ { sub(/^[0-9]\t/, ""); print }' <<<"$r")
   printf '%s%s' "$code" "$([ -z "$r" ] || printf '%s%s' "${code:+, }" "$(briefcap "$r")")"
@@ -631,9 +631,15 @@ briefown() { # <worktree> <path>
   git -C "$1" -c core.quotePath=false grep -nIE -e "\\\$\\{BASH_SOURCE(\\[0\\])?%/\\*\\}/$(briefesc "${2##*/}")([^A-Za-z0-9_.-]|$)" -- ":(glob)${d:+$d/}*" 2>/dev/null
 }
 # The files with a line of <git grep -n output> that is code: no line of a Markdown file, and none that starts with a
-# comment mark (# // * /*), as a word in a comment is no caller. Reads the grep's lines on stdin.
-briefcode() {
-  grep -vE -e '^[^:]*\.md:' -e '^[^:]*:[0-9]+:[[:space:]]*(#|//|\*|/\*)' | cut -d: -f1 | sort -u
+# comment mark (# // * /*), as a word in a comment is no caller. Reads the grep's lines on stdin; with lines, those lines.
+briefcode() { # [lines]
+  grep -vE -e '^[^:]*\.md:' -e '^[^:]*:[0-9]+:[[:space:]]*(#|//|\*|/\*)' | if [ "${1:-}" = lines ]; then cat; else cut -d: -f1 | sort -u; fi
+}
+# <files> (one a line, in their order), each with its first two lines in <git grep -n output> (stdin), as file:12 or
+# file:12,40, so the builder opens it there with no search of its own; a file with no line there, as it is.
+briefat() { # <files>
+  LC_ALL=C sort -t: -k1,1 -k2,2n | awk -F: 'FILENAME == ARGV[2] { print $0 l[$0]; next }
+    $2 ~ /^[0-9]+$/ && !(($1 FS $2) in s) && n[$1]++ < 2 { s[$1 FS $2]; l[$1] = l[$1] (n[$1] > 1 ? "," : ":") $2 }' - <(printf '%s\n' "$1")
 }
 # <text> with each character that is special in an extended regular expression escaped.
 briefesc() { # <text>
@@ -658,7 +664,7 @@ briefref() { # <worktree> <path>
   else printf '%s' "(^|[^A-Za-z0-9_./-])(${sfx:-^})?$b$end|$v${sfx:+($sfx)?}$b$end"; fi
 }
 # The ast-grep the brief's searches use: the plugin's bin/ast-grep, when it runs (ast-grep is installed). Fails when not.
-briefsgbin() { local s=${HERE%/*}/bin/ast-grep; [ -n "${HERE:-}" ] && "$s" --version >/dev/null 2>&1 && echo "$s"; }
+briefsgbin() { local b; b=$(sgbindir) && echo "$b/ast-grep"; } # sgbindir(): lib/agy.sh
 # The ast-grep rules (scan --inline-rules) that find a definition (id def-<language>) and a call (call-<language>) of
 # the function <name>, for each language hooks/ast-grep.sh lists that has functions; CSS, HCL, HTML, JSON, Markdown and
 # YAML have none of their own, so their files keep the text search. A call is the name alone in the call's function
@@ -716,7 +722,7 @@ briefsg() { # <worktree> <name>
 briefsgout() { # <briefsg() output>
   awk -F'\t' 'FILENAME == ARGV[1] { if ($1 == "file") p[$2]; next } { f = $0; sub(/:[0-9]+:.*$/, "", f) } !(f in p)' <(printf '%s\n' "$1") -
 }
-# The files that call the function <name>, one a line: a shell command (a *.sh or *.bash file, the name at the start
+# The files that call the function <name>, one a line with its first lines (briefat()): a shell command (a *.sh or *.bash file, the name at the start
 # of a line, or after ; & | ( { ! then do else if while until, and followed by a space, a ; & or the end) and, in any
 # other file but a Markdown page, a call written name( that is not a definition. Not a line in a comment. With ast-grep
 # installed (<briefsg() output>), a file the syntax search covers has the calls it found in place of the text
@@ -735,18 +741,19 @@ briefcalls() { # <worktree> <name> <defs> [<briefsg() output>]
   lines=$(grep -vE -e "^[^:]*:[0-9]+:${dp#^}" -e "^[^:]*:[0-9]+:.*$dq" <<<"$lines" | briefsgout "$sg")
   sg=$(awk -F'\t' -v l="$lang" '$1 == "call" && (l == "" || $2 == l) { sub(/^[^\t]*\t[^\t]*\t/, ""); print }' <<<"$sg")
   [ -z "$sg" ] || lines=$(printf '%s\n%s\n' "$lines" "$sg" | grep .)
-  # The files with a match that is more than the name alone, then the others.
-  awk 'FILENAME == ARGV[1] { print; seen[$0]; next } !($0 in seen)' \
-    <(grep -vE -e "^[^:]*:[0-9]+:[[:space:]]*${n}[[:space:]]*$" <<<"$lines" | briefcode) <(briefcode <<<"$lines")
+  # The files with a match that is more than the name alone, then the others, each with its first lines (briefat()).
+  briefat "$(awk 'FILENAME == ARGV[1] { print; seen[$0]; next } !($0 in seen)' \
+    <(grep -vE -e "^[^:]*:[0-9]+:[[:space:]]*${n}[[:space:]]*$" <<<"$lines" | briefcode) <(briefcode <<<"$lines"))" < <(briefcode lines <<<"$lines")
 }
 # The build brief's starting point (card(), cardbuild()): for each tracked file (with or without a :line) and each
 # function (name() or name(args)) the issue names, in backticks or bare, the files that define it, the files that call
-# it (a call of a function; a file that names another by its path or name) and the test files the test map (mapread())
+# it, each with its first two lines there (file:12,40) (a call of a function; a file that names another by its
+# path or name) and the test files the test map (mapread())
 # ties to its file, one line each. The text says it is a starting point, never the scope: a call made by a name built at
 # run time, or in another language, is not found. Nothing when the issue names no tracked file or function, or the
 # search finds nothing for a name. The text starts with a blank line, as a part of the brief does.
 startbrief() { # <worktree> <issue json>
-  local wt=$1 toks t n defs hits tests m out='' lines='' fns=() files=() d sg
+  local wt=$1 toks t n defs dl hits tests m out='' lines='' fns=() files=() d sg
   mapfile -t toks < <(jq -r '[.title, .body] | map(strings) | join("\n") as $x
     | [($x | scan("`([^`\n]+)`") | .[0]), ($x | scan("(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_]*\\(\\)"))
        , ($x | scan("\\.?[A-Za-z0-9_][A-Za-z0-9_./-]*[A-Za-z0-9_](?::[0-9]+(?:-[0-9]+)?)?") | select(test("[./]")))] | unique | .[:80][]' <<<"$2")
@@ -756,10 +763,13 @@ startbrief() { # <worktree> <issue json>
   done
   m=$(mapread "$wt" 2>/dev/null) || m=''
   if [ ${#files[@]} -gt 0 ]; then
-    mapfile -t files < <(git -C "$wt" ls-files -- 2>/dev/null | grep -xF -f <(printf '%s\n' "${files[@]}") | head -n 20)
+    # Each path, ./ cut: its tracked file, else the one that ends with it (lib/x.sh: conveyor/lib/x.sh), none if two do.
+    mapfile -t files < <(git -C "$wt" ls-files -- 2>/dev/null | awk 'NR == FNR { sub(/^(\.\/)+/, ""); if ($0 != "") t[$0]; next }
+      { f[++k] = $0; if ($0 in t) x[$0]; s = $0; while (sub(/^[^\/]*\//, "", s)) if (s in t) { c[s]++; u[s] = $0 } }
+      END { for (s in c) if (c[s] == 1 && !(s in x)) y[u[s]]; for (i = 1; i <= k; i++) if (f[i] in x || f[i] in y) print f[i] }' <(printf '%s\n' "${files[@]}") - | head -n 20)
     for t in "${files[@]}"; do
-      hits=$({ git -C "$wt" -c core.quotePath=false grep -nIE -e "$(briefref "$wt" "$t")" -- . ':(exclude)*.md' 2>/dev/null; briefown "$wt" "$t"; } | briefcode | grep -vxF -- "$t")
-      out=''; [ -z "$hits" ] || out="named in $(briefrank "$hits")"
+      hits=$({ git -C "$wt" -c core.quotePath=false grep -nIE -e "$(briefref "$wt" "$t")" -- . ':(exclude)*.md' 2>/dev/null; briefown "$wt" "$t"; } | briefcode lines | t=$t awk -F: '$1 != ENVIRON["t"]')
+      hits=$(briefat "$(briefcode <<<"$hits")" <<<"$hits"); out=''; [ -z "$hits" ] || out="named in $(briefrank "$hits")"
       tests=''
       [ -z "$m" ] || tests=$(jq -r --arg f "$t" '.sources | objects | .[$f] // [] | .[]' <<<"$m")
       [ -z "$tests" ] || out+="${out:+; }mapped test files $(briefcap "$tests")"
@@ -773,10 +783,11 @@ startbrief() { # <worktree> <issue json>
     # With ast-grep installed, a file the syntax search covers has the definitions it found in place of the text
     # search's, so not a name in a comment or a string (briefsg()). The files in path order, as git grep -l gives them.
     sg=$(briefsg "$wt" "$n") || sg=''
-    defs=$({ briefsgout "$sg" <<<"$defs"; awk -F'\t' '$1 == "def" { print $3 }' <<<"$sg"; } | cut -d: -f1 | grep . | LC_ALL=C sort -u)
+    dl=$({ briefsgout "$sg" <<<"$defs"; awk -F'\t' '$1 == "def" { print $3 }' <<<"$sg"; } | grep .)
+    defs=$(cut -d: -f1 <<<"$dl" | grep . | LC_ALL=C sort -u) # bare, for the callers' search and the test map; dl, file:line, for the list
     hits=$(briefcalls "$wt" "$n" "$defs" "$sg")
     out=''
-    [ -z "$defs" ] || out="defined in $(briefcap "$defs")"
+    [ -z "$defs" ] || out="defined in $(briefcap "$(briefat "$defs" <<<"$dl")")"
     [ -z "$hits" ] || out+="${out:+; }called in $(briefcap "$hits")"
     tests=''
     [ -z "$m" ] || [ -z "$defs" ] || tests=$(mapfile -t d <<<"$defs"; jq -r '.sources as $s | [$ARGS.positional[] as $f | ($s | objects | .[$f] // [])[]] | unique[]' --args "${d[@]}" <<<"$m")

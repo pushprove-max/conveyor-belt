@@ -322,6 +322,14 @@ t_snapnodecision() {
   out=$(loop retry 7 2>&1); rc=$?
   [ "$rc" != 0 ] && [[ $out == *"issue #7 is held in the control record $ST/control.json"*"\`conveyor.sh control release 7\`"* ]] && [[ $out != *"has no card"* ]] \
     || fail "retry 7, held in the control record with no card, did not name that record, or said it has no card (exit $rc): $out"
+  # Bug it catches: the kept snapshot took c7 out of #7's reasons, but still counted #7, now held by the owner alone,
+  # under labelOrRule and not under you in .open.split until the next build.
+  exec {lk}>>"$ST/snapshot.json.lock" && flock -w 120 "$lk" || fail "the kept lock could not be held"
+  out=$(loop snapshot); exec {lk}>&-
+  [ "$(jq -c '[.open.held[] | select(.issue == 7) | [.reasons[].kind]]' <<<"$out")" = '[["you"]]' ] \
+    && jq -e --argjson b "$(jq -c .open.split <<<"$snap")" '.open.split | .you == $b.you + 1 and .labelOrRule == $b.labelOrRule - 1
+      and .queued == $b.queued and .landed == $b.landed and .belt == $b.belt' <<<"$out" > /dev/null \
+    || fail "after retry 7 --no-decision, #7 held by the owner alone is not moved from labelOrRule to you in the kept snapshot's split: before $(jq -c .open.split <<<"$snap"), after $(jq -c '[.open.split, .open.held]' <<<"$out")"
   loop control release 7 > /dev/null || fail "control release 7 failed"
   # The build is held off (its lock held), so the snapshot printed is the kept one, from before the retry.
   exec {lk}>>"$ST/snapshot.json.lock" && flock -w 120 "$lk" || fail "the kept lock could not be held"

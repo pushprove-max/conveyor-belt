@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/install.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/machineend.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
@@ -15,9 +16,9 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # One machine's Conveyor over one project, solo, with issue #1 (or the issues given), started in the background: sets
 # S (solo's main checkout) and mp (the machine's Conveyor), its output in $SH/machine.out. With lines given, the
-# card's session runs them before its build.
+# card's session runs them before its build. With a conveyor.sh given, the machine runs that copy of the engine.
 # shellcheck disable=SC2154 # P_solo is set by project(), with printf -v
-machine1() { # [issues json] [lines] [notest]
+machine1() { # [issues json] [lines] [notest] [conveyor.sh]
   SH=$T/$CASE/shared; mkdir -p "$SH"; export XDG_CONFIG_HOME=$T/$CASE/config # the machine's folder is the case's own
   project solo "${1:-[$(issue 1 2026-01-01)]}"
   dispatch; watchturns
@@ -30,7 +31,7 @@ machine1() { # [issues json] [lines] [notest]
     && mkdir -p "$S/conveyor/state" && echo 2 > "$S/conveyor/state/selfheals.parked"; } || fail "main's a.test.sh could not be taken out, or the parked fix's mark not written"
   [ -z "${2:-}" ] || { printf '%s\n' "$2" "$(cat "$STUB/build")" > "$SH/build" && mv "$SH/build" "$STUB/build"; }
   jq -n --arg s "$S" '{records: [{repo: "so_lo.1", main: $s}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
-  ( cd "$S" && CONVEYOR_MAIN=$S exec bash "$SRC/conveyor.sh" machine > "$SH/machine.out" 2>&1 ) & mp=$!
+  ( cd "$S" && CONVEYOR_MAIN=$S exec bash "${4:-$SRC/conveyor.sh}" machine > "$SH/machine.out" 2>&1 ) & mp=$!
 }
 
 # What the case inside t_machineleft and t_machinekilled starts (run_case's "t_$CASE": left_killed, left_stays; no
@@ -184,32 +185,104 @@ EOF
   trap - EXIT; wait "$a" "$b" 2>/dev/null || : # the trees ended on the stop's TERM
 }
 
-# D2. Bug it catches (#2709): a plugin update moves the machine's Conveyor to a new commit by a restart of its service;
-# a stop cut short after its freeze (the service manager's kill) left the loop and the card in flight stopped (state
-# T) for good. The machine runs here whole, not a call of machinestop (t_machinestopkilled): only the real machine
-# shows the old loop and card's session ended and the next machine's loop and look over the card together. With #1
-# in its build: TERM, the machine killed at that point, then the machine started from a copy of the engine (the new
-# commit): no process of the old machine is left, one loop runs on the new copy, and #1 is given back and built again.
+# D2. Bug it catches (#2709): a plugin update moves the machine's Conveyor to a new commit by install-service's restart
+# of its service; a stop cut short after its freeze (the service manager's kill) left the loop and the card in flight
+# stopped (state T) for good, the loop holding its project's run lock, so the new machine's loop said a loop already
+# ran and never served the project. On the first update to an engine with the stop's guard, the engine stopped is one
+# of before it: the new machine must end what that one left. The machine runs here whole, not a call of machinestop
+# (t_machinestopkilled): only the real machine shows the old loop and card's session ended and the next machine's loop
+# and look over the card together. The old machine runs a copy of the engine whose guard ends nothing, as an install
+# (so it has a commit, older than $B). With #1 in its build, install-service on $B restarts the service through stubs
+# of systemctl and launchctl as its service manager: TERM, KILL once the stop has frozen what it started, then the
+# service's own command. Then no process of the old machine is left, one loop runs on $B's install, and #1 is given
+# back and built again.
+# shellcheck disable=SC2154 # D, V and B are set by coderepo(), PSEV by psgated()
 t_machinemoved() {
-  local new=$T/$CASE/new f n
-  mkdir -p "$new" && psgated "$T/$CASE/gate"
-  machine1
+  local old n out m
+  coderepo; trap 'kill -TERM $(cat "$SH/moved.pid" 2>/dev/null) 2>/dev/null; chmod -R u+w "$T/$CASE"' EXIT
+  bash "$D/conveyor/conveyor.sh" install "$B" >/dev/null || fail "install of $B failed"
+  old=$V/$(printf '%040d' 0)/conveyor
+  copy_engine "$old" && printf '%s\n' 'machineguard() { cat > /dev/null; } # an engine of before the guard: it ends nothing' >> "$old/lib/machine.sh" \
+    || fail "the engine of before the guard was not made"
+  psgated "$T/$CASE/gate"
+  machine1 '' '' '' "$old/conveyor.sh"
   wait_until '[ -e "$SH/run/solo-1" ]' || fail "#1 did not start: $(cat "$SH/machine.out")"
-  MSALL=$(below "$mp"); trap 'kill -KILL $MSALL 2>/dev/null' EXIT
-  for f in "$SRC"/*; do [ "${f##*/}" = state ] || cp -r "$f" "$new/" || fail "the engine was not copied as the new commit"; done
+  MSALL=$(below "$mp"); trap 'kill -KILL $MSALL 2>/dev/null; kill -TERM $(cat "$SH/moved.pid" 2>/dev/null) 2>/dev/null; chmod -R u+w "$T/$CASE"' EXIT
+  # An engine of before the guard wrote no mark in its loop.json: the new machine finds what it left by its pid. The
+  # mark is taken out where the copy wrote one; an engine that writes none (main before the fix) keeps its loop.json
+  # as it is, so the case reaches install-service and fails on what the old machine left.
+  m=$XDG_CONFIG_HOME/conveyor/machine/loop.json
+  jq -c 'del(.mark)' "$m" > "$SH/loop" && mv "$SH/loop" "$m" || fail "the mark could not be taken out of the machine's loop.json: $(cat "$m")"
+  # stub: the service manager, as install-service drives it on Linux (systemctl) and macOS (launchctl). The stop
+  # TERMs the machine its file names and KILLs it once its stop has frozen what it started (psgated's event frozen);
+  # the start runs the service's own command in the background, its output in moved.out.
+  { printf '#!/usr/bin/env bash\nSH=%q\n' "$SH"; cat <<'EOF'
+stop() {
+  local p fd
+  p=$(jq -r .pid "$XDG_CONFIG_HOME/conveyor/machine/loop.json") && kill -TERM "$p" && exec {fd}<>"$PSEV/frozen" || exit 1
+  read -r -t 60 -u "$fd" _ || { echo "the machine's stop did not reach its step after the freeze" >&2; exit 1; }
+  kill -KILL "$p"; echo hold > "$PSEV/hold"
+}
+start() { # <the service's file>
+  local d a n
+  if [ "${1##*.}" = plist ]; then
+    [[ $(cat "$1") =~ \<array\>\<string\>([^<]*)\</string\>\<string\>([^<]*)\</string\> ]] && a=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" machine) || exit 1
+    d=$(sed -n 's/.*<key>WorkingDirectory<\/key><string>\(.*\)<\/string>.*/\1/p' "$1")
+  else eval "a=($(sed -n 's/^ExecStart=//p' "$1"))"; d=$(sed -n 's/^WorkingDirectory=//p' "$1"); fi
+  for n in {3..255}; do eval "exec $n>&-"; done
+  ( cd "$d" && exec "${a[@]}" ) < /dev/null > "$SH/moved.out" 2>&1 & echo $! > "$SH/moved.pid"
+}
+case "${0##*/} $*" in
+  "systemctl --user restart conveyor-machine.service") stop; start "$XDG_CONFIG_HOME/systemd/user/conveyor-machine.service" ;;
+  "launchctl bootout gui/"*/conveyor-machine) stop ;;
+  "launchctl bootstrap gui/"*conveyor-machine.plist) start "$3" ;;
+  "launchctl print"*) exit 1 ;;
+esac
+EOF
+  } > "$SH/bin/systemctl" && chmod +x "$SH/bin/systemctl" && cp "$SH/bin/systemctl" "$SH/bin/launchctl" || fail "the service manager's stubs were not written"
   rm -f "$SH/run/solo-1"
-  kill -TERM "$mp"
-  ev_wait frozen "$(loadlimit 30)" || fail "the machine's stop did not reach its step after the freeze: $(cat "$SH/machine.out")"
-  kill -KILL "$mp"; wait "$mp" 2>/dev/null
-  ev_signal hold
+  jq --arg c "$B" '.plugin.commit = $c' "$S/.conveyor/project.json" > "$SH/pack" && mv "$SH/pack" "$S/.conveyor/project.json" || fail "the pack was not pinned to $B"
+  out=$(cd "$S" && bash "$V/$B/conveyor/conveyor.sh" install-service 2>&1) || fail "install-service on $B exited non-zero: $out"
+  wait "$mp" 2>/dev/null; m=$(cat "$SH/moved.pid") || fail "install-service did not restart the machine's service: $out"
+  grep -qF "the machine's Conveyor runs Conveyor commit $B now (pid $m)" <<<"$out" || fail "the restarted machine does not run $B: $out"
+  # A poll: the processes the old machine left are not this shell's children, and no event says they ended.
   WAIT_CEILING=$(loadlimit 10) wait_until '[ -z "$(running $MSALL)" ]' 'running $MSALL' \
-    || fail "the machine was killed after its stop's freeze, and its loop or card is still there (T: stopped): $(running $MSALL)"
-  ( cd "$S" && CONVEYOR_MAIN=$S exec bash "$new/conveyor.sh" machine > "$SH/moved.out" 2>&1 ) & mp=$!
-  trap 'kill -TERM $mp 2>/dev/null; wait $mp 2>/dev/null' EXIT
+    || fail "the machine of before the guard was killed after its stop's freeze, and its loop or card is still there under the new machine (T: stopped): $(running $MSALL)"
   wait_until '[ -e "$SH/run/solo-1" ]' || fail "#1 was not built again on the new commit: $(cat "$SH/moved.out")"
   grep -qF 'issue #1 is given back' "$SH/moved.out" || fail "the new loop did not give #1 back: $(cat "$SH/moved.out")"
-  [ "$(jq -r '.checkout // empty' "$S/conveyor/state/loop.json")" -ef "$new" ] || fail "the loop does not run on the new commit: $(cat "$S/conveyor/state/loop.json")"
-  n=$(pgrep -P "$mp" -f 'conveyor\.sh serve' | grep -c .); [ "$n" = 1 ] || fail "$n loops run under the new machine, not one: $(running $(pgrep -P "$mp"))"
+  [ "$(jq -r '.commit // empty' "$S/conveyor/state/loop.json")" = "$B" ] || fail "the loop does not run on the new commit: $(cat "$S/conveyor/state/loop.json")"
+  n=$(pgrep -P "$m" -f 'conveyor\.sh serve' | grep -c .); [ "$n" = 1 ] || fail "$n loops run under the new machine, not one: $(running $(pgrep -P "$m"))"
+}
+
+# Bug it catches (#2709): the next machine's look for what the machine before it left (machinegone, called directly)
+# must end only the processes of that machine. Two stand-ins carry marks of one pid, CONVEYOR_MACHINE_ID=999999.1 and
+# 999999.12. With no loop.json, one that does not read, and one whose machine still runs (this shell's pid and start
+# time, its mark .1), nothing is ended; with the machine of mark .1 gone, its stand-in is ended and the one of .12 (the
+# mark of another machine of the same pid) runs on.
+t_machinebefore() {
+  local d=$T/$CASE a b j f me=$BASHPID
+  mkdir -p "$d/main/conveyor/state" && export XDG_CONFIG_HOME=$d/config || fail "the case's folders could not be made"
+  j=$XDG_CONFIG_HOME/conveyor/machine/loop.json
+  CONVEYOR_MACHINE_ID=999999.1 sleep 600 & a=$! # sleep: stand-ins held until the case or machinegone ends them
+  CONVEYOR_MACHINE_ID=999999.12 sleep 600 & b=$! # sleep: a stand-in held until the case ends it
+  MSALL="$a $b"; trap 'kill $MSALL 2>/dev/null' EXIT # a global: the trap runs after this function's locals are gone
+  cat > "$d/caller.sh" <<'EOF'
+m=$1 src=$2; shift 2
+cd "$m" && export CONVEYOR_MAIN=$m && . "$src/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$src/commands/machine.sh")" || exit 9
+mkdir -p "$MACH" && machinegone
+EOF
+  for f in none '{' alive; do
+    case $f in none) rm -f "$j" ;; '{') mkdir -p "${j%/*}" && echo '{' > "$j" ;;
+      alive) jq -cn --argjson p "$me" --arg t "$(p_started "$me")" '{pid: $p, started: $t, mark: "CONVEYOR_MACHINE_ID=999999.1"}' > "$j" ;; esac
+    bash "$d/caller.sh" "$d/main" "$SRC" > "$d/caller.out" 2>&1 || fail "machinegone with loop.json $f exited non-zero: $(cat "$d/caller.out")"
+    [ -n "$(running $a)" ] && [ -n "$(running $b)" ] && [ ! -s "$d/caller.out" ] || fail "machinegone with loop.json $f ended a process or said so: $(cat "$d/caller.out")"
+  done
+  jq -cn '{pid: 999999, started: "never", mark: "CONVEYOR_MACHINE_ID=999999.1"}' > "$j"
+  bash "$d/caller.sh" "$d/main" "$SRC" > "$d/caller.out" 2>&1 || fail "machinegone exited non-zero: $(cat "$d/caller.out")"
+  [ -z "$(running $a)" ] || fail "the process with the mark of the machine that is gone runs on: $(running $a) $(cat "$d/caller.out")"
+  [ -n "$(running $b)" ] || fail "machinegone ended the process with another machine's mark of the same pid"
+  grep -qxF "conveyor: the machine's Conveyor before this one (pid 999999) left processes of its own (1): they are ended" "$d/caller.out" \
+    || fail "machinegone did not say what it ended: $(cat "$d/caller.out")"
 }
 
 # Bug: a loop held back wrote why at every turn, the same line each time, so the output of the machine's Conveyor

@@ -204,7 +204,7 @@ test('v2 Machine Tuning: Copy agent prompt and Preview prompt hold only the chec
   }
   // Bug: after a feed redraw kept the shown button, its note was a detached one and never said Copied. The Health data
   // must differ from what page() delivered (full(), dated T0): the feed skips the redraw of a panel whose part has not
-  // changed (drawnFrom in parts/app-feed.js), and the Copied check then passes with no feed redraw.
+  // changed (drawnFrom in parts/app-feed.js), and the Copied check then holds with no feed redraw.
   const button = copyButton(w), renders = Number(el(w).dataset.renders);
   next(w, full(T0 + 60000));
   await settled();

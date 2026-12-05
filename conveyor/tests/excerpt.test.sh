@@ -60,18 +60,16 @@ t_excerpts() {
   [ "$(jq -c '[.[].at] | unique' <<<"$x")" = '["a.txt:1","long.txt:9","mid.txt:2"]' ] \
     || fail "a declined finding's lines are not kept (a DECLINED line was read as no finding), or a LIMIT CONFLICT cited its quote, for the review: $(cat "$w.review"): $x"
   # Bugs caught (#1381): the lines beside each finding in the judge's message (judgefindings()) left out the lines near
-  # the cited one, and, with the tree before the last fix round, the cited line that fix deleted (f2).
+  # the cited one, and, with the tree before the last fix round, the cited line that fix deleted (f2). The new f.txt's
+  # staged lines are each one the inlined change adds, so they are left out (t_judgediffshown); a.txt's line 1 is not.
   echo '[{"n":1,"place":"inside","finding":"[P1] f.txt:2 the fix deleted f2"},{"n":2,"place":"inside","finding":"[P1] a.txt:2 wrong case"},{"n":3,"place":"inside","finding":"[P1] f.txt:3 f3 is wrong"}]' > "$w.judge.marks"
   # shellcheck disable=SC2034 # STE and TRYFOLD (lib/session.sh's) are read by the sourced lib/review.sh
   x=$(eval "$(grep -E '^(ROLLOUT|NOTFINDING)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD=''; . "$SRC/lib/review.sh"; judgefindings "$w" "$fx")
   [ "$(awk '/^F2 /{ exit } /^F1 /{ on = 1 } on' <<<"$x")" = 'F1 [inside the diff; proof line: none] [P1] f.txt:2 the fix deleted f2
-  Lines at f.txt:2 (the staged change):
-    1: f1
-    2: f3
   Lines at f.txt:2 (the code before the last fix round):
     1: f1
     2: f2
-    3: f3' ] || fail "the judge's lines for f.txt:2 are not the staged lines near it and the lines the fix deleted: $x"
+    3: f3' ] || fail "the judge's lines for f.txt:2 are not the lines the fix deleted with the lines near them: $x"
   [ "$(awk '/^F3 /{ exit } /^F2 /{ on = 1 } on' <<<"$x" | head -4)" = 'F2 [inside the diff; proof line: none] [P1] a.txt:2 wrong case
   Lines at a.txt:2 (the staged change):
     1: one
@@ -79,9 +77,6 @@ t_excerpts() {
   # Bug: the staged f.txt has no line 3, but its lines 1 and 2 (near the citation) counted as the cited line kept, so
   # the judge lost line 3 of the tree before the fix round (a line that fix did not delete).
   [ "$(awk '/^F3 /{ on = 1 } on' <<<"$x")" = 'F3 [inside the diff; proof line: none] [P1] f.txt:3 f3 is wrong
-  Lines at f.txt:3 (the staged change):
-    1: f1
-    2: f3
   Lines at f.txt:3 (the code before the last fix round):
     1: f1
     2: f2
@@ -101,6 +96,56 @@ t_judgecontext() {
   want=$(for i in $(seq 10 30); do if [ "$i" = 20 ]; then echo '    20: twenty'; else echo "    $i: $i"; fi; done)
   [ "$(awk '/^  Lines at / { on = /\(the staged change\):$/; next } on' <<<"$x")" = "$want" ] \
     || fail "the judge's lines for c.txt:20 are not lines 10 to 30 of the staged change: $x"
+}
+
+# Issue 2939. Bugs it catches: the judge was told to read the file of the staged change when its message held the
+# whole change already, so it read the change twice; beside a finding came again staged lines that the inlined change
+# adds each of (n.txt:3, a new file; m.txt:1); a finding's later file:line (its proof's c.txt:20) gave no lines, also
+# when it cited n.txt:3 three times before it (the repeats took EXCERPTCITES); one finding's later citations took the
+# EXCERPTS budget from the next finding's first. The lines of the other sides (HEAD's, the first ruling's) and staged
+# lines the change does not add stay. The cutoff is exact: a change of JUDGEDIFFLINES lines is not inlined, and its
+# judge is told of the file even when the brief quotes an inlined change. A judge call with no findings part (as
+# hollowproof()'s) on a small change is told of the file too: it was not, as the file's size alone decided. It calls
+# judgefindings(), judgeinlined(), judgeoc() and excerpts() alone, as judged(), judgetry() and cardreview() call them,
+# with OpenCode's CLI (ocrun()) stubbed to keep what it was told; t_judgeinlinesmall and t_judgeinlinebig
+# (judgeminor.test.sh) check a Claude judge's hint.
+t_judgediffshown() {
+  local w=$T/$CASE/w ft a n x
+  mkdir -p "$w" && git -C "$w" init -q && seq 1 40 > "$w/c.txt" && echo b > "$w/m.txt" && git -C "$w" add -A \
+    && git -C "$w" -c user.name=t -c user.email=t@example.com commit -qm base && echo R > "$w/m.txt" \
+    && git -C "$w" add -A && ft=$(git -C "$w" write-tree) && { seq 1 19; echo twenty; seq 21 40; } > "$w/c.txt" \
+    && echo B > "$w/m.txt" && seq 1 5 > "$w/n.txt" && git -C "$w" add -A || fail "the worktree could not be made"
+  echo '[{"n":1,"place":"inside","finding":"[P1] n.txt:3 a new line, as n.txt:3 shows. Proof: At n.txt:3: `3`; then At c.txt:20: `twenty`"},{"n":2,"place":"inside","finding":"[P1] m.txt:1 wrong letter"}]' > "$w.judge.marks"
+  a=$w.asked n=$(git -C "$w" diff --cached | wc -l)
+  # shellcheck disable=SC2034 # STE, TRYFOLD (lib/session.sh's), model and effort (judgecall()'s) are read by the sourced lib/review.sh
+  ask() { ( eval "$(grep -E '^(ROLLOUT|NOTFINDING)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD='' model=m effort=e; . "$SRC/lib/review.sh"; JUDGEDIFFLINES=$1
+    ocrun() { cat > "$a"; } # stub: the judge's CLI; only what it is told is read
+    x=$(judgefindings "$w" '' "$ft") && rm -rf "$w.rv" && mkdir "$w.rv" && JUDGEINLINE=$(judgeinlined "$x") judgeoc "$w" 'the instructions' "$2"$'\n\n'"$x" ) \
+    || fail "judgefindings $w '' $ft or judgeoc failed with JUDGEDIFFLINES=$1"; }
+  ask $((n + 1)) 'the brief'
+  grep -qxF '# The staged change (git diff --cached)' "$a" && ! grep -qF "is the file $w.rv/staged.diff" "$a" \
+    || fail "with a change of $n lines and JUDGEDIFFLINES=$((n + 1)), the judge was told to read $w.rv/staged.diff with the whole change in its message, or it was not inlined: $(cat "$a")"
+  ! grep -qF 'Lines at n.txt:3 (the staged change):' "$a" && ! grep -qF 'Lines at m.txt:1 (the staged change):' "$a" \
+    || fail "the staged lines of n.txt:3 or m.txt:1, each a line the inlined change adds, came again: $(cat "$a")"
+  grep -qF 'Lines at m.txt:1 (the code before the change):' "$a" && grep -qF 'Lines at m.txt:1 (the code at the first ruling):' "$a" \
+    || fail "the lines of m.txt:1 before the change or at the first ruling were dropped with its staged lines: $(cat "$a")"
+  grep -qF 'Lines at c.txt:20 (the staged change):' "$a" && grep -qF 'Lines at c.txt:20 (the code before the change):' "$a" \
+    || fail "the proof's c.txt:20, F1's citation after three of n.txt:3, gave no lines, or its staged lines 10 to 30 (only line 20 added) were dropped: $(cat "$a")"
+  ask "$n" $'the brief, quoting an old judge message:\n# The staged change (git diff --cached)\ndiff --git a/q b/q'
+  grep -qF "You have no shell: the staged change (\`git diff --cached\`) is the file $w.rv/staged.diff." "$a" \
+    && [ "$(grep -cxF '# The staged change (git diff --cached)' "$a")" = 1 ] && grep -qF 'Lines at n.txt:3 (the staged change):' "$a" \
+    || fail "with a change of $n lines and JUDGEDIFFLINES=$n, the judge was not told of its file (the brief quotes an inlined change), it was inlined, or n.txt:3 lost its staged lines: $(head -n 40 "$a")"
+  # shellcheck disable=SC2034 # STE, TRYFOLD, model and effort are read by the sourced lib/review.sh
+  ( eval "$(grep -E '^(ROLLOUT|NOTFINDING)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD='' model=m effort=e; . "$SRC/lib/review.sh"
+    ocrun() { cat > "$a"; } # stub: the judge's CLI; only what it is told is read
+    rm -rf "$w.rv" && mkdir "$w.rv" && judgeoc "$w" 'Read the test file c.txt' 'no findings part' ) || fail "judgeoc with no findings part failed"
+  grep -qF "is the file $w.rv/staged.diff." "$a" \
+    || fail "a judge call with no findings part (as hollowproof()'s) on a change of $n lines (under JUDGEDIFFLINES) was not told of its file: $(cat "$a")"
+  printf '%s\n' '[P1] c.txt:1 first. Proof: At c.txt:2: `2`' '[P1] c.txt:3 second' > "$w.review"
+  # shellcheck disable=SC2034 # STE and TRYFOLD (lib/session.sh's) are read by the sourced lib/review.sh
+  x=$(eval "$(grep -E '^(ROLLOUT|NOTFINDING)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD=''; . "$SRC/lib/review.sh"; EXCERPTS=2; excerpts "$w")
+  [ "$(jq -c 'map(.at)' <<<"$x")" = '["c.txt:1","c.txt:3"]' ] \
+    || fail "with EXCERPTS=2, the first finding's second citation (c.txt:2) took the second finding's first (c.txt:3): $x"
 }
 
 # #2531 D2. Bug: a judged review built the same lines again for each reader. judgemarks() and cardreview() each read
@@ -180,6 +225,19 @@ t_exdetailarchived() {
     || fail "history excerpts $c loses the archived card's steps or excerpts: $(loop history excerpts "$c")"
 }
 
+# Self-heals list, of #2903's cold fallback. Bug it catches: history reviews read the live and retried records alone,
+# so once the archive run moved a landed card's lines to the monthly archive it gave `reviews: []` and lost the stop
+# of its loopend line. The card's id is of 2026-02 and its lines are in the 2026-03 file.
+t_revdetailarchived() {
+  local c=c20260228T230000-x-0
+  setup '[]'; mkdir -p "$ST/archive"
+  printf '%s\n' "{\"card\":\"$c\",\"step\":\"review\",\"time\":\"2026-03-01T00:01:00Z\",\"result\":\"NO-GO\",\"reason\":\"[P2] a.sh:2 a leak\"}" \
+    "{\"card\":\"$c\",\"step\":\"loopend\",\"time\":\"2026-03-01T00:02:00Z\",\"result\":\"ok\",\"stop\":\"new-p2\",\"pass\":1,\"rounds\":0}" \
+    | gzip -c > "$ST/archive/cards-2026-03.jsonl.gz"
+  [ "$(loop history reviews "$c" | jq -c '.reviews | map([.time, .verdict, .loopEnd])')" = '[["2026-03-01T00:01:00Z","NO-GO",{"stop":"new-p2","own":1,"rounds":0}]]' ] \
+    || fail "history reviews $c loses the archived card's review or its loop's end: $(loop history reviews "$c")"
+}
+
 # #2032 D4. Bugs: history reviews gives another card's reviews, numbers them other than the track does, loses the
 # judge's sort, effect or reason of a finding (or its order in the review), gives a review the judge did not read no
 # findings (its [P<n>] lines are them), drops an answer's id or its first round and line, or drops bookSec. The reader is called on
@@ -231,4 +289,34 @@ EOF
   r=$(loop history reviews c7) || fail "history reviews c7 failed: $r"
   [ "$(jq -c '.reviews | map(.findings)' <<<"$r")" = "[$d,$d,$d,[{\"text\":\"[P2] b.txt:1 gone\",\"sort\":null,\"effect\":null,\"reason\":null}]]" ] \
     || fail "history reviews c7: a reused review (or a reuse of one) does not give the judge's declined finding and reason of the review it reuses, or one that reuses no review of c7 does not give its own [P<n>] lines: $r"
+}
+
+# Self-heals list, of #2744. Bug it catches: the card records got a `land refused` and a `fit` line, but no
+# `conveyor.sh history` selector printed a card's record lines, so neither line could be read there. c7 has a refused
+# landing and a fit; c8's line between them is not c7's; c9 has no line, so it prints nothing. Review E1: a retry
+# copies an archived card's lines to the retried file, so the refusal and fit, archived, came again after them from
+# retried.jsonl, out of time order; here they are in both, and a later live line follows.
+t_histrecords() {
+  setup '[]'; mkdir -p "$ST/archive"
+  local r c7='[{"card":"c7","issue":7,"step":"land","time":"2026-01-01T00:01:00Z","result":"refused","reason":"stale","sec":4},{"card":"c7","issue":7,"step":"fit","time":"2026-01-01T00:03:00Z","result":"ok","fitKind":"clean","sec":1},{"card":"c7","issue":7,"step":"start","time":"2026-01-01T00:05:00Z","result":"ok"}]'
+  jq -c '.[0], {card: "c8", issue: 8, step: "land", time: "2026-01-01T00:02:00Z", result: "refused", reason: "turn", sec: 2}, .[1]' <<<"$c7" \
+    | tee -a "$ST/retried.jsonl" | gzip -c > "$ST/archive/cards-2026-01.jsonl.gz"
+  jq -c '.[2]' <<<"$c7" >> "$ST/cards.jsonl"
+  r=$(loop history records c7) || fail "history records c7 failed: $r"
+  [ "$(jq -sc . <<<"$r")" = "$c7" ] || fail "history records c7 does not print c7's land refused, fit and start lines alone, each once, oldest first: $r"
+  r=$(loop history records c9) && [ -z "$r" ] || fail "history records c9, a card with no line, does not print nothing: $r"
+}
+
+# Review follow-up of the card above. Bug it catches: `conveyor.sh history <card id>` had no case for a card id, so it
+# printed usage and exited 2 even after the card recorded two fits, and its fit lines could not be read there. A word
+# that is not a card id still gets the usage and exit 2.
+t_histcardid() {
+  setup '[]'
+  local r c='c20261205T110009-demo-0' l='[{"card":"c20261205T110009-demo-0","issue":0,"step":"fit","time":"2026-01-01T00:01:00Z","result":"ok","fitKind":"clean","sec":1},{"card":"c20261205T110009-demo-0","issue":0,"step":"fit","time":"2026-01-01T00:03:00Z","result":"ok","fitKind":"clean","sec":2}]'
+  jq -c '.[]' <<<"$l" >> "$ST/cards.jsonl"
+  r=$(loop history "$c") || fail "history $c exited $? after two fits: $r"
+  [ "$(jq -sc . <<<"$r")" = "$l" ] || fail "history $c does not print its two fit lines, oldest first: $r"
+  # Review E1: a card id of the right form with no record line prints nothing and exits 0, as `history records` does.
+  r=$(loop history c20261205T110009-demo-9 2>&1) && [ -z "$r" ] || fail "history c20261205T110009-demo-9, a card id with no line, does not print nothing and exit 0: $r"
+  r=$(loop history nocard 2>&1); [ $? = 2 ] && [[ $r == usage:* ]] || fail "history nocard, not a card id, does not print usage and exit 2: $r"
 }

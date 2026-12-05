@@ -479,8 +479,15 @@ window.DASH_APP.panel({
       const a = h('a', 'needs-rules-link', text), q = `&project=${encodeURIComponent(x.repo)}&repo=${encodeURIComponent(x.repo)}&view=${view}${rule ? `&rule=${rule}` : ''}#`;
       a.href = ctx.panelHref(id).replace('#', q); a.dataset.act = act;
       // The view and the rule go in the jump's new address alone (goTo's set): put in the address left, they named
-      // Live Floor's Lanes view on Board v2, and its jump then landed on the first view of the panel, Rules.
-      a.addEventListener('click', (e) => { if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; e.preventDefault(); ctx.pickRepo(x.repo); ctx.goTo(id, rule ? { rule, view } : { view }); });
+      // Live Floor's Lanes view on Board v2, and its jump then landed on the first view of the panel, Rules. The project
+      // goes there too: picked before the jump, it went in the address left, so Back kept it. pickRepo() after the jump
+      // then reads the project's parts and says which project shows.
+      a.addEventListener('click', (e) => {
+        if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        ctx.goTo(id, { project: x.repo, repo: x.repo, view, ...(rule ? { rule } : {}) });
+        ctx.pickRepo(x.repo);
+      });
       return a;
     };
     // The models a project runs or offers with no price: one line, the count, and a link to the list in Model prices.
@@ -682,7 +689,7 @@ window.DASH_APP.panel({
       const ends = (s) => (s ? [h('span', 'option-space', s.replace(/\s/g, '␣'))] : []), part = (o) => /^(\s*)([\s\S]*?)(\s*)$/.exec(o);
       options.forEach((o, i) => { // The default has a chip: a text mark can be another option's own text.
         const b = h('button', 'btn btn-option'), mine = o === x.proposedDefault, [, lead, mid, tail] = part(o), said = h('span', 'option-said');
-        said.append(...ends(lead)); ctx.text.fill(said, mid, null, new Set(), 'why', true); said.append(...ends(tail)); b.append(said); b.type = 'button'; b.setAttribute('aria-label', `Option ${i + 1}: ${o}${mine ? ', the proposed default' : ''}`); if (mine) b.append(ctx.chip('Default', 'info'));
+        said.append(...ends(lead)); ctx.text.fill(said, mid, null, new Set(), 'why-said', true); said.append(...ends(tail)); b.append(said); b.type = 'button'; b.setAttribute('aria-label', `Option ${i + 1}: ${o}${mine ? ', the proposed default' : ''}`); if (mine) b.append(ctx.chip('Default', 'info'));
         b.addEventListener('click', () => send(x, o, note, controls)); form.append(b); controls.push(b);
       });
       typed.type = 'button';

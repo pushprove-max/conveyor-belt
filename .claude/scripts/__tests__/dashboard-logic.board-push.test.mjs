@@ -77,7 +77,7 @@ test('autoPushHelp: the cards pushed together with Batch pushes On, each by itse
   const EACH = 'With the rule Auto-push landed cards On (Rules page), Conveyor pushes each card by itself.';
   const ctl = (rules) => ({ mode: 'run', rules });
   assert.equal(autoPushHelp(ctl({ push: true, pushbatch: true })),
-    'With the rules Auto-push landed cards and Batch pushes after combined tests On (Rules page), Conveyor pushes the cards together after their combined test run passes.');
+    'With the rules Auto-push landed cards and Batch pushes after combined tests On (Rules page), Conveyor pushes the cards together after their combined test run has passed.');
   assert.equal(autoPushHelp(ctl({ pushbatch: false })), EACH, 'Batch pushes Off');
   assert.equal(autoPushHelp(ctl({})), EACH, 'pushbatch missing');
   assert.equal(autoPushHelp(ctl({ pushbatch: 'true' })), EACH, 'pushbatch not a boolean');

@@ -171,7 +171,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   local model=$4 effort=$5 rc roll s sec f run='' no='' kn='' t=''
   rm -f "$1.review.new"; sec=$SECONDS; codexsb read-only
   [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { echo "the staged change could not be read before the review"; return 1; }
-  (cd "$1" && codexargs && serenaargs "$1" review codex && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$model" \
+  (cd "$1" && codexargs && serenaargs "$1" review codex && reviewbin && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$model" \
     -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$1.review.new" - <<<"$3$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) & # Serena by the rule Serena (lib/serena.sh)
   watch $! "$1.events" "$1.live" review "$model" "" "$effort"; rc=$?; sec=$((SECONDS - sec))
   # With no Codex sandbox (codexsb()), a write the review made is undone: the worktree is put back to the change it was given.
@@ -285,12 +285,13 @@ opencodereview() { # <worktree> <brief> <instructions> <model> <effort>
 # With ast-grep installed (bin/ast-grep runs) and no noshell (a judge call outside the review), also Bash, whose one allowed command is cb-ast, with bin/ on its PATH (reviewpath(), in the session's subshell): Claude Code's own read-only commands (ls, git status) run too; a write, a cb-ast write option, a chain, a redirect or an env prefix is refused.
 reviewtools() { # [noshell]
   local t=Read,Grep,Glob a=(); claudedyn # CLAUDE_PP (lib/control.sh)
-  REVIEW_BIN=${HERE%/*}/bin REVIEW_SAY='You have no shell'
-  if [ "${1:-}" != noshell ] && "$REVIEW_BIN/ast-grep" --version >/dev/null 2>&1; then t+=,Bash a=(--allowedTools 'Bash(cb-ast:*)')
-    REVIEW_SAY="Your shell runs one command, cb-ast, a read-only ast-grep: cb-ast run -p '<pattern>' -l <language> [<path>...]. It refuses every command that writes"
-  else REVIEW_BIN=''; fi
+  REVIEW_BIN='' REVIEW_SAY='You have no shell'; [ "${1:-}" = noshell ] || reviewbin
+  if [ -n "$REVIEW_BIN" ]; then t+=,Bash a=(--allowedTools 'Bash(cb-ast:*)')
+    REVIEW_SAY="Your shell runs one command, cb-ast, a read-only ast-grep: cb-ast run -p '<pattern>' -l <language> [<path>...]. It refuses every command that writes"; fi
   REVIEW_TOOLS=(--permission-mode default "${CLAUDE_PP[@]}" --tools "$t" "${a[@]}" --setting-sources "" --strict-mcp-config)
 }
+# REVIEW_BIN: bin/ (cb-ast) when bin/ast-grep runs, else empty; reviewpath() puts it first on PATH (a Codex one too).
+reviewbin() { REVIEW_BIN=$(sgbindir) || REVIEW_BIN=''; } # sgbindir(): lib/agy.sh
 reviewpath() { [ -z "$REVIEW_BIN" ] || export PATH="$REVIEW_BIN:$PATH"; }
 # One Claude review (a backup when Codex usage runs out), called by review() and ending as it does: the same
 # instructions and brief, the same answer file, record fields and spent file, its stream read as a session's is
@@ -486,10 +487,9 @@ square brackets right after its level, as `[P1][<kind>] file:line what. Proof: <
 judgemarks() { # <worktree> <the always-accepted kinds, a JSON array>
   grep -Ev "$NOTFINDING" "$1.review" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' \
     | jq -cRn --argjson always "$2" --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" --rawfile names <(git -C "$1" diff --cached --no-renames --name-only) --rawfile pl <(proofline "$1") \
-      --rawfile hunks <(git -C "$1" diff --cached --no-renames -U0 | awk '/^diff --git / { h = 1; f = "" } h && /^\+\+\+ b\// { f = substr($0, 7); sub(/\t$/, "", f) }
-        /^@@ / { h = 0; if (f != "") { split($3, a, ","); s = substr(a[1], 2) + 0; print f "\t" s "\t" s + (a[2] == "" ? 1 : a[2] == 0 ? 2 : a[2] + 0) - 1 } }') "$RX$LIMITCUT"'
+      --rawfile hunks <(git -C "$1" diff --cached --no-renames -U0 | diffhunks 2) "$RX$LIMITCUT$HUNKSJQ"'
       ($names | split("\n") | map(select(. != ""))) as $files | ($pl | split("\n")) as $pw
-      | ($hunks | split("\n") | map(select(. != "") | split("\t") | {file: .[0], from: (.[1] | tonumber), to: (.[2] | tonumber)})) as $h
+      | ($hunks | hunks) as $h
       | def changed: (.[0] | ltrimstr("./")) as $p | (.[1] | tonumber) as $ln | any($files[]; . == $p) and (all($h[]; .file != $p) or any($h[]; .file == $p and .from <= $ln and $ln <= .to));
         [inputs] | to_entries | map(.value as $l | ($l | split($wt) | join("") | split($real) | join("") | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]+)")]) as $ws
         | {n: (.key + 1), finding: $l, proof: ($pw[.key] // "none"),
@@ -571,21 +571,21 @@ judgetry() { # <worktree> <instructions> <the brief and the findings>
   return 0 # a read above that failed (no events: a try ended before its CLI) leaves f empty, and is no failure to start
 }
 # The judge's message from its findings on (judged()): the whole staged change when it is under JUDGEDIFFLINES lines, then
-# each finding of <worktree>.judge.marks with the lines it cites (excerpts(), as the Board shows them): the judge reads
-# the rest of the diff (its file) and the code by its tools. A finding with no lines that can be read has none beside it.
+# each finding of <worktree>.judge.marks with the lines it cites (excerpts(), as the Board shows them), less the staged ones that change adds each of (exshown()):
+# the judge reads a larger diff (its file, judgediffsay()) and the code by its tools. A finding with no lines that can be read has none beside it.
 # Each finding's lines come with JUDGECONTEXT lines before and after them, and, with <the tree before the last fix round>, the lines that fix deleted too,
 # as the Board shows them; with <the tree of the card's first ruling> (card()'s ftree), the lines as they were then, when they differ. The replay (replay.sh) writes the marks file it reads.
-JUDGEDIFFLINES=1200 JUDGECONTEXT=10
+JUDGECONTEXT=10
 judgefindings() { # <worktree> [<the tree before the last fix round> [<the tree of the card's first ruling>]]
-  local d m f ex ex2
+  local d m f ex ex2 h=''
   d=$(git -C "$1" diff --cached 2>/dev/null) || d=''
-  [ -z "$d" ] || [ "$(wc -l <<<"$d")" -ge "$JUDGEDIFFLINES" ] || printf '# The staged change (git diff --cached)\n%s\n\n' "$d"
+  [ -z "$d" ] || ! judgediffinline "$(wc -l <<<"$d")" || { printf '%s\n%s\n\n' "$JUDGEDIFFHEAD" "$d"; h=$(git -C "$1" diff --cached -U0 2>/dev/null | diffhunks 0); }
   echo '# The findings'
   while IFS= read -r m; do
     jq -r '"F\(.n) [\({inside: "inside the diff", outside: "outside the diff", none: "no place"}[.place])\(if .kind then "; always accepted: \(.kind)" else "" end); proof line: \(.proof // "none")] \(.finding)"' <<<"$m"
     f=$(jq -r .finding <<<"$m")
     ex=$(excerpts "$1" "${2:-}" <(printf '%s\n' "$f") "$JUDGECONTEXT") || ex='[]'
-    [ -z "${3:-}" ] || [ "$3" = "${2:-}" ] || { ex2=$(excerpts "$1" "$3" <(printf '%s\n' "$f") "$JUDGECONTEXT") && ex2=$(jq -c --argjson e "$ex2" '. as $x | . + [$e[] | select(.side == "fix") | select(. as $y | any($x[]; .side == "fix" and .lines == $y.lines) | not) | .side = "ruling"]' <<<"$ex") && ex=$ex2; } || :
+    [ -z "${3:-}" ] || [ "$3" = "${2:-}" ] || { ex2=$(excerpts "$1" "$3" <(printf '%s\n' "$f") "$JUDGECONTEXT") && ex2=$(jq -c --argjson e "$ex2" '. as $x | . + [$e[] | select(.side == "fix") | select(. as $y | any($x[]; .side == "fix" and .lines == $y.lines) | not) | .side = "ruling"]' <<<"$ex") && ex=$ex2; } || :; [ -z "$h" ] || { ex2=$(exshown "$h" <<<"$ex") && ex=$ex2; } || :
     jq -r '.[] | .from as $f | "  Lines at \(.at) (\({new: "the staged change", old: "the code before the change", fix: "the code before the last fix round", ruling: "the code at the first ruling"}[.side])):", (.lines | to_entries[] | "    \($f + .key): \(.value)")' <<<"$ex"
   done < <(jq -c '.[]' "$1.judge.marks")
 }
@@ -702,7 +702,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
     j=$(jq -cn '{failed: "the findings could not be read for the judge"}'); stood=1
   elif [ -z "$before" ] || before="# Findings already declined on the cards of this issue"$'\n'"$before"$'\n\n'
     ! { light=$(judgelight) && lightok "$wt" || light=''
-      j=$(CALLSEAT=${light:-${CALLSEAT:-}} judgecall "$wt" "$(judgeprompt)" "$4"$'\n\n'"$back$before$outside$(judgefindings "$wt" "${7:-}" "${8:-}")"); jr=$?; je=$(clock); [ "$jr" = 0 ]; }; then stood=1
+      j=$(fs=$(judgefindings "$wt" "${7:-}" "${8:-}"); JUDGEINLINE=$(judgeinlined "$fs") CALLSEAT=${light:-${CALLSEAT:-}} judgecall "$wt" "$(judgeprompt)" "$4"$'\n\n'"$back$before$outside$fs"); jr=$?; je=$(clock); [ "$jr" = 0 ]; }; then stood=1
   # What it said of each finding: its one decision line that parses whole, an accepted one with its reason and cost,
   # else the finding is accepted (a duplicate id, no decision line). Another line that starts with its number (a
   # summary such as `F1 is a real problem`) does not cancel its one decision line. A line for no finding of the
@@ -786,7 +786,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
     | if $b == "" or . == null then . else . + {back: ($b | split("\n") | map(select(startswith("- "))))} end)}' <<<"$5" 2>/dev/null || printf '%s\n' "$5"
 }
 # The P3 findings the review still holds after the judge (judged()) are handled by the control record's rule P3 (the
-# Rules tab). On, the default, each is a finding as a P2 is: it makes a NO-GO (one whose findings are all P2 or P3 gets no fix round, unless the card is at the follow-up depth cap, is under its reviewsmin reviews, has minorstop off or is at review 1 with a harm P2 while its build session is warm (afterreview()), and the review is not its last: card.sh loopstop() new-p2, after max-reviews) and, still open
+# Rules tab). On, the default, each is a finding as a P2 is: it makes a NO-GO (one whose findings are all P2 or P3 gets no fix round, unless the card is at the follow-up depth cap, is under its reviewsmin reviews, has minorstop off or has a harm P2 while its build session is warm and has not had that warm round yet (afterreview()), and the review is not its last: card.sh loopstop() new-p2, after max-reviews) and, still open
 # after the last review, is filed as a follow-up of the pack's P3 priority, or of none (followups()). Off, each becomes a line
 # `MINOR: <finding>` of the review: listed on the card's review line and counted there (donewhen.sh counts()), but no finding
 # (NOTFINDING): no fix round and no follow-up, and a review left with no finding is a GO. A finding's level is the

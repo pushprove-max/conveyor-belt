@@ -1053,9 +1053,10 @@ const overallOf = (x: Times, now: number): number | null =>
 
 // The card that lands the Fast lane's branch, found as `conveyor.sh land-branch` names it: a branch named as a card
 // id of the own project (c<time>-<project>-<issue>) lands as that issue; any other branch, a number in its name or
-// not, lands as issue 0 under its first commit's subject.
+// not, lands as issue 0 under its first commit's subject. A board with no own project (a feed's board that dropped it:
+// boardOfFeed) has no card of this checkout to find, so it says nothing of the card rather than `not landed`.
 export const laneCard = (s: State): string => {
-  if (!s.snap || s.fast.state !== 'ok' || !s.fast.ahead) return ''
+  if (!s.snap || !s.snap.own || s.fast.state !== 'ok' || !s.fast.ahead) return ''
   const tag = (s.snap.own ?? '').replace(/[^A-Za-z0-9]/g, '-')
   const n = Number((tag && new RegExp(`^c\\d{8}T\\d{6}-${tag}-([1-9]\\d{0,8})$`).exec(s.fast.branch)?.[1]) || 0)
   const subject = s.fast.subject.slice(0, 200)
@@ -1075,8 +1076,8 @@ export const fastText = (s: State): string => {
   return [
     ...(f.ahead ? [`${count(f.ahead, 'commit')} ${f.branch === 'HEAD' ? 'on no branch' : `on ${f.branch}`}${f.subject ? `: ${f.subject}` : ''}`] : []),
     ...(f.dirty ? [`${count(f.dirty, 'file')} uncommitted`] : []),
-    ...(f.ahead ? [laneCard(s)] : []),
-  ].join(' · ')
+    laneCard(s),
+  ].filter(Boolean).join(' · ')
 }
 // The Foreman indicator for the session `sid`, from the fetch's foreman fields: <session the role mark names> <waiter
 // pid> <its commit, - from a checkout> <its session> <1: that waiter runs> <the commit the project runs now> <each
@@ -1541,9 +1542,29 @@ export const noteLines = (t: string, w: number, style: Omit<Seg, 't'> = { c: C.y
 // last line gives the last line; no lines give 0.
 export const rowAt = (ls: Line[], w: number, offset: number, urls = false) => {
   let rows = 0
-  const text = (l: Line) => urls ? l.map(x => x.md ? urlText(x.md.text) : x.t).join('') : plain(l)
-  for (const [i, l] of ls.entries()) if ((rows += l.some(x => x.md) ? pieces(text(l), w).length : 1) > offset) return i
+  for (const [i, h] of heightsOf(ls, w, urls).entries()) if ((rows += h) > offset) return i
   return Math.max(0, ls.length - 1)
+}
+// The screen rows of each line, as rowAt counts them.
+const heightsOf = (ls: Line[], w: number, urls: boolean): number[] => {
+  const text = (l: Line) => urls ? l.map(x => x.md ? urlText(x.md.text) : x.t).join('') : plain(l)
+  return ls.map(l => (l.some(x => x.md) ? pieces(text(l), w).length : 1))
+}
+// For a window of `rows` screen rows whose top (offset) is a row inside a line that wraps, not its first: the line whose
+// last row is the window's last. Claude Code moves a window only to a key's first or last row (block start or end), so
+// the pane asks for that line at the window's end to put the same row back at the top. -1 when the top is a line's
+// first row (rowAt's line at block start does it), or when no line ends on the window's last row or the one that does
+// is taller than the window (Claude Code puts the top of such a key at the top).
+export const rowEnd = (ls: Line[], w: number, offset: number, rows: number, urls = false): number => {
+  const hs = heightsOf(ls, w, urls)
+  let i = 0, top = 0
+  while (i < hs.length && top + hs[i]! <= offset) top += hs[i++]!
+  if (i >= hs.length || top === offset || !(rows > 0)) return -1
+  for (let end = top; i < hs.length; i++) {
+    end += hs[i]!
+    if (end >= offset + rows) return end === offset + rows && hs[i]! <= rows ? i : -1
+  }
+  return -1
 }
 // The text of a Markdown run (pathsText's) as drawn with hyperlinks off: each `[label](url)` as the label, its
 // escaped characters bare, a space and the URL (pathHref escapes the URL's own brackets).
@@ -1916,10 +1937,15 @@ const rateBlock = (s: State, r: Rates, all: { repo: string; r: Rates | null }[],
   return [...head, ...body, ...(cols(lead) <= w ? flowSegs([{ t: '  projection  ' }, dim(parts[0] as string)], parts.slice(1).map(dim), w)
     : [[{ t: '  projection' }] as Line, ...flowSegs([dim('  ')], parts.map(dim), w)])]
 }
+// The host's projects: every record of the host file (snap.projects), its snapshot read or not; else those read.
+const projectsOf = (snap: Snap): string[] => snap.projects ?? snap.loops.map(l => l.repo)
+// More than one project on the host, a project whose snapshot was not read too: a project's figures then name it, and
+// the head never puts them beside the Day spend of all of them.
+const manyProjects = (snap: Snap): boolean => projectsOf(snap).length > 1
 export const metricsModel = (s: State, snap: Snap, w: number): Line[] => {
   // A project whose snapshot was not read keeps its by project row, with `–` for its figures.
-  const all = (snap.projects ?? snap.loops.map(l => l.repo)).map(repo => ({ repo, r: (snap.rates ?? []).find(r => r.repo === repo) ?? null }))
-  return (snap.rates ?? []).flatMap(r => (['24h', '7d'] as const).flatMap(tag => [[], ...rateBlock(s, r, all, snap.loops.length > 1 ? r.repo : '', tag, w)]))
+  const all = projectsOf(snap).map(repo => ({ repo, r: (snap.rates ?? []).find(r => r.repo === repo) ?? null }))
+  return (snap.rates ?? []).flatMap(r => (['24h', '7d'] as const).flatMap(tag => [[], ...rateBlock(s, r, all, manyProjects(snap) ? r.repo : '', tag, w)]))
 }
 
 const noteLine = (s: State): Line => [{ t: s.note, c: C.you }]
@@ -2194,8 +2220,11 @@ export const landedTable = (snap: Snap, w: number, all = false): Line[] => {
     const end = state ?? cost(l)
     const right = landedRight(l, landedVerdict(l), state, cols(plain(lead)), w, true)
     const pad: Seg = { t: ' '.repeat(cols(time.t)) }
+    // A closed card's label and its cost share the line under the row where both fit after the pad, as beside the
+    // row (`already fixed  $0.40`); else the label goes on to a second line at its spaces, never cut.
+    const both: Line = [pad, ...landedVerdict(l), { t: '  ' }, end]
     const under: Line[] = right.length ? (right.at(-1)?.t === end.t ? [] : gapLine(l, cols(pad.t), w))
-      // The label goes on to a second line at its spaces where it does not fit after the pad, never cut.
+      : l.closed && cols(plain(both)) <= w ? [both]
       : [...(l.closed ? wrapParts(closedLabel(l).split(' '), w, pad.t, ' ') : []),...(state ? [fitWidth([pad, state], w)] : dollarsLine(l, cols(pad.t), w))]
     return [spread([...lead, { t: title, c: C.name }], right.length ? right : null, w), ...under, ...(waits ? [fitWidth([pad, { t: waits, c: C.you }], w)] : [])]
   })
@@ -2222,7 +2251,7 @@ const countBand = (parts: Seg[], w: number): Line[] => {
 // `1.38 / h Cards / running h` and `$6.12 / h Cost / running h`. With more than one project, its name leads. None for a
 // snapshot with no rates.
 const rateParts = (snap: Snap): string[][] => (snap.rates ?? []).map(r => [
-  ...(snap.loops.length > 1 ? [r.repo] : []), `${rate2(r.h24.cardsPerHour)} / h Cards / running h`, `${winUsd(r.h24)(r.h24.usdPerHour)} / h Cost / running h`])
+  ...(manyProjects(snap) ? [r.repo] : []),`${rate2(r.h24.cardsPerHour)} / h Cards / running h`, `${winUsd(r.h24)(r.h24.usdPerHour)} / h Cost / running h`])
 const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean): { top: Line[]; rest: Line[]; belt: Line[] } => {
   const counts = pickCounts(snap)
   const ready = snap.queue === null ? '?' : `${counts.ready}${snap.queueMore ? '+' : ''}`
@@ -2246,9 +2275,10 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
   // the host and the full spend; else each project's figures start a line of their own under the head (wrapParts: they
   // wrap between figures, and a figure wider than the pane breaks at its spaces).
   const rates = rateParts(snap)
-  const withRates: Line | null = full && spend && rates.length === 1 ? [{ t: (rates[0] as string[]).join(' · '), d: true }, { t: ' · ', d: true }, ...spend] : null
+  const withRates: Line | null = full && spend && rates.length === 1 && !manyProjects(snap) ? [{ t: (rates[0] as string[]).join(' · '), d: true }, { t: ' · ', d: true }, ...spend] : null
   const beside = withRates && cols(plain(head)) + cols(plain(withRates)) + 2 <= w ? withRates : null
   const lanes = lanesModel(s)
+  const notes = notesOf(s), others = notes.filter(n => !REBUILDING.test(n))
   const top = [
     spread(head, beside ?? spend, w),
     ...dayGap,
@@ -2273,6 +2303,9 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
     ...suitesModel(s, snap, w).map(l => fitWidth(l, w)),
     ...(snap.needs.length ? [[], ...needsModel(s, snap, w, true)] : []),
     ...(snap.foremanHas?.length ? [[], ...foremanHasModel(s, snap, w, true)] : []), [],
+    // A rebuilding note sits right above BUILD MATRIX (the live belt mockup), where its spinner is read with the
+    // matrix it is about; every other note stays at the end.
+    ...notes.filter(n => REBUILDING.test(n)).flatMap(n => paneNote(snap, n, w)),
     ...matrixModel(s, snap, w, frame), [],
     ...activityModel(s, snap, w, frame), [],
     ...pickModel(snap, w),
@@ -2284,7 +2317,7 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
     ...(snap.deploy.length ? [[], ...deployModel(s, snap, w)] : []), [],
     ...landedTable(snap, w),
     ...(lanes.length ? [[], ...lanes.map(l => fitWidth(l, w))] : []),
-    ...(notesOf(s).length ? [[], ...notesOf(s).flatMap(n => paneNote(snap, n, w))] : []),
+    ...(others.length ? [[], ...others.flatMap(n => paneNote(snap, n, w))] : []),
   ] }
 }
 // open: Machine details is opened. top: the head and the count band, under which the pane draws its tabs (units.tsx);

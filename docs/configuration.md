@@ -132,8 +132,9 @@ Some pack settings that this site names:
 - `tunables.sessionTestSlots`: the most test slots that a test run in a card's build, fix or rebase session holds at
   one time. The default is 2. The loop's own test step keeps its full share.
 - `tunables.fixWarmPing`: the seconds without an answer from the model after which Conveyor sends the card's last Claude session one
-  short request while the card's review runs, so that the fix can continue that session from the prompt cache. The
-  default is 240. Conveyor sends two at most in one review. Set it to 0 to send none ([Cards](cards.md#review-and-the-judge)).
+  short request from the end of the card's build, through the checks before its review, and while its review runs, so
+  that the fix can continue that session from the prompt cache. The default is 240. Conveyor sends two at most after
+  each build, fix or rebase session, and two at most in each review. Set it to 0 to send none ([Cards](cards.md#review-and-the-judge)).
 - `push.landAs`: the rule Land as, `main` (the default) or `pr`, until the control record sets it ([Land
   as](#land-as)).
 - `push.prMerge`: the rule Merge PR, `button` (the default), `release` or `idle`, until the control record sets it
@@ -2034,7 +2035,11 @@ is still a hit. The repository's visibility on GitHub decides what a hit does: `
 internal repository. The pack's `privacy.mode` is not read. Conveyor keeps the visibility in the state folder's `privacy-visibility.json` and reads GitHub again at most once
 an hour. When GitHub does not answer, the kept visibility stays in use. In a public repository, or when Conveyor has
 no visibility kept and GitHub does not answer, a hit posts nothing, and the state folder's `privacy` folder keeps the
-text. In a private repository, Conveyor does not run the check, and it posts the text with no warning. `conveyor.sh release` runs the
+text. In a private repository, Conveyor does not run the check, and it posts the text with no warning. A write gets the check of a public repository when
+Conveyor cannot show that it goes to the project's own repository: `--repo`, `-R`, `GH_REPO` or an `api` path
+`repos/<owner>/<name>` names another repository, an argument is a URL of another repository, an `api` path names no
+repository (such as `graphql`), `GH_HOST` names a host other than `github.com`, or the write has an option that
+Conveyor does not know (such as `--hostname`). `conveyor.sh release` runs the
 privacy check only when the repository is public on GitHub. In a private repository, it does not check the release
 notes, the tracked files, the commits or the coverage map. `gh-write <gh arguments>` runs a `gh` write
 through the same check. Before the privacy check, Conveyor refuses to file an issue whose body has no `## Done when`

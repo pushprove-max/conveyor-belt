@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the keep-warm ping of a review pass (keepwarm(), warmping() and warmstop(), lib/claudelast.sh): while a
-# card's review and judge run, the card's last Claude session, one a fix would resume, gets one short --resume request
+# Engine cases: the keep-warm ping (keepwarm(), warmping(), warmstop(), warmon() and warmoff(), lib/claudelast.sh): from
+# the build's end through the checks before the review, and while a card's review and judge run, the card's last Claude session, one a fix would resume, gets one short --resume request
 # once it has been idle FIXWARMPING seconds, at most twice a review, so the fix after the review still resumes it.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -484,4 +484,56 @@ EOF
   [ "$RC" = 0 ] || fail "the keepwarm() tries exited $RC: $(cat "$T/$CASE/run.out")"
   [ "$(grep -E '^[a-z].*: [0-9]+$' "$T/$CASE/run.out")" = "$(printf '%s\n' 'other model: 0' 'other account: 0' 'fix seat: 1')" ] \
     || fail "keepwarm <worktree> pinged a session the fix seat does not resume, or did not ping one it does (each try: its pings): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#2930): keepwarm() started only with the review session (cardreview()), so the checks before it
+# (bugproofed(), lintgate(), growcheck(), pretest()) ran with no ping; or a repair session among them (here the bug
+# check's rebuild, BUGBUILD) started while the ping still ran (began() did not end and join it): two writers of
+# <worktree>.claudelast; or no ping ran again after that repair, so the checks after it went cold. The real
+# cardbuild() runs a bug card (its sessions and the Done-when, docs and project checks stubbed; the real checked()):
+# its first bug check fails, so the real rebuild runs, and its second holds. Each bug check must find a live
+# keepwarm() in kwp that pings (the event pinged); the rebuild's session must find the first one ended (its process
+# gone, kwp empty); the first ping's warm line must come before the rebuild's start line; and no <worktree>.warm file
+# is left once the second ping is ended (warmoff).
+t_warmprebuild() {
+  warmfix 60000 "$(declare -f ev_pipe ev_wait pingstub); declare -gA EV_FD=()"'
+    pingstub || exit 8; FIXWARMPING=240; cl ".end -= 250"; ev_pipe pinged || exit 8; p="" k=0
+    c=c7 n=7 wt=$w br="" mode="" from="" sf="" more="" sprompt="" rep="" plan=0 kwp="" go=end issue=$(jq -c --arg t "$TYPE" ".[0] | .labels = [{name: \$t}]" "$STUB/issues.json")
+    dwallgone() { return 1; }; keptrep() { rep=""; }; bugfirst() { return 1; }; surveytimes() { :; }; startbrief() { :; }; depsback() { :; }
+    planneed() { echo 0; }; redbrief() { :; }; mockupshots() { :; }; willcheck() { :; }; willsplit() { wct=""; }; planbrief() { :; }
+    mutsession() { echo "{}"; }; willtimed() { echo "$2"; }; causekept() { :; }; dwchecked() { :; }; docschecked() { :; }; treecheck() { :; }
+    speedfile() { return 1; }; alonefile() { return 1; }
+    buildsession() { [ -z "$kwp" ] && { [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; } || echo "the ping (kwp \"$kwp\") still ran at the build session after bug check $k" >> "$T/$CASE/bad"; [ "$k" = 0 ] || cl ".end -= 250"; echo "{}"; }
+    bugproofed() { k=$((k + 1)); p=${kwp%% *}
+      [ -n "$p" ] && kill -0 "$p" 2>/dev/null || { echo "no keepwarm ran in bug check $k: kwp \"$kwp\"" >> "$T/$CASE/bad"; return 2; }
+      ev_wait pinged || { echo "no ping in bug check $k" >> "$T/$CASE/bad"; return 2; }; [ "$k" = 2 ] || { BUGWHY="the new tests pass without the fix"; echo "$BUGWHY" > "$2.unfixed"; return 1; }; }
+    cardbuild 2>/dev/null; [ ! -s "$T/$CASE/bad" ] || exit 0; [ -z "$go" ] || exit 9; [ "$k" = 2 ] || echo "cardbuild ran $k bug checks, not 2" >> "$T/$CASE/bad"
+    warmoff; ls -d "$w".warm* > "$T/$CASE/left" 2>/dev/null; jq -c "select(.card == \"c7\") | [.step, .of]" "$ST/cards.jsonl" > "$T/$CASE/steps"; exit 0'
+  [ ! -s "$T/$CASE/bad" ] || fail "cardbuild of a bug card: $(cat "$T/$CASE/bad")"
+  [ ! -s "$T/$CASE/left" ] || fail "warmoff left the ping's files: $(cat "$T/$CASE/left")"
+  jq -se '(map(.[0] == "warm") | index(true)) as $w | (map(. == ["start", "build"]) | indices(true)) as $b
+    | (map(select(.[0] == "warm")) | length) == 2 and $w != null and ($b | length) == 2 and $w < $b[1]' "$T/$CASE/steps" > /dev/null \
+    || fail "the pings of the two bug checks are not two warm lines, the first before the rebuild's start line (began build did not end it first): $(cat "$T/$CASE/steps")"
+}
+
+# Bug it catches (#2930): a card that ended while its keep-warm ping ran (a block in the checks before its review, a
+# give-back) left that ping running past it: a process that pings and writes <worktree>.claudelast after the card; or
+# the card's block removed the ping's <worktree>.warm (tidy()) before it was recorded, so its cost was lost. The real
+# card(), its first step (cardtree) stubbed to start a ping, wait for it (the event pinged) and return 3 with go end,
+# must return 3 with the ping ended and its warm line recorded. Then a ping started again (its session idle 250 s once
+# more) that has ended (it failed, so its keepwarm() returned) must be recorded by the real block c7 7, whose tidy()
+# removes <worktree>.warm: its warm line just before the blocked line.
+t_warmcardend() {
+  warmfix 60000 "$(declare -f ev_pipe ev_wait pingstub); declare -gA EV_FD=()"'
+    pingstub || exit 8; FIXWARMPING=240; cl ".end -= 250"; ev_pipe pinged || exit 8
+    cardtree() { warmon "$c" "$n" "$wt"; ev_wait pinged || return 9; echo "${kwp%% *}" > "$T/$CASE/pid"; go=end; return 3; }
+    card c7 7; rc=$?; [ "$rc" = 3 ] || { echo "card c7 7 exited $rc, not its step'"'"'s 3" >&2; exit 9; }
+    p=$(cat "$T/$CASE/pid"); [ -n "$p" ] || exit 10
+    ! kill -0 "$p" 2>/dev/null || { echo "keepwarm $p still runs after card() returned" >&2; kill "$p"; exit 11; }
+    [ "$(jq -c "select(.card == \"c7\" and .step == \"warm\")" "$ST/cards.jsonl" | wc -l)" = 1 ] || { echo "card() did not record its ping" >&2; exit 12; }
+    cl ".end -= 250"; kwp=""; : > "$STUB/claude-ping-lost"; warmon c7 7 "$w"; p=${kwp%% *}; wait "$p" # a failed ping ends keepwarm(): wait joins it with its warm line in <worktree>.warm, as a ping that ended before a block leaves it
+    block c7 7 "$w" "test"
+    jq -c "select(.card == \"c7\" and (.step == \"warm\" or .step == \"blocked\")) | .step" "$ST/cards.jsonl" | paste -sd " " > "$T/$CASE/last"; exit 0'
+  [ "$(cat "$T/$CASE/last")" = '"warm" "warm" "blocked"' ] \
+    || fail "block c7 7 did not record the second ping's warm line before the blocked line (tidy() removed <worktree>.warm first?): warm and blocked steps: $(cat "$T/$CASE/last")"
 }

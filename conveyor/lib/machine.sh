@@ -92,6 +92,23 @@ machineguard() {
   while read -r p; do [ "$p" != 'done' ] || return 0; [[ ! $p =~ ^[0-9]+$ ]] || all+=("$p"); done
   [ ${#all[@]} = 0 ] || machineends '' "${all[@]}"
 }
+# What the machine's Conveyor before this one left when it ended: every process that carries its mark (MACH/loop.json's
+# mark; an engine of before that field wrote none, and its mark was CONVEYOR_MACHINE_ID=<its pid>.<a number>) is ended
+# as machinestop ends what it stopped (machineends). Called by the next machine under the machine's lock, before it
+# writes loop.json; nothing when none ran before, or it still runs. Bug (#2709): on the first plugin update to the stop's
+# guard (machineguard), install-service's restart stopped an engine of before it, the service manager's kill cut that
+# stop short after its freeze, and its loop and card stayed stopped (T), the loop holding its project's run lock, so
+# the new machine's loop never ran.
+machinegone() {
+  local p t m all
+  IFS=$'\t' read -r p t m < <(jq -r '[.pid, .started, .mark // ""] | @tsv' "$MACH/loop.json" 2>/dev/null) \
+    && [[ $p =~ ^[1-9][0-9]*$ ]] && ! p_alive "$p" "$t" || return 0
+  all=$(ps axeww -o pid=,args= | awk -v m="$m" -v pre="CONVEYOR_MACHINE_ID=$p." -v me=$$ \
+    '$1 != me && (m != "" ? index($0 " ", " " m " ") : index($0, " " pre)) { print $1 }')
+  [ -n "$all" ] || return 0
+  echo "conveyor: the machine's Conveyor before this one (pid $p) left processes of its own ($(grep -c . <<<"$all")): they are ended" >&2
+  machineends '' $all; return 0 # its status is its last kill's, of none when all ended on TERM
+}
 # What this process started that is under nothing it knows any more (its parent ended): on Linux its own children
 # (it is their subreaper: machineloop), but the readers of its loops' output; and every process that carries its mark
 # in its environment (MACHINE_MARK: all it started and all those started, where they kept it; the only way to find
@@ -208,8 +225,10 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$(sed -n 's/^SigIgn:[[:space:]]*//p' "/pr
   mkdir -p "$MACH" || return 1
   exec 8>>"$MACH/run"
   flock -n 8 || { echo "conveyor: the machine's Conveyor already runs ($(jq -r '"pid \(.pid)"' "$MACH/loop.json" 2>/dev/null)); a second one would pass the machine cap" >&2; exit 1; }
-  # Its commit (none from a checkout), so no project's prune() removes the install the service runs.
-  jq -cn --argjson p "$$" --arg t "$(p_started $$)" --arg c "$OWN" '{pid: $p, started: $t} + (if $c == "" then {} else {commit: $c} end)' > "$MACH/loop.json"
+  machinegone
+  # Its commit (none from a checkout), so no project's prune() removes the install the service runs; its mark, so the
+  # next machine finds what it left (machinegone).
+  jq -cn --argjson p "$$" --arg t "$(p_started $$)" --arg c "$OWN" --arg m "$MACHINE_MARK" '{pid: $p, started: $t, mark: $m} + (if $c == "" then {} else {commit: $c} end)' > "$MACH/loop.json"
   # The stop (TERM) says nothing of itself; every other end says why (machineend, machinesig), its stderr read by
   # machineerr, which machineleft does not count as left.
   exec 2> >(machineerr); MACHINE_ERRPID=$!

@@ -268,6 +268,8 @@ const window = { location: { assign() {}, origin: '' }, fetch(url) {
 document.getElementById('panel-users').hidden = true; // as account.html serves it
 // The Board's shared chip and text parts (app.js, parts/app-text.js), which account.js draws with: their words alone.
 window.DASH_APP = { chip: (w, t) => Object.assign(document.createElement('span'), { className: `chip chip-${t}`, textContent: w }), text: { fill: (e, s) => Object.assign(e, { textContent: s }) } };
+// account.html loads parts/ct-account.js first: its rules (sentFor, unnamed, qrSrc) alone, as it draws nothing with no document.
+require('vm').runInNewContext(require('fs').readFileSync(require('path').join(require('path').dirname(process.argv[2]), 'parts/ct-account.js'), 'utf8'), { window, URLSearchParams });
 require('vm').runInNewContext(src, { window, document });
 const p = els['panel-users'];
 setTimeout(() => console.log(`${asked.join(',')} ${p.removed ? 'removed' : p.hidden ? 'hidden' : 'shown'}`), 100);
@@ -297,6 +299,8 @@ const window = { location: { assign(to) { went = to; }, origin: 'https://example
 } };
 // The Board's shared chip and text parts (app.js, parts/app-text.js), which account.js draws with: their words alone.
 window.DASH_APP = { chip: (w, t) => Object.assign(document.createElement('span'), { className: `chip chip-${t}`, textContent: w }), text: { fill: (e, s) => Object.assign(e, { textContent: s }) } };
+// account.html loads parts/ct-account.js first: its rules (sentFor, unnamed, qrSrc) alone, as it draws nothing with no document.
+require('vm').runInNewContext(require('fs').readFileSync(require('path').join(require('path').dirname(process.argv[2]), 'parts/ct-account.js'), 'utf8'), { window, URLSearchParams });
 require('vm').runInNewContext(src, { window, document });
 setTimeout(() => {
   // A reset acts on the second click: the first only arms the button (no browser dialog).
@@ -309,7 +313,8 @@ EOF
 [ "$(reset_as max)" = 'users:post stayed true' ] || fail "own_reset_keeps_its_setup_link: $(reset_as max)"
 [ "$(reset_as ana)" = 'users:post,me,users stayed true' ] || fail "anothers_reset_reloads_the_page: $(reset_as ana)"
 # Turning MFA on: while the recovery codes are on screen, the user's facts say the codes are on, not off as they were
-# drawn with.
+# drawn with. Its mfa-on request names the user shown (as: GET /me's user and created), or the server cannot refuse it
+# when another user has logged in since in another tab: the bug caught is an mfa-on sent with no as, or with an as whose created is lost (null).
 mfa_turned_on() {
   node - "$HERE/../../dashboard/account.js" "$1" <<'EOF'
 const src = require('fs').readFileSync(process.argv[2], 'utf8'), role = process.argv[3];
@@ -317,31 +322,36 @@ const el = () => ({ style: {}, children: [], on: {}, attrs: {}, dataset: {}, cla
 const els = {}, made = [];
 const document = { getElementById: (id) => (els[id] = els[id] || el()), createElement: () => { const e = el(); made.push(e); return e; } };
 const json = (d) => Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: () => Promise.resolve(d) });
-let on = false;
-const u = () => ({ user: 'ana', role, created: null, lastLogin: null, mfa: on, password: true, devices: [] });
+let on = false, sentAs = 'none';
+// created is a stamp() as the server gives it, not null: an as that drops it (null) is refused by the real server.
+const u = () => ({ user: 'ana', role, created: '2026-01-02T03:04:05Z', lastLogin: null, mfa: on, password: true, devices: [] });
 const window = { location: { assign() {}, origin: 'https://example.com' }, fetch(url, o) {
   if (!o) return json(url === 'me' ? u() : { me: 'ana', users: [u()] });
   if (JSON.parse(o.body).action === 'mfa-setup') return json({ secret: 'JBSWY3DPEHPK3PXP', uri: '' });
   on = true;
+  sentAs = JSON.stringify(JSON.parse(o.body).as);
   return json({ recovery: ['1111-2222-3333-4444'] });
 } };
 const chips = (meta) => meta.children.filter((c) => /chip/.test(c.className)).map((c) => c.textContent).join('+');
 const row = () => (role === 'admin' ? ` users:${chips(els['users-body'].children[0].children[0].children[1])}` : '');
-// The Board's shared chip and text parts (app.js, parts/app-text.js), which account.js draws with: their words alone.
-window.DASH_APP = { chip: (w, t) => Object.assign(document.createElement('span'), { className: `chip chip-${t}`, textContent: w }), text: { fill: (e, s) => Object.assign(e, { textContent: s }) } };
+// The Board's shared chip, text and time parts (app.js, parts/app-text.js), which account.js draws with: their words
+// alone (stamp draws the account's Created time).
+window.DASH_APP = { chip: (w, t) => Object.assign(document.createElement('span'), { className: `chip chip-${t}`, textContent: w }), text: { fill: (e, s) => Object.assign(e, { textContent: s }) }, stamp: () => 'then' };
+// account.html loads parts/ct-account.js first: its rules (sentFor, unnamed, qrSrc) alone, as it draws nothing with no document.
+require('vm').runInNewContext(require('fs').readFileSync(require('path').join(require('path').dirname(process.argv[2]), 'parts/ct-account.js'), 'utf8'), { window, URLSearchParams });
 require('vm').runInNewContext(src, { window, document });
 setTimeout(() => {
   const info = els['me-body'].children[1], before = chips(info);
   made.find((b) => b.attrs['aria-label'] === 'Turn on authenticator codes for your account').on.click();
   setTimeout(() => {
     made.filter((f) => f.on.submit).pop().on.submit({ preventDefault() {} });
-    setTimeout(() => console.log(`${before} ${info.replacedBy ? chips(info.replacedBy) : 'unchanged'}${row()} ${els.note.textContent}`), 100);
+    setTimeout(() => console.log(`${before} ${info.replacedBy ? chips(info.replacedBy) : 'unchanged'}${row()} ${els.note.textContent} as:${sentAs}`), 100);
   }, 100);
 }, 100);
 EOF
 }
-[ "$(mfa_turned_on member)" = 'Member+Authenticator codes off Member+Authenticator codes on Authenticator codes are on.' ] || fail "mfa_on_redraws_the_users_facts: $(mfa_turned_on member)"
-[ "$(mfa_turned_on admin)" = 'Admin+Authenticator codes off Admin+Authenticator codes on users:Admin+Authenticator codes on Authenticator codes are on.' ] || fail "mfa_on_redraws_the_admins_own_row: $(mfa_turned_on admin)"
+[ "$(mfa_turned_on member)" = 'Member+Authenticator codes off Member+Authenticator codes on Authenticator codes are on. as:{"user":"ana","created":"2026-01-02T03:04:05Z"}' ] || fail "mfa_on_redraws_the_users_facts: $(mfa_turned_on member)"
+[ "$(mfa_turned_on admin)" = 'Admin+Authenticator codes off Admin+Authenticator codes on users:Admin+Authenticator codes on Authenticator codes are on. as:{"user":"ana","created":"2026-01-02T03:04:05Z"}' ] || fail "mfa_on_redraws_the_admins_own_row: $(mfa_turned_on admin)"
 pass=$((pass + 6))
 done_part
 ) & started page

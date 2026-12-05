@@ -550,3 +550,26 @@ t_lintnone() {
   out=$(cd "$W" && CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" lint 2>&1) && [ "$out" = "conveyor lint: the pack $R/.conveyor/project.json sets no lint commands" ] \
     || fail "conveyor.sh lint with no lint field: $out"
 }
+
+# Bug: the review gate took a clean-pass mark beside the worktree (<worktree>.lintstop: the staged tree, HEAD and the
+# lint field's hash), which the card session can write, as a lint pass, and ran no linter: a staged `echo $1`, which
+# ShellCheck fails (SC2086), got a `pass` lint line. With a forged .linted too, no gate ran a linter. The gate runs
+# the lint whatever files lie beside the worktree; the stub linter stands in for ShellCheck, `echo $1` its word.
+t_lintstopforged() {
+  lintsetup; lintcmds '[{"files": ["*.sh"], "run": "$L {files}"}]'
+  # shellcheck disable=SC2016 # the script's text
+  lintwt a.sh '#!/bin/bash' .lintwords 'echo $1'
+  # shellcheck disable=SC2016 # the script's text
+  echo 'echo $1' >> "$W/a.sh"; git -C "$W" add -A || fail "the card's change could not be staged"
+  # shellcheck disable=SC2034 # read in fx_in's shell
+  FXWT=$W
+  # The marks as the session can write them: the hashes are of files and git objects it can read.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'packget lint l && h=$(git -C "$FXWT" rev-parse HEAD) && lintpassed "$FXWT" "$h" "$l" \
+      && printf "%s\t%s\t%s\n" "$(git -C "$FXWT" write-tree)" "$h" "$(git hash-object --stdin <<<"$l")" > "$FXWT.lintstop" || exit 3
+    session() { echo "fix session" >> "$STUB/did"; return 1; }
+    lintgate c7 7 "$FXWT" "{}" prompt br; echo "rc=$?"'
+  [ -s "$STUB/lint-args" ] && grep -qx rc=1 "$T/$CASE/run.out" && [ "$(cat "$STUB/did" 2>/dev/null)" = 'fix session' ] \
+    && [ "$(st 'select(.step == "lint") | "\(.result) \(.lint.gate) \(.lint.commands[0].reported[0].text)"')" = 'findings review W1 echo $1' ] \
+    || fail "the review gate took the forged marks as a pass: lint runs $(lintargs); $(cat "$T/$CASE/run.out"); $(st 'select(.step == "lint")')"
+}

@@ -7,7 +7,7 @@
 # every stop of a Foreman that had retried the card it named, with nothing left to do for it. Now the card's blocked
 # line in retried.jsonl, given back at or after its block time, counts as a step on it.
 # Kept apart from stop-blocked.test.sh, which is near the 600-line limit: its fixture is cut down here to the one
-# record and no build host, as these cases need no host and no wake.
+# record and no build host, as these cases need no host; firstwake alone puts a wake (last-wake.txt).
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
 . "$SRC/../tests/wait.sh"

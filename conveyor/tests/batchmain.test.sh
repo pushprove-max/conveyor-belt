@@ -155,6 +155,10 @@ t_batchmovedagain() {
   [ "$(st 'select(.step == "landed") | .batch | join(" ")' | sort -u)" = "$c8 $c7" ] || fail "the two cards did not land as one batch: $(st 'select(.step == "landed")')"
   for n in 7 8; do
     [ "$(st "select(.issue == $n and $NOMARK) | .step" | tr '\n' ' ')" = "picked worktree brief build review test landed " ] || fail "steps of #$n: $(st "select(.issue == $n) | .step" | tr '\n' ' ')"
+    # Bug it catches: the fit onto other.txt's commit passed the checks, then main moved again and only the fit onto
+    # third.txt's commit got a fit line: each card has one fit ok clean line for each of the two fits.
+    [ "$(st "select(.issue == $n and .step == \"fit\") | \"\(.result) \(.fitKind)\"" | paste -sd,)" = "ok clean,ok clean" ] \
+      || fail "#$n has not one fit ok clean line for each of its batch's two fits: $(st "select(.issue == $n and .step == \"fit\") | \"\(.result) \(.fitKind)\"" | paste -sd,)"
   done
   [ "$(sed -n '1p;$p' "$R/a.txt" | tr '\n' ' ')" = "seven eight " ] && [ "$(cat "$R/other.txt")" = other ] || fail "main does not hold the two changes and the other file: $(cat "$R/a.txt")"
   [ "$(cat "$R/third.txt")" = third ] && [ -z "$(git -C "$R" status --porcelain)" ] && [ -z "$(ls "$T/$CASE/cards")" ] || fail "main is dirty, or a worktree or mark is left"

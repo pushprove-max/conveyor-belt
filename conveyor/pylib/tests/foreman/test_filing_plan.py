@@ -513,13 +513,26 @@ class MockupLeft(unittest.TestCase):
                     "cat <<'A' <<B\nhead < big.html\nA\nplain\nB", "cat <<B\nhead < big.html\nB",
                     # Bug caught by these two (review F1): the text from a `$(` or backquote to the body's end was read
                     # as commands, so a literal line after `$(pwd)` or `` `pwd` `` asked for --mockup.
-                    "cat <<'A' <<B\nplain\nA\n$(pwd)\nhead < big.html\nB", "cat <<B\n`pwd` x\nhead < big.html\nB"):
+                    "cat <<'A' <<B\nplain\nA\n$(pwd)\nhead < big.html\nB", "cat <<B\n`pwd` x\nhead < big.html\nB",
+                    # Bug caught (follow-up F1): a quoted `case` in a substitution read the rest of the body as commands.
+                    "cat <<B\n$(printf '%s' 'case')\nhead < big.html\nB",
+                    # Bug caught (follow-up F2): a `$'EOF'` delimiter read the body's literal lines as commands.
+                    "cat <<$'EOF'\nhead < big.html\nEOF",
+                    # Bug caught (follow-up E2): a substitution in a quoted delimiter was read as a command, and a
+                    # delimiter that was not one plain word read the body as commands; Bash runs neither.
+                    "cat <<\"#$(head < big.html)\"\nplain\n#$(head < big.html)",
+                    # Bug caught (follow-up F2 of round 3): the escapes of `$'E\x4fF'` were not read, so its body,
+                    # which Bash ends at EOF and never runs, was read as commands.
+                    "cat <<$'E\\x4fF'\nhead < big.html\nEOF",
+                    # Bug caught (follow-up F5 of round 3): `case` as a plain argument was taken as a case statement,
+                    # so the rest of the double quote, literal text, was read as commands.
+                    "echo \"$(printf '%s' case) head < big.html\""):
             self.transcript(("Bash", {"command": cmd}, (False, "")))
             self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
         # Bash runs a `$(...)` or backquoted command in the body of one whose delimiter has no quote, also next to a
         # quoted one, and the commands after a body, and reads a `#` inside a word as text: each still opens big.html.
         # Bug caught by the last: an ANSI-C quoted delimiter (`$'EOF'`, read as `$EOF`) never found its end line, so
-        # the commands after its body were skipped; a delimiter that is not one plain word now ends the skip.
+        # the commands after its body were skipped; a delimiter whose text the reader cannot know now ends the skip.
         for cmd in ("cat <<EOF\n$(head < big.html)\nEOF", "cat > n.txt <<'EOF'\nx\nEOF\nhead < big.html",
                     "cat > n.txt <<'EOF'; head < big.html\nx\nEOF", "echo a#b; head < big.html",
                     "cat <<B\n`head < big.html`\nB", "cat <<'A' <<B\nx\nA\nit's $(head < big.html)\nB",
@@ -532,7 +545,37 @@ class MockupLeft(unittest.TestCase):
                     # do not end it early, so the open after each still counts.
                     "cat <<B\n$(echo \")\"; head < big.html)\nB", "cat <<B\n$(echo \"$(pwd)\"; head < big.html)\nB",
                     "cat <<B\n$(pwd # )\nhead < big.html)\nB", "cat <<B\n$(case x in x) head < big.html;; esac)\nB",
-                    "cat <<B\n`echo \\`pwd\\`; head < big.html`\nB"):
+                    "cat <<B\n`echo \\`pwd\\`; head < big.html`\nB",
+                    # Bug caught (follow-up F2): after a `$'EOF'` body the rest was cut at each line break, so the
+                    # quote over two lines left `second' < big.html` an open quote that hid the redirection.
+                    "cat <<$'EOF'\nplain\nEOF\nprintf '%s' 'first\nsecond' < big.html",
+                    # The same two shapes through the fallback, for a delimiter whose escapes the reader does not read
+                    # (`$'E\cAF'`): the rest is read whole and loose, so neither quote hides the open.
+                    "cat <<$'E\\cAF'\nit's text\nE\x01F\nhead < big.html",
+                    "cat <<$'E\\cAF'\nx\nE\x01F\nprintf '%s' 'first\nsecond' < big.html",
+                    # Bug caught (follow-up E3): both shapes in one command; the body's apostrophe put the whole read
+                    # out of step and the line read cut the quote, so neither read saw the open.
+                    "cat <<$'E\\x4fF'\nit's plain text\nEOF\nprintf '%s' 'first\nsecond' < big.html",
+                    # Bug caught (follow-up F3): a substitution inside double quotes was read as quoted text, never run.
+                    "cat <<B\n$(printf '%s' \"$(head < big.html)\")\nB", "echo \"$(head < big.html)\"",
+                    # Bug caught (follow-up E1): a here-string's `<<<` in a substitution was taken as a here-document,
+                    # so the quote ran to the command's end and hid the `< big.html` after it.
+                    "echo \"$(printf '%s' <<< x)\" < big.html",
+                    # Bug caught: a substitution with no `)` found (a here-document in it) was read to the end as one
+                    # command, so a quote in that rest hid the open after it.
+                    "echo \"$(cat <<X\nfoo\nX\n)\" < big.html",
+                    "cat <<B\n$(case x in x) echo;; esac) it's\n$(head < big.html)\nB",
+                    # Bug caught (follow-up F1 of round 3): the loose read split `<>` into `<` and `>`, so a read-write
+                    # open after the body was not counted; the first row reads the escapes, the second (`\cA`, an
+                    # escape the reader does not read) goes through the loose read.
+                    "cat <<$'E\\x4fF'\nit's plain text\nEOF\nprintf '%s' 'first\nsecond' <> big.html",
+                    "cat <<$'E\\cAF'\nit's plain text\nE\x01F\nprintf '%s' 'first\nsecond' <> big.html",
+                    # Bug caught (follow-up F3 of round 3): an escaped `$'...'` target ended in a line break, so the
+                    # HTML name check missed the file Bash opens.
+                    "head < $'b\\x69g.html'",
+                    # Bug caught (follow-up F4 of round 3): a line continuation before `case` hid the word, so the
+                    # substitution ended at the pattern's `)` and the open Bash runs was missed.
+                    "cat <<B\n$(\\\ncase x in x) head < big.html;; esac)\nB"):
             self.transcript(("Bash", {"command": cmd}, (False, "")))
             self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
 
@@ -586,6 +629,19 @@ class MockupLeft(unittest.TestCase):
         # A backtick run round the name alone, or round a span that holds one backtick, still pairs as before.
         for row in (ask("Drop ```plan.md```?"), ask("Drop `plan.md` and ``a`b``?")):
             self.assertTrue(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
+
+
+class Ansi(unittest.TestCase):
+    def test_escapes_read_as_bash_reads_them(self):
+        # Bug caught (follow-ups F2, F3 of round 3): `$'...'` escapes were not read, so `$'E\x4fF'` was no EOF and
+        # `$'b\x69g.html'` no big.html. An unknown pair stays as Bash leaves it; a shape whose text Bash cuts or gives
+        # by the locale is None, so the caller reads it as text it cannot know.
+        ansi = filing_plan.filing_heredoc.ansi
+        for body, text in (("", ""), ("EOF", "EOF"), ("E\\x4fF", "EOF"), ("b\\151g", "big"), ("a\\tb\\\\c\\'", "a\tb\\c'"),
+                           ("\\q\\x\\8", "\\q\\x\\8"), ("\\x41\\x42", "AB")):
+            self.assertEqual(ansi(body), text, body)
+        for body in ("E\\cAF", "\\u00e9", "\\U1F600", "a\\0b", "\\x80", "\\377"):
+            self.assertIsNone(ansi(body), body)
 
 
 if __name__ == "__main__":

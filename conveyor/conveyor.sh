@@ -121,7 +121,7 @@ cmd check check.sh 'check'
 cmd cards cards.sh 'cards'
 cmd health health.sh 'health'
 cmd snapshot snapshot.sh 'snapshot [--fresh|--times]'
-cmd history history.sh 'history [test <test file> | donewhen <card id> | excerpts <card id> | reviews <card id> | turns [--last <n>]]'
+cmd history history.sh 'history [test <test file> | donewhen <card id> | excerpts <card id> | reviews <card id> | records <card id> | turns [--last <n>]]'
 cmd clis clis.sh 'clis'
 cmd state-dir state-dir.sh 'state-dir'
 cmd pick pick.sh 'pick --dry --issues <file> --state <dir> | pick replay judge <model> [<effort>] [--last <n>] [--estimate] | pick models <builder|reviewer|judge> <<model>[=<min>-<max>]... | clear>'
@@ -180,7 +180,7 @@ cmd github github.sh -
 cmd main-test main-test.sh -
 cmd survey survey.sh -
 cmd declined declined.sh -
-cmd heals heals.sh 'heals sort | heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same] | heals harm <id>... | heals drop <id>... | heals areas | heals check [stop] | heals check keep <id>... | heals fixed <id>...'
+cmd heals heals.sh 'heals sort | heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same] | heals harm <id>... | heals drop <id>... | heals areas | heals check [stop [<run id>]] | heals check keep <id>... | heals fixed <id>...'
 cmd testmap testmap.sh 'testmap [build | update | stop]'
 cmd pitfalls pitfalls.sh 'pitfalls'
 cmd tuning tuning.sh 'tuning --json'

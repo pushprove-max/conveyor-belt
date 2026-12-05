@@ -30,7 +30,7 @@
 # --hash-only / --tier-only / --class-only: the current HEAD-vs-base
 # runtime-diff hash, tier or change class.
 # --hash-range <base> <tip> / --tier-range <base> <tip> / --class-range: the
-# same answers for an arbitrary range. --contract-range checks that persisted
+# same answers for an arbitrary range. --contract-range <base> <tip> [<waived>...] checks that persisted
 # writers and their changed readers are named together by a changed test.
 # --converged-ok <reviewers> <class>: exit 0 iff that reviewer set may attest a
 # diff of that class. The deploy gate and pre-push both ask here so the rule
@@ -138,9 +138,9 @@ MARKER="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}/.cla
 # records file (a machine Conveyor does not run on): no line.
 # pre-push's parts_note reads this through --conveyor-reviewed, so the two cannot disagree.
 conveyor_reviewed() { conveyor_landed 'reviewedlanded($l)'; }
-# conveyor_waived -- the commits of those records Conveyor landed on the owner's waiver of the persisted-contract check
-# (waivedlanded), one a line, which persisted_contract_ok does not refuse.
-conveyor_waived() { conveyor_landed 'waivedlanded($l)' | cut -d ' ' -f 1; }
+# conveyor_waived -- the commits of those records Conveyor landed on the owner's waiver of the persisted-contract check (waivedlanded),
+# and the commits --contract-range names after <tip> (WAIVED_ARGS: a landing's, not yet in the records), one a line, which persisted_contract_ok does not refuse.
+conveyor_waived() { conveyor_landed 'waivedlanded($l)' | cut -d ' ' -f 1; [ -z "${WAIVED_ARGS-}" ] || printf '%s\n' "$WAIVED_ARGS"; }
 conveyor_landed() { # <the rule's def of the landed lines of the records $l>
   local f e r
   e=$(cd "${BASH_SOURCE[0]%/*}/../../conveyor" 2>/dev/null && pwd)/conveyor.sh; [ -f "$e" ] || return 0
@@ -585,7 +585,7 @@ if [ "$1" = "--contract-only" ]; then
   exit $?
 fi
 if [ "$1" = "--contract-range" ]; then
-  BASE_REF="$2" TIP_REF="$3" persisted_contract_ok gate
+  for w in "${@:4}"; do [[ $w =~ ^[0-9a-f]{40}$ ]] || { echo "--contract-range: waived commit '$w' is not a 40-character commit id" >&2; exit 1; }; done; BASE_REF="$2" TIP_REF="$3" WAIVED_ARGS=$(printf '%s\n' "${@:4}") persisted_contract_ok gate
   exit $?
 fi
 if [ "$1" = "--converged-ok" ]; then

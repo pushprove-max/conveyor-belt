@@ -385,6 +385,12 @@ project's checks (`test.checkCommand`), changes a file, Conveyor checks the `D<n
 the changed files. This is the reply that the last Done-when check read, not the fix session's reply. The review, the
 card's `Done when` line on the Board and the issue's close then use that new result. When that check fails an item, for
 example a marker that the fix session added and the reply does not name, the card is blocked with that item.
+The same check runs after a fix session for lint findings, the persisted-contract check, a change with no linked test,
+a split for its size, the commit trailers, a file that no longer parses, the project's checks at the Test step, or a
+merge onto main that changes more than the conflicts. The reply of such a session does not repeat the `D<n>` lines, so
+no Done-when fix session runs for it. The fix session's own reply is checked in two cases: no earlier reply passed the
+Done-when check for the issue as it is now, or the fix session changed or removed a file that a `D<n>` line of that
+reply names.
 
 A main-red fix card runs its cases on main one time before its build session. A case that fails that run keeps the
 card going. When every case passes that run, the card ends as `closed` with no session.
@@ -436,7 +442,8 @@ its reply ends with one of two lines:
   whether Conveyor holds it at the time of the review, with the reasons that the Board's **Held (not built)** column shows for it:
   `Conveyor: held (your hold)`, `Conveyor: held (waits for #14)`, `Conveyor: released at <time>`,
   `Conveyor: not in the control record`, or `Conveyor: hold not known (the control record could not be read)`. The
-  session does not have to run `control hold` to prove that an issue it filed is held.
+  session does not have to run `control hold` to prove that an issue it filed is held. Each line of an issue's text
+  and of a file starts with `> `, so a line in them cannot pass for the hold line.
 
 When the reviewer answers GO, Conveyor closes the issue and the card ends as `closed`, not landed. For
 `DONE-OUTSIDE`, the issue's closing comment is the session's report, and the card's reason starts "Done outside
@@ -458,7 +465,9 @@ CLIs again for the two minutes, and then blocks the card with that reason. The c
 
 A build, fix or review session can end with no turn and no token. Its CLI then stopped before any work. The card's
 reason names the cause from the CLI's own error output: not logged in, a model the account does not have, a settings
-error, or a CLI that is not installed. The reason also says what to do. Under it are the last lines of that output,
+error, or a CLI that is not installed. The reason also says what to do. When the last result of a Claude build or fix
+session that ends with an error exit has a subtype other than `success` (such as `error_during_execution`), the
+reason names that subtype after `session did not end clean:`. Under it are the last lines of that output,
 each cut short. Conveyor writes your home folder as `~`. It leaves out text that looks like a credential. When the
 repository is public on GitHub, it also leaves out each line that the privacy check's patterns find.
 
@@ -615,7 +624,8 @@ passes the change and the same refusal comes again when the card lands, the card
 The check reads file and export names, not stored shapes, so it can refuse a change that stores nothing new. To let
 one such change through, run `conveyor.sh decide <card> "WAIVE-CONTRACT: <why>"` and then retry the card. The issue's
 next card lands past the check with no fix session, and the reason of its `landed` line keeps your reason. A push of
-that commit does not refuse it either. The waiver is for that one card only: if the card is blocked again, or you
+that commit does not refuse it either. The waiver covers only the card's own change. If the change gives a reader to a
+writer that another card changed and main has not pushed yet, the card still does not land. The waiver is for that one card only: if the card is blocked again, or you
 retry the issue or a card with no GitHub issue with `--fresh`, record a new waiver for the next card. The waiver must be the first line of the
 decision and give a reason. Only your newest decision that names `WAIVE-CONTRACT:` counts. If it has another form,
 the card is blocked, and the reason names that line. Record a correct waiver to replace it. Other words in a
@@ -746,7 +756,9 @@ it, and reads the code before it accepts a finding marked `differs` or `none`. T
 keeps the number of findings of each mark as `proofLines`.
 
 Each review's line also keeps what the review read, as `scope`: `whole` for the whole change, `fix` for only the fix of
-the last review's findings, and `reused` when the last review stands and no new review runs. The one review of a port,
+the last review's findings, and `reused` when the last review stands and no new review runs. A fix that changes nothing
+keeps the `D<n>` lines the last review read, so that review can stand. It does not keep them when its reply marks a new
+item `not met`, adds an `Assumed:` line or asks the owner a question. The one review of a port,
 which reads only what the port changed from the kept patch, has no `scope`: its line has `portDiff` set to `true`.
 
 A Claude review or judge can read and search the files, but it cannot edit them. When ast-grep is installed
@@ -755,7 +767,8 @@ write. Its shell refuses every other command that writes: `rm`, `touch`, `bash -
 command chained to `cb-ast`, a redirection of its output, a command substitution and an environment prefix. Claude
 Code's own read-only commands, such as `git status` and `ls`, can run. A finding's `Class search:` line can then be a
 `cb-ast run` search when the mistake is in code that ast-grep reads, and is an `rg` search otherwise. Without
-ast-grep, the review has no shell, and its `Class search:` lines are `rg` searches.
+ast-grep, the review has no shell, and its `Class search:` lines are `rg` searches. When ast-grep is installed, a
+Codex review or judge can run `cb-ast` too, and an Antigravity one is told it can run `cb-ast run`.
 
 A review after a fix gets the findings that the fix was told to fix and the findings declined so far as `claim wrong`,
 `cannot happen` or `fixed`. It says for each earlier finding whether the fix holds. It raises one of those declined
@@ -788,16 +801,17 @@ session's output, which Conveyor removes later. It holds no text of a prompt, a 
 - `serviceTier`: the last `service_tier` that the Codex session file names, when it names one. A Codex that reads your
   `config.toml` can ask for one.
 
-While the review and the judge of a card run, Conveyor keeps the card's last Claude session in the prompt cache for
-the fix. When the `fix` seat could continue that session (the same CLI, model and account), and the session has had no
+From the end of a card's build, through the checks before its review, and while its review and judge run, Conveyor
+keeps the card's last Claude session in the prompt cache for the fix. Before a session of the card starts again (a
+fix, a rebuild or a rebase), Conveyor stops these requests and starts them again after it. It stops them when the card ends. When the `fix` seat could continue that session (the same CLI, model and account), and the session has had no
 answer from the model for the time that the pack's `tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1`). The request has the same tools, Serena
 and route as the session had, so that it uses the same prompt cache. It runs with the card's hooks off, so it gets
 none of the card's allowed permissions: it cannot run a tool that asks for one, such as Bash, Edit or Write. The
 card's denied and ask permissions still apply to it.
-It sends two at most in one review. Each request shows in the card's steps as a `warm` line, and its bar on the card's track ends when the request ended. The card's records keep its tokens. Its dollars count in the card's cost, in the dollar limits and under fix in the Metrics cost by step.
+It sends two at most after each build, fix or rebase session, and two at most in each review. Each request shows in the card's steps as a `warm` line, and its bar on the card's track ends when the request ended. The card's records keep its tokens. Its dollars count in the card's cost, in the dollar limits and under fix in the Metrics cost by step.
 After an answer that reads the session's prompt cache, the time limit for a fix that continues the session starts
 again. A request that gets no answer, or whose answer reads none of that cache, shows `failed` with its reason, the
-time limit does not start again, and Conveyor sends no more requests in that review. Set `tunables.fixWarmPing` to 0 to send none. An
+time limit does not start again, and Conveyor sends no more requests until the next session or review of the card. Set `tunables.fixWarmPing` to 0 to send none. An
 OpenCode, Codex or Antigravity session gets no such request.
 
 A Codex fix session does the same with the card's last Codex session (`codex exec resume <thread_id>`), with the same
@@ -842,15 +856,14 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
   `harm` finding becomes a follow-up card, except as a follow-up card files them (Declined findings and follow-ups, below). A finding of another kind goes to its list (Harm or self-heals, below). A
   review with a P0 or P1, or with a finding that comes back, does not end the loop this way: the reasons above apply to
   it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card whose issue is a
-  follow-up at the follow-up depth cap, as it files no follow-up. A first review with a `harm` P2 finding also gets
-  one fix round when the fix can continue the build session (the session is still warm, as a fix for review findings
+  follow-up at the follow-up depth cap, as it files no follow-up. A review with a `harm` P2 finding also gets
+  one fix round, once for each card, when the fix can continue the build session (the session is still warm, as a fix for review findings
   continues it, above). That fix runs in the session that built the change. When that session goes cold before the
   fix starts (for example during a wait for the model API), no fix runs: the review ends the loop with `new-p2`, and
   its findings are filed. The card's records then get a `loopend` line with the result `ok` and the stop `new-p2`.
   The card's steps show that line. The review's track, `conveyor.sh history reviews` and the Board's count of why
-  the reviews ended show `new-p2` for that review. The second review, a review with only P3
-  findings, a first review after that session went cold, or a retried card that carries fix rounds ends the loop
-  with `new-p2`. This does not occur if one of the reasons above ends the loop
+  the reviews ended show `new-p2` for that review. A review after the card's one such fix round, a review with
+  only P3 findings, or a review after that session went cold ends the loop with `new-p2`. This does not occur if one of the reasons above ends the loop
   at that review: `max-reviews` at its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. A fix
   round follows too while the card has had fewer reviews than the rule `reviewsmin` says, and at each such review
   while the rule `minorstop` is off.
@@ -1386,6 +1399,8 @@ Each time a card's change is put on a main that moved, the card's records get a 
 `sec` is the seconds the fit took. A batch that lands on its test run after main moved gives each of its cards a
 `clean` line. A card stacked on another card gets no `fit` line when its change is put on that card's change. It gets
 one when its change is later put on main.
+
+`conveyor.sh history records <card id>`, or `conveyor.sh history <card id>`, prints the card's record lines, its `land` and `fit` lines among them.
 
 ### How a batch lands
 

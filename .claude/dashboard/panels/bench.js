@@ -607,7 +607,11 @@
       // The page, the task and the sides the address has still as the panel left them (B.seen), at no other place in
       // Back, were the other project's (the project steered in place, or on another tab before): the page is chosen
       // again. Others came with the project (Back, Forward, a link), even of the same page: they are its own, and stay.
-      if (leftHere()) ctx.params({ view: null, task: null, cmpa: null, cmpb: null });
+      // The task's origin kept at that place (benchFrom) was the other project's too: fromAddr() would give it back.
+      if (leftHere()) {
+        ctx.params({ view: null, task: null, cmpa: null, cmpb: null });
+        try { window.history.replaceState({ ...obj(window.history.state), benchFrom: null }, '', window.location.href); } catch { /* as params() */ }
+      }
     }
     Object.assign(B, { el, ctx, d: view, repo: view.repo });
     watchOut();

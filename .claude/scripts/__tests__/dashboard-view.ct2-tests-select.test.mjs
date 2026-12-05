@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page's layout and its selection (issue 73): the checkboxes, the bar of the files selected with Judge,
-// Optimize and Run on all of them in one POST, the answer for each file and the files left out with why; the figures
-// that filter; and the column hints. The Test settings panel is in dashboard-view.tests-limits.test.mjs. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the
-// three files of TESTS, with the Tests model and the actions).
+// Control Tower v2's Tests › File Explorer (v2.html): the layout and the selection (issue 73): the checkboxes, the bar
+// of the files selected with Judge, Optimize and Run on all of them in one POST, the answer for each file and the files
+// left out with why; the figures that filter; and the column hints. Optimize's preview is the modal in the overlay slot
+// (its own behaviour is in dashboard-view.ct2-tests.test.mjs). The Test settings panel is in
+// dashboard-view.ct2-tests-limits.test.mjs. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three files of
+// TESTS, with the Tests model and the actions) and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, act, cases, clone, css, iso, T0, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, act, cases, clone, css, iso, T0, TA } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, X, ID1, rec, snap, tp, rowOf, type, reply } = TA;
@@ -17,7 +20,8 @@ function four({ model, runner = false } = {}) {
   if (runner) Object.assign(files.find((f) => f.file === X), { wholeOnly: true });
   return d;
 }
-const show = (o) => { const w = boot({ tab: 'tests' }); deliver(w, four(o)); return w; };
+const page = () => v2({ query: '?tab=tests&view=explorer' });
+const show = (o) => { const w = page(); deliver(w, four(o)); return w; };
 const names = (w) => Array.from(tp(w).querySelectorAll('.tests-row'), (r) => r.dataset.file);
 const checked = (w) => Array.from(tp(w).querySelectorAll('.tests-row')).filter((r) => act(r, 'select').checked).map((r) => r.dataset.file);
 const pick = (w, f) => act(rowOf(w, f), 'select').click();
@@ -25,6 +29,9 @@ const filter = (w, k) => tp(w).querySelector(`[data-act="filter"][data-filter="$
 const bar = (w) => tp(w).querySelector('.tests-selbar');
 const answers = (w) => Array.from(bar(w).querySelectorAll('.tests-selbar-answers li'), (l) => l.textContent);
 const results = (list) => ({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ results: list })) });
+// Optimize's preview: the modal in the overlay slot, and the preview in it.
+const modal = (w) => $(w, '#overlay-bg > .tests-optimize-modal');
+const preview = (w) => modal(w).querySelector('.tests-selbar-preview');
 
 // Bug it guards (D1): the header checkbox that selected every file, the hidden ones too, or a bar that miscounted.
 test('Tests select: with the Waits filter, the header checkbox selects only the rows that wait, and the bar says their count', () => {
@@ -120,7 +127,7 @@ test('Tests select: with no Tests model, Judge in the bar says why on a click an
 
 // Bug it guards: a list of 21 files sent, which the server refuses whole (TEST_FILES_MAX), with no word of why.
 test('Tests select: more than 20 files selected sends nothing and says to select fewer', async () => {
-  const w = boot({ tab: 'tests' }), d = four(), files = d.panels.tests.data.tests.files;
+  const w = page(), d = four(), files = d.panels.tests.data.tests.files;
   for (let i = files.length; i < 21; i += 1) files.push({ ...clone(files[2]), file: `lib/t${i}.test.sh` });
   deliver(w, d);
   act(tp(w), 'select-all').click();
@@ -128,7 +135,7 @@ test('Tests select: more than 20 files selected sends nothing and says to select
   act(bar(w), 'bulk-optimize').click();
   await settle();
   assert.deepEqual(w.posts, []);
-  assert.equal(bar(w).querySelector('.tests-selbar-preview'), null, 'no preview of 21 issues');
+  assert.equal(modal(w), null, 'no preview of 21 issues');
   assert.match(bar(w).textContent, /At most 20 files at a time: 21 are selected\. Select fewer\./);
 });
 
@@ -138,19 +145,19 @@ test('Tests select: Optimize previews one issue a file and leaves the runner out
   const w = show({ runner: true });
   pick(w, MERGE); pick(w, X); pick(w, BIG);
   act(bar(w), 'bulk-optimize').click();
-  const items = () => Array.from(bar(w).querySelectorAll('.tests-selbar-preview [data-file]'));
+  const items = () => Array.from(preview(w).querySelectorAll('[data-file]'));
   assert.deepEqual(items().map((i) => [i.dataset.file, act(i, 'many-title').value]),
     [[MERGE, `Optimize the test file ${MERGE}`], [BIG, `Optimize the test file ${BIG}`]]);
-  assert.match(bar(w).querySelector('.tests-selbar-preview').textContent, new RegExp(`Left out: ${X.replace(/[.]/g, '\\.')}: It runs other test files`));
-  assert.equal(act(bar(w), 'bulk-file').textContent, 'File 2 issues');
-  act(bar(w), 'bulk-cancel').click();
-  assert.deepEqual([w.posts, bar(w).querySelector('.tests-selbar-preview')], [[], null], 'Cancel files nothing');
+  assert.match(preview(w).textContent, new RegExp(`Left out: ${X.replace(/[.]/g, '\\.')}: It runs other test files`));
+  assert.equal(act(modal(w), 'bulk-file').textContent, 'File 2 issues');
+  act(modal(w), 'bulk-cancel').click();
+  assert.deepEqual([w.posts, modal(w).hidden], [[], true], 'Cancel files nothing');
   act(bar(w), 'bulk-optimize').click();
   type(act(items()[1], 'many-body'), 'Split it in two.');
   const first = act(items()[0], 'many-body').value;
   let go;
   w.reply = new Promise((r) => { go = r; });
-  act(bar(w), 'bulk-file').click();
+  act(modal(w), 'bulk-file').click();
   assert.equal(answers(w)[0], 'Optimize: sent to the build machine, waiting for its answer.', '#100: the bar says it is sent at the click');
   go(results([{ file: MERGE, id: 'https://github.com/example/sample/issues/601' }, { file: BIG, id: 'https://github.com/example/sample/issues/602' }]));
   await settle();
@@ -160,36 +167,36 @@ test('Tests select: Optimize previews one issue a file and leaves the runner out
     `${X}: left out of Optimize: It runs other test files, and each of them is timed on its own.`]);
 });
 
-// Bug it guards (#104): "File N issues" with a title cleared said why only in the note at the page foot; the bar of the
-// files selected, by the button clicked, showed nothing.
-test('Tests select: "File N issues" with a title cleared posts nothing and the bar says which file needs a title', async () => {
+// Bug it guards (#104): "File N issues" with a title cleared said why only in the note at the page foot; the preview of
+// the files selected, by the button clicked, showed nothing.
+test('Tests select: "File N issues" with a title cleared posts nothing and the preview says which file needs a title', async () => {
   const w = show();
   pick(w, MERGE);
   act(bar(w), 'bulk-optimize').click();
-  type(act(bar(w).querySelector('.tests-selbar-preview [data-file]'), 'many-title'), '');
-  act(bar(w), 'bulk-file').click();
+  type(act(preview(w).querySelector('[data-file]'), 'many-title'), '');
+  act(modal(w), 'bulk-file').click();
   await settle();
   assert.deepEqual(w.posts, []);
-  assert.deepEqual(answers(w), [`Type a title of one line and a text for the issue about ${MERGE} first.`]);
-  assert.ok(bar(w).querySelector('.tests-selbar-preview'), 'the preview stays open to fix it');
+  assert.deepEqual(Array.from(modal(w).querySelectorAll('.tests-refused'), (l) => l.textContent), [`Type a title of one line and a text for the issue about ${MERGE} first.`]);
+  assert.ok(!modal(w).hidden && preview(w), 'the preview stays open to fix it');
 });
 
 // Bug it guards: the Optimize title field a refresh keeps (it has the focus) lost its input handler, so a title typed
 // after the refresh was not the one "File N issues" posted.
 test('Tests select: an Optimize title typed after a refresh kept its field is the title "File 1 issue" posts', async () => {
-  const w = boot({ tab: 'tests' }), d = four();
+  const w = page(), d = four();
   deliver(w, d);
   pick(w, MERGE);
   act(bar(w), 'bulk-optimize').click();
-  const title = () => act(bar(w).querySelector('.tests-selbar-preview [data-file]'), 'many-title'), el = title();
+  const title = () => act(preview(w).querySelector('[data-file]'), 'many-title'), el = title();
   el.focus();
   const d2 = clone(d);
   d2.panels.tests.data.tests.files.forEach((f) => { f.cpu += 1; });
   next(w, d2);
   assert.equal(title(), el, 'the focused title field is the node it was after a refresh of the CPU figures');
   type(el, 'Merge the setup of the merge cases');
-  const body = act(bar(w).querySelector('.tests-selbar-preview [data-file]'), 'many-body').value;
-  act(bar(w), 'bulk-file').click();
+  const body = act(preview(w).querySelector('[data-file]'), 'many-body').value;
+  act(modal(w), 'bulk-file').click();
   await settle();
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'test-issue', repo: 'sample', args: [MERGE, 'Merge the setup of the merge cases', body.trim()] } }]);
 });

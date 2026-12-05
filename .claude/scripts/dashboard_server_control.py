@@ -95,8 +95,8 @@ def control_ok(body):
     a, v = body['action'], body['args']
     n = len(v := v[1:] if a == 'release' and v[:1] == ['--plain'] else v)  # Order first's release --plain <issue>...: as release
     issues = lambda lo, hi: lo <= n <= hi and all(ISSUE.fullmatch(x) for x in v)
-    if a in ('pause', 'resume', 'stop', 'heals-check', 'heals-check-stop'):  # heals-check and heals-check-stop: the Self-heals tab's "Check which are fixed" and its "Stop check"
-        return n == 0
+    if a in ('pause', 'resume', 'stop', 'heals-check', 'heals-check-stop'):  # the Self-heals tab's "Check which are fixed", and its "Stop check" of the run its first click confirmed (healscheckstart()'s id: 12 hex digits)
+        return n == 0 if a != 'heals-check-stop' else n == 1 and re.fullmatch(r'[0-9a-f]{12}', v[0]) is not None
     if a == 'cap':  # cap <n|off> [keep]: keep refuses a cap that would cut a lane with kinds (the setup's Next)
         return (n == 1 or (n == 2 and v[1] == 'keep')) and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
     if a == 'lanes':  # control lanes <json array> [from <the lanes held>], lanes edit <json array, null for a lane kept> [from <the lanes held>] (a Board edit, and its Undo), or lanes lend on|off
@@ -231,10 +231,10 @@ def control_ok(body):
         return n >= 2 and v[0] in ('builder', 'reviewer', 'judge') and (v[1:] == ['clear'] or ('clear' not in v[1:] and all(pick_model_ok(x) for x in v[1:])))
     if a == 'split-limits':  # the Rules tab's limits of Split large issues: each <limit>=<n | default>
         return 1 <= n <= 4 and all(globals()['SPLIT_LIMIT'].fullmatch(x) for x in v)  # the base part's
-    if a == 'prices':  # the Rules tab's Model prices: one model's price, added model, display name or alias
+    if a == 'prices':  # the Rules tab's Model prices: one model's price, added model, display name or alias; an Undo's ends `from <the entry it expects: null or a JSON object>`
+        v, n = ((v[:-2], n - 2) if v[-1] == 'null' or preset_json(v[-1]) else ([], 0)) if n >= 4 and v[-2] == 'from' else (v, n)
         return n >= 2 and MODEL.fullmatch(v[1]) is not None and (
-            (n in (5, 6) and v[0] == 'set' and all(PRICE.fullmatch(x) for x in v[2:]))
-            or (n == 2 and v[0] in ('clear', 'remove'))
+            (n in (5, 6) and v[0] == 'set' and all(PRICE.fullmatch(x) for x in v[2:])) or (n == 2 and v[0] in ('clear', 'remove'))
             or (n in (7, 8) and v[0] == 'add' and v[2] in PROVIDERS and NAME.fullmatch(v[3]) is not None and all(PRICE.fullmatch(x) for x in v[4:]))
             or (n in (2, 3) and v[0] == 'name' and all(NAME.fullmatch(x) for x in v[2:]))
             or (n == 4 and v[0] == 'alias' and v[2] in ('add', 'remove') and MODEL.fullmatch(v[3]) is not None))
@@ -631,7 +631,7 @@ def control_script(action, args, main, today, record=None, user=None):
         return '%s declined dismiss --by %s %s' % (conv, q('Board user %s' % user), ' '.join(q(x) for x in args))
     if action in ('heals', 'heals-check', 'heals-check-stop'):  # heals check runs on in the background on the host: it starts the check and returns
         sub = {'heals-check': 'check', 'heals-check-stop': 'check stop'}.get(action) or ('check keep' if args[0] == 'keep' else args[0] if args[0] in ('docs', 'harm', 'drop', 'fixed') else 'batch')
-        return f'{conv} heals {sub}' + ''.join(' ' + q(x) for x in args[1:])
+        return f'{conv} heals {sub}' + ''.join(' ' + q(x) for x in (args if action == 'heals-check-stop' else args[1:]))
     if action == 'full-test':
         # The run goes on on the host after the answer (conveyor.sh full-test starts it and returns); a push over a red
         # suite names the red run the confirm showed and is logged under the Board user who confirmed it.

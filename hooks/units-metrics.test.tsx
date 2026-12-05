@@ -163,6 +163,18 @@ test('with two projects with rates, the pane head has a line of figures for each
   const top = paneTop(state([['bakery', snapshot()], ['bookstore', snapshot({ metrics: METRICS })], ['gadgetlab', snapshot({ metrics: { ...METRICS, rates: { h24: D7, d7: D7 } } })]]), 100)
   expect(top.filter(x => x.includes('/ h'))).toEqual([` bookstore · ${RATE_TEXT}`, ' gadgetlab · 1.33 / h Cards / running h · ~$4.67+ / h Cost / running h'])
 })
+// Bug it catches: on a host of two projects where only bookstore has rates, the head put bookstore's figures beside the
+// Day spend of both (`DAY SPEND $168.20`) at 120 columns, as if they were the host's; and with bakery's snapshot not
+// read it left out the name bookstore, here and in the METRICS heading (the projects were counted from the snapshots
+// read). The figures go on a line of their own, led by bookstore, whether bakery's snapshot was read or not.
+test('on a two-project host the one project with rates has a line of its own under the head, led by its name', () => {
+  for (const [why, bakery] of [['bakery read', snapshot()], ['bakery not read', 'null']] as const) {
+    const s = state([['bakery', bakery], ['bookstore', snapshot({ metrics: METRICS })]])
+    const top = paneTop(s, 120)
+    expect([top[0]?.includes('/ h'), top.filter(x => x.includes('/ h'))], `${why}: the head row has figures, and the lines with figures`).toEqual([false, [` bookstore · ${RATE_TEXT}`]])
+    expect(metricsOf(lines(s, 240))[0], `${why}: the first METRICS heading`).toMatch(/^METRICS bookstore  24h · /)
+  }
+})
 // Bug: a snapshot from an engine with no metrics.rates must show no per-hour figure in the head.
 test('the pane head shows no per-hour figure for a snapshot with no metrics.rates', () => {
   expect(paneTop(state([['bookstore', snapshot()]]), 100).filter(x => x.includes('/ h'))).toEqual([])

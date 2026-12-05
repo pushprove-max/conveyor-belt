@@ -128,9 +128,10 @@ case $2 in
         ! grep -qxF -f <(jq -r '.[]' <<<"$n") "$STUB/deleted" 2>/dev/null || exit 1 ;;
       # The bodies of review follow-ups' parents (lib/partwait.sh parentbodies()), each `i<n>: issue(number: <n>) { body }`
       # the question names, as gh issue view <n> --json body gives it above; an issue with $STUB/body-fail.<n> is null,
-      # with GitHub's NOT_FOUND error and gh's exit 1, the others still answered.
+      # with GitHub's NOT_FOUND error and gh's exit 1, the others still answered. Each number asked goes to $STUB/body-asked.
       *'{ body }'*) rc=0; b='{}'
         for n in $(qissues "$@"); do
+          echo "$n" >> "$STUB/body-asked"
           if [ -e "$STUB/body-fail.$n" ]; then rc=1; b=$(jq -c --arg n "$n" '.["i\($n)"] = null' <<<"$b")
           else b=$(jq -c --arg n "$n" --argjson v "$(bodyof "$n")" '.["i\($n)"] = $v' <<<"$b"); fi
         done

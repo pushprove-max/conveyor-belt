@@ -10,7 +10,7 @@
 // view shows is tested with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup: dashboard-view.helpers.mjs
 // and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { deliver, full, panel, settle, later, cases, EMPTY, CARD_METRICS, T0, iso, pending, tick, cssRule, tile, next, act, fail, clone, openEvery, TA } from './dashboard-view.helpers.mjs';
+import { deliver, full, panel, settle, later, advance, cases, EMPTY, CARD_METRICS, T0, iso, pending, tick, cssRule, tile, next, act, fail, clone, openEvery, TA } from './dashboard-view.helpers.mjs';
 import { v2, $, live, snap, dayLimited, flat } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -38,14 +38,6 @@ function page(view, data = full(), more = '') {
 const el = (w) => panel(w, 'health');
 const sub = async (w, k) => { $(w, `#sub-${k}`).click(); await settled(); };
 const perfAsks = (w) => w.perfAsks || [];
-// ms pass on the page's clock: only the timers set to run within ms run (later() runs each, whatever its time), so a
-// read set further off stays queued.
-function pass(w, ms) {
-  w.clock += ms;
-  const due = w.timeouts.filter((t) => t.ms <= ms);
-  w.timeouts = w.timeouts.filter((t) => t.ms > ms);
-  due.forEach((t) => t.fn());
-}
 // Health's data with the build host down: a failing check.
 const down = () => { const d = full(); d.panels.health.data.host = { name: 'buildhost', reachable: false, error: 'ssh: connect to host buildhost port 22: Connection refused' }; return d; };
 const tileLines = (w, key) => Array.from(el(w).querySelectorAll(`.perf-tile[data-tile="${key}"] .tile-sub`), (x) => x.textContent);
@@ -71,9 +63,9 @@ test('v2 Telemetry: Health Status, Performance and Machine Tuning each show thei
   assert.deepEqual(tileLines(w, 'ai'), ['Claude: 55.5 tok/s, TTFT 1.3 s, retries 429: 0, 529: 0', 'Codex: 40 tok/s, TTFT 2 s, retries 429: 0, 529: 0'], 'a line for each CLI');
   assert.deepEqual(tileLines(w, 'mem'), ['/tmp 1.5 / 16 GB']);
   assert.equal(el(w).querySelector('.perf-pause').disabled, false, 'Pause works on Live');
-  pass(w, 2499); await settled();
+  advance(w, 2499); await settled();
   assert.equal(perfAsks(w).length, 1, 'Live does not read again before 2.5 s');
-  pass(w, 2500); await settled();
+  advance(w, 1); await settled();
   assert.equal(perfAsks(w).length, 2, 'Live reads again 2.5 s after its last read while its view is open');
   await sub(w, 'tuning');
   assert.ok(el(w).querySelector('.tuning'), 'Machine Tuning shows its view');
@@ -220,11 +212,11 @@ test('v2 Telemetry: Live Performance reads again after its expand with no Health
   assert.deepEqual(perfAsks(w), ['perf?range=5m']);
   const fold = () => $(w, '#panel-health .tool.collapse').click();
   fold(); await settled();
-  pass(w, 2500); await settled();
+  advance(w, 2500); await settled();
   assert.equal(perfAsks(w).length, 1, 'no read while Performance is collapsed');
   fold(); await settled();
   assert.equal(el(w).querySelector('.panel-body').hidden, false, 'Performance is open again');
-  tick(w, 1000); pass(w, 0); await settled();
+  tick(w, 1000); advance(w, 0); await settled();
   assert.deepEqual(perfAsks(w), ['perf?range=5m', 'perf?range=5m'], 'Live reads again at the next tick after the expand');
 });
 
@@ -248,6 +240,8 @@ const opened = (w, id) => $(w, `#panel-${id}`).dataset.collapsed !== 'true';
 // project, the side-by-side table with the machine's row, or a recent card's 22 figures and its step timeline.
 test('v2 Telemetry: Metrics & Projections shows its project tabs, Reviewers (30 days), All numbers, the side by side table and Recent cards', async () => {
   const d = full(), m = d.panels.metrics.data;
+  // The snapshot gives both counts (metrics.py's fixes and testRuns), each its own number, so a dash or a swap fails.
+  m.cards[0].metrics = { ...CARD_METRICS, fixes: 3, testRuns: 4 };
   m.records[0].reviewerRates = [{ key: 'claude-opus-5-5/high', model: 'claude-opus-5-5', effort: 'high', reviews: 2, findings: 6, accepted: 3, declined: 2, outside: 1, declinedPct: 33, byKind: { 'claim wrong': 2 } }];
   m.records.push({ ...m.records[0], repo: 'other' });
   m.compare = { projects: [{ repo: 'sample', landed: 7, leadSec: 5760, usd: 14 }, { repo: 'other', landed: 1, leadSec: null, usd: 2 }], machine: { landed: 8, leadSec: 5000, usd: 16 } };
@@ -270,7 +264,10 @@ test('v2 Telemetry: Metrics & Projections shows its project tabs, Reviewers (30 
   assert.ok(texts(p, 'h3.group-title').includes('Recent cards'));
   const card = p.querySelector('table.recent-cards > tbody > tr');
   const meta = texts(card, '.row-meta > span');
-  assert.ok(meta[0].startsWith('lead ') && meta[11] === '2 files, +30 −4' && meta[21] === '0 follow-ups', `22 figures in order: ${meta.join(' | ')}`);
+  assert.deepEqual(meta.slice(0, 22), ['lead 1 h 36 min', 'cycle 36 min', 'queued 1 h 00 min', 'waiting for room 1 min', 'building 10 min',
+    'in review 10 min', 'fixing 10 min', 'in tests 5 min', 'landing 1 min', 'landed to pushed 4 min', 'waiting on the owner —', '2 files, +30 −4',
+    '2 pts of the weekly limit', '3.0M tokens', '2 reviews', '3 fixes', '4 test runs', 'findings 2 P1, 1 P2', '0 rebuilds', '0 retries', 'depth 0',
+    '0 follow-ups'], 'the 22 figures of the card, each in its place');
   assert.equal(card.querySelectorAll('ol.timeline > li').length, CARD_METRICS.timeline.length, 'a step timeline line for each step');
 });
 
@@ -282,7 +279,8 @@ test('v2 Telemetry: Cost & Judge Replay shows a replay box for each project, its
   const judge = { choices: ['claude-opus-5-5', 'gpt-6.1-sol'], allowed: { claude: ['claude-opus-5-5'], codex: ['gpt-6.1-sol'] },
     clis: { claude: { efforts: ['low', 'medium', 'high'] }, codex: { efforts: ['minimal', 'high'] } } };
   c.replays = [{ repo: 'sample', last: null, judge }, { repo: 'other', last: null, judge }];
-  c.perCard.push(...['c7-1', 'c8-2', 'c9-3'].map((card, i) => ({ repo: 'other', card, issue: 90 + i, title: `Other ${i}`, url: 'https://example.com/other', todayUsd: 0, weekUsd: 20 + i, state: 'landed' })));
+  // The other project's cards cost less than each sample card ($1.25 to $6.25), so the cost order alone puts them last.
+  c.perCard.push(...['c7-1', 'c8-2', 'c9-3'].map((card, i) => ({ repo: 'other', card, issue: 90 + i, title: `Other ${i}`, url: 'https://example.com/other', todayUsd: 0, weekUsd: 0.25 * (i + 1), state: 'landed' })));
   const w = page('cost', d, '&psort=1');
   await settled();
   const p = panel(w, 'cost');
@@ -293,9 +291,11 @@ test('v2 Telemetry: Cost & Judge Replay shows a replay box for each project, its
   const model = box.querySelector('[data-act="replay-model"]');
   model.value = 'gpt-6.1-sol'; model.dispatchEvent(new w.Event('change')); await settled();
   assert.deepEqual(texts(p.querySelector('.replay[data-repo="sample"]'), '[data-act="replay-effort"] option'), ['minimal', 'high'], 'the efforts of the model picked');
-  const rows = texts(p, 'table.per-card > tbody > tr');
-  assert.equal(rows.length, 5, 'five cards at a time');
-  assert.ok(rows.slice(0, 3).every((t) => t.includes('Other')) && rows.slice(3).every((t) => !t.includes('Other')), `sorted by project, other first: ${rows.join(' | ')}`);
+  // Each row by its title: by project (other first), the costliest first in each project; five, then Show more's two.
+  const titles = () => texts(p, 'table.per-card > tbody > tr').map((t) => ['Other 2', 'Other 1', 'Other 0', 'Landed days ago', 'Broken build', 'Landed one', 'Rebuild the dashboard'].find((x) => t.includes(x)));
+  assert.deepEqual(titles(), ['Other 2', 'Other 1', 'Other 0', 'Landed days ago', 'Broken build'], 'five cards at a time, sorted by project, other first');
+  p.querySelector('.show-more[data-list="cost:per-card"] [data-act="list-more"]').click(); await settled();
+  assert.deepEqual(titles(), ['Other 2', 'Other 1', 'Other 0', 'Landed days ago', 'Broken build', 'Landed one', 'Rebuild the dashboard'], 'Show more adds the next cards');
   assert.ok(p.textContent.includes(' this limit week.'), 'the sessions of this limit week');
 });
 

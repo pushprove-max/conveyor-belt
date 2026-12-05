@@ -9,7 +9,8 @@
 # keep the session going: exit 2, the command's output on stderr, which Claude Code gives the session. Anything else
 # lets the session end, exit 0: a hook that already kept it going once (stop_hook_active), no lint.cmd, a refused
 # lint.cmd, a pass, or an execution error (any other exit, or LINTSTOP_LIMIT seconds passed: under the hook's own
-# 180 s time-out, so guardrun.sh counts no failure). The review gate's lint check then runs as its own rules say.
+# 180 s time-out, so guardrun.sh counts no failure). The review gate's lint check then runs as its own rules say: the
+# session can write any mark of a pass here, so the gate takes none.
 # Usage: lintstop.sh < <the Stop hook's input JSON>
 set -uo pipefail
 here=.; [[ ${BASH_SOURCE[0]} != */* ]] || here=${BASH_SOURCE[0]%/*}; here=$(cd "$here" && pwd -P) || exit 0

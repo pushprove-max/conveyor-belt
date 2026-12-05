@@ -13,6 +13,44 @@ privrepo() {
   [[ ! $u =~ ^(https://([^/@]+@)?github\.com/|ssh://git@github\.com/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$ ]] || u=${BASH_REMATCH[3]}
   printf '%s\n' "$u"
 }
+# The gh switches (options with no value) that leave a write's host and repository as they are: privhere() reads a
+# write with any option not in GHVALUE, ghvalue() (lib/issues.sh), the file options or this list as one that may go
+# elsewhere (--hostname), and gh_write checks its text as a public repository's.
+GHSWITCH='--merge --squash --rebase --delete-branch --admin --auto --disable-auto --draft --verify-tag --prerelease
+  --latest --generate-notes --paginate --silent --include --verbose --approve --request-changes --comment --fill --force
+  --yes --confirm -a -c -d -i -m -r -s -y'
+GHSWITCH=${GHSWITCH//$'\n'/ }
+# Whether a gh write (gh_write(), lib/issues.sh) surely goes to the pack remote's repository (privrepo()), on
+# github.com. An allowlist of each part of the target: it holds only when GH_HOST is unset or github.com; each option
+# is one whose name gh_write knows (a value option of the command, ghvalue(); a file option; a switch of GHSWITCH) and
+# none other (--hostname, or any that may send the write to another host or repository); the repository its --repo or
+# -R value <repo> names (- when none is given: then GH_REPO's, as gh reads it, or the pack remote's) is the pack
+# remote's; api's endpoint in <command> (ghcmd()) is repos/<owner>/<name>/... (repos/{owner}/{repo}/... keeps that
+# target); and no argument is a whole URL (<scheme>://, no space) but one of https://github.com/<the pack remote>/. A
+# group of short options is read letter by letter until a value option (or F) takes the rest. It fails for any other
+# shape (another host, another repository, its URL, an api endpoint that names no repository such as graphql, an option
+# it does not know): gh_write then checks the text as a public repository's. Bug: from a private project, a write to a
+# public repository posted its text unchecked.
+privhere() { # <repo> <command> <gh arguments>
+  local t=$1 c=$2 a p i k val ended=''; shift 2; p=$(privrepo); [ "$t" != - ] || t=${GH_REPO:--}
+  [ "${GH_HOST:-github.com}" = github.com ] || return 1
+  if [[ $c == "api "* ]]; then
+    [[ ${c#api } =~ ^/?repos/([^/]+/[^/]+)(/|$) ]] || return 1
+    [ "${BASH_REMATCH[1]}" = '{owner}/{repo}' ] || t=${BASH_REMATCH[1]}
+  fi
+  val="$(ghvalue "$@") -F --field --body-file --input --notes-file "
+  for a; do
+    if [ -z "$ended" ] && [ "$a" = -- ]; then ended=1
+    elif [ -z "$ended" ] && [[ $a == --?* ]]; then [[ "$val $GHSWITCH " == *" ${a%%=*} "* ]] || return 1
+    elif [ -z "$ended" ] && [[ $a =~ ^-[[:alpha:]] ]]; then
+      for ((i = 1; i < ${#a}; i++)); do
+        k=-${a:i:1}; [[ $k == -[[:alpha:]] ]] || break
+        [[ $val == *" $k "* ]] && break; [[ " $GHSWITCH " == *" $k "* ]] || return 1
+      done
+    else [[ ! $a =~ ^[[:alpha:]][[:alnum:]+.-]*://[^[:space:]]*$ ]] || { [ -n "$p" ] && [[ $a == "https://github.com/$p/"* ]]; } || return 1; fi
+  done
+  [ "$t" = - ] || [ "$t" = "$p" ]
+}
 # Prints public or private, from `gh repo view <repo> --json visibility` (PUBLIC: public; PRIVATE or INTERNAL:
 # private), kept in PRIVVIS as {repo, visibility, at}. A kept row of this repository no older than PRIVVIS_MAX seconds
 # is used with no gh call; a row of another repository is not used. When gh fails, or gives another answer, the kept

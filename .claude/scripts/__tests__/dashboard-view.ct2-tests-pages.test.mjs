@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests table, a page of rows at a time (#2628): a project's thousands of test files drawn at once made some 35,000
-// nodes and froze the page for over a second. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part's
-// three files).
+// Control Tower v2's Tests › File Explorer (v2.html): the table, a page of rows at a time (#2628): a project's
+// thousands of test files drawn at once made some 35,000 nodes and froze the page for over a second. Shared setup:
+// dashboard-view.helpers.mjs (TA.snap(): the Tests part's three files) and dashboard-view.ct2-helpers.mjs (v2.html's
+// page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, act, cases, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, act, cases, TA } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { snap, tp, rowOf } = TA;
+const page = () => v2({ query: '?tab=tests&view=explorer' });
 const N = 250, PAGE = 100, FAR = 't/f200.test.sh';
 const nameOf = (i) => `t/f${String(i).padStart(3, '0')}.test.sh`;
 // TA.snap()'s three timed files, then N files never run, which come after them in the snapshot's order: FAR, past the
@@ -14,7 +17,7 @@ const nameOf = (i) => `t/f${String(i).padStart(3, '0')}.test.sh`;
 function show(was) {
   const d = snap(), files = d.panels.tests.data.tests.files, before = files.length;
   for (let i = 0; i < N; i += 1) files.push({ file: nameOf(i), runs: [], issue: nameOf(i) === FAR ? 7 : null, flaky: 0, slower: false });
-  const w = was || boot({ tab: 'tests' });
+  const w = was || page();
   (was ? next : deliver)(w, d);
   return { w, all: before + N };
 }
@@ -59,7 +62,7 @@ test('Tests pages: a page of rows at first; search, filter, sort, Show more and 
 // Bug it guards: the table is drawn in place, which kept the first draw's Show more box, and its buttons acted on that
 // draw's files. With 3 files first and 253 after a refresh, Show more drew 103 rows, put the focus on row 4 and hid the box.
 test('Tests pages: Show more after a refresh adds a page of the new files', () => {
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, snap());
   assert.equal(box(w).hidden, true, 'three files: no Show more');
   const { all } = show(w);

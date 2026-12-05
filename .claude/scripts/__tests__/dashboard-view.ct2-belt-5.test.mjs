@@ -9,16 +9,20 @@ import { css, T0, iso, clone, deliver, next, tick, P, STEPS, DETAIL, trackOf, ti
 import { v2, $, shown, CT } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-// The track the snapshot sends for a card blocked after its Test step failed, from the snapshot's own track() on such
-// a card's log (conveyor/pylib/snapshot/track.py): one python3 start, as only the real code gives the shape it sends.
+// The track the snapshot sends for a card blocked after Test failed, from its own track() (conveyor/pylib/snapshot/track.py)
+// on a log as testroute() (lib/mainred.sh) makes it: Test failed again after each of the TESTFIXES (3) test-fix rounds, a
+// fix and its review, so Fix is done. One python3 start, as only the real code gives the shape it sends.
 const blockedAfterTest = () => JSON.parse(execFileSync('python3', ['-I', '-c', `import sys, json
 sys.path.insert(0, ${JSON.stringify(fileURLToPath(new URL('../../../conveyor', import.meta.url)))})
 from pylib.snapshot import track
 L = lambda step, t, **k: {"step": step, "time": "2026-12-04T" + t + "Z", **k}
+M = lambda m: "10:%02d:00" % m
 print(json.dumps(track.track({"card": "c2-13", "issue": 13, "step": "blocked", "result": "blocked", "x": {"log": [
   L("picked", "10:00:00"), L("worktree", "10:01:00", took=5), L("deps", "10:02:00", took=2), L("brief", "10:03:00", took=1),
   L("start", "10:03:01", of="build"), L("build", "10:20:00", took=900), L("review", "10:25:00", took=200, verdict="GO", round=1),
-  L("start", "10:25:01", of="test"), L("test", "10:30:00", took=280, result="fail"), L("blocked", "10:30:01", took=1)]}}, 3, None)))`], { encoding: 'utf8' }));
+  L("start", "10:25:01", of="test"), L("test", "10:30:00", took=280, result="fail")] + [x for k in range(3) for x in (
+  L("start", M(31 + 9 * k), of="fix"), L("fix", M(34 + 9 * k), took=170), L("review", M(36 + 9 * k), took=110, verdict="GO", round=2 + k),
+  L("start", M(37 + 9 * k), of="test"), L("test", M(39 + 9 * k), took=110, result="fail"))] + [L("blocked", "10:58:00", took=1)]}}, 3, None)))`], { encoding: 'utf8' }));
 // The page's waiting frames, run in order: a beat puts its class back two frames after the tick (belt.js).
 const frames = (w) => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.frames.splice(0).forEach((f) => f()); };
 
@@ -337,8 +341,8 @@ test('no view prints an estimate of time, on any tab, for a card long in its ste
   // full() gives blocked card #13 no track, so the dock drew no .track6 and its meter check never ran. Its track is the
   // snapshot's own track() of a card blocked after Test failed, not a hand-made copy that can miss a field the Board gets.
   data.panels.needs.data.cards.blocked[0].track = blockedAfterTest();
-  const { steps: [, , , testStep], at } = data.panels.needs.data.cards.blocked[0].track;
-  assert.deepEqual([testStep.state, typeof testStep.sec, at], ['failed', 'number', null], 'the log gives a card blocked after Test failed');
+  const { steps: [, , fixStep, testStep], at } = data.panels.needs.data.cards.blocked[0].track;
+  assert.deepEqual([fixStep.state, testStep.state, typeof testStep.sec, at], ['done', 'failed', 'number', null], 'the log gives a card blocked after its test-fix rounds');
   for (const tab of new Set(CT.DESTS.map((d) => d[2]))) {
     const w = v2({ tab });
     deliver(w, data);

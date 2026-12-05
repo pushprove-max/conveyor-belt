@@ -131,11 +131,16 @@ export function address(arg) {
 }
 
 // snapshot(file): the text of the data.js that sets the Board's data to the JSON object in file (a snapshot, as the
-// host's data.js holds it). Throws when the file cannot be read, is not JSON, or is not an object.
+// host's data.js holds it). Throws when the file cannot be read, is not JSON, is not an object, or has no panels
+// object: the page refuses such data (app-feed.js apply()) and draws nothing from it, so a report would compare its
+// empty view.
 export function snapshot(file) {
   let d;
   try { d = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new Error(`${file}: not a JSON snapshot: ${e.message}`); }
   if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error(`${file}: a snapshot is a JSON object`);
+  if (!d.panels || typeof d.panels !== 'object' || Array.isArray(d.panels)) {
+    throw new Error(`${file}: a snapshot has a panels object, as the Board's data.js does (the JSON of conveyor.sh snapshot has none)`);
+  }
   return `window.DASH = ${JSON.stringify(d)};`;
 }
 

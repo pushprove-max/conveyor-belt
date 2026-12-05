@@ -59,6 +59,32 @@ Failed cases:
 
 - breaks" ] || fail "the GitHub release's body is not the notes with the known test failures: $(cat "$STUB/body" 2>&1)"
 }
+# In a private repository (anysetup's gh gives PRIVATE) nothing is public, so the release runs no privacy check and
+# goes out with --by as written. (t_relanyway's flagged --by is in a public repository, and t_relprivate's terms file
+# is readable.) anyprivate: release-prep's red suite, then release 1.1.0 --anyway over it with a home path in --by;
+# it fails the case unless the release goes out, tagged, with --by in its notes and no privacy check.
+anyprivate() {
+  local out hp=/ho"me/someone" # put together here, so this file holds no home path itself
+  out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] || fail "release-prep 1.1.0 did not fail on the red suite: $out"
+  out=$(loop release 1.1.0 --anyway --by "$hp" 2>&1) || fail "--anyway in a private repository, --by $hp, was refused: $out"
+  ! grep -q 'privacy check' <<<"$out" && [ -n "$(git -C "$T/$CASE/origin" tag -l v1.1.0)" ] && grep -qF "1.1.0 was released over a failed suite by $hp:" "$STUB/body" \
+    || fail "the private release ran the privacy check, was not tagged, or its notes lost --by: $out $(cat "$STUB/body" 2>&1)"
+}
+# Bug: in a private repository, --anyway still ran the privacy check over --by and refused the home path in it.
+t_relanywayprivate() {
+  local O RUN
+  anysetup
+  anyprivate
+}
+# Bug: in a private repository, the release was refused for a terms file the host file names and no one can read.
+t_relanywaynoterms() {
+  local O RUN
+  anysetup
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -n --arg t "$STUB/no-terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    && [ ! -e "$STUB/no-terms" ] && mkdir -p "$ST/release" && printf '# 1.1.0\n\n## Fixes\n\n- A fix\n' > "$ST/release/1.1.0.md" \
+    || fail "the fixture could not be made"
+  anyprivate
+}
 # Bug: the Board's Release anyway releases a head that moved since release-prep's suite failed, so a commit that suite
 # never ran on goes out over it.
 t_relanywaymoved() {

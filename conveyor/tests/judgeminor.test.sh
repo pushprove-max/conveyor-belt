@@ -235,6 +235,9 @@ t_judgeinlinesmall() {
   judgeinline 'echo two >> a.txt'
   [ "$(awk '/^# The findings$/ { exit } /^# The staged change/ { on = 1 } on' "$STUB/judge-asked")" = "# The staged change (git diff --cached)"$'\n'"$(git -C "$T/$CASE/cards/c7" diff --cached)" ] \
     || fail "a staged change under 1200 lines is not in the judge's message whole: $(grep -c . "$STUB/judge-asked") lines"
+  # Issue 2939. Bug it catches: a Claude judge given the whole change was told to read its file too, and read it twice.
+  ! grep -qF 'the staged change (`git diff --cached`) is the file ' "$STUB/judge-asked" \
+    || fail "a Claude judge with the whole staged change in its message was told to read its file: $(grep -F 'is the file' "$STUB/judge-asked")"
 }
 # Issue 2897 D2, D3. Bug it catches: a staged change of 400 lines or more (JUDGEDIFFLINES was 400) was left out of the
 # judge's message, so the judge ruled on a 500-line change with no diff.
@@ -248,6 +251,9 @@ t_judgeinlinebig() {
   judgeinline 'echo two >> a.txt; seq 1 1250 > big.txt'
   ! grep -qF '# The staged change' "$STUB/judge-asked" && ! grep -qF 'diff --git' "$STUB/judge-asked" && ! grep -qxF '+1250' "$STUB/judge-asked" \
     || fail "a staged change of over 1200 lines is in the judge's message"
+  # Issue 2939. Bug it catches: a Claude judge not given the change was not told to read its file.
+  grep -qF "the staged change (\`git diff --cached\`) is the file $T/$CASE/cards/c7.rv/staged.diff." "$STUB/judge-asked" \
+    || fail "a Claude judge with a staged change of over 1200 lines was not told to read its file: $(head -n 20 "$STUB/judge-asked")"
 }
 
 # Bugs (#1734): a finding raised again with only a value of its proof changed (a width: the same claim about the same

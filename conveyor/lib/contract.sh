@@ -41,9 +41,14 @@ contracthook() {
 # read as reviewed (contractcovered()): it has no record of them yet, so its answer stops at them, though the push,
 # which reads their records, does not (contractbase()). The reviewed landed lines of the card records are passed with
 # them: an older checker that has no <from> cannot move past them from <from>, though the push from <from> does.
-contractrange() { # <dir> <base> <tip> [<covered>, one a line]
-  local h rc b ps p ms bs rv
+# <waived>: the commits of the landing up to <tip> that the owner waived the check for (contractWaived), whose landed
+# lines the push's check will read as waived (conveyor_waived()): the check is given them, so it skips a writer only
+# they change, and still refuses one another commit of the range changes. Bug: a waived card ran no check, so its
+# change landed on an unpushed, unwaived writer it gave a reader, and the push refused that writer.
+contractrange() { # <dir> <base> <tip> [<covered>, one a line] [<waived>, one a line]
+  local h rc b ps p ms bs rv wv=()
   CONTRACT_OUT=''
+  mapfile -t wv < <(grep . <<<"${5-}")
   h=$(contracthook) || return 0
   [ -f "$h" ] || { CONTRACT_OUT="main's pre-push hook runs the persisted-contract check, and $h is missing"; return 1; }
   # The commits the push reads as reviewed: <covered>, and each landed line of the card records that is reviewed.
@@ -56,7 +61,7 @@ contractrange() { # <dir> <base> <tip> [<covered>, one a line]
   bs=$b
   for p in $ms; do bs+=$'\n'$(contractbase "$1" "$h" "$2" "$3" "$rv" "$p"); done
   for p in $(awk '!seen[$0]++' <<<"$bs"); do
-    CONTRACT_OUT=$(cd "$1" && bash "$h" --contract-range "$p" "$3" 2>&1 < /dev/null 8>&-); rc=$?
+    CONTRACT_OUT=$(cd "$1" && bash "$h" --contract-range "$p" "$3" "${wv[@]}" 2>&1 < /dev/null 8>&-); rc=$?
     [ $rc = 0 ] || break
   done
   [ $rc != 0 ] || return 0
@@ -163,14 +168,15 @@ contractwaived() { # <card> <issue> <issue json>
 }
 
 # The landing gate's check (cardtest(), lib/cardland.sh). 0: on to land. A refusal goes to one fix session
-# (CONTRACTFIX, with the check's message), then checked() (lib/donewhen.sh): 2, the fixed change goes back to review
+# (CONTRACTFIX, with the check's message), then checkedgate() (lib/dwwhy.sh): 2, the fixed change goes back to review
 # (cfix, card()'s local, keeps each BLOCKED line a fix session was given). The check stops at the first writer with no
 # covering test, so a change with two such writers names the second only once the first is fixed: that refusal gets its
 # own fix session. A refusal whose BLOCKED line a fix session already had, or a check that could not run: the card
 # blocks with the check's message, 1. A refusal the owner waived (contractwaived()) is on to land, 0, with no fix
 # session: the reason is kept as contractWaived in cwaived (card()'s local, for its own landing) and on its
 # <worktree>.ready (for a batch's), so the check of the commit it lands on (landone(), lib/claim.sh) does not refuse it
-# either, and its landed line keeps the reason and the mark, which the push's check reads (conveyor_waived() in
+# for its own change, but still does for another commit of the range it lands on, such as an unpushed card's writer
+# its change gives a reader, and its landed line keeps the reason and the mark, which the push's check reads (conveyor_waived() in
 # .claude/hooks/adversarial-review-gate.sh). A waiver that does not read blocks the card, naming its line.
 # shellcheck disable=SC2034 # cwaived is card()'s local, read by cardland() (lib/cardland.sh)
 contractgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <branch>
@@ -191,7 +197,7 @@ contractgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>
   began "$c" "$n" fix
   redbrief "$c" "$n" "$6"; t=$(session "$wt" "$5"$'\n\n'"$CONTRACTFIX"$'\n'"${out:0:2000}" fix) || { block "$c" "$n" "$wt" "fix: $t"; return 1; }
   cfix+=$b$'\n'
-  checked "$c" "$n" "$wt" "$4" "$5" fix "$(jq -c --arg r "contract: ${out:0:300}" '. + {reason: $r}' <<<"$t")" || return 1
+  checkedgate "$c" "$n" "$wt" "$4" "$5" fix "$(jq -c --arg r "contract: ${out:0:300}" '. + {reason: $r}' <<<"$t")" || return 1
   git -C "$wt" add -A 2>/dev/null; trialflag "$wt"
   return 2
 }

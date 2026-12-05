@@ -181,7 +181,9 @@
     const c = planOf().check, arms = c ? c.names.map((x) => K.armsOf().find((a) => a.name === x)).filter(Boolean) : [];
     const r = checkSaid(arms, Boolean(c && (c.out || K.B.checks)), K.NOT_KEPT);
     if (!r) return '';
-    const el = K.callout([h('b', null, 'Arm check'), ' ', r[0]], r[1]);
+    // The words as the Board draws text: an arm's reason in backticks (swe.sh's `docker info`) is a code span. Its
+    // sentences are inline spans of class bench-armcheck-line (no style: one line, not .why-line's blocks).
+    const el = K.callout([h('b', null, 'Arm check'), ' ', K.B.ctx.text.fill(h('span'), r[0], null, new Set(), 'bench-armcheck')], r[1]);
     el.classList.add('bench-armcheck');
     return el;
   }

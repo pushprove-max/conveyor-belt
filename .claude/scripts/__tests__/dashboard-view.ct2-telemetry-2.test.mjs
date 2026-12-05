@@ -5,7 +5,7 @@
 // ribbon is the tab bar (dashboard-view.ct2-telemetry.test.mjs). Shared setup: dashboard-view.helpers.mjs (its timers
 // run only when a case says so: later, tick) and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { panel, deliver, full, settle, cases, later, seen, tick, css, cssRule } from './dashboard-view.helpers.mjs';
+import { panel, deliver, full, settle, cases, later, seen, tick, css, cssRule, cssAt } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -422,7 +422,7 @@ test('v2 Performance: a healthy reading keeps Open Machine tuning, and a /tmp 40
   await click(tab(w, 'Health', 'Performance'));
   assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['fine'], 'a /tmp 9% full is no bottleneck');
   assert.equal(callouts(w)[0].querySelector('.why-label').textContent, 'Host headroom looks clean');
-  assert.deepEqual(said(callouts(w)[0]), ['CPU, memory, /tmp, disk and hook times are under their limits.']);
+  assert.deepEqual(said(callouts(w)[0]), ['CPU, I/O wait, memory, /tmp, disk and hook times are under their limits.']);
   const go = callouts(w)[0].querySelector('button');
   assert.equal(go && go.textContent, 'Open Machine tuning');
   await click(tab(w, 'Time range', '1 hour'));
@@ -436,17 +436,20 @@ test('v2 Performance: a healthy reading keeps Open Machine tuning, and a /tmp 40
 
 // Bug it catches: with no bottleneck, the callout said CPU, memory, /tmp, disk and hook times were all under their
 // limits, also when the reading had none of one (macOS reads no /tmp) or had no host reading at all.
+// Bug it catches (E2): macOS reads CPU use but no I/O wait (portable.sh p_hostlook), and the callout counted CPU as
+// read when either was there, so it never named the missing I/O wait reading.
 test('v2 Performance: a healthy callout names a missing reading as not read, not as under its limit', async () => {
   const calm = { ai: { claude: { sessions: 1, ttftSec: 1, retries: { 429: 0, 529: 0 } } } };
   const none = { ...calm, cpu: {}, ramGB: null, tmpfsGB: undefined, disk: {}, pipeline: { ...PERF('1h').pipeline, hookMs: null } };
-  const w = page({ 'perf?range=5m': reply(PERF('5m', { ...calm, tmpfsGB: undefined })), 'perf?range=1h': reply(PERF('1h', none)) });
+  const mac = { ...calm, cpu: { user: 30.5, sys: 4.5 }, tmpfsGB: undefined };
+  const w = page({ 'perf?range=5m': reply(PERF('5m', mac)), 'perf?range=1h': reply(PERF('1h', none)) });
   await click(tab(w, 'Health', 'Performance'));
   assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['fine']);
-  assert.deepEqual(said(callouts(w)[0]), ['CPU, memory, disk and hook times are under their limits.', 'No reading of /tmp.']);
+  assert.deepEqual(said(callouts(w)[0]), ['CPU, memory, disk and hook times are under their limits.', 'No reading of I/O wait or /tmp.'], 'macOS: no I/O wait, no /tmp');
   await click(tab(w, 'Time range', '1 hour'));
   assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['unread'], 'no host reading does not look clean');
   assert.equal(callouts(w)[0].querySelector('.why-label').textContent, 'No host reading');
-  assert.deepEqual(said(callouts(w)[0]), ['No reading of CPU, memory, /tmp, disk or hook times.']);
+  assert.deepEqual(said(callouts(w)[0]), ['No reading of CPU, I/O wait, memory, /tmp, disk or hook times.']);
   assert.ok(callouts(w)[0].querySelector('button'), 'Open Machine tuning stays');
 });
 
@@ -505,4 +508,17 @@ test('v2 Performance: the bar, charts, marks and table take their colours from v
       if (name[1] !== '--perf') assert.ok(light.includes(`${name[1]}:`) && dark.includes(`${name[1]}:`), `${sel} ${k}: ${name[1]} is set in both themes`);
     });
   }
+});
+
+// A stylesheet test: jsdom lays nothing out, so the width is set by the CSS the page gets (cssAt) and the computed grid
+// is read. Bug it catches: the charts' grid was auto-fit at 240 px a column (class three), so a desktop window showed
+// four or more charts across, not the mockup's two columns.
+test('v2 Performance: the eight charts are two columns on a desktop window and one on a phone', async () => {
+  const w = page({ 'perf?range=5m': reply(PERF('5m')) });
+  await click(tab(w, 'Health', 'Performance'));
+  const grid = el(w).querySelector('.perf-charts'), st = w.document.createElement('style');
+  w.document.head.append(st);
+  const columns = (at) => { st.textContent = cssAt(at); return w.getComputedStyle(grid).gridTemplateColumns; };
+  assert.equal(columns(1280), 'repeat(2, minmax(0px, 1fr))', '1280 px window');
+  assert.equal(columns(390), 'minmax(0px, 1fr)', '390 px window');
 });

@@ -108,6 +108,18 @@ class Track(unittest.TestCase):
         self.assertEqual(got, [[end], [None, go], [go]], "the port's loopEnd of each review round")
         self.assertEqual(enc([track.reviews(c) for c in cards]), jq(source("jq/track.jq") + " map(reviews)", cards))
 
+    def test_a_fix_start_the_loop_ended_after_is_no_fix(self):
+        """Bug caught: cardfix() writes a start line of the fix before its warm-only session waits; when that session
+        went cold, a loopend line ended the loop and no fix ran, but review 1 said fixed: true. cC: that cold round;
+        cR: a fix still running (its start, no loopend) and cF: a fix that ran stay fixed."""
+        end = {"stop": "new-p2", "own": 1, "rounds": 0}
+        cards = [{"card": "cC", "x": {"log": [ln("review", "01:00:00", result="NO-GO"), ln("start", "01:00:01", of="fix"),
+                                              ln("loopend", "01:00:02", result="ok", loopEnd=end)]}},
+                 {"card": "cR", "x": {"log": [ln("review", "01:00:00", result="NO-GO"), ln("start", "01:00:01", of="fix")]}},
+                 {"card": "cF", "x": {"log": [ln("review", "01:00:00", result="NO-GO"), ln("start", "01:00:01", of="fix"), ln("fix", "01:05:00")]}}]
+        self.assertEqual([[r["fixed"] for r in track.reviews(c)] for c in cards], [[False], [True], [True]], "the port's fixed of each review round")
+        self.assertEqual(enc([track.reviews(c) for c in cards]), jq(source("jq/track.jq") + " map(reviews)", cards))
+
 
 
 

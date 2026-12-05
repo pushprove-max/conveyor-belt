@@ -277,6 +277,21 @@ t_decisionswitchsub() {
     && grep -qxF "ran $p" "$T/$CASE/run.out" && grep -qxF 'old copy gone' "$T/$CASE/run.out" \
     || fail "the card's own shell did not take commit $p at its review step and remove its copy of old1: $(cat "$T/$CASE/run.out")"
 }
+# Bug it catches (#2729): a card with no copy of its code (no cardload()) took its first commit in askowner()'s $(...),
+# and switchcode()'s .code.pid named that subshell, gone once it ended: the next loop start's codesweep() removed the
+# copy the card ran from. Its worktree line names the card's shell, as card() writes it: the link names it too.
+t_decisionswitchpid() {
+  local c=c20260101T000000-belt-7 p
+  setup '[]'; echo 'echo two >> a.txt' > "$STUB/build"; usdcard 7 "$c"; p=$(git -C "$R" rev-parse HEAD)
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  askdirect "$c" 'OWN="" RAN=old1 issue='"'$(issue 7 2026-01-01)'"' vrule=""; noengine() { return 1; }; codeuse() { mkdir -p "$6/conveyor" && : > "$5"; }
+    me=$BASHPID; record "$ASKC" 7 worktree ok "$(pidfields "$me")" && jq -cn --argjson p "$$" --arg c "$(git -C "$R" rev-parse HEAD)" --arg d "$R" '\''{pid: $p, commit: $c, checkout: $d}'\'' > "$SAYS" || exit 1' \
+    'l=$(readlink "$CARDS/$ASKC.code.pid"); echo "link names ${l%%$'\''\t'\''*}, the card $BASHPID"; codesweep; [ -d "$CARDS/$ASKC.code/'"$p"'" ] && echo "copy kept"'
+  grep -q '^ask: 0$' "$T/$CASE/run.out" && grep -qF "Conveyor took commit $p; the card goes on with the new code from its build step" "$T/$CASE/run.out" \
+    || fail "askowner() failed, or its answer took no commit: $(cat "$T/$CASE/run.out")"
+  grep -qE '^link names ([0-9]+), the card \1$' "$T/$CASE/run.out" && grep -qxF 'copy kept' "$T/$CASE/run.out" \
+    || fail "the card's .code.pid did not name the card's shell, or a sweep removed its copy of $p: $(cat "$T/$CASE/run.out")"
+}
 
 # Bug it catches: the answer resumed the session on the builder's seat of the time of the answer, so a seat moved to
 # another model while the card waited started that session on it. And the belt still showed the card waiting once

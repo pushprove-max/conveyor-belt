@@ -5,8 +5,8 @@
 
 # The lines each finding of a review cites, kept on the review's line (excerpts) so that the Board shows the lines the
 # review read after the card's worktree is gone (history excerpts); a finding the judge declined (a DECLINED: line),
-# found outside the change (an OUTSIDE: line) or wrote to the self-heals list (a SELFHEALS: line) keeps its lines too, as the Board lists it. A finding cites its first file:line or file:a-b,
-# a `LIMIT CONFLICT:` one its first after the listed line it quotes (LIMITCUT, lib/limitcut.sh), read as judgemarks() reads it (a path under the worktree read as one in it). The lines are read from git's trees only, never from the disk: the staged tree the review read (side "new") when it has the file and the first line; the tree
+# found outside the change (an OUTSIDE: line) or wrote to the self-heals list (a SELFHEALS: line) keeps its lines too, as the Board lists it. A finding cites its first EXCERPTCITES distinct file:line or file:a-b,
+# a `LIMIT CONFLICT:` one those after the listed line it quotes (LIMITCUT, lib/limitcut.sh), read as judgemarks() reads it (a path under the worktree read as one in it); the judge's reason on a judged line (` (judge: ...)`) cites none, and a citation an earlier one gave is kept once. Each finding's first citation is read before any finding's second, and its second before any third, so a finding's later citations never take the EXCERPTS budget from another finding's first. The lines are read from git's trees only, never from the disk: the staged tree the review read (side "new") when it has the file and the first line; the tree
 # of the worktree's HEAD (side "old"); and, for a review that follows a fix round, the tree before that fix (side
 # "fix", the second argument). An older tree's lines are kept when no tree before it kept the cited first line, or
 # when the cited lines, read as that tree's, take in lines the staged tree no longer has (git diff -U0 of that tree and
@@ -22,7 +22,7 @@
 # @>:<first>-<last>; judgefindings() and cardreview() (lib/card.sh) read them there. Trees never change, so a file
 # there is never stale; the folder lies beside the worktree, as <worktree>.review does. With no folder that can be
 # made, each side is built as before.
-EXCERPTS=20 EXCERPTLINES=20
+EXCERPTS=20 EXCERPTLINES=20 EXCERPTCITES=3
 excerpts() { # <worktree> [<the tree before the fix round the review follows> [<the findings file, <worktree>.review when not given> [<lines kept before and after the cited ones, 0 when not given>]]]]
   local new old fix=${2:-} p a b at side t got del kept ra rb c=${4:-0} out='[]' k=0 kd cf f
   new=$(git -C "$1" write-tree 2>/dev/null) || { echo '[]'; return 0; }
@@ -63,10 +63,30 @@ excerpts() { # <worktree> [<the tree before the fix round the review follows> [<
       [ "$(jq length <<<"$got")" -le $((a - ra)) ] || kept=1
       out=$(jq -c --arg at "$at" --arg s "$side" --argjson a "$ra" --argjson l "$got" '. + [{at: $at, side: $s, from: $a, lines: $l}]' <<<"$out"); k=$((k + 1))
     done
-  done < <(sed -E 's/^(DECLINED|OUTSIDE|SELFHEALS):[[:space:]]*//' "${3:-$1.review}" 2>/dev/null | grep -Ev "$NOTFINDING" | jq -Rr --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" \
-    "$LIMITCUT"'split($wt) | join("") | split($real) | join("") | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]{1,9})(?:[-–]([0-9]{1,9}))?")] | first // empty
-      | [(.[0] | ltrimstr("./")), .[1], (.[2] // "")] | @tsv' | awk '!seen[$0]++')
+  done < <(sed -E 's/^(DECLINED|OUTSIDE|SELFHEALS):[[:space:]]*//; s/ \(judge: .*\)$//' "${3:-$1.review}" 2>/dev/null | grep -Ev "$NOTFINDING" | jq -Rr --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" --argjson n "$EXCERPTCITES" \
+    "$LIMITCUT"'split($wt) | join("") | split($real) | join("") | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]{1,9})(?:[-–]([0-9]{1,9}))?")
+      | [(.[0] | ltrimstr("./")), .[1], (.[2] // "")]] | reduce .[] as $c ([]; if any(.[]; . == $c) then . else . + [$c] end)
+      | to_entries | .[0:$n][] | [.key] + .value | @tsv' | sort -s -t $'\t' -k1,1n | awk -F '\t' '!seen[$2 FS $3 FS $4]++' | cut -f 2-)
   printf '%s\n' "$out"
+}
+# The staged lines each hunk of a diff (on stdin, as git diff -U0 prints it) adds: <file>\t<first>\t<last> a hunk. A
+# file's name is read from its `+++ b/` line before its first hunk; a deleted file gives none. A hunk that adds no line
+# gives <lines> lines from the one before what it deletes (judgemarks(), lib/review.sh: those near a deletion count as
+# changed), and none when <lines> is 0 (judgefindings()).
+diffhunks() { # <lines a hunk that adds none gives>
+  awk -v z="$1" '/^diff --git / { h = 1; f = "" } h && /^\+\+\+ b\// { f = substr($0, 7); sub(/\t$/, "", f) }
+    /^@@ / { h = 0; split($3, a, ","); n = a[2] == "" ? 1 : a[2] == 0 ? z : a[2] + 0; if (f != "" && n > 0) { s = substr(a[1], 2) + 0; print f "\t" s "\t" s + n - 1 } }'
+}
+# jq's hunks: diffhunks()'s rows (a string) as [{file, from, to}], for judgemarks() and exshown().
+HUNKSJQ='def hunks: split("\n") | map(select(. != "") | split("\t") | {file: .[0], from: (.[1] | tonumber), to: (.[2] | tonumber)});'
+# The excerpts (a JSON array, excerpts(), on stdin) less each staged one (side "new") whose lines one range of <ranges>
+# (diffhunks() 0) holds whole: the judge's message shows each of those lines as one the diff adds already
+# (judgefindings(), lib/review.sh). Every other side, and a staged one with a line the change does not add (a context
+# line, or one outside each hunk), is kept.
+exshown() { # <ranges>
+  jq -c --arg h "$1" "$HUNKSJQ"'($h | hunks) as $h
+    | map(select(. as $e | ($e.at | sub(":[0-9]+(-[0-9]+)?$"; "")) as $p
+      | $e.side != "new" or (any($h[]; .file == $p and .from <= $e.from and $e.from + ($e.lines | length) - 1 <= .to) | not)))'
 }
 # Whether the code line a finding quotes is the line the staged tree has. A finding ends its proof with
 # "At <file:line>: `<the text of that line>`" (REVIEWT). For each finding of <worktree>.review, in the order

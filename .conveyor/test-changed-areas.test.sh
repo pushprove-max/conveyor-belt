@@ -94,6 +94,13 @@ p_partcapodd() {
 p_checkout() {
   out=$(cd "$ROOT" && bash .conveyor/test-changed.sh --check 2>&1) && ok "this checkout's engine area map passes" || no "this checkout's map: $out"
 }
+# Bug it catches: a change to treecheck() alone (conveyor/lib/donewhen.sh) did not run packread.test.sh, whose packbroken
+# and packnul cases reach it only through `eng run`, where the caller scan does not see it: its area must list them.
+p_treecheckmap() {
+  out=$(cd "$ROOT" && bash .conveyor/test-changed.sh --map 2>&1) \
+    && jq -e '[.areas[] | select(.files | index("conveyor/lib/donewhen.sh")) | .tests == "all" or (.tests | index("packread.test.sh") != null)] | any' <<<"$out" > /dev/null \
+    && ok "the area of conveyor/lib/donewhen.sh runs packread.test.sh" || no "the area of conveyor/lib/donewhen.sh does not list packread.test.sh: $(jq -c '.areas | map_values(select(.files | index("conveyor/lib/donewhen.sh")))' <<<"$out" 2>&1 | cut -c1-500)"
+}
 
 p_area() {
   echo two >> "$R/conveyor/x.sh"
@@ -488,6 +495,6 @@ p_cpuload() {
   done
 }
 
-for p in checkout area selected boardcount shellcount ended realstate filter named owned ownedpy partsh partpy handlers handlersname deleted mapadd \
+for p in checkout treecheckmap area selected boardcount shellcount ended realstate filter named owned ownedpy partsh partpy handlers handlersname deleted mapadd \
   mapareas maplinks mapmove mapcore emptyarea casefile caseshared casetimeout scnew scold enginetime cputime cpuload badline union partcap partcapodd; do part "$p"; done
 results

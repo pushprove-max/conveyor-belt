@@ -64,11 +64,11 @@ unset CONVEYOR_RELEASE_MACHINE
 # which a loop a case runs keeps (loadfactor()): a time limit a case checks is the same on a busy machine as on an idle one.
 . "$SRC/lib/loadfactor.sh"; CASE_LOAD=$(loadfactor)
 export CONVEYOR_LOAD_FACTOR=1
-# The file this runner runs (CONVEYOR_TEST_FILE, which the run names; else the runner), for its cases' records
-# (run_case). In a loop's test step it says, as it starts, that it writes them: a record {file} with no case in
+# The file this runner runs (CONVEYOR_TEST_FILE, which the run names; else the case file run alone, whose self-exec line
+# names it in CONVEYOR_SHELL_TEST_FILE; else the runner), for its cases' records (run_case). In a loop's test step it says, as it starts, that it writes them: a record {file} with no case in
 # results/ of the run's log folder, so the loop reads a file of it whose filter ran no case as no result (testrun.sh
 # nocases()); a file whose runner wrote no such record is never read so.
-CASE_RUNFILE=${CONVEYOR_TEST_FILE:-${0#./}}
+CASE_RUNFILE=${CONVEYOR_SHELL_TEST_FILE:-$0}; CASE_RUNFILE=${CONVEYOR_TEST_FILE:-${CASE_RUNFILE#./}}
 [ ! -d "${CONVEYOR_TEST_LOG:-}" ] || { mkdir -p "$CONVEYOR_TEST_LOG/results" && jq -cn --arg f "$CASE_RUNFILE" '{file: $f}' > "$CONVEYOR_TEST_LOG/results/runner.$$"; }
 # A time limit a case checks (seconds, or ms): <limit> times CASE_LOAD, rounded up, and under <below> when it is given,
 # the wait the check tells a run apart from (a hang, a sleep), so on a busy machine the check still fails a run that

@@ -61,7 +61,8 @@ hcrun() { # the check, and its runner's end: it holds the check's lock until it 
 
 # The Done-when case. Bug it catches: Haiku's FIXED alone dropped an entry, Sonnet was asked about an entry Haiku
 # called OPEN, the entry Sonnet called fixed and whose file changed stayed on the list or left it without its check's
-# why, the others got no verdict, or the copy the models read held the project's settings file.
+# why, the others got no verdict, or the copy the models read held the project's settings file. And the record kept no
+# open split by model (models.<k>.open), so the Board's Still open lost an entry a batch card took later.
 t_healscheck() {
   local rec
   hcsetup 2025-12-01T00:00:00Z
@@ -72,9 +73,9 @@ t_healscheck() {
     || fail "the list after the check is not h-a to h-c open by Haiku and h-e and h-f open by Sonnet: $(cat "$ST/selfheals.jsonl"); the record: $(cat "$ST/healscheck.json" "$ST/healscheck.log" 2>&1)"
   [ "$(jq -c 'select(.id == "h-d") | [.dropped.why, .check.why, (.check | has("verdict"))]' "$ST/healsdropped.jsonl" 2>&1)" = '["fixed","src/d.txt:1 counts each line once (Sonnet).",false]' ] \
     || fail "h-d, Sonnet's fixed with its file changed after it was listed, is not dropped as fixed with Sonnet's why: $(cat "$ST/healsdropped.jsonl" 2>&1)"
-  rec=$(jq -c --arg h "$(git -C "$R" rev-parse HEAD)" '[.state, .sha == $h, .counts, .models.haiku.entries, .models.sonnet.entries, [.steps[] | [.name, .done, .of]],
+  rec=$(jq -c --arg h "$(git -C "$R" rev-parse HEAD)" '[.state, .sha == $h, .counts, .models.haiku.entries, .models.sonnet.entries, .models.haiku.open, .models.sonnet.open, [.steps[] | [.name, .done, .of]],
     (.usd | numbers > 0), (.models.haiku.usd | numbers > 0), (.models.sonnet.usd | numbers > 0), has("pid")]' "$ST/healscheck.json" 2>&1)
-  [ "$rec" = '["done",true,{"fixedDropped":1,"fixedUnchanged":0,"open":5,"unsure":0},6,3,[["haiku",6,6],["sonnet",3,3],["files",1,1]],true,true,true,false]' ] \
+  [ "$rec" = '["done",true,{"fixedDropped":1,"fixedUnchanged":0,"open":5,"unsure":0},6,3,3,2,[["haiku",6,6],["sonnet",3,3],["files",1,1]],true,true,true,false]' ] \
     || fail "the check's record is not done on main's head with its counts, steps and dollars: $rec, of $(cat "$ST/healscheck.json")"
   grep -cF -- '-p --model claude-sonnet-5-5 --permission-mode default --tools Read,Grep,Glob --setting-sources  --strict-mcp-config --no-session-persistence --output-format json' "$STUB/sessions" | grep -qx 1 \
     || fail "Sonnet was not called once, read-only with no settings and JSON output: $(cat "$STUB/sessions")"
@@ -197,6 +198,26 @@ t_healscheckstoppid() {
   loop heals check stop > "$T/$CASE/stop.out" 2>&1; RC=$?
   kill -0 "$s" 2>/dev/null && [ "$RC" = 2 ] || { kill "$s" 2>/dev/null; wait "$s" 2>/dev/null; fail "heals check stop sent TERM to pid $s, which started after the record's runner (exit $RC): $(cat "$T/$CASE/stop.out")"; }
   kill "$s"; wait "$s" 2>/dev/null; return 0
+}
+
+# The Board's Stop check names the run its first click confirmed; another check, started from the CLI since, runs now.
+# Bugs it catches: `heals check stop <id>` stopped whichever check ran, not only the run the owner confirmed; a refused
+# stop of a well-formed id also printed the usage line; a stop that names the running check did not stop it.
+t_healscheckstopother() {
+  local s w
+  setup '[]'
+  sleep 300 & s=$! # sleep: a stand-in for the runner of check b0b0b0b0b0b0, alive with its recorded start; ended below
+  jq -cn --argjson p "$s" --arg t "$(p_started "$s")" '{id: "b0b0b0b0b0b0", state: "running", pid: $p, pidStarted: $t, started: "2026-11-01T00:00:00Z"}' > "$ST/healscheck.json"
+  loop heals check stop a0a0a0a0a0a0 > "$T/$CASE/stop.out" 2>&1; RC=$?
+  kill -0 "$s" 2>/dev/null && [ "$RC" = 2 ] && grep -q b0b0b0b0b0b0 "$T/$CASE/stop.out" && ! grep -q usage "$T/$CASE/stop.out" \
+    || { kill "$s" 2>/dev/null; wait "$s" 2>/dev/null; fail "heals check stop a0a0a0a0a0a0 stopped check b0b0b0b0b0b0, did not name it, or printed usage (exit $RC): $(cat "$T/$CASE/stop.out")"; }
+  loop heals check stop 'a0a0;x' > "$T/$CASE/bad.out" 2>&1; RC=$?
+  kill -0 "$s" 2>/dev/null && [ "$RC" = 2 ] && grep -q usage "$T/$CASE/bad.out" \
+    || { kill "$s" 2>/dev/null; wait "$s" 2>/dev/null; fail "heals check stop 'a0a0;x' (no run id) was not refused with usage (exit $RC): $(cat "$T/$CASE/bad.out")"; }
+  loop heals check stop b0b0b0b0b0b0 > "$T/$CASE/own.out" 2>&1; RC=$?
+  [ "$RC" = 0 ] || kill -KILL "$s" 2>/dev/null # a refused stop: end the stand-in (137, not the TERM's 143) so wait returns
+  wait "$s"; w=$? # a stop's TERM ends the stand-in (143); the stop returns only after it sent the TERM
+  [ "$RC" = 0 ] && [ "$w" = 143 ] || fail "heals check stop b0b0b0b0b0b0 did not stop the check that runs, b0b0b0b0b0b0 (exit $RC, runner $w): $(cat "$T/$CASE/own.out")"
 }
 
 # Haiku's call gives an error result with its usage (a limit reached). Bug it catches: the failed call's cost was

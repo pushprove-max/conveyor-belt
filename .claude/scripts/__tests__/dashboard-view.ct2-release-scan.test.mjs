@@ -134,3 +134,31 @@ test('v2 Release: the callout\'s Open the Diff Scan opens Tests > Diff Scan in f
   assert.equal(w.document.activeElement, panel(w, 'release-diffscan'), 'with the Diff Scan view in focus');
   assert.equal(view(w).querySelectorAll('tbody tr').length, 2, 'showing the scan the callout named');
 });
+// Each file:line link of el, as [the code span's text, its link's address].
+const links = (el) => Array.from(el.querySelectorAll('a code'), (c) => [c.textContent, c.parentElement.getAttribute('href')]);
+// The scan kept from an older commit than main's head (HEAD): its lines are that commit's, and may have moved on main.
+const OLD = 'a'.repeat(40), KEPT = { ...TWO, sha: OLD };
+const LINES = [['conveyor/s.py:12', `https://github.com/example/plugin/blob/${OLD}/conveyor/s.py#L12`],
+  ['conveyor/lib/lock.sh:40', `https://github.com/example/plugin/blob/${OLD}/conveyor/lib/lock.sh#L40`]];
+// Bug this guards: the Diff Scan drew each warning's file:line as a code span with no link (its text was filled with
+// no repository), though the project is on GitHub and the mockup links each to its line; and a link to the line on
+// blob/HEAD, where a scan kept from an older commit names a line that has moved since (the link must be at the scan's
+// commit). A scan with no full commit id gives no link rather than one at a guessed commit.
+test('v2 Diff Scan view: each file:line links to that line at the scanned commit on GitHub', async () => {
+  const w = testsPage();
+  deliver(w, scanned(KEPT));
+  await settle();
+  assert.deepEqual(links(view(w)), LINES);
+  for (const sha of [undefined, null, '', OLD.slice(0, 12), `${OLD}x`, 'HEAD']) {
+    next(w, scanned({ ...TWO, sha }));
+    assert.deepEqual(links(view(w)), [], `no link for a scan whose sha is ${JSON.stringify(sha)}`);
+    assert.equal(view(w).querySelectorAll('tbody code').length, 5, `its file:line still drawn as code for sha ${JSON.stringify(sha)}`);
+  }
+});
+// Bug this guards: the Release callout drew the same warnings' file:line with no link to the line, as the Diff Scan did,
+// and then linked them to blob/HEAD, not to the commit the scan read.
+test('v2 Release: the callout\'s file:line links to that line at the scanned commit on GitHub', () => {
+  const w = page();
+  deliver(w, scanned(KEPT));
+  assert.deepEqual(links(scan(w)), LINES);
+});

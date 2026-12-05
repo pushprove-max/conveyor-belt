@@ -359,8 +359,8 @@ PASSEDAGAIN='def passedagain($l): if ($l | type) != "object" then [] else
 # again and written under flaky()'s lock, so an entry another writer added meanwhile stays; a record that cannot be
 # locked or written keeps what it had, and the next card test step tries again. Nothing in a file the card's change
 # touches (cardstaged()) is kept off: the card's own test runs (#2906); with a change that cannot be read, nothing is.
-# Nor does a line an earlier run's list left for a case on the record in such a file keep it off: the `ok` (a case it
-# kept off shows as passed) or `off` line of the case, the `pass` or `off` line of a whole file, as the list is read again.
+# Nor does a line an earlier run's list left for a case in such a file keep it off, on the record or aged out of it: the
+# `ok` (a case it kept off shows as passed) or `off` line of the case, the `pass` or `off` line of a whole file, as the list is read again.
 flakyoff() { # <worktree>
   local rec c n f k s add='' saw='' u lock own drop=''
   rec=$(jq -ce 'objects' "$FLAKY" 2>/dev/null) || return 0
@@ -391,7 +391,12 @@ flakyoff() { # <worktree>
       | (capture("^(?<f>.+?): (?<k>.+)$") // (select(. as $c | any($r.filed[]?; .case == $c and .issue != null)) | {f: ., k: "-"}))] | unique[] as $x
     | (if $x.k == "-" then $x.f else "\($x.f): \($x.k)" end) as $c
     | ([$r.filed[]? | select(.case == $c) | .issue][-1] // "-") as $n | [$c, $n, $x.f, $x.k] | @tsv' <<<"$rec") # "-": no issue filed, or no case: a whole file (a tab IFS would join an empty field)
-  if [ -n "$drop" ] && [ -e "$1.rerun" ]; then
+  # Each `off` line of a file of the card's change goes too, with the `ok` (a case) or `pass` (a whole file) line it was
+  # kept off with, whether the record names it still or not. Bug: a case whose entry aged out since kept both lines (as
+  # testagain(), lib/testrun.sh, keeps them), so it stayed skipped in a file the card's change edits.
+  [ ! -e "$1.rerun" ] || drop+=$(awk -F'\t' 'FILENAME == ARGV[1] { o[$0] = 1; next }
+    $1 == "off" && ($2 in o) { print; if (NF == 2) print "pass\t" $2; else print "ok\t" $2 "\t" $3 }' <(printf '%s\n' "$own") "$1.rerun")$'\n'
+  if [ -n "${drop//$'\n'/}" ] && [ -e "$1.rerun" ]; then
     { grep -vxF -f <(printf '%s' "$drop") "$1.rerun"; [ $? -le 1 ]; } > "$1.rerun.tmp" && mv -f "$1.rerun.tmp" "$1.rerun" || rm -f "$1.rerun.tmp"
   fi
   [ -z "$add" ] || printf '%s' "$add" >> "$1.rerun"

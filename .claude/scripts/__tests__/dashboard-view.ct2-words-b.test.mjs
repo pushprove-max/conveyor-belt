@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// Issue 1883 (redesign B): plain words and help lines on Overview and Rules. Each label of the issue's first table
-// says what it means, each help line of its second table is drawn once under the part it explains and only while
-// that part shows its data, the notes under the pause controls show at each width, and the head line's tiles with
-// their longer labels still fit the head line. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2 (v2.html), issue 1883 (redesign B): plain words and help lines on Overview and Rules. Each label of
+// the issue's first table says what it means, each help line of its second table is drawn once under the part it
+// explains and only while that part shows its data, the note under Pause after current shows at desktop width, and
+// the head line's tiles with their longer labels still fit the head line. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, bootOpen, deliver, next, settle, full, panel, expand, act, tiles, shownTiles, trackOf, $, css, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, deliver, next, settle, full, expand, act, tiles, shownTiles, trackOf, $, css, read, cases } from './dashboard-view.helpers.mjs';
+import { v2, v2Open, pulseHead, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -35,9 +37,13 @@ function one() {
 // The text an element holds itself (not its children's: a count in a heading, a chip beside a label).
 const own = (el) => Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
 const owns = (root, sel) => Array.from(root.querySelectorAll(sel), own);
-// Each row [selector, new text, old text]: the new text is on the page under that selector, the old one is not.
-const words = (doc, rows) => rows.forEach(([sel, now, was]) => {
-  const got = owns(doc, sel);
+// Each row [selector, new text, old text]: the new text is on the page under that selector, the old one is not. A
+// panel's row is read in the v2 view that shows the panel (shown()), and the machine head's in an open Machine Pulse
+// (pulseHead()): a part the view hides is not what a user reads.
+const words = (w, rows) => rows.forEach(([sel, now, was]) => {
+  const id = (sel.match(/^#panel-([\w-]+)/) || [])[1];
+  const root = id ? shown(w, id) : sel.startsWith('#machine-head') ? pulseHead(w) : w.document;
+  const got = owns(root, sel);
   assert.ok(got.includes(now), `${sel} says "${now}": ${JSON.stringify(got)}`);
   assert.ok(!got.includes(was), `${sel} no longer says "${was}": ${JSON.stringify(got)}`);
 });
@@ -101,23 +107,23 @@ const RULES = [
 // Bug it catches: a label of the first table left in its old words (a question, a code name or a word that does not
 // say what it counts) on Overview, or its old text still shown beside the new one.
 test('Overview: for one running project, each new label of the table is on the page and its old text is not', () => {
-  const w = bootOpen('overview');  // each panel opened: a collapsed panel draws no label
+  const w = v2Open('overview');  // each panel opened: a collapsed panel draws no label
   deliver(w, one());
-  words(w.document, OVERVIEW);
+  words(w, OVERVIEW);
 });
 
 // Bug it catches: the same, on the Rules tab.
 test('Rules: for one running project, each new label of the table is on the page and its old text is not', () => {
-  const w = boot({ tab: 'rules' });
+  const w = v2({ tab: 'rules' });
   deliver(w, one());
-  words(w.document, RULES);
+  words(w, RULES);
   assert.deepEqual(reworded(w.document.getElementById('panel-rules')), REWORDED, 'each rewritten Rules row draws its whole description');
 });
 
 // Bug it catches: the setup kept "5. Your yes", "keep as shown" and "Later", or a rule of its steps kept its old name;
 // the setup draws the Rules tab's rows, so each renamed rule is checked on the step that asks it.
 test('Setup: the step names, Keep this value, Set up later, the rule names of its steps and its help line', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = v2({ tab: 'rules' });
   const d = one(), c = d.panels.rules.data.control;
   // Each step has a rule to ask, as in dashboard-view.ct2-onboard.test.mjs: rules the record leaves to the pack or unset.
   d.panels.rules.data.control = { ...c, rules: { ...c.rules, push: false, visible: false, pick: 'off' }, landAs: null, account: null, reviewAccount: null, pushCheck: null, onboarded: null };
@@ -164,7 +170,12 @@ test('Setup: the step names, Keep this value, Set up later, the rule names of it
   setupOnce('a draw whole');
 });
 
-// Each help line of the second table: [the panel, the tab it is on, the text]. Where it sits is checked apart (AT).
+// The pages the help lines are read on: Overview's app.js tab with each of its panels opened, and Telemetry › Projects &
+// Foremen, where v2 shows the machine's projects panel (the old Board had it on the Rules tab).
+const PROJECTS = '?tab=overview&view=projects';
+const OPENED = { overview: () => v2Open('overview'), projects: () => v2({ query: PROJECTS, open: ['machine'] }) };
+// Each help line of the second table: [the panel, the page it is on (OPENED), the text]. Where it sits is checked
+// apart (AT).
 const HELP = [
   ['needs', 'overview', 'This list can be older than the belt. The Health panel shows the age of the data.'],
   ['belt', 'overview', 'Each card goes through Build, Review, Test, Land and Push. A project with Run the Test step Off has no Test. ▶ marks the step in work.'],
@@ -178,10 +189,10 @@ const HELP = [
   ['metrics', 'overview', 'A blocked card stopped before it landed. It waits in the panel Needs you.'],
   ['declined', 'overview', 'The judge did not send these findings to the builder. P0 is the most serious level, P3 the least.'],
   ['lanes', 'overview', 'A lane is a worktree of the project for work outside the belt.'],
-  ['machine', 'rules', 'A Foreman is a Claude Code session that watches one project and brings you what needs you.'],
+  ['machine', 'projects', 'A Foreman is a Claude Code session that watches one project and brings you what needs you.'],
   ['release', 'overview', 'A release needs release notes and a full test suite run with no failures on the newest commit of main. Release without tests needs only the notes.'],
   ['board-push', 'overview', 'With the rule Auto-push landed cards On (Rules page), Conveyor pushes each card by itself.'],
-  ['board-push', 'overview', 'Push landed tests main, then pushes the landed cards. A green run of the same commit is not run again. A failed case that is green each time it runs alone does not stop the push.'],
+  ['board-push', 'overview', 'Push landed tests main, then pushes the landed cards. A green run of the same commit is not run again. A failed case that passed its one rerun does not stop the push.'],
 ];
 // Where a line sits: the element just before it (or, for beforeend, its parent), as a selector the element matches.
 const AT = {
@@ -197,40 +208,40 @@ const AT = {
   'A Foreman is a Claude Code session that watches one project and brings you what needs you.': ['previous', 'h3.group-title'],
   'With the rule Auto-push landed cards On (Rules page), Conveyor pushes each card by itself.': ['previous', '.board-push-why'],
 };
-const lines = (w, id) => Array.from(panel(w, id).querySelectorAll('p.board-from.help-line'), (p) => p.textContent);
+const lines = (w, id) => Array.from(shown(w, id).querySelectorAll('p.board-from.help-line'), (p) => p.textContent);
 const time = (w, value) => { const r = $(w, `#customize input[name="choice-time"][value="${value}"]`); r.checked = true; r.dispatchEvent(new w.Event('change', { bubbles: true })); };
 // Each help line of the tab once, at its place (AT), as the page is now (after: which draw it follows).
 const helpOnce = (w, tab, after) => {
   for (const [id, , text] of HELP.filter((x) => x[1] === tab)) {
     assert.equal(lines(w, id).filter((x) => x === text).length, 1, `after ${after}, #panel-${id} draws "${text}" once: ${JSON.stringify(lines(w, id))}`);
-    const p = Array.from(panel(w, id).querySelectorAll('p.help-line')).find((x) => x.textContent === text);
+    const p = Array.from(shown(w, id).querySelectorAll('p.help-line')).find((x) => x.textContent === text);
     const [rel, sel] = AT[text] || ['previous', '.panel-head'];
     const by = rel === 'parent' ? p.parentElement : p.previousElementSibling;
     assert.ok(by && by.matches(sel), `after ${after}, #panel-${id}: "${text}" sits ${rel === 'parent' ? 'in' : 'after'} ${sel}, not ${by && by.outerHTML.slice(0, 80)}`);
   }
 };
 const helpCase = (tab) => () => {
-  const w = bootOpen(tab);  // each panel opened: a collapsed panel draws no help line
+  const w = OPENED[tab]();  // each panel opened: a collapsed panel draws no help line
   const d = one();
   deliver(w, d);
   const ids = [...new Set(HELP.filter((x) => x[1] === tab).map(([id]) => id))];
-  const renders = new Map(ids.map((id) => [id, Number(panel(w, id).dataset.renders)]));
+  const renders = new Map(ids.map((id) => [id, Number(shown(w, id).dataset.renders)]));
   next(w, d);  // the same snapshot again: each panel's same(), not drawn whole
-  for (const id of ids) assert.equal(Number(panel(w, id).dataset.renders), renders.get(id), `${id} was not drawn whole for the same snapshot`);
+  for (const id of ids) assert.equal(Number(shown(w, id).dataset.renders), renders.get(id), `${id} was not drawn whole for the same snapshot`);
   helpOnce(w, tab, 'the same snapshot again');
   time(w, '24-hour');  // every panel drawn again whole (redrawAll)
-  for (const id of ids) assert.ok(Number(panel(w, id).dataset.renders) > renders.get(id), `${id} was drawn again`);
+  for (const id of ids) assert.ok(Number(shown(w, id).dataset.renders) > renders.get(id), `${id} was drawn again`);
   helpOnce(w, tab, 'a draw whole');
 };
 // Bug it catches: a help line missing, drawn twice after a second draw of the same snapshot (or after a draw whole),
 // or put under another part than the one it explains.
 test('Overview: each help line of the table is drawn once, under its part, after two draws of the same snapshot', helpCase('overview'));
-test('Rules: the Foremen help line is drawn once, under its heading, after two draws of the same snapshot', helpCase('rules'));
+test('Projects & Foremen: the Foremen help line is drawn once, under its heading, after two draws of the same snapshot', helpCase('projects'));
 
 // Bug it catches: a panel file whose help is not a list of [selector, 'afterend' or 'beforeend', text] taken as it is,
 // so a line goes to a place the page does not draw it in, or with no text; the page refuses it and names the panel.
 test('a panel\'s help lines: any other shape is refused with the panel\'s name', () => {
-  const w = boot();
+  const w = v2();
   const mod = (help) => ({ id: 'zz-help', title: 'Help check', help, render() {}, empty() {}, error() {}, isEmpty: () => false });
   for (const bad of ['a line', [['.panel-head', 'afterend']], [['.panel-head', 'afterbegin', 'A line.']], [['', 'afterend', 'A line.']], [['.panel-head', 'afterend', '']],
     [['.panel-head', 'afterend', 'A line.'], 'a line']]) {
@@ -239,19 +250,20 @@ test('a panel\'s help lines: any other shape is refused with the panel\'s name',
 });
 
 // Bug it catches: a help line on a panel that has no data: an empty panel or one in its error state says what is
-// wrong and nothing more. Belt, Declined and Lanes are empty; every other panel with a help line is in error.
+// wrong and nothing more. Declined and Lanes are empty; every other panel with a help line is in error. On v2 the belt
+// with no card stays drawn (its count, its List | Stages toggle and an empty state inside: panels/belt.js isEmpty), so
+// it is not one of them.
 test('a panel with no data, empty or in error, has no help line', () => {
   const d = one();
-  d.panels.belt.data.cards = [];
   d.panels.declined.data = { ...d.panels.declined.data, lines: [], rest: [] };
   d.panels.lanes.data = { ...d.panels.lanes.data, records: [] };
   for (const id of ['needs', 'cost', 'metrics', 'release', 'board', 'machine', 'rules']) d.panels[id] = { error: 'GitHub did not answer', data: null };
-  for (const tab of ['overview', 'rules']) {
-    const w = bootOpen(tab);  // each panel opened: a collapsed one would stay in its loading state
+  for (const tab of ['overview', 'projects']) {
+    const w = OPENED[tab]();  // each panel opened: a collapsed one would stay in its loading state
     deliver(w, d);
-    for (const [id] of HELP.filter((x) => x[1] === tab)) {
-      assert.ok(['empty', 'error'].includes(panel(w, id).dataset.state), `#panel-${id} is ${panel(w, id).dataset.state}`);
-      assert.deepEqual(lines(w, id), [], `#panel-${id} in its ${panel(w, id).dataset.state} state has no help line`);
+    for (const [id] of HELP.filter((x) => x[1] === tab && x[0] !== 'belt')) {
+      assert.ok(['empty', 'error'].includes(shown(w, id).dataset.state), `#panel-${id} is ${shown(w, id).dataset.state}`);
+      assert.deepEqual(lines(w, id), [], `#panel-${id} in its ${shown(w, id).dataset.state} state has no help line`);
     }
   }
 });
@@ -263,7 +275,7 @@ const PART_HELP = {
   overview: [['needs', 'This list can be older than the belt. The Health panel shows the age of the data.'],
     ['rules-issues', 'Select issues. Hold stops them. Queue lets Conveyor pick them. Order first builds them first.'],
     ['metrics', 'A blocked card stopped before it landed. It waits in the panel Needs you.']],
-  rules: [['machine', 'A Foreman is a Claude Code session that watches one project and brings you what needs you.']],
+  projects: [['machine', 'A Foreman is a Claude Code session that watches one project and brings you what needs you.']],
 };
 const noPartData = (tab) => () => {
   const d = one();
@@ -271,28 +283,30 @@ const noPartData = (tab) => () => {
   d.panels.rules.data.open.issues = [];
   d.panels.metrics.data.records[0].week = { ...d.panels.metrics.data.records[0].week, blocked: 0, blocks: {} };
   Object.assign(d.panels.machine.data, { foremen: null, foremenError: 'conveyor/host.json records are not understood' });
-  const w = boot({ tab });
+  const w = v2(tab === 'projects' ? { query: PROJECTS } : { tab });
   deliver(w, d);
   for (const [id, text] of PART_HELP[tab]) {
-    // All open issues starts closed and a closed panel is not drawn: open each panel, or an undrawn body meets the check.
+    // All open issues starts closed and a closed panel is not drawn: open each panel in the view that shows it, or an
+    // undrawn or hidden body meets the check.
+    shown(w, id);
     assert.ok(Number(expand(w, id).dataset.renders) > 0, `#panel-${id} is drawn`);
-    assert.ok(!lines(w, id).includes(text), `#panel-${id} (${panel(w, id).dataset.state}) has no line "${text}": ${JSON.stringify(lines(w, id))}`);
+    assert.ok(!lines(w, id).includes(text), `#panel-${id} (${shown(w, id).dataset.state}) has no line "${text}": ${JSON.stringify(lines(w, id))}`);
   }
 };
 test('Overview: a part with no data (no snapshot behind, no open issue, no blocked card) has no help line', noPartData('overview'));
-test('Rules: the Foremen that could not be read have no help line', noPartData('rules'));
+test('Projects & Foremen: the Foremen that could not be read have no help line', noPartData('projects'));
 
-// Bug it catches: the notes under "Pause <project> after current" (Pause and stop) and "Pause all projects" (the
-// machine head) hidden at desktop width, as they were before at each width but a phone's. app.css is loaded into the
-// page; jsdom applies no @media rule, so what shows is what a desktop shows.
-test('at desktop width the notes under Pause <project> after current and Pause all projects show', () => {
-  const w = boot({ width: 1440 });
+// Bug it catches: the note under "Pause <project> after current" (Pause and stop, in Live Floor's On the Belt) hidden
+// at desktop width, as it was before at each width but a phone's. The page has v2.html's stylesheets, app.css then
+// ct-shell.css; jsdom applies no @media rule, so what shows is what a desktop shows. The old Board's note under "Pause
+// all projects" (its head) is not checked: v2's Machine Pulse hides it at each width (ct-shell.css, #pulse-pop .machine).
+test('at desktop width the note under Pause <project> after current shows', () => {
+  const w = v2({ width: 1440 });
   deliver(w, one());
-  const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st);
-  const notes = [panel(w, 'board-loop').querySelector('.board-bar .phone-note'), w.document.querySelector('#machine-head .phone-note')];
-  assert.match(notes[0].textContent, /^Pause after current: /);
-  assert.match(notes[1].textContent, /^No project starts a new card/);
-  for (const n of notes) for (let e = n; e; e = e.parentElement) assert.notEqual(w.getComputedStyle(e).display, 'none', `${e.className || e.tagName} of the note "${n.textContent.slice(0, 40)}" shows`);
+  const st = w.document.createElement('style'); st.textContent = `${css}\n${read('ct-shell.css')}`; w.document.head.append(st);
+  const n = shown(w, 'board-loop').querySelector('.board-bar .phone-note');
+  assert.match(n.textContent, /^Pause after current: /);
+  for (let e = n; e; e = e.parentElement) assert.notEqual(w.getComputedStyle(e).display, 'none', `${e.className || e.tagName} of the note "${n.textContent.slice(0, 40)}" shows`);
   // A stylesheet rule with no layout to measure in jsdom: a help line is at most 80 characters wide.
   assert.match(css, /\n\.help-line \{ max-width: 80ch;/);
 });
@@ -301,7 +315,7 @@ test('at desktop width the notes under Pause <project> after current and Pause a
 // the head line at a tablet width: fitHead measures the tiles as drawn and drops whole tiles until the rest fit.
 // jsdom lays nothing out: a tile is as wide as its longer line, its label or its figure, at 8 px a character, plus 24 px.
 test('at a head line 760px wide, no tile\'s right edge is past the head line\'s right edge', () => {
-  const w = boot({ width: 760 });
+  const w = v2({ width: 760 });
   deliver(w, one());
   const box = $(w, '#stats');
   Object.defineProperty(box, 'clientWidth', { configurable: true, get: () => 760 });

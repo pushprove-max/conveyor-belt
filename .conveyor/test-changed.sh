@@ -609,7 +609,7 @@ all=; wcases=
 # pass of it on record dropped its link (livelinks, below), and release prep, which selects through this script alone
 # (conveyor/lib/fulltest.sh suitereuse()), did not run it for a change to either file. Each other file listed here is
 # handed to the loop too (DOCALSO), as no map or link gives it the loop: bug, a card that changed only
-# .conveyor/test-links.json ran its links' tests and not test-map-areas.test.sh, which checks those links.
+# .conveyor/test-links.json ran no test (no link names that file) and not test-map-areas.test.sh, which checks those links.
 declare -A TESTS_OF=([.claude/dashboard/panels/rules.js]=.claude/scripts/__tests__/dashboard-view.ct2-needs.test.mjs
   [conveyor/bench/swe.sh]=conveyor/bench/swe_harness.test.py [conveyor/bench/swe_arms.sh]=conveyor/bench/swe_harness.test.py
   [.claude/scripts/dashboard.sh]=".claude/scripts/__tests__/dashboard-limit.test.sh .claude/scripts/__tests__/dashboard-limit-wait.test.sh

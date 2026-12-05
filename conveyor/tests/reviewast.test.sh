@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: a Claude review with ast-grep installed runs cb-ast, the read-only ast-grep, and no command that writes.
+# Engine cases: a Claude review with ast-grep installed runs cb-ast, the read-only ast-grep, and no command that writes;
+# a Codex review and judge find cb-ast on their PATH.
 # The helpers (modelsengine, rvcall) are models.test.sh's.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -130,4 +131,20 @@ t_judgeast() {
   [ "$(cat "$STUB/judge-cbast" 2>&1)" = "${SRC%/*}/bin/cb-ast" ] || fail "the judge's PATH does not hold the plugin's cb-ast: $(cat "$STUB/judge-cbast" 2>&1)"
   grep -q "Your shell runs one command, cb-ast" "$STUB/judge-asked" && ! grep -q 'You have no shell' "$STUB/judge-asked" \
     || fail "the judge is not told it can run cb-ast: $(grep -i shell "$STUB/judge-asked")"
+}
+
+# Bug (#2941): a Codex review and a Codex judge ran with no plugin bin/ on their PATH (only a Claude one ran
+# reviewpath()), so cb-ast, the read-only ast-grep a Claude reviewer runs, was not found there, though ast-grep is
+# installed. Each call's codex (a stand-in before the shared stub) keeps what `command -v cb-ast` finds.
+t_codexast() {
+  setup "[$(issue 7 2026-01-01)]"; mkdir -p "$T/$CASE/bin" "$T/$CASE/cards" || fail "the fixture could not be made"
+  export CODEX_HOME=$T/$CASE/codex-home XDG_DATA_HOME=$T/$CASE/data; mkdir -p "$CODEX_HOME" "$XDG_DATA_HOME/conveyor/board-venv/bin" || fail "the fixture could not be made"
+  printf '#!/bin/sh\necho 0.51.3\n' > "$XDG_DATA_HOME/conveyor/board-venv/bin/ast-grep" && chmod +x "$XDG_DATA_HOME/conveyor/board-venv/bin/ast-grep"
+  # stub: the shared codex stub keeps no PATH; this one keeps where cb-ast is found for each call, then runs it
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != exec ] || [ "${2:-}" = --help ] || { command -v cb-ast || echo none; } >> "$STUB/cx-cbast"' 'exec "$STUB/codex" "$@"' > "$T/$CASE/bin/codex"
+  chmod +x "$T/$CASE/bin/codex"; export PATH=$T/$CASE/bin:$PATH
+  fx_in 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && codexreview "$w" brief instructions m low
+    CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$w" instructions findings'
+  [ "$(cat "$STUB/cx-cbast" 2>&1)" = "${SRC%/*}/bin/cb-ast"$'\n'"${SRC%/*}/bin/cb-ast" ] \
+    || fail "codexreview, then a Codex judgecall, with ast-grep installed: codex did not find the plugin's cb-ast on PATH each time: $(cat "$STUB/cx-cbast" 2>&1) $(cat "$T/$CASE/run.out")"
 }

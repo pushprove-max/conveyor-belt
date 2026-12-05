@@ -127,6 +127,9 @@ t_presetreviewspair() {
   # Both writers (CONVEYOR_PY_VERIFY): the shell's presetreviewsbad() and pylib's reviewspair() must refuse it alike.
   out=$(CONVEYOR_PY_VERIFY=1 loop preset apply least 2>&1) && fail "preset apply of reviewsmin 4 over the pack's reviewsmax 3 was taken: $out"
   [[ $out == *"preset apply least: reviewsmin 4 is more than reviewsmax 3; nothing changed"* ]] || fail "preset apply least did not say why it was refused: $out"
+  # Bug it catches: a reviewspair() that let Least 4 over Most 3 through wrote pyboth()'s copy alone; the shell still
+  # refused the real record, so the words and the stored rule above held. The two writers differ only in this line.
+  [[ $out != *"CONVEYOR_PY_VERIFY: pylib.control"* ]] || fail "preset apply least: the Python writer did not refuse as the shell did: $out"
   out=$(loop control) && [ "$(jq -c '.rules.reviewsmin' <<<"$out")" = null ] || fail "preset apply least wrote reviewsmin: $(jq -c .rules <<<"$out")"
 }
 

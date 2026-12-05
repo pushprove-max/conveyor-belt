@@ -55,6 +55,19 @@ t_attemptsfix() {
     || fail "round 2's prompt, its card prompt holding a stale attempts section, kept that section: $(cat "$T/$CASE/p2")"
 }
 
+# Bug it catches: a comment put on cardfix()'s line before `[ -z "$rep" ] || more=...again "$rep"` (card.sh) made that
+# call part of the comment, so the real fix prompt after a review that repeats a finding lost the earlier proof and diff.
+t_attemptsagain() {
+  att_wt
+  # A P2 back beside a new P1 goes to a fix round (a P1 back ends the loop, as does a P2 alone).
+  printf '%s\n' '[P2] a.txt:9 a nit' '[P1] a.txt:3 a bug' 'VERDICT: NO-GO' > "$W.review"
+  att_fix 1 'APPROACH-ONE' '' "$T/$CASE/p1"
+  printf '%s\n' '[P2] a.txt:9 a nit' '[P1] a.txt:12 a new bug' 'VERDICT: NO-GO' > "$W.review"
+  att_fix 2 'APPROACH-TWO' '' "$T/$CASE/p2"
+  grep -qx '# These findings came back after a fix round for them' "$T/$CASE/p2" && grep -qx '## \[P2\] a.txt:9 a nit' "$T/$CASE/p2" \
+    || fail "round 2's prompt, after review 2 gave the round-1 finding at a.txt:9 again, does not say it came back: $(cat "$T/$CASE/p2")"
+}
+
 # Bug it catches: when the checks after a review fix (checked(): the Done-when check and its own fix) blocked the
 # card, the record lost that fix's approach and the judge's reasons, as cardfix() wrote the entry only after them.
 t_attemptscheck() {

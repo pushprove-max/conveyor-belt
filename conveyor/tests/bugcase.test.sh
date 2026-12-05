@@ -102,6 +102,16 @@ t_bugcasecutshared() {
   bugrefused "$BUGCASE_UNPASSED"
 }
 
+# Self-heals list, of the case above. Bug it catches: nested TAP cases `<p> tail (again)` and `<p> tail` both have lines
+# over 200 characters that testfails() cuts to the same `not ok 1 - <p>`, so neither matched in full and `<p> tail`, which
+# fails for another reason, took `<p> tail (again)`'s output with the bug's error, and proved the fix: first as the
+# first cut match, then as a line whose `(again)` was read as a reporter's suffix, which is only a time such as `(1.5ms)`.
+t_bugcasecuttail() {
+  local p; p="reads $(printf 'w%.0s' {1..183})"
+  bugerr $'Bug error: index out of range' 'echo "# Subtest: one"; echo "    not ok 1 - '"$p"' tail (again)"; echo "      error: index out of range"; echo "not ok 1 - one"; echo "# Subtest: two"; if grep -qx two a.txt; then echo "    ok 1 - '"$p"' tail"; echo "ok 2 - two"; else echo "    not ok 1 - '"$p"' tail"; echo "      error: cannot find module"; echo "not ok 2 - two"; fi; exit 1'
+  bugrefused "$BUGCASE_UNPASSED"
+}
+
 # Bug it catches: a named case that the run with the fix skipped (TAP `# SKIP`) counted as passed, as its file exited 0.
 t_bugcaseskipped() {
   bugtest 'if grep -qx two a.txt; then echo "ok 1 - a # SKIP"; else echo "not ok 1 - a"; exit 1; fi'

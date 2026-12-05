@@ -239,7 +239,11 @@ test('Held & Queued: at 720 px or less, Show the change stacks the text at your 
   // v2.html opens on Live Floor, which hides Held & Queued: the owner goes there with its buttons, then opens the
   // Held column, folded at 700 px, with its Show.
   reveal(w, 'board');
-  column(w, 'held').querySelector('[data-act="fold-held"]').click();
+  // Bug it catches too: a click on Held's Show with no check that it shows, so the check passed with the phone rule
+  // that shows it (.board-fold, display: none on a wide window) gone, where no user can open Held at 700 px.
+  const fold = column(w, 'held').querySelector('[data-act="fold-held"]');
+  assert.ok(shows(w, fold), 'Held\'s Show shows at 700 px');
+  fold.click();
   // Bug it catches too: the click on a Show the change the owner cannot see (Held & Queued hidden by the view in view,
   // or the Held column still folded), so the grid check passed on a diff no user can open at 700 px.
   const show = column(w, 'held').querySelector('.bcard[data-issue="76"] [data-act="show-change"]');

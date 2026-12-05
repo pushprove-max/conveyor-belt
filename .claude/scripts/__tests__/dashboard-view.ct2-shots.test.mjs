@@ -2,7 +2,7 @@
 // Needs you on Control Tower v2's page (v2.html): the project's own screenshots of a visible change, beside its
 // Approve (#308), where Compare opens a modal. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { panel, deliver, next, full, cases, read } from './dashboard-view.helpers.mjs';
+import { panel, deliver, next, full, cases, read, cssAt } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -126,6 +126,39 @@ test('Needs you v2: a single screenshot opens its dialog with the issue, project
   assert.equal(dlg.querySelector('code.shot-name').textContent, 'pay/button.png', 'the caption');
   button(dlg, 'Done').click();
   assert.ok(dlg.hidden && w.document.activeElement === open, 'Done closes it and gives the focus back to the screenshot');
+});
+// A stylesheet test: jsdom lays nothing out, so the CSS a 1280 px window gets (cssAt) is put on the page and the open
+// dialog's image's computed style is read. Bug it catches: the image was a stretched item of the dialog's flex column,
+// so its width filled the column while max-height capped its height, and a 400 × 800 portrait screenshot lost its
+// proportions. Centred, it keeps its own width, which max-height scales with its height.
+test('Needs you v2: the single screenshot dialog keeps the image\'s proportions', () => {
+  const w = v2({ tab: 'overview' });
+  deliver(w, data(A));
+  w.document.querySelector('li[data-key="waiting:c1-12"] .yes-shots li.shot button.shot-thumb').click();
+  const st = w.document.createElement('style');
+  st.textContent = cssAt(1280);
+  w.document.head.append(st);
+  const img = $(w, '#shot-compare .sheet-body > img');
+  assert.ok(img, 'the dialog has the image');
+  assert.equal(w.getComputedStyle(img).alignSelf, 'center', 'not stretched across the column');
+});
+// A stylesheet test: jsdom lays nothing out, so the CSS a 350 px phone gets (cssAt) is put on the page and the
+// thumbnail's computed style is read. Bug it catches: the thumbnail was 240px wide at most whatever its row, so in a
+// row of a deck of the Action Dock on a 350 px phone (about 220px of room) it spilled out of the row.
+test('Needs you v2: a screenshot thumbnail is never wider than its row on a narrow phone', () => {
+  const w = v2({ tab: 'overview' });
+  deliver(w, data(A));
+  const st = w.document.createElement('style');
+  st.textContent = cssAt(350);
+  w.document.head.append(st);
+  const img = w.document.querySelector('li[data-key="waiting:c1-12"] .yes-shots li.shot img');
+  assert.ok(img, 'the thumbnail is drawn');
+  assert.equal(w.getComputedStyle(img).maxWidth, 'min(240px, 100%)', 'at most 240px, and at most its row');
+  // The image's 100% is of its shot, a flex item: with no min-width 0 and max-width 100% the shot grows to the
+  // image's own width, so the image's cap holds nothing.
+  const shot = img.closest('li.shot');
+  assert.equal(w.getComputedStyle(shot).minWidth, '0px', 'the shot can shrink below its image');
+  assert.equal(w.getComputedStyle(shot).maxWidth, '100%', 'the shot is never wider than its row');
 });
 // Bug: the curtain's stage took its height from the Before image, so a taller After image was cut off at the bottom.
 // A stylesheet rule: jsdom has no layout, so the test reads the rule that puts both images in one grid cell.

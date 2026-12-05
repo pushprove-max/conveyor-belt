@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from 'claude-code/testing'
 import { TWO_PROJECTS } from './fixtures/units-two-projects'
-import { activityModel, ageNotes, boardOf, boardOfFeed, fastText, landedTable, OLD_MAP_FETCH, OLD_OWN_FETCH, paneModel, parseFetch, parseLimit, parseStream, researchText, rowAt, seatFromGit, seenOf, shortTitle, STEP_NAMES, tableText, toasts } from './sources'
+import { activityModel, ageNotes, boardOf, boardOfFeed, fastText, landedTable, OLD_MAP_FETCH, OLD_OWN_FETCH, paneModel, parseFetch, parseLimit, parseStream, researchText, rowAt, rowEnd, seatFromGit, seenOf, shortTitle, STEP_NAMES, tableText, toasts } from './sources'
 import type { Fast, Research, State } from './sources'
 import { C, clockOf, cols, plain } from './elements'
 
@@ -1316,6 +1316,17 @@ test('a feed\'s board takes the fetch\'s own only from a feed of the ownat machi
     expect(b.snap?.own, what).toBe(own)
   }
 })
+// Bug it catches: a feed of another machine (oven) drops the own project from the board (above), so no card there can
+// be the Fast lane's, yet the FAST LANE line said `not landed` for bakery #12, which landed on lab. With no own project
+// the line names no card state; on lab's feed, where bakery is own, it still finds the landed card.
+test('the Fast lane line names no card state on a feed\'s board with no own project', () => {
+  const json = JSON.parse(snapshot({ landed: [{ ...LANDED[0], card: 'c20261110T040000-bakery-12', issue: 12, title: 'Bread oven timer' }] }))
+  const feed = (ssh: string) => ({ host: 'lab', local: false, ssh, records: [{ repo: 'bakery', main: '/srv/bakery', json }], live: true, heardAt: NOW, error: '' })
+  const fast: Fast = { state: 'ok', branch: 'c20261110T040000-bakery-12', ahead: 1, dirty: 0, subject: 'Bread oven timer' }
+  const line = (ssh: string) => fastText({ now: NOW, ...boardOfFeed(feed(ssh), 'bakery', '', null, { ssh: 'owner@lab', main: '/srv/bakery' }), limit: null, fast, research: { state: 'none' } })
+  expect(line('owner@oven'), 'the feed at owner@oven, own dropped').toBe('1 commit on c20261110T040000-bakery-12: Bread oven timer')
+  expect(line('owner@lab'), 'the feed at owner@lab, bakery own').toMatch(/^1 commit on c20261110T040000-bakery-12: Bread oven timer · card landed \S+ [AP]M$/)
+})
 
 // #2879 review F1: an older engine's fetch (fetchPath runs the project's engine) names own with no ownat line, so the
 // pane cannot know where own holds. Bugs it catches: with no ownat line, oven's bakery, lab's bakery on another main,
@@ -1445,6 +1456,18 @@ test('the pane draws LANDED TODAY as one row per card with its title and its cos
   const narrow = rows(60)
   for (const l of narrow) expect(cols(l), `"${l}" at 60 columns`).toBeLessThanOrEqual(60)
   expect(narrow[0]).toMatch(/^ \S+ [AP]M ✓ #3862 Snapshot rebuild [^$]*… +\$4\.21$/)
+})
+// Bug it catches: in a pane too narrow for the label beside the row (30 columns), a card closed as already fixed took
+// two lines under its row, `already fixed` and then `$0.40`, where `already fixed  $0.40` (20 columns after the time's
+// width, 9 or 10) fits on one. At 24 columns that line does not fit: the label and the cost keep a line each.
+test('the pane puts a closed card\'s label and its cost on one line under its row where both fit', () => {
+  const s = board({ landed: [LANDED[2]] })
+  const under = (w: number) => {
+    const ls = landedTable(s.snap!, w).map(plain), pad = ' '.repeat(ls[1]!.indexOf('✓'))
+    return ls.slice(2).map(l => (l.startsWith(pad) ? l.slice(pad.length) : `not after the time's width: ${l}`))
+  }
+  expect(under(30), 'the lines under #3858 at 30 columns').toEqual(['already fixed  $0.40'])
+  expect(under(24), 'the lines under #3858 at 24 columns').toEqual(['already fixed', '$0.40'])
 })
 
 // #2868 F3. Bugs it catches: the snapshot's landed rows hold a split's umbrella (closed on its split line), which
@@ -2331,6 +2354,10 @@ test('ON THE BELT keeps the waiting count beside the slots when the landing coun
   const head = section(tableText(s, 56), 'ON THE BELT').split('\n').slice(0, 2)
   expect(head, 'health {building 0, waitingCount 1, builderCap 7}, one card in Push, at 56 columns')
     .toEqual([`ON THE BELT${' '.repeat(56 - 11 - 33)}bookstore · 0/7 slots · 1 waiting`, '  1 landing not counted'])
+  // Bug it also catches: a waiting count that does not fit beside the heading cut or dropped. At 40 columns the right
+  // side has 27 columns, so `bookstore · 0/7 slots · 1 waiting` (33) leaves `1 waiting` for the line under it.
+  expect(section(tableText(s, 40), 'ON THE BELT').split('\n').slice(0, 2), 'the same at 40 columns')
+    .toEqual([`ON THE BELT${' '.repeat(40 - 11 - 21)}bookstore · 0/7 slots`, '  1 waiting · 1 landing not counted'])
 })
 
 // Issue 1449 (R437). Bug it catches: a retried follow-up in a project with a long name (lead, ref and flags 55 columns)
@@ -2384,6 +2411,18 @@ test('rowAt gives the line at the window\'s top, a Markdown line counted by the 
   // Screen rows: line 0 at 0, line 1 at 1-2, line 2 at 3, line 3 at 4-5, line 4 at 6.
   expect([0, 1, 2, 3, 4, 5, 6, 40].map(o => rowAt(ls, 10, o)), 'the line at each offset, and past the end').toEqual([0, 1, 1, 2, 3, 3, 4, 4])
   expect([rowAt([], 10, 0), rowAt([], 10, 3)], 'no lines').toEqual([0, 0])
+})
+// Bug it catches: a window whose top was the second row of a wrapped line went back to that line's first row, the only
+// row rowAt can name. rowEnd names the line whose last row is the window's last; -1 where that cannot put the top back.
+test('rowEnd gives the line that ends on the window\'s last row when the top is inside a wrapped line', () => {
+  const md = [{ t: 'aaa bbb ccc', md: { key: 'paths:c1', text: 'aaa bbb ccc' } }]
+  const ls = [[{ t: 'one' }], md, [{ t: 'two' }], [{ t: 'three' }], md, []]
+  // Screen rows: line 0 at 0, line 1 at 1-2, line 2 at 3, line 3 at 4, line 4 at 5-6, line 5 at 7.
+  expect([rowEnd(ls, 10, 2, 3), rowEnd(ls, 10, 2, 2), rowEnd(ls, 10, 6, 2)], 'tops at rows 2, 2 and 6 with windows of 3, 2 and 2 rows').toEqual([3, 2, 5])
+  expect(rowEnd(ls, 10, 2, 4), 'a window whose last row (5) is the first of a wrapped line').toBe(-1)
+  expect([rowEnd(ls, 10, 1, 3), rowEnd(ls, 10, 3, 3)], 'a top on a line\'s first row: block start does it').toEqual([-1, -1])
+  expect(rowEnd([md], 10, 1, 1), 'the line that ends on the window\'s last row is taller than the window').toBe(-1)
+  expect([rowEnd(ls, 10, 2, 0), rowEnd(ls, 10, 40, 3), rowEnd([], 10, 0, 3)], 'a window of no rows, a top past the end, no lines').toEqual([-1, -1, -1])
 })
 
 // Follow-up of #2880's review (F2, with hyperlinks off). Bug it catches: with FORCE_HYPERLINK=0 Claude Code draws a

@@ -158,6 +158,29 @@ t_pickinputs() {
   [ "$(grep -c '^refused ' "$o")" = 3 ] || fail "an answer that is an object, a list of numbers or nothing gave pick inputs: $(cat "$o")"
 }
 
+# Bug: a card with no GitHub issue whose `Depends on:` line names an issue of another repository (other/repo#600)
+# becomes ready when that issue closes, which changes no pick input, so an idle turn skipped the pick for up to 300 s.
+# Its inputs are refused (the turn makes a full pick) while such a card is not held and not landed; a held card, a
+# landed one (its landed line live or in the ended list) or one with a dependency of this repository only keeps them.
+t_pickfar() {
+  setup '[]'
+  fx_in '
+    touch -t 200001010000 "$STATE"; mkdir -p "${TACARDS%/*}" "$ARCHIVE"
+    in="[{\"number\": 8, \"readAt\": \"2026-12-01T00:00:00Z\"}]"
+    far() { jq -cn --arg c "$1" "{id: \"t-\" + \$c, card: \$c, body: \"Fix.\n\nDepends on: ${2:-other/repo#600}\"}${3:+ + $3}"; }
+    landed() { jq -cn --arg c "$1" "{card: \$c, issue: 0, step: \"landed\", time: \"2026-11-01T00:00:00Z\"}"; }
+    each() { jq -cs "{cards: .}" > "$TACARDS"; pickinputs "$in" > /dev/null && echo "$1 kept" || echo "$1 refused"; }
+    far c1 | each live
+    far c1 "" "{held: true}" | each held
+    far c1 "#5" | each local
+    landed c2 >> "$STATE"; touch -t 200001010000 "$STATE"; far c2 | each landed
+    landed c3 > "$ENDED"; far c3 | each ended
+    { far c3; far c4; } | each two'
+  local o=$T/$CASE/run.out
+  [ "$(paste -sd, "$o")" = "live refused,held kept,local kept,landed kept,ended kept,two refused" ] \
+    || fail "pick inputs with a Tests page card that depends on other/repo#600 (live, held, of #5 only, landed, landed in the ended list, a landed one and a live one) were not refused only while one waits: $(cat "$o")"
+}
+
 # Bugs: the kept pickinputs line is trusted in a shape the reader does not know (empty, two lines, no time, a short
 # hash) or from a time ahead of the clock, and the turn skips its pick; or an odd file is refused with no error that
 # names its line.

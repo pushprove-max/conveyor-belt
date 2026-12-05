@@ -511,11 +511,11 @@ t_startbrief() {
   startcard 'Change fa()' 'It must print b. See lib/a.sh:1 and .hid/x.sh:2.'
   grep -qF '# Where to start: callers and mapped tests' "$STUB/brief" && grep -qF 'a starting point, not the scope' "$STUB/brief" \
     || fail "the prompt has no list marked a starting point: $(tail -n 8 "$STUB/brief")"
-  grep -qxF -e '- `fa()`: defined in lib/a.sh; called in lib/b.sh; mapped test files tests/a.test.sh' "$STUB/brief" \
+  grep -qxF -e '- `fa()`: defined in lib/a.sh:1; called in lib/b.sh:3; mapped test files tests/a.test.sh' "$STUB/brief" \
     || fail "the list does not give the definer, the caller and the mapped test of fa(), or lists a comment, a page, a data row or a regex as a caller: $(tail -n 5 "$STUB/brief")"
-  grep -qxF -e '- `lib/a.sh`: named in lib/b.sh, areas.json; mapped test files tests/a.test.sh' "$STUB/brief" \
+  grep -qxF -e '- `lib/a.sh`: named in lib/b.sh:1, areas.json:2; mapped test files tests/a.test.sh' "$STUB/brief" \
     || fail "the list does not give the files that name lib/a.sh and its mapped test, or lists a comment, a page or a bare name of another file: $(tail -n 5 "$STUB/brief")"
-  grep -qxF -e '- `.hid/x.sh`: named in lib/b.sh' "$STUB/brief" \
+  grep -qxF -e '- `.hid/x.sh`: named in lib/b.sh:2' "$STUB/brief" \
     || fail "the list does not give the file that names .hid/x.sh, a path that starts with a dot: $(tail -n 5 "$STUB/brief")"
 }
 
@@ -535,9 +535,9 @@ t_startbriefvar() {
   # shellcheck disable=SC2034 # read by the command fx_in() runs
   ISSUE=$(issue 7 2026-01-01 | jq -c '.title = "Change lib/a.sh and lib/u.sh" | .body = ""')
   fx_in 'startbrief "$R" "$ISSUE"'
-  grep -qxF -e '- `lib/a.sh`: named in cmd/run.sh, lib/b.sh, areas.json; mapped test files tests/a.test.sh' "$T/$CASE/run.out" \
+  grep -qxF -e '- `lib/a.sh`: named in cmd/run.sh:1, lib/b.sh:1, areas.json:2; mapped test files tests/a.test.sh' "$T/$CASE/run.out" \
     || fail "the list does not give cmd/run.sh, which sources lib/a.sh through \$HERE, or lists cmd/other.sh, which sources other/a.sh: $(cat "$T/$CASE/run.out")"
-  grep -qxF -e '- `lib/u.sh`: named in cmd/deep.sh, cmd/trim.sh, cmd/up.sh' "$T/$CASE/run.out" \
+  grep -qxF -e '- `lib/u.sh`: named in cmd/deep.sh:1, cmd/trim.sh:1, cmd/up.sh:1' "$T/$CASE/run.out" \
     || fail "the list does not give cmd/up.sh and cmd/deep.sh, which source lib/u.sh through a variable and ../, or cmd/trim.sh, through a trimmed variable: $(cat "$T/$CASE/run.out")"
 }
 
@@ -557,11 +557,11 @@ t_startbriefrank() {
   # shellcheck disable=SC2034 # read by the command fx_in() runs
   ISSUE=$(issue 7 2026-01-01 | jq -c '.title = "Change lib/u2.sh:1136 and lib/a.sh" | .body = ""')
   fx_in 'startbrief "$R" "$ISSUE"'
-  grep -qF -e "- \`lib/u2.sh\`: named in $(seq -f 'cmd/c%02g.sh' 19 | tr '\n' , | sed 's/,/, /g')cmd/run.sh, cmd/serve.sh, suite/all.test.sh, tests/speed/page.rst, aa/t01.test.sh, " "$T/$CASE/run.out" \
+  grep -qF -e "- \`lib/u2.sh\`: named in $(seq -f 'cmd/c%02g.sh:1' 19 | tr '\n' , | sed 's/,/, /g')cmd/run.sh:1, cmd/serve.sh:1, suite/all.test.sh:1, tests/speed/page.rst:1, aa/t01.test.sh:1, " "$T/$CASE/run.out" \
     || fail "the brief for an issue naming lib/u2.sh:1136 does not list all 21 commands that source it, cmd/run.sh and cmd/serve.sh too, then the suite runner suite/all.test.sh and the document tests/speed/page.rst, all before its tests: $(cat "$T/$CASE/run.out")"
-  grep -qE -e '^- `lib/u2\.sh`: .*, aa/t12\.test\.sh and 1 more$' "$T/$CASE/run.out" \
+  grep -qE -e '^- `lib/u2\.sh`: .*, aa/t12\.test\.sh:1 and 1 more$' "$T/$CASE/run.out" \
     || fail "the brief for an issue naming lib/u2.sh:1136 does not cut its 12 tests and 1 data file at 12: $(cat "$T/$CASE/run.out")"
-  grep -qxF -e '- `lib/a.sh`: named in lib/b.sh, lib/own.sh, areas.json; mapped test files tests/a.test.sh' "$T/$CASE/run.out" \
+  grep -qxF -e '- `lib/a.sh`: named in lib/b.sh:1, lib/own.sh:1, areas.json:2; mapped test files tests/a.test.sh' "$T/$CASE/run.out" \
     || fail "the brief for lib/a.sh does not name lib/own.sh, which sources it from its own folder, or names other/own.sh: $(cat "$T/$CASE/run.out")"
 }
 
@@ -575,7 +575,7 @@ t_startbriefcalls() {
   mkdir -p "$R/js" && printf 'const fa = () => 1;\nfa(1);\n' > "$R/js/x.mjs" && printf 'run\nfa\nx\n' > "$R/lib/0list.sh" && printf 'fa 1\n' > "$R/lib/f.sh" \
     && git -C "$R" add -A && git -C "$R" commit -qm calls || fail "the callers fixture could not be committed"
   fx_in 'briefcalls "$R" fa lib/a.sh; echo --; briefcalls "$R" fa $'"'"'js/y.js\nlib/a.sh'"'"'; echo --; briefcalls "$R" fa ""'
-  [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = 'lib/f.sh lib/0list.sh lib/b.sh -- js/x.mjs lib/f.sh lib/0list.sh lib/b.sh -- js/x.mjs lib/f.sh lib/0list.sh lib/b.sh ' ] \
+  [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = 'lib/f.sh:1 lib/0list.sh:2 lib/b.sh:3 -- js/x.mjs:2 lib/f.sh:1 lib/0list.sh:2 lib/b.sh:3 -- js/x.mjs:2 lib/f.sh:1 lib/0list.sh:2 lib/b.sh:3 ' ] \
     || fail "the callers of fa() are not lib/f.sh, then the files with the name alone on a line (a function of shell files: no JavaScript file; else js/x.mjs too): $(cat "$T/$CASE/run.out")"
 }
 

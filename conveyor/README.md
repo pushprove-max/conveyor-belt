@@ -315,7 +315,8 @@ next `run` or `serve` stops those processes, says so on one line and takes the l
   the inputs of the pick did not change since the last pick found nothing ready. The inputs are the open issues that
   GitHub gives, and the size and change time of the card records, the control record and the record of the cards with
   no GitHub issue. The loop keeps them as one line, `pickinputs`, in the state folder. A full pick still runs every
-  300 seconds, and at the first turn after one of the inputs changes.
+  300 seconds, and at the first turn after one of the inputs changes. While a card with no GitHub issue waits on an
+  issue of another repository, each turn makes a full pick: the inputs do not show when that issue closes.
 
 A pick has two steps. First it makes a plan without the card records' lock: it reads the card queue, it asks GitHub
 what the queue needs, and it keeps the list of candidates in their order. Then it takes the lock and goes down that
@@ -463,11 +464,12 @@ The card gets no fix session for them. It lands, and each harm finding is filed 
 way; a finding of another kind goes to its list. The review's line says `new-p2` as the reason that the loop ended. A
 review with a new P0 or P1, or with a finding that comes back, does not end the loop this way: the other reasons
 apply to it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card at the
-follow-up depth cap, as it files no follow-up. A first review with a harm P2 finding also gets one fix round when
+follow-up depth cap, as it files no follow-up. A review with a harm P2 finding also gets one fix round when
 the fix can continue the warm build session (the session a fix for review findings continues): that fix runs in the build
-session. When that session goes cold before the fix starts (for example during a wait for the model API), no fix runs:
-the review ends the loop with `new-p2`, and its findings are filed. The second review, a review with only P3 findings, a first review after the session went
-cold, or a retried card that carries fix rounds ends the loop with `new-p2`. This does not occur if another reason ends the loop at that review: `max-reviews` at
+session. This can occur at any review, for example the review after a P1 fix round, but only once for each card.
+When that session goes cold before the fix starts (for example during a wait for the model API), no fix runs:
+the review ends the loop with `new-p2`, and its findings are filed. A review after the card's one such fix round, a
+review with only P3 findings, or a review after the session went cold ends the loop with `new-p2`. This does not occur if another reason ends the loop at that review: `max-reviews` at
 its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. One scope rule holds at every level, P0 to P3: a finding is accepted
 when it is inside the diff (any file and line it names is a changed line, or one of the two lines a removal sits between), or outside it because the card's change
 causes it, such as a caller the change breaks; the judge's reason names the changed line. A finding is declined only when
@@ -1242,7 +1244,9 @@ fix session as usual.
 A card's run that passes fails when a test file that the change adds or changes ran no case, or skipped each case.
 Conveyor reads this from the file's case records, where a skipped case is a record whose result is not `ok` or `fail`.
 For a runner that writes no case records, it reads the counts that node:test prints for the file (`# pass <n>` and
-`# fail <n>`, or `ℹ pass <n>` and `ℹ fail <n>`). This run has a result, so it does not run again as a run with no
+`# fail <n>`, or `ℹ pass <n>` and `ℹ fail <n>`), less node's own line for a file that registers no case (`ok <n> -
+<file>` or `✔ <file>`), or that Python's unittest prints (`Ran <n> tests`, less the `skipped=<k>` of its `OK` or
+`FAILED` line). This run has a result, so it does not run again as a run with no
 result, even when main moved during the run, or the card was tested in a batch. Nothing of it goes to main. The step's
 `test` line fails with a reason that starts `zero cases:` and names each such file, and the failure goes to a
 test-fix round.
@@ -2086,8 +2090,8 @@ gate of `cardready()` are in `lib/cardtrail.sh`.
 
 The review gate (`lintgate`) is at the top of each pass of the review loop, in `cardreview()`: after the change is
 staged, before the choice between a kept review and a review session. With the rule Lint check on, it runs the ratchet on the
-staged change, from the commit the card's worktree is on, and writes the card's `lint` line. A pass or a skipped
-command lets the card go on. An execution error blocks the card, with no fix session. The card's findings go to one
+staged change, from the commit the card's worktree is on, and writes the card's `lint` line. It runs even when the
+session's Stop hook passed on the same tree: the session can write any mark of that pass. A pass or a skipped command lets the card go on. An execution error blocks the card, with no fix session. The card's findings go to one
 fix session in the same pass, its reply checked as any fix's reply is. The change is staged again and the gate runs
 again: a finding left then blocks the card, and nothing lands. After that fix, the kept review, a kept patch's review
 (a retry that lands it) and a kept test pass no longer stand: the review session of the same pass reads the fixed
@@ -2124,7 +2128,9 @@ cannot run, blocks the card with a reason that starts `contract:`. A refusal tha
 newest kept decision that names `WAIVE-CONTRACT:` has it as its first line with a reason, and the card is the one card
 of the issue picked at or after that decision's time; for a card with no GitHub issue, of that card and the cards it
 was given back from) goes on to land with no fix session: the reason is in `cwaived`
-and as `contractWaived` on the card's `<worktree>.ready`. `landone()` runs no check for such a card. Its landed line
+and as `contractWaived` on the card's `<worktree>.ready`. `landone()` still runs the check on its commit, and gives that
+commit, and each waived commit of the batch before it, to `--contract-range` after `<tip>` as waived: the check then
+refuses only a writer that another commit of the range changes, as the push's check does. Its landed line
 keeps `contractWaived`, and its `reason` starts `the owner waived the persisted-contract check: `. The hook's
 `--contract-range` (`conveyor_waived`, by `waivedlanded` in `jq/reviewed.jq`) does not refuse a writer when each
 commit of the range that changes it has such a landed line. When the newest such decision has another form, the card is blocked. With batches on, a card that waits to land runs the same check
@@ -3396,7 +3402,8 @@ findings, its answers on the findings that fix rounds had to fix, and why the fi
 `bookSec`: the seconds of the review step outside the reviewer and judge calls, or null on an older review line. Each finding has
 the judge's sort (`accepted`, `declined`, `outside` or `selfheals`), effect and reason. A review that reuses an
 earlier review of the card gets the findings of that earlier review's judge. When no judge read the review, the
-findings are the review's `[P<n>]` lines, with no sort. The page server gives the same to a logged-in
+findings are the review's `[P<n>]` lines, with no sort. It reads a card that the archive run moved to the archive too.
+The page server gives the same to a logged-in
 page at `GET /reviews`.
 `conveyor.sh history excerpts <card>` prints the lines that the findings of the card's reviews cite (`excerpts`), and
 the card's steps (`steps`): the start of each step, its time and its `reloadSec`. `reloadSec` is the seconds that the

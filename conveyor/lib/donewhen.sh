@@ -123,10 +123,10 @@ trailerview() { # <worktree>
 . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which findings() reads a LIMIT CONFLICT finding through
 . "${BASH_SOURCE[0]%/*}/excerpts.sh" || return 1 # proofline() and excerpts(), which card.sh (cardreview()) and replay.sh read through this file
-. "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1 # dwkeep() and dwwhy(), the block reason of a Done-when check that could not run (dwchecked())
+. "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1 # dwkeep() and dwwhy(), the block reason of a Done-when check that could not run (dwchecked()); checkedrest(), checkedgate()
 . "${BASH_SOURCE[0]%/*}/setgone.sh" || return 1 # setgone() and setnamed(), the pack settings docdrift() finds removed and the page lines naming one
 . "${BASH_SOURCE[0]%/*}/dwgone.sh" || return 1 # dwgone, withdrawnpart(): the items the rule Mutation checks off withdraws
-DWITEMS="$DWINLINE$DWSECT"'def dwtexts: (.body // "") as $b
+DWITEMS="$DWINLINE$DWSECT$DWLINE"'def dwtexts: (.body // "") as $b
     | dwbullets($b) | if . == [] then $b | dwinline else . end;
   def mutitem: test("\\bmut(ants?|ations?)\\b"; "i")
     and test("[0-9]\\s*%|\\bpercent|\\bscores?\\b|\\bkill\\s+rates?\\b|\\bat\\s+least\\s+[0-9]|\\ball\\s+(the\\s+)?mutants\\b"; "i");
@@ -139,8 +139,8 @@ DONEWHEN="$DWITEMS"'def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; 
   def toks($s): [refs($s)[] | .p];
   (.body // "") as $b | dwtexts as $texts | ($texts | length) as $items
   | select($items > 0) | ($texts | dwgone($b)) as $gone
-  | [sect($r; true) // [] | .[] | . as $x | capture("^\\s*(?:[-*+]\\s+)?`?D(?<n>[0-9]+)`?\\s+(?<k>met|not met)\\s*(?:\\[[^\\]]*\\]\\s*)?:\\s*(?<e>.*?)\\s*$"; "i")
-      | .n |= tonumber | .k |= ascii_downcase | .line = $x] as $d
+  | [sect($r; true) // [] | .[] | . as $x | dwline # DWLINE, lib/dwwhy.sh
+      | .line = $x] as $d
   | "withdrawn: the rule Mutation checks is off" as $wd
   | [range(1; $items + 1) as $n | ([$d[] | select(.n == $n)] | first) as $x
       | if IN($gone[]; $n) then {n: $n, met: true, paths: []}
@@ -368,18 +368,17 @@ dwdetail() { # <card>
             | if startswith("OUTSIDE: ") then (first($o[] | select(.w == $x)) // first($o[] | select(.w | startswith($x))) // null) as $m | if $m then $x[:($m.o | length)] else $x end else $x end
             | select(test("\\bD\($n)\\b"))] | if . == [] then null else join("\n") end end)}]}'
 }
+# The record lines <card> can have (exdetail(), revdetail()): the archive's (archsince(), lib/records.sh: a finished card's lines move there), then the retried
+# and live ones. A card's lines go to the month of its last line, so an id that starts with its date (c<YYYYMMDD>T) reads no older month.
+cardlines() { local m=0000-00; [[ $1 =~ ^c([0-9]{4})([0-9]{2})[0-9]{2}T ]] && m=${BASH_REMATCH[1]}-${BASH_REMATCH[2]}; archsince retried "$m"; archsince cards "$m"; olds; recs; } # <card>
 # A card's excerpts, which the snapshot leaves out: the lines each of its reviews' findings cites, as its review lines
 # keep them (excerpts(), lib/excerpts.sh), oldest review first, each with the time of the review line that kept it (the
 # time the Board's review step has, at), so a review shows its own lines and not a later one's at the same place:
 # {card, excerpts: [{review, at, side, from, lines}], steps}. The Board reads it when a finding's place is opened (history excerpts).
 # steps: the card's step list, each start line oldest first as {of, time, reloadSec}: the seconds its code reload
-# took (began(), lib/card.sh), null on a line written before start lines carried it.
-# The lines are the archive's (archsince(), lib/records.sh: a finished card's lines move there), then the live ones. A
-# card's lines go to the month of its last line, so an id that starts with its date (c<YYYYMMDD>T) reads no older month.
+# took (began(), lib/card.sh), null on a line written before start lines carried it. The lines are cardlines()'.
 exdetail() { # <card>
-  local m=0000-00
-  [[ $1 =~ ^c([0-9]{4})([0-9]{2})[0-9]{2}T ]] && m=${BASH_REMATCH[1]}-${BASH_REMATCH[2]}
-  { archsince retried "$m"; archsince cards "$m"; olds; recs; } 2>/dev/null | jq -cRn --arg c "$1" '[inputs | fromjson? | objects | select(.card == $c)] as $l
+  cardlines "$1" 2>/dev/null | jq -cRn --arg c "$1" '[inputs | fromjson? | objects | select(.card == $c)] as $l
     | {card: $c, excerpts: [$l[] | select(.step == "review") | .time as $t | .excerpts | arrays[] | objects | {review: $t} + .],
       steps: [$l[] | select(.step == "start") | {of, time, reloadSec}]}'
 }
@@ -391,11 +390,11 @@ exdetail() { # <card>
 # reason}; with no judge record on either, the review's [P<n>] lines (its tail, else its reason) with sort, effect and reason
 # null. answers are the line's answers on the findings fix rounds were told (answers()), each {id, answer, first:
 # {round, line}}; loopEnd: why the fix loop ended on it (loopend, jq/rows.jq: its own, else a loopend line's before the next review, cardfix()), else null.
-# The page server gives it at GET /reviews (dashboard.sh --reviews, which runs history reviews).
+# The page server gives it at GET /reviews (dashboard.sh --reviews, which runs history reviews). The lines are cardlines()' (bug: the archive's were not read, so an archived card gave no review).
 revdetail() { # <card>
   # judged($rv; $i): the judge record of review $i, or of the review it reuses (reused: that one's time, reusable(),
   # lib/review.sh; a reuse of a reuse is followed back), as a reused review runs no judge and its line has none.
-  { olds; recs; } 2>/dev/null | jq -cRn --arg c "$1" "$(sed -n '/^def loopend:/p' "$CODE/jq/rows.jq")"'
+  cardlines "$1" 2>/dev/null | jq -cRn --arg c "$1" "$(sed -n '/^def loopend:/p' "$CODE/jq/rows.jq")"'
     def judged($rv; $i): $rv[$i] as $x | if ($x.judge | type) == "object" then $x.judge
       elif ($x.reused | type) == "string" then ([range($i) | select($rv[.].time == $x.reused)] | last) as $k
         | if $k == null then null else judged($rv; $k) end
@@ -486,23 +485,13 @@ ownerwait() { # <card> <issue> <worktree> <step>
 # lines: doneLines). A session that changed nothing and asks the owner a question or waits for the owner's decision
 # (ownerwait()) blocks the card with it and holds its issue, before the check; so does each fix session below that does so. A failed check is not a block: one fix session is told the failed items, as a NO-GO's findings
 # are, and the check runs again on its reply, its line carrying that result; a second failure blocks the card with the items listed.
-# Then the docs lines the change leaves untrue that the reply does not keep (docschecked()), and the project's checks
+# The reply that check read is saved (dwsave()): a narrow gate fix (checkedgate(), lib/dwwhy.sh) checks it again. Then the docs lines the change leaves untrue that the reply does not keep (docschecked()), and the project's checks
 # (treecheck()), before any review or test: a failure goes to one fix session told their
-# output, and they run again on its change; a second failure blocks the card with that output. A fix session of either that changes the tree has the Done-when check run again on it with the reply that check read (dwagain(), lib/dwwhy.sh), and a failed item blocks the card. Fails when the card blocked.
+# output, and they run again on its change; a second failure blocks the card with that output. A fix session of either that changes the tree has the Done-when check run again on it with the reply that check read (dwagain(), lib/dwwhy.sh), and a failed item blocks the card. Fails when the card blocked. When it holds, the card's keep-warm ping starts (warmon(), lib/claudelast.sh): it keeps the session warm through the checks after it, to the next session, which ends it (began()).
 checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>
-  local out t r dwt='' dwr=''
-  dwchecked "$@" || return 1; dwt=$(treeof "$3"); dwr=$(lastreply "$3.out" whole) # the tree and reply that check read
-  docschecked "$1" "$2" "$3" "$5" "$4" "$dwt" "$dwr" || return 1
-  out=$(treecheck "$3"); r=$?
-  [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
-  [ $r != 0 ] || return 0
-  began "$1" "$2" fix; dwt=$(treeof "$3") # the tree the last Done-when check read: dwchecked()'s, or a DOCSFIX's dwagain()
-  t=$(session "$3" "$5"$'\n\n'"$CHECKFIX"$'\n'"$out" fix) || { block "$1" "$2" "$3" "fix: $t"; return 1; }
-  dwagain "$1" "$2" "$3" "$4" "$dwt" "$dwr" "$t" "the project's checks failed (test.checkCommand)" || return 1
-  ownerwait "$1" "$2" "$3" fix || return 1
-  out=$(treecheck "$3"); r=$?
-  [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
-  [ $r = 0 ] || { block "$1" "$2" "$3" "the project's checks failed again after their one fix session; nothing landed."$'\n'"$out"; return 1; }
+  local dwr
+  dwchecked "$@" || return 1; dwr=$(lastreply "$3.out" whole) # the reply that check read, saved for a gate fix's check (checkedgate(), lib/dwwhy.sh)
+  dwsave "$3" "$4" "$dwr"; checkedrest "$1" "$2" "$3" "$4" "$5" "$dwr"
 }
 # The docs part of checked(): the hits docdrift() gives the staged change (which donewhen() staged) that the last
 # session's reply does not keep go to one fix session, told the hits. A hit never blocks the card (a name match can be
@@ -730,16 +719,16 @@ answers() { # <worktree>
         | select($o != null) | {id, answer: .answer[:500], first: ($o | {round, at, line: .line[:500]})})'
 }
 # What the fix session after a review that repeats a finding is told, after the review: each finding that came back,
-# the finding as the earlier review gave it (its proof with it) and the diff of the fix round after that review.
+# the finding as the earlier review gave it (its proof with it) and the diff of the fix round after that review, each
+# round's diff once: a later finding of the same round points to it (againdiff(), lib/dwwhy.sh).
 again() { # <repeats() lines>
-  local l d
+  local l d shown=$'\n'
   printf '%s\n' '# These findings came back after a fix round for them' \
     'The review found each of them again after an earlier fix session changed the code for it: that fix did not hold. Do not make the same change again: read in the proof why it did not hold, and take another approach.'
   while IFS= read -r l; do
     d=$(jq -r .diff <<<"$l")
-    jq -r '"\n## \(.line)\nIt came back after \(.rounds) fix round\(if .rounds == 1 then "" else "s" end) for it. The earlier review said:\n\(.before)\nThe diff of the fix round after that review (the file \(.diff)):"' <<<"$l"
-    printf '```diff\n%s\n```\n' "$(head -c 20000 "$d" 2>/dev/null)"
-    [ "$(wc -c < "$d" 2>/dev/null || echo 0)" -le 20000 ] || echo "That diff is cut short here: read all of it in its file."
+    jq -r '"\n## \(.line)\nIt came back after \(.rounds) fix round\(if .rounds == 1 then "" else "s" end) for it. The earlier review said:\n\(.before)"' <<<"$l"
+    againdiff "$d" "$shown"; shown+=$d$'\n'
   done <<<"$1"
 }
 # Does the review after fix round <round> review the fix alone? Yes when the fix's diff touches no more than the

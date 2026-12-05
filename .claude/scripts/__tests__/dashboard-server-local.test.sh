@@ -139,7 +139,9 @@ other = {'peer': '192.0.2.7', 'host': '192.0.2.1:%d' % PORT}
 as_mx, as_here = {'user': 'max', 'created': ds.read_store()['users']['max']['created']}, {'user': 'this device', 'created': None}
 r = req('POST', '/users', cookie=ana, body={'action': 'no-login-here', 'on': False}, **other)
 check('member_cannot_change_the_setting', r[0] == 403 and ds.NO_LOGIN_HERE not in ds.read_store(), r)
-check('setting_takes_a_bool', req('POST', '/users', cookie=mx, body={'action': 'no-login-here', 'on': 'no'}, **other)[0] == 400)
+# With its as, so only the type of on can refuse it (bug: with no as, the 400 held when users_post took any on).
+r = req('POST', '/users', cookie=mx, body={'action': 'no-login-here', 'on': 'no', 'as': as_mx}, **other)
+check('setting_takes_a_bool', r[0] == 400 and ds.NO_LOGIN_HERE not in ds.read_store(), r)
 r = req('POST', '/users', cookie=mx, body={'action': 'no-login-here', 'on': False, 'as': as_mx}, **other)
 check('admin_turns_it_off', r[0] == 200 and ds.read_store()[ds.NO_LOGIN_HERE] is False, r)
 check('setting_read_back', json.loads(req('GET', '/users', cookie=mx, **other)[2])['noLoginHere'] is False)

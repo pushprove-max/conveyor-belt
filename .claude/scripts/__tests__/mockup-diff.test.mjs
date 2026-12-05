@@ -13,7 +13,6 @@ import { main, compare, limitOf, MOCKUP_SH, address, snapshot, load } from '../m
 import { full } from './dashboard-view.helpers.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../mockup-diff.mjs', import.meta.url));
-const BOARD = fileURLToPath(new URL('../../dashboard/index.html', import.meta.url));
 const V2 = fileURLToPath(new URL('../../dashboard/v2.html', import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mockup-diff-'));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -118,19 +117,22 @@ test('a page address and --data compare the Rules page at Models & AI, drawn fro
 });
 
 // Bug it catches: a snapshot that is not a JSON object given to the page as its data, or a page that never reads its
-// data.js waited on for ever.
-test('--data refuses a missing, empty or non-object snapshot, and a page that never reads data.js', async () => {
+// data.js waited on for ever. Bug it catches too: a JSON object with no panels object (the JSON of conveyor.sh
+// snapshot), which the page refuses and draws nothing from, was taken, and the report compared the page's empty view.
+test('--data refuses a missing, empty or non-object snapshot, one with no panels object, and a page that never reads data.js', async () => {
   const at = (name, text) => { const f = path.join(dir, name); fs.writeFileSync(f, text); return f; };
   for (const [f, re] of [[path.join(dir, 'none.json'), /not a JSON snapshot/], [at('empty.json', ''), /not a JSON snapshot/],
-    [at('list.json', '[{"a":1},{"b":2}]'), /a snapshot is a JSON object/], [at('null.json', 'null'), /a snapshot is a JSON object/]]) {
+    [at('list.json', '[{"a":1},{"b":2}]'), /a snapshot is a JSON object/], [at('null.json', 'null'), /a snapshot is a JSON object/],
+    [at('record.json', '{"repo":"sample","belt":[],"cost":{"week":2}}'), /has a panels object/], [at('nopanels.json', '{}'), /has a panels object/],
+    [at('panelsnull.json', '{"panels":null}'), /has a panels object/], [at('panelslist.json', '{"panels":[{"a":1},{"b":2}]}'), /has a panels object/]]) {
     const { code, out } = await main([file(PAGE), file(PAGE), '--data', f]);
     assert.equal(code, 2, `${f}: ${out}`);
     assert.match(out, re, f);
   }
-  for (const args of [[file(PAGE), file(PAGE), '--data'], [file(PAGE), '--data', at('ok.json', '{}'), file(PAGE)]]) {
+  for (const args of [[file(PAGE), file(PAGE), '--data'], [file(PAGE), '--data', at('ok.json', '{"panels":{}}'), file(PAGE)]]) {
     assert.equal((await main(args)).code, 2, `usage refused: ${args.join(' ')}`);
   }
-  await assert.rejects(load(file(PAGE), snapshot(at('ok.json', '{}')), 50), /did not read data\.js in 50 ms/);
+  await assert.rejects(load(file(PAGE), snapshot(at('ok.json', '{"panels":{}}')), 50), /did not read data\.js in 50 ms/);
 });
 
 // Bug it catches: the address part read as part of the file name (the page not found), or a # part lost.
@@ -147,14 +149,14 @@ test('compare counts each copy of an item and takes empty lists', () => {
   assert.deepEqual(compare([], []), []);
 });
 
-// A CLI smoke on the built Board page: only the real process shows that the Board's timers do not keep it alive and
-// that the exit code and output reach the shell.
+// A CLI smoke on the built Board page (v2.html; On the Belt is one of its tabs): only the real process shows that the
+// Board's timers do not keep it alive and that the exit code and output reach the shell.
 test('the command reads the Board page with its scripts run and ends with exit 1 on a difference', () => {
-  const r = spawnSync(process.execPath, [SCRIPT, file('<button role="tab">Overview</button><button>Only here</button>'), BOARD], { encoding: 'utf8', timeout: 60000 });
+  const r = spawnSync(process.execPath, [SCRIPT, file('<button role="tab">On the Belt</button><button>Only here</button>'), V2], { encoding: 'utf8', timeout: 60000 });
   assert.equal(r.status, 1, r.stderr);
-  assert.match(r.stdout, /^ {2}tab Overview$/m);
+  assert.match(r.stdout, /^ {2}tab On the Belt$/m);
   assert.match(r.stdout, /^only in mockup: button Only here$/m);
-  assert.doesNotMatch(r.stdout, /only in (mockup|page): tab Overview/);
+  assert.doesNotMatch(r.stdout, /only in (mockup|page): tab On the Belt/);
 });
 
 // --frames (#2916): a card with a terminal-view mockup reads its <pre> frames as text. Bug it catches: a frame put under

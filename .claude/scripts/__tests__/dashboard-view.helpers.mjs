@@ -400,9 +400,9 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
   Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => w.pageHidden });
   w.intervals = [];
   w.setInterval =(fn, ms) => { w.intervals.push({ fn, ms }); return w.intervals.length; };
-  // A timer runs when the test says so (`later`), never on its own.
+  // A timer runs when the test says so (`later`, `advance`), never on its own. at: the page's clock when it falls due.
   w.timeouts = [];
-  w.setTimeout = (fn, ms) => { w.timeouts.push({ fn, ms }); return w.timeouts.length; };
+  w.setTimeout = (fn, ms) => { w.timeouts.push({ fn, ms, at: w.clock + (Number(ms) || 0) }); return w.timeouts.length; };
   w.frames = [];
   w.requestAnimationFrame = (fn) => { w.frames.push(fn); return w.frames.length; };
   w.posts = [];
@@ -601,6 +601,17 @@ export function tick(w, ms) { w.clock += ms; w.intervals.find((t) => t.ms === 10
 // seen(w, on): the page's tab is put in view (true) or in the background (false), as the browser tells the page.
 export function seen(w, on) { w.pageHidden = !on; w.document.dispatchEvent(new w.Event('visibilitychange')); }
 export function later(w) { for (const t of w.timeouts.splice(0)) t.fn(); }
+// advance(w, ms) moves the page's clock on ms and runs each timer due by then (its `at`), also one a timer sets, in
+// the order they fall due; a timer due later stays queued.
+export function advance(w, ms) {
+  w.clock += ms;
+  for (;;) {
+    const due = w.timeouts.filter((t) => t.at <= w.clock).sort((a, b) => a.at - b.at)[0];
+    if (!due) return;
+    w.timeouts = w.timeouts.filter((t) => t !== due);
+    due.fn();
+  }
+}
 // Opens an "Every step" as a reader does, with the toggle the browser fires then (jsdom fires it on a later turn): On
 // the belt draws its steps only then (panels/belt.js), in a new element. Returns the element in its place now.
 export function openEvery(w, det) {
@@ -1012,9 +1023,6 @@ export const tiles = (w) => Array.from(w.document.querySelectorAll('#stats > .st
 export const tile = (w, k) => $(w, `#stats > .stat[data-stat="${k}"]`);
 export const fig = (w, k) => tile(w, k).querySelector('.stat-fig').textContent.replace(/\s+/g, ' ').trim();
 export const shownTiles = (w) => tiles(w).filter((t) => !t.hidden).map((t) => t.dataset.stat);
-
-// The page at tab with each of its panels opened: a panel that starts collapsed is drawn only when it opens.
-export const bootOpen = (tab) => boot({ tab, open: LIST.flatMap(family).filter((x) => TAB(x) === tab) });
 
 // The Tests page's actions (#521; dashboard-view.ct2-tests-actions and ct2-tests-autofile): TA.snap() is full() with the Tests
 // model in force (claude-sonnet-5-5, medium), the host's CLIs, a flaky case of merge.test.sh as the runner names it (issue #490), the test
