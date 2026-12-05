@@ -136,3 +136,53 @@ failat() { # <worktree> [<commit>]
         else .got = true | .out = [$fr.f, $fr.n] end;
       .out // empty | @tsv)] | reduce .[] as $x ([]; if IN(.[]; $x) then . else . + [$x] end) | .[0:5][]')
 }
+# What the review after one or more test-fix rounds in a row (cardfailed(), lib/cardland.sh) is told, beside the
+# worktree until that review has run (cardreview(), lib/card.sh) or tidy() (lib/push.sh) removes these files. Bug:
+# that review did not know what failed or what the fix changed, so a weakened assertion or a skipped case passed it.
+# <worktree>.tfixbase: the staged tree before the first of those rounds, which a later round keeps; <worktree>.tfixafter:
+# the tree after the last round; <worktree>.tfixcases: the cases that failed before each round (failcaselines(),
+# lib/attempts.sh), with no time and no worktree path in them; <worktree>.tfixseen: the section, written after each
+# round from the base. When the tree moved between two rounds (settle() fitted the card onto main), the base takes that
+# move too, so the diff holds the rounds' changes alone; when main changed the lines a round changed, the base is the
+# tree before the next round, and <worktree>.tfixpart makes the section say that the earlier rounds are not in it.
+# TFIXDIFFMAX: the characters of the diff at most; its test files' hunks come first, so a large change elsewhere
+# cannot cut them away.
+TFIXDIFFMAX=12000
+tfixbefore() { # <worktree> <testfails() json, or empty>
+  local b a t ix
+  if [ ! -s "$1.tfixbase" ]; then cardgit "$1" write-tree > "$1.tfixbase" || { rm -f "$1.tfixbase"; return 1; }
+  elif [ -s "$1.tfixafter" ]; then
+    b=$(<"$1.tfixbase") && a=$(<"$1.tfixafter") && t=$(cardgit "$1" write-tree) || return 1
+    if [ "$t" != "$a" ]; then
+      ix=$(mktemp "${TMPDIR:-/tmp}/tfixbase.XXXXXX") || return 1
+      if [ "$b" = "$a" ]; then b=$t
+      elif GIT_INDEX_FILE=$ix git -C "$1" read-tree "$t" \
+        && git -C "$1" diff --binary --no-color --no-ext-diff --no-renames "$b" "$a" | GIT_INDEX_FILE=$ix git -C "$1" apply --cached -R 2>/dev/null \
+        && b=$(GIT_INDEX_FILE=$ix git -C "$1" write-tree); then :
+      else b=$t; : > "$1.tfixpart"; fi
+      rm -f "$ix"; printf '%s\n' "$b" > "$1.tfixbase" || return 1
+    fi
+  fi
+  failcaselines "$2" | while IFS= read -r l; do printf '%s\n' "${l//"$1/"/}"; done \
+    | sed -E 's/[[:space:]]*\([0-9]+(\.[0-9]+)?[[:space:]]*m?s\)$//; /(^|: )$/d' >> "$1.tfixcases" || :
+}
+tfixseen() { # <worktree>
+  local b t st d tf=() of=()
+  rm -f "$1.tfixseen"; [ -s "$1.tfixbase" ] || return 0
+  b=$(<"$1.tfixbase") && cardgit "$1" add -A && t=$(cardgit "$1" write-tree) && printf '%s\n' "$t" > "$1.tfixafter" || return 1
+  [ "$b" != "$t" ] || return 0
+  st=$(git -C "$1" diff --no-color --no-ext-diff --no-renames --stat=10000 --stat-graph-width=40 "$b" "$t") \
+    && mapfile -d '' tf < <(git -C "$1" diff -z --name-only --no-renames "$b" "$t" | testpaths -z) \
+    && mapfile -d '' of < <(git -C "$1" diff -z --name-only --no-renames "$b" "$t" | testpaths -vz) \
+    && [ $((${#tf[@]} + ${#of[@]})) -gt 0 ] || return 1
+  d=$({ [ ${#tf[@]} = 0 ] || git --literal-pathspecs -C "$1" diff --no-color --no-ext-diff --no-renames "$b" "$t" -- "${tf[@]}"; } \
+    && { [ ${#of[@]} = 0 ] || git --literal-pathspecs -C "$1" diff --no-color --no-ext-diff --no-renames "$b" "$t" -- "${of[@]}"; }) || return 1
+  [ ${#d} -le "$TFIXDIFFMAX" ] || d="${d:0:TFIXDIFFMAX}"$'\n'"… (cut at $TFIXDIFFMAX characters: the staged change holds the rest)"
+  { printf '%s\n' '# This review follows a test fix' \
+      "The card's changed tests failed, and a test-fix session changed the card before this review. Check that the fix mends the cause: an assertion it weakened or took out, a case it skipped or deleted, or a change that only hides the failure where it shows, is a finding." \
+      '## The cases that failed before the test fix'
+    if [ -s "$1.tfixcases" ]; then awk '!seen[$0]++ { print "- " $0 }' "$1.tfixcases"; else echo 'The run named no failed case.'; fi
+    [ ! -e "$1.tfixpart" ] || echo "Main changed the lines of an earlier test-fix round before the next round, so the stat and the diff below hold only the rounds after that."
+    printf '%s\n' '## What the test fix changed (git diff --stat)' "$st" '## The diff of the test fix, test files first' "$d"
+  } > "$1.tfixseen" || { rm -f "$1.tfixseen"; return 1; }
+}

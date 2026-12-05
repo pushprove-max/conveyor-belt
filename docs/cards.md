@@ -1186,6 +1186,9 @@ the Board shows that run before the first review. The review right after a run t
 and the changed lines that no test reached (`conveyor/README.md`, Changed lines no test reached). A card that starts from a kept review has no such run. Nor has the
 one review of a blocked card's kept work that a card brings onto main after the review loop of that work ended, or a
 review that is reused. A card that keeps only the findings of an earlier review has the run.
+The review after one or more test fix sessions in a row gets the cases that failed, the `git diff --stat` of what
+those sessions changed, and their diff. The diff shows the changes to test files first, so a weakened assertion or a
+skipped case stays in view when the diff is long. Later reviews do not get this part.
 
 When that run passed and the review lets the card land with the same change, its Test step does not run those test
 files again. It runs only the other test files of its list: those that the test map, the links and the changed-tests

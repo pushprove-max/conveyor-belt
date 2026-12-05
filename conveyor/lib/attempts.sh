@@ -129,11 +129,18 @@ fixattempt() { # <key> <card> <worktree> <round> <pass> <verdict> <approach> <nu
   attempt "$1" "$(jq -cn --arg c "$2" --argjson r "$4" --arg a "$7" --arg o "review $5 said $6" --argjson f "${fs:-[]}" --arg d "$3.rounds/$4.diff" \
     '{card: $c, round: $r, kind: "fix", approach: $a, outcome: $o, findings: $f, diff: $d}')"
 }
+# The failing cases of <failures json> (testfails(), lib/testrun.sh, or null), one a line: `<file>: <case>`, or
+# `<file>` alone for a failed file that names no case. Each caller cuts or cleans the lines as it needs
+# (attemptstests(), tfixbefore() in lib/failat.sh).
+failcaselines() { # [<failures json>]
+  jq -r '.files | arrays | .[] | objects | (.file // "" | tostring) as $f | select($f != "")
+    | if (.cases | arrays // []) == [] then $f else .cases[] | objects | "\($f): \(.name // "" | tostring)" end' <<<"${1:-null}" 2>/dev/null
+}
 # The failing cases of <worktree>'s last test run (<failures json> of testfails(), or null), one a line, then the last
 # 40 lines of its output (<worktree>.test), together within the 2000 characters of a line's tests.
 attemptstests() { # <worktree> [<failures json>]
   local n t m
-  n=$(jq -r '[.files[]? | .file as $f | if (.cases // []) != [] then .cases[] | "- \($f): \(.name // "")" else "- \($f)" end] | join("\n") | .[0:500]' <<<"${2:-null}" 2>/dev/null) || n=''
+  n=$(failcaselines "${2:-null}" | sed 's/^/- /') || n=''; n=${n:0:500}
   t=$(tail -n 40 "$1.test" 2>/dev/null | tr -d '\000')
   [ -z "$n" ] || n+=$'\n'
   m=$((2000 - ${#n})); [ ${#t} -le $m ] || t=${t: -m}
