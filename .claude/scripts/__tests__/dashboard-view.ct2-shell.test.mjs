@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { VIEW, read, boot, deliver, next, full, tick, settle, cases, saved, STORE, iso, P, T0, pending, refresh, clone, fig, tile, act, heading } from './dashboard-view.helpers.mjs';
+import { VIEW, read, boot, deliver, next, full, tick, settle, cases, saved, STORE, iso, P, T0, pending, refresh, clone, fig, tile, act, heading, cssAt } from './dashboard-view.helpers.mjs';
 import { V2, CT, v2, snap, live, $, key, two, showAt, shown as inView } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -162,6 +162,51 @@ test('v2 page: keys 1 to 8 open the 8 destinations in order, and none while you 
   w.document.body.append(field);
   key(w, '1', field);
   assert.deepEqual(current(w), ['rules'], 'a key typed in a field');
+});
+
+// jsdom lays nothing out: the strip's boxes are stubbed, the strip 300px wide and each button window.W px wide (100 at
+// the start; a test widens them as the badges a snapshot adds do), in the strip's order.
+const STRIP = `window.W = 100; const was = Element.prototype.getBoundingClientRect, KEYS = ${JSON.stringify(CT.DESTS.map(([k]) => k))};
+Element.prototype.getBoundingClientRect = function () {
+  const nav = document.getElementById('top-nav'), i = nav && nav.contains(this) && this.id.startsWith('nav-') ? KEYS.indexOf(this.id.slice(4)) : -1;
+  return this === nav ? { left: 0, width: 300 } : i >= 0 ? { left: i * window.W - nav.scrollLeft, width: window.W } : was.call(this);
+};`;
+// Bugs it catches: on a tablet (820px) the strip shows a few buttons, and the active destination stayed out of view at
+// start and after a new destination; a snapshot's badges that widen the buttons before it left it off the middle; and a
+// strip that scrolls back at each draw takes the user's own scroll.
+test('v2 page: on a tablet the strip scrolls the active destination to its middle when built, after the badges move it, and at a new destination, not after the user\'s scroll', () => {
+  const w = v2({ width: 820, query: '?tab=selfheals', before: STRIP }), strip = $(w, '#top-nav');
+  assert.deepEqual([current(w), strip.scrollLeft], [['selfheals'], 300], 'built on Self-heals (the 5th button, 400-500px): 450 - 150');
+  w.W = 120;
+  next(w, full());
+  assert.equal(strip.scrollLeft, 390, 'buttons widened to 120px: Self-heals (480-600px) back in the middle');
+  nav(w, 'rules');
+  assert.equal(strip.scrollLeft, 750, 'Rules (840-960px) in the middle');
+  strip.scrollLeft = 0;
+  next(w, full());
+  assert.equal(strip.scrollLeft, 0, 'a draw with the same destination keeps the user\'s scroll');
+  nav(w, 'tests');
+  assert.equal(strip.scrollLeft, 270, 'Tests (the 4th button, 360-480px) in the middle');
+});
+
+// Bug it catches: the strip's scroll moving on a wide window (over 1100px, where the issue changes nothing), where a
+// destination key once left the strip's scroll alone.
+test('v2 page: over 1100px the strip keeps its scroll at the start and at a new destination', () => {
+  const w = v2({ width: 1280, query: '?tab=selfheals', before: STRIP }), strip = $(w, '#top-nav');
+  nav(w, 'rules');
+  assert.deepEqual([current(w), strip.scrollLeft], [['rules'], 0]);
+});
+
+// Bugs it catches: on a small phone (320px) the name and the pills taking a row each, so the header is three rows in a
+// 101px box; a jump to a panel that stops under the taller header (app.css scroll-padding-top reads --head-h, which no
+// v2 part measures: its 64px default); and the last destination held in the strip's 28px fade. These are stylesheet
+// rules and jsdom lays nothing out, so the rules of each width are read from the sheet (cssAt()).
+test('v2 stylesheet: a phone\'s row 1 cannot wrap, a jump stops under the real header, the strip ends past its fade; none over 1100px', () => {
+  const sheet = read('ct-shell.css'), rules = (width) => [
+    /\.top-right \{ flex: 1 1 0; min-width: 0; justify-content: flex-end; \}/.test(cssAt(width, sheet)),
+    /--head-h: var\(--ct-top-h\)/.test(cssAt(width, sheet)),
+    /\.top-nav::after \{ content: ''; flex: 0 0 25px; \}/.test(cssAt(width, sheet))];
+  assert.deepEqual([rules(320), rules(820), rules(1280)], [[true, true, true], [false, true, true], [false, false, false]]);
 });
 
 // Bugs it catches: badges that count what the panels say needs you in place of the mockup's states: Tests with none

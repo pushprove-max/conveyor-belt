@@ -25,6 +25,7 @@ from ..rowsview import (
     jcmp,
     jlen,
     jtype,
+    keysorted,
     opt,
     truth,
     unique,
@@ -47,14 +48,28 @@ def num(v, what="value"):
 
 
 def sort_by(xs, f=lambda x: x):
-    """jq's sort_by(f): stable, in jq's order of f's value."""
+    """jq's sort_by(f): stable, in jq's order of f's value (its key worked out once for each x: keysorted())."""
+    xs = list(xs)
+    got = keysorted(xs, f)
+    if got is not None:
+        return [x for _, x in got]
     return sorted(xs, key=lambda x: key(f(x)))
 
 
 def group_by(xs, f=lambda x: x):
     """jq's group_by(f): the groups in jq's order of f's value, each in its first order."""
+    xs = list(xs)
+    got = keysorted(xs, f)
+    if got is not None:
+        out = []
+        for i, (k, x) in enumerate(got):
+            if i and k == got[i - 1][0]:
+                out[-1].append(x)
+            else:
+                out.append([x])
+        return out
     out = []
-    for x in sort_by(xs, f):
+    for x in sorted(xs, key=lambda x: key(f(x))):
         if out and jcmp(f(out[-1][0]), f(x)) == 0:
             out[-1].append(x)
         else:
@@ -168,7 +183,14 @@ def add(xs):
 
 
 def jin(v, xs):
-    """jq's IN(xs[]): v equals one of xs."""
+    """jq's IN(xs[]): v equals one of xs. A string, a whole number, true, false or null is compared directly: only a
+    value of its kind can equal it (a whole number one that is neither less nor more, as jcmp() finds it)."""
+    if type(v) is str:
+        return any(type(x) is str and x == v for x in xs)
+    if type(v) is int:
+        return any(isnum(x) and not (x < v or x > v) for x in xs)
+    if v is None or type(v) is bool:
+        return any(x is v for x in xs)
     return any(jcmp(v, x) == 0 for x in xs)
 
 

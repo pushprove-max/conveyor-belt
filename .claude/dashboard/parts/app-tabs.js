@@ -438,18 +438,12 @@
     while (last && last !== box && helpLine(last)) last = last.previousElementSibling;
     if (last !== box) el.append(box);
   }
-  // A page with the head alone (the retired account page) draws no panel: the panel files it loads are kept here, apart from
-  // modules, for one use, each tab's count (attention()). startHead() in app.js moves them here (countOnly()) before
-  // anything reads modules.
-  const counters = new Map();
-  function countOnly() { modules.forEach((mod, id) => counters.set(id, mod)); modules.clear(); }
   // What needs attention on a tab: each of its panels may say how many things (attention(data) of its module).
-  // A page with the head alone (no grid) counts with the panel files it keeps apart (counters). keep(id): the panels
-  // counted (index.html counts each destination of a tab apart: parts/ct-shell.js); with none, all of the tab's.
+  // keep(id): the panels counted (index.html counts each destination of a tab apart: parts/ct-shell.js); with none,
+  // all of the tab's.
   function attention(t, keep) {
     if (!app.last || !app.last.panels) return 0;
-    const mods = app.grid ? modules : counters;
-    return Array.from(mods).reduce((n, [id, mod]) => {
+    return Array.from(modules).reduce((n, [id, mod]) => {
       const p = mod.part || id, part = app.last.panels[p];
       if (mod.tab !== t || (keep && !keep(id)) || typeof mod.attention !== 'function' || !part || !part.data || typeof part.data !== 'object' || lacks(p)) return n;
       try { const k = Number(mod.attention(part.data)); return n + (Number.isFinite(k) && k > 0 ? k : 0); } catch { return n; }
@@ -459,15 +453,6 @@
   const COUNTED = { selfheals: (n) => `${n} ${n === 1 ? 'entry' : 'entries'} on the list` };
   // The spoken name of a tab (or a index.html destination) named name, on tab t, with count n.
   const countSaid = (name, t, n) => (!n ? name : COUNTED[t] ? `${name}: ${COUNTED[t](n)}` : `${name}: ${n} ${n === 1 ? 'thing needs' : 'things need'} attention`);
-  // Tab b of tab t (a button on the Board, a link on a page with the head alone: drawTabs() in app.js): its count and
-  // its words. Each value written only when it differs (app.setAttr and the others): each refresh draws the tabs.
-  function countTab(b, t) {
-    const name = TABS.find((x) => x[0] === t)[1], n = attention(t), count = b.querySelector('.tab-count');
-    // Part of the tab's words, "Overview · 4", so the count is read on every tab.
-    setText(count, n ? `· ${n}` : '');
-    setHidden(count, !n);
-    setAttr(b, 'aria-label', countSaid(name, t, n));
-  }
   // The tab in view: its panels are put in the page and drawn from the last data; the other tab's are taken out.
   // set: params() for the tab's own new address (address()), as a one-time ask: Back then returns to an address with
   // no ask, which a later visit of the tab would read again. Without push, they are set in the address in place.
@@ -607,7 +592,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { params, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, placeTip, attention, countOnly, countTab, countSaid, repoNames, machinePart, partData, holdsOne,
+    return { params, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, placeTip, attention, countSaid, repoNames, machinePart, partData, holdsOne,
       setTab, pickRepo, project, projectSort, tag, behind, tool, skeleton, machineWord, machineState, answerer, retryText,
       restartHere, panelFaults, details, unread, stateBlock, withOlder, shownData, needsPick, pickKey, pickBlock, remote, faultsChanged, setProject,
       setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, askProject, waiting, keepAsked, lacks, feedAsk, refollow,

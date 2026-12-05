@@ -14,17 +14,17 @@
   if (!CT || !OV || !DA || typeof DA.start !== 'function' || typeof DA.core !== 'function') return;
   const { DESTS, route, addressOf, shownPanels, landing, subsOf, subOf, destOf, firstSub } = CT;
   // app: app.js's names (DASH_APP.core); base: app.js's own setTab, goTo, drawHead and tick, which the shell's wrap.
-  let app = null, base = null, started = false, jumping = false, cur = { dest: 'live', sub: 'active' };
+  let app = null, base = null, started = false, jumping = false, cur = { dest: 'live', sub: 'active' }, navAt = null, navSet = null;
   const last = {};  // the view last shown of each destination: its button opens it again
   const byId = (id) => document.getElementById(id);
   const h = (...a) => app.h(...a);
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const fig = (v) => (num(v) ? String(v) : '—');
+  const narrow = (px) => typeof window.matchMedia === 'function' && window.matchMedia(`(max-width: ${px}px)`).matches;  // a tablet (1100) or a phone (700): ct-shell.css
   // The panels of tab in the grid: Needs you is in the Action Dock (CT.DOCKED), in no view and out of the layout.
   const idsOn = (tab) => app.idsOf(tab).filter((id) => id !== CT.DOCKED);
   // Part id's data for the project in view (the one steered, or the one the page is filtered to), or null.
   const read = (id) => { const d = app.partData(id); return d ? app.project(d) : null; };
-
   // ---- the address and the panels in view ----
   function fromAddress() {
     let hash = '', q = new URLSearchParams();
@@ -217,13 +217,11 @@
       try { app.setAttr(a, 'href', CT.tileHref(window.location.href, t.panel, tab, landing(t.panel, tab, idsOn(tab)))); } catch { /* a page opened from a file */ }
     });
   }
-
   // ---- the strip: the destinations, Scope, Machine Pulse and Needs you ----
   function buildNav() {
     byId('top-nav').replaceChildren(...DESTS.map(([k, name]) => {
       const b = h('button', 'nav-btn'), badge = h('span', 'nav-badge');
-      b.type = 'button'; b.id = `nav-${k}`; b.dataset.nav = k;
-      badge.hidden = true;
+      b.type = 'button'; b.id = `nav-${k}`; b.dataset.nav = k; badge.hidden = true;
       b.append(h('span', 'nav-name', name), badge);
       return b;
     }));
@@ -250,6 +248,9 @@
       app.setHidden(badge, !n);
       app.setAttr(b, 'aria-label', n && SAID[k] ? `${name}: ${SAID[k](n)}` : app.countSaid(name, tab, n));
     });
+    // On a tablet or a phone, the active button to the strip's middle: at the first draw, a new destination, and a draw whose badges moved it while the strip is where the Board put it (navSet); the user's own scroll stays.
+    const nav = byId('top-nav'), on = byId(`nav-${cur.dest}`);
+    if (on && narrow(1100) && (navAt !== cur.dest || nav.scrollLeft === navSet)) { navAt = cur.dest; nav.scrollLeft = CT.navLeft(nav.getBoundingClientRect(), on.getBoundingClientRect(), nav.scrollLeft); navSet = nav.scrollLeft; }
   }
   // A tile of the KPI ribbon read as head.js reads it ({value, fmt, left, ...}), or null.
   function tileRead(key) {
@@ -263,11 +264,12 @@
     el.dataset.key = key;
     return true;
   }
+  const scopeName = (repos, one) => one || `All projects (${repos.length})`;  // what Scope shows: its pill, Menu's Show
   function drawScope() {
     const b = byId('pill-scope'), repos = app.repoNames(), one = app.projectOnly(), sorted = app.projectSort();
     app.setHidden(b, repos.length <= 1);
     if (!keyed(b, [repos, one, sorted])) return;
-    b.replaceChildren(h('span', 'ct-muted', 'Show:'), h('span', null, one || `All projects (${repos.length})`));
+    b.replaceChildren(h('span', 'ct-muted', 'Show:'), h('span', null, scopeName(repos, one)));
     if (sorted) b.append(h('span', 'nav-badge info', 'Sorted'));
   }
   // The machine head (head.js, in Machine Pulse) says the state: its chip, and its Raise the limit link while the
@@ -310,7 +312,6 @@
     b.replaceChildren(app.icon(n === null ? 'quiet' : n ? 'bad' : 'ok'), h('span', null, 'Needs you'), h('span', 'ct-mono', fig(n)));
     b.setAttribute('aria-label', n === null ? 'Needs you: not read' : `Needs you: ${n}`);
   }
-
   // ---- the alert strip, the view ribbon and the steering bar ----
   // A line of the alert strip; its button runs fn, on a second click when twice (a restart costs the collector's time).
   function alertRow(word, text, label, fn, twice) {
@@ -410,7 +411,6 @@
     drawNav(); drawScope(); drawPulse(); drawNeeds(); drawDock(); drawSub(); drawSteer(); drawAlerts(); tileLinks();
     if (OV.shows(byId('pulse-pop')) && !byId('pulse-more').contains(document.activeElement)) drawPulseMore();
   }
-
   // ---- the popovers: Scope, Machine Pulse and Menu, and app.js's Preferences, in the overlay slot ----
   const POPS = { 'pill-scope': ['scope-pop', () => drawScopePop()], 'pill-pulse': ['pulse-pop', () => drawPulseMore()], 'btn-mobile-menu': ['menu-pop', () => drawMenu()] };
   // keep: a popover that shows is drawn again, not closed.
@@ -537,13 +537,15 @@
   function drawMenu() {
     const body = h('div', 'sheet-body'), item = (label, fn) => { const b = h('button', 'btn btn-quiet pop-row', label); b.type = 'button'; b.addEventListener('click', fn); return b; };
     const link = (label, href, blank) => { const a = h('a', 'btn btn-quiet pop-row', label); a.href = href; if (blank) { a.target = '_blank'; a.rel = 'noopener'; } return a; };
-    const cmdk = item('Command Palette', () => OV.palette()), menu = byId('btn-mobile-menu');
-    cmdk.append(h('kbd', null, '⌘K'));
+    const cmdk = item('Command Palette', () => OV.palette()), menu = byId('btn-mobile-menu'), repos = app.repoNames(); cmdk.append(h('kbd', null, '⌘K'));
+    // Two projects or more on a phone (its row leaves the picker out): a first group, Project, whose Show opens the picker for #pill-scope (its aria-expanded); Esc goes back to Menu.
+    const pick = item('Show', () => { const pop = byId('scope-pop'); drawScopePop(); pop.hidden = false; OV.follow(pop, byId('pill-scope'), menu); }), group = (t) => h('h3', 'keys-head menu-project', t);
+    pick.classList.add('menu-project'); pick.append(h('span', 'ct-mono ct-muted', scopeName(repos, app.projectOnly())));
+    if (repos.length > 1 && narrow(700)) body.append(group('Project'), pick, group('Board'));
     body.append(cmdk, item('Account and security', () => window.CT_ACCOUNT.open(menu)));
     // A feed fault's Restart (app.js status() shows #restart): a click in Menu leaves it open, for the second click.
     // Shown only during a fault (menuRestart).
-    const r = item('Restart feed', () => {});
-    r.dataset.act = 'menu-restart';
+    const r = item('Restart feed', () => {}); r.dataset.act = 'menu-restart';
     app.twice(r, 'spend', 'Click again to restart the Board\'s feed', restartFeed);
     body.append(r, item('Preferences', () => prefs(menu)), item('Keyboard Shortcuts', () => OV.keys()), link('User Guide', 'guide.html', true));
     byId('menu-pop').replaceChildren(popHead('Menu'), body);
@@ -556,7 +558,6 @@
     const r = byId('menu-pop').querySelector('[data-act="menu-restart"]');
     if (r) r.hidden = byId('restart').hidden;
   }
-
   // ---- the Needs you Action Dock (the mockup's: M7350-7425) ----
   // The dock holds the Needs you panel (CT.DOCKED) on every view, beside the panels of the view, under its own head:
   // its count, Expand (420px to min(760px, 68vw): ct-shell.css) and Close. It opens at the start; Close, the Needs you
@@ -687,17 +688,16 @@
     drawSections(counts);
     p.body.querySelectorAll('section.group[data-group]').forEach((g) => app.setAttr(g, 'data-dock-off', CT.dockShows(dock.filter, g.dataset.group) ? null : ''));
   }
-  // Shows (on) or hides the dock. Shown, the panel takes the focus; hidden with the focus in it, the pill takes it.
+  // Shows (on) or hides the dock. Shown, the panel takes the focus; hidden with the focus in it, the pill (else Menu) takes it.
   function showDock(on) {
     const el = byId('action-dock'), p = docked();
     if (!p) return;
     const inside = el.contains(document.activeElement);
     dock.open = on;
     drawDock();
-    if (on) { p.el.tabIndex = -1; p.el.focus({ preventScroll: true }); } else if (inside) byId('pill-needs').focus();
+    if (on) { p.el.tabIndex = -1; p.el.focus({ preventScroll: true }); } else if (inside) byId(narrow(700) && byId('pill-needs').classList.contains('zero') ? 'btn-mobile-menu' : 'pill-needs').focus();  // a phone at 0 hides the pill (ct-shell.css): Menu beside it
     app.say(on ? 'Needs you shown' : 'Needs you hidden');
   }
-
   // ---- the page's clicks and keys ----
   const plain = (e) => !(e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey);
   function onNav(e) {

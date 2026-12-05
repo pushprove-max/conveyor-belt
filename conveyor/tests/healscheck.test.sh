@@ -271,18 +271,21 @@ t_healscheckbold() {
 # well-formed FIXED: a reader that drops the malformed line before it counts answers read one FIXED, not two. h-i's
 # reason starts with bold text and h-j's with a Markdown link: a reader that wants a letter, digit or backtick first
 # lost both verdicts. h-k's reason starts with a single quote and h-l's with a curly quote: a reader that keeps a list
-# of marks a reason may start with lost both verdicts.
+# of marks a reason may start with lost both verdicts. h-m answers `FIXED : ? I could not verify this.`: a reader
+# whose colon after the space is optional started the sentence at that colon and read the uncertain answer as FIXED.
+# h-n's well-formed `FIXED : src/n.txt:1 ...` keeps its verdict.
 t_healscheckunsurefixed() {
   local d=$T/$CASE
   setup '[]'
   jq -cn '{id: "h-d", finding: "[P2] src/d.txt:1 d"}, {id: "h-e", finding: "[P2] src/e.txt:1 e"}, {id: "h-f", finding: "[P2] src/f.txt:1 f"},
       {id: "h-g", finding: "[P2] .claude/g.sh:1 g"}, {id: "h-h", finding: "[P2] src/h.txt:1 h"}, {id: "h-i", finding: "[P2] src/i.txt:1 i"},
-      {id: "h-j", finding: "[P2] src/j.txt:1 j"}, {id: "h-k", finding: "[P2] src/k.txt:1 k"}, {id: "h-l", finding: "[P2] src/l.txt:1 l"}' > "$d/sonnet.0.in" \
-    && jq -cn --arg r $'h-d FIXED? I could not verify this.\nh-e FIXED ? Maybe.\nh-f FIXED: src/f.txt no longer has the count.\nh-g FIXED: .claude/g.sh:1 now checks the resolved path.\nh-h FIXED? I could not verify this.\nh-h FIXED: src/h.txt:1 now counts once.\nh-i FIXED: **src/i.txt:1** now rejects it.\nh-j OPEN: [src/j.txt:1](src/j.txt) still has it.\nh-k OPEN: \'src/k.txt:1\' still has it.\nh-l OPEN: “src/l.txt:1” still has it.' '{type: "result", is_error: false, result: $r}' > "$d/sonnet.0.out" \
+      {id: "h-j", finding: "[P2] src/j.txt:1 j"}, {id: "h-k", finding: "[P2] src/k.txt:1 k"}, {id: "h-l", finding: "[P2] src/l.txt:1 l"},
+      {id: "h-m", finding: "[P2] src/m.txt:1 m"}, {id: "h-n", finding: "[P2] src/n.txt:1 n"}' > "$d/sonnet.0.in" \
+    && jq -cn --arg r $'h-d FIXED? I could not verify this.\nh-e FIXED ? Maybe.\nh-f FIXED: src/f.txt no longer has the count.\nh-g FIXED: .claude/g.sh:1 now checks the resolved path.\nh-h FIXED? I could not verify this.\nh-h FIXED: src/h.txt:1 now counts once.\nh-i FIXED: **src/i.txt:1** now rejects it.\nh-j OPEN: [src/j.txt:1](src/j.txt) still has it.\nh-k OPEN: \'src/k.txt:1\' still has it.\nh-l OPEN: “src/l.txt:1” still has it.\nh-m FIXED : ? I could not verify this.\nh-n FIXED : src/n.txt:1 now counts once.' '{type: "result", is_error: false, result: $r}' > "$d/sonnet.0.out" \
     || fail "the group's files could not be written"
   fx_in '. "$SRC/lib/healscheck.sh" && healscheckread "'"$d"'" sonnet 0 && echo "verdicts:$(jq -r .id "'"$d"'/sonnet.v" | paste -sd, -)"'
-  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 'verdicts:h-f,h-g,h-i,h-j,h-k,h-l' ] \
-    || fail "the answer 'h-d FIXED? ...' / 'h-e FIXED ? Maybe.' / 'h-f FIXED: src/f.txt ...' / 'h-g FIXED: .claude/g.sh:1 ...' / 'h-h FIXED? ...' then 'h-h FIXED: src/h.txt:1 ...' / 'h-i FIXED: **src/i.txt:1** ...' / 'h-j OPEN: [src/j.txt:1](src/j.txt) ...' / \"h-k OPEN: 'src/k.txt:1' ...\" / 'h-l OPEN: <curly-quoted src/l.txt:1> ...' did not give verdicts to h-f, h-g, h-i, h-j, h-k and h-l alone (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 'verdicts:h-f,h-g,h-i,h-j,h-k,h-l,h-n' ] \
+    || fail "the answer 'h-d FIXED? ...' / 'h-e FIXED ? Maybe.' / 'h-f FIXED: src/f.txt ...' / 'h-g FIXED: .claude/g.sh:1 ...' / 'h-h FIXED? ...' then 'h-h FIXED: src/h.txt:1 ...' / 'h-i FIXED: **src/i.txt:1** ...' / 'h-j OPEN: [src/j.txt:1](src/j.txt) ...' / \"h-k OPEN: 'src/k.txt:1' ...\" / 'h-l OPEN: <curly-quoted src/l.txt:1> ...' / 'h-m FIXED : ? ...' / 'h-n FIXED : src/n.txt:1 ...' did not give verdicts to h-f, h-g, h-i, h-j, h-k, h-l and h-n alone (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # No list at all, and the record of an earlier check that says running though its runner is gone (the machine

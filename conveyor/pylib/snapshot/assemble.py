@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 
+from .. import cardruns
 from . import (
     acts,
     bench,
@@ -157,6 +158,7 @@ def build(f, err):
     """The snapshot of the inputs read now; None when they cannot be read, or the record cannot be made (said on
     err)."""
     saw = f.clockstr()
+    cardruns.fresh()
     try:
         got = inputs(f, err)
         if got is None:

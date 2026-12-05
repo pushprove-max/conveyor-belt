@@ -34,7 +34,7 @@ import sys
 import time
 
 from . import rowsview, schema
-from .cardruns import epoch
+from .cardruns import Memo, epoch
 from .jsontype import ABSENT
 
 SPEND = ("seats", "build", "review", "fix", "rebase")
@@ -83,8 +83,21 @@ def nonumber(c):
     raise ValueError(f"not a JSON number: {c}")
 
 
+TEXTS = Memo()
+
+
 def text(s):
-    """The string s as jq -c writes it: DEL escaped, a lone surrogate as U+FFFD."""
+    """The string s as jq -c writes it: DEL escaped, a lone surrogate as U+FFFD. A printable ASCII string with no
+    quote and no backslash is itself in quotes; any other is worked out once a build (TEXTS)."""
+    if type(s) is not str:
+        return jsontext(s)
+    if s.isascii() and s.isprintable() and '"' not in s and "\\" not in s:
+        return '"' + s + '"'
+    t = TEXTS.get(s)
+    return TEXTS.put(s, jsontext(s)) if t is None else t
+
+
+def jsontext(s):
     return json.dumps(re.sub("[\ud800-\udfff]", "�", s), ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
@@ -100,7 +113,9 @@ def enc(v):
         return text(v)
     if isinstance(v, float):
         return jqfloat(v)
-    return json.dumps(v)
+    if v is None or v is True or v is False:
+        return "null" if v is None else "true" if v else "false"
+    return str(v) if type(v) is int else json.dumps(v)
 
 
 def jqfloat(f):

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // The layout of each tab: its order, widths, lengths, collapsed and hidden panels, and the density, theme, time and
-// date; a panel's length; and the packing of the panels on the grid. Part of app.js, which hands it `app` (its
+// date; and a panel's length, each panel cut to it (arrange()). Part of app.js, which hands it `app` (its
 // names, and its state through getters and setters) as it loads (DASH_APP.core); boot.js loads it before the panels.
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, FOLD_MS, MOTION_MS, PREFS0, ROW_PX, ROW_SEL, SIZES, SNAP, STORE_KEY, TABS, TIME_SENT_KEY, byId, doc,
+  let app, FOLD_MS, MOTION_MS, PREFS0, ROW_PX, ROW_SEL, SIZES, STORE_KEY, TABS, TIME_SENT_KEY, byId, doc,
     drawCustomize, drawTabs, histDue, icon, modules, motion, olderShown, panels, placeTip, post, prefsOf, readHistory,
     redrawAll, refit, rowsAbove, setAttr, setData, setHidden, setStyle, setText, stored, tick;
-  const bindNames = () => ({ FOLD_MS, MOTION_MS, PREFS0, ROW_PX, ROW_SEL, SIZES, SNAP, STORE_KEY, TABS, TIME_SENT_KEY, byId,
+  const bindNames = () => ({ FOLD_MS, MOTION_MS, PREFS0, ROW_PX, ROW_SEL, SIZES, STORE_KEY, TABS, TIME_SENT_KEY, byId,
     doc, drawCustomize, drawTabs, histDue, icon, modules, motion, olderShown, panels, placeTip, post, prefsOf,
     readHistory, redrawAll, refit, rowsAbove, setAttr, setData, setHidden, setStyle, setText, stored, tick } = app);
 
@@ -20,11 +20,11 @@
   const hideable = (id) => modules.get(id).alwaysShown !== true;
   const widthsOf = (id) => modules.get(id).widths || SIZES;  // the widths a panel can take (panel(); every size for a missing one)
   const idsOf = (t) => Array.from(modules.keys()).filter((id) => tabOf(id) === t);
-  // On a phone (one column, columns()) the page is one long column: the report panels that say phoneFolded start as
+  // On a phone (700 px wide or less) the page is one long column: the report panels that say phoneFolded start as
   // their headings, so what needs the owner is not sixteen screens long (issue 413). A panel that says closed starts as
   // its heading at every width. A layout the owner kept is theirs.
   function defaults(t) {
-    const ids = idsOf(t), phone = columns() === 1;
+    const ids = idsOf(t), phone = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 700px)').matches;
     return { order: ids, sizes: Object.fromEntries(ids.map((id) => [id, modules.get(id).size])), lengths: {},
       collapsed: ids.filter((id) => modules.get(id).closed === true || (phone && modules.get(id).phoneFolded === true)), hidden: [] };
   }
@@ -104,7 +104,7 @@
       window.setTimeout(() => { el.style.transition = ''; }, MOTION_MS + 20);
     });
   }
-  // The density and theme kept in Customize, on the page's root: the Board's and a page with the head alone (startHead()).
+  // The density and theme kept in Customize (Preferences), on the page's root.
   function applyLook() {
     const root = doc.documentElement;
     root.dataset.density = app.prefs.density;
@@ -156,8 +156,8 @@
     window.setTimeout(() => {
       if (!p.body.classList.contains('folding')) return;
       p.body.classList.remove('folding');
-      // The collapse is the owner's change of the layout: once the body is out, the panels are placed anew.
-      if (app.layouts[tabOf(id)].collapsed.includes(id)) flip(() => { p.body.hidden = true; clip(p); app.placed = null; arrange(); });
+      // The collapse is the owner's change of the layout: once the body is out, the panels below move up.
+      if (app.layouts[tabOf(id)].collapsed.includes(id)) flip(() => { p.body.hidden = true; clip(p); arrange(); });
     }, FOLD_MS);
   }
   function change(fn, message) {
@@ -319,181 +319,47 @@
     doc.addEventListener('pointermove', moveTo); doc.addEventListener('pointerup', end);
   }
 
-  // ---- packing: the panels fill each column from the top, with no empty block between them ----
-  // pack(items, cols): items in order, each {id, w (columns), h (rows of the fine grid)}; each is put at the first
-  // place it fits, row by row and left to right (so a short panel later in the order fills a hole beside a tall one).
-  // Then panels that start on the same row and end within SNAP rows of each other end at the same line, and a panel
-  // with at most SNAP free rows under it before the next panel in its columns grows down to meet it. Returns each with
-  // {id, col, row, w, h}, h the rows it now takes. `at` (optional, id to column) keeps a panel in the column it names:
-  // it is put at the first row free there. The search for a place starts at each column's first free row (`top`), not
-  // at row 0: no panel fits above it. `seen` (optional, for tests) is called with (id, row, col) at each place tried.
-  function pack(items, cols, at = new Map(), seen = null) {
-    const c = Math.max(1, cols), cells = [], top = new Array(c).fill(0);
-    const free = (r, x, w, hh) => { for (let i = r; i < r + hh; i++) for (let j = x; j < x + w; j++) if (cells[i] && cells[i][j]) return false; return true; };
-    const take = (r, x, w, hh, id) => { for (let i = r; i < r + hh; i++) { cells[i] = cells[i] || []; for (let j = x; j < x + w; j++) cells[i][j] = id; } };
-    const out = items.map((it) => {
-      const w = Math.min(c, Math.max(1, it.w)), hh = Math.max(1, Math.ceil(it.h));
-      const x0 = at.get(it.id), fixed = Number.isInteger(x0) && x0 >= 0 && x0 + w <= c;
-      // The lowest row it fits at in each column it can start at, from the first free row of its span; the first
-      // column of the lowest row wins, the same place as a search row by row and left to right.
-      let row = Infinity, col = 0;
-      for (let x = fixed ? x0 : 0; x + w <= (fixed ? x0 + w : c); x++) {
-        let r = 0;
-        for (let j = x; j < x + w; j++) r = Math.max(r, top[j]);
-        for (; r < row; r++) { if (seen) seen(it.id, r, x); if (free(r, x, w, hh)) { row = r; col = x; break; } }
-      }
-      take(row, col, w, hh, it.id);
-      for (let j = col; j < col + w; j++) while (cells[top[j]] && cells[top[j]][j]) top[j]++;
-      return { id: it.id, col, row, w, h: hh };
-    });
-    const grow = (p, to) => { if (to > p.row + p.h && free(p.row + p.h, p.col, p.w, to - p.row - p.h)) { take(p.row + p.h, p.col, p.w, to - p.row - p.h, p.id); p.h = to - p.row; } };
-    // The same line: panels of one starting row whose ends are close.
-    const starts = new Map();
-    out.forEach((p) => starts.set(p.row, (starts.get(p.row) || []).concat([p])));
-    starts.forEach((g) => {
-      const end = Math.max(...g.map((p) => p.row + p.h));
-      g.forEach((p) => { if (end - (p.row + p.h) <= SNAP) grow(p, end); });
-    });
-    // A small gap to the next panel in the columns a panel takes is closed by growing down to it. A larger one is not:
-    // a short or collapsed panel stretched to a tall neighbour's height is an empty box that defeats its length. No
-    // panel lower on the page fits such a gap (each was put at the first place it fits), so it is left as it is.
-    const height = cells.length;
-    out.slice().sort((a, b) => b.row - a.row).forEach((p) => {
-      let next = Infinity;
-      for (let j = p.col; j < p.col + p.w; j++) for (let i = p.row + p.h; i < height; i++) if (cells[i] && cells[i][j]) { next = Math.min(next, i); break; }
-      if (next !== Infinity && next - (p.row + p.h) <= SNAP) grow(p, next);
-    });
-    return out;
-  }
-  function columns() {
-    const mq = (q) => typeof window.matchMedia === 'function' && window.matchMedia(q).matches;
-    return mq('(max-width: 700px)') ? 1 : mq('(max-width: 1080px)') ? 2 : 3;
-  }
-  const spanOf = (size, cols) => (cols === 1 ? 1 : size === 'full' ? cols : size === 'wide' ? Math.min(2, cols) : 1);
-  // The height panel p is drawn at once its body is cut as plan c (clipPlan, clipMeasure) says, read only: arrange()
-  // measures every panel before it writes to any.
-  function heightOf(p, c) {
-    // Its own box, or lower where its head, body or foot is drawn past that box (a body that is not cut draws all of
-    // its content, scrollHeight). Its box alone gave a panel too few grid rows when its body reached past it, and the
-    // body was drawn over the panels under it. The body is taken at its cut (max) when cut, never under its own
-    // min-height (app.css), and the parts under it move by the change of its height.
-    // A panel grown to fill its grid rows (its packed height, minHeight) has a box of that height, and its length grip
-    // (margin-top: auto) at the box's foot: its own height is then what its parts reach, the grip put under them, and
-    // its lower border. Any other panel is at least its box, moved by the change of its body's height.
-    const box = p.el.getBoundingClientRect();
-    let reach = 0, grip = 0, shift = 0;
-    for (const el of Array.from(p.el.children)) {
-      if (el.hidden) continue;
-      const r = el.getBoundingClientRect();
-      if (el === p.grip) { grip = r.height || 0; continue; }
-      let end = r.bottom + shift;
-      if (el === p.body) {
-        const h = c.cut ? Math.max(parseFloat(c.max) || 0, pxOf(el, 'minHeight')) : Math.max(r.height || 0, el.scrollHeight || 0);
-        end = r.top + h;
-        shift = end - r.bottom;
-      }
-      reach = Math.max(reach, end - box.top);
-    }
-    const parts = reach > 0 ? reach + grip + (p.el.clientTop || 0) : 0;
-    return p.el.style.minHeight && parts > 0 ? parts : Math.max((box.height || 0) + shift, parts);
-  }
-  // Panel p as pack() takes it at the height it was measured at last (natural).
-  const kept = (p, w, gap) => ({ id: p.mod.id, w, h: Math.max(1, Math.ceil((p.natural + gap) / ROW_PX)) });
-  // Places every panel of the tab in view: measured at its own height, packed, and grown to fill where pack says.
-  // A refresh that only changes panels' heights keeps each panel in the column it had, so the panel being read does
-  // not jump to another column. The panels are placed anew when the first data comes, and when the tab, the column
-  // count, the density or the tab's layout (order, widths, lengths, collapsed, hidden: a panel added or removed too)
-  // changes.
+  // ---- a round: each panel of the tab in view cut to its length ----
+  // The panels are in one column, in the layout's order, at their own height (ct-shell.css): a round places none.
+  // One pass reads every cut (clipMeasure), and only then one pass writes: a read after a write lays the page out
+  // again, so measuring the panels one by one laid it out once a panel, each refresh, and a scroll stuttered (#562).
+  // A panel whose cut is as the last round wrote it (p.cut) is not written again: a refresh that changes nothing
+  // writes nothing (#1972).
   function arrange() {
     if (!app.grid || app.arranging) return;
     app.arranging = true;
-    let redo = false;
     try {
-      const cols = columns(), gap = app.prefs.density === 'compact' ? 12 : 16;
-      // A panel the tab's view leaves out (data-view-off: the Rules tab's views, parts/rules-studio.js) takes no rows.
+      // A panel the tab's view leaves out (data-view-off: the Rules tab's views, parts/rules-studio.js) is not cut.
       const vis = shown().map((id) => panels.get(id)).filter((p) => !p.el.hasAttribute('data-view-off'));
-      const key = JSON.stringify([app.loaded, app.tab, cols, app.prefs.density, lay(), vis.map((p) => p.mod.id)]);
-      const same = Boolean(app.placed && app.placed.key === key), at = same ? app.placed.cols : new Map();
-      // One pass reads every panel it measures (each cut, then each height), and only then one pass writes: a read
-      // after a write lays the page out again, so measuring the panels one by one laid it out once a panel, each
-      // refresh, and a scroll stuttered (#562). What the read pass cannot measure before it is drawn, a panel's new
-      // width (its rows wrap anew) or its foot or length grip shown or hidden, is measured again by the next round,
-      // which this round queues itself (place()), not left to the panel's observer.
       const cuts = vis.map((p) => {
-        const w = spanOf(lay().sizes[p.mod.id], cols), wide = p.el.dataset.w !== `${w}/${cols}`;
         const c = clipPlan(p);
         clipMeasure(p, c);
-        const cut = JSON.stringify([c.want, c.open, c.n, c.limit, c.total, c.listCtl, c.cut, c.max, Boolean(c.past)]);
-        // Measured again only when its height can have changed since it was measured: a new layout (key), width or
-        // cut, a write to what it shows (changed, or the records not yet given to its observer; with no
-        // MutationObserver, each draw: renders) or a resize of its head or body (resized; both watchPanel). Any other
-        // panel keeps its height (natural) and its packed height (#1972).
-        const wrote = p.seen ? p.changed || p.shows(p.seen.takeRecords()) : p.measured !== p.renders;
-        const again = !same || wide || p.resized || wrote || p.cut !== cut;
-        return { p, w, c, wide, cut, again, natural: again ? heightOf(p, c) : p.natural };
+        return { p, c, cut: JSON.stringify([c.want, c.open, c.n, c.limit, c.total, c.listCtl, c.cut, c.max, Boolean(c.past)]) };
       });
-      // Nothing to write when the layout, every width and cut, and every height measured are as the last round left them.
-      const still = same && cuts.every((x) => !x.wide && x.p.cut === x.cut && x.natural === x.p.natural);
-      cuts.forEach(({ p, again }) => { if (again) { p.resized = false; p.changed = false; p.measured = p.renders; } });
-      if (!still) redo = place(cuts, { key, cols, gap, at });
+      cuts.forEach(({ p, c, cut }) => { if (p.cut !== cut) { clipApply(p, c); p.cut = cut; } });
       // An open tip follows its item to where this draw put it.
       if (app.tipAt && app.tipAt.isConnected) placeTip(app.tipAt);
     } finally { app.arranging = false; }
-    if (redo) { arrangeSoon(); return; }
     const fns = afterArrange.splice(0);
     fns.forEach((fn) => { try { fn(); } catch { /* one caller's failure does not stop the others */ } });
   }
-  // arranged(fn): fn runs once, at the end of the next arrange() round that measures nothing again (no redo), when each
+  // arranged(fn): fn runs once, at the end of the next arrange() round (one round: none runs again), when each
   // panel is cut to its length. While the page scrolls that round waits for the scroll to end (holdArrange), and fn
   // with it: a frame count does not wait for it.
   const afterArrange = [];
   function arranged(fn) { afterArrange.push(fn); }
-  // arrange()'s one write pass: each panel's width, cut, place and packed height, from what its read pass measured.
-  // Returns true (redo) when a panel is to be measured again (resized) at what this pass drew: a new width, or its foot or
-  // grip shown or hidden (a hidden part has no height to read).
-  function place(cuts, { key, cols, gap, at }) {
-    let redo = false;
-    setData(app.grid, 'cols', cols);
-    cuts.forEach(({ p, w, c, wide, cut, natural }) => {
-      if (wide) p.el.dataset.w = `${w}/${cols}`;
-      const parts = [p.foot.hidden, p.grip.hidden];
-      clipApply(p, c);
-      p.cut = cut;
-      p.natural = natural;
-      if (wide || parts[0] !== p.foot.hidden || parts[1] !== p.grip.hidden) { p.resized = true; redo = true; }
-    });
-    const out = pack(cuts.map(({ p, w }) => kept(p, w, gap)), cols, at);
-    app.placed = { key, cols: new Map(out.map((x) => [x.id, x.col])) };
-    out.forEach((x) => {
-      const p = panels.get(x.id);
-      setStyle(p.el, 'gridColumn', `${x.col + 1} / span ${x.w}`); setStyle(p.el, 'gridRow', `${x.row + 1} / span ${x.h}`);
-      setData(p.el, 'col', x.col); setData(p.el, 'row', x.row); setData(p.el, 'span', x.h);
-      const fill = x.h * ROW_PX - gap;
-      setStyle(p.el, 'minHeight', fill > p.natural + 1 ? `${fill}px` : '');
-    });
-    return redo;
-  }
-  // What makes arrange() measure panel p again, from app.js's panel(): resized, its head or body resized (a
-  // ResizeObserver, which lays the tab out again); changed, a write to what it shows (a MutationObserver). A draw that
-  // wrote nothing leaves its height as it was. What arrange() writes itself (the panel's place and data, its body's
-  // cut, its foot and its grip) is not counted. p.shows(records) is true for a write that counts.
+  // A resize of panel p's head or body (from app.js's panel()) asks for a round: its rows can now end elsewhere, so its
+  // cut is measured again.
   function watchPanel(p, head) {
-    const { el, body, foot, grip } = p;
-    if (typeof window.ResizeObserver === 'function') {
-      const ro = new window.ResizeObserver(() => arrangeSoon(p));
-      ro.observe(head); ro.observe(body);
-    }
-    p.shows = (ms) => ms.some((m) => !((m.type === 'attributes' && (m.target === el || m.target === body)) || foot.contains(m.target) || grip.contains(m.target)));
-    if (typeof window.MutationObserver === 'function') {
-      p.seen = new window.MutationObserver((ms) => { if (p.shows(ms)) p.changed = true; });
-      p.seen.observe(el, { subtree: true, childList: true, characterData: true, attributes: true });
-    }
+    if (typeof window.ResizeObserver !== 'function') return;
+    const ro = new window.ResizeObserver(() => arrangeSoon(p));
+    ro.observe(head); ro.observe(p.body);
   }
-  // Once a frame, when a panel's content changed its height. Given panel p (its observer saw it resized), the next
-  // round measures p again; a panel out of the page asks for no round. While the page scrolls, the round waits for
-  // the scroll to end (parts/app-hold.js), which runs one.
+  // Once a frame, when a panel's content changed its height. Given panel p (its observer saw it resized), a panel out
+  // of the page asks for no round. While the page scrolls, the round waits for the scroll to end (parts/app-hold.js),
+  // which runs one.
   function arrangeSoon(p) {
-    if (p) { p.resized = true; if (!p.el.isConnected) return; }
+    if (p && !p.el.isConnected) return;
     if (app.holdArrange()) return;
     if (app.queued) return;
     app.queued = true;
@@ -506,6 +372,6 @@
     app = given;
     app.bind(bindNames);
     return { wantOf, setLength, tabOf, partOf, arrangeSoon, arranged, idsOf, say, applyLayout, applyLook, arrange, widthsOf, save, lay,
-      flip, change, move, toggle, expand, inRow, clip, lengthDrag, hideable, reset, lengthOk, readLayout, sendTime, pack, watchPanel };
+      flip, change, move, toggle, expand, inRow, clip, lengthDrag, hideable, reset, lengthOk, readLayout, sendTime, watchPanel };
   });
 })();

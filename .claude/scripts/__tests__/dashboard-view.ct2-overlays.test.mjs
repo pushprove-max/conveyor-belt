@@ -237,10 +237,10 @@ test('v2 page: on a phone Menu holds the utilities, with a two-click Restart dur
   $(w, '#btn-mobile-menu').click();
   menu.querySelector('.pop-row').click();
   assert.deepEqual([$(w, '#cmdk').hidden, focused(w)], [false, $(w, '#cmdk-in')]);
-  // The collapse at 700px is a stylesheet rule and jsdom lays nothing out: the rule and the controls it hides are what
-  // can be checked. Each utility of the strip is one Menu holds.
-  const css = read('ct-shell.css'), phone = css.slice(css.indexOf('@media (max-width: 700px)'));
-  assert.match(phone, /\.top-right \.util-collapse \{ display: none; \}[\s\S]*#btn-mobile-menu \{ display: inline-flex; \}/);
+  // The collapse at 1100px (a tablet and a phone: issue 2949) is a stylesheet rule and jsdom lays nothing out: the rule
+  // and the controls it hides are what can be checked. Each utility of the strip is one Menu holds.
+  const css = read('ct-shell.css'), narrow = css.slice(css.indexOf('@media (max-width: 1100px)'), css.indexOf('@media (max-width: 700px)'));
+  assert.match(narrow, /\.top-right \.util-collapse \{ display: none; \}[\s\S]*#btn-mobile-menu \{ display: inline-flex; \}/);
   assert.deepEqual(Array.from(w.document.querySelectorAll('.top-right .util-collapse'), (b) => b.id), ['btn-cmdk', 'btn-account', 'customize-open', 'btn-keys', 'btn-guide']);
 });
 
@@ -273,6 +273,52 @@ test('v2 page: on a phone Preferences\' Close gives the focus back to Menu', () 
   assert.equal($(w, '#customize').hidden, false);
   $(w, '#customize-close').click();
   assert.deepEqual([$(w, '#customize').hidden, focused(w).id], [true, 'btn-mobile-menu'], 'clicked #customize-close after Menu › Preferences');
+});
+
+// Bugs it catches: the phone's row leaves the project picker out (ct-shell.css), so with no Show in Menu a phone
+// cannot change the project; a Show row that opens nothing; and Menu's button that still says Menu is open (its
+// aria-expanded) while the picker shows, or Esc that leaves the focus in the closed picker.
+test('v2 page: on a phone with two projects Menu\'s first group is Project, whose Show names the project and opens the picker', () => {
+  const w = page({ width: 700, query: '?tab=overview&project=sample' }, two()), menuBtn = $(w, '#btn-mobile-menu');
+  menuBtn.click();
+  const menu = $(w, '#menu-pop'), first = menu.querySelector('.sheet-body').children;
+  assert.deepEqual(Array.from(first).slice(0, 3).map((el) => [el.tagName, el.textContent]), [['H3', 'Project'], ['BUTTON', 'Showsample'], ['H3', 'Board']]);
+  first[1].click();
+  assert.deepEqual([menu.hidden, $(w, '#scope-pop').hidden], [true, false], 'Show closes Menu and opens the picker');
+  assert.deepEqual([menuBtn.getAttribute('aria-expanded'), $(w, '#pill-scope').getAttribute('aria-expanded')], ['false', 'true'], 'the picker\'s own button says it is open');
+  assert.ok($(w, '#scope-pop [data-act="scope"][data-project="widgetshop"]'), 'the picker lists the projects');
+  key(w, 'Escape', focused(w));
+  assert.deepEqual([$(w, '#scope-pop').hidden, focused(w)], [true, menuBtn], 'Esc gives the focus back to Menu');
+});
+
+// Bug it catches: a Show row with one project, which has no picker to open.
+test('v2 page: on a phone with one project Menu has no Project group', () => {
+  const w = page({ width: 700 });
+  $(w, '#btn-mobile-menu').click();
+  assert.deepEqual([...$(w, '#menu-pop').querySelectorAll('h3, .menu-project')], [], 'one project: no Project group');
+});
+
+// Bug it catches: on a tablet, where the stylesheet hides Menu's Project group (the picker is in the row), Menu's
+// focus going to its hidden Show, so the keyboard user's focus is lost, in place of Command Palette.
+test('v2 page: on a tablet with two projects Menu has no Project group and its focus goes to Command Palette', () => {
+  const w = page({ width: 820 }, two());
+  $(w, '#btn-mobile-menu').click();
+  assert.deepEqual([[...$(w, '#menu-pop').querySelectorAll('.menu-project')].length, focused(w).textContent], [0, 'Command Palette⌘K']);
+});
+
+// Bug it catches: a phone's row that shows a green Needs you 0, which takes the room of the destinations, or that hides
+// Needs you while a card needs you. The phone rule hides the pill's mark for 0 (the class zero); jsdom lays nothing
+// out, so the rule is read from the stylesheet and the mark from the page.
+test('v2 page: Needs you carries the mark the phone hides at 0, and loses it when a card needs you', () => {
+  const css = read('ct-shell.css'), phone = css.slice(css.indexOf('@media (max-width: 700px)'));
+  assert.match(phone, /#pill-scope, \.needs-pill\.zero \{ display: none; \}/);
+  const d = full(), none = clone(d);
+  Object.assign(none.panels.needs.data.cards, { waiting: [], blocked: [], opened: [], asks: [] });
+  const w = page({ width: 700 }, none), pill = $(w, '#pill-needs');
+  assert.deepEqual([pill.getAttribute('aria-label'), pill.classList.contains('zero')], ['Needs you: 0', true], 'at 0: the mark');
+  next(w, d);
+  assert.match(pill.getAttribute('aria-label'), /^Needs you: [1-9]\d*$/, 'above 0: a count read, not "not read"');
+  assert.equal(pill.classList.contains('zero'), false, 'above 0: no mark');
 });
 
 // Bug it catches: the Needs you pill counting a card of a project Scope leaves out (the mockup's needsCount(): M5149).

@@ -511,9 +511,8 @@ for (const p of PANELS) {
 // and the Board never scrolls the page. A view of v2 shows one or two panels (parts/ct-shell-rules.js), so the reader
 // is put in the last panel the view shows, not in a seventh panel below Belt as on the old Board's grid.
 const GROWN = 'Grown card for the identity test';
-const ROW_PX = 8;  // app.js: the fine row grid arrange() packs the panels on
-// jsdom lays nothing out, so a move of a panel could not be seen and a scroll back would be 0 px. Here a panel is where
-// arrange() put it (its grid row, data-row), 200 px down the page; it is 100 px high, Belt 200 px more once it shows
+// jsdom lays nothing out, so a move of a row could not be seen and a scroll back would be 0 px. Here a panel's top is
+// 200 px down the page; it is 100 px high, Belt 200 px more once it shows
 // the GROWN card, and Health 20 px more a check row. Each Health check row is 20 px high, the n-th 20 + 20n px below
 // Health's top, so a warning put in above a check moves that check down. The page scroll is w.y (scrollY); each
 // scrollBy or scrollTo of the Board is kept in w.scrolls.
@@ -528,7 +527,7 @@ function laidOut(w) {
   w.Element.prototype.getBoundingClientRect = function () {
     const p = this.closest('#grid > .panel');
     if (!p) return own.call(this);
-    const top = 200 + Number(p.dataset.row || 0) * ROW_PX - w.y;
+    const top = 200 - w.y;
     const checks = Array.from(p.querySelectorAll('[data-check]'));
     const at = checks.indexOf(this);
     if (at >= 0) return { left: 0, right: 300, width: 300, top: top + CHECK_PX * (at + 1), bottom: top + CHECK_PX * (at + 2), height: CHECK_PX };

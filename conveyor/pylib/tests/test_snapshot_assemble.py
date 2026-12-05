@@ -11,6 +11,10 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_assemble.py."""
 # unit: conveyor/pylib/snapshot/healthrun.py
 # unit: conveyor/pylib/snapshot/rowsio.py
 # unit: conveyor/pylib/daemon.py
+# unit: conveyor/pylib/cardruns.py
+# unit: conveyor/pylib/views.py
+# unit: conveyor/pylib/rowsview.py
+# unit: conveyor/pylib/snapshot/jqv.py
 import calendar
 import contextlib
 import fcntl
@@ -40,6 +44,8 @@ daemon = importlib.import_module("pylib.daemon")
 tables = importlib.import_module("pylib.tables")
 rpchelp = importlib.import_module("pylib.tests.rpchelp")
 snapfix = importlib.import_module("pylib.tests.snapfix")
+oldhelpers = importlib.import_module("pylib.tests.oldhelpers")
+cardruns = importlib.import_module("pylib.cardruns")
 
 NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
 LANDED, OPEN = "c20261110T010000-ex-4", "c20261110T020000-ex-5"
@@ -152,6 +158,25 @@ class Assemble(unittest.TestCase):
         self.assertEqual(([r["cost"][k] for k in ("today", "week", "perLanded")], r["prices"]), ([None] * 3, None), out[:600])
         self.assertEqual(([[c["card"], c["usd"]] for c in r["belt"]], [[c["card"], c["usd"], c["pushed"]] for c in r["landed"]]),
                          ([[OPEN, None]], [[LANDED, None, True]]), out[:600])
+
+    def test_build_p95_from_stage_times(self):
+        """Bug caught (#2950): the Board's Old limit for the snapshot counted 30 s for a build that takes minutes, so
+        the row showed on a healthy host. The build's health part gives snapshotBuildP95, the p95 of total over the
+        last 50 builds of snapshot.json.times: here 10 older builds of 900 s go before 50 of 2.5 s to 125 s (shuffled),
+        so the p95 (the 48th of 50) is 120 s, not one of the older ones. With 4 builds it is null: the Board keeps its
+        30 s."""
+        path = os.path.join(self.st, "snapshot.json.times")
+        self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
+        new = [i * 2.5 for i in range(1, 51)]
+        new = new[1::2] + new[::2]
+        write(path, "".join(json.dumps({"ok": True, "s": {"python": 1.0, "total": t}}) + "\n" for t in [900.0] * 10 + new))
+        rc, out, err = self.run_(self.args)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["health"]["snapshotBuildP95"], 120.0)
+        write(path, "".join(json.dumps({"s": {"total": t}}) + "\n" for t in (300.0, 400.0, 500.0, 600.0)))
+        rc, out, err = self.run_(self.args)
+        self.assertEqual(rc, 0, err)
+        self.assertIsNone(json.loads(out)["health"]["snapshotBuildP95"], "4 builds give a p95")
 
     def test_control_read_before_records(self):
         """Bug caught: the control record is read live after the card records are copied, so a hold a split puts
@@ -350,6 +375,41 @@ class ReviewStops(unittest.TestCase):
         rc, out, err = run_in(self.st, self.args)
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(out)["reviewStops"], {"go": 50, "newP2": 0, "maxReviews": 0, "repeat": 0, "other": 0})
+
+
+class SameBytes(unittest.TestCase):
+    def test_old_and_new_helpers_write_the_same_snapshot(self):
+        """Bug caught: a helper that does its repeated work once a build (views.text() and enc(), cardruns.epoch(),
+        jqv.jin(), and sort_by(), group_by() and unique() by one key a value) changes a byte of the snapshot, here of
+        records with a quote, a backslash, non-ASCII letters, DEL and a float; or a memo kept from an earlier build
+        gives this one a stale result: the wrong time planted for the landed line's time must not reach the
+        snapshot, as build() empties the memos when it starts. Each build in a new fixture at the same path, as a
+        second build in one folder reads the files the first one kept; the host's facts that differ from one build
+        to the next are fixed: the commit's time (so its sha), the GitHub read's time and the disk's free space."""
+        putback(self)
+        os.environ.update(GIT_AUTHOR_DATE="2026-11-10T00:00:00Z", GIT_COMMITTER_DATE="2026-11-10T00:00:00Z")
+        free = mock.patch.object(procs, "dfk", lambda p: 1000)
+        free.start()
+        self.addCleanup(free.stop)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        odd = [line("c20261110T060000-ex-6", 6, "picked", "06:00:00", title='say "hi" \\ to Zoë\x7f'),
+               line("c20261110T060000-ex-6", 6, "blocked", "06:30:00", reason='build: ünïcode "quoted" \\ failed', took=1.5)]
+        outs = []
+        for helpers in (oldhelpers.patched, contextlib.nullcontext):
+            shutil.rmtree(d)
+            os.makedirs(d)
+            st, args = fixture(d)
+            write(os.path.join(st, "cards.jsonl"), "".join(x + "\n" for x in CARDS + odd))
+            write(os.path.join(d, "github", "gh"), "true\n")
+            os.utime(os.path.join(d, "github", "gh"), (NOW, NOW))
+            cardruns.EPOCHS["2026-11-10T03:00:00Z"] = 0
+            with helpers():
+                rc, out, err = run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            outs.append(out)
+        self.assertIn("Zoë", outs[1])
+        self.assertEqual(outs[0], outs[1])
 
 
 class Reads(unittest.TestCase):

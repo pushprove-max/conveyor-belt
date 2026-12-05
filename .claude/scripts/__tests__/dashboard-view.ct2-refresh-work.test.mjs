@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The work a refresh does on Control Tower v2's page, counted (#562), on index.html's page in jsdom: a read of the layout
-// after a write lays the page out again, and a scroll over a page laid out many times each second stutters. v2 lays
-// the panels of the view in view out in its #grid with the same arrange() (parts/app-layout.js). Shared setup:
+// after a write lays the page out again, and a scroll over a page laid out many times each second stutters. v2 cuts
+// the panels of the view in view to their lengths in its #grid with arrange() (parts/app-layout.js). Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, full, settle, cases, STUB_RO } from './dashboard-view.helpers.mjs';
@@ -30,17 +30,15 @@ function watchLayout(w) {
   return log;
 }
 
-// Bug it catches: the grid wrote one panel's size and read the next one's height, one panel at a time, so the browser
-// laid out the page once a panel at each refresh. A round measures only the panels whose content changed (#1972: the
-// others keep their height), so the refresh changes two panels: both are read in one run.
-test('v2 refresh work: a grid layout round reads every panel\'s height before it writes any panel\'s place or height', () => {
+// Bug it catches: the old Board's masonry packing still ran on index.html, which lays the panels out one under the
+// other (ct-shell.css): each round read every panel's height and wrote each panel's grid row, column and packed
+// height, all of it overridden, a layout of the page for nothing. The two changed panels are drawn 300 px high, so a
+// packing round would have new places to write.
+test('v2 refresh work: a refresh places no panel on a grid: no panel height read, no grid row, column or packed height written', () => {
   const w = v2({ query: ACTIVE });
   const data = full();
   deliver(w, data);
-  // The round the first draw queued (each panel measured again at its new width and with its grip shown) is run first.
   for (const f of w.frames.splice(0)) f();
-  // The two changed panels are drawn 300 px high after the refresh, so the round has places to write: a round whose
-  // panels measure as they did writes nothing (#1972).
   const changedEls = ['board-loop', 'belt'].map((id) => w.document.getElementById(`panel-${id}`));
   assert.deepEqual(inGrid(w), changedEls, 'On the Belt shows the loop bar and On the belt in the grid');
   const rect = w.Element.prototype.getBoundingClientRect;
@@ -52,18 +50,11 @@ test('v2 refresh work: a grid layout round reads every panel\'s height before it
   data.panels.belt.data.cards[0].tokens.claude += 1000;
   next(w, data);
   for (const f of w.frames.splice(0)) f();
-  // The loop bar draws from the Board part, as Held & Queued (board) does, in another view: all three changed.
-  const changed = ['panel-belt', 'panel-board', 'panel-board-loop'];
-  // Each run of panel reads with no write between them: one round reads all the panels it measures in one run.
-  const runs = [];
-  log.forEach(([kind, id], i) => {
-    if (kind !== 'read') return;
-    if (i > 0 && log[i - 1][0] === 'read') runs[runs.length - 1].push(id); else runs.push([id]);
-  });
-  assert.ok(runs.length > 0, 'the refresh laid the grid out');
-  for (const run of runs) assert.deepEqual(run.slice().sort(), changed, 'both changed panels are read in one run, with no write between two reads');
-  const lastRead = log.map((x) => x[0]).lastIndexOf('read');
-  assert.ok(log.slice(lastRead).some(([kind, k]) => kind === 'write' && k === 'gridRow'), 'the panels are placed after they are all read');
+  const input = 'a refresh that changes On the belt and the loop bar, each drawn 300 px high';
+  assert.deepEqual(log.filter(([kind, k]) => kind === 'read' || k !== 'maxHeight'), [], `${input}: no panel's box is read and no grid place is written`);
+  const placed = Array.from(w.document.querySelectorAll('#grid > .panel')).filter((p) => p.style.gridRow || p.style.gridColumn || p.style.minHeight || 'row' in p.dataset || 'span' in p.dataset);
+  assert.deepEqual(placed.map((p) => p.id), [], `${input}: no panel holds a grid place`);
+  assert.equal('cols' in w.document.getElementById('grid').dataset, false, `${input}: the grid holds no column count`);
 });
 
 // Each read of the layout in the grid (getBoundingClientRect, offsetWidth, scrollHeight: ['read', what, element]) and
@@ -82,7 +73,6 @@ function watchGrid(w) {
   }
   return { log, flush };
 }
-const readsAfterWrite = (log) => log.slice(log.findIndex(([kind]) => kind === 'write') + 1).filter(([kind]) => kind === 'read').map(([, what, el]) => `${what} of ${el.id || el.className}`);
 // The panels of On the Belt open and drawn, each `px` high (jsdom lays nothing out), laid out.
 function activeOpen(px, before = '') {
   const w = v2({ query: ACTIVE, before });
@@ -92,46 +82,52 @@ function activeOpen(px, before = '') {
   };
   deliver(w, full());
   while (w.frames.length) w.frames.shift()();
-  // arrange() lays out every panel in the grid, those of other views (data-ct-off) too.
-  return { w, ids: Array.from(w.document.querySelectorAll('#grid > .panel')).filter((p) => !p.hidden).map((p) => p.dataset.panel) };
+  return { w };
 }
+const readsAfterWrite = (log) => log.slice(log.findIndex(([kind]) => kind === 'write') + 1).filter(([kind]) => kind === 'read').map(([, what, el]) => `${what} of ${el.id || el.className}`);
 
-// Bug it catches: arrange() wrote each panel's new width and cut, then read the rows and the heights, then wrote the
-// places: each read after a write laid the page out again, about once a panel each time the layout changed (#1975).
-// A narrower window (1440 to 1000 px) gives every panel a new width, so the one arrange() it queues cuts and measures
-// every panel of the view.
-test('v2 refresh work: one arrange() over the panels of a view reads every cut, height and scrollHeight before its first write', () => {
-  const { w, ids } = activeOpen(120);
-  assert.equal(ids.length, 14, `the grid holds 14 panels: ${ids.join(', ')}`);
-  Object.defineProperty(w, 'innerWidth', { configurable: true, value: 1000 });
-  w.matchMedia = (q) => { const max = /max-width: (\d+)px/.exec(q); return { matches: max !== null && 1000 <= Number(max[1]), addEventListener() {} }; };
-  w.dispatchEvent(new w.Event('resize'));
-  const { log, flush } = watchGrid(w);
-  const queued = w.frames.splice(0);
-  assert.equal(queued.length, 1, 'the resize to 1000 px queues one frame');
-  queued[0]();
-  flush();
-  const input = 'window 1440 -> 1000 px, On the Belt with 14 panels in the grid';
-  const panelReads = new Set(log.filter(([kind, what, el]) => kind === 'read' && what === 'getBoundingClientRect' && el.matches('#grid > .panel')).map(([, , el]) => el.dataset.panel));
-  assert.deepEqual([...panelReads].sort(), ids.slice().sort(), `${input}: every panel is measured`);
-  assert.ok(log.some(([kind, what]) => kind === 'read' && what === 'scrollHeight'), `${input}: the bodies' scrollHeight is read`);
-  assert.equal(w.document.getElementById('grid').dataset.cols, '2', `${input}: the panels are placed in two columns`);
-  assert.deepEqual(readsAfterWrite(log), [], `${input}: no read of the layout after the first write`);
-});
-
-// Bug it catches: a panel's observer firing (a resize of its head or body) made arrange() take the panel's packed
-// height (minHeight) off and measure it again, then put the same height back: two writes, each a layout of the page,
-// for a panel drawn as it was. One whose height is as the last round measured it now writes nothing.
-test('v2 refresh work: arrange() after every panel\'s observer fires with each panel the height it was writes nothing to the grid', () => {
-  const { w, ids } = activeOpen(100, STUB_RO);
-  const packed = ids.filter((id) => w.document.getElementById(`panel-${id}`).style.minHeight);
-  assert.ok(packed.length > 0, 'some panels are grown to fill their grid rows (minHeight)');
+// Bug it catches: arrange() measured one panel's cut and wrote it, then measured the next one: each read after a write
+// laid the page out again, once a panel each round (#1975). Home on each panel's length grip cuts both panels of On the
+// Belt to one row; then their first rows grow from 100 to 200 px and their observers fire, so the one round they
+// queue measures and writes two new cuts.
+test('v2 refresh work: one arrange() reads the cut of every panel it cuts before its first write', () => {
+  const { w } = activeOpen(120, STUB_RO);
+  let rowPx = 100;
+  const rect = w.Element.prototype.getBoundingClientRect;
+  w.Element.prototype.getBoundingClientRect = function () {
+    const body = this.closest('.panel-body');
+    return body && body !== this ? { left: 0, right: 300, width: 300, top: 0, bottom: rowPx, height: rowPx } : rect.call(this);
+  };
+  const ids = ['board-loop', 'belt'];
+  for (const id of ids) w.document.querySelector(`#panel-${id} .panel-length`).dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+  while (w.frames.length) w.frames.shift()();
+  const bodies = ids.map((id) => w.document.querySelector(`#panel-${id} .panel-body`));
+  const was = bodies.map((b) => b.style.maxHeight);
+  assert.ok(was.every(Boolean), `Home on both length grips cuts both panels: ${was.join(', ')}`);
+  rowPx = 200;
   const { log, flush } = watchGrid(w);
   w.observers.forEach((o) => o.fn([]));
   while (w.frames.length) w.frames.shift()();
   flush();
+  const input = 'the loop bar and On the belt cut to one row, that row grown from 100 to 200 px, one round';
+  assert.deepEqual(bodies.map((b, i) => b.style.maxHeight !== was[i]), [true, true], `${input}: both cuts are written again`);
+  const measured = new Set(log.filter(([kind, , el]) => kind === 'read' && el.closest('.panel-body')).map(([, , el]) => el.closest('.panel').id));
+  assert.deepEqual([...measured].sort(), ids.map((id) => `panel-${id}`).sort(), `${input}: the cut of each panel is measured`);
+  assert.ok(log.some(([kind]) => kind === 'write'), `${input}: the round writes the cuts`);
+  assert.deepEqual(readsAfterWrite(log), [], `${input}: no read of the layout after the first write`);
+});
+
+// Bug it catches: a panel's observer firing (a resize of its head or body) made arrange() write the panel again,
+// each write a layout of the page, for a panel drawn as it was. A round that finds every panel cut as the last round
+// cut it writes nothing.
+test('v2 refresh work: arrange() after every panel\'s observer fires with each panel the height it was writes nothing to the grid', () => {
+  const { w } = activeOpen(100, STUB_RO);
+  const { log, flush } = watchGrid(w);
+  w.observers.forEach((o) => o.fn([]));
   const input = `${w.observers.length} panel observers fired, every panel still 100 px high`;
-  assert.ok(log.some(([kind, , el]) => kind === 'read' && el.matches('#grid > .panel')), `${input}: the panels are measured again`);
+  assert.ok(w.frames.length > 0, `${input}: a round is queued`);
+  while (w.frames.length) w.frames.shift()();
+  flush();
   assert.deepEqual(log.filter(([kind]) => kind === 'write'), [], `${input}: nothing is written to the grid`);
 });
 

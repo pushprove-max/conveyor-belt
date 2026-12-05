@@ -10,6 +10,7 @@ jq does), and one it only passes on is kept as it was read.
 """
 import functools
 import json
+import math
 import re
 
 from .cardruns import epoch, isnum
@@ -153,7 +154,47 @@ def text(v):
     return v
 
 
+class Unkeyed(Exception):
+    """A value no sort key orders as jcmp() does: a NaN (jcmp finds it equal to every number) or no JSON value."""
+
+
+def jkey(v):
+    """A key of v that Python orders as jcmp() orders v (< and == alike), its rank worked out once for the value and
+    not in each comparison; Unkeyed for a value it cannot order so."""
+    t = type(v)
+    if t is str:
+        return (4, v)
+    if t is int:
+        return (3, v)
+    if v is None or t is bool:
+        return (0,) if v is None else (2,) if v else (1,)
+    if isnum(v):
+        if isinstance(v, float) and math.isnan(v):
+            raise Unkeyed
+        return (3, v)
+    if t is list:
+        return (5, tuple(map(jkey, v)))
+    if t is dict:
+        ks = sorted(v)
+        return (6, tuple(map(jkey, ks)), tuple(jkey(v[k]) for k in ks))
+    raise Unkeyed
+
+
+def keysorted(xs, f):
+    """[(key, x)] of the list xs in jq's order of f(x), stable (f called once for each x); None when a value has no
+    key (jkey()): the caller then sorts by jcmp()."""
+    try:
+        ks = [jkey(f(x)) for x in xs]
+    except Unkeyed:
+        return None
+    return sorted(zip(ks, xs), key=lambda p: p[0])
+
+
 def unique(vs):
+    vs = list(vs)
+    got = keysorted(vs, lambda v: v)
+    if got is not None:
+        return [v for i, (k, v) in enumerate(got) if not i or k != got[i - 1][0]]
     out = []
     for v in sorted(vs, key=_order):
         if not out or jcmp(out[-1], v):
