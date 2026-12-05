@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from 'claude-code/testing'
 import { TWO_PROJECTS } from './fixtures/units-two-projects'
-import { activityModel, ageNotes, boardOf, boardOfFeed, fastText, OLD_MAP_FETCH, OLD_OWN_FETCH, paneModel, parseFetch, parseLimit, parseStream, researchText, seatFromGit, seenOf, shortTitle, STEP_NAMES, tableText, toasts } from './sources'
+import { activityModel, ageNotes, boardOf, boardOfFeed, fastText, OLD_MAP_FETCH, OLD_OWN_FETCH, paneModel, parseFetch, parseLimit, parseStream, researchText, rowAt, seatFromGit, seenOf, shortTitle, STEP_NAMES, tableText, toasts } from './sources'
 import type { Fast, Research, State } from './sources'
 import { clockOf, cols, plain } from './elements'
 
@@ -2333,4 +2333,27 @@ test('a blocked card keeps its log kept outside the checkout, and no other path 
   const paths = [...out, { label: 'test', path: kept.path, line: 3 }, kept]
   const s = board({ needsYou: { waiting: [], blocked: [{ ...BLOCKED, paths }] } })
   expect(s.snap?.needs.map(n => [n.card, n.paths])).toEqual([['c2-3850', [kept]]])
+})
+
+// Follow-up of #2880's review (F2). Bug it catches: the pane took a scroll offset (screen rows) for a line's index,
+// so each Markdown line that wraps put the saved place further down. At 10 columns `aaa bbb ccc` is 2 screen rows
+// (`aaa bbb`, `ccc`); a plain line is 1 however long its text.
+test('rowAt gives the line at the window\'s top, a Markdown line counted by the rows it wraps to', () => {
+  const md = [{ t: 'aaa bbb ccc', md: { key: 'paths:c1', text: 'aaa bbb ccc' } }]
+  const ls = [[{ t: 'one' }], md, [{ t: 'x'.repeat(30) }], md, []]
+  // Screen rows: line 0 at 0, line 1 at 1-2, line 2 at 3, line 3 at 4-5, line 4 at 6.
+  expect([0, 1, 2, 3, 4, 5, 6, 40].map(o => rowAt(ls, 10, o)), 'the line at each offset, and past the end').toEqual([0, 1, 1, 2, 3, 3, 4, 4])
+  expect([rowAt([], 10, 0), rowAt([], 10, 3)], 'no lines').toEqual([0, 0])
+})
+
+// Follow-up of #2880's review (F2, with hyperlinks off). Bug it catches: with FORCE_HYPERLINK=0 Claude Code draws a
+// link as its label, a space and its URL, but the rows were counted from the label alone. `a [b\_c](file:x)` is drawn
+// `a b_c file:x` (12 columns): at 10 columns 2 rows (`a b_c`, `file:x`), 1 by its label alone; at 12 columns 1 row,
+// which is 2 if the label's escaping backslash is counted too.
+test('rowAt with hyperlinks off counts the rows of each link\'s URL, its label unescaped', () => {
+  const link = [{ t: 'a b_c', md: { key: 'paths:c1', text: 'a [b\\_c](file:x)' } }]
+  const ls = [link, [{ t: 'two' }], []]
+  expect([0, 1, 2].map(o => rowAt(ls, 10, o, true)), 'hyperlinks off at 10 columns: the URL on its own row').toEqual([0, 0, 1])
+  expect([0, 1, 2].map(o => rowAt(ls, 10, o)), 'hyperlinks on at 10 columns: the label alone').toEqual([0, 1, 2])
+  expect([0, 1].map(o => rowAt(ls, 12, o, true)), 'hyperlinks off at 12 columns: one row').toEqual([0, 1])
 })

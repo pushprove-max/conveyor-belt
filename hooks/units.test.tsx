@@ -523,6 +523,33 @@ const loadFull = async ($: any, on: On) => {
   await start($, 'main')
   await units($)
 }
+// A person's way back to Board after a scroll, on the terminal pane drawn with props, its world loaded: the window at
+// the offset offsetOf gives for the Board rows (bodyRows 5), 2, PgUp to Actions' top (a redraw at offset 0), then 1.
+// It gives the Board rows (each `p<n>` Box) before and after; log (logLines, on before the test's first $) holds the
+// pane's log line of each refused move.
+const logLines = (on: On) => {
+  const logs: string[] = []
+  // The pane asks after the tab's update, not within the press: each log line settles the barrier the test awaits.
+  let heard = () => {}
+  on('ui.log', (_, e) => (logs.push(e.text), heard(), { value: undefined }))
+  return { logs, logged: () => new Promise<void>(r => (heard = r)) }
+}
+const boardAgain = async ($: any, { logs, logged }: ReturnType<typeof logLines>, props: Record<string, unknown>, offsetOf: (rows: PaneBox[]) => number) => {
+  const ui = await mountPane($, props)
+  const rows = async () => ((await ui.findAll({ type: 'Box' })) as PaneBox[]).filter(b => /^p\d+$/.test(String(b.key)))
+  const board = await rows()
+  await ui.redraw({ ...props, scroll: { offset: offsetOf(board), bodyRows: 5 } })
+  let line = logged()
+  await ui.press({ key: 'tab-actions' })
+  await line
+  await ui.redraw({ ...props, scroll: { offset: 0, bodyRows: 5 } })
+  line = logged()
+  await ui.press({ key: 'tab-board' })
+  await line
+  const back = await rows()
+  await ui.unmount()
+  return { board, back, logs }
+}
 // The pane on one surface: its outer column Box (root), the Box keyed body and each Box that carries overflowY.
 const paneBoxes = async ($: any, surface: 'terminal' | 'desktop') => {
   const ui = await $.ui.mount({ plugin: 'conveyor-belt', surface, component: 'Pane', requestId: 'units', props: { title: 'Conveyor', isFocused: false, bodyColumns: 72, placement: 'dock' } })
@@ -614,35 +641,20 @@ test('the Board tab\'s scroll Box keeps its key and place across a switch to Act
 // at the request, and with Actions still laid out (it fits: its last offset is 0) Board opened at the top. The pane now
 // asks for the key of its saved row, which Claude Code moves to after the tab's own layout. The test kit has no
 // implementation of $.ui.scroll that a test hook can answer (every call is refused), so the test reads each request
-// from the pane's log of the refused move, and finds the asked key's row in the Board tree drawn after the switch.
+// from the pane's log of the refused move (the request as asked, its key and block), and finds the asked key's row in
+// the Board tree drawn after the switch. Follow-up F1: the log named the row alone, so a request with block 'end'
+// (p12 at the window's bottom, not its top) passed; the request is now compared whole.
 test('on the terminal Board keeps its scroll place after a scroll to the top in Actions and a switch back', async ($, on) => {
-  const logs: string[] = []
-  // The pane asks after the tab's update, not within the press: each log line settles the barrier the test awaits.
-  let heard = () => {}
-  const logged = () => new Promise<void>(r => (heard = r))
-  on('ui.log', (_, e) => (logs.push(e.text), heard(), { value: undefined }))
+  const log = logLines(on)
   await loadFull($, on)
-  const ui = await mountPane($, { ...PANE, scroll: { offset: 12, bodyRows: 5 } })
-  // The body's row keys, one row a Box, as the tree now drawn lays them out.
-  const bodyRows = async () => kids(((await ui.findAll({ type: 'Box' })) as PaneBox[]).find(b => b.key === 'body')!).map(c => String(c.props?.key))
-  const board = await bodyRows()
-  let line = logged()
-  await ui.press({ key: 'tab-actions' })
-  await line
-  // The person's PgUp in Actions, at its top: the window stays at 0.
-  await ui.redraw({ ...PANE, scroll: { offset: 0, bodyRows: 5 } })
-  line = logged()
-  await ui.press({ key: 'tab-board' })
-  await line
-  const back = await bodyRows()
-  await ui.unmount()
-  const key = /key (p\d+)\)/.exec(logs[1] ?? '')?.[1] ?? ''
+  const { board, back, logs } = await boardAgain($, log, PANE, () => 12)
+  const key = /"key":"(p\d+)"/.exec(logs[1] ?? '')?.[1] ?? ''
   expect(board.length > 17, `the Board tab's rows, enough to scroll to row 12: ${board.length}`).toBe(true)
-  expect(logs.map(l => l.replace(/\): .*/, ')')), 'the moves the pane asked for: Actions at its top, then Board at its saved row').toEqual([
-    'units: the actions tab did not move to its place (its top)',
-    'units: the board tab did not move to its place (row 12, key p12)',
+  expect(logs.map(l => l.replace(/\): .*/, ')')), 'the moves the pane asked for: Actions at its top, then Board with p12 at the window\'s top').toEqual([
+    'units: the actions tab did not move to its place ({"to":"start"})',
+    'units: the board tab did not move to its place ({"to":{"key":"p12"},"block":"start"})',
   ])
-  expect(back.indexOf(key), `the row of ${key} in the Board tree drawn after the switch back`).toBe(12)
+  expect(back.map(b => b.key).indexOf(key), `the row of ${key} in the Board tree drawn after the switch back`).toBe(12)
 })
 
 // Issue 1461 (O381). Bug it catches: Claude Code keeps a dock 33 columns wide (body 32), but the pane drew at 40
@@ -2945,9 +2957,10 @@ const LINK_PATHS = [{ label: 'test', path: 'conveyor/tests/deps.test.sh', line: 
 const LINK_COPY = `${HOME}/.cache/conveyor/units/c4-3850/c4-3850.test`
 // The world of a blocked card with those paths. copy: what the fetch's file mode answers (stubbed: the copy over ssh is
 // units-fetch-file.test.sh's), the copy's path, or its exit and reason; the opener (xdg-open on Linux) always opens.
+// env: the session's environment variables (world's env).
 const LINK_SNAP = snapshot({ needsYou: { waiting: [], blocked: [{ ...BLOCKED, paths: LINK_PATHS }] } })
-const linkWorld = (on: On, copy: { out: string } | { rc: number; err: string }, files: Record<string, string> = {}) => {
-  const w = world(on, 'main', answer(LINK_SNAP), files)
+const linkWorld = (on: On, copy: { out: string } | { rc: number; err: string }, files: Record<string, string> = {}, env: Record<string, string> = {}) => {
+  const w = world(on, 'main', answer(LINK_SNAP), files, true, env)
   on('session.info', () => ({ value: { transcriptPath: `${HOME}/t.jsonl`, platform: 'linux' } }))
   const base = w.run
   const out = (exitCode: number, stdout: string, stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
@@ -3028,4 +3041,41 @@ test('a press on a link of a live feed card asks the fetch for the file where th
   const got = await aroundLinks($)
   expect([got.found, got.above.includes('units: could not'), got.under.slice(0, want.length)], 'the links row, the line above or on it, and the rows right under it')
     .toEqual([true, false, want])
+})
+
+// Follow-up of #2880's review (F2). Bug it catches: the pane saved the window's offset, which counts screen rows, and
+// asked for the Box of that index. At 24 columns the blocked card's paths, one Markdown run, wrap over 3 screen rows
+// (`test conveyor/tests/deps`, `.test.sh:212 · log`, `c4-3850.test`), so with the window's top on the second Box
+// under them (screen row at + 4, at being the paths' Box) Board reopened at p<at + 4>, 2 Boxes too far down.
+// The 24-column way back to Board (boardAgain) in the blocked card's world with env, the window's top `below` screen
+// rows under the top of the paths' Box (at): the paths' Box, the Board rows, its Markdown text and the move asked for
+// on the switch back to Board.
+const reopenUnderPaths = async ($: any, on: On, env: Record<string, string>, below: number) => {
+  const log = logLines(on)
+  const w = linkWorld(on, { out: LINK_COPY }, {}, env)
+  await start($, 'main')
+  await w.clock.settle()
+  let at = -1
+  let md = ''
+  const { board, logs } = await boardAgain($, log, { ...PANE, bodyColumns: 24 }, rows => {
+    at = rows.findIndex(b => kids(b).some(c => c.type === 'Markdown' && c.props?.key === 'paths:c4-3850'))
+    md = String(kids(rows[at]!).find(c => c.type === 'Markdown')?.props?.text ?? '')
+    return at + below
+  })
+  expect([at >= 0, board.length > at + below], `the paths' Box, and Board rows under it to scroll to: ${at} of ${board.length}`).toEqual([true, true])
+  return { at, md, move: logs[1]?.replace(/\): .*/, ')') }
+}
+test('at 24 columns Board reopens at the Box at the window\'s top under a blocked card\'s wrapped paths', async ($, on) => {
+  const { at, move } = await reopenUnderPaths($, on, {}, 4)
+  expect(move, 'the move asked for on the switch back to Board').toBe(`units: the board tab did not move to its place ({"to":{"key":"p${at + 2}"},"block":"start"})`)
+})
+// The same with hyperlinks off (the owner's choice for F2: FORCE_HYPERLINK=0 counts each link's URL). Bug it catches:
+// the rows were counted from the labels alone (3), but Claude Code draws each link as its label, a space and its URL,
+// and the paths take 5 screen rows: `test conveyor/tests/deps`, `.test.sh:212 file:convey`,
+// `or/tests/deps.test.sh ·`, `log c4-3850.test`, `file:c4-3850.test`. With the window's top on the second Box under
+// them (screen row at + 6) Board reopened at p<at + 4>, 2 Boxes too far down.
+test('at 24 columns with hyperlinks off Board reopens at the Box at the window\'s top under the paths and their URLs', async ($, on) => {
+  const { at, md, move } = await reopenUnderPaths($, on, { FORCE_HYPERLINK: '0' }, 6)
+  expect(md, 'the paths\' Markdown, whose URLs the rows count').toBe('test [conveyor/tests/deps.test.sh:212](file:conveyor/tests/deps.test.sh) · log [c4-3850.test](file:c4-3850.test)')
+  expect(move, 'the move asked for on the switch back to Board').toBe(`units: the board tab did not move to its place ({"to":{"key":"p${at + 2}"},"block":"start"})`)
 })

@@ -1498,6 +1498,20 @@ const pieces = (t: string, room: number): string[] => {
 // (a word wider than the pane broken between whole characters, by pieces), never cut:
 // the terminal wraps a line wider than a dock, and a cut note loses its reason.
 export const noteLines = (t: string, w: number, style: Omit<Seg, 't'> = { c: C.you }): Line[] => pieces(t, w).map(p => fitWidth([{ ...style, t: p }], w))
+// The pane's body line (its keyed Box, one a line) at the top of a window scrolled `offset` screen rows down, at w
+// columns: a line takes one screen row, but one with a Markdown run (a card's paths, one run however long) wraps as
+// its plain text does at its spaces (pieces). urls: Claude Code draws with hyperlinks off (FORCE_HYPERLINK=0), and so
+// draws each Markdown link as its label, a space and its whole URL (urlText): those rows count too. An offset past the
+// last line gives the last line; no lines give 0.
+export const rowAt = (ls: Line[], w: number, offset: number, urls = false) => {
+  let rows = 0
+  const text = (l: Line) => urls ? l.map(x => x.md ? urlText(x.md.text) : x.t).join('') : plain(l)
+  for (const [i, l] of ls.entries()) if ((rows += l.some(x => x.md) ? pieces(text(l), w).length : 1) > offset) return i
+  return Math.max(0, ls.length - 1)
+}
+// The text of a Markdown run (pathsText's) as drawn with hyperlinks off: each `[label](url)` as the label, its
+// escaped characters bare, a space and the URL (pathHref escapes the URL's own brackets).
+const urlText = (md: string) => md.replace(/\[((?:\\.|[^\\\]])*)\]\(([^()\s]*)\)/g, (_, a: string, u: string) => `${a.replace(/\\(.)/g, '$1')} ${u}`)
 // A note in the pane. A rebuilding note (rebuildingNote) is a Progress with no value labelled with its whole text
 // while the snapshot says its project's loop builds (it runs, and its building count, loop.json's now while the
 // snapshot is behind, less its waiting count is above 0: building counts every card that holds a slot, a card that
