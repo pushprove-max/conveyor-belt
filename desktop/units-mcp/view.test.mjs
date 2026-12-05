@@ -21,9 +21,25 @@ now = datetime.datetime(2026, 11, 26, 19, 12, tzinfo=datetime.timezone.utc)
 text = open(sys.argv[2]).read()
 limit = {'pct': 42.6, 'resetsAt': now + datetime.timedelta(days=3, hours=5, minutes=30)}
 partial = re.sub(r'^gadgetlab\\t.*$', 'gadgetlab\\tnull', text, flags=re.M)
-print(json.dumps([s.units(text, now, limit), s.units(None, now), s.units(partial, now, limit), s.view_html()]))`, join(HERE, 'server.py'), join(HERE, 'fixtures', 'units-answer.txt')], { encoding: 'utf8' }))
-// HTML: the view as server.py gives it, with the Board's metrics read in it (view_html).
-const [GOOD, FAILED, PARTIAL, HTML] = RESULTS
+def with_paths(line, want):
+    repo, _, snap = line.partition('\\t')
+    if repo not in want or not snap.startswith('{'):
+        return line
+    j = json.loads(snap)
+    for x in j['needsYou']['waiting'] + j['needsYou']['blocked']:
+        x['paths'] = want[repo].get(x['card'], [])
+    return repo + '\\t' + json.dumps(j)
+paths = json.loads(sys.argv[3])
+pathed = '\\n'.join(with_paths(l, paths) for l in text.split('\\n'))
+print(json.dumps([s.units(text, now, limit), s.units(None, now), s.units(partial, now, limit), s.view_html(), s.units(pathed, now, limit)]))`,
+join(HERE, 'server.py'), join(HERE, 'fixtures', 'units-answer.txt'), JSON.stringify({
+  bakery: { 'c20261126T120000-bakery-415': [{ label: 'changed', path: '.claude/dashboard/queue.js', line: null }], 'c20261126T100000-bakery-399': [{ label: 'test', path: 'conveyor/tests/deps.test.sh', line: 212 }, { label: 'log', path: 'c20261126T100000-bakery-399.test', line: null }] },
+  gadgetlab: { 'c20261126T090000-gadgetlab-80': [{ label: 'finding', path: 'lib/machine.sh', line: 607 }] },
+})], { encoding: 'utf8' }))
+// HTML: the view as server.py gives it, with the Board's metrics read in it (view_html). PATHED: the answer with
+// paths on bakery's #415 (waiting for a yes: a changed file), #399 (a failed test at a line and its log) and
+// gadgetlab's #80 (a finding).
+const [GOOD, FAILED, PARTIAL, HTML, PATHED] = RESULTS
 
 // The view with a host that answers each request with answer(method, params); sent: every message the view posted;
 // tick: the view's 30 s refresh, run now. stored: the view's own storage before it loads (the Colours choice).
@@ -91,6 +107,38 @@ test('a blocked reason sets its code spans apart, without their backticks', asyn
   const row = [...v.doc.querySelectorAll('#needs > li')].find(li => li.querySelector('.finding-at').textContent.endsWith(blocked.card))
   assert.deepEqual([...row.querySelectorAll('code.why-code')].map(c => c.textContent), ['make pay', 'web/pay.ts:12'], `the code spans of reason ${JSON.stringify(blocked.reason)}`)
   assert.equal(row.querySelector('.finding-claim').textContent, 'build: make pay failed at web/pay.ts:12. Nothing landed.', `reason ${JSON.stringify(blocked.reason)} as written, without its backticks`)
+})
+
+test('each path of a card that needs you shows as monospace text with a Copy button, and the view opens no file', async () => {
+  // Bug it catches: the Chat view drops the card's paths (a blocked card's or a waiting card's changed file), puts one card's paths under a card of the same place in
+  // another project, loses the line, or asks the host to open the file (it is on the build machine).
+  const v = open(host(PATHED))
+  await settle()
+  v.push(PATHED)
+  await settle()
+  const copied = []
+  let refuse = false
+  Object.defineProperty(v.win.navigator, 'clipboard', { configurable: true, value: { writeText: (t) => (refuse ? Promise.reject(new Error('no')) : (copied.push(t), Promise.resolve())) } })
+  const card = (issue) => [...v.doc.querySelectorAll('#needs > li')].find(li => li.querySelector('.issue').textContent === issue)
+  const links = (issue) => [...card(issue).querySelectorAll('.u-links')].map(d => [d.querySelector('.lab').textContent, d.querySelector('.meta').textContent, d.querySelector('button.copy').textContent])
+  assert.deepEqual(links('#399'), [['test', 'conveyor/tests/deps.test.sh:212', 'Copy'], ['log', 'c20261126T100000-bakery-399.test', 'Copy']], 'the paths of #399 in the answer with paths')
+  assert.deepEqual(links('gadgetlab#80'), [['finding', 'lib/machine.sh:607', 'Copy']], 'the paths of gadgetlab#80 in the answer with paths')
+  assert.deepEqual(links('#415'), [['changed', '.claude/dashboard/queue.js', 'Copy']], 'the changed file of #415, a card waiting for your yes')
+  assert.deepEqual(links('#412'), [], 'a card with no paths in the answer with paths')
+  // A style rule: jsdom has no layout and does not resolve var(--mono), so the rule the path's class takes is read.
+  const rule = [...v.doc.styleSheets[0].cssRules].find(r => r.selectorText === '.u-links .meta')
+  assert.equal(rule?.style.fontFamily, 'var(--mono)', 'a path is drawn in the monospace font')
+  const before = v.sent.length
+  const buttons = card('#399').querySelectorAll('button.copy')
+  buttons[0].click()
+  await settle()
+  assert.deepEqual(copied, ['conveyor/tests/deps.test.sh:212'], 'Copy on the test path of #399 puts its text on the clipboard')
+  assert.equal(buttons[0].textContent, 'Copied')
+  refuse = true
+  buttons[1].click()
+  await settle()
+  assert.equal(buttons[1].textContent, 'Not copied', 'Copy with a clipboard the host refuses')
+  assert.deepEqual(v.sent.slice(before), [], 'a Copy sends the host nothing: no open-link and no tool call')
 })
 
 test('the view answers the host teardown and reads no more after it', async () => {

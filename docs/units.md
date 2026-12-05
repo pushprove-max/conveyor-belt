@@ -530,6 +530,11 @@ shows:
 
 - Five figures: On belt, Ready, Waiting, Needs you and Day spend.
 - The first five cards that need you, then `and N more` when there are more.
+- Under a card that needs you, the paths of its [links to the evidence](#links-to-the-evidence), one a line: the
+  label, then the path in a fixed-width font, for example `test tests/test_cart.py:212`, and a **Copy**
+  button. Copy puts the path, with its line, on your clipboard, and the button then says `Copied`. When Claude
+  Desktop does not let the card use the clipboard, the button says `Not copied`: select the path and copy it. The
+  card does not open the file.
 - Two buttons. Open the board shows the whole board in a large view, with the belt, the queue and the waiting issues.
   Read again reads the board again. The card also reads it again every 30 seconds while you can see it.
 - In the large view, each card on the belt has a thin bar of its steps done, with the text `Review · step 2 of 6`, and
