@@ -15,13 +15,16 @@ m=''; packget test.map m
 [ "$m" = .conveyor/engine-areas.json ] && echo "ok - the pack's test.map is the area map" || { echo "not ok - the pack's test.map is \"$m\", not .conveyor/engine-areas.json"; exit 1; }
 got=$(mapread .) || { echo "not ok - the map reader could not read the area map: $got"; exit 1; }
 want=$(bash .conveyor/test-changed.sh --map) || { echo "not ok - test-changed.sh --map could not read the area map"; exit 1; }
-bad=$(jq -rn --argjson g "$got" --argjson w "$want" '
+# Both maps go to jq on stdin: each is over the kernel's limit for one argument, so --argjson failed to start jq, left
+# bad empty and printed ok with no comparison run. A failed jq is a failure of this check, never an ok.
+bad=$(printf '%s\n%s\n' "$got" "$want" | jq -rn 'input as $g | input as $w |
   ([$w.areas[] | select(.tests != "all") | .tests as $t | .files[] | {key: ., value: ($t | map("conveyor/tests/" + .) | unique)}]
     | group_by(.key) | map({key: .[0].key, value: (map(.value[]) | unique)}) | from_entries) as $ws
   | ($ws | to_entries[] | select($g.sources[.key] != .value) | "\(.key): the map reader gives \($g.sources[.key]), test-changed.sh \(.value)"),
     # An area with no files (wait) names its case file only so a change to it alone runs it, as any changed test does.
     ([$w.areas[] | select(.files != []) | .tests | arrays[] | "conveyor/tests/" + .] | unique - [$g.sources[][]] | .[] | "\(.): a case file of the area map no source runs"),
-    ([$w.areas[] | select(.tests == "all") | .files[]] - $g.shared | .[] | "\(.): in an \"all\" area, but not shared")')
+    ([$w.areas[] | select(.tests == "all") | .files[]] - $g.shared | .[] | "\(.): in an \"all\" area, but not shared")' 2>&1) \
+  || { echo "not ok - the comparison of the map reader and test-changed.sh did not run: $bad"; exit 1; }
 [ -z "$bad" ] && echo "ok - the map reader reads every area, case file and shared file as test-changed.sh does" || { echo "not ok - the map reader and test-changed.sh differ:"; echo "$bad"; exit 1; }
 # Bug it catches (#1339): testhistory.test.sh runs the cases of the test rules library and of the test-settings command,
 # but the map listed it under neither area, so a card changing only one of those files did not run it.
