@@ -29,7 +29,7 @@
 #   select it, the pack sets no test.fileCommand and its test command cannot be given one file (#1275), or its file
 #   is one the card's own change adds, which main does not have: issue 323): the card's to fix, as before. A file the change edits runs on main in main's version: failing there too, it is main's. A
 #   document (#367) is no test file and does not run on main: its failure is the card's, with why "no test file: a
-#   selection error". One that passed on main, in a file the card does not change, is a flaky sighting (flakycard()).
+#   selection error". One that passed on main, in a file the card does not change and reads none it changes, is a flaky sighting (flakycard(), cardread()).
 # - flaky: it failed on the first run and passed on the run again (PASSEDAGAIN; flakyrun() records it).
 # Prints the test line's part: {verdicts: [{case, verdict, why (a document's alone)}]} and, when the cases ran on main, mainRun: {sha, sec (the
 # seconds the card's own run on main took, its wait for a slot included: 0 when it read every result from another

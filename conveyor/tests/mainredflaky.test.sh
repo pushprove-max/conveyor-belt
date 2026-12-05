@@ -68,6 +68,65 @@ t_mainredflakyhost() {
   [ "$(mrflentries)" = '[]' ] || fail "card $c given $MRFL, main's run not starting a.test: an entry was added: $(cat "$ST/flaky.json")"
 }
 
+# Card <n>'s output of its last run (<worktree>.test): a.test's case one failed with <its failure line> under it.
+mrflout() { printf '== a.test\nnot ok 1 - one\n  %s\n-- FAIL a.test\n' "$2" > "$T/$CASE/cards/$(mrflc "$1").test"; } # <n> <line>
+MRFLL='{"files":[{"file":"a.test","cases":[{"name":"one","line":"not ok 1 - one"}]}]}' # MRFL, its line as the output has it
+
+# Bug it catches (#2968): a guard test that reads other files (a census) failed in a card because the card's change
+# added a value to b.txt, a file it reads; main passed it, so the record counted a flake, filed an issue and kept the
+# guard off card tests. Card 7's failure names b.txt, which its change edits: no entry. Card 8's change edits b.txt
+# too, but its failure names ab.txt, another file: one entry, as before. Main has no .conveyor/test-links.json
+# (review E2: a links file that is not there stopped the record, so card 8 added no entry either).
+t_mainredflakynamed() {
+  local c d; c=$(mrflc 7); d=$(mrflc 8)
+  mrshared one
+  git -C "$R" rm -q .conveyor/test-links.json && git -C "$R" commit -qm 'no test links' || fail "main's test links could not be removed"
+  mrflcard 7 b.txt; mrflcard 8 b.txt
+  mrflout 7 'b.txt: value 7 is not in the inventory'; mrflout 8 'ab.txt: value 7 is not in the inventory'
+  mrv "$c" "$MRFLL"
+  [ "$(jq -c .verdicts "$STUB/v.$c")" = '[{"case":"a.test: one","verdict":"card"}]' ] || fail "card $c given $MRFLL, its failure naming b.txt: not the card's: $(cat "$STUB/v.$c" "$STUB/v.$c.err")"
+  [ "$(mrflentries)" = '[]' ] || fail "card $c given $MRFLL, its failure naming b.txt, which its change edits: an entry was added: $(cat "$ST/flaky.json")"
+  mrv "$d" "$MRFLL"
+  [ "$(mrflentries)" = "[[\"a.test: one\",\"$d\",\"$d\",8]]" ] \
+    || fail "card $d given $MRFLL, its failure naming ab.txt and its change editing b.txt: not one entry from the card: $(cat "$ST/flaky.json" 2>&1) $(cat "$STUB/v.$d.err")"
+}
+
+# Bug it catches (#2968, review E4): a change to a file the project's test links give a.test counted as a flake of
+# a.test, as a link with a * key or to one case was not read as the Test step reads it. The links give *.txt the case
+# a.test#one; card 7's change edits b.txt, its failure names no file: no entry.
+t_mainredflakylinked() {
+  local c; c=$(mrflc 7)
+  mrshared one; linkset '{"*.txt": ["a.test#one"]}'
+  mrflcard 7 b.txt; mrflout 7 'expected 1, got 2'
+  mrv "$c" "$MRFLL"
+  [ "$(jq -c .verdicts "$STUB/v.$c")" = '[{"case":"a.test: one","verdict":"card"}]' ] || fail "card $c given $MRFLL, b.txt linked to a.test: not the card's: $(cat "$STUB/v.$c" "$STUB/v.$c.err")"
+  [ "$(mrflentries)" = '[]' ] || fail "card $c given $MRFLL, its change editing b.txt, which the links {\"*.txt\": [\"a.test#one\"]} give a.test: an entry was added: $(cat "$ST/flaky.json")"
+}
+
+# Bug it catches (#2968, review E5): a change to a file the pack's test map (test.map, as main's commit has it) links
+# to a.test counted as a flake of a.test. The map links b.txt to a.test, and no test link does; card 7's change edits
+# b.txt, its failure names no file: no entry.
+t_mainredflakymapped() {
+  local c; c=$(mrflc 7)
+  mrshared one; tune '.test.map = "map.json"'
+  echo '{"b.txt": ["a.test"]}' > "$R/map.json" && git -C "$R" add map.json && git -C "$R" commit -qm map || fail "main's test map could not be committed"
+  mrflcard 7 b.txt; mrflout 7 'expected 1, got 2'
+  mrv "$c" "$MRFLL"
+  [ "$(mrflentries)" = '[]' ] || fail "card $c given $MRFLL, its change editing b.txt, which the test map links to a.test: an entry was added: $(cat "$ST/flaky.json") $(cat "$STUB/v.$c.err")"
+}
+
+# Bug it catches (#2968, review E3): node's spec reporter prints a failed case's line twice, its failure details under
+# the second copy; only the text under the first was read, so a changed file named in the details added an entry.
+# Card 7's change edits b.txt, and only the details name it: no entry.
+t_mainredflakyspec() {
+  local c; c=$(mrflc 7)
+  mrshared one; mrflcard 7 b.txt
+  printf '%s\n' '== a.test' '✖ one (1.2ms)' '✔ two (0.3ms)' '✖ failing tests:' '' 'test at a.test:2:1' '✖ one (1.2ms)' \
+    '  b.txt: value 7 is not in the inventory' '-- FAIL a.test' > "$T/$CASE/cards/$c.test"
+  mrv "$c" '{"files":[{"file":"a.test","cases":[{"name":"one","line":"✖ one (1.2ms)"}]}]}'
+  [ "$(mrflentries)" = '[]' ] || fail "card $c, its spec output naming b.txt only under the second ✖ one: an entry was added: $(cat "$ST/flaky.json") $(cat "$STUB/v.$c.err")"
+}
+
 # Card 7's last run failed a.test naming no case. Main's run of a.test is a runner that prints <its output>, logs
 # <its log> and exits 0, as fileeach() one prints and logs a file it runs alone: verdicts() of card 7.
 mrflrun() { # <its output> <its log>
