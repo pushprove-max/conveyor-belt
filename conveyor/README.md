@@ -813,7 +813,7 @@ date.
 | `type: "user"` with `message.content` items of `type: "tool_result"` (`tool_use_id`, `content`: a string or `text` items) | `jq/sessionread.jq` (`diag`: the size of each result, never its text) | none | not seen: no check run has read them |
 | `result` event's `duration_api_ms` and `permission_denials` | `jq/sessionread.jq` | 2.1.334 | 2026-12-02 |
 | `result` event's `modelUsage` (`inputTokens`, `outputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`) | `jq/sessionread.jq`; `watch()` | 2.1.334 | 2026-12-02 |
-| `type: "assistant"` with `message.id`, `message.model`, `message.usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) | `jq/sessionread.jq`; `watch()`; `routecall()` | 2.1.334 | 2026-12-02 |
+| `type: "assistant"` with `message.id`, `message.model`, `message.usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) | `jq/sessionread.jq` (`stats.requests` and `stats.readBands`, each request once by `message.id`); `watch()`; `routecall()` | 2.1.334 | 2026-12-02 |
 | `message.content` items of `type: "text"` with `text` | `lib/testaction.sh`: `TATEXT` (for `tarun()`) reads `text`; `watch()` reads only the type, and shows "writing" | 2.1.334 | 2026-12-02 |
 | `message.content` items of `type: "tool_use"` with `id`, `name` and `input` (`command`, `description`, `file_path`) | `jq/sessionread.jq`; `watch()` | 2.1.334 | 2026-12-02 |
 | `input.pattern`, `input.url` of a `tool_use` item | `watch()` | none | not seen: on 2.1.334 the checks called no tool that has them |
@@ -852,7 +852,7 @@ date.
 | `compacted` lines in the session file of a thread | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt); `jq/codexread.jq` (`diag.compactions`), for `session1()` and `stopped()` | none | not seen: no run has shown the compaction |
 | `session_meta` line's `payload.cli_version`, and `payload.service_tier` of a `session_meta` or `turn_context` line or `payload.thread_settings.service_tier` of an `event_msg` line of `payload.type: "thread_settings_applied"`, in the session file of a thread | `jq/codexread.jq` (`diag.cli`, `diag.serviceTier`), for `session1()` and `stopped()` | none | not seen: no check run has read them |
 | `item.completed` items of `type: "command_execution"` with `aggregated_output`, and of `type: "mcp_tool_call"` with `result` | `jq/codexread.jq` (`diag`: the size of each output, never its text) | none | not seen: no check run has read them |
-| `turn.completed` with `usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `jq/codexread.jq`; `lib/session.sh`: `REVIEWREAD`, `watch()` | 0.171.0 | 2026-12-02 |
+| `turn.completed` with `usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `jq/codexread.jq`; `lib/session.sh`: `REVIEWREAD` (`cacheFirst` of the first turn), `watch()` | 0.171.0 | 2026-12-02 |
 | `item.started`, `item.completed` with `item.type`. In a build session, `watch()` and `jq/codexread.jq` do not count an `error` item as a turn. In a review, `watch()` counts each completed item as a turn, an `error` item too, and `REVIEWREAD` counts an `error` item as a tool call of the kind `error` | `jq/codexread.jq`; `REVIEWREAD`; `watch()` | 0.171.0 | 2026-12-02: `builder()`'s call gave two `error` items, warnings of `--dangerously-bypass-hook-trust` |
 | `item.type: "command_execution"` with `item.command` | `watch()` | 0.171.0 | 2026-12-02 |
 | `item.type: "agent_message"` with `item.text` | `lib/testaction.sh`: `TATEXT` (for `tarun()`) reads `item.text`; `watch()` reads only the type: it shows "writing" for a build, fix or rebase, and "agent message" for a review | 0.171.0 | 2026-12-02 |
@@ -1023,6 +1023,14 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   `cacheHitPct` is the cache reads as a percent of all input tokens. Claude's time with the model is its API time.
   A Claude step with a try that gave no API time (a session that stalled) gives no `outputTokPerSec`.
   Codex gives no API time, so its time is all of the step.
+  Each Claude session line (build, fix, judge, warm) keeps in `stats` the count of its requests (`requests`) and
+  `readBands`, which splits the requests by the size of their context: `lt50k` (under 50K tokens), `k50to150k` and
+  `gt150k` (over 150K). A request's context is its input, cache write and cache read tokens. Each band has `n`, the
+  requests in it, and `read`, their cache read tokens. A Codex review line keeps `cacheFirst`, `{input, cached}` of its
+  first turn, where `input` counts the cached tokens too. `claude.readBands` sums the bands of the range's build, fix
+  and judge lines, by step. `claude.requestsP50` is the median of `requests` of those lines, by step.
+  `codex.firstCachedPct` is the median of `cached` as a percent of `input` of the `cacheFirst` of the Codex lines.
+  A line written before these fields has none of them, and these readings leave it out.
 - `pipeline`: `activeCards` and `cardCap` come from the loop's newest sample in the range. `testSlots` is
   `{active, max}` of the test-slot pool now. `slotWaitSec` is the median wait of the test runs for a test slot.
   `testFileSec` is the mean time of each test file that a test run of the range timed. A file that a card kept as
