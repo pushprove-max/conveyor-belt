@@ -3394,6 +3394,46 @@ test('with the pane off, a second click of Stop now within 5 s sends it though i
     [[['bookstore', 'stop']], 'Stopped bookstore: 1 card went back to the queue.'])
 })
 
+// Bug it catches (#2868 review F2, F3): the confirm was keyed on the address `stop:<repo>` only, so a second click
+// after another card started sent Stop now for 2 cards, though the click confirmed `requeue 1 card`.
+test('with the pane off, a second click of Stop now after another card started asks again for the new count and sends nothing', { options: { pane: 'off' } }, async ($, on) => {
+  const w = world(on, 'main', answer(ACTING))
+  await start($, 'main')
+  await w.clock.settle()
+  const ui = await mountDesk($, 'ContextMenu', 72, 'menu-count')
+  await w.clock.settle()
+  const stop = (await menuShown(ui)).rows.find(r => r[1] === 'Conveyor · Stop now: requeue 1')?.[0]
+  await ui.press({ key: stop })
+  await w.clock.settle()
+  expect((await menuShown(ui)).rows.find(r => r[0] === stop)?.[1], 'the Stop now row after the first click').toBe('Conveyor · Click again: stop now and requeue 1 card')
+  w.fetch = answer(snapshot({ ...JSON.parse(ACTING), belt: [BELT, { ...BELT, card: 'c8-3880', issue: 3880, title: 'Another card' }] }))
+  await ui.press({ key: stop })
+  await w.clock.settle()
+  expect([acts(w), w.toasts.at(-1)], 'after the confirm of 1 card was clicked with 2 cards on the belt').toEqual(
+    [[], 'Stop now: requeue 2: click it again within 5 s to stop now and requeue 2 cards'])
+  await ui.unmount()
+})
+
+// Bug it catches (#2868 review F1): two menus mounted at once (two windows) draw each other again as each read writes
+// the state; a menu that took such a redraw for an open asked a new read each time, and the two fetched in a loop.
+test('with the pane off, a second window\'s menu opened while the first is still open reads the board once', { options: { pane: 'off' } }, async ($, on) => {
+  const w = world(on, 'main', answer(ACTING))
+  await start($, 'main')
+  await w.clock.settle()
+  const first = await mountDesk($, 'ContextMenu', 72, 'window-1')
+  await w.clock.settle()
+  await w.clock.advance(1_000)
+  const second = await mountDesk($, 'ContextMenu', 72, 'window-2')
+  await w.clock.settle()
+  await w.clock.advance(1_000)
+  await w.clock.settle()
+  const rows = ['Conveyor · Push now', 'Conveyor · Pause after current', 'Conveyor · Stop now: requeue 1']
+  expect([fetches(w).length, (await menuShown(first)).rows.map(r => r[1]), (await menuShown(second)).rows.map(r => r[1])],
+    'fetches of the two opens, with both menus mounted, and the rows of each').toEqual([2, rows, rows])
+  await second.unmount()
+  await first.unmount()
+})
+
 // Bug it catches (#2868 D4 review): the menu and the named keys offered a button the Actions tab hides while that row's
 // action is out; a press then sent nothing and the toast read that other action's `Sending…`. The act is held (a slow
 // host) while the menu is asked and the chord pressed.

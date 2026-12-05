@@ -26,8 +26,12 @@ type Said = { text: string; sending?: boolean; undo?: Act | null; lead?: string;
 type Line = { addr: string; lead: string; section: string; alone?: boolean }
 // n: each arm's number (arms: the last given), and spent: the number of the arm a second press last sent, so another
 // named key's press that read that arm before it was sent (KeyAt) arms again and does not send it twice.
-type Presses = { armed: { addr: string; at: number; n?: number } | null; said: Record<string, Said>; undoRow: string | null; arms?: number; spent?: number }
+// armed.again: what the first press asked to confirm (Act again, which names Stop now's count).
+type Presses = { armed: { addr: string; at: number; n?: number; again?: string } | null; said: Record<string, Said>; undoRow: string | null; arms?: number; spent?: number }
 export const presses = atom({ plugin: 'conveyor-belt', key: 'presses' } as const, { armed: null, said: {}, undoRow: null } as Presses)
+// Whether the arm is for this button as it reads now: its address and the words it asked to confirm. A Stop now armed
+// for 1 card is not armed once 2 are on the belt, so its next press asks again and sends nothing.
+const armedOn = (armed: Presses['armed'], a: Act) => armed?.addr === a.addr && armed.again === a.again
 // A first press of a two-press action is forgotten after ARM_MS, as the Board's ARM_MS.
 export const ARM_MS = 5000
 // An action waits on the host as long as the Board's server gives it (units-fetch.sh act, control_timeout): 190 s at
@@ -79,7 +83,8 @@ type KeyAt = { at: number; armed: Presses['armed'] }
 // One press of a button: a two-press action's first press arms it; a second within ARM_MS sends it. A one-press action
 // is sent at once, and its done line offers its Undo (actions.json undo). A line whose action is out takes no press.
 // key: a named key's press, whose ARM_MS counts from the key, not from the end of the fetch before this call; the
-// first press's arm is stamped now, when its toast tells you to press again. The arm is read and taken in one update,
+// first press's arm is stamped now, when its toast tells you to press again. A press sends only an arm whose words are
+// the button's now (armedOn), so Stop now never requeues more cards than were confirmed. The arm is read and taken in one update,
 // and an arm once sent (spent) sends no more: two presses that read the same arm send it once.
 async function press($: EngineInterface, ctx: Ctx, a: Act, line: Line, def: Def, key?: KeyAt) {
   const now = await $.clock.now()
@@ -89,10 +94,10 @@ async function press($: EngineInterface, ctx: Ctx, a: Act, line: Line, def: Def,
     out.go = 'none'
     if (p.said[line.addr]?.sending) return p
     const armed = key ? key.armed : p.armed, at = key ? key.at : now
-    if (def.presses === 2 && !(armed?.addr === a.addr && at - armed.at <= ARM_MS && (armed.n === undefined || armed.n !== p.spent))) {
+    if (def.presses === 2 && !(armed && armedOn(armed, a) && at - armed.at <= ARM_MS && (armed.n === undefined || armed.n !== p.spent))) {
       out.go = 'arm'
       out.n = (p.arms ?? 0) + 1
-      return { ...p, arms: out.n, armed: { addr: a.addr, at: now, n: out.n } }
+      return { ...p, arms: out.n, armed: { addr: a.addr, at: now, n: out.n, again: a.again } }
     }
     out.go = 'send'
     return { ...p, armed: null, ...(def.presses === 2 && armed?.n !== undefined ? { spent: armed.n } : {}),
@@ -337,7 +342,7 @@ export async function pressNamed($: EngineInterface, n: { id: string; label: str
   const { a, def, line } = found
   await press($, b.ctx, a, line, def, key)
   const p = await read($, presses)
-  if (p.armed?.addr === a.addr) return `${a.label}: ${again} within ${ARM_MS / 1000} s to ${a.again}`
+  if (armedOn(p.armed, a)) return `${a.label}: ${again} within ${ARM_MS / 1000} s to ${a.again}`
   return p.said[line.addr]?.text ?? ''
 }
 
@@ -366,7 +371,7 @@ export async function menuEl($: EngineInterface, ui: { Box: El; Button: El; Link
   })().then(t => (t ? $.ui.toast(t) : undefined)).catch(() => undefined)
   return (
     <Box key="conveyor" flexDirection="column">
-      {rows.map(({ a }) => <Button key={`menu:${a.addr}`} label={MENU_CAP + (p.armed?.addr === a.addr ? `Click again: ${a.again}` : a.label)} onPress={() => go(a)} />)}
+      {rows.map(({ a }) => <Button key={`menu:${a.addr}`} label={MENU_CAP + (armedOn(p.armed, a) ? `Click again: ${a.again}` : a.label)} onPress={() => go(a)} />)}
       {board ? <Link key="board" href={board} label={`${MENU_CAP}Open the Board`} /> : null}
     </Box>
   )
@@ -517,7 +522,7 @@ function rowOf($: EngineInterface, e: RowEnv) {
         // The label is cut so that its button, `[ label ]`, is no wider than the pane. An armed button too narrow
         // for its whole prompt reads only `Press <key> again`, and what the second press does goes under the row.
         const ask = key ? `Press ${key} again` : 'Click again'
-        const armed = p.armed?.addr === a.addr
+        const armed = armedOn(p.armed, a)
         if (armed && cols(`${ask}: ${a.again}`) + 4 > w) again = a.again
         const label = plain(fitWidth([{ t: armed ? (again ? ask : `${ask}: ${a.again}`) : a.label }], w - 4))
         return [{ a, def, key, armed, label, extra: 4 + (key ? 1 + cols(key) : 0) }]

@@ -560,6 +560,8 @@ file `.claude/dashboard/actions.json` sets which actions take two presses, the U
   Close, Approve and Decline take two presses. After the first press the button reads `Press s again: stop now and requeue 3 cards`. A button
   with no key reads `Click again: ...`. When the pane is too narrow for this, the button reads `Press s again`, and
   the line under it says what the second press does. After 5 seconds with no second press, the button forgets the first press.
+  When the number of cards Stop now requeues changes after the first press, the next press sends nothing and asks
+  again with the new number.
 - Pause, Resume, Pause all projects, Resume all projects, Hold and Queue take one press. The line that says it was
   done has `[ Undo ]`. The key `u` presses the newest Undo, when it is of the session's own project.
 - While the action is sent, the line shows `Sending…`. Then it shows what was done, or `Not done:` and the answer of
