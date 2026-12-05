@@ -544,12 +544,13 @@ const boardAgain = async ($: any, { logs, logged }: ReturnType<typeof logLines>,
   const rows = async () => ((await ui.findAll({ type: 'Box' })) as PaneBox[]).filter(b => /^p\d+$/.test(String(b.key)))
   const board = await rows()
   await ui.redraw({ ...props, scroll: { offset: offsetOf(board), bodyRows: 5 } })
+  // At 72 and 24 columns the tab Buttons sit under `+4 more`: a direct press on `tab-actions` finds no Button.
   let line = logged()
-  await ui.press({ key: 'tab-actions' })
+  await clickTab(ui, 'actions')
   await line
   await ui.redraw({ ...props, scroll: { offset: 0, bodyRows: 5 } })
   line = logged()
-  await ui.press({ key: 'tab-board' })
+  await clickTab(ui, 'board')
   await line
   const back = await rows()
   await ui.unmount()
@@ -869,8 +870,11 @@ const reloaded = (w: World) => {
     board: () => (values.get('conveyor-belt/state/')?.value as any)?.snap,
     // A state published, as a poll publishes it.
     publish: (s: State) => void values.set('conveyor-belt/state/', { value: s, version: (values.get('conveyor-belt/state/')?.version ?? 0) + 1 }),
-    // The pane's tab and whether the tabs under `+<n> more` are shown, as the reloaded load keeps them.
-    tab: () => [values.get('conveyor-belt/tab/')?.value ?? 'board', values.get('conveyor-belt/tabsMore/')?.value ?? false],
+    // The pane's tab and whether the tabs under `+<n> more` are shown, as the reloaded load keeps them: undefined when
+    // nothing wrote tabsMore, so a test cannot pass on a value no pick wrote.
+    tab: () => [values.get('conveyor-belt/tab/')?.value ?? 'board', values.get('conveyor-belt/tabsMore/')?.value],
+    // The tabs under `+<n> more` shown or hidden, as a press on that Button stores it.
+    setMore: (open: boolean) => void values.set('conveyor-belt/tabsMore/', { value: open, version: (values.get('conveyor-belt/tabsMore/')?.version ?? 0) + 1 }),
     // A key pressed while the pane has the focus: the pane's ui.key hook for it, given the key; `passed on` when it
     // hands the key on.
     key: (k: string, mods = {}) => hook('ui.key', m => m?.component === 'Pane' && m?.requestId === 'units' && m?.key === k)($r,
@@ -2611,11 +2615,16 @@ test('keys 1 to 5 in the pane pick each tab, those folded under +4 more too, and
   const f = parseFetch(answer(ACTING))
   const s: State = { now: NOW, ...boardOf(f), pluginBugs: f?.pluginBugs ?? null, limit: null, fast: { state: 'unread' }, research: { state: 'none' } }
   again.publish(s)
-  for (const k of ['2', '3', '4', '5', '1']) {
-    await again.drawPane()
-    expect(await again.key(k), `key ${k} on a 72-column tab row`).toEqual({})
-    await w.clock.settle()
-    expect(again.tab(), `the tab after key ${k}`).toEqual([['actions', 'belt', 'needs', 'landed', 'board'][Number(k) - 2] ?? 'board', false])
+  // Each key with the other tabs hidden under `+4 more` (a key that picked only a tab Button drawn picks no tab), then
+  // with them shown (a key that left them open keeps tabsMore true).
+  for (const open of [false, true]) {
+    for (const k of ['2', '3', '4', '5', '1']) {
+      again.setMore(open)
+      await again.drawPane()
+      expect(await again.key(k), `key ${k} on a 72-column tab row, other tabs shown: ${open}`).toEqual({})
+      await w.clock.settle()
+      expect(again.tab(), `the tab after key ${k}, other tabs shown before it: ${open}`).toEqual([['actions', 'belt', 'needs', 'landed', 'board'][Number(k) - 2] ?? 'board', false])
+    }
   }
   expect(await again.key('2', { ctrl: true }), 'Ctrl+2').toBe('passed on')
   // A poll whose host does not answer publishes no snapshot: the pane draws no tab row, and 5 is not taken.

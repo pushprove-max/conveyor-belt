@@ -384,7 +384,8 @@ A word wider than the pane breaks between whole characters.
   `2:41 PM ✓ #2863 Snapshot rebuild records why it was killed   $4.20`. A title too long for the row is cut, not
   the cost. A card that still waits shows `waiting` there, and what it waits for (such as
   `Landed, waiting for Push landed`) on the line under its row. A card closed as already fixed shows `already fixed`
-  before its cost. A card with a step that has no price shows `$4.10 + 1 step not priced` as its cost where the row
+  before its cost. The card of an issue that was split into parts shows `split, not built` there while its parts
+  have yet to land. Such a card landed nothing, so the counts of landed cards leave it out. A card with a step that has no price shows `$4.10 + 1 step not priced` as its cost where the row
   has room for it; if not, it shows `$4.10+`, and `$4.10 + 1 step not priced` on the line under its row. When the
   pane has no room for the cost beside the issue and some of its title, the cost (or what shows in its place) goes
   on the line under the row.
@@ -595,7 +596,7 @@ Foreman runs, off in every other worktree (a card's, a lane's). `/units pane on|
 `/units` has no other view: any other word after `/units` shows that only the pane exists.
 
 The toasts go with the pane: with the pane on, a toast shows when a card newly needs you (`#3861 needs your yes`,
-`#3850 is blocked`) or lands (`#3860 landed`, `#3858 closed as already fixed`). With the pane off, no toast shows.
+`#3850 is blocked`) or lands (`#3860 landed`, `#3858 closed as already fixed`, `#3880 was split`). With the pane off, no toast shows.
 
 With `pane` on, the pane opens when a session starts. Claude Code places a pane that opens by itself only in a wide
 terminal. In a narrower one the pane waits, not drawn, and the session shows one line with the reason Claude Code gives

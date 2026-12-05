@@ -144,8 +144,10 @@ export type Umbrella = Ref & { done: number; all: number; inFlight: number[] }
 export type Deploy = Ref & { since: number | null }
 // push: the state of its Push step (now while the push runs, failed when it failed or GitHub left the issue open).
 // waits: what it waits for while no step of it runs (its track's label with at null: with push off, "Landed, waiting
-// for Push landed"), else null.
-export type Landed = Card & Times & Priced & { closed: boolean; at: number | null; reviews: number; rounds: Review[]; followups: number[]; pushed: boolean | null; issueOpen: boolean; parent: number | null; push: Step['state'] | null; waits: string | null; metrics: Metrics | null }
+// for Push landed"), else null. split: the umbrella of a split, closed on its split line (splitRoot), which landed
+// nothing, so no landing count counts it; closed is true for it too. notBuilt: such an umbrella whose parts were filed
+// (issues or cards with no issue), which still have to land: not already fixed (splitNotBuilt).
+export type Landed = Card & Times & Priced & { closed: boolean; split: boolean; notBuilt: boolean; at: number | null; reviews: number; rounds: Review[]; followups: number[]; pushed: boolean | null; issueOpen: boolean; parent: number | null; push: Step['state'] | null; waits: string | null; metrics: Metrics | null }
 // queue is null when no record's queue was read (gh did not list the issues); queueMore: a record gave its full ten,
 // so more may wait behind them. todayUsd is the dollars of today's priced steps, todayLeftOut how many
 // steps of today it leaves out for having no price and todayEstimate how many of it are priced as an estimate; todayUsd is null when a record was not read or its price table
@@ -345,6 +347,14 @@ const trackOf = (v: any): Track | null => {
 }
 const timesOf = (x: any): Times => ({ start: time(x.start) ?? time(x.pickedAt), pickedAt: time(x.pickedAt), priorSec: num(x.priorSec) ?? 0, totalSec: num(x.totalSec) })
 const parentOf = (x: any) => { const n = num(x.parent); return n !== null && n > 0 ? n : null }
+// A snapshot landed row that is a split's umbrella: closed on its split line (split.result `split`, splitroot in
+// conveyor/pylib/snapshot/metrics.py), which landed nothing (the Board's LANDING, panels/landed.js).
+const splitRoot = (x: any) => x?.step === 'closed' && x?.split?.result === 'split'
+// Such an umbrella with its parts filed as issues (split.filed) or cards (split.cards), still to land: the Board's
+// splitNotBuilt (parts/app-track.js). One that filed no part reads as already fixed.
+const splitNotBuilt = (x: any) => splitRoot(x) && [x.split.filed, x.split.cards].some((p: unknown) => Array.isArray(p) && p.length > 0)
+// How many of the landed rows ls are landings, as the snapshot's landedCount counts them: all but a split's umbrella.
+const landings = (ls: Landed[]) => ls.filter(l => !l.split).length
 // The parent issue of a part (the snapshot's umbrella: the issue it is a GitHub sub-issue of); null for one that is no part.
 const umbrellaOf = (x: any) => { const n = num(x.umbrella); return n !== null && n > 0 ? n : null }
 // A split part's place in its split (the snapshot's part: {n, of}, 1 <= n <= of, whole numbers); null for any other shape.
@@ -547,15 +557,15 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     landed: j.landed.map((x: any): Landed => {
       const t = trackOf(x.track)
       return {
-        ...card(x), ...timesOf(x), closed: x.step === 'closed', at: time(x.time), ...pricedOf(x), reviews: num(x.reviews) ?? 0, rounds: reviewsOf(x.rounds),
+        ...card(x), ...timesOf(x), closed: x.step === 'closed', split: splitRoot(x), notBuilt: splitNotBuilt(x), at: time(x.time), ...pricedOf(x), reviews: num(x.reviews) ?? 0, rounds: reviewsOf(x.rounds),
         issueOpen: t?.steps[5].state === 'failed' && (t.reason ?? '').startsWith('GitHub did not close the issue'), push: t ? t.steps[5].state : null, waits: t && t.at === null && t.label ? t.label : null, parent: parentOf(x),
         followups: Array.isArray(x.followups) ? x.followups.filter((n: unknown): n is number => num(n) !== null) : [], pushed: typeof x.pushed === 'boolean' ? x.pushed : null,
         metrics: metricsOf(x.metrics),
       }
     }),
     // Every card landed today: landed holds only the newest of them and the older ones still on the belt. A snapshot from an older engine has no count,
-    // so its rows are the count; the count is never fewer than the rows.
-    landedCount: Math.max(num(j.landedCount) ?? 0, j.landed.length),
+    // so its landing rows are the count; the count is never fewer than those rows (a split's umbrella landed nothing).
+    landedCount: Math.max(num(j.landedCount) ?? 0, j.landed.filter((x: any) => !splitRoot(x)).length),
     todayUsd: num(j.cost.today),
     // A snapshot from an older engine has no count: its today is null whenever a step was unpriced.
     todayLeftOut: num(j.cost.todayLeftOut) ?? 0,
@@ -1643,6 +1653,9 @@ export const deployModel = (s: State, snap: Snap, w: number): Line[] => [
 // LANDED TODAY: the count of every card landed today and the day's cost in the heading; per card the time it landed, a check
 // mark, the issue and short title, the last verdict and its round, and the cost ("pushing" in place of it while the
 // push runs, what it waits for while no step runs: "Landed, waiting for Push landed" with push off); beneath, when it was picked up and its overall time to the landing, and the follow-ups it filed.
+// What a closed landed row says in place of its verdict: a split's umbrella with parts to land was split, not built
+// (as the Board's `Split, not built` chip); any other closed card was already fixed.
+const closedLabel = (l: Landed) => l.notBuilt ? 'split, not built' : 'already fixed'
 export const landedModel = (s: State, snap: Snap, w: number, short: boolean): Line[] => {
   const shown = short ? snap.landed.slice(0, NEXT) : snap.landed
   // The day's cost is today's priced steps (the head's figure), not the lifetime cost of the cards that landed today;
@@ -1655,7 +1668,7 @@ export const landedModel = (s: State, snap: Snap, w: number, short: boolean): Li
     ...(snap.landed.length ? [] : [empty('nothing landed today')]),
     ...shown.flatMap((l): Line[] => {
       const last = l.rounds.at(-1)
-      const verdict: Seg[] = l.closed ? [{ t: 'already fixed', d: true }]
+      const verdict: Seg[] = l.closed ? [{ t: closedLabel(l), d: true }]
         : last ? [{ t: last.verdict || 'no verdict', c: last.verdict === 'GO' ? C.ok : C.you }, { t: ` r${last.round}`, d: true }]
           : [{ t: count(l.reviews, 'review'), d: true }]
       const state: Seg | null = l.push === 'now' ? { t: 'pushing', c: C.you } : l.issueOpen ? { t: 'issue open', c: C.you } : l.waits ? { t: l.waits, c: C.you }
@@ -1671,7 +1684,7 @@ export const landedModel = (s: State, snap: Snap, w: number, short: boolean): Li
         ...(!short && judgeText(l.rounds) ? [judgeText(l.rounds)] : [])]
       return [titled(l, lead, right, w, false), ...gap, ...(under.length ? wrapParts(under, w, pad) : [])]
     }),
-    ...(snap.landedCount > shown.length ? [empty(`+${snap.landedCount - shown.length} more`)] : []),
+    ...(snap.landedCount > landings(shown) ? [empty(`+${snap.landedCount - landings(shown)} more`)] : []),
   ]
 }
 
@@ -2126,20 +2139,21 @@ export const landedTable = (snap: Snap, w: number, all = false): Line[] => {
     const time: Seg = { t: ` ${l.at ? clockOf(l.at) : 'time?'} `, d: true }
     const lead: Seg[] = [time, { t: '✓ ', c: C.ok }, { t: `${l.issue ? ref(l) : idOf(l)} `, c: C.name, b: true }]
     const title = kindOf(l)?.title || shortTitle(l.title)
-    // A card closed as already fixed did not land: it says so before its cost.
-    const label: Seg[] = l.closed ? [{ t: 'already fixed', d: true }, { t: '  ' }] : []
+    // A closed card did not land: it says so before its cost (closedLabel: already fixed, or a split's umbrella).
+    const label: Seg[] = l.closed ? [{ t: closedLabel(l), d: true }, { t: '  ' }] : []
     const full: Seg[] = [...label, state ?? cost(l)]
     // The empty last choice puts the right part on the line under the row.
     const right = fitting(state ? [full, []] : [full, [...label, cost(l, true)], []], w, [...lead, { t: ' '.repeat(Math.min(6, cols(title))) }])
     const pad: Seg = { t: ' '.repeat(cols(time.t)) }
     const under: Line[] = right.length ? (right === full ? [] : gapLine(l, cols(pad.t), w))
-      : [...(l.closed ? [fitWidth([pad, ...label.slice(0, 1)], w)] : []),...(state ? [fitWidth([pad, state], w)] : dollarsLine(l, cols(pad.t), w))]
+      // The label goes on to a second line at its spaces where it does not fit after the pad, never cut.
+      : [...(l.closed ? wrapParts(closedLabel(l).split(' '), w, pad.t, ' ') : []),...(state ? [fitWidth([pad, state], w)] : dollarsLine(l, cols(pad.t), w))]
     return [spread([...lead, { t: title, c: C.name }], right.length ? right : null, w), ...under, ...(waits ? [fitWidth([pad, { t: waits, c: C.you }], w)] : [])]
   })
   return [
-    section(`LANDED TODAY · ${snap.landedCount}`, snap.landed.length ? `${shown.length} most recent of ${snap.landedCount}` : '', w),
+    section(`LANDED TODAY · ${snap.landedCount}`, snap.landed.length ? `${landings(shown)} most recent of ${snap.landedCount}` : '', w),
     ...(rows.length ? rows : [empty('nothing landed today')]),
-    ...(all && snap.landedCount > shown.length ? [empty(`+${snap.landedCount - shown.length} more`)] : []),
+    ...(all && snap.landedCount > landings(shown) ? [empty(`+${snap.landedCount - landings(shown)} more`)] : []),
   ]
 }
 
@@ -2243,7 +2257,7 @@ export type Seen = { needs: Map<string, string>; foreman: Set<string>; landed: M
 export const seenOf = (snap: Snap): Seen => ({
   needs: new Map(snap.needs.map(n => [`${n.repo}/${n.card}`, `${ref(n)} ${n.yes ? 'needs your yes' : 'is blocked'}`])),
   foreman: new Set((snap.foremanHas ?? []).map(n => `${n.repo}/${n.card}`)),
-  landed: new Map(snap.landed.map(l => [`${l.repo}/${l.card}`, `${ref(l)} ${l.closed ? 'closed as already fixed' : 'landed'}`])),
+  landed: new Map(snap.landed.map(l => [`${l.repo}/${l.card}`, `${ref(l)} ${l.notBuilt ? 'was split' : l.closed ? 'closed as already fixed' : 'landed'}`])),
 })
 // The first poll only sets the baseline: nothing that was already there when the session began is a toast. A card the
 // Foreman had that comes back to the cards that need you (its note ended) was blocked already: no toast.

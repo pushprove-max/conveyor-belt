@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from 'claude-code/testing'
 import { TWO_PROJECTS } from './fixtures/units-two-projects'
-import { activityModel, ageNotes, boardOf, boardOfFeed, fastText, OLD_MAP_FETCH, OLD_OWN_FETCH, paneModel, parseFetch, parseLimit, parseStream, researchText, rowAt, seatFromGit, seenOf, shortTitle, STEP_NAMES, tableText, toasts } from './sources'
+import { activityModel, ageNotes, boardOf, boardOfFeed, fastText, landedTable, OLD_MAP_FETCH, OLD_OWN_FETCH, paneModel, parseFetch, parseLimit, parseStream, researchText, rowAt, seatFromGit, seenOf, shortTitle, STEP_NAMES, tableText, toasts } from './sources'
 import type { Fast, Research, State } from './sources'
 import { clockOf, cols, plain } from './elements'
 
@@ -1436,6 +1436,36 @@ test('the pane draws LANDED TODAY as one row per card with its title and its cos
   const narrow = rows(60)
   for (const l of narrow) expect(cols(l), `"${l}" at 60 columns`).toBeLessThanOrEqual(60)
   expect(narrow[0]).toMatch(/^ \S+ [AP]M ✓ #3862 Snapshot rebuild [^$]*… +\$4\.21$/)
+})
+
+// #2868 F3. Bugs it catches: the snapshot's landed rows hold a split's umbrella (closed on its split line), which
+// landed nothing. The Landed tab called one whose parts still have to land `already fixed` (toast: `closed as already
+// fixed`), and counted every umbrella as a landing: `3 most recent of 2` and no `+1 more`, or a day of 3 with no
+// landedCount; the /units table did the same; and at 24 columns the label was cut. An umbrella that filed no part
+// stays `already fixed`, as on the Board.
+test('the Landed tab says split, not built for a split umbrella with parts to land, and counts no umbrella as a landing', () => {
+  const umbrella = { ...LANDED[2], card: 'c8-3880', issue: 3880, title: 'Split parent', time: ago(5), split: { result: 'split', slices: 2, filed: [3881, 3882], cards: null } }
+  const shadow = { ...LANDED[2], card: 'c8-3890', issue: 3890, title: 'Shadow split', time: ago(80), split: { result: 'split', slices: 2, filed: null, cards: [] } }
+  const landed = [umbrella, LANDED[0], shadow]
+  const b = board({ landed, landedCount: 2 })
+  const tab = landedTable(b.snap!, 100, true).map(plain)
+  expect(tab[0], `the Landed tab's head: ${JSON.stringify(tab)}`).toMatch(/^LANDED TODAY · 2 +1 most recent of 2$/)
+  expect(tab.find(l => l.includes('#3880')), 'the umbrella with parts filed').toMatch(/Split parent +split, not built  \$0\.40$/)
+  expect(tab.find(l => l.includes('#3890')), 'the umbrella that filed no part').toMatch(/Shadow split +already fixed  \$0\.40$/)
+  expect(tab.at(-1), 'the landing the snapshot leaves out').toBe('  +1 more')
+  // At 24 columns the label goes under the row after the time's width, where `split, not built` does not fit: it was
+  // cut to `split, not buil…`; it now goes on at its space.
+  const narrow = landedTable(b.snap!, 24, true).map(plain)
+  const at = narrow.findIndex(l => l.includes('#3880'))
+  expect([narrow.filter(l => cols(l) > 24), narrow.slice(at + 1, at + 3).map(l => l.trim())], `the Landed tab at 24 columns: ${JSON.stringify(narrow)}`)
+    .toEqual([[], ['split, not', 'built']])
+  // The /units table (landedModel) labels and counts the same way.
+  const table = section(tableText(b, 100), 'LANDED TODAY').split('\n')
+  expect([table.find(l => l.includes('#3880')), table.at(-1)], `the /units table: ${JSON.stringify(table)}`)
+    .toEqual([expect.stringMatching(/Split parent +split, not built  \$0\.40$/), '  +1 more'])
+  // An older snapshot with no landedCount counts its landing rows only.
+  expect(landedTable(board({ landed }).snap!, 100, true).map(plain)[0]).toMatch(/^LANDED TODAY · 1 +1 most recent of 1$/)
+  expect([...seenOf(b.snap!).landed.values()], 'the toasts').toEqual(['#3880 was split', '#3862 landed', '#3890 closed as already fixed'])
 })
 
 // #1585 review. Bugs it catches: in a 32-column pane, `DAY SPEND $4.10 + 1 step not priced` (35 columns) did not fit
