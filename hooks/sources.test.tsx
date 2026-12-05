@@ -1083,6 +1083,15 @@ test('LANDED TODAY with push off: a landed, unpushed card says it waits for Push
   expect(part).toMatch(/#3860 Health record .*Landed, waiting for Push landed$/m)
   expect(part).not.toMatch(/pushing|not pushed/)
 })
+// Review F2 of #2944. Bug it catches: at 40 columns neither `1 review  Landed, waiting for Push landed` nor the wait
+// text alone fits beside the reference, and the row fell back to the wait text alone, so spread() cut the left part
+// to 7 columns and `#3860` was lost. A text in place of the cost shows only where it fits beside the reference.
+test('LANDED TODAY at 40 columns: a card waiting for Push landed keeps its reference on its row', () => {
+  const landed = [{ ...LANDED[1], track: track('++-++.', 'Landed, waiting for Push landed', { at: null }) }]
+  const row = section(tableText(board({ landed }), 40), 'LANDED TODAY').split('\n').find(l => l.includes('✓')) ?? ''
+  expect(row, `the row at 40 columns: ${row}`).toMatch(/✓ #3860 Health/)
+  expect(cols(row), 'within the width').toBeLessThanOrEqual(40)
+})
 
 test('LANDED TODAY with no landing says so', () => {
   expect(section(tableText(board(), 80), 'LANDED TODAY')).toBe('LANDED TODAY\n  nothing landed today')
@@ -1471,11 +1480,12 @@ test('the Landed tab says split, not built for a split umbrella with parts to la
 // #1585 review. Bugs it catches: in a 32-column pane, `DAY SPEND $4.10 + 1 step not priced` (35 columns) did not fit
 // the head, which then dropped the day's spend; and a card's known dollars and gap (25 columns) in the shared Cost
 // column of BUILD MATRIX and LANDED TODAY widened every row, so the pane cut the cards' costs off. The column gives
-// `$4.10+`, and the dollars and the gap in full go on a line of their own under the row. LANDED TODAY is read at 48
-// columns: its rows are 45 wide with `$4.10+` in Cost, 64 with the whole text there. And (E30) `$4.50 + 1 step not
+// `$4.10+`, and the dollars and the gap in full go on a line of their own under the row. LANDED TODAY is read at 43
+// columns: the lead (time, check mark, `#3862`, 17 or 18 columns by the clock) and the whole text (25) do not fit, and
+// the title gives way first (review F1 of #2944), so a wider pane keeps the whole text on the row. And (E30) `$4.50 + 1 step not
 // priced` on the head's right left five columns for its left, which showed ` /un…`: the head keeps `/units` and the
 // host whole beside `$4.50+`, and the day's dollars and gap go on the line under it.
-test('the pane at 32 and 48 columns: a step not priced keeps the day\'s spend and the cards\' dollars, the gap on a line of its own', () => {
+test('the pane at 32 and 43 columns: a step not priced keeps the day\'s spend and the cards\' dollars, the gap on a line of its own', () => {
   const gap = { usd: null, usdKnown: 4.1, notPriced: 1 }
   const s = board({ belt: [{ ...BELT[1], ...gap }], landed: [{ ...LANDED[0], ...gap }, LANDED[2]], cost: { today: 4.5, todayLeftOut: 1 } })
   const narrow = paneModel(s, 32, 0).map(plain)
@@ -1487,8 +1497,8 @@ test('the pane at 32 and 48 columns: a step not priced keeps the day\'s spend an
   const at = narrow.findIndex(l => l.startsWith('#3864'))
   expect(narrow[at]).toMatch(/ \$4\.10\+$/)
   expect(narrow[at + 1]).toMatch(/^ +\$4\.10 \+ 1 step not priced$/)
-  const landed = section(paneModel(s, 48, 0).map(plain).join('\n'), 'LANDED TODAY').split('\n')
-  for (const l of landed) expect(cols(l)).toBeLessThanOrEqual(48)
+  const landed = section(paneModel(s, 43, 0).map(plain).join('\n'), 'LANDED TODAY').split('\n')
+  for (const l of landed) expect(cols(l)).toBeLessThanOrEqual(43)
   const row = landed.findIndex(l => l.includes('#3862'))
   expect(landed[row]).toMatch(/ \$4\.10\+$/)
   expect(landed[row + 1]).toMatch(/^ +\$4\.10 \+ 1 step not priced$/)
@@ -2425,6 +2435,17 @@ test('a LANDED TODAY row cuts its title before it leaves the verdict out', () =>
   expect(row, `at ${w} columns: the verdict and the cost stay`).toMatch(/ GO r2  \$4\.21$/)
   expect(cols(row), 'within the width').toBeLessThanOrEqual(w)
   expect(ls.length, 'the head and one row: nothing under it').toBe(2)
+})
+// Review F1 of #2944. Bug it catches: the pane kept 6 title columns before it kept the cost alone, so with fewer than
+// 6 left (30 columns at `11:27 PM`: the lead, 5 title columns and `$4.21`) the cost went to a second line though it
+// fitted beside the reference. The title gives way first and the row does not wrap.
+test('a LANDED TODAY row with under 6 title columns left keeps its cost on the row', () => {
+  const w = leadCols('#3862') + 5 + 2 + cols('$4.21')
+  const ls = landedRows([GO_R2], w)
+  const row = plain(landedRowOf(ls, '#3862'))
+  expect(row, `at ${w} columns: the cost stays whole at the end`).toMatch(/#3862 .* \$4\.21$/)
+  expect(cols(row), 'within the width').toBeLessThanOrEqual(w)
+  expect(ls.map(plain), `at ${w} columns: the head and one row, nothing under it`).toHaveLength(2)
 })
 // Bug it catches: the verdict run took the place of a closed card's `already fixed`, or drew a run for a card no
 // review ran on.

@@ -1693,15 +1693,17 @@ const landedVerdict = (l: Landed): Seg[] => {
 // The right side of a LANDED TODAY row, the one the /units text view (landedModel) and the pane (landedTable) both
 // draw: the verdict run (run) and the cost, or what shows in its place (state), where both fit beside the row's lead
 // (keep: the columns of its time, check mark and reference), so the title gives way first; else the cost alone, the
-// verdict left out, where it fits with `room` columns of title; else, with under, nothing (the pane puts it on the line
-// under the row), or the last choice. A row with no run has only the cost. In the pane a closed card's label is never
-// left out: with no room it goes under the row with the cost.
-const landedRight = (l: Landed, run: Seg[], state: Seg | null, keep: number, w: number, room = 0, under = false): Seg[] => {
+// verdict left out, where it fits beside the lead; else, with under, nothing (the pane puts it on the line under the
+// row). Else the text view gives the short cost alone (spread() cuts the left part for it), and no text in place of
+// the cost: the 31-column `Landed, waiting for Push landed` alone left a 40-column row 7 columns and cut its
+// reference. A row with no run has only the cost. In the pane a closed card's label is never left out: with no room it
+// goes under the row with the cost.
+const landedRight = (l: Landed, run: Seg[], state: Seg | null, keep: number, w: number, under = false): Seg[] => {
   const label: Seg[] = [...run, { t: '  ' }]
   const both: Seg[][] = run.length ? [[...label, state ?? cost(l)], ...(state ? [] : [[...label, cost(l, true)]])] : []
   const bare: Seg[][] = l.closed && under ? [] : state ? [[state]] : [[cost(l)], [cost(l, true)]]
-  const fits = (k: number) => (r: Seg[]) => k + cols(plain(r)) + 2 <= w
-  return both.find(fits(keep)) ?? bare.find(fits(keep + room)) ?? (under ? [] : bare.at(-1) ?? both.at(-1) ?? [])
+  const fits = (r: Seg[]) => keep + cols(plain(r)) + 2 <= w
+  return both.find(fits) ?? bare.find(fits) ?? (under || state ? [] : bare.at(-1) ?? [])
 }
 export const landedModel = (s: State, snap: Snap, w: number, short: boolean): Line[] => {
   const shown = short ? snap.landed.slice(0, NEXT) : snap.landed
@@ -2172,8 +2174,8 @@ export const pickModel = (snap: Snap, w: number): Line[] => {
 // `issue open`, `waiting` or `not pushed`), `already fixed` in place of the verdict for a card closed as already fixed;
 // the title is what gives way, then the verdict, which the row leaves out to keep the cost (landedRight, as the /units
 // text view). The cost is the short form (`$4.10+`) where the whole text does not fit, with the known dollars and the
-// gap on the line under the row (gapLine). A pane with no room for the cost alone beside the time, the ID and 6 columns
-// of title gives it on the line under the row in full (dollarsLine). What it waits for (a track label such as
+// gap on the line under the row (gapLine). A pane with no room for the cost alone beside the time and the ID gives it
+// on the line under the row in full (dollarsLine). What it waits for (a track label such as
 // "Landed, waiting for Push landed") goes on a line of its own under its row. all: every card of the snapshot, not
 // the five (the pane's Landed tab), and under them `+<n> more` for the cards of the day's count the snapshot leaves
 // out (it keeps the most recent rows only), as the /units table's LANDED TODAY.
@@ -2190,7 +2192,7 @@ export const landedTable = (snap: Snap, w: number, all = false): Line[] => {
     // or for a closed card, which did not land, its closed label (already fixed, or a split's umbrella). No right part
     // puts it on the line under the row.
     const end = state ?? cost(l)
-    const right = landedRight(l, landedVerdict(l), state, cols(plain(lead)), w, Math.min(6, cols(title)), true)
+    const right = landedRight(l, landedVerdict(l), state, cols(plain(lead)), w, true)
     const pad: Seg = { t: ' '.repeat(cols(time.t)) }
     const under: Line[] = right.length ? (right.at(-1)?.t === end.t ? [] : gapLine(l, cols(pad.t), w))
       // The label goes on to a second line at its spaces where it does not fit after the pad, never cut.
