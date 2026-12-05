@@ -311,6 +311,7 @@ export async function main(args) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { code, out } = await main(process.argv.slice(2));
   // No output (--frames of a mockup with no <pre>) prints nothing, not an empty line.
-  if (out) (code === 2 ? process.stderr : process.stdout).write(`${out}\n`);
-  process.exit(code);
+  // The exit waits for the write to finish: to a pipe Node writes in parts, and an exit before the last part cuts the output.
+  if (out) (code === 2 ? process.stderr : process.stdout).write(`${out}\n`, () => process.exit(code));
+  else process.exit(code);
 }

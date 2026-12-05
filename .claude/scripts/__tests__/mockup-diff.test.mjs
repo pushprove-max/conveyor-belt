@@ -220,6 +220,17 @@ test('--frames of a mockup with no <pre> prints nothing on stdout or stderr and 
   assert.equal(r.stderr, '');
 });
 
+// Bug it catches: the command ended with process.exit() before Node finished writing to a pipe, so `--frames ... | wc -c`
+// of a large mockup (the stored /units mockup) printed 8,192 bytes and cut the last frame. A shell pipe, not
+// spawnSync's own reader, is run: spawnSync reads fast enough that the cut does not show.
+test('--frames piped to another command writes all of its output', async () => {
+  const f = file(`<h2>Big</h2><pre>${`${'x'.repeat(60)}\n`.repeat(400)}</pre><h2>Last</h2><pre>end of the last frame</pre>`);
+  const { out } = await main(['--frames', f]);
+  const r = spawnSync('bash', ['-c', '"$0" "$1" --frames "$2" | cat | wc -c', process.execPath, SCRIPT, f], { encoding: 'utf8', timeout: 60000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(Number(r.stdout.trim()), Buffer.byteLength(`${out}\n`), r.stdout);
+});
+
 // Bug it catches: --frames reading a file over the stored-mockup limit, or taking a second file or a misplaced flag
 // (--frames, or --plain anywhere but right after --frames).
 test('--frames refuses a missing or too big file and any other argument shape', async () => {
