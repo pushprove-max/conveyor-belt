@@ -551,6 +551,14 @@ refusal names `ask <project> planissues`. Once all the issues are filed, the com
 path is read in the project's main checkout. A plan whose full path holds a control character, such as a line break,
 stops the command before it files an issue.
 
+Each issue of a plan gets the last priority label. It does not get the type label that `labels.type` in the pack sets
+(such as `bug`), because the issues of a plan are usually features. Its area label is the area of the first file the
+body names, as for a card the Foreman files. To change these labels, a body can have one `Labels:` line outside a fenced
+block, for example `Labels: bug, area:engine`. The line holds the type label, one label that starts with
+`labels.areaPrefix`, or both, with a comma between them. The issue gets the type label only when the line names it,
+and gets the area label the line names. Any other `Labels:` line, or a second one in the same body, stops the command
+before it files an issue.
+
 The filing hook does not hold back a feature issue when the Foreman's session has opened a plan file. The Foreman
 can still file a plan's issues one at a time with `gh issue create` or `foreman.sh ask <project> card`.
 `foreman.sh plan-drop <plan-file>` still runs, but no filing waits for it.
