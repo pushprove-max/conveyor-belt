@@ -17,7 +17,8 @@
 #   run ends 1.
 # - A time limit: at SHOTS_LIMIT seconds the browser's process group is ended (TERM, then KILL 5 s later); the run ends
 #   4 and leaves no picture.
-# - At most SHOTS_MAX runs for one card (<worktree>.shots.count, read and raised under its own flock): the next ends 5.
+# - At most SHOTS_MAX runs for one card in one round (<worktree>.shots.count, read and raised under its own flock): the
+#   next ends 5. The start of each fix round (began(), lib/card.sh) removes the count.
 # - The browser is the newest Chromium that Playwright installed on the host (shotsbin); with none the run ends 6, and
 #   `conveyor.sh doctor` names it as a note (shotsnote).
 # Any other failure (a file that cannot be read, or the Board's page with no --data: 2; a browser that took fewer than four pictures: 1) takes no picture

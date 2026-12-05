@@ -503,7 +503,7 @@ Tests:
   it runs. A run that fails takes no pictures, and the card goes on. These exit codes tell why:
   - 3: another card held the browser for 300 seconds (`shots: another card holds the browser; no pictures taken`).
   - 4: the browser ran past 120 seconds, and the command stopped it and all its processes.
-  - 5: the card already ran `shots` 3 times.
+  - 5: the card already ran `shots` 3 times in this round. Each fix round starts a new count.
   - 6: the host has no Playwright Chromium (`shots: no browser on this host`). `conveyor.sh doctor` shows this as a
     note. To add the browser, run `npx playwright install chromium`.
 

@@ -255,7 +255,7 @@ ends, as the copy does.
 A card can take pictures of its mockup and of the page it changes with `conveyor.sh shots <mockup> <page>`
 ([Commands](commands.md)). The pictures go to `<worktree>.shots/`, beside the worktree, so the change never holds
 them, and they go when the card ends. This is the only browser a card may start: no test starts a browser. The
-machine runs one such browser at a time, and each card runs `shots` at most 3 times. When `shots` takes no pictures,
+machine runs one such browser at a time, and each card runs `shots` at most 3 times in each round: the build, then each fix round. When `shots` takes no pictures,
 the card goes on without them.
 
 When a card has a mockup, its build and fix briefs have this line after the mockup line: `If your change touches an

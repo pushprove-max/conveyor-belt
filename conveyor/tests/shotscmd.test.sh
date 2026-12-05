@@ -192,6 +192,28 @@ t_shotscmdcount() {
     || fail "a run count that is not a number was not refused with its line (exit $rc): $out"
 }
 
+# Bug caught (the follow-up of issue 2956): a card that used its runs in the build still refuses a run in its fix
+# round, so the round cannot take the pictures its review asks for; or a review step resets the count, so the cap of
+# one round no longer holds.
+t_shotscmdround() {
+  local out rc i
+  ckpt after_build
+  echo 3 > "$FXWT.shots.count" || fail "the card's run count"
+  fx_in 'cd "$R" && began c7 7 review || exit 1'
+  [ "$RC" = 0 ] && [ "$(cat "$FXWT.shots.count" 2>&1)" = 3 ] || fail "began review (exit $RC) did not keep the run count: $(cat "$T/$CASE/run.out" "$FXWT.shots.count" 2>&1)"
+  fx_in 'cd "$R" && began c7 7 fix || exit 1'
+  [ "$RC" = 0 ] || fail "began fix failed: $(cat "$T/$CASE/run.out")"
+  shotsin; CALLED=$FXWT
+  shotsbrowse() { shotsdraw "$@"; }
+  # Bug caught: a fix start that leaves a count of 1 or 2 in place of none passes the first run but refuses the second or third.
+  for i in 1 2 3; do
+    rm -rf "$FXWT.shots"; out=$(shots "$T/$CASE/wt1/m.html" "$T/$CASE/wt1/p.html" 2>&1); rc=$?
+    [ "$rc" = 0 ] && [ -s "$(cd "$FXWT" && pwd -P).shots/page-390.png" ] || fail "run $i of 3 of the card's fix round took no pictures (exit $rc): $out"
+  done
+  out=$(shots "$T/$CASE/wt1/m.html" "$T/$CASE/wt1/p.html" 2>&1); rc=$?
+  [ "$rc" = 5 ] || fail "a fourth run in the fix round was not refused (exit $rc): $out"
+}
+
 # Bug caught: shotsbin takes an install that did not finish, or the older of two (by text, 7 after 12), so the
 # browser is a broken or old one; or a host with none is not named.
 t_shotscmdbin() {
