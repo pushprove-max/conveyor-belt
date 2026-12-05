@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// The hold while the owner scrolls (issue 1976, parts/app-hold.js): a live panel event, a feed snapshot and
-// arrangeSoon() wait until 200 ms go by with no scroll, then the newest of each is drawn and arrange() runs once; a
-// click draws at once; each panel and row is contained for layout. Shared setup: dashboard-view.helpers.mjs.
+// The hold while the owner scrolls (issue 1976, parts/app-hold.js) on Control Tower v2's page in jsdom: a live panel
+// event, a feed snapshot and arrangeSoon() wait until 200 ms go by with no scroll, then the newest of each is drawn and
+// arrange() runs once; a click draws at once; each panel and row is contained for layout. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, panel, expand, deliver, settle, full, css, cssRule, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, panel, expand, deliver, settle, full, css, cssRule, cases } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const SCROLL_MS = 200;
+// A panel's draws so far. Read with panel(), not shown(): a view switch is the owner's action and draws at once.
 const renders = (w, id = 'belt') => Number(panel(w, id).dataset.renders);
 const beltPart = (data, title) => { const part = clone(data.panels.belt); part.data.cards[0].title = title; return part; };
 const frame = (w) => { for (const f of w.frames.splice(0)) f(); };
@@ -33,14 +36,15 @@ function arranges(w) {
   w.matchMedia = (q) => { if (q === '(max-width: 1080px)') seen.n += 1; return real(q); };
   return seen;
 }
+// v2's page at Live Floor › On the Belt, its first view, on the live feed.
 function live() {
-  const w = timed(boot({ feed: true })), es = w.sources[0], data = full();
+  const w = timed(v2({ feed: true, query: '?tab=overview&view=active' })), es = w.sources[0], data = full();
   es.readyState = 1; es.emit('open');
   es.emit('snapshot', Object.assign(clone(data), { revs: { belt: 1 } }));
   frame(w);
   return { w, es, data };
 }
-const beltText = (w) => panel(w, 'belt').querySelector('.panel-body').textContent;
+const beltText = (w) => shown(w, 'belt').querySelector('.panel-body').textContent;
 
 // Bug it catches: each live panel event drew its panel and queued arrange() while the owner scrolled, so the page
 // jumped under the reader; a hold that drew each held event, or ran arrange() for each, cost the same again; and a
@@ -91,7 +95,7 @@ test('a key that scrolls the page keeps the hold; another key, a key in a field,
   key(field, 'ArrowDown');
   assert.match(beltText(w), /Title 3/, 'Arrow Down in a field moves its caret, not the page: drawn at once');
   held('Title 4', 4);
-  const grip = panel(w, 'belt').querySelector('.panel-length');
+  const grip = shown(w, 'belt').querySelector('.panel-length');
   assert.ok(grip, 'the Belt has a length grip');
   const taken = !key(grip, 'PageDown');
   assert.ok(taken, 'the grip takes Page Down');
@@ -102,14 +106,14 @@ test('a key that scrolls the page keeps the hold; another key, a key in a field,
 // the part it had before the held event, not the newest one.
 test('a click on a panel\'s expand control during a scroll draws that panel at once, with the newest part', () => {
   const { w, es, data } = live();
-  const collapse = panel(w, 'belt').querySelector('.tool.collapse');
+  const collapse = shown(w, 'belt').querySelector('.tool.collapse');
   collapse.click();
-  assert.equal(panel(w, 'belt').dataset.collapsed, 'true', 'the Belt is collapsed');
+  assert.equal(shown(w, 'belt').dataset.collapsed, 'true', 'the Belt is collapsed');
   scroll(w);
   es.emit('panel', { id: 'belt', part: beltPart(data, 'Newest title'), rev: 2, updatedAt: iso(T0) });
   const at = renders(w);
   collapse.click();
-  assert.equal(panel(w, 'belt').dataset.collapsed, 'false', 'the click opened the Belt');
+  assert.equal(shown(w, 'belt').dataset.collapsed, 'false', 'the click opened the Belt');
   assert.equal(renders(w), at + 1, 'the Belt is drawn at the click, not 200 ms later');
   assert.match(beltText(w), /Newest title/, 'drawn with the event the scroll held');
 });
@@ -175,11 +179,11 @@ test('an event after the scroll ends, before the hold\'s timer runs, is not draw
 
 // Bug it catches: a /work reply that came while the owner scrolled grew the Health panel under the reader at once.
 test('a /work reply during a scroll grows the Health panel only when the scroll ends', async () => {
-  const w = timed(boot());
+  const w = timed(v2({ query: '?tab=overview&view=health' }));
   let give;
   w.workReply = { ok: true, status: 200, json: () => new Promise((r) => { give = r; }) };
   deliver(w, full());
-  const work = () => panel(w, 'health').querySelector('details.work-now');
+  const work = () => shown(w, 'health').querySelector('details.work-now');
   work().open = true; work().dispatchEvent(new w.Event('toggle'));
   await settle();
   scroll(w);
@@ -192,7 +196,7 @@ test('a /work reply during a scroll grows the Health panel only when the scroll 
 
 // Bug it catches: a /history reply that came while the owner scrolled grew Landed under the reader at once.
 test('a /history reply during a scroll lays the older entries in only when the scroll ends', async () => {
-  const w = timed(boot());
+  const w = timed(v2({ query: '?tab=overview&view=landed' }));
   expand(w, 'landed');
   const h = clone(full().panels);
   h.landed.data.cards.push({ ...h.landed.data.cards[0], card: 'c1-2', title: 'Older card', time: iso(T0 - 9000000) });
@@ -201,13 +205,13 @@ test('a /history reply during a scroll lays the older entries in only when the s
   scroll(w);
   await settle(); await settle();
   assert.equal(w.historyAsks, 1, 'the history was asked for');
-  const titles = () => Array.from(panel(w, 'landed').querySelectorAll('.rows > .row .title'), (t) => t.textContent);
+  const titles = () => Array.from(shown(w, 'landed').querySelectorAll('.rows > .row .title'), (t) => t.textContent);
   assert.ok(!titles().includes('Older card'), `the reply waits while the page scrolls: ${titles()}`);
   advance(w, SCROLL_MS);
   assert.ok(titles().includes('Older card'), `drawn when the scroll ends: ${titles()}`);
 });
 
-// A stylesheet test: jsdom lays nothing out, so the rule values are what can be checked.
+// A stylesheet test: jsdom lays nothing out, so the rule values are what can be checked. v2.html loads app.css too.
 // Bug it catches: with no containment, a change inside one panel laid out and painted the whole page again; and a
 // contained Tests panel held its fixed selection bar in place of the screen, so the bar scrolled away with the panel.
 test('app.css contains each panel for layout and paint, and each row for layout, but not the panel with the fixed bar', () => {

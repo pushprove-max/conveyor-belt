@@ -759,7 +759,7 @@
     ".claude/scripts/__tests__/dashboard.test.sh",
     "conveyor/tests/metrics.test.sh"
   ],
-  ".claude/scripts/__tests__/dashboard-view.rules.test.mjs": [
+  ".claude/scripts/__tests__/dashboard-view.ct2-rules.test.mjs": [
     "conveyor/tests/metrics.test.sh"
   ],
   ".claude/scripts/__tests__/dashboard-view.tests-noissue.test.mjs": [
