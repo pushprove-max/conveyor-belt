@@ -209,7 +209,7 @@ testrec() { # <worktree> <exit> <seconds>
   local k l logs=() oc dc
   k=$(testcounts "$1.test"); mapfile -t logs < <(testlogs "$1")
   oc=$(sed 's/\x1b\[[0-9;]*m//g' "$1.test" 2>/dev/null | awk '/^TESTRUN cases=[0-9]+/ { sub(/^TESTRUN cases=/, ""); n += $1 } END { print (n > 0 ? n + 0 : "null") }') || oc=null
-  [ "$oc" = null ] || [ ! -d "$1.testlog/cases" ] || { dc=$(($(find "$1.testlog/cases/ok" "$1.testlog/cases/failed" -maxdepth 1 -type f 2>/dev/null | wc -l))); oc=$dc; [ "$dc" != 0 ] || oc=null; } # as testdone() (lib/session.sh): a timed-out case is in failed too
+  [ "$oc" = null ] || [ ! -d "$1.testlog/cases" ] || { dc=$(testdone "$1" | jq '.done'); oc=$dc; [ "$dc" != 0 ] || oc=null; } # testdone() (lib/session.sh): a timed-out case is in failed too
   dc=$(cat "${logs[@]}" /dev/null 2>/dev/null | awk -F'\t' '$1 == "TESTRUN case" && $2 !~ /^\// && $2 !~ /(^|\/)\.\.(\/|$)/ { print $2 }' | sort -u | while IFS= read -r l; do [ ! -f "$1/$l" ] || sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$1/$l" | jq -cR --arg f "$l" '{f: $f, c: .}'; done | jq -cs 'group_by(.f) | map({key: .[0].f, value: map(.c)}) | from_entries') || dc='{}'
   for l in "${logs[@]}"; do printf '\n'; cat "$l" 2>/dev/null; done | jq -cRn --argjson rc "$2" --argjson s "$3" --argjson k "$k" --argjson oc "${oc:-null}" --argjson dc "${dc:-"{}"}" \
     --arg w "${TEST_WAIT:-}" --arg sw "${TEST_STEPWAIT:-}" --arg swa "${TEST_STEPWAITAT:-}" --arg re "${TEST_STEPEND:-}" --arg r "${TEST_RUN:-}" --arg f "${TEST_FREE:-}" --arg z "${TEST_REFUSED:-}" "$SLOTWAITAT"'

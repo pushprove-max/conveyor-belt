@@ -282,7 +282,7 @@ carddecideissue() { # <card id> <decision>
   locked decideissuekept "$1" "$ok" "$at" "$d" || rc=$?
   rm -rf "$d"; return $rc
 }
-# Prints <issue> <its newest card> of card <id> (the newest card none when no card of the issue is live), or refuses.
+# Prints <issue> <its newest card> of card <id> (the newest card none when the issue has no card live or in the ended list), or refuses.
 decideissueok() { # <card id>, under the records' lock (carddecideissue())
   local n c why
   n=$( { cardall "$1" && stdb ask issue retried "${1##*-}"; } | jq -rs --arg c "$1" \
@@ -295,7 +295,9 @@ decideissueok() { # <card id>, under the records' lock (carddecideissue())
   [ -z "$why" ] || { echo "conveyor: card $1 was given back, and card $c, the newest card of issue #$n, $why; $DECIDEONLY; nothing changed" >&2; return 2; }
   echo "$n ${c:-}"
 }
-decideissuecard() { stdb ask issue cards "$1" | jq -rs --argjson n "$1" 'last(.[] | objects | select(.issue == $n and .step == "picked") | .card) // empty'; } # <issue>: its newest live card, or nothing
+# <issue>: its newest card, or nothing: of the ended list (endedrecs(): a card that ended and that the archive run took
+# out of the card records, as one that landed) and then the card records, so a newer live card comes last.
+decideissuecard() { { endedrecs && stdb ask issue cards "$1"; } | jq -rs --argjson n "$1" 'last(.[] | objects | select(.issue == $n and .step == "picked") | .card) // empty'; }
 # After the write: the released text kept with the decision, then the check again. A card of the issue picked between
 # the first check and now read the body before the decision: said, exit 1.
 decideissuekept() { # <card id> <"<issue> <newest card>" the first check printed> <time> <folder: now, bodies, rev, revtext>, under the records' lock

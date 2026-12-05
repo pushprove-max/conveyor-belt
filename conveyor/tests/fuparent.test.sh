@@ -122,12 +122,14 @@ t_fupretry() {
 
 # Bug it catches: the snapshot asked GitHub again for the body of an open parent its open issues already hold, so a
 # failed second read showed the follow-up's parent as unread while the pick read its lines. #7 is open with
-# "Depends on: #8" and GitHub's answer for #7 fails: the snapshot still waits on #8 from #7.
+# "Depends on: #8" and GitHub's answer for #7 fails: the snapshot still waits on #8 from #7, and GitHub is not asked
+# for #7's body at all (bug: a parentlines() that asked for every parent again, and still took the open body, passed).
 t_fupopenparent() {
   fpsetup open $'Fix it.\n\nDepends on: #8'
   : > "$STUB/body-fail.7"
   local out
   out=$(loop snapshot --fresh) || fail "no snapshot"
+  ! grep -qx 7 "$STUB/body-asked" 2>/dev/null || fail "the snapshot asked GitHub for the body of the open parent #7, which its open issues hold: $(cat "$STUB/body-asked")"
   [ "$(jq -c --arg c "$FPID" '.queue.cards[] | select(.card == $c) | [.waitsFor, .fromParent]' <<<"$out")" = '[[8],{"parent":7,"waitsFor":[8]}]' ] \
     || fail "the snapshot of the follow-up $FPID of the open #7 (Depends on: #8), with GitHub's read of #7 failing, does not wait on #8 from #7: $(jq -c .queue.cards <<<"$out")"
 }

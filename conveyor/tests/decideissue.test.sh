@@ -174,6 +174,20 @@ t_decideissueold() {
     || fail "decide $DIC, given back with its next card $DIC2 in flight, did not refuse naming $DIC2, or changed issue 7's body: exit $rc: $out"
 }
 
+# Bug it catches: decide with the id of a card given back looked for the issue's newest card in the live card records
+# alone, so once its next card $DIC2 landed and the archive run moved its lines to the ended list, it edited the issue.
+# Refused naming $DIC2 as landed; issue 7's body stays as it was.
+t_decideissuearch() {
+  disetup; local out rc was
+  out=$(loop retry 7 --no-decision 2>&1) || fail "retry 7 --no-decision did not give $DIC back: $out"
+  mkdir -p "$ST/archive" && { dipicked; dipicked | jq -c '.step = "landed" | .time = "2026-11-01T00:09:00Z"'; } > "$ST/archive/ended.jsonl" \
+    || fail "the ended list could not be written"
+  was=$(dibody)
+  out=$(loop decide "$DIC" 'Use the left panel' 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"card $DIC was given back, and card $DIC2, the newest card of issue #7, has landed"*"nothing changed" ]] && [ "$(dibody)" = "$was" ] \
+    || fail "decide $DIC, given back with its next card $DIC2 landed and moved to the ended list, did not refuse naming $DIC2, or changed issue 7's body: exit $rc: $out"
+}
+
 # Bug it catches: decide read and wrote GitHub under the records' lock, so a slow GitHub held every card's record
 # writes. What must stay true: a card of the issue picked between decide's check and its write, which read the body
 # before the decision, is named. The gh stub's edit acts as that pick: it takes the records' lock without waiting and

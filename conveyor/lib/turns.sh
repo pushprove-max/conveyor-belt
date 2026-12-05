@@ -27,14 +27,30 @@ pickidle() {
 # openissues(), lib/issues.sh) is new at each read of the same answer, so it stays out of the hash. A pick weighs it
 # only against the card records' lines (jq/upnext.jq holds a split slice until a read in a later second than its split
 # line), so a read that is not in a later second than the card records' last write fails here: the turn makes a full
-# pick and keeps nothing. An answer that is not a list of issues fails too.
+# pick and keeps nothing. An answer that is not a list of issues fails too, and so do inputs while a card with no GitHub
+# issue waits on an issue of another repository (pickfar()), whose state no input holds.
 pickinputs() { # <open issues json>
   local f l m
+  ! pickfar || return 1
   m=$(p_stat "$STATE") && [ -n "$m" ] && m=${m#* } || m=0
   l=$(jq -ce --argjson m "$m" 'if type != "array" or any(.[]; type != "object") then error("not a list of issues")
       elif any(.[]; .readAt | type == "string" and fromdateiso8601 <= $m) then error("read in the second of the card records last write")
       else map(del(.readAt)) end' <<<"$1" 2>/dev/null) || return 1
   { printf '%s\n' "$l"; for f in "$STATE" "$CONTROL" "$TACARDS"; do p_filekey "$f" || echo "none $f"; done; } | p_sha256
+}
+# 0 when a card of TACARDS that is not held and has not landed (TADONE, in the card records or the ended list) names an
+# issue of another repository on its `Depends on:` lines (farneeds): the full pick asks GitHub for that issue's state
+# (farstates() in testpick(), lib/testaction.sh), so its closing changes no pick input. 0 too when the records do not
+# read; 1 with no such card, or no TACARDS that reads (testpick() reads no card then).
+pickfar() {
+  local ids l
+  [ -s "${TACARDS:-}" ] || return 1
+  ids=$(jq -c "$DEPS"'[.cards | arrays | .[] | objects | select((.held | not) and farneeds != []) | .card // ""]' "$TACARDS" 2>/dev/null) || return 1
+  [ "$ids" != '[]' ] || return 1
+  l=$({ stdb ask issue cards 0 && echo && endedrecs; } 2>/dev/null) || return 0
+  l=$(jq -Rn --argjson ids "$ids" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" \
+    '([inputs | fromjson? | objects | select('"$TADONE"') | .card | strings] | INDEX(.)) as $landed | any($ids[]; $landed[.] == null)' <<<"$l") || return 0
+  [ "$l" != false ]
 }
 # 0 when the kept line is `<epoch seconds> <sha256>` with these inputs, written under PICKFULL seconds ago. Any other
 # file (empty, two lines, another shape) is refused with its first line named, and the turn makes a full pick.

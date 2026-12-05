@@ -188,10 +188,11 @@ t_fulllimit() {
   fslim nowall 14400 '{"wall": null}' '{"how": "full"}'
   unset -f fslim
   # Bug caught (#2719 review): a run stopped at its limit (124) or by a signal (143) must record no wall; one that ended
-  # by itself, passed (0) or failed (1), records its seconds.
+  # by itself, passed (0) or failed (1), records its seconds. The clock is fixed in the subshell (EPOCHSECONDS, unset
+  # and set again, is a plain number): read twice, a second that ended between the reads gave 11 now and then.
   local e got
   for e in 0:10 1:10 124: 143:; do
-    got=$(fullwall $((EPOCHSECONDS - 10)) "${e%%:*}")
+    got=$(unset EPOCHSECONDS; EPOCHSECONDS=1000; fullwall 990 "${e%%:*}")
     [ "$got" = "${e#*:}" ] || fail "fullwall() of a run 10 s long that exited ${e%%:*} gave '$got', not '${e#*:}'"
   done
 }

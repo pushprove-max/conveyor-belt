@@ -315,7 +315,8 @@ next `run` or `serve` stops those processes, says so on one line and takes the l
   the inputs of the pick did not change since the last pick found nothing ready. The inputs are the open issues that
   GitHub gives, and the size and change time of the card records, the control record and the record of the cards with
   no GitHub issue. The loop keeps them as one line, `pickinputs`, in the state folder. A full pick still runs every
-  300 seconds, and at the first turn after one of the inputs changes.
+  300 seconds, and at the first turn after one of the inputs changes. While a card with no GitHub issue waits on an
+  issue of another repository, each turn makes a full pick: the inputs do not show when that issue closes.
 
 A pick has two steps. First it makes a plan without the card records' lock: it reads the card queue, it asks GitHub
 what the queue needs, and it keeps the list of candidates in their order. Then it takes the lock and goes down that

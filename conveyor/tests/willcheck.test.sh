@@ -27,6 +27,16 @@ wcrecs() {
 wcarch() { mkdir -p "$ST/archive" && wcrecs "archive/$1" "$2" && gzip "$ST/archive/$1.jsonl" || fail "the archive file $1 could not be written"; }
 # wcissue <body> [<title>]: issue 7 with <body> (and <title>), as card() holds it.
 wcissue() { issue 7 2026-01-01 | jq -c --arg b "$1" --arg t "${2:-}" '.body = $b | if $t == "" then . else .title = $t end'; }
+# The fixture of the cases on the section's length: 20 accepted findings on the long path WCLONG (finding i, i + 1 days
+# old, of <words> words and <tail>) in the card records, and in ISSUE (the caller's) issue 7 that names WCLONG, with
+# 6 Done-when items of 55 words each.
+WCLONG=lib/a-folder-with-a-long-name-for-the-limit/a-second-folder/a.sh
+wclong() { # <words> <tail>
+  local long
+  wcrecs cards "$(jq -cn --arg p "$WCLONG" --argjson w "$1" --arg t "$2" '[range(20) as $i | ["c\($i)", ($i + 1), "[P2] \($p):\($i) Finding \($i) \("word " * $w)\($t)", "accepted"]]')"
+  long=$(for k in item test docs item item item; do printf -- '- %s\n' "$(printf "$k %.0s" $(seq 1 55))"; done)
+  ISSUE=$(wcissue "Fix \`$WCLONG\`."$'\n\n## Done when\n'"$long")
+}
 # The section of <prompt>: its heading line to the next heading.
 wcsect() { awk '$0 == "# What the review will check" { s = 1; print; next } s && /^# / { exit } s' <<<"$1"; }
 
@@ -108,13 +118,11 @@ t_willcheckmove() {
 # whose own review gave 6 findings loses one to the count of 5, which counts the older findings alone.
 t_willcheckcut() {
   setup "[$(issue 7 2026-01-01)]"
-  local p=lib/a-folder-with-a-long-name-for-the-limit/a-second-folder/a.sh
-  wcrecs cards "$(jq -cn --arg p "$p" '[range(20) as $i | ["c\($i)", ($i + 1), "[P2] \($p):\($i) Finding \($i) \("word " * 60). Proof: x", "accepted"]]')"
-  local long; long=$(for k in item test docs item item item; do printf -- '- %s\n' "$(printf "$k %.0s" $(seq 1 55))"; done)
+  local p=$WCLONG ISSUE
+  wclong 60 '. Proof: x'
   local own; own=$(jq -cn '{line: "[P1] lib/own.sh:3 Own finding one \("word " * 60). Proof: x"}, {line: "[P2] lib/own.sh:9 Own finding two \("word " * 60)."}')
   local six; six=$(jq -cn 'range(6) as $i | {line: "[P2] lib/own.sh:\($i) Own short finding \($i)."}')
-  ISSUE=$(wcissue "Fix \`$p\`."$'\n\n## Done when\n'"$long") \
-    fx_in 'export CONVEYOR_NOW='"$WCNOW"'; willcheck c1-7 "$ISSUE" '"${own@Q}"'; echo "@@"; I=$(jq -c --arg b "Fix '"$p"'." ".body = \$b" <<<"$ISSUE")
+  ISSUE=$ISSUE fx_in 'export CONVEYOR_NOW='"$WCNOW"'; willcheck c1-7 "$ISSUE" '"${own@Q}"'; echo "@@"; I=$(jq -c --arg b "Fix '"$p"'." ".body = \$b" <<<"$ISSUE")
       willcheck c1-7 "$I"; echo "@@"; willcheck c1-7 "$I" '"${six@Q}"
   local out a b c k
   out=$(cat "$T/$CASE/run.out"); a=${out%%$'\n@@\n'*}; b=${out#*$'\n@@\n'}; c=${b#*$'\n@@\n'}; b=${b%%$'\n@@\n'*}; k=$(grep -c "^- $p:" <<<"$a")
@@ -323,13 +331,12 @@ t_willcheckpatbad() {
 # section to 2,000 characters or more; or a pattern line passes 180 characters, or more than 2 are listed.
 t_willcheckpatcut() {
   setup "[$(issue 7 2026-01-01)]"
-  local p=lib/a-folder-with-a-long-name-for-the-limit/a-second-folder/a.sh long pats
-  wcrecs cards "$(jq -cn --arg p "$p" '[range(20) as $i | ["c\($i)", ($i + 1), "[P2] \($p):\($i) Finding \($i) \("word " * 30).", "accepted"]]')"
+  local p=$WCLONG pats ISSUE
+  wclong 30 '.'
   pats=$(jq -cn --arg p "$p" --argjson one "$(wcpat x filed P1 x)" '[range(10) as $i | $one + {id: "p\($i)", target: $p, summary: "Rule \($i) \("word " * 60)"}]')
   mkdir -p "$ST/testactions" && jq -cn --argjson p "$pats" '{watermarkSha: null, lastScanId: "s1", lastScanAt: null, patterns: $p}' > "$ST/testactions/patterns.json" \
     || fail "the patterns store could not be written"
-  long=$(for k in item test docs item item item; do printf -- '- %s\n' "$(printf "$k %.0s" $(seq 1 55))"; done)
-  ISSUE=$(wcissue "Fix \`$p\`."$'\n\n## Done when\n'"$long") fx_in 'export CONVEYOR_NOW='"$WCNOW"'; willcheck c1-7 "$ISSUE"'
+  ISSUE=$ISSUE fx_in 'export CONVEYOR_NOW='"$WCNOW"'; willcheck c1-7 "$ISSUE"'
   local s; s=$(cat "$T/$CASE/run.out")
   [ "$RC" = 0 ] && [ "${#s}" -lt 2000 ] && [ "$(grep -c '^- Pattern \[' <<<"$s")" = 2 ] && [ "$(grep '^- Pattern \[' <<<"$s" | awk '{ print length }' | sort -u)" = 180 ] \
     && [ "$(grep -n '^- Pattern \[p1\]' <<<"$s" | cut -d: -f1)" -lt "$(grep -n "^- $p:0 " <<<"$s" | cut -d: -f1)" ] \
