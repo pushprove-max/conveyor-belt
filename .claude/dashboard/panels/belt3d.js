@@ -431,11 +431,6 @@
     draw();
     run();
   }
-  function findings(n) {
-    if (!n) return '';
-    const f = ['P0', 'P1', 'P2', 'P3'].filter((k) => num(n[k]) && n[k] > 0).map((k) => `${n[k]} ${k}`).join(', ');
-    return f ? `(${f})` : '(no findings)';
-  }
   function details() {
     const box = view.detail, c = view.pin ? view.byKey.get(view.pin) : null;
     // Closed, it is out of sight and inert: nothing in it takes the focus. The old text stays while it slides away.
@@ -479,9 +474,12 @@
     }
     if (c.reviews.length) {
       parts.push(h('h3', null, 'Reviews'));
+      // A row a review: its state chip and a mark a severity count, the review parts (parts/belt-reviews.js parts()),
+      // with no judge chips and no lists.
+      const RV = window.DASH_APP.use('belt-reviews', {});
       c.reviews.forEach((r) => {
-        const p = h('p', null, `Round ${r.round}: `);
-        p.append(h('b', r.verdict === 'GO' ? 'go' : 'nogo', r.verdict || 'no verdict'), r.counts ? ` ${findings(r.counts)}` : '');
+        const p = h('p', 'fact-row b3-review');
+        p.append(...RV.parts(ctx, r, { zero: false, press: () => {} }).head);
         parts.push(p);
       });
     }

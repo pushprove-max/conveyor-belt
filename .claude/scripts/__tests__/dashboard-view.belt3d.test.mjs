@@ -390,7 +390,7 @@ test('belt3d: hover shows the full title in the tooltip; a click opens the detai
   assert.ok(box.classList.contains('open') && !box.hasAttribute('inert'));
   assert.deepEqual(Array.from(box.querySelectorAll('.b3-six li'), (li) => [li.className, li.childNodes[1].textContent]),
     [['s-done', 'Build'], ['s-done', 'Review'], ['s-skipped', 'Fix'], ['s-failed', 'Test'], ['s-todo', 'Land'], ['s-todo', 'Push']]);
-  for (const s of ['Stuck', '#13', 'Broken build', 'Stuck at Test', 'Progress40 of 40 run', '3failed', 'Round 1: GO', 'Stuck because', 'tests failed twice', 'Stuck for 15 min.', 'Cost so far $0.75']) {
+  for (const s of ['Stuck', '#13', 'Broken build', 'Stuck at Test', 'Progress40 of 40 run', '3failed', 'Review 1: passed', 'Stuck because', 'tests failed twice', 'Stuck for 15 min.', 'Cost so far $0.75']) {
     assert.ok(box.textContent.includes(s), `the details show "${s}": ${box.textContent}`);
   }
   frames(w);
@@ -403,7 +403,7 @@ test('belt3d: hover shows the full title in the tooltip; a click opens the detai
     'a narrow panel: the details open below the floor at its width, and the floor keeps the whole stage');
   w.scene3d.o.pick('sample:c7-9');
   assert.deepEqual(Array.from(box.querySelectorAll('.b3-six em'), (e) => e.textContent), ['30 s', '31 s', 'skipped', '2 min so far', '', '']);
-  for (const s of ['Round 1: GO (no findings)', 'Cost so far $0.50 · 0 turns in this step']) assert.ok(box.textContent.includes(s), `"${s}": ${box.textContent}`);
+  for (const s of ['Review 1: passed', 'Cost so far $0.50 · 0 turns in this step']) assert.ok(box.textContent.includes(s), `"${s}": ${box.textContent}`);
   // Bug it catches (#2955): "142 of 205 run, 0 failed" as a sentence. The share run is a measure with its bar (69%),
   // the failed count a red count tile, dim at 0.
   const tests = box.querySelector('.fact-row');
@@ -412,7 +412,25 @@ test('belt3d: hover shows the full title in the tooltip; a click opens the detai
   assert.deepEqual(countTiles(tests), ['0 failed']);
   assert.equal(tests.querySelector('.fact-count').className, 'fact-count fact-bad fact-zero');
   w.scene3d.o.pick('sample:c3-63');
-  assert.ok(box.textContent.includes('Round 1: NO-GO (1 P1, 2 P2)') && box.textContent.includes('Review 2'), box.textContent);
+  assert.ok(box.textContent.includes('Review 2'), box.textContent);
+  // Bug it catches (#2954 D5): a review in the details was the sentence "Round 1: NO-GO (1 P1, 2 P2)". It is one row
+  // of the review parts: the state chip, then one severity mark a count with its level, and no judge chip or list.
+  const rev = box.querySelector('.b3-review');
+  assert.deepEqual(Array.from(rev.children, (e) => [e.textContent, e.dataset.level || e.className]),
+    [['Review 1: changes asked', 'chip chip-warn'], ['1 P1', 'P1'], ['2 P2', 'P2']]);
+  assert.ok(!box.textContent.includes('Round 1') && !box.textContent.includes('(1 P1, 2 P2)'), `no sentence: ${box.textContent}`);
+  assert.equal(box.querySelector('.insp-judge-chip, .review-judge-at, .insp-judge-at'), null, 'no judge chip and no list');
+  // Bug it catches: in the light theme the row's chips and marks kept the theme's pale fills (--warn-bg #fcefd6) under
+  // the stage's light text (1.43:1). A stylesheet check: jsdom resolves no custom property through the cascade.
+  // Each fill must be a faint mix of its own tone, and each tone a stage colour: an opaque pale fill fails here.
+  assert.ok(rev.classList.contains('fact-row'), 'the review row takes the details\' fact-row colours');
+  const tint = /\.b3-detail \.fact-row \{([^}]*)\}/.exec(css);
+  assert.ok(tint, 'the details set their own colours');
+  for (const t of ['ok', 'warn', 'bad', 'info', 'quiet']) {
+    assert.match(tint[1], new RegExp(`--${t}: var\\(--b3-[a-z]+\\);`), `--${t} is a stage colour`);
+    const mix = new RegExp(`--${t}-bg: color-mix\\(in srgb, var\\(--${t}\\) (\\d+)%, transparent\\);`).exec(tint[1]);
+    assert.ok(mix && Number(mix[1]) <= 20, `--${t}-bg is a faint tint of --${t}: ${tint[1]}`);
+  }
   w.scene3d.o.pick('sample#24');
   assert.ok(box.textContent.includes('Waiting on#20 Next up (Queued)'), box.textContent);
   box.querySelector('.b3-close').click();

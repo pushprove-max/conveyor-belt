@@ -704,7 +704,6 @@ a.fact-id { text-decoration: underline; }
 .declined-proof { margin-top: var(--sp-1); }
 .declined-proof-label { display: block; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
 .day-totals .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
-.tl-findings { font-weight: 500; color: var(--muted); font-size: var(--fs-xs); }
 .tl-lane { position: relative; min-width: 0; height: 8px; border-radius: 4px; background: var(--surface-2); }
 .tl-bar { position: absolute; top: 0; bottom: 0; min-width: 3px; border-radius: 4px; background: var(--ok); }
 .tl-item[data-state="now"] .tl-bar { background: var(--accent); }
@@ -2047,11 +2046,16 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
 .b3-six .s-done span { background: rgba(116, 223, 163, .16); color: var(--b3-ok); }
 .b3-six .s-failed { color: var(--b3-bad); } .b3-six .s-failed span { background: rgba(255, 157, 149, .18); }
 .b3-six .s-todo, .b3-six .s-skipped { color: var(--b3-dim); }
-/* The Board's facts as parts in the details (count tiles and measures, .fact-*) take the stage's dark colours. */
+/* The Board's facts as parts in the details (count tiles, measures, review rows, .fact-*, .chip-*, .declined-level)
+   take the stage's dark colours. Each tone's fill is a faint tint of that tone, so no theme's pale fill holds the stage's
+   light text. */
 .b3-detail .fact-row { --text: var(--b3-text); --muted: var(--b3-muted); --border: var(--b3-hair); --surface-2: rgba(170, 178, 194, .1);
-  --ok: var(--b3-ok); --warn: var(--b3-warn); --bad: var(--b3-bad); --info: var(--b3-accent); }
+  --ok: var(--b3-ok); --warn: var(--b3-warn); --bad: var(--b3-bad); --info: var(--b3-accent); --accent: var(--b3-accent); --quiet: var(--b3-muted);
+  --ok-bg: color-mix(in srgb, var(--ok) 16%, transparent); --warn-bg: color-mix(in srgb, var(--warn) 16%, transparent);
+  --bad-bg: color-mix(in srgb, var(--bad) 18%, transparent); --info-bg: color-mix(in srgb, var(--info) 16%, transparent);
+  --quiet-bg: color-mix(in srgb, var(--quiet) 10%, transparent); }
 .b3-pb { height: 6px; margin-bottom: 7px; background: rgba(170, 178, 194, .16); border-radius: 99px; overflow: hidden; }
-.b3-detail .go { color: var(--b3-ok); } .b3-detail .nogo, .b3-detail .why { color: var(--b3-bad); }
+.b3-detail .why { color: var(--b3-bad); }
 .b3-detail .b3-meta { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--b3-hair); color: var(--b3-muted); font-size: var(--fs-xs); }
 .b3-close { position: absolute; top: 12px; right: 12px; width: 28px; height: 28px; border-radius: 8px; background: rgba(30, 36, 48, .6); border: 1px solid var(--b3-hair); color: var(--b3-muted);
   font-size: var(--fs-lg); line-height: 1; cursor: pointer; }

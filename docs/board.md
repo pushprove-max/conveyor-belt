@@ -312,6 +312,9 @@ the note under **Pause all projects** say what the button does, at each width.
     The build machine's answer shows under the buttons. When the build machine refuses, the answer says why, and you
     can press the button again. On a phone, the buttons wrap onto more lines.
 - **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
+  Click a card to open its details. Under **Reviews**, each review is one row: its state chip, for example **Review
+  2: changes asked**, and one mark for each severity count, for example **1 P1** and **2 P2**. The row has no judge
+  chips, and nothing in it opens a list of findings.
 - **Rules**: **All projects** first, in the **Projects** view ([All projects](#all-projects)), then the panels **Presets**,
   **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
   **Model prices**, one at a time: a bar at the top picks the view ([Rules](#rules)). Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
@@ -2028,9 +2031,10 @@ issue number, as a link, and the issue title.
 - Each step is one row: its name, a chip with its state (Done, Running, Failed, To come or Skipped), its bar and its
   time at the right. A step with no time shows no time and no bar. The time of a running step counts on. On a phone,
   the name, chip and time are on one line and the bar is under them.
-- A finished review reads "Review 2: passed" or "Review 2: changes asked". A review the judge read says "judge: N
-  accepted, M declined". The bar of a review step is named only "Review 2". The verdict, the count of findings and the
-  judge's counts are on one line under the bar. Each finding has an id, E1, E2 and so on, that it keeps from one review
+- The bar of a review step is named only "Review 2". Under the bar, a finished review has one line: its state chip,
+  **Review 2: passed** or **Review 2: changes asked**, then one mark for each severity count, for example **1 P1** and
+  **2 P2**, each in the colour of its level. A review the judge read then says "judge: N accepted, M declined". This
+  line has no judge chips. Each finding has an id, E1, E2 and so on, that it keeps from one review
   to the next. A finding that came back after its fix says so, for example "E2 came back after 2 fix rounds".
 - A review with findings is closed under its bar. Its line (verdict, counts and judge) is what you click to open it.
   Open it to see its findings, one row each, in the order the reviewer gave them. A review with no findings shows

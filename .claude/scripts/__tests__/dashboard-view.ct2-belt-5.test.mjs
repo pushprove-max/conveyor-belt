@@ -446,10 +446,15 @@ test("a card's steps are bars in order on one time axis, the set-up folded, a re
     // The set-up is one bar that opens to its four steps.
     assert.deepEqual(Array.from(items[0].querySelectorAll('.tl-parts li'), (li) => li.textContent), ['picked: done', 'worktree ready: done, 10 s', 'dependencies linked: done, 5 s', 'brief written: done, 45 s']);
     assert.equal(items[0].querySelector('.tl-parts').open, false);
-    // A review's verdict chip and its findings.
-    assert.equal(items[2].querySelector('.tl-review .chip').textContent, 'changes asked');
-    assert.equal(items[2].querySelector('.tl-findings').textContent, '1 P1, 2 P2');
-    assert.equal(items[6].querySelector('.tl-review .chip').textContent, 'passed');
+    // Bug it catches (#2954 D5): the Card Timeline's review row drew its counts as one bare span, "1 P1, 2 P2". It has
+    // the review parts' state chip and one severity mark a count, each with its level, and no judge chips or lists.
+    const rv = items[2].querySelector('.tl-review');
+    assert.equal(rv.querySelector('.chip').textContent, 'Review 1: changes asked');
+    assert.deepEqual(Array.from(rv.querySelectorAll('.declined-level.insp-sev'), (m) => [m.textContent, m.dataset.level]), [['1 P1', 'P1'], ['2 P2', 'P2']]);
+    assert.ok(!rv.textContent.includes('1 P1, 2 P2'), `no sentence of counts: ${rv.textContent}`);
+    assert.equal(items[2].querySelector('.insp-judge-chip, .review-judge-at, .insp-judge-at'), null, 'no judge chip and no list');
+    assert.equal(items[6].querySelector('.tl-review .chip').textContent, 'Review 3: passed');
+    assert.equal(items[6].querySelector('.tl-review .insp-sev'), null, 'a review with no findings has no mark');
     // The failed tests: red (failed), with the run's recorded reason in its text, read on hover or focus; each item is focusable.
     assert.equal(items[7].dataset.state, 'failed');
     assert.equal(items[7].querySelector('.tl-tip').textContent, 'Tests: failed, 3 min, 11:25 AM to 11:28 AM: exit 124: timeout');

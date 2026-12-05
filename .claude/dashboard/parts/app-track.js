@@ -5,12 +5,12 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list, markChips, now, num, output,
+  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, form, h, judged, lintRows, list, markChips, now, num, output,
     parse, pathsIn, proofAt, rawCopy, refill, repoOf, reviewFold, reviewList, setAttr, setData, setHidden, setText, since, testFails, tip, took,
-    verdictSaid, when;
-  const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list,
+    when;
+  const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, form, h, judged, lintRows, list,
     markChips, now, num, output, parse, pathsIn, rawCopy, refill, reviewFold, reviewList, proofAt, repoOf, setAttr, setData, setHidden, setText, since,
-    testFails, tip, took, verdictSaid, when } = app);
+    testFails, tip, took, when } = app);
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
   const STEP_MARK = { done: '✓', now: '▶', skipped: '–', failed: '✗', todo: '·' };
   const STEP_CHIP = { done: ['Done', 'ok'], now: ['Running', 'info'], failed: ['Failed', 'bad'], todo: ['To come', 'quiet'], skipped: ['Skipped', 'quiet'] };
@@ -193,7 +193,7 @@
     const name = (parts.length > 1 || SETUP.test(last.name) ? 'Setup' : review ? `Review ${review[1]}`
       : BAR_NAME[last.name] || last.name.charAt(0).toUpperCase() + last.name.slice(1)) + (num(n) ? ` (${n})` : '');
     const why = parts.map((s) => s.why).find((w) => typeof w === 'string' && w) || '';
-    return { parts, state, name, verdict: review ? review[2] || null : null, counts: review ? last.counts : null, judge: review ? last.judge : null, why };
+    return { parts, state, name, round: review ? Number(review[1]) : null, verdict: review ? review[2] || null : null, counts: review ? last.counts : null, judge: review ? last.judge : null, why };
   }
   // A running test run's progress, from its track: its cases ("142 of 205 tests · 2 failed") when its command gave a
   // count (tests), else its files ("3 of 6 test files"); null when the track has neither (no test run in progress).
@@ -365,12 +365,13 @@
     state.classList.add('tl-state');
     Object.assign(b, { lane, bar, dur: h('span', 'tl-dur'), tip: h('span', 'tl-tip') });
     li.append(label, state, b.dur, lane, b.tip);
-    // A review's verdict, findings count and what the judge made of it (its declined count opening the card's lines in
-    // the Declined panel) are one line under the bar: the label is too narrow for them. A review with findings has that
-    // line as the summary of one closed fold that holds its findings and the copy of its raw text (reviewFold).
-    const f = findings({ counts: b.counts }), jd = judged(b, at.card), line = h('p', 'tl-review');
-    if (b.verdict) line.append(chip(verdictSaid(b.verdict), b.verdict === 'GO' ? 'ok' : 'warn'));
-    if (f) line.append(h('span', 'tl-findings', f));
+    // A review's state chip and a mark a severity count (the review parts, parts/belt-reviews.js parts(), with no judge
+    // chips) and what the judge made of it (its declined count opening the card's lines in the Declined panel) are one
+    // line under the bar: the label is too narrow for them. A review with findings has that line as the summary of one
+    // closed fold that holds its findings and the copy of its raw text (reviewFold).
+    const { head } = window.DASH_APP.use('belt-reviews', {}).parts(app, { round: b.round, verdict: b.verdict, counts: b.counts }, { zero: false, press: () => {} });
+    const jd = judged(b, at.card), line = h('p', 'tl-review');
+    line.append(...(b.verdict ? head : head.slice(1)));
     if (jd) line.append(jd);
     const said = b.parts.flatMap((s) => stepSaid(b, s, at)), held = said.filter((e) => e.matches('.review-findings, .review-raw'));
     if (held.length) li.append(reviewFold(line, held, at.mine, held[0].dataset.step)); else if (line.childNodes.length) li.append(line);
