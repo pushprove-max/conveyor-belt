@@ -95,10 +95,16 @@ def qcmds: [match("(?:'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\"|\\\\(?s:.)|[^;\\n&|'
 # as only they show that an expansion stays one word. api: call for `gh api`. anyflag: each flag of gh api with its
 # value, which may hold single-quoted text and double-quoted text with no expansion, spaces and newlines in them too
 # (a comment edit's `-f body='...'` with a code span or a `$` in it), and in double quotes a character after a
-# backslash, which is text (`-f body="a \`b\` \$5"`); getflag: those of a GET (no field, no --input, a
+# backslash, which is text (`-f body="a \`b\` \$5"`), but out of quotes no expansion, glob, brace list or redirection
+# character, which bash can split into more words (`-X $M`, M='POST repos/o/n/issues -f title=x --jq'); getflag: those of a GET (no field, no --input, a
 # method only GET), with no expansion in a value; curlget and wgetget: the flags of a curl or wget that sends no body and sets no method, with a value in quotes or with no expansion
 # (val). No value ends in a backslash, which joins the next line to the command.
-def call($prog; $flag; $end): "^[\\s({!]*((do|then|else|elif|if|while|until|time)\\s+|\\w+=\\$\\(\\s*)*\($prog)(?>\($flag))*\\s+\($end)(?>\($flag))*[\\s)]*$";
+def lch: "[\\w@%+=:,./-]";
+# redir: a redirection (`2>err`, `>>log`, `<in`, `&>out`, `2>&1`, `>&-`), which adds no argument, so call reads it as
+# a flag; its target is lch, single-quoted text, double-quoted text with no expansion or a file descriptor. A here-doc,
+# a here-string, a process substitution or a target with an expansion is no redir, and leaves the command a filing.
+def redir: "\\s+[0-9]*(>>?|>\\||&>>?|<|[<>]&)\\s*(\(lch)+|'[^']*'|\"[^\"$`\\\\]*\"|&?[0-9]+-?|&-)(?=\\s|$)";
+def call($prog; $flag; $end): "^[\\s({!]*((do|then|else|elif|if|while|until|time)\\s+|\\w+=\\$\\(\\s*)*\($prog)(?>\($flag)|\(redir))*\\s+\($end)(?>\($flag)|\(redir))*[\\s)]*$";
 def api($flag; $end): call("gh\\s+api"; $flag; $end);
 def val: "([^\\s$`'\"\\\\]+|'[^']*'|\"[^\"$`\\\\]*\")";
 # curlopt($f; $v): curlget's flags with no value, and the flags $f with a value of the form $v (curlsend reads more
@@ -106,7 +112,7 @@ def val: "([^\\s$`'\"\\\\]+|'[^']*'|\"[^\"$`\\\\]*\")";
 def curlopt($f; $v): "\\s+(-[sSLfiIknv]+|--(silent|show-error|location|fail|include|head|insecure|netrc|compressed|verbose)|(\($f))(=|\\s+)?\($v))(?=\\s|$)";
 def curlget: curlopt("-[Hou]|--(header|output|user)"; val);
 def wgetget: "\\s+(-[qS]+|--(quiet|server-response)|(-[qS]*O|--(output-document|header))(=|\\s+)?\(val))(?=\\s|$)";
-def anyflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-[XHfFqtp]|--(method|header|raw-field|field|input|jq|template|hostname|cache|preview))(=|\\s+)?(?>(?:[^\\s\\\\'\"]|'[^']*'|\"(?:[^\"$`\\\\]|\\\\(?s:.))*\"|['\"])+))(?=\\s|$)";
+def anyflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-[XHfFqtp]|--(method|header|raw-field|field|input|jq|template|hostname|cache|preview))(=|\\s+)?(?>(?:[^\\s\\\\'\"$`*?\\[{}<>()]|'[^']*'|\"(?:[^\"$`\\\\]|\\\\(?s:.))*\"|['\"])+))(?=\\s|$)";
 def getflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-X|--method)(=|\\s+)?GET|(-[qtHp]|--(jq|template|header|hostname|cache|preview))(=|\\s+)?[^\\s$`\\\\]+)(?=\\s|$)";
 # An endpoint word: wch is a character of it that expands nothing and opens no quote, sch one of a host, owner or repo
 # name (a letter, digit, `_`, `.` or `-`: no `?` or `#` ends the path there), and dvar a $name or ${name}, which inside
@@ -133,7 +139,6 @@ def opath: "(https?://\(sch)+)?(/api/v3)?/?repos/(\\{owner\\}|(?!\\.\\.?(?!\(sch
 # otherhost: a URL of lch to a host whose name holds no `github` (a local proxy), with no `/repos/`, `/graphql`,
 # `/api/v3` or `..` in it, so it names no issues list. A curl of curlsend flags to one otherhost files no issue,
 # whatever it sends.
-def lch: "[\\w@%+=:,./-]";
 def sval: "(\(lch)+|'[^']*'|\"([^\"$`\\\\]|\(dvar))*\")";
 def curlsend: curlopt("-[sSLfiIknv]*[HoudX]|--(header|output|user|request|data|data-raw|data-binary|data-ascii|json)(?![\\w-])"; sval);
 def otherhost: "https?://(?!\(sch)*(?i:github))\(sch)+(:[0-9]+)?(?!\(lch)*(?i:/repos/|/graphql|/api/v3|\\.\\.))(/\(lch)*)?";
@@ -153,15 +158,25 @@ def unfiled: qcmds | map(select((gsub("'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\""; "
     or test(call("wget"; wgetget; endword("https?://\(wch)+"; "https?://(\(wch)|\(dvar))+"))) | not))) | join(";");
 # unedits: with strict, the commands that are a `gh api` PATCH dropped.
 def unedits: if strict then cmds | map(select(test("\\bgh(-write)?\(flags)\\s+api(\\s+\\S+)*?\\s+(-X\\s*|--method[=\\s]\\s*)(?i:PATCH)\\b") | not)) | join(";") else . end;
+# globbed: a `gh api` command with a glob (`*`, `?`, `[`) or a brace list (a `{` with a `,` or `..` after it in its word)
+# out of quotes and not after a backslash, in any word: bash can make that word an issues path, or more words, which
+# the filing test below cannot read (`gh api -X POST repos/o/n/issue[s] -f title=x`, with a file of that name). A quoted
+# part and an escaped character are text, and gh's `{owner}` has no comma. With strict, a PATCH is dropped, as unedits
+# drops it.
+def globbed: qcmds | map(gsub("'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\"|\\\\(?s:.)"; "_")) | join(";") | unedits | cmds
+  | any(test("\\bgh(-write)?\(flags)\\s+api(?!\\S)") and test("[*?\\[]|\\{\\S*(,|\\.\\.)"));
 def writes: test("(?i:\\bpost\\b)|\\s-(-(data|json|form|upload-file|body)|[a-zA-Z]*[dFT])");
 .tool_input.command // "" | masked
 # A backslash and newline are joined before unfiled cuts the command (cmds), as bash joins the two lines; an escaped
 # backslash (`\\`) before a newline is kept, so that newline still ends the command.
 | gsub("(?<b>\\\\\\\\)|\\\\\\n"; .b // "")
+# globbed reads the commands before unfiled drops any: a read's bare endpoint or flag value can hold a brace list
+# that bash makes into a post (`gh api {repos/o/n/issues,-f,title=x}`).
+| globbed as $g
 | unfiled
 | gsub("\\$?[\"\u0027]|\\\\(\\n|\\\\)?"; "")
 | unedits
-| test("\\b(issue(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+((create|new)\\b|\(vword))|gh(-write)?\(flags)\\s+issue\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+(?!-)\\S*[$`]|gh(-write)?(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+api\\s[^;&|\\n]*(\\bissues(?![/\\w-])|createIssue|=@|--input\\b|[$`]))")
+| $g or test("\\b(issue(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+((create|new)\\b|\(vword))|gh(-write)?\(flags)\\s+issue\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+(?!-)\\S*[$`]|gh(-write)?(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+api\\s[^;&|\\n]*(\\bissues(?![/\\w-])|createIssue|=@|--input\\b|[$`]))")
   or test("repos/[^/\\s]+/[^/\\s]+/issues(?![/\\w.-])|/graphql(?![/\\w.-])")
   or (cmds | any(test("\\bcurl\\b.*\\s(-[a-zA-Z]*K|--config\\b)") or test("\\bwget\\b.*\\s(-[a-zA-Z]*[ie]|--(config|input-file|execute)\\b)")
     or (test("\\b(curl|wget)\\b") and test("[$`]") and writes)

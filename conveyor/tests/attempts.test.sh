@@ -205,6 +205,51 @@ t_attemptstestfix() {
     || fail "the failed Test step of cA (exit 1, a.test: one) wrote no testfix entry with the build's reply, the exit and the case: $(cat "$ST/attempts/cA.jsonl" 2>&1)"
 }
 
+# Bug it catches (#2936): testroute() sent a run that failed exactly as the run kept before an earlier test-fix round
+# (same base, main, staged tree and failures) to another paid fix round. Also catches: a stop that cuts off real
+# progress or a flaky run: a changed case, a flaky verdict, a host failure, a changed tree or a moved main still go to
+# a fix round. The worktree is one of main's; tmain is set, so testroute()'s own moved route does not hide the check.
+t_attemptstestrepeat() {
+  local W s
+  setup '[]'; W=$T/$CASE/w
+  git -C "$R" worktree add -q --detach "$W" 2>/dev/null || fail "the worktree could not be made"
+  jq -cn --arg w "$W" '{files: [{file: "a.test", cases: [{name: "one", line: "not ok 1 one at \($w)/a.test:3 (12ms)", expected: "1", actual: "2"}]}]}' > "$T/$CASE/f"
+  jq -c '.files[0].cases[0].line |= sub("12ms"; "40ms")' "$T/$CASE/f" > "$T/$CASE/f-time"
+  jq -c '.files[0].cases[0].actual = "3"' "$T/$CASE/f" > "$T/$CASE/f-case"
+  jq -c '. + {host: ["a.test"]}' "$T/$CASE/f" > "$T/$CASE/f-host"
+  echo '{"verdicts": [{"case": "a.test: one", "verdict": "card"}]}' > "$T/$CASE/v"
+  echo '{"verdicts": [{"case": "a.test: one", "verdict": "flaky"}]}' > "$T/$CASE/v-flaky"
+  # shellcheck disable=SC2016 # expanded by fx_in's eval
+  FXWT=$T/$CASE/none fx_in 'cd "$R" || exit 3; W=$T/$CASE/w; tmain=1 tfix=1 repaired=""; f=$(<"$T/$CASE/f"); v=$(<"$T/$CASE/v")
+    echo "none: $(testroute "$W" "$f" "$v")"; testsigkeep "$W" "$f" || exit 3
+    echo "same: $(testroute "$W" "$(<"$T/$CASE/f-time")" "$v")"; echo "case: $(testroute "$W" "$(<"$T/$CASE/f-case")" "$v")"
+    echo "flaky: $(testroute "$W" "$f" "$(<"$T/$CASE/v-flaky")")"; echo "host: $(testroute "$W" "$(<"$T/$CASE/f-host")" "$v")"
+    echo "cap: $(tfix=$TESTFIXES testroute "$W" "$f" "$v")"
+    for x in "$W"/*; do [ -f "$x" ] && break; done; cp "$x" "$T/$CASE/kept" && echo changed >> "$x" || exit 3; echo "tree: $(testroute "$W" "$f" "$v")"
+    cp "$T/$CASE/kept" "$x" || exit 3; echo "back: $(testroute "$W" "$f" "$v")"
+    m=$(git -c user.name=t -c user.email=t@example.com commit-tree "refs/heads/$BRANCH^{tree}" -p "refs/heads/$BRANCH" -m moved) && git update-ref "refs/heads/$BRANCH" "$m" || exit 3
+    echo "main: $(testroute "$W" "$f" "$v")"'
+  s=$(grep -E '^(none|same|case|flaky|host|cap|tree|back|main): ' "$T/$CASE/run.out" | tr '\n' ,)
+  [ "$RC" = 0 ] && [ "$s" = 'none: fix,same: repeat,case: fix,flaky: fix,host: fix,cap: block,tree: fix,back: repeat,main: fix,' ] \
+    || fail "testroute() after testsigkeep() of a.test: one (expected 1, actual 2) did not stop only the same run (exit $RC): $s $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#2936): cardfailed() of a card whose test-fix session changed nothing paid for another fix round on
+# the same failure, up to TESTFIXES. The fixture is redcycle() (helpers/redcycle.sh), its card cA in a worktree of main:
+# the first run goes to a fix round (its stubbed session changes nothing); the same run after it blocks, with the
+# repeat reason, before any second session.
+t_attemptstestrepeatblock() {
+  # shellcheck disable=SC2016 # expanded by fx_in's eval
+  redcycle 'a.test: one' '{"files": [{"file": "a.test", "cases": [{"name": "one"}]}]}' \
+    'cd "$R" && git worktree add -q --detach "$wt" 2>/dev/null || exit 3; echo "TESTFIXES=$TESTFIXES"
+    keepbody() { :; }; block() { echo "blocked: $4" | head -n 1; }; printf "%s\n" "not ok 1 one" > "$wt.test"
+    cardfailed || :; echo "first: go=$go tfix=$tfix"; go=""'
+  [ "$(sed -n 's/^TESTFIXES=//p' "$T/$CASE/run.out")" -ge 2 ] || fail "TESTFIXES is under 2, so this case cannot tell the repeat stop from the cap: $(cat "$T/$CASE/run.out")"
+  grep -qx 'first: go=next tfix=1' "$T/$CASE/run.out" && [ "$(grep -c '^a fix session ran$' "$T/$CASE/run.out")" = 1 ] \
+    && grep -q '^blocked: the changed tests failed again the same way as before an earlier test-fix round' "$T/$CASE/run.out" \
+    || fail "cA, failing a.test: one again on the same tree after a fix round that changed nothing, did not block with the repeat reason after one fix session: $(tr '\n' '|' < "$T/$CASE/run.out")"
+}
+
 # Bug it catches: `retry --fresh` dropped the block reason with the kept work, so the next card started knowing nothing
 # of what failed. block() writes the block entry of #7's card; the retry keeps the record, adds the line naming
 # kept-dropped/<folder>/<card>, and the next card's brief (carried()) holds both, beside the attempt recorded before.

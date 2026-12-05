@@ -303,15 +303,17 @@ t_shotssame() {
 # Bug: a retry on a newer main kept the earlier card's Before screenshot and baseCommit (keptshots() copied them), and
 # with review.screenshots.before off no capture replaced them, so the Board showed the earlier base as the retry's.
 # Card a's Before image old.png shows a's base; b is the same change on a newer main, then on a's own base.
+# Bug this also catches: images are named by their content, so a screen the change left as it was has one file, same,
+# for its Before and its After entry; the retry's cleanup (beforedrop()) removed that After image with the Before ones.
 t_shotskeptbefore() {
-  local a b old
-  old=$(printf '%064d' 0 | tr 0 d).png
-  samepatches ".baseCommit = \$base | .shots[0].beforeFile = \"$old\""
-  echo before > "$a/shots/$old" || fail "the Before image"
+  local a b old same
+  old=$(printf '%064d' 0 | tr 0 d).png same=$(printf '%064d' 0 | tr 0 e).png
+  samepatches ".baseCommit = \$base | .shots[0].beforeFile = \"$old\" | .shots += [{file: \"$same\", beforeFile: \"$same\", caption: \"same.png\"}]"
+  echo before > "$a/shots/$old" && echo same > "$a/shots/$same" || fail "the Before images"
   fx_in "keptshots '$a' a '$b' b"
-  [ "$RC" = 0 ] && [ "$(jq -c '[.baseCommit, .shots[0].beforeFile, .shots[0].file]' "$b/shots/shots.json" 2>&1)" = '[null,null,"pay.png"]' ] \
-    && [ ! -e "$b/shots/$old" ] && [ "$(cat "$b/shots/pay.png")" = new ] \
-    || fail "a retry on a newer main kept the earlier base's Before screenshot: $(cat "$T/$CASE/run.out" "$b/shots/shots.json"; ls "$b/shots")"
+  [ "$RC" = 0 ] && [ "$(jq -c '[.baseCommit, .shots[0].beforeFile, .shots[0].file, .shots[1].beforeFile, .shots[1].file]' "$b/shots/shots.json" 2>&1)" = "[null,null,\"pay.png\",null,\"$same\"]" ] \
+    && [ ! -e "$b/shots/$old" ] && [ "$(cat "$b/shots/pay.png")" = new ] && [ "$(cat "$b/shots/$same")" = same ] \
+    || fail "a retry on a newer main kept the earlier base's Before screenshot, or removed an After one that was also a Before: $(cat "$T/$CASE/run.out" "$b/shots/shots.json"; ls "$b/shots")"
   cp "$a/a.base" "$b/b.base" && cp "$a/a.patch" "$b/b.patch" || fail "the retry on a's base"
   fx_in "keptshots '$a' a '$b' b"
   [ "$RC" = 0 ] && [ "$(jq -r '.baseCommit + " " + .shots[0].beforeFile' "$b/shots/shots.json" 2>&1)" = "$(cat "$a/a.base") $old" ] && [ -e "$b/shots/$old" ] \

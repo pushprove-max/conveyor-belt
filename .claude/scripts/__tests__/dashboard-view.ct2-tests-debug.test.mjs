@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page's debug runs (parts/tests-debug.js): Debug on a case of a file's Failures or flaky list opens the
-// "Debug a case" box, whose Start sends testaction debug; the Debug run box shows each debugger's report side by side,
-// with its Evidence lines as the server compared them against main, and File this fix, Full report, Stop and Stop all.
-// Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS with the Tests model claude ·
-// claude-sonnet-5-5 · medium, the CLIs claude and codex, and the flaky case mergeclean kept off; fail(): one failed step).
+// Control Tower v2's Tests › File Explorer (v2.html): the debug runs (parts/tests-debug.js). Debug on a case of a
+// file's Failures or flaky list opens the "Debug a case" box, whose Start sends testaction debug; the Debug run box
+// shows each debugger's report side by side, with its Evidence lines as the server compared them against main, and File
+// this fix, Full report, Stop and Stop all. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS
+// with the Tests model claude · claude-sonnet-5-5 · medium, the CLIs claude and codex, and the flaky case mergeclean
+// kept off; fail(): one failed step) and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { boot, css, deliver, next, settle, act, cases, iso, TA, fail, T0 } from './dashboard-view.helpers.mjs';
+import { css, deliver, next, settle, act, cases, iso, TA, fail, T0 } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, rec, snap, tp, opened, open, pick, reply } = TA;
+const page = () => v2({ query: '?tab=tests&view=explorer' });
 const R = '0123456789ab', B = 'abcdef012345', OLD = 'fedcba987654', SHA = 'c'.repeat(40);
 const REPORT = ['Cause: two cases share `merge.lock`', 'Evidence:', 'conveyor/lib/merge.sh:12 takes the lock', 'conveyor/tests/merge.test.sh:40 starts both',
   'Fault: test', 'Runs: before: 9 of 20 failed; after: 10 of 10 passed', 'Fix:', 'see the diff'].join('\n');
@@ -32,7 +35,7 @@ function snapOf(acts) {
 // snapOf(acts) with GET debug answering detail for R; its row open.
 async function show(acts = [], detail = DETAIL) {
   const d = snapOf(acts);
-  const w = boot({ tab: 'tests' });
+  const w = page();
   w.debugBody = (url) => (url === `debug?repo=sample&round=${R}` ? detail : { ...DETAIL, round: OLD, moved: 0 });
   deliver(w, d);
   open(w, MERGE);
@@ -46,7 +49,7 @@ const runBox = (w) => opened(w, MERGE).querySelector('.tests-debug-run');
 // Bugs it guards: a failing or flaky case that could only be quarantined or filed, never debugged; a box with no
 // Tests model in its first row, with a CLI that cannot write (or one not installed), more than 3 debuggers, or a Start
 // that sent other values than the rows show, or a list of files in place of the case.
-test('Tests debug: Debug on a case line opens Debug a case under its list; Start sends testaction debug with the rows', async () => {
+test('v2 Tests debug: Debug on a case line opens Debug a case under its list; Start sends testaction debug with the rows', async () => {
   const w = await show();
   const flakyLine = opened(w, MERGE).querySelector('.tests-flaky');
   act(flakyLine, 'debug-case').click();
@@ -80,10 +83,10 @@ test('Tests debug: Debug on a case line opens Debug a case under its list; Start
 });
 
 // Bug it guards: a Tests model the CLI does not list shown as the list's first model, while Start sent the one typed.
-test('Tests debug: a Tests model its CLI does not list shows typed in its row, and Start sends it', async () => {
+test('v2 Tests debug: a Tests model its CLI does not list shows typed in its row, and Start sends it', async () => {
   const d = snap({ model: { cli: 'claude', model: 'claude-own-1', effort: 'low' } });
   d.panels.tests.data.tests.files.find((x) => x.file === MERGE).failures = [fail(509, 1, 'flaky', ['mergeclean'])];
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, d);
   act(open(w, MERGE).querySelector('.tests-fail-list'), 'debug-case').click();
   const m = act(opened(w, MERGE).querySelector('.tests-debug-row'), 'debug-model');
@@ -97,7 +100,7 @@ test('Tests debug: a Tests model its CLI does not list shows typed in its row, a
 // Bugs it guards: reports that cannot be told apart or compared; an Evidence line told as current though main changed
 // it since the run (or the run's age not shown); a report missing a heading shown as if whole; a new colour or button
 // kind of its own in place of the Board's chips and buttons; an earlier run that cannot be shown again.
-test('Tests debug: a finished round shows each report\'s chips, its Evidence lines against main, Main moved and the headings missing', async () => {
+test('v2 Tests debug: a finished round shows each report\'s chips, its Evidence lines against main, Main moved and the headings missing', async () => {
   const w = await show(ROUND);
   assert.deepEqual(w.debugAsks, [`debug?repo=sample&round=${R}`]);
   const run = runBox(w);
@@ -142,7 +145,7 @@ test('Tests debug: a finished round shows each report\'s chips, its Evidence lin
 // Bugs it guards: File this fix filed with another title, without the report's evidence or its diff, or with a tab
 // the server refuses in a line of the body; Full report that did not show the whole report and its diff; the round
 // Start began not the one shown when a newer round (started from another tab) is on record.
-test('Tests debug: File this fix, on the round Start began, sends test-issue "Fix <case> in <file>" with the report and its diff; Full report shows both', async () => {
+test('v2 Tests debug: File this fix, on the round Start began, sends test-issue "Fix <case> in <file>" with the report and its diff; Full report shows both', async () => {
   const w = await show();
   act(opened(w, MERGE).querySelector('.tests-fail-list .tests-fail'), 'debug-case').click();
   w.reply = reply(`${R}\n${B}`);
@@ -176,7 +179,7 @@ test('Tests debug: File this fix, on the round Start began, sends test-issue "Fi
 // past its column and scrolled the whole Tests table (.tests-scroll) and not the report's box. jsdom lays nothing out,
 // so this renders Full report with app.css and reads the diff's computed overflow-x: auto lets the grid item of
 // .tests-box (one column of minmax(0, 1fr)) shrink to the box and scroll there.
-test('Tests debug: Full report puts a long diff line in a box of its own that scrolls sideways', async () => {
+test('v2 Tests debug: Full report puts a long diff line in a box of its own that scrolls sideways', async () => {
   const LONG = `diff --git a/${'conveyor/tests/'.repeat(20)}merge.test.sh b/${'conveyor/tests/'.repeat(20)}merge.test.sh\n+x\n`;
   const w = await show(ROUND, { ...DETAIL, debuggers: [{ ...DETAIL.debuggers[0], diff: LONG }, DETAIL.debuggers[1]] });
   const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st);
@@ -189,7 +192,7 @@ test('Tests debug: Full report puts a long diff line in a box of its own that sc
 
 // Bug it catches: a 200 whose body was lost after its headers marked nothing filed, as only the yes callback set it,
 // so File this fix stayed enabled and a second click filed a second GitHub issue.
-test('Tests debug: File this fix whose 200 answer loses its body shows Filed and sends no second test-issue', async () => {
+test('v2 Tests debug: File this fix whose 200 answer loses its body shows Filed and sends no second test-issue', async () => {
   const w = await show([dbg({ id: R, asked: 1, text: REPORT })]);
   w.reply = { ok: true, status: 200, headers: { get: () => null }, text: () => Promise.reject(new TypeError('network error')) };
   act(runBox(w).querySelector('.tests-debug-col'), 'debug-file').click();
@@ -204,7 +207,7 @@ test('Tests debug: File this fix whose 200 answer loses its body shows Filed and
 
 // Bug it guards: an Evidence part longer than the body (30 lines of 90 characters, in the debugger's 80 lines) took
 // the whole body at its cut, so the issue had no Fault, no Runs and no diff.
-test('Tests debug: File this fix keeps Fault, Runs and the diff when the Evidence part is long', async () => {
+test('v2 Tests debug: File this fix keeps Fault, Runs and the diff when the Evidence part is long', async () => {
   const text = ['Cause: two cases share `merge.lock`', 'Evidence:', ...Array.from({ length: 30 }, (_, i) => `conveyor/lib/merge.sh:${i + 10} ${'x'.repeat(65)}`),
     'Fault: test', 'Runs: before: 9 of 20 failed; after: 10 of 10 passed', 'Fix:'].join('\n');
   const w = await show([dbg({ id: R, asked: 1, text })], { ...DETAIL, debuggers: [{ ...DETAIL.debuggers[0], text, evidence: [] }] });
@@ -220,7 +223,7 @@ test('Tests debug: File this fix keeps Fault, Runs and the diff when the Evidenc
 
 // Bug it catches: each part was cut to its share of the body even when the whole report and diff fit, so 12 Evidence
 // lines of 90 characters (over its share of 875) were cut in an issue with room for all of them.
-test('Tests debug: File this fix keeps every Evidence line when the whole report and diff fit', async () => {
+test('v2 Tests debug: File this fix keeps every Evidence line when the whole report and diff fit', async () => {
   const lines = Array.from({ length: 12 }, (_, i) => `conveyor/lib/merge.sh:${i + 10} ${'x'.repeat(65)}`);
   const text = ['Cause: two cases share `merge.lock`', 'Evidence:', ...lines, 'Fault: test', 'Runs: before: 9 of 20 failed; after: 10 of 10 passed', 'Fix:'].join('\n');
   const w = await show([dbg({ id: R, asked: 1, text })], { ...DETAIL, debuggers: [{ ...DETAIL.debuggers[0], text, evidence: [] }] });
@@ -235,7 +238,7 @@ test('Tests debug: File this fix keeps every Evidence line when the whole report
 
 // Bug it guards: the issue had no Done-when section, so gh_write refused it (issueform(), conveyor/lib/issueform.sh);
 // one put after the report would be hidden by a fence that the cut of a long Evidence part leaves open (here ~~~).
-test('Tests debug: File this fix files a Done-when section issueform reads, though a cut Evidence part leaves a fence open', async () => {
+test('v2 Tests debug: File this fix files a Done-when section issueform reads, though a cut Evidence part leaves a fence open', async () => {
   const text = ['Cause: two cases share `merge.lock`', 'Evidence:', '~~~', ...Array.from({ length: 30 }, (_, i) => `conveyor/lib/merge.sh:${i + 10} ${'x'.repeat(65)}`), '~~~',
     'Fault: test', 'Runs: before: 9 of 20 failed; after: 10 of 10 passed', 'Fix:'].join('\n');
   const w = await show([dbg({ id: R, asked: 1, text })], { ...DETAIL, debuggers: [{ ...DETAIL.debuggers[0], text, evidence: [] }] });
@@ -250,7 +253,7 @@ test('Tests debug: File this fix files a Done-when section issueform reads, thou
 });
 
 // Bugs it guards: a running debugger with no Stop, or Stop all that stopped one only, or another round's debugger.
-test('Tests debug: Stop stops one debugger, Stop all each running or queued one of the round', async () => {
+test('v2 Tests debug: Stop stops one debugger, Stop all each running or queued one of the round', async () => {
   const w = await show([dbg({ id: R, asked: 1, state: 'running', end: null }), dbg({ id: B, asked: 2, state: 'queued', end: null }), dbg({ id: OLD, round: OLD, asked: 0, state: 'running', end: null, start: iso(Date.now() - 86400000) })]);
   const run = runBox(w);
   assert.ok(run.querySelector('.tests-debug-col progress.tests-progress'), 'a running debugger has its bar');
@@ -271,7 +274,7 @@ test('Tests debug: Stop stops one debugger, Stop all each running or queued one 
 // limits (the debuggers of one Start, the time each may run, the test-action places they take) in the approved words,
 // or took them from the Board and not the engine's (the snapshot's testActions.debug). The Tests seat offers 2 claude
 // models here: the first line still says three, the engine's limit.
-test('Tests debug: Start names the count of debuggers, and the box says the engine\'s limits word for word', async () => {
+test('v2 Tests debug: Start names the count of debuggers, and the box says the engine\'s limits word for word', async () => {
   const w = await show();
   act(opened(w, MERGE).querySelector('.tests-fail-list .tests-fail'), 'debug-case').click();
   const ask = () => opened(w, MERGE).querySelector('.tests-debug-ask');
@@ -297,7 +300,7 @@ test('Tests debug: Start names the count of debuggers, and the box says the engi
 
 // Bugs it guards (#2043): no way to read the fix in place, or a toggle whose count of lines or files is not the diff's;
 // no word on what File this fix files. (The approved chips of this report are checked in the finished-round case.)
-test('Tests debug: "▸ Show the fix (14 lines, 1 file)" opens the 14-line diff in place', async () => {
+test('v2 Tests debug: "▸ Show the fix (14 lines, 1 file)" opens the 14-line diff in place', async () => {
   const FIX = ['diff --git a/conveyor/tests/merge.test.sh b/conveyor/tests/merge.test.sh', '--- a/conveyor/tests/merge.test.sh', '+++ b/conveyor/tests/merge.test.sh', '@@ -1,9 +1,10 @@',
     ...Array.from({ length: 10 }, (_, i) => (i === 4 ? '+\tlock=$(mktemp)' : ` line ${i}`))].join('\n') + '\n';
   const TWO = `${FIX}diff --git a/conveyor/lib/merge.sh b/conveyor/lib/merge.sh\n+x\n`;
@@ -321,14 +324,14 @@ test('Tests debug: "▸ Show the fix (14 lines, 1 file)" opens the 14-line diff 
 
 // Bug it guards (#2043): Show the fix offered for a diff of only blank lines (or none, null), with a count of lines
 // that is no fix.
-test('Tests debug: no Show the fix for an empty or missing diff', async () => {
+test('v2 Tests debug: no Show the fix for an empty or missing diff', async () => {
   const w = await show(ROUND, { ...DETAIL, debuggers: [{ ...DETAIL.debuggers[0], diff: '\n\n' }, DETAIL.debuggers[1]] });
   assert.deepEqual(Array.from(runBox(w).querySelectorAll('.tests-debug-col'), (c) => act(c, 'debug-fix')), [null, null]);
 });
 
 // Bugs it guards (#2043): a running debugger that showed only "31:12 of 45:00", with no word that it runs and no line
 // saying its report comes when it ends; a bar not at its share of the limit, or past the end of it.
-test('Tests debug: a debugger 31:12 into its run shows "running 31:12 of 45:00", a bar at 69% and No report yet', async () => {
+test('v2 Tests debug: a debugger 31:12 into its run shows "running 31:12 of 45:00", a bar at 69% and No report yet', async () => {
   const w = await show([dbg({ id: R, asked: 1, state: 'running', end: null, start: iso(T0 - 1872000), text: '' }),
     dbg({ id: B, asked: 2, state: 'running', end: null, start: iso(T0 - 3000000), text: '' })]);
   const [one, two] = runBox(w).querySelectorAll('.tests-debug-col');

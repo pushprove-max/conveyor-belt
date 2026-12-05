@@ -155,15 +155,23 @@ class MockupLeft(unittest.TestCase):
     def test_mockup_searched_by_grep_or_rg_needs_the_option(self):
         # Bug caught: only cat, sed, head, tail, less, awk and cp counted as opening a file, so a mockup over 100 KiB
         # searched with rg or grep was not counted and a plan that does not name it filed without --mockup.
-        # The mockup holds no `Done when`, so each search exits 1 and Claude Code marks its result an error: the file was
-        # still opened (bug caught: an error result was dropped as a call that opened nothing). Options that take a
-        # value, and a pattern given by -e, leave the file an operand.
-        for cmd in ("rg -n 'Done when' big.html", "grep -n 'Done when' big.html", "egrep -c x big.html",
-                    "rg -g '*.md' -A 3 x big.html", "grep -e big.htm -nA3 big.html", "rg --type=html -- x big.html",
-                    "rg -n -F '>' big.html", "grep -F -f big.html /dev/null", "rg --file=big.html notes.txt"):
+        # The mockup (`<html>` and x characters) holds no `Done when`, so a search for it exits 1 and Claude Code marks
+        # its result an error: the file was still opened (bug caught: an error result was dropped as a call that opened
+        # nothing). Options that take a value, and a pattern given by -e, leave the file an operand. Each command has
+        # the result it gives on the fixture: a search for x or `>` matches and prints the fixture's one line whole
+        # (100 KiB + 1 bytes, with `1:` for -n), and the rg --file one fails on notes.txt, which is not there, after it
+        # read its patterns from big.html.
+        with open(self.big) as fh:
+            x = fh.read()
+        for cmd, res in (("rg -n 'Done when' big.html", (True, "Exit code 1\n")),
+                         ("grep -n 'Done when' big.html", (True, "Exit code 1\n")), ("egrep -c x big.html", (False, "1")),
+                         ("rg -g '*.html' -A 3 x big.html", (False, x)), ("grep -e big.htm -nA3 big.html", (True, "Exit code 1\n")),
+                         ("rg --type=html -- x big.html", (False, x)), ("rg -n -F '>' big.html", (False, "1:" + x)),
+                         ("grep -F -f big.html /dev/null", (True, "Exit code 1\n")),
+                         ("rg --file=big.html notes.txt", (True, "Exit code 2\nrg: notes.txt: No such file or directory (os error 2)"))):
             # Bugs caught by the last three: a quoted `>` was read as a redirection and its next word skipped, and a
             # pattern file given by -f or --file (read whole) was left out.
-            self.transcript(("Bash", {"command": cmd}, (True, "Exit code 1\n")))
+            self.transcript(("Bash", {"command": cmd}, res))
             self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
 
     def test_search_with_no_match_counts_after_the_mockup_moved(self):
@@ -470,9 +478,18 @@ class MockupLeft(unittest.TestCase):
                                  "sed: can't read gone.txt: No such file or directory"))))
         self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)))
         # Bug this would catch: any printf passed over, though one with an option error or no format exits 2 itself.
-        for cmd in ("grep -F x big.html && printf -x", "grep -F x big.html && printf \"$fmt\"",
-                    "grep -F x big.html && (printf)"):
-            self.transcript(("Bash", {"command": cmd}, (True, "Exit code 2\ngrep: pats.txt: No such file or directory")))
+        # Here grep reads big.html, whose line `grep: pats.txt: ...` matches the pattern in pats.txt, prints it and
+        # ends 0; the printf then exits 2. Passed over, grep's printed line read as its stop on its pattern file.
+        with open(self.big, "w") as fh:
+            fh.write("<html>\ngrep: pats.txt: No such file or directory\n" + "x" * filing_plan.MOCKUP_MIN)
+        with open(os.path.join(self.d, "pats.txt"), "w") as fh:
+            fh.write("grep:\n")
+        printed, bad = "Exit code 2\ngrep: pats.txt: No such file or directory\n", "printf: -x: invalid option\n"
+        usage = "printf: usage: printf [-v var] format [arguments]"
+        for cmd, out in (("grep -F -f pats.txt big.html && printf -x", printed + "bash: line 1: " + bad + usage),
+                         ("fmt=-x; grep -F -f pats.txt big.html && printf \"$fmt\"", printed + "bash: line 1: " + bad + usage),
+                         ("grep -F -f pats.txt big.html && (printf)", printed + usage)):
+            self.transcript(("Bash", {"command": cmd}, (True, out)))
             self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
 
     def test_mockup_fed_on_standard_input_needs_the_option(self):
@@ -485,6 +502,39 @@ class MockupLeft(unittest.TestCase):
         self.transcript(("Bash", {"command": "cat <<big.html\nx\nbig.html"}),
                         ("Bash", {"command": "cat <<< big.html"}), ("Bash", {"command": "echo x > big.html"}))
         self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "")
+
+    def test_comment_and_quoted_here_document_open_no_file(self):
+        # Bug caught: a comment and the body of a quoted here-document, which Bash never runs, were read as commands,
+        # so `pwd # head < big.html` and a here-document holding the line `head < big.html` asked for --mockup.
+        # Bug caught by the last two: one here-document whose delimiter had no quote made every body of the command,
+        # and its own plain text, read as commands, though Bash runs only a command substitution in such a body.
+        for cmd in ("pwd # head < big.html", "pwd;# cat big.html", "cat > notes.txt <<'EOF'\nhead < big.html\nEOF",
+                    "cat > n.txt <<-\"EOF\"\n\t(head < big.html)\n\tEOF\npwd", "cat <<'A' <<\\B # x\ncat big.html\nA\n< big.html\nB",
+                    "cat <<'A' <<B\nhead < big.html\nA\nplain\nB", "cat <<B\nhead < big.html\nB",
+                    # Bug caught by these two (review F1): the text from a `$(` or backquote to the body's end was read
+                    # as commands, so a literal line after `$(pwd)` or `` `pwd` `` asked for --mockup.
+                    "cat <<'A' <<B\nplain\nA\n$(pwd)\nhead < big.html\nB", "cat <<B\n`pwd` x\nhead < big.html\nB"):
+            self.transcript(("Bash", {"command": cmd}, (False, "")))
+            self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
+        # Bash runs a `$(...)` or backquoted command in the body of one whose delimiter has no quote, also next to a
+        # quoted one, and the commands after a body, and reads a `#` inside a word as text: each still opens big.html.
+        # Bug caught by the last: an ANSI-C quoted delimiter (`$'EOF'`, read as `$EOF`) never found its end line, so
+        # the commands after its body were skipped; a delimiter that is not one plain word now ends the skip.
+        for cmd in ("cat <<EOF\n$(head < big.html)\nEOF", "cat > n.txt <<'EOF'\nx\nEOF\nhead < big.html",
+                    "cat > n.txt <<'EOF'; head < big.html\nx\nEOF", "echo a#b; head < big.html",
+                    "cat <<B\n`head < big.html`\nB", "cat <<'A' <<B\nx\nA\nit's $(head < big.html)\nB",
+                    "cat <<$'EOF'\nx\nEOF\nhead < big.html",
+                    # Bug caught (review F2): with a `$'EOF'` delimiter the body was read as words, so the apostrophe
+                    # of `it's` opened a quote that hid the `head < big.html` Bash runs after the body.
+                    "cat <<$'EOF'\nit's plain text\nEOF\nhead < big.html",
+                    # A substitution is read to its own close, not to the first `)` or line: a `)` in quotes, a nested
+                    # `$(...)` in double quotes, a comment, a line break, a `case` pattern and an escaped backquote
+                    # do not end it early, so the open after each still counts.
+                    "cat <<B\n$(echo \")\"; head < big.html)\nB", "cat <<B\n$(echo \"$(pwd)\"; head < big.html)\nB",
+                    "cat <<B\n$(pwd # )\nhead < big.html)\nB", "cat <<B\n$(case x in x) head < big.html;; esac)\nB",
+                    "cat <<B\n`echo \\`pwd\\`; head < big.html`\nB"):
+            self.transcript(("Bash", {"command": cmd}, (False, "")))
+            self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
 
     def test_mockup_opened_early_in_a_long_session_still_counts(self):
         # Bug caught: only the last 20 MiB of the transcript was read, so a mockup opened before more than 20 MiB of

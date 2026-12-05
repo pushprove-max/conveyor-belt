@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page's Test edits by cards (#76): what each landed card did to a test file main had (the engine's
-// testedits, testfiles.test.sh tfedits), its Weakened and All edits filters, and an opened row's own edits.
-// Shared setup: dashboard-view.helpers.mjs (TESTS: e2e, merge and x).
+// Control Tower v2's Tests destination (v2.html): Test edits by cards (#76), what each landed card did to a test file
+// main had (the engine's testedits, testfiles.test.sh tfedits), its Weakened and All edits filters, and an opened row's
+// own edits. Shared setup: dashboard-view.helpers.mjs (TESTS: e2e, merge and x) and dashboard-view.ct2-helpers.mjs
+// (v2.html's page).
 import assert from 'node:assert/strict';
-import { TESTS, clone, boot, deliver, full, act, panel, cases } from './dashboard-view.helpers.mjs';
+import { TESTS, clone, deliver, full, act, panel, cases } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const tp = (w) => panel(w, 'tests');
@@ -27,14 +29,15 @@ const filter = (w, k) => Array.from(section(w).querySelectorAll('[data-act="edit
 
 // Bug it catches: a card that weakened a test to get green (an assertion removed, an expected value changed, a skip
 // added) looked like any other edit, so the pattern across cards did not show; or a file's row did not list its own.
-test('Tests edits: Weakened shows only the edits with a count above zero, All edits shows every one, and an opened row lists its own', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests edits: Weakened shows only the edits with a count above zero, All edits shows every one, and an opened row lists its own', () => {
+  const w = v2({ query: '?tab=tests&view=history' });
   const d = full(), part = clone(TESTS);
   part.edits = EDITS;
   d.panels.tests.data.tests = part;
   deliver(w, d);
   assert.equal(section(w).querySelector('.board-head').textContent, 'Test edits by cards');
-  assert.equal(section(w).previousElementSibling.classList.contains('tests-files'), true, 'right after the table');
+  assert.equal(section(w).previousElementSibling, null, 'the first part of Edits, Removed & Actions');
+  assert.equal(tp(w).querySelector('.tests-files'), null, 'the table is on File Explorer, not here');
   assert.deepEqual([filter(w, 'weakened').textContent, filter(w, 'weakened').getAttribute('aria-pressed'), filter(w, 'all').textContent], ['Weakened 2', 'true', 'All edits 4']);
   assert.deepEqual(shown(section(w)), [['#44', MERGE], ['#41', MERGE]], 'Weakened: the edits with a count above zero, newest first');
   assert.equal(section(w).querySelector('.tests-edit-counts').textContent, ' · 1 assertion removed, 1 expected value changed, 1 skip, only or todo mark added');
@@ -42,6 +45,8 @@ test('Tests edits: Weakened shows only the edits with a count above zero, All ed
   filter(w, 'all').click();
   assert.deepEqual(shown(section(w)), [['#44', MERGE], ['#43', X], ['#42', E2E], ['#41', MERGE]]);
   assert.deepEqual(Array.from(section(w).querySelectorAll('.tests-edit-counts'), (s) => s.textContent).slice(1, 3), [' · Edited, nothing weakened', ' · Edited, not read']);
+  $(w, '#subribbon [data-sub="explorer"]').click();
+  assert.equal(section(w), null, 'File Explorer shows the rows, not the edits section');
   const row = Array.from(tp(w).querySelectorAll('.tests-row')).find((r) => r.dataset.file === MERGE);
   act(row, 'open').click();
   const more = Array.from(tp(w).querySelectorAll('.tests-open')).find((r) => r.dataset.file === MERGE);

@@ -143,13 +143,13 @@
   ".claude/scripts/__tests__/dashboard-view.ct2-output-rows.test.mjs": [
     "conveyor/tests/snapexec.test.sh"
   ],
-  ".claude/scripts/__tests__/dashboard-view.tests-actions.test.mjs": [
+  ".claude/scripts/__tests__/dashboard-view.ct2-tests-actions.test.mjs": [
     "conveyor/tests/snapexec.test.sh"
   ],
-  ".claude/scripts/__tests__/dashboard-view.tests-alone.test.mjs": [
+  ".claude/scripts/__tests__/dashboard-view.ct2-tests-alone.test.mjs": [
     "conveyor/tests/snapexec.test.sh"
   ],
-  ".claude/scripts/__tests__/dashboard-view.tests-autofile.test.mjs": [
+  ".claude/scripts/__tests__/dashboard-view.ct2-tests-autofile.test.mjs": [
     "conveyor/tests/snapexec.test.sh"
   ],
   ".claude/scripts/__tests__/dashboard-view.tests-every.test.mjs": [

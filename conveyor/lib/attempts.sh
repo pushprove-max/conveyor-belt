@@ -153,6 +153,37 @@ testattempt() { # <key> <card> <worktree> <round> <exit> [<failures json>]
   attempt "$1" "$(jq -cn --arg c "$2" --argjson r "$4" --arg a "$(lastreply "$3.out")" --arg o "the changed tests failed (exit $5)" --arg t "$(attemptstests "$3" "${6:-null}")" \
     '{card: $c, round: $r, kind: "testfix", approach: $a, outcome: $o, tests: $t}')"
 }
+# The signature of a failed Test-step run of <worktree> (#2936), one JSON line: the worktree's commit (base), main's
+# commit, the staged tree (as tfixseen() reads it, lib/failat.sh) and its failures (<failures json> of testfails()): each
+# file's name, fail, output and cases (name, line, expected, actual), and notRun, with the worktree's path and a case's
+# time (`(12ms)`) taken out. No signature (fails) for a run whose failures it does not fully read: no failed file, a file
+# with no name, or a failure of the host or of time (host, timeout, stopped, ownLimit), which a run again may not repeat.
+testsig() { # <worktree> [<failures json>]
+  local b m tr f
+  f=$(jq -c --arg w "$1/" 'select(type == "object" and (.host // []) == [] and .timeout == null and (.stopped // []) == [] and (.ownLimit // []) == [])
+    | {files: [.files | arrays | .[] | objects | {file: (.file // ""), fail: (.fail // ""), output: (.output // ""),
+        cases: [(.cases | arrays // [])[] | objects | {name, line, expected, actual}]}], notRun: (.notRun // [])}
+    | select(.files != [] and all(.files[]; .file | type == "string" and . != ""))
+    | walk(if type == "string" then split($w) | join("") | gsub("\\s*\\(\\s*[0-9]+(\\.[0-9]+)?\\s*m?s\\)"; "") else . end)' <<<"${2:-null}" 2>/dev/null) && [ -n "$f" ] || return 1
+  b=$(git -C "$1" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) && m=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) \
+    && cardgit "$1" add -A && tr=$(cardgit "$1" write-tree) && [ -n "$tr" ] || return 1
+  jq -cn --arg b "$b" --arg m "$m" --arg t "$tr" --argjson f "$f" '{base: $b, main: $m, tree: $t, fails: $f}'
+}
+# Keeps the signature of the failed run of <worktree> that goes to a test-fix round (cardfailed(), lib/cardland.sh) in
+# <worktree>.testsigs, one a line. Fails, keeping nothing, when the run has none (testsig()).
+testsigkeep() { # <worktree> [<failures json>]
+  local s; s=$(testsig "$1" "${2:-}") && printf '%s\n' "$s" >> "$1.testsigs"
+}
+# Whether the failed run of <worktree> repeats a run kept before a test-fix round of the card: its signature (testsig())
+# is a line of <worktree>.testsigs, and no verdict of it (<verdicts json>, mainred.sh verdicts()) is flaky. Read by
+# testroute() (lib/mainred.sh): a new base, a moved main, a new staged tree or other failures go to the fix round.
+testsigseen() { # <worktree> [<failures json>] [<verdicts json>]
+  local s
+  [ -s "$1.testsigs" ] && ! jq -e 'any(.verdicts[]?; .verdict == "flaky")' <<<"${3:-null}" >/dev/null 2>&1 && s=$(testsig "$1" "${2:-}") || return 1
+  jq -en --argjson s "$s" 'any(inputs; . == $s)' "$1.testsigs" >/dev/null 2>&1
+}
+# Prints the block reason's words for such a run (cardfailed()), after "the changed tests failed again ".
+testrepeatwhy() { printf '%s' 'the same way as before an earlier test-fix round: on the same base commit and main, with the same staged tree and the same failing cases and output, so another round would see the same failure'; }
 # The entry of a block of <card>, before its evidence moves: the reason's first line, the last session's reply and the
 # last test run's failing cases (testfails(), lib/testrun.sh, which reads them from <worktree>.testlog) and the end of
 # its output, when there are any; its round the fix sessions it ran (card()'s fixed, 0 outside it).

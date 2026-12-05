@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-// The dashboard page's Tests page, its actions (#521), the second part: no Tests model, the issue preview, and
-// Auto-file (the switch, the preview, the log, a rule's field). The first part is dashboard-view.tests-actions.test.mjs.
-// Shared setup: dashboard-view.helpers.mjs (TESTS: three files; TA: the snapshot with the actions).
+// Control Tower v2's Tests destination (v2.html), its actions (#521), the second part: on File Explorer, no Tests model
+// and the issue preview; on Test Settings & Auto-file, Auto-file (the switch, the preview, the log, a rule's field). The
+// first part is dashboard-view.ct2-tests-actions.test.mjs. Shared setup: dashboard-view.helpers.mjs (TESTS: three
+// files; TA: the snapshot with the actions) and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, act, cases, iso, TA, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, act, cases, iso, TA, T0 } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, X, NO_RULES, rec, snap, opened, open, type, said, auto, reply } = TA;
+// v2's page at a Tests view: explorer (the rows) or settings (Test Settings & Auto-file).
+const page = (view) => v2({ query: `?tab=tests&view=${view}` });
 
 // Bug it guards: a judge asked for with no Tests model, which the engine refuses, or a run of the file kept back
 // though it needs no model; (#100) a disabled Judge or Explain whose click did nothing: a click says why in its box.
 for (const [a, words] of [['judge', 'Judge this test'], ['explain', 'Explain the slowdown']]) {
-  test(`Tests actions: with no Tests model, ${words} says why in its box on a click and sends nothing; Run this file now is not held back`, () => {
-    const w = boot({ tab: 'tests' });
+  test(`v2 Tests actions: with no Tests model, ${words} says why in its box on a click and sends nothing; Run this file now is not held back`, () => {
+    const w = page('explorer');
     deliver(w, snap({ model: null }));
     act(open(w, MERGE), 'more').click();
     const more = opened(w, MERGE);
@@ -27,8 +31,8 @@ for (const [a, words] of [['judge', 'Judge this test'], ['explain', 'Explain the
 // Bug it guards: an issue filed on one click, with no look at its text; a Cancel that filed; a preview with a run
 // count or time target as its Done-when; an Optimize issue the engine does not know as one (its title), or with no
 // judge's text for its card to start from (a tab in the text, which the server refuses in a body, is a space).
-test('Tests actions: Optimize shows the preview and files only on the second button; Cancel files nothing', async () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests actions: Optimize shows the preview and files only on the second button; Cancel files nothing', async () => {
+  const w = page('explorer');
   deliver(w, snap({ acts: [rec({ state: 'done', end: iso(Date.now()), verdict: 'speed up', text: 'It waits on a sleep.\tCut it.\nVERDICT: speed up\n' })] }));
   act(open(w, MERGE), 'optimize').click();
   let more = opened(w, MERGE);
@@ -58,8 +62,8 @@ test('Tests actions: Optimize shows the preview and files only on the second but
 
 // Bug it guards (#519: 37 issues in one burst): auto-file shown as on, or turned on by one click with no look at what
 // it would file.
-test('Tests actions: Auto-file shows Off for a snapshot with no rules; Turn on posts nothing before the second click', async () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests actions: Auto-file shows Off for a snapshot with no rules; Turn on posts nothing before the second click', async () => {
+  const w = page('settings');
   deliver(w, snap({ rules: NO_RULES }));
   const sw = () => auto(w).querySelector('[data-limit="auto-switch"]');
   assert.equal(sw().querySelector('.board-value').textContent, 'Off');
@@ -72,8 +76,8 @@ test('Tests actions: Auto-file shows Off for a snapshot with no rules; Turn on p
 });
 
 // Bug it guards: a preview without the result of each match, or a log the owner cannot see.
-test('Tests actions: the preview table shows each match with its guard result, and the log shows its lines', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests actions: the preview table shows each match with its guard result, and the log shows its lines', () => {
+  const w = page('settings');
   deliver(w, snap());
   const rows = Array.from(auto(w).querySelectorAll('.tests-auto-match'), (r) => Array.from(r.children, (td) => td.textContent));
   assert.deepEqual(rows, [['over usual', MERGE, 'cpu 11.0, 11.5, 12.0; usual 6', 'Stopped by off: the switch is off'], ['over usual', X, 'cpu 9.0, 9.0, 9.0; usual 4', 'Would file']]);
@@ -84,8 +88,8 @@ test('Tests actions: the preview table shows each match with its guard result, a
 });
 
 // Bug it guards: a rule changed by a typed value alone, or saved by a command the engine does not take.
-test('Tests actions: a rule field shows Unsaved when changed, and Save posts the engine rule command', async () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests actions: a rule field shows Unsaved when changed, and Save posts the engine rule command', async () => {
+  const w = page('settings');
   deliver(w, snap());
   const rule = () => auto(w).querySelector('[data-rule="over usual"]');
   assert.ok(act(rule(), 'rule-limit-save').hidden);
@@ -99,8 +103,8 @@ test('Tests actions: a rule field shows Unsaved when changed, and Save posts the
 
 // Bug it guards: the guard and rule rows showed their setting key (perDay, maxOpen, on) as their help, so a row did not
 // say what it does, and the rule's On row did not say what On and Off each do.
-test('Tests actions: each Auto-file guard and rule row says what it does in a sentence, not its setting key', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests actions: each Auto-file guard and rule row says what it does in a sentence, not its setting key', () => {
+  const w = page('settings');
   deliver(w, snap());
   const rows = [...auto(w).querySelectorAll('.tests-auto-guards .rules-row, .tests-auto-rules .rules-row')];
   assert.ok(rows.length >= 8, `guards and rule fields shown: ${rows.length}`);
@@ -115,8 +119,8 @@ test('Tests actions: each Auto-file guard and rule row says what it does in a se
 
 // Bug it guards: a flaky or failed rule's help said a file matches over its limit and when its last runs in a row are
 // all over it, but the engine matches a count at its limit and never looks at runs in a row (testrulesmatches()).
-test('Tests actions: a count rule says it matches at its limit and does not use Runs in a row; a CPU rule says over', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests actions: a count rule says it matches at its limit and does not use Runs in a row; a CPU rule says over', () => {
+  const w = page('settings');
   deliver(w, snap({ rules: { ...TA.RULES, list: [...TA.RULES.list, { name: 'flaky twice', on: true, measure: 'flaky', limit: 2, runs: 3, minRuns: 0, days: 7 }] } }));
   const help = (rule, k) => auto(w).querySelector(`[data-rule="${rule}"] [data-limit="rule-${k}"] .rules-what`).textContent;
   // A limit of 0 still needs one event (testrulesmatches(): count > 0 and count >= limit), so the help names both.
@@ -129,8 +133,8 @@ test('Tests actions: a count rule says it matches at its limit and does not use 
 // Bug it guards: a refresh that removed the focused rule's field (conveyor.sh testrules remove elsewhere) moved the
 // focus to the first remaining rule's field with the same action, so a keystroke meant for the gone rule changed
 // another one.
-test('Tests actions: a refresh that removes the focused rule does not move the focus to another rule\'s field', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests actions: a refresh that removes the focused rule does not move the focus to another rule\'s field', () => {
+  const w = page('settings');
   const twice = { name: 'flaky twice', on: true, measure: 'flaky', limit: 2, runs: 3, minRuns: 0, days: 7 };
   deliver(w, snap({ rules: { ...TA.RULES, list: [...TA.RULES.list, twice] }, at: T0 }));
   const field = (rule) => act(auto(w).querySelector(`[data-rule="${rule}"]`), 'rule-limit-field');
@@ -145,8 +149,8 @@ test('Tests actions: a refresh that removes the focused rule does not move the f
 // one's 2, every snapshot said 4 and the field said 2 for good. A snapshot begun before the Save was answered did not
 // read it, and one the live feed republishes with a new time still names the value replaced: neither undoes the Save; one begun
 // after the answer that names another value shows that value.
-test('Tests actions: a saved guard stands against a snapshot begun before the answer or republished, and gives way to one changed elsewhere since', async () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests actions: a saved guard stands against a snapshot begun before the answer or republished, and gives way to one changed elsewhere since', async () => {
+  const w = page('settings');
   const at = (perDay, t) => snap({ rules: { ...TA.RULES, perDay }, at: t });
   const field = () => act(auto(w), 'guard-perDay-field');
   deliver(w, at(3, T0));

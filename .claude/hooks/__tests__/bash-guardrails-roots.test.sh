@@ -10,8 +10,9 @@ HOOK="$(cd "$(dirname "$0")/.." && pwd)/bash-guardrails.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/lib/said.sh" # a FAIL line names the hook's last input
 PASS=0 FAIL=0
 BOX=$(mktemp -d) HUNT_HOME=$(mktemp -d) SID="guardrails-roots-$$"
-trap 'rm -rf "$BOX" "$HUNT_HOME" /tmp/claude-caller-hunt-$SID* /tmp/claude-serena-tracker-$SID*' EXIT
+trap 'rm -rf "$BOX" "${CARD_MCP:-}" "$HUNT_HOME" /tmp/claude-caller-hunt-$SID* /tmp/claude-serena-tracker-$SID*' EXIT
 git -C "$BOX" init -q
+CARD_MCP=$(git -C "$BOX" rev-parse --show-toplevel).mcp.json # a card's MCP config, beside its worktree
 mkdir -p "$BOX/app/gen" "$BOX/lib" "$BOX/src"
 printf 'gen/\n' > "$BOX/app/.gitignore"
 : > "$BOX/app/x.ts"; : > "$BOX/lib/y.ts"; : > "$BOX/app/gen/z.ts"; : > "$BOX/src/w.ts"
@@ -24,9 +25,9 @@ printf '{"mcpServers":{"serena":{}}}\n' > "$HUNT_HOME/.claude.json"
 check() { if [ "$2" = "$3" ]; then PASS=$((PASS+1)); echo "ok   $1"; else FAIL=$((FAIL+1)); echo "FAIL$(said) $1 (expected $2, got $3)"; fi }
 payload() { jq -cn --arg cmd "$1" --arg sid "$SID-$2" '{session_id:$sid,tool_input:{command:$cmd}}' | said_tee; }
 run_rc() { (cd "$BOX" && payload "$1" x | "$HOOK" >/dev/null 2>&1); echo $?; }
-hunt() { # <session suffix> <command>: prints hint, quiet, or rc=<n>
+hunt() { # <session suffix> <command> [<card>]: prints hint, quiet, or rc=<n>; with <card>, a card's session
   local OUT RC
-  OUT=$(cd "$BOX" && payload "$2" "$1" | env -u CLAUDE_CONFIG_DIR HOME="$HUNT_HOME" "$HOOK" 2>/dev/null); RC=$?
+  OUT=$(cd "$BOX" && payload "$2" "$1" | env -u CLAUDE_CONFIG_DIR -u CONVEYOR_CARD ${3:+CONVEYOR_CARD=$3} HOME="$HUNT_HOME" "$HOOK" 2>/dev/null); RC=$?
   [ "$RC" = 0 ] || { echo "rc=$RC"; return; }
   jq -e '.hookSpecificOutput.additionalContext | contains("find_referencing_symbols")' <<<"$OUT" >/dev/null 2>&1 && echo hint || echo quiet
 }
@@ -60,6 +61,17 @@ check "a shell write under an untracked folder passes, for: sed -i s/a/b/ src/w.
 check "a PascalCase hunt under lib/ is hinted, for: rg -n 'ForgeryDetector\\b' lib" hint "$(hunt a "rg -n 'ForgeryDetector\\b' lib")"
 check "the same session is not hinted twice, for: rg -n 'ForgeryDetector\\b' lib" quiet "$(hunt a "rg -n 'ForgeryDetector\\b' lib")"
 check "a hunt under an untracked folder is not hinted, for: rg -n 'ForgeryDetector\\b' src" quiet "$(hunt b "rg -n 'ForgeryDetector\\b' src")"
+
+# Catches (F1 of #2940's review): a card's Claude session starts with --strict-mcp-config and gets serena from
+# <worktree>.mcp.json (conveyor/lib/serena.sh serenaargs()), not from the user's .claude.json. The hint read the
+# user's file, so it went quiet where serena ran, and spoke where the card had none.
+printf '{}\n' > "$HUNT_HOME/.claude.json"
+printf '{"mcpServers":{"serena":{"command":"serena","args":[]}}}\n' > "$CARD_MCP"
+check "a card session with serena only in <worktree>.mcp.json is hinted, for: rg -n 'ForgeryDetector\\b' lib" hint \
+  "$(hunt c "rg -n 'ForgeryDetector\\b' lib" c1)"
+printf '{"mcpServers":{"serena":{}}}\n' > "$HUNT_HOME/.claude.json"; rm -f "$CARD_MCP"
+check "a card session with no <worktree>.mcp.json is not hinted though the user has serena, for: rg -n 'ForgeryDetector\\b' lib" quiet \
+  "$(hunt d "rg -n 'ForgeryDetector\\b' lib" c1)"
 
 echo
 echo "$PASS passed, $FAIL failed"

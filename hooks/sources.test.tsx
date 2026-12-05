@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { TWO_PROJECTS } from './fixtures/units-two-projects'
 import { activityModel, ageNotes, boardOf, boardOfFeed, fastText, landedTable, OLD_MAP_FETCH, OLD_OWN_FETCH, paneModel, parseFetch, parseLimit, parseStream, researchText, rowAt, seatFromGit, seenOf, shortTitle, STEP_NAMES, tableText, toasts } from './sources'
 import type { Fast, Research, State } from './sources'
-import { clockOf, cols, plain } from './elements'
+import { C, clockOf, cols, plain } from './elements'
 
 // Each section of /units with data and with none, and every way the snapshot can fail to be read. The texts fed here
 // are what the mod's fetch prints: `conveyor.sh snapshot` per record, under the paths, fast and host lines.
@@ -1083,6 +1083,15 @@ test('LANDED TODAY with push off: a landed, unpushed card says it waits for Push
   expect(part).toMatch(/#3860 Health record .*Landed, waiting for Push landed$/m)
   expect(part).not.toMatch(/pushing|not pushed/)
 })
+// Review F2 of #2944. Bug it catches: at 40 columns neither `1 review  Landed, waiting for Push landed` nor the wait
+// text alone fits beside the reference, and the row fell back to the wait text alone, so spread() cut the left part
+// to 7 columns and `#3860` was lost. A text in place of the cost shows only where it fits beside the reference.
+test('LANDED TODAY at 40 columns: a card waiting for Push landed keeps its reference on its row', () => {
+  const landed = [{ ...LANDED[1], track: track('++-++.', 'Landed, waiting for Push landed', { at: null }) }]
+  const row = section(tableText(board({ landed }), 40), 'LANDED TODAY').split('\n').find(l => l.includes('✓')) ?? ''
+  expect(row, `the row at 40 columns: ${row}`).toMatch(/✓ #3860 Health/)
+  expect(cols(row), 'within the width').toBeLessThanOrEqual(40)
+})
 
 test('LANDED TODAY with no landing says so', () => {
   expect(section(tableText(board(), 80), 'LANDED TODAY')).toBe('LANDED TODAY\n  nothing landed today')
@@ -1471,11 +1480,12 @@ test('the Landed tab says split, not built for a split umbrella with parts to la
 // #1585 review. Bugs it catches: in a 32-column pane, `DAY SPEND $4.10 + 1 step not priced` (35 columns) did not fit
 // the head, which then dropped the day's spend; and a card's known dollars and gap (25 columns) in the shared Cost
 // column of BUILD MATRIX and LANDED TODAY widened every row, so the pane cut the cards' costs off. The column gives
-// `$4.10+`, and the dollars and the gap in full go on a line of their own under the row. LANDED TODAY is read at 48
-// columns: its rows are 45 wide with `$4.10+` in Cost, 64 with the whole text there. And (E30) `$4.50 + 1 step not
+// `$4.10+`, and the dollars and the gap in full go on a line of their own under the row. LANDED TODAY is read at 43
+// columns: the lead (time, check mark, `#3862`, 17 or 18 columns by the clock) and the whole text (25) do not fit, and
+// the title gives way first (review F1 of #2944), so a wider pane keeps the whole text on the row. And (E30) `$4.50 + 1 step not
 // priced` on the head's right left five columns for its left, which showed ` /un…`: the head keeps `/units` and the
 // host whole beside `$4.50+`, and the day's dollars and gap go on the line under it.
-test('the pane at 32 and 48 columns: a step not priced keeps the day\'s spend and the cards\' dollars, the gap on a line of its own', () => {
+test('the pane at 32 and 43 columns: a step not priced keeps the day\'s spend and the cards\' dollars, the gap on a line of its own', () => {
   const gap = { usd: null, usdKnown: 4.1, notPriced: 1 }
   const s = board({ belt: [{ ...BELT[1], ...gap }], landed: [{ ...LANDED[0], ...gap }, LANDED[2]], cost: { today: 4.5, todayLeftOut: 1 } })
   const narrow = paneModel(s, 32, 0).map(plain)
@@ -1487,8 +1497,8 @@ test('the pane at 32 and 48 columns: a step not priced keeps the day\'s spend an
   const at = narrow.findIndex(l => l.startsWith('#3864'))
   expect(narrow[at]).toMatch(/ \$4\.10\+$/)
   expect(narrow[at + 1]).toMatch(/^ +\$4\.10 \+ 1 step not priced$/)
-  const landed = section(paneModel(s, 48, 0).map(plain).join('\n'), 'LANDED TODAY').split('\n')
-  for (const l of landed) expect(cols(l)).toBeLessThanOrEqual(48)
+  const landed = section(paneModel(s, 43, 0).map(plain).join('\n'), 'LANDED TODAY').split('\n')
+  for (const l of landed) expect(cols(l)).toBeLessThanOrEqual(43)
   const row = landed.findIndex(l => l.includes('#3862'))
   expect(landed[row]).toMatch(/ \$4\.10\+$/)
   expect(landed[row + 1]).toMatch(/^ +\$4\.10 \+ 1 step not priced$/)
@@ -2386,4 +2396,62 @@ test('rowAt with hyperlinks off counts the rows of each link\'s URL, its label u
   expect([0, 1, 2].map(o => rowAt(ls, 10, o, true)), 'hyperlinks off at 10 columns: the URL on its own row').toEqual([0, 0, 1])
   expect([0, 1, 2].map(o => rowAt(ls, 10, o)), 'hyperlinks on at 10 columns: the label alone').toEqual([0, 1, 2])
   expect([0, 1].map(o => rowAt(ls, 12, o, true)), 'hyperlinks off at 12 columns: one row').toEqual([0, 1])
+})
+
+// #2944. Bug it catches: the pane's LANDED TODAY row (landedTable) lost the last verdict and its round when the table
+// became one row a card, so the owner could not tell a card that landed on GO from one that landed on NO-GO.
+const GO_R2 = { ...LANDED[0], rounds: [{ round: 1, verdict: 'NO-GO' }, { round: 2, verdict: 'GO' }] }
+const NOGO_R1 = { card: 'c8-3866', issue: 3866, title: 'Second card', step: 'landed', time: ago(20), usd: 1.5, reviews: 1, followups: [], sha: 'a1', pushed: true, rounds: [{ round: 1, verdict: 'NO-GO' }] }
+const NO_REVIEW = { card: 'c9-3867', issue: 3867, title: 'No review card', step: 'landed', time: ago(30), usd: 2, reviews: 0, followups: [], sha: 'c1', pushed: true }
+const landedRows = (landed: object[], w: number) => landedTable(board({ landed }).snap!, w)
+const landedRowOf = (ls: ReturnType<typeof landedTable>, ref: string) => ls.find(l => plain(l).includes(ref)) ?? []
+test('a LANDED TODAY row in the pane gives the last verdict and its round between its title and its cost', () => {
+  const ls = landedRows([GO_R2, NOGO_R1], 80)
+  expect(plain(landedRowOf(ls, '#3862')), 'GO in round 2').toMatch(/One snapshot record +GO r2  \$\S+$/)
+  expect(plain(landedRowOf(ls, '#3866')), 'NO-GO in round 1').toMatch(/Second card +NO-GO r1  \$\S+$/)
+  expect(landedRowOf(ls, '#3862').find(x => x.t === 'GO')?.c, 'GO in the success colour').toBe(C.ok)
+  expect(landedRowOf(ls, '#3866').find(x => x.t === 'NO-GO')?.c, 'NO-GO in the warning colour').toBe(C.you)
+})
+// The columns of a LANDED TODAY row's lead (time, check mark, reference): the clock text depends on the time zone,
+// so each width below is set from it, never fixed.
+const leadCols = (ref: string) => { const row = plain(landedRowOf(landedRows([GO_R2], 80), ref)); return cols(row.slice(0, row.indexOf(ref))) + cols(`${ref} `) }
+// Bug it catches: at a narrow pane the verdict pushed the cost off the row, or the row went on to a second line. At the
+// lead, 6 title columns and `$4.21` (no room for `GO r2  `), the row keeps the cost alone.
+test('a narrow LANDED TODAY row keeps its cost and leaves the verdict out, on one line', () => {
+  const w = leadCols('#3862') + 6 + 2 + cols('$4.21')
+  const ls = landedRows([GO_R2], w)
+  const row = plain(landedRowOf(ls, '#3862'))
+  expect(row, `at ${w} columns: the cost stays whole at the end`).toMatch(/ \$4\.21$/)
+  expect(row, `at ${w} columns: no verdict`).not.toMatch(/GO|r2/)
+  expect(cols(row), 'within the width').toBeLessThanOrEqual(w)
+  expect(ls.length, 'the head and one row: nothing under it').toBe(2)
+})
+// Review E1 of #2944. Bug it catches: the pane kept 6 title columns before it fitted the verdict and the cost, so the
+// verdict went while the title kept its room. At the lead, `GO r2  $4.21` and 5 title columns, the title gives way.
+test('a LANDED TODAY row cuts its title before it leaves the verdict out', () => {
+  const w = leadCols('#3862') + 5 + 2 + cols('GO r2  $4.21')
+  const ls = landedRows([GO_R2], w)
+  const row = plain(landedRowOf(ls, '#3862'))
+  expect(row, `at ${w} columns: the verdict and the cost stay`).toMatch(/ GO r2  \$4\.21$/)
+  expect(cols(row), 'within the width').toBeLessThanOrEqual(w)
+  expect(ls.length, 'the head and one row: nothing under it').toBe(2)
+})
+// Review F1 of #2944. Bug it catches: the pane kept 6 title columns before it kept the cost alone, so with fewer than
+// 6 left (30 columns at `11:27 PM`: the lead, 5 title columns and `$4.21`) the cost went to a second line though it
+// fitted beside the reference. The title gives way first and the row does not wrap.
+test('a LANDED TODAY row with under 6 title columns left keeps its cost on the row', () => {
+  const w = leadCols('#3862') + 5 + 2 + cols('$4.21')
+  const ls = landedRows([GO_R2], w)
+  const row = plain(landedRowOf(ls, '#3862'))
+  expect(row, `at ${w} columns: the cost stays whole at the end`).toMatch(/#3862 .* \$4\.21$/)
+  expect(cols(row), 'within the width').toBeLessThanOrEqual(w)
+  expect(ls.map(plain), `at ${w} columns: the head and one row, nothing under it`).toHaveLength(2)
+})
+// Bug it catches: the verdict run took the place of a closed card's `already fixed`, or drew a run for a card no
+// review ran on.
+test('a LANDED TODAY row keeps already fixed for a closed card and draws no verdict run for a card with no review', () => {
+  const ls = landedRows([LANDED[2]!, NO_REVIEW], 80)
+  expect(plain(landedRowOf(ls, '#3858')), 'closed as already fixed').toMatch(/Already there +already fixed  \$\S+$/)
+  expect(plain(landedRowOf(ls, '#3867')), 'no review: the title, then the cost alone').toMatch(/No review card +\$\S+$/)
+  expect(plain(landedRowOf(ls, '#3867')), 'no review: no verdict text').not.toMatch(/verdict|GO| r\d/)
 })

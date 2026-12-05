@@ -428,3 +428,60 @@ EOF
     || fail "the ping's byModel is not its own tokens (input 3, write 40, read 600, output 1): $(cat "$T/$CASE/bm")"
   [ "$(cat "$T/$CASE/mu")" = 1600 ] || fail "the ping did not move the record's totals to its result's (read 1600): $(cat "$T/$CASE/mu")"
 }
+
+# Issue 2928. Bug it catches: claudelast() stamped end when the CLI exited, after a Stop hook that ran its lint 120 s
+# past the last answer, so the cache looked 120 s fresher than it was and the ping at FIXWARMPING 240 came 360 s after
+# the cache was last written, past its 5-minute TTL. Each stream is one session on the fix seat's model and account:
+# - skew: two answers (200 s and 120 s ago, the last at .500 of its second) and an API error note (<synthetic>) 5 s
+#   ago: end is the last answer's second, and the ping is due 240 - 120 = 120 s on (warmdue());
+# - none: an answer with no timestamp: end is now (the run's clock), as it was;
+# - future: an answer stamped an hour on: end is now, never later.
+t_warmpingstopskew() {
+  setup "[$(issue 7 2026-01-01)]"
+  fx_in "$(cat <<'EOF'
+    w=$T/$CASE/wt; mkdir -p "$w"; s=$(seat fix) && r=$(seatroute "$(jq -r .agent <<<"$s")" "$(jq -r .model <<<"$s")") || exit 3
+    { read -r m; read -r a; } <<<"$r"
+    at() { [ "$1" = - ] && echo null || jq -cn --argjson t "$((EPOCHSECONDS + $1))" '$t | todate | .[0:19] + ".500Z"'; }
+    say() { jq -cn --argjson t "$(at "$1")" --arg m "$2" '{type: "assistant", session_id: "b1-2", message: {model: $m, usage: {input_tokens: 3, cache_read_input_tokens: 60000, cache_creation_input_tokens: 40}}} + if $t == null then {} else {timestamp: $t} end'; }
+    try() { # <label> <assistant events, a line each: seconds from now (- for no timestamp) and model>
+      local l=$1 n; shift; rm -f "$w.claudelast"
+      { echo '{"type":"system","subtype":"init","session_id":"b1-2"}'; for e in "$@"; do say $e; done; } > "$w.out"
+      n=$EPOCHSECONDS; claudelast "$w" claude "$m" "$a" build || exit 4
+      echo "$l: $(( $(jq .end "$w.claudelast") - n )) due $(FIXWARMPING=240 warmdue "$w" || echo none)"
+    }
+    try skew "-200 m" "-120 m" "-5 <synthetic>"
+    try none "- m"
+    try future "3600 m"
+EOF
+)"
+  [ "$RC" = 0 ] || fail "claudelast() on the three streams exited $RC: $(cat "$T/$CASE/run.out")"
+  # The skew answer is stamped at .500 of its second (end 120 s back, or 121 when the clock crossed a second since the
+  # stream was written); the due time follows end; none and future read now (0 s back, or 1 crossing a second).
+  grep -qxE 'skew: -12[01] due 1(19|20|21)' "$T/$CASE/run.out" \
+    || fail "claudelast() on a stream whose last real answer was 120 s ago and a <synthetic> note 5 s ago did not stamp end from that answer, due in 120 s: $(cat "$T/$CASE/run.out")"
+  grep -qxE 'none: -?[01] due 2(39|40)' "$T/$CASE/run.out" && grep -qxE 'future: -?[01] due 2(39|40)' "$T/$CASE/run.out" \
+    || fail "claudelast() on an answer with no timestamp, or one stamped an hour on, did not stamp end now: $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 2928. Bug it catches: warmdue() pinged a warm session that the review fix does not resume (fixcanresume()), as
+# the fix seat runs another model or account, so the ping's dollars bought nothing. Each record is eligible on every other
+# count (it ended 250 s ago, FIXWARMPING 240); only the one on the fix seat's model and account may ping, once (its ping's
+# context, 60043, is at FIXRESUMECTX 60001).
+t_warmpingseat() {
+  setup "[$(issue 7 2026-01-01)]"; pingstub || fail "the ping stub could not be put in $STUB"
+  fx_in "$(cat <<'EOF'
+    w=$T/$CASE/wt; mkdir -p "$w"; s=$(seat fix) && r=$(seatroute "$(jq -r .agent <<<"$s")" "$(jq -r .model <<<"$s")") || exit 3
+    { read -r m; read -r a; } <<<"$r"
+    try() { # <label> <jq filter on the record>
+      rm -f "$STUB/pings"; jq -cn --argjson e "$((EPOCHSECONDS - 250))" --arg m "$m" --arg a "$a" "{id: \"b1-2\", agent: \"claude\", end: \$e, ctx: 60000, compacted: false, model: \$m, account: \$a, step: \"build\", told: \"\", disallowed: \"Agent\", mcp: null, proxyNow: false} | $2" > "$w.claudelast"
+      FIXRESUMECTX=60001 FIXWARMPING=240 keepwarm "$w"; echo "$1: $(cat "$STUB/pings" 2>/dev/null | wc -l)"
+    }
+    try "other model" '.model += "-other"'
+    try "other account" '.account = "/elsewhere"'
+    try "fix seat" .
+EOF
+)"
+  [ "$RC" = 0 ] || fail "the keepwarm() tries exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(grep -E '^[a-z].*: [0-9]+$' "$T/$CASE/run.out")" = "$(printf '%s\n' 'other model: 0' 'other account: 0' 'fix seat: 1')" ] \
+    || fail "keepwarm <worktree> pinged a session the fix seat does not resume, or did not ping one it does (each try: its pings): $(cat "$T/$CASE/run.out")"
+}

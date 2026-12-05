@@ -18,9 +18,9 @@ TID: str = ""  # the Bash call a filing or filed hook is for
 GHWAIT = 60  # gh_write()'s own limit on gh (lib/issues.sh): a filing ask's limit is the ask limit and this more
 # for each gh_write() of each issue it files: its create and the edit that takes its built label off at its hold
 # (cardnew(), testissue(), lib/testaction.sh; heldissues(), commands/parts.sh), and a split's part also its attach to
-# the parent (attachparts(), lib/slices.sh)
+# the parent (attachparts(), lib/slices.sh): the read of its id, then the write, each with the same limit on gh
 GHWRITES = 2
-GHWRITES_PART = 3
+GHWRITES_PART = 4
 LINK = re.compile(r"[^\s]*/issues/[0-9]+")
 
 

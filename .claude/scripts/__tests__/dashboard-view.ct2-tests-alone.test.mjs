@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page's Whole suite only and Wall only statuses (#190). A wholeOnly file says what a change to it costs (the
-// newest whole-suite run's CPU seconds) and has Make it run alone, which opens the issue preview with the Done-when its
-// card's check proves (aloneproof(), conveyor/lib/speedproof.sh). A Wall only file says why it has no CPU time, names its
-// runner (the pack's test.report), and has Record CPU time where the engine can wrap the test command for it, else says
-// why not. Shared setup: dashboard-view.helpers.mjs (TA.snap()).
+// Control Tower v2's Tests › File Explorer (v2.html): the Whole suite only and Wall only statuses (#190). A wholeOnly
+// file says what a change to it costs (the newest whole-suite run's CPU seconds) and has Make it run alone, which opens
+// the issue preview with the Done-when its card's check proves (aloneproof(), conveyor/lib/speedproof.sh). A Wall only
+// file says why it has no CPU time, names its runner (the pack's test.report), and has Record CPU time where the engine
+// can wrap the test command for it, else says why not. Shared setup: dashboard-view.helpers.mjs (TA.snap()) and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, settle, act, cases, TA } from './dashboard-view.helpers.mjs';
+import { deliver, settle, act, cases, TA } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, X, snap, rowOf, opened, open } = TA;
@@ -18,7 +20,7 @@ function show({ suite = { time: '2026-11-16T03:00:00Z', cpu: 812.4 }, report = {
   t.files.push({ ...base, file: WHOLE, wholeOnly: true, slower: false, hollow: null, waits: null },
     { ...base, file: WALL, cpu: null, median: null, change: null, runs: [{ cpu: null, sec: 4.2, card: 'c1-509', time: d.updatedAt, issue: 509 }],
       lastRun: { sec: 4.2, cpu: null, clockPerCpu: null }, timedRuns: 0, hollow: null, waits: null });
-  const w = boot({ tab: 'tests' });
+  const w = v2({ query: '?tab=tests&view=explorer' });
   deliver(w, d);
   return w;
 }
@@ -27,7 +29,7 @@ const status = (w, f) => rowOf(w, f).lastElementChild;
 // Bug it guards (#190): a Whole suite only file named its status with no cost and no way out. Its row says a change to
 // it is tested only by a whole-suite run, with that run's CPU seconds; Make it run alone previews the issue whose title
 // the engine knows (MAKERUN + ALONEFIX) and whose Done-when its check proves, and filing it posts one test-issue.
-test('Tests alone: a wholeOnly file says its cost, and Make it run alone previews and files its issue', async () => {
+test('v2 Tests alone: a wholeOnly file says its cost, and Make it run alone previews and files its issue', async () => {
   const w = show();
   assert.equal(status(w, WHOLE).querySelector('.tests-whole-cost').textContent,
     'A change to it is tested only by a whole-suite run: 812.4 CPU s for the newest whole-suite run on record.');
@@ -47,7 +49,7 @@ test('Tests alone: a wholeOnly file says its cost, and Make it run alone preview
 });
 
 // Bug it guards (#190): with no whole-suite run on record the row showed no figure, or a made-up one. It says none is on record.
-test('Tests alone: with no whole-suite run on record the cost says so', () => {
+test('v2 Tests alone: with no whole-suite run on record the cost says so', () => {
   assert.match(status(show({ suite: null }), WHOLE).querySelector('.tests-whole-cost').textContent, /no whole-suite run with CPU seconds is on record\.$/);
 });
 
@@ -55,7 +57,7 @@ test('Tests alone: with no whole-suite run on record the cost says so', () => {
 // its runner; where the engine's plan (settings.cpuTime) can wrap the test command for this file, Record CPU time shows
 // the command now and as it will be saved, and only Save sends `test-settings cpu-time <file>`; a file with CPU time
 // says nothing of it.
-test('Tests alone: Record CPU time previews the wrapped test command and saves it', async () => {
+test('v2 Tests alone: Record CPU time previews the wrapped test command and saves it', async () => {
   const cmd = `conveyor_cputime() { local o r; o=$(mktemp); "$CONVEYOR_TEST_TIME" ${WALL} -- vitest run ${WALL} "$@" > "$o" 2>&1; r=$?; }; conveyor_cputime`;
   const w = show({ cpuTime: { file: WALL, was: `vitest run ${WALL}`, command: cmd } });
   assert.match(status(w, WALL).querySelector('.tests-wall-why').textContent,
@@ -77,7 +79,7 @@ test('Tests alone: Record CPU time previews the wrapped test command and saves i
 
 // Bug it guards (#190): where no wrapper can apply, a Record CPU time that cannot work was shown, or no reason was. The
 // row gives the engine's reason, or the one file the test command runs, and no action.
-test('Tests alone: a Wall only file the wrapper cannot time says why and has no action', () => {
+test('v2 Tests alone: a Wall only file the wrapper cannot time says why and has no action', () => {
   const w = show({ cpuTime: { why: 'No report option gives CPU time: the test command is given the test files of each card\'s change (test.list args).' } });
   assert.match(status(w, WALL).querySelector('.tests-wall-why').textContent, /No action: No report option gives CPU time: .*\(test\.list args\)\.$/);
   assert.equal(act(open(w, WALL), 'record-cpu'), null);
@@ -85,8 +87,9 @@ test('Tests alone: a Wall only file the wrapper cannot time says why and has no 
     /No action: The wrapper conveyor\/tools\/testtime\.sh applies only to src\/b\.test\.ts, the one test file the test command runs\.$/);
 });
 
-// With no test.report, the clock time came from the test command's own TESTRUN sec line: the reason says that.
-test('Tests alone: a Wall only file with no test.report blames the TESTRUN sec line', () => {
+// Bug it guards: with no test.report, the clock time came from the test command's own TESTRUN sec line, and the reason
+// named a report runner. The reason says that line.
+test('v2 Tests alone: a Wall only file with no test.report blames the TESTRUN sec line', () => {
   assert.match(status(show({ report: null }), WALL).querySelector('.tests-wall-why').textContent,
     /^No CPU time: its test command gives a TESTRUN sec line with clock time only\. No action:/);
 });

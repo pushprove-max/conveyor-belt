@@ -99,9 +99,14 @@ test('v2 Held & Queued: Start now acts on the second click, Depends on… shows 
   act(bcard(w, 78), 'now').click();
   await settle();
   assert.deepEqual(posted(w), [{ action: 'now', args: ['78'], repo: 'sample' }]);
-  key(w, 'ArrowRight', bcard(w, 76));
+  // #78, held by you alone, can move (#76 waits on open #20 and stays in Held once released). The host's answer
+  // releases it: an arrow that sent nothing, or a Board that kept #78 in Held after that answer, fails here.
+  w.reply = record({ held: [76, 50, 51], order: [76] });
+  key(w, 'ArrowRight', bcard(w, 78));
   await settle();
-  assert.deepEqual(posted(w).map((b) => [b.action, b.args[0]]), [['release', '76']], 'the right arrow queues held #76');
+  assert.deepEqual(posted(w).map((b) => [b.action, b.args[0]]), [['release', '78']], 'the right arrow queues held #78');
+  assert.deepEqual([inCol(w, 'queue').includes(78), inCol(w, 'held').includes(78)], [true, false], 'released #78 moves from Held to Queue');
+  w.reply = null;
   key(w, 'ArrowLeft', bcard(w, 22));
   await settle();
   assert.deepEqual(posted(w), [{ action: 'hold', args: ['22'], repo: 'sample' }], 'the left arrow holds queued #22');
@@ -177,9 +182,15 @@ test('v2 Held & Queued: the follow-up counts, the two groups under Queue, their 
   assert.deepEqual(groupsOf(w), [['followups-held', 'Held follow-up cards (1)']], 'the text filter keeps c9-z alone: the other groups are not drawn');
   type('');
   const heldGroup = () => column(w, 'queue').querySelector('details.queue-group[data-group="followups-held"]');
-  heldGroup().open = false;
-  heldGroup().dispatchEvent(new w.Event('toggle'));
-  next(w, snap());
+  const closed = heldGroup();
+  closed.open = false;
+  closed.dispatchEvent(new w.Event('toggle'));
+  // A snapshot that differs (c9-z's title), so the Board draws the groups again: the same snapshot is not drawn
+  // (app-feed.js), and the group read would be the one closed by hand, whatever the toggle kept.
+  const d = snap();
+  d.panels.board.data.cards[1].title = '[P3] z.sh:3 Held one, renamed.';
+  next(w, d);
+  assert.equal(groupRows(w, 'followups-held')[0].textContent.includes('renamed'), true, 'the next snapshot is drawn');
   assert.deepEqual(Array.from(column(w, 'queue').querySelectorAll('details.queue-group'), (g) => [g.dataset.group, g.open]),
     [['cards-next', true], ['followups-held', false]], 'the closed group stays closed at the next snapshot');
 });

@@ -312,8 +312,9 @@ and rebase session, and the repair after a weak mutation score. The guard change
 build session starts with no plan, and so does a try that starts again from nothing after an API refusal or a stall:
 Conveyor removes the plan of an earlier session or try. A session that Conveyor resumes keeps its plan. When it is on, it refuses each Edit,
 Write and MultiEdit call until the session writes its plan to the file `plan` in the card's briefs folder. The plan
-must have a `## Cause` or `## Design` section, a `## Invariants` section and a `## Tests` section. Each section must
-hold at least 20 characters of real text: a line that starts with a placeholder such as `TODO` or `TBD` does not
+must have a `## Cause` or `## Design` section, a `## Invariants` section and a `## Tests` section. A heading can
+also have a number before its name or a colon after it, such as `## 1. Design` or `## Cause:`. Each section must
+hold at least 20 characters of real text, with spaces not counted: a line that starts with a placeholder such as `TODO` or `TBD` does not
 count. A heading in a code block or a quote is not a section. The guard always lets the session write the plan file
 and the card's `.conveyor/decision.json`. It refuses a call that it cannot read, a plan that is a link, a plan with an
 HTML comment, and a path that a link takes out of the briefs folder. The refusal names each section that is missing or
@@ -788,8 +789,8 @@ session's output, which Conveyor removes later. It holds no text of a prompt, a 
   `config.toml` can ask for one.
 
 While the review and the judge of a card run, Conveyor keeps the card's last Claude session in the prompt cache for
-the fix. When a fix could continue that session, and the session has had no request for the time that the pack's
-`tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1`). The request has the same tools, Serena
+the fix. When the `fix` seat could continue that session (the same CLI, model and account), and the session has had no
+answer from the model for the time that the pack's `tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1`). The request has the same tools, Serena
 and route as the session had, so that it uses the same prompt cache. It runs with the card's hooks off, so it gets
 none of the card's allowed permissions: it cannot run a tool that asks for one, such as Bash, Edit or Write. The
 card's denied and ask permissions still apply to it.

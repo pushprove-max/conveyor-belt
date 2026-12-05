@@ -922,8 +922,9 @@ Linux, no outbound connection on macOS), so curl and gh cannot reach GitHub from
 filing command, `lanes/research-file <title> < <body>`, whose filer the shell runs outside the sandbox. An issue filed
 that way starts held, as the Foreman's do, and is built only once the owner releases it. In a project that is not the
 plugin's own repository, an issue about Conveyor itself is refused there as the Foreman's are
-([Foreman](../docs/foreman.md)). When that check does not run, the filing command prints a note below the issue's
-link. The lane sends a message to
+([Foreman](../docs/foreman.md)). When the check cannot read the issue's body (for example, a `<details>` block), the
+filing command refuses the issue before it is posted and gives the reason. When that check does not run for another
+cause, the filing command prints a note below the issue's link. The lane sends a message to
 the project's Foreman with `lanes/research-file --tell <message>`, through the same filer ([Lanes](../docs/lanes.md)).
 
 At each session start (not after a compaction), the lane's start hook, which runs outside the sandbox, moves the lane
@@ -2514,11 +2515,15 @@ once a week or once a month, at the pack's second priority, in the machine's qui
 The loop picks it only in that hour (on that day, or a later day when it had no room for it then), and its card
 measures first, so its measurements start while the machine is quiet. Its card:
 
-- runs each of the project's test files alone, one after another, each in one of the machine's test slots, and
-  records each file's clock seconds and CPU seconds (user plus system, of the run and all it started), in its report
-  and in `.conveyor/test-times.json`;
-- rewrites the project's slowest lists and its survey report: every test
-  file with its clock and CPU seconds.
+- runs each of the project's test files alone, one after another, in one of the machine's test slots, before its
+  build session starts. Conveyor runs them, not the session, so the session's time limit (`tunables.buildTimeout`)
+  does not stop a large project's survey. Each file keeps its own time limit, and the run's time limit is
+  `tunables.testTimeout` for each file, not for all of them together. Conveyor measures each file's clock seconds and
+  CPU seconds (user plus system, of the run and all it started) itself, with `conveyor/tools/testtime.sh`, and writes
+  them to `.conveyor/test-times.json`. It does not use the times that the test runner or its report gives. A file
+  that its own time limit stops gets no time;
+- rewrites the project's slowest lists and its survey report from those times: every test file with its clock and
+  CPU seconds.
 
 It changes no test. It is a card, not a whole-suite run on main: the whole test on main (above) runs
 only on its own schedule.

@@ -124,7 +124,9 @@ test('Stages: an all-pushed box says when the project last pushed, or that no pu
 test('Stages: a card has its time, cost, tokens, effort and `now:` to Live Activity, stays the same node, and names its lane\'s kind', () => {
   const w = page(), land = () => stagesOf(w).querySelector('[data-stage="Land"] .pcard');
   const card = land();
-  assert.match(card.querySelector('.pcard-facts').textContent, /in this step.*412k tokens/);
+  assert.match(card.querySelector('.pcard-facts').textContent, /in this step\$1\.25 · 412k tokens$/, 'its time, cost ($1.25) and tokens');
+  const d = data(); d.panels.belt.data.cards[0].effort = 'high'; next(w, d);
+  assert.equal(card.querySelector('.pcard-model').textContent, 'gpt-x · high', 'its model and effort');
   const go = card.querySelector('[data-act="inspect"]');
   go.focus();
   go.click();

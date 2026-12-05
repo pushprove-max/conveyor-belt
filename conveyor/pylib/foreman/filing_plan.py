@@ -7,7 +7,8 @@ reader.
 
 - Opened: a Read tool call of the path, or a Bash call that names the path as an argument of a cat, sed, head, tail,
   less, awk, grep, egrep, fgrep or rg word, or as a source of a cp word (OPENERS), anywhere in the command, or feeds it
-  to any command on standard input (`<`). Only a Markdown path (`.md`, `.markdown`) counts.
+  to any command on standard input (`<`), outside a comment and a here-document's body that runs no command
+  (filing_heredoc). Only a Markdown path (`.md`, `.markdown`) counts.
 - A plan: the file at that path now has at least 2 lines that hold `Done when` as a heading or a bold label
   (DONE_WHEN), in its first PLAN_MAX bytes; a path that no longer exists, or a file that cannot be read, counts as one.
 - Filed: a later Bash call that is one plain `<launcher> ask <project> planissues ...` run (_planrun) whose result is
@@ -42,7 +43,7 @@ import shlex
 import sys
 import time
 
-from . import common, filing_result
+from . import common, filing_heredoc, filing_result
 
 # PLAN_MAX: the most of a plan file read, in bytes: the largest plan planissues files (commands/parts.sh).
 PLAN_MAX = 1048576
@@ -72,6 +73,8 @@ EXPANDS = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z0-9_@*#?$!-]*|`[^`]*`|\[
 # target the next word (`(<` of `$(<f)` is a parenthesis and then `<`).
 OPCHARS = set(";&|<>()`\n")
 REDIR = re.compile(r"(?:<<<|<<|<>|<&|<|&>>|&>|>>|>&|>\||>)\Z")
+# LINE_END: the text up to and with the first line break that is no line continuation's (`\` and a line break).
+LINE_END = re.compile(r"(?:\\\n|[^\n])*\n")
 # FAILED: the start of a Bash result that ended with an exit other than 0, as Claude Code writes it; FAIL_LINE: an
 # error line of an OPENERS word (`cat: f: No such file`, `head: cannot open 'f'`, `rg: regex parse error:`).
 FAILED = re.compile(r"Exit code ([0-9]+)\n")
@@ -281,11 +284,17 @@ def _tokens(cmd):
     backquotes or line breaks is an operator; a quoted or backslash-escaped one is part of a word, with its quotes
     taken off, so a quoted `>` or `<` is a word and no redirection. A quote left open ends at the command's end. An fd
     number (unquoted digits right before a redirection, not themselves a redirection's target) starts the operator
-    (`2>`), as in Bash: `2 >f` and `"2">f` redirect fd 1."""
+    (`2>`), as in Bash: `2 >f` and `"2">f` redirect fd 1. As Bash runs neither, a comment (an unquoted `#` that starts
+    a word, to the line's end) is no word, and nor is the body of a here-document (filing_heredoc) but for the command
+    substitutions in one whose delimiter is not quoted, which run."""
     toks, buf, inword, plain, i, n = [], "", False, True, 0, len(cmd)
+    docs, want = [], None  # the here-documents whose bodies start after the next line break; want: one's `-`, its
+    # delimiter the next word
     while i < n:
         c = cmd[i]
-        if c in "'\"":
+        if c == "#" and not inword:
+            i = n if (e := cmd.find("\n", i)) < 0 else e
+        elif c in "'\"":
             s, i = _quoted(cmd, i)
             buf, inword, plain = buf + s, True, False
         elif cmd[i:i + 2] == "\\\n":  # a line continuation: Bash takes both out, so `2\<newline>>` is `2>`
@@ -293,19 +302,45 @@ def _tokens(cmd):
         elif c == "\\":
             buf, inword, plain, i = buf + cmd[i + 1:i + 2], True, False, i + 2
         elif c in " \t" or c in OPCHARS:
-            op, j = _operator(cmd, i) if c in OPCHARS else (c, i + 1)
-            fd = inword and plain and c in OPCHARS and re.fullmatch(r"[0-9]+", buf) and REDIR.fullmatch(op) \
-                and not (toks and toks[-1][1] and REDIR.search(toks[-1][0]))
-            if inword and not fd:
-                toks.append((buf, False))
-            if c in OPCHARS:
-                toks.append(((buf if fd else "") + op, True))
-            buf, inword, plain, i = "", False, True, j
+            i, want = _split(cmd, i, (buf if inword else None, plain), want, toks, docs)
+            buf, inword, plain = "", False, True
         else:
             buf, inword, i = buf + c, True, i + 1
     if inword:
         toks.append((buf, False))
     return toks
+
+
+def _split(cmd, i, word, want, toks, docs):
+    """For _tokens, at the unquoted blank or OPCHARS cmd[i] that ends the word word (its text, None when no word is
+    open; whether it had no quote): add to toks the word and the operator, and to docs the here-document whose
+    delimiter the word is when want (its `-`) is not None; read the here-document bodies that start at the operator's
+    line break, and clear docs. Return (the index after them, the new want)."""
+    buf, plain = word
+    c = cmd[i]
+    op, j = _operator(cmd, i) if c in OPCHARS else (c, i + 1)
+    fd = buf is not None and plain and c in OPCHARS and re.fullmatch(r"[0-9]+", buf) and REDIR.fullmatch(op) \
+        and not (toks and toks[-1][1] and REDIR.search(toks[-1][0]))
+    if buf is not None and not fd:
+        toks.append((buf, False))
+        if want is not None:
+            docs.append((buf, plain, want))
+        want = None
+    if docs and (m := LINE_END.match(cmd, i)) and m.end() < j:  # the operator ends at its line break (not a line
+        # continuation's): the bodies start after it
+        op, j = _operator(cmd[:m.end()], i)
+    if c in OPCHARS:
+        toks.append(((buf if fd else "") + op, True))
+        want = None
+        if (r := REDIR.search(op)) and r.group() == "<<":
+            want = cmd[j:j + 1] == "-"
+            j += want
+        if op.endswith("\n") and docs:
+            j, runs = filing_heredoc.heredocs(cmd, j, docs)
+            docs.clear()
+            for s in runs:
+                toks += [*_tokens(s), ("\n", True)]
+    return j, want
 
 
 def _operator(cmd, i):

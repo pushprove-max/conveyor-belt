@@ -1682,6 +1682,29 @@ export const deployModel = (s: State, snap: Snap, w: number): Line[] => [
 // What a closed landed row says in place of its verdict: a split's umbrella with parts to land was split, not built
 // (as the Board's `Split, not built` chip); any other closed card was already fixed.
 const closedLabel = (l: Landed) => l.notBuilt ? 'split, not built' : 'already fixed'
+// A landed card's verdict run, the one the /units text view and the pane's LANDED TODAY rows both draw: the closed
+// label for a closed card; the last review's verdict (`no verdict` when it has none) in the success colour for GO and
+// the warning colour otherwise, and its round (`GO r2`); none for a card with no review round.
+const landedVerdict = (l: Landed): Seg[] => {
+  const last = l.rounds.at(-1)
+  return l.closed ? [{ t: closedLabel(l), d: true }]
+    : last ? [{ t: last.verdict || 'no verdict', c: last.verdict === 'GO' ? C.ok : C.you }, { t: ` r${last.round}`, d: true }] : []
+}
+// The right side of a LANDED TODAY row, the one the /units text view (landedModel) and the pane (landedTable) both
+// draw: the verdict run (run) and the cost, or what shows in its place (state), where both fit beside the row's lead
+// (keep: the columns of its time, check mark and reference), so the title gives way first; else the cost alone, the
+// verdict left out, where it fits beside the lead; else, with under, nothing (the pane puts it on the line under the
+// row). Else the text view gives the short cost alone (spread() cuts the left part for it), and no text in place of
+// the cost: the 31-column `Landed, waiting for Push landed` alone left a 40-column row 7 columns and cut its
+// reference. A row with no run has only the cost. In the pane a closed card's label is never left out: with no room it
+// goes under the row with the cost.
+const landedRight = (l: Landed, run: Seg[], state: Seg | null, keep: number, w: number, under = false): Seg[] => {
+  const label: Seg[] = [...run, { t: '  ' }]
+  const both: Seg[][] = run.length ? [[...label, state ?? cost(l)], ...(state ? [] : [[...label, cost(l, true)]])] : []
+  const bare: Seg[][] = l.closed && under ? [] : state ? [[state]] : [[cost(l)], [cost(l, true)]]
+  const fits = (r: Seg[]) => keep + cols(plain(r)) + 2 <= w
+  return both.find(fits) ?? bare.find(fits) ?? (under || state ? [] : bare.at(-1) ?? [])
+}
 export const landedModel = (s: State, snap: Snap, w: number, short: boolean): Line[] => {
   const shown = short ? snap.landed.slice(0, NEXT) : snap.landed
   // The day's cost is today's priced steps (the head's figure), not the lifetime cost of the cards that landed today;
@@ -1693,16 +1716,14 @@ export const landedModel = (s: State, snap: Snap, w: number, short: boolean): Li
     cols(plain(heading(false))) <= w ? heading(false) : heading(true),
     ...(snap.landed.length ? [] : [empty('nothing landed today')]),
     ...shown.flatMap((l): Line[] => {
-      const last = l.rounds.at(-1)
-      const verdict: Seg[] = l.closed ? [{ t: closedLabel(l), d: true }]
-        : last ? [{ t: last.verdict || 'no verdict', c: last.verdict === 'GO' ? C.ok : C.you }, { t: ` r${last.round}`, d: true }]
-          : [{ t: count(l.reviews, 'review'), d: true }]
+      // With no review round, the count of its reviews (a snapshot that gives no rounds).
+      const run = landedVerdict(l)
+      const verdict: Seg[] = run.length ? run : [{ t: count(l.reviews, 'review'), d: true }]
       const state: Seg | null = l.push === 'now' ? { t: 'pushing', c: C.you } : l.issueOpen ? { t: 'issue open', c: C.you } : l.waits ? { t: l.waits, c: C.you }
         : l.push === 'failed' || l.pushed === false ? { t: 'not pushed', c: C.you } : null
       const lead: Seg[] = [{ t: ` ${l.at ? clockOf(l.at) : 'time?'} `, d: true }, { t: '✓ ', c: C.ok }]
       // Its cost where it fits in full beside the issue, else `$4.10+` with its known dollars and gap under the row.
-      const right = fittingBeside(l, lead, state ? [[...verdict, { t: '  ' }, state]]
-        : [[...verdict, { t: '  ' }, cost(l)], [...verdict, { t: '  ' }, cost(l, true)], [cost(l, true)]], w)
+      const right = landedRight(l, verdict, state, cols(plain(lead)) + cols(refText(l)), w)
       const gap = state || right.at(-1)?.t === cost(l).t ? [] : gapLine(l, pad.length, w)
       const all = overallOf(l, s.now)
       const under = [...(l.start !== null ? [`started ${whenOf(l.start, s.now)}`] : []), ...(all !== null ? [`${fmtSec(all)} overall`] : []),
@@ -2149,10 +2170,12 @@ export const pickModel = (snap: Snap, w: number): Line[] => {
 }
 
 // LANDED TODAY (the live belt mockup): the five most recent, a row each: the clock time it landed, ✓, the card's ID
-// and short title, and on the right its cost (or `pushing`, `issue open`, `waiting` or `not pushed`), after
-// `already fixed` for a card closed as already fixed; the title is what gives way. The cost is the short form
-// (`$4.10+`) where the whole text does not fit, with the known dollars and the gap on the line under the row (gapLine). A pane with no room for the cost beside the time, the ID and 6 columns
-// of title gives it on the line under the row in full (dollarsLine). What it waits for (a track label such as
+// and short title, and on the right its last verdict and round (`GO r2`, landedVerdict) and its cost (or `pushing`,
+// `issue open`, `waiting` or `not pushed`), `already fixed` in place of the verdict for a card closed as already fixed;
+// the title is what gives way, then the verdict, which the row leaves out to keep the cost (landedRight, as the /units
+// text view). The cost is the short form (`$4.10+`) where the whole text does not fit, with the known dollars and the
+// gap on the line under the row (gapLine). A pane with no room for the cost alone beside the time and the ID gives it
+// on the line under the row in full (dollarsLine). What it waits for (a track label such as
 // "Landed, waiting for Push landed") goes on a line of its own under its row. all: every card of the snapshot, not
 // the five (the pane's Landed tab), and under them `+<n> more` for the cards of the day's count the snapshot leaves
 // out (it keeps the most recent rows only), as the /units table's LANDED TODAY.
@@ -2165,13 +2188,13 @@ export const landedTable = (snap: Snap, w: number, all = false): Line[] => {
     const time: Seg = { t: ` ${l.at ? clockOf(l.at) : 'time?'} `, d: true }
     const lead: Seg[] = [time, { t: '✓ ', c: C.ok }, { t: `${l.issue ? ref(l) : idOf(l)} `, c: C.name, b: true }]
     const title = kindOf(l)?.title || shortTitle(l.title)
-    // A closed card did not land: it says so before its cost (closedLabel: already fixed, or a split's umbrella).
-    const label: Seg[] = l.closed ? [{ t: closedLabel(l), d: true }, { t: '  ' }] : []
-    const full: Seg[] = [...label, state ?? cost(l)]
-    // The empty last choice puts the right part on the line under the row.
-    const right = fitting(state ? [full, []] : [full, [...label, cost(l, true)], []], w, [...lead, { t: ' '.repeat(Math.min(6, cols(title))) }])
+    // Its verdict run before its cost (landedVerdict, as the /units text view's rows): the last verdict and its round,
+    // or for a closed card, which did not land, its closed label (already fixed, or a split's umbrella). No right part
+    // puts it on the line under the row.
+    const end = state ?? cost(l)
+    const right = landedRight(l, landedVerdict(l), state, cols(plain(lead)), w, true)
     const pad: Seg = { t: ' '.repeat(cols(time.t)) }
-    const under: Line[] = right.length ? (right === full ? [] : gapLine(l, cols(pad.t), w))
+    const under: Line[] = right.length ? (right.at(-1)?.t === end.t ? [] : gapLine(l, cols(pad.t), w))
       // The label goes on to a second line at its spaces where it does not fit after the pad, never cut.
       : [...(l.closed ? wrapParts(closedLabel(l).split(' '), w, pad.t, ' ') : []),...(state ? [fitWidth([pad, state], w)] : dollarsLine(l, cols(pad.t), w))]
     return [spread([...lead, { t: title, c: C.name }], right.length ? right : null, w), ...under, ...(waits ? [fitWidth([pad, { t: waits, c: C.you }], w)] : [])]

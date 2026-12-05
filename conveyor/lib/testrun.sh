@@ -315,7 +315,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   if [ "${2:-}" = test.fileCommand ]; then
     [ -n "$cmd" ] || cmd=$(mapfile -t l < <(awk -F'\t' '$1 == "fail" && $2 != "" && !s[$2]++ { print $2 }' "$1.rerun" 2>/dev/null)
       nofilecmd "$1" "${l[@]}") || { narrowstop "$cmd" > "$1.stop"; cat "$1.stop" > "$1.test"; return 1; }
-    cmd=$(filecmd "$cmd")
+    [ -z "${TEST_TIMED:-}" ] || cmd=$(timewrap "$cmd" "$TEST_TIMED"); cmd=$(filecmd "$cmd") # TEST_TIMED: the survey's run (survey.sh surveytimes()) times each file itself (timewrap())
   fi
   # A card's run and the full test suite (fulltest(), release-prep's relsuite()) ask for the runner's report: setup
   # gives test.full the card's command. A card's run gives each file's run the report's args (listcmd()), each file its own report (reportask() files).
@@ -750,7 +750,7 @@ nopass() { # <worktree> <the run's record>
 # the environment over Linux's 128 KiB limit stops the command from starting. Its GIT_CONFIG_GLOBAL: lib/testgit.sh; its TMPDIR: lib/testtmpfs.sh.
 # TEST_HARD, when set, is a limit in seconds (scaled, as above) that timeout itself keeps: the run ends there even while a runner of the
 # command waits for a whole-suite turn, which stops testclock's clock (the check on main, mainred.sh verdicts()).
-# The command gets none of the engine's own settings (TEST_STILL, TEST_GIVEN, TEST_HARD, TEST_PACKONLY, PACK and
+# The command gets none of the engine's own settings (TEST_STILL, TEST_GIVEN, TEST_HARD, TEST_PACKONLY, TEST_TIMED, PACK and
 # MUT_RUN; one set in front of a call, `VAR=value tests`, bash exports): a test that calls the engine would read
 # them as its own. A setting for the command itself is a CONVEYOR_ one (CONVEYOR_TEST_ONESLOT, CONVEYOR_SUITE_FILES).
 # Runs <command>... with <name> set to <value> for that call only, and not exported, as a prefix assignment would be
@@ -770,7 +770,7 @@ testonce() { # <worktree> <cmd>
   printf '%s\n' "$lim" > "$1.limit" || return 1
   [ -z "${TALIMIT:-}" ] || talimit "$lim"
   [ "$hard" = 0 ] || hard=$(awk -v n="$hard" -v f="$lf" "$LOADSCALE") || hard=$TEST_HARD
-  ({ [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || testgit "$1.gitconfig"; } && cd "$1" && unset TEST_STILL TEST_GIVEN TEST_HARD TEST_PACKONLY PACK MUT_RUN && { [ -n "$SLOT_HOME" ] || slot_mine; } && testtmpenv "$1.test" && { [ ${#REPORT_ENV[@]} = 0 ] || export "${REPORT_ENV[@]}"; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TURNWAIT=$1.turnwait \
+  ({ [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || testgit "$1.gitconfig"; } && cd "$1" && unset TEST_STILL TEST_GIVEN TEST_HARD TEST_PACKONLY TEST_TIMED PACK MUT_RUN && { [ -n "$SLOT_HOME" ] || slot_mine; } && testtmpenv "$1.test" && { [ ${#REPORT_ENV[@]} = 0 ] || export "${REPORT_ENV[@]}"; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TURNWAIT=$1.turnwait \
     CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_RERUN=$r CONVEYOR_TEST_FILELIST=$given CONVEYOR_TEST_CASES=${TEST_CASES:-} exec "${KEEP[@]}" timeout --kill-after=30 "$hard" bash -c "$2" > "$1.test" 2>&1 < /dev/null 8>&-) &
   pid=$!; testclock $pid "$1.turnwait" "$lim" & clock=$!
   watch $pid "$1.test" "$1.live" test; rc=$?

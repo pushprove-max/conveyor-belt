@@ -134,6 +134,9 @@ t_packrules() {
   # was read again on every later request. The settings cut a Bash output at 12000 characters and deny those reads.
   [ "$(jq -c '[.env.BASH_MAX_OUTPUT_LENGTH, .permissions.deny]' "$s")" = '["12000",["Read(**/package-lock.json)","Read(**/yarn.lock)","Read(**/pnpm-lock.yaml)","Read(**/Cargo.lock)","Read(**/poetry.lock)","Read(**/*.min.js)","Read(**/*.min.css)","Read(**/*.map)"]]' ] \
     || fail "the card's settings do not cut a Bash output at 12000 characters or do not deny the eight generated-file reads: $(jq -c '[.env, .permissions.deny]' "$s")"
+  # Bug (#2860): with a sandbox block, every Bash command of a card session failed before it started on a host that
+  # stops nested user namespaces (apply-seccomp: write /proc/self/setgroups). The settings carry no sandbox block.
+  [ "$(jq -c 'has("sandbox")' "$s")" = false ] || fail "the card's settings turn on the sandbox: $(jq -c .sandbox "$s")"
   # A card session opens no Board: its settings, the pack's hooks with them, carry no SessionStart hook and no opener.
   [ "$(jq -c '[.hooks.SessionStart, ([.. | .command? // empty | select(test("board-open"))] | length)]' "$s")" = '[null,0]' ] \
     || fail "the card's settings carry a SessionStart hook or the Board opener: $(jq -c .hooks "$s")"

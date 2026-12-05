@@ -56,7 +56,7 @@ t_survey() {
     || fail "a second survey issue was filed in one month (survey.json's older month key not read, or true not read as monthly), or the next month filed none, or not of the pack's second priority: $(filed '[.title, .labels]') $(kept)"
   jq -se '.[0].body | contains("each of the project'"'"'s test files alone") and contains("test slots") and contains("clock seconds")
       and contains("CPU seconds") and (contains("budget") | not)
-      and contains("slowest lists") and contains("03:00 local time") and contains("write them to .conveyor/test-times.json")' "$STUB/filed" > /dev/null \
+      and contains("slowest lists") and contains("03:00 local time") and contains("writes them to .conveyor/test-times.json") and contains("outside its time limit")' "$STUB/filed" > /dev/null \
     || fail "the survey issue does not ask for each file's clock and CPU seconds, written to .conveyor/test-times.json, or it still names a CPU budget no file has: $(jq -sr '.[0].body' "$STUB/filed")"
 }
 # Filing in the quiet hour does not make the card run in it: a survey issue filed at 03:59 and picked at 04:00 would be

@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page's Suite speed box (#2067, parts/tests-suite.js): the newest whole-suite run, the CPU budget of the
-// Target (min), the accelerator chips, Plan suite speedup (disabled with no Tests model), a running plan's bar, text,
-// Stop and Copy, and the drawer of the newest plan that ended done, whose Apply and File are the only controls that
-// send. Shared setup: dashboard-view.helpers.mjs (TA.snap()).
+// Control Tower v2's Tests › Test Map & Suite Speed view (v2.html): the Suite speed box (#2067, parts/tests-suite.js):
+// the newest whole-suite run, the CPU budget of the Target (min), the accelerator chips, Plan suite speedup (disabled
+// with no Tests model), a running plan's bar, text, Stop and Copy, and the drawer of the newest plan that ended done,
+// whose Apply and File are the only controls that send. Shared setup: dashboard-view.helpers.mjs (TA.snap()) and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, act, cases, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, act, cases, TA } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { snap, tp, rec, type, said, reply, ID1 } = TA;
+// v2's page at Tests › Test Map & Suite Speed, the view that shows the box.
+const page = () => v2({ query: '?tab=tests&view=map' });
 const PLAN_ID = 'aaaaaaaaaaa1';
 const box = (w) => tp(w).querySelector('.tests-speed');
 const SUITE = { time: '2026-11-20T00:00:00Z', cpu: 1500.5, wall: 488, files: 42 };
@@ -38,10 +42,10 @@ const chips = (w) => Array.from(box(w).querySelectorAll('.tests-speed-chips > *'
 // model) the Target had no CPU budget and the chips no state, as both were read only from a finished plan; the CPU
 // budget did not follow the Target typed; after Apply the chips kept the state at the plan's start, not the one now;
 // with no Tests model, Plan suite speedup could be clicked and sent a plan the build machine refuses, with no word of why.
-test('Suite speed: the run, the target and its CPU budget, the chips, and Plan disabled with no Tests model', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Suite speed: the run, the target and its CPU budget, the chips, and Plan disabled with no Tests model', () => {
+  const w = page();
   deliver(w, withSuite({ model: null }, { suite: null, plan: null }));
-  assert.ok(box(w), 'the Tests page has the Suite speed box');
+  assert.ok(box(w), 'the Test Map & Suite Speed view has the Suite speed box');
   assert.equal(box(w).querySelector('.tests-speed-run').textContent, 'No full-suite run timed yet.');
   assert.equal(act(box(w), 'suite-target').value, '10', 'the target starts at 10 minutes');
   assert.equal(box(w).querySelector('.tests-speed-budget').textContent, 'CPU budget: 2400 CPU s (4 cores × 10 min).', 'with no plan, the budget is of the cores now');
@@ -69,8 +73,8 @@ test('Suite speed: the run, the target and its CPU budget, the chips, and Plan d
 
 // Bug this guards (#2529): the Tests page did not say how long the newest full-suite run (a Board full run) waited
 // for card test runs, so a run that gave way read as a slow suite.
-test('Suite speed: a run that waited for card test runs says for how long; one that did not, or a release\'s run, says nothing', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Suite speed: a run that waited for card test runs says for how long; one that did not, or a release\'s run, says nothing', () => {
+  const w = page();
   const note = () => box(w).querySelector('[data-figure="yield"]');
   deliver(w, withSuite({ model: null }, { suite: { ...SUITE, yieldSec: 150 } }));
   assert.equal(note().textContent, 'Waited 2 min for card test runs to get a test slot');
@@ -83,8 +87,8 @@ test('Suite speed: a run that waited for card test runs says for how long; one t
 
 // Bugs it guards: Plan suite speedup sent no target, or the default in place of the one typed; a running plan showed
 // no bar, no text, no Stop or no Copy, or its Stop stopped another action.
-test('Suite speed: Plan sends the target, and a running plan shows its bar, text, Stop and Copy', async () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Suite speed: Plan sends the target, and a running plan shows its bar, text, Stop and Copy', async () => {
+  const w = page();
   deliver(w, withSuite({}, { plan: null }));
   type(act(box(w), 'suite-target'), '7');
   w.reply = reply('0123456789ab');
@@ -107,8 +111,8 @@ test('Suite speed: Plan sends the target, and a running plan shows its bar, text
 
 // Bug it guards: a plan queued behind another action said only "Queued.", not how many actions wait before it, as
 // the Tests page's other actions say (actNow(), parts/tests-mutation.js).
-test('Suite speed: a queued plan says how many actions wait before it', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Suite speed: a queued plan says how many actions wait before it', () => {
+  const w = page();
   const first = rec({ id: 'bbbbbbbbbbb1', state: 'queued', asked: '2026-11-21T00:00:00Z' });
   const mine = rec({ action: 'suite-plan', file: null, state: 'queued', asked: '2026-11-21T00:01:00Z', text: '' });
   deliver(w, withSuite({ acts: [first, mine] }, { plan: null }));
@@ -121,8 +125,8 @@ test('Suite speed: a queued plan says how many actions wait before it', () => {
 // not checked, or File a card not selected (card 4, unticked), one filed before, or the plan's text in place of the
 // one edited; the cards were not in their waves, or did not say what each saves; once the filed cards landed, the
 // suite's times before and after were not shown, or a before time was shown with no full-suite run timed before the plan.
-test('Suite speed: the drawer\'s toggles and wave cards send only on Apply and File, with the boxes checked and the texts edited', async () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Suite speed: the drawer\'s toggles and wave cards send only on Apply and File, with the boxes checked and the texts edited', async () => {
+  const w = page();
   deliver(w, withSuite());
   const drawer = () => box(w).querySelector('.tests-speed-plan');
   assert.ok(drawer().open, 'the drawer is open');

@@ -4,8 +4,9 @@
 # "monthly" (or true), on the first day of each month, or "weekly", on each Monday, in the hour the pack names as the
 # machine's quietest (test.surveyHour, local time, default 3: 03:00 to 03:59), `serve` files one issue for the
 # project, "Test-speed survey, <month> <year>" or "Test-speed survey, week <ISO week> <ISO year>", of the pack's second
-# priority. Its card runs each test file alone, records clock and CPU seconds (in the report, and in
-# .conveyor/test-times.json), and rewrites the slowest lists and the survey report. A pack with test.survey unset or
+# priority. Before its card's build session, the engine runs each test file alone and records clock and CPU seconds in
+# .conveyor/test-times.json (surveytimes()); the session puts them in the report and rewrites the slowest lists and
+# the survey report. A pack with test.survey unset or
 # false files none. Filing in the hour does not make the card run in it: pick does (upnext(), lib/pick.sh), taking the
 # issue only in test.surveyHour, of that day or a later one, and the card runs its measurements first, so they start in
 # that hour.
@@ -14,6 +15,8 @@
 # that hour. A filing GitHub did not take keeps nothing, and is tried again at the next look within the hour. A loop
 # not running in that hour of the day files none that period. One look at a time (a lock).
 SURVEY=${STATE%/*}/survey.json
+# The start of every survey issue's title (upnext.jq reads the same start).
+SURVEYTITLE='Test-speed survey, '
 # The filing rules survey() and surveystate() share, as jq: surveynow is now in local time (CONVEYOR_NOW when set),
 # broken down; surveyday($on), of a broken-down day, is the period a survey filed that day keeps ("<ISO year>-W<ISO
 # week>" on a Monday, weekly; "<year>-<month>" on the 1st, monthly), and nothing on a day that files none.
@@ -41,7 +44,7 @@ survey() ( # a subshell: the lock it takes ends with it, never held by the loop 
   { exec {lock}>>"$SURVEY.lock"; } 2>/dev/null && flock -n "$lock" || return 0
   # A survey.json from before the weekly survey keeps its period as month (a monthly one).
   [ "$(jq -r '.period // .month // ""' "$SURVEY" 2>/dev/null)" != "$period" ] || return 0
-  title="Test-speed survey, $title"
+  title="$SURVEYTITLE$title"
   n=$(surveyfile "$title" "$(surveybody "$hour" "$on")") || return 1
   jq -cn --arg p "$period" --argjson n "$n" --arg at "$(clock)" '{period: $p, issue: $n, at: $at}' > "$SURVEY.new" && mv -f "$SURVEY.new" "$SURVEY" \
     || { rm -f "$SURVEY.new"; echo "conveyor: the test-speed survey's issue #$n was filed, but $SURVEY could not be written" >&2; return 1; }
@@ -82,8 +85,8 @@ surveyfile() { # <title> <body>
 firstsurvey() {
   local hour n
   packget test.surveyHour hour || return 1
-  n=$(surveyfile "Test-speed survey, first" "$(surveybody "$hour" first)") || return 1
-  echo "conveyor: filed #$n, Test-speed survey, first"
+  n=$(surveyfile "${SURVEYTITLE}first" "$(surveybody "$hour" first)") || return 1
+  echo "conveyor: filed #$n, ${SURVEYTITLE}first"
 }
 # The survey issue's body: what its card does and what its report holds; with `weekly`, the weekly survey's; with
 # `first`, the first survey's.
@@ -97,11 +100,56 @@ surveybody() { # <survey hour> [monthly|weekly|first]
   fi
   printf '%s\n' "$when (the pack's test.surveyHour, $(printf '%02d' "$1"):00 local time). Conveyor picks its card only in that hour, so that the tests are measured while the machine is quiet. It changes no test.
 
-1. First, before any other work, run each of the project's test files alone, one after another, each holding one of the machine's test slots, as the project's test runner takes them. Record for each file its clock seconds (from its start to its end) and its CPU seconds (user plus system, of the run and every process it started), and write them to .conveyor/test-times.json as {\"files\": {\"<file>\": {\"sec\": <clock seconds>, \"cpu\": <CPU seconds>}}}, every file this survey measured and no other.
+1. Conveyor runs each of the project's test files alone, one after another on one of the machine's test slots, before the card's build session starts and outside its time limit. It takes each file's clock seconds (from its start to its end) and CPU seconds (user plus system, of the run and every process it started) itself, not from the test runner, and writes them to .conveyor/test-times.json as {\"files\": {\"<file>\": {\"sec\": <clock seconds>, \"cpu\": <CPU seconds>}}}, every file this survey measured and no other. The build session does not run the test files again.
 2. Rewrite the project's slowest lists (the files its runners start first) from these times.
 3. Rewrite the project's survey report: a table of every test file, slowest first, with its clock seconds and CPU seconds.$step4
 
 ## Done when
 - The survey report lists each test file's clock and CPU seconds, measured alone by this card$end.
 - The slowest lists and .conveyor/test-times.json are rewritten from the same times."
+}
+# The survey's command of one test file (tests() with TEST_TIMED, lib/testrun.sh): <command> with the file's path
+# added (filecmd() adds it after these words), run under tools/testtime.sh (CONVEYOR_TEST_TIME, testonce()), which adds
+# the file's `TESTRUN sec` line, its clock and CPU seconds, to <times file>; the command's output stays the run's.
+# What must stay true (#2810): a survey time is Conveyor's own measurement of the one file's run. Bug: the times were
+# the runner's and its report's, so a report at a fixed path gave the last file's time alone, and a JUnit report no
+# CPU seconds.
+timewrap() { # <command> <times file>
+  printf 'bash "$CONVEYOR_TEST_TIME" "$CONVEYOR_TEST_FILE" -- bash -c %q _ 3>&1 >> %q' "{ $1 \"\$@\"; } >&3 3>&-" "$2"
+}
+# The survey card's measurements, taken by the engine in cardbuild() (lib/card.sh) before the build session, not by
+# the session: a large project's test files take longer in total than the session's time limit, buildTimeout (#2810).
+# Only for a card whose issue's title starts with SURVEYTITLE. Each of the project's test files (git ls-files of
+# <worktree>, testpaths()) runs alone, one after another on one test slot, as mergecpu() (lib/testlist.sh) runs them
+# (tests() alone, lib/testrun.sh), and the run's limit is testTimeout for each file. The times Conveyor measured
+# (timewrap()), a failed file's too, go to <worktree>/.conveyor/test-times.json as {"files": {"<file>": {"sec", "cpu"}}}:
+# the files of this run alone, any other key of the file kept. The run's own files are then taken away, so the card's
+# Test step starts with none of them. Prints the session's brief: what was measured, and the files with no time.
+# Prints nothing for any other card. Fails, printing why, when the project has no test file, the run gave a time for
+# none of them, or the file cannot be written.
+surveytimes() { # <issue json> <worktree>
+  local w=$2 p=$2/.conveyor/test-times.json fs t n m no tl
+  jq -e --arg s "$SURVEYTITLE" '.title | strings | startswith($s)' <<<"$1" > /dev/null 2>&1 || return 0
+  fs=$(git -C "$w" -c core.quotePath=false ls-files 2>/dev/null | testpaths | grep .) \
+    || { echo "the test-speed survey found no test file in the project to measure"; return 1; }
+  n=$(wc -l <<<"$fs")
+  awk '{ print "fail\t" $0 }' <<<"$fs" > "$w.rerun" || { echo "the test-speed survey could not write its list of test files"; return 1; }
+  # Its exit is not read: a failed file is timed too. The run's limit is testTimeout (mainlim(), lib/redfix.sh) for each
+  # file, not for the whole run (#2810). CONVEYOR_TEST_ONESLOT: a runner of the command takes no slot past the run's own.
+  # TEST_TIMED: each file is timed by Conveyor (timewrap()) into <worktree>.survey.testlog/times, the one source of
+  # its times (timed() of <worktree>.survey reads that folder alone), never the runner's lines or its report.
+  rm -rf "$w.survey.testlog" && mkdir -p "$w.survey.testlog" || { echo "the test-speed survey could not make its times folder"; return 1; }
+  CONVEYOR_TEST_ONESLOT=1 scoped TEST_TIMEOUT "$((n * $(mainlim)))" scoped TEST_TIMED "$w.survey.testlog/times" tests "$w" test.fileCommand alone > /dev/null 2>&1
+  # The list goes to jq as a file: as an argument, a big project's passes Linux's 128 KiB limit of one.
+  t=$(timed "$w.survey" 2>/dev/null | jq -c --rawfile fs <(printf '%s\n' "$fs") \
+    '($fs | split("\n") | map(select(. != "") | {(.): true}) | add) as $in | with_entries(select($in[.key] and (.value.sec | type) == "number" and (.value.cpu | type) == "number"))' 2>/dev/null) || t=''
+  tl=$(tail -n 5 "$w.test" 2>/dev/null | tr -d '\000')
+  rm -rf "$w.rerun" "$w.test" "$w.testlog" "$w.times" "$w.oldtimes" "$w.reported" "$w.passed" "$w.first" "$w.stop" "$w.limit" "$w.survey.testlog"
+  [ -n "$t" ] && [ "$t" != '{}' ] || { echo "the test-speed survey's run of the project's $n test files gave a time for none of them: ${tl:0:300}"; return 1; }
+  mkdir -p "$w/.conveyor" && jq --slurpfile o <(jq -c 'objects' "$p" 2>/dev/null) '($o[0] // {}) + {files: .}' <<<"$t" > "$p.new" && mv -f "$p.new" "$p" \
+    || { rm -f "$p.new"; echo "the test-speed survey could not write its times to .conveyor/test-times.json"; return 1; }
+  m=$(jq 'length' <<<"$t")
+  no=$(jq -r --rawfile fs <(printf '%s\n' "$fs") '. as $t | [$fs | split("\n")[] | select(. != "" and $t[.] == null)]
+    | if length > 20 then "\(.[:20] | join(", ")) and \(length - 20) more" else join(", ") end' <<<"$t")
+  printf '%s\n' "# The survey's measurements" "Conveyor ran each of the project's $n test files alone, one after another on one test slot, before this session, and wrote the clock and CPU seconds it measured for $m of them to .conveyor/test-times.json. Step 1 of the issue is done: do not run the test files again. Write the slowest lists and the survey report from these times.${no:+ These files did not end (their time limit stopped them), so they have no time and the report lists them with none: $no.}"
 }

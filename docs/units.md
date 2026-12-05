@@ -203,7 +203,8 @@ right-aligned and the title is what gives way.
   title, the last verdict and its round (`NO-GO r3`), and its cost (`pushing` while the push runs, `Landed, waiting for Push landed` with that rule Off, `not pushed`,
   `issue open` when GitHub did not close it); beneath, when it was picked up, its overall time to the landing and the
   follow-ups it filed (`↳ 3 follow-ups: #13 #14 #15`). A cost with a gap that has no room on its line shows as
-  `$4.10+`, with the dollars and the gap on a line under it.
+  `$4.10+`, with the dollars and the gap on a line under it. A text in place of the cost (such as
+  `Landed, waiting for Push landed`) that has no room beside the issue is left out, so the issue stays on its row.
 - **The measurements of a card**, in `/units` under each card that needs you, the same fields as the Board's per-card
   detail, less two that only the Board shows (what the card waited on in the queue, with the time under each cause,
   and the card whose landing broke main), in two lines: where its time went (`lead`, `cycle`, `queued`, `slot wait`, `build`, `review`, `fix`,
@@ -381,14 +382,16 @@ A word wider than the pane breaks between whole characters.
   to more lines, so none is lost. A reason too wide for one line goes on to more lines at its spaces. A word wider
   than the line breaks between whole characters.
 - **LANDED TODAY · 20**: the count of every card landed today; on the right, `5 most recent of 20`. One row for each of the five most recent cards: the time
-  it landed, `✓`, the issue and its title, and on the right its cost (or `pushing`, `issue open` or `not pushed`):
-  `2:41 PM ✓ #2863 Snapshot rebuild records why it was killed   $4.20`. A title too long for the row is cut, not
-  the cost. A card that still waits shows `waiting` there, and what it waits for (such as
+  it landed, `✓`, the issue and its title, and on the right the last verdict and its round, then its cost (or
+  `pushing`, `issue open` or `not pushed`): `2:41 PM ✓ #2863 Snapshot rebuild records why it was killed  GO r2  $4.20`.
+  The verdict is green for `GO` and in the warning colour for any other verdict (`NO-GO r1`). It is the same text
+  as in `/units`. A card with no review shows no verdict. A title too long for the row is cut first. When the
+  verdict and the cost do not both fit, the row shows the cost and leaves out the verdict. A card that still waits shows `waiting` there, and what it waits for (such as
   `Landed, waiting for Push landed`) on the line under its row. A card closed as already fixed shows `already fixed`
-  before its cost. The card of an issue that was split into parts shows `split, not built` there while its parts
+  before its cost, in the place of the verdict. The card of an issue that was split into parts shows `split, not built` there while its parts
   have yet to land. Such a card landed nothing, so the counts of landed cards leave it out. A card with a step that has no price shows `$4.10 + 1 step not priced` as its cost where the row
   has room for it; if not, it shows `$4.10+`, and `$4.10 + 1 step not priced` on the line under its row. When the
-  pane has no room for the cost beside the issue and some of its title, the cost (or what shows in its place) goes
+  pane has no room for the cost beside the issue, the cost (or what shows in its place) goes
   on the line under the row.
 - The Fast and Research lanes, and the lines about what could not be read. A line about what could not be read wraps
   at its spaces. A word wider than the line breaks between whole characters.

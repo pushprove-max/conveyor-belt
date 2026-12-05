@@ -1016,7 +1016,7 @@ export const shownTiles = (w) => tiles(w).filter((t) => !t.hidden).map((t) => t.
 // The page at tab with each of its panels opened: a panel that starts collapsed is drawn only when it opens.
 export const bootOpen = (tab) => boot({ tab, open: LIST.flatMap(family).filter((x) => TAB(x) === tab) });
 
-// The Tests page's actions (#521; dashboard-view.tests-actions and tests-autofile): TA.snap() is full() with the Tests
+// The Tests page's actions (#521; dashboard-view.ct2-tests-actions and ct2-tests-autofile): TA.snap() is full() with the Tests
 // model in force (claude-sonnet-5-5, medium), the host's CLIs, a flaky case of merge.test.sh as the runner names it (issue #490), the test
 // rules (one rule, off by the switch; the last run matched merge.test.sh, stopped by the switch, and x.test.mjs; two
 // log lines), the actions given (TA.rec(): a judge of merge.test.sh, running for 100 s, with its text so far) and the

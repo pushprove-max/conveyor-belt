@@ -272,11 +272,12 @@ askrun() { # <command>: run where the record is, stopped at the ask limit (exit 
 # line "Card queued with no GitHub issue: <title>" (printed once the card is in the record), it says the card is queued
 # and ends 0, so the Foreman does not order it again. Stopped, or the connection lost, before either, it says to look
 # for the issue before it is filed again. A split (`parts <parent> --new`, ASKPARTS its number of parts) has GHWAIT
-# more for each of each part's GHWRITES_PART gh_write() calls (also its attach to the parent: attachparts(),
-# lib/slices.sh), and failed, it names the parts it filed and ends with the command's exit: the split is not done.
+# more for each of each part's GHWRITES_PART gh calls (also its attach to the parent: attachparts(), lib/slices.sh,
+# which reads the part's id and then writes), and failed, it names the parts it filed and ends with the command's
+# exit: the split is not done.
 # A plan's filing (`planissues`, ASKPARTS its number of issues and ASKPLAN set) is the same, in a plan's words, with
 # GHWRITES for each issue (no attach).
-GHWAIT=60 GHWRITES=2 GHWRITES_PART=3
+GHWAIT=60 GHWRITES=2 GHWRITES_PART=4
 askfiling() { # <repo> <command>
   local out rc u how w=$GHWRITES lim
   [ -z "${ASKPARTS:-}" ] || [ -n "${ASKPLAN:-}" ] || w=$GHWRITES_PART

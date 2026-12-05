@@ -93,6 +93,14 @@ check "full plan: an Edit of an untracked file passes" 0 "$(call Edit "$T/proj/s
 check "full plan: a MultiEdit passes" 0 "$(call MultiEdit "$T/proj/src/tracked.sh")"
 plan '## Design' 'Read the file to its end, then split.' "${FULL[@]:2}"
 check "a Design section stands for Cause" 0 "$(call Edit "$T/proj/src/tracked.sh")"
+# The exact-heading regex refused `## Cause:` and `## 1. Design`, natural forms of the same headings, and cost a turn.
+plan '## Cause:' 'The reader drops the last line of the file.' '## 2. Invariants' 'Every line of the file is read once.' \
+  '## 3. Tests:' 'A file with no newline at its end keeps its last line.'
+check "headings with a trailing colon or a leading number pass" 0 "$(call Edit "$T/proj/src/tracked.sh")"
+plan '## 1. Design' 'fix it' "${FULL[@]:2}"
+check "a numbered heading still needs 20 characters" 2 "$(call Edit "$T/proj/src/tracked.sh")" "line 1: '## Design' holds 5 characters"
+plan "${FULL[@]}" '## 4. Tests:' 'A second list of the tests for the same change.'
+check "a numbered heading with a colon is a second of the same name" 2 "$(call Edit "$T/proj/src/tracked.sh")" "line 7: a second '## Tests' heading (the first is on line 5)"
 
 # Links out of the briefs folder and payloads of another shape: refused.
 printf '%s\n' "${FULL[@]}" > "$T/elsewhere/plan" && rm "$T/briefs/plan" && ln -s "$T/elsewhere/plan" "$T/briefs/plan"

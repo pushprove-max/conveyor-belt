@@ -187,8 +187,6 @@ perf_trend() { # <file> <since> <now> <step>
 #   auto, and Codex's compacted lines (null when its session file is not found): cpclaude and cpcodex (CPDEFS,
 #   lib/claudelast.sh).
 PERF_STREAM='def n: numbers // 0;
-  def ts: strings | capture("^(?<s>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?<f>\\.[0-9]+)?Z$")
-    | (.s + "Z" | fromdate) + ("0" + (.f // "") | tonumber);
   def ttfts: reduce .[] as $e ({q: null, out: []}; if $e.k == "q" then .q = $e.t
     elif .q != null and $e.t >= .q then .out += [$e.t - .q] | .q = null else . end) | .out;
   def codes: map(tostring) | {"429": map(select(. == "429")) | length, "529": map(select(. == "529")) | length};
@@ -253,7 +251,7 @@ perf_streamread() { # <file> <since> <mtime>
   [ -n "$end" ] || [ $cx = false ] || end=$(jq -rRn --argjson codex true --rawfile e "$e" "$APIERROR" "$e" 2>/dev/null)
   [ $cx = false ] || ! grep -q '"turn.completed"' "$1" || end=''
   jq -cRn --arg cli "$cli" --arg card "${b%%.*}" --arg kind "$kind" --arg end "${end%%$'\n'*}" --rawfile roll "${r:-/dev/null}" \
-    --argjson found "$found" --argjson since "$2" --argjson mt "$3" "$APISTATUS$CPDEFS$PERF_STREAM" < "$1" 2>/dev/null || :
+    --argjson found "$found" --argjson since "$2" --argjson mt "$3" "$APISTATUS$CPDEFS$ISOTS$PERF_STREAM" < "$1" 2>/dev/null || :
 }
 # perf_streamread's line of each session output last written at <since> (seconds since 1970) or later, oldest first:
 # in the cards folder (<card>.out and <card>.events, and the tries before them that a step run again keeps beside them,

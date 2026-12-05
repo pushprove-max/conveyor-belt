@@ -253,6 +253,15 @@ class Research(Base):
         self.assertIn("it names conveyor/lib/push.sh, a file of the plugin", answer["out"])
         self.assertIsNone(got, "gh ran for a refused filing")
 
+    def test_refuses_a_body_the_hook_cannot_read(self):
+        # Bug caught: a body the fence reader refuses (a <details> block) skipped the plugin check, and only the
+        # Foreman's own filing checks reported the refusal, so the lane's filer posted an issue naming a file of the
+        # engine unchecked.
+        answer, got = self.serve("Slow push", ABOUT + "\n<details>\nThe trace.\n</details>\n")
+        self.assertFalse(answer["ok"], answer)
+        self.assertIn("the fence reader cannot read this body", answer["out"])
+        self.assertIsNone(got, "gh ran for a body the hook could not read")
+
     def test_files_the_projects_own(self):
         # Bug caught: a title with a quote or a $ in it did not reach the hook whole, or gh was not given it and the body.
         title = "The lane's $HOME `x` key"
@@ -263,10 +272,12 @@ class Research(Base):
     def test_posts_the_body_the_judge_read(self):
         # Bug caught: the filer kept the body in the temp folder (TMPDIR), which the sandbox may write, so a sandboxed
         # process swapped it while the Judge read the original, and gh posted the swapped body unchecked.
-        # stub: the judge call, which first swaps each file in the lane's temp folder ($T/tmp), as a sandboxed process may.
-        os.environ["CONVEYOR_FOREMAN_ASK"] = ('case $CONVEYOR_CMD in "plugin-issue --judge") for f in "$T"/tmp/*; do '
-                                              'if [ -f "$f" ]; then echo swapped > "$f"; fi; done ;; esac; ' + STUB)
+        # stub: the judge call, which swaps each file in the lane's temp folder ($T/tmp), as a sandboxed process may,
+        # only after STUB has read the Judge's input: a swap before it would have the Judge read the swapped body too.
+        os.environ["CONVEYOR_FOREMAN_ASK"] = (STUB + '; case $CONVEYOR_CMD in "plugin-issue --judge") for f in "$T"/tmp/*; do '
+                                              'if [ -f "$f" ]; then echo swapped > "$f"; fi; done ;; esac')
         answer, got = self.serve("Fast lane", MINE)
+        self.assertIn("scripts/fast-lane.sh", common._read(self.t + "/judged"), "the Judge did not read the original")
         self.assertEqual(got.rstrip("\n"), "Fast lane\n" + MINE.rstrip("\n"), answer)
 
     def test_says_the_judge_did_not_run(self):

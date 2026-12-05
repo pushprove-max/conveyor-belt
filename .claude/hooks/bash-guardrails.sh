@@ -723,8 +723,12 @@ caller_hunt() {
   fi
   [ -e "/tmp/claude-serena-down-$HUNT_KEY" ] && return 0
   ROOT=$(guard_git rev-parse --show-toplevel)
-  jq -e --arg p "${ROOT:-$PWD}" '((.projects[$p].disabledMcpServers // []) | index("serena")) != null
-    or (.mcpServers.serena == null and .projects[$p].mcpServers.serena == null)' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" >/dev/null 2>&1 && return 0
+  # A card's session (CONVEYOR_CARD) starts with --strict-mcp-config and gets serena only from <worktree>.mcp.json
+  # (conveyor/lib/serena.sh serenaargs()): the user's config says nothing about it.
+  if [ -n "${CONVEYOR_CARD:-}" ]; then
+    jq -e '.mcpServers.serena | objects' "${ROOT:-$PWD}.mcp.json" >/dev/null 2>&1 || return 0
+  else jq -e --arg p "${ROOT:-$PWD}" '((.projects[$p].disabledMcpServers // []) | index("serena")) != null
+    or (.mcpServers.serena == null and .projects[$p].mcpServers.serena == null)' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" >/dev/null 2>&1 && return 0; fi
   for ID in "${IDS[@]}"; do grep -qxF "refs:$ID" "/tmp/claude-serena-tracker-$HUNT_KEY" 2>/dev/null || MISSING+=("$ID"); done
   [ ${#MISSING[@]} -gt 0 ] || return 0
   [ -e "$HUNT_SEEN" ] && return 0
@@ -1405,7 +1409,10 @@ Instead: read the last Test step's result, the file <worktree>.test beside this 
 Instead: name the cases: $WR_C <case> [<case> ...]." >&2
       exit 2
     done
-    wr_cmd "$WR_HEAD" "$WR_CHANGED" && WR_RUNS_CHANGED=$((WR_RUNS_CHANGED + 1))
+    # .conveyor/test-changed.sh with --checks or --map as its first word exits before it runs a test file (as
+    # conveyor/lib/testfiles.sh reads it), so it is not the session's one run; any other shape counts.
+    if wr_cmd "$WR_HEAD" "$WR_CHANGED" && ! { [[ /${WR_CHANGED#./} == */.conveyor/test-changed.sh ]] \
+      && [[ ${WR_W[WR_I + 1]-} == @(--checks|--map) ]]; }; then WR_RUNS_CHANGED=$((WR_RUNS_CHANGED + 1)); fi
     if [ "${WR_HEAD##*/}" = node ] && printf '%s\n' "${WR_W[@]}" | grep -qx -- '--test'; then
       # node's options that take the next word (the rest take none, or theirs after =).
       WR_ARGS=(); WR_I=$((WR_I + 1)); WR_BAD=''
