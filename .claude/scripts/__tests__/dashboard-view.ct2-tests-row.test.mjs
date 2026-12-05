@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page's opened row (issue 130, the owner's mockup D): the tabs Overview, Timeline (N), Judge and Mutation;
-// Overview's diagnosis box (the state, the judge's verdict in one line, the next step suggested as the primary
-// button), its six tiles and its 3 latest events; the Timeline's filters; the judge's report folded on the Judge tab
-// with its verdict said once; Optimize with this verdict scrolled to with the cursor in its body; the preview's Last
-// runs without "card null". Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS).
+// Control Tower v2's Tests › File Explorer (v2.html): the opened row (issue 130, the owner's mockup D): the tabs
+// Overview, Timeline (N), Judge and Mutation; Overview's diagnosis box (the state, the judge's verdict in one line, the
+// next step suggested as the primary button), its six tiles and its 3 latest events; the Timeline's filters; the judge's
+// report folded on the Judge tab with its verdict said once; Optimize with this verdict scrolled to with the cursor in
+// its body; the preview's Last runs without "card null". Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three
+// files of TESTS) and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, act, cases, iso, T0, P, TA, css, settle } from './dashboard-view.helpers.mjs';
+import { deliver, next, act, cases, iso, T0, P, TA, css, settle } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, rec, snap, opened, open } = TA;
-const show = (d) => { const w = boot({ tab: 'tests' }); deliver(w, d); return w; };
+const show = (d) => { const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d); return w; };
 const pane = (w, k) => opened(w, MERGE).querySelector(`.tests-pane[data-pane="${k}"]`);
 const words = (els) => Array.from(els, (x) => x.textContent);
 const REPORT = '**What it tests**\nIt proves the merge of two cards, which no other test file checks. It is slow.\n\n- one\n\nVERDICT: keep\n';

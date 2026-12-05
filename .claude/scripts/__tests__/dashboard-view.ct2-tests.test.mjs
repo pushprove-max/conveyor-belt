@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Tests destination (issue 2784) on its page, in jsdom: the Tests panels (panels/tests.js and its
 // parts) as v2.html draws them, an opened row's tab ids through a refresh, and Bulk Optimize's preview as a modal in
-// the overlay slot (parts/ct-overlays.js) in the middle of the page. index.html's preview, drawn in the bar of the files
-// selected, is dashboard-view.tests-select.test.mjs's. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three
+// the overlay slot (parts/ct-overlays.js) in the middle of the page. The bar of the files selected, and what the
+// preview files, are dashboard-view.ct2-tests-select.test.mjs's. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three
 // files of TESTS, with the Tests model) and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, act, cases, clone, TA } from './dashboard-view.helpers.mjs';

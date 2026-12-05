@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page's proxy checks (#780): the Proxy checks chip on a file's row with its lines and the comment that says
-// why beside it, and the Proxy checks filter. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three files of
-// TESTS, with the Tests model and the actions).
+// Control Tower v2's Tests › File Explorer (v2.html): the proxy checks (#780): the Proxy checks chip on a file's row
+// with its lines and the comment that says why beside it, and the Proxy checks filter. Shared setup:
+// dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS, with the Tests model and the actions) and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, cssAt, deliver, cases, TA, panel, setSize } from './dashboard-view.helpers.mjs';
+import { cssAt, deliver, cases, TA, panel, setSize } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, X, snap, tp, rowOf } = TA;
 const E2E = 'conveyor/tests/e2e.test.sh';
+const page = (o = {}) => v2({ query: '?tab=tests&view=explorer', ...o });
 
 // Bug it catches: a test file that runs other test files or polls a real process looked like any other on the Tests
 // page, so a check through a proxy, and whether a comment says why, could not be found; or the chip or the filter
@@ -19,7 +22,7 @@ test('Tests proxy: the Proxy checks chip names the lines and their why, and the 
     { line: 40, kind: 'polls', text: "wait_until '[ -s out ]'", why: null }];
   of(X).proxy = [{ line: 7, kind: 'polls', text: 'wait_until ready', why: null }];
   of(MERGE).proxy = [];
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, d);
   const chip = Array.from(tp(w).querySelectorAll('[data-act="filter"]')).find((b) => b.dataset.filter === 'proxy');
   assert.equal(chip.textContent, 'Proxy checks 2');
@@ -43,7 +46,7 @@ test('Tests proxy: at 1440px no text in the Status cell of a 37-line proxy row i
   const files = d.panels.tests.data.tests.files, of = (f) => files.find((x) => x.file === f);
   const long = 'conveyor/tests/a-very-long-test-file-name-with-no-space-in-it.test.sh';
   of(E2E).proxy = Array.from({ length: 37 }, (_, i) => ({ line: 100 + i * 7, kind: i % 2 ? 'polls' : 'runs', text: `bash ${long}`, why: `only a whole run of ${long} shows its exit status` }));
-  const w = boot({ tab: 'tests', width: 1440 });
+  const w = page({ width: 1440 });
   deliver(w, d);
   const st = w.document.createElement('style'); st.textContent = cssAt(1440); w.document.head.append(st);
   const css = (el) => w.getComputedStyle(el);
@@ -123,7 +126,7 @@ test('Tests proxy: a Small Tests panel at 1440px keeps every Status cell at the 
   const d = snap(), files = d.panels.tests.data.tests.files;
   files.find((f) => f.file === E2E).proxy = [{ line: 12, kind: 'runs', text: 'bash conveyor/tests/a.test.sh', why: null }];
   files.find((f) => f.file === X).wholeOnly = true;
-  const w = boot({ tab: 'tests', width: 1440 });
+  const w = page({ width: 1440 });
   deliver(w, d);
   const st = w.document.createElement('style'); st.textContent = cssAt(1440); w.document.head.append(st);
   setSize(w, 'tests', 'small');
@@ -174,7 +177,7 @@ function smallStatus(w) {
 // Bug it catches too: the hint (up to 32ch) opened to the right from the left of the narrow Status column, which is
 // pinned to the right edge of .tests-scroll, so the box cut off its right part. It must open to the left.
 test('Tests proxy: the Status heading stacks above the sticky Status cells, so its hint shows over the rows', () => {
-  const w = boot({ tab: 'tests', width: 1440 });
+  const w = page({ width: 1440 });
   deliver(w, snap());
   const st = w.document.createElement('style'); st.textContent = cssAt(1440); w.document.head.append(st);
   setSize(w, 'tests', 'small');

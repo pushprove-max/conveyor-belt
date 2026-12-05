@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// Runs of text a panel draws as one string, drawn again as parts (textParts, parts/app-parts.js): a long text of two
-// sentences or more as one list item a sentence, a card title that is a finding as its level, sentence and place, a
-// long Metrics step line as one small item a part, and a long code span as its own code block. The earlier attempt's
-// parts are in dashboard-view.ct2-belt-5. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2 (v2.html): runs of text a panel draws as one string, drawn again as parts (textParts,
+// parts/app-parts.js): a long text of two sentences or more as one list item a sentence, a card title that is a finding
+// as its level, sentence and place, a long Metrics step line as one small item a part, and a long code span as its own
+// code block. The earlier attempt's parts are in dashboard-view.ct2-belt-5. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, full, cases, iso, T0, act, ruled, settle, refresh } from './dashboard-view.helpers.mjs';
+import { panel, deliver, full, cases, iso, T0, act, ruled, settle, refresh } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const dd = (w, label) => panel(w, 'health').querySelector(`dt[data-check="${label}"]`).nextElementSibling;
@@ -21,7 +23,7 @@ test("Health: a long 'Next:' text draws one list item a sentence, with its Next:
   r.quarantined = [{ line: 3, field: 'step', time: '2026-11-09T01:00:00Z' }];
   // The feed down: its row's next step is two sentences under 150 characters.
   data.panels.health.data.stream = { live: false, heardAt: null, since: null, error: null, writtenAt: null };
-  const w = boot({ list: ['health'] });
+  const w = v2({ list: ['health'] });
   deliver(w, data);
   const next = dd(w, 'Last push').querySelector('.check-next');
   const said = "Next: Conveyor's fix card c20261115T115900-sample-0 is at build. The push waits until a fix lands on main. When that card lands, Conveyor pushes if Auto-push landed cards is on. If it is off, use Push now.";
@@ -48,7 +50,7 @@ test("Health: a 'Next:' text drawn again keeps its one list of items, with one N
   const data = full(), r = data.panels.health.data.records[0];
   r.stuck = [{ card: 'c1-12', issue: 12, step: 'build', since: '2026-11-09T16:50:00Z', stopped: { pid: 4321, of: 'card', since: '2026-11-09T16:55:00Z' } },
     { card: 'c2-13', issue: 13, step: 'review', since: '2026-11-09T16:40:00Z' }];
-  const w = boot({ list: ['health'] });
+  const w = v2({ list: ['health'] });
   deliver(w, data);
   const next = () => dd(w, 'Stuck cards').querySelector('.check-next');
   const want = ["#12: the card's process is stopped by a signal, and nothing retries it. ", 'Send it SIGCONT: kill -CONT 4321. ',
@@ -78,7 +80,7 @@ const three = 'Free space on the disk that holds the cards folder. Picks start a
 // and a state's detail, a foot line and a hint of several sentences ran on the same way. Each draws one item a
 // sentence; a text with elements in it (a link) is left as drawn.
 test("a 'Next:' text of three sentences, a state detail, a foot line and a hint of 150 characters or more draw one list item a sentence", () => {
-  const w = boot({ list: ['health'] }), d = w.document, root = d.createElement('div');
+  const w = v2({ list: ['health'] }), d = w.document, root = d.createElement('div');
   panel(w, 'health').append(root);
   const p = (cls, s) => { const el = d.createElement('p'); el.className = cls; el.textContent = s; root.append(el); return el; };
   const next = p('check-next', `Next: ${three}`), detail = p('state-detail', three), foot = p('foot', three), hint = p('hint', three);
@@ -100,7 +102,7 @@ test("a 'Next:' text of three sentences, a state detail, a foot line and a hint 
 test("Metrics: Show more draws the next cards' long step lines as parts too", () => {
   const data = full(), m = data.panels.metrics.data, first = m.cards[0];
   m.cards = Array.from({ length: 8 }, (_, i) => ({ ...first, card: `c5-${i}`, issue: 100 + i, title: `Card ${i}`, at: iso(T0 - (i + 1) * 60000) }));
-  const w = boot({ list: ['metrics'] });
+  const w = v2({ list: ['metrics'] });
   deliver(w, data);
   const cards = () => Array.from(panel(w, 'metrics').querySelectorAll('details.card-detail'));
   assert.equal(cards().length, 5, 'one page of cards');
@@ -119,7 +121,7 @@ test('Held and queued issues: a held card with no GitHub issue whose title is a 
   const d = full();
   d.panels.board.data.repoUrl = 'https://github.com/example/sample-project';
   d.panels.board.data.cards = [{ card: 'c20261101T000000-sample-0', kind: 'Review follow-up of #12', title: '[P2] conveyor/lib/pick.sh:20 Takes a held card.', priority: 'P2', held: true, waitsFor: [], rule: null }];
-  const w = boot({ list: ['board'] });
+  const w = v2({ list: ['board'] });
   deliver(w, d);
   const title = () => panel(w, 'board').querySelector('.board-group[data-group="cards"] .board-title');
   const parts = () => [title().querySelector(':scope > .chip').textContent, title().querySelector(':scope > .title-said').textContent,
@@ -139,7 +141,7 @@ test("Held and queued issues: a finding title's sentence keeps its code spans an
   const d = full(), title = '[P2] conveyor/lib/pick.sh:20 `pick()` ignores `conveyor/lib/control.sh:88`.';
   d.panels.board.data.repoUrl = 'https://github.com/example/sample-project';
   d.panels.board.data.cards = [{ card: 'c20261101T000000-sample-0', kind: 'Review follow-up of #12', title, priority: 'P2', held: true, waitsFor: [], rule: null }];
-  const w = boot({ list: ['board'] });
+  const w = v2({ list: ['board'] });
   deliver(w, d);
   const t = panel(w, 'board').querySelector('.board-group[data-group="cards"] .board-title'), said = t.querySelector(':scope > .title-said');
   const at = `the title ${title}: ${t.innerHTML}`;
@@ -157,7 +159,7 @@ test("Held and queued issues: a finding title's sentence keeps a link that names
   const d = full(), title = '[P2] README.md:20 The link points to `README.md:20` instead of `conveyor/README.md:20`.';
   d.panels.board.data.repoUrl = 'https://github.com/example/sample-project';
   d.panels.board.data.cards = [{ card: 'c20261101T000000-sample-0', kind: 'Review follow-up of #12', title, priority: 'P2', held: true, waitsFor: [], rule: null }];
-  const w = boot({ list: ['board'] });
+  const w = v2({ list: ['board'] });
   deliver(w, d);
   const t = panel(w, 'board').querySelector('.board-group[data-group="cards"] .board-title'), said = t.querySelector(':scope > .title-said');
   const at = `the title ${title}: ${t.innerHTML}`;
@@ -168,7 +170,8 @@ test("Held and queued issues: a finding title's sentence keeps a link that names
 
 // Bug it catches: a card whose title is a review finding showed "[P1] path:line sentence" as raw text, its level and
 // place read only by eye. Its level is a chip, its sentence text and its place a code span, in On the belt and in the
-// Board; a title that is no finding stays its words.
+// Board; a title that is no finding stays its words. On v2 On the belt links the place to the repository, so its code
+// span is in that link.
 test('a card title that is a finding is its level chip, its sentence and its place as a code span; another title stays text', () => {
   const data = full(), cards = data.panels.belt.data.cards, queue = data.panels.board.data.queue;
   const title = '[P1] conveyor/lib/claim.sh:99 A claim is lost when two cards start at once.';
@@ -177,12 +180,12 @@ test('a card title that is a finding is its level chip, its sentence and its pla
   // Bug it catches: a title parser that reads one mark at most after the level drops the [E3] after "[cleanup]".
   const both = '[P3][cleanup] [E3] a.txt:1 The second check is redundant.';
   queue[2].title = both;
-  const w = boot({ list: ['belt', 'board'] });
+  const w = v2({ list: ['belt', 'board'] });
   deliver(w, data);
-  const parts = (t) => [t.querySelector(':scope > .chip').className, t.querySelector(':scope > .chip').textContent, t.querySelector(':scope > .title-said').textContent,
-    t.querySelector(':scope > code.why-code.title-at').textContent];
+  const parts = (t, place = ':scope > code.why-code.title-at') => [t.querySelector(':scope > .chip').className, t.querySelector(':scope > .chip').textContent,
+    t.querySelector(':scope > .title-said').textContent, t.querySelector(place).textContent];
   const belt = panel(w, 'belt').querySelector(`li[data-key="sample:${cards[0].card}"] .row-main > .title`);
-  assert.deepEqual(parts(belt), ['chip chip-warn', 'P1', 'A claim is lost when two cards start at once.', 'conveyor/lib/claim.sh:99'], `the title ${title}`);
+  assert.deepEqual(parts(belt, ':scope > a.title-at > code.why-code.title-at'), ['chip chip-warn', 'P1', 'A claim is lost when two cards start at once.', 'conveyor/lib/claim.sh:99'], `the title ${title}`);
   const board = Array.from(panel(w, 'board').querySelectorAll('.board-title')).find((t) => t.querySelector('.chip'));
   assert.deepEqual(parts(board), ['chip chip-quiet', 'P2', 'The retry reads a stale lock.', 'lib/a.sh:3-9'], 'the title [P2] [E1] lib/a.sh:3-9 The retry reads a stale lock.');
   // Bug it catches: the title's [E1] id was read past and dropped, never drawn as the chip fill draws it elsewhere.
@@ -199,7 +202,7 @@ test('a card title that is a finding is its level chip, its sentence and its pla
 test('a card title with a finding ID of two digits keeps that ID as a chip that names it as an ID', () => {
   const data = full(), cards = data.panels.belt.data.cards, title = '[P2] [E10] conveyor/lib/snapshot.sh:716 Claim. Proof: x';
   cards[0].title = title;
-  const w = boot({ list: ['belt'] });
+  const w = v2({ list: ['belt'] });
   deliver(w, data);
   const t = panel(w, 'belt').querySelector(`li[data-key="sample:${cards[0].card}"] .row-main > .title`);
   assert.deepEqual(Array.from(t.querySelectorAll('.chip'), (c) => [c.textContent, c.title]),
@@ -207,16 +210,17 @@ test('a card title with a finding ID of two digits keeps that ID as a chip that 
 });
 
 // Bug it catches: a code span of more than 56 characters ran on inside its line and pushed the row wide; it is its
-// own code block (.finding-code), and one of 56 characters or fewer stays in the line.
+// own code block (.finding-code), and one of 56 characters or fewer stays in the line. On v2 On the belt links the
+// place to the repository, so its code span is in that link.
 test('a code span of more than 56 characters in these parts is its own code block', () => {
   const data = full(), cards = data.panels.belt.data.cards, place = 'conveyor/lib/a/very/long/folder/name/that/goes/on/claim.sh:99';
   cards[0].title = `[P1] ${place} A claim is lost.`;
-  const w = boot({ list: ['belt'] });
+  const w = v2({ list: ['belt'] });
   deliver(w, data);
   const t = panel(w, 'belt').querySelector(`li[data-key="sample:${cards[0].card}"] .row-main > .title`);
   assert.ok(place.length > 56);
-  assert.equal(t.querySelector(':scope > code').className, 'finding-code title-at', `the place of ${t.textContent}`);
-  assert.equal(t.querySelector(':scope > code').textContent, place);
+  assert.equal(t.querySelector(':scope > a.title-at > code').className, 'finding-code title-at', `the place of ${t.textContent}`);
+  assert.equal(t.querySelector(':scope > a.title-at > code').textContent, place);
 });
 
 // Bug it catches: a session's [likely] or [uncertain] tag and a finding's leading [P1] and [E3] marks showed as
@@ -224,7 +228,7 @@ test('a code span of more than 56 characters in these parts is its own code bloc
 // it kept, also for marks that lead a line after a label or have a kind mark between them; other bracketed text, a
 // [P1] a sentence quotes and a tag in a code span stay as written.
 test('fill draws [likely], [uncertain] and a leading [P<n>] and [E<n>] as chips, and other bracketed text as text', () => {
-  const w = boot({ list: ['health'] }), T = w.DASH_APP.text;
+  const w = v2({ list: ['health'] }), T = w.DASH_APP.text;
   const part = (n) => (n.nodeType === 3 ? n.data : [n.tagName === 'SPAN' ? n.className : n.tagName, n.textContent, ...(n.title ? [n.title] : [])]);
   const drawn = (s) => Array.from(T.fill(w.document.createElement('div'), s, null, new Set(), 'x').querySelectorAll('.x-line'), (l) => Array.from(l.childNodes, part));
   const cases = [
@@ -249,8 +253,8 @@ test('fill draws [likely], [uncertain] and a leading [P<n>] and [E<n>] as chips,
 // Bug it catches: a finding title whose place fill linked to GitHub (the Lanes preview, a held follow-up) kept a place
 // of more than 56 characters in the line, as textParts() left each code span in a link inline.
 test('a linked place of more than 56 characters in a finding title is its own code block, its link kept', () => {
-  const w = boot({ list: ['health'] }), d = w.document, root = d.createElement('div');
-  const place = '.claude/scripts/__tests__/dashboard-view.text-parts.test.mjs:71';
+  const w = v2({ list: ['health'] }), d = w.document, root = d.createElement('div');
+  const place = '.claude/scripts/__tests__/dashboard-view.ct2-text-parts.test.mjs:71';
   root.innerHTML = '<div class="row-main"><span class="title">[P2] <a href="https://github.com/example/sample-project/blob/HEAD/x"><code class="why-code"></code></a> The case misses a check.</span></div>';
   root.querySelector('code').textContent = place;
   panel(w, 'health').append(root);
@@ -267,7 +271,7 @@ test("Metrics: a step line of 110 characters or more joined with ' · ' is one s
   const data = full(), rec = data.panels.metrics.data.records[0];
   // The week's cost per landed card by model, two models joined with "; ": over 110 characters; today's, one model.
   rec.week = { ...rec.week, perLanded: { ...rec.week.perLanded, byModel: { 'claude-sonnet-5-5': { usd: 3, tokens: 1500000, leftOut: 2 }, 'gpt-6.1-sol': { usd: 1.5, tokens: 750000, tokensLeftOut: 1 } } } };
-  const w = boot({ list: ['metrics'] });
+  const w = v2({ list: ['metrics'] });
   deliver(w, data);
   const byModel = Array.from(panel(w, 'metrics').querySelectorAll('.metrics-table tr')).find((tr) => tr.firstChild.textContent === 'Per landed card, by model');
   const week = byModel.children[2], today = byModel.children[1];
@@ -290,7 +294,7 @@ test("Rules and Setup: a rule's words of three sentences are one list item a sen
   const d = full(), r = d.panels.rules.data;
   r.control = { ...r.control, cap: 2, lanes: [[], ['test']], onboarded: null };
   r.repoUrl = 'https://github.com/example/sample-project';
-  const w = boot({ tab: 'rules' }), rec = JSON.stringify(r.control);
+  const w = v2({ tab: 'rules' }), rec = JSON.stringify(r.control);
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(rec) };
   deliver(w, d);
   const want = ['in pick order. ', 'A lane with kinds starts the first of its kinds, in its order, that has a card in the queue. ',

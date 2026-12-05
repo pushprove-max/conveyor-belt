@@ -164,10 +164,10 @@
   ".claude/scripts/__tests__/dashboard-view.ct2-tests-limits.test.mjs": [
     "conveyor/tests/snapexec.test.sh"
   ],
-  ".claude/scripts/__tests__/dashboard-view.tests-row.test.mjs": [
+  ".claude/scripts/__tests__/dashboard-view.ct2-tests-row.test.mjs": [
     "conveyor/tests/snapexec.test.sh"
   ],
-  ".claude/scripts/__tests__/dashboard-view.tests-select.test.mjs": [
+  ".claude/scripts/__tests__/dashboard-view.ct2-tests-select.test.mjs": [
     "conveyor/tests/snapexec.test.sh"
   ],
   ".claude/scripts/dashboard_server.py": [
