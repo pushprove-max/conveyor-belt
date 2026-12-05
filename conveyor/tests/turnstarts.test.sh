@@ -374,9 +374,9 @@ furun() { # [<commands>]
   local live='exec sleep 30' # sleep: the follow-up still builds while the turn picks
   turnrun "${1:-}"'
     cardrun() { echo "$2" >> "$T/$CASE/started"; [ "$2" != 0 ] || '"$live"'; }
-    eval "$(declare -f turnpicks | sed "1s/^turnpicks /realturnpicks /")"
-    turnpicks() { local r; realturnpicks; r=$?; kill $(jobs -p) 2>/dev/null; return $r; }'
-}
+    eval "$(declare -f turnpicks | sed "1s/^turnpicks /furunturnpicks /")"
+    turnpicks() { local r; furunturnpicks; r=$?; kill $(jobs -p) 2>/dev/null; return $r; }'
+} # furunturnpicks: its own name, as $turnline's wrapper (realturnpicks) may come first
 # Bug (issue 1874, review): a later pick of the turn passed over the hold of an API-side error (apifresh()), which
 # only turnask() read: a session that met a 429 after the first start, and wrote APIERR, did not stop the turn taking
 # more issues during the outage. The error is written as the first pick returns: the turn starts no more. Bug (issue
@@ -447,12 +447,14 @@ t_turndepplan() {
   fulanes "$(turnissues 'Change a() in a.sh' 'Change f() in x.sh' 'Change f() in x.sh too')" 4 '[["issue"], ["followup", "test"], ["followup", "test"], ["issue"]]'
   ghedits
   export CONVEYOR_OVERLAP_CMD='p=$(cat); if sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" <<<"$p" | grep -q "^#2 "; then echo "#3 DEPENDS #2: x.sh"; else echo NONE; fi'
-  furun "$turncount"
+  furun "$turnline$turncount"
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "check 0 check 2 " ] \
     || fail "one turn with lanes, a ready follow-up and #2 and #3 on the same file did not check, start the follow-up, check, then start #2 alone: started $(started); $(cat "$T/$CASE/run.out")"
   [ "$(jq -r '.[] | select(.number == 3) | .body' "$STUB/issues.json")" = $'Change f() in x.sh too\nDepends on: #2' ] \
     || fail "#3 did not get Depends on: #2: $(jq -c '.[] | select(.number == 3)' "$STUB/issues.json")"
   [ "$(plans)" = 1 ] || fail "the turn whose check added Depends on: #2 to #3 made $(plans) plans, not 1: $(cat "$T/$CASE/run.out")"
+  # Bug it catches: the check's Depends on line is what left #3 out, but the pick said nothing, so the turn ended none.
+  [ "$(turnend)" = "judged " ] || fail "the turn the same-file check stopped (#3 now waits on #2) did not end judged: ends $(turnend)"
 }
 # Bug it catches: after a card with no GitHub issue started, the next pick ran the same-file check again (overlap())
 # even when the next card had no GitHub issue either. Cap 4, #1 in flight, 2 ready cards with no GitHub issue and #2

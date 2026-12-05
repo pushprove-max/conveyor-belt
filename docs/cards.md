@@ -442,7 +442,8 @@ its reply ends with one of two lines:
   whether Conveyor holds it at the time of the review, with the reasons that the Board's **Held (not built)** column shows for it:
   `Conveyor: held (your hold)`, `Conveyor: held (waits for #14)`, `Conveyor: released at <time>`,
   `Conveyor: not in the control record`, or `Conveyor: hold not known (the control record could not be read)`. The
-  session does not have to run `control hold` to prove that an issue it filed is held.
+  session does not have to run `control hold` to prove that an issue it filed is held. Each line of an issue's text
+  and of a file starts with `> `, so a line in them cannot pass for the hold line.
 
 When the reviewer answers GO, Conveyor closes the issue and the card ends as `closed`, not landed. For
 `DONE-OUTSIDE`, the issue's closing comment is the session's report, and the card's reason starts "Done outside

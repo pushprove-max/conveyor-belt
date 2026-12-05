@@ -1091,7 +1091,7 @@ batch() { # <card> <worktree> <the batch's cards, in order, the card among them>
 # landing, and back names the commit the card's change goes back onto after it (card()). Returns 1 when the batch is
 # to be tested again, the worktree as it was; 2 when the card's change could not be put back in its worktree; 3 for a
 # red run (above). Each card whose change it fits onto main as it is now (k), for its landing or for that red run's batch,
-# gets a fit ok clean line (fitrec()); a card that leaves is fitted afterwards, its fit line then settle()'s.
+# gets a fit ok clean line (fitrec()), one for each fit whose checks pass before main moves again; a card that leaves is fitted afterwards, its fit line then settle()'s.
 rebatch() { # <card> <worktree> <issue>; card()'s mates is the batch
   local c=$1 wt=$2 ci=$3 m old new k=() left=() gone x fs=$SECONDS
   back=''
@@ -1128,7 +1128,8 @@ rebatch() { # <card> <worktree> <issue>; card()'s mates is the batch
         asitwas || return 2; echo "conveyor: card $c: $x failed on its batch's change on main as it is now, so the batch is tested again$m"; return 1
       fi
       # Main moved again during the checks: the batch is fitted onto main as it is now and they run there, not its tests.
-      m=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null) && [ "$m" != "$new" ] && { new=$m; continue; }
+      # The fit that passed them gets its fit lines first, and the next fit its own clock: bug, only the last fit was recorded.
+      m=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null) && [ "$m" != "$new" ] && { fitk; fs=$SECONDS; new=$m; continue; }
       if [ -z "$gone" ] && [[ " ${mates[*]} " == *" $c "* ]]; then
         git -C "$wt" reset -q --hard 2>/dev/null && git -C "$wt" apply --index "$wt.bpatch" 2>/dev/null || { asitwas || return 2; return 1; }
       else git -C "$wt" reset -q --hard 2>/dev/null || { asitwas || return 2; return 1; }; back=$old; fi

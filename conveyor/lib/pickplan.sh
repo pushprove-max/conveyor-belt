@@ -169,7 +169,8 @@ planissue() { # <issue> <the control record read under the lock> <the open issue
   [ -n "$w" ] || [ "$(jq -Rcn "$PLANSUM"'[inputs | fromjson? | objects] | plansum' <<<"$l")" = "$(jq -c --arg k "$1" '.[$k] // []' "$GHPLAN/reads/pick.lines" 2>/dev/null)" ] || w='picked, shut or given back'
   [ -z "$w" ] || planfail "#$1: $w"
 }
-# True when <issue> is in <the open issues> as the plan read it (planissue()); it says nothing and counts no failure.
+# True when <issue>'s entry in <the open issues> is the plan's reading of it (planissue()), also when both leave it
+# out; it says nothing and counts no failure.
 planissueas() { # <issue> <the open issues json>
   jq -en --argjson n "$1" --slurpfile p "$GHPLAN/reads/pick.issues" --slurpfile i <(printf '%s' "$2") \
     '[$p[0][]? | select(.number == $n)] == [$i[0][]? | select(.number == $n)]' > /dev/null 2>&1

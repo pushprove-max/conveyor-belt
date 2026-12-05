@@ -735,15 +735,15 @@ nochange() { # <card> <issue> <worktree> <brief>
 # before a file does not leave the file out, then the folders. In a folder, the files the session changed (at or after
 # its start, the time of the <worktree>.before that session() writes as it begins) first, the smallest first, so the
 # records it wrote come before older files and session logs; the files the limit leaves out are counted. What cannot
-# be read says so. Each issue ends with its hold, as the snapshot gives it, read once at the review (outsideholds()).
+# be read says so. Each issue ends with its hold, as the snapshot gives it, read once at the review (outsideholds()). Each line of an issue's text or a file is quoted (`> `; bug: one forged a `Conveyor:` hold line and an issue heading).
 outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start, epoch seconds>]
-  local w i j f p s m o='' left=40000 more ns hs h
+  local w i j f p s m o='' left=40000 more ns hs h q
   ns=$(outsidenums "$1")
   [ -z "$ns" ] || hs=$(outsideholds "$(ctl 2>/dev/null)" "$(openissues number,body 2>/dev/null)" "$ns" 2>/dev/null) || hs=''
   for i in $ns; do
     [ "$i" != "$2" ] || continue
     j=$(timeout 20 gh issue view "$i" --json number,title,state,body 2>/dev/null </dev/null \
-      | jq -er 'objects | select(.number) | "\(.title) (\(.state))\n\(.body // "" | .[0:2000])"' 2>/dev/null) || j="GitHub did not give this issue."
+      | jq -er 'objects | select(.number) | "\(.title) (\(.state))\n\(.body // "" | .[0:2000])" | [splits("\r\n|\r|\n") | "> " + .] | join("\n")' 2>/dev/null) || j="GitHub did not give this issue."
     h=$(awk -F'\t' -v i="$i" '$1 == i { print $2; exit }' <<<"${hs:-}"); o+=$'\n\n## Issue #'"$i"$'\n'"$j"$'\n'"Conveyor: ${h:-hold not known (the control record could not be read)}"
   done
   while IFS= read -r w; do
@@ -752,7 +752,7 @@ outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start,
     more=0
     while read -r s m f; do
       [ "$left" -gt 0 ] || { more=$((more + 1)); continue; }
-      j=$(head -c 4000 "$f" 2>/dev/null) || j="It cannot be read."; j=${j:0:$left}; left=$((left - ${#j}))
+      j=$(head -c 4000 "$f" 2>/dev/null) && q=1 || { j="It cannot be read."; q=''; }; j=${j:0:$left}; left=$((left - ${#j})); [ -z "$q" ] || { j=${j//$'\r\n'/$'\n'}; j=${j//$'\r'/$'\n'}; j="> ${j//$'\n'/$'\n'> }"; }
       o+=$'\n\n## conveyor/state/'"${f#"$ST"/}"$'\n'"$j"
     done < <(find "$p" -type f 2>/dev/null | while IFS= read -r f; do s=$(p_stat "$f") && echo "$s $f"; done \
       | awk -v t="${3:-0}" '{ print ($2 >= t ? 0 : 1), $0 }' | LC_ALL=C sort -k1,1n -k2,2n -k4 | cut -d' ' -f2-)
