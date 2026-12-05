@@ -4,7 +4,7 @@
 // setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, cases, VIEW } from './dashboard-view.helpers.mjs';
+import { boot, cases, css, cssAt, VIEW } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 let w0 = null;
@@ -69,17 +69,77 @@ test('named: an issue or a card is a link chip; a file, a test, a lane or a comm
   assert.deepEqual([other.localName, other.className, other.textContent, other.children.length], ['span', '', '<b>x</b>', 0], 'any other kind is its text, as typed');
 });
 
+// The tile's, the number's and the word's colours of each kind's tile and of a tile with no kind, as the page
+// computes them with `sheet` in place: jsdom applies the cascade, var() and inheritance for color.
+const colours = (sheet) => {
+  T();
+  const w = w0, st = w.document.createElement('style'), box = w.document.createElement('div');
+  st.textContent = sheet;
+  w.document.head.append(st);
+  w.document.body.append(box);
+  try {
+    const col = (el) => w.getComputedStyle(el).color;
+    const of = (el) => ({ tile: col(el), n: col(el.querySelector('.fact-n')), word: col(el.querySelector('.fact-word')) });
+    const tile = (kind) => of(box.appendChild(T().count(3, 'failed', kind)));
+    return { plain: tile(), kinds: Object.fromEntries(['ok', 'warn', 'bad', 'info'].map((k) => [k, tile(k)])) };
+  } finally { st.remove(); box.remove(); }
+};
+// One window width inside each band that the sheet's @media width limits make (N and N+1 for each N px, and one
+// below the lowest), smallest first: a colour rule set only for phones or only for one band is read too.
+const bandWidths = (sheet) => {
+  const px = [...sheet.matchAll(/@media[^{]*/g)].flatMap((m) => [...m[0].matchAll(/(\d+)px/g)].map((n) => Number(n[1])));
+  return [...new Set([Math.min(320, ...px) - 1, ...px.flatMap((n) => [n, n + 1]), 1440])].sort((a, b) => a - b);
+};
+// The sheet with each @media feature that is not a width limit (prefers-color-scheme: dark, prefers-reduced-motion)
+// made one that cssAt() always matches: cssAt() takes those features as false, so without this a rule set only for
+// the dark theme or for reduced motion is never read.
+const featuresOn = (sheet) => sheet.replace(/@media[^{]*/g, (m) => m.replace(/\((?!(?:min|max)-width:)[^)]*\)/g, '(min-width: 0px)'));
+// Bug it catches: a kind that colours the tile or the word as well as the number, by any selector
+// (`.fact-bad .fact-word`, a bare `.fact-word`, a colour on the tile that the word inherits), at any window width,
+// in the dark theme or with reduced motion. The old check matched two selector texts only, so a descendant rule
+// passed it; a check at one desktop width, or with the other features off, missed a rule inside such an @media block.
+test('app.css: a kind colours the number, and never the tile or the word, at every width and media feature', () => {
+  const check = (sheet) => {
+    const seen = new Set();
+    for (const [on, src] of [['features off', sheet], ['features on', featuresOn(sheet)]]) {
+      for (const width of bandWidths(sheet)) {
+        const at = cssAt(width, src), where = `${width}px, ${on}`;
+        if (seen.has(at)) continue;
+        seen.add(at);
+        const { plain, kinds } = colours(at);
+        assert.equal(plain.word, plain.tile, `${where}: the word has the plain tile's colour`);
+        for (const [k, c] of Object.entries(kinds)) {
+          assert.notEqual(c.n, plain.n, `${where}: ${k} colours the number`);
+          assert.equal(c.tile, plain.tile, `${where}: ${k} does not colour the tile`);
+          assert.equal(c.word, plain.tile, `${where}: ${k} does not colour the word`);
+        }
+      }
+    }
+  };
+  check(css);
+  // The reviews' proof inputs and the finding's other shapes: each puts a colour on a word or a tile, so the check
+  // must fail. The last three are set only for phones, only in the dark theme and only with reduced motion, in
+  // blocks with the conditions app.css's own blocks use.
+  const wordRed = '.fact-bad > .fact-word { color: var(--bad); }';
+  for (const [bad, msg] of [['.fact-bad .fact-word { color: var(--bad); }', /bad does not colour the word/],
+    ['.fact-word { color: var(--bad); }', /the word has the plain tile's colour/],
+    ['.fact-count.fact-warn { color: var(--warn); }', /warn does not colour the tile/],
+    [`@media (max-width: 700px) { ${wordRed} }`, /\d+px, features off: bad does not colour the word/],
+    [`@media (prefers-color-scheme: dark) { ${wordRed} }`, /features on: bad does not colour the word/],
+    [`@media (prefers-reduced-motion: reduce) { ${wordRed} }`, /features on: bad does not colour the word/]]) {
+    assert.throws(() => check(`${css}\n${bad}`), msg, bad);
+  }
+});
+
 // Bug it catches: a row of tiles that is not a wrapping flex row, or a tile that cannot shrink, cuts a tile at a
-// phone's width; a kind that colours the word too, or a 0 that is not dim. A rule test: jsdom has no layout and
-// no cascade, so the look is read from app.css's rules.
-test('app.css: a row of tiles wraps, no tile is cut, a kind colours only the number, and a 0 is dim', () => {
+// phone's width, or a 0 that is not dim. A rule test: jsdom has no layout, so the look is read from app.css's rules.
+test('app.css: a row of tiles wraps, no tile is cut, and a 0 is dim', () => {
   const css = readFileSync(`${VIEW}/app.css`, 'utf8'), esc = (s) => s.replace(/[.>]/g, '\\$&');
   const rule = (sel) => (new RegExp(`(?:^|\\} )${esc(sel)} \\{([^}]*)\\}`, 'm').exec(css) || [])[1] || '';
   assert.match(rule('.fact-row'), /display: flex;/);
   assert.match(rule('.fact-row'), /flex-wrap: wrap/);
   for (const k of ['ok', 'warn', 'bad', 'info']) {
     assert.match(rule(`.fact-${k} > .fact-n`), new RegExp(`color: var\\(--${k}\\)`), `${k} colours the number`);
-    assert.doesNotMatch(css, new RegExp(`\\.fact-${k}(?: > \\.fact-word)? \\{[^}]*color`), `${k} does not colour the tile or its word`);
   }
   assert.match(rule('.fact-count.fact-zero'), /opacity: \.5/);
   assert.match(rule('.fact-count'), /max-width: 100%/);
