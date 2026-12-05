@@ -42,11 +42,30 @@ test('Rules: Lint check lists the pack\'s lint commands, with no control to edit
   const w = page();
   deliver(w, data(true));
   const items = Array.from(row(w).querySelectorAll('ul.rules-lint > li'));
-  assert.deepEqual(items.map((li) => li.textContent), ['shellcheck {files} on *.sh, hooks/*.sh', 'npm run lint on *.js']);
+  // Each command and each file it reads is code (they were one sentence with the files joined by commas).
+  assert.deepEqual(items.map((li) => Array.from(li.querySelectorAll('code'), (c) => c.textContent)), [['shellcheck {files}', '*.sh', 'hooks/*.sh'], ['npm run lint', '*.js']]);
   assert.equal(row(w).querySelectorAll('input, textarea, select, [contenteditable]').length, 0, 'no field edits a command');
   assert.deepEqual(Array.from(row(w).querySelectorAll('button'), (b) => b.dataset.act), ['lint-on', 'lint-off'], 'its only buttons are On and Off');
+  // A command with no files, or only empty or non-text names, says so; one with more than 3 shows 3, then a button for the rest.
+  next(w, data(true, [{ run: 'a', files: [] }, { run: 'b', files: ['1.sh', '2.sh', '3.sh', '4.sh'] }, { run: 'c', files: ['', 7] }]));
+  const two = Array.from(row(w).querySelectorAll('ul.rules-lint > li'));
+  assert.deepEqual(two.map((li) => li.textContent), ['a on no files', 'b on 1.sh2.sh3.sh1 more', 'c on no files']);
   next(w, data(true, []));
   assert.match(row(w).textContent, /the pack sets no lint command/);
+});
+
+// Bug this guards: a command's files the user opened with "N more" closed again at the next redraw of Rules (a switch
+// of Lint check), though its files had not changed.
+test('Rules: Lint check keeps a command\'s opened file list open at a redraw while its files stay the same', () => {
+  const w = page(), many = [{ run: 'b', files: ['1.sh', '2.sh', '3.sh', '4.sh', '5.sh'] }];
+  const shown = () => row(w).querySelector('ul.rules-lint > li').textContent;
+  deliver(w, data(true, many));
+  row(w).querySelector('.fact-more').click();
+  assert.equal(shown(), 'b on 1.sh2.sh3.sh4.sh5.sh');
+  next(w, data(false, many));
+  assert.equal(shown(), 'b on 1.sh2.sh3.sh4.sh5.sh', 'the list stays open after Lint check turned off');
+  next(w, data(false, [{ run: 'b', files: ['1.sh', '2.sh', '3.sh', '4.sh', '6.sh'] }]));
+  assert.equal(shown(), 'b on 1.sh2.sh3.sh2 more', 'a list whose files changed shows the first 3 again');
 });
 
 // Bug this guards: a record with no rules.lint (an engine before the rule) was sent a rule it refuses.

@@ -11,6 +11,8 @@ const test = cases(import.meta.url);
 const page = (o = {}) => v2({ query: '?tab=rules&view=rules', ...o });
 const DRAFT_KEY = 'conveyor-board-rules-drafts';
 const row = (w, k) => ruled(w).querySelector(`[data-rule="${k}"]`);
+// The values of a role's "In force" measures: CLI (when set), Model and Effort.
+const inForce = (w, k) => Array.from(row(w, k).querySelectorAll('.rules-in-force .fact-value'), (v) => v.textContent);
 const values = (w, k, a) => Array.from(act(row(w, k), a).options, (o) => o.value);
 const set = (w, k, a, v) => { const s = act(row(w, k), a); s.value = v; s.dispatchEvent(new w.Event('change')); };
 const unsaved = (w, k) => ['Unsaved', 'Save', 'Cancel'].every((t) => Array.from(row(w, k).querySelectorAll('.chip, .btn'), (x) => (x.hidden ? '' : x.textContent)).includes(t));
@@ -64,7 +66,7 @@ test('Rules: Builder, Reviewer and Judge each offer Other… for a CLI that list
     await settle();
     assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action, args: ['codex', 'gpt-9-unlisted'], repo: 'sample' }], `${k}: the typed name is sent`);
     assert.equal(act(row(w, k), `${k}-model-other`).value, 'gpt-9-unlisted', `${k}: the saved name stays under Other…`);
-    assert.match(row(w, k).textContent, /codex gpt-9-unlisted \(not listed\) · /, `${k}: in force, said to be not listed`);
+    assert.deepEqual(inForce(w, k).slice(0, 2), ['codex', 'gpt-9-unlisted (not listed)'], `${k}: in force, said to be not listed`);
   }
 });
 
@@ -118,7 +120,7 @@ test('Rules: a reviewer saved onto the default judge\'s CLI does not make the Ju
   act(row(w, 'reviewer'), 'reviewer-save').click();
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['claude', 'claude-sonnet-5-5']]);
-  assert.match(row(w, 'reviewer').textContent, /claude claude-sonnet-5-5 · /, 'the Claude reviewer is in force');
+  assert.deepEqual(inForce(w, 'reviewer').slice(0, 2), ['claude', 'claude-sonnet-5-5'], 'the Claude reviewer is in force');
   assert.doesNotMatch(row(w, 'judge').textContent, /same family/, 'the default judge now runs on another CLI than Claude');
 });
 
@@ -157,7 +159,7 @@ test('Rules: a Builder, Reviewer or Judge change sends nothing until Save, which
   await settle();
   assert.deepEqual(w.posts, [], 'no pick sends anything');
   for (const k of ['builder', 'reviewer', 'judge']) assert.equal(unsaved(w, k), true, `${k}: Unsaved, with Save and Cancel`);
-  assert.match(row(w, 'builder').textContent, /claude claude-opus-5-5 · high/, 'what is in force is still said');
+  assert.deepEqual(inForce(w, 'builder'), ['claude', 'claude-opus-5-5', 'high'], 'what is in force is still said');
   // Save: the role whole, once, and the result said.
   w.reply = record({ model: { cli: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } });
   act(row(w, 'builder'), 'builder-save').click();
@@ -165,7 +167,7 @@ test('Rules: a Builder, Reviewer or Judge change sends nothing until Save, which
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'model', args: ['claude', 'claude-sonnet-5-5', 'medium'], repo: 'sample' } }]);
   assert.equal(rulesP(w).querySelector('.rules-note').textContent, 'Saved: builder now claude-sonnet-5-5 · medium');
   assert.equal(unsaved(w, 'builder'), false, 'saved: no longer unsaved');
-  assert.match(row(w, 'builder').textContent, /claude claude-sonnet-5-5 · medium/, 'the host\'s record is in force at once');
+  assert.deepEqual(inForce(w, 'builder'), ['claude', 'claude-sonnet-5-5', 'medium'], 'the host\'s record is in force at once');
   w.reply = record({ model: { cli: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' }, judge: { cli: 'claude', model: 'claude-sonnet-5-5', effort: 'low' } });
   act(row(w, 'judge'), 'judge-save').click();
   await settle();
@@ -250,7 +252,7 @@ test('Rules: a refresh during an edit keeps the edit, still marked unsaved, and 
   assert.equal(row(again, 'builder').querySelector('.rules-refused').textContent, 'Not saved: conveyor: the record is locked');
   assert.equal(act(row(again, 'builder'), 'builder-model').value, 'claude-haiku-5-5');
   assert.equal(unsaved(again, 'builder'), true);
-  assert.match(row(again, 'builder').textContent, /claude claude-opus-5-5 · high/, 'the setting in force is unchanged');
+  assert.deepEqual(inForce(again, 'builder'), ['claude', 'claude-opus-5-5', 'high'], 'the setting in force is unchanged');
   // Cancel clears what was kept: a later reload shows what is in force.
   act(row(again, 'builder'), 'builder-cancel').click();
   act(row(again, 'reviewer'), 'reviewer-cancel').click();

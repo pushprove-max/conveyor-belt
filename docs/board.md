@@ -1253,7 +1253,9 @@ one control, and the value in force is the selected part.
      Judge is also On or Off. **May decline as a rare case** has one switch for each level, P0 to P3. Turn a level on
      to let the Judge decline a finding at that level as a rare case. **Findings the Judge always accepts** lists the
      finding kinds the Judge accepts every time. A seat is saved only when you press its **Save**. While a seat has a
-     change that is not saved, the row shows the model in force.
+     change that is not saved, the row shows the model in force: the label **In force**, then the measures **CLI**,
+     **Model** and **Effort**. A model that the CLI does not list has "(not listed)" after it, and then the line also
+     shows when the seat has no change.
    - **Automatic model routing**: **Auto-pick models by card group**.
    - **Accounts & code search**: **Card account** and **Review account** pick the accounts ([Accounts](#accounts)).
      **Serena (code search in card sessions)** has one checkbox for each kind of card session: Build, Fix, Test fix,
@@ -1348,7 +1350,7 @@ one control, and the value in force is the selected part.
    - **Pre-push verification**: **Test before a push** and **Batch pushes after combined tests**.
 6. **Spend & limits**
    - **Usage & dollar guards**: **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude
-     use reaches this percent. The use now is beside it. Then **Card dollar limit**, **Issue dollar limit** and
+     use reaches this percent. Beside it, the measure **Used** shows the use now, with a bar. Then **Card dollar limit**, **Issue dollar limit** and
      **Project daily dollar limit** ([Dollar
      limits](configuration.md#dollar-limits)). The card and issue limits are Off, $5, $10, $20, $50 or $100. The daily
      limit is Off, $50, $100, $200, $500 or $1000: near it, no new card starts until the next day, or until you raise
@@ -1481,6 +1483,7 @@ leaves the merge to you, with **Merge the pull request** in Push and tests on th
 Idle merges it when no card is on the belt and no issue can be picked. When **Test before a push** or **Batch pushes
 after combined tests** is on, the test files
 linked to its cards must pass first, when the pack can run one test file at a time ([Merge PR](configuration.md#merge-pr)).
+Beside the choices, the measure **Merged** shows the choice in force, such as "when Conveyor is idle".
 
 **Test before a push** is a switch per project. On, before each push Conveyor runs the test files linked to the
 landings since the last push, and a file that fails holds the push. Off, a push runs no test first, and the tab says
@@ -1501,7 +1504,9 @@ the test files linked to the landings, and **All files** runs every test file of
 
 **Lint check** is a switch per project, On by default. On, the pack's lint commands run on each card's change before
 its review, and before its landing unless the last pass still stands ([Lint](cards.md#lint)). Off, no lint command runs, and the tab says "off: no lint command runs, and cards
-land with no lint check". Under the switch, the tab lists the pack's lint commands, each with the files it reads. You
+land with no lint check". Under the switch, the tab lists the pack's lint commands, each as code, then "on" and the
+files it reads, each as code: the first 3, then a button "N more" that shows the others. The list stays open when the tab refreshes, until its
+files change. A command with no files says "no files". You
 cannot change them here: they are set in the `lint` field of `.conveyor/project.json` ([Lint](configuration.md#lint)).
 
 **Split large issues** has three settings per project: Off, Shadow and On. On is the default for a new project. A project that set the rule keeps its setting. Shadow records what
@@ -2979,10 +2984,12 @@ With no entry, the tab says what the list is for.
   and a filter chip for each kind with its count: **Waits longer**, **Runs again**, **Text fixes itself**, **Extra
   work only**, **Docs or comment**, **Cleanup** and **Already guarded**. **All** shows the entries of every kind, in the tile filter when a tile is pressed. Right after **All**, a chip with a red dot, **Real bugs N**, shows only the entries of kind harm: those the judge marked as harm, and the findings parked at the follow-up depth cap or as a follow-up's P2 or P3. The kind pill of each one reads **Real bug**. Each row shows the
   finding's level, its title, its kind, its file and line, its area, the issue it was found on (the card, for a card
-  with no GitHub issue) and, when it was seen again, "seen N×". At the right, a ring and "N d left" show the days left. They are amber at 7 days or less. A **Real bug** shows "stays until fixed" and no ring, is in no **Leave in 7 days** count, and comes last in **Leaves soonest**. Under
+  with no GitHub issue) and, when it was seen again, a green count tile such as **2×** seen. At the right, a ring and "N d left" show the days left. They are amber at 7 days or less. A **Real bug** shows "stays until fixed" and no ring, is in no **Leave in 7 days** count, and comes last in **Leaves soonest**. Under
   the list, **Show 100 more** and **Show all (N)** when more than 100 rows match (the search, the chips, the tiles
   and the sort use all the entries), "Showing N of M" (the N rows on the page, of the M entries) and **Dropped entries (M)**, which opens the M entries that left the list, each with its
-  file and line, why it left (expired after the days unseen, dropped by you, or moved up to harm), the judge's reason
+  file and line, why it left as a chip (expired, dropped by you, moved up to harm in red, or fixed on main in green)
+  with the card it was filed as or the card that fixed it, such as "fixed on main by #77": an issue number is a link chip,
+  and a card ID (a card filed with no issue) is a chip with no link. Then come the judge's reason
   and the proof. An entry that a check dropped shows "Fixed on main · check of <date>" and Sonnet's reason.
   An entry that a landed card fixed does not, also when a check marked it before.
   Before the kind of a checked entry, a chip gives the check's mark: "Check: fixed, file unchanged", or "Check: open"
@@ -3023,8 +3030,9 @@ the sheet shows No area, and the card gets the area of the file that its first e
 the bar says to check the entries of one project only.
 
 - **Top**: the path **Self-heals list › group › area** and the title.
-- **Bottom**: a bar at the bottom of the drawer that stays in view while you scroll the entries. It says the project, how many entries you keep and
-  how many cards they make, and holds **Cancel**, **File held** and **File N batch cards and
+- **Bottom**: a bar at the bottom of the drawer that stays in view while you scroll the entries. It shows the measure **Project**, a count tile
+  of the entries you keep, such as **2** entries kept, and once they are counted a count tile of the cards they make,
+  such as **1** card estimated. It holds **Cancel**, **File held** and **File N batch cards and
   queue**, where N is the number of cards that the kept entries make (a docs sweep: **File and queue · N entries**).
   The build machine gives N: the sheet asks `conveyor.sh heals batch <area> --count` with the ids of the kept entries
   each time they change, and again each time the Board gets new data, also when the list did not change, because an

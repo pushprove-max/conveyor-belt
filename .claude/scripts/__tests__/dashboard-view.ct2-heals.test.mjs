@@ -28,6 +28,9 @@ const page = (w) => panel(w, 'selfheals');
 const q = (w, sel) => page(w).querySelector(sel);
 const qa = (w, sel) => Array.from(page(w).querySelectorAll(sel));
 const words = (el) => el.textContent.replace(/\s+/g, ' ').trim();
+// The parts of a line of facts: a measure as [label, value], a count tile as [number, word].
+const facts = (el) => Array.from(el.children, (x) => (x.matches('.fact-measure') ? ['measure', x.querySelector('.fact-label').textContent, x.querySelector('.fact-value').textContent]
+  : x.matches('.fact-count') ? ['count', x.querySelector('.fact-n').textContent, x.querySelector('.fact-word').textContent] : [x.className, x.textContent]));
 const sheetOf = (w) => w.location.search && new URL(w.location.href).searchParams.get('sheet');
 const sheetRows = (w) => Array.from(drawer(w).querySelectorAll('.sh-sheet-row'), (r) => r.dataset.key);
 // The page on Self-heals with the entries above, or d (o: v2()'s options). The build machine's answer to the sheet's card
@@ -67,6 +70,13 @@ test('v2 Self-heals: the live parts show, a Real bug stays until fixed, the harm
   q(w, '.sh-tile[data-tile="harm"]').click();
   q(w, '.sh-dropped-link').click();
   assert.ok(qa(w, '.sh-gone-why').some((s) => s.textContent === 'fixed on main by #77'), 'a fixed drop names the card that fixed it');
+  // Bug: why it left was plain words with the issue in them; the state is a chip in its colour and the issue a link chip.
+  const gone = (n) => qa(w, '.sh-gone-why').find((s) => s.querySelector('.fact-issue')?.textContent === n);
+  assert.deepEqual(['#77', '#81'].map((n) => [gone(n).firstElementChild.className, gone(n).firstElementChild.textContent]),
+    [['chip chip-ok', 'fixed on main'], ['chip chip-bad', 'moved up to harm']]);
+  // Bug: the issue was a chip with no link (a span), so the owner could not open the card it was filed as or fixed by.
+  assert.deepEqual(['#77', '#81'].map((n) => [gone(n).querySelector('.fact-issue').localName, gone(n).querySelector('.fact-issue').getAttribute('href')]),
+    [['a', `${REPO}/issues/77`], ['a', `${REPO}/issues/81`]]);
 });
 
 // Bugs it catches: the Batch Composer was drawn in place of the page, so the list, its rows and its scroll were gone;
@@ -182,7 +192,7 @@ test('v2 Self-heals: File docs sweep card opens its composer in the drawer over 
   assert.ok(foot.matches('footer.sh-sheet-bar'), 'the footer is the last part of the docs sweep composer');
   assert.deepEqual(Array.from(foot.querySelectorAll('button'), (b) => b.dataset.act), ['sheet-cancel', 'sheet-held', 'sheet-queue']);
   assert.equal(sheet.querySelector('.sh-sheet-head button'), null, 'no filing control in the header');
-  assert.equal(words(foot.querySelector('.sh-sheet-said')), 'Project: sample · 1 entry kept', 'a docs sweep is one card: no estimate');
+  assert.deepEqual(facts(foot.querySelector('.sh-sheet-said')), [['measure', 'Project', 'sample'], ['count', '1', 'entry kept']], 'a docs sweep is one card: no estimate');
 });
 
 // Bugs it catches: the drawer's queue button counted the cards itself in place of `heals batch --count`'s answer, or
@@ -247,7 +257,8 @@ test('v2 Self-heals: the filing controls sit in a footer that stays in view, wit
   assert.ok(foot.matches('footer.sh-sheet-bar'), 'the footer is the last part of the composer');
   assert.deepEqual(Array.from(foot.querySelectorAll('button'), (b) => b.dataset.act), ['sheet-cancel', 'sheet-held', 'sheet-queue']);
   assert.equal(sheet.querySelector('.sh-sheet-head button'), null, 'no filing control in the header');
-  assert.equal(words(foot.querySelector('.sh-sheet-said')), 'Project: sample · 2 entries kept · 1 card estimated');
+  // Bug: the facts were one line joined with dots; the project is a measure, the entries and the cards count tiles.
+  assert.deepEqual(facts(foot.querySelector('.sh-sheet-said')), [['measure', 'Project', 'sample'], ['count', '2', 'entries kept'], ['count', '1', 'card estimated']]);
   // jsdom has no layout, so the sticky rule that keeps the footer in view as the drawer scrolls is read from ct-shell.css.
   assert.match(CSS, /\.sh-sheet-bar \{[^}]*position: sticky; bottom: 0;/);
   // Likewise read from ct-shell.css (no layout): a short sheet fills the drawer and its entries take the space left, so the
@@ -695,7 +706,7 @@ test('v2 Check which are fixed: a done check shows its tiles, the Fixed, file un
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'heals', args: ['fixed', H('u1')], repo: 'sample' }]);
   q(w, '.sh-dropped-link').click();
   const gone = q(w, '.sh-dropped li');
-  assert.deepEqual(Array.from(gone.querySelectorAll('.chip'), words).map((s) => s.replace(/of .+$/, 'of')), ['Fixed on main · check of']);
+  assert.deepEqual(Array.from(gone.querySelectorAll('.sh-row-meta > .chip'), words).map((s) => s.replace(/of .+$/, 'of')), ['Fixed on main · check of']);
   assert.equal(words(gone.querySelector('.sh-check-why')), 'Sonnet: the guard at d1.js:9 stops it');
 });
 
@@ -715,7 +726,7 @@ test('v2 Check which are fixed: the Last check of an open entry has no Drop as f
   assert.equal(q(w, '.sh-last-check [data-act="heals-keep"]'), null);
   q(w, '.sh-dropped-link').click();
   const rows = qa(w, '.sh-dropped li'), row = (x) => rows.find((li) => li.textContent.includes(`${x}.js:1`));
-  assert.deepEqual([row('u1').querySelectorAll('.chip').length, row('u1').querySelector('.sh-check-why')], [0, null], `a landing's fix is not the check's: ${words(row('u1'))}`);
+  assert.deepEqual([row('u1').querySelectorAll('.sh-row-meta > .chip').length, row('u1').querySelector('.sh-check-why')], [0, null], `a landing's fix is not the check's: ${words(row('u1'))}`);
   assert.equal(words(row('d1').querySelector('.sh-check-why')), 'Sonnet: the guard at d1.js:9 stops it', 'the check\'s own drop is still credited');
 });
 

@@ -33,7 +33,9 @@ test('Rules: one row a rule on the left, what the snapshot says they produce on 
   const tog = (k) => act(rulesP(w), `rule-${k}`).getAttribute('aria-pressed');
   assert.deepEqual(['P0', 'P1', 'P2', 'followups'].map(tog), ['true', 'true', 'true', 'true']);
   assert.deepEqual(['guard-off', 'guard-90', 'guard-95', 'guard-98'].map((a) => act(rulesP(w), a).getAttribute('aria-pressed')), ['false', 'true', 'false', 'false'], 'Pause at: Off and three choices');
-  assert.match(ruled(w).querySelector('[data-rule="guard"]').textContent, /44% used/);
+  // The use now is the measure Used with a bar of its share (a joined "44% used" had no label and no bar).
+  const used = ruled(w).querySelector('[data-rule="guard"] .fact-share');
+  assert.deepEqual([used.querySelector('.fact-label').textContent, used.querySelector('.fact-value').firstChild.textContent, used.querySelector('.fact-fill').style.width], ['Used', '44%', '44%']);
   assert.doesNotMatch(ruled(w).querySelector('[data-rule="guard"]').textContent, /no guard set/);
   assert.equal(act(rulesP(w), 'builder-cli').value, 'claude');
   assert.equal(act(rulesP(w), 'builder-model').value, 'claude-opus-5-5');
@@ -297,7 +299,7 @@ test('Rules: the Judge row shows each project\'s judge (on or off, CLI, model, e
   const type = (v) => { const f = act(kindRow(), 'judge-kind'); f.value = v; f.dispatchEvent(new w.Event('input')); act(kindRow(), 'judge-kind-add').click(); };
   // sample: off, at the default, which names the model the judge would run on; every installed CLI is offered.
   assert.deepEqual(shownJudge(), { on: 'false true', cli: '', model: '', effort: '', offered: ['Default (claude-opus-5-5)', 'claude', 'codex', 'opencode'], kinds: [] });
-  assert.match(row().textContent, /claude-opus-5-5 · medium/, 'the model and effort in force');
+  assert.deepEqual(Array.from(row().querySelectorAll('.rules-in-force .fact-value'), (v) => v.textContent), ['claude', 'claude-opus-5-5', 'medium'], 'the model and effort in force');
   assert.match(kindRow().textContent, /always accepts no kind/);
   assert.doesNotMatch(row().textContent, /same family/, 'a Claude judge is not of the Codex reviewer\'s family');
   act(row(), 'judge-off').click(); await settle();
@@ -323,13 +325,13 @@ test('Rules: the Judge row shows each project\'s judge (on or off, CLI, model, e
   set('judge-model', 'gpt-6-astra');
   await sends(() => act(row(), 'judge-save').click(), { action: 'judge', args: ['codex', 'gpt-6-astra'] }, 'sample');
   assert.deepEqual([shownJudge().cli, shownJudge().model], ['codex', 'gpt-6-astra']);
-  assert.match(row().textContent, /codex gpt-6-astra · /, 'the Codex judge is in force');
+  assert.deepEqual(Array.from(row().querySelectorAll('.rules-in-force .fact-value'), (v) => v.textContent).slice(0, 2), ['codex', 'gpt-6-astra'], 'the Codex judge is in force');
   assert.match(row().textContent, /same family as the reviewer/);
   w.reply = record({ judgeOn: true, judge: null });
   set('judge-cli', '');
   await sends(() => act(row(), 'judge-save').click(), { action: 'judge', args: ['default'] }, 'sample');
   assert.deepEqual([shownJudge().cli, shownJudge().model], ['', '']);
-  assert.match(row().textContent, /claude-opus-5-5 · medium/);
+  assert.deepEqual(Array.from(row().querySelectorAll('.rules-in-force .fact-value'), (v) => v.textContent).slice(-2), ['claude-opus-5-5', 'medium']);
   // The kinds are saved whole: one more, and one that is no word is not sent.
   w.reply = record({ judgeOn: true, judgeAlways: ['security'] });
   await sends(() => type('security'), { action: 'judge', args: ['always', 'security'] }, 'sample');
@@ -446,7 +448,7 @@ test('Rules: each role picks a CLI the host has, then one of its models; picking
   await settle();
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'reviewer', args: ['codex', 'gpt-6.1-terra'], repo: 'sample' } }], 'the CLI and the model are sent');
   assert.deepEqual([act(row('reviewer'), 'reviewer-cli').value, act(row('reviewer'), 'reviewer-model').value], ['codex', 'gpt-6.1-terra'], 'the host\'s record shows at once');
-  assert.match(row('reviewer').textContent, /codex gpt-6\.1-terra · /, 'in force');
+  assert.deepEqual(Array.from(row('reviewer').querySelectorAll('.rules-in-force .fact-value'), (v) => v.textContent).slice(0, 2), ['codex', 'gpt-6.1-terra'], 'in force');
   w.reply = record({ reviewer: { cli: 'codex', model: 'gpt-6.1-terra', effort: 'high' } });
   set('reviewer', 'reviewer-effort', 'high');
   act(row('reviewer'), 'reviewer-save').click();

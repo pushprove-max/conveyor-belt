@@ -83,7 +83,9 @@ test('Self-heals: the destination before Benchmarks draws the title line, the ti
   assert.equal(row.querySelector('.sh-p').textContent, 'P1');
   assert.ok(row.querySelector('.sh-p').classList.contains('is-high'));
   assert.equal(row.querySelector('.sh-row-title').textContent, 'the poll misses a card for one turn', 'the title without its level, place and proof');
-  assert.deepEqual(Array.from(row.querySelector('.sh-row-meta').children, (x) => x.textContent), ['Runs again', 'lib/a.sh:3', 'area:engine/review', 'from #63', 'seen 2×']);
+  assert.deepEqual(Array.from(row.querySelector('.sh-row-meta').children, (x) => x.textContent), ['Runs again', 'lib/a.sh:3', 'area:engine/review', 'from #63', '2×seen']);
+  // Seen again is a count tile: the count first, in green (it was the sentence "seen 2×").
+  assert.ok(row.querySelector('.sh-row-meta > .fact-count.fact-ok.sh-seen > .fact-n'));
   assert.equal(row.querySelector('.sh-left').textContent, '29 d left', '30 days from its sighting a day ago');
   assert.ok(row.querySelector('.sh-ring'), 'a days-left ring');
   const soon = q(w, '.sh-row[data-key="sample:h0000000000a2"] .sh-left');

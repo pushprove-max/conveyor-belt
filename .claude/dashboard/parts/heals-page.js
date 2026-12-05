@@ -423,7 +423,7 @@
     const meta = h('p', 'sh-row-meta');
     meta.append(...chk.rowChips(r.e), kindPill(r.kind), h('code', 'sh-at', r.place || `file ${NOT_READ}`), h('span', 'sh-row-area', r.e.area || 'No area'), h('span', 'sh-from', `from ${fromOf(r.e)}`));
     if (many) meta.append(S.ctx.tag(r.e.repo));
-    if (r.seen) meta.append(h('span', 'sh-seen', `seen ${r.seen}×`));
+    if (r.seen) { const seen = S.ctx.text.count(`${r.seen}×`, 'seen', 'ok'); seen.classList.add('sh-seen'); meta.append(seen); } // a count tile
     swap(main.lastChild, meta);
     swap(left, ring(r));
   }
@@ -588,10 +588,12 @@
   function goneEl(e) {
     const li = h('li', e.dropped.why === 'harm' ? 'sh-harm' : null), meta = h('p', 'sh-row-meta'), WHY = { expired: 'expired', dropped: 'dropped by you', harm: 'moved up to harm', fixed: 'fixed on main' };
     li.dataset.key = goneKey(e);  // the row of a drop, kept through a refresh
-    // filed: the card it was filed as (harm), or the landed card that fixed it (fixed).
-    meta.append(h('code', 'sh-at', placeOf(text(e)) || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(e)}`),
-      h('span', 'sh-gone-why', `${WHY[e.dropped.why] || e.dropped.why}${e.dropped.filed ? ` ${e.dropped.why === 'fixed' ? 'by' : 'as'} ${typeof e.dropped.filed === 'number' ? `#${e.dropped.filed}` : e.dropped.filed}` : ''}`),
-      S.ctx.since(e.dropped.time, ' ago'));
+    // Why it left is a chip (moved up to harm red, fixed on main green), then filed: the card it was filed as (harm), or
+    // the landed card that fixed it (fixed), an issue's link or a card's chip.
+    const why = h('span', 'sh-gone-why'), f = e.dropped.filed, T = S.ctx.text;
+    why.append(S.ctx.chip(WHY[e.dropped.why] || e.dropped.why, { harm: 'bad', fixed: 'ok' }[e.dropped.why]));
+    if (f) why.append(` ${e.dropped.why === 'fixed' ? 'by' : 'as'} `, typeof f === 'number' ? T.named('issue', `#${f}`, e.repoUrl ? `${e.repoUrl}/issues/${f}` : undefined) : T.named('card', String(f)));
+    meta.append(h('code', 'sh-at', placeOf(text(e)) || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(e)}`), why, S.ctx.since(e.dropped.time, ' ago'));
     li.append(said(h('span', 'sh-row-title'), titleOf(e), e), meta, ...chk.gone(e, meta), ...notesOf(e));
     return li;
   }

@@ -173,18 +173,18 @@
       say(`Saved: ${key} now ${d.cli ? `${m} · ${d.effort || 'default effort'}` : 'the default'}`, null, where);
     });
   }
-  // Save and Cancel of M's role, which show only while it is unsaved (with its Unsaved mark, flag), and the model in
-  // force (was), added to M. Cancel puts back what is in force. The model in force is "(not listed)" when its CLI,
-  // installed, offers a list without it (a name typed in). The selects show it, so it is not said again beside them:
-  // it shows only while they show an unsaved change, or to say it is not listed.
+  // Save and Cancel of M's role, which show only while it is unsaved (with its Unsaved mark, flag), and the model in force (was), added
+  // to M. Cancel puts back what is in force. The model in force is "(not listed)" when its CLI, installed, offers a list without it (a
+  // name typed in). The selects show it, so it is not said again beside them: it shows only while they show an unsaved change, or to
+  // say it is not listed. It is the label "In force" and the measures CLI (when one is set), Model and Effort.
   function modelButtons(M) {
-    const { name, key, s, clis } = M;
+    const { name, key, s, clis } = M, T = S.ctx.text;
     M.flag = S.ctx.chip('Unsaved', 'warn');
     M.save = button('Save', 'btn-primary', `${key}-save`, `Save the ${name}'s CLI, model and effort`, () => modelSaveNow(M));
     M.cancel = button('Cancel', 'btn-quiet', `${key}-cancel`, `Put the ${name} back as it is in force`, () => { draftDrop(key); draw(); });
     const inForce = s.agent && clis[s.agent] && typeof clis[s.agent] === 'object' ? cliModels(s, s.agent, clis[s.agent]) : null;
     M.unlisted = !!(inForce && inForce.length && s.model && !inForce.includes(bare(s.agent, s.model)));
-    M.was = S.ctx.h('span', 'board-from rules-in-force', `In force: ${s.agent ? `${s.agent} ` : ''}${s.model || 'not set'}${M.unlisted ? ' (not listed)' : ''} · ${s.effort || 'not set'}`);
+    (M.was = S.ctx.h('span', 'fact-row rules-in-force')).append(S.ctx.h('span', 'board-label', 'In force'), ...(s.agent ? [T.measure('CLI', s.agent)] : []), T.measure('Model', `${s.model || 'not set'}${M.unlisted ? ' (not listed)' : ''}`), T.measure('Effort', s.effort || 'not set'));
   }
   function modelMark(M) { const on = modelUnsaved(M); [M.flag, M.save, M.cancel].forEach((x) => { x.hidden = !on; }); M.was.hidden = !on && !M.unlisted; }
   // The engine runs a judge on the reviewer's CLI as any other: the judge's row (s) says it is no second family. A role
@@ -343,7 +343,7 @@
     const guard = num(c.guard);
     const pcts = GUARDS.concat(guard !== null && !GUARDS.includes(guard) ? [guard] : []).sort((a, b) => a - b);
     const lim = d.limit && num(d.limit.pct) !== null ? d.limit.pct : null;
-    const reading = h('span', 'board-from', lim === null ? 'the Board does not know the use now' : `${Math.round(lim * 10) / 10}% used`);
+    const reading = lim === null ? h('span', 'board-from', 'the Board does not know the use now') : S.ctx.text.measure('Used', `${Math.round(lim * 10) / 10}%`, '%');
     el.append(row('guard', 'Pause at the weekly Claude limit', 'Conveyor starts no new card when your weekly Claude use reaches this percent.',
       seg('Pause at the weekly Claude limit', choice('Off', 'guard-off', 'Pause when the weekly limit reaches: off', guard === null, () => { if (guard !== null) send('guard', ['off'], null, ['guard', [String(guard)]]); }),
       ...pcts.map((p) => choice(`${p}%`, `guard-${p}`, `Pause Conveyor when the weekly limit reaches ${p} percent`, guard === p, () => { if (guard !== p) send('guard', [String(p)], null, ['guard', [guard === null ? 'off' : String(guard)]]); }))),
@@ -444,7 +444,7 @@
       choice(t, `pr-merge-${v}`, `Merge pull request: ${PRMERGE[v]}`, pm === v, () => { if (pm !== v) send('pr-merge', [v], null, ['pr-merge', [pm]]); }));
     pms.forEach((b) => { b.disabled = !pmK; });
     el.append(row('pr-merge', 'Merge pull request', 'who merges the pull request of Send landed cards to',
-      seg('Merge pull request', ...pms), pmK ? h('span', 'board-from', `merged ${PRMERGE[pm]}`) : newer(pmK)));
+      seg('Merge pull request', ...pms), pmK ? S.ctx.text.measure('Merged', PRMERGE[pm]) : newer(pmK)));
   }
   function rulesCheck(el, c, r) {
     // Test before a push: On (the default of a new pack) runs the test files linked to the landings since the last
@@ -470,7 +470,7 @@
     const h = S.ctx.h;
     // Lint check: On (the default) runs the pack's lint commands on each card's change at its review gate and at its
     // landing gate, where a pass that still stands is kept (lintgate(), lintstands(), conveyor/lib/lint.sh); Off runs none. The pack's commands (the snapshot's lintCommands) are listed
-    // under it, read-only: the pack's lint field sets them. An engine whose record has no rules.lint is sent neither choice.
+    // under it, read-only: the pack's lint field sets them. Each command and the files it reads are code, the files as a list of names (the first 3, then "N more"). An engine whose record has no rules.lint is sent neither choice.
     const lintOn = r.lint !== false, lintKnown = typeof r.lint === 'boolean';
     const lnOn = choice('On', 'lint-on', 'Lint check: on', lintOn, () => { if (!lintOn) send('rules', ['lint=on'], null, ['rules', ['lint=off']]); });
     const lnOff = choice('Off', 'lint-off', 'Lint check: off', !lintOn, () => { if (lintOn) send('rules', ['lint=off'], null, ['rules', ['lint=on']]); });
@@ -478,13 +478,13 @@
     const lintCmds = Array.isArray(S.d.lintCommands) ? S.d.lintCommands.filter((x) => x && typeof x.run === 'string') : null;
     let lintList = null;
     if (lintCmds && lintCmds.length) {
-      lintList = h('ul', 'rules-lint');
-      lintList.setAttribute('aria-label', "The pack's lint commands");
+      lintList = h('ul', 'rules-lint'); lintList.setAttribute('aria-label', "The pack's lint commands");
       lintCmds.forEach((x) => {
-        const li = h('li');
-        li.append(h('code', null, x.run), h('span', 'board-from', ` on ${list(x.files).join(', ') || 'no files'}`));
-        lintList.append(li);
-      });
+        // A list the user opened stays open at a redraw while its command and files are the same (S.lintOpen): its "N more" is clicked off the page, where it focuses nothing.
+        const li = h('li'), files = S.ctx.text.names('file', list(x.files)), key = JSON.stringify([x.run, list(x.files)]), more = files.querySelector('.fact-more');
+        if (more) { more.addEventListener('click', () => S.lintOpen.add(key)); if (S.lintOpen.has(key)) more.click(); }
+        li.append(h('code', null, x.run), h('span', 'board-from', ' on '), files.childElementCount ? files : h('span', 'board-from', 'no files'));
+        lintList.append(li); });
     } else if (lintCmds) lintList = h('span', 'board-from', 'the pack sets no lint command');
     el.append(row('lint', 'Lint check', "the pack's lint commands run on each card's change before its review, and before its landing unless the last pass still stands",
       seg('Lint check', lnOn, lnOff), lintKnown ? offLine(lintOn, 'no lint command runs, and cards land with no lint check') : newer(lintKnown), lintList));

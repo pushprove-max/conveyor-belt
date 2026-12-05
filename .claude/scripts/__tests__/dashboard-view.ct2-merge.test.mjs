@@ -33,7 +33,9 @@ const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).m
 test('v2 Rules: Merge PR shows the pack\'s value while the record sets none, and is set from its row', async () => {
   const w = rulesPage(data({ pack: 'idle' }));
   assert.deepEqual(pressed(w), ['false', 'false', 'true'], 'the pack\'s idle is in force');
-  assert.match(ruled(w).querySelector('[data-rule="pr-merge"]').textContent, /merged when Conveyor is idle/);
+  // Who merges is the measure Merged over the choice in force (it was the sentence "merged when Conveyor is idle").
+  const merged = ruled(w).querySelector('[data-rule="pr-merge"] .fact-measure');
+  assert.deepEqual([merged.querySelector('.fact-label').textContent, merged.querySelector('.fact-value').textContent], ['Merged', 'when Conveyor is idle']);
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'pr-merge-idle').click()), [], 'the choice in force sends nothing');
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'pr-merge-release').click()), [{ action: 'pr-merge', args: ['release'], repo: 'sample' }]);
   next(w, data({ prMerge: 'release', pack: 'idle' }));
