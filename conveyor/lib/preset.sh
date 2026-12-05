@@ -24,7 +24,7 @@ PRESETS0=$CODE/lib/presets.json
 PRESETS=${HOST%/*}/presets.json
 PRESETVERSIONS=20 # the versions kept of one preset of yours, the one in force included
 PRESETTOP='["cap","lanes","laneLend","guard","suiteAtOnce","suiteMode","suiteMachine","pushCheck","model","reviewer","judge","tests","fix","testFix","judgeOn","judgeRare","judgeAlways","start","startCollaborator","depGuard","landAs","prMerge","account","reviewAccount"]'
-PRESETRULES='["P0","P1","P2","P3","followups","push","visible","lint","failfast","teststeponly","testskip","teststep","pushbatch","pushbatchwhen","pushbatchtests","split","pick","cardusd","issueusd","dayusd","healsdays","testissues","foremanissues","followupissues","releaseissues","splitissues","blockrun","followupdepth","docsweeps","harmbatch","flakyheld","mutwhen","mutmin","never","serena"]'
+PRESETRULES='["P0","P1","P2","P3","followups","push","visible","lint","failfast","teststeponly","testskip","teststep","pushbatch","pushbatchwhen","pushbatchtests","split","pick","cardusd","issueusd","dayusd","healsdays","testissues","foremanissues","followupissues","releaseissues","splitissues","blockrun","followupdepth","docsweeps","harmbatch","flakyheld","mutwhen","mutmin","never","serena","reviewsmax","reviewsmin","minorstop"]'
 # pflat: a set as a list of {key, path, value}, one a rule; pset: such a list as a set again; pknown: whether this
 # version knows the rule; pseat: whether it is a seat (a CLI, a model, an effort); pmachine($c; $tag): the entry with
 # a devbox suite machine as this project's (the record $c's, its tag $tag): its setupAt that of the record's when it
@@ -130,11 +130,15 @@ presetpy() { # <file> <hold log> <action> [args]
     esac
   done
 }
+# reviews: the pack's review.maxReviews and minReviews (reviewrules() of a record with no rules), for an apply, putback
+# or undo that changes reviewsmax or reviewsmin; left out when the pack does not read, which refuses such a change.
 presetcall() { # <file> <hold log> <commands not installed> <newest issue or ""> <collaborators' open issues or ""> <devboxes or ""> <action> [args]
+  local rv
+  rv=$(reviewrules '{"rules": {}}') || rv=''
   ctlrun preset "$1" "$CODE/lib/control-defaults.json" cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" \
     cardidre="$CARDIDRE" holdlog="$2" clock="${CONVEYOR_NOW:-}" presets0="$PRESETS0" presets="$PRESETS" presettop="$PRESETTOP" \
     presetrules="$PRESETRULES" efforts="$EFFORTS" clinames="$CLINAMES" missing="$3" host="$HOST" suitetag="$(suitetag)" \
-    ${CONVEYOR_PRESET_MEMBER:+member=1} ${4:+"top=$4"} ${5:+"collab=$5"} ${6:+"boxes=$6"} -- "${@:7}"
+    ${CONVEYOR_PRESET_MEMBER:+member=1} ${4:+"top=$4"} ${5:+"collab=$5"} ${6:+"boxes=$6"} ${rv:+"reviews=${rv% *}"} -- "${@:7}"
 }
 # The CLIs (CLINAMES) and the devbox command (a devbox suite machine's, lib/suitehost.sh) this machine has not
 # installed, as words.
@@ -277,14 +281,27 @@ presetnewestgh() {
   timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null | jq -e '.[0].number // 0 | numbers' \
     || { echo "conveyor: cannot read the newest issue number, which New issues start in needs; nothing changed" >&2; return 1; }
 }
-# The new record, checked as control checks one (ctlcheck(), testrulesbad()), written once (ctlput()); then the loop wakes.
+# The new record, checked as control checks one (ctlcheck(), testrulesbad(), presetreviewsbad()), written once
+# (ctlput()); then the loop wakes.
 presetwrite() { # <the record as read> <the new record> <what>
   local x
   [ -n "$2" ] && ctlcheck <<<"$2" >/dev/null || { echo "conveyor: preset $3: the control record it would make is refused by the record's checks; nothing changed" >&2; return 2; }
-  x=$(testrulesbad "$2" "$1"); [ -z "$x" ] || { echo "conveyor: preset $3: $x; nothing changed" >&2; return 2; }
+  x=$(testrulesbad "$2" "$1"); [ -n "$x" ] || x=$(presetreviewsbad "$1" "$2")
+  [ -z "$x" ] || { echo "conveyor: preset $3: $x; nothing changed" >&2; return 2; }
   ctlput "$1" "$2" "preset $3" || return 1
   wakeloop
   printf '%s\n' "$2"
+}
+# Why the new record is refused for its review rules, as `control rules` refuses them (reviewsbad(),
+# pylib/control/rules.py): its reviewsmin in force over its reviewsmax in force, each the record's, else the pack's
+# (reviewrules()). Nothing when it holds, or when it keeps the record's reviewsmax and reviewsmin as read.
+presetreviewsbad() { # <the record as read> <the new record>
+  local rv
+  ! jq -en --argjson a "$1" --argjson b "$2" '[$a.rules | .reviewsmax, .reviewsmin] == [$b.rules | .reviewsmax, .reviewsmin]' >/dev/null 2>&1 || return 0
+  rv=$(reviewrules '{"rules": {}}') || { printf '%s' "the review rules could not be read (the control record or the pack's review fields)"; return 0; }
+  jq -nr --argjson b "$2" --arg rv "$rv" '($rv | split(" ") | map(tonumber? // .)) as [$mx, $mn]
+    | ($b.rules.reviewsmax // $mx) as $x | ($b.rules.reviewsmin // $mn) as $n
+    | if $n > $x then "reviewsmin \($n) is more than reviewsmax \($x)" else empty end'
 }
 
 # Under the lock: apply <id>, the rules named after --skip left as they are, and each change the diff keeps (a seat

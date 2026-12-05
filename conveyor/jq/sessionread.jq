@@ -37,6 +37,12 @@
   # The cache read and write of the session's first answer that has usage (a message no model answered excluded): what the session
   # started from, as the Fix steps of one card are compared by how much of their write is the start they share. None when no answer has usage.
   | (try ([$all[] | select(.type == "assistant" and (.message.model | . != "<synthetic>") and (.message.usage | type) == "object" and (.message.usage | usable))] | .[0] | if . == null then null else .message.usage | {read: (.cache_read_input_tokens | n), write: (.cache_creation_input_tokens | n)} end) catch null) as $cf
+  # The session's requests (each answer once, by message.id; a message no model answered excluded) and its cache reads
+  # by the request's context (input + cache write + cache read): under 50K, 50K to 150K, over 150K. None when no answer has usage.
+  | (try ($all | answered | map(select(.model != "<synthetic>" and (.usage | usable)) | .usage
+      | {c: ((.input_tokens | n) + (.cache_creation_input_tokens | n) + (.cache_read_input_tokens | n)), read: (.cache_read_input_tokens | n)})
+      | if length == 0 then null else {requests: length, readBands: (reduce .[] as $q ({lt50k: {n: 0, read: 0}, k50to150k: {n: 0, read: 0}, gt150k: {n: 0, read: 0}};
+          (if $q.c < 50000 then "lt50k" elif $q.c <= 150000 then "k50to150k" else "gt150k" end) as $b | .[$b].n += 1 | .[$b].read += $q.read))} end) catch null) as $rq
   # The session's tool calls by name (each call once: the events of one answer can repeat it).
   | (try ([$all[] | select(.type == "assistant") | .message.content | arrays | .[] | objects | select(.type == "tool_use")]
       | (map(select(.id != null)) | unique_by(.id)) + map(select(.id == null)) | map(.name | strings) | group_by(.) | map({key: .[0], value: length}) | from_entries) catch null) as $called
@@ -69,12 +75,12 @@
          + (if $bad > 0 then {unread: "\($bad) of \($rs | length) results hold no readable token usage, so the usage recorded is only part of it"} else {} end) end)
     + (if $cf == null then {} else {cacheFirst: $cf} end)
     + (if $dg == {} then {} else {diag: $dg} end)
-    + {stats: (try {
+    + {stats: (try ({
         turns: ([$rs[].num_turns | numbers] | if length == 0 then null else add end),
         apiSec: ([$rs[].duration_api_ms | numbers] | if length == 0 then null else max / 1000 | round end),
         tools: $called,
         refused: ([$rs[] | .permission_denials | arrays | length] | if length == 0 then null else add end),
         cacheHit: (if $u == null then null else $u.cache_read_input_tokens as $d | ($u.input_tokens + $u.cache_creation_input_tokens + $d) as $a
           | if $a > 0 then $d / $a * 1000 | round / 1000 else null end end),
-        models: (if $bm == null then null else $bm | keys end), byModel: $bm} catch null),
+        models: (if $bm == null then null else $bm | keys end), byModel: $bm} + ($rq // {})) catch null),
        ok: ($r.is_error == false)}

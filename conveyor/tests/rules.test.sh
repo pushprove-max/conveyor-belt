@@ -11,11 +11,12 @@
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # Bugs: a build, fix, test-fix or rebase session is not given the card rules (its flags load no CLAUDE.md and
-# no .claude/rules/), gets them twice, or anywhere but between the header and the issue; the reviewer is not given the
+# no .claude/rules/), gets them twice, or anywhere but before the header line and the issue (#2884: the rules first, so
+# that cards share them in the prompt cache), or loses its card id line or its issue; the reviewer is not given the
 # same rules (plan section 10); a missing or empty rules file lets the card build without them, or blocks it with a reason that does not
 # name the file. The card rules are not the core rules followed by the pack's.
 t_rules() {
-  local f=$T/$CASE/expected p i k h d=$T/$CASE/p
+  local f=$T/$CASE/expected p i k h r d=$T/$CASE/p
   printf '%s\n\n%s\n' "$(cat "$SRC/rules/card-core.md")" "$(cat "$SRC/lib/test-card-rules.md")" > "$f"
   setup "[$(issue 7 2026-01-01)]"; mkdir -p "$d/w"; echo 'Mutation-verified: broke X' > "$d/w.trailers"; echo 'FAIL widget.test.ts' > "$d/w.test"
   echo "$GO" > "$STUB/review.1"; sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
@@ -39,13 +40,17 @@ EOS
     [ "$i" = 1 ] || grep -q "^$k" "$d/$i" || fail "prompt $i is not the $k prompt"
     [ "$(grep -cx '# Rules' "$d/$i")" = 1 ] && [ "$(grep -cxF "$(head -n 1 "$f")" "$d/$i")" = 1 ] \
       || fail "prompt $i ($k) does not hold the rules heading and text exactly once"
-    [ "$(sed -n '/^# Rules$/,/^# Issue #7:/p' "$d/$i" | sed '1,2d;$d')" = "$(cat "$f")" ] \
-      || fail "prompt $i ($k): the text between # Rules and the issue is not the core rules, then the pack's"
-    # The header opens each session's prompt; the reviewer's comes after its instructions (REVIEW).
-    h=$(grep -n '^Conveyor card c0-7\. Make the change' "$d/$i" | head -n 1 | cut -d: -f1)
-    { [ "$i" = review ] && [ "$(head -n 1 "$d/$i")" = "$(cat "$d/reviewhead")" ] || [ "$h" = 1 ]; } \
-      && [ "$(grep -nx '# Rules' "$d/$i" | cut -d: -f1)" -gt "$(awk -v h="${h:-1000000}" 'NR >= h && /keeps the work\.$/ { print NR; exit }' "$d/$i")" ] \
-      || fail "prompt $i ($k): the rules do not come after the header"
+    [ "$(sed -n '/^# Rules$/,/^Conveyor card c0-7\. Make the change/p' "$d/$i" | sed '1,2d;$d')" = "$(cat "$f")" ] \
+      || fail "prompt $i ($k): the text between # Rules and the card id line is not the core rules, then the pack's"
+    # The rules open each session's prompt; the reviewer's come after its instructions (REVIEW). The card id line
+    # follows the rules once, and the issue follows it.
+    h=$(grep -n '^Conveyor card c0-7\. Make the change' "$d/$i" | cut -d: -f1); r=$(grep -nx '# Rules' "$d/$i" | cut -d: -f1)
+    { [ "$i" = review ] && [ "$(head -n 1 "$d/$i")" = "$(cat "$d/reviewhead")" ] && [ "$r" -gt 1 ] || [ "$r" = 1 ]; } \
+      && [ "$(wc -l <<<"$h")" = 1 ] && [ "${h:-0}" -gt "$r" ] && [ "$(grep -n '^# Issue #7:' "$d/$i" | head -n 1 | cut -d: -f1)" -gt "$h" ] \
+      || fail "prompt $i ($k): the rules do not open it, or the card id line [lines ${h//$'\n'/,}] is not once between the rules [line $r] and the issue"
+    # Bug: a prompt keeps the '# Issue #7:' heading but drops the issue body, so the session never reads the issue.
+    [ "$(sed -n '/^# Issue #7:/,$p' "$d/$i" | sed '1d;/^$/d' | head -n 1)" = 'body of 7' ] \
+      || fail "prompt $i ($k): the line after its issue heading is not the issue body 'body of 7'"
   done
   grep -qx 'FAIL widget.test.ts' "$d/3" && grep -qx 'Mutation-verified: broke X' "$d/review" || fail "the test fix is not given the test output, or the reviewer the trailers"
   # Bug (#779): a card session is not told that a test checks its behaviour directly, and that a proxy check (other
@@ -61,6 +66,24 @@ EOS
     [ "$RC" = 1 ] && [ "$(cat "$T/$CASE/run.out")" = "the card rules file $p is missing or empty; a card never builds without it" ] \
       || fail "rules file $p: the rules loader did not fail naming the file (exit $RC): $(cat "$T/$CASE/run.out")"
   done
+}
+
+# Bug (#2884): the card prompt opens with the line `Conveyor card <id>. <header>`, so the Claude and OpenAI prompt
+# caches, which match by prefix, share nothing of the card rules between two cards and each new session writes them
+# again. cardprompt() puts the rules first and the card id line after them, once, then the rest of the brief; a brief
+# that does not start with that line still gets it once.
+t_rulesfirst() {
+  local d=$T/$CASE/p r h a b; setup "[$(issue 7 2026-01-01)]"; mkdir -p "$d"
+  fx_in 'cd "'"$d"'" && r=$(cardrules "$(gh issue view 7 --json number,title,body,labels,milestone)") && h=$(header on) && printf "%s" "$r" > rules && printf "%s" "$h" > head \
+    && cardprompt c7 "$h" "$r" "Conveyor card c7. $h"$'"'\n\n'"'"# Issue #7: a" > 7 && cardprompt c8 "$h" "$r" "Conveyor card c8. $h"$'"'\n\n'"'"# Issue #8: b" > 8 \
+    && cardprompt c9 "$h" "$r" "# Issue #9: c" > 9'
+  [ "$RC" = 0 ] && [ -s "$d/rules" ] || fail "the prompts could not be made (exit $RC): $(cat "$T/$CASE/run.out")"
+  r=$(<"$d/rules") h=$(<"$d/head") a=$(<"$d/7") b=$(<"$d/8")
+  [ "$a" = "# Rules"$'\n\n'"$r"$'\n\n'"Conveyor card c7. $h"$'\n\n'"# Issue #7: a" ] \
+    || fail "card c7's prompt is not the rules, then its card id line once, then its issue: $(head -c 300 <<<"$a")"
+  [ "${a%%"Conveyor card c7. "*}" = "${b%%"Conveyor card c8. "*}" ] && [ "${a%%"Conveyor card c7. "*}" = "# Rules"$'\n\n'"$r"$'\n\n' ] \
+    || fail "cards c7 and c8 do not share the same text up to their card id lines"
+  [ "$(<"$d/9")" = "# Rules"$'\n\n'"$r"$'\n\n'"Conveyor card c9. $h"$'\n\n'"# Issue #9: c" ] || fail "a brief with no card id line did not get it once after the rules: $(head -c 300 "$d/9")"
 }
 
 # Bugs (plan section 10): an area rule file the pack maps to a path the issue names (a root file or top-level
@@ -107,6 +130,10 @@ t_packrules() {
     || fail "the pack's hook entries in the card's settings are not lib/test-hooks.json's as written: $(jq -c '.hooks.PreToolUse[-2:]' "$s")"
   # Card sessions are headless and never pause, so a 1-hour cache write (2x the input price against 1.25x) buys nothing.
   [ "$(jq -r '.env.CLAUDE_CODE_PROMPT_CACHE_TTL' "$s")" = 5m ] || fail "the card's session was not given the 5-minute prompt cache lifetime: $(jq -c .env "$s")"
+  # Bug (#2883): a long Bash output, or a whole lockfile, minified or map file a session read, stayed in its context and
+  # was read again on every later request. The settings cut a Bash output at 12000 characters and deny those reads.
+  [ "$(jq -c '[.env.BASH_MAX_OUTPUT_LENGTH, .permissions.deny]' "$s")" = '["12000",["Read(**/package-lock.json)","Read(**/yarn.lock)","Read(**/pnpm-lock.yaml)","Read(**/Cargo.lock)","Read(**/poetry.lock)","Read(**/*.min.js)","Read(**/*.min.css)","Read(**/*.map)"]]' ] \
+    || fail "the card's settings do not cut a Bash output at 12000 characters or do not deny the eight generated-file reads: $(jq -c '[.env, .permissions.deny]' "$s")"
   # A card session opens no Board: its settings, the pack's hooks with them, carry no SessionStart hook and no opener.
   [ "$(jq -c '[.hooks.SessionStart, ([.. | .command? // empty | select(test("board-open"))] | length)]' "$s")" = '[null,0]' ] \
     || fail "the card's settings carry a SessionStart hook or the Board opener: $(jq -c .hooks "$s")"
@@ -359,10 +386,11 @@ t_rulesall() {
   # Bugs: tuning's sizes of the last card (brief-size.json, tn_briefsize()) not written by cardopen(), its rules not
   # those the card got, or its brief counted with the prompt's `# Rules` heading and the two bytes after the rules (11
   # bytes over). The brief is the card's header line ("Conveyor card <card>. " and header()'s text, then a blank line),
-  # then all the build's prompt has after the rules (this build has no part of its own). The session swaps texts in
-  # the header (newtexts(), lib/session.sh), so the header is header()'s, not the prompt's.
+  # then all the build's prompt has after the rules and that header line (this build has no part of its own). The
+  # session swaps texts in the header (newtexts(), lib/session.sh), so the header is header()'s, not the prompt's.
   local sz c rb bb rest; s=$(<"$STUB/brief.1"); rest=${s#*"# Rules"$'\n\n'"$e"$'\n\n'}
-  fx_in 'header on'; [ "$RC" = 0 ] && [ "$rest" != "$s" ] || fail "header() failed (exit $RC), or the build's prompt has no rules: $(cat "$T/$CASE/run.out")"
+  [[ $rest == "Conveyor card "* ]] && rest=${rest#*"keeps the work."$'\n\n'} || rest=$s
+  fx_in 'header on'; [ "$RC" = 0 ] && [ "$rest" != "$s" ] || fail "header() failed (exit $RC), or the build's prompt has no rules and the card id line after them: $(cat "$T/$CASE/run.out")"
   sz=$(jq -r '"\(.card) \(.rulesBytes) \(.briefBytes)"' "$ST/brief-size.json") && read -r c rb bb <<<"$sz" \
     && [ "$c" = "$(st 'select(.step == "picked") | .card')" ] && [ "$rb" = "$(($(printf %s "$e" | wc -c)))" ] \
     && [ "$bb" = "$(($(printf 'Conveyor card %s. %s\n\n%s' "$c" "$(<"$T/$CASE/run.out")" "$rest" | wc -c)))" ] \

@@ -247,7 +247,7 @@ export const html = oldFile('index.html');
 export const css = oldFile('app.css');
 const appCss = () => { assert.ok(css !== null, 'the source has no app.css'); return css; };
 // jsdom lays nothing out and applies every @media rule as if it matched, so a case that reads the styles of a window
-// of a given width uses cssAt(): each @media block of app.css that matches a window `width` px wide, unwrapped, and
+// of a given width uses cssAt(): each @media block of app.css (or of the sheet given) that matches a window `width` px wide, unwrapped, and
 // none of the others. A media condition is a comma list of `(min-width: Npx)` and `(max-width: Npx)` joined by `and`;
 // any other feature (prefers-color-scheme, prefers-reduced-motion) is false: the page is checked with the defaults.
 const mediaMatches = (cond, width) => cond.split(',').some((one) => one.trim().split(/\s+and\s+/).every((f) => {
@@ -255,8 +255,8 @@ const mediaMatches = (cond, width) => cond.split(',').some((one) => one.trim().s
   if (!m) return false;
   return m[1] === 'min' ? width >= Number(m[2]) : width <= Number(m[2]);
 }));
-export function cssAt(width) {
-  const src = appCss().replace(/\/\*[\s\S]*?\*\//g, '');
+export function cssAt(width, sheet = appCss()) {
+  const src = sheet.replace(/\/\*[\s\S]*?\*\//g, '');
   let out = '', i = 0;
   for (let at = src.indexOf('@media', i); at >= 0; at = src.indexOf('@media', i)) {
     out += src.slice(i, at);

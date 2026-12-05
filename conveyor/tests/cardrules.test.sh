@@ -40,6 +40,10 @@ corecontext() { # <p> <rules>
     || fail "a card's rules ($1 rules of its own) do not tell a session to run tests through testbrief.sh: $s"
   grep -qF 'Search before you read, and read a file of over 400 lines by line range' <<<"$s" \
     || fail "a card's rules ($1 rules of its own) do not tell a session to search first and read a big file by line range: $s"
+  # Issue #2883: a session read one file a turn, and printed a long output whole, each kept in every later request. The
+  # rules (Claude Code, Codex and OpenCode alike) ask for independent reads in one turn and long output in $CONVEYOR_BRIEFS.
+  grep -qF 'Put independent reads and searches in one turn. Send a command'"'"'s long output to a file under `$CONVEYOR_BRIEFS` and read the part you need.' <<<"$s" \
+    || fail "a card's rules ($1 rules of its own) do not tell a session to batch independent reads or to send long output to the briefs folder: $s"
   # Issue #543: long output of other commands is shortened, and the rules say where its middle is. Issue #1899: they
   # give outbrief.sh's limits, and a `cat` of the whole saved file is shortened again, so they name sed -n or rg on it.
   grep -qF 'Other commands with over 3,500 characters of output print whole lines from their start up to 2,000 characters' <<<"$s" \

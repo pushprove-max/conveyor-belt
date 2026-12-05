@@ -344,7 +344,7 @@ PANELS_JQ='
   # The Rules of one record: its rules and what they produce: the queue, the held and the skipped, the cards on the
   # belt (building, how many; onBelt, their issues) and the cards blocked, and the snapshot'"'"'s forecast. The page
   # computes no queue of its own. host: the build machine the record is on (the setup copies an account or a suite
-  # machine only from a record on the same one).
+  # machine only from a record on the same one). packReviews and reviewStops only when the snapshot has them (none: an older engine).
   def rulesOf($r): $r.snap as $s
     | {repo: $r.repo, repoUrl: ($r.repoUrl // null), host: ($conv.host // null), state: $s.health.state, control: $s.control, cap: $s.health.builderCap, guard: $s.health.guard,
        modelSettings: ($s.modelSettings // null), accounts: ($s.accounts // null), areaPrefix: ($s.areaPrefix // null), packLandAs: ($s.packLandAs // null), packPrMerge: ($s.packPrMerge // null), packPick: ($s.packPick // null), packSplit: ($s.packSplit // null), presets: ($s.presets // null), limit: limitOf($s),
@@ -359,7 +359,7 @@ PANELS_JQ='
        beltSteps: [$s.belt[] | {issue, step, landed: (.landed == true)}],
        splitting: [$s.belt[] | select(.landed != true and sliced) | .issue],
        blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, since}] | few($r), forecast: ($s.forecast // null),
-       prices: ($s.prices | if type == "object" then . + {missing: [$s.needsYou.prices.models | arrays | .[] | strings]} else null end), standing: ($s.standing // null), pushCheck: ($s.pushCheck | if type == "boolean" then . else null end), lintCommands: ($s.lintCommands | if type == "array" then . else null end), serena: ($s.serena | if type == "object" then . else null end), open: openOf($r), readAt: ($r.readAt // null)};
+       prices: ($s.prices | if type == "object" then . + {missing: [$s.needsYou.prices.models | arrays | .[] | strings]} else null end), standing: ($s.standing // null), pushCheck: ($s.pushCheck | if type == "boolean" then . else null end), lintCommands: ($s.lintCommands | if type == "array" then . else null end), serena: ($s.serena | if type == "object" then . else null end), open: openOf($r), readAt: ($r.readAt // null)} + ($s // {} | with_entries(select(.key | IN("packReviews", "reviewStops"))));
   $conv.records as $R | $conv.error as $cerr
   | ($R // [] | map(. as $r | .snap.belt[] | tag($r) | skips($r))) as $belt
   | ($R // [] | map(. as $r | .snap.landed[] | tag($r) | skips($r) | . + {tookSec: took}) | sort_by(.time) | reverse) as $landed

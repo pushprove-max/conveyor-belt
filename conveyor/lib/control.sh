@@ -59,7 +59,7 @@ CTL_K=()
 # before a push runs (pushCheck null). A card that lands is not pushed (rules.push
 # off: land only, owed()): it waits for the Board's Push landed, or for the owner to turn the rule on. A visible change needs no yes from the owner (rules.visible off; on: a card waits for a
 # `Visible change approved:` line, yesrule()). The rule Stop a card's tests at the first failure is on (rules.failfast: failfast(),
-# lib/testrun.sh). The rule Only the Test step runs tests is off (rules.teststeponly: a session's card rules keep their test runs, cardrules()). The rule Skip the Test step is off (rules.testskip: a card's Test step runs its tests, testskip(), lib/testrun.sh). The rule Mutation checks is off (rules.mutwhen off, its minimum rules.mutmin 70: no card step runs a mutation check, mutgate(), lib/mutate.sh). The rule Test step is On (rules.teststep on; solo: no Test step while Cards at once is 1, testskip()). No Rules preset is in force (preset null; `conveyor.sh preset apply` sets {id, version, at, set, was}, lib/preset.sh). The rule Push after a combined test run is off (rules.pushbatch: the loop pushes each landing as it comes, pushturn()); turned on, its run starts after 2 landings (rules.pushbatchwhen) and runs the test files linked to the landings (rules.pushbatchtests linked). The rule Lint check is on (rules.lint: the pack's lint commands run at
+# lib/testrun.sh). The rule Only the Test step runs tests is off (rules.teststeponly: a session's card rules keep their test runs, cardrules()). The rule Skip the Test step is off (rules.testskip: a card's Test step runs its tests, testskip(), lib/testrun.sh). The rule Mutation checks is off (rules.mutwhen off, its minimum rules.mutmin 70: no card step runs a mutation check, mutgate(), lib/mutate.sh). The review rules are not set (rules.reviewsmax, reviewsmin and minorstop are left out here, as null: the pack's review.maxReviews, minReviews and minorStop hold, reviewrules()). The rule Test step is On (rules.teststep on; solo: no Test step while Cards at once is 1, testskip()). No Rules preset is in force (preset null; `conveyor.sh preset apply` sets {id, version, at, set, was}, lib/preset.sh). The rule Push after a combined test run is off (rules.pushbatch: the loop pushes each landing as it comes, pushturn()); turned on, its run starts after 2 landings (rules.pushbatchwhen) and runs the test files linked to the landings (rules.pushbatchtests linked). The rule Lint check is on (rules.lint: the pack's lint commands run at
 # the review gate, lintgate(), lib/lint.sh). rules.testissues, foremanissues, followupissues, releaseissues and splitissues are on (each of those kinds of card files a GitHub issue; off, the Rules tab's
 # Cards with no GitHub issue: that kind On, its card starts with none). The rule Split large issues is on (rules.split: the judge's
 # verdict on a large issue that is too big is acted on: its slices are filed, splitcheck()). The rule Pick settings is off
@@ -118,6 +118,7 @@ ctlcheck() { # [<file>]: the record on the input, or in the file, whole, or exit
         and (.pushbatchwhen | type == "number" and . >= 1 and . <= 100 and . == floor or type == "string" and test("^([01][0-9]|2[0-3]):[0-5][0-9]$"))
         and (.pushbatchtests | IN("linked", "all")) and (.teststep | IN("on", "solo")) and (.p2followups | IN("queue", "hold", "batch"))
         and (.mutwhen | IN("off", "test", "build", "both")) and (.mutmin | type == "number" and . >= 1 and . <= 100 and . == floor)
+        and ([.reviewsmax, .reviewsmin] | all(. == null or (type == "number" and . >= 1 and . <= 50 and . == floor))) and (.minorstop == null or (.minorstop | type == "boolean"))
         and (.serena | type == "array" and all(IN("build", "fix", "testfix", "review", "judge"))))
       and ([.model, .reviewer, .judge, .tests, .fix, .testFix] | all(. == null or (type == "object" and (keys - ["effort", "cli"]) == ["model"] and (.model | type == "string")
         and (.effort == null or (.effort | type == "string")) and (.cli == null or (.cli | IN("claude", "codex", "opencode", "antigravity"))))))
@@ -1493,6 +1494,29 @@ testrulesbad() { # <new record> [<old record>]
   ! solobad "$1" || w=${w:+$w; }$SOLOBAD
   printf '%s' "$w"
 }
+# The review rules in force, as one line `<reviewsmax> <reviewsmin> <on|off>`: each the control record's rule
+# (rules.reviewsmax, rules.reviewsmin, rules.minorstop; null is not set), else the pack's review.maxReviews,
+# review.minReviews or review.minorStop, else the schema's default (3, 1 and on: the review rounds of before these rules).
+# Read by reviewsnow(), for afterreview()'s loopstop() (lib/card.sh), by snapfacts() and rows(), and, with a record of no
+# rules (the pack's values alone), by ctlpy() for `control rules`, which refuses a reviewsmin over reviewsmax by the same
+# order (reviewsbad(), pylib/control/rules.py). Each number is printed whole (a pack's 2.0 as 2), and the reviewsmin is at
+# most the reviewsmax (a record's reviewsmin over a pack's review.maxReviews lowered since reads as that reviewsmax; each
+# other rule stays as set). Fails only when the record or the pack does not read.
+reviewrules() { # [the control record, when the caller has read it]
+  local c=${1:-} mx mn ms
+  packget review.maxReviews mx review.minReviews mn review.minorStop ms || return 1
+  [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 1
+  jq -er --argjson mx "$mx" --argjson mn "$mn" --argjson ms "$ms" 'objects | .rules
+    | ((.reviewsmax // $mx) | floor) as $x | ([((.reviewsmin // $mn) | floor), $x] | min) as $n
+    | "\($x) \($n) \(if (if .minorstop == null then $ms else .minorstop end) then "on" else "off" end)"' <<<"$c" 2>/dev/null
+}
+# The review rules a review of <card> is read by (afterreview(), lib/card.sh): reviewrules()'s line, or, when the
+# record or the pack does not read, MAX_REVIEWS, 1 and on (the rules' defaults), said on stderr.
+reviewsnow() { # <card>
+  reviewrules && return
+  echo "conveyor: card $1: the review rules could not be read (the control record or the pack's review fields); this review is read as at reviewsmax $MAX_REVIEWS, reviewsmin 1, minorstop on" >&2
+  echo "$MAX_REVIEWS 1 on"
+}
 # The cap in force: the control record's, else the seed's (CAP0); nothing when the record does not read.
 capnow() { # [the control record, when the caller has read it]
   local c=${1:-}; [ -n "$c" ] || c=$(ctl 2>/dev/null) || c=null
@@ -1522,7 +1546,7 @@ control() { # [action [arguments]]
   [ $# = 0 ] || shift
   # An action's one line on success, its arguments as given (some branches below change $@).
   said="conveyor: control $a${*:+ $*}: saved"
-  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -1774,12 +1798,15 @@ control() { # [action [arguments]]
       # serena the roles whose card sessions start with Serena (lib/serena.sh), kept as a sorted list, off as []; blockrun
       # how many cards blocked in a row pause the loop's picks, 0 (off) to 100, kept as a number (blockhold(), lib/blockrun.sh);
       # mutwhen the rule Mutation checks, off, test, build or both, kept as that word, and mutmin its minimum score, 1 to 100, kept as a number (mutgate() and mutsession(), lib/mutate.sh);
-      # p2followups what becomes of a review's follow-ups with no P0 or P1 finding, queue, hold or batch, kept as that word (followups(), lib/followups.sh).
+      # p2followups what becomes of a review's follow-ups with no P0 or P1 finding, queue, hold or batch, kept as that word (followups(), lib/followups.sh);
+      # reviewsmax and reviewsmin the most and the least reviews of a card, 1 to 50, kept as a number, and minorstop whether
+      # a review with only new P2 or P3 findings ends them, on or off, kept as true or false (reviewrules(); a reviewsmin
+      # over the reviewsmax in force is refused: reviewsbad(), pylib/control/rules.py).
       packget labels.areaPrefix p || return 1
-      for x; do [[ $x =~ ^(P[0-3]|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues)=(on|off)$ || $x =~ ^(split|pick)=(off|shadow|on)$ || $x =~ ^healsdays=([1-9][0-9]{0,2}|[1-2][0-9]{3}|3[0-5][0-9]{2}|36[0-4][0-9]|3650)$ || $x =~ ^followupdepth=[1-5]$ || $x =~ ^blockrun=(0|[1-9][0-9]?|100)$ \
+      for x; do [[ $x =~ ^(P[0-3]|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|minorstop)=(on|off)$ || $x =~ ^(split|pick)=(off|shadow|on)$ || $x =~ ^healsdays=([1-9][0-9]{0,2}|[1-2][0-9]{3}|3[0-5][0-9]{2}|36[0-4][0-9]|3650)$ || $x =~ ^followupdepth=[1-5]$ || $x =~ ^blockrun=(0|[1-9][0-9]?|100)$ \
         || $x =~ ^(cardusd|issueusd|dayusd)=([1-9][0-9]{0,4}|100000|off)$ || $x =~ ^pushbatchwhen=([1-9][0-9]?|100|([01][0-9]|2[0-3]):[0-5][0-9])$ || $x =~ ^pushbatchtests=(linked|all)$ || $x =~ ^teststep=(on|solo)$ || $x =~ ^p2followups=(queue|hold|batch)$ \
-        || $x =~ ^mutwhen=(off|test|build|both)$ || $x =~ ^mutmin=([1-9][0-9]?|100)$ || $x =~ ^serena=(off|($SERENAROLES)(,($SERENAROLES))*)$ ]] || { [[ $x == "$p"* ]] && [[ ${x#"$p"} =~ ^[^=[:space:]]+=(on|off)$ ]]; } || { bad; return; }; done
-      f='reduce ($v[] | capture("^(?<k>[^=]*)=(?<o>.*)$")) as $r (.; if $r.k | IN("healsdays", "followupdepth", "blockrun", "pushbatchwhen", "mutmin") then .rules[$r.k] = ($r.o | tonumber? // .) elif $r.k | IN("cardusd", "issueusd", "dayusd") then .rules[$r.k] = (if $r.o == "off" then 0 else $r.o | tonumber end) elif $r.k | IN("split", "pick", "pushbatchtests", "teststep", "mutwhen", "p2followups") then .rules[$r.k] = $r.o elif $r.k == "serena" then .rules.serena = (if $r.o == "off" then [] else $r.o | split(",") | unique end) elif $r.k | startswith($p) | not then .rules[$r.k] = ($r.o == "on")
+        || $x =~ ^mutwhen=(off|test|build|both)$ || $x =~ ^mutmin=([1-9][0-9]?|100)$ || $x =~ ^(reviewsmax|reviewsmin)=([1-9]|[1-4][0-9]|50)$ || $x =~ ^serena=(off|($SERENAROLES)(,($SERENAROLES))*)$ ]] || { [[ $x == "$p"* ]] && [[ ${x#"$p"} =~ ^[^=[:space:]]+=(on|off)$ ]]; } || { bad; return; }; done
+      f='reduce ($v[] | capture("^(?<k>[^=]*)=(?<o>.*)$")) as $r (.; if $r.k | IN("healsdays", "followupdepth", "blockrun", "pushbatchwhen", "mutmin", "reviewsmax", "reviewsmin") then .rules[$r.k] = ($r.o | tonumber? // .) elif $r.k | IN("cardusd", "issueusd", "dayusd") then .rules[$r.k] = (if $r.o == "off" then 0 else $r.o | tonumber end) elif $r.k | IN("split", "pick", "pushbatchtests", "teststep", "mutwhen", "p2followups") then .rules[$r.k] = $r.o elif $r.k == "serena" then .rules.serena = (if $r.o == "off" then [] else $r.o | split(",") | unique end) elif $r.k | startswith($p) | not then .rules[$r.k] = ($r.o == "on")
            elif $r.o == "off" then .rules.never = (.rules.never + [$r.k] | unique) else .rules.never -= [$r.k] end)
          | if any($v[]; startswith("pick=")) then .pickBack = null else . end' ;;
     # The owner's decision on a group's trial challenger (modelpick(), lib/modelpick.sh), asked in Needs you after ten
@@ -2014,8 +2041,10 @@ pysame() { # <what> <py> <sh> [args]
 # hc (the host's report, hostclis(), for a seat set to a CLI) and ma (the models.allowed in force, modelsallowed(), for
 # a card's seat or the light judge set to a model).
 ctlpy() { # <file> <hold log> <by> [args]
-  local k=()
-  case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o") ;; rules) k=("prefix=$p") ;;
+  local k=() rv
+  case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o") ;;
+    # The pack's review.maxReviews and minReviews, as reviewrules() reads them, for a rules command that sets reviewsmax or reviewsmin (rules.reviewsbad(): one that does not read refuses it).
+    rules) k=("prefix=$p"); [[ ! " ${*:4} " =~ \ reviewsm(ax|in)= ]] || ! rv=$(reviewrules '{"rules": {}}') || k+=("reviews=${rv% *}") ;;
     hold) [[ ! ${CONVEYOR_HOLDBY:-} =~ ^(split|ask)$ ]] || k=("holdby=$CONVEYOR_HOLDBY") ;;
     model | reviewer | judge | tests) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("allowed=$ma") ;;
     card) k=("efforts=$EFFORTS"); [ -z "$ma" ] || k+=("allowed=$ma") ;; account | review-account) k=("host=$HOST") ;; esac

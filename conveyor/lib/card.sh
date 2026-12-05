@@ -128,28 +128,28 @@ landextra() { # <left json> <yesfrom json, or none> <rollout json>
   [ "$3" = '[]' ] || x=$(jq -c --argjson r "$3" '. + {rollout: $r}' <<<"${x:-"{}"}")
   printf '%s\n' "$x"
 }
-# The sessions' and the reviewer's prompt (plan section 10, the reviewer gets the same text): the brief with the
-# rules after the header, before the issue. Each session and review is handed it with its own part after it.
+# The sessions' and the reviewer's prompt (plan section 10, the same text), each with its own part after it: the rules, then the brief from its line
+# `Conveyor card <card>. <header>`. Rules first: the Claude and OpenAI prompt caches match by prefix, so cards share them up to the first area rule file.
 cardprompt() { # <card> <header> <rules> <brief>
   local rhead="Conveyor card $1. $2"$'\n\n'
-  printf '%s' "$rhead"$'# Rules\n\n'"$3"$'\n\n'"${4#"$rhead"}"
+  printf '%s' $'# Rules\n\n'"$3"$'\n\n'"$rhead${4#"$rhead"}"
 }
 # The prompts of the sessions after the build, each the card's prompt (cardprompt()) with its own part after it: a fix
 # of review findings, a fix of the changed tests (the failing cases, then the last 200 lines of their output), and a rebuild or a port onto main. Each fix's card prompt ends with the latest entries of the attempts record of <key> (attemptsin(), lib/attempts.sh).
 fixprompt() { # <card prompt> <the findings, each led by its id, and what follows them> [<repeats() lines>: FIXBACK follows FIX when there are any] [<key>] [<the review's line>: FIXCLASS follows when it has sameClass: true]
   printf '%s' "$(attemptsin "$1" "${4:-}")"$'\n\n'"$FIX$([ -z "${3:-}" ] || printf '\n%s' "$FIXBACK")$(jq -e '.sameClass == true' <<<"${5:-null}" >/dev/null 2>&1 && printf '\n%s' "$FIXCLASS")"$'\n'"$2"
 }
-# Why a review ends the fix loop, the first that holds: go (a GO), max-reviews (it is review MAX_REVIEWS, counting the rounds a retried card carries), rebased (the one review after a landing conflict), test-fix (after a test fix),
-# lint-fix (after the landing gate's lint fix), land (the kept review of a kept patch landed with no review), repeat (a NO-GO that repeats a fixed finding, each P0 or P1 of it a repeat; afterreview() ends the loop so too when a repeated harm one is P0 or P1), new-p2 (from review 1 on, a NO-GO with findings that repeats none, none of them P0 or P1 (a finding with no level is P1): the card lands, each harm finding filed as a follow-up and each of another kind sent to its list, issue 1578; afterreview() drops it at the follow-up depth cap). Prints nothing when a fix round follows.
-loopstop() { # <verdict> <reviews so far: pass + rounds> <rebased> <tfix> <lfix> <mode> <donewhen.sh repeats() lines> <review file>
-  if [ "$1" = GO ]; then echo go
-  elif [ "$2" -ge "$MAX_REVIEWS" ]; then echo max-reviews
+# Why a review ends the fix loop, the first that holds: go (a GO), max-reviews (it is review reviewsmax, counting the rounds a retried card carries), rebased (the one review after a landing conflict), test-fix (after a test fix),
+# lint-fix (after the landing gate's lint fix), land (the kept review of a kept patch landed with no review), repeat (a NO-GO that repeats a fixed finding, each P0 or P1 of it a repeat; afterreview() ends the loop so too when a repeated harm one is P0 or P1), new-p2 (from review reviewsmin on, while minorstop is on, a NO-GO with findings that repeats none, none of them P0 or P1 (a finding with no level is P1): the card lands, each harm finding filed as a follow-up and each of another kind sent to its list, issue 1578; afterreview() drops it at the follow-up depth cap). Prints nothing when a fix round follows. The review rules (reviewsmax, reviewsmin, minorstop) are reviewsnow()'s line (lib/control.sh).
+loopstop() { # <verdict> <reviews so far: pass + rounds> <rebased> <tfix> <lfix> <mode> <donewhen.sh repeats() lines> <review file> <reviewsnow() line: "<reviewsmax> <reviewsmin> <on|off>">
+  local mx mn ms; read -r mx mn ms <<<"${9:-$MAX_REVIEWS 1 on}"; if [ "$1" = GO ]; then echo go
+  elif [ "$2" -ge "$mx" ]; then echo max-reviews
   elif [ -n "$3" ]; then echo rebased
   elif [ -n "$4" ]; then echo test-fix
   elif [ -n "$5" ]; then echo lint-fix
   elif [ "$6" = land ]; then echo land
   elif [ -n "$7" ] && [ "$(findings "$8" | jq -s --slurpfile r <(jq -c '.line' <<<"$7") 'map(select((.level == "P0" or .level == "P1") and (.line | IN($r[]) | not))) | length')" = 0 ]; then echo repeat
-  elif [ -z "$7" ] && [ "$(findings "$8" | jq -s 'length > 0 and all(.level != "P0" and .level != "P1")')" = true ]; then echo new-p2
+  elif [ -z "$7" ] && [ "$ms" = on ] && [ "$2" -ge "$mn" ] && [ "$(findings "$8" | jq -s 'length > 0 and all(.level != "P0" and .level != "P1")')" = true ]; then echo new-p2
   fi
 }
 testfixprompt() { # <card prompt> <worktree> <the test run's exit> [the failures json of testfails(), as cardfailed() read them] [<attempts key>]
@@ -225,7 +225,7 @@ afterreview() {
   priv=''; stop=''; last0=''; p1=''
   if [ -n "$hard" ]; then stop=repeat
   else
-    stop=$(loopstop "$res" "$((pass + rounds))" "$rebased" "$([ "${tfix:-0}" -le "${pretfix:-0}" ] || echo "$tfix")" "$lfix" "$mode" "$rep" "$wt.review") # a test fix before the first review (pretest(), lib/cardland.sh: pretfix) makes no review a last one
+    stop=$(loopstop "$res" "$((pass + rounds))" "$rebased" "$([ "${tfix:-0}" -le "${pretfix:-0}" ] || echo "$tfix")" "$lfix" "$mode" "$rep" "$wt.review" "$(reviewsnow "${wt##*/}")") # a test fix before the first review (pretest(), lib/cardland.sh: pretfix) makes no review a last one
     [ "$stop" != new-p2 ] || { d=$(fudepth "$issue") && [ "$d" -lt "$MAX_DEPTH" ]; } || stop='' # a card at the follow-up depth cap files none: it gets the fix round (bug: its P2s landed, declined)
   fi
   [ -z "$stop" ] || [ "$res" = GO ] || [ "$(privmode)" != public ] || ! priv=$(privown "$wt") || [ -z "$priv" ] || [ "${privfix:-0}" -ge "$PRIVFIXES" ] || stop=''
@@ -304,9 +304,9 @@ card() { # <card> <issue> [<branch> <tip>]
   go=end; cardbuild; sx=$?; [ "$go" != end ] || return $sx
   msg=$(cardsubject "$c" "$issue" "$br") || { block "$c" "$n" "$wt" "the engine could not make the card's commit message, or its privacy check could not be made, so nothing landed"; return; }
   prv=$'\n\n'"$PORTREVIEW"$'\n'"The difference is the file $wt.port."; kp=$fromk/$from.patch
-  # A NO-GO is fixed and reviewed again; a NO-GO on a last review (review MAX_REVIEWS, counting the rounds a retried
+  # A NO-GO is fixed and reviewed again; a NO-GO on a last review (review reviewsmax, counting the rounds a retried
   # card carries, or the one review after a landing conflict, a test fix or the landing gate's lint fix, or one that
-  # repeats a finding after its fix, or one whose findings are all new and all P2 or P3: loopstop() new-p2) lands with follow-ups,
+  # repeats a finding after its fix, or one whose findings are all new and all P2 or P3, from review reviewsmin on while minorstop is on: loopstop() new-p2) lands with follow-ups,
   # after one fix round and a review on a P1 (none when a lint fix alone came before it: lintfixed), or after up to PRIVFIXES fix rounds on a privacy hit in its own change (afterreview()).
   # A GO card whose landing conflicts goes round once more: rebase, review. A finished loop whose landing still conflicts is ported once, as `retry` would port it.
   # Whatever the review, the changed tests pass here before anything is filed or landed.

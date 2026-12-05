@@ -12,9 +12,10 @@
 # gives ps's recent average of each process, busy_table).
 PERF_LOOK=1
 # The jq definitions the readers below share: kept (an object with its null keys left out, null when none is left) and,
-# from jq/metrics.jq, med (the median of numbers, null of none).
+# from jq/metrics.jq, med (the median of numbers, null of none), and from jq/tryfold.jq, addby (two readBands added
+# band by band).
 PERF_KEPT='def kept: with_entries(select(.value != null)) | if . == {} then null else . end;'
-PERF_DEFS=$(<"${BASH_SOURCE[0]%/*}/../jq/metrics.jq")$'\n'$PERF_KEPT
+PERF_DEFS=$(<"${BASH_SOURCE[0]%/*}/../jq/metrics.jq")$'\n'$(<"${BASH_SOURCE[0]%/*}/../jq/tryfold.jq")$'\n'$PERF_KEPT
 
 # The host's readings (p_hostlook's and p_hoststate's lines on stdin) as one JSON object: cpu {user, sys, iowait} (percent
 # of all CPU time), forksPerSec, ramGB, swapGB and tmpfsGB {used, total}, disk {readMBps, writeMBps, freePct (of the
@@ -289,7 +290,11 @@ PERF_DEFS+=$'\n''def perfcli: if (.usage | type) != "object" or (.tokens | type)
 # peakContextTokens (the median of their peaks), autoCompactions}. outputTokPerSec and cacheHitPct are of the session
 # steps' lines: their output tokens over their time with the model (Claude: the API time of their stats, apiSec, of a
 # line with no apiLessSec, a try with no API time whose tokens it may hold, tryfold.jq addapi();
-# Codex, which gives none: the step's seconds), and their cache reads as a share of all their input tokens. A reading
+# Codex, which gives none: the step's seconds), and their cache reads as a share of all their input tokens. Claude's
+# readBands and requestsP50 are of the build, fix and judge lines, by step: the three bands of their stats.readBands
+# ({n, read} each) summed, and the median of their stats.requests. Codex's firstCachedPct is the median of cached over
+# input of the cacheFirst of its lines (a review's first turn). A line written before these fields has none and is left
+# out of them. A reading
 # with nothing to read from is left out, and so is a CLI with none. The jq def perfai is that reading, of the records
 # given as its input array and of the session readings $ss, which perfretried has given their retries to: perf_series
 # takes it for each step of a range too, of the sessions all marked first, as a retry can be in a later step.
@@ -304,7 +309,14 @@ PERF_DEFS+=$'\n''def perfretried: [.[] | objects | select(.cli | IN("claude", "c
         [.[] | {o: (.u.output | n), t: ((if .c == "claude" then .api else .sec end | numbers) // 0)} | select(.t > 0)] as $tp
         | {outputTokPerSec: (if $tp == [] then null else ($tp | map(.o) | add) / ($tp | map(.t) | add) | r1 end),
            cacheHitPct: ((map(.u.read | n) | add) as $rd | (map((.u.input | n) + (.u.write | n) + (.u.read | n)) | add) as $a
-             | if $a > 0 then $rd / $a * 100 | r1 else null end)})}] | from_entries) as $rec
+             | if $a > 0 then $rd / $a * 100 | r1 else null end)})}] | from_entries) as $rec0
+    | [.[] | objects | select(perfcli == "claude" and (.step | IN("build", "fix", "judge")) and (.stats | type) == "object")] as $cs
+    | ([$cs[] | select((.stats.readBands | type) == "object")] | group_by(.step)
+      | map({key: .[0].step, value: (reduce .[].stats.readBands as $rb ({}; addby(.; $rb)))}) | from_entries | kept) as $bands
+    | ([$cs[] | select(.stats.requests | type == "number")] | group_by(.step) | map({key: .[0].step, value: (map(.stats.requests) | med)}) | from_entries | kept) as $rq
+    | ([.[] | objects | select(perfcli == "codex") | .cacheFirst | objects | select((.input | type) == "number" and .input > 0 and (.cached | type) == "number")
+        | .cached / .input * 100] | med | if . == null then null else r1 end) as $fc
+    | ($rec0 + {claude: (($rec0.claude // {}) + {readBands: $bands, requestsP50: $rq}), codex: (($rec0.codex // {}) + {firstCachedPct: $fc})}) as $rec
     | ($ss
       | group_by(.cli) | map({key: .[0].cli, value: {
         sessions: length,

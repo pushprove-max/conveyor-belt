@@ -57,6 +57,9 @@ class Rules(Shape):
     p2followups: Literal["queue", "hold", "batch"] = ABSENT
     mutwhen: Literal["off", "test", "build", "both"] = ABSENT
     mutmin: float = ABSENT
+    reviewsmax: float | None = ABSENT
+    reviewsmin: float | None = ABSENT
+    minorstop: bool | None = ABSENT
     serena: list[Literal["build", "fix", "testfix", "review", "judge"]] = ABSENT
 
 

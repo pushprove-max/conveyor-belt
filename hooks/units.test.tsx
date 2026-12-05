@@ -31,7 +31,7 @@ const ago = (min: number) => new Date(NOW - min * 60_000).toISOString()
 const snapshot = (over: object = {}) => JSON.stringify({
   time: ago(0), day: '2026-11-09', needsYou: { waiting: [], blocked: [] }, belt: [], queue: { next: [], held: {} }, landed: [], health: {}, cost: { today: 0 }, ...over,
 })
-const answer = (snap: string | null, host = 'host\tbuildbox\tssh\t0') => `paths\t${WS}/Research\t${HOME}\tbookstore\nfast\tok\tfast-lane\t0\t0\t\n${host}\n${snap === null ? '' : `bookstore\t${snap}\n`}`
+const answer = (snap: string | null, host = 'host\tbuildbox\tssh\t0') => `paths\t${WS}/Research\t${HOME}\tbookstore\nownat\towner@buildbox\t${MAIN}\nfast\tok\tfast-lane\t0\t0\t\n${host}\n${snap === null ? '' : `bookstore\t${snap}\n`}`
 const BELT = { card: 'c3-3863', issue: 3863, title: 'Rebuild the dashboard', step: 'build', review: null, of: 3, stepAt: ago(10), model: 'claude-fable-5-2', tokens: {}, usd: null, reading: false }
 const WAITING = { card: 'c1-3861', issue: 3861, title: 'Fast lane', sentence: 'Staff land a lane change as a card.', since: ago(12) }
 const LANDED = { card: 'c5-3862', issue: 3862, title: 'One snapshot record', step: 'landed', time: ago(13), usd: 4.2, reviews: 2, followups: [], sha: 'f1d6', pushed: true }
@@ -448,6 +448,28 @@ test('the pane draws ON THE BELT with each card\'s step line, above BUILD MATRIX
   }
   const termRow = (rows.terminal ?? []).find(b => /step 2 of 6/.test(b.text))
   expect(kids(termRow ?? {}).map(c => c.type), 'the terminal step row\'s parts').toEqual(['Progress', 'Text', 'Text', 'Text'])
+})
+
+// Bug it catches (#2877): a belt card's title line that cuts or pushes out its cost, `$3.48` drawn as `$3.4`. At the
+// pane's full width of 60 the title row must end in the whole ` $3.48` and fit in the 60, as must every body row
+// (p<n>). The live pane's cut has a cause outside this tree, found and fixed apart. A row's width is as the terminal draws it: a Progress is its label and 3 columns (as the
+// step line test counts), a Button its `[ label ]`.
+test('on the terminal a belt card\'s title line at the pane\'s width keeps its whole $3.48', async ($, on) => {
+  world(on, 'main', answer(snapshot({ belt: [{ ...BELT, usd: 3.48, reading: true }] })))
+  await start($, 'main')
+  await units($)
+  const W = 60
+  const ui = await ($ as any).ui.mount({ plugin: 'conveyor-belt', surface: 'terminal', component: 'Pane', requestId: 'units', props: { title: 'Conveyor', isFocused: false, bodyColumns: W, placement: 'dock' } })
+  const boxes = (await ui.findAll({ type: 'Box' })) as PaneBox[]
+  await ui.unmount()
+  const textOf = (n: PaneNode): string => (n.children ?? []).map(c => (typeof c === 'string' ? c : textOf(c as PaneNode))).join('')
+  const width = (row: PaneBox) => kids(row).reduce((n, k) => n + (k.type === 'Progress' ? cols(String(k.props?.label ?? '')) + 3
+    : k.type === 'Button' ? cols(`[ ${String(k.props?.label ?? '')} ]`) : cols(textOf(k))), 0)
+  const body = boxes.filter(b => /^p\d+$/.test(String(b.key)))
+  const title = body.find(b => b.text.includes('#3863'))
+  expect(body.length > 5, 'the terminal pane\'s body rows').toBe(true)
+  expect(body.filter(b => width(b) > W).map(b => `${width(b)}: ${b.text}`), 'the terminal body rows wider than the pane').toEqual([])
+  expect([title?.text.endsWith(' $3.48'), title ? width(title) <= W : false], `the terminal title row: ${title?.text}`).toEqual([true, true])
 })
 
 // A node of the mounted pane's tree, as findAll gives it: `children` are its nested nodes, with their keys in props.
@@ -1082,8 +1104,8 @@ test('a live feed that is down says when it was last heard in the Board\'s 24-ho
 // Bug: the feed's board took its first record for the session's own, whatever record the fetch named: a session in
 // gadgetlab showed bakery's card as #12.
 test('the live feed\'s board takes the session\'s own project from the fetch: a session in the second project', async ($, on) => {
-  const records = TWO_PROJECTS.split('\n').slice(3, 5).map(l => ({ repo: l.split('\t')[0], snap: JSON.parse(l.slice(l.indexOf('\t') + 1)) }))
-  const w = world(on, 'main', 'paths\t\t/r/home\tgadgetlab\nfast\tnone\nhost\t\tfeed\t0\n', { [FEED]: JSON.stringify({ host: 'lab', records, stream: { live: true, heardAt: ago(0) } }) })
+  const records = TWO_PROJECTS.split('\n').slice(3, 5).map(l => ({ repo: l.split('\t')[0], main: `/r/${l.split('\t')[0]}`, snap: JSON.parse(l.slice(l.indexOf('\t') + 1)) }))
+  const w = world(on, 'main', 'paths\t\t/r/home\tgadgetlab\nownat\t\t/r/gadgetlab\nfast\tnone\nhost\t\tfeed\t0\n', { [FEED]: JSON.stringify({ host: 'lab', local: true, records, stream: { live: true, heardAt: ago(0) } }) })
   await start($, 'main')
   await units($)
   await w.clock.settle()
@@ -2087,6 +2109,33 @@ test('the pane opens on the Board tab with no action button; 2 shows the Actions
   // 1 goes back to the Board tab.
   expect(await key($, '1')).toBe(true)
   expect((await buttons($)).map(b => b.key)).toEqual(['tab-actions', 'details'])
+})
+
+// #2879 review: the fetch ran with no feed and named bakery its own at owner@buildbox (ownat); a feed then comes, or
+// changes, and the next second draws it with no fetch. Bug it catches: a feed of another machine (owner@oven), or of
+// the same machine with bookstore on another main, was drawn with the own project's keys and PUSH AND TESTS while the
+// actions still went to buildbox.
+test('a feed that comes between fetches gets the own project\'s keys only on the ownat machine and main', async ($, on) => {
+  const w = world(on, 'main', answer(ACTING))
+  await start($, 'main')
+  await w.clock.settle()
+  expect(await key($, '2')).toBe(true)
+  const owned = async () => (await buttons($)).some(b => b.props.hotkey === 'l')
+  expect(await owned(), 'no feed: the host board, own bookstore').toBe(true)
+  const before = fetches(w).length
+  const base = JSON.parse(feed(ACTING))
+  const steps: [string, Record<string, unknown>, boolean][] = [
+    ['feed at owner@oven, bookstore on the ownat main', { ...base, ssh: 'owner@oven' }, false],
+    ['feed at owner@buildbox, bookstore on another main', { ...base, records: [{ ...base.records[0], main: '/r/other' }] }, false],
+    ['feed at owner@buildbox, bookstore on the ownat main', base, true],
+  ]
+  for (const [i, [what, f, has]] of steps.entries()) {
+    w.files.set(FEED, { text: JSON.stringify(f), at: NOW + 500 * (i + 1) })
+    await w.clock.advance(1000)
+    expect(await owned(), what).toBe(has)
+    expect((await draw($, 'Pane', PANE)).includes('PUSH AND TESTS · bookstore'), what).toBe(has)
+  }
+  expect(fetches(w).length, 'each feed drawn with no fetch').toBe(before)
 })
 
 // Bug it catches: a two-press action sent on its first press, or a first press never forgotten (a press minutes later

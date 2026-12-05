@@ -5,7 +5,7 @@
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
-    lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES;
+    lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES, reviewsNow;
   let shared0;  // the shared parts themselves, for what a later part adds (leaveSetup: parts/rules-studio.js)
 
   // ---- the setup of a repository not yet onboarded ----
@@ -40,7 +40,7 @@
     tests: 'the Tests seat, set on the Tests page',
     fix: 'no row sets it: the card\'s builder repairs review findings unless the record names a seat of its own',
     testFix: 'no row sets it: the card\'s builder repairs failed tests unless the record names a seat of its own',
-    cores: 'a row, not a key: the build machine\'s reserved cores, for every project',
+    cores: 'a row, not a key: the build machine\'s reserved cores, for every project', reviewstops: 'a row that sets nothing: why the last 50 cards stopped reviewing',
     'rules.blockrun': 'no row sets it: conveyor.sh control rules blockrun=<0-100> sets how many cards blocked in a row pause the picks',
     'rules.p2followups': 'no row sets it: conveyor.sh control rules p2followups=queue|hold|batch sets what Conveyor does with the follow-ups of a review with no P0 or P1 finding',
     judgeLight: 'no row sets it: conveyor.sh control judge light <model> [effort] sets the light judge, and default takes it off',
@@ -103,7 +103,7 @@
     return onbRuleDefault(k, r, at) || onbSettingDefault(k, at, role);
   }
   // onbDefault of a rule of the record's rules (r): What to build, Never build, Push on landing, Approve visible
-  // changes, Flaky-test issues start held, Automatic docs sweeps, Harm batches, Split large issues; null for another. at: the record with that rule at its default.
+  // changes, Flaky-test issues start held, Automatic docs sweeps, Harm batches, Split large issues, Follow-up depth, the review rules; null for another. at: the record with that rule at its default.
   function onbRuleDefault(k, r, at) {
     if (k === 'build') return [BUILDS.map(([, n]) => n).join(', '), [['rules', BUILDS.map(([b]) => `${b}=on`)]], at({}, Object.fromEntries(BUILDS.map(([b]) => [b, true])))];
     if (k === 'never') {
@@ -116,6 +116,9 @@
     if (k === 'split') return ['On', [['rules', ['split=on']]], at({}, { split: 'on' })];
     // Follow-up depth: 3, as control-defaults.json has it.
     if (k === 'followupdepth') return ['3', [['rules', ['followupdepth=3']]], at({}, { followupdepth: 3 })];
+    // The review rules: the value in force (the record's, else the pack's, else 3, 1 and On), kept with nothing sent, as
+    // no command puts a rule back to the pack's.
+    if (REVIEW_ROWS.includes(k)) { const v = reviewsNow(r, S.d.packReviews); return [k === 'minorstop' ? (v.minorStop ? 'On' : 'Off') : String(k === 'reviewsmax' ? v.max : v.min), [], at({})]; }
     return null;
   }
   // onbDefault of a setting that is not one of the record's rules. role(key): a seat's default model, in words.
@@ -178,8 +181,12 @@
     }
     return o;
   }
-  // The keys of rule k in a record: its row's (ROWKEYS), Lanes' own, and the Judge's with its always-accepted kinds.
-  const keysOf = (k) => (k === 'lanes' ? ['lanes', 'laneLend'] : (ROWKEYS[k] || []).concat(k === 'judge' ? ROWKEYS['judge-always'] : []));
+  // The review rules' rows (Most and Least reviews per card, Minor findings end the reviews): a record holds each only
+  // once it is set (control-defaults.json has none: the pack's value counts), so the rows name no data-keys and are
+  // asked whatever the record holds; their keys are read here.
+  const REVIEW_ROWS = ['reviewsmax', 'reviewsmin', 'minorstop'];
+  // The keys of rule k in a record: its row's (ROWKEYS), Lanes' own, a review rule's, and the Judge's with its always-accepted kinds.
+  const keysOf = (k) => (k === 'lanes' ? ['lanes', 'laneLend'] : REVIEW_ROWS.includes(k) ? [`rules.${k}`] : (ROWKEYS[k] || []).concat(k === 'judge' ? ROWKEYS['judge-always'] : []));
   const valOf = (o, x) => (x.startsWith('rules.') ? o.rules[x.slice(6)] : o[x]);
   // The changes that set rule k to its value in the record src (the record in force is c), as the Rules tab sends
   // them; null when a value is not one the rule's row sends (the rule then keeps its default).
@@ -212,7 +219,7 @@
   }
   // onbCopySteps of a rule whose keys are all of the record's rules (rules.<key>); null for another.
   function onbCopyRules(k, src) {
-    const ks = ROWKEYS[k] || [], args = [], alone = [];
+    const ks = keysOf(k), args = [], alone = [];
     if (!ks.length || !ks.every((x) => x.startsWith('rules.'))) return null;
     for (const x of ks) {
       const y = x.slice(6), v = src.rules[y];
@@ -520,7 +527,19 @@
   // places of the three. The engine refuses teststeponly=on with teststep=solo or testskip=on after each change: a copy
   // of teststeponly on and testskip off into a project with testskip on is refused when teststeponly goes first.
   const STARTS = ['push', 'start', 'start-collaborator'];
+  // Most and Least reviews per card go as two actions, and the engine refuses each that leaves Least over Most
+  // (reviewsbad(), pylib/control/rules.py): Least goes first when the Most sent is under the Least in force (Most 10,
+  // Least 8 to Most 4, Least 2), else Most goes first (Most 3, Least 1 to Most 10, Least 8). One order always holds.
+  function onbReviewsOrder(ks) {
+    const i = ks.indexOf('reviewsmax'), j = ks.indexOf('reviewsmin'), c = ctl(), out = ks.slice();
+    if (i < 0 || j < 0) return ks;
+    const mx = onbValue('reviewsmax', c)[1].map((a) => /^reviewsmax=(\d+)$/.exec(list(a[1])[0])).find(Boolean);
+    const minFirst = Boolean(mx) && Number(mx[1]) < reviewsNow(c && c.rules, S.d.packReviews).min;
+    [out[Math.min(i, j)], out[Math.max(i, j)]] = minFirst ? ['reviewsmin', 'reviewsmax'] : ['reviewsmax', 'reviewsmin'];
+    return out;
+  }
   function onbOrder(ks) {
+    ks = onbReviewsOrder(ks);
     const v = ks.includes('push') && onbValue('push', ctl()), first = v && v[2].rules.push === false ? ['push'] : [];
     ks = first.concat(ks.filter((k) => !STARTS.includes(k)), ks.filter((k) => STARTS.includes(k) && !first.includes(k)));
     const slots = ks.filter((k) => ONB_OFF[k]);
@@ -741,7 +760,7 @@
   }
   window.DASH_APP.part('rules-setup', function (shared) {
     ({ BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
-      lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES } = shared);
+      lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES, reviewsNow } = shared);
     shared0 = shared;
     // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows.
     return { onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead, NOT_ASKED, onbTodo, onbSetUp };

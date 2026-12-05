@@ -57,7 +57,7 @@ NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobene
           "lanekinds", "nowmax", "cardidre", "models0", "clinames", "clibin", "clittl", "limitcmd", "bwhy")
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
         "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
-        "suitetag", "snaphook", "path", "quiet", "times", "stages")
+        "suitetag", "snaphook", "path", "quiet", "times", "stages", "notfinding")
 # What the Rules presets need beside presets0 (presetlist(), parts.py): with presets0 given, each one of these.
 PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",
@@ -242,7 +242,7 @@ class Facts:
 
 
 KNOWN = {"$schema", "$id", "$comment", "title", "description", "default", "type", "required", "properties",
-         "additionalProperties", "items", "enum", "minimum", "minLength", "minItems", "maxItems", "pattern"}
+         "additionalProperties", "items", "enum", "minimum", "maximum", "minLength", "minItems", "maxItems", "pattern"}
 MOVED = {".judge": "the pack holds the review judge no more: it is set in the control record, with conveyor.sh control "
          "judge <on|off> and conveyor.sh control judge always [<kind>...], or on the Board"}
 
@@ -300,14 +300,21 @@ def _fields(v, s, p, out):
             _errs(x, ap, f"{p}.{k}", out)
 
 
+def _bounds(v, s, p, out):
+    if not isnum(v):
+        return
+    if s.get("minimum") is not None and v < s["minimum"]:
+        out.append(f"{p}: {enc(v)} is below {enc(s['minimum'])}")
+    if s.get("maximum") is not None and v > s["maximum"]:
+        out.append(f"{p}: {enc(v)} is above {enc(s['maximum'])}")
+
+
 def _errs(v, s, p, out):
     if not _typed(v, s, p, out):
         return
     if s.get("enum") is not None and v not in s["enum"]:
         out.append(f"{p}: {enc(v)} is not one of {enc(s['enum'])}")
-    num = isnum(v)
-    if s.get("minimum") is not None and num and v < s["minimum"]:
-        out.append(f"{p}: {enc(v)} is below {enc(s['minimum'])}")
+    _bounds(v, s, p, out)
     if s.get("minLength") is not None and isinstance(v, str) and len(v) < s["minLength"]:
         out.append(f"{p}: shorter than {s['minLength']}")
     _pattern(v, s, p, out)
@@ -337,6 +344,17 @@ def _picks(v, s, out):
                 out.append(f".pick.{k}.{m}: min {r['min']} comes after max {r['max']} (the efforts in order: {', '.join(o)})")
 
 
+def _reviews(v, s, out):
+    """review.minReviews over review.maxReviews, each its schema default when left out (null or missing)."""
+    r = v.get("review")
+    if not isinstance(r, dict):
+        return
+    d = ((s.get("properties", {}).get("review") or {}).get("properties")) or {}
+    mn, mx = (r.get(k) if r.get(k) is not None else (d.get(k) or {}).get("default") for k in ("minReviews", "maxReviews"))
+    if isnum(mn) and isnum(mx) and mn > mx:
+        out.append(f".review.minReviews: {enc(mn)} is more than review.maxReviews {enc(mx)}")
+
+
 def packcheck(v, s):
     """lib/pack.sh's CHECK of the pack v against the schema s: each mismatch, [] when it passes."""
     out = []
@@ -357,6 +375,7 @@ def packcheck(v, s):
             if isinstance(c, dict) and ("run" in c) == ("size" in c):
                 out.append(f".lint.commands[{i}]: {'both run and size are set' if 'run' in c else 'neither run nor size is set'}: set one")
     _picks(v, s, out)
+    _reviews(v, s, out)
     return out
 
 

@@ -30,7 +30,7 @@
 # first's is in firstTry. A review that answered, GO or NO-GO, never runs again.
 # A review's record with its failed first attempt $f ({reason, spent}) folded in, as reviewed() and stopped() write it.
 BOTHTRIES="$TRYFOLD"'
-  . + {firstTry: $f} | addapi($f.spent) | (if ($f.spent.sec | type) == "number" then .sec = ((.sec | numbers) // 0) + $f.spent.sec else . end) | keepfirst($f.spent) | addmisses($f.spent) | .tokens = add2(.tokens; $f.spent.tokens) | .alsoUsed = ((.alsoUsed // []) + ($f.spent.alsoUsed // []))
+  . + {firstTry: $f} | addapi($f.spent) | (if ($f.spent.sec | type) == "number" then .sec = ((.sec | numbers) // 0) + $f.spent.sec else . end) | keepfirst($f.spent) | addreqs($f.spent) | addmisses($f.spent) | .tokens = add2(.tokens; $f.spent.tokens) | .alsoUsed = ((.alsoUsed // []) + ($f.spent.alsoUsed // []))
   | if $f.spent.model != null and $f.spent.model != .model then .unread //= otherwhy($f.spent; "the first attempt")
       | if ($f.spent.usage | type) == "object" then .alsoUsed += [also($f.spent)] else . end
     elif (.usage | type) == "object" and ($f.spent.usage | type) == "object" then fold($f.spent)
@@ -786,7 +786,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
     | if $b == "" or . == null then . else . + {back: ($b | split("\n") | map(select(startswith("- "))))} end)}' <<<"$5" 2>/dev/null || printf '%s\n' "$5"
 }
 # The P3 findings the review still holds after the judge (judged()) are handled by the control record's rule P3 (the
-# Rules tab). On, the default, each is a finding as a P2 is: it makes a NO-GO (one whose findings are all P2 or P3 gets no fix round, unless the card is at the follow-up depth cap, and the review is not its last: card.sh loopstop() new-p2, after max-reviews) and, still open
+# Rules tab). On, the default, each is a finding as a P2 is: it makes a NO-GO (one whose findings are all P2 or P3 gets no fix round, unless the card is at the follow-up depth cap, is under its reviewsmin reviews or has minorstop off, and the review is not its last: card.sh loopstop() new-p2, after max-reviews) and, still open
 # after the last review, is filed as a follow-up of the pack's P3 priority, or of none (followups()). Off, each becomes a line
 # `MINOR: <finding>` of the review: listed on the card's review line and counted there (donewhen.sh counts()), but no finding
 # (NOTFINDING): no fix round and no follow-up, and a review left with no finding is a GO. A finding's level is the

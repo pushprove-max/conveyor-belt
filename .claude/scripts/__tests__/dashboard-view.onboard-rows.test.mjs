@@ -22,7 +22,8 @@ function snap(onboarded) {
   d.panels.rules.data.control = { ...clone(DEFAULTS), onboarded };
   const lim = (n) => ({ n, from: 'default' });
   Object.assign(d.panels.rules.data, { repoUrl: 'https://github.com/example/sample-project', standing: ['asked-fix'], pushCheck: true,
-    packSplit: { doneWhen: lim(4), files: lim(6), areas: lim(3), chars: lim(3000) }, accounts: ['second'], serena: { installed: false } });
+    packSplit: { doneWhen: lim(4), files: lim(6), areas: lim(3), chars: lim(3000) }, accounts: ['second'], serena: { installed: false },
+    packReviews: { max: 3, min: 1, minorStop: true } });
   return d;
 }
 const drawnRows = (w) => Array.from(rulesP(w).querySelectorAll('.rules-row'));
@@ -39,17 +40,19 @@ async function walk(w) {
 
 // Bug: the box asked only its own hand list of rules, and each rule row added to the Rules tab later went unasked
 // (the Lint check, Merge PR, the suite rules, the dollar limits...). For a record with every rule, it asks each row
-// the Rules tab draws but Reserved cores (the machine's) and Outside issues (a row that sets nothing), in at most 7
+// the Rules tab draws but Reserved cores (the machine's), Outside issues and Why the last 50 cards stopped reviewing
+// (rows that set nothing), in at most 7
 // steps; Finish records each rule asked. Also: Serena, not installed, has every box drawn off, and the box dropped it as
 // a rule of an older engine, though the record has the rule.
-test('Setup: a record with every rule is asked each row the Rules tab draws, but cores and start-outside', async () => {
+test('Setup: a record with every rule is asked each row the Rules tab draws, but cores, start-outside and reviewstops', async () => {
   const w = boot({ tab: 'rules' });
   deliver(w, snap(null));
   const drawn = drawnRows(w).map((r) => r.dataset.rule);
   assert.ok(['cores', 'lint', 'pr-merge', 'cardusd', 'standing-asked-fix', 'split-files', 'serena'].every((k) => drawn.includes(k)), `the Rules tab draws each kind of row: ${drawn}`);
   assert.ok(steps(w).length <= 7, `at most 7 steps: ${steps(w)}`);
   const all = await walk(w);
-  assert.deepEqual([...all].sort(), drawn.filter((k) => !['cores', 'start-outside'].includes(k)).sort(), 'the box asks each row the Rules tab draws but cores and start-outside');
+  assert.deepEqual([...all].sort(), drawn.filter((k) => !['cores', 'start-outside', 'reviewstops'].includes(k)).sort(), 'the box asks each row the Rules tab draws but cores, start-outside and reviewstops');
+  assert.ok(['reviewsmax', 'reviewsmin', 'minorstop'].every((k) => all.includes(k)), `the box asks the three review rules: ${all}`);
   // Finish: the last step's defaults, then onboarded.
   const fin = (await sent(w, () => act(box(w), 'onboard-next').click())).at(-1);
   assert.equal(fin.action, 'onboarded');

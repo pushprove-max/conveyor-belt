@@ -55,10 +55,18 @@ fetch() { # <checkout> [<arg>]: the fetch's output, the home folder shown as /r/
 machine two
 hostfile --arg c "$M/clone" --arg b "$M/bakery" --arg g "$M/gadgetlab" \
   '{host: "lab", ssh: "lab", main: $c, records: [{repo: "bakery", main: $b}, {repo: "gadgetlab", main: $g}]}'
-same 'two projects: their snapshots in the host file order, read here, as the fixture /units draws' "$WANT" "$(fetch "$M/bakery")"
+# The fixture names no path, so the ownat line (the machine `act` runs on and the own record's main, which /units
+# checks a feed's board against) is held apart. #2879 review F1, bug it catches: a record whose main is this
+# checkout printed no ownat line, and /units gave its keys on a feed of any machine or main.
+out=$(fetch "$M/bakery")
+same 'two projects: their snapshots in the host file order, read here, as the fixture /units draws' "$WANT" "$(grep -v '^ownat' <<<"$out")"
+# The checkout is a record, so `act` runs here: the ownat line names this machine (an empty target), not lab.
+same 'two projects: the ownat line names this machine and bakery'"'"'s main' "$(printf 'ownat\t\t%s' "$M/bakery")" "$(grep '^ownat' <<<"$out")"
 # Bug: the first record was taken for the session's own project, so a session in gadgetlab showed bakery's cards
 # with no name and looked for its Fast lane's card among bakery's. The own project is the record whose main is here.
-same 'a session in the second project names that project its own' "$(sed '1s/\tbakery$/\tgadgetlab/' <<<"$WANT")" "$(fetch "$M/gadgetlab")"
+out=$(fetch "$M/gadgetlab")
+same 'a session in the second project names that project its own' "$(sed '1s/\tbakery$/\tgadgetlab/' <<<"$WANT")" "$(grep -v '^ownat' <<<"$out")"
+same 'a session in the second project: the ownat line names gadgetlab'"'"'s main' "$(printf 'ownat\t\t%s' "$M/gadgetlab")" "$(grep '^ownat' <<<"$out")"
 # D1 (issue 1653): the snapshots are cut in one jq run for every record, so one record whose snapshot fails must print
 # null in its place and leave the records after it whole. Bug it catches: a failed record dropped from the list, or
 # its failure cutting the records after it.
@@ -107,8 +115,10 @@ g "$M/bakery" init -q -b trunk && g "$M/bakery" commit -q --allow-empty -m start
 hostfile --arg c "$M/clone" --arg b "$M/bakery" \
   '{host: "lab", main: $c, records: [{repo: "bakery", main: $b, lanes: {fast: {worktree: "~/lane"}, research: {worktree: "~/research"}}}]}'
 RH=/r/HOME
-# `feed` with no feed file: no feed of this machine, so no map's record is named (#1667).
-same 'the lanes from the host file' "$(printf 'paths\t%s/research\t%s\tbakery\nfast\tok\tlane-12\t1\t0\tBread oven timer\nforemandir\t%s/bakery/conveyor/state/foreman\nhost\t\tfeed\t0' "$RH" "$RH" "$M")" \
+# `feed` with no feed file: no feed of this machine, so no map's record is named (#1667). The ownat line names one
+# machine (no ssh target) and the record's main. #2879 review F1, bug it catches: a record whose main is this checkout
+# printed no ownat line, so /units could not tell it from an older engine's fetch and gave its keys on any feed.
+same 'the lanes from the host file' "$(printf 'paths\t%s/research\t%s\tbakery\nownat\t\t%s/bakery\nfast\tok\tlane-12\t1\t0\tBread oven timer\nforemandir\t%s/bakery/conveyor/state/foreman\nhost\t\tfeed\t0' "$RH" "$RH" "$M" "$M")" \
   "$(fetch "$M/bakery" feed)"
 
 # The Foreman line (issue 47): read from the Foreman's folder in the project's state folder (conveyor.sh state-dir),
@@ -308,6 +318,10 @@ hostfile --arg b "$M/bakery" '{host: "lab", ssh: "owner@lab", main: $b, records:
 feedfile bakery "$M/bakery" true lab owner@lab
 same "a record of a host file at owner@lab, the feed of lab at owner@lab: the map is read here, no maprec (units-fetch.sh feed $T/feed.json in $M/bakery)" \
   "$MAPRUN" "$(fetch "$M/bakery" feed "$T/feed.json" | grep -E '^(testmap|maprec|maphost)')"
+# The same checkout's ownat line names this machine, where `act` runs, so /units gives no keys on lab's feed (review
+# E1 of #2879's follow-up). Bug it catches: it named owner@lab, and lab's bakery got the keys and PUSH AND TESTS.
+same "a record of a host file at owner@lab: the ownat line names this machine (units-fetch.sh feed $T/feed.json in $M/bakery)" \
+  "$(printf 'ownat\t\t%s' "$M/bakery")" "$(fetch "$M/bakery" feed "$T/feed.json" | grep '^ownat')"
 # Map mode, which /units runs from the plugin's own copy when the project's older engine prints maprec with no maphost
 # (hooks/units.tsx mapOfOwn): the same map lines as feed mode, the feed held to its machine, and no engine or host
 # line. Bug it catches: a project pinned to an older engine lost its map when its feed record matched this path.
@@ -351,28 +365,25 @@ mkdir -p "$M/fastlane/.git"
 hostfile --arg c "$M/clone" --arg b "$M/bakery" --arg g "$M/gadgetlab" --arg f "$M/fastlane" \
   '{host: "lab", ssh: "owner@lab", main: $c, records: [{repo: "gadgetlab", main: $g},
     {repo: "bakery", main: $b, lanes: {fast: {worktree: $f}, research: {worktree: "~/research"}}}]}'
-same "a build machine, a record named bakery: the own repo is bakery, its lanes read (units-fetch.sh in $M/dev/bakery, host file lab at owner@lab)" \
-  "$(printf 'paths\t/r/HOME/research\t/r/HOME\tbakery\nfast\tunread')" "$(fetch "$M/dev/bakery" | grep -E '^(paths|fast)')"
-# With the feed, /units draws the feed's board with the own the paths line names, and sends the actions to the host
-# file's machine: the name holds only in a feed of that machine whose bakery is on the same main (#2879 review). Bugs
-# they catch: the keys and PUSH AND TESTS shown for oven's bakery, or for another checkout named bakery, while the
-# actions went to lab.
-feedfile bakery "$M/bakery" true lab owner@lab
-same "a build machine with the feed of owner@lab, its bakery on the host file's main: the own repo is bakery (units-fetch.sh feed in $M/dev/bakery)" \
-  "$(printf 'paths\t/r/HOME/research\t/r/HOME\tbakery\nfast\tunread')" "$(fetch "$M/dev/bakery" feed "$T/feed.json" | grep -E '^(paths|fast)')"
+# The ownat line names the machine and main where that own holds, for /units to check each feed's board against
+# (sources.ts boardOfFeed). Bug it catches: no ownat line, so a feed of another machine drew this checkout's keys.
+same "a build machine, a record named bakery: the own repo is bakery at owner@lab, its lanes read (units-fetch.sh in $M/dev/bakery, host file lab at owner@lab)" \
+  "$(printf 'paths\t/r/HOME/research\t/r/HOME\tbakery\nownat\towner@lab\t%s\nfast\tunread' "$M/bakery")" "$(fetch "$M/dev/bakery" | grep -E '^(paths|ownat|fast)')"
+# #2879 review: a feed of another machine (owner@oven) does not make the fetch drop the record: its lanes are still
+# read, and /units drops only the own on that feed's board. Bug it catches: the fetch printed `fast norecord` and FAST
+# LANE said the host file has no record of this checkout, which it has.
 feedfile bakery "$M/bakery" true oven owner@oven
-same "a build machine with the feed of owner@oven: norecord, no own repo (units-fetch.sh feed in $M/dev/bakery, host file lab at owner@lab)" \
-  "$(printf 'paths\t\t/r/HOME\t\nfast\tnorecord')" "$(fetch "$M/dev/bakery" feed "$T/feed.json" | grep -E '^(paths|fast)')"
-feedfile bakery "$M/gadgetlab" true lab owner@lab
-same "a build machine with the feed of owner@lab, its bakery on another main: norecord, no own repo (units-fetch.sh feed in $M/dev/bakery)" \
-  "$(printf 'paths\t\t/r/HOME\t\nfast\tnorecord')" "$(fetch "$M/dev/bakery" feed "$T/feed.json" | grep -E '^(paths|fast)')"
+same "a build machine with the feed of owner@oven: the record's lanes are read (units-fetch.sh feed in $M/dev/bakery, host file lab at owner@lab)" \
+  "$(printf 'paths\t/r/HOME/research\t/r/HOME\tbakery\nownat\towner@lab\t%s\nfast\tunread' "$M/bakery")" "$(fetch "$M/dev/bakery" feed "$T/feed.json" | grep -E '^(paths|ownat|fast)')"
 rm -f "$T/feed.json"
 # A record whose main is this checkout wins over the name: here gadgetlab's main is $M/dev/bakery. Bug it catches: the
-# record of the folder's name was taken over the record of this very checkout.
+# record of the folder's name was taken over the record of this very checkout. Its ownat line names this machine (an
+# empty target, as `act` runs here) and that record's main (#2879 review F1): with none, /units gave its keys on a
+# feed of any machine; naming owner@lab gave them on lab's feed, whose actions this checkout does not send.
 hostfile --arg c "$M/clone" --arg b "$M/bakery" --arg d "$M/dev/bakery" \
   '{host: "lab", ssh: "owner@lab", main: $c, records: [{repo: "bakery", main: $b}, {repo: "gadgetlab", main: $d}]}'
 same "a build machine, a record named bakery and one whose main is this checkout: the own repo is that one's (units-fetch.sh in $M/dev/bakery)" \
-  "$(printf 'paths\t\t/r/HOME\tgadgetlab\nfast\tnone')" "$(fetch "$M/dev/bakery" | grep -E '^(paths|fast)')"
+  "$(printf 'paths\t\t/r/HOME\tgadgetlab\nownat\t\t%s\nfast\tnone' "$M/dev/bakery")" "$(fetch "$M/dev/bakery" | grep -E '^(paths|ownat|fast)')"
 # No record of this folder's name: still norecord. Bug it catches: another record taken as this checkout's.
 hostfile --arg c "$M/clone" --arg g "$M/gadgetlab" '{host: "lab", ssh: "owner@lab", main: $c, records: [{repo: "gadgetlab", main: $g}]}'
 same "a build machine, no record named bakery: norecord and no own repo (units-fetch.sh in $M/dev/bakery)" \

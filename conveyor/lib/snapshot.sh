@@ -22,7 +22,14 @@
 #   and farDeps (each open issue's dependency in another repository that could not be read, so the issue waits:
 #   issue, title, ref: "owner/repo#N", line: the Depends on: line naming it, reason: what gh said; null when gh cannot list the issues),
 #   and asks (each open card whose build session asked the owner a decision and waits on the answer: card, issue,
-#   name, title, question, options: 2 to 4 texts, in order from 1, since: when it asked),
+#   name, title, question, options: 2 to 4 texts, in order from 1, since: when it asked). Each card of asks, waiting
+#   and blocked (the push item too) has paths: where it shows why, at most 8 {label, path, line}, test (its last Test
+#   step's failed files, line the first failing one there its test log names, else null; none for a failed run of
+#   the project's checks), log (the log of the step it stopped at, where it is: kept/<card>/<card>.<log> of the state
+#   folder, as block() moves it, as a path from the checkout when the state folder is in it, else from the cards
+#   folder; else <card>.<log> from the cards folder), changed (a card waiting for a yes to a visible change: its patch's files) and finding (the
+#   findings its last review's kept lines cite at a file and line, NOTFINDING of lib/prompts.sh leaving out the rest),
+#   at most 3 each and one log, every other path in the checkout (paths(), pylib/snapshot/snapneeds.py),
 #   and shutDeps (each waiting issue's dependency whose newest card the owner or the engine shut, so no card builds it
 #   and the wait cannot end, one forced past its wait left out, and a parent left out while one of its open parts is
 #   in the queue's order or on the belt, as the loop closes it once they land: issue, title, dependency, card: the shut card, since: its end,
@@ -190,6 +197,10 @@
 #   split.chars, read by splitcheck(), lib/slices.sh), shown and set in the Rules tab (`conveyor.sh split-limits`):
 #   {doneWhen, files, areas, chars}, each {n, from: pack when the pack sets it, default when the schema's default
 #   counts, default: the schema's default, which Use default sets}; null when the pack cannot be read.
+# packReviews: the pack's review.maxReviews, review.minReviews and review.minorStop, each the schema's default when
+#   left out, as {max, min, minorStop}: the review rules in force while the control record's rules.reviewsmax,
+#   reviewsmin or minorstop is null (reviewrules(), lib/control.sh), shown in the Rules tab's Reviews rows; null when
+#   the pack cannot be read.
 # packLandAs: the pack's push.landAs (main or pr), the rule Land as while the control record's landAs is null; null
 #   when the pack cannot be read.
 # presets: the Rules presets of the machine, as `conveyor.sh preset list` gives them (presetlist(), lib/preset.sh):
@@ -473,20 +484,21 @@ blockwhy() {
 # The build's pause hook goes as the fact snaphook, as the daemon's build has not this environment (snaphook(),
 # lib/views.sh), and PATH as the fact path, so the CLIs the build looks for and runs are those on this PATH.
 snapfacts() {
-  local k cb bw
+  local k cb bw rv
   cb=$(for k in "${!CLIBIN[@]}"; do printf '%s\0%s\0' "$k" "${CLIBIN[$k]}"; done \
     | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | {(.[$i]): .[$i + 1]}] | add // {}') && bw=$(blockwhy) || return 1
+  rv=$(reviewrules 2>/dev/null) || rv=$MAX_REVIEWS # the reviewsmax in force, as a review reads it (reviewsnow(), lib/control.sh)
   # shellcheck disable=SC2034 # read by the caller of pylib.snapshot (snappy, commands/snapshot.sh; snapfresh, tests/helpers/snapboth.sh)
   SNAPARGS=("main=$MAIN" "cards=$CARDS" "repo=$REPO" "host=$HOST" "home=$HOME" "github=${GITHUB:-}" "now=${CONVEYOR_NOW:-}"
     "tz=${TZ:-}" "notes=${SNAPNOTES:-}" "counts=${SNAPCOUNTS:-}" "versions=$VERSIONS" "shut=$SHUT" "ownshut=$OWNSHUT"
-    "engshut=$ENGSHUT" "nobenefit=$NOBENEFIT" "cap0=$CAP0" "lanesmax=$LANESMAX" "maxreviews=$MAX_REVIEWS"
+    "engshut=$ENGSHUT" "nobenefit=$NOBENEFIT" "cap0=$CAP0" "lanesmax=$LANESMAX" "maxreviews=${rv%% *}"
     "efforts=$EFFORTS" "snapkeep=$SNAPKEEP" "pushkeep=$PUSHKEEP" "flakydays=$FLAKY_DAYS" "locklimit=$LOCKLIMIT"
     "tamax=$TAMAX" "tadebugmax=$TADEBUGMAX" "tadebuglimit=$TADEBUGLIMIT" "nodeps=$NODEPS" "lanekinds=$LANEKINDS"
     "nowmax=$NOWMAX" "cardidre=$CARDIDRE" "models0=$MODELS0" "clinames=$CLINAMES" "clibin=$cb" "clittl=$CLI_TTL"
     "limitcmd=$LIMIT_CMD" "bwhy=$bw" "claudesettings=$CLAUDE_SETTINGS" "codexhome=${CODEX_HOME:-}"
     "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
     "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"
-    "snaphook=${CONVEYOR_SNAP_HOOK:-}" "path=$PATH" "quiet=${SNAPQUIET:-}")
+    "snaphook=${CONVEYOR_SNAP_HOOK:-}" "path=$PATH" "quiet=${SNAPQUIET:-}" "notfinding=$NOTFINDING")
 }
 # history -- the lists the snapshot cuts, whole, and the card origins (HISTORY); a state with none yet has a snapshot
 # built first to write it (`conveyor.sh snapshot --fresh`, pylib.snapshot's build).

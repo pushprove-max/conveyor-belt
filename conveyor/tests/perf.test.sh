@@ -510,6 +510,32 @@ t_perfrange() {
   [ "$out" = "conveyor: perf: the range '2h' is not one of 5m, 1h, 24h, 7d" ] || fail "perf_rangejson 2h: want only the error naming the ranges, got $out"
 }
 
+# Bugs: `perf --range` did not sum the Claude session lines' readBands by step (build, fix, judge), or summed a warm
+# line's in; requestsP50 was not each step's median of requests; firstCachedPct was not the median of cached over input
+# of the Codex lines' first turn (cacheFirst); a line written before these fields (no requests, readBands or
+# cacheFirst) was counted as 0. Each median differs from the mean and from the counted-as-0 one: build requests 3, 5
+# and 40 give 5 (mean 16; 3 with rangerecs' and c4's old build lines as 0), fix 7, 1 and 2 give 2 (mean 3.3); the
+# Codex first turns at 50%, 90% and 95% give 90 (mean 78.3, all cached over all input 86.7, 70 with c10 as 0).
+t_perfrangecache() {
+  local r=$T/$CASE/root t out
+  sampleroot "$r" 60; rangerecs; t=$(perfago 120)
+  b() { printf '{"lt50k":{"n":%s,"read":%s},"k50to150k":{"n":%s,"read":%s},"gt150k":{"n":%s,"read":%s}}' "$@"; }
+  cl() { printf '{"card":"%s","time":"%s","step":"%s","sec":20,"tokens":{"claude":5,"codex":0},"usage":{"input":10,"read":30,"output":300},"stats":{"apiSec":10%s}}\n' "$1" "$t" "$2" "${3:+,$3}"; }
+  cx() { printf '{"card":"%s","time":"%s","step":"review","sec":20,"tokens":{"claude":0,"codex":5},"usage":{"input":10,"read":30,"output":300}%s}\n' "$1" "$t" "${2:+,$2}"; }
+  { cl c2 build "\"requests\":3,\"readBands\":$(b 1 20000 1 70000 1 190000)"; cl c3 build "\"requests\":5,\"readBands\":$(b 5 1000 0 0 0 0)"
+    cl c11 build "\"requests\":40,\"readBands\":$(b 0 0 10 300000 30 6000000)"; cl c4 build ''
+    cl c5 fix "\"requests\":7,\"readBands\":$(b 0 0 7 500000 0 0)"; cl c12 fix "\"requests\":1,\"readBands\":$(b 1 10 0 0 0 0)"
+    cl c13 fix "\"requests\":2,\"readBands\":$(b 2 20 0 0 0 0)"; cl c6 judge "\"requests\":2,\"readBands\":$(b 2 40 0 0 0 0)"
+    cl c7 warm "\"requests\":9,\"readBands\":$(b 9 9 9 9 9 9)"
+    cx c8 '"cacheFirst":{"input":1000,"cached":500}'; cx c9 '"cacheFirst":{"input":1000,"cached":900}'
+    cx c14 '"cacheFirst":{"input":4000,"cached":3800}'; cx c10 ''; } >> "$T/$CASE/recs"
+  out=$(perffn Linux "$r" rangefix perf_rangejson 1h "$T/$CASE/perf.jsonl" 2> "$T/$CASE/err") || fail "perf_rangejson 1h failed: $(cat "$T/$CASE/err")"
+  jq -e --argjson bb "$(b 6 21000 11 370000 31 6190000)" --argjson bf "$(b 3 30 7 500000 0 0)" --argjson bj "$(b 2 40 0 0 0 0)" \
+    '.ai.claude.readBands == {build: $bb, fix: $bf, judge: $bj} and .ai.claude.requestsP50 == {build: 5, fix: 2, judge: 2}
+    and .ai.codex.firstCachedPct == 90' <<<"$out" > /dev/null \
+    || fail "perf --range 1h: want readBands summed by step with no warm line, requestsP50 {build: 5, fix: 2, judge: 2} and firstCachedPct 90, lines without the fields left out, got $(jq -c .ai <<<"$out")"
+}
+
 # Bug: `perf --range` failed on macOS, or left out its readings: macOS's host readings (top, sysctl, vm_stat, df) with
 # the range's.
 t_perfrangemac() {

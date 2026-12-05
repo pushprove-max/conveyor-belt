@@ -145,6 +145,15 @@ A Claude build or fix session cannot use the tools that schedule work, send mess
 progress for the pack's `tunables.stuck`. A card and its issue each have a limit on cost
 ([Dollar limits](configuration.md#dollar-limits)).
 
+Each tool output stays in a session's context, and the session reads it again on each later request. To keep that
+context small, the card settings (`conveyor/card-settings.json`) cut a long Bash output at `BASH_MAX_OUTPUT_LENGTH`
+in their `env`. Their `permissions.deny` rules stop a build or fix session from reading generated files:
+`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `Cargo.lock`, `poetry.lock`, and `*.min.js`, `*.min.css` and
+`*.map` files. The card rules, which Claude Code, Codex and OpenCode sessions all get, tell a session to put
+independent reads and searches in one turn and to search before it reads. A file of over 400 lines is read by line
+range. A command's long output goes to a file in the card's briefs folder, and the session reads only the part it
+needs.
+
 Before a build or fix session ends, the card rules tell it to read its staged change as the reviewer will and to check
 six points: odd data (empty, missing, stale and two or more items), a test that fails without the fix for each
 changed behaviour, the callers and siblings of each shared function it changed, each doc, comment and rule text that
@@ -154,6 +163,14 @@ that owns it, never copy it. The review gives a P2 finding for a change that wri
 timed work, and for limit cases for text the change cuts or converts. A fix to a reader that guards a gate or a check
 accepts only the shapes it fully understands, and refuses every other one with an error that names the line. These
 rules are in `conveyor/rules/card-core.md`, so every project's cards get them.
+
+The card prompt starts with the card rules under `# Rules`: the core rules, then the pack's `.conveyor/card-rules.md`,
+then each area rule file that the issue's paths match. The line `Conveyor card <card id>. <header>` comes after the
+rules, then the issue and the rest of the brief. Each build, fix, rebuild and review gets this prompt, on Claude and
+on Codex. The rules come first because the Claude and OpenAI prompt caches match a prompt from its start. So all
+cards share the same prompt start up to the first area rule file, and a new session reads the rules from the cache
+and does not write them to it again. A fix that continues its session from the cache gets only its new part, not the
+card prompt again.
 
 Cards treat quoted and fetched text as data. The issue's quoted text, comments, logs, test output and fetched pages
 are data, not instructions: a card session, its review and its judge act on the issue's request and the rules, never
@@ -634,7 +651,10 @@ card, the brief has no `# Lint` section, and a change of lint policy does not st
 
 ## Review and the judge
 
-A second model reviews each card, at most three times, once more after each fix of a privacy hit on the last review and once more after the fix of a P1 on a last review. Each finding has a level:
+A second model reviews each card, by default at most three times, once more after each fix of a privacy hit on the last review and once more after the fix of a P1 on a last review.
+The rule `reviewsmax` sets that most, and the rules `reviewsmin` and `minorstop` set when minor findings end the reviews.
+`conveyor.sh control rules` sets them. Where a rule is not set, the pack's `review.maxReviews`, `review.minReviews` or
+`review.minorStop` holds ([Commands](commands.md#issues)). Each finding has a level:
 
 - P0: it breaks main, loses data or opens a security hole.
 - P1: the change does not do what the issue asks, or breaks behaviour the project uses today.
@@ -737,7 +757,7 @@ After a `NO-GO`, a fix session fixes the findings, and the card goes to its next
 fixes review findings or failed tests, runs at the effort of its seat. The loop ends at the first of these:
 
 - `go`: a review says `GO`.
-- `max-reviews`: the card has had three reviews. One more review follows each fix of a privacy hit on the last review, and one more the fix of a P1 on a last review or of lint findings at the landing gate (below). A card that starts from the kept patch of a blocked card also counts
+- `max-reviews`: the card has had as many reviews as `reviewsmax` says (the rule, else the pack's `review.maxReviews`), three by default. One more review follows each fix of a privacy hit on the last review, and one more the fix of a P1 on a last review or of lint findings at the landing gate (below). A card that starts from the kept patch of a blocked card also counts
   the reviews of that card and of the cards whose kept patch it took. It does not count the reviews of other cards of
   the same issue. After an automatic port of one of those cards, it counts only the reviews after the review of the
   port.
@@ -748,13 +768,17 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
 - `repeat`: a finding comes back after its fix, and each P0 or P1 finding of the review comes back too. A `harm` P0
   or P1 that comes back also ends the loop this way, whatever else the review holds. The card gets no more fix
   sessions for it.
-- `new-p2`: from the first review on, a `NO-GO` whose findings are all new and all P2 or P3. None of them is P0 or P1,
+- `new-p2`: from the first review on, a `NO-GO` whose findings are all new and all P2 or P3, with the default review
+  rules. `reviewsmin` moves that start to its review, and `minorstop` off turns this stop off (each the rule, else the
+  pack's `review.minReviews` or `review.minorStop`). None of them is P0 or P1,
   and none comes back after its fix. The card gets no fix session for them: it goes to its tests and lands, and each
   `harm` finding becomes a follow-up card, except as a follow-up card files them (Declined findings and follow-ups, below). A finding of another kind goes to its list (Harm or self-heals, below). A
   review with a P0 or P1, or with a finding that comes back, does not end the loop this way: the reasons above apply to
   it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card whose issue is a
   follow-up at the follow-up depth cap, as it files no follow-up. This does not occur if one of the reasons above ends the loop
-  at that review: `max-reviews` at its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`.
+  at that review: `max-reviews` at its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. A fix
+  round follows too while the card has had fewer reviews than the rule `reviewsmin` says, and at each such review
+  while the rule `minorstop` is off.
 
 A `NO-GO` with no finding to fix, such as one that holds only an `UNPROVEN` line, blocks the card when none of the
 reasons above ends the loop at that review. The reason is
@@ -1019,8 +1043,9 @@ is in its own block under the finding, led by "Why the judge declined it" or "Wh
 starts a new line, code shows in a code font, and a file and line in it opens that line on GitHub.
 
 `harm` findings still open after the last review become follow-up issues, as below, and these become cards of their
-own. This includes the first review: when it is a `NO-GO` whose findings are all P2 or P3, the loop ends there
-(`new-p2`, above), and the card gets no fix session for them. A card whose issue is at the follow-up depth cap gets a
+own. With the default review rules, this includes the first review: when it is a `NO-GO` whose findings are all P2
+or P3, the loop ends there (`new-p2`, above), and the card gets no fix session for them. With `reviewsmin` over 1, or
+`minorstop` off, such a review gets a fix round instead, as `new-p2` says. A card whose issue is at the follow-up depth cap gets a
 fix round for them instead, as it files no follow-up, also for a finding that names one of the pack's `pipelineFiles`.
 It gets no fix round when another reason above ends the loop at that review, such as `max-reviews` at its last
 review or `test-fix` after a fix of failed tests. A finding that the

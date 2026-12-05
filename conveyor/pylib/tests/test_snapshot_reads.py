@@ -400,6 +400,20 @@ class Pack(unittest.TestCase):
         self.assertEqual(facts.packcheck({}, {"type": "object", "if": {}}), [": the schema uses if, which pack.sh does not check"])
         self.assertRaises(facts.PackError, facts.packcheck, {"s": "x"}, {"properties": {"s": {"pattern": "("}}})
 
+    def test_packcheck_reviews(self):
+        # A maximum, and review.minReviews over review.maxReviews (each its default when left out), as lib/pack.sh's
+        # CHECK words them. Bugs: the schema's maximum is refused as a keyword pack.sh does not check, so no snapshot
+        # reads the pack; or a pack with a review limit over 50, or a least over a most, is read as passing.
+        n = {"type": "integer", "minimum": 1, "maximum": 50}
+        s = {"type": "object", "properties": {"review": {"type": "object", "properties": {
+            "maxReviews": dict(n, default=3), "minReviews": dict(n, default=1)}}}}
+        self.assertEqual(facts.packcheck({"review": {"maxReviews": 51, "minReviews": 51}}, s),
+                         [".review.maxReviews: 51 is above 50", ".review.minReviews: 51 is above 50"])
+        self.assertEqual(facts.packcheck({"review": {"minReviews": 4}}, s), [".review.minReviews: 4 is more than review.maxReviews 3"])
+        self.assertEqual(facts.packcheck({"review": {"minReviews": 3, "maxReviews": 2}}, s), [".review.minReviews: 3 is more than review.maxReviews 2"])
+        self.assertEqual(facts.packcheck({"review": {"minReviews": 50, "maxReviews": 50}}, s), [])
+        self.assertEqual(facts.packcheck({}, s), [])
+
 
 class Report(unittest.TestCase):
     def test_reportguess(self):

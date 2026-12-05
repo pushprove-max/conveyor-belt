@@ -7,7 +7,7 @@ import type { Tab } from './units-actions'
 import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, seatFromGit, seenOf, tableText, toasts } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
 import type { Line } from './elements'
-import type { Fetched, Research, Seen, State } from './sources'
+import type { Fetched, OwnAt, Research, Seen, State } from './sources'
 
 // Conveyor's board: what needs you, the cards on the belt, the queue, what landed today and the two lanes, as
 // `/units` and a side pane; with the pane on, a toast for a card that newly needs you or lands. One fetch a minute
@@ -232,24 +232,26 @@ const feedText = (text: string) => {
 }
 // The session's own project, as the last fetch named it (the host file's record whose main is this checkout, else, with
 // a build machine, the record named as its folder; units-fetch.sh): its cards
-// carry no project name, in the feed's board as in the host's. Empty until a fetch names one.
+// carry no project name, in the feed's board as in the host's. Empty until a fetch names one. ownAt: the machine and
+// main the fetch's ownat line names, where a feed's board takes own (boardOfFeed); null with no such line.
 let own = ''
+let ownAt: OwnAt | null = null
 // The main checkout of the feed record whose snapshot carries this checkout's test map, as the last fetch named it (its
 // maprec line): this checkout, or on a build machine the main of the record named as this checkout's folder. Empty
 // until a fetch names one. mapHost: the machine the fetch's maphost line names (the ssh target it reads the map at,
 // empty for this machine), whose feed alone carries the map; null with no such line.
 let mapRec = ''
 let mapHost: string | null = null
-// The last board built from the feed, with its text, the own, mapRec and mapHost it was built for and the Time it wrote its notes' times
+// The last board built from the feed, with its text, the own, ownAt, mapRec and mapHost it was built for and the Time it wrote its notes' times
 // in (clockOf(0), "12:00 AM" or "00:00"): the same text is not parsed into cards again under the same Time. null: the
 // text is not a feed.
-let feedBuilt: { key: string; own: string; mapRec: string; mapHost: string | null; clock: string; board: Board } | null = null
+let feedBuilt: { key: string; own: string; ownAt: OwnAt | null; mapRec: string; mapHost: string | null; clock: string; board: Board } | null = null
 const feedBoardOf = (key: string): Board | null => {
   const clock = clockOf(0)
-  if (feedBuilt?.key !== key || feedBuilt.own !== own || feedBuilt.mapRec !== mapRec || feedBuilt.mapHost !== mapHost || feedBuilt.clock !== clock) {
+  if (feedBuilt?.key !== key || feedBuilt.own !== own || feedBuilt.ownAt !== ownAt || feedBuilt.mapRec !== mapRec || feedBuilt.mapHost !== mapHost || feedBuilt.clock !== clock) {
     const f = parseStream(key)
     if (!f) return null
-    feedBuilt = { key, own, mapRec, mapHost, clock, board: boardOfFeed(f, own, mapRec, mapHost) }
+    feedBuilt = { key, own, ownAt, mapRec, mapHost, clock, board: boardOfFeed(f, own, mapRec, mapHost, ownAt) }
   }
   return feedBuilt.board
 }
@@ -324,6 +326,8 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
   const now = await $.clock.now()
   if (f) {
     own = f.own
+    // A new object only when the line changed: feedBoardOf compares it by reference.
+    if (f.ownAt?.ssh !== ownAt?.ssh || f.ownAt?.main !== ownAt?.main) ownAt = f.ownAt
     mapRec = f.mapRec
     mapHost = f.mapHost
     foremanDir = f.foremanDir

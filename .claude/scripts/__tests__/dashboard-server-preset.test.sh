@@ -4,7 +4,8 @@
 # takes (list, show, diff, apply with --skip, undo, save, export, import, delete) and runs them on the host; an import
 # sends the text of the file the page read, which the host's command reads from a file of its own, removed after.
 # The rule Test step's teststep=on|solo, the rule Follow-up depth's followupdepth=<1-5> and the rule Mutation checks'
-# mutwhen=<off|test|build|both> and mutmin=<1-100> go through action rules.
+# mutwhen=<off|test|build|both> and mutmin=<1-100>, and the Reviews rows' reviewsmax=<1-50> and reviewsmin=<1-50>, go
+# through action rules.
 # Bug each case catches: a shape that reaches the host's shell unchecked, a preset action the Board sends that the
 # server refuses, or an import whose text the host's command did not get whole, or whose file was left behind.
 set -uo pipefail
@@ -66,6 +67,13 @@ for args in (['mutwhen=off'], ['mutwhen=test'], ['mutwhen=build'], ['mutwhen=bot
     check('takes rules %s' % args, ok(args, 'rules'), args)
 for args in (['mutwhen=always'], ['mutwhen=on'], ['mutwhen='], ['mutmin=0'], ['mutmin=101'], ['mutmin=070'], ['mutmin='],
              ['mutmin=7.5'], ['mutmin=on'], ['mutmin=70;id'], ['mutwhen=test\n']):
+    check('refuses rules %s' % args, not ok(args, 'rules'), args)
+# Most and Least reviews per card: bug it catches, the Reviews rows' Custom Set (reviewsmax=12) and a Least button
+# (reviewsmin=8) refused by the server (HTTP 400) before conveyor.sh saw them, or a value conveyor.sh refuses passed on.
+for args in (['reviewsmax=1'], ['reviewsmax=12'], ['reviewsmax=50'], ['reviewsmin=8'], ['reviewsmax=4', 'reviewsmin=2'], ['minorstop=off']):
+    check('takes rules %s' % args, ok(args, 'rules'), args)
+for args in (['reviewsmax=0'], ['reviewsmax=51'], ['reviewsmin=012'], ['reviewsmax='], ['reviewsmax=2.5'], ['reviewsmin=on'],
+             ['reviewsmax=3;id'], ['reviewsmin=3\n']):
     check('refuses rules %s' % args, not ok(args, 'rules'), args)
 cmd = ds.control_script('preset', ['apply', 'solo', '--skip', 'cap'], '/m', '2026-11-28', '/r', 'u')
 check('runs preset apply', cmd.endswith(" preset apply solo --skip cap") and 'CONVEYOR_MAIN=/r ' in cmd, cmd)

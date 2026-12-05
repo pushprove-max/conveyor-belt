@@ -187,9 +187,14 @@
   }
   // Panel id opened when it is collapsed, for a control that jumps into it: a panel's ctx.expand and an overlay's (app-feed.js).
   function expand(id) { if (modules.has(id) && app.layouts[tabOf(id)].collapsed.includes(id)) toggle('collapsed', id, false); }
-  // Restore puts the tab in view back as it was by default, with the density, theme, time and date.
+  // Restore puts the tab in view back as it was by default, with the density, theme, time and date. A page with a fixed
+  // layout (v2.html) keeps its own order: the default order names the panel in its Action Dock, which the grid then took.
   function reset() {
-    change(() => { app.layouts[app.tab] = defaults(app.tab); app.prefs = { ...PREFS0 }; }, `Default layout of ${TABS.find((x) => x[0] === app.tab)[1]} restored`);
+    change(() => {
+      const d = defaults(app.tab);
+      app.layouts[app.tab] = app.fixedLayout ? { ...d, order: lay().order } : d;
+      app.prefs = { ...PREFS0 };
+    }, `Default layout of ${TABS.find((x) => x[0] === app.tab)[1]} restored`);
   }
 
   // ---- a panel's length ----

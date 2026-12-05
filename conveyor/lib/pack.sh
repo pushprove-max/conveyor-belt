@@ -17,7 +17,7 @@ SCHEMA=$(cd "$PACKLIB/../schema" && pwd -P)/pack.schema.json; unset PACKLIB
 
 CHECK='
 def KNOWN: ["$schema", "$id", "$comment", "title", "description", "default", "type", "required", "properties",
-  "additionalProperties", "items", "enum", "minimum", "minLength", "minItems", "maxItems", "pattern"];
+  "additionalProperties", "items", "enum", "minimum", "maximum", "minLength", "minItems", "maxItems", "pattern"];
 # A field the pack held once, and where its setting lives now.
 def MOVED: {".judge": "the pack holds the review judge no more: it is set in the control record, with conveyor.sh control judge <on|off> and conveyor.sh control judge always [<kind>...], or on the Board"};
 def is($t): $t == type or ($t == "integer" and type == "number" and . == floor);
@@ -34,6 +34,7 @@ def errs($s; $p):
     else
       (if $s.enum != null and ($s.enum | any(.[]; . == $v) | not) then "\($p): \($v | tojson) is not one of \($s.enum | tojson)" else empty end),
       (if $s.minimum != null and type == "number" and . < $s.minimum then "\($p): \(.) is below \($s.minimum)" else empty end),
+      (if $s.maximum != null and type == "number" and . > $s.maximum then "\($p): \(.) is above \($s.maximum)" else empty end),
       (if $s.minLength != null and type == "string" and length < $s.minLength then "\($p): shorter than \($s.minLength)" else empty end),
       # pattern: a regular expression of jq'"'"'s test(), whose $ also matches before a last newline: a schema anchors with \A and \z.
       (if $s.pattern != null and type == "string" and (test($s.pattern) | not) then "\($p): \(tojson) does not match \($s.pattern)" else empty end),
@@ -64,8 +65,14 @@ def pickrange($s): objects | .pick | objects | to_entries[] | .key as $k | .valu
   | .min as $mn | .max as $mx | ($o | index($mn)) as $lo | ($o | index($mx)) as $hi
   | select($lo != null and $hi != null and $lo > $hi)
   | ".pick.\($k).\($m): min \(.min) comes after max \(.max) (the efforts in order: \($o | join(", ")))";
+# A card'"'"'s least reviews are at most its most (review.minReviews, review.maxReviews, each its default when left out), as
+# `control rules` holds rules.reviewsmin to rules.reviewsmax (reviewsbad(), pylib/control/rules.py).
+def reviewrange($s): objects | .review | objects | ($s.properties.review.properties // {}) as $d
+  | (.minReviews // $d.minReviews.default) as $mn | (.maxReviews // $d.maxReviews.default) as $mx
+  | select(($mn | type) == "number" and ($mx | type) == "number" and $mn > $mx)
+  | ".review.minReviews: \($mn) is more than review.maxReviews \($mx)";
 [$schema[0] | unknown("")] as $bad
-| if $bad != [] then $bad[] elif length != 1 then "\(length) JSON documents, not one" else .[0] | errs($schema[0]; ""), plugin, lintentry, pickrange($schema[0]) end'
+| if $bad != [] then $bad[] elif length != 1 then "\(length) JSON documents, not one" else .[0] | errs($schema[0]; ""), plugin, lintentry, pickrange($schema[0]), reviewrange($schema[0]) end'
 
 # get's field ($f) of the pack ($v) by the schema ($s): the field's schema, walked by its keys, and none means the
 # schema does not name it (exit 2).

@@ -265,7 +265,7 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
 # are the session's totals so far: the last result's and the largest are taken.
 SESSIONREAD=$(<"$CODE/jq/sessionread.jq") SESSID='first(inputs | fromjson? | objects | .session_id | strings | select(test("^[0-9A-Za-z-]+$")))' # SESSID: the session id a Claude output's events name
 # A Claude session's fields when its output holds no token usage: Claude Code's own transcript of that session is
-# read with SESSIONREAD (each answer once: the usage of its last event), and its tokens, usage, cacheFirst and the models
+# read with SESSIONREAD (each answer once: the usage of its last event), and its tokens, usage, cacheFirst, requests, readBands and the models
 # that ran take the place of unread, so the step is priced. The transcript is <account folder, ~/.claude for the default
 # login>/projects/<the worktree's real path, each character but a letter or digit made ->/<session id>.jsonl, the id the
 # output's events name. Fields that hold a usage, an output that names no session, and a transcript that is missing or
@@ -276,7 +276,7 @@ transcribed() { # <the step's fields> <output file> <worktree> <account folder, 
     && id=$(jq -rRn "$SESSID" "$2" 2>/dev/null) && [ -n "$id" ] \
     && p=$(claudeprojdir "$3" "$4") && t=$p/$id.jsonl && [ -s "$t" ] \
     && u=$(jq -cRn --arg m "$(jq -r '.model // ""' <<<"$1")" --arg e "" --argjson s 0 "$SESSIONREAD" "$t" 2>/dev/null | tail -n 1 \
-      | jq -ce 'select((.usage | type) == "object" and .unread == null) | {tokens, usage, cacheFirst, stats: (.stats // {} | {models, byModel, cacheHit})}' 2>/dev/null); then
+      | jq -ce 'select((.usage | type) == "object" and .unread == null) | {tokens, usage, cacheFirst, stats: (.stats // {} | {models, byModel, cacheHit} + ({requests, readBands} | with_entries(select(.value != null))))}' 2>/dev/null); then
     jq -c --argjson u "$u" 'del(.unread) + {tokens: $u.tokens, usage: $u.usage} + (if $u.cacheFirst == null then {} else {cacheFirst: $u.cacheFirst} end) | .stats = ((.stats // {}) + $u.stats)' <<<"$1"
   else printf '%s\n' "$1"; fi
 }
@@ -286,14 +286,14 @@ transcribed() { # <the step's fields> <output file> <worktree> <account folder, 
 OPENCODEREAD=$(<"$CODE/jq/opencoderead.jq")
 CODEXREAD=$(<"$CODE/jq/codexread.jq")
 # What a Codex review's events say of it: its tokens and split (the turns completed, else $run, the running
-# total its session file held), and its turns and tool calls by kind (the items that are not a message or reasoning), and cacheHit, the share of input read from the cache (null when no input). Nothing when no usage is there.
+# total its session file held), and its turns and tool calls by kind (the items that are not a message or reasoning), and cacheHit, the share of input read from the cache (null when no input). Nothing when no usage is there. cacheFirst: its first completed turn's {input (all its input tokens, cached among them), cached}, as a Claude line's keeps its first request's cache; none when no turn completed ($run is a running total, not a first turn).
 REVIEWREAD='[inputs | fromjson? // empty] as $all
   | ([$all[] | select(.type == "item.completed") | .item.type // "item"]) as $it
   | ($all | map(select(.type == "turn.completed") | .usage | objects)) as $t
   | (if ($t | length) > 0 then $t elif $run != null then [$run] else [] end)
   | {input: (map((.input_tokens // 0) - (.cached_input_tokens // 0)) | add), read: (map(.cached_input_tokens // 0) | add), output: (map(.output_tokens // 0) | add)}
   | select(.input != null) | {tokens: {codex: (.input + .output)}, usage: ., model: $m, effort: $e, sec: $s, stats: {cacheHit: (if (.input + .read) > 0 then .read / (.input + .read) * 1000 | round / 1000 else null end),
-    turns: ($t | length), tools: ($it | map(select(IN("agent_message", "reasoning", "item") | not)) | group_by(.) | map({key: .[0], value: length}) | from_entries)}}'
+    turns: ($t | length), tools: ($it | map(select(IN("agent_message", "reasoning", "item") | not)) | group_by(.) | map({key: .[0], value: length}) | from_entries)}} + (if ($t | length) > 0 then {cacheFirst: ($t[0] | {input: (.input_tokens // 0), cached: (.cached_input_tokens // 0)})} else {} end)'
 # What an OpenCode run's events (opencode run --format json) say of it, always one object: the usage each step reports
 # when it ends (step_finish: input, output, reasoning, cache read and write, each apart from the others, and cost, the
 # dollars OpenCode prices them at), summed. usage is {input, write, read, output, cost}, reasoning counted as output, as
@@ -403,7 +403,7 @@ TRYFOLD=$(<"$CODE/jq/tryfold.jq") # the jq defs the two folds of a step's tries 
 # (BOTHTRIES): when a refused try's usage is unknown or only part of it, or it ran on another model, unread says so,
 # so the step is priced as an estimate, never as exact; the usage counted is kept (one try's alone when the other's is unknown, with its split; a try's on another model in alsoUsed, with its split: TRYFOLD). An OpenCode cost (usage.cost) is the sum when both report one, else left out. A resumed try (session1()) leaves it resumed, or resumedEmpty; a fix try that resumed the last session, or lost that resume, leaves it resumedFix or resumeLost, as the try after it starts fresh.
 APIFOLD="$TRYFOLD"'
-  addapi($p) | .sec += $p.sec | keepfirst($p) | addmisses($p) | (if .tokens != null or $p.tokens != null then .tokens = add2(.tokens; $p.tokens) else . end) | (if $p.resumed then .resumed = $p.resumed else . end) | (if $p.resumedFix then .resumedFix = true else . end) | (if $p.resumedEmpty then .resumedEmpty = true else . end) | (if $p.resumeLost then .resumeLost = true else . end) | .alsoUsed = ((.alsoUsed // []) + ($p.alsoUsed // []))
+  addapi($p) | .sec += $p.sec | keepfirst($p) | addreqs($p) | addmisses($p) | (if .tokens != null or $p.tokens != null then .tokens = add2(.tokens; $p.tokens) else . end) | (if $p.resumed then .resumed = $p.resumed else . end) | (if $p.resumedFix then .resumedFix = true else . end) | (if $p.resumedEmpty then .resumedEmpty = true else . end) | (if $p.resumeLost then .resumeLost = true else . end) | .alsoUsed = ((.alsoUsed // []) + ($p.alsoUsed // []))
   | if $p.model != null and $p.model != .model then .unread //= otherwhy($p; "a try the model API refused") | if ($p.usage | type) == "object" then .alsoUsed += [also($p)] else . end
     elif (.usage | type) == "object" and ($p.usage | type) == "object" then fold($p)
       | if $p.unread then .unread //= $p.unread else . end

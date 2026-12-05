@@ -633,7 +633,7 @@ class CardRecord(Shape):
     resumeLost: Annotated[bool, ALT] = ABSENT
     port: Literal[True] | None = ABSENT
     alsoUsed: Annotated[list[AlsoUsed], ALT] = ABSENT
-    cacheFirst: Annotated[CacheFirst, ALT] = ABSENT
+    cacheFirst: Annotated[CacheFirst | dict[str, float], ALT, lambda v: sorted(v) in (["read", "write"], ["cached", "input"])] = ABSENT  # a Claude session's first request {read, write}; a Codex review's first turn {input, cached} (REVIEWREAD)
     diag: Annotated[Diag, ALT] = ABSENT
     misses: Misses | None = ABSENT
     missModels: AStrs = ABSENT

@@ -397,6 +397,17 @@ def splitset(f):
             for i, k in enumerate(("doneWhen", "files", "areas", "chars"))}
 
 
+def reviewset(f):
+    """prv: the pack's review.maxReviews, review.minReviews and review.minorStop, each the schema's default when left
+    out, as {max, min, minorStop}: the review rules in force where the control record's rules.reviewsmax, reviewsmin or
+    minorstop is not set (reviewrules(), lib/control.sh). None when the pack fails its check."""
+    try:
+        mx, mn, ms = [f.get(f"review.{k}") for k in ("maxReviews", "minReviews", "minorStop")]
+    except PackError:
+        return None
+    return {"max": mx, "min": mn, "minorStop": ms}
+
+
 def keptpart(f, name, key, make):
     """snappart(): the part kept under key in STATE's snapparts folder, else make() written there; None when make
     gives none."""

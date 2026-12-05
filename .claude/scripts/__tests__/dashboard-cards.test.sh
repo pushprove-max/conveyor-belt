@@ -166,7 +166,7 @@ P=$(snap '{"needsYou": {"waiting": [{"card": "c1-12", "issue": 12, "title": "But
   "control": {"mode": "pause", "cap": null, "guard": 90, "held": [30], "order": [], "rules": {"P0": true, "P1": true, "P2": true, "followups": true, "never": ["area:infra"], "healsdays": 30}, "model": null, "reviewer": null, "judgeOn": true, "suiteMachine": {"kind": "ssh", "target": "dev@192.0.2.7", "dir": "~/suite"}},
   "modelSettings": {"builder": {"model": "claude-x", "effort": "medium", "modelFrom": "seed", "effortFrom": "seed", "choices": ["claude-x"], "efforts": ["low"]},
     "judge": {"model": "claude-j", "effort": "high", "modelFrom": "seed", "effortFrom": "seed", "choices": ["claude-j"], "efforts": ["high"], "default": "claude-j"}},
-  "prices": {"seen": []}, "areaPrefix": "team/", "packLandAs": "pr", "packPrMerge": "idle", "packPick": {"lists": {"builder": {"claude-x": {"min": "medium", "max": "high"}}}, "efforts": {"claude": ["low", "medium", "high"]}}, "packSplit": {"files": {"n": 5, "from": "pack"}}, "presets": {"file": "presets.json", "unread": null, "presets": [{"id": "solo", "name": "Solo"}], "skipped": [], "here": null}, "standing": ["asked-fix"], "pushCheck": false, "lintCommands": [{"run": "shellcheck {files}", "files": ["*.sh"]}], "snapshotAt": "2026-11-05T00:00:02Z", "snapshotEvery": 300, "snapshotFailed": {"since": "2026-11-05T00:00:02Z", "error": "jq: Argument list too long"},
+  "prices": {"seen": []}, "areaPrefix": "team/", "packLandAs": "pr", "packPrMerge": "idle", "packPick": {"lists": {"builder": {"claude-x": {"min": "medium", "max": "high"}}}, "efforts": {"claude": ["low", "medium", "high"]}}, "packSplit": {"files": {"n": 5, "from": "pack"}}, "packReviews": {"max": 4, "min": 2, "minorStop": false}, "reviewStops": {"go": 7, "newP2": 3, "maxReviews": 1, "repeat": 0, "other": 2}, "presets": {"file": "presets.json", "unread": null, "presets": [{"id": "solo", "name": "Solo"}], "skipped": [], "here": null}, "standing": ["asked-fix"], "pushCheck": false, "lintCommands": [{"run": "shellcheck {files}", "files": ["*.sh"]}], "snapshotAt": "2026-11-05T00:00:02Z", "snapshotEvery": 300, "snapshotFailed": {"since": "2026-11-05T00:00:02Z", "error": "jq: Argument list too long"},
   "health": {"state": "paused", "reason": "the loop says why", "unchecked": 2, "guard": {"at": 90, "reading": 42, "readAt": "'"$(ago 60)"'", "missing": false}, "cycles": [[40, 41]],
     "engineStopped": {"pid": 1234, "since": "2026-11-05T00:00:00Z", "pids": [1234, 1235]},
     "pressure": {"state": "Busy", "cpu": 45.5, "memory": 1.5, "wakeMs": 0.2, "freeMB": null, "why": "CPU pressure 45.5% is at or above 40%"},
@@ -442,6 +442,11 @@ q '.panels.rules.data.packPick == {lists: {builder: {"claude-x": {min: "medium",
   "the Rules part gives the pack's pick lists, and a Board card the seats of its pick"
 # Split large issues: without the limits in force the Rules tab's four limit rows cannot show them.
 q '.panels.rules.data.packSplit == {files: {n: 5, from: "pack"}}' "the Rules part gives the pack's split limits"
+# Bug: the Rules part dropped packReviews and reviewStops, so with a current engine the three Reviews rows showed
+# "needs a newer Conveyor" and the figures row no chips. A snapshot with neither (widgetshop's, an older engine) has
+# neither key: the page reads a missing packReviews as an engine that takes none of the three rules.
+q '.panels.rules.data | .packReviews == {max: 4, min: 2, minorStop: false} and .reviewStops == {go: 7, newP2: 3, maxReviews: 1, repeat: 0, other: 2}
+  and (.others.widgetshop | has("packReviews") or has("reviewStops") | not)' "the Rules part gives the pack's review rules and why cards stopped reviewing, only when the snapshot has them"
 # Rules presets (#1818): without the snapshot's presets the Rules tab's preset bar, Presets and Preview have no list.
 q '.panels.rules.data.presets == {file: "presets.json", unread: null, presets: [{id: "solo", name: "Solo"}], skipped: [], here: null}' "the Rules part gives the snapshot's presets"
 # The Rules tab has the loop's state (its tab's count), the models, the limit reading, the waits and every held

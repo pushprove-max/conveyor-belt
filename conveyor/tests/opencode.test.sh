@@ -38,7 +38,7 @@ EOF
     || fail "the live record of the OpenCode build: $live"
   [ "$(head -n 1 "$STUB/oc-run")" = 'run --model prov/mod-1 --format json --auto' ] && [ "$(sed -n 2p "$STUB/oc-run")" = "$wt" ] \
     || fail "OpenCode was not run on the model in the worktree: $(cat "$STUB/oc-run")"
-  head -n 1 "$STUB/oc-brief" | grep -qF "Conveyor card $c." && grep -qF 'body of 7' "$STUB/oc-brief" || fail "OpenCode was not given the card's prompt: $(head -c 300 "$STUB/oc-brief")"
+  [ "$(head -n 1 "$STUB/oc-brief")" = '# Rules' ] && grep -q "^Conveyor card $c\. " "$STUB/oc-brief" && grep -qF 'body of 7' "$STUB/oc-brief" || fail "OpenCode was not given the card's prompt: $(head -c 300 "$STUB/oc-brief")"
   # The plugin is from the code the card runs: its copy of its commit (<worktree>.code/<commit>/conveyor, cardload())
   # when the stub saw one, the engine folder when it saw none.
   code=$(cat "$STUB/oc-code" 2>/dev/null)

@@ -1758,12 +1758,14 @@ limits, Self-heals expiry, push, Land as, Merge PR, lint, visible changes and th
 issue. It can also set the lanes (`lanes`) and whether they lend themselves (`laneLend`), the Card account and the
 Review account (`account`, `reviewAccount`), the fix and test fix seats (`fix`, `testFix`), where a collaborator's new
 issues start (`startCollaborator`), Release suite runs on (`suiteMachine`), and the rules `blockrun`, `dayusd`,
-`docsweeps`, `harmbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build) and `serena`. A
-preset saved from a project holds each of these at the project's value. A preset never holds the per-card settings
+`docsweeps`, `harmbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build), `serena`,
+`reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.
+Factory default sets the three review rules to the pack's setting. A preset never holds the per-card settings
 (`cards`), `filing`, `pickBack`, `testsFrom`, the held, released, forced or pinned issues, or the host file's settings.
 It never holds the time a devbox last ran its setup (`setupAt`).
 
-An apply writes the preset's values to the control record in one write, with the checks of `conveyor.sh control`. The
+An apply writes the preset's values to the control record in one write, with the checks of `conveyor.sh control`. An
+apply, put back or undo that would leave `reviewsmin` over `reviewsmax` is refused, as `control rules` refuses it. The
 record then keeps the preset's name, its version and the values it applied. A seat whose CLI the machine has not
 installed stays as it is. An account that the host file does not list stays as it is. A devbox for Release suite runs
 on stays as it is on a machine with no `devbox` command. A named devbox that `devbox list` does not show stays as it is
