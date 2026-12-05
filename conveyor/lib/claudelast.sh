@@ -4,7 +4,7 @@
 # does for claudepurge(), ocpurge() and agypurge()). <worktree>.claudelast is one JSON object: id (the session id its output names,
 # SESSID for Claude, OCSESSID for OpenCode; a Codex session's thread_id, cxthread(); an agy session's conversation id,
 # AGYCONVID), agent (claude, opencode, codex or antigravity),
-# end (epoch seconds), ctx (the context of its last answer: input, cache read and cache write tokens, null when its
+# end (epoch seconds: for Claude its last answer's time, CLEND, else when the session ended), ctx (the context of its last answer: input, cache read and cache write tokens, null when its
 # output shows none; for OpenCode its
 # last step_finish's; for agy the input and cache reads of its last step that ended with a usage, agyuse (AGYUSE,
 # lib/agy.sh) splitting either shape; a Codex session's input tokens of its last request, from the last token_count event of the session
@@ -43,8 +43,17 @@ CLCTX='[inputs | fromjson? | objects | select(.type == "assistant") | .message.u
 # CLMU: the session's totals by model so far a Claude output gives: its last result's modelUsage (one JSON object), as
 # a resumed session's result counts each call before it too; nothing when none.
 CLMU='[inputs | fromjson? | objects | select(.type == "result") | .modelUsage | objects] | last | objects'
+# ISOTS: the jq def ts, the seconds since 1970 (with their fraction) of an ISO-8601 UTC time a Claude or Codex event
+# gives (2026-12-01T09:00:03.500Z, or with no fraction); nothing for any other value. claudelast() and
+# perf_streamread() (lib/perf.sh) both read it.
+ISOTS='def ts: strings | capture("^(?<s>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?<f>\\.[0-9]+)?Z$")
+    | (.s + "Z" | fromdate) + ("0" + (.f // "") | tonumber); '
+# CLEND: the second (its fraction dropped) of a Claude output's last answer of the model (the timestamp of its last
+# assistant event whose model is not <synthetic>, the note of an API error no model answered); nothing when none reads.
+# The session's prompt cache was last written then, not when the CLI exited: its Stop hook may run long after.
+CLEND=$ISOTS'[inputs | fromjson? | objects | select(.type == "assistant" and .message.model? != "<synthetic>") | .timestamp | ts] | last | numbers | floor'
 claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt its last try was told>] [<the session ids of the step's earlier tries whose output showed a compaction (session1())>]
-  local id='' ctx='' roll='' cp='' old oc told='' tl='{}' mc=null mu=''
+  local id='' ctx='' roll='' cp='' old oc told='' tl='{}' mc=null mu='' end=$EPOCHSECONDS e
   case $2 in
     # A Claude session's tools: its --disallowedTools and its MCP config (the Serena serenaargs() gave builder(), else
     # none), and its route (the fallback proxy when PROXY_NOW is set), for warmping(); none when that config cannot be read.
@@ -53,6 +62,8 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt
       id=$(jq -rRn "$SESSID" "$1.out" 2>/dev/null)
       ctx=$(jq -rRn "$CLCTX" "$1.out" 2>/dev/null); mu=$(jq -cRn "$CLMU" "$1.out" 2>/dev/null)
       cp=$(jq -Rn "$CPBOUND" "$1.out" 2>/dev/null); [ -z "$id" ] || [[ " ${7:-} " != *" $id "* ]] || cp=true
+      # end: its last answer's time (CLEND), not the exit after its Stop hook; now when none reads or it is later than now.
+      e=$(jq -rRn "$CLEND" "$1.out" 2>/dev/null); [[ $e =~ ^[0-9]+$ ]] && [ "$e" -le "$end" ] && end=$e
       # No usage on any of its answers (CLCTX: a session that ended on its question to the owner, an output cut short): on record
       # still, ctx null, so askowner() (lib/decision.sh) can resume it with the owner's answer; no fix resumes it
       # (fixresume()) and no ping warms it (warmdue()).
@@ -85,7 +96,7 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt
   # The session file of the session the record named before, unless it is this one's.
   [ -n "$old" ] || cxlastpurge "$1"
   [ -n "$id" ] \
-    && printf '%s' "$told" | jq -cRs --arg id "$id" --arg ag "$2" --argjson end "$EPOCHSECONDS" --argjson ctx "$ctx" --argjson cp "$cp" --arg m "$3" --arg a "$4" --arg st "${5:-build}" --argjson tl "$tl" --argjson mu "${mu:-null}" \
+    && printf '%s' "$told" | jq -cRs --arg id "$id" --arg ag "$2" --argjson end "$end" --argjson ctx "$ctx" --argjson cp "$cp" --arg m "$3" --arg a "$4" --arg st "${5:-build}" --argjson tl "$tl" --argjson mu "${mu:-null}" \
       '{id: $id, agent: $ag, end: $end, ctx: $ctx, compacted: $cp, model: $m, account: $a, step: $st, told: .} + $tl + (if $mu == null then {} else {mu: $mu} end)' >"$1.claudelast.new" 2>/dev/null \
     && mv -f "$1.claudelast.new" "$1.claudelast" || { rm -f "$1.claudelast" "$1.claudelast.new" "$roll"; }
 }
@@ -175,7 +186,8 @@ seatroute() { # <agent> <model>
 }
 # Whether a review fix of <worktree> now would resume its warm session: the fix seat (seat()) read as session1() reads it
 # (seatroute()), and fixresume() names a session for it. Fails when the seat cannot be read, or no session is warm.
-# afterreview() (lib/card.sh) asks it before a first review's new-p2 stop: a warm session fixes the P2s in one round.
+# afterreview() (lib/card.sh) asks it before a first review's new-p2 stop: a warm session fixes the P2s in one round;
+# warmdue() asks it before each keep-warm ping.
 fixcanresume() { # <worktree>
   local s model agent r
   s=$(seat fix 2>/dev/null) && jqget "$s" model model agent agent && r=$(seatroute "$agent" "$model") || return 1
@@ -206,10 +218,11 @@ WARMPROMPT='Reply with the one word OK.' WARMWAIT=120
 # disallowed that is not empty, an mcp that is an object or null) with its route (a proxyNow true or false), is due
 # FIXWARMPING seconds after it ended. Fails for any other record (an OpenCode, Codex or agy one, a context at or over
 # FIXRESUMECTX, a cold one, one with no tools or route on record: a ping with other tools misses the session's cache),
-# a missing file or one that is not one JSON object, and a
-# FIXWARMPING of 0 or not a whole number.
+# a missing file or one that is not one JSON object, a
+# FIXWARMPING of 0 or not a whole number, and a session the review fix would not resume (fixcanresume(): the fix seat
+# runs another agent, model or account, or cannot be read), as a ping of it buys nothing.
 warmdue() { # <worktree>
-  [[ ${FIXWARMPING:-} =~ ^[0-9]+$ ]] && [ "$FIXWARMPING" -gt 0 ] || return 1
+  [[ ${FIXWARMPING:-} =~ ^[0-9]+$ ]] && [ "$FIXWARMPING" -gt 0 ] && fixcanresume "$1" || return 1
   jq -es --argjson now "$EPOCHSECONDS" --argjson p "$FIXWARMPING" --argjson age "$FIXRESUMEAGE" --argjson cx "$FIXRESUMECTX" \
     'select(length == 1) | .[0] | objects
       | select((.agent // "claude") == "claude" and (.id | type) == "string" and (.id | test("^[0-9A-Za-z-]+$")) and (.model | type) == "string"

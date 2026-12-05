@@ -793,8 +793,8 @@ session's output, which Conveyor removes later. It holds no text of a prompt, a 
   `config.toml` can ask for one.
 
 While the review and the judge of a card run, Conveyor keeps the card's last Claude session in the prompt cache for
-the fix. When a fix could continue that session, and the session has had no request for the time that the pack's
-`tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1`). The request has the same tools, Serena
+the fix. When the `fix` seat could continue that session (the same CLI, model and account), and the session has had no
+answer from the model for the time that the pack's `tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1`). The request has the same tools, Serena
 and route as the session had, so that it uses the same prompt cache. It runs with the card's hooks off, so it gets
 none of the card's allowed permissions: it cannot run a tool that asks for one, such as Bash, Edit or Write. The
 card's denied and ask permissions still apply to it.
