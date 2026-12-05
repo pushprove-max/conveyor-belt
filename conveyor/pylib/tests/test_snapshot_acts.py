@@ -33,7 +33,8 @@ packget() { [ "$1" = test.command ] && printf -v "$2" '%s' "$CMD"; }
 
 def shell():
     """The shell's functions the commands are read with, and their stubs."""
-    return "\n".join([STUBS, *(f"{v}='{snapfix.quoted(f, v)}'" for v, f in (("RECJQ", "lib/testrun.sh"), ("NOTPASSED", "lib/testrun.sh"))),
+    return "\n".join([STUBS, *(f"{v}='{snapfix.quoted(f, v)}'" for v, f in (("RECJQ", "lib/testrun.sh"), ("NOTPASSED", "lib/testrun.sh"),
+                                                                              ("STEPLINE", "lib/records.sh"), ("CUTJQ", "lib/failat.sh"))),
                       *(snapfix.shfn(n, f) for n, f in FNS)])
 
 
@@ -135,6 +136,17 @@ class Acts(unittest.TestCase):
             got = acts.acts(F(cards), ls)
         self.assertEqual(got, {"cA-1": ["land", "fix", "shut"], "cB-2": ["shut"], "cC-3": [], "cD-4": [], "cF-6": [], "cG-7": ["shut"],
                                "cH-8": ["shut"], "cI-9": [], "cJ-10": ["shut"], "cK-11": ["land", "shut"]})
+
+    def test_landing_fit_keeps_land(self):
+        """Bug caught: the Board offers shut (Stop, keep work) to a card in its landing turn's fit or lint, which the
+        engine refuses: its stuckcard() reads past a start line of a fit or a lint run (STEPLINE, lib/records.sh) and
+        finds the land step, so shutends() leaves the card to land."""
+        gone = {"pid": 2 ** 22 + 7, "started": "Mon Jan  1 00:00:00 2001"}
+        for of in ("fit", "lint"):
+            ls = [line("cL-12", 12, "worktree", 1, **gone), line("cL-12", 12, "start", 2, of="land"), line("cL-12", 12, "start", 3, of=of)]
+            with tempfile.TemporaryDirectory() as d:
+                self.assertEqual(acts.stuckstep("cL-12", ls), "land", of)
+                self.assertEqual(acts.acts(F(d), ls), {"cL-12": []}, of)
 
     def test_live_record_that_does_not_read(self):
         """Bug caught: a live record that does not read, names two test runs or a pid no process has, still shows

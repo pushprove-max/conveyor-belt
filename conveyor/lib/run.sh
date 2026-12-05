@@ -24,8 +24,8 @@
 # control record's push rule off (land only, owed()), no push is owed: cards land on main one after another and the
 # loop pushes none of them; the Board's Push landed (fulltest()) or Push now (pushnow()) does.
 # stop, under the lock: which of the loop's cards in progress end, given as "<pid> <card>" lines. A card that
-# has begun filing its follow-ups or landing is left to finish: stopped there, it could leave filed issues with no
-# landing. So is a card that has begun filing the slices of a split (splitcheck(), growcheck(): lib/slices.sh) or has
+# has begun filing its follow-ups or landing (read past a fit's or lint's start line: stepline, lib/records.sh) is
+# left to finish: stopped there, it could leave filed issues with no landing. So is a card that has begun filing the slices of a split (splitcheck(), growcheck(): lib/slices.sh) or has
 # filed them: stopped, its issue would go back to the queue with its slices open. Under the lock, none of them can
 # begin either while this asks. A card that waits at its land step for a release run (releasewait(), lib/push.sh) or for another card's landing turn (landwait(), lib/claim.sh),
 # or after a landing that failed waits for room under the cap (caphold(), lib/cardland.sh), or waits for its seat's CLI (seatwait(), lib/control.sh: its live record names the CLI, so a filed line before it does not spare it), has begun neither (it files its follow-ups only once it has landed), and ends (bug #1076:
@@ -35,7 +35,7 @@ halt() { # <pid> <card> lines
   local p c
   while read -r p c; do
     [ -n "$p" ] && kill -0 "$p" 2>/dev/null || continue
-    stdb ask card "$c" 2>/dev/null | jq -es --arg c "$c" --argjson s "$(jq -e '.cli | strings' "$CARDS/$c.live" >/dev/null 2>&1 && echo true || echo false)" 'map(select(.card == $c)) | ((last | .step == "start" and (.waitFor | IN("release", "turn", "cap"))) or $s) as $w
+    stdb ask card "$c" 2>/dev/null | jq -es --arg c "$c" --argjson s "$(jq -e '.cli | strings' "$CARDS/$c.live" >/dev/null 2>&1 && echo true || echo false)" "$STEPLINE"'map(select(.card == $c and stepline)) | ((last | .step == "start" and (.waitFor | IN("release", "turn", "cap"))) or $s) as $w
       | ($w | not) and (any(.step | IN("filed", "landed", "closed", "blocked")) or (last | .step == "start" and (.of | IN("file", "land"))))
       or any(.[]; (.split, .grown) | objects | (.filed, .cards) | type == "array" and length > 0)' >/dev/null 2>&1 && continue
     kill -TERM $(tree "$p") 2>/dev/null; echo "$p $c"
@@ -249,8 +249,8 @@ cardgone() { # <card> <its last step>
 }
 # A card stuck in flight (#466): open, its worktree line (or, before it, its split check's start line, lib/slices.sh)
 # naming its process (pid and start), and either that process gone, or alive with no process of its step for a stall's
-# time (below). Its step is the one the Board shows it in: the step its last start line begins, else the one after its
-# last line. A step's process (a session, a review, a test run, a wait at the claim or for the machine or the model API,
+# time (below). Its step is the one its last start line begins, else the one after its last line, read past the start
+# line of a fit or a lint run (stepline, lib/records.sh), which begins no step of the engine's. A step's process (a session, a review, a test run, a wait at the claim or for the machine or the model API,
 # a bug card's run on main's code, the run on main of its failing cases, the repair lane's run: $CARDS/mainrun/<card>
 # .unfixed.live, .live, .repair.live) keeps a live record while it runs, and watch() ends one that makes no progress for
 # STUCK seconds; the step then waits REVIEW_PAUSE and runs once more, writing nothing meanwhile. So a card in its build,
@@ -263,7 +263,7 @@ cardgone() { # <card> <its last step>
 # process runs prints "<pid> <step> running" too.
 stuckcard() { # <card> [turn | any] [fresh: with turn, the card's records are asked of the store]
   local c=$1 p t s at m f
-  IFS=$'\t' read -r p t s at < <(if [ "${2:-}" = turn ] && [ -z "${3:-}" ]; then turncards; else stdb ask card "$c"; fi 2>/dev/null | jq -rs --arg c "$c" 'map(select(.card == $c and .step != "push")) as $l
+  IFS=$'\t' read -r p t s at < <(if [ "${2:-}" = turn ] && [ -z "${3:-}" ]; then turncards; else stdb ask card "$c"; fi 2>/dev/null | jq -rs --arg c "$c" "$STEPLINE"'map(select(.card == $c and .step != "push" and stepline)) as $l
     | ($l | map(select((.step == "worktree" or (.step == "start" and .of == "split")) and (.pid | type) == "number" and (.started | type) == "string")) | last) as $w | ($l | last) as $z
     | select($w != null and all($l[]; .step | IN("landed", "closed", "blocked", "pushed") | not))
     | [$w.pid, $w.started, (if $z.step == "start" then $z.of elif $z.step | IN("build", "fix", "rebase") then "review" elif $z.step == "brief" then "build"

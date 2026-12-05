@@ -1412,6 +1412,13 @@ Each time a card's change is put on a main that moved, the card's records get a 
 `clean` line. A card stacked on another card gets no `fit` line when its change is put on that card's change. It gets
 one when its change is later put on main.
 
+Each fit starts with a `start` line with `of` `fit`, before its `fit` line. This is true for a batch's fit too. A lint run after the card's review
+starts with a `start` line with `of` `lint`, before its `lint` line: at the landing gate, at a wait for a batch, and in
+the landing turn. The lint before a review has no such line. These lines name what the card does between its review
+and its Test or Land step. The card stays in its step: `stop`, `shut` and the stuck check read past these lines. The
+`start` line of the Test or Land step holds `waits`, the waits since the line before it, as a `review` line holds its
+judge wait.
+
 `conveyor.sh history records <card id>`, or `conveyor.sh history <card id>`, prints the card's record lines, its `land` and `fit` lines among them.
 
 ### How a batch lands

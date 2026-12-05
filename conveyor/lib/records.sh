@@ -312,14 +312,14 @@ linesum() { # <records file> <kept> <to> <filter>
   [ -d "${CODE:-}" ] || CODE=$HERE
   PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.snapshot.linesum "$1" "$2" "$3" "${form[@]}"
 }
-# A card's line written that is not a start line holds the waits noted for it (line()): the notes go, so no later line
+# A card's line written that holds the waits noted for it (HOLDSWAITS, lib/waits.sh): the notes go, so no later line
 # counts them again, whether record() or another writer of a line() (a batch's landed lines, a closed line) wrote it.
 # With RECSYNC set (`RECSYNC=1 began ...`: a line that alone records the action outside that follows it, lib/slices.sh),
 # the line is on disk before the append returns, else it fails with 3 (state.py append ... sync).
 append() { # <line>
   printf '%s\n' "$1" | stdb append cards ${RECSYNC:+sync} || return
   [[ $1 =~ ^\{\"card\":\"([^\"/]+)\",\"issue\":(-?[0-9]+),\"step\":\"([^\"]+)\" ]] || return 0
-  [ "${BASH_REMATCH[3]}" = start ] || rm -f "$CARDS/${BASH_REMATCH[1]}.waits" "$CARDS/${BASH_REMATCH[1]}.waits.cap"
+  { [ "${BASH_REMATCH[3]}" = start ] && ! jq -e "$HOLDSWAITS" <<<"$1" >/dev/null 2>&1; } || rm -f "$CARDS/${BASH_REMATCH[1]}.waits" "$CARDS/${BASH_REMATCH[1]}.waits.cap"
   # A closing line counts in the count of the cards blocked in a row (blockstep(), lib/blockrun.sh), and removes the
   # card's copy of its commit (codeoff()). A count that cannot be written is said; the line stays written.
   case ${BASH_REMATCH[3]} in landed | closed | blocked) codeoff "${BASH_REMATCH[1]}"
@@ -340,7 +340,12 @@ heldpick() { # <card>
   p=$(stdb ask card "$1" 2>/dev/null | jq -cs '[.[] | objects | .pick | objects] | last // empty' 2>/dev/null)
   [ -z "$p" ] || { PICK=$p; PICKCARD=$1; }
 }
-# A wait of the card, <seconds> long, noted for its next line that is not a start line: line() sums the waits of
+# The start line of a fit (lib/claim.sh) or a lint run after a review (lib/lint.sh, turnchecks()) names, for the Board, what a card does between its review and
+# its Test or Land step: no step of the engine's, so halt() and stuckcard() (lib/run.sh) read past it (stepline): a landing card is still landing.
+# shellcheck disable=SC2034 # STEPLINE: read in lib/run.sh
+STEPLINE='def stepline: .step != "start" or (.of | IN("fit", "lint") | not);'
+betweenstart() { record "$1" "$2" start ok "{\"of\":\"$3\"}"; } # <card> <issue> <fit | lint>
+# A wait of the card, <seconds> long, noted for its next line that holds waits (HOLDSWAITS): line() sums the waits of
 # each name into that line's waits, and append() removes the notes once the line is written.
 waitnote() { # <card> <name> <seconds>
   [ -n "$2" ] && [[ $3 =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "conveyor: waitnote: no name or no seconds for card $1: '$2' '$3'" >&2; return 1; }
@@ -390,13 +395,14 @@ line() { # <card> <issue> <step> <result> [extra json]
   [ -z "$tf" ] || ! m=$(printf '%s' "$x" | jq -c --arg r "$4" '{result: $r} * .' 2>/dev/null \
     | termmask "$tf" doneLines doneWhenItems reason result 2>/dev/null) || [ -z "$m" ] || x=$m
   [ -z "${PICK:-}" ] || [ "${PICKCARD:-}" != "$1" ] || p=$PICK
-  # The waits noted since the card's last line (lib/waits.sh: of a wait open, its ended seconds); a start line holds none, so they wait for the next line.
+  # The waits noted since the card's last line (lib/waits.sh: of a wait open, its ended seconds); a line that holds none (HOLDSWAITS) leaves them for the next line.
   # A start line has reloadSec: the seconds its code reload took (began(), lib/card.sh), 0 from a writer with no reload.
-  [ "$3" = start ] || { [ ! -s "$CARDS/$1.waits" ] && [ ! -s "$CARDS/$1.waits.cap" ]; } || w=$({ cat "$CARDS/$1.waits" "$CARDS/$1.waits.cap" 2>/dev/null || :; } | jq -cRn '[inputs | fromjson? | objects | select((.name | type == "string") and (.sec | type == "number")) | {name, sec}]' 2>/dev/null) || w='[]'
+  { [ ! -s "$CARDS/$1.waits" ] && [ ! -s "$CARDS/$1.waits.cap" ]; } || w=$({ cat "$CARDS/$1.waits" "$CARDS/$1.waits.cap" 2>/dev/null || :; } | jq -cRn '[inputs | fromjson? | objects | select((.name | type == "string") and (.sec | type == "number")) | {name, sec}]' 2>/dev/null) || w='[]'
   printf '%s' "$x" | jq -c --arg c "$1" --argjson i "$2" --arg s "$3" --arg r "$4" --arg repo "$REPO" --argjson p "$p" --argjson w "$w" \
     '. as $x | {card:$c,issue:$i,step:$s,time:(now|todate),tokens:{claude:0,codex:0},result:$r,sha:"",reason:"",repo:$repo} * $x | .reason |= .[0:1500]
      | if $p != null then .pick = $p else . end
-     | if $s == "start" then .reloadSec //= 0 else
+     | if $s == "start" then .reloadSec //= 0 else . end
+     | if ('"$HOLDSWAITS"' | not) then . else
          ($w + (if $s == "test" and (.wait | type == "number") then [{name: "slot", sec: .wait}] else [] end)
           + (if $s == "review" and (.judge | type == "object") and (.judge.sec | type == "number") then [{name: "judge", sec: .judge.sec}] else [] end)
           | map(select(.sec > 0)) | group_by(.name) | map({name: .[0].name, sec: (map(.sec) | add)})) as $ws

@@ -549,14 +549,14 @@ t_usdjudge() {
     || fail "a card whose steps cost \$4 and whose judge cost \$2 was not stopped at \$5 with \$6 in its reason, or a judge that ran no call hid its total: $(cat "$T/$CASE/run.out") $(st 'select(.step == "blocked") | .reason')"
 }
 # Bugs: a card's waits are lost or counted twice: two waitnote calls of one name are two entries in place of their sum;
-# a start line holds the waits (the Board would count them before the step that waited); the notes are kept after the
+# a start line but the Test or Land step's holds the waits (stepstart.test.sh has those); the notes are kept after the
 # line that holds them, so the next line counts them again; a test line's slot wait or a review line's judge seconds
 # are left out; or a card that never waited writes an empty or zero waits field.
 t_waits() {
   local w
   setup '[]'
   # The cards folder is made first, as the loop makes it before any card waits.
-  engine_once 'mkdir -p "$CARDS" && waitnote c1 claim 3 && waitnote c1 claim 4.5 && waitnote c1 turn 2 && record c1 1 start ok "{\"of\": \"test\"}"
+  engine_once 'mkdir -p "$CARDS" && waitnote c1 claim 3 && waitnote c1 claim 4.5 && waitnote c1 turn 2 && record c1 1 start ok "{\"of\": \"review\"}"
     record c1 1 test pass "{\"wait\": 12}" && [ ! -e "$CARDS/c1.waits" ] || exit 1
     record c1 1 review ok "{\"judge\": {\"sec\": 9}}"
     record c2 2 build ok && record c2 2 test pass "{\"wait\": 0}" && record c2 2 review ok "{\"judge\": {\"model\": \"m\"}}"
@@ -568,7 +568,7 @@ t_waits() {
     || fail "waitnote c1 claim 3, claim 4.5, turn 2, then a start line, a test line with wait 12 and a review line with judge.sec 9; card c2 with no wait: the lines' waits are $w"
   recok "$ST/cards.jsonl" "lines with waits"
   # Bug it catches: the record check (pylib/schema.py) took `"waits": null`, or `"waits": []` on a test line, or waits on a
-  # start line, as a line with no waits. Each bad line is c1's test line (or its start line) with only waits changed.
+  # review's start line, as a line with no waits. Each bad line is c1's test line (or its start line) with only waits changed.
   jq -c 'select(.card == "c1" and .step == "test") | (.waits = null), (.waits = []), (.waits = [{name: "claim"}])' "$ST/cards.jsonl" > "$T/$CASE/bad.jsonl"
   jq -c 'select(.card == "c1" and .step == "start") | .waits = [{name: "claim", sec: 1}]' "$ST/cards.jsonl" >> "$T/$CASE/bad.jsonl"
   w=$(checkrecs < "$T/$CASE/bad.jsonl" | awk -F'\t' '$2 == "waits" { print $1 }' | sort -un | tr '\n' ' ')
