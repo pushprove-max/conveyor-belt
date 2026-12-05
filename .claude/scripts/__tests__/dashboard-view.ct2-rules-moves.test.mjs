@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// The moved rows of All open issues (issue 177): a row Queue, Hold or their Undo moved stays shown as moved until a
-// snapshot made after the change shows it. Bug: the row went at once, a snapshot made before the change drew it again
-// as held, and the next one took it away. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Queue destination on its page in jsdom: the moved rows of All Open Issues at Queue › All Open
+// Issues (issue 177): a row Queue, Hold or their Undo moved stays shown as moved until a snapshot made after the change
+// shows it. Bug: the row went at once, a snapshot made before the change drew it again as held, and the next one took
+// it away. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { T0, boot, deliver, next, settle, full, act, record, issuesP, clone, tick, cases } from './dashboard-view.helpers.mjs';
+import { T0, deliver, next, settle, full, act, record, issuesP, clone, tick, cases } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
+
+// v2's page at Queue › All Open Issues, the view of the rules-issues panel.
+const page = () => v2({ query: '?tab=overview&view=issues' });
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
@@ -16,7 +21,7 @@ const pick = (w, n) => { const box = issuesP(w).querySelector(`.rules-issue[data
 // and clicking Queue sent a release that cleared the split's hold and built nothing. Each case picks the umbrella (76)
 // and a plain held issue (79), clicks the enabled Queue 1, and checks that only 79 is released.
 async function openQueue(edit) {
-  const w = boot();
+  const w = page();
   const d = snap(T0 - 60000, [76, 79]), r = d.panels.rules.data;
   r.open.issues.push({ repo: 'sample', issue: 79, title: 'A plain held one', priority: 'P2', labels: ['P2'], created: '2026-11-02T00:00:00Z' });
   edit(r);
@@ -59,7 +64,7 @@ async function queued(w, reply) {
 }
 
 test('All open issues: a queued row stays shown as queued through a snapshot made before the change, and ends its wait with one made after that shows it', async () => {
-  const w = boot();
+  const w = page();
   await queued(w, record({ held: [] }, T0));
   assert.ok(row(w).classList.contains('is-pending'), 'shown as moved, not removed');
   assert.match(row(w).textContent, /Queued: this shows in about a minute/);
@@ -75,7 +80,7 @@ test('All open issues: a queued row stays shown as queued through a snapshot mad
 // is dated after the answer. Bug: that first update came back "Not queued: ... still shows it held" and the user had to
 // press Queue again.
 test('All open issues: a Queue answered, then an update dated after it whose record snapshot began before it, keeps the row queued; the next shows it', async () => {
-  const w = boot();
+  const w = page();
   await queued(w, record({ held: [] }, T0));
   w.clock = T0 + 30000;
   const stale = snap(T0 + 5000);
@@ -90,7 +95,7 @@ test('All open issues: a Queue answered, then an update dated after it whose rec
 });
 
 test('All open issues: when the first snapshot made after a Queue still holds the issue the host released, the error says a later hold holds it', async () => {
-  const w = boot();
+  const w = page();
   await queued(w, record({ held: [] }, T0));
   w.clock = T0 + 30000;
   next(w, snap(T0 + 5000));
@@ -99,14 +104,14 @@ test('All open issues: when the first snapshot made after a Queue still holds th
 });
 
 test('All open issues: a refused Queue brings the row back with the refusal beside it', async () => {
-  const w = boot();
+  const w = page();
   await queued(w, { ok: false, status: 409, text: () => Promise.resolve('issue 76 is not held'), headers: { get: () => null } });
   assert.ok(!row(w).classList.contains('is-pending'));
   assert.match(row(w).querySelector('.rules-refused').textContent, /^Not queued: .*issue 76 is not held/);
 });
 
 test('All open issues: the Undo of a Queue holds the row again the same way: older snapshots keep it moved, a newer one that holds it ends the wait', async () => {
-  const w = boot();
+  const w = page();
   await queued(w, record({ held: [] }, T0));
   w.clock = T0 + 30000;
   next(w, snap(T0 + 5000, []));
@@ -128,11 +133,11 @@ test('All open issues: the Undo of a Queue holds the row again the same way: old
 // Issue 294: every watch refresh gives the Rules part a new readAt (when its record was read). Bug: the part then
 // differed from the one drawn, the panels were drawn again and the field in use was replaced, losing its focus.
 test('All open issues: a refresh that changes only readAt keeps the search field in place; one that changes what it shows draws it again', () => {
-  const w = boot();
+  const w = page();
   const d = snap(T0 - 60000);
   d.panels.rules.data.readAt = new Date(T0 - 70000).toISOString();
   deliver(w, d);
-  issuesP(w).closest('.panel').querySelector('.tool.collapse').click();  // All open issues starts closed on Overview
+  assert.equal(issuesP(w).closest('.panel').dataset.collapsed, 'false', 'All Open Issues is open at its own view');
   const q = act(issuesP(w), 'iq');
   q.focus();
   const age = () => issuesP(w).querySelector('[data-issue="76"] .rules-age').textContent;
@@ -159,7 +164,7 @@ test('All open issues: a refresh that changes only readAt keeps the search field
 // one shown, so Back with the latest part was taken for that refresh and drew nothing: the address said iq=76 and the
 // list still used the later search.
 test('All open issues: Back after a refresh that changes only readAt draws the open issues the address then searches for', () => {
-  const w = boot();
+  const w = page();
   const d = snap(T0 - 60000);
   d.panels.rules.data.readAt = new Date(T0 - 70000).toISOString();
   deliver(w, d);
@@ -171,7 +176,7 @@ test('All open issues: Back after a refresh that changes only readAt draws the o
   again.updatedAt = new Date(T0 - 20000).toISOString();
   again.panels.rules.data.readAt = new Date(T0 - 30000).toISOString();
   next(w, again);
-  w.history.replaceState(null, '', 'https://dash.test/index.html?tab=overview&iq=76');
+  w.history.replaceState(null, '', 'https://dash.test/index.html?tab=overview&view=issues&iq=76');
   w.dispatchEvent(new w.PopStateEvent('popstate'));
   assert.equal(act(issuesP(w), 'iq').value, '76');
   assert.ok(issuesP(w).querySelector('[data-issue="76"]'), 'the list uses the search the address holds');
@@ -181,7 +186,7 @@ test('All open issues: Back after a refresh that changes only readAt draws the o
 // the tab of the open issues then brought that part with another search in the address: it was taken for the refresh
 // and drew nothing, so the address said iq=76 and the list still used 77.
 test('All open issues: Back from Rules after a refresh there that changes only readAt draws the open issues the address searches for', () => {
-  const w = boot();
+  const w = page();
   const d = snap(T0 - 60000);
   d.panels.rules.data.readAt = new Date(T0 - 70000).toISOString();
   deliver(w, d);
@@ -189,13 +194,13 @@ test('All open issues: Back from Rules after a refresh there that changes only r
   q.value = '77';
   q.dispatchEvent(new w.Event('input'));
   assert.equal(issuesP(w).querySelector('[data-issue="76"]'), null, 'the search for 77 hides #76');
-  w.history.pushState(null, '', 'https://dash.test/index.html?tab=rules&iq=77');
+  w.history.pushState(null, '', 'https://dash.test/index.html?tab=rules&view=rules&iq=77');
   w.dispatchEvent(new w.PopStateEvent('popstate'));
   const again = clone(d);
   again.updatedAt = new Date(T0 - 20000).toISOString();
   again.panels.rules.data.readAt = new Date(T0 - 30000).toISOString();
   next(w, again);
-  w.history.replaceState(null, '', 'https://dash.test/index.html?tab=overview&iq=76');
+  w.history.replaceState(null, '', 'https://dash.test/index.html?tab=overview&view=issues&iq=76');
   w.dispatchEvent(new w.PopStateEvent('popstate'));
   assert.equal(act(issuesP(w), 'iq').value, '76');
   assert.ok(issuesP(w).querySelector('[data-issue="76"]'), 'the list uses the search the address holds');

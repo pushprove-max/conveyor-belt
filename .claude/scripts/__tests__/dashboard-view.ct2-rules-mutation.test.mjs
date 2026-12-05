@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's Mutation checks row (Testing & checks): the control record's rules.mutwhen, sent as `control rules
-// mutwhen=<off|test|build|both>`, and its minimum score rules.mutmin, sent as `control rules mutmin=<1-100>`.
-// Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom: the Mutation checks row at Rules › Rules (Testing &
+// checks): the control record's rules.mutwhen, sent as `control rules mutwhen=<off|test|build|both>`, and its minimum
+// score rules.mutmin, sent as `control rules mutmin=<1-100>`. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, rulesP, ruled } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, rulesP, ruled } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
+
+// v2's page at Rules › Rules, the view of the rules' groups.
+const page = () => v2({ query: '?tab=rules&view=rules' });
 
 // The Rules part with the record's rules.mutwhen and rules.mutmin as given; undefined leaves the field out.
 function data(when, min) {
@@ -24,7 +29,7 @@ const mins = (w) => Array.from(row(w).querySelectorAll('[data-act^="mutmin-"]'),
 // Bug this guards: the Board had no row for the rule Mutation checks, so only a shell command could turn it on; or the
 // row was outside Testing & checks, offered the minimum while the rule was off, or did not say what a choice adds.
 test('Rules: Mutation checks is in Testing & checks with Off / Test step / Builder and fixer / Both, the minimum only when not Off', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data('off', 70));
   assert.ok(ruled(w).querySelector('[data-set="testing"] [data-rule="mutation"]'), 'the rule has a row in the Testing & checks group');
   assert.deepEqual(Array.from(row(w).querySelectorAll('[data-act^="mutwhen-"]'), (b) => b.textContent),
@@ -44,7 +49,7 @@ test('Rules: Mutation checks is in Testing & checks with Off / Test step / Build
 // or the page's guess of the sent setting kept mutwhen as true or false, so the row went away after a click. Each
 // click starts from the setting the click before it sent, as the page shows it until the host's record comes.
 test('Rules: each Mutation checks click sends its mutwhen or mutmin', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data('off', 70));
   const words = [['mutwhen-build', 'mutwhen=build'], ['mutwhen-test', 'mutwhen=test'], ['mutwhen-both', 'mutwhen=both'],
     ['mutmin-50', 'mutmin=50'], ['mutmin-60', 'mutmin=60'], ['mutmin-70', 'mutmin=70'], ['mutmin-80', 'mutmin=80'], ['mutmin-90', 'mutmin=90']];
@@ -64,7 +69,7 @@ test('Rules: each Mutation checks click sends its mutwhen or mutmin', async () =
 for (const [why, when, min] of [['no fields', undefined, undefined], ['no mutmin', 'test', undefined], ['no mutwhen', undefined, 70],
   ['an unknown mutwhen', 'always', 70], ['a mutmin out of range', 'test', 0], ['a mutmin that is text', 'test', '70']]) {
   test(`Rules: a control record with ${why} gets no Mutation checks row`, () => {
-    const w = boot({ tab: 'rules' });
+    const w = page();
     deliver(w, data(when, min));
     assert.equal(row(w), null);
     assert.ok(ruled(w).querySelector('[data-rule="teststep"]'), 'the other Testing & checks rows still draw');

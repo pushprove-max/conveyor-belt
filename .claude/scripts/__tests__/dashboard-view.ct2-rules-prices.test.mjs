@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's Model prices: the built-in prices and the pack's prices, added models and aliases, each changed in
-// its tile or line through `conveyor.sh prices` (POST control). Its layout (redesign B): dashboard-view.ct2-prices.test.mjs.
-// Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom: Model Prices at Rules › Model Prices, the built-in prices
+// and the pack's prices, added models and aliases, each changed in its tile or line through `conveyor.sh prices` (POST
+// control); and the model's display name on the belt and in Metrics. Its layout (redesign B):
+// dashboard-view.ct2-prices.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
+// (v2.html's page).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boot, deliver, next, settle, full, act, panel, pricesP, cases, T0, clone, pickProject } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, panel, pricesP, cases, T0, clone } from './dashboard-view.helpers.mjs';
+import { v2, shown, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// v2's page at Rules › Model Prices, the view of the rules-prices panel.
+const page = () => v2({ query: '?tab=rules&view=prices' });
+// The project <repo> shown, by the scope pill: v2 has no old Board's project select.
+const pickProject = showAt;
 const type = (el, v) => { el.value = v; el.dispatchEvent(new el.ownerDocument.defaultView.Event('input')); };
 const pick = (el, v) => { el.value = v; el.dispatchEvent(new el.ownerDocument.defaultView.Event('change')); };
 const prices = pricesP;
@@ -42,7 +49,7 @@ const PRICES = {
 };
 // The Rules tab with these prices; the Tests step runs Haiku 5.5 (the builder and judge Opus 5.5, the reviewer Sol).
 function open(over = {}) {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.prices = Object.assign(JSON.parse(JSON.stringify(PRICES)), over);
   d.panels.rules.data.control.tests = { cli: 'claude', model: 'claude-haiku-5-5', effort: 'low' };
@@ -126,7 +133,7 @@ test('Rules: Reset to built-in removes the override, and its Undo puts it back',
 // read at or after the host's answer, which then shows what it holds.
 test('Rules: a price saved stays through frames read before the save, and a frame read after shows the snapshot', async () => {
   const frame = (readAt) => { const d = full(); Object.assign(d.panels.rules.data, { prices: JSON.parse(JSON.stringify(PRICES)), readAt: new Date(readAt).toISOString() }); return d; };
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, frame(T0 - 20000));
   w.reply = { ok: true, status: 200, headers: { get: (k) => (k === 'X-Answered-At' ? String(T0 / 1000) : null) }, text: () => Promise.resolve('conveyor: prices: cleared') };
   resetOf(w, 'claude-opus-5-5').click();
@@ -149,7 +156,7 @@ test('Rules: a price saved in one project, answered after another is picked, sho
     r.others = { widgetshop: { ...clone(r), repo: 'widgetshop', queue: [], readAt: at } };
     return d;
   };
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, frame(T0 - 20000));
   pickProject(w, 'sample');
   let answer;
@@ -341,7 +348,7 @@ test('Rules: Edit retried after another project was picked while it saved sends 
     r.others = { widgetshop: { ...clone(r), repo: 'widgetshop', queue: [], prices: at(7) } };
     return d;
   };
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, frame(4));
   pickProject(w, 'sample');
   act(openOf(w, 'claude-sonnet-5-5'), 'price-edit').click();
@@ -383,7 +390,7 @@ test('Rules: Edit retried after saving 3.00 and a refused name sends the opened 
 // saved after `prices set` made it 4 / 10 / 0.1 elsewhere, sent the old 3 back over the new price.
 test('Rules: Edit saved with the price left as opened does not overwrite a price changed while it was open', async () => {
   const at = (input) => { const d = full(); d.panels.rules.data.prices = Object.assign(clone(PRICES), { overrides: { 'claude-sonnet-5-5': { input, output: 10, cacheRead: 0.1 } } }); return d; };
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, at(3));
   act(openOf(w, 'claude-sonnet-5-5'), 'price-edit').click();
   next(w, at(4));
@@ -447,7 +454,7 @@ test('Rules: an ID seen but not priced is listed, and This is… adds it as an a
 // listed as seen but not priced, though the belt never runs it. It is not listed; one the belt offers too stays a No
 // price line of the fold, as no card ran it.
 test('Rules: a model only the research lane ran is not listed as having no price', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.prices = JSON.parse(JSON.stringify(PRICES));
   d.panels.rules.data.prices.seen.push({ model: 'text-embed-9', sessions: 4, routes: [], as: null, lane: true },
@@ -466,7 +473,7 @@ test('Rules: a model only the research lane ran is not listed as having no price
 // Bug: a model only the host's Codex cache lists (gpt-6.1-terra here) was named too, though the pack sets its own
 // list, so the loop, which files an issue for each named model, filed one for models the project never used.
 test('Rules: a model offered or in force with no price is named as having no price', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.prices = JSON.parse(JSON.stringify(PRICES));
   d.panels.rules.data.modelSettings.reviewer.model = 'gpt-6.3-sol';
@@ -483,7 +490,7 @@ test('Rules: a model offered or in force with no price is named as having no pri
 // (gpt-6.10-sol, noprice()), and Needs you counts it and links here, but the no-price list dropped sol as a
 // one-word name and listed nothing else, as no models.allowed list names gpt-6.10-sol and no step ran it yet.
 test('Rules: a model Needs you counts as having no price, which no list offers, is listed as a No price line', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.prices = { ...JSON.parse(JSON.stringify(PRICES)), seen: [], missing: ['gpt-6.10-sol'] };
   d.panels.rules.data.modelSettings.reviewer.model = 'sol';
@@ -502,7 +509,7 @@ test('Rules: every model Codex reports is priced by the built-in table or a buil
 print(json.dumps(d.card_costs({"cards": []})))`], { encoding: 'utf8' }));
   const codex = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra',
     'gpt-5.6-luna', 'gpt-daybreak-blue-latest'];
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.prices = { builtIn: Object.entries(part.table).map(([model, r]) => ({ model, input: r[0], output: r[1], cacheRead: r[2], cacheWrite: r[3] ?? r[0] * 1.25 })),
     aliases: part.aliases, overrides: {}, names: part.names, seen: [] };
@@ -517,22 +524,22 @@ print(json.dumps(d.card_costs({"cards": []})))`], { encoding: 'utf8' }));
 // Bug: a model ID that is an alias, or a model the pack renames, shown as the raw ID elsewhere on the Board. A running
 // card on an alias shows the display name of the model it means; Metrics' cost by model shows the name the pack gives.
 test('Board: a card running on an alias ID, and the cost by model, show the model\'s display name', () => {
-  const w = boot();
+  const w = v2({ query: '?tab=overview&view=active' });
   const d = full();
   d.panels.rules.data.prices = { builtIn: PRICES.builtIn, overrides: { 'gpt-6.1-sol': { aliases: ['gpt-x'] }, 'claude-sonnet-5-5': { name: 'Sonnet (proxy)' } },
     names: PRICES.names, seen: [] };
   deliver(w, d);
-  const meta = Array.from(panel(w, 'belt').querySelectorAll('.live-cost'), (x) => x.parentNode.textContent);
+  const meta = Array.from(shown(w, 'belt').querySelectorAll('.live-cost'), (x) => x.parentNode.textContent);
   assert.ok(meta.some((t) => t.includes('GPT-6.1 Sol')), meta.join(' | '));
   assert.ok(!meta.some((t) => t.includes('gpt-x')), meta.join(' | '));
-  const models = panel(w, 'metrics').querySelector('[data-chart="models"]').textContent;
+  const models = shown(w, 'metrics').querySelector('[data-chart="models"]').textContent;
   assert.ok(models.includes('Sonnet (proxy)') && !models.includes('claude-sonnet-5-5'), models);
 });
 
 // Bug: a finished step on an alias is recorded as the model it means (pricedAs), and Metrics showed that model's raw ID
 // when the pack gives aliases but no name: proxy/sonnet's cost read claude-sonnet-5-5, not Sonnet 5.5.
 test('Board: the cost by model shows the display name of a model the pack gives aliases but no name', () => {
-  const w = boot();
+  const w = v2({ query: '?tab=overview&view=metrics' });
   const d = full();
   d.panels.rules.data.prices = { builtIn: PRICES.builtIn, overrides: { 'claude-sonnet-5-5': { aliases: ['proxy/sonnet'] } }, names: PRICES.names, seen: [] };
   deliver(w, d);
@@ -584,7 +591,7 @@ test('Rules: the research lane model has its mark, in the fold while no card\'s 
 // as gpt-6.1-sol, still read as the built-in alias's gpt-5.6-sol here, so the reviewer's mark went on that row. The
 // reviewer's tile shows gpt-6.1-sol; gpt-5.6-sol is not in use, in the fold.
 test('Rules: a pack alias with the ID of a built-in alias marks the pack\'s model in use', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.prices = { ...JSON.parse(JSON.stringify(PRICES)), aliases: { 'gpt-daybreak-blue-latest': 'gpt-5.6-sol' } };
   d.panels.rules.data.prices.builtIn.push(row('gpt-5.6-sol', 4, 20, 0.4));
@@ -601,7 +608,7 @@ test('Rules: a pack alias with the ID of a built-in alias marks the pack\'s mode
 // opened that price, though the seat runs the fast mode: the tile is the fast mode's, at its price (the built-in
 // fast line when there is one, else twice the model's), and Change this price opens and saves that price.
 test('Rules: a seat on an alias to a fast mode shows the fast mode\'s price in its tile, and its mark on the model\'s row', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.prices = JSON.parse(JSON.stringify(PRICES));
   d.panels.rules.data.prices.overrides['gpt-6.1-sol:fast'] = { aliases: ['gpt-daybreak-blue-latest'] };
@@ -624,7 +631,7 @@ test('Rules: a seat on an alias to a fast mode shows the fast mode\'s price in i
 // Bug: the sessions the steps ran on that alias (priced as gpt-daybreak-blue-latest:fast) lost the :fast and were
 // counted on gpt-daybreak-blue-latest, which has no row, so the fast mode's row showed no session count.
 test('Rules: a fast mode whose model has no price is a row of its own, with its role\'s mark and sessions', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.prices = JSON.parse(JSON.stringify(PRICES));
   d.panels.rules.data.prices.overrides['gpt-daybreak-blue-latest:fast'] = { input: 4, output: 20, cacheRead: 0.2, aliases: ['gpt-daybreak-blue-latest'] };

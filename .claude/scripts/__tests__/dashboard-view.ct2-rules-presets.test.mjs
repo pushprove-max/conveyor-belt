@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's presets (parts/rules-presets.js) and the rule Test step (parts/rules-suite.js): the preset picked in
-// the Presets panel with Also apply to, the marks on the rows a project changed since its preset, and the editor; each
-// change is one `preset` action of POST control. The list and the line Preset in use: dashboard-view.ct2-presets.test.mjs.
-// Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom: the presets at Rules › Presets (parts/rules-presets.js)
+// and the rule Test step at Rules › Rules (parts/rules-suite.js): the preset picked in the Presets panel with Also
+// apply to, the marks on the rows a project changed since its preset, and the editor; each change is one `preset`
+// action of POST control. The list and the line Preset in use: dashboard-view.ct2-presets.test.mjs. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle,full, act, rulesP, ruled, panel, clone, iso, T0, CONTROL, pickProject, rulesByPart } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle,full, act, rulesP, ruled, panel, clone, iso, T0, CONTROL, rulesByPart } from './dashboard-view.helpers.mjs';
+import { v2, shown, showAt } from './dashboard-view.ct2-helpers.mjs';
+
+// v2's page at Rules › <view> (Presets by default), with <project> shown.
+const page = (project, view = 'presets') => v2({ query: `?tab=rules&view=${view}&project=${project}` });
+// The project <repo> shown, by the scope pill: v2 has no old Board's project select.
+const pickProject = showAt;
 
 const SOLO = { id: 'solo', name: 'Solo', from: null, version: 1, what: 'One card at a time.', builtin: true,
   set: { cap: 1, pushCheck: true, rules: { teststep: 'solo', teststeponly: false, pushbatch: false } } };
@@ -36,7 +43,7 @@ const wrote = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringif
 // row cleared, and said no card runs a Test step, though a main-red fix card keeps its own; and Undo sent a bare
 // `preset undo`, which undid an apply made since from a shell in place of this one.
 test('Presets: the preset picked lists the changes, a cleared box is skipped, and Apply sends one apply a project with Undo', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   deliver(w, data());
   pick(w, 'solo');
   const det = () => pp(w).querySelector('.pre-detail');
@@ -73,7 +80,7 @@ test('Presets: the preset picked lists the changes, a cleared box is skipped, an
 // Copy the command sent only the skips of rules that change in the project shown: Cards at once cleared on other-app
 // (cap 6), then shown on sample (cap 1, the same as Solo's), was applied to other-app.
 test('Presets: a row cleared on another project is skipped by Apply and the command for every project', async () => {
-  const w = boot({ query: '?tab=rules&project=other-app' });
+  const w = page('other-app');
   deliver(w, data({ cap: 1 }));
   pick(w, 'solo');
   tick(w, 'preset-row-cap', false);
@@ -92,7 +99,7 @@ test('Presets: a row cleared on another project is skipped by Apply and the comm
 // and the Board kept one last change for all projects, so the other project's apply had no Undo once this one's
 // write came. Each project keeps its own last change, with its own Undo.
 test('Presets: Also apply to writes the project of the press, and each project keeps its own Undo', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   deliver(w, data());
   pick(w, 'solo');
   tick(w, 'preset-also', true);
@@ -104,6 +111,7 @@ test('Presets: Also apply to writes the project of the press, and each project k
   release(); w.reply = null;
   await settle(); await settle(); await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => [p.body.args[0], p.body.repo]), [['apply', 'other-app'], ['apply', 'sample']], 'the last write is to sample, where Apply was pressed');
+  shown(w, 'rules');  // the last change and its Undo, on the Rules panel at Rules › Rules
   const undoOf = () => act(rulesP(w).querySelector('.rules-last'), 'undo');
   assert.match(rulesP(w).querySelector('.rules-last-what').textContent, /applied Solo to other-app/, "other-app's own last change");
   assert.deepEqual(await sent(w, () => undoOf().click()), [{ action: 'preset', args: ['undo', '--at', AT], repo: 'other-app' }]);
@@ -115,7 +123,7 @@ test('Presets: Also apply to writes the project of the press, and each project k
 // teststeponly on over teststep solo), and its Apply was then refused whole. The row is marked kept, unticked, and
 // left out of Apply's count.
 test('Presets: a change the host refuses with the project\'s rules is marked kept', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   const d = data({ solo: { ...SOLO, set: { cap: 2, guard: 80, rules: { teststeponly: true } } } });
   d.panels.rules.data.control.rules.teststep = 'solo';
   deliver(w, d);
@@ -130,7 +138,7 @@ test('Presets: a change the host refuses with the project\'s rules is marked kep
 // has, Put back sent the whole preset (or another one), or a newer version of the preset went unsaid; or (review) a
 // newer version's other value showed as a rule this project changed, and Put back wrote the newer version's value.
 test('Presets: a rule changed since the preset is marked on its row, and Put back sends that rule alone', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   // Version 2 has pushbatch on, which this project, applied at version 1, does not have: no change of the project.
   const d = data({ preset: { id: 'solo', version: 1, at: iso(T0), set: SOLO.set, was: null }, solo: { ...SOLO, version: 2, set: { ...SOLO.set, rules: { ...SOLO.set.rules, pushbatch: true } } } });
   Object.assign(d.panels.rules.data.control, { cap: 3, pushCheck: true, rules: { ...d.panels.rules.data.control.rules, teststep: 'solo', pushbatch: false } });
@@ -139,6 +147,7 @@ test('Presets: a rule changed since the preset is marked on its row, and Put bac
   assert.match(bar.textContent, /Preset in useSolo/);
   assert.match(bar.textContent, /1 rule changed since it was applied/);
   assert.match(bar.textContent, /version 2 is ready/);
+  shown(w, 'rules');  // the rows' marks, on the Rules panel at Rules › Rules
   const cap = ruled(w).querySelector('[data-rule="cap"]');
   assert.match(cap.textContent, /Solo has 1/);
   assert.match(ruled(w).querySelector('[data-rule="teststep"]').textContent, /Cards at once is above 1, so two cards can overlap/, 'the Test step row says why it runs');
@@ -151,7 +160,7 @@ test('Presets: a rule changed since the preset is marked on its row, and Put bac
 // the defaults first), while the preset holds {cli, model, effort}; the JSON text differs, so the line said the builder
 // changed since, its row offered Put back, and the preset picked listed the equal seat as a change.
 test('Presets: a seat equal to the preset in another key order is no change', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   const seat = { cli: 'codex', model: 'gpt-6.1-sol', effort: 'high' };
   const p = { ...SOLO, set: { cap: 2, model: seat } };
   const d = data({ preset: { id: 'solo', version: 1, at: iso(T0), set: p.set, was: null }, solo: p });
@@ -159,7 +168,9 @@ test('Presets: a seat equal to the preset in another key order is no change', as
   deliver(w, d);
   const bar = pp(w).querySelector('.pre-bar');
   assert.match(bar.textContent, /sample has this preset's rules\./, `line for record seat ${JSON.stringify(d.panels.rules.data.control.model)} and preset seat ${JSON.stringify(seat)}`);
+  shown(w, 'rules');  // the rows' Put back, on the Rules panel at Rules › Rules
   assert.equal(ruled(w).querySelector('[data-act^="preset-putback-"]'), null, 'no Put back for an equal seat');
+  shown(w, 'rules-presets');
   pick(w, 'solo');
   assert.equal(pp(w).querySelector('.pre-detail tbody tr[data-rule]'), null, 'no change row');
   assert.match(pp(w).querySelector('.pre-detail').textContent, /2 rules of the preset already have its value/, 'cap and the builder already the same');
@@ -168,7 +179,7 @@ test('Presets: a seat equal to the preset in another key order is no change', as
 // Bug this guards (review): the editor could not set a value the Rules tab sets: Cards at once 3 (fixed choices in
 // place of the stepper) or a combined run at a UTC time of day.
 test('Presets: the editor steps Cards at once and takes a combined run at a UTC time', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   deliver(w, data());
   act(pp(w), 'preset-new').click();
   const ed = () => pp(w).querySelector('.pre-detail');
@@ -216,7 +227,7 @@ test('Presets: the editor steps Cards at once and takes a combined run at a UTC 
 // and a model and effort typed in, where the Rules row offers the build machine's own models and efforts. Also: Save
 // stayed off after a blank name was mended, until another redraw.
 test('Presets: the editor offers the seat the CLIs, models and efforts of the build machine, and Save follows the name', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   const d = data();
   d.panels.rules.data.modelSettings.builder.clis.antigravity = { models: ['agy-1'], efforts: [] };
   deliver(w, d);
@@ -245,7 +256,7 @@ test('Presets: the editor offers the seat the CLIs, models and efforts of the bu
 // Bug this guards: the rule teststep had no row, or its choice sent a word the engine does not take. Also (#2536): the
 // row's name says Skip, so teststep=on, the step that runs, must show Off, and On must be the choice that skips it.
 test('Rules: Skip Test step at 1 card at once is in Testing & checks, Off for teststep=on, and On sends teststep=solo', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample', 'rules');
   deliver(w, data());
   const row = ruled(w).querySelector('[data-set="testing"] [data-rule="teststep"]');
   assert.equal(row.querySelector('.board-label').textContent, 'Skip Test step at 1 card at once');
@@ -258,7 +269,7 @@ test('Rules: Skip Test step at 1 card at once is in Testing & checks, Off for te
 // Bug this guards: Duplicate of a built-in saved over it, a rule cleared of In preset was saved in the set anyway,
 // or the copy did not name its source.
 test('Presets: Duplicate to edit opens the editor, and Save sends the rules in the preset as a new one', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   deliver(w, data());
   pick(w, 'solo');
   act(pp(w), 'preset-duplicate-solo').click();
@@ -301,9 +312,9 @@ test('Presets: Duplicate to edit opens the editor, and Save sends the rules in t
 // Bug this guards (E1 of the #1883 follow-up): on another tab the setup overlay gives the Rules parts its ctx, which they
 // keep until the next snapshot; that ctx had no copyActs, so Duplicate on Rules before a new snapshot drew no editor.
 test('Presets: Duplicate to edit after a switch from Tests to Rules, with no new snapshot, opens the editor with Copy the file', async () => {
-  const w = boot({ query: '?tab=tests&project=sample' });
+  const w = v2({ query: '?tab=tests&view=explorer&project=sample' });
   deliver(w, data());
-  w.document.getElementById('tab-rules').click();
+  shown(w, 'rules-presets');
   pick(w, 'solo');
   act(pp(w), 'preset-duplicate-solo').click();
   const ed = pp(w).querySelector('.pre-detail');
@@ -323,7 +334,7 @@ test('Presets: Duplicate to edit after a switch from Tests to Rules, with no new
 // line of its source, version and users was missing, or a built-in's editor offered a new version of the built-in.
 // The host's side, version 3 kept beside version 4 in presets.json: t_presetversions (conveyor/tests/preset.test.sh).
 test('Presets: Edit preset counts the rules changed, saves version 4 of version 3, and Discard changes saves nothing', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   const d = data();
   d.panels.rules.data.presets.presets[1] = { ...NIGHT, from: 'solo' };
   deliver(w, d);
@@ -361,7 +372,7 @@ test('Presets: Edit preset counts the rules changed, saves version 4 of version 
 // or copied as a file with none of them: the editor kept only the rules it had a row for. Each has a row now (#2553),
 // so the case holds a suite machine the host takes (target and dir) and no longer looks for the line of kept settings.
 test('Presets: Edit preset keeps the lanes, accounts, fix seats, suite machine and dayusd of a renamed preset in its save and its file', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   const d = data();
   const set = { cap: 4, lanes: [['issue'], ['test']], laneLend: true, account: 'first', reviewAccount: 'second', fix: { cli: 'codex', model: 'gpt-6-astra', effort: 'high' },
     testFix: { model: 'gpt-6.1-sol' }, suiteMachine: { kind: 'ssh', target: 'ci@suite.example.com', dir: '~/suite' }, rules: { dayusd: 30, pushbatch: false } };
@@ -388,7 +399,7 @@ test('Presets: Edit preset keeps the lanes, accounts, fix seats, suite machine a
 // testFix seat whose CLI is not installed, which the host keeps as they are, and it did not say which lanes with kinds
 // Apply drops when the preset has fewer lanes than the record.
 test('Presets: the preview marks unlisted accounts and fix seats of a missing CLI as kept, and names the lanes Apply drops', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   const d = data(), r = d.panels.rules.data;
   r.accounts = ['first', 'second'];
   r.control.lanes = [['issue'], [], ['followup', 'test'], ['red']];
@@ -415,7 +426,7 @@ test('Presets: the preview marks unlisted accounts and fix seats of a missing CL
 
 // Bug this guards: a preset of yours could be deleted on one click, or the editor did not say which projects use it.
 test('Presets: Delete of your preset asks first, and the editor names the projects that use it', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   deliver(w, data());
   pick(w, 'night-shift');
   act(pp(w), 'preset-edit-night-shift').click();
@@ -483,6 +494,8 @@ const CTL18 = { lanes: ['same', 'lanes-shape-open', 'lanes-kind-test', 'lane-1',
   never: ['same', 'area-name', 'area-off'], serena: ['kinds', 'serena-'],
   fix: ['has', 'preset-seat-fix-cli', 'preset-seat-fix-model', 'preset-seat-fix-effort'], testFix: ['has', 'preset-seat-testFix-cli', 'preset-seat-testFix-model', 'preset-seat-testFix-effort'],
   blockrun: ['has', 'Blocked cards in a row-down', 'Blocked cards in a row-up'] };
+// The editor's row ed of k has the control of the Rules panel's own row, read as the model to compare: v2 keeps the
+// Rules panel drawn (hidden) while Rules › Presets, where the editor is, is the view in view.
 function sameControl(w, k, ed) {
   const [how, ...a] = CTL18[k], tab = ROW18[k] ? ruled(w).querySelector(`.rules-row[data-rule="${ROW18[k][0]}"]`) : null, msg = `the editor's ${k} has the Rules tab's control (${how} ${a.join(' ')})`;
   const words = (xs) => xs.map((x) => x.textContent);
@@ -503,9 +516,10 @@ const hostDiff = (w, text) => { w.replies = { control: { ok: true, status: 200, 
 // preview counted a suite machine change the host keeps (a member's apply, no devbox command, no such box): whether
 // Apply writes it is the host's diff's to say.
 test('Presets: the preview shows each of the 18 settings with the Rules tab\'s label in its group, what Apply keeps and the lanes it removes', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample', 'rules');
   deliver(w, data18());
   const tab = Object.fromEntries(KEYS18.map((k) => [k, rulesTab(w, k)]));
+  shown(w, 'rules-presets');
   hostDiff(w, JSON.stringify({ id: 'all-18', changes: [{ key: 'suiteMachine', kept: MEMBERKEPT }, { key: 'cap', kept: null }] }));
   const asked = await sent(w, () => pick(w, 'all-18'));
   assert.deepEqual(asked, [{ action: 'preset', args: ['diff', 'all-18'], repo: 'sample' }], 'the host is asked what Apply does with the suite machine');
@@ -541,9 +555,10 @@ test('Presets: the preview shows each of the 18 settings with the Rules tab\'s l
 // off; the check of each row's control passed any button; and a devbox was made up with the host's defaults, which
 // only `control suite-machine` makes.
 test('Presets: the editor shows each of the 18 settings with the Rules tab\'s label in its group and the Board\'s control, and saves them', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample', 'rules');
   deliver(w, data18());
   const tab = Object.fromEntries(KEYS18.map((k) => [k, rulesTab(w, k)]));
+  shown(w, 'rules-presets');
   pick(w, 'all-18');
   act(pp(w), 'preset-duplicate-all-18').click();
   const ed = () => pp(w).querySelector('.pre-detail'), row = (k) => ed().querySelector(`.rules-row[data-rule="${k}"]`);
@@ -586,7 +601,7 @@ test('Presets: the editor shows each of the 18 settings with the Rules tab\'s la
 // Bug this guards (review): the editor's Namespace Devbox had no Size or Use menu, as the Rules tab has. A devbox
 // comes from the project's own (its tag and idle stop are made by `control suite-machine`), with no set-up time.
 test('Presets: the editor\'s Namespace Devbox has the Rules tab\'s Size and Use menus, on the project\'s devbox', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' }), d = data18();
+  const w = page('sample'), d = data18();
   d.panels.rules.data.control.suiteMachine = { kind: 'devbox', size: '4x8', tag: 'conveyor-suite-sample', idleStop: '15m', box: 'old-box', setupAt: iso(T0) };
   deliver(w, d);
   pick(w, 'all-18');
@@ -602,7 +617,7 @@ test('Presets: the editor\'s Namespace Devbox has the Rules tab\'s Size and Use 
 // Bug this guards (review): lowering a preset's Cards at once hid its lanes past the new cap, but a save kept them,
 // and Apply refuses a preset with more lanes than its cap.
 test('Presets: a save keeps no lane past the editor\'s Cards at once', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   deliver(w, data18());
   pick(w, 'all-18');
   act(pp(w), 'preset-duplicate-all-18').click();
@@ -620,7 +635,7 @@ test('Presets: a save keeps no lane past the editor\'s Cards at once', async () 
 // Bug this guards (review): Discard changes left the draft's controls open in the next editor: an Other dollar limit
 // typed and not set, and a kind picked from the Lanes tray.
 test('Presets: Discard changes ends the draft of each control', () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   deliver(w, data18());
   pick(w, 'all-18');
   act(pp(w), 'preset-duplicate-all-18').click();
@@ -638,7 +653,7 @@ test('Presets: Discard changes ends the draft of each control', () => {
 // Bug this guards (review F1): a save cut a preset's lanes to the editor's Cards at once even when the preset holds no
 // cap: Many (four lanes, no cap) renamed on a project at cap 3 was saved, and copied as a file, without Card 4's lane.
 test('Presets: a renamed preset with no cap keeps every lane in its save and its file', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' }), d = data({ cap: 3 }), set = { lanes: [[], [], [], ['issue']] };
+  const w = page('sample'), d = data({ cap: 3 }), set = { lanes: [[], [], [], ['issue']] };
   d.panels.rules.data.presets.presets[1] = { ...NIGHT, name: 'Many', set };
   deliver(w, d);
   pick(w, 'night-shift');
@@ -655,7 +670,7 @@ test('Presets: a renamed preset with no cap keeps every lane in its save and its
 // Bug this guards (review follow-up of F1): one edit of a lane shown put only the lanes shown in the draft, so Many
 // (four lanes, no cap) on a project at cap 3 lost Card 4's issue lane once Test fixes went on Card 1.
 test('Presets: a lane edit in a preset with no cap keeps the lanes past the editor\'s Cards at once', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' }), d = data({ cap: 3 });
+  const w = page('sample'), d = data({ cap: 3 });
   d.panels.rules.data.presets.presets[1] = { ...NIGHT, name: 'Many', set: { lanes: [[], [], [], ['issue']] } };
   deliver(w, d);
   pick(w, 'night-shift');
@@ -674,7 +689,7 @@ test('Presets: a lane edit in a preset with no cap keeps the lanes past the edit
 // Bug this guards (review E1): a lane edit in a preset with no Lanes and no cap copied the project's lanes past its
 // cap into the preset, so Card 4's issue lane, hidden at cap 3, was saved, and Apply at cap 3 refused the preset.
 test('Presets: a lane edit in a preset with no Lanes saves only the project\'s lanes shown', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' }), d = data({ cap: 3 });
+  const w = page('sample'), d = data({ cap: 3 });
   d.panels.rules.data.control.lanes = [[], [], [], ['issue']];
   d.panels.rules.data.presets.presets[1] = { ...NIGHT, set: { start: 'held' } };
   deliver(w, d);
@@ -692,7 +707,7 @@ test('Presets: a lane edit in a preset with no Lanes saves only the project\'s l
 // failed, the row showed unchecked and disabled, but Apply and Copy the command sent no --skip suiteMachine, so the host
 // could write the ssh box. hostSkip(answer): the host's answer to `preset diff`, then the command and Apply's args.
 async function hostSkip(answer) {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   deliver(w, data18());
   w.replies = { control: answer };
   await sent(w, () => pick(w, 'all-18'));
@@ -712,7 +727,7 @@ test('Presets: Apply and the command skip the suite machine when the host did no
 // Also apply to sent --skip suiteMachine to other-app too, so a project on This machine kept it. The host's diff is
 // of this project's machine alone: each other project's apply decides for its own.
 test('Presets: Also apply to skips the suite machine in this project alone when the host keeps it here', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   deliver(w, data18());
   hostDiff(w, JSON.stringify({ id: 'all-18', changes: [] }));
   await sent(w, () => pick(w, 'all-18'));
@@ -728,7 +743,7 @@ test('Presets: Also apply to skips the suite machine in this project alone when 
 // save` gives it the tag and idle stop (t_presetdevboxsize, conveyor/tests/preset.test.sh). As the finding's proof
 // (review E3): New preset, whose draft holds no suite machine, on a project that runs its suite on This machine.
 test('Presets: New preset picks Namespace Devbox on a project with no devbox, and saves its size alone', async () => {
-  const w = boot({ query: '?tab=rules&project=sample' });
+  const w = page('sample');
   deliver(w, data18());
   act(pp(w), 'preset-new').click();
   assert.equal(edOf(w).querySelector('.rules-row[data-rule="suiteMachine"] [aria-pressed="true"]'), null, 'the draft holds no suite machine');
