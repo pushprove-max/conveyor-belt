@@ -96,6 +96,31 @@ test('Card Inspector: Done when opens with its items read once; the Board row st
   assert.equal(w.donewhenAsks.length, 1, 'no read after the close');
 });
 
+// Bug it catches: a landed card past the Board part's newest landings of the day (the 21st) has no row in that part,
+// so its Landed today row and its Card Inspector's Done when tab showed only the count, never its line or its items,
+// though its own landed row carries its Done-when check (foot, board-cards.js).
+test('Landed today: a card the Board part no longer lists shows its Done-when line, and the Inspector reads its items', async () => {
+  const w = landedPage(), d = full();
+  const B = d.panels.board.data;
+  B.landed = B.landed.filter((x) => x.card !== 'c5-7');
+  d.panels.landed.data.cards.find((x) => x.card === 'c5-7').doneWhen = { items: 2, met: 1, failed: [] };
+  w.donewhenReply = { ok: true, status: 200, json: () => Promise.resolve({ card: 'c5-7', items: [
+    { n: 1, text: 'the first thing', builder: null, reviewer: null }, { n: 2, text: 'the second thing', builder: null, reviewer: null }] }) };
+  deliver(w, d);
+  const row = rowsOf(w).find((li) => li.textContent.includes('Landed one'));
+  assert.equal(row.querySelector('.board-foot details.board-donewhen > summary').textContent, 'Done when: 1 of 2 met', 'the Landed today row of c5-7 shows its line');
+  row.querySelector('[data-act="inspect"]').click();
+  const insp = $(w, '#card-inspect');
+  insp.querySelector('.insp-tabs [data-tab="donewhen"]').click();
+  const det = () => insp.querySelector('.insp-body > details.board-donewhen');
+  assert.ok(det(), 'the Done when tab of c5-7 has its line, not only the count');
+  assert.equal(det().open, true, 'the line opens in the Inspector');
+  for (let i = 0; i < 6; i += 1) await settle();
+  assert.deepEqual(w.donewhenAsks, ['donewhen?repo=sample&card=c5-7'], 'its items are read from its own row');
+  assert.deepEqual(Array.from(det().querySelectorAll('.board-donewhen-items > li .dw-text'), (t) => t.textContent).filter((t) => /thing/.test(t)),
+    ['the first thing', 'the second thing'], 'the items of c5-7 show in the Inspector');
+});
+
 // Bug it catches: while the Board part holds no card of the row, the row's own lines stopped before the Done-when check
 // and the seats, though the landed row carries both. The old Board reached this with every project shown; v2 always
 // steers one project (ct-shell.js, app.steers), so here the snapshot has no Board part yet (rowFoot, board-cards.js).

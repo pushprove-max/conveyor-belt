@@ -382,7 +382,8 @@
   // (in Landed today, or on the belt for its push or the close of its issue) has no step left to set.
   // The card is read from this part (unshaped: building, review, needs, landed; first in the panel's own columns), by
   // its project and card id; a card this part does not list (another project's, or an older card of the day) shows
-  // none of them. The Card Inspector (panel inspect) shows them for a card of any project: one of another project is
+  // none of them, but a landed one (a Landed today row, or its Inspector) shows them from its own row, as rowFoot
+  // does: the part keeps only the day's newest landings. The Card Inspector (panel inspect) shows them for a card of any project: one of another project is
   // read from that project's part (projectOf; on a live feed the page asks for it, ctx.askProject, and says so until
   // it comes), and its Settings, Pick for me and Apply act on that project. With every project shown (the Board asks for a project) this part holds
   // the last project picked, so the lines come from the row's own snapshot: a belt row shows only "Waiting behind #N"
@@ -409,7 +410,11 @@
     const of = cardRepo(c), P = projectOf(panel === 'inspect' ? of : S.d.repo);
     if (!P) { reading(li, panel, of, focus); return; }
     const got = footItem(panel, c, P);
-    if (!got) return;
+    if (!got) {
+      // A landed card past the part's newest landings: its own row carries its Done-when check, stalls, split and seats.
+      if (panel === 'landed' || (panel === 'inspect' && c && c.landed === true)) rowFoot(li, 'landed', c, S.ctx, focus, fold);
+      return;
+    }
     const { k, item, repo, landed } = got, box = S.ctx.h('div', 'board-foot'), where = `foot:${panel}:${repo}:${c.card}`;
     // An action in the lines says what it did here (say), not in the Board panel clicked last.
     ['click', 'input', 'change', 'keydown'].forEach((t) => box.addEventListener(t, () => { S.from = where; }, true));
@@ -422,14 +427,14 @@
   // snapshot (c), drawn with its panel's ctx (a page opened at every project has never drawn this part). A belt row
   // still says that it let another land first or took a slot beyond the cap. A Landed today row has its own Done-when
   // check, stalls, split and seats (the collector's landed row), with no buttons (a landed card has no step left to
-  // set) and no project's file links.
-  function rowFoot(li, panel, c, ctx, focus) {
+  // set) and no project's file links. fold: as foot's.
+  function rowFoot(li, panel, c, ctx, focus, fold = null) {
     if (!ctx || !c || typeof c !== 'object') return;
     if (panel === 'belt') put(li, beltNote(ctx.h('div', 'board-foot'), c, ctx), focus);
     if (panel !== 'landed') return;
     if (!S.ctx) S.ctx = ctx;  // a page opened at every project has never drawn this part
     const box = ctx.h('div', 'board-foot');
-    doneWhen(box, c, null); stalls(box, c); splitNote(box, c); seatsNote(box, c, null);
+    doneWhen(box, c, null, fold); stalls(box, c); splitNote(box, c); seatsNote(box, c, null);
     put(li, box, focus);
   }
   // The project a row's card c names, else the one steered.
