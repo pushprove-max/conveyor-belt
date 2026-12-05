@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// "Every step", a card's timeline, while the owner reads it. The owner opened it on a card whose step was running and
-// the page jumped about once a second, so they could neither scroll nor read: the one-second tick put the axis again,
-// every bar's place and length with it, and each bar's time back in its place (a node taken out and put in again), and
-// a redraw gave the focus back to the timeline in a way that scrolls it into view. The tick now changes the running
-// bar's width and the time texts only; a redraw keeps the timeline open and the reader's place. Shared setup:
-// dashboard-view.helpers.mjs.
+// Control Tower v2 (v2.html): "Every step", a card's timeline, while the owner reads it. The owner opened it on a card
+// whose step was running and the page jumped about once a second, so they could neither scroll nor read: the
+// one-second tick put the axis again, every bar's place and length with it, and each bar's time back in its place (a
+// node taken out and put in again), and a redraw gave the focus back to the timeline in a way that scrolls it into
+// view. The tick now changes the running bar's width and the time texts only; a redraw keeps the timeline open and the
+// reader's place. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, panel, deliver, next, tick, trackOf, counts, full, openEvery } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, panel, deliver, next, tick, trackOf, counts, full, openEvery } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
+// Live Floor › On the Belt (the belt panel; Needs you is in the Action Dock on every view), or o.query's view.
+const show = (o = {}) => v2({ query: '?tab=overview&view=active', ...o });
 // A card picked up 1000 s ago: built, reviewed, and its tests running for the last 5 s.
 const P0 = T0 - 1000000;
 const at = (s) => iso(P0 + s * 1000);
@@ -48,7 +51,7 @@ const bars = (p) => Array.from(p.querySelectorAll('.tl-item')).map((li) => {
 });
 
 test('a tick moves no finished bar, and a running bar that grows past a quarter of the axis leaves its time where it was', () => {
-  const w = boot();
+  const w = show();
   const data = full();
   // Its tests have run 300 s of a 1300 s card: under a quarter of the axis at the draw, its time in its row's column.
   const p0 = T0 - 1300000, ago = (s) => iso(p0 + s * 1000);
@@ -58,7 +61,7 @@ test('a tick moves no finished bar, and a running bar that grows past a quarter 
   deliver(w, data);
   const p = panel(w, 'belt'), row = p.querySelector('li[data-key="sample:c3-63"]');
   openEvery(w, row.querySelector('details.track-detail'));
-  const now =row.querySelector('.tl-item[data-state="now"]');
+  const now = row.querySelector('.tl-item[data-state="now"]');
   assert.equal(now.querySelector('.tl-dur').parentNode, now, 'the time is in its own column, never on the bar');
   const before = bars(p);
   const seen = new w.MutationObserver(() => {});
@@ -80,7 +83,7 @@ test('the one-second tick moves the running bar and its time texts only: no node
   // With motion on, the Board's default: the tick's beat asks for frames (belt.js, #1975), so each frame the tick asks
   // for is run as a browser would, and an arrange in one is still counted. Under reduced motion the tick returns before
   // the beat, so that path would go unchecked.
-  const w = boot();
+  const w = show();
   const frames = () => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.frames.splice(0).forEach((f) => f()); };
   deliver(w, belt3());
   timelines(w, 'belt').forEach((d) => { openEvery(w, d); });
@@ -117,7 +120,7 @@ test('the one-second tick moves the running bar and its time texts only: no node
 // Bug it catches: under reduced motion the tick returns before its beat; an arrange (ctx.relength()) or a frame asked
 // on that path went unchecked, as the case above runs with motion on.
 test('under reduced motion the one-second tick asks for no frame and no arrange', () => {
-  const w = boot({ reducedMotion: true });
+  const w = show({ reducedMotion: true });
   deliver(w, belt3());
   timelines(w, 'belt').forEach((d) => { openEvery(w, d); });
   w.frames.splice(0).forEach((f) => f());
@@ -135,7 +138,7 @@ test('under reduced motion the one-second tick asks for no frame and no arrange'
 });
 
 test('with three timelines open, a refresh with the same cards and steps keeps all three open, the focus and both scroll positions', () => {
-  const w = boot();
+  const w = show();
   const data = belt3();
   deliver(w, data);
   const dets = timelines(w, 'belt');
@@ -157,7 +160,7 @@ test('with three timelines open, a refresh with the same cards and steps keeps a
 });
 
 test('a refresh that adds a step to an open timeline keeps it open and the reader in place; only that timeline grows', () => {
-  const w = boot();
+  const w = show();
   const data = belt3();
   deliver(w, data);
   timelines(w, 'belt').forEach((d) => { openEvery(w, d).querySelector('summary').focus(); });
@@ -175,8 +178,8 @@ test('a refresh that adds a step to an open timeline keeps it open and the reade
 
 // Landed today draws its rows anew from each new part: an open "Every step" there was closed by each refresh that
 // changed the panel. Needs you keeps its rows.
-test('"Every step" on Landed today and Needs you stays open through a refresh', () => {
-  const w = boot({ open: ['landed'] });  // Landed today starts collapsed, and is drawn only when open (#1973)
+test('"Every step" on Landed Today and Needs you stays open through a refresh', () => {
+  const w = show({ query: '?tab=overview&view=landed' });  // Live Floor › Landed Today; Needs you in the Action Dock
   const data = full();
   const done = trackOf('++++++', '', { at: null, since: null, records: [...clone(DONE), { name: 'tests passed', state: 'done', sec: 5, at: at(1000) }] });
   data.panels.landed.data.cards.forEach((c) => { c.track = clone(done); });

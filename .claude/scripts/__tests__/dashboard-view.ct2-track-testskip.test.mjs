@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// A card's track leaves out the Test step for a project with the rule Skip the Test step on (the snapshot's testSkip,
-// issue 1924): On the belt and Needs you draw five steps, Build, Review, Fix, Land, Push. With the rule off, or a
-// snapshot that does not say (an older engine), the track keeps all six. "Show the time of every step" (On the belt,
-// Needs you, Landed today) leaves out the skipped test run, and the Belt 3D card details leave out the Test step, likewise.
-// Bug it catches: the Test step of every card of such a project took its place on the Board and only ever said "skipped".
+// Control Tower v2 (v2.html): a card's track leaves out the Test step for a project with the rule Skip the Test step
+// on (the snapshot's testSkip, issue 1924): On the Belt and Needs you draw five steps, Build, Review, Fix, Land, Push.
+// With the rule off, or a snapshot that does not say (an older engine), the track keeps all six. "Show the time of
+// every step" (On the Belt, Needs you, Landed Today) leaves out the skipped test run, and the 3D View's card details
+// leave out the Test step, likewise. Bug it catches: the Test step of every card of such a project took its place on
+// the Board and only ever said "skipped". Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { T0, iso, VIEW, boot, panel, deliver, next, full, settle, trackOf, timesOf, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { T0, iso, VIEW, panel, deliver, next, full, settle, trackOf, timesOf, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -73,8 +75,9 @@ const dataOf = ({ belt = [], waiting = [], blocked = [] }) => {
   data.panels.needs.data.cards = { ...data.panels.needs.data.cards, waiting, blocked };
   return data;
 };
+// Live Floor › On the Belt, with Needs you in the Action Dock.
 function page(cards) {
-  const w = boot({ list: ['belt', 'needs'] });
+  const w = v2({ list: ['belt', 'needs'], query: '?tab=overview&view=active' });
   deliver(w, dataOf(cards));
   return w;
 }
@@ -94,7 +97,7 @@ test('Collector: each belt, waiting, blocked and landed card, and each Belt 3D c
   }
 });
 
-test('On the belt: a card of a project that skips the Test step draws five steps; rule off or unknown draws six', () => {
+test('On the Belt: a card of a project that skips the Test step draws five steps; rule off or unknown draws six', () => {
   const w = page({ belt: RULES.map(([, , skip], k) => beltCard(k, skip)) });
   for (const [repo, skip, k] of RULES.map(([r, , s], i) => [r, s, i])) {
     const ol = panel(w, 'belt').querySelector(`li[data-key="${repo}:c1-${21 + k}"] ol.track6`);
@@ -110,7 +113,7 @@ test('On the belt: a card of a project that skips the Test step draws five steps
 // record still names the test step) or landing (waiting for the landing turn).
 // Bug it also catches: a Test run in work after that skip (Test now: main moved, the rule changed) was drawn skipped
 // and said "waiting to land". A card with no skipped test line says "running tests" as before.
-test('On the belt: a card whose test line was skipped shows the Test step skipped and "waiting to land"; a Test run in work says "running tests"', () => {
+test('On the Belt: a card whose test line was skipped shows the Test step skipped and "waiting to land"; a Test run in work says "running tests"', () => {
   const card = (k, issue, testSkip, step, marks, testSkipped) => ({ ...beltCard(k, testSkip), card: `c5-${issue}`, issue, step, model: null, track: trackOf(marks, step), testSkipped });
   // [project, issue, testSkip, belt step, track, testSkipped, Test step drawn, waits to land]
   const CASES = [['sample', 61, true, 'tests', '++-->.', true, 'skipped', true], ['sample', 65, true, 'landing', '++-->.', true, 'skipped', true],
@@ -170,9 +173,9 @@ const landedCard = (k, testSkip) => ({ repo: repoOf(k), card: `c4-${51 + k}`, is
   earlier: [{ card: `c0-${51 + k}`, start: iso(T0 - 7200000), end: iso(T0 - 5400000), sec: 1800, reason: 'the rebase failed', track: { records: RECORDS } }] });
 
 // F1/F2 of issue 1924's follow-up, its proof input: a card landed with the Test step skipped, its "Show the time of
-// every step" in Landed today. Bug it catches: the timeline, and its earlier attempt's, drew the `tests skipped` row.
-test('Landed today: the timeline of a card, and of its earlier attempt, has no skipped test row with the rule on; rule off or unknown keeps it', () => {
-  const w = boot({ list: ['landed'], open: ['landed'] }), data = full();  // Landed today starts collapsed
+// every step" in Landed Today. Bug it catches: the timeline, and its earlier attempt's, drew the `tests skipped` row.
+test('Landed Today: the timeline of a card, and of its earlier attempt, has no skipped test row with the rule on; rule off or unknown keeps it', () => {
+  const w = v2({ list: ['landed'], query: '?tab=overview&view=landed' }), data = full();
   data.panels.landed.data.cards = RULES.map(([, , skip], k) => landedCard(k, skip));
   deliver(w, data);
   for (const [repo, skip, k] of RULES.map(([r, , s], i) => [r, s, i])) {
@@ -184,9 +187,9 @@ test('Landed today: the timeline of a card, and of its earlier attempt, has no s
   }
 });
 
-// The same timeline in On the belt (drawn as its fold opens) and Needs you, and a snapshot with no records (its 17
+// The same timeline in On the Belt (drawn as its fold opens) and Needs you, and a snapshot with no records (its 17
 // summed slots, the tests slot skipped). Bug it catches: these drew the skipped test run with the rule on.
-test('On the belt and Needs you: the timeline has no skipped test run with the rule on, from records or summed slots', () => {
+test('On the Belt and Needs you: the timeline has no skipped test run with the rule on, from records or summed slots', () => {
   const slots = (card) => ({ ...card, track: { ...card.track, detail: card.track.detail.map((s) => (s.name === 'tests' ? { ...s, state: 'skipped' } : s)) } });
   const w = page({ belt: RULES.map(([, , skip], k) => withRecords(beltCard(k, skip))), blocked: RULES.map(([, , skip], k) => withRecords(blockedCard(k, skip))),
     waiting: RULES.map(([, , skip], k) => slots(waitingCard(k, skip))) });
@@ -202,16 +205,17 @@ test('On the belt and Needs you: the timeline has no skipped test run with the r
   }
 });
 
-// Belt 3D's floor is three.js's, which jsdom cannot run: this stand-in keeps the scene's pick() so a case can click a card.
+// Belt 3D's floor is three.js's, which jsdom cannot run: this stand-in keeps the scene's pick() so a case can click a
+// card. It runs after v2's page files (o.extra), so its getContext replaces the page's.
 const SCENE3D = `HTMLCanvasElement.prototype.getContext = function (k) { return /webgl/.test(k) ? {} : null; };
   window.DASH_BELT3D_SCENE = { createScene(o) { window.scene3d = { o }; return { frame: () => true, resize() {} }; } };`;
-// F1/F2: the 3D view's card detail. Bug it catches: it listed all six steps, Test among them, for a project that
+// F1/F2: the 3D View's card detail. Bug it catches: it listed all six steps, Test among them, for a project that
 // skips the Test step; a Test step the card failed in stays, as it is the step the card stopped in.
-test('Belt 3D: a card\'s details list no Test step with the rule on, but keep a Test step that failed', async () => {
+test('3D View: a card\'s details list no Test step with the rule on, but keep a Test step that failed', async () => {
   const data = full(), d3 = data.panels.belt3d.data;
   d3.landed = RULES.map(([, , skip], k) => { const c = landedCard(k, skip); return { ...c, track: { ...c.track, records: undefined }, earlier: undefined }; });
   d3.needs = [{ ...blockedCard(0, true, '+++!..'), card: 'c2-99', issue: 99, kind: 'blocked', reviews: [], usd: null }];
-  const w = boot({ tab: 'belt3d', extra: SCENE3D });
+  const w = v2({ tab: 'belt3d', extra: SCENE3D });
   deliver(w, data);
   await settle();
   const six = () => Array.from(panel(w, 'belt3d').querySelectorAll('.b3-detail .b3-six li'), (li) => li.childNodes[1].textContent);
