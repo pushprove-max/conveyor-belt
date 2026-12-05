@@ -4,10 +4,12 @@ the test history's start (HISTFROM: fromstart, startlines), the runs and test ed
 failed test step counts for and its failure as the Board shows it (OWNERS, FAILURE), a file flaky again (FLAKYAGAIN,
 lib/flaky.sh) and a Board filing as its cards left it (optimize). Each value is read as jq reads it: a field of a
 value that is no object raises JqError where jq stops, which fails the tests part as it fails testspart()."""
+import math
 import re
 
 from .jqv import (
     JqError,
+    add,
     alt,
     capture,
     each,
@@ -110,6 +112,18 @@ def fromstart(st, x):
     return st == "" or (isinstance(g(x, "time"), str) and jcmp(x["time"], st) >= 0)
 
 
+def suitetimed(xs):
+    """SPTIMED's suitetimed: the newest run that has a wall, {time, wall, yieldSec, cpu, files}; None with none."""
+    w = max_by([x for x in xs if isinstance(x, dict) and isnum(x.get("wall"))], lambda x: alt(x.get("time"), ""))
+    if w is None:
+        return None
+    y, fs = w.get("yieldSec"), w.get("files")
+    cs = [v["cpu"] for v in (fs.values() if isinstance(fs, dict) else []) if isinstance(v, dict) and isnum(v.get("cpu"))]
+    return {"time": w.get("time"), "wall": w["wall"],
+            "yieldSec": y if isnum(y) and y >= 0 and math.floor(y) == y else None,
+            "cpu": r3(add(cs)) if cs else None, "files": len(fs) if isinstance(fs, dict) else None}
+
+
 def ranon(o, k, st):
     """startlines' test of a file k: its run time in o is on or after the start st."""
     return isinstance(o.get(k), str) and jcmp(o[k], st) >= 0
@@ -156,7 +170,8 @@ def startlines(ls, st):
 
 
 def testruns(ls, su):
-    """RUNDEFS' testruns($ls; $su): each run of a test file on record, a card's and a whole-suite run's."""
+    """RUNDEFS' testruns($ls; $su): each run of a test file on record, a card's and a suite run line's (a line with
+    `how: "hand"`, a run of chosen files, is no whole-suite run: whole false, hand true, with its result)."""
     out = []
     for l in ls:
         t = l.get("times")
@@ -168,11 +183,12 @@ def testruns(ls, su):
                 out.append({"file": fl, "cpu": t.get(fl) if isnum(t.get(fl)) else None, "sec": k.get(fl) if isnum(k.get(fl)) else None,
                             "card": l.get("card"), "time": l.get("time"), "whole": False})
     for w in su:
-        fs = w.get("files")
+        fs, hand = w.get("files"), w.get("how") == "hand"
         for fl, v in (fs.items() if isinstance(fs, dict) else []):
             if isinstance(v, dict):
                 out.append({"file": fl, "cpu": v.get("cpu") if isnum(v.get("cpu")) else None, "sec": v.get("sec") if isnum(v.get("sec")) else None,
-                            "card": None, "time": w.get("time"), "whole": True, "result": strs(v.get("result"))})
+                            "card": None, "time": w.get("time"), "whole": not hand, "result": strs(v.get("result")),
+                            **({"hand": True} if hand else {})})
     return out
 
 

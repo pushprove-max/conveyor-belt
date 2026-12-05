@@ -15,7 +15,6 @@ from .acts import Bad, values
 from .facts import PackError, readtext
 from .jqv import (
     JqError,
-    add,
     alt,
     isnum,
     jcmp,
@@ -28,9 +27,8 @@ from .jqv import (
     tostring,
     unique,
 )
-from .metrics import r3
 from .parts import branch, git
-from .testhist import fromstart, jsonl
+from .testhist import fromstart, jsonl, suitetimed
 from .testmap import kill0
 from .tests import globbed
 
@@ -106,18 +104,6 @@ def surveystate(f):
 
 
 # lib/suiteplan.sh
-
-def suitetimed(xs):
-    """SPTIMED's suitetimed: the newest run that has a wall, {time, wall, yieldSec, cpu, files}; None with none."""
-    w = max_by([x for x in xs if isinstance(x, dict) and isnum(x.get("wall"))], lambda x: alt(x.get("time"), ""))
-    if w is None:
-        return None
-    y, fs = w.get("yieldSec"), w.get("files")
-    cs = [v["cpu"] for v in (fs.values() if isinstance(fs, dict) else []) if isinstance(v, dict) and isnum(v.get("cpu"))]
-    return {"time": w.get("time"), "wall": w["wall"],
-            "yieldSec": y if isnum(y) and y >= 0 and math.floor(y) == y else None,
-            "cpu": r3(add(cs)) if cs else None, "files": len(fs) if isinstance(fs, dict) else None}
-
 
 def short(r):
     """{time, wall, cpu} of a suitetimed() run."""

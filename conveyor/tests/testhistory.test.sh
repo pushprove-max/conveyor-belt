@@ -52,8 +52,8 @@ th_fixture() {
   jq -cn '{card: "c-g", issue: 5, step: "test", time: "2026-11-10T14:00:00Z", result: "pass", times: {"g.test": 5}}' >> "$ST/cards.jsonl"
   jq -cn '{card: "c-g-fail", issue: 6, step: "test", time: "2026-11-11T01:00:00Z", result: "fail", failures: {of: 1, files: [{file: "g.test", cases: [{name: "one"}]}], timeout: null},
     verdicts: [{case: "g.test: one", verdict: "main"}], tail: "not ok one"}' >> "$ST/cards.jsonl"
-  jq -cn '{time: "2026-11-12T00:00:00Z", how: "release", sha: "", files: {"h.test": {result: "ok", sec: 1, cpu: 800}}}' > "$ST/suiteruns.jsonl"
-  jq -cn '{time: "2026-11-22T00:00:00Z", how: "release", sha: "", files: {"h.test": {result: "ok", sec: 1, cpu: 30}}}' >> "$ST/suiteruns.jsonl"
+  jq -cn '{time: "2026-11-12T00:00:00Z", how: "release", sha: "", wall: 50, files: {"h.test": {result: "ok", sec: 1, cpu: 800}}}' > "$ST/suiteruns.jsonl"
+  jq -cn '{time: "2026-11-22T00:00:00Z", how: "release", sha: "", wall: 50, files: {"h.test": {result: "ok", sec: 1, cpu: 30}}}' >> "$ST/suiteruns.jsonl"
   echo '{"entries":[{"case":"h.test: one","source":"c-a","time":"2026-11-09T00:00:00Z"},{"case":"h.test: one","source":"c-b","time":"2026-11-21T00:00:00Z"},
     {"case":"g.test: one","source":"c-c","time":"2026-11-09T00:00:00Z"}],"filed":[]}' > "$ST/flaky.json"
   mkdir -p "$ST/testactions" && jq -cn '{id: "0000000000aa", action: "run", file: "g.test", commit: "fedcba9876543210", start: "2026-11-13T00:00:00Z", end: "2026-11-13T00:01:00Z", state: "done", result: "pass"}' > "$ST/testactions/0000000000aa.json"
@@ -279,6 +279,23 @@ t_thsurveyrows() {
   [ "$(jq -c '[.files[] | select(.file | startswith("src/")) | {file, runs: [.runs[] | [.cpu, (.survey // false), .whole]]}] | sort_by(.file)' <<<"$got")" \
     = '[{"file":"src/f.mjs","runs":[[2,true,false]]},{"file":"src/s.mjs","runs":[[6.25,true,false],[8,false,true]]}]' ] \
     || fail "the survey time of a file only a suite run or a filing puts on the page is not on its row: $(jq -c '[.files[] | select(.file | startswith("src/"))]' <<<"$got")"
+}
+
+# The shell's tests part (lib/testfiles.sh testspart(), still read by mutqueue and recentcpu) on a whole-suite run,
+# then a newer line written by hand (how full, wall null, a note) and a newer run by hand of h.test alone (how hand,
+# wall null, a result and no times). Bugs caught: suite was the newest line, also one with wall null, in place of the
+# whole-suite run; a run by hand was a whole-suite run (whole true, no hand), so the page said "whole suite" for it;
+# and a run with a result but no clock or CPU seconds was dropped, so the file showed as never run.
+t_thhandrun() {
+  local got; setup '[]'
+  { jq -cn '{time: "2026-11-11T00:00:00Z", how: "full", sha: "", wall: 40, files: {"w.test": {result: "ok", sec: 3, cpu: 2}}}'
+    jq -cn '{time: "2026-11-11T06:00:00Z", how: "full", sha: "", wall: null, note: "written by hand", files: {"w.test": {result: "ok", sec: null, cpu: null}}}'
+    jq -cn '{time: "2026-11-12T00:00:00Z", how: "hand", sha: "", wall: null, files: {"h.test": {result: "fail", sec: null, cpu: null}}}'; } > "$ST/suiteruns.jsonl" || fail "the fixture"
+  got=$(th_as snapshot testspart 2026-11-09) || fail "testspart failed: $got"
+  [ "$(jq -c .suite <<<"$got")" = '{"time":"2026-11-11T00:00:00Z","cpu":2}' ] \
+    || fail "suite is not the whole-suite run (wall 40) but a newer line with wall null: $(jq -c .suite <<<"$got")"
+  [ "$(jq -c '.files[] | select(.file == "h.test") | [.everRun, [.runs[] | [.result, .whole, .hand, .sec, .cpu]], .lastRun.hand]' <<<"$got")" = '[true,[["fail",false,true,null,null]],true]' ] \
+    || fail "h.test, run by hand only, is not run with its result and hand true: $(jq -c '.files[] | select(.file == "h.test")' <<<"$got")"
 }
 
 # Bug it catches: a carried time was dated by a step that ran only some cases of the file, so a whole-file time from

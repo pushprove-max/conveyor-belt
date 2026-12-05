@@ -357,12 +357,11 @@ sphost() { # <value, JSON>
 # picked line, testpick()), after: the newest full-suite run timed whole whose commit holds each filed card's landed
 # commit (spafter()), {time, wall, cpu}, else null}; null with none, or when the records do not read (as testacts()
 # lists none then). Only the runs on or after the test history's start count (histstart(), lib/testfiles.sh).
-# SPTIMED, a jq def on the lines of $SUITERUNS (testlist.sh suiterec()): suitetimed, the newest that ran every file and
-# so has a wall (start to end, not its files' seconds summed: files run at once overlap), {time, wall, cpu: its files'
-# CPU seconds summed (null with none), files: how many it timed, yieldSec: the seconds it waited for the cards' test
-# runs (a Board full run's line; null in any other, or when not a whole number)}, else null.
-SPTIMED='def suitetimed: map(objects | select(.wall | numbers)) | max_by(.time // "") | if . == null then null else {time, wall,
-  yieldSec: ((.yieldSec | numbers | select(. >= 0 and . == floor)) // null), cpu: ([.files | objects | .[] | objects | .cpu | numbers] | if . == [] then null else add * 1000 | round / 1000 end), files: (.files | if type == "object" then length else null end)} end;'
+# SPTIMED, a jq def on the lines of $SUITERUNS (testlist.sh suiterec()), set in lib/testfiles.sh, where the Tests part's
+# suite (testspart()) reads it too: suitetimed, the newest that ran every file and so has a wall (start to end, not its
+# files' seconds summed: files run at once overlap; a run of chosen files or a stopped run has none), {time, wall, cpu:
+# its files' CPU seconds summed (null with none), files: how many it timed, yieldSec: the seconds it waited for the
+# cards' test runs (a Board full run's line; null in any other, or when not a whole number)}, else null.
 spsnap() {
   local fs=() p l=''
   [ ! -d "$TESTACTS" ] || fs=("$TESTACTS"/*.json)

@@ -2338,8 +2338,10 @@ slower than usual or that wait, and the table shows those files only, as their f
 The table shows every test file of the project: each file's CPU seconds, its median, its last runs, the clock time of
 its newest run (Last run took; point at it to see when that run was) and its status (Slower than usual, Waits,
 Flaky and others). A file with an issue shows a link to it, "#NN". The runs are those of card Test steps and of
-whole-suite runs (Run full test suite, Push landed, and the suite of a release), and the times the test-speed survey
-saved in `.conveyor/test-times.json`. A file with no time yet shows
+whole-suite runs (Run full test suite, Push landed, and the suite of a release), runs of chosen files by hand, and the
+times the test-speed survey saved in `.conveyor/test-times.json`. A file that only a run by hand ran shows as run, with
+its result, and the page says "run by hand" for that run. The page names only a run of the whole suite as the last
+whole-suite run, never a run by hand. A file with no time yet shows
 "Not timed yet" in place of its figures and comes after the timed files. A file with clock times only shows "Wall
 only": its test runner's report gives no CPU seconds, so its CPU columns are empty. A file that only whole-suite runs run
 (`wholeOnly` in the pack's `test.files`) shows "Whole suite only". Such a file starts other test files, and each of
@@ -2506,7 +2508,7 @@ seconds. The failures of the file come next, when it has any. Last, the 3 latest
 the Timeline.
 
 The Timeline lists every event of the file, newest first: its runs (each with its card's issue, "whole suite" and
-its result, or "test-speed survey"), its Optimize issues, the test edits of landed cards and the runs of Judge. The filter chips All, Runs,
+its result, "run by hand" and its result, or "test-speed survey"), its Optimize issues, the test edits of landed cards and the runs of Judge. The filter chips All, Runs,
 Optimize, Test edits and Judge show one kind of event. A test edit shows the issue of its card, as a link, and its
 time. A weakened edit has the chip "Weakened". When you open the Timeline, the Board reads the older runs and test
 edits of the file from the machine Conveyor runs on, and adds them below the newest. While it reads, the Timeline says

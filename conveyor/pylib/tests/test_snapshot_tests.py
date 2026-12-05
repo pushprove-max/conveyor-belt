@@ -271,6 +271,42 @@ class Same(unittest.TestCase):
         self.assertIs(m.get("own"), True, m)
 
 
+class HandRuns(unittest.TestCase):
+    """One build on a state folder whose suiteruns.jsonl has a whole-suite run, then two newer lines with wall null: a
+    line written by hand in the shape the Foreman wrote (how full, with a note), then a run of chosen files by hand
+    (how hand) of t/b.test.mjs alone, with its result and no times (a results file may give none)."""
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, False)
+            write(os.path.join(st, "suiteruns.jsonl"), jl(
+                {"time": "2026-11-09T00:00:00Z", "how": "full", "wall": 40, "files": {"t/a.test.sh": {"cpu": 2.0, "sec": 3, "result": "ok"}}},
+                {"time": "2026-11-09T06:00:00Z", "how": "full", "wall": None, "note": "written by hand",
+                 "files": {"t/a.test.sh": {"result": "ok", "sec": None, "cpu": None}}},
+                {"time": "2026-11-10T00:00:00Z", "how": "hand", "wall": None, "files": {"t/b.test.mjs": {"result": "ok", "sec": None, "cpu": None}}}))
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(procs, "ncpu", lambda: 16), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = assemble.run(st, snapfix.snapargs(main, d, LIMITS))
+            assert rc == 0, err.getvalue()[-2000:]
+            cls.t = jqv.loads(out.getvalue())["tests"]
+
+    def test_suite_is_the_newest_line_with_a_wall(self):
+        """Bug caught: the Tests part's suite (the last whole-suite run) was the newest line of suiteruns.jsonl, also a
+        line with wall null (a run of chosen files, a line written by hand), in place of the whole-suite run."""
+        self.assertEqual(enc(self.t["suite"]), enc({"time": "2026-11-09T00:00:00Z", "cpu": 2}))
+
+    def test_hand_run_counts_as_run_with_its_result(self):
+        """Bug caught: a file whose only run is a run by hand shows as never run, with no result, or as a whole-suite
+        run (the page then says "whole suite" for it); and a run by hand with a result but no clock or CPU seconds was
+        dropped, so the file showed as never run."""
+        b = next(x for x in self.t["files"] if x["file"] == "t/b.test.mjs")
+        self.assertIs(b["everRun"], True, b)
+        self.assertEqual([(r["result"], r["whole"], r.get("hand"), r["sec"], r["cpu"]) for r in b["runs"]],
+                         [("ok", False, True, None, None)])
+        self.assertEqual((b["lastRun"]["whole"], b["lastRun"].get("hand")), (False, True))
+
+
 class Kept(unittest.TestCase):
     def build(self, main, st, d):
         """One real build of the snapshot on the fixture, with each maker of a Tests part (testspart(), mapboard(),

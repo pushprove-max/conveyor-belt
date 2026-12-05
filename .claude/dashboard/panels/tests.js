@@ -42,7 +42,7 @@
 // now with its median, the last 4 runs as bars with their values on hover and on focus, the last Optimize, the clock,
 // bugs caught, mutants), its failures (#188: its card failures, apart, then each failed test step with its
 // kind, card and cases) and its 3 latest events with a link to the Timeline. Timeline: every event newest first (its
-// runs, each with its card's issue or "whole suite" with its result; its Optimize issues; its test edits by their
+// runs, each with its card's issue, or "whole suite" or "run by hand" with its result; its Optimize issues; its test edits by their
 // issue, Weakened marked; its judge runs), with the filter chips All, Runs, Optimize, Test edits and Judge. Judge: its
 // newest ended judge, its verdict once at the top, then its report (without its VERDICT line), its hollow cases and
 // the causes of its failures (its CAUSE lines).
@@ -448,10 +448,8 @@
         : 'Conveyor cannot tell whether a wrapper can give it.';
     return `${no} No action: ${why}`;
   }
-  // What ran a run, in words (#130): a whole-suite run with its result, as the Runs list says it, a time the test-speed
-  // survey saved (#1036: no card ran it), or the card's issue; never a card's id, nor "card null".
-  const runBy = (r) => (r.whole === true ? `whole suite${r.result === 'fail' ? ', failed' : r.result === 'ok' ? ', passed' : ''}`
-    : r.survey === true ? 'test-speed survey' : num(r.issue) !== null ? `card #${r.issue}` : 'a card');
+  // What ran a run, in words (#130): parts/tests-runs.js.
+  const { runBy } = window.DASH_TESTS_RULES;
   const asking = (kind, file) => S.ask && S.ask.repo === S.d.repo && S.ask.kind === kind && (file === undefined || S.ask.file === file);
   function field(act, label, value, set, o = {}) {
     const x = S.ctx.h(o.area ? 'textarea' : 'input', `field rules-field tests-field${o.area ? ' tests-body' : ''}`);
