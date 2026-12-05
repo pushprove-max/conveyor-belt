@@ -34,6 +34,17 @@ cardmockup() { # <worktree> <issue number> <issue json>
   cp "$MOCKUPS/$n.html" "$1.mockup.html" 2>/dev/null || { rm -f "$1.mockup.html"; echo "the engine could not copy the approved mockup $MOCKUPS/$n.html to $1.mockup.html"; return 1; }
   printf 'Mockup (the approved spec): %s.mockup.html. Compare the page you change with it.\n' "$1"
 }
+# The line that asks a build or fix session for pictures of the mockup and of its page (`conveyor.sh shots`,
+# commands/shots.sh), printed by mockupshots() when the card has its mockup copy (cardmockup() above), and nothing for a
+# card with no mockup. The line itself tells a change with no page (a terminal view, an engine change) to skip it: the
+# engine has no fact that tells a page change from another (the owner's ruling of 2026-12-05). cardbuild() and
+# cardfix() (lib/card.sh) put it in their own part of the prompt, after the card prompt that holds the mockup line,
+# never in sprompt: the review reads no picture.
+MOCKUPSHOTS='If your change touches an HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in spacing, colour and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For a change with no page (a terminal view, an engine change), skip it.'
+mockupshots() { # <worktree>
+  [ -f "$1.mockup.html" ] || return 0
+  printf '%s\n' "$MOCKUPSHOTS"
+}
 # Whether two mockup copies (each a file that may not be there) are the same: both none, or the same bytes.
 mockupsame() { # <copy> <copy>
   if [ -e "$1" ]; then [ -f "$2" ] && cmp -s "$1" "$2"; else [ ! -e "$2" ]; fi

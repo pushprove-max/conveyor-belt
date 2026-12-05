@@ -2851,6 +2851,7 @@
 {"area": "helper-review", "file": "conveyor/tests/helpers/review.sh"}
 {"area": "helper-review", "test": "findingid.test.sh"}
 {"area": "helper-review", "test": "willcheck.test.sh"}
+{"area": "helper-review", "test": "mockup.test.sh"}
 {"area": "helper-review", "test": "reviewrules.test.sh"}
 {"area": "helper-review", "test": "fufiling.test.sh"}
 {"area": "helper-review", "test": "review.test.sh"}

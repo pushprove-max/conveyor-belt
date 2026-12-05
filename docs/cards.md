@@ -235,6 +235,12 @@ them, and they go when the card ends. This is the only browser a card may start:
 machine runs one such browser at a time, and each card runs `shots` at most 3 times. When `shots` takes no pictures,
 the card goes on without them.
 
+When a card has a mockup, its build and fix briefs have this line after the mockup line: `If your change touches an
+HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in
+spacing, colour and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For a change
+with no page (a terminal view, an engine change), skip it.` A card with no mockup does not get the line. The review
+brief never has the line, because the reviewer does not read pictures.
+
 A Claude, OpenCode or Antigravity build session that makes no progress, or that the model API refuses, continues once in the same session
 (`claude --resume`, `opencode run --session`, `agy --conversation`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
 then shows `resumed: 1`. This needs the session id and at least one answer from the model in the session's output: a

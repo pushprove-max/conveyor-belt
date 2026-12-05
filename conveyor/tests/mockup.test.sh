@@ -8,6 +8,13 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/review.sh" # afterrun(): cardfix() on the after_nogo checkpoint
+
+# The brief line that asks a build or fix for pictures of its mockup and page (issue 2918), in the owner's words, so a
+# change to its text fails the cases. Its command word is joined here: .conveyor/no-browser-tests.sh refuses a test
+# file that names the command and its subcommand together, as a test that runs it would.
+SHOTSW=shots
+SHOTSL="If your change touches an HTML page, run conveyor.sh $SHOTSW <mockup> <page> once it is done, read the pictures, and name each difference in spacing, colour and wrapping in your reply under \"Look:\". Fix each one that the issue does not explain. For a change with no page (a terminal view, an engine change), skip it."
 
 # mkhtml <file> <bytes> [<first line>]: an HTML file of that many bytes, its first line given or `<!doctype html>`.
 mkhtml() {
@@ -81,14 +88,20 @@ mockuprun() {
 }
 # Bug caught: a card could not open its issue's mockup (the brief named no file it could read), so it reported the
 # mockup's Done-when item not met; and the copy beside the worktree outlived the card.
+# Bug caught (issue 2918): the build of a card with an HTML mockup was not told to take pictures with the shots
+# command after the mockup line, so it never saw spacing, colour or wrapping; or the review, which reads no picture,
+# was told so too.
 t_mockupcard() {
-  local wt l
+  local wt l mb sb
   mockuprun 7 7
   wt=$(<"$STUB/wt")
   cmp -s "$ST/mockups/7.html" "$STUB/mockup-at-build" || fail "the build of issue 7 had no $wt.mockup.html with the stored mockup's bytes"
   l="Mockup (the approved spec): $wt.mockup.html. Compare the page you change with it."
   grep -qxF -- "$l" "$STUB/build-brief" || fail "the build brief of issue 7 lacks the line: $l"
   grep -qxF -- "$l" "$STUB/asked" || fail "the review brief of issue 7 lacks the line: $l"
+  mb=$(grep -nxF -- "$l" "$STUB/build-brief" | head -n 1 | cut -d: -f1) sb=$(grep -nxF -- "$SHOTSL" "$STUB/build-brief" | head -n 1 | cut -d: -f1)
+  [ -n "$sb" ] && [ "$sb" -gt "${mb:-0}" ] || fail "the build brief of issue 7 (an HTML mockup) lacks the shots line after the mockup line (mockup line $mb, shots line ${sb:-none}): $SHOTSL"
+  ! grep -qF -- "$SHOTSL" "$STUB/asked" || fail "the review brief of issue 7 has the shots line: $SHOTSL"
   [ ! -d "$wt" ] || fail "the card of issue 7 did not end: its worktree $wt is still there"
   [ ! -e "$wt.mockup.html" ] || fail "$wt.mockup.html is still there after the card of issue 7 ended"
 }
@@ -146,12 +159,30 @@ t_mockuplimit() {
   [ "$(jq -rs --arg c "$c" 'map(select(.card == $c) | .step) | .[0]' "$ST/retried.jsonl" 2>/dev/null)" = picked ] && [ -s "$ST/ghlimit" ] \
     || fail "card $c of follow-up #5 was not given back to the queue: retried $(cat "$ST/retried.jsonl" 2>&1); run $(cat "$T/$CASE/run.out")"
 }
-# Bug caught: a card of an issue with no stored mockup got another issue's mockup, or a brief line naming a file that is not there.
+# Bug caught: a card of an issue with no stored mockup got another issue's mockup, or a brief line naming a file that is
+# not there; or (issue 2918) its build was told to take pictures of a mockup it does not have.
 t_mockupnone() {
   mockuprun 8 9
   [ ! -e "$STUB/mockup-at-build" ] || fail "the build of issue 8, which has no stored mockup, had a .mockup.html beside its worktree (issue 9's is stored)"
   ! grep -qF 'Mockup (the approved spec)' "$STUB/build-brief" || fail "the build brief of issue 8, which has no stored mockup, has a mockup line"
   ! grep -qF 'Mockup (the approved spec)' "$STUB/asked" || fail "the review brief of issue 8, which has no stored mockup, has a mockup line"
+  ! grep -qF -- "$SHOTSL" "$STUB/build-brief" || fail "the build brief of issue 8, which has no stored mockup, has the shots line: $SHOTSL"
+}
+# Bug caught (issue 2918): the fix of review findings, on a card with an HTML mockup, was not told to take pictures, so
+# a look fault the review found was fixed blind; or its cold prompt put the line before the card prompt's mockup line,
+# or its warm delta (a resumed session told no card prompt) left it out.
+t_mockupshotsfix() {
+  local ml mb sb
+  ckpt after_nogo
+  : > "$FXWT.mockup.html" || fail "the mockup copy $FXWT.mockup.html could not be made"
+  ml="Mockup (the approved spec): $FXWT.mockup.html. Compare the page you change with it."
+  afterrun "$(issue 7 2026-01-01)" '' \
+    'c=c7 n=7 rline="" fixed=0 br=""; sprompt=$'"'"'Conveyor card c7.\n\n# Rules\nthe rules\n\n'"'"'"'"$ml"'"
+    session() { printf "%s\n" "$2" > "$T/$CASE/fix"; printf "%s\n" "$5" > "$T/$CASE/fixwarm"; echo "{\"sec\":3}"; }; checked() { record "$1" "$2" "$6" ok "$7"; }; cardfix'
+  mb=$(grep -nxF -- "$ml" "$T/$CASE/fix" | head -n 1 | cut -d: -f1) sb=$(grep -nxF -- "$SHOTSL" "$T/$CASE/fix" | head -n 1 | cut -d: -f1)
+  [ -n "$mb" ] && [ -n "$sb" ] && [ "$sb" -gt "$mb" ] \
+    || fail "the cold fix prompt of card c7, with a mockup copy, lacks the shots line after the mockup line (mockup line ${mb:-none}, shots line ${sb:-none}): $(cat "$T/$CASE/fix" 2>/dev/null) @@ $(cat "$T/$CASE/run.out")"
+  grep -qxF -- "$SHOTSL" "$T/$CASE/fixwarm" || fail "the warm fix delta of card c7, with a mockup copy, lacks the shots line: $(cat "$T/$CASE/fixwarm" 2>/dev/null)"
 }
 # Bug caught: a slice of a split issue, filed as an issue or as a card with no issue, built with no mockup when only its
 # parent had one; a card of issue 0 that is no slice got one; a copy left from an earlier start stayed when the issue
