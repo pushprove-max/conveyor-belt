@@ -175,7 +175,24 @@ the note under **Pause all projects** say what the button does, at each width.
     **Cards / run h**, **Cost / run h** and the median time from an issue's opening to its landing. **Per landed** is
     the cost per landed card that **Cost** shows. On a narrow screen, scroll the table sideways. **Recent cards** is
     a table with a row for each card: **Card**, **Outcome**, **Builder**, **Spend**, **Lead / Run** and **Reviews /
-    Fixes**. Click a card to see all its figures and its steps. The panel's length counts only the rows of **Recent
+    Fixes**. Click a card to see all its figures and its steps. Each figure is a measure with its label, such as
+    **Lead** over 1 h 36 min, and each count is a count tile, such as **2** reviews. A figure with no value shows a dash
+    in a dim colour. **Diff** shows the changed files as a count tile, then the measures **Added** and **Removed**.
+    The findings of a card show a count tile for each level, such as **2** P1.
+    Each step is one line: the step name, then a chip for its result (a review's verdict, such as "changes asked"; a
+    failed or blocked result is red), then measures such as **Time**, **Tokens**, **Cost**, **Model** and **Effort**,
+    a chip for the route of a Claude session, count tiles for its findings, **Tests passed** (the tests that passed of
+    all the tests, with a bar) with count tiles for the tests that failed and that were skipped, then **Model
+    replies**, a count tile for the calls of each tool and **Cache hits** with a bar. In **All
+    numbers**, **Cards ended** shows count tiles: the cards that ended, **landed** in green and **blocked** in red.
+    **Block rate** shows the rate as a measure with a bar, then a count tile for each reason. **Cards at once** shows
+    the share of the most cards at once, on average, with a bar. Each other row with more than one figure shows each
+    figure as a measure with its label, and **Per landed card, by model** shows one line for each model. In **Per
+    landed card** and in each model's line, the steps that the cost or the tokens leave out (with no price, or with
+    usage not read) show as amber count tiles after the measure. In the panel's head, the period
+    shows its landed cards as a green count tile, then the measures **Cost**, **Period** and **Running** (the running
+    hours of all its hours, with a bar). In **Most costly cards in the period**, a card shows its state or verdict as a
+    chip (a landed state green, a blocked state red), the measure **Round**, its reviews, fixes and rebuilds as count tiles, and the measure **Card limit** (its cost of the card limit, with a bar that turns amber at 80%). The panel's length counts only the rows of **Recent
     cards**. With no recent cards, the panel's length does not cut the sections. **24 hours** is the current hour and
     the 23 hours before it, by hour. **7 days** is today and the 6 days before it, by day. A day's rate is that day's
     sum over its running hours. The tiles and the two trend charts compare with the period before: the 24 hours or the
@@ -222,7 +239,7 @@ the note under **Pause all projects** say what the button does, at each width.
     of the last 30 days. Each row shows the reviews, the findings, and how many findings the judge accepted, declined
     and found outside the card's change. A finding that the judge sends to the self-heals list or the docs list
     counts as accepted, or as outside when the judge found it outside the change. The row also shows the declined
-    share as a percent, and the declined findings by kind, such as `claim wrong`. A declined finding keeps the kind
+    share as a percent, and the declined findings by kind as count tiles, such as **2** claim wrong. A declined finding keeps the kind
     of the ruling it had at that review, also when it is ruled again later. Only a review that the judge ruled on
     counts. A card that Conveyor has archived is not counted, also when its review is less than 30 days old. On a
     phone, each reviewer is a block with a label over each figure.
@@ -1510,18 +1527,26 @@ leave the tab, the changes stay until you save or cancel them. A seat with no mo
 effort**, and **Save** removes its list
 ([The judge's choice of seats](configuration.md#the-judges-choice-of-seats)). A
 card shows its seats in one list ([Settings for one card](#settings-for-one-card)). Under its figures, the **Cost** panel shows how
-many cards landed in the last 7 days after 1, 2, 3 or more reviews. Then it shows "First review GO: 50% of 4 reviewed cards that
+many cards landed in the last 7 days after 1, 2, 3 or more reviews: green count tiles after the label **Landed in the
+last 7 days**. Then it shows "First review GO: 50% of 4 reviewed cards that
 landed in the last 7 days": the share of those cards with a review whose first review was `GO`. With no such card, that line does not
-show. **Per card, last 7 days** is a table with a row for each card: **Card**, **Status**, **Runs**, **Today** and
+show. When steps have no price, a warning says that the figures do not include them. Under it, count tiles show how
+many steps each figure leaves out, such as **1** today. **Per card, last 7 days** is a table with a row for each card: **Card**, **Status**, **Runs**, **Today** and
 **7 days**. The **Cost** panel then shows **Cost by card group and builder model**: one row for each group and
 builder, with its cards, the spend per landed card, the share of cards that landed with no retry, the review rounds
 per landed card and the cards still open. The spend is all the steps of those cards, also the steps of the earlier
 blocked, stopped and retried cards of the same issue. A card is still open when it is on the belt or blocked; a card
 that you retried or stopped is not. When one of the steps has no price, the spend is "unknown" ([Pick settings](configuration.md#pick-settings)).
 
-Beside that table, the **Cost** panel shows **Judge replay** for each project. It shows the last replay: how many
-findings the replay judge ruled on as your judge did, each finding where the rulings are different, and the two
-costs. Choose a model and an effort, then click **Estimate the cost**. The panel shows the estimate, and **Run the
+Under that table, each group with no more trials shows its project, a **no more trials** chip, the measures
+**Group**, **Builder** and **Effort**, a red count tile of the blocked trial cards and each of those cards.
+
+Beside that table, the **Cost** panel shows **Judge replay** for each project. It shows the last replay as measures:
+**Model**, **Effort**, **Ran**, **Agreed with the recorded judge** (the findings that the replay judge ruled on as
+your judge did, with a bar), **Cost** and the cost of the recorded judge. Count tiles show the reviews and the
+findings with no answer. When reviews were left out, a reason block **Left out** says why. Each finding where the
+rulings are different shows its issue as a link, then the ruling of **The recorded judge** and the ruling of **The
+replay**, each as a chip, and the replay judge's reason in a reason block. Choose a model and an effort, then click **Estimate the cost**. The panel shows the estimate, and **Run the
 replay**. Click it two times to start the replay. Only an admin can start a replay. The result shows in the panel when the replay ends ([Judge replay](configuration.md#judge-replay)).
 
 The **Foreman acts without asking** rules turn each standing kind of yes on or off ([Standing yes](foreman.md#standing-yes)).

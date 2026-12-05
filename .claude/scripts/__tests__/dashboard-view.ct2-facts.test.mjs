@@ -46,6 +46,11 @@ test('measure: the label over the value; with of, "x of y" and a 90 px bar of th
   assert.equal(width(0, 0), '0%', '0 of 0 is an empty bar, not NaN');
   assert.equal(width(5, 3), '100%', 'more than the whole is a full bar, no more');
   assert.equal(width('some', 'many'), '0%', 'text with no number is an empty bar');
+  // Bug it catches (#2957 review): a share in percent ("33%") drew no bar, or read "33% of 100%".
+  const share = T().measure('Block rate', '33.3%', '%');
+  assert.deepEqual([share.className, share.querySelector('.fact-value').textContent.trim(), share.querySelector('.fact-bar').getAttribute('aria-label'), share.querySelector('.fact-fill').style.width],
+    ['fact-measure fact-share', '33.3%', '33.3%', '33%'], share.outerHTML);
+  assert.equal(width('120%', '%'), '100%', 'a percent above 100 is a full bar, no more');
 });
 
 // Bug it catches: a clock time's bar read the minutes alone ("3:10 of 10:00" drew 30%, "0:45 of 10:00" an empty bar),
@@ -177,4 +182,22 @@ test('ct-shell.css: a row of tiles wraps, no tile is cut, and a 0 is dim', () =>
   assert.match(rule('.fact-count'), /max-width: 100%/);
   assert.match(rule('.fact-count > .fact-word'), /overflow-wrap: anywhere/);
   assert.match(rule('.fact-bar'), /width: 90px/);
+});
+
+// Bug it catches (#2957 review): a measure or a count tile with no reading ("—", marked .unknown) kept the full text
+// colour, as .fact-value and .fact-n set their own, so a missing value did not look missing. jsdom applies the cascade.
+test('ct-shell.css: a measure or a count tile marked unknown draws its "—" in the muted colour, as .unknown text is', () => {
+  T();
+  const w = w0, st = w.document.createElement('style'), box = w.document.createElement('div');
+  st.textContent = cssAt(1440, css);
+  w.document.head.append(st);
+  w.document.body.append(box);
+  try {
+    const col = (el) => w.getComputedStyle(el).color;
+    const mark = (el) => { el.classList.add('unknown'); return box.appendChild(el); };
+    const muted = col(Object.assign(box.appendChild(w.document.createElement('span')), { className: 'unknown' }));
+    const value = col(mark(T().measure('Lead', '—')).querySelector('.fact-value')), n = col(mark(T().count('—', 'fixes')).querySelector('.fact-n'));
+    assert.deepEqual([value, n], [muted, muted], 'the "—" of a measure and of a count tile is muted');
+    assert.notEqual(col(box.appendChild(T().measure('Lead', '4 min')).querySelector('.fact-value')), muted, 'a value that is there keeps the text colour');
+  } finally { st.remove(); box.remove(); }
 });

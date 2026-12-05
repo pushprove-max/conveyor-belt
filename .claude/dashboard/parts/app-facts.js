@@ -21,14 +21,15 @@
   // The number in a value such as 7, "7" or "$3"; null when there is none.
   const amount = (v) => { const m = /-?\d+(?:\.\d+)?/.exec(String(v ?? '').replace(/,/g, '')); return m ? Number(m[0]) : null; };
   // A measure: the label over its value. With of given, the value reads "value of of" and a 90 px bar shows the
-  // share after it: 0 when either is not a number or of is not above 0, never above the whole bar. share (0 to 1), when
-  // a number, is the bar's share in place of that, for values that are not plain amounts (a clock time, "3:10 of 10:00").
+  // share after it: 0 when either is not a number or of is not above 0, never above the whole bar. With of '%', the
+  // value is a share in percent ("33%"): it reads as it is, and the bar shows it of 100. share (0 to 1), when a number,
+  // is the bar's share in place of that, for values that are not plain amounts (a clock time, "3:10 of 10:00").
   // With no of, a value that is a node (a code span, a link) is drawn as it is.
   function measure(label, value, of, share) {
     const el = h('span', 'fact-measure'), v = h('span', 'fact-value');
     el.append(h('span', 'fact-label', label), v);
     if (of === undefined || of === null) { if (value instanceof window.Node) v.append(value); else v.textContent = String(value); return el; }
-    const said = `${value} of ${of}`, x = amount(value), all = amount(of);
+    const said = of === '%' ? String(value) : `${value} of ${of}`, x = amount(value), all = of === '%' ? 100 : amount(of);
     const bar = h('span', 'fact-bar'), fill = h('span', 'fact-fill');
     bar.setAttribute('role', 'img');
     bar.setAttribute('aria-label', said);

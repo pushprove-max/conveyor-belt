@@ -57,12 +57,10 @@
     }
     return id;
   }
+  // A review's findings by level, each [count, level] above 0, most severe first; [] with no counts (a count tile a level).
+  const findingCounts = (r) => { const c = r && r.counts; return c && typeof c === 'object' ? ['P0', 'P1', 'P2', 'P3'].filter((k) => typeof c[k] === 'number' && c[k] > 0).map((k) => [c[k], k]) : []; };
   // A review's findings by level, "1 P1, 2 P2"; one recorded with no counts shows its verdict alone: ''.
-  function findings(r) {
-    const c = r && r.counts;
-    if (!c || typeof c !== 'object') return '';
-    return ['P0', 'P1', 'P2', 'P3'].filter((k) => typeof c[k] === 'number' && c[k] > 0).map((k) => `${c[k]} ${k}`).join(', ');
-  }
+  const findings = (r) => findingCounts(r).map(([n, k]) => `${n} ${k}`).join(', ');
   // The findings of a review that came back after the fix rounds told to fix them (its survived, each {id, rounds}):
   // "E2 came back after 2 fix rounds"; '' when none did.
   function survived(r) {
@@ -249,7 +247,7 @@
     return { at: -1, label: '' };
   }
   // dwRow: a row of a Done-when item's block, its label bold then its body (dwItems() in board-cards.js; belt-reviews.js).
-  const findingText = { dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, get KINDS() { return KINDS; } };
+  const findingText = { dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, get KINDS() { return KINDS; } };
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).

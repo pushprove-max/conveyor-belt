@@ -5,7 +5,7 @@
 // dashboard-view.ct2-helpers.mjs (index.html's page). More of Health Status: dashboard-view.ct2-health-2.test.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { T0, iso, clone, panel, pending, deliver, next, tick, full, settle, cases, outText, openEvery } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, panel, pending, deliver, next, tick, full, settle, cases, outText, openEvery, factText } from './dashboard-view.helpers.mjs';
 import { telemetryPage as page, failingRows, dd } from './dashboard-view.ct2-helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
@@ -729,10 +729,12 @@ test('Metrics: a step that ran through the API proxy says so in the card timelin
   deliver(w, data);
   const det = Array.from(panel(w, 'metrics').querySelectorAll('details.card-detail')).find((d) => d.querySelector('.title').textContent === 'Landed one');
   det.querySelector('summary').click();
-  // A long step line is one small item a part (app-parts.js textParts): its parts joined as the line joined them.
-  const lines = Array.from(det.querySelectorAll('.timeline li'), (li) => (li.querySelector('.text-pills') ? Array.from(li.querySelectorAll('.text-pill'), (p) => p.textContent).join(' · ') : li.textContent));
-  // '<model> at <effort>', as the Board says it elsewhere: the timeline said 'claude-sonnet-5-5 medium'.
-  assert.match(lines[0], /^build · .* · claude-sonnet-5-5 at medium · through the API proxy · /);
+  // A step line is its parts (#2957): each read as words, joined here with " · " to match on.
+  const lines = Array.from(det.querySelectorAll('.timeline li'), (li) => Array.from(li.children, (c) => factText(c).trim()).join(' · '));
+  // The model and the effort each under its label: the timeline said 'claude-sonnet-5-5 medium', which did not say
+  // which word is which.
+  assert.match(lines[0], /^build · .* · Model claude-sonnet-5-5 · Effort medium · through the API proxy · /);
+  assert.ok(det.querySelector('.timeline li .chip'), 'the route is a chip');
   assert.match(lines[1], / · on the subscription login( · |$)/);
   assert.doesNotMatch(lines[2], /API proxy|subscription/, 'a step with no route names none');
 });

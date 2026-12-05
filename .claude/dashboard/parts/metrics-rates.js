@@ -395,24 +395,25 @@
     if (!cs.length) return figure('costly', title, h('p', 'unknown', `No card ran in the ${P.name}.`));
     // Not a .rows list: the panel's length control counts .rows > li as its rows, and those are the recent cards only.
     const ul = h('ul', 'costly-rows');
-    const many = (n, one, more = `${one}s`) => (num(n) && n > 1 ? `${n} ${more}` : num(n) && n === 1 ? `1 ${one}` : null);
+    // A count of one or more as a count tile (1 review, 2 reviews); null under one.
+    const many = (n, one, more = `${one}s`) => (num(n) && n >= 1 ? C.text.count(n, n === 1 ? one : more) : null);
     cs.forEach((c) => {
       const li = h('li', 'row'), main = h('div', 'row-main'), meta = h('div', 'row-meta');
       main.append(C.issueLink({ issue: c.issue, name: c.name }), h('span', 'title', c.title || 'untitled'), h('span', 'num', money(c.usdKnown, c.estimate === true || c.estimate > 0)));
-      const said = c.state === 'on the belt' ? [`on the belt · round ${num(c.round) ? c.round : K.NONE}`]
-        : [c.verdict ? `${C.verdictSaid(c.verdict)} r${num(c.round) ? c.round : K.NONE}` : String(c.state || K.NONE), c.reviews > 1 ? many(c.reviews, 'review') : null,
-          many(c.fixes, 'fix', 'fixes'), many(c.rebuilds, 'rebuild'), c.runs > 1 ? many(c.runs, 'run') : null];
-      meta.append(h('span', null, said.filter(Boolean).join(' · ')));
+      // Its state or its last verdict as a chip, its round as a measure, its counts as count tiles.
+      const round = C.text.measure('Round', num(c.round) ? c.round : K.NONE);
+      const said = c.state === 'on the belt' ? [C.chip('on the belt', 'info'), round]
+        : [c.verdict ? C.chip(C.verdictSaid(c.verdict), c.verdict === 'GO' ? 'ok' : 'warn') : C.chip(String(c.state || K.NONE), K.stateTone(String(c.state), 'quiet')), c.verdict ? round : null,
+          c.reviews > 1 ? many(c.reviews, 'review') : null, many(c.fixes, 'fix', 'fixes'), many(c.rebuilds, 'rebuild'), c.runs > 1 ? many(c.runs, 'run') : null];
+      meta.append(...said.filter(Boolean));
       if (num(c.notPriced) && c.notPriced > 0) meta.append(C.chip(`${c.notPriced} ${c.notPriced === 1 ? 'step' : 'steps'} not priced`, 'warn'));
       const share = lim !== null && num(c.usdKnown) ? c.usdKnown / lim : null;
-      meta.append(h('span', 'right', share === null ? 'no card limit set' : `${Math.round(share * 100)}% of the ${C.money(lim)} card limit`));
+      // The card's cost of the card limit as a measure with its bar ("89% of $10.00"), the bar amber from 80%.
+      const limit = share === null ? h('span', null, 'no card limit set') : C.text.measure('Card limit', `${Math.round(share * 100)}%`, C.money(lim), share);
+      if (share !== null && share >= 0.8) limit.querySelector('.fact-fill').classList.add('hot');
+      limit.classList.add('right');
+      meta.append(limit);
       li.append(main, meta);
-      if (share !== null) {
-        const m = h('div', 'meter'), fill = h('span', `meter-fill${share >= 0.8 ? ' hot' : ''}`);
-        fill.style.width = `${Math.min(100, share * 100)}%`;
-        m.append(fill);
-        li.append(m);
-      }
       ul.append(li);
     });
     return figure('costly', title, ul);
@@ -441,7 +442,11 @@
       });
       bar.append(b);
     });
-    const sum = h('span', 'metrics-sum', `${num(W.landed) ? W.landed : K.NONE} landed · ${money(W.usd, W.estimate > 0)} · ${P.name} · ${num(W.runningHours) ? W.runningHours : 0} of ${num(W.hours) ? W.hours : K.NONE} h running`);
+    // The period's figures as parts (ctx.text): the cards landed as a green count tile, the cost and the period as
+    // measures, the running hours of the period's hours as a measure with its bar.
+    const sum = h('span', 'metrics-sum fact-row');
+    sum.append(C.text.count(num(W.landed) ? W.landed : K.NONE, 'landed', 'ok'), C.text.measure('Cost', money(W.usd, W.estimate > 0)), C.text.measure('Period', P.name),
+      C.text.measure('Running', `${num(W.runningHours) ? W.runningHours : 0} h`, `${num(W.hours) ? W.hours : K.NONE} h`));
     return [sum, bar];
   }
   // The sections of one record (rec) for the period pkey ('h24' or 'd7'); recs: every record, for By project.

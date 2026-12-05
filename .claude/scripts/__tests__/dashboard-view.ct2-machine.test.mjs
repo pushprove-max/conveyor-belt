@@ -4,7 +4,7 @@
 // Scope pill's filter and sort by project on every list. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, deliver, refresh, settle, full, act, expand, METRIC_TOTALS, cases, css, read } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, deliver, refresh, settle, full, act, expand, METRIC_TOTALS, cases, css, read, countTiles } from './dashboard-view.helpers.mjs';
 import { v2, $, shown, showAt, CT, pulse, pulseHead as head, dayLimited } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -410,7 +410,10 @@ test('the machine: Cost and Health are cut to the project Scope shows, and Cost 
   assert.deepEqual(checks(), ['Conveyor'], 'Health checks that project\'s record alone');
   showAt(w, 'widgetshop');
   assert.match(figure('today'), /\$2\.25/);
-  assert.match(panel(w, 'cost').textContent, /1 step has no price, and the figures above do not include it \(1 today, 1 in 7 days\)/);
+  assert.match(panel(w, 'cost').textContent, /1 step has no price, and the figures above do not include it:/);
+  // Bug it catches (#2957): the steps left out of each figure as words in the sentence, not as warning tiles.
+  const left = panel(w, 'cost').querySelector('.unpriced-left');
+  assert.deepEqual([countTiles(left), Array.from(left.querySelectorAll('.fact-count'), (t) => t.classList.contains('fact-warn'))], [['1 today', '1 in 7 days'], [true, true]], left.outerHTML);
   assert.match(panel(w, 'cost').textContent, /Every session on this machine: \$12\.50 today/, 'the sessions stay the machine\'s');
 });
 

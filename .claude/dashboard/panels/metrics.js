@@ -38,7 +38,10 @@
   // A card's builder: the model (and effort) of its last build step in its timeline; null with none.
   const builderOf = (m) => (Array.isArray(m.timeline) ? m.timeline : []).filter((st) => st && st.step === 'build' && typeof st.model === 'string' && st.model)
     .map((st) => ({ model: st.model, effort: typeof st.effort === 'string' ? st.effort : null })).pop() || null;
-  const rates = window.DASH_APP.use('metrics-rates', { s, spark: sparkSvg, tip, chart, num, NONE, pct, tokens, DAY, FIRST_TIP, blockSegs });
+  // The colour of a state word's chip, as the Board's facts draw a state: landed or passed ok, failed or blocked bad;
+  // any other state the colour other.
+  const stateTone = (word, other) => (/^(landed|ok|passed)$/.test(word) ? 'ok' : /^(fail|failed|blocked|error)$/.test(word) ? 'bad' : other);
+  const rates = window.DASH_APP.use('metrics-rates', { s, spark: sparkSvg, tip, chart, num, NONE, pct, tokens, DAY, FIRST_TIP, blockSegs, stateTone });
   let period = 'd7';       // the period of the sections by running hour: 'd7' (open at first) or 'h24'; a redraw keeps it
   window.DASH_APP.panel({
     id: 'metrics',
@@ -73,7 +76,15 @@
     render: function draw(el, d, ctx) {
       const h = ctx.h, out = [];
       const sec = (v) => (num(v) ? ctx.dur(v) : NONE);
-      const spread = (x) => (x && num(x.p50) ? `${ctx.dur(x.p50)} (90th: ${ctx.dur(x.p90)})` : NONE);
+      // The Board's facts as parts (ctx.text, parts/app-facts.js): a measure (M), a count tile (N), a row of them
+      // that wraps (facts) and a row's leading words (lead).
+      const M = ctx.text.measure, N = ctx.text.count, lead = (s) => h('span', 'stat-label', s);
+      const facts = (...kids) => { const r = h('span', 'fact-row'); r.append(...kids.filter(Boolean)); return r; };
+      // A measure, or a count tile, with no reading is dimmed as "—" is everywhere else (.unknown).
+      const dimM = (label, v) => { const x = M(label, v); if (String(v).includes(NONE)) x.classList.add('unknown'); return x; };
+      const dimN = (v, word) => { const x = N(int(v), word); if (!num(v)) x.classList.add('unknown'); return x; };
+      // A median and its 90th percentile as two measures; null with no median.
+      const spread = (x) => (x && num(x.p50) ? [M('Median', ctx.dur(x.p50)), M('90th', ctx.dur(x.p90))] : null);
       // est: the figure holds a step priced as an estimate (a count of them, or true): it has `~`.
       const money = (v, est) => (num(v) ? ctx.money(v, Boolean(est)) : NONE);
       // Why a card waited in the queue (the seconds under each cause the loop's samples named for its issue),
@@ -81,7 +92,7 @@
       const waitAndBreak = (m) => {
         const why = m.waitWhy && typeof m.waitWhy === 'object' ? Object.entries(m.waitWhy).filter(([, v]) => num(v)) : [];
         const got = [];
-        if (why.length) got.push(h('span', null, `waited on ${why.map(([k, v]) => `${k} ${sec(v)}`).join(', ')}`));
+        if (why.length) got.push(facts(lead('waited on'), ...why.map(([k, v]) => M(k, sec(v)))));
         if (typeof m.brokeMain === 'string' && m.brokeMain) got.push(ctx.chip(`main broken by ${m.brokeMain}`, 'warn'));
         return got;
       };
@@ -89,38 +100,58 @@
       const none = (why) => { const p = h('p', 'metric-none'); p.append(h('span', 'none-value', NONE), h('span', 'unknown', why || 'not enough cards yet')); return p; };
       // Dollars are those of the priced steps: a figure that leaves steps out says how many (each card's timeline says why).
       const left = (n) => (num(n) && n > 0 ? ` (${n} ${n === 1 ? 'step' : 'steps'} not priced, left out)` : '');
-      // Tokens are those of the steps whose usage was read: one whose usage was not is counted out, never as 0.
-      const unreadOut = (n) => (num(n) && n > 0 ? ` (${n} ${n === 1 ? 'step' : 'steps'} with usage not read, left out)` : '');
+      // The steps a measure leaves out (why: "not priced", or "with usage not read": tokens are those of the steps whose
+      // usage was read, never 0 for one that was not) as a warning count tile after it; null with none. A measure's
+      // value holds its figure alone.
+      const outTile = (n, why) => (num(n) && n > 0 ? N(n, `${n === 1 ? 'step' : 'steps'} ${why}, left out`, 'warn') : null);
+      // A card's or a step's findings (counts by level) as a count tile a level under the label "Findings"; "none"
+      // with none, "—" with no counts.
+      const findingTiles = (counts) => {
+        if (!counts || typeof counts !== 'object') return dimM('Findings', NONE);
+        const got = ctx.text.findingCounts({ counts });
+        return got.length ? facts(lead('Findings'), ...got.map(([n, k]) => N(n, k))) : M('Findings', 'none');
+      };
+      // Why cards were blocked: a count tile a reason, or "none".
       const blocks = (t) => {
         const e = Object.entries((t && t.blocks) || {});
-        return e.length ? e.map(([k, n]) => `${n} ${k}`).join(', ') : 'none';
+        return e.length ? e.map(([k, n]) => N(n, k)) : [h('span', null, 'none')];
       };
+      // A figure's dollars and tokens as measures, each with the steps it leaves out as a count tile.
+      const spent = (v) => [M('Cost', money(v.usd, v.estimate)), outTile(v.leftOut, 'not priced'), M('Tokens', tokens(v.tokens)), outTile(v.tokensLeftOut, 'with usage not read')];
+      // A row a model: its name as the row's label, its dollars and its tokens as measures.
       const byModel = (t) => {
         const m = Object.entries((t && t.perLanded && t.perLanded.byModel) || {});
-        return m.length ? m.map(([k, v]) => `${ctx.modelName(k)} ${money(v.usd, v.estimate)}${left(v.leftOut)}, ${tokens(v.tokens)} tokens${unreadOut(v.tokensLeftOut)}`).join('; ') : NONE;
+        if (!m.length) return NONE;
+        const all = h('div', 'metric-models');
+        m.forEach(([k, v]) => all.append(facts(lead(ctx.modelName(k)), ...spent(v))));
+        return all;
       };
+      // A row of All numbers: its label, how its value is drawn (a string, or a node with its facts as parts) and its tip.
+      // A cell that holds one plain value stays a string.
       const ROWS = [
-        ['Cards ended', (t) => (t ? `${t.cards} (${t.landed} landed, ${t.blocked} blocked)` : NONE)],
-        ['Lead time (opened to landed)', (t) => spread(t && t.leadSec)],
-        ['Cycle time (picked to landed)', (t) => spread(t && t.cycleSec)],
+        ['Cards ended', (t) => (t ? facts(N(t.cards, 'cards ended'), N(t.landed, 'landed', 'ok'), N(t.blocked, 'blocked', 'bad')) : NONE)],
+        ['Lead time (opened to landed)', (t) => { const s = spread(t && t.leadSec); return s ? facts(...s) : NONE; }],
+        ['Cycle time (picked to landed)', (t) => { const s = spread(t && t.cycleSec); return s ? facts(...s) : NONE; }],
         ['Passed first review', (t) => pct(t && t.firstReviewPass), FIRST_TIP],
         ['Findings per card', (t) => (t && num(t.findingsPerCard) ? String(t.findingsPerCard) : NONE)],
         ['Follow-up rate', (t) => pct(t && t.followupRate)],
-        ['Block rate', (t) => (t && num(t.blockRate) ? `${pct(t.blockRate)}: ${blocks(t)}` : NONE)],
+        ['Block rate', (t) => (t && num(t.blockRate) ? facts(M('Block rate', pct(t.blockRate), '%'), ...blocks(t)) : NONE)],
         ['Rebuild rate', (t) => pct(t && t.rebuildRate)],
         // Each test failure's verdict (the card's, main's or flaky) and the time its cases took to run on main.
         ['Test failures', (t) => {
           const f = t && t.testFailures;
-          return f ? `${f.card} the card's (to fix), ${f.main} failing on main too (waited), ${f.flaky} flaky; ${sec(f.mainSec)} running them on main` : NONE;
+          return f ? facts(N(f.card, 'the card\'s (to fix)', 'bad'), N(f.main, 'failing on main too (waited)', 'bad'), N(f.flaky, 'flaky', 'warn'), M('Running them on main', sec(f.mainSec))) : NONE;
         }],
-        ['Per landed card', (t) => (t && t.perLanded ? `${money(t.perLanded.usd, t.perLanded.estimate)}${left(t.perLanded.leftOut)}, ${tokens(t.perLanded.tokens)} tokens${unreadOut(t.perLanded.tokensLeftOut)}` : NONE)],
+        ['Per landed card', (t) => (t && t.perLanded ? facts(...spent(t.perLanded)) : NONE)],
         ['Per landed card, by model', (t) => byModel(t)],
         ['Waiting on the owner', (t) => sec(t && t.waitMaxSec)],
         ['Weekly limit per card', (t) => (t && num(t.limitPerCard) ? `${t.limitPerCard} pts` : NONE)],
-        ['Cards at once', (t) => (t && t.loop ? `${pct(t.loop.utilisation)} of the most on average, ${t.loop.slotsMax} at most` : NONE)],
-        ['Idle, held back', (t) => (t && t.loop ? `${sec(t.loop.heldSec)} with room for a card while paused; ${sec(t.loop.idleSec)} with no card and issues queued` : NONE)],
-        ['Pushes', (t) => (t && t.pushes ? `${t.pushes.ok} pushed (${spread(t.pushes.sec)}), ${t.pushes.failed} failed` : NONE)],
-        [ctx.machine === 'the build machine' ? 'Build machine' : 'This machine', (t) => (t && t.host ? `load ${num(t.host.loadMax) ? t.host.loadMax : NONE} at most, disk free ${num(t.host.diskFreeMinKb) ? `${Math.round(t.host.diskFreeMinKb / 1048576)} GB` : NONE} at least, memory used ${num(t.host.memUsedMaxKb) ? `${Math.round(t.host.memUsedMaxKb / 104857.6) / 10} GB` : NONE} at most` : NONE)],
+        ['Cards at once', (t) => (t && t.loop ? facts(M('Of the most, on average', pct(t.loop.utilisation), num(t.loop.utilisation) ? '%' : null),M('At most', t.loop.slotsMax)) : NONE)],
+        ['Idle, held back', (t) => (t && t.loop ? facts(M('With room for a card while paused', sec(t.loop.heldSec)), M('With no card and issues queued', sec(t.loop.idleSec))) : NONE)],
+        ['Pushes', (t) => (t && t.pushes ? facts(N(t.pushes.ok, 'pushed', 'ok'), ...(spread(t.pushes.sec) || [M('Median', NONE)]), N(t.pushes.failed, 'failed', 'bad')) : NONE)],
+        [ctx.machine === 'the build machine' ? 'Build machine' : 'This machine', (t) => (t && t.host ? facts(M('Load at most', num(t.host.loadMax) ? t.host.loadMax : NONE),
+          M('Disk free at least', num(t.host.diskFreeMinKb) ? `${Math.round(t.host.diskFreeMinKb / 1048576)} GB` : NONE),
+          M('Memory used at most', num(t.host.memUsedMaxKb) ? `${Math.round(t.host.memUsedMaxKb / 104857.6) / 10} GB` : NONE)) : NONE)],
       ];
 
       // A 7-day sparkline: a line through the days that have a value, broken over those that do not; the last value dotted.
@@ -288,10 +319,11 @@
         const body = h('tbody');
         ROWS.forEach(([label, f, tip]) => {
           const tr = h('tr');
-          const a = f(r.today), b = f(r.week);
           const th = h('th', null, label);
           if (tip) ctx.tip(th, tip);
-          tr.append(th, h('td', a === NONE ? 'unknown' : null, a), h('td', b === NONE ? 'unknown' : null, b));
+          // A plain value is the cell's text; a row of facts is put in it.
+          const td = (v) => { const c = h('td', v === NONE ? 'unknown' : null); c.append(v); return c; };
+          tr.append(th, td(f(r.today)), td(f(r.week)));
           body.append(tr);
         });
         t.append(thead, body);
@@ -322,9 +354,10 @@
           const tr = h('tr'), name = h('th', null, `${ctx.modelName(x.model)}${x.effort ? ` · ${x.effort}` : ''}`);
           tr.dataset.key = `reviewer:${x.key}`;
           const kinds = Object.entries(x.byKind && typeof x.byKind === 'object' ? x.byKind : {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-          const cell = (v, i, cls) => { const c = h('td', [cls, v === NONE ? 'unknown' : null].filter(Boolean).join(' ') || null, v); c.dataset.label = COLS[i]; return c; };
+          const cell = (v, i, cls) => { const c = h('td', [cls, v === NONE ? 'unknown' : null].filter(Boolean).join(' ') || null); c.append(v); c.dataset.label = COLS[i]; return c; };
+          // Declined by kind: a count tile a kind, most first.
           tr.append(name, ...[x.reviews, x.findings, x.accepted, x.declined, x.outside].map((v, i) => cell(num(v) ? String(v) : NONE, i + 1, 'r')),
-            cell(num(x.declinedPct) ? `${x.declinedPct}%` : NONE, 6, 'r'), cell(kinds.length ? kinds.map(([k, n]) => `${k} ${n}`).join(', ') : NONE, 7, 'rr-kinds'));
+            cell(num(x.declinedPct) ? `${x.declinedPct}%` : NONE, 6, 'r'), cell(kinds.length ? facts(...kinds.map(([k, n]) => N(n, k))) : NONE, 7, 'rr-kinds'));
           body.append(tr);
         });
         const foot = h('tfoot'), fr = h('tr'), fd = h('td', 'foot', 'What the judge did with the findings of each reviewer. Archived cards are left out.');
@@ -438,6 +471,31 @@
         // A row's Builder ('<model> at <effort>', or "—" with no build step) and Lead / Run ("—" with neither).
         const builderSaid = (b) => (b ? ctx.modelName(b.model) + (b.effort ? ` at ${b.effort}` : '') : NONE);
         const leadSaid = (m) => { const s = `${sec(m.leadSec)} (${sec(m.runSec)} run)`; return s === `${NONE} (${NONE} run)` ? NONE : s; };
+        // A row's figures as measures under their labels and its counts as count tiles.
+        const figures = (m) => [dimM('Lead', sec(m.leadSec)), dimM('Cycle', sec(m.cycleSec)), dimM('Queued', sec(m.queueSec)), dimM('Waiting for room', sec(m.slotSec)),
+          dimM('Building', sec(m.buildSec)), dimM('In review', sec(m.reviewSec)), dimM('Fixing', sec(m.fixSec)), dimM('In tests', sec(m.testSec)), dimM('Landing', sec(m.landSec)),
+          dimM('Landed to pushed', sec(m.pushSec)), dimM('Waiting on the owner', sec(m.waitMaxSec)),
+          // The diff's files, lines added and lines removed, each a part under the row's label "Diff".
+          m.diff ? facts(lead('Diff'), dimN(m.diff.files, 'files'), dimM('Added', num(m.diff.added) ? `+${m.diff.added}` : NONE),
+            dimM('Removed', num(m.diff.removed) ? `−${m.diff.removed}` : NONE)) : dimM('Diff', NONE),
+          dimM('Weekly limit', m.limit && num(m.limit.used) ? `${m.limit.used} pts` : NONE), dimM('Tokens', tokens(m.tokens)),
+          dimN(m.reviews, 'reviews'), dimN(m.fixes, 'fixes'), dimN(m.testRuns, 'test runs'), findingTiles(m.findings),
+          dimN(m.rebuilds, 'rebuilds'), dimN(m.retries, 'retries'), dimM('Depth', int(m.depth)), dimN(m.followups, 'follow-ups')];
+        // A step line's dollars, with how they were priced, or why it is not priced.
+        const stepCost = (st) => (num(st.usd) ? `${ctx.money(st.usd, Boolean(st.estimate))}${st.override === true ? ' (priced from your override)' : ''}${st.estimate ? ` (an estimate: ${st.estimate})` : ''}` : `not priced: ${st.unpriced || 'no reason given'}`);
+        // A step line's session's own account: a reading it did not give is "—"; a review has no API seconds,
+        // refusals, cache hits or models of its own to give, so those are left out for it.
+        const stepStats = (st) => {
+          if (!st.stats || typeof st.stats !== 'object') return [];
+          const ss = st.stats, isReview = st.step === 'review', parts = [];
+          const tools = ss.tools && typeof ss.tools === 'object' ? Object.entries(ss.tools).filter(([, v]) => num(v)) : null;
+          parts.push(M('Model replies', int(ss.turns)));
+          if (!isReview) parts.push(M('API', sec(ss.apiSec)));
+          // Each tool's calls a count tile under the label "Tool calls".
+          parts.push(tools && tools.length ? facts(lead('Tool calls'), ...tools.map(([k, v]) => N(v, k))) : M('Tool calls', tools === null ? NONE : 'none'));
+          if (!isReview) parts.push(N(int(ss.refused), 'refused'), M('Cache hits', pct(ss.cacheHit), num(ss.cacheHit) ? '%' : null), M('Ran', Array.isArray(ss.models) ? ss.models.map(ctx.modelName).join(', ') || 'none' : NONE));
+          return parts;
+        };
         const row = (c) => {
           const m = c.metrics || {}, key = `${c.repo}/${c.card}`;
           const tr = h('tr', 'row');
@@ -451,20 +509,13 @@
             cell(2, builderSaid(builderOf(m))), cell(3, money(m.usd, m.estimate === true)),
             cell(4, leadSaid(m)), cell(5, `${int(m.reviews)} / ${int(m.fixes)}`)];
           const meta = h('p', 'row-meta');
-          const diff = m.diff ? `${m.diff.files} files, +${m.diff.added} −${m.diff.removed}` : `diff ${NONE}`;
-          const lim = m.limit && num(m.limit.used) ? `${m.limit.used} pts of the weekly limit` : `weekly limit ${NONE}`;
-          [`lead ${sec(m.leadSec)}`, `cycle ${sec(m.cycleSec)}`, `queued ${sec(m.queueSec)}`, `waiting for room ${sec(m.slotSec)}`,
-            `building ${sec(m.buildSec)}`, `in review ${sec(m.reviewSec)}`, `fixing ${sec(m.fixSec)}`, `in tests ${sec(m.testSec)}`, `landing ${sec(m.landSec)}`,
-            `landed to pushed ${sec(m.pushSec)}`, `waiting on the owner ${sec(m.waitMaxSec)}`, diff, lim, `${tokens(m.tokens)} tokens`,
-            `${int(m.reviews)} reviews`, `${int(m.fixes)} fixes`, `${int(m.testRuns)} test runs`, `findings ${m.findings ? ctx.findings({ counts: m.findings }) || 'none' : NONE}`,
-            `${int(m.rebuilds)} rebuilds`, `${int(m.retries)} retries`, `depth ${int(m.depth)}`, `${int(m.followups)} follow-ups`]
-            .forEach((x) => meta.append(h('span', x.includes(NONE) ? 'unknown' : null, x)));
-          meta.append(...waitAndBreak(m));
+          meta.append(...figures(m), ...waitAndBreak(m));
           // A restarted card's figures above are those of every run of its issue; its own are "this run".
           if (num(m.runs) && m.runs > 1 && m.thisRun) {
             const t = m.thisRun;
-            meta.append(h('span', null, `${m.runs} runs, ${sec(m.runSec)} in all`), h('span', null, `this run: ${money(t.usd, t.estimate === true)}, ${sec(t.runSec)}, building ${sec(t.buildSec)}, in review ${sec(t.reviewSec)}, `
-              + `fixing ${sec(t.fixSec)}, in tests ${sec(t.testSec)}, ${tokens(t.tokens)} tokens, ${int(t.reviews)} reviews, ${int(t.fixes)} fixes, ${int(t.testRuns)} test runs`));
+            meta.append(N(m.runs, 'runs'), dimM('In all', sec(m.runSec)), facts(lead('this run'), dimM('Cost', money(t.usd, t.estimate === true)), dimM('Run', sec(t.runSec)),
+              dimM('Building', sec(t.buildSec)), dimM('In review', sec(t.reviewSec)), dimM('Fixing', sec(t.fixSec)), dimM('In tests', sec(t.testSec)), dimM('Tokens', tokens(t.tokens)),
+              dimN(t.reviews, 'reviews'), dimN(t.fixes, 'fixes'), dimN(t.testRuns, 'test runs')));
           }
           if (m.blockClass) meta.append(ctx.chip(`blocked: ${m.blockClass}`, 'warn'));
           if (num(m.unpriced) && m.unpriced > 0) meta.append(ctx.chip(`${m.unpriced} ${m.unpriced === 1 ? 'step' : 'steps'} not priced`, 'warn'));
@@ -472,33 +523,29 @@
           // drawn in place (ctx.patchRow), so a line stays the node of its step.
           const steps = h('ol', 'timeline'), seen = new Map();
           (Array.isArray(m.timeline) ? m.timeline : []).forEach((st) => {
-            const t = h('li', null), n = seen.get(st.step) || 0;
+            const t = h('li', 'fact-row'), n = seen.get(st.step) || 0;
             seen.set(st.step, n + 1);
             t.dataset.key = n ? `step:${st.step}#${n}` : `step:${st.step}`;
-            // A review's verdict in words ("review: changes asked"), never its code.
-            const result = st.step === 'review' && /^(NO-)?GO$/.test(st.result) ? `: ${ctx.verdictSaid(st.result)}` : st.result && st.result !== 'ok' ? ` ${st.result}` : '';
-            const parts = [st.step + result, sec(st.sec), `${tokens(st.tokens)} tokens`, num(st.usd) ? `${ctx.money(st.usd, Boolean(st.estimate))}${st.override === true ? ' (priced from your override)' : ''}${st.estimate ? ` (an estimate: ${st.estimate})` : ''}` : `not priced: ${st.unpriced || 'no reason given'}`];
-            // '<model> at <effort>', as the Board says it elsewhere (a card's seats).
-            if (st.model) parts.push(ctx.modelName(st.model) + (st.effort ? ` at ${st.effort}` : ''));
+            // The step as the line's label, then its result as a chip: a review's verdict in words ("changes asked"),
+            // never its code, green for passed; a failed or blocked result red, any other result but ok as a warning
+            // (stateTone). Then its facts as parts.
+            const review = st.step === 'review' && /^(NO-)?GO$/.test(st.result);
+            const said = review ? ctx.chip(ctx.verdictSaid(st.result), st.result === 'GO' ? 'ok' : 'warn')
+              : st.result && st.result !== 'ok' ? ctx.chip(String(st.result), stateTone(String(st.result), 'warn')) : null;
+            const parts = [lead(st.step), said, M('Time', sec(st.sec)), M('Tokens', tokens(st.tokens)),
+              M('Cost', stepCost(st))].filter(Boolean);
+            // Its model and its effort, each a measure.
+            if (st.model) parts.push(M('Model', ctx.modelName(st.model)), ...(st.effort ? [M('Effort', st.effort)] : []));
             // The route of a Claude session when a proxy is set (route): through the proxy, or on the subscription login.
-            if (st.route === 'proxy') parts.push('through the API proxy');
-            else if (st.route === 'subscription') parts.push('on the subscription login');
-            if (st.counts) parts.push(`findings: ${ctx.findings(st) || 'none'}`);
-            if (st.tests) parts.push(`tests: ${num(st.tests.passed) ? st.tests.passed : NONE} passed, ${num(st.tests.failed) ? st.tests.failed : NONE} failed, ${num(st.tests.skipped) ? st.tests.skipped : NONE} skipped of ${num(st.tests.total) ? st.tests.total : NONE} (${num(st.tests.files) ? st.tests.files : NONE} files)`);
-            // The session's own account: a reading it did not give is "—"; a review has no API seconds,
-            // refusals, cache hits or models of its own to give, so those are left out for it.
-            if (st.stats && typeof st.stats === 'object') {
-              const ss = st.stats, review = st.step === 'review';
-              const tools = ss.tools && typeof ss.tools === 'object' ? Object.entries(ss.tools).filter(([, v]) => num(v)) : null;
-              parts.push(`${int(ss.turns)} model replies`);
-              if (!review) parts.push(`API ${sec(ss.apiSec)}`);
-              parts.push(`tool calls ${tools === null ? NONE : tools.length ? tools.map(([k, v]) => `${k} ${v}`).join(', ') : 'none'}`);
-              if (!review) {
-                parts.push(`${int(ss.refused)} refused`, `cache hits ${pct(ss.cacheHit)}`);
-                parts.push(`ran ${Array.isArray(ss.models) ? ss.models.map(ctx.modelName).join(', ') || 'none' : NONE}`);
-              }
+            if (st.route === 'proxy') parts.push(ctx.chip('through the API proxy', 'quiet'));
+            else if (st.route === 'subscription') parts.push(ctx.chip('on the subscription login', 'quiet'));
+            if (st.counts) parts.push(findingTiles(st.counts));
+            if (st.tests) {
+              // The tests passed of all as a measure with its bar, then the failed and skipped as count tiles.
+              const k = (v) => (num(v) ? v : NONE);
+              parts.push(M('Tests passed', k(st.tests.passed), k(st.tests.total)), N(k(st.tests.failed), 'failed', 'bad'), N(k(st.tests.skipped), 'skipped'), M('Files', k(st.tests.files)));
             }
-            t.textContent = parts.join(' · ');
+            t.append(...parts, ...stepStats(st));
             steps.append(t);
           });
           if (!steps.children.length) steps.append(h('li', 'unknown', 'no step finished yet'));

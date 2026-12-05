@@ -37,11 +37,12 @@ test('v2 page: source text is shown as text, never as markup', () => {
   data.panels.board.data.blocked[0].reason = evil;
   data.panels.board.data.open = { count: 1, split: { queued: 0, you: 0, labelOrRule: 1, belt: 0 }, held: [{ issue: 99, title: evil, priority: 'P2', labels: [evil], reasons: [{ kind: 'label', label: evil }] }] };
   deliver(w, data);
-  assert.equal(w.document.querySelectorAll('img, b').length, 0, 'no element came from source text');
+  // A count tile's number is the Board's own b.fact-n (parts/app-facts.js), not markup from source text.
+  assert.equal(w.document.querySelectorAll('img, b:not(.fact-n)').length, 0, 'no element came from source text');
   assert.ok(panel(w, 'belt').textContent.includes(evil), 'the text itself is shown');
   const c = v2({ list: ['board'] });
   deliver(c, data);
-  assert.equal(c.document.querySelectorAll('img, b').length, 0, 'no element came from source text in the Board\'s panels');
+  assert.equal(c.document.querySelectorAll('img, b:not(.fact-n)').length, 0, 'no element came from source text in the Board\'s panels');
   assert.ok(panel(c, 'board').textContent.includes(evil));
 });
 

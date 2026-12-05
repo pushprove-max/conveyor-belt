@@ -10,7 +10,7 @@
 // view shows is tested with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup: dashboard-view.helpers.mjs
 // and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, full, panel, settle, later, advance, cases, EMPTY, CARD_METRICS, T0, iso, pending, tick, cssRule, tile, next, act, fail, clone, openEvery, TA } from './dashboard-view.helpers.mjs';
+import { deliver, full, panel, settle, later, advance, cases, EMPTY, CARD_METRICS, T0, iso, pending, tick, cssRule, tile, next, act, fail, clone, openEvery, TA, factText } from './dashboard-view.helpers.mjs';
 import { v2, $, live, snap, dayLimited, flat } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -263,11 +263,15 @@ test('v2 Telemetry: Metrics & Projections shows its project tabs, Reviewers (30 
   assert.equal(side.querySelector('tr[data-key="machine"] th').textContent, 'Build machine');
   assert.ok(texts(p, 'h3.group-title').includes('Recent cards'));
   const card = p.querySelector('table.recent-cards > tbody > tr');
-  const meta = texts(card, '.row-meta > span');
-  assert.deepEqual(meta.slice(0, 22), ['lead 1 h 36 min', 'cycle 36 min', 'queued 1 h 00 min', 'waiting for room 1 min', 'building 10 min',
-    'in review 10 min', 'fixing 10 min', 'in tests 5 min', 'landing 1 min', 'landed to pushed 4 min', 'waiting on the owner —', '2 files, +30 −4',
-    '2 pts of the weekly limit', '3.0M tokens', '2 reviews', '3 fixes', '4 test runs', 'findings 2 P1, 1 P2', '0 rebuilds', '0 retries', 'depth 0',
+  // Each figure a measure under its label or a count tile (#2957), read as words; a group of parts under one label
+  // (Diff, Findings) is read a part at a time.
+  const said = (el) => (el.classList.contains('fact-row') ? Array.from(el.children, (c) => factText(c).trim()).join(' ') : factText(el));
+  const meta = Array.from(card.querySelectorAll('.row-meta > span'), said);
+  assert.deepEqual(meta.slice(0, 22), ['Lead 1 h 36 min', 'Cycle 36 min', 'Queued 1 h 00 min', 'Waiting for room 1 min', 'Building 10 min',
+    'In review 10 min', 'Fixing 10 min', 'In tests 5 min', 'Landing 1 min', 'Landed to pushed 4 min', 'Waiting on the owner —', 'Diff 2 files Added +30 Removed −4',
+    'Weekly limit 2 pts', 'Tokens 3.0M', '2 reviews', '3 fixes', '4 test runs', 'Findings 2 P1 1 P2', '0 rebuilds', '0 retries', 'Depth 0',
     '0 follow-ups'], 'the 22 figures of the card, each in its place');
+  assert.ok(card.querySelector('.row-meta > .fact-measure.unknown'), 'a figure not read (waiting on the owner) is dimmed');
   assert.equal(card.querySelectorAll('ol.timeline > li').length, CARD_METRICS.timeline.length, 'a step timeline line for each step');
 });
 
