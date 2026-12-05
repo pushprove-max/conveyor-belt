@@ -143,7 +143,8 @@ failat() { # <worktree> [<commit>]
 # the tree after the last round; <worktree>.tfixcases: the cases that failed before each round (failcaselines(),
 # lib/attempts.sh), with no time and no worktree path in them; <worktree>.tfixseen: the section, written after each
 # round from the base. When the tree moved between two rounds (settle() fitted the card onto main), the base takes that
-# move too, so the diff holds the rounds' changes alone; when main changed the lines a round changed, the base is the
+# move too, so the diff holds the rounds' changes alone: the earlier rounds are undone three-way, as settle() fits, as
+# a plain reverse patch fails on a main edit within its context lines. When main changed the lines a round changed, the base is the
 # tree before the next round, and <worktree>.tfixpart makes the section say that the earlier rounds are not in it.
 # TFIXDIFFMAX: the characters of the diff at most; its test files' hunks come first, so a large change elsewhere
 # cannot cut them away.
@@ -157,7 +158,7 @@ tfixbefore() { # <worktree> <testfails() json, or empty>
       ix=$(mktemp "${TMPDIR:-/tmp}/tfixbase.XXXXXX") || return 1
       if [ "$b" = "$a" ]; then b=$t
       elif GIT_INDEX_FILE=$ix git -C "$1" read-tree "$t" \
-        && git -C "$1" diff --binary --no-color --no-ext-diff --no-renames "$b" "$a" | GIT_INDEX_FILE=$ix git -C "$1" apply --cached -R 2>/dev/null \
+        && git -C "$1" diff --binary --no-color --no-ext-diff --no-renames "$b" "$a" | GIT_INDEX_FILE=$ix git -C "$1" apply --cached --3way -R >/dev/null 2>&1 \
         && b=$(GIT_INDEX_FILE=$ix git -C "$1" write-tree); then :
       else b=$t; : > "$1.tfixpart"; fi
       rm -f "$ix"; printf '%s\n' "$b" > "$1.tfixbase" || return 1

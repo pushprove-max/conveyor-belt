@@ -64,23 +64,44 @@ t_testfixseenodd() {
     || fail "the second round's section lost the first round's change (a new base): $(cat "$s" 2>&1)"
   grep -qxF 'tidied=0' "$o" || fail "tidy() left the test fix's files: $(cat "$o")"
 }
-# Issue 2898 D1, main moved between two test-fix rounds. settle() fits the card onto main between them; this case stages
-# that move in card c7's worktree by hand, as the base the next round keeps is the stored state at stake and a real
-# settle() needs main to move during a loop run. Bugs it catches: the second round kept the old base, so the stat and
-# the diff showed main's other.txt as the test fix's change; when main changed the lines an earlier round changed, the
-# section did not say that those rounds are not in it.
+# Issue 2898 D1 and its follow-up's F1 and F2, main moved between two test-fix rounds, through the real caller. #7's
+# build adds line 7 to main's b.test.sh, so its tests run before its first review (pretest()). The first test-fix round
+# weakens line 3; in that round another card lands line 5 of the same file on main, with line 4 unchanged between the
+# two edits. The run after the round fails again, so cardfailed() fits the card onto main (testroute() moved, settle())
+# and gives a second round, which adds c.txt; the run after it passes and the one review reads the section. Bugs it catches: the base kept
+# the tree before the first round, so the stat and diff showed main's line 5 as the test fix's change; tfixbefore()
+# undid the first round with a plain reverse patch, which main's edit 2 lines below breaks though the three-way fit
+# passed, so the review lost the weakened assertion and was told that main changed that round's lines.
+t_testfixmainfit() {
+  local a1
+  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; echo "$GO" > "$STUB/review.1"
+  printf '%s\n' one two 'assert 2' four five six > "$R/b.test.sh"; git -C "$R" add b.test.sh; git -C "$R" commit -qm "b.test.sh"
+  # shellcheck disable=SC2016 # expanded by the stub session
+  echo 'case $(wc -l < "$STUB/sessions") in 1) echo two >> a.txt; echo seven >> b.test.sh ;; 2) : > "$STUB/fix1"; sed -i 3s/.*/skip\ assert/ b.test.sh; sed -i 5s/.*/FIVE/ "$R/b.test.sh"; git -C "$R" commit -qnam "main changes line 5" ;; 3) : > "$STUB/fix2"; echo note > c.txt ;; esac' > "$STUB/build"
+  # shellcheck disable=SC2016 # expanded by the stub test command
+  echo 'case $PWD in */cards/c*) [ -e "$STUB/fix2" ] || { echo "FAIL [counts two]: expected 2"; exit 1; } ;; esac' > "$STUB/test-cmd"
+  # stub: the shared codex keeps each review's prompt by its number, as the case reads the review's prompt
+  sed -i 's|^cat > /dev/null; echo x >> "$STUB/reviews";|echo x >> "$STUB/reviews"; cat > "$STUB/asked.$(wc -l < "$STUB/reviews")";|' "$STUB/codex"
+  # loop: main moves during the first round and the Test step fits the card onto main before the second, in card()'s order, which no one stage call holds
+  loop run --only 7 >/dev/null || fail "run of #7 exited non-zero: $(tail -n 20 "$T/$CASE/run.out" 2>/dev/null)"
+  a1=$(cat "$STUB/asked.1" 2>/dev/null)
+  [ "$(git -C "$R" show HEAD:b.test.sh 2>/dev/null | sed -n '3p;5p' | paste -sd ,)" = 'skip assert,FIVE' ] \
+    || fail "#7 did not land on main's line 5 with its own line 3: $(st 'select(.issue == 7) | .step + " " + .result + " " + (.reason // "" | .[0:150])' | paste -sd '|' -)"
+  grep -qxF -- '+skip assert' <<<"$a1" && grep -qxF -- '-assert 2' <<<"$a1" && grep -qxF -- '+note' <<<"$a1" \
+    && grep -qE '^ b\.test\.sh +\| +2 ' <<<"$a1" && ! grep -qxF -- '+FIVE' <<<"$a1" && ! grep -qF 'Main changed' <<<"$a1" \
+    || fail "after main moved, the review was not told both rounds' changes alone: $(grep -A30 -F '# This review follows a test fix' <<<"$a1" | cut -c1-200)"
+}
+# Issue 2898 D1, main changed the lines an earlier test-fix round changed. A real settle() cannot fit such a card onto
+# main with no session, so this case stages that tree in card c7's worktree by hand. Bug it catches: the section did not
+# say that those rounds are not in it.
 t_testfixmainmoved() {
   setup '[]'; fx_wt 'echo three >> a.txt' a.txt two
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R"; w=$FXWT
     tfixbefore "$w" ""; echo one > "$w/t.test.sh"; tfixseen "$w"
-    echo other > "$w/other.txt"; git -C "$w" add -A
-    tfixbefore "$w" ""; echo two >> "$w/t.test.sh"; tfixseen "$w"; echo "moved rc=$?"; cp "$w.tfixseen" "$w.moved"
     echo main > "$w/t.test.sh"; git -C "$w" add -A
     tfixbefore "$w" ""; echo three >> "$w/t.test.sh"; tfixseen "$w"; echo "part rc=$?"; cp "$w.tfixseen" "$w.part"'
-  local o=$T/$CASE/run.out m=$T/$CASE/cards/c7.moved p=$T/$CASE/cards/c7.part
-  grep -qxF 'moved rc=0' "$o" && grep -qxF -- '+one' "$m" && grep -qxF -- '+two' "$m" && ! grep -qF other.txt "$m" && ! grep -qF 'Main changed' "$m" \
-    || fail "after main moved, the section did not hold both rounds' changes alone: $(cat "$o" "$m" 2>&1)"
-  grep -qxF 'part rc=0' "$o" && grep -qF 'Main changed the lines of an earlier test-fix round' "$p" && grep -qxF -- '+three' "$p" && ! grep -qF other.txt "$p" \
+  local o=$T/$CASE/run.out p=$T/$CASE/cards/c7.part
+  grep -qxF 'part rc=0' "$o" && grep -qF 'Main changed the lines of an earlier test-fix round' "$p" && grep -qxF -- '+three' "$p" \
     || fail "after main changed a round's lines, the section did not say the earlier rounds are not in it: $(cat "$o" "$p" 2>&1)"
 }
