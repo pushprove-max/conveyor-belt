@@ -618,8 +618,12 @@ test('a polled refresh that grows Belt and ends the Stale banner keeps every pan
 // by the move of a Health check under a new warning. (Keep-place cases: the page shown again; the Health check read
 // under the head; the Health check read with Health's top on screen; a Health warning with On the belt beside it.)
 test('the page shown again after Belt grows and Health adds a warning keeps every panel node and does not scroll the page', () => {
-  const w = v2({ feed: true, width: 600 }), es = fed(w);
+  // Telemetry's Health Status view: Health is the panel it shows (parts/ct-shell-rules.js SUBS.telemetry).
+  const w = v2({ feed: true, width: 600, query: '?tab=overview&view=health' }), es = fed(w);
   const was = scrolledDown(w);
+  // Bug it catches (F1 of #2858's review): the default On the Belt view hides Health, so the reader sat on a check of a
+  // hidden panel, and a scroll correction that runs only while Health shows passed.
+  assert.ok(was.read === was.health && !was.health.hasAttribute('data-ct-off'), `the reader is in Health, shown: ${shownPanels(w).map((el) => el.dataset.panel)}`);
   const tops = checkTops(w);
   // The reader reads Health's last check, at the top of the window: a scroll correction that runs only while the reader
   // is on a Health check (bug: the reader left 50 px into the last shown panel never reached one) would show here.
@@ -646,14 +650,22 @@ test('the page shown again after Belt grows and Health adds a warning keeps ever
 // forecast, which have no rename, and Bench's presets) and Belt grows.
 test('a polled refresh that changes the values of every panel keeps the page scroll and the open fold, with nothing to put them back', () => {
   const w = v2({ width: 600 }), data = full();
-  shownPanels(w).forEach((el) => expand(w, el.dataset.panel));  // collapsed, a panel is not drawn until it opens
+  // Each panel of the Overview tab, as the Board lists them (app.idsOf, which parts/ct-shell.js reads too), drawn also
+  // where the view hides it.
+  const overview = setters(w).idsOf('overview').map((id) => panel(w, id));
+  overview.forEach((el) => expand(w, el.dataset.panel));  // collapsed, a panel is not drawn until it opens
   PANELS.forEach((p) => p.base && p.base(data));
   data.panels.rules.data.open.issues = [20, 21, 22].map((issue) => ({ repo: 'sample', issue, title: `Issue ${issue}`, priority: 'P2', labels: ['P2'], created: '2026-11-01T00:00:00Z' }));
   deliver(w, data);
   frames(w);
   w.relayout = () => { next(w, data); frames(w); };
   const was = scrolledDown(w);
-  const texts = new Map(shownPanels(w).map((el) => [el.dataset.panel, el.textContent]));
+  const texts = new Map(overview.map((el) => [el.dataset.panel, el.textContent]));
+  // Bug it catches (F2 of #2858's review): with only the shown panels (board-loop, belt) recorded, a refresh that left
+  // Push & Checks and every other Overview panel unchanged passed; a list of PANELS left out the panels with no entry
+  // there, All open issues and Queue forecast (rules-issues, rules-produce), whose issues change below.
+  const want = ['board-push', 'health', 'rules-issues', 'rules-produce'];
+  assert.deepEqual(want.filter((id) => !texts.has(id)), [], `each Overview panel's text is recorded: ${[...texts.keys()]}`);
   const changed = clone(data);
   PANELS.forEach((p) => p.rename(changed));
   const rules = changed.panels.rules.data;
@@ -666,7 +678,7 @@ test('a polled refresh that changes the values of every panel keeps the page scr
   next(w, changed);
   keeps(w, was, 'polled refresh: every panel changed');
   const unchanged = [...texts].filter(([id, text]) => panel(w, id).textContent === text).map(([id]) => id);
-  assert.deepEqual(unchanged, [], 'each shown panel shows its new values');
+  assert.deepEqual(unchanged, [], 'each Overview panel, shown or not, shows its new values');
 });
 // ---- Belt's inner scroll through a round that takes its first card off. Belt starts with seven cards, more than its
 // own length of five (rows in panels/belt.js; v2's layout is fixed, with no saved length), so arrange() cuts its body
