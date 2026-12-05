@@ -103,8 +103,8 @@ t_capstale() {
 # the cards the loop had picked while its land step was off the cap, so more cards worked than the cap. At cap 1, #17
 # is held in its land step, #18 is picked meanwhile and held in its build, and main moves: #17's landing is stale. It
 # must wait (<worktree>.capheld, caphold()) and run its checks again only once #18 no longer counts (it is in its land
-# step). The case holds #18 at its after reading of the limit, in its land step, and the second checks of #17 note
-# #18's land mark as they start: one let go while #18 was in its build notes none, and one let go in its review or Test
+# step). The case holds #18 at its after reading of the limit, in its land step, and the third run of #17's checks notes
+# #18's land mark as it starts: one let go while #18 was in its build notes none, and one let go in its review or Test
 # step notes review or test (E3 of a later review). Main moves again during #17's landing turn (issue 2747), so that
 # turn ends stale too.
 # It runs the real loop: the hold is let go by the loop's turn (capfree() in turncount()) as #18's own process moves

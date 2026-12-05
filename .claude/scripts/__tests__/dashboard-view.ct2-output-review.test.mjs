@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // A review's "Show output" is its findings as rows, not a mono block, on Control Tower v2's page (index.html). Bug it
 // catches: a NO-GO review's findings drew as one wall of monospace text, so the owner could not pick out one finding
-// or see how serious it was. The rows come from output() in app.js, which On the belt, Landed today and Needs you all
+// or see how serious it was. The rows come from output() in parts/app-text.js, which On the belt, Landed today and Needs you all
 // use; Needs you's blocked card, in the Action Dock, is the fixture here. A test step's output keeping its mono block
 // and failures list is in dashboard-view.ct2-dock-2. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.

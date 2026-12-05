@@ -161,7 +161,7 @@ test('Model prices: Find a model, through a refresh with a new price, shows each
 });
 
 // The Rules part at 3 cards at once with lanes, its queue's kinds and a ready Tests page card (as in
-// dashboard-view.rules-lanes.test.mjs); the host answers each change with the record of the part given last (answer).
+// dashboard-view.ct2-rules-lanes.test.mjs); the host answers each change with the record of the part given last (answer).
 function lanesData(lanes) {
   const d = full(), r = d.panels.rules.data;
   r.control = { ...r.control, cap: 3, lanes };

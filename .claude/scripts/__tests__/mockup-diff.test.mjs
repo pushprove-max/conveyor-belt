@@ -78,7 +78,6 @@ test('a file that cannot be read gives exit 2 and names the file', async () => {
   assert.equal((await main([file(PAGE)])).code, 2, 'one argument');
 });
 
-// Bug it catches: a repeated item counted once (a second copy missed), or an empty list breaking the compare.
 // Bug it catches: a second copy of the store's limit, which a change of the limit where mockups are stored would miss;
 // and a MOCKUP_MAX line of a shape the reader does not know read as some other number.
 test('the file limit is the MOCKUP_MAX line of the store, and any other shape is refused with the line', () => {
@@ -156,6 +155,7 @@ test('address splits a page argument at its first ? or #', () => {
   assert.deepEqual(address('index.html#top'), { file: 'index.html', at: '#top' });
 });
 
+// Bug it catches: a repeated item counted once (a second copy missed), or an empty list breaking the compare.
 test('compare counts each copy of an item and takes empty lists', () => {
   const b = (text) => ({ kind: 'button', text });
   assert.deepEqual(compare([b('Save'), b('Save'), b('Undo')], [b('Save'), b('Undo')]), ['only in mockup: button Save']);

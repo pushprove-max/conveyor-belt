@@ -277,7 +277,7 @@ q '[.panels.health.data.records[] | .engineStopped] == [{pid: 1234, since: "2026
 q '[.panels.health.data.records[] | .unchecked] == [2, null] and .panels.rules.data.lintCommands == [{run: "shellcheck {files}", files: ["*.sh"]}]' \
   "the unchecked count reaches the health part and the pack's lint commands the rules part"
 # Issue 398: the host prints its kept snapshot, made before it is read. Health carries when it was made (its row says
-# the age past a minute), and the Rules part's readAt is that time: dated by the read, a move the Board waits on was
+# the age past a minute), and the Rules part's readAt is that time less the most the host can be ahead (below): dated by the read, a move the Board waits on was
 # taken as read by a snapshot made before it.
 # Bug it catches too: the host's clock runs 2 s ahead, and readAt was its snapshotAt as it stands. A snapshot kept from
 # 12:00:00 by this clock (12:00:02 by the host's) was dated after a pin answered at 12:00:01 (snapshotAt less 1 s), and
@@ -362,7 +362,7 @@ q '.panels.declined.data.heals | map(.docs | [.areas, (.entries | map([.id, .url
   [["d0123456789ab", "'"$PU"'/801", "area:board", "[P3] docs/board.md:9 omits the docs list", "docs drift"]]]]' \
   "the docs list of the record that has one, with its areas and its entries"
 # Bug (issue 2583) it catches: the part left out each entry's heal (healof, conveyor/lib/heals.sh), so the Self-heals
-# page, whose kind is that heal, showed every entry as kind not read.
+# page, whose kind is that heal, showed each self-heals entry as kind not read.
 q '.panels.declined.data.heals | map([(.entries | map([.id, .heal])), (.docs.entries | map([.id, .heal]))]) == [[[["h0123456789ab", "again"]], [["d0123456789ab", "docs"]]]]' \
   "each self-heals and docs list entry with its heal"
 # Metrics' tiles and charts: each record's 7 days before, its days and today's slots, as its snapshot gives them.

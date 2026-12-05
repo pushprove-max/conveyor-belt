@@ -4,7 +4,7 @@
 // Performance (parts/health-perf.js), and Machine tuning, the settings of a machine that slow down tools, hooks and tests (GET tuning[?target=local]:
 // dashboard.sh --tuning, {target, localAvailable, host, os, summary, scannedMs, command, items, fine}, conveyor/lib/tuning.sh
 // gives each item's fields; command is the scan as the server ran it). The reading is made only when the owner opens
-// the tab or clicks Check again, never with the live feed. The tab open, each target's reading and the items the owner
+// the tab, picks a target with no reading yet, or clicks Check again, never with the live feed. The tab open, each target's reading and the items the owner
 // checked are kept here, through the panel's redraws. An item is checked by default only when its defaultChecked is
 // true (Ready to fix); a trade-off item (Opt-in) only when the owner checks it. Copy agent prompt puts on the clipboard
 // a prompt for a coding agent: the checked items, the safety rules, the unchecked items as "do not apply", and a
@@ -24,7 +24,7 @@
   // An item is checked as the owner set it, else by its defaultChecked.
   const on = (r, it) => (r.sel.has(key(it)) ? r.sel.get(key(it)) : it.defaultChecked === true);
   // The reading as the view draws it, or null for a reply of another shape: the prompt needs its command. An item needs
-  // an id and a title; the first item of an id is kept, as the checks are kept by id.
+  // an id and a title; the first item of an id is kept, as an id names one item of the reading.
   function reading(x) {
     if (!x || typeof x !== 'object' || !text(x.command) || !Array.isArray(x.items) || !Array.isArray(x.fine)) return null;
     const seen = new Set();
