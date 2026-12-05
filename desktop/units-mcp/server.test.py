@@ -230,6 +230,25 @@ class NeedPaths(unittest.TestCase):
         got = [(x['repo'], x['card'], [p['path'] for p in x['paths']]) for x in server.need_paths([('a', a), ('b', b)])]
         self.assertEqual(got, [('a', 'a1', ['x.js']), ('a', 'a2', ['t.sh']), ('b', 'b1', ['t.sh', 't.sh'])], 'need_paths of records a and b')
 
+    def test_a_card_waiting_for_your_decision_keeps_its_paths(self):
+        # Bug it catches: a card that waits for the owner's decision (needsYou.asks) loses its .out log path, so Chat
+        # shows no path and no Copy button for it; an ask with no paths gives an entry.
+        log = {'label': 'log', 'path': 'c1-3.out', 'line': None}
+        a = {'needsYou': {'asks': [{'card': 'a0', 'paths': [log]}, {'card': 'a9', 'paths': []}, {'card': 'a8'}],
+                          'waiting': [{'card': 'a1', 'paths': [{'label': 'changed', 'path': 'x.js', 'line': None}]}], 'blocked': []}}
+        got = [(x['repo'], x['card'], [p['path'] for p in x['paths']]) for x in server.need_paths([('a', a)])]
+        self.assertEqual(got, [('a', 'a0', ['c1-3.out']), ('a', 'a1', ['x.js'])], 'need_paths of a record with two asks and a waiting card')
+
+    def test_a_snapshot_with_asks_that_are_not_a_list_of_cards_cannot_be_read(self):
+        # Bug it catches: asks of a shape the view does not understand (a string, a list of strings) crash the tool or
+        # draw a card from it; a snapshot of an engine with no asks is refused.
+        base = {'needsYou': {'waiting': [], 'blocked': []}, 'belt': [], 'landed': [], 'queue': {}, 'cost': {}}
+        snap = lambda asks: json.dumps({**base, 'needsYou': {**base['needsYou'], **asks}})
+        self.assertIsNotNone(server.read_snapshot(snap({})), 'a snapshot with no asks')
+        self.assertIsNotNone(server.read_snapshot(snap({'asks': [{'card': 'a0'}, {'card': 'a1'}]})), 'a snapshot with two asks')
+        self.assertIsNone(server.read_snapshot(snap({'asks': 'x'})), 'a snapshot whose asks is a string')
+        self.assertIsNone(server.read_snapshot(snap({'asks': ['a0']})), 'a snapshot whose asks is a list of strings')
+
 
 class FetchPath(unittest.TestCase):
     def test_a_commit_that_is_no_full_id_runs_the_plugins_own_fetch(self):

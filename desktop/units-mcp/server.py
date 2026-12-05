@@ -101,7 +101,8 @@ def parse_fetch(stdout):
 
 
 def read_snapshot(text):
-    """A record's snapshot, as sources.ts parseRecord takes one; None when it cannot be read."""
+    """A record's snapshot, as sources.ts parseRecord takes one; None when it cannot be read. needsYou.asks (the cards
+    waiting for your decision) may be missing; when there, it is a list of cards as waiting and blocked are."""
     try:
         j = json.loads(text)
     except ValueError:
@@ -109,7 +110,7 @@ def read_snapshot(text):
     if not isinstance(j, dict):
         return None
     ny = j.get("needsYou") if isinstance(j.get("needsYou"), dict) else {}
-    lists = [ny.get("waiting"), ny.get("blocked"), j.get("belt"), j.get("landed")]
+    lists = [ny.get("asks", []), ny.get("waiting"), ny.get("blocked"), j.get("belt"), j.get("landed")]
     if not all(isinstance(xs, list) and all(isinstance(x, dict) for x in xs) for xs in lists):
         return None
     return j if isinstance(j.get("queue"), dict) and isinstance(j.get("cost"), dict) else None
@@ -347,11 +348,12 @@ def belt_bars(recs):
 
 
 def need_paths(recs):
-    """Each card that needs you (waiting, then blocked) that names paths, with its record's repo, in the records'
-    order: {repo, card, paths}, paths the card's list as the snapshot gives it (ordered and at most 8,
-    pylib/snapshot/snapneeds.py)."""
+    """Each card that needs you (waiting for your decision, waiting for your yes, then blocked) that names paths, with
+    its record's repo, in the records' order: {repo, card, paths}, paths the card's list as the snapshot gives it
+    (ordered and at most 8, pylib/snapshot/snapneeds.py)."""
     return [{"repo": repo, "card": one(x.get("card")), "paths": x["paths"]} for repo, j in recs
-            for x in j["needsYou"]["waiting"] + j["needsYou"]["blocked"] if isinstance(x.get("paths"), list) and x["paths"]]
+            for x in j["needsYou"].get("asks", []) + j["needsYou"]["waiting"] + j["needsYou"]["blocked"]
+            if isinstance(x.get("paths"), list) and x["paths"]]
 
 
 # ---- the tool ----

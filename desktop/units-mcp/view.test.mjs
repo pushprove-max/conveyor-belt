@@ -31,15 +31,26 @@ def with_paths(line, want):
     return repo + '\\t' + json.dumps(j)
 paths = json.loads(sys.argv[3])
 pathed = '\\n'.join(with_paths(l, paths) for l in text.split('\\n'))
-print(json.dumps([s.units(text, now, limit), s.units(None, now), s.units(partial, now, limit), s.view_html(), s.units(pathed, now, limit)]))`,
+def with_ask(line):
+    repo, _, snap = line.partition('\\t')
+    if repo != 'bakery':
+        return line
+    j = json.loads(snap)
+    j['needsYou']['asks'] = [json.loads(sys.argv[4])]
+    return repo + '\\t' + json.dumps(j)
+asked = '\\n'.join(with_ask(l) for l in text.split('\\n'))
+print(json.dumps([s.units(text, now, limit), s.units(None, now), s.units(partial, now, limit), s.view_html(), s.units(pathed, now, limit), s.units(asked, now, limit)]))`,
 join(HERE, 'server.py'), join(HERE, 'fixtures', 'units-answer.txt'), JSON.stringify({
   bakery: { 'c20261126T120000-bakery-415': [{ label: 'changed', path: '.claude/dashboard/queue.js', line: null }], 'c20261126T100000-bakery-399': [{ label: 'test', path: 'conveyor/tests/deps.test.sh', line: 212 }, { label: 'log', path: 'c20261126T100000-bakery-399.test', line: null }] },
   gadgetlab: { 'c20261126T090000-gadgetlab-80': [{ label: 'finding', path: 'lib/machine.sh', line: 607 }] },
+}), JSON.stringify({
+  card: 'c20261126T080000-bakery-420', issue: 420, name: null, title: 'Pick a cache', question: 'Which cache should `cart` use?',
+  options: ['memory', 'disk'], since: '2026-11-26T18:12:00Z', paths: [{ label: 'log', path: 'c20261126T080000-bakery-420.out', line: null }],
 })], { encoding: 'utf8' }))
 // HTML: the view as server.py gives it, with the Board's metrics read in it (view_html). PATHED: the answer with
 // paths on bakery's #415 (waiting for a yes: a changed file), #399 (a failed test at a line and its log) and
-// gadgetlab's #80 (a finding).
-const [GOOD, FAILED, PARTIAL, HTML, PATHED] = RESULTS
+// gadgetlab's #80 (a finding). ASKED: the answer with bakery's #420 waiting for your decision, with its .out log.
+const [GOOD, FAILED, PARTIAL, HTML, PATHED, ASKED] = RESULTS
 
 // The view with a host that answers each request with answer(method, params); sent: every message the view posted;
 // tick: the view's 30 s refresh, run now. stored: the view's own storage before it loads (the Colours choice).
@@ -139,6 +150,23 @@ test('each path of a card that needs you shows as monospace text with a Copy but
   await settle()
   assert.equal(buttons[1].textContent, 'Not copied', 'Copy with a clipboard the host refuses')
   assert.deepEqual(v.sent.slice(before), [], 'a Copy sends the host nothing: no open-link and no tool call')
+})
+
+test('a card waiting for your decision shows in Needs you with its question, its .out log path and a Copy button', async () => {
+  // Bug it catches: the Chat view lists only waiting and blocked cards, so a card whose build asks for the owner's
+  // decision (needsYou.asks) is left out of Needs you, and its .out log path and Copy button never show.
+  const v = open(host(ASKED))
+  await settle()
+  v.push(ASKED)
+  await settle()
+  assert.equal(figures(v.doc)[3], 'Needs you 8', 'the Needs you figure for units-answer.txt with one ask')
+  const card = [...v.doc.querySelectorAll('#needs > li')].find(li => li.querySelector('.issue').textContent === '#420')
+  assert.ok(card, `no row for the ask #420 in the inline rows ${JSON.stringify(rows(v.doc))}`)
+  assert.equal(card.querySelector('.chip').textContent, 'waits for your decision', 'the chip of ask #420')
+  assert.equal(card.querySelector('.finding-claim').textContent, 'Which cache should cart use?', 'the question of ask #420, without its backticks')
+  assert.equal(card.querySelector('.finding-at').textContent, 'waiting 1h 0m · c20261126T080000-bakery-420', 'the time and card of ask #420, asked an hour before the 19:12 read')
+  assert.deepEqual([...card.querySelectorAll('.u-links')].map(d => [d.querySelector('.lab').textContent, d.querySelector('.meta').textContent, d.querySelector('button.copy').textContent]),
+    [['log', 'c20261126T080000-bakery-420.out', 'Copy']], 'the .out log path of ask #420')
 })
 
 test('the view answers the host teardown and reads no more after it', async () => {

@@ -532,7 +532,9 @@ Claude Desktop's Chat tab can show the board as a card in the chat. Ask Claude f
 shows:
 
 - Five figures: On belt, Ready, Waiting, Needs you and Day spend.
-- The first five cards that need you, then `and N more` when there are more.
+- The first five cards that need you, then `and N more` when there are more. As on the Board, a card that waits for
+  your decision is one of them, with its question and `waits for your decision`. It shows first, with the cards
+  that wait for your yes, and Needs you counts it.
 - Under a card that needs you, the paths of its [links to the evidence](#links-to-the-evidence), one a line: the
   label, then the path in a fixed-width font, for example `test tests/test_cart.py:212`, and a **Copy**
   button. Copy puts the path, with its line, on your clipboard, and the button then says `Copied`. When Claude

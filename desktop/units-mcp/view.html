@@ -199,8 +199,12 @@ button { font: inherit; color: inherit; }
     const blocked = all((s) => s.needsYou.blocked);
     const theForemans = (x) => x.foreman && x.foreman.note && x.foreman.ask !== true;
     const at = (x) => Date.parse(x.since) || 0;
-    const needs = [...all((s) => s.needsYou.waiting).map((x) => ({ ...x, yes: true })), ...blocked.filter((x) => !theForemans(x))]
-      .sort((a, b) => Number(!!b.yes) - Number(!!a.yes) || at(a) - at(b));
+    // Needs you also lists the cards waiting for your decision (needsYou.asks), as the Board does: with the cards
+    // waiting for your yes, first, oldest first.
+    const yours = (x) => Number(!!(x.yes || x.decide));
+    const needs = [...all((s) => s.needsYou.asks).map((x) => ({ ...x, decide: true })), ...all((s) => s.needsYou.waiting).map((x) => ({ ...x, yes: true })),
+      ...blocked.filter((x) => !theForemans(x))]
+      .sort((a, b) => yours(b) - yours(a) || at(a) - at(b));
     const belt = all((s) => s.belt), landing = belt.filter((x) => x.offCap === true || x.step === 'push' || x.step === 'issue').length;
     const caps = recs.map((r) => num(r.snapshot.health && r.snapshot.health.builderCap)).filter((n) => n !== null);
     const todays = recs.map((r) => num(r.snapshot.cost.today));
@@ -233,11 +237,11 @@ button { font: inherit; color: inherit; }
   }
   const idOf = (x) => (x.issue ? `${x.repo === S.data.own ? '' : x.repo}#${x.issue}` : x.name || x.card || '');
   function row(x) {
-    const ask = !x.yes && x.foreman && x.foreman.ask === true;
-    const chip = x.yes ? ['chip-warn', 'needs your yes'] : ask ? ['chip-warn', 'waits for your answer'] : ['chip-bad', 'blocked'];
-    const text = x.yes ? x.sentence || 'a visible change' : ask ? x.foreman.note : x.reason || 'no reason recorded';
-    const when = x.yes ? `waiting ${ago(x.since)}` : `blocked ${ago(x.since)} ago`;
-    return `<li class="row${x.yes ? ' is-new' : ''}"><div class="finding-head"><span class="issue">${esc(idOf(x))}</span><span class="title">${esc(x.title || '')}</span><span class="chip ${chip[0]}">${chip[1]}</span></div>`
+    const ask = !x.yes && !x.decide && x.foreman && x.foreman.ask === true;
+    const chip = x.yes ? ['chip-warn', 'needs your yes'] : x.decide ? ['chip-warn', 'waits for your decision'] : ask ? ['chip-warn', 'waits for your answer'] : ['chip-bad', 'blocked'];
+    const text = x.yes ? x.sentence || 'a visible change' : x.decide ? x.question || 'no question recorded' : ask ? x.foreman.note : x.reason || 'no reason recorded';
+    const when = x.yes || x.decide ? `waiting ${ago(x.since)}` : `blocked ${ago(x.since)} ago`;
+    return `<li class="row${x.yes || x.decide ? ' is-new' : ''}"><div class="finding-head"><span class="issue">${esc(idOf(x))}</span><span class="title">${esc(x.title || '')}</span><span class="chip ${chip[0]}">${chip[1]}</span></div>`
       + `<p class="finding-text finding-claim">${findingText(String(text))}</p><p class="finding-at">${esc(`${when} · ${x.card || ''}`)}</p>${pathsOf(x)}</li>`;
   }
   // A needs-you card's paths, from its entry in the structured content's paths (server.py need_paths): each as its
