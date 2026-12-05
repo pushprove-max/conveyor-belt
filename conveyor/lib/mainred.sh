@@ -781,10 +781,10 @@ mainwait() { # <worktree> <main's commit> <case>...
 # `testroute verdicts <mainred.sh verdicts() json>`, for a test run that failed, it prints machine (the machine is at fault
 # and no failure is the card's: the repair lane, then the machine hold), main (every failure is main's: the wait for
 # main) or nothing (a failure is the card's, or no verdict was read: verdicts() failed and the list is empty, and the
-# failure is then taken as the card's). For that failure, called as `testroute <worktree>`, it prints nothing
+# failure is then taken as the card's). For that failure, called as `testroute <worktree> [<testfails() json>] [<verdicts() json>]`, it prints nothing
 # (the repair lane passed this test step: repaired), moved (main moved since the card's commit, and it was not
 # fitted onto main yet: tmain), block (the tests failed again after their TESTFIXES test-fix rounds: tfix counts the
-# rounds given, '' for none) or fix (another round). It reads card()'s repaired, tmain and tfix (bash's dynamic scope).
+# rounds given, '' for none), repeat (the run repeats one before an earlier test-fix round: attempts.sh testsigseen(), #2936) or fix (another round). It reads card()'s repaired, tmain and tfix (bash's dynamic scope).
 testroute() {
   if [ "$1" = checks ]; then
     case $2 in 1) echo checkfix ;; 2) echo block ;; esac
@@ -795,6 +795,6 @@ testroute() {
   elif [ -n "$repaired" ]; then :
   elif [ -z "$tmain" ] && [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" != "$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)" ]; then echo moved
   elif [ "${tfix:-0}" -ge "$TESTFIXES" ]; then echo block
-  else echo fix
+  elif testsigseen "$1" "${2:-}" "${3:-}"; then echo repeat; else echo fix
   fi
 }

@@ -457,7 +457,7 @@ cardfailed() {
   testrulespass > /dev/null
   # A failure that is the card's, or one whose verdicts could not be read (the empty list above), taken as the card's:
   # whether main moved, and the fix round, are read after the test rules ran.
-  [ -n "$route" ] || route=$(testroute "$wt"); { [ -z "$ownfix" ] && [ ! -s "$wt.zerocase" ]; } || [ "$route" != moved ] || route=$(tmain=1 testroute "$wt") # the owner's skip-tests fix, or a changed test file that ran no case (lib/zerotests.sh): a fix round, main moved or not
+  [ -n "$route" ] || route=$(testroute "$wt" "${out:-null}" "$t"); { [ -z "$ownfix" ] && [ ! -s "$wt.zerocase" ]; } || [ "$route" != moved ] || route=$(tmain=1 testroute "$wt" "${out:-null}" "$t") # the owner's skip-tests fix, or a changed test file that ran no case (lib/zerotests.sh): a fix round, main moved or not
   # Main is red: every failure the run again left fails on main too. The card waits in its test step, holding no
   # files (no fix session, no block) until main changes; then it is fitted onto main and tested again, as a card
   # whose main moved during its tests is. It is not put back on its old commit (#582): caught is cleared, so a
@@ -479,7 +479,7 @@ cardfailed() {
       holdwaited "$wt" "$([ $lane != 2 ] || echo lane)"; held=1
     fi
   elif [ "$route" = main ] && repaired=$(redelse "$c" "$n" "$br" "$t" "${out:-null}"); then echo "conveyor: card $c: $repaired"; rc=0; tmain=''
-  elif [ $? = 2 ]; then echo "conveyor: card $c: every case it still fails fails on main too, but it is the fix card of main, or its run timed out or left a file not run: it does not wait for main, and its failure goes to a fix round"; route=$(testroute "$wt")
+  elif [ $? = 2 ]; then echo "conveyor: card $c: every case it still fails fails on main too, but it is the fix card of main, or its run timed out or left a file not run: it does not wait for main, and its failure goes to a fix round"; route=$(testroute "$wt" "${out:-null}" "$t")
   elif [ "$route" = main ]; then
     echo "conveyor: card $c: every case it still fails fails on main too: it waits for main to change"
     # A card at the give-way limit gives its files way too (giveway() red): the main-red fix card may need them.
@@ -514,10 +514,10 @@ cardfailed() {
     # Away now, it claims its files again (settle()) once that run passes, before it lands, main moved or not.
     locked giveway "$c" "$wt" fixing; ! jq -e '.away == true' "$wt.claim" >/dev/null 2>&1 || away=1; go=again; return
   fi
-  if [ "$route" = block ] || [ "$route" = fix ]; then
+  if [ "$route" = block ] || [ "$route" = repeat ] || [ "$route" = fix ]; then # repeat: the run repeats one before an earlier fix round (testroute(), attempts.sh testsigseen()), and blocks with its own reason
     tmain=''
-    [ "$route" != block ] || { testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$((${tfix:-0} + 1))" "$rc" "${out:-null}" || :; keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests failed again after their $tfix fix rounds (exit $rc$(jq -r '.notRun // [] | if . == [] then empty else "; the run stopped at its first failure, so these files did not run: " + join(", ") end' <<<"${out:-null}" 2>/dev/null)); nothing landed."$'\n'"$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000')"; return; }
-    tfix=$((${tfix:-0} + 1)); lintfixed=''; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix; tfixbefore "$wt" "${out:-}" || : # the tree before the first of the test-fix rounds in a row, and what failed, for the review after them (lib/failat.sh): with no base it gets no section
+    [ "$route" = fix ] || { testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$((${tfix:-0} + 1))" "$rc" "${out:-null}" || :; keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests failed again $(if [ "$route" = repeat ]; then testrepeatwhy; else printf 'after their %s fix rounds' "$tfix"; fi) (exit $rc$(jq -r '.notRun // [] | if . == [] then empty else "; the run stopped at its first failure, so these files did not run: " + join(", ") end' <<<"${out:-null}" 2>/dev/null)); nothing landed."$'\n'"$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000')"; return; }
+    tfix=$((${tfix:-0} + 1)); lintfixed=''; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix; tfixbefore "$wt" "${out:-}" || :; testsigkeep "$wt" "${out:-null}" || : # testsigkeep(): this run's signature, which a run after the fix round that repeats it blocks on (testroute()); tfixbefore(): the tree before the first of the test-fix rounds in a row, and what failed, for the review after them (lib/failat.sh): with no base it gets no section
     # On the testFix seat (seat(): the builder's unless the control record sets testFix), at the effort of that seat, as every fix session of the card. Its prompt holds the earlier entries of the attempts record; this failure's entry is written after it, as the prompt gives its output (testattempt(), lib/attempts.sh). The failure after the last fix round (block, above) has its entry too, before the block's. t: the run's verdicts (above), for the prompt's notes (failnotes(), lib/failat.sh); td: the prompt without the card prompt, which session1() tells a warm session it resumes that did not compact and holds the card prompt.
     local tp td; redbrief "$c" "$n" "$br"; tp=$(testfixprompt "$sprompt" "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")" "$t"); td=$(testfixprompt '' "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")" "$t"); td=${td#"${td%%[!$'\n']*}"}; testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$tfix" "$rc" "${out:-null}" || :; t=$(session "$wt" "$tp" fix testFix "$td" "$sprompt") \
       || { block "$c" "$n" "$wt" "fix: $t"; return; }
