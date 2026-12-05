@@ -76,6 +76,8 @@
     box.classList.add('title', 'declined-finding');
     return box;
   };
+  // The Card Inspector's judge lists (parts/belt-reviews.js sorted()) draw each finding with it too.
+  window.DASH_APP.part('declined-finding', () => findingEl);
   // The line's reason, in its own block under the finding: a tinted panel with a left rule in the colour of who
   // declined it, led by a bold "Why the judge declined it" (or the code, or the owner). Each sentence is a line of its
   // own; text in backticks and a bare path with a line are code, and a file and line a link to them on GitHub. In the judge's, each F<n> (the

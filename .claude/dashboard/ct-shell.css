@@ -319,7 +319,30 @@ html.b3-filling .action-dock { display: none; }
 .insp-tabs { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .insp-body { display: flex; flex-direction: column; gap: 12px; }
 .insp-review { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.insp-judge { margin: 0; font-size: var(--fs-xs); }
+.insp-judge { margin: 0; font-size: var(--fs-xs); gap: 6px; }
+/* A review's judge chips (parts/belt-inspect.js judgeRow): a chip with a count is a button with a turning mark and a
+   ring while its list is open; a chip with 0 is dim. Its list has a left rule in the chip's colour. */
+.insp-judge .chip > .ico { display: none; }
+button.insp-judge-chip { border: 1px solid transparent; font-family: inherit; cursor: pointer; }
+button.insp-judge-chip::before { content: "▶"; font-size: 9px; transition: transform .15s; }
+button.insp-judge-chip:hover, button.insp-judge-chip[aria-expanded="true"] { border-color: currentColor; }
+button.insp-judge-chip[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px currentColor; }
+button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg); }
+.insp-judge-none { opacity: .55; }
+.insp-sev { padding: 1px 6px; font-family: var(--mono); }
+/* The chip of the findings that came back wraps in the drawer on a phone. */
+.insp-review .chip.survived { max-width: 100%; white-space: normal; }
+.insp-judge-list { padding: 0; border-left: 3px solid var(--border); }
+.insp-judge-list.judge-accepted { border-color: var(--info); }
+.insp-judge-list.judge-outside { border-color: var(--lk-followup); }
+.insp-judge-list.judge-selfheals { border-color: var(--ok); }
+.insp-judge-list > .board-from { margin: 4px 12px; }
+.insp-judge-head { margin: 0; padding: 2px 12px 6px; font-size: var(--fs-xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.insp-judge-items { margin: 0; padding: 0; list-style: none; }
+.insp-judge-item { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--border); }
+.insp-judge-item > .finding-sorted { margin: 0; font-size: var(--fs-sm); }
+.insp-judge-go { font-size: var(--fs-sm); }
+.insp-loop-end { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 
 /* ---- the Account & Security dialog (parts/ct-account.js) ---- */
 .acc-tabs { width: fit-content; }

@@ -629,9 +629,15 @@ issue, lane, step and chips, and its title. It has four tabs. The arrow keys mov
   example "wait 40 s · run 1 min". A lint step has a fold for each lint command. A failed test step has a fold for
   each failing test file, with "Timed out" for a file its time limit stopped, and each case with its **Expected** and
   **Got** values.
-- **Reviews (N)**: a block for each finished review. Its line **Judge breakdown** shows how many findings the judge
-  accepted, declined, put outside the change and sent to the self-heals or docs list, a zero too. Open the review's
-  line to see its findings. The **Fix** row of a finding says what came of its fix: the fix holds, it came back, it
+- **Reviews (N)**: a block for each finished review. Its first row shows the review, a mark for each severity count,
+  and one red chip for the findings that came back after their fix rounds. Its **Judge** row has four chips:
+  **Accepted**, **Declined**, **Outside** and **Self-heals**, each with its count, a zero too. Press a chip with a
+  count to see those findings under the row: each one with its severity, its file and line, the reviewer's text and
+  the judge's reason. An outside finding links to its follow-up when it is filed. A self-heals finding links to the
+  Self-heals list. Press the chip again to close the list. A review shows one list at a time. A chip with 0 is dim
+  and does not open. If the Board does not keep the findings of a review, the list says so. The open lists stay while
+  the Card Inspector shows the card, and close when you close it. **Fix loop ended** is the last line of the review.
+  Open the review's line to see its findings. The **Fix** row of a finding says what came of its fix: the fix holds, it came back, it
   is not fixed, it is outside the change, it went to the self-heals or docs list, it waits for the next review, or
   none because the judge declined it. Open **Reviewed lines** to see the lines that the review read.
 - **Done when (met/items)**: the card's last Done-when check, open to show each item. If you close it, it stays

@@ -3,7 +3,8 @@
 // summary is the line as the panel draws it, and opened it lists that review's findings, each a block in the layout of
 // a Done-when item (dwItems(), parts/board-cards.js). The findings are not in the snapshot: they are read from the page
 // server (GET reviews: `conveyor.sh history reviews <card>` on the build machine) when the owner opens a line, and kept
-// by card and its count of reviews, so a card with a new review is read again. An open line stays open by card and
+// by card and its count of reviews, so a card with a new review is read again. The Card Inspector's judge chips list
+// the same findings by the judge's sort (sorted()). An open line stays open by card and
 // round across draws. A fold keeps what it is of on its own node (data-*) and is painted again where it is when its
 // read ends: a row drawn in place (ctx.patch) keeps its nodes, not the draw that made them.
 (() => {
@@ -45,10 +46,12 @@
   // A read that failed is read again at the next open; one read or being read is not. When it ends it paints again
   // each fold it was painted "Reading" in (paint() adds them to o.shown), the ones out of the page too: a fold whose
   // panel the owner took off the page with another tab comes back with no draw when the card did not change.
-  function read(det) {
+  // then: called when this read, or the one under way, ends (the Card Inspector's judge list, sorted()).
+  function read(det, then) {
     const d = det.dataset, k = keyOf(d), was = READS.get(k);
+    if (was && was.busy && then) was.then.push(then);
     if (was && (was.busy || was.data)) return;
-    const o = { busy: true, data: null, error: null, shown: new Set() };
+    const o = { busy: true, data: null, error: null, shown: new Set(), then: then ? [then] : [] };
     READS.set(k, o);
     new Set([det, ...document.querySelectorAll('details.review-fold')]).forEach((f) => { if (f.ctx && keyOf(f.dataset) === k) paint(f); });
     window.fetch(`reviews?repo=${encodeURIComponent(d.repo)}&card=${encodeURIComponent(d.card)}`)
@@ -56,10 +59,14 @@
       .then((x) => { if (x && typeof x === 'object' && Array.isArray(x.reviews)) o.data = x; else o.error = 'the answer did not read'; },
         (e) => { o.error = e && e.message ? e.message : 'no answer'; })
       .then(() => {
-        const shown = o.shown;
+        // The callbacks are let go here, as the folds are: a kept read must not hold a block the page took away.
+        const shown = o.shown, then = o.then;
         o.busy = false;
         o.shown = null;
-        if (READS.get(k) === o) shown.forEach((f) => { if (keyOf(f.dataset) === k) paint(f); });
+        o.then = [];
+        if (READS.get(k) !== o) return;
+        shown.forEach((f) => { if (keyOf(f.dataset) === k) paint(f); });
+        then.forEach((f) => f());
       });
   }
   // The fold's body as its read stands, and the summary's "N of M fixes hold" once the next review answered any, both
@@ -82,7 +89,7 @@
   function findings(det, data) {
     const ctx = det.ctx, h = ctx.h, T = ctx.text, d = det.dataset, round = Number(d.round), url = d.url || null;
     const all = data.reviews.filter((x) => x && typeof x === 'object' && int(x.round)), rv = all.find((x) => x.round === round);
-    const list = rv && Array.isArray(rv.findings) ? rv.findings.filter((f) => f && typeof f.text === 'string' && f.text.trim()) : [];
+    const list = keptOf(rv);
     if (!list.length) return { el: h('p', 'board-from', 'No finding of this review is on record.'), hold: 0, of: 0 };
     // Why no fix round came (the Fix row's Not fixed): "the fix loop ended at the review limit", else loopEnd's why
     // with its counts ("the review passed (2 reviews)"); '' on a review after which a fix round came.
@@ -102,6 +109,49 @@
     });
     return { el: ul, hold, of };
   }
+  // The findings a review (rv, one of GET reviews' reviews, or none) kept, each with its text.
+  const keptOf = (rv) => (rv && Array.isArray(rv.findings) ? rv.findings.filter((f) => f && typeof f.text === 'string' && f.text.trim()) : []);
+  // An accepted finding's kind as the judge gave it ({effect, reason}), or null.
+  const kindOf = (T, f) => (f.sort === 'accepted' && typeof f.effect === 'string' && Object.hasOwn(T.KINDS, f.effect) ? { effect: f.effect, reason: f.reason } : null);
+  // The Card Inspector's list of the findings of review r of card c (count: the card's finished reviews) that the judge
+  // sorted as sort (accepted, declined, outside or selfheals), under its heading head: each finding as the Declined
+  // panel draws it (findingEl), then the judge's reason (whyOf); an outside one with its follow-up (judgeSorted), a
+  // self-heals one with a link to the Self-heals list. The findings are the ones the fold reads (GET reviews, READS).
+  // again: a read that failed is read again (a press); then: called when a read this list waits for ends.
+  function sorted(ctx, c, r, count, { sort, head }, again, then) {
+    const h = ctx.h, T = ctx.text, box = h('div', `insp-judge-list judge-${sort}`);
+    box.dataset.sort = sort;
+    box.append(h('h4', 'insp-judge-head', head));
+    const say = (s) => { box.append(h('p', 'board-from', s)); return box; };
+    const mine = c && typeof c.repo === 'string' && c.repo && typeof c.card === 'string' && c.card && r && int(r.round);
+    if (!mine) return say('The findings of this review are not kept.');
+    const d = { repo: c.repo, card: c.card, count: String(count) }, was = READS.get(keyOf(d));
+    if (!was || was.busy || (again && was.error)) read({ dataset: d }, then);
+    const got = READS.get(keyOf(d));
+    if (got.busy) return say('Reading the findings…');
+    if (got.error) return say(`The findings did not come: ${got.error}`);
+    const rv = got.data.reviews.find((x) => x && typeof x === 'object' && x.round === r.round), list = keptOf(rv);
+    const these = list.filter((f) => f.sort === sort);
+    if (!these.length) return say('The findings of this review are not kept.');
+    const findingEl = window.DASH_APP.use('declined-finding', {}), url = T.repoOf(c) || null, filed = ctx.filedOf(c.track, c.earlier);
+    const known = new Set(list.flatMap((f) => T.pathsIn(f.text))), ul = h('ul', 'insp-judge-items');
+    these.forEach((f) => {
+      const p = T.findingOf(lineOf(f)), li = h('li', 'insp-judge-item');
+      li.append(findingEl({ finding: f.text.trim(), repoUrl: url, review: rv.time, repo: c.repo, card: c.card }, known));
+      const why = whyOf(ctx, f, { p, kind: kindOf(T, f), url, known });
+      if (why) li.append(why);
+      if (sort === 'outside') { const s = T.judgeSorted(p.mark, null, filed, url); if (s) li.append(s); }
+      if (sort === 'selfheals') {
+        const a = h('a', 'insp-judge-go', 'Open in Self-heals');
+        a.href = ctx.panelHref('selfheals');
+        a.dataset.act = 'open-selfheals';
+        li.append(a);
+      }
+      ul.append(li);
+    });
+    box.append(ul);
+    return box;
+  }
   // The engine's line of a finding the judge sorted (review.sh judged(): DECLINED, OUTSIDE or SELFHEALS), so the
   // Board's one reader of it (findingOf) gives its mark, its chips and its words; an accepted one is its text.
   function lineOf(f) {
@@ -117,7 +167,7 @@
   function block(det, f, { a, id, next, end, lines, url, known }) {
     const ctx = det.ctx, h = ctx.h, T = ctx.text, round = Number(det.dataset.round);
     const p = T.findingOf(lineOf(f)), m = p.m, sentence = m ? p.sentence : f.text.trim();
-    const kind = f.sort === 'accepted' && typeof f.effect === 'string' && Object.hasOwn(T.KINDS, f.effect) ? { effect: f.effect, reason: f.reason } : null;
+    const kind = kindOf(T, f);
     const text = (s) => T.fill(h('div', 'dw-text'), s, url, known, 'dw');
     const row = (label, body) => { const r = T.dwRow(label, body); r.dataset.row = label; return r; };
     const off = f.sort === 'declined' || f.sort === 'outside' || f.sort === 'selfheals';
@@ -154,11 +204,15 @@
   function judgeOf(ctx, f, { p, kind, url, known }) {
     const T = ctx.text, m = p.m, judge = ctx.h('div', 'dw-text'), chips = m ? T.findingChips(m[1], m[2], p.mark, kind) : [];
     judge.append(f.sort === 'accepted' ? ctx.chip(kind ? `Accepted as ${kind.effect}` : 'Accepted', 'quiet') : chips[chips.length - 1] || ctx.chip(f.sort, 'quiet'));
-    const reason = typeof f.reason === 'string' && f.reason.trim() ? f.reason : '';
-    const why = p.mark.judged ? (p.mark.judged[2].trim() ? T.judgeWhy(p.mark.why, p.mark.judged[2], url, known) : null)
-      : kind ? T.kindWhy(kind, url, known) : reason ? T.judgeWhy('Why the judge accepted it', reason, url, known) : null;
+    const why = whyOf(ctx, f, { p, kind, url, known });
     if (why) judge.append(why);
     return judge;
+  }
+  // The judge's reason for a finding in its block (judgeWhy, kindWhy), or null when the judge gave none.
+  function whyOf(ctx, f, { p, kind, url, known }) {
+    const T = ctx.text, reason = typeof f.reason === 'string' && f.reason.trim() ? f.reason : '';
+    return p.mark.judged ? (p.mark.judged[2].trim() ? T.judgeWhy(p.mark.why, p.mark.judged[2], url, known) : null)
+      : kind ? T.kindWhy(kind, url, known) : reason ? T.judgeWhy('Why the judge accepted it', reason, url, known) : null;
   }
   // What came of a finding: none for one the judge declined, the list or follow-up it went to, or whether its fix held
   // (the next review's answer), came back, waits for a review or got no fix round (why the loop ended on this review).
@@ -173,7 +227,7 @@
     if (outcome === 'waiting') return text('Waiting for the next review.');
     return pill('⚠ Not fixed', 'warn', end ? `No fix round came after this review: ${end}.` : 'No fix round came after this review.');
   }
-  // A finished review's line, as On the belt and the Card Inspector draw it: its round and verdict, its findings by
+  // A finished review's line, as On the belt draws it: its round and verdict, its findings by
   // level, the findings that came back after their fix rounds (ctx.survived), why the fix loop ended on it
   // (ctx.loopEnd) and what the judge made of it (ctx.judged).
   function line(ctx, c, r) {
@@ -184,5 +238,5 @@
     if (j) out.push(j);
     return out;
   }
-  window.DASH_APP.part('belt-reviews', () => ({ fold, sync, line }));
+  window.DASH_APP.part('belt-reviews', () => ({ fold, sync, line, sorted }));
 })();
