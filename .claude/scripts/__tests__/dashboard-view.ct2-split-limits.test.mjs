@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// The four limits of the rule Split large issues on the Rules tab: a row each under the rule's switch, from the
-// snapshot's packSplit ({doneWhen, files, areas, chars}, each {n, from}), set with the action split-limits
-// (`conveyor.sh split-limits`). Shared setup: dashboard-view.helpers.mjs.
+// The four limits of the rule Split large issues on Control Tower v2's Rules destination (v2.html): a row each under
+// the rule's switch, from the snapshot's packSplit ({doneWhen, files, areas, chars}, each {n, from}), set with the
+// action split-limits (`conveyor.sh split-limits`). Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, ruled, rulesP, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, ruled, rulesP, cases } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -29,7 +31,7 @@ const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).m
 // pressed until the next snapshot; a row said an issue that reaches a limit goes to the Judge with the rule Off, which
 // checks no issue; a search for Split large issues hid the four rows.
 test('Rules: Split large issues shows its four limits in force and a click sets one', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = v2({ tab: 'rules' });
   deliver(w, snap('on'));
   const order = Array.from(ruled(w).querySelectorAll('.rules-row'), (x) => x.dataset.rule);
   assert.deepEqual(order.slice(order.indexOf('split'), order.indexOf('split') + 5), ['split', ...KEYS], 'the four rows are under Split large issues');
@@ -57,9 +59,9 @@ test('Rules: Split large issues shows its four limits in force and a click sets 
   assert.deepEqual(['split', ...KEYS].filter((k) => !rowOf(w, k).closest('[hidden]')), ['split', ...KEYS], 'a search for "Split large issues" shows the rule and its four limits');
 });
 
-// Bug this guards: a snapshot from an engine with no packSplit drew rows with no value, or the tab failed to draw.
+// Bug this guards: a snapshot from an engine with no packSplit drew rows with no value, or the page failed to draw.
 test('Rules: Split large issues shows no limit rows for a snapshot with no packSplit', () => {
-  const w = boot({ tab: 'rules' });
+  const w = v2({ tab: 'rules' });
   deliver(w, snap('on', null));
   assert.ok(rowOf(w, 'split'), 'the rule row is still drawn');
   assert.ok(KEYS.every((k) => !rowOf(w, k)), 'no limit row');
