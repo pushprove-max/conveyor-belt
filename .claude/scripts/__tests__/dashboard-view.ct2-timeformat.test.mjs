@@ -23,20 +23,21 @@ test('a card\'s start and the head\'s clock follow Preferences\' Time and Date, 
   deliver(w, data);
   const times = () => panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] .card-times').textContent;
   const clock = () => w.document.getElementById('clock').textContent;
-  assert.match(times(), /^started 11\/08\/2026, 3:15 PM · /, 'by default: mm/dd/yyyy and 12-hour');
+  // The Started measure, then the Overall one (panels/belt.js times()).
+  assert.match(times(), /^Started11\/08\/2026, 3:15 PMOverall/, 'by default: mm/dd/yyyy and 12-hour');
   assert.equal(clock(), '12:00:00 PM');
   w.document.getElementById('customize-open').click();
   assert.deepEqual(Array.from(w.document.querySelectorAll('#customize input[name="choice-time"]'), (r) => [r.value, r.checked]), [['12-hour', true], ['24-hour', false]]);
   assert.deepEqual(Array.from(w.document.querySelectorAll('#customize input[name="choice-date"]'), (r) => r.parentNode.textContent), ['mm/dd/yyyy', 'dd/mm/yyyy']);
   pick(w, 'time', '24-hour');
-  assert.match(times(), /^started 11\/08\/2026, 15:15 · /, 'redrawn with no new data: 24-hour');
+  assert.match(times(), /^Started11\/08\/2026, 15:15Overall/, 'redrawn with no new data: 24-hour');
   assert.equal(clock(), '12:00:00');
   pick(w, 'date', 'dd/mm/yyyy');
-  assert.match(times(), /^started 08\/11\/2026, 15:15 · /, 'redrawn with no new data: dd/mm/yyyy');
+  assert.match(times(), /^Started08\/11\/2026, 15:15Overall/, 'redrawn with no new data: dd/mm/yyyy');
   assert.equal(w.navigations, 0, 'no reload');
   assert.deepEqual([saved(w).time, saved(w).date], ['24-hour', 'dd/mm/yyyy'], 'kept with the layout');
   pick(w, 'time', '12-hour');
-  assert.match(times(), /^started 08\/11\/2026, 3:15 PM · /, 'back to 12-hour with dd/mm/yyyy kept');
+  assert.match(times(), /^Started08\/11\/2026, 3:15 PMOverall/, 'back to 12-hour with dd/mm/yyyy kept');
   // Issue 506. Bug it catches: the Time kept in this browser alone, so the plugin's Build pane wrote AM and PM with 24-hour set.
   assert.deepEqual(w.posts, [{ url: 'time', body: { time: '24-hour' } }, { url: 'time', body: { time: '12-hour' } }],
     'each Time chosen is sent to the server, and the Date is not');

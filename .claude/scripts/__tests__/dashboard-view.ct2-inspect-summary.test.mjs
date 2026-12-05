@@ -114,6 +114,23 @@ test('Esc after Live Activity from the Inspector\'s now:, and after Open Card In
   assert.equal(w.document.activeElement, go, `the focus after Esc: ${w.document.activeElement.outerHTML.slice(0, 80)}`);
 });
 
+// Bug it catches: a live update draws the Inspector's summary again and drops the keyboard focus from its `now:`
+// (the new `now:` is not focused), so a keyboard user loses their place on each new command.
+test('a live update keeps the keyboard focus on the Inspector\'s now:', () => {
+  const w = page(), inspNow = () => insp(w).querySelector('.insp-live [data-act="live-activity"]');
+  open(w, 'sample:c3-63');
+  const old = inspNow();
+  old.focus();
+  next(w, snap('Read: lib/a.sh'));
+  assert.equal(old.isConnected, false, 'the live update drew a new now:');
+  assert.equal(w.document.activeElement, inspNow(), `the focus after the update: ${w.document.activeElement.outerHTML.slice(0, 80)}`);
+  // Bug it catches (E1): an update with no command (live: null) removes the focused now:, and the focus falls to the
+  // page body; it goes to the Inspector's selected tab, where the Inspector puts it when it opens.
+  next(w, snap(null));
+  assert.equal(inspNow(), null, 'no now: once no command is reported');
+  assert.equal(w.document.activeElement, insp(w).querySelector('.insp-tabs [aria-selected="true"]'), `the focus after the now: went: ${w.document.activeElement.outerHTML.slice(0, 80)}`);
+});
+
 // Bug it catches: the Inspector's `now:` opens Live Activity, then Open Card Inspector; the card's next command draws a
 // new `now:` in the Inspector, so an opener the overlays keep as that detached node leaves the keyboard focus nowhere
 // after Esc. The row has no `now:` any more (it is only in the Inspector), so Esc goes to the row's Inspect.
@@ -123,9 +140,11 @@ test('Esc after a live update replaced the Inspector\'s now: gives the focus bac
   assert.equal(row(w, 'sample:c3-63').querySelector('[data-act="live-activity"]'), null, 'the row has no now:');
   go.focus();
   go.click();
-  const old = inspNow();
-  old.click();
+  inspNow().click();
   $(w, '#live-activity [data-act="open-inspector"]').click();
+  // Taken after Open Card Inspector, which draws the summary again: only the live update below can detach it.
+  const old = inspNow();
+  assert.equal(old.isConnected, true, 'the Inspector shows its now: before the live update');
   next(w, snap('Read: lib/a.sh'));
   assert.equal(old.isConnected, false, 'the live update drew a new now: in the Inspector');
   assert.equal(go.isConnected, true, 'the row keeps its Inspect through a live update');
