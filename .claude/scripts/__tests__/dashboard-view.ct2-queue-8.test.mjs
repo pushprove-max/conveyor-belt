@@ -5,7 +5,7 @@
 // a project, the panels no destination draws and the setup's line on Rules only. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, deliver, full, withOpen, panel, expand, board, bcard, column, issuesP, OPEN, clone, settle, cases, css, queueCards, read } from './dashboard-view.helpers.mjs';
+import { T0, deliver, full, withOpen, panel, expand, board, bcard, column, issuesP, OPEN, clone, settle, cases, css, cssAt, queueCards, read } from './dashboard-view.helpers.mjs';
 import { v2, CT, shown as reveal, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -233,11 +233,18 @@ test('Held & Queued: at 720 px or less, Show the change stacks the text at your 
   // The dock opens at the start (the mockup's dockOpen): the proof closes it with its Close.
   w.document.getElementById('dock-close-btn').click();
   assert.equal(w.document.getElementById('action-dock').hidden, true, 'the Action Dock is closed');
-  // jsdom applies no @media rule: the page gets the sheets v2.html loads, in its order, then the body of each of their
-  // 720 px rules, as at 700 px.
-  const phone = SHEETS.flatMap((s) => Array.from(s.matchAll(/^@media \(max-width: 720px\) \{(?: (.*) \}$|\n([\s\S]*?)^\})/gm), (m) => m[1] ?? m[2])).join('\n');
-  for (const text of [...SHEETS, phone]) w.document.head.append(Object.assign(w.document.createElement('style'), { textContent: text }));
-  column(w, 'held').querySelector('.bcard[data-issue="76"] [data-act="show-change"]').click();
+  // jsdom applies no @media rule: the page gets the sheets v2.html loads, in its order, each with every @media rule that
+  // matches a 700 px window unwrapped (cssAt), as at 700 px: app.css folds the Held column there.
+  for (const s of SHEETS) w.document.head.append(Object.assign(w.document.createElement('style'), { textContent: cssAt(700, s) }));
+  // v2.html opens on Live Floor, which hides Held & Queued: the owner goes there with its buttons, then opens the
+  // Held column, folded at 700 px, with its Show.
+  reveal(w, 'board');
+  column(w, 'held').querySelector('[data-act="fold-held"]').click();
+  // Bug it catches too: the click on a Show the change the owner cannot see (Held & Queued hidden by the view in view,
+  // or the Held column still folded), so the grid check passed on a diff no user can open at 700 px.
+  const show = column(w, 'held').querySelector('.bcard[data-issue="76"] [data-act="show-change"]');
+  assert.ok(shows(w, show), 'Show the change of held #76 shows at 700 px');
+  show.click();
   // On v2.html the change is the side-by-side diff (.diff-split, as the mockup draws it): its own grid stacks the sides.
   const box = column(w, 'held').querySelector('.bcard[data-issue="76"] .rules-change .diff-split');
   assert.ok(box, 'Show the change of held #76 is open');
