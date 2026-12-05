@@ -592,7 +592,7 @@ CFN=; RULES=; declare -A COVLINES=() COVBRANCH=() COVSAME=() COVFN=() COVCASEFN=
 RANKED=
 all=; wcases=
 # A source file's test files that are not named after it (pick), space-separated: Rules' Undo is tested in
-# dashboard-view.needs; dashboard.sh, the collector, is run by dashboard-limit and dashboard-limit-wait (through the
+# dashboard-view.ct2-needs; dashboard.sh, the collector, is run by dashboard-limit and dashboard-limit-wait (through the
 # collector), dashboard-server (the standalone Board) and dashboard-handlers (--restart and --history, through
 # dashboard_server.py's request handler, which the dashboard-handlers files test in process), named after
 # dashboard_limit.py and dashboard_server.py; dashboard-stream runs dashboard_server.py's live feed (GET /events) over TLS.
@@ -610,7 +610,7 @@ all=; wcases=
 # (conveyor/lib/fulltest.sh suitereuse()), did not run it for a change to either file. Each other file listed here is
 # handed to the loop too (DOCALSO), as no map or link gives it the loop: bug, a card that changed only
 # .conveyor/test-links.json ran its links' tests and not test-map-areas.test.sh, which checks those links.
-declare -A TESTS_OF=([.claude/dashboard/panels/rules.js]=.claude/scripts/__tests__/dashboard-view.needs.test.mjs
+declare -A TESTS_OF=([.claude/dashboard/panels/rules.js]=.claude/scripts/__tests__/dashboard-view.ct2-needs.test.mjs
   [conveyor/bench/swe.sh]=conveyor/bench/swe_harness.test.py [conveyor/bench/swe_arms.sh]=conveyor/bench/swe_harness.test.py
   [.claude/scripts/dashboard.sh]=".claude/scripts/__tests__/dashboard-limit.test.sh .claude/scripts/__tests__/dashboard-limit-wait.test.sh
     .claude/scripts/__tests__/dashboard-server.test.sh .claude/scripts/__tests__/dashboard-handlers.test.py"

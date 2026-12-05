@@ -179,11 +179,11 @@ p_filter() {
   [ "$got" = "aone atwo" ] && ok "the test step runs the area's cases even with a case filter in its environment" || no "test step, inherited filter aone: ran '$got': $(cat "$T/out")"
 }
 
-# Bug (issue 446): Rules' Undo is tested in dashboard-view.needs.test.mjs, a file named after no panel, so a change to
-# .claude/dashboard/panels/rules.js did not select it and landed with it failing. It is selected; a test file that
-# only mentions rules.js (as a fixture's text may) is not.
+# Bug (issue 446): Rules' Undo is tested in dashboard-view.ct2-needs.test.mjs, a file named after no Rules part, so a
+# change to .claude/dashboard/panels/rules.js did not select it and landed with it failing. It is selected; a test file
+# that only mentions rules.js (as a fixture's text may) is not.
 p_named() {
-  local n=.claude/scripts/__tests__/dashboard-view.needs.test.mjs o=.claude/scripts/__tests__/other.test.mjs
+  local n=.claude/scripts/__tests__/dashboard-view.ct2-needs.test.mjs o=.claude/scripts/__tests__/other.test.mjs
   mkdir -p "$R/.claude/scripts/__tests__" "$R/.claude/dashboard/panels"
   echo "test('x', () => {});" > "$R/$n"; echo "// .claude/dashboard/panels/rules.js" > "$R/$o"
   echo one > "$R/.claude/dashboard/panels/rules.js"
@@ -191,7 +191,7 @@ p_named() {
   echo two >> "$R/.claude/dashboard/panels/rules.js"
   mkdir "$T/nlog"; CONVEYOR_TEST_LOG=$T/nlog ran > /dev/null
   got=$(sed -n 's/^== //p' "$T/nlog/test-changed.log" | tr '\n' ' ')
-  [ "$got" = "$n " ] && ok "a change to panels/rules.js selects dashboard-view.needs, and not a test file that only mentions it" \
+  [ "$got" = "$n " ] && ok "a change to panels/rules.js selects dashboard-view.ct2-needs, and not a test file that only mentions it" \
     || no "rules.js changed: ran '$got': $(cat "$T/out")"
 }
 

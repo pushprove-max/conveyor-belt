@@ -1,24 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
-// Needs you's rows through a new snapshot of the same card: what the owner started in a row (a Close clicked once,
-// the focus in a field) is still there after it. Shared setup: dashboard-view.helpers.mjs.
+// Needs you's rows, in Control Tower v2's Action Dock (v2.html), through a new snapshot of the same card: what the
+// owner started in a row (a Close clicked once, the focus in a field) is still there after it. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, next, settle, full, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// Needs you as the dock shows it (shown() throws when the page hides the panel).
+const needs = (w) => shown(w, 'needs');
 
 // Bug: the blocked row's key changed when the snapshot marked its branch on main, so the row was drawn anew with a
 // new Close; the Close clicked once was gone, and the second click only armed the new one.
-test('Needs you: a Close clicked once on a blocked card still closes it after the snapshot marks its branch on main', async () => {
-  const w = boot({ list: ['needs'] });
+test('v2 Needs you: a Close clicked once on a blocked card still closes it after the snapshot marks its branch on main', async () => {
+  const w = v2({ list: ['needs'] });
   const d = full();
   deliver(w, d);
-  const close = () => panel(w, 'needs').querySelector('li[data-key="blocked:c2-13"] button[data-act="close"]');
+  const close = () => needs(w).querySelector('li[data-key="blocked:c2-13"] button[data-act="close"]');
   close().click();
   await settle();
   assert.deepEqual(w.posts, [], 'the first click sends nothing');
   d.panels.needs.data.cards.blocked[0].onMain = true;
   next(w, d);
-  assert.ok(panel(w, 'needs').querySelector('li[data-key="blocked:c2-13"] .on-main'), 'the row says its branch is on main');
+  assert.ok(needs(w).querySelector('li[data-key="blocked:c2-13"] .on-main'), 'the row says its branch is on main');
   close().click();
   await settle();
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'close', args: ['13'], repo: 'sample' } }]);
@@ -26,10 +30,10 @@ test('Needs you: a Close clicked once on a blocked card still closes it after th
 
 // Bug: the full snapshot's row replaced the row of a card first drawn from its records, and the focus in its Condition
 // field was dropped with the old row: the row is kept, its field the same node (#1935).
-test('Needs you: the full snapshot of a card drawn from its records keeps the focus on its Condition field', () => {
-  const w = boot({ list: ['needs'] });
+test('v2 Needs you: the full snapshot of a card drawn from its records keeps the focus on its Condition field', () => {
+  const w = v2({ list: ['needs'] });
   const d = full(), c = d.panels.needs.data.cards.waiting[0];
-  const field = () => panel(w, 'needs').querySelector(`li[data-key^="waiting:${c.card}"] input[aria-label="Condition for the yes to #${c.issue}"]`);
+  const field = () => needs(w).querySelector(`li[data-key^="waiting:${c.card}"] input[aria-label="Condition for the yes to #${c.issue}"]`);
   c.fromRecords = true;
   deliver(w, d);
   const was = field();
@@ -42,12 +46,12 @@ test('Needs you: the full snapshot of a card drawn from its records keeps the fo
 
 // Bug: a records-only blocked row was replaced by the full row when the snapshot first gave the whole card (with
 // onMain true); the Close clicked once was on the old row, so the next click on the new row only armed it.
-test('Needs you: a Close clicked once on a records-only blocked card still closes it after the full snapshot', async () => {
-  const w = boot({ list: ['needs'] });
+test('v2 Needs you: a Close clicked once on a records-only blocked card still closes it after the full snapshot', async () => {
+  const w = v2({ list: ['needs'] });
   const d = full();
   d.panels.needs.data.cards.blocked[0].fromRecords = true;
   deliver(w, d);
-  const close = () => panel(w, 'needs').querySelector('li[data-key^="blocked:c2-13"] button[data-act="close"]');
+  const close = () => needs(w).querySelector('li[data-key^="blocked:c2-13"] button[data-act="close"]');
   close().click();
   await settle();
   assert.deepEqual(w.posts, [], 'the first click sends nothing');
@@ -63,12 +67,12 @@ test('Needs you: a Close clicked once on a records-only blocked card still close
 // Bug: the Close was armed again when the full snapshot came, so its five-second window started again: a Close clicked
 // once, then again six seconds later, closed the card. The window ends five seconds after the first click: the row and
 // its Close are kept (#1935), so the first click's own window ends it.
-test('Needs you: the full snapshot of a records-only blocked card keeps the end of its Close window', async () => {
-  const w = boot({ list: ['needs'] });
+test('v2 Needs you: the full snapshot of a records-only blocked card keeps the end of its Close window', async () => {
+  const w = v2({ list: ['needs'] });
   const d = full();
   d.panels.needs.data.cards.blocked[0].fromRecords = true;
   deliver(w, d);
-  const close = () => panel(w, 'needs').querySelector('li[data-key^="blocked:c2-13"] button[data-act="close"]');
+  const close = () => needs(w).querySelector('li[data-key^="blocked:c2-13"] button[data-act="close"]');
   const was = close();
   w.timeouts = [];
   was.click();
@@ -91,10 +95,10 @@ test('Needs you: the full snapshot of a records-only blocked card keeps the end 
 // Bug: the issue link of a records-only waiting or blocked row lost the focus when the full snapshot came: the row is
 // kept, its link the same node (#1935).
 for (const kind of ['waiting', 'blocked']) {
-  test(`Needs you: the full snapshot of a ${kind} card drawn from its records keeps the focus on its issue link`, () => {
-    const w = boot({ list: ['needs'] });
+  test(`v2 Needs you: the full snapshot of a ${kind} card drawn from its records keeps the focus on its issue link`, () => {
+    const w = v2({ list: ['needs'] });
     const d = full(), c = d.panels.needs.data.cards[kind][0];
-    const link = () => panel(w, 'needs').querySelector(`li[data-key^="${kind}:${c.card}"] a.issue`);
+    const link = () => needs(w).querySelector(`li[data-key^="${kind}:${c.card}"] a.issue`);
     c.fromRecords = true;
     deliver(w, d);
     const was = link();
@@ -109,14 +113,14 @@ for (const kind of ['waiting', 'blocked']) {
 // Bug: a card with no issue (issue 0) and no name from the snapshot, such as a Tests page card, showed "branch" in its
 // row, so the owner saw its card id only after starting an action. Its row names it by its card id; a main-red fix
 // card keeps the name the snapshot gives it.
-test('Needs you: a waiting or blocked card with no issue and no name is named by its card id', () => {
-  const w = boot({ list: ['needs'] });
+test('v2 Needs you: a waiting or blocked card with no issue and no name is named by its card id', () => {
+  const w = v2({ list: ['needs'] });
   const d = full(), { waiting, blocked } = d.panels.needs.data.cards;
   Object.assign(waiting[0], { issue: 0, url: null });
   Object.assign(blocked[0], { issue: 0, url: null });
   blocked.push({ ...blocked[0], card: 'c2-14', name: 'Main is red (0123456789ab)' });
   deliver(w, d);
-  const label = (key) => panel(w, 'needs').querySelector(`li[data-key^="${key}"] .row-main .issue`).textContent;
+  const label = (key) => needs(w).querySelector(`li[data-key^="${key}"] .row-main .issue`).textContent;
   assert.equal(label('waiting:c1-12'), 'card c1-12', 'the waiting Tests page card');
   assert.equal(label('blocked:c2-13'), 'card c2-13', 'the blocked card with no issue');
   assert.equal(label('blocked:c2-14'), 'Main is red (0123456789ab)', 'the main-red fix card keeps its name');
