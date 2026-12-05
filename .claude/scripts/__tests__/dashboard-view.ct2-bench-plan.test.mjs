@@ -16,7 +16,7 @@ const test = cases(import.meta.url);
 const { bp, page } = BH;
 const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 const picked = (w) => Array.from(w.document.querySelectorAll('#subribbon [data-sub][aria-selected="true"]'), (b) => b.dataset.sub);
-// v2.html reloaded at ?view=plan with set served (BH.open), its reads answered.
+// index.html reloaded at ?view=plan with set served (BH.open), its reads answered.
 async function opened(set) {
   const w = v2({ query: '?tab=bench&view=plan' });
   BH.open(w, set);
@@ -44,7 +44,7 @@ function seen(w) {
 
 // Bugs it catches: a reload at ?view=plan opened the Scoreboard (the view was not read from the address); a switch to
 // another destination and back lost the view or the plan picked (an arm ticked, the task count); and a figure or a gate
-// on v2.html that is not the one parts/bench-plan.js gives for these arms and tasks.
+// on index.html that is not the one parts/bench-plan.js gives for these arms and tasks.
 // Each arm of the study: name, state, $ / task, min / task, kept results (the first 50 tasks).
 const ARMS = ['Conveyor | ready | $1.92 | 21 | 50', 'Conveyor, Codex builds | ready | $1.38 | 18 | 50', 'Claude, then a review | ready | $0.61 | 6 | 50',
   'Codex alone | ready | $0.44 | 5 | 50', 'Claude + Superpowers | expired | $0.93 | 9 | 50', 'Claude alone | ready | $0.31 | 3 | 50', 'Claude + Caveman | changed | $0.27 | 3 | 50'];
@@ -73,7 +73,7 @@ test('Reload at ?view=plan, 100 tasks and Codex alone picked, another destinatio
   assert.deepEqual(gates(w), { start: 'off', check: 'off', why: 'Start is off: no arm is ticked. Check the arms first is off: no arm is ticked.' }, 'no arm ticked');
 });
 
-// Bug it catches: on v2.html, a usage guard reached left Start on, or the plan's figures did not follow the kept
+// Bug it catches: on index.html, a usage guard reached left Start on, or the plan's figures did not follow the kept
 // results (the default plan's 2 arms have all 50 tasks kept: no new run, no cost).
 test('?view=plan, the Conveyor usage guard reached: Start is off with the reason, Check stays on, the plan costs nothing new', async () => {
   const set = BH.study();
@@ -85,13 +85,13 @@ test('?view=plan, the Conveyor usage guard reached: Start is off with the reason
     cmd: 'conveyor.sh bench swe 50 --arm conveyor --arm solo', start: 'off', check: 'on', why: 'Start is off: the usage guard is reached.' });
 });
 
-// Bug it catches: on v2.html, a benchmark run going left Start on, so a second run could start beside it.
+// Bug it catches: on index.html, a benchmark run going left Start on, so a second run could start beside it.
 test('?view=plan while a run goes: Start is off with the reason, Check stays on', async () => {
   const w = await opened(BH.live());
   assert.deepEqual(gates(w), { start: 'off', check: 'on', why: 'Start is off: a run goes now.' });
 });
 
-// Bugs it catches: on v2.html, Check the arms first stayed on while every ticked arm is being checked, or Start was on
+// Bugs it catches: on index.html, Check the arms first stayed on while every ticked arm is being checked, or Start was on
 // with a ticked arm not ready; and Check went off when a ticked arm that is not ready can be checked.
 test('?view=plan, the ticked arms being checked: both off; an expired arm ticked: Check is on again, Start stays off', async () => {
   const set = BH.study();
@@ -233,7 +233,7 @@ test('Plan a run, the study\'s arms: the verdict first, Before you start last wi
   await settle();
   assert.deepEqual(copied, ['conveyor.sh bench swe 100 --arm conveyor --arm solo']);
   assert.equal(text(page(w).querySelector('.bench-cmdbox .output-note')), 'Copied.');
-  // Bug it guards: the command had no box and no styled head, as app.css (which v2.html loads before ct-shell.css)
+  // Bug it guards: the command had no box and no styled head, as app.css (which index.html loads before ct-shell.css)
   // styles a box only as a code block's (.code-box, .tests-md-code). jsdom has no layout, so the classes and app.css's
   // rules for them are read.
   const box = page(w).querySelector('.bench-cmdbox');

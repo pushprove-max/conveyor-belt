@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Queue on its page in jsdom: Queue Forecast (drawn from the Rules part, at Queue › Queue Forecast)
 // and the waiting cards with no GitHub issue (the snapshot's queue.cards). Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { deliver, next, settle, panel, P, CONTROL, full, act, produced, figure, issuesP, cases } from './dashboard-view.helpers.mjs';

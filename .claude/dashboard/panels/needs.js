@@ -128,7 +128,7 @@ function needsOpened(el, d, ctx) {
   if (g.dataset.key === key) return;
   g.dataset.key = key;
   g.hidden = !needsWalk && !repos.length;
-  // A step of the walk-through draws this group alone: a page that counts the groups (v2.html's dock) counts them again.
+  // A step of the walk-through draws this group alone: a page that counts the groups (index.html's dock) counts them again.
   const again = () => { needsOpened(el, needsSeen, ctx); window.DASH_APP.needsDrawn?.(); };
   const btn = (text, act, fn) => { const b = h('button', 'btn', text); b.type = 'button'; b.dataset.act = act; b.addEventListener('click', fn); return b; };
   const ul = h('ul', 'rows');
@@ -183,7 +183,7 @@ window.DASH_APP.panel({
   count(d) {
     return Object.values(itemsOf(d)).reduce((n, xs) => n + xs.length, 0) + openedShown(d);
   },
-  // Each group's count as count() sums them ({kind: n, decisions, opened}): v2.html's Action Dock counts its filters
+  // Each group's count as count() sums them ({kind: n, decisions, opened}): index.html's Action Dock counts its filters
   // from them (parts/ct-shell-rules.js dockCounts).
   counts(d) {
     return { ...Object.fromEntries(Object.entries(itemsOf(d)).map(([k, xs]) => [k, Array.isArray(xs) ? xs.length : 0])), opened: openedShown(d) };
@@ -785,7 +785,7 @@ window.DASH_APP.panel({
     needsOpened(el, d, ctx);
     // Under the groups, each project whose snapshot is behind its card records (ctx.behind).
     ctx.behind(el, d.behind);
-    // v2.html's Action Dock (parts/ct-shell.js) puts its count, filters and sections on the groups drawn now.
+    // index.html's Action Dock (parts/ct-shell.js) puts its count, filters and sections on the groups drawn now.
     window.DASH_APP.needsDrawn?.();
   },
 });

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Needs you's rows, in Control Tower v2's Action Dock (v2.html), through a new snapshot of the same card: what the
+// Needs you's rows, in Control Tower v2's Action Dock (index.html), through a new snapshot of the same card: what the
 // owner started in a row (a Close clicked once, the focus in a field) is still there after it. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';

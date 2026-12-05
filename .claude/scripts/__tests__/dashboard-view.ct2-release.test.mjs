@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Release view: the Release panel (#27, Small since #97) on v2.html's page, in jsdom: one card for
+// Control Tower v2's Release view: the Release panel (#27, Small since #97) on index.html's page, in jsdom: one card for
 // each project that releases with Conveyor, its status chip, three steps, the version and two buttons, a run button
 // whose label follows the state and Release, disabled with what it waits for (each on a second click), and the changes
 // since the tag, closed until opened. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
-// (v2.html's page).
+// (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, full, panel, act, settle, cases, css } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

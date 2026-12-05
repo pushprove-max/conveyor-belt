@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The setup box's Copy from a project, on Control Tower v2's Rules destination (v2.html): another project's values in
+// The setup box's Copy from a project, on Control Tower v2's Rules destination (index.html): another project's values in
 // place of the defaults, sent only by Next (#1789). Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';

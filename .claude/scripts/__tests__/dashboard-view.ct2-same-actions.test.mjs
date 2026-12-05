@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's page (v2.html) offers the actions of .claude/dashboard/actions.json, the list the /units pane's
+// Control Tower v2's page (index.html) offers the actions of .claude/dashboard/actions.json, the list the /units pane's
 // Actions tab offers too (issue 2011): the loop bar (panels/board.js, Live Floor › On the Belt), Push and tests
 // (parts/board-push.js, Live Floor › Push & Checks), Pause all projects (head.js, in Machine Pulse), the card actions
 // of Needs you (panels/needs.js, in the Action Dock), the Release panel's Release without tests (panels/release.js,
 // Live Floor › Release), and a card's buttons on the belt (panels/belt.js, in the card's Inspector:
 // parts/belt-inspect.js). hooks/units.test.tsx asserts the same set for the pane with the same snapshot, but for its
 // BOARD_ONLY ids: the belt's card buttons, which the pane does not offer. Shared setup: dashboard-view.helpers.mjs
-// and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';

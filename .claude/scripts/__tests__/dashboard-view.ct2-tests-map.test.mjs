@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › Test Map & Suite Speed (v2.html): the Test map part (#178): the map's state at the top of
+// Control Tower v2's Tests › Test Map & Suite Speed (index.html): the Test map part (#178): the map's state at the top of
 // the view, Build the test map with its tool and the last whole-suite run's time, a bar while the build runs, Stop, and
 // the result in place; and that no view of the Tests destination has a Benchmarks line or control (#1344). Shared
-// setup: dashboard-view.helpers.mjs (TA.snap()) and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// setup: dashboard-view.helpers.mjs (TA.snap()) and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, act, cases, T0, TA } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// "Show the time of every step" on Control Tower v2's page (v2.html) as one row a step: its name, a chip of its state,
+// "Show the time of every step" on Control Tower v2's page (index.html) as one row a step: its name, a chip of its state,
 // its time in its own column and an 8px bar on the card's one time axis. A time drawn on a bar or beside it in the lane
 // was cut or sat on the next bar, and a step that has no time showed a "0 s" bar. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.

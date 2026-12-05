@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › File Explorer (v2.html): the Caught column (#75), how often each test file failed on a
+// Control Tower v2's Tests › File Explorer (index.html): the Caught column (#75), how often each test file failed on a
 // card whose landed change left it as it was (the engine's caught and changedToPass, testfiles.test.sh tfcaught), and
 // the grey "Never caught anything" fact. Shared setup: dashboard-view.helpers.mjs (TESTS: e2e, merge and x, here with
-// their counts) and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// their counts) and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { TESTS, clone, deliver, full, act, panel, cases, iso } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

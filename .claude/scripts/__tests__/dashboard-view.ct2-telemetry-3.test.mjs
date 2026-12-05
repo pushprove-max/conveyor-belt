@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Telemetry's Machine Tuning view on Control Tower v2 (v2.html) in jsdom (#2122, parts/health-tuning.js): the settings
+// Telemetry's Machine Tuning view on Control Tower v2 (index.html) in jsdom (#2122, parts/health-tuning.js): the settings
 // of a machine that slow down tools, hooks and tests, read from the page server (GET tuning) when the owner opens the
 // view, each with Found, Benefit and Risk, and a prompt for a coding agent of the items checked. The view ribbon is the
 // tab bar (dashboard-view.ct2-telemetry.test.mjs). Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { panel, deliver, next, full, settle, cases, T0 } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';

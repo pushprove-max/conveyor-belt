@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's page (v2.html) loaded as a browser loads it, with app.js and the panel files split into parts
-// (parts/): v2.html's scripts, then each file boot.js adds (app.js's parts, then those panels/index.js lists), run in
-// its order (boot({ loader: true, page: 'v2.html' })). The other cases load the files themselves (helpers.mjs boot).
+// Control Tower v2's page (index.html) loaded as a browser loads it, with app.js and the panel files split into parts
+// (parts/): index.html's scripts, then each file boot.js adds (app.js's parts, then those panels/index.js lists), run in
+// its order (boot({ loader: true, page: 'index.html' })). The other cases load the files themselves (helpers.mjs boot).
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,18 +10,18 @@ import { VIEW, LIST, PARTS, TAB, family, boot, deliver, full, state, panel, case
 import { V2, CT, $, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-const page = (o = {}) => boot({ loader: true, page: 'v2.html', tab: 'overview', ...o });
+const page = (o = {}) => boot({ loader: true, page: 'index.html', tab: 'overview', ...o });
 const added = (w) => Array.from(w.document.head.querySelectorAll('script[src]'), (s) => s.getAttribute('src')).filter((s) => /^(parts|panels)\//.test(s));
-// The parts v2.html loads by its own script tags (the shell's), not through boot.js.
+// The parts index.html loads by its own script tags (the shell's), not through boot.js.
 const OWN = Array.from(V2.matchAll(/<script src="(parts\/[^"]+)"><\/script>/g), (m) => m[1]);
 
-// Bug it catches: a file in parts/ that app.js (DASH_APP.parts), panels/index.js or v2.html does not list, or lists
+// Bug it catches: a file in parts/ that app.js (DASH_APP.parts), panels/index.js or index.html does not list, or lists
 // after the file that asks for it, is not there when that file runs: its panel says it is missing (drawn with the ready
 // state, so the text is checked too), and a part of app.js missing leaves no panel drawn.
 test('v2 page: the page loads every part before the panels, and each panel of every view draws from the split files', () => {
   const w = page();
   const parts = [...w.DASH_APP.parts, ...PARTS];
-  assert.deepEqual([...parts, ...OWN].sort(), fs.readdirSync(path.join(VIEW, 'parts')).map((f) => `parts/${f}`).sort(), 'app.js, panels/index.js and v2.html list each file in parts/ once');
+  assert.deepEqual([...parts, ...OWN].sort(), fs.readdirSync(path.join(VIEW, 'parts')).map((f) => `parts/${f}`).sort(), 'app.js, panels/index.js and index.html list each file in parts/ once');
   assert.deepEqual(added(w), [...parts, ...LIST.map((id) => `panels/${id}.js`)], 'the parts first, app.js\'s before the panel files\', then one file a panel, in the list\'s order');
   assert.deepEqual(w.scriptErrors, [], 'no file threw as it loaded');
   deliver(w, full());

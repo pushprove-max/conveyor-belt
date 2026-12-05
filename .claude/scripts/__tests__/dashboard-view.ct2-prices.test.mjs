@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Rules › Model Prices on its page (v2.html), in jsdom: the panel as redesign B draws it (#1886;
+// Control Tower v2's Rules › Model Prices on its page (index.html), in jsdom: the panel as redesign B draws it (#1886;
 // parts/rules-prices.js): the head line and its chip, one tile a seat, Also ran in the last 30 days, and the other
 // models folded with Find a model. Each change is a `prices` action of POST control. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
@@ -217,7 +217,7 @@ test('v2 Model prices B: removing a price an alias was given prices the alias\'s
     [['gpt-6-astra'], ['Built-in'], ['Each model in use has a price']]);
 });
 
-// jsdom applies no media query, so the phone rule is read from app.css, which v2.html loads. Bug it catches: at 600px
+// jsdom applies no media query, so the phone rule is read from app.css, which index.html loads. Bug it catches: at 600px
 // two 220px tiles fit side by side, as the phone rule kept the auto-fit columns.
 test('v2 Model prices B: on a phone the seat tiles are one column', () => {
   const phone = Array.from(css.matchAll(/@media \(max-width: 700px\) \{([^@]*?)\n\}/g), (m) => m[1]).find((b) => b.includes('.rules-price-search'));

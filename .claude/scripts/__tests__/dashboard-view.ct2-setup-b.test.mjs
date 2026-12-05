@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Redesign B of the setup of a repository not yet onboarded (#1887, slice 1), on Control Tower v2's Rules destination
-// (v2.html): the setup is drawn in the Rules page before its panels, not as a box over the page; the line and the
+// (index.html): the setup is drawn in the Rules page before its panels, not as a box over the page; the line and the
 // setup are on Rules only; Set up, Finish and Later move the focus; the Rules badge on the top bar counts it. The steps
 // and what each sends: dashboard-view.ct2-onboard.test.mjs. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
@@ -17,7 +17,7 @@ const line = (w) => w.document.getElementById('onboard-line');
 const mark = (w) => { const b = $(w, '#nav-rules .nav-badge'); return b.hidden ? '' : b.textContent; };
 // The destinations of the top bar marked as the page in view.
 const current = (w) => Array.from(w.document.querySelectorAll('#top-nav [aria-current="page"]'), (b) => b.dataset.nav);
-// The ids of the elements matching sel that are shown: v2.html keeps its own dialogs (#cmdk, #account, #keys) in the
+// The ids of the elements matching sel that are shown: index.html keeps its own dialogs (#cmdk, #account, #keys) in the
 // page, hidden until opened.
 const visible = (w, sel) => Array.from(w.document.querySelectorAll(sel)).filter((el) => !el.closest('[hidden]')).map((el) => el.id || el.className);
 // A panel the Rules tab's view leaves out (data-view-off: parts/rules-studio.js) is not on the page.

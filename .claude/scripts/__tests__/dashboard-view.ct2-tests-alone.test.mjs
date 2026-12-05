@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › File Explorer (v2.html): the Whole suite only and Wall only statuses (#190). A wholeOnly
+// Control Tower v2's Tests › File Explorer (index.html): the Whole suite only and Wall only statuses (#190). A wholeOnly
 // file says what a change to it costs (the newest whole-suite run's CPU seconds) and has Make it run alone, which opens
 // the issue preview with the Done-when its card's check proves (aloneproof(), conveyor/lib/speedproof.sh). A Wall only
 // file says why it has no CPU time, names its runner (the pack's test.report), and has Record CPU time where the engine
 // can wrap the test command for it, else says why not. Shared setup: dashboard-view.helpers.mjs (TA.snap()) and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, settle, act, cases, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

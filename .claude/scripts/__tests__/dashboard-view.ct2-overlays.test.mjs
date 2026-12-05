@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's overlays (issue 2776: parts/ct-overlays.js, the overlay slot of parts/ct-shell.js, v2.html and
+// Control Tower v2's overlays (issue 2776: parts/ct-overlays.js, the overlay slot of parts/ct-shell.js, index.html and
 // ct-shell.css) on its page, in jsdom: one overlay at a time, a modal's and a drawer's hold on the focus and the keys,
 // the command palette, the Keys modal, the t and d keys, the toasts, the phone's Menu and the Needs you pill in Scope;
 // then Needs you that cannot be hidden, and the words a tap opens in #tip in place of hover text (UX22, UX24).
 // The palette's entries and the Needs you count's rule are checked with no page in dashboard-logic.ct2-shell.test.mjs.
-// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { read, deliver, next, refresh, pending, iso, tick, full, cases, saved, later, T0, STORE, trackOf, openEvery, tile, clone } from './dashboard-view.helpers.mjs';
 import { v2, live, $, key, two, shown as inView } from './dashboard-view.ct2-helpers.mjs';

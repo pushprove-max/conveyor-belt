@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › Test Settings & Auto-file (v2.html) (#520): Test limits, the pack's test settings, in the
+// Control Tower v2's Tests › Test Settings & Auto-file (index.html) (#520): Test limits, the pack's test settings, in the
 // Test settings panel (#1088); Rules › Rules keeps one line where its Machine section was. Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, act, panel, rulesP, cases, TA } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';

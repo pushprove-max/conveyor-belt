@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The setup box, on Control Tower v2's Rules destination (v2.html), asks every project rule the Rules panel draws,
+// The setup box, on Control Tower v2's Rules destination (index.html), asks every project rule the Rules panel draws,
 // read from the Rules panel's own rows, and each key of the engine's control-defaults.json is set by a Rules panel row
 // or named as not asked (#1789). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';

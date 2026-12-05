@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Rules › Presets on its page (v2.html), in jsdom, part 2 (parts/rules-presets.js): Overwrite
+// Control Tower v2's Rules › Presets on its page (index.html), in jsdom, part 2 (parts/rules-presets.js): Overwrite
 // (#2606), a menu of your presets and a two-click button on the line Preset in use that saves this project's rules now
 // over the preset chosen, as its next version; the line Last change here, which keeps a change sent from the panel as
 // the project's last one only once the host saved it, and for the project it was sent for; and the editor's rule rows,

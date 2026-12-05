@@ -2,8 +2,8 @@
 // The panels of #1940 drawn in place (ctx.patch, parts/app-parts.js): a row stays the node it is when it moves to
 // another list (a Health check that turns failing), when a row before it leaves (each list keyed by the id its data
 // carries), and a control on the page acts on and shows the draw on the page (an F-number's explanation, the bulk
-// dismissal's note, a focused field), on Control Tower v2's page (v2.html). The row identity of each panel:
-// dashboard-inplace.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dismissal's note, a focused field), on Control Tower v2's page (index.html). The row identity of each panel:
+// dashboard-inplace.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { panel, expand, deliver, next, full, clone, settle, cases, openEvery, T0, iso } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's page in jsdom, shared by the dashboard-view.ct2-*.test.mjs files: v2.html's body, its scripts
-// left out (boot() runs app.js, head.js and the panel files as the page loads them), then the files v2.html loads
+// Control Tower v2's page in jsdom, shared by the dashboard-view.ct2-*.test.mjs files: index.html's body, its scripts
+// left out (boot() runs app.js, head.js and the panel files as the page loads them), then the files index.html loads
 // after panels/index.js and before boot.js starts the page, in its order: ct-shell-rules.js, ct-overlays.js,
 // ct-account.js and ct-shell.js. jsdom here runs no canvas.
 import assert from 'node:assert/strict';
-import { read, boot, full, panel, TAB, LIST, SAYS, EMPTY, family, clone, deliver, next, iso, T0 } from './dashboard-view.helpers.mjs';
+import { read, html, boot, full, panel, TAB, LIST, SAYS, EMPTY, family, clone, deliver, next, iso, T0 } from './dashboard-view.helpers.mjs';
 
-export const V2 = read('v2.html');
+// The Board's page, index.html, as dashboard-view.helpers.mjs reads it.
+export const V2 = html;
 export const RULES = read('parts/ct-shell-rules.js');
 const OVERLAYS = read('parts/ct-overlays.js');
 const ACCOUNT = read('parts/ct-account.js');
@@ -21,8 +22,7 @@ ${RULES}
 ${OVERLAYS}
 ${ACCOUNT}
 ${SHELL}`;
-// o: boot()'s options; o.before runs before the page's files, o.extra after them. The document is v2.html's, not the
-// old Board's index.html.
+// o: boot()'s options; o.before runs before the page's files, o.extra after them. The document is index.html's.
 export const v2 = (o = {}) => boot({ ...o, doc: V2, extra: `${o.before || ''}\n${PAGE}\n${o.extra || ''}` });
 // v2's page at the app.js tab with each of its panels opened: a panel that starts collapsed is drawn only when it opens,
 // and a panel no view of the address shows is drawn all the same.
@@ -46,7 +46,7 @@ export function live(o, data) {
   return w;
 }
 export const $ = (w, sel) => w.document.querySelector(sel);
-// Machine Pulse (v2.html's #pulse-pop) opened as a user opens it, by its pill on the strip when closed; its machine
+// Machine Pulse (index.html's #pulse-pop) opened as a user opens it, by its pill on the strip when closed; its machine
 // head, shown or not. Throws when the popover stays closed, so a check never reads a closed popover.
 export function pulse(w) {
   if ($(w, '#pulse-pop').hidden) $(w, '#pill-pulse').click();

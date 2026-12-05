@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Panels in a narrow place (issue 1430) on Control Tower v2's page, which loads app.css (v2.html), and ct-shell.css
+// Panels in a narrow place (issue 1430) on Control Tower v2's page, which loads app.css (index.html), and ct-shell.css
 // sets none of these rules: the Metrics charts in a very narrow panel, the Release changes in its Small column and
 // the Rules' produce tiles and lanes in a small panel. jsdom lays nothing out and reads no @container rule, so each
 // case reads the rule of app.css that sets it: no width, scrollWidth or computed grid can be measured here.

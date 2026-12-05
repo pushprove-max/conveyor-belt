@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's page (v2.html) as a whole, its panels: one file a panel, one entry of the list, and the first half
+// Control Tower v2's page (index.html) as a whole, its panels: one file a panel, one entry of the list, and the first half
 // of the list's three states (data, empty, failed to load); dashboard-view.ct2-page-states holds the second half, so
 // the runner runs the two side by side. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
@@ -28,7 +28,7 @@ test('v2 page: every panel is one file in panels/ and one entry of the list, eac
 
 // Issue 2639: the 3D View tab's header showed a blank place next to the drag grip, as app.css cut its "Belt 3D" title
 // to one hidden pixel. It shows its title as every other tab does. Bug it catches: a rule that hides the Belt 3D title
-// (or every panel title) again. jsdom has no layout, so the check is the computed styles of v2.html's stylesheets
+// (or every panel title) again. jsdom has no layout, so the check is the computed styles of index.html's stylesheets
 // (app.css, then ct-shell.css), loaded into the page.
 test('v2 page: the Belt 3D title shows in its header, as the other titles do', () => {
   const b = v2({ tab: 'belt3d' }), t = v2({ tab: 'tests' });

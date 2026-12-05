@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The answers the owner gives from Needs you, in Control Tower v2's Action Dock (v2.html): the page's writes to the
+// The answers the owner gives from Needs you, in Control Tower v2's Action Dock (index.html): the page's writes to the
 // host and how a refusal or an unreadable reply is shown. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';

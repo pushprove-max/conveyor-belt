@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Undo of a change to the pins, from Held & Queued (the Board) and All Open Issues (Order first), on Control Tower
-// v2's page (v2.html), when the other view or another project changed what is on screen since. Each works out what it
+// v2's page (index.html), when the other view or another project changed what is on screen since. Each works out what it
 // sends when clicked, from the newest pins: dashboard-view.ct2-order-shared.test.mjs has the cases of an Undo that only
 // unpins. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';

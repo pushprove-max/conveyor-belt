@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Rules destination on its page in jsdom, at Rules › Rules: each standing kind of routine yes (the
 // pack's auto.standing) turned on or off, one row a kind, On or Off, the snapshot's list the pressed state. Shared
-// setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, act, rulesP, cases, T0 } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

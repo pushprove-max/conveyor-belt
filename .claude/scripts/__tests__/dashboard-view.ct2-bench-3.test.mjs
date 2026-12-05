@@ -2,7 +2,7 @@
 // Control Tower v2's Benchmarks workspace against the owner's approved mockup (#1198, slice 1 of #1197): each item the
 // mockup has that the workspace lacked, and each text the mockup words differently, on the 7 views, with the fixture's
 // figures where the mockup's are made up (BH.study(), 7 arms on 50 tasks; BH.few(), the 2 runs of 1 task; BH.live(), a
-// run going). Each view is picked from v2.html's view ribbon. The tests use jsdom only. Shared setup:
+// run going). Each view is picked from index.html's view ribbon. The tests use jsdom only. Shared setup:
 // dashboard-view.helpers.mjs (BH) and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 const q = (w, s) => page(w).querySelector(s);
 const kv = (el) => Array.from(el.querySelectorAll('dt'), (d) => [d.textContent, text(d.nextElementSibling)]);
 const box = (w, title) => Array.from(page(w).querySelectorAll('.bench-box')).find((b) => b.querySelector('.bench-h') && b.querySelector('.bench-h').firstChild.textContent.trim() === title);
-// v2.html at Benchmarks with set served (BH.open), its reads answered; at the view p (picked from the view ribbon) when
+// index.html at Benchmarks with set served (BH.open), its reads answered; at the view p (picked from the view ribbon) when
 // given. store: what Preferences left in this browser (the Board's Time and Date).
 async function opened(set, p, store) {
   const w = v2({ query: '?tab=bench', store: store ? { [STORE]: JSON.stringify(store) } : {} });

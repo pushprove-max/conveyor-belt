@@ -3,7 +3,7 @@
 // jsdom: the List | Stages toggle and the Stages board with its Push terminus, the card's note chips, the 4-tab Card
 // Inspector (Steps & Timeline, Reviews, Done when, Seats & Actions), Live Activity, the Landing PR line with its
 // merge control, and a card's buttons under its step track. The rules they draw from are tested with no page in dashboard-logic.ct2-belt.test.mjs. Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { T0, iso, deliver, next, settle, full, clone, panel, trackOf, timesOf, counts, cases, pushP, act, cssAt, cssRule } from './dashboard-view.helpers.mjs';
 import { v2, live, snap, $, key } from './dashboard-view.ct2-helpers.mjs';

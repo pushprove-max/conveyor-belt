@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2 (v2.html): runs of text a panel draws as one string, drawn again as parts (textParts,
+// Control Tower v2 (index.html): runs of text a panel draws as one string, drawn again as parts (textParts,
 // parts/app-parts.js): a long text of two sentences or more as one list item a sentence, a card title that is a finding
 // as its level, sentence and place, a long Metrics step line as one small item a part, and a long code span as its own
 // code block. The earlier attempt's parts are in dashboard-view.ct2-belt-5. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { panel, deliver, full, cases, iso, T0, act, ruled, settle, refresh } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

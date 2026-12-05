@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// The self-heal triage of a pattern scan (#2668) on Control Tower v2's page (v2.html): the Commit patterns box's Source
+// The self-heal triage of a pattern scan (#2668) on Control Tower v2's page (index.html): the Commit patterns box's Source
 // (parts/tests-patterns.js) and the four triage parts of the drawer of a scan that read the self-heals (Promote to
 // harm, Drop stale / duplicate, Root-cause clusters, Escalation radar), at Tests › Commit Patterns, and the Self-heals
 // destination's Audit self-heal patterns (parts/heals-audit.js). Shared setup: dashboard-view.helpers.mjs (TA.snap(),
-// full()) and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// full()) and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, act, cases, full, panel, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

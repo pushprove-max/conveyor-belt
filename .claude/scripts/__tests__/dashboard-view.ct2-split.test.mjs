@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The rule Split large issues (#270) on Control Tower v2's page (v2.html): its row on the Rules destination (the
+// The rule Split large issues (#270) on Control Tower v2's page (index.html): its row on the Rules destination (the
 // control record's rules.split: off, shadow or on), the umbrella in Held on Queue's board, and the Health Status
 // measure of the checked cards. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Release view: the Release panel's notes part (#release-notes, parts/release-notes.js) on v2.html's
+// Control Tower v2's Release view: the Release panel's notes part (#release-notes, parts/release-notes.js) on index.html's
 // page, in jsdom: the release notes of the version in the field, read from the server (GET release-notes), shown under
 // step 1; Edit opens them in a text box, Save writes the text back (POST release-notes), Cancel drops the edit, and the
 // style check's findings show under the box without stopping the Save. And the /units pane's link to them. Shared
-// setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, full, panel, act, settle, cases, cssAt, T0, iso, clone } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

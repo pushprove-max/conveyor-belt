@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Control Tower v2's shell (v2.html only, loaded after app.css): the 56px Top Telemetry Strip, the alert strip, the
+/* Control Tower v2's shell (index.html only, loaded after app.css): the 56px Top Telemetry Strip, the alert strip, the
    KPI ribbon, the view ribbon, the steering bar, the popovers, the modals, the toasts and the fixed layout of the panels, in the approved
    mockup's design. The colours are app.css's own, so the light, dark and system themes and their contrast hold. The
    3D View's .b3-* and --b3-* rules stay app.css's. */

@@ -3,7 +3,7 @@
 // a bar above the panels with six view buttons, each with a live count, a search of every rule and the preset in
 // force; ?view= and ?rule= pick the view, and #grid's data-rules-view names it. v2's own sidebar picks the view too
 // and hides the bar's buttons (ct-shell.css); these checks press them, as the views' code is the same. Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page; Scope picks the project shown).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page; Scope picks the project shown).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, act, rulesP, panel, clone, cssRule, cssBlock, cssVars, cssAt, cases, iso, T0, contrast, STORE } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// The report panels, as the Board user-experience audit asked (issue 413), on Control Tower v2's page (v2.html) in
+// The report panels, as the Board user-experience audit asked (issue 413), on Control Tower v2's page (index.html) in
 // jsdom: Metrics' trends carry their numbers (UX41), at Telemetry > Metrics & Projections. The old Board's phone
 // default (UX26: Lanes, Cost and Metrics start as their headings on its Overview grid) is not on v2, where each report
 // is its own view and the view opens it. No test lays the page out in a browser. Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { iso, T0, P, CARD_METRICS, METRIC_TOTALS, panel, deliver, full, cases } from './dashboard-view.helpers.mjs';
 import { v2, shown, telemetryPage } from './dashboard-view.ct2-helpers.mjs';

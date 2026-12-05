@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Two tabs of Control Tower v2's page (v2.html), each with Held & Queued (the Board: Move up) and All Open Issues
+// Two tabs of Control Tower v2's page (index.html), each with Held & Queued (the Board: Move up) and All Open Issues
 // (Order first). Bug they catch: a tab never heard a control answer given in another tab, so until its next snapshot
 // its pins stayed the old ones, and an Undo that sends a whole order (`control order 20`) passed its pin check there
 // and erased the pin the other tab had just set. The page's other tabs now hear each control answer

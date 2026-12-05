@@ -2,8 +2,8 @@
 // Bug (#560, like #337): a text the Board rewrites in place each second (a timer, a count, a cost) wrapped onto a new
 // line and back as it ticked, so its card grew and shrank by a line and the page under it moved. Each live text is
 // one unwrapped run of fixed-width digits (white-space: nowrap, tabular-nums), and the per-second update writes to no
-// other text, on Control Tower v2's page (v2.html). jsdom does no layout, so the rules are read from the stylesheets
-// v2.html loads, app.css then ct-shell.css, in that order. Shared setup: dashboard-view.helpers.mjs and
+// other text, on Control Tower v2's page (index.html). jsdom does no layout, so the rules are read from the stylesheets
+// index.html loads, app.css then ct-shell.css, in that order. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { css as app, read, T0, iso, tick, full, cases, openEvery } from './dashboard-view.helpers.mjs';

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The open follow-up cards on Control Tower v2's page (v2.html), at Queue's view Held & Queued: their count on the head
+// The open follow-up cards on Control Tower v2's page (index.html), at Queue's view Held & Queued: their count on the head
 // of the Queue column, the queued follow-up cards with no GitHub issue in Queue's two groups, and
 // their split line under the line of open issues (parts/board-followups.js). Shared setup: dashboard-view.helpers.mjs
 // and dashboard-view.ct2-helpers.mjs.

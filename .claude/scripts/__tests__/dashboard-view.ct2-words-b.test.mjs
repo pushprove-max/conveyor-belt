@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2 (v2.html), issue 1883 (redesign B): plain words and help lines on Overview and Rules. Each label of
+// Control Tower v2 (index.html), issue 1883 (redesign B): plain words and help lines on Overview and Rules. Each label of
 // the issue's first table says what it means, each help line of its second table is drawn once under the part it
 // explains and only while that part shows its data, the note under Pause after current shows at desktop width, and
 // the head line's tiles with their longer labels still fit the head line. Shared setup: dashboard-view.helpers.mjs and
@@ -297,7 +297,7 @@ test('Overview: a part with no data (no snapshot behind, no open issue, no block
 test('Projects & Foremen: the Foremen that could not be read have no help line', noPartData('projects'));
 
 // Bug it catches: the note under "Pause <project> after current" (Pause and stop, in Live Floor's On the Belt) hidden
-// at desktop width, as it was before at each width but a phone's. The page has v2.html's stylesheets, app.css then
+// at desktop width, as it was before at each width but a phone's. The page has index.html's stylesheets, app.css then
 // ct-shell.css; jsdom applies no @media rule, so what shows is what a desktop shows. The old Board's note under "Pause
 // all projects" (its head) is not checked: v2's Machine Pulse hides it at each width (ct-shell.css, #pulse-pop .machine).
 test('at desktop width the note under Pause <project> after current shows', () => {

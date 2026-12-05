@@ -613,12 +613,12 @@ CERT_SUM=$(cksum < "$CERT_DIR/cert.pem")
 inst > /dev/null || fail "--install failed the second time"
 [ "$(cksum < "$CERT_DIR/cert.pem")" = "$CERT_SUM" ] || fail "install_keeps_the_certificate: a second install replaced the certificate"
 # Bug caught: an upgrade kept the installed copy of each page file the source had lost, so the old Board stayed served.
-# The upgrade here is the swap (index.html becomes v2.html; app.css, app.js and account.html go), over three files an
+# The upgrade here is the swap (index.html changes; app.css, app.js and account.html go), over three files an
 # earlier upgrade left behind, one in a folder no list names (its whole source folder went earlier). The runtime data
 # (data.js, alive.js, a file in cache/) stays.
 D=$MAIN/.claude/dashboard; cp -R "$D" "$T/view-before"; dk=$(cksum < "$OUT/data.js")
 for f in old-board.js panels/gone.js vendor/old/deep/gone.js alive.js cache/kept.js; do mkdir -p "$(dirname "$OUT/$f")"; echo old > "$OUT/$f"; done
-cp "$D/v2.html" "$D/index.html"; rm "$D/app.css" "$D/app.js" "$D/account.html"
+echo '<!-- the new page -->' >> "$D/index.html"; rm "$D/app.css" "$D/app.js" "$D/account.html"
 inst > "$T/inst.log" 2>&1 || fail "the upgrade to the swapped Board failed: $(cat "$T/inst.log")"
 for f in app.css app.js account.html old-board.js panels/gone.js vendor/old/deep/gone.js; do [ ! -e "$OUT/$f" ] || fail "the upgrade left $f, which the source no longer has"; done
 [ "$(cksum < "$OUT/data.js")" = "$dk" ] && [ -s "$OUT/alive.js" ] && [ -s "$OUT/cache/kept.js" ] || fail "the upgrade deleted runtime data: $(ls -AR "$OUT")"

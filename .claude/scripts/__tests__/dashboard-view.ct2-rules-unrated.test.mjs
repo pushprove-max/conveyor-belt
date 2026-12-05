@@ -2,7 +2,7 @@
 // Control Tower v2's Rules › Model Prices in jsdom: an alias whose model has no rate (a pack model with only its
 // provider left, as `conveyor.sh prices clear` leaves one) is a No price line. A pack alias's line has one action,
 // Not <model>, which is one `conveyor.sh prices` step. A pack alias with the ID of a built-in model is left out, as
-// use_prices leaves it out. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// use_prices leaves it out. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, settle, full, act, panel, pricesP as prices, cases } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

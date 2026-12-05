@@ -3,7 +3,7 @@
 // and the rule Test step at Rules › Rules (parts/rules-suite.js): the preset picked in the Presets panel with Also
 // apply to, the marks on the rows a project changed since its preset, and the editor; each change is one `preset`
 // action of POST control. The list and the line Preset in use: dashboard-view.ct2-presets.test.mjs. Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deliver, next, settle,full, act, rulesP, ruled, panel, clone, iso, T0, CONTROL, rulesByPart } from './dashboard-view.helpers.mjs';

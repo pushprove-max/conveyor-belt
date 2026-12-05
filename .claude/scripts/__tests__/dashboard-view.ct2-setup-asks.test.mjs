@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Setup box on Control Tower v2's Rules destination (v2.html) changes only the rules it asks (#1968): a Review of
+// The Setup box on Control Tower v2's Rules destination (index.html) changes only the rules it asks (#1968): a Review of
 // new rules, with or without a project or a preset to start from, sends no change to a rule the record confirmed
 // before, each action goes with setup: true, the host's refusal shows, and a record that names no rule confirmed while
 // it holds settings keeps them. The steps and what each sends: dashboard-view.ct2-onboard.test.mjs. Shared setup:

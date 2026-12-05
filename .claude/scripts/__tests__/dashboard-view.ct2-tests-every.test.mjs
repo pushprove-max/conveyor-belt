@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › File Explorer (v2.html) lists every test file (issue 34): a file a card ran, a whole-only
+// Control Tower v2's Tests › File Explorer (index.html) lists every test file (issue 34): a file a card ran, a whole-only
 // file that only a whole-suite run ran, and a file never run; its Last run took column, its sortable columns and its
-// search box. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page); the tests
+// search box. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page); the tests
 // part is the one the engine makes for such a project (testfiles.test.sh, tfrunner).
 import assert from 'node:assert/strict';
 import { P, TESTS, T0, clone, deliver, full, act, panel, cases } from './dashboard-view.helpers.mjs';

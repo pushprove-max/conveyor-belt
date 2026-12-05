@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Self-heals destination (issue 1562, its first slice) on Control Tower v2's page (v2.html): the self-heals list
+// The Self-heals destination (issue 1562, its first slice) on Control Tower v2's page (index.html): the self-heals list
 // on a page of its own, drawn from the Declined part's heals: the title line, the tiles, the area cards, the entries
 // with their toolbar, the detail panel and its actions, the checked rows' bar, the dropped entries, the docs list and
 // the Batch Composer's drawer. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.

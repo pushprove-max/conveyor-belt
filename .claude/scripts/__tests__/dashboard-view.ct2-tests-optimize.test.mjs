@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › File Explorer (v2.html): the results and Optimize history (issue 74): a judge's result
+// Control Tower v2's Tests › File Explorer (index.html): the results and Optimize history (issue 74): a judge's result
 // formatted in its row, its verdict line with Optimize with this verdict, a queued action in its row, Recent actions,
 // and each file's Optimize issues with their state and numbers, the run where one landed, and the files an Optimize
 // removed. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS, with the Tests model and the
-// actions) and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// actions) and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';

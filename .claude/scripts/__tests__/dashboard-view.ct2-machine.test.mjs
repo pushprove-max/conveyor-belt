@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's page (v2.html) with the machine's one Conveyor over two projects: the machine head (head.js, in
+// Control Tower v2's page (index.html) with the machine's one Conveyor over two projects: the machine head (head.js, in
 // Machine Pulse) on every destination, a section a project at Telemetry's Projects & Foremen, each Foreman, and the
 // Scope pill's filter and sort by project on every list. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.

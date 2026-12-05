@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's page (v2.html) with every project on the host, in jsdom: the project picked under Scope (v2's
+// Control Tower v2's page (index.html) with every project on the host, in jsdom: the project picked under Scope (v2's
 // Show), which Queue's Held & Queued (the Board), Queue's All Open Issues and the Rules follow, each change sent for
 // that project. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';

@@ -509,7 +509,7 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .shot-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .shot-name { font-family: var(--mono); overflow-wrap: anywhere; }
 .yes-shots .shot-side { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-/* The Compare dialog (parts/needs-shots.js): a .modal-card of ct-shell.css, on v2.html. */
+/* The Compare dialog (parts/needs-shots.js): a .modal-card of ct-shell.css, on index.html. */
 .shot-compare { display: flex; flex-direction: column; gap: var(--sp-2); }
 .shot-compare img { display: block; max-width: 100%; max-height: 70vh; border: 0; }
 /* The single screenshot, an item of the dialog's flex column: centred, not stretched to the column's width, so

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Landed on Control Tower v2's page (v2.html), at Live Floor's Landed Today (panels/landed.js): each project's line
+// Landed on Control Tower v2's page (index.html), at Live Floor's Landed Today (panels/landed.js): each project's line
 // under the day's sum, a row's Inspect, Done-when check and seats (parts/board-cards.js, foot); the word and the note of
 // a split umbrella (splitfile(), conveyor/lib/slices.sh); and a card with no GitHub issue (#1346): its Card text and
 // File on GitHub, which sends card-issue (`conveyor.sh cardissue <card id>`), then its link once filed. Shared setup:

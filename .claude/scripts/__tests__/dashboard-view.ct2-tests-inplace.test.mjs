@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests destination (v2.html) drawn in place (#1938, parts/rules-place.js placed with
+// Control Tower v2's Tests destination (index.html) drawn in place (#1938, parts/rules-place.js placed with
 // parts/tests-rows.js PLACE): a fold or a group of rows (Recent actions, the files not mapped, an opened file's details,
 // the Auto-file guards and rules) keeps its node at a refresh, so it stays open, and a list's rows keep their nodes by
 // the data they show, never by their place. A button keeps its node and takes its new copy's handler. Each refresh here
@@ -7,7 +7,7 @@
 // Each case is on the view that shows its part: File Explorer (the table and an opened row), Test Map & Suite Speed
 // (the files not mapped), Edits, Removed & Actions (Recent actions, Test edits) and Test Settings & Auto-file. The
 // file table and Test limits rows are in dashboard-inplace.test.mjs. Shared setup: dashboard-view.helpers.mjs (TA) and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, clone, iso, cases, act, fail, P, T0, TA } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's page (v2.html) as a whole: nothing a source wrote becomes markup, a refresh redraws only what
+// Control Tower v2's page (index.html) as a whole: nothing a source wrote becomes markup, a refresh redraws only what
 // changed, one look, the status mark and the live feed. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
@@ -117,14 +117,14 @@ test('v2 page: one type scale, one spacing scale and one colour set, all variabl
   // Issue 575: a comment that names an issue as '#521' reads as a hex colour below, so comments write 'issue 521'.
   for (const [c] of css.matchAll(/\/\*[\s\S]*?\*\//g)) assert.doesNotMatch(c, /#\d/, `a comment names an issue as #N, not 'issue N': ${c}`);
   assert.doesNotMatch(rules, /#[0-9a-fA-F]{3,8}\b/, 'no colour is written outside the variables');
-  // Both sheets v2.html loads: a px size in ct-shell.css (the KPI strip's 13px figure) passed while only app.css was read.
+  // Both sheets index.html loads: a px size in ct-shell.css (the KPI strip's 13px figure) passed while only app.css was read.
   for (const [sheet, text] of [['app.css', rules], ['ct-shell.css', read('ct-shell.css')]]) {
     for (const [, size] of text.matchAll(/font-size:\s*([^;}]+)/g)) assert.match(size.trim(), /^var\(--fs-[a-z0-9]+\)$|^16px$/, `${sheet}: a font size off the scale: ${size}`);
   }
   assert.match(rules, /:focus-visible \{ outline: 2px solid var\(--focus\); outline-offset: 2px;/, 'focus is visible on everything that takes it');
 });
 
-// v2.html puts the machine's projects panel on the Overview tab, at Telemetry's Projects & Foremen (parts/ct-shell.js).
+// index.html puts the machine's projects panel on the Overview tab, at Telemetry's Projects & Foremen (parts/ct-shell.js).
 const TAB2 = (id) => (id === 'machine' ? 'overview' : TAB(id));
 test('v2 page: the page loads only its own files, and each panel shows a skeleton until its data comes', () => {
   assert.match(V2, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self';[^"]*connect-src 'self'[^"]*">/);

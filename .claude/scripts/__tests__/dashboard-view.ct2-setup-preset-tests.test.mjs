@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Setup's Start from a preset on Control Tower v2's Rules destination (v2.html), for a preset that holds both rules of
+// Setup's Start from a preset on Control Tower v2's Rules destination (index.html), for a preset that holds both rules of
 // a test pair the engine refuses together (testskipbad in lib/control.sh): Next on Testing & checks sends both of the
 // preset's values, the Off first. The other test pairs of a preset: dashboard-view.ct2-setup-b.test.mjs. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.

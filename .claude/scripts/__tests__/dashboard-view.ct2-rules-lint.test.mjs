@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Rules destination on its page in jsdom: the rule "Lint check" at Rules › Rules (#261, the control
 // record's rules.lint), sent as `control rules lint=on|off`, and the pack's lint commands listed under it, read-only
-// (the snapshot's lintCommands). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's
+// (the snapshot's lintCommands). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's
 // page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

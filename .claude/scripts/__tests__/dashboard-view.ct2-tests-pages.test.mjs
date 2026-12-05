@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › File Explorer (v2.html): the table, a page of rows at a time (#2628): a project's
+// Control Tower v2's Tests › File Explorer (index.html): the table, a page of rows at a time (#2628): a project's
 // thousands of test files drawn at once made some 35,000 nodes and froze the page for over a second. Shared setup:
-// dashboard-view.helpers.mjs (TA.snap(): the Tests part's three files) and dashboard-view.ct2-helpers.mjs (v2.html's
+// dashboard-view.helpers.mjs (TA.snap(): the Tests part's three files) and dashboard-view.ct2-helpers.mjs (index.html's
 // page).
 import assert from 'node:assert/strict';
 import { deliver, next, act, cases, TA } from './dashboard-view.helpers.mjs';

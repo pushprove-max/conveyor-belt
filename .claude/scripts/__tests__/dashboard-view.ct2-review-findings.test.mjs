@@ -2,7 +2,7 @@
 // Control Tower v2's page in jsdom: a card's finished review line, at Live Floor > On the Belt and Landed Today, opens
 // to that review's findings (parts/belt-reviews.js), read from GET reviews (`conveyor.sh history reviews <card>`) when
 // it is opened: each finding a Done-when item's block with its head and its Reviewer, Judge and Fix rows. Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, panel, counts, cases } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's shell (issue 2775: .claude/dashboard/v2.html, parts/ct-shell.js, parts/ct-shell-rules.js,
+// Control Tower v2's shell (issue 2775: .claude/dashboard/index.html, parts/ct-shell.js, parts/ct-shell-rules.js,
 // ct-shell.css) on its page, in jsdom: the 8 destinations on ?tab= and ?view=, the 3D View's host, the strip's
 // badges, pills and popovers, the alert strip, the KPI ribbon, the view ribbon, the steering bar, /?ui=v2 and the
 // page's CSP, and the page's head: the feed's restart, the KPI tiles' colour, gaps and counts, and one project select.
 // The rules it draws from are checked with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -16,7 +16,7 @@ import { V2, CT, v2, snap, live, $, key, two, showAt, shown as inView } from './
 const test = cases(import.meta.url);
 const TABS = { live: 'overview', queue: 'overview', belt3d: 'belt3d', tests: 'tests', selfheals: 'selfheals', benchmarks: 'bench', telemetry: 'overview', rules: 'rules' };
 
-// v2.html's page: dashboard-view.ct2-helpers.mjs. The loader case starts the page through v2.html's own scripts.
+// index.html's page: dashboard-view.ct2-helpers.mjs. The loader case starts the page through index.html's own scripts.
 const query = (w) => new URL(w.location.href).searchParams;
 const current = (w) => Array.from(w.document.querySelectorAll('#top-nav [aria-current="page"]'), (b) => b.dataset.nav);
 const shown = (w) => Array.from(w.document.querySelectorAll('#grid > .panel'), (p) => p).filter((p) => !p.hasAttribute('data-ct-off')).map((p) => p.dataset.panel);
@@ -24,26 +24,19 @@ const nav = (w, k) => $(w, `#nav-${k}`).click();
 const badge = (w, k) => { const b = $(w, `#nav-${k} .nav-badge`); return b.hidden ? null : [b.textContent, b.classList.contains('warn') ? 'warn' : b.className]; };
 const machine = (over) => { const d = full(); Object.assign(d.panels.machine.data, over); return d; };
 
-// Bug it catches: /?ui=v2 opening the old Board, or v2.html with the tab, the view or #release-notes lost; and v2.html
-// or account.html with ?ui=v2 moving again.
-test('/?ui=v2: the Board\'s address opens v2.html with the rest of the address; v2.html and account.html stay', () => {
-  const w = boot({ query: '?ui=v2&tab=tests' });
-  assert.equal(w.navigations, 1, 'index.html?ui=v2 moves');
-  assert.equal(boot({ query: '?tab=tests' }).navigations, 0, 'index.html with no ?ui= stays');
-  const to = w.DASH_APP.v2Address;
-  assert.equal(to('https://dash.test/?ui=v2&tab=overview&view=board&project=sample#release-notes'), 'https://dash.test/v2.html?tab=overview&view=board&project=sample#release-notes');
-  assert.equal(to('https://dash.test/board/index.html?ui=v2'), 'https://dash.test/board/v2.html');
-  assert.equal(to('https://dash.test/v2.html?ui=v2'), null, 'v2.html stays');
-  assert.equal(to('https://dash.test/account.html?ui=v2'), null, 'account.html stays');
-  assert.equal(to('https://dash.test/?ui=v1'), null, 'another ui');
-  assert.equal(to('https://dash.test/?tab=rules'), null, 'no ui');
-  assert.equal(to('not an address'), null, 'not an address');
+// Bug it catches: an old bookmark with ?ui=v2 still sent to the deleted temporary page (a missing file) and not kept
+// on the Board's root address, which serves index.html (Control Tower v2) now; or kept there but opening Live Floor
+// and not the bookmark's tab.
+test('/?ui=v2: an old bookmark stays on the Board\'s root address and opens its tab', () => {
+  const w = boot({ at: '', query: '?ui=v2&tab=tests' });
+  assert.equal(w.navigations, 0, '/?ui=v2 stays');
+  assert.deepEqual([w.location.pathname, query(w).get('tab'), current(w)], ['/', 'tests', ['tests']], w.location.href);
 });
 
-// Bugs it catches: the shell loaded after boot.js (or boot.js not starting the page), so v2.html started with no
-// strip; and a file of v2.html's that throws as it loads.
-test('v2.html: its own scripts, in its order, start the page with the shell round it', () => {
-  const w = boot({ loader: true, page: 'v2.html', tab: 'overview' });
+// Bugs it catches: the shell loaded after boot.js (or boot.js not starting the page), so index.html started with no
+// strip; and a file of index.html's that throws as it loads.
+test('index.html: its own scripts, in its order, start the page with the shell round it', () => {
+  const w = boot({ loader: true, page: 'index.html', tab: 'overview' });
   assert.deepEqual(w.scriptErrors, []);
   deliver(w, full());
   assert.deepEqual(Array.from(w.document.querySelectorAll('#top-nav [data-nav]'), (b) => b.dataset.nav), CT.DESTS.map((d) => d[0]));
@@ -433,13 +426,13 @@ test('v2 page: the alert strip says Machine paused, the all-projects limit\'s li
   assert.equal(w.posts.at(-1).url, 'restart');
 });
 
-// Bug it catches: v2.html writing its fixed layout (every panel shown, the default order, no lengths) over the layout
-// index.html keeps in the same store, so a change of Theme on v2 undid the owner's hidden panels and order there.
-test('v2 page: a Preferences change saves the preference and leaves index.html\'s layout as it was kept', () => {
+// Bug it catches: the v2 page writing its fixed layout (every panel shown, the default order, no lengths) over the
+// layout the old Board kept in the same store, so a change of Theme on v2 undid the owner's hidden panels and order.
+test('v2 page: a Preferences change saves the preference and leaves the old Board\'s layout as it was kept', () => {
   const tabs = { overview: { order: ['belt', 'board-loop'], hidden: ['landed'], lengths: { belt: 5 }, collapsed: ['needs'] } };
   const w = v2({ tab: 'overview', store: { [STORE]: JSON.stringify({ tabs, theme: 'light' }) } });
   deliver(w, full());
-  assert.equal($(w, '#panel-landed').hidden, false, 'the layout is fixed on v2: a panel hidden on index.html shows');
+  assert.equal($(w, '#panel-landed').hidden, false, 'the layout is fixed on v2: a panel hidden on the old Board shows');
   $(w, '#customize-open').click();
   const dark = $(w, '#customize-body input[name="choice-theme"][value="dark"]');
   dark.checked = true;
@@ -447,7 +440,7 @@ test('v2 page: a Preferences change saves the preference and leaves index.html\'
   assert.deepEqual([saved(w).tabs, saved(w).theme], [tabs, 'dark']);
 });
 
-// Bug it catches: the KPI ribbon not drawn on v2.html, or drawn with tiles of its own that count otherwise than head.js.
+// Bug it catches: the KPI ribbon not drawn on index.html, or drawn with tiles of its own that count otherwise than head.js.
 test('v2 page: the KPI ribbon is head.js\'s 7 tiles, with the feed mark, the time it was updated and the clock', () => {
   const w = v2({ tab: 'overview' });
   deliver(w, full());
@@ -507,8 +500,8 @@ test('CSP check: it finds style= in markup and a <style> element, and allows a C
 
 // Bug it catches: a part of v2 (its HTML, the shell or a panel it shows) building markup with style= or a <style>
 // element, which the page's CSP (style-src 'self') refuses.
-test('CSP: v2.html and every view, popover, modal, toast and alert it draws hold no style= in markup and no <style> element', () => {
-  assert.doesNotMatch(V2, /<style\b|\sstyle\s*=/i, 'v2.html itself');
+test('CSP: index.html and every view, popover, modal, toast and alert it draws hold no style= in markup and no <style> element', () => {
+  assert.doesNotMatch(V2, /<style\b|\sstyle\s*=/i, 'index.html itself');
   assert.match(V2, /Content-Security-Policy" content="[^"]*script-src 'self'; style-src 'self'; img-src 'self'; font-src 'none'/);
   const w = v2({ tab: 'overview', before: RECORD });
   deliver(w, two());
@@ -520,17 +513,18 @@ test('CSP: v2.html and every view, popover, modal, toast and alert it draws hold
   assert.deepEqual(cspFaults(w), []);
 });
 
-// Bug it catches: the v2 cases' page built from the old Board's index.html (v2.html's head, with ct-shell.css, lost).
-test('v2(): the page\'s document is v2.html\'s, not the old Board\'s index.html', () => {
+// Bug it catches: the v2 cases' page built from a page that is not the Board's index.html (its head, with
+// ct-shell.css, lost).
+test('v2(): the page\'s document is index.html\'s, Control Tower v2', () => {
   const w = v2({ tab: 'overview' });
-  assert.ok($(w, 'head link[href="ct-shell.css"]'), `v2.html's head: ${w.document.head.innerHTML.slice(0, 300)}`);
+  assert.ok($(w, 'head link[href="ct-shell.css"]'), `index.html's head: ${w.document.head.innerHTML.slice(0, 300)}`);
 });
 
-// Bug it catches: the shared helpers reading the old Board's index.html and app.css when imported, so a source with
-// neither (the swap to v2.html) failed every v2 case before its first assertion. A child process, as a module reads
-// its files once when it is first imported: here the two helpers in a copy of the tree with the two files gone. And
-// boot() given no page building the old index.html (the 3D tests' page), not v2.html with its shell's nav.
-test('v2(): a source with no index.html and no app.css still loads the helpers and draws v2.html\'s page', () => {
+// Bug it catches: the shared helpers reading app.css when imported, so a source with none failed every v2 case before
+// its first assertion. A child process, as a module reads its files once when it is first imported: here the two
+// helpers in a copy of the tree with app.css gone. And boot() given no page building a page that is not index.html
+// with its shell's nav (the 3D tests' page).
+test('v2(): a source with no app.css still loads the helpers and draws index.html\'s page', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ct2-no-old-board-'));
   try {
     const tests = path.join(root, '.claude', 'scripts', '__tests__'), view = path.join(root, '.claude', 'dashboard');
@@ -538,13 +532,13 @@ test('v2(): a source with no index.html and no app.css still loads the helpers a
     for (const f of ['dashboard-view.helpers.mjs', 'dashboard-view.ct2-helpers.mjs']) fs.copyFileSync(path.join(VIEW, '..', 'scripts', '__tests__', f), path.join(tests, f));
     fs.symlinkSync(path.join(VIEW, '..', 'scripts', 'dashboard_needs.json'), path.join(root, '.claude', 'scripts', 'dashboard_needs.json'));
     fs.symlinkSync(path.join(VIEW, '..', '..', 'node_modules'), path.join(root, 'node_modules'));
-    for (const f of fs.readdirSync(VIEW)) if (f !== 'index.html' && f !== 'app.css') fs.symlinkSync(path.join(VIEW, f), path.join(view, f));
+    for (const f of fs.readdirSync(VIEW)) if (f !== 'app.css') fs.symlinkSync(path.join(VIEW, f), path.join(view, f));
     const run = `const { v2, $ } = await import(${JSON.stringify(path.join(tests, 'dashboard-view.ct2-helpers.mjs'))});
       const w = v2({ tab: 'overview' }); process.stdout.write(String(Boolean($(w, 'head link[href="ct-shell.css"]') && $(w, '#top-nav'))));
       const { boot } = await import(${JSON.stringify(path.join(tests, 'dashboard-view.helpers.mjs'))});
       const b = boot({ tab: 'belt3d' }); process.stdout.write(' ' + String(Boolean($(b, 'head link[href="ct-shell.css"]') && $(b, '#nav-belt3d[aria-current="page"]'))));`;
     const out = execFileSync(process.execPath, ['--input-type=module', '-e', run], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
-    assert.equal(out, 'true true', 'v2.html\'s page, with its strip, drawn by v2() and by boot() with no page given, with no index.html and no app.css');
+    assert.equal(out, 'true true', 'index.html\'s page, with its strip, drawn by v2() and by boot() with no page given, with no app.css');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

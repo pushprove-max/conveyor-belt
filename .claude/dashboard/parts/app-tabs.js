@@ -11,21 +11,6 @@
   const bindNames = () => ({ NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, h,
     helpLine, icon, idsOf, follow, modules, now, panels, partOf, restart, say, setAttr, setData, setHidden, setStyle, setText, tabOf, twice, when } = app);
 
-  // ---- /?ui=v2: Control Tower v2 (v2.html), until the swap puts it on index.html ----
-  // The Board's address with ?ui=v2 opens v2.html with the rest of the address (the tab, the view, the other
-  // parameters and the hash). Only the Board's own page (index.html, or the folder's address) moves: v2.html itself
-  // and a page with the head alone (account.html) stay. Gives back v2.html's address, or null when the page stays.
-  function v2Address(href) {
-    let u;
-    try { u = new URL(href); } catch { return null; }
-    if (u.searchParams.get('ui') !== 'v2' || !/\/(index\.html)?$/.test(u.pathname)) return null;
-    u.searchParams.delete('ui');
-    u.pathname = u.pathname.replace(/(index\.html)?$/, 'v2.html');
-    return u.toString();
-  }
-  window.DASH_APP.v2Address = v2Address;
-  const toV2 = v2Address(window.location.href);
-  if (toV2) window.location.replace(toV2);
   // ---- the tabs (TABS), kept in the address and in this browser ----
   // The Control tab's parts are on Overview now: an old address to it opens Overview.
   const tabFromAddress = () => {
@@ -53,7 +38,7 @@
   function address(t, push, set = {}) {
     try {
       const u = new URL(window.location.href), same = u.searchParams.get('tab') === t;
-      // ?view= is the view of the tab in the address (the Rules tab's: parts/rules-studio.js; on v2.html, each
+      // ?view= is the view of the tab in the address (the Rules tab's: parts/rules-studio.js; on index.html, each
       // destination's: parts/ct-shell.js): the tab keeps it, and another tab's address does not. A move to Rules keeps
       // it: a link to a Rules view (Needs you's Model prices, Raise the limit) sets it just before.
       if (same && !Object.keys(set).length) return;
@@ -231,7 +216,7 @@
   }
   // A panel that holds one project at a time: one that does not list every project's rows (projects, panel() in
   // app.js), such as the Board's panels on Overview. With more than one project on the host and Show at every project,
-  // it shows pickBlock in place of its data. On v2.html (parts/ct-shell.js sets app.steers) the steering bar picks the
+  // it shows pickBlock in place of its data. On index.html (parts/ct-shell.js sets app.steers) the steering bar picks the
   // project such a panel shows (?repo=, apart from Show's filter), so the panel shows that project's data.
   const holdsOne = (mod) => !mod.projects;
   const needsPick = (mod) => holdsOne(mod) && !projectOnly() && !app.steers && repoNames().length > 1;
@@ -294,7 +279,7 @@
     if (!/^https?:$/.test(window.location.protocol) || typeof window.fetch !== 'function') return;
     // Every page counts every tab from the same data (the Board on each tab, and a page with the head alone): Self-heals
     // counts its list, which the snapshot leaves out, so each page asks for it whatever tab is in view. The other tabs
-    // count the project in view, which the snapshot holds. A page that shows a panel on every tab (v2.html's Action Dock)
+    // count the project in view, which the snapshot holds. A page that shows a panel on every tab (index.html's Action Dock)
     // names its tab in app.alsoAsks: its parts are asked for whatever tab is in view.
     Array.from(new Set([app.tab, ...(Array.isArray(app.alsoAsks) ? app.alsoAsks : []), 'selfheals'])).flatMap(partsNeeded).forEach(([tab, repo]) => askOne(tab, repo));
     projectWanted.forEach((repo) => askProject(repo));
@@ -460,7 +445,7 @@
   function countOnly() { modules.forEach((mod, id) => counters.set(id, mod)); modules.clear(); }
   // What needs attention on a tab: each of its panels may say how many things (attention(data) of its module).
   // A page with the head alone (no grid) counts with the panel files it keeps apart (counters). keep(id): the panels
-  // counted (v2.html counts each destination of a tab apart: parts/ct-shell.js); with none, all of the tab's.
+  // counted (index.html counts each destination of a tab apart: parts/ct-shell.js); with none, all of the tab's.
   function attention(t, keep) {
     if (!app.last || !app.last.panels) return 0;
     const mods = app.grid ? modules : counters;
@@ -472,7 +457,7 @@
   }
   // A tab whose count is not of things that need the owner: what its count is of, for the tab's spoken name.
   const COUNTED = { selfheals: (n) => `${n} ${n === 1 ? 'entry' : 'entries'} on the list` };
-  // The spoken name of a tab (or a v2.html destination) named name, on tab t, with count n.
+  // The spoken name of a tab (or a index.html destination) named name, on tab t, with count n.
   const countSaid = (name, t, n) => (!n ? name : COUNTED[t] ? `${name}: ${COUNTED[t](n)}` : `${name}: ${n} ${n === 1 ? 'thing needs' : 'things need'} attention`);
   // Tab b of tab t (a button on the Board, a link on a page with the head alone: drawTabs() in app.js): its count and
   // its words. Each value written only when it differs (app.setAttr and the others): each refresh draws the tabs.

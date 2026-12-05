@@ -2,7 +2,7 @@
 // Control Tower v2's Rules destination on its page in jsdom: the lanes planner at Rules › Lanes, under Cards at once
 // (parts/rules-lanes.js): the control record's lanes and laneLend, sent as `control lanes edit <json>` and
 // `control lanes lend on|off`, and the queue now through them. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, act, ruled, rulesP, key } from './dashboard-view.helpers.mjs';

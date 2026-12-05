@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Account & Security dialog (parts/ct-account.js, v2.html #account) on its page, in jsdom: the
+// Control Tower v2's Account & Security dialog (parts/ct-account.js, index.html #account) on its page, in jsdom: the
 // last-admin guard, the second click of Reset password and of a user's device Revoke, the views of a member and of
 // "this device", the authenticator setup kept over a read of the account, the No login on this device switch that
 // snaps back, the user name check and Log out; the setup link's Copy and Dismiss, field names, local times in the
 // Preferences' Time and Date, one line per trusted device, and the second click of each user action. Its rules with
 // no page: dashboard-logic.ct2-account.test.mjs. Shared
-// setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import { deliver, full, cases, STORE, T0 } from './dashboard-view.helpers.mjs';
@@ -18,7 +18,7 @@ const turn = async () => { await new Promise((ok) => setImmediate(ok)); await ne
 const ME = { user: 'max', role: 'admin', created: '2026-11-01T10:00:00Z', lastLogin: '2026-11-09T16:00:00Z', mfa: false, password: true, devices: [] };
 const user = (name, role, more = {}) => ({ user: name, role, created: '2026-11-01T10:00:00Z', lastLogin: null, mfa: false, password: true, devices: [], ...more });
 
-// v2.html with the dialog opened from the strip's Account button. GET me and GET users answer w.me and w.users (the
+// index.html with the dialog opened from the strip's Account button. GET me and GET users answer w.me and w.users (the
 // test changes them for the next read; w.reads lists the reads); each POST to me, users or logout is kept in w.sent
 // and answered by w.answer(url, body), {done: action} by default. A write to me or users names the user the page shows
 // (as, kept in w.as): it is kept with no as only when as is the user and created of the last GET me answered, so each

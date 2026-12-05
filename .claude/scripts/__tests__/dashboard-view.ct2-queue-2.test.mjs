@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Queue, its view Held & Queued (the Board panel), with the loop bar at Live Floor's On the Belt and
-// Push and tests at its Push & Checks, on v2.html's page: the loop steered from the page, one POST control a change. dashboard-view.ct2-queue-3.test.mjs holds the rest,
+// Push and tests at its Push & Checks, on index.html's page: the loop steered from the page, one POST control a change. dashboard-view.ct2-queue-3.test.mjs holds the rest,
 // split so the runner runs the two side by side. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';

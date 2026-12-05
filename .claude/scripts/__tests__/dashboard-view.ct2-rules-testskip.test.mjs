@@ -2,7 +2,7 @@
 // Control Tower v2's Rules destination on its page in jsdom, at Rules › Rules: the Run the Test step row, the rule Skip
 // the Test step, the control record's rules.testskip, shown the other way round (On = testskip off) and sent as
 // `control rules testskip=<on|off>`. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
-// (v2.html's page).
+// (index.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

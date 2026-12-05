@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › Test Map & Suite Speed view (v2.html): the Suite speed box (#2067, parts/tests-suite.js):
+// Control Tower v2's Tests › Test Map & Suite Speed view (index.html): the Suite speed box (#2067, parts/tests-suite.js):
 // the newest whole-suite run, the CPU budget of the Target (min), the accelerator chips, Plan suite speedup (disabled
 // with no Tests model), a running plan's bar, text, Stop and Copy, and the drawer of the newest plan that ended done,
 // whose Apply and File are the only controls that send. Shared setup: dashboard-view.helpers.mjs (TA.snap()) and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, act, cases, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

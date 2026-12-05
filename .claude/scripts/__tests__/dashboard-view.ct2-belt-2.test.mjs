@@ -3,7 +3,7 @@
 // Overview stuttered, more with more cards on the belt. Each new token count of one card drew every card's row again
 // with its whole "Every step" timeline, open or closed, and each beat forced one layout a running chip. The other belt
 // checks on v2: dashboard-view.ct2-belt.test.mjs. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { T0, iso, clone, panel, deliver, next, tick, trackOf, timesOf, full, cases, openEvery } from './dashboard-view.helpers.mjs';
 import { v2, live, $ } from './dashboard-view.ct2-helpers.mjs';

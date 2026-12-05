@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The setup's Start from a preset or a project with None or a preset picked, on Control Tower v2's Rules destination
-// (v2.html): what Keep this value on Lanes and Next on Landing and push send (follow-ups of #1887). The other preset
+// (index.html): what Keep this value on Lanes and Next on Landing and push send (follow-ups of #1887). The other preset
 // cases: dashboard-view.ct2-setup-b.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

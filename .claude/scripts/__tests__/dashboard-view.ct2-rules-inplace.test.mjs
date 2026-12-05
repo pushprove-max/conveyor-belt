@@ -4,7 +4,7 @@
 // is shown now, not on the draw it was first made in; the focus and the caret go to the new copy, the field the user is
 // in stays the node it is when drawn the same, and the panel's own line stays put. The identity of each panel's rows is
 // checked in dashboard-inplace.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
-// (v2.html's page).
+// (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, full, act, panel, pricesP, ruled, rulesP, settle, clone, cases } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

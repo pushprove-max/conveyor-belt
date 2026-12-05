@@ -2,7 +2,7 @@
 // Control Tower v2's Rules destination on its page in jsdom: the rows "Card dollar limit", "Issue dollar limit" and
 // "Project daily dollar limit" at Rules › Rules: the control record's rules.cardusd, rules.issueusd and rules.dayusd
 // (0 for off), sent as `control rules <key>=<dollars|off>`. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, act, rulesP, ruled, record, clone, T0 } from './dashboard-view.helpers.mjs';

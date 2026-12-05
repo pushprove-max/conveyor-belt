@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// One measure round a frame (issue 498) on Control Tower v2's page (v2.html): a read of the layout after a write lays
+// One measure round a frame (issue 498) on Control Tower v2's page (index.html): a read of the layout after a write lays
 // the page out again, so each read the page makes is a layout the owner waits for while they scroll. A refresh
 // measures each cut panel once, in arrange(); the feed's events of one version draw the tabs and the KPI tiles once,
 // at the next frame; the tiles are measured only when what they show changed; a feed that opens or closes draws Health

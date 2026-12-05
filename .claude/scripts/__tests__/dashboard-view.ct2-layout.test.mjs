@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The page's layout on Control Tower v2's page (v2.html): motion and reduced motion, the choices kept in Preferences
+// The page's layout on Control Tower v2's page (index.html): motion and reduced motion, the choices kept in Preferences
 // (density, theme, time, date, Restore) and Open at start, kept on the server, a panel's length, the five-row long
 // lists, the steps of a closed "Show the time of every step" drawn on its first open (issue 1973, D2), long paths and
 // tables that stay inside their panel,
@@ -49,7 +49,7 @@ test('under reduced motion nothing animates', () => {
   assert.match(css, /:root\[data-motion="off"\] \*[^{]*\{ animation: none !important; transition: none !important; \}/);
 });
 
-// A stylesheet test: jsdom runs no animation, so the rules of app.css (which v2.html loads) are read as text.
+// A stylesheet test: jsdom runs no animation, so the rules of app.css (which index.html loads) are read as text.
 test('the stylesheet animates transform and opacity only; outside the name\'s belt, each under 300 ms and none loops', () => {
   for (const [, list] of css.matchAll(/transition:\s*([^;]+);/g)) {
     for (const part of list.split(',')) assert.match(part.trim(), /^(transform|opacity|none)\b/, `a transition of something else: ${part}`);
@@ -558,9 +558,9 @@ for (const tab of ['overview', 'rules']) {
 }
 
 // Bug it catches: at phone width Queue (Held & Queued) kept its two columns of cards, or hid the Hold, Release, Move up
-// and Move down buttons on its cards that take the place of dragging there; or showed them at desktop width; or v2.html
+// and Move down buttons on its cards that take the place of dragging there; or showed them at desktop width; or index.html
 // lost the viewport line, so a phone drew the page at desktop width and applied no phone rule. The viewport check reads
-// the parsed head, not v2.html's text, so a commented-out tag fails it.
+// the parsed head, not index.html's text, so a commented-out tag fails it.
 test('at 390px Queue is one list and its cards show their move buttons, which are off at 1440px', () => {
   const w = page(390, 'board');
   const viewport = w.document.head.querySelectorAll('meta[name="viewport"]');

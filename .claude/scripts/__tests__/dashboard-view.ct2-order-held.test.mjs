@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Order first on held issues in All open issues (issue 2089), on Control Tower v2's page (v2.html). Bug: Order first
+// Order first on held issues in All open issues (issue 2089), on Control Tower v2's page (index.html). Bug: Order first
 // sent only `control order`, so a held issue stayed in the record's held list with a pin, the engine skipped it, and
 // the Board said nothing of it. Order first now releases each plain hold of yours after the pin, keeps every other
 // hold, and the Board tags a pin that is still held. Shared setup: dashboard-view.helpers.mjs and

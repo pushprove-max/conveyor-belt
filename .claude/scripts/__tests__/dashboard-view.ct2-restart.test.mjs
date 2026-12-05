@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Issue 115, on Control Tower v2's page (v2.html) in jsdom: the panels' error texts said to press "Restart the Board's
+// Issue 115, on Control Tower v2's page (index.html) in jsdom: the panels' error texts said to press "Restart the Board's
 // feed" in Health, while the mark said Live: the head's button was hidden and Health's was folded under "N checks
 // fine". Each text that names the button now has one visible where it says. Shared setup: dashboard-view.helpers.mjs
-// and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { panel, state, deliver, next, full, settle, tick, cases } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Queue, its view Held & Queued (the Board panel: panels/board.js, parts/board-cards.js and
-// parts/board-followups.js) on v2.html's page, in jsdom: Held on the left and Queue on the right, the filters and the
+// parts/board-followups.js) on index.html's page, in jsdom: Held on the left and Queue on the right, the filters and the
 // sort, the moves (buttons and arrow keys), Start now, Depends on…, the Seats, the tags of why a card waits, Held's
 // groups, and the three groups of follow-up cards and cards with no GitHub issue under Queue. Shared setup:
-// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, clone, board, bcard, column, inCol, act, dragTo, OPEN, P, cases, loopP, record, produced, issuesP, panel } from './dashboard-view.helpers.mjs';
 import { v2, key } from './dashboard-view.ct2-helpers.mjs';

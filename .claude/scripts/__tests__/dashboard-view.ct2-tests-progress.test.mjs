@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › File Explorer (v2.html): the actions in progress (#100): each action shows, where it was
+// Control Tower v2's Tests › File Explorer (index.html): the actions in progress (#100): each action shows, where it was
 // clicked (its row, or the bar of the files selected), that it was sent from the click while the build machine has not
 // answered, then queued (how many wait before it), running (its time) and its result, or why it was refused. Shared
 // setup: dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS, with the Tests model) and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, act, cases, iso, T0, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

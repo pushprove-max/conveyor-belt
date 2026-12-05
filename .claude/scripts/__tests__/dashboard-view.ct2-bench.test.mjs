@@ -19,7 +19,7 @@ const picked = (w) => Array.from(w.document.querySelectorAll('#subribbon [data-s
 const vk = (w) => page(w).querySelector('.bench-vk').textContent;
 // The third task of the study, which is not the Task page's first pick (the first shared task).
 const third = (set) => set.shows[BH.STUDY].tasks[2].id;
-// v2.html opened at address q (its search) with set served (BH.open), its reads answered.
+// index.html opened at address q (its search) with set served (BH.open), its reads answered.
 async function opened(set, q) {
   const w = v2({ query: q });
   const d = BH.open(w, set);
@@ -224,9 +224,9 @@ test('Back to a project\'s Scoreboard from the same page of another project stee
   assert.deepEqual([query(w).get('repo'), query(w).get('view'), shown(w), picked(w)], [null, 'score', 'score', ['score']], `Back to the first project: ${w.location.href}`);
 });
 
-// A stylesheet rule, with no layout in jsdom to show it: the panel's own row of 7 page buttons is hidden on v2.html,
+// A stylesheet rule, with no layout in jsdom to show it: the panel's own row of 7 page buttons is hidden on index.html,
 // where the ribbon's tabs are the views (the mockup draws one row). Bug it catches: two rows of the same 7 views.
-test('v2.html hides the panel\'s own page buttons: the ribbon is the one row of views', () => {
+test('index.html hides the panel\'s own page buttons: the ribbon is the one row of views', () => {
   assert.match(read('ct-shell.css'), /^\.ct \.bench-pnav \{ display: none; \}$/m);
 });
 
@@ -304,7 +304,7 @@ test('bench: when the first arm of a Scoreboard table leaves, each arm row after
 const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 // The view p (a key of DASH_BENCH_PAGES) picked from the view ribbon.
 const go = (w, p) => $(w, `#sub-${p}`).click();
-// v2.html at Benchmarks with set served (BH.open), its reads answered; at the view p, picked from the ribbon, when given.
+// index.html at Benchmarks with set served (BH.open), its reads answered; at the view p, picked from the ribbon, when given.
 async function at(set, p) {
   const w = v2({ query: '?tab=bench' });
   BH.open(w, set);

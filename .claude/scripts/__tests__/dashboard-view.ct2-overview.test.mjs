@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The reporting panels of the Overview tab on Control Tower v2's page (v2.html), each at the view that shows it
+// The reporting panels of the Overview tab on Control Tower v2's page (index.html), each at the view that shows it
 // (shown()): Metrics, Cost and Health at Telemetry, Queue at Held & Queued, Lanes and Declined at Live Floor. Shared
 // setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
@@ -96,7 +96,7 @@ test('v2 metrics: a cost with unpriced steps in either period shows no change, s
 test('v2 metrics: each chart draws from the totals, inline SVG and no library', () => {
   const w = v2();
   // No library: drawing the charts loads no file of code and leaves no new global behind (the page's own reads, data.js
-  // and alive.js, are the only scripts it adds; v2()'s page holds v2.html's own files already run, as no element).
+  // and alive.js, are the only scripts it adds; v2()'s page holds index.html's own files already run, as no element).
   const scripts = () => Array.from(w.document.querySelectorAll('script'), (s) => s.getAttribute('src')).filter((s) => !/^(data|alive)\.js(\?|$)/.test(s));
   const before = scripts();
   const globals = new Set(Object.keys(w));

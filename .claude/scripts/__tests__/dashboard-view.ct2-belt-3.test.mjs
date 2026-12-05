@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// A card's own lines on Control Tower v2's page (v2.html): its notes on Live Floor's On the Belt (the chips of
+// A card's own lines on Control Tower v2's page (index.html): its notes on Live Floor's On the Belt (the chips of
 // noteChips(), parts/belt-inspect.js), and its lines on the rows of Needs you and Landed today (foot(),
 // parts/board-cards.js): Held & Queued has no Building, Review, Needs you or Landed today column, so these rows carry
 // the card's Done-when check and its stalls. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
@@ -70,7 +70,7 @@ test('On the belt says "Waiting behind <name>" for a card that gave way to a car
   assert.equal(gave.querySelector('code') && gave.querySelector('code').textContent, 'a.sh', 'sample:c3-63: the name\'s backticked text as a code span');
   assert.equal(gave.dataset.tip, 'It let Split part of a.sh land first. While it waits, it fits its change onto main.', 'sample:c3-63 with gaveWay "Split part of `a.sh`"');
   // The name stays on the line of "Waiting behind": app.css draws each sentence of a finding (.declined-line) as a
-  // block. The page's two stylesheets, as v2.html links them.
+  // block. The page's two stylesheets, as index.html links them.
   const style = w.document.createElement('style'); style.textContent = `${css}\n${read('ct-shell.css')}`; w.document.head.append(style);
   assert.equal(w.getComputedStyle(gave.querySelector('.declined-line')).display, 'inline', 'sample:c3-63 with gaveWay "Split part of `a.sh`": the name stays on the line of "Waiting behind", not a block of its own');
 });

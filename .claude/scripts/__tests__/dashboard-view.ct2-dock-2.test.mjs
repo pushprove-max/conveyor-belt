@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The cards of Needs you in Control Tower v2's Action Dock (v2.html): a blocked card, its failed step, sentence and
+// The cards of Needs you in Control Tower v2's Action Dock (index.html): a blocked card, its failed step, sentence and
 // output, a NO-GO review's findings and the failing tests; and what draws the eye: the steps at phone width, numbers
 // that count, a new Needs you item marked once. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.

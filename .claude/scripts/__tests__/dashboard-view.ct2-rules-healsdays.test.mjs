@@ -2,7 +2,7 @@
 // Control Tower v2's Rules destination on its page in jsdom: the rule "Self-heals expiry" at Rules › Rules, the
 // control record's rules.healsdays, the days an entry of the Self-heals list may go unfixed and unseen before it leaves
 // the list, sent as `control rules healsdays=<days>` (issues 1561, 1615). Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, act, rulesP, ruled } from './dashboard-view.helpers.mjs';

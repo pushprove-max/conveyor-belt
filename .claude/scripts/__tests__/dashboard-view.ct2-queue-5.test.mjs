@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Queue, its view Held & Queued (the Board panel; the loop bar and Push and tests at their Live
-// Floor views), on v2.html's page: the panel keeps its nodes
+// Floor views), on index.html's page: the panel keeps its nodes
 // through a refresh (#1936, parts/board-rows.js), so a kept card, pin, button, choice or line must act on and show the
 // new snapshot, not the one it was first drawn from. The identity of each panel's rows is checked in
 // dashboard-inplace.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.

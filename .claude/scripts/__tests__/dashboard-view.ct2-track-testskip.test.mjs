@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2 (v2.html): a card's track leaves out the Test step for a project with the rule Skip the Test step
+// Control Tower v2 (index.html): a card's track leaves out the Test step for a project with the rule Skip the Test step
 // on (the snapshot's testSkip, issue 1924): On the Belt and Needs you draw five steps, Build, Review, Fix, Land, Push.
 // With the rule off, or a snapshot that does not say (an older engine), the track keeps all six. "Show the time of
 // every step" (On the Belt, Needs you, Landed Today) leaves out the skipped test run, and the 3D View's card details

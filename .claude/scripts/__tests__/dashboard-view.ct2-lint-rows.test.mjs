@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// On Control Tower v2's page (v2.html), a card's lint step shows a row for each lint command (#1366), from the
+// On Control Tower v2's page (index.html), a card's lint step shows a row for each lint command (#1366), from the
 // record's lint commands, and a failed test step a row for each failing test file (#1884), at Live Floor's On the Belt
 // and Landed Today. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
@@ -210,7 +210,7 @@ test('a failed deepEqual of a pooled case prints its expected and actual values 
 });
 
 // Bug it guards (#1884, D4): on a phone a lint command's name, chip and time were squeezed on one row. The name has a
-// line of its own, the chip and the time under it. A text check of app.css, which v2.html loads: jsdom has no layout
+// line of its own, the chip and the time under it. A text check of app.css, which index.html loads: jsdom has no layout
 // to measure.
 test('on a phone a lint command shows its name on one line, then its chip and its time', () => {
   const phone = /@media \(max-width: 700px\) \{[^}]*\.lint-cmd-head, \.test-file-head \{ grid-template-columns: max-content max-content; \}\s*\.lint-cmd-head > \.lint-cmd-word,[^{]*\{ grid-column: 1 \/ -1; \}/;

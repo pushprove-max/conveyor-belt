@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2 (v2.html): "Every step", a card's timeline, while the owner reads it. The owner opened it on a card
+// Control Tower v2 (index.html): "Every step", a card's timeline, while the owner reads it. The owner opened it on a card
 // whose step was running and the page jumped about once a second, so they could neither scroll nor read: the
 // one-second tick put the axis again, every bar's place and length with it, and each bar's time back in its place (a
 // node taken out and put in again), and a redraw gave the focus back to the timeline in a way that scrolls it into

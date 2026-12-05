@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › File Explorer (v2.html): the hollow tests (#77), the Hollow filter chip, an opened row's
+// Control Tower v2's Tests › File Explorer (index.html): the hollow tests (#77), the Hollow filter chip, an opened row's
 // hollow cases with their kind and reason (a judge's, once one ended with them, in place of the engine's cheap check),
 // and the Optimize preview body naming them. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three files of
-// TESTS, with the Tests model and the actions) and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// TESTS, with the Tests model and the actions) and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, act, cases, iso, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

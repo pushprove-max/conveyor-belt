@@ -153,7 +153,7 @@
   }
 
   // ---- the Card Inspector ----
-  // The drawer, made once, in #overlay-bg (v2.html): its head names the card, then the card's summary, the four tabs
+  // The drawer, made once, in #overlay-bg (index.html): its head names the card, then the card's summary, the four tabs
   // and the tab's panel.
   function drawer(ctx) {
     if (S.el) return S.el;
@@ -391,7 +391,7 @@
     live.replaceChildren(head, body, foot);
     OV.dialog(live, 'modal', close, from);
   }
-  // Whether the page is Control Tower v2 (v2.html: its overlay slot, parts/ct-overlays.js), where the Inspector opens.
+  // Whether the page is Control Tower v2 (index.html: its overlay slot, parts/ct-overlays.js), where the Inspector opens.
   const v2 = () => Boolean(window.CT_OVERLAYS && document.getElementById('overlay-bg'));
   window.DASH_APP.part('belt-inspect', () => ({ stages, noteChips, open, refresh, tick, activity, v2 }));
 })();

@@ -5,7 +5,7 @@
 // run at all); the plan's buttons are on where the mockup has them on, and say why where one is off; Archive, Restore,
 // Delete and the "archived" chip stay, also in the few view's history fold. Then the figures in states the other files
 // do not reach (issue 1430). One case for each fixture (BH.study(), 7 arms on 50 tasks; BH.few(), 2 runs of 1 task;
-// BH.live(), a run going), changed to reach the state. Each view is picked from v2.html's view ribbon. The tests use
+// BH.live(), a run going), changed to reach the state. Each view is picked from index.html's view ribbon. The tests use
 // jsdom only. Shared setup: dashboard-view.helpers.mjs (BH) and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -24,7 +24,7 @@ const box = (w, title) => Array.from(page(w).querySelectorAll('.bench-box')).fin
 const stat = (w, label) => Array.from(page(w).querySelectorAll('.bench-stat')).find((s) => text(s.children[1]) === label);
 // The view p (a key of DASH_BENCH_PAGES) picked from the view ribbon, once the page has drawn it.
 const go = async (w, p) => { $(w, `#sub-${p}`).click(); await settle(); await settle(); };
-// v2.html at Benchmarks with set served (BH.open), its reads answered; at the view p when given.
+// index.html at Benchmarks with set served (BH.open), its reads answered; at the view p when given.
 async function opened(set, p) {
   const w = v2({ query: '?tab=bench' });
   BH.open(w, set);

@@ -17,9 +17,9 @@
 (function () {
   const BEAT_MS = 4000;  // the step in progress beats once in this long, with motion on
   const REVIEWS = window.DASH_APP.use('belt-reviews', {});  // a review line's fold (parts/belt-reviews.js)
-  // On Control Tower v2 (v2.html: its overlay slot, parts/ct-overlays.js): the List | Stages toggle, the Card
+  // On Control Tower v2 (index.html: its overlay slot, parts/ct-overlays.js): the List | Stages toggle, the Card
   // Inspector and Live Activity (parts/belt-inspect.js). A row there shows its card's notes as chips, and its own lines
-  // (Done when, seats) are in its Inspector. index.html draws the belt as before.
+  // (Done when, seats) are in its Inspector. A page with no v2 shell draws the belt as before.
   const INSPECT = window.DASH_APP.use('belt-inspect', {});
   const v2 = INSPECT.v2;
   let view = 'list';  // v2's view of the belt: 'list' (the default) or 'stages'

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Queue on Control Tower v2's page (v2.html): an open issue whose card landed and is not pushed (issue 875: its held
+// Queue on Control Tower v2's page (index.html): an open issue whose card landed and is not pushed (issue 875: its held
 // reason is its landed card, notPushed) in Held & Queued, Umbrellas and All Open Issues; Held & Queued's held cards with
 // no GitHub issue, card pins, Show the change and the issues built and waiting for a PROD deploy; and the one Pause of
 // a project, the panels no destination draws and the setup's line on Rules only. Shared setup:
@@ -15,7 +15,7 @@ function page(d, view = 'board') {
   deliver(w, d);
   return w;
 }
-// The sheets v2.html loads, in its order, put in the page (jsdom applies no @media rule: this is the desktop width).
+// The sheets index.html loads, in its order, put in the page (jsdom applies no @media rule: this is the desktop width).
 const SHEETS = [css, read('ct-shell.css')];
 const styled = (w) => { for (const s of SHEETS) w.document.head.append(Object.assign(w.document.createElement('style'), { textContent: s })); };
 // Whether el shows under the sheets: neither it nor a parent is hidden or display: none.
@@ -227,16 +227,16 @@ test('Held & Queued: a card held again after an edit shows the text at your yes 
 // Bug it catches: at 700 px Show the change's .rules-change grid (auto-fit, 16rem columns) still fit two columns, so
 // "At your yes" and "Now" stayed side by side where the diff (.diff-split) stacks them, at 720 px or less.
 test('Held & Queued: at 720 px or less, Show the change stacks the text at your yes over the text now', () => {
-  // The proof's page: /v2.html at 700 px, its Action Dock closed.
+  // The proof's page: /index.html at 700 px, its Action Dock closed.
   const w = v2({ width: 700 });
   deliver(w, edited());
   // The dock opens at the start (the mockup's dockOpen): the proof closes it with its Close.
   w.document.getElementById('dock-close-btn').click();
   assert.equal(w.document.getElementById('action-dock').hidden, true, 'the Action Dock is closed');
-  // jsdom applies no @media rule: the page gets the sheets v2.html loads, in its order, each with every @media rule that
+  // jsdom applies no @media rule: the page gets the sheets index.html loads, in its order, each with every @media rule that
   // matches a 700 px window unwrapped (cssAt), as at 700 px: app.css folds the Held column there.
   for (const s of SHEETS) w.document.head.append(Object.assign(w.document.createElement('style'), { textContent: cssAt(700, s) }));
-  // v2.html opens on Live Floor, which hides Held & Queued: the owner goes there with its buttons, then opens the
+  // index.html opens on Live Floor, which hides Held & Queued: the owner goes there with its buttons, then opens the
   // Held column, folded at 700 px, with its Show.
   reveal(w, 'board');
   // Bug it catches too: a click on Held's Show with no check that it shows, so the check passed with the phone rule
@@ -249,7 +249,7 @@ test('Held & Queued: at 720 px or less, Show the change stacks the text at your 
   const show = column(w, 'held').querySelector('.bcard[data-issue="76"] [data-act="show-change"]');
   assert.ok(shows(w, show), 'Show the change of held #76 shows at 700 px');
   show.click();
-  // On v2.html the change is the side-by-side diff (.diff-split, as the mockup draws it): its own grid stacks the sides.
+  // On index.html the change is the side-by-side diff (.diff-split, as the mockup draws it): its own grid stacks the sides.
   const box = column(w, 'held').querySelector('.bcard[data-issue="76"] .rules-change .diff-split');
   assert.ok(box, 'Show the change of held #76 is open');
   assert.equal(w.getComputedStyle(box).gridTemplateColumns, 'minmax(0px, 1fr)', 'one column at 700 px: At your yes over Now');

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's page (v2.html), the second half of the panel list's three states (data, empty, failed to load)
+// Control Tower v2's page (index.html), the second half of the panel list's three states (data, empty, failed to load)
 // and each one drawn from its own part; dashboard-view.ct2-page-panels holds the first half, so the runner runs the
 // two side by side. One `test(` line a case, so the runner counts them all (dashboard-view.ct2-helpers.mjs,
 // PANEL_STATES). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.

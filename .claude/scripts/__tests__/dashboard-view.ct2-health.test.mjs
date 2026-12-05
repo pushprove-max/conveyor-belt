@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Health panel read at a glance on Control Tower v2's page (v2.html), at Telemetry's Health Status (the Board
+// The Health panel read at a glance on Control Tower v2's page (index.html), at Telemetry's Health Status (the Board
 // audit's UX23 and UX31): failing rows first, each with its next step; the rows that are fine folded into "N checks
 // fine"; a row's raw output under "Show output". Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (v2.html's page). More of Health Status: dashboard-view.ct2-health-2.test.mjs.
+// dashboard-view.ct2-helpers.mjs (index.html's page). More of Health Status: dashboard-view.ct2-health-2.test.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { T0, iso, clone, panel, pending, deliver, next, tick, full, settle, cases, outText, openEvery } from './dashboard-view.helpers.mjs';

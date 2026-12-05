@@ -282,7 +282,7 @@
       button('Open the Lanes view', 'btn-quiet', 'lanes-open-view', 'Open Rules › Lanes, to give each lane its kinds', openView));
     return el;
   }
-  // Rules › Lanes, from the link: the address's view, which the Rules views follow (rules-studio.js; in v2.html also the
+  // Rules › Lanes, from the link: the address's view, which the Rules views follow (rules-studio.js; in index.html also the
   // shell's own views, parts/ct-shell.js), then the focus on Cards at once, the view's first control. A copy of the
   // place there first, which params() then changes in place: Back gives the Rules view again (as panels/bench.js).
   function openView() {

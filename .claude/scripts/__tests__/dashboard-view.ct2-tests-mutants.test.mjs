@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › File Explorer (v2.html): the mutation checks (#79): the Mutants caught column, an opened
+// Control Tower v2's Tests › File Explorer (index.html): the mutation checks (#79): the Mutants caught column, an opened
 // row's check state and surviving mutants, Mutation check in the bar (one ask for the files selected), the survivors
 // in Optimize's preview, and the mutants caught before and after a landed Optimize. The snapshot's mutation and
 // mutationPlace come from the engine (testfiles.test.sh tfoptimize, mutate.test.sh mutask). Shared setup:
 // dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS, with the Tests model) and
-// dashboard-view.ct2-helpers.mjs (v2.html's page).
+// dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, act, cases, iso, T0, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';

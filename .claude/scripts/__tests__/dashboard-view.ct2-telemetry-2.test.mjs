@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Telemetry's Performance view on Control Tower v2 (v2.html) in jsdom (parts/health-perf.js): GET perf?range=<range>
+// Telemetry's Performance view on Control Tower v2 (index.html) in jsdom (parts/health-perf.js): GET perf?range=<range>
 // drawn as six tiles with sparklines, read again every 2.5 s on Live (5m) only while the view is open, the page
 // visible and Pause off; the wall-clock bar, the charts under a lens, the top consumers and the callouts. The view
 // ribbon is the tab bar (dashboard-view.ct2-telemetry.test.mjs). Shared setup: dashboard-view.helpers.mjs (its timers
-// run only when a case says so: later, tick) and dashboard-view.ct2-helpers.mjs (v2.html's page).
+// run only when a case says so: later, tick) and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { panel, deliver, full, settle, cases, later, seen, tick, css, cssRule, cssAt } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';

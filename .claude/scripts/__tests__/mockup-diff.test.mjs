@@ -13,7 +13,7 @@ import { main, compare, limitOf, MOCKUP_SH, address, snapshot, load } from '../m
 import { full } from './dashboard-view.helpers.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../mockup-diff.mjs', import.meta.url));
-const V2 = fileURLToPath(new URL('../../dashboard/v2.html', import.meta.url));
+const V2 = fileURLToPath(new URL('../../dashboard/index.html', import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mockup-diff-'));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 let n = 0;
@@ -137,9 +137,9 @@ test('--data refuses a missing, empty or non-object snapshot, one with no panels
 
 // Bug it catches: the address part read as part of the file name (the page not found), or a # part lost.
 test('address splits a page argument at its first ? or #', () => {
-  assert.deepEqual(address('v2.html'), { file: 'v2.html', at: '' });
-  assert.deepEqual(address('v2.html?tab=rules&group=models#x'), { file: 'v2.html', at: '?tab=rules&group=models#x' });
-  assert.deepEqual(address('v2.html#top'), { file: 'v2.html', at: '#top' });
+  assert.deepEqual(address('index.html'), { file: 'index.html', at: '' });
+  assert.deepEqual(address('index.html?tab=rules&group=models#x'), { file: 'index.html', at: '?tab=rules&group=models#x' });
+  assert.deepEqual(address('index.html#top'), { file: 'index.html', at: '#top' });
 });
 
 test('compare counts each copy of an item and takes empty lists', () => {
@@ -149,7 +149,7 @@ test('compare counts each copy of an item and takes empty lists', () => {
   assert.deepEqual(compare([], []), []);
 });
 
-// A CLI smoke on the built Board page (v2.html; On the Belt is one of its tabs): only the real process shows that the
+// A CLI smoke on the built Board page (index.html; On the Belt is one of its tabs): only the real process shows that the
 // Board's timers do not keep it alive and that the exit code and output reach the shell.
 test('the command reads the Board page with its scripts run and ends with exit 1 on a difference', () => {
   const r = spawnSync(process.execPath, [SCRIPT, file('<button role="tab">On the Belt</button><button>Only here</button>'), V2], { encoding: 'utf8', timeout: 60000 });
