@@ -72,13 +72,15 @@ t_mockupforeman() {
     && fail "foreman.sh ask alpha mockup 9 of a missing file did not fail: $out"
   [ ! -e "$T/$CASE/cmd" ] && [ ! -e "$ST/mockups/9.html" ] || fail "foreman.sh ask alpha mockup 9 of a missing file asked the engine: $out"
 }
-# mockuprun <issue> [<issue with a stored mockup>] [<body>]: a card of <issue> (its body given, else issue()'s) run to
-# its end, a 1 KB mockup stored for the second issue first. Its build keeps its worktree path ($STUB/wt), the copy beside
-# it ($STUB/mockup-at-build) and its brief ($STUB/build-brief); the reviewer's prompt is kept in $STUB/asked.
+# mockuprun <issue> [<issue with a stored mockup>] [<body>] [<mockup html>]: a card of <issue> (its body given, else
+# issue()'s) run to its end, a mockup (the html given, else 1 KB) stored for the second issue first. Its build keeps its
+# worktree path ($STUB/wt), the copy beside it ($STUB/mockup-at-build), the frames file beside it
+# ($STUB/frames-at-build) and its brief ($STUB/build-brief); the reviewer's prompt is kept in $STUB/asked.
 mockuprun() {
   setup "[$(issue "$1" 2026-01-01 | jq -c --arg b "${3:-}" 'if $b == "" then . else .body = $b end')]"
-  [ -z "${2:-}" ] || { mkdir -p "$ST/mockups" && mkhtml "$ST/mockups/$2.html" 1024; } || fail "the mockup of issue $2 could not be stored"
-  printf '%s\n' 'printf "%s" "$PWD" > "$STUB/wt"; cp "$PWD.mockup.html" "$STUB/mockup-at-build" 2>/dev/null; cp "$STUB/brief" "$STUB/build-brief"; echo two >> a.txt' > "$STUB/build"
+  [ -z "${2:-}" ] || { mkdir -p "$ST/mockups" && if [ -n "${4:-}" ]; then printf '%s\n' "$4" > "$ST/mockups/$2.html"; else mkhtml "$ST/mockups/$2.html" 1024; fi; } \
+    || fail "the mockup of issue $2 could not be stored"
+  printf '%s\n' 'printf "%s" "$PWD" > "$STUB/wt"; cp "$PWD.mockup.html" "$STUB/mockup-at-build" 2>/dev/null; cp "$PWD.mockup.frames.txt" "$STUB/frames-at-build" 2>/dev/null; cp "$STUB/brief" "$STUB/build-brief"; echo two >> a.txt' > "$STUB/build"
   # stub: the codex stub's review keeps the prompt it is given, so the case reads the review brief.
   sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
   echo "$GO" > "$STUB/review.1"
@@ -104,6 +106,47 @@ t_mockupcard() {
   ! grep -qF -- "$SHOTSL" "$STUB/asked" || fail "the review brief of issue 7 has the shots line: $SHOTSL"
   [ ! -d "$wt" ] || fail "the card of issue 7 did not end: its worktree $wt is still there"
   [ ! -e "$wt.mockup.html" ] || fail "$wt.mockup.html is still there after the card of issue 7 ended"
+  # Issue 2916: a mockup with no <pre> has no terminal frames, so no frames file and no frames line.
+  [ ! -e "$STUB/frames-at-build" ] || fail "the build of issue 7, whose mockup has no <pre>, had a .mockup.frames.txt: $(head -c 200 "$STUB/frames-at-build")"
+  ! grep -qF 'Its terminal frames as text' "$STUB/build-brief" "$STUB/asked" || fail "a brief of issue 7, whose mockup has no <pre>, has a frames line"
+}
+# Bug caught (issue 2916): a card whose mockup draws a terminal view in <pre> frames got only the HTML, so a view built
+# unlike its frame passed its build and review; and the frames file outlived the card. The frames are given as text
+# (tags gone, entities decoded, an upper-case PRE too), each under its nearest heading and its width, and the build
+# and review briefs name the file right after the mockup line.
+t_mockupframes() {
+  local wt l exp m b
+  m=$'<!doctype html><html><body>\n<h2>Units <em>pane</em></h2>\n<p>x</p><header>no</header>\n<PRE class="t">\n'
+  m+=$'Build  ━━━━━━  step 1 of 6\n<span class="dim">a &lt;b&gt; &amp; c</span>&#9472;&#x2501;\n</pre>\n<h3>Footer</h3><pre>q quit</pre>\n</body></html>'
+  mockuprun 7 7 '' "$m"
+  wt=$(<"$STUB/wt")
+  exp=$'## Units pane\nwidth 26\nBuild  ━━━━━━  step 1 of 6\na <b> & c─━\n\n## Footer\nwidth 6\nq quit'
+  [ "$(cat "$STUB/frames-at-build" 2>&1)" = "$exp" ] || fail "the build of issue 7 had not the frames text beside its worktree; it had: $(cat "$STUB/frames-at-build" 2>&1)"
+  l="Its terminal frames as text: $wt.mockup.frames.txt. A terminal view you change matches its frame line for line: the parts of each line in the frame's order, its labels and its marks. Name each line that differs and why."
+  for b in build-brief asked; do
+    grep -A1 -xF "Mockup (the approved spec): $wt.mockup.html. Compare the page you change with it." "$STUB/$b" | tail -n 1 | grep -qxF -- "$l" \
+      || fail "the $b of issue 7 lacks, right after its mockup line, the line: $l"
+    grep -qxF 'The review reports a line of a changed terminal view that differs from its frame, with no reason in the issue, as a P2 finding.' "$STUB/$b" \
+      || fail "the $b of issue 7 lacks the P2 line for a terminal view unlike its frame"
+  done
+  [ ! -e "$wt.mockup.frames.txt" ] || fail "$wt.mockup.frames.txt is still there after the card of issue 7 ended"
+}
+# Bug caught (issue 2916): frames text over 200,000 characters was written for the card to read whole, or a byte count
+# refused text of fewer characters. Frames of exactly 200,000 characters (each ━ three bytes) are written with their
+# line; one more character and no file and no frames line, with the mockup line and exit 0 still.
+t_mockupframesmax() {
+  local d=$T/$CASE/in k
+  setup '[]'
+  mkdir -p "$d" "$ST/mockups" || fail "the folders could not be made"
+  # "## H\n" (5) + "width N\n" (13) + the frame + "\n" (1): 200,000 characters with a frame of 199,981.
+  for k in 7:199981 8:199982; do
+    { printf '<h1>H</h1><pre>'; head -c "${k#*:}" /dev/zero | tr '\0' a | sed 's/a/━/g'; printf '</pre>\n'; } > "$ST/mockups/${k%:*}.html" || fail "mockup ${k%:*} could not be made"
+  done
+  fx_in "for k in 7 8; do cardmockup $d/w-\$k \$k '{}' > $d/\$k.out; echo \$? > $d/\$k.rc; done"
+  [ "$(cat "$d/7.rc")" = 0 ] && [ "$(jq -Rrs length "$d/w-7.mockup.frames.txt")" = 200000 ] && grep -qF "Its terminal frames as text: $d/w-7.mockup.frames.txt." "$d/7.out" \
+    || fail "frames of 200,000 characters were not written with their line (exit $(cat "$d/7.rc")): $(head -c 300 "$d/7.out") $(head -c 300 "$T/$CASE/run.out")"
+  [ "$(cat "$d/8.rc")" = 0 ] && [ ! -e "$d/w-8.mockup.frames.txt" ] && ! grep -qF 'terminal frames' "$d/8.out" && grep -qF "Mockup (the approved spec): $d/w-8.mockup.html." "$d/8.out" \
+    || fail "frames of 200,001 characters were written, or their line or the mockup line was wrong (exit $(cat "$d/8.rc")): $(head -c 300 "$d/8.out")"
 }
 # Bug caught (issue 2915): a review follow-up filed as an issue, with no mockup of its own, built and was reviewed with
 # no mockup though the issue it follows (#7, closed, so not among the open issues) had one stored.

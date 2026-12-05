@@ -229,6 +229,16 @@ A retried card gets a new copy. The copy goes when the card ends. With no mockup
 card that blocks keeps its copy with its kept patch. A retried card that would land that patch with no review gets a
 review first, with no build, when the mockup you stored since is not the one the kept review read.
 
+A mockup can draw a terminal view as fixed-width text in `<pre>` elements. Then the card also gets
+`<worktree>.mockup.frames.txt` beside the copy. It holds the text of each `<pre>`, with tags removed and entities
+decoded. Above each frame are a line `## <the nearest heading before it>` and a line `width <the longest line's
+characters>`. The build, fix and review briefs have this line after the mockup line: `Its terminal frames as text:
+<worktree>.mockup.frames.txt. A terminal view you change matches its frame line for line: the parts of each line in
+the frame's order, its labels and its marks. Name each line that differs and why.` The review reports a line of a
+changed terminal view that differs from its frame as a P2 finding, unless the issue gives a reason for it. Colours,
+bold text and the space between lines are not compared. A mockup with no `<pre>`, or with frames text over 200,000
+characters, gives no frames file and no frames line. The frames file goes when the card ends, as the copy does.
+
 A card can take pictures of its mockup and of the page it changes with `conveyor.sh shots <mockup> <page>`
 ([Commands](commands.md)). The pictures go to `<worktree>.shots/`, beside the worktree, so the change never holds
 them, and they go when the card ends. This is the only browser a card may start: no test starts a browser. The

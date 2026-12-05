@@ -15,10 +15,15 @@
 # A card that blocks keeps its copy with its patch (block(), lib/push.sh), so a retry that would land that patch on its
 # kept review, with no review, has it reviewed again when its own copy is not the one that review read (mockupsame(),
 # resumeplan() in lib/card.sh).
-# Prints the line, or nothing; fails, saying why, when the copy cannot be made (1) or GitHub's limit refused a read (3).
+# A mockup with a <pre> element (a terminal view drawn as fixed-width text, issue 2916) also gets its frames as text
+# (mockupframes(), below) in <worktree>.mockup.frames.txt beside the copy, removed with it as the card ends; block()
+# does not keep it, as a retry makes it again from its copy. Its brief lines follow the mockup line. Frames text over
+# MOCKUPFRAMESMAX characters is not written, and those lines are left out.
+# Prints the lines, or nothing; fails, saying why, when the copy or its frames file cannot be made (1) or GitHub's limit
+# refused a read (3).
 cardmockup() { # <worktree> <issue number> <issue json>
-  local n=$2 j=$3 i=0 rc
-  rm -f "$1.mockup.html"
+  local n=$2 j=$3 i=0 rc f
+  rm -f "$1.mockup.html" "$1.mockup.frames.txt"
   [ "$n" != 0 ] && [ -f "$MOCKUPS/$n.html" ] || n=''
   [ -n "$n" ] || compgen -G "$MOCKUPS/*.html" > /dev/null || return 0
   while [ -z "$n" ]; do
@@ -32,7 +37,31 @@ cardmockup() { # <worktree> <issue number> <issue json>
     n=''
   done
   cp "$MOCKUPS/$n.html" "$1.mockup.html" 2>/dev/null || { rm -f "$1.mockup.html"; echo "the engine could not copy the approved mockup $MOCKUPS/$n.html to $1.mockup.html"; return 1; }
+  f=$(mockupframes "$1.mockup.html" 2>&1) && { [ -z "$f" ] || printf '%s\n' "$f" > "$1.mockup.frames.txt"; } \
+    || { rm -f "$1.mockup.html" "$1.mockup.frames.txt"; echo "the engine could not write the frames of the approved mockup $MOCKUPS/$n.html to $1.mockup.frames.txt: ${f:0:300}"; return 1; }
   printf 'Mockup (the approved spec): %s.mockup.html. Compare the page you change with it.\n' "$1"
+  [ -z "$f" ] || printf '%s\n' "Its terminal frames as text: $1.mockup.frames.txt. A terminal view you change matches its frame line for line: the parts of each line in the frame's order, its labels and its marks. Name each line that differs and why." \
+    'The review reports a line of a changed terminal view that differs from its frame, with no reason in the issue, as a P2 finding.'
+}
+MOCKUPFRAMESMAX=200000
+# The text of each <pre> element of an HTML file (tags removed, entities decoded, the newline after <pre> and the
+# newlines at its end left out), each led by `## <the text of the nearest heading before it>` and `width <the
+# longest line's characters>`, a blank line between two; nothing for a file with no <pre>, or when the text is over
+# MOCKUPFRAMESMAX characters. jq, not node: the engine does not run node.
+mockupframes() { # <html file>
+  # shellcheck disable=SC2016 # a jq program
+  jq -Rrsj --argjson max "$MOCKUPFRAMESMAX" '
+    def hex: ascii_downcase | explode | reduce .[] as $c (0; . * 16 + (if $c >= 97 then $c - 87 else $c - 48 end));
+    def chr: if . > 0 and . < 1114112 and (. < 55296 or . > 57343) then [.] | implode else [65533] | implode end;
+    def txt: gsub("<[^>]*>"; "") | gsub("&(?<e>#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);"; .e as $e
+      | if $e | test("^#[xX]") then $e[2:] | hex | chr elif $e[0:1] == "#" then $e[1:] | tonumber | chr
+        else {lt: "<", gt: ">", amp: "&", quot: "\"", apos: ([39] | implode), nbsp: ([160] | implode)}[$e] // "&\($e);" end);
+    reduce (match("<(h[1-6]|pre)(?:\\s[^>]*)?>([\\s\\S]*?)</\\1\\s*>"; "gi") | [.captures[0].string, .captures[1].string // ""]) as [$t, $in]
+      ({h: "", f: []}; if ($t | ascii_downcase) == "pre" then
+         ($in | gsub("\r"; "") | txt | sub("^\n"; "") | sub("\n+$"; "")) as $x
+         | .f += ["## \(.h)\nwidth \($x | split("\n") | map(length) | max // 0)\n\($x)\n"]
+       else .h = ($in | txt | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "")) end)
+    | .f | join("\n") | if length > $max then "" else . end' "$1"
 }
 # The line that asks a build or fix session for pictures of the mockup and of its page (`conveyor.sh shots`,
 # commands/shots.sh), printed by mockupshots() when the card has its mockup copy (cardmockup() above), and nothing for a
