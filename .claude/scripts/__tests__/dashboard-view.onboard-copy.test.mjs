@@ -210,6 +210,23 @@ test('Setup: Copy from a project sends The Test step before Only the Test step r
     `Next on Testing & checks, solo and off here, on and on in widgetshop: The Test step goes on before Only the Test step runs tests: ${JSON.stringify(lim)}`);
 });
 
+// Bug: Next sent Most reviews per card before Least reviews per card, so a copy of Most 4, Least 2 into a project at
+// Most 10, Least 8 sent reviewsmax=4 first, which the engine refuses while Least is 8 (reviewsbad(),
+// pylib/control/rules.py), and reviewsmin=2 was never sent. Least goes first when the Most sent is under the Least here.
+test('Setup: Copy from a project sends Least reviews per card first when the copied Most is under the Least here', async () => {
+  const w = boot({ query: RULES_SAMPLE });
+  const d = snap('buildhost'), r = d.panels.rules.data, pack = { max: 3, min: 1, minorStop: true };
+  Object.assign(r, { packReviews: pack });
+  Object.assign(r.control.rules, { reviewsmax: 10, reviewsmin: 8 });
+  Object.assign(r.others.widgetshop, { packReviews: pack });
+  Object.assign(r.others.widgetshop.control.rules, { reviewsmax: 4, reviewsmin: 2 });
+  deliver(w, d);
+  copy(w);
+  const all = Object.values(await walk(w)).flatMap(rulesArgs);
+  assert.ok(all.includes('reviewsmax=4') && all.indexOf('reviewsmin=2') >= 0 && all.indexOf('reviewsmin=2') < all.indexOf('reviewsmax=4'),
+    `Most 10, Least 8 here, Most 4, Least 2 in widgetshop: reviewsmin=2 goes before reviewsmax=4: ${JSON.stringify(all)}`);
+});
+
 // Bug: Next sent the rows in the Rules group's order, so Push on landing went on before Send landed cards to was saved
 // as Pull request (a landing could push to the default branch in between), and Your issues start in (which wakes the
 // loop) before the dependency guard. The rules that start work go last in their step when they start it.

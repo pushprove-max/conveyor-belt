@@ -48,8 +48,8 @@ test('Presets: the preset picked lists the changes, a cleared box is skipped, an
   // the Rules tab's group and the heading of its part.
   assert.deepEqual(Array.from(det().querySelectorAll('tbody tr.pre-group'), (tr) => [tr.textContent, tr.classList.contains('pre-part')]),
     [['Belt & lanes', false], ['Belt concurrency', true], ['Testing & checks', false], ['Card checks', true], ['Landing & push', false], ['Pre-push verification', true]]);
-  // 59 rules a preset can hold (#2553 added 18), 5 of them in Solo.
-  assert.match(det().textContent, new RegExp(`1 rule of the preset already has its value\\. ${59 - 5} rules not in the preset stay as they are\\.`), 'same, and not in it');
+  // 62 rules a preset can hold (#2553 added 18, #2873 the three review rules), 5 of them in Solo.
+  assert.match(det().textContent, new RegExp(`1 rule of the preset already has its value\\. ${62 - 5} rules not in the preset stay as they are\\.`), 'same, and not in it');
   const would = () => det().querySelector('.rules-would').textContent;
   assert.match(would(), /the fix card of a red main keeps its own.*linked test files run on main before a push/);
   tick(w, 'preset-row-pushCheck', false);
@@ -180,7 +180,7 @@ test('Presets: the editor steps Cards at once and takes a combined run at a UTC 
   assert.deepEqual(Array.from(ed().querySelectorAll('.rules-group[data-set]'), (g) => [g.dataset.set, g.querySelector('h5').textContent, rulesByPart(g, 'h6')]), [
     ['queue', 'Queue & intake', [['Issue filtering', ['P0', 'P1', 'P2', 'P3', 'followups', 'blockrun', 'never', 'depGuard', 'followupdepth']],
       ['Where new issues start', ['start', 'startCollaborator', 'flakyheld']], ['Large issue splitting', ['split']]]],
-    ['models', 'Models & AI', [['Card seats', ['model', 'tests', 'fix', 'testFix', 'reviewer', 'judge', 'judgeOn', 'judgeRare', 'judgeAlways']], ['Automatic model routing', ['pick']],
+    ['models', 'Models & AI', [['Reviews', ['reviewsmax', 'reviewsmin', 'minorstop']], ['Card seats', ['model', 'tests', 'fix', 'testFix', 'reviewer', 'judge', 'judgeOn', 'judgeRare', 'judgeAlways']], ['Automatic model routing', ['pick']],
       ['Accounts & code search', ['account', 'reviewAccount', 'serena']]]],
     ['belt', 'Belt & lanes', [['Belt concurrency', ['cap', 'lanes', 'laneLend']]]],
     ['testing', 'Testing & checks', [['Card checks', ['lint', 'testskip', 'teststep', 'teststeponly', 'failfast']], ['Mutation testing', ['mutwhen', 'mutmin']],

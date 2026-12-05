@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Rules destination, part 2 (issue 2790) on its page, in jsdom: Rules › Presets (the editor of all
-// 59 preset fields in the seven groups, the settings a preset holds with no row), Rules › Setup Wizard (the checklist
+// 62 preset fields in the seven groups, the settings a preset holds with no row), Rules › Setup Wizard (the checklist
 // rail of Step 0 and the seven groups) and Rules › Model Prices (the :fast editor and Add model), each with the
 // mockup's button labels. The behaviour of each part on its own: dashboard-view.rules-presets.test.mjs,
 // dashboard-view.setup-studio.test.mjs and dashboard-view.rules-prices.test.mjs.
@@ -33,10 +33,10 @@ function presets(query) {
 // The In preset boxes of each group of the editor, by the group's data-set, in their order on the page.
 const inBoxes = (el) => Array.from(el.querySelectorAll('[data-act^="preset-in-"]'), (x) => x.dataset.act.slice('preset-in-'.length));
 const byGroup = (w) => Array.from(pp(w).querySelectorAll('.rules-group[data-set]'), (g) => [g.dataset.set, inBoxes(g)]);
-// The 59 preset fields in the groups of the Rules view, as the Rules tab places their rows.
+// The 62 preset fields in the groups of the Rules view, as the Rules tab places their rows.
 const EDITOR = [
   ['queue', ['P0', 'P1', 'P2', 'P3', 'followups', 'blockrun', 'never', 'depGuard', 'followupdepth', 'start', 'startCollaborator', 'flakyheld', 'split']],
-  ['models', ['model', 'tests', 'fix', 'testFix', 'reviewer', 'judge', 'judgeOn', 'judgeRare', 'judgeAlways', 'pick', 'account', 'reviewAccount', 'serena']],
+  ['models', ['reviewsmax', 'reviewsmin', 'minorstop', 'model', 'tests', 'fix', 'testFix', 'reviewer', 'judge', 'judgeOn', 'judgeRare', 'judgeAlways', 'pick', 'account', 'reviewAccount', 'serena']],
   ['belt', ['cap', 'lanes', 'laneLend']],
   ['testing', ['lint', 'testskip', 'teststep', 'teststeponly', 'failfast', 'mutwhen', 'mutmin', 'suiteMode', 'suiteAtOnce', 'suiteMachine']],
   ['landing', ['visible', 'push', 'landAs', 'prMerge', 'pushCheck', 'pushbatch', 'pushbatchwhen', 'pushbatchtests']],
@@ -44,16 +44,17 @@ const EDITOR = [
   ['automation', ['testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'healsdays', 'docsweeps', 'harmbatch']]];
 
 // Bugs it catches: Rules › Presets on v2 that shows another panel of the tab, and an editor that leaves out one of the
-// 59 fields a preset can hold (the 18 settings #2553 added, the blockrun, fix, testFix and tests seats), draws one twice,
-// or puts one in the wrong group of the Rules view, or in no group: the boxes are read inside each group, so Cards at
-// once under Queue & intake and Blocked cards in a row under Belt & lanes fail.
-test('v2 Rules › Presets: the editor has an In preset box for each of the 59 preset fields, each in its group', () => {
+// 62 fields a preset can hold (the 18 settings #2553 added, the blockrun, fix, testFix and tests seats, the three review
+// rules), draws one twice, or puts one in the wrong group of the Rules view, or in no group: the boxes are read inside
+// each group, so Cards at once under Queue & intake and Blocked cards in a row under Belt & lanes fail. The Tests and
+// fix seats, which have no row, stay with Builder, after the Reviews card that opens Models & AI.
+test('v2 Rules › Presets: the editor has an In preset box for each of the 62 preset fields, each in its group', () => {
   const w = presets('?tab=rules&view=presets');
   assert.deepEqual(shown(w), ['panel-rules-presets'], 'Presets alone');
   act(pp(w), 'preset-new').click();
   const keys = inBoxes(pp(w));
-  assert.equal(keys.length, 59, `59 fields: ${keys.join(' ')}`);
-  assert.equal(new Set(keys).size, 59, 'each field once');
+  assert.equal(keys.length, 62, `62 fields: ${keys.join(' ')}`);
+  assert.equal(new Set(keys).size, 62, 'each field once');
   assert.deepEqual(GROUPS, EDITOR.map(([g]) => g));
   assert.deepEqual(byGroup(w), EDITOR, 'each field in its own group, and none out of the groups');
 });

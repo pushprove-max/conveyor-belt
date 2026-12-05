@@ -22,7 +22,7 @@ from .checks import isnum, unwhole
 from .core import Refused, clock, dump, load, merge, read, readfile, write
 from .jq import Fails, alt, canon, dot, first, getpath, index, same, setpath, text
 from .routes import folder
-from .rules import SOLOBAD, TESTSKIPBAD, testrulesbad, trio
+from .rules import SOLOBAD, TESTSKIPBAD, reviewsbad, testrulesbad, trio
 from .seats import KIND, MODEL
 
 PRESETID = r"^[a-z0-9][a-z0-9-]{0,63}$"
@@ -353,13 +353,22 @@ def put(c, x, top, pf, sn=()):
 
 def save(o, c, new, held, what, err):
     """presetwrite(): the new record, checked as control checks one, written once (core.write()); Refused (2) when
-    the checks refuse it."""
+    the checks refuse it, or refuse its review rules as `control rules` does (reviewspair())."""
     if not whole(new, o):
         raise Refused(f"conveyor: preset {what}: the control record it would make is refused by the record's checks; nothing changed", 2)
-    w = testrulesbad(new, trio(c))
+    w = testrulesbad(new, trio(c)) or reviewspair(c, new, o.get("reviews"))
     if w:
         raise Refused(f"conveyor: preset {what}: {w}; nothing changed", 2)
     return write(o["control"], dump(c), new, held, (o["holdlog"], f"preset {what}", clock(o.get("clock"))), err)
+
+
+def reviewspair(c, new, pack):
+    """presetreviewsbad(): why the record new is refused for its review rules, a reviewsmin in force over the
+    reviewsmax in force (rules.reviewsbad(), pack the reviews= key); None when it holds, or when new keeps the record
+    c's reviewsmax and reviewsmin (as `control rules` checks only a command that sets one)."""
+    if all(same(new["rules"].get(k), c["rules"].get(k)) for k in ("reviewsmax", "reviewsmin")):
+        return None
+    return reviewsbad(new, "rules", ["reviewsmax="], pack)
 
 
 def lanesbad(c, x, o):

@@ -106,6 +106,30 @@ t_presetskipset() {
   out=$(loop preset putback) && [ "$(jq -c .cap <<<"$out")" = 6 ] || fail "preset putback after apply solo --skip cap set the skipped cap: $(jq -c .cap <<<"$out")"
 }
 
+# Bug it catches: a preset that holds the review rules (reviewsmax, reviewsmin and minorstop, the Rules tab's
+# Reviews rows) is refused, "this version of Conveyor has no such rule", or its apply leaves the record's review rules
+# as they were.
+t_presetreviews() {
+  local out
+  setup '[]'
+  out=$(loop preset save Reviews --set '{"rules": {"reviewsmax": 6, "reviewsmin": 2, "minorstop": false}}' 2>&1) \
+    || fail "preset save of the three review rules was refused: $out"
+  out=$(loop preset apply reviews) && [ "$(jq -c '[.rules.reviewsmax, .rules.reviewsmin, .rules.minorstop]' <<<"$out")" = '[6,2,false]' ] \
+    || fail "preset apply reviews did not write reviewsmax 6, reviewsmin 2 and minorstop off: $(jq -c '.rules' <<<"$out")"
+}
+
+# Bug it catches: a preset's apply checked each review rule's shape but not the pair, so a preset of reviewsmin 4
+# saved a Least over Most (the pack's reviewsmax 3) that `control rules reviewsmin=4` refuses.
+t_presetreviewspair() {
+  local out
+  setup '[]'
+  loop preset save Least --set '{"rules": {"reviewsmin": 4}}' > /dev/null || fail "preset save of reviewsmin 4 was refused"
+  # Both writers (CONVEYOR_PY_VERIFY): the shell's presetreviewsbad() and pylib's reviewspair() must refuse it alike.
+  out=$(CONVEYOR_PY_VERIFY=1 loop preset apply least 2>&1) && fail "preset apply of reviewsmin 4 over the pack's reviewsmax 3 was taken: $out"
+  [[ $out == *"preset apply least: reviewsmin 4 is more than reviewsmax 3; nothing changed"* ]] || fail "preset apply least did not say why it was refused: $out"
+  out=$(loop control) && [ "$(jq -c '.rules.reviewsmin' <<<"$out")" = null ] || fail "preset apply least wrote reviewsmin: $(jq -c .rules <<<"$out")"
+}
+
 # Bug it catches (the review's case): the Board's Undo of its apply, sent after another apply from a shell, undid that
 # other apply and left the Board's in force; or an Undo with the right time was refused.
 t_presetundoat() {
@@ -219,8 +243,8 @@ t_presetdiff() {
   loop preset save Seats --set '{"cap": 6, "guard": 90, "reviewer": {"cli": "opencode", "model": "m1", "effort": "low"}}' > /dev/null || fail "preset save with a seat failed"
   # The CLI's command is renamed in the engine's shell: a machine that lacks it, whatever this one has installed.
   out=$(engine_once '. "$HERE/lib/preset.sh"; CLIBIN[opencode]=no-opencode-here; presetdiff "$(ctl)" "$(presetget seats)"') || fail "preset diff failed: $out"
-  [ "$(jq -c '[.changes[] | [.key, .now, .after, .kept]], .same, .notin' <<<"$out" | tr '\n' ' ')" = '[["guard",98,90,null],["reviewer",'"$was"',{"cli":"opencode","model":"m1","effort":"low"},"kept: the CLI is not installed"]] ["cap"] 56 ' ] \
-    || fail "preset diff of Seats is not guard 98 to 90, the reviewer kept for its CLI, cap the same, 56 rules not in it: $out"
+  [ "$(jq -c '[.changes[] | [.key, .now, .after, .kept]], .same, .notin' <<<"$out" | tr '\n' ' ')" = '[["guard",98,90,null],["reviewer",'"$was"',{"cli":"opencode","model":"m1","effort":"low"},"kept: the CLI is not installed"]] ["cap"] 59 ' ] \
+    || fail "preset diff of Seats is not guard 98 to 90, the reviewer kept for its CLI, cap the same, 59 rules not in it: $out"
   out=$(engine_once '. "$HERE/lib/preset.sh"; CLIBIN[opencode]=no-opencode-here; locked presetapply seats') || fail "preset apply seats failed: $out"
   [ "$(jq -c '[.guard, .reviewer, (.preset.set | has("reviewer"))]' <<<"$out")" = "[90,$was,false]" ] \
     || fail "apply wrote a seat whose CLI is not installed, or recorded it as taken in the preset's set: $(jq -c '{guard, reviewer, preset}' <<<"$out")"

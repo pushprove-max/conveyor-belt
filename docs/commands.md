@@ -256,9 +256,15 @@
     is refused the same way. The pack check refuses a `review.minReviews` over `review.maxReviews`. If a pack change
     puts `review.maxReviews` under the `reviewsmin` of this command, the reviews use that `review.maxReviews` as the
     least too. The other rules stay as you set them.
-  - `minorstop=on|off`: whether a review whose findings are all new and all P2 or P3 ends the reviews. On, the
-    default, the card lands and files them as follow-ups. Off, it gets a fix round and another review, until
+  - `minorstop=on|off`: whether a review whose findings are all new and all P2 or P3 ends the reviews once the card
+    has had `reviewsmin` reviews. On, the default, the card lands and files them as follow-ups. Off, it gets a fix round and another review, until
     `reviewsmax`.
+
+  The Board sets the three rules in the **Reviews** part of the Rules tab's **Models & AI** group, and a preset can
+  hold them ([The Rules panel](board.md#the-rules-panel)). The last row of that part, **Why the last 50 cards stopped
+  reviewing**, shows why the reviews ended for each of this project's last 50 cards that ended them, one count for
+  each reason: a clean review (`go`), minor findings (`new-p2`), the `reviewsmax` limit (`max-reviews`), a repeat
+  finding (`repeat`), and a conflict or test fix (`rebased`, `test-fix`, `lint-fix` or `land`).
 
   With the three defaults, a card gets 3 reviews at most, plus the extra reviews after a fix of a privacy hit or of a
   P1 on a last review. The first review whose findings are all new and all P2 or P3 ends them

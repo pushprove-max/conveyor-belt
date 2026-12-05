@@ -47,7 +47,7 @@
   // The rules a preset can set, as lib/preset.sh's PRESETRULES (under the record's rules) and PRESETTOP.
   const UNDER = new Set(['P0', 'P1', 'P2', 'P3', 'followups', 'push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch',
     'pushbatchwhen', 'pushbatchtests', 'split', 'pick', 'cardusd', 'issueusd', 'dayusd', 'healsdays', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues',
-    'blockrun', 'followupdepth', 'docsweeps', 'harmbatch', 'flakyheld', 'mutwhen', 'mutmin', 'never', 'serena']);
+    'blockrun', 'followupdepth', 'docsweeps', 'harmbatch', 'flakyheld', 'mutwhen', 'mutmin', 'never', 'serena', 'reviewsmax', 'reviewsmin', 'minorstop']);
   // The fix seats: a seat as the others, but one that names a model alone is kept by a save (presetrules(), lib/preset.sh).
   const FIXSEATS = ['fix', 'testFix'], ANYSEAT = SEATS.concat(FIXSEATS);
   const ON = [[true, 'On'], [false, 'Off']], PACK = "Pack's setting";
@@ -95,7 +95,7 @@
     ['judgeOn', 'Judge', 'A judge reads each review finding.', 'models', ON], ['judgeRare', 'May decline as a rare case', 'The levels at which the judge may decline a finding.', 'models', 'levels'], ['judgeAlways', 'Findings the Judge always accepts','The finding kinds the judge always accepts.', 'models', 'kinds'],
     ['testissues', 'Tests page actions file an issue', 'A Tests page action files a GitHub issue for its card.', 'automation', ON], ['foremanissues', 'Foreman orders file an issue', 'A Foreman order files a GitHub issue for its card.', 'automation', ON],
     ['followupissues', 'Review follow-ups file an issue', 'A review follow-up files a GitHub issue for its card.', 'automation', ON], ['releaseissues', 'Release fix cards file an issue', 'A release fix card files a GitHub issue for its card.', 'automation', ON],
-    ['splitissues', 'Split parts file an issue', 'A split part files a GitHub issue for its card.', 'automation', ON],
+    ['splitissues', 'Split parts file an issue', 'A split part files a GitHub issue for its card.', 'automation', ON], ['reviewsmax', null, null, 'models', { step: [1, 50], from: 3, off: PACK }], ['reviewsmin', null, null, 'models', { step: [1, 50], from: 1, off: PACK }], ['minorstop', null, null, 'models', [[true, 'On'], [false, 'Off'], [null, PACK]]],
   ];
   const RULE = new Map(RULES.map((x) => [x[0], x]));
   // The Rules panel's rows (their data-rule) and the preset rules each shows.
@@ -107,14 +107,14 @@
     testissues: ['testissues'], foremanissues: ['foremanissues'], followupissues: ['followupissues'], releaseissues: ['releaseissues'], splitissues: ['splitissues'],
     lanes: ['lanes', 'laneLend'], suite: ['suiteMachine'], mutation: ['mutwhen', 'mutmin'], never: ['never'], followupdepth: ['followupdepth'],
     'start-collaborator': ['startCollaborator'], flakyheld: ['flakyheld'], account: ['account'], 'review-account': ['reviewAccount'], serena: ['serena'],
-    dayusd: ['dayusd'], docsweeps: ['docsweeps'], harmbatch: ['harmbatch'] };
+    dayusd: ['dayusd'], docsweeps: ['docsweeps'], harmbatch: ['harmbatch'], reviewsmax: ['reviewsmax'], reviewsmin: ['reviewsmin'], minorstop: ['minorstop'] };
   // The preset rule k in the editor's groups (SETS): its row (rowOf); its group (groupOf), the one whose parts hold that
   // row, or for a rule no row shows (the Tests and fix seats, Blocked cards in a row) its own in RULES, where it takes
-  // the first row of its group's first part; and placeOf, [the part's heading (partOf, of that row), the row's place in SETS].
+  // the Builder's row (a seat: SEATS, FIXSEATS) or the first row of its group's first part; and placeOf, [the part's heading (partOf, of that row), the row's place in SETS].
   const rowOf = (k) => Object.keys(ROWS).find((r) => ROWS[r].includes(k)) || null;
   const groupOf = (k) => { const s = SETS.find((x) => x[3].some((p) => p.slice(2).includes(rowOf(k)))); return s ? s[0] : RULE.get(k)[3]; };
   function placeOf(k) {
-    const rows = SETS.flatMap((s) => s[3].flatMap((p) => p.slice(2))), set = SETS.find((s) => s[0] === groupOf(k)), row = rowOf(k) || (set ? set[3][0][2] : null);
+    const rows = SETS.flatMap((s) => s[3].flatMap((p) => p.slice(2))), set = SETS.find((s) => s[0] === groupOf(k)), row = rowOf(k) || (ANYSEAT.includes(k) ? 'builder' : set ? set[3][0][2] : null);
     return row ? [partOf(row), rows.indexOf(row)] : [null, -1];
   }
   // The elements (el) of the rules of keys ks in group g, in the order of SETS, with a part's heading (head) before the
@@ -793,7 +793,7 @@
   window.DASH_APP.part('rules-presets', function (shared) {
     ({ S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER, CAP0,
       LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl } = shared); SH = shared;
-    [['suiteMode', 'suite-mode'], ['teststep'], ['teststeponly'], ['start'], ['pick']].forEach(([k, at = k]) => { [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[at]; });
+    [['suiteMode', 'suite-mode'], ['teststep'], ['teststeponly'], ['start'], ['pick'], ['reviewsmax'], ['reviewsmin'], ['minorstop']].forEach(([k, at = k]) => { [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[at]; });
     RULE.get('mutwhen')[4] = shared.MUT_WHEN; RULE.get('mutmin')[4] = shared.MUT_MIN.map((n) => [n, `${n}%`]); ['cardusd', 'issueusd'].forEach((k) => { RULE.get(k)[4] = [0, ...shared.USD_STEPS].map((n) => [n, usd(n)]); });
     return { presetMarks, presetsPanel, presetNow, presetHighlights: highlights };  // the setup's Step 0 cards show the chips too
   });

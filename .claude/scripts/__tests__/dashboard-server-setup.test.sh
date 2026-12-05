@@ -173,6 +173,10 @@ for action, args, want in (('model', ['default'], ['builder']), ('start', ['coll
                            # Bug caught: the row Mutation checks (mutwhen, mutmin) was named never, so a confirmed
                            # Never build refused a change of Mutation checks in the setup.
                            ('rules', ['mutwhen=off'], ['mutation']), ('rules', ['mutmin=80'], ['mutation']),
+                           # Bug caught: the three review rules were named never, so a confirmed Never build refused
+                           # the setup's Most and Least reviews per card and Minor findings end the reviews.
+                           ('rules', ['reviewsmax=4'], ['reviewsmax']), ('rules', ['reviewsmin=2'], ['reviewsmin']),
+                           ('rules', ['minorstop=off'], ['minorstop']),
                            ('cap', ['3'], ['cap', 'lanes']), ('cap', ['3', 'keep'], ['cap']),
                            ('split-limits', ['doneWhen=4'], ['split-donewhen']), ('standing', ['asked-fix', 'on'], ['standing-asked-fix']),
                            ('suite-machine', ['local'], ['suite']), ('onboarded', ['build'], []), ('prices', ['clear', 'x'], None)):

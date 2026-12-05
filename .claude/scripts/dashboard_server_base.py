@@ -154,7 +154,7 @@ SETUP_SAME = frozenset({'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'review
 # the row Never build.
 SETUP_NAMED = frozenset({'push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'pushbatch', 'flakyheld',
                          'docsweeps', 'harmbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues',
-                         'splitissues', 'split', 'pick', 'healsdays', 'followupdepth', 'cardusd', 'issueusd', 'dayusd', 'serena', 'teststep'})
+                         'splitissues', 'split', 'pick', 'healsdays', 'followupdepth', 'cardusd', 'issueusd', 'dayusd', 'serena', 'teststep', 'reviewsmax', 'reviewsmin', 'minorstop'})
 
 
 def setup_rules(action, args):
@@ -248,11 +248,11 @@ SPLIT_LIMIT = re.compile(r'(doneWhen|files|areas|chars)=(default|[1-9][0-9]{0,8}
 # test run starts after 1 to 100 landings or at a UTC time HH:MM (pushbatchwhen), on the linked or all test files (pushbatchtests).
 # The rule Serena (serena) names the card sessions that start with Serena, or is off. The rule Test step (teststep) is
 # on, or solo: no Test step while Cards at once is 1. The rule Follow-up depth (followupdepth) is a whole number from 1 to 5.
-# The rule Mutation checks (mutwhen) is off, test, build or both, and its minimum score (mutmin) a whole number from 1 to 100.
+# The rule Mutation checks (mutwhen) is off, test, build or both, and its minimum score (mutmin) a whole number from 1 to 100. Most and Least reviews per card (reviewsmax, reviewsmin): 1 to 50.
 RULE =re.compile(r'(split|pick)=(off|shadow|on)|pushbatchwhen=(100|[1-9][0-9]?|([01][0-9]|2[0-3]):[0-5][0-9])|pushbatchtests=(linked|all)|teststep=(on|solo)|followupdepth=[1-5]'
-                  r'|mutwhen=(off|test|build|both)|mutmin=(100|[1-9][0-9]?)'
+                  r'|mutwhen=(off|test|build|both)|mutmin=(100|[1-9][0-9]?)|reviews(max|min)=(50|[1-4][0-9]|[1-9])'
                   r'|serena=(off|(build|fix|testfix|review|judge)(,(build|fix|testfix|review|judge)){0,4})'
-                  r'|(P[0-3]|followups|(?!P[0-9]+=|mut(when|min)=)[A-Za-z0-9][A-Za-z0-9._:/-]{0,79})=(on|off)')
+                  r'|(P[0-3]|followups|(?!P[0-9]+=|mut(when|min)=|reviewsm(ax|in)=)[A-Za-z0-9][A-Za-z0-9._:/-]{0,79})=(on|off)')
 LABEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,59}')
 PRESET_ID = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')  # a Rules preset's id, as conveyor/lib/preset.sh makes it
 PRESET_RULE = re.compile(r'[A-Za-z][A-Za-z0-9]{0,39}')  # a rule a preset sets, as its preview names it (preset apply --skip)

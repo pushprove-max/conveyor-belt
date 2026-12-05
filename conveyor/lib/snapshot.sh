@@ -197,6 +197,10 @@
 #   split.chars, read by splitcheck(), lib/slices.sh), shown and set in the Rules tab (`conveyor.sh split-limits`):
 #   {doneWhen, files, areas, chars}, each {n, from: pack when the pack sets it, default when the schema's default
 #   counts, default: the schema's default, which Use default sets}; null when the pack cannot be read.
+# packReviews: the pack's review.maxReviews, review.minReviews and review.minorStop, each the schema's default when
+#   left out, as {max, min, minorStop}: the review rules in force while the control record's rules.reviewsmax,
+#   reviewsmin or minorstop is null (reviewrules(), lib/control.sh), shown in the Rules tab's Reviews rows; null when
+#   the pack cannot be read.
 # packLandAs: the pack's push.landAs (main or pr), the rule Land as while the control record's landAs is null; null
 #   when the pack cannot be read.
 # presets: the Rules presets of the machine, as `conveyor.sh preset list` gives them (presetlist(), lib/preset.sh):

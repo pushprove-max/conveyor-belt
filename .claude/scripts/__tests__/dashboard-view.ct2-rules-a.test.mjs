@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Rules destination, part 1 (issue 2789) on its page, in jsdom: the six views of its ribbon, the
-// Rules view's seven groups in 16 cards and its Reserved cores row, and Rules › Lanes (parts/rules-lanes.js lanesShort, lanesIndex), the view of
+// Rules view's seven groups in 17 cards and its Reserved cores row, and Rules › Lanes (parts/rules-lanes.js lanesShort, lanesIndex), the view of
 // the Belt concurrency card alone, which the Lanes row in the Rules view links to, and All projects (the all-projects
 // daily dollar limit: the host file's dayUsd, the machine part's dayUsd and state) first in the Projects view, with its
 // three rows and Save. The lanes planner's own sends are dashboard-view.rules-lanes.test.mjs's.
@@ -62,10 +62,11 @@ test('v2 Rules: Belt & lanes links to Rules › Lanes, and Rules (7 groups) show
   assert.deepEqual([view(w), setsShown(w), planner(w).hidden, short(w).hidden, pickShown(w)], ['rules', ['belt'], true, false, 2], 'back in Rules, at the group picked');
 });
 
-// Bugs it catches: the Rules view's rules in 17 cards, not the mockup's 16 (Mutation testing a card of its own, Usage
-// and Dollar budgets one card, Foreman acts without asking and Skip GitHub issues one card), a rule left out of
-// every card, a rule in two, and a rule moved to a card that is not its own (Weekly guard in Host resources).
-test('v2 Rules (7 groups): 56 rules in 16 cards, each rule in its own card', () => {
+// Bugs it catches: the Rules view's rules in other cards than the mockups' 17 (Mutation testing a card of its own, Usage
+// and Dollar budgets one card, Foreman acts without asking and Skip GitHub issues one card, Reviews the first card of
+// Models & AI), a rule left out of every card, a rule in two, and a rule moved to a card that is not its own (Weekly
+// guard in Host resources).
+test('v2 Rules (7 groups): 60 rules in 17 cards, each rule in its own card', () => {
   // A project whose engine has every rule: full() has no Mutation checks, dollar limits or Split limits, whose rows an
   // older engine does not get.
   const d = full(), r = d.panels.rules.data, lim = { n: 4, from: 'default' };
@@ -73,12 +74,12 @@ test('v2 Rules (7 groups): 56 rules in 16 cards, each rule in its own card', () 
   r.packSplit = { doneWhen: lim, files: lim, areas: lim, chars: lim };
   const w = show('?tab=rules&view=rules', d);
   const cards = Array.from(ruled(w).querySelectorAll('.rules-set'), (s) => [s.dataset.set, Array.from(s.querySelectorAll(':scope > .rules-group'), (g) => g.dataset.group)]);
-  assert.deepEqual(cards, [['queue', ['filter', 'start', 'split']], ['models', ['seats', 'routing', 'accounts']], ['belt', ['concurrency', 'host']],
+  assert.deepEqual(cards, [['queue', ['filter', 'start', 'split']], ['models', ['reviews', 'seats', 'routing', 'accounts']], ['belt', ['concurrency', 'host']],
     ['testing', ['checks', 'mutation', 'suite']], ['landing', ['publish', 'prepush']], ['spend', ['usage']], ['automation', ['standing', 'heals']]]);
   const each = Object.fromEntries(Array.from(ruled(w).querySelectorAll('.rules-group'), (g) => [g.dataset.group, Array.from(g.querySelectorAll('.rules-row'), (x) => x.dataset.rule)]));
   assert.deepEqual(each, {
     filter: ['build', 'never', 'dep-guard', 'followupdepth'], start: ['start', 'start-collaborator', 'start-outside', 'flakyheld'],
-    split: ['split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars'], seats: ['builder', 'reviewer', 'judge', 'judge-always'],
+    split: ['split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars'], reviews: ['reviewsmax', 'reviewsmin', 'minorstop', 'reviewstops'], seats: ['builder', 'reviewer', 'judge', 'judge-always'],
     routing: ['pick'], accounts: ['account', 'review-account', 'serena'], concurrency: ['cap', 'lanes'], host: ['cores'],
     checks: ['lint', 'testskip', 'teststep', 'teststeponly', 'failfast'], mutation: ['mutation'], suite: ['suite-mode', 'atonce', 'suite'],
     publish: ['visible', 'push', 'land-as', 'pr-merge'], prepush: ['push-check', 'pushbatch'], usage: ['guard', 'cardusd', 'issueusd', 'dayusd'],
@@ -87,7 +88,7 @@ test('v2 Rules (7 groups): 56 rules in 16 cards, each rule in its own card', () 
     heals: ['healsdays', 'docsweeps', 'harmbatch'],
   }, 'each live rule in the card the issue\'s table gives it');
   const rules = Object.values(each).flat();
-  assert.equal(new Set(rules).size, 56, `56 rules, none twice: ${rules}`);
+  assert.equal(new Set(rules).size, 60, `60 rules, none twice: ${rules}`);
   assert.equal(ruled(w).querySelectorAll('.rules-sets .rules-row:not(.rules-group .rules-row)').length, 0, 'no rule outside a card');
 });
 

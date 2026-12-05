@@ -395,7 +395,7 @@ def inputs(f, err):
             "t0d": t0d, "t0w": t0w, "t0p": t0p, "priced": pricedok, "m": models, "ow": parts.pk(f, "owners", []),
             "wait": wait + 300, "nobenefit": f.nobenefit, "area": area, "settings": hostcli.modelsettings(host),
             "accts": cards.accounts(f.host), "ga": hostcli.guardaccts(host), "pla": f.text("push.landAs"),
-            "ppm": f.text("push.prMerge"), "pef": f.text("pick", "{}"), "efforts": f.efforts, "psp": parts.splitset(f),
+            "ppm": f.text("push.prMerge"), "pef": f.text("pick", "{}"), "efforts": f.efforts, "psp": parts.splitset(f), "prv": parts.reviewset(f),
             "pst": parts.presetlist(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
             "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, records.loads(k.cards)), "allp": parts.yespaths(f, k.yes),
             "shots": parts.yesshots(f, k.yes), "onm": onm, "logdirs": [f.cards, f.st, f.main],

@@ -52,3 +52,36 @@ test('lanesBrief: one card at once is one open lane, whatever the record', () =>
   assert.deepEqual(brief({ lanes: [['issue']] }, 1), ['All open', 'Card 1: open']);
   assert.deepEqual(brief({ lanes: [['issue']] }, 0), ['All open', 'Card 1: open']);
 });
+
+// The Rules view's Reviews rows, with no page: the review rules in force and the chips of why cards stopped reviewing
+// (parts/rules-suite.js reviewsNow and reviewStopChips). What the view draws with them: dashboard-view.rules-reviews.test.mjs.
+const R = (() => {
+  let make = null;
+  new Function('window', fs.readFileSync(new URL('../../dashboard/parts/rules-suite.js', import.meta.url), 'utf8'))({ DASH_APP: { part: (name, f) => { make = f; } } });
+  return make({});
+})();
+
+// Bugs it catches: a rule the record leaves null read as the default where the pack sets another (the page pressed 3
+// while the engine reviews to the pack's 6); the record's value not winning over the pack's; a least over the most
+// shown as it is, where the engine reads it as the most; a missing record, pack or odd value (a string, 0, 51, 2.5)
+// breaking the row or taken as a value.
+test('reviewsNow: the record, else the pack, else 3, 1 and On; a least over the most reads as the most', () => {
+  assert.deepEqual(R.reviewsNow({}, null), { max: 3, min: 1, minorStop: true, from: { max: 'default', min: 'default', minorStop: 'default' } });
+  assert.deepEqual(R.reviewsNow(undefined, { max: 6, min: 2, minorStop: false }), { max: 6, min: 2, minorStop: false, from: { max: 'pack', min: 'pack', minorStop: 'pack' } });
+  assert.deepEqual(R.reviewsNow({ reviewsmax: 12, reviewsmin: null, minorstop: true }, { max: 6, min: 2, minorStop: false }),
+    { max: 12, min: 2, minorStop: true, from: { max: 'set', min: 'pack', minorStop: 'set' } });
+  assert.equal(R.reviewsNow({ reviewsmin: 5 }, { max: 2, min: 1, minorStop: true }).min, 2, "a least of 5 over the pack's most of 2 reads as 2");
+  for (const odd of ['4', 0, 51, 2.5]) assert.equal(R.reviewsNow({ reviewsmax: odd }, { max: 6 }).max, 6, `reviewsmax ${JSON.stringify(odd)} is not a value`);
+  assert.equal(R.reviewsNow({ minorstop: 'off' }, {}).minorStop, true, 'minorstop "off" (a string) is not a value');
+});
+
+// Bugs it catches: a reason left out, two swapped, the limit's chip not naming Most reviews per card, or a missing or
+// odd count (none, a string, -1) shown as it is; a snapshot with no reviewStops (an older engine) or one that is not
+// an object drawn as chips, where the row says it needs a newer Conveyor.
+test('reviewStopChips: one chip a reason, with its count, in order; none with no reviewStops', () => {
+  assert.deepEqual(R.reviewStopChips({ go: 29, newP2: 14, maxReviews: 4, repeat: 2, other: 1 }, 3),
+    [['Clean review 29', 'ok'], ['Minor findings 14', 'info'], ['Limit of 3 reached 4', 'warn'], ['Repeat finding 2', 'quiet'], ['Conflict or test fix 1', 'quiet']]);
+  assert.deepEqual(R.reviewStopChips({ go: '7', newP2: -1 }, 12).map(([w]) => w),
+    ['Clean review 0', 'Minor findings 0', 'Limit of 12 reached 0', 'Repeat finding 0', 'Conflict or test fix 0']);
+  for (const none of [undefined, null, [], 5]) assert.equal(R.reviewStopChips(none, 3), null, `reviewStops ${JSON.stringify(none)}`);
+});

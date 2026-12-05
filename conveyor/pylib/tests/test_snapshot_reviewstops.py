@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's reviewStops (snapcost.reviewstops()): why the last 50 cards that ended their reviews ended them, from
 the stop of each card's last review line, on review lines read from record lines by the snapshot's own reader
-(rowsio.judgedline()). The whole record's is in test_snapshot_assemble.py (ReviewStops). Run by conveyor/unit/unit.sh
+(rowsio.judgedline()); and its packReviews (parts.reviewset()). The whole record's is in test_snapshot_assemble.py (ReviewStops). Run by conveyor/unit/unit.sh
 when a module named below changes, or from the repository's root:
 python3 -S -m unittest conveyor/pylib/tests/test_snapshot_reviewstops.py."""
 # unit: conveyor/pylib/snapshot/snapcost.py
 # unit: conveyor/pylib/snapshot/rowsio.py
+# unit: conveyor/pylib/snapshot/parts.py
 import calendar
 import importlib
 import json
@@ -19,6 +20,8 @@ if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 rowsio = importlib.import_module("pylib.snapshot.rowsio")
 snapcost = importlib.import_module("pylib.snapshot.snapcost")
+parts = importlib.import_module("pylib.snapshot.parts")
+facts = importlib.import_module("pylib.snapshot.facts")
 
 T0 = calendar.timegm((2026, 11, 1, 0, 0, 0))
 ZERO = {"go": 0, "newP2": 0, "maxReviews": 0, "repeat": 0, "other": 0}
@@ -69,6 +72,34 @@ class ReviewStops(unittest.TestCase):
                {"step": "review", "card": "c5", "time": "2026-11-01T00:00:00Z", "stop": "later"}]
         self.assertEqual(snapcost.reviewstops(odd), ZERO)
         self.assertEqual(stops([review("c1", 60, "go", "GO"), review("c1", 180)]), ZERO)
+
+
+class Pack:
+    """Facts of a pack whose fields are got (packget, as Facts.get gives them: the schema's default already in place
+    of a field left out); bad: the pack fails its check."""
+
+    def __init__(self, got=None, bad=False):
+        self.got, self.bad = got or {}, bad
+
+    def get(self, field):
+        if self.bad:
+            raise facts.PackError("conveyor pack: the pack fails its check")
+        return self.got[field]
+
+
+class PackReviews(unittest.TestCase):
+    """The snapshot's packReviews (parts.reviewset()), the review rules in force where the control record sets none,
+    which the Rules tab's Reviews rows press."""
+
+    def test_pack_values(self):
+        """Bug caught: a field read from another key, or minReviews and maxReviews swapped, so the Rules tab presses
+        another number than the one the engine reviews by."""
+        p = Pack({"review.maxReviews": 6, "review.minReviews": 2, "review.minorStop": False})
+        self.assertEqual(parts.reviewset(p), {"max": 6, "min": 2, "minorStop": False})
+
+    def test_pack_that_fails(self):
+        """Bug caught: a pack that fails its check breaks the whole snapshot, in place of a null packReviews."""
+        self.assertIsNone(parts.reviewset(Pack(bad=True)))
 
 
 if __name__ == "__main__":

@@ -926,8 +926,10 @@ step is a group of the Rules tab, with the same name, the rules of that group an
 1. **Queue & intake**: Build issues, Never build, Wait for the issues it depends on, Follow-up depth, Your new issues start
    in, Collaborators' issues start in, Outside issues, Flaky-test issues start held, and Split large issues and its
    limits.
-2. **Models & AI**: Builder, Reviewer, Judge, Findings the Judge always accepts, Auto-pick models by card group, Card
-   account, Review account and Serena.
+2. **Models & AI**: Most reviews per card, Least reviews per card, Minor findings end the reviews, Builder, Reviewer,
+   Judge, Findings the Judge always accepts, Auto-pick models by card group, Card account, Review account and Serena.
+   The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
+   Step 0 picks a preset or project that sets it.
 3. **Belt & lanes**: Cards at once and Lanes.
 4. **Testing & checks**: Lint check, Run the Test step, Skip Test step at 1 card at once, Run tests in the Test
    step only, Stop a card's tests at the first failure, Mutation checks, Release suite mode, Test files at once and
@@ -1112,6 +1114,21 @@ one control, and the value in force is the selected part.
      does nothing) and **Flaky-test issues start held** (On or Off).
    - **Large issue splitting**: **Split large issues** and its limits.
 2. **Models & AI**
+   - **Reviews**: the review rules of `conveyor.sh control rules` ([Commands](commands.md)). A rule that you have not
+     set shows the pack's value, or the default, with a line that says which.
+     - **Most reviews per card** (`reviewsmax`): the most reviews a card gets. Click 1, 2, 3, 4, 5, 6, 8 or 10, or
+       type a whole number from 1 to 50 in **Custom** and click **Set**. The default is 3.
+     - **Least reviews per card** (`reviewsmin`): the least reviews a card with findings gets, with the same buttons
+       and **Custom** field. Until then, minor findings do not end the reviews: the card fixes them and gets another
+       review. A clean review always ends the reviews. The default is 1. A value over **Most reviews per card** is
+       not saved, and the engine's reason shows under the row.
+     - **Minor findings end the reviews** (`minorstop`): On, once the card has had **Least reviews per card**, a
+       review that finds only P2 or P3 problems ends the reviews, and each finding becomes a follow-up card. Off, the card fixes them and gets another review, up to
+       the most reviews. The default is On.
+     - **Why the last 50 cards stopped reviewing**: a chip for each reason, with the count of this project's last 50
+       cards that ended their reviews for it: **Clean review**, **Minor findings**, **Limit of <n> reached** (n is
+       the most reviews in force), **Repeat finding**, and **Conflict or test fix** (a rebase, a test fix, a lint fix
+       or a landing ended them).
    - **Card seats**: **Builder**, **Reviewer** and **Judge**, each a CLI installed on the loop's machine, then a
      model, then an effort ([Models](configuration.md#models)). The CLIs are claude, codex, opencode and antigravity
      (`agy`). For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models, and
