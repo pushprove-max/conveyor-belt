@@ -221,8 +221,8 @@ export type Push = {
 // cards the Foreman works on (a note that is not a question to the owner), apart from needs. projects: every record of
 // the host file in its order, its snapshot read or not (the METRICS lines' by project; absent: those of loops).
 export type Snap = { projects?: string[]; own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; cardsReady?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number }[]; rates?: Rates[]; pipeline?: Pipeline[] }
-// A follow-up held for a finding on a pipeline file, in Needs you (the snapshot's needsYou.pipeline).
-export type Pipeline = { repo: string; issue: number; title: string }
+// A follow-up held for a finding on a pipeline file, in Needs you (the snapshot's needsYou.pipeline). from: as a Need's.
+export type Pipeline = { repo: string; issue: number; title: string; from?: Need['from'] }
 export type Fast = { state: 'none' | 'unread' | 'norecord' } | { state: 'ok'; branch: string; ahead: number; dirty: number; subject: string }
 export type Research = { state: 'none' } | { state: 'ok'; lastAt: number | null }
 // projectedPct: the limit file's projection.projectedPct, the used percent the limit reaches at the reset at the rates of
@@ -688,10 +688,12 @@ export const OLD_OWN_FETCH = "units: no project gets the keys on the live feed's
 export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: string | null, ownAt: OwnAt | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> & Partial<Pick<State, 'testMap'>> => {
   const mine = ownAt && sameMachine(f, ownAt.ssh) && f.records.some(r => r.repo === own && r.main === ownAt.main) ? own : ''
   const b = boardFrom(f.host, f.records, mine, f.live)
-  // A card's paths and pictures are found, and its actions sent, on the machine and main its snapshot was read at, not
-  // where the session's host file points.
+  // A card's paths and pictures are found, and its actions (a held pipeline change's too) sent, on the machine and main
+  // its snapshot was read at, not where the session's host file points.
   const ssh = f.local ? '' : f.ssh || null
-  if (b.snap) b.snap.needs = b.snap.needs.map(n => ({ ...n, from: { ssh, main: f.records.find(r => r.repo === (n.repo || mine))?.main ?? '' } }))
+  const from = (repo: string) => ({ ssh, main: f.records.find(r => r.repo === (repo || mine))?.main ?? '' })
+  if (b.snap) b.snap.needs = b.snap.needs.map(n => ({ ...n, from: from(n.repo) }))
+  if (b.snap?.pipeline) b.snap.pipeline = b.snap.pipeline.map(p => ({ ...p, from: from(p.repo) }))
   if (own && !ownAt) b.notes.push(OLD_OWN_FETCH)
   // stream.rebuilding holds only records whose own stream is up: another record's feed that is down does not hide one.
   b.notes.unshift(...(f.rebuilding ?? []).filter(x => x.lag > 60).map(x => rebuildingNote(x.repo, x.lag)))

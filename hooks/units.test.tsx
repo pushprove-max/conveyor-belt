@@ -3514,6 +3514,33 @@ test('Queue\'s done line and its Undo stay after the next snapshot drops the hel
   expect(acts(w), 'commands after Queue, a new snapshot, then u').toEqual([['bookstore', 'release', '3890'], ['bookstore', 'hold', '3890']])
 })
 
+// Bug it catches: with the live feed read at owner@oven and the host file pointing at buildbox, Queue, its Undo and
+// Close on a held pipeline change sent `act bookstore release 3890` (hold, close) with no --from, so the fetch ran them
+// on buildbox. Each now names where the feed read the change, as a card's buttons do. The feed holds two projects, each
+// at its own main, so a change given another record's main (the first one's) fails too.
+test('Queue, its Undo and Close on a live feed\'s held pipeline change send the feed\'s machine and that project\'s main', async ($, on) => {
+  const held = (issue: number) => snapshot({ needsYou: { waiting: [], blocked: [], pipeline: [{ issue, title: 'Deploy step change' }] }, control: { mode: 'run' } })
+  const base = JSON.parse(feed(held(3890)))
+  const records = [{ ...base.records[0], main: '/r/other' }, { repo: 'gadgetlab', main: '/r/gadget', snap: JSON.parse(held(91)) }]
+  const w = world(on, 'main', answer(snapshot()), { [FEED]: JSON.stringify({ ...base, host: 'oven', ssh: 'owner@oven', records }) })
+  await start($, 'main')
+  await w.clock.settle()
+  await key($, '2')
+  const ui = await mountPane($)
+  await ui.press({ key: 'release:bookstore/#3890' })
+  await w.clock.settle()
+  await ui.press({ key: 'undo:pipeline:bookstore/#3890' })
+  await w.clock.settle()
+  for (let i = 0; i < 2; i++) await ui.press({ key: 'close:bookstore/#3890' })
+  await w.clock.settle()
+  await ui.press({ key: 'release:gadgetlab/#91' })
+  await ui.unmount()
+  await w.clock.settle()
+  const at = ['--from', 'owner@oven', '/r/other', 'bookstore']
+  expect(acts(w), 'commands after Queue, Undo, then Close twice on the oven feed\'s bookstore #3890, then Queue on its gadgetlab #91')
+    .toEqual([[...at, 'release', '3890'], [...at, 'hold', '3890'], [...at, 'close', '3890'], ['--from', 'owner@oven', '/r/gadget', 'gadgetlab', 'release', '91']])
+})
+
 // Bug it catches: Fix offered from a copy of the Board's FIXES (a fix the Board adds or drops never reached the pane),
 // or a FIXES block of another shape read anyway. Fix comes from panels/needs.js; a broken block names its line and
 // offers no Fix, while Retry still shows.

@@ -514,7 +514,8 @@ NEEDS YOU
   if Push on landing is on. If it is off, use `[ Push now ]`. When the fix card for that check has landed, the line
   says the fix is on main and tells you to use `[ Push now ]`.
   A visible change has `[ Approve ]` and `[ Decline ]`. To add a condition or a reason, use the Board. A held
-  pipeline change has `[ Queue ]` and `[ Close ]`.
+  pipeline change has `[ Queue ]` and `[ Close ]`. On the live feed's board, these go only to the computer and main
+  checkout where the feed read the change, as a card's actions do.
 
 A blocked card under NEEDS YOU is one short line, then its buttons together on the next line, indented. The line
 names the step the card failed at and how long that step ran, when the snapshot gives them. Else it has the first
