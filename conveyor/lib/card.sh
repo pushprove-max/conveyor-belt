@@ -152,19 +152,19 @@ loopstop() { # <verdict> <reviews so far: pass + rounds> <rebased> <tfix> <lfix>
   elif [ -z "$7" ] && [ "$ms" = on ] && [ "$2" -ge "$mn" ] && [ "$(findings "$8" | jq -s 'length > 0 and all(.level != "P0" and .level != "P1")')" = true ]; then echo new-p2
   fi
 }
-testfixprompt() { # <card prompt> <worktree> <the test run's exit> [the failures json of testfails(), as cardfailed() read them] [<attempts key>]
+testfixprompt() { # <card prompt> <worktree> <the test run's exit> [the failures json of testfails(), as cardfailed() read them] [<attempts key>] [<verdicts() json of the run>]
   local f='' file name line n
   # Each failing case with its file and the place it failed, first. A case's line ends with ` (at <file>:<line>: <text>)`
   # when the output gave a stack; a shell case gives none, so its place is the line of its t_<name>() in its file, or, in a
   # standalone test file with no such function, the first line that names the case as `[<name>]` or in quotes (where it
-  # prints its FAIL, or hands its name to the check that does). A failed file that names no case has its own at. Then each file its own time limit stopped (testfails() ownLimit, with a first try's: ownfails(), lib/skiptests.sh) that no failed file names, as the output's end may not. Then the raw end of the output, under its own heading.
+  # prints its FAIL, or hands its name to the check that does). A failed file that names no case has its own at. Then each file its own time limit stopped (testfails() ownLimit, with a first try's: ownfails(), lib/skiptests.sh) that no failed file names, as the output's end may not. Then the notes of failnotes() (lib/failat.sh: the whole output's path, each failure's values and own output, the verdicts, the files not run), which the output's end may have lost. Then the raw end of the output, under its own heading.
   while IFS=$'\037' read -r file name line; do
     [ -n "$file" ] || continue
     if [ -n "$name" ] && [[ $line != *" (at "* ]] && n=$(awk -v p="t_$name() {" -v q="[$name]" -v s="'$name'" -v d="\"$name\"" 'index($0, p) == 1 { print NR; t = 1; exit } !m && (index($0, q) || index($0, s) || index($0, d)) { m = NR } END { if (!t && m) print m }' "$2/$file" 2>/dev/null) && [ -n "$n" ]; then line+=" (at $file:$n)"; fi
     f+="- $file${line:+: $line}"$'\n'
   done < <([ -z "${4:-}" ] || jq -r '[.files[]?.file] as $l | ((.files[]? | .file as $f | if (.cases // []) != [] then .cases[] | [$f, (.name // ""), .line] elif .at then [$f, "", .at] else [$f, "", ""] end), (.ownLimit? | arrays | .[] | strings | select(IN($l[]) | not) | [., "", "went past its own time limit"])) | join("\u001f")' <<<"$4" 2>/dev/null)
   [ -z "$f" ] || f=$'\n\n# The failing cases of the changed tests, each with its file and the place it failed:\n'"$f"
-  printf '%s' "$(attemptsin "$1" "${5:-}")$f"$'\n\n# The changed tests fail (exit '"$3"$'): fix that and nothing else. The end of the test output:\n'"$(tail -n 200 "$2.test" 2>/dev/null | tr -d '\000')"
+  printf '%s' "$(attemptsin "$1" "${5:-}")$f"$'\n\n'"$(failnotes "${4:-}" "${6:-}" "$2.test")"$'\n\n# The changed tests fail (exit '"$3"$'): fix that and nothing else. The end of the test output:\n'"$(tail -n 200 "$2.test" 2>/dev/null | tr -d '\000')"
 }
 rebaseprompt() { # <card prompt> <worktree> <the conflict message> <the commit its patch was made against> [port]
   local p=''; [ -z "${5:-}" ] || p=$'\nOne review of this port alone follows: change nothing else.'

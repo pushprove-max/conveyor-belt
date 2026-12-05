@@ -43,6 +43,32 @@ failout() { # <test output file> <testfails() json> <testfails()'s read of the l
           else add($l) end) | .by) as $by
       | $o | .files |= map(if .cases == [] and $by[.file] then . + {output: ($by[.file] | join("\n") | .[-1500:])} else . end) end'
 }
+# The notes a test fix is told on its failed run (testfixprompt(), lib/card.sh), as the end of the output may no longer
+# hold them (files that ran later push it out): the path of the whole output first, then what testfails() read of each
+# failure (each case's expected and actual values; each failed file that names no case, its first `FAIL: ` line and
+# the end of its own output, failout()), each case's verdict of card or main (verdicts(), lib/mainred.sh) and the
+# files the run did not run (notRun). FAILNOTESMAX characters at most: a longer text is cut, its path kept. A record
+# that is empty or not JSON gives the path alone.
+FAILNOTESMAX=6000
+failnotes() { # <testfails() json, or empty> <verdicts() json, or empty> <the whole test output's path>
+  local s h="# What the engine read of the failures (the whole test output is in $3):"
+  s=$(jq -rn --slurpfile o <(printf '%s' "${1:-null}") --slurpfile v <(printf '%s' "${2:-null}") '
+    ($o[0] | objects // {}) as $o | ($v[0] | objects // {}) as $v
+    | [(($o.files | arrays // [])[] | objects | .file as $f
+        | ((.cases | arrays // [])[] | objects | select(.expected != null or .actual != null)
+            | "## \($f): \(.line // .name)\nexpected: \(.expected // "" | tostring)\nactual: \(.actual // "" | tostring)"),
+          (select((.cases // []) == [] and ((.fail // "") != "" or (.output // "") != ""))
+            | "## \($f) failed, naming no case" + (if (.fail // "") != "" then ": \(.fail)" else "" end)
+              + (if (.output // "") != "" then "\nThe end of its own output:\n\(.output)" else "" end))),
+      ([($v.verdicts | arrays // [])[] | objects | select(.verdict == "card" or .verdict == "main")]
+        | select(. != []) | "## Each case'"'"'s verdict (card: the change'"'"'s own failure, as it did not fail on main or main has no such test; main: it fails on main too):",
+          (.[] | "- \(.case): \(.verdict)")),
+      ($o.notRun | arrays | select(. != []) | "## The run stopped at its first failure, so these files did not run: \(map(tostring) | join(", "))")]
+    | join("\n")' 2>/dev/null) || s=''
+  s=$h${s:+$'\n'$s}
+  [ ${#s} -le "$FAILNOTESMAX" ] || s="${s:0:FAILNOTESMAX-1}…"
+  printf '%s\n' "$s"
+}
 # A frame of a stack trace in a test's output, as a JavaScript engine prints one (node, bun, jest): `at <fn>
 # (<path>:<line>:<column>)` or `at <path>:<line>:<column>`, or the same with no `at` (node's TAP stack), a file://
 # URL as a path; the frame that ends a stack may end with ` {`. p is the absolute path, n the line (testfails(), failat()).

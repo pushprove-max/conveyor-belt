@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # testbrief.sh -- <command>...: runs a test command once for a card session, writes its whole output (stdout and stderr)
 # to a log file, and prints only a short brief: the lines that tell of a failure, each with its line number in the log
-# (at most 40), the last 10 lines of the log (where test runners put their summary), and the log's path. It exits with
+# (at most 40), the last 10 lines of the log (where test runners put their summary), and the log's path; a failed run's
+# short output (BRIEFLINES and BRIEFBYTES, below) it prints whole, with the log's path. It exits with
 # the command's exit code. A big test log printed whole stays in every later turn of the session (issue #540), so the
 # session reads the brief and then only the lines of the log it needs. The command guard
 # (.claude/hooks/bash-guardrails.sh) runs a card session's test command through it when the session did not.
@@ -28,7 +29,17 @@ fi
 # pytest's FAILED, E lines and Traceback, jest's and vitest's FAIL, ✗, × and ●, and a shell's or Python's Error.
 pat='(^|[^[:alnum:]_])(FAIL|FAILED|not ok|ERROR|[A-Za-z]*Error:|Traceback)([^[:alnum:]_]|$)|✖|✗|×|●|^E {3}'
 n=$(grep -cE "$pat" "$log")
-lines=$(wc -l < "$log" | tr -d ' ')
+# The log's lines, a last line with no newline counted (wc -l counts only newlines).
+lines=$(grep -c '' "$log")
+# A failed run whose output is BRIEFLINES lines and BRIEFBYTES bytes or less is printed whole: the filter below would
+# drop its stack frames and assertion diffs, which a short output has room for.
+BRIEFLINES=80 BRIEFBYTES=6144
+if [ "$rc" != 0 ] && [ "$lines" -le "$BRIEFLINES" ] && [ "$(wc -c < "$log" | tr -d ' ')" -le "$BRIEFBYTES" ]; then
+  echo "testbrief: the whole output of the failed run:"
+  cat "$log"; [ -z "$(tail -c 1 "$log")" ] || echo
+  echo "testbrief: exit $rc; the whole output ($lines lines) is in $log."
+  exit "$rc"
+fi
 if [ "$n" -gt 0 ]; then
   echo "testbrief: $n line(s) of failure in the log, with their line numbers:"
   grep -nE "$pat" "$log" | head -n 40 | cut -c 1-400

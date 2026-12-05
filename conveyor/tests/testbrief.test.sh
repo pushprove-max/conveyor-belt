@@ -35,6 +35,43 @@ t_testbrief() {
   ! grep -qE '^(noise|warn) ' <<<"$out" || fail "the brief prints the log's noise: $out"
   [ "$(wc -l <<<"$out")" -le 20 ] || fail "the brief is $(wc -l <<<"$out") lines, not a short summary: $out"
 }
+# Issue 2896. Bug caught: a failed run's short output went through the line filter, which dropped its stack frames
+# and assertion diff, so the session guessed at the failure or ran the tests again. Runs <command> through the
+# wrapper (failing, exit 4) and fails unless the brief holds the command's output whole (<whole> yes) or not, and,
+# when <lines> is given, names that many lines.
+briefwhole() { # <whole: yes or no> <what the output is> <command> [<lines>]
+  local d=$T/$CASE out log; mkdir -p "$d"
+  out=$(CONVEYOR_BRIEFS=$d/keep "$SRC/tools/testbrief.sh" -- bash -c "$3; exit 4"); [ $? = 4 ] || fail "$2: the wrapper did not exit the command's 4: $out"
+  log=$(sed -n 's/.*the whole output ([0-9]* lines) is in \([^;]*[^.;]\)[.;].*/\1/p' <<<"$out")
+  [ -f "$log" ] && [ "${log%/*}" = "$d/keep" ] || fail "$2: the brief does not give the path of the log in the card's folder: $out"
+  [ -z "${4-}" ] || grep -qF "the whole output ($4 lines)" <<<"$out" || fail "$2: the brief does not name the output's $4 lines: $out"
+  if [ "$1" = yes ]; then
+    [ "$(sed '1d;$d' <<<"$out")" = "$(cat "$log")" ] || fail "$2, failed: the brief is not the whole output between its first line and the log's path: $out"
+  else
+    grep -q '^testbrief: the last lines of the log:$' <<<"$out" && ! grep -qx 'testbrief: the whole output of the failed run:' <<<"$out" || fail "$2, failed: the brief is not the filtered summary: $out"
+  fi
+}
+# 80 lines (the limit) with an assertion diff and a stack: printed whole.
+t_testbriefshortlines() {
+  briefwhole yes '80 lines with a stack' 'echo "not ok 1 - adds"; echo "  expected: 3"; echo "  actual: 4"; echo "    at f (/x/a.test.mjs:1:1)"; for i in $(seq 76); do echo "noise $i"; done'
+}
+# 81 lines, one over the limit: the filtered summary.
+t_testbriefshortlinesover() {
+  briefwhole no '81 lines' 'echo "not ok 1 - adds"; for i in $(seq 80); do echo "noise $i"; done'
+}
+# 6,144 bytes (the limit) in 2 lines: printed whole.
+t_testbriefshortbytes() {
+  briefwhole yes '6,144 bytes' 'echo "not ok 1 - adds"; printf "%06127d\n" 0'
+}
+# 6,145 bytes, one over the limit, in 3 lines: the filtered summary.
+t_testbriefshortbytesover() {
+  briefwhole no '6,145 bytes' 'echo "noise 1"; echo "not ok 1 - adds"; printf "%06120d\n" 0'
+}
+# Bug caught: a last line with no newline went uncounted (wc -l counts only newlines), so the brief named 1 line of 2.
+# It is printed whole, the log's path on a line of its own.
+t_testbriefshortnonewline() {
+  briefwhole yes 'a last line with no newline' 'echo "not ok 1 - adds"; printf "no newline"' 2
+}
 
 # Bug caught: output over 3,500 characters in few lines (a minified JSON, a `jq -c` of a whole file) printed whole
 # through tools/outbrief.sh, as it has no lines to leave out. Each line is cut at 300 characters (#1899) and the file

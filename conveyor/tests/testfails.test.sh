@@ -266,7 +266,7 @@ echo "== h.test.sh" | tee -a "$CONVEYOR_TEST_LOG/h.log"; echo 'FAIL [solo]: it b
 echo "== q.test.sh" | tee -a "$CONVEYOR_TEST_LOG/q.log"; echo 'FAIL [quoted]: it broke as well'; echo "-- FAIL q.test.sh" >> "$CONVEYOR_TEST_LOG/q.log"; exit 1
 EOF
   local p want got
-  p=$(logfails 1 > "$T/$CASE/fails" && eval "$(sed -n '/^testfixprompt() {/,/^}/p' "$SRC/lib/card.sh")" && testfixprompt 'CARD' "$T/$CASE/wt" 1 "$(cat "$T/$CASE/fails")") || fail "the prompt could not be made: $p"
+  p=$(logfails 1 > "$T/$CASE/fails" && eval "$(fixpromptread)" && testfixprompt 'CARD' "$T/$CASE/wt" 1 "$(cat "$T/$CASE/fails")") || fail "the prompt could not be made: $p"
   want=$'- a.test.mjs: not ok 1 - one (at l.mjs:1: x)\n- a.test.mjs: not ok 2 - two (at l.mjs:2: y)\n- h.test.sh: FAIL [solo]: it broke too (at h.test.sh:2)\n- q.test.sh: FAIL [quoted]: it broke as well (at q.test.sh:3)\n- s.test.sh: FAIL [boom]: it broke (at s.test.sh:6)'
   got=$(sed -n '/^# The failing cases/,/^$/p' <<<"$p" | sed '1d;$d')
   [ "$got" = "$want" ] || fail "the prompt lists these failing cases, not the five with file and line: $got"
