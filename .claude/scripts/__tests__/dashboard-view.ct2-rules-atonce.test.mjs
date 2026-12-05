@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's rule "Test files at once": the control record's suiteAtOnce, the most test files a parallel release
-// suite runs together, sent as `control atonce <n>`. Shared setup: dashboard-view.helpers.mjs.
-import { test } from 'node:test';
+// Control Tower v2's Rules destination on its page in jsdom: the rule "Test files at once" at Rules › Rules, the
+// control record's suiteAtOnce, the most test files a parallel release suite runs together, sent as
+// `control atonce <n>`. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, deliver, next, settle, full, act, rulesP, ruled } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, rulesP, ruled, cases } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
+const test = cases(import.meta.url);
+// v2's page at Rules › Rules, the view of the rules' groups.
+const page = () => v2({ query: '?tab=rules&view=rules' });
 // The Rules part with the record's suiteAtOnce and the machine's test slots as given; undefined leaves the field out.
 function data(atOnce, slots) {
   const d = full(), r = d.panels.rules.data;
@@ -24,7 +28,7 @@ const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).m
 test('Rules: Test files at once shows the default, 2, of control-defaults.json', () => {
   const dflt = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8')).suiteAtOnce;
   assert.equal(dflt, 2, 'the default of the setting is 2');
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(dflt, 4));
   assert.equal(row(w).querySelector('.board-value').textContent, '2', 'a record with the default shows 2');
 });
@@ -32,7 +36,7 @@ test('Rules: Test files at once shows the default, 2, of control-defaults.json',
 // Bugs this guards: the owner could not set the number from the Board; the row showed a number other than the
 // record's; a step sent the wrong action or value; the up step stopped at 100 while the setting takes 999.
 test('Rules: Test files at once shows the record\'s number and steps it down and up', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(2, 4));
   assert.ok(row(w), 'the rule has a row on the Rules tab');
   assert.equal(row(w).querySelector('.board-value').textContent, '2', 'the row shows the record\'s 2');
@@ -49,7 +53,7 @@ test('Rules: Test files at once shows the record\'s number and steps it down and
 
 // Bug this guards: a number above the machine's test slots showed as if it ran, when the suite runs at the slots.
 test('Rules: Test files at once says when the number is above the machine\'s test slots', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(6, 4));
   assert.match(row(w).textContent, /Runs at 4: the machine has 4 test slots/);
   next(w, data(4, 4));
@@ -58,7 +62,7 @@ test('Rules: Test files at once says when the number is above the machine\'s tes
 
 // Bug this guards: a record from an engine before the setting was sent an action its engine refuses.
 test('Rules: Test files at once, unknown to the record, is not sent', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(undefined, 4));
   assert.match(row(w).textContent, /needs a newer Conveyor/);
   assert.equal(row(w).querySelector('button'), null, 'no step is offered');

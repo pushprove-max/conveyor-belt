@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-// antigravity (agy) on the Rules tab: the Builder, Reviewer and Judge model rows, the Pick settings seats and Model
-// prices, with agy installed on the loop's host and its models in the pack's models.allowed. Shared setup:
-// dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom, with antigravity (agy) installed on the loop's host and
+// its models in the pack's models.allowed: the Builder, Reviewer and Judge model rows and the Pick settings seats at
+// Rules › Rules, and Model prices at Rules › Model Prices. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boot, deliver, next, settle, full, act, record, ruled, pricesP, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, record, ruled, pricesP, panel, cases } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// v2's page at the Rules view given: rules (the rules' groups) or prices (Model Prices).
+const page = (view = 'rules') => v2({ query: `?tab=rules&view=${view}` });
 // agy's slugs name the effort at their end, as `agy models` lists them; its --effort takes these (EFFORTS, lib/paths.sh).
 const AGY = ['gemini-4-neon-high', 'gemini-3.1-pro-low'];
 const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -40,7 +44,7 @@ const set = (w, el, v) => { el.value = v; el.dispatchEvent(new w.Event('change')
 // Bug this guards: a role's model row did not offer antigravity, or offered it with no models, so agy could run a
 // seat only from the command line; and a Save of it sent words `conveyor.sh control` does not take.
 test('Rules: each role\'s model row offers antigravity and its models, and Save sends them', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, snap());
   for (const [k, action] of ROLES) {
     assert.ok(values(act(row(w, k), `${k}-cli`)).includes('antigravity'), `the ${k}'s CLI menu offers antigravity`);
@@ -63,7 +67,7 @@ test('Rules: each role\'s model row offers antigravity and its models, and Save 
 // Bug this guards: with Neon's name typed under Other…, the effort menu still offered max, drawn before the name was
 // typed, and Save sent the max picked before, which agy refuses for Neon.
 test('Rules: a model typed under Other… gets its own efforts, and an effort it does not take is not sent', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, snap());
   set(w, act(row(w, 'builder'), 'builder-cli'), 'antigravity');
   set(w, act(row(w, 'builder'), 'builder-model'), AGY[1]);
@@ -83,7 +87,7 @@ test('Rules: a model typed under Other… gets its own efforts, and an effort it
 // Bug this guards: a Neon draft left at max while the model list had no own efforts for Neon showed Default effort
 // once the new list came, but its Save still sent max, which agy refuses for Neon.
 test('Rules: a draft kept from an older model list drops the effort its model no longer takes', async () => {
-  const w = boot({ tab: 'rules' }), old = snap();
+  const w = page(), old = snap();
   Object.values(old.panels.rules.data.modelSettings).forEach((s) => { delete s.modelEfforts; });
   deliver(w, old);
   set(w, act(row(w, 'builder'), 'builder-cli'), 'antigravity');
@@ -101,7 +105,7 @@ test('Rules: a draft kept from an older model list drops the effort its model no
 // Bug this guards: a Pick settings seat did not offer agy's models, or offered them with another program's efforts,
 // so the pick could never give a seat an antigravity model; and it offered max for Neon, which agy refuses.
 test('Rules: each Pick settings seat offers agy\'s models with agy\'s efforts, and Save sends the list', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, snap());
   const seat = (k) => ruled(w).querySelector(`[data-rule="pick"] [data-seat="${k}"]`);
   for (const [k] of ROLES) {
@@ -128,7 +132,7 @@ test('Rules: each Pick settings seat offers agy\'s models with agy\'s efforts, a
 // Bug this guards: a Neon bound of max saved before Neon's own efforts were read showed as Any, yet Save of the seat
 // still sent it, and the refusal named an effort the menu did not show.
 test('Rules: a saved Pick settings bound the model does not take shows as itself, not as Any', () => {
-  const w = boot({ tab: 'rules' }), d = snap();
+  const w = page(), d = snap();
   d.panels.rules.data.packPick.lists = { builder: { [AGY[0]]: { min: 'max', max: 'max' } } };
   deliver(w, d);
   const seat = ruled(w).querySelector('[data-rule="pick"] [data-seat="builder"]');
@@ -148,7 +152,8 @@ test('Rules: Model prices shows agy\'s models under Antigravity and names only a
   const lim = fileURLToPath(new URL('../dashboard_limit.py', import.meta.url));
   const part = JSON.parse(execFileSync('python3', ['-c', `import sys, json; sys.path.insert(0, ${JSON.stringify(dirname(lim))}); import dashboard_limit as d
 print(json.dumps(d.card_costs({"cards": []})))`], { encoding: 'utf8' }));
-  const w = boot({ tab: 'rules' });
+  const w = page('prices');
+  assert.equal(panel(w, 'rules-prices').hasAttribute('data-ct-off'), false, 'Rules › Model Prices shows the panel');
   const d = snap();
   d.panels.rules.data.prices = { builtIn: Object.entries(part.table).map(([model, r]) => ({ model, input: r[0], output: r[1], cacheRead: r[2], cacheWrite: r[3] ?? r[0] * 1.25 })),
     aliases: part.aliases, overrides: {}, names: part.names, seen: [] };

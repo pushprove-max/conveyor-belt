@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Queue forecast (drawn from the Rules part, on Overview) and the waiting cards with no GitHub issue (the snapshot's
-// queue.cards). Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Queue on its page in jsdom: Queue Forecast (drawn from the Rules part, at Queue › Queue Forecast)
+// and the waiting cards with no GitHub issue (the snapshot's queue.cards). Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, deliver, next, settle, panel, P, CONTROL, full, act, produced, figure, issuesP, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, panel, P, CONTROL, full, act, produced, figure, issuesP, cases } from './dashboard-view.helpers.mjs';
+import { v2, shown as reveal } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -15,7 +17,10 @@ function rules(cards, order = []) {
   Object.assign(r, { cards, queue: [issue(20), issue(22)], waits: [], skipped: [], held: [], control: { ...CONTROL, held: [], order }, open: { ...r.open, held: [] } });
   return d;
 }
-const shown = (d) => { const w = boot(); deliver(w, d); return w; };
+// v2's page at the Queue view given (Queue Forecast by default), with the snapshot d; reveal() throws when the view
+// leaves its panel hidden, so no check reads a panel a user cannot see.
+const VIEW_PANEL = { forecast: 'rules-produce', issues: 'rules-issues' };
+const shown = (d, view = 'forecast') => { const w = v2({ query: `?tab=overview&view=${view}` }); deliver(w, d); reveal(w, VIEW_PANEL[view]); return w; };
 const THREE = () => [card(1, 'Review follow-up of #3'), card(2, 'Docs sweep'), card(3, 'Split part of #2')];
 // Next up's rows: an issue's number or a card's kind, then its marks; a folded run by its name and count.
 const flow = (w) => Array.from(produced(w).querySelectorAll('.rules-flow > li'), (x) => (x.classList.contains('rules-cards')
@@ -150,7 +155,8 @@ test('Queue forecast: a skip reason in backticks is a code span in Skipped and i
 
 // Bug (#2635): Queue forecast counted only the snapshot's skipped list (issues pick would take but for the record), so
 // it said 0 skipped by a rule while All open issues showed issues Skipped by a rule (a standing rule, or none named);
-// and it counted again an issue held by you that a rule also skips.
+// and it counted again an issue held by you that a rule also skips. Each panel is read in its own view: All Open
+// Issues first, then Queue Forecast as a user opens it.
 test('Queue forecast: skipped by a rule counts and lists the issues All open issues shows as Skipped by a rule', () => {
   const d = rules([card(1, 'Docs sweep', { rule: 'follow-ups' })]), r = d.panels.rules.data;
   const o = (n, reasons) => ({ repo: 'sample', card: null, issue: n, title: `Issue ${n}`, url: `${P}/${n}`, priority: 'P2', labels: [], reasons });
@@ -158,9 +164,10 @@ test('Queue forecast: skipped by a rule counts and lists the issues All open iss
     control: { ...r.control, held: [76] } });
   r.open = { ...r.open, held: [o(23, [{ kind: 'rule', rule: 'area:infra' }]), o(30, [{ kind: 'standing', rule: 'no benefit' }]), o(76, [{ kind: 'you' }])],
     issues: [20, 22, 23, 30, 31, 76].map((n) => ({ repo: 'sample', issue: n, title: `Issue ${n}`, priority: 'P2', labels: [], created: '2026-11-01T00:00:00Z' })) };
-  const w = shown(d);
+  const w = shown(d, 'issues');
   const ruled = Array.from(issuesP(w).querySelectorAll('[data-state="rule"]'), (x) => x.dataset.issue);
   assert.deepEqual(ruled, ['23', '30', '31'], 'All open issues: #23 (a rule), #30 (a standing rule), #31 (no reason named)');
+  reveal(w, 'rules-produce');
   // The three issues and the one card with no GitHub issue a rule skips; #76, held by you, is counted among the held.
   assert.equal(figure(w, 'skipped'), '4');
   assert.deepEqual(Array.from(produced(w).querySelectorAll('.rules-skip[data-issue]'), (x) => [x.dataset.issue, x.querySelector('.board-from').textContent]),

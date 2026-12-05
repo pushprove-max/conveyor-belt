@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// A card's review step shows one findings list (#1374), from the record's review text. Shared setup:
-// dashboard-view.helpers.mjs.
+// Control Tower v2's page in jsdom, at Live Floor › On the Belt: a card's review step shows one findings list (#1374),
+// from the record's review text. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's
+// page).
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, next, trackOf, full, cases, openEvery, counts, outText, settle } from './dashboard-view.helpers.mjs';
+import { T0, iso, deliver, next, trackOf, full, cases, openEvery, counts, outText, settle } from './dashboard-view.helpers.mjs';
+import { v2, shown as reveal } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const at = (s) => iso(T0 - 1000000 + s * 1000);
+// v2's page at Live Floor › On the Belt, the view that shows the belt; reveal() throws when it leaves the belt hidden.
+const boot = () => v2({ query: '?tab=overview&view=active' });
+const belt = (w) => reveal(w, 'belt');
 
 const ACCEPTED = '[P3] .claude/dashboard/panels/belt.js:76 The label wraps. Proof: `tl-label` is narrow.';
 const DECLINED = '[P2] .claude/scripts/__tests__/dashboard-local.test.sh:501 The retired-workflow check is too wide. Proof: it scans all files.';
@@ -21,7 +26,7 @@ function shown(rec) {
     { name: 'picked', state: 'done', sec: null, at: at(0) }, { name: 'review 1 (NO-GO)', state: 'done', sec: 60, at: at(10), ...rec },
     { name: 'fix 1', state: 'now', sec: null }] });
   deliver(w, data);
-  const row = () => panel(w, 'belt').querySelector(`li[data-key="sample:${card.card}"]`);
+  const row = () => belt(w).querySelector(`li[data-key="sample:${card.card}"]`);
   return { w, d: openEvery(w, row().querySelector('details.track-detail')), row, data };
 }
 
@@ -257,7 +262,7 @@ test('an earlier attempt\'s outside finding names the follow-up the retry filed'
     { name: 'picked', state: 'done', sec: null, at: at(100) }, { name: 'follow-ups filed', state: 'done', sec: 2, at: at(200), n: 1, outside: [{ finding: OUT, issue: 100102 }] }] });
   card.earlier = [prior];
   deliver(w, data);
-  const det = openEvery(w, panel(w, 'belt').querySelector(`li[data-key="sample:${card.card}"] details.track-detail`));
+  const det = openEvery(w, belt(w).querySelector(`li[data-key="sample:${card.card}"] details.track-detail`));
   const finding = det.querySelector(':scope > details.tl-earlier .review-findings > .output-finding');
   assert.match(finding.querySelector('.finding-sorted').textContent, /Filed as a follow-up: #100102$/, 'the earlier attempt\'s review row');
   const link = finding.querySelector('.finding-sorted > .issue');

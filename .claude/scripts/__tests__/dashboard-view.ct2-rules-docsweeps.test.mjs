@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's row "Auto-file docs sweeps" in the group Automation & Foreman: the control record's rules.docsweeps (whether
-// the loop files docs sweep cards, healssweep() in lib/heals.sh), sent as `control rules docsweeps=on|off`.
-// Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom: the row "Auto-file docs sweeps" at Rules › Rules, in the
+// group Automation & Foreman: the control record's rules.docsweeps (whether the loop files docs sweep cards,
+// healssweep() in lib/heals.sh), sent as `control rules docsweeps=on|off`. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, rulesP, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, rulesP, cases } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// v2's page at Rules › Rules, the view of the rules' groups.
+const page = () => v2({ query: '?tab=rules&view=rules' });
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 // The Rules part with the rule as given; 'none' leaves it out (an engine before the rule).
 function data(v) {
@@ -20,7 +24,7 @@ function data(v) {
 // loop's docs sweeps on; or the row was not in Automation & Foreman; or the default (false) showed On; or On sent nothing or
 // another rule; or an engine before the rule was sent a choice it refuses.
 test('Rules: Auto-file docs sweeps is a row of Automation & Foreman, Off for docsweeps false, and On sends docsweeps=on', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   deliver(w, data(false));
   const r = () => rulesP(w).querySelector('[data-rule="docsweeps"]');
   const press = () => ['on', 'off'].map((o) => act(rulesP(w), `docsweeps-${o}`).getAttribute('aria-pressed'));
