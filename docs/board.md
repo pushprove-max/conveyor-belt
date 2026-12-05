@@ -599,6 +599,13 @@ The alert strip under the top strip shows while the machine is paused, while the
 the picks, while the page reads its data with no live feed (**Polling**) or has a feed fault, after a restart of the
 feed, and when a new version waits for a reload.
 
+Where a panel shows a count as a count tile, the number comes first, in bold, then its word, such as **12** open. A
+failed count has a red number, a warning an amber one, and a good one a green one. Only the number takes the colour.
+A count of 0 is dim. A row of tiles goes on to the next line when the window is narrow, and each tile shows whole.
+Where a panel shows a measure, its label is over its value, such as Wall time over 4 min. A measure of a part of a
+whole, such as 7 of 12 test files, also shows a small bar of that share after its value. In these parts, an issue or
+a card shows as a link chip, and a file, a test, a lane or a commit shows as code.
+
 ### On the Belt
 
 **On the Belt** is the first view of Live Floor. Its heading has the count of cards building of the **Cards at once**

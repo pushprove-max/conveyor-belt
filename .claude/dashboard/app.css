@@ -658,6 +658,23 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 /* Code and file paths, in a reason and in a finding: monospace, italic and in the accent colour of the theme. */
 .why-code { padding: 0 3px; border-radius: 3px; background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-sm);
   font-style: italic; font-weight: 500; color: var(--accent); }
+/* Board facts as parts (parts/app-facts.js). A count tile: the number first, bold and mono; its kind colours the
+   number only; a 0 is dim. A row of tiles wraps at the panel's edge, and a tile's word wraps inside it, so no tile is
+   cut. A measure: its label over its value, "x of y" with a 90 px bar of the share. A named issue or card: a link chip. */
+.fact-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
+.fact-count { display: inline-flex; align-items: baseline; gap: 5px; max-width: 100%; min-height: 28px; padding: 3px 10px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--surface-2); color: var(--muted); font-size: var(--fs-sm); }
+.fact-count > .fact-word { min-width: 0; overflow-wrap: anywhere; }
+.fact-n { font: 700 var(--fs-md) var(--mono); color: var(--text); }
+.fact-ok > .fact-n { color: var(--ok); } .fact-warn > .fact-n { color: var(--warn); } .fact-bad > .fact-n { color: var(--bad); } .fact-info > .fact-n { color: var(--info); }
+.fact-count.fact-zero { opacity: .5; }
+.fact-measure { display: inline-flex; flex-direction: column; max-width: 100%; line-height: 1.25; }
+.fact-label { font-size: var(--fs-xs); color: var(--muted); }
+.fact-value { font: 600 var(--fs-md) var(--mono); color: var(--text); overflow-wrap: anywhere; }
+.fact-bar { display: inline-block; width: 90px; height: 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-2); overflow: hidden; vertical-align: middle; }
+.fact-fill { display: block; height: 100%; background: var(--info); }
+.fact-id { padding: 1px 6px; border-radius: 6px; background: var(--info-bg); color: var(--accent); font: 600 var(--fs-sm) var(--mono); }
+a.fact-id { text-decoration: underline; }
 /* A long file path, command or finding line with no space breaks inside its panel, not past it, in any row
    (a Self-heals title, fact or Fix line, a Health row and its reason): a flex or grid row does not set it for them. */
 .declined-line, .why-code, .finding-file { overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
