@@ -219,22 +219,35 @@ export function chordsOf(options: Record<string, unknown>): { chords: [string, N
 }
 // The chords Claude Code 2.1.337 binds with no keybindings.json, in all its contexts. Claude Code has no call that lists
 // its bindings, so this list is kept in step with its defaults.
-const DEFAULT_CHORDS = ['ctrl+x a', 'ctrl+x b', 'ctrl+x ctrl+a', 'ctrl+x ctrl+b', 'ctrl+x ctrl+e', 'ctrl+x ctrl+k', 'ctrl+x ctrl+r',
+export const DEFAULT_CHORDS = ['ctrl+x a', 'ctrl+x b', 'ctrl+x ctrl+a', 'ctrl+x ctrl+b', 'ctrl+x ctrl+e', 'ctrl+x ctrl+k', 'ctrl+x ctrl+r',
   'ctrl+x ctrl+s', 'ctrl+x down', 'ctrl+x enter', 'ctrl+x left', 'ctrl+x r', 'ctrl+x right', 'ctrl+x tab', 'ctrl+x up', 'ctrl+x x']
+// The keybindings.json contexts Claude Code 2.1.337 reads at the chat prompt, where a /units chord is pressed.
+const PROMPT_CONTEXTS: readonly string[] = ['Global', 'Chat']
 // Why Claude Code raises no ui.key for a chord (CHORD), '' when it raises one: the chord is bound, or no bound chord
 // starts with its first key. Bound: named by the defaults or by keybindings.json `user` in any context, with any value:
-// Claude Code resolves a chord named with null as unbound and keeps it too. A user file of another shape adds nothing.
+// Claude Code resolves a chord named with null as unbound and keeps it too. A first key starts a chord at the chat
+// prompt only when a chord that starts with it has an action there: Claude Code 2.1.337 reads only the contexts
+// active at the prompt (PROMPT_CONTEXTS) and takes the last entry for a chord, the defaults first, so a later null
+// entry there takes away a default's or an earlier entry's action, and a block of another context neither adds nor
+// takes away one. A user file of another shape adds nothing.
 export function chordBlocked(chord: string, user: unknown): string {
-  const bound = new Set(DEFAULT_CHORDS)
+  const bound = new Set(DEFAULT_CHORDS), starts = new Set(DEFAULT_CHORDS)
   const blocks = (user as { bindings?: unknown } | null)?.bindings
   for (const b of Array.isArray(blocks) ? blocks : []) {
     const map = (b as { bindings?: unknown } | null)?.bindings
     if (!map || typeof map !== 'object' || Array.isArray(map)) continue
-    for (const k of Object.keys(map)) bound.add(k.trim().toLowerCase().replace(/\s+/g, ' '))
+    const atPrompt = PROMPT_CONTEXTS.includes((b as { context?: unknown }).context as string)
+    for (const [k, v] of Object.entries(map)) {
+      const c = k.trim().toLowerCase().replace(/\s+/g, ' ')
+      bound.add(c)
+      if (!atPrompt) continue
+      if (v !== null) starts.add(c)
+      else starts.delete(c)
+    }
   }
   if (bound.has(chord)) return 'a chord Claude Code binds (by default or in keybindings.json), so Claude Code keeps it'
   const first = chord.split(' ')[0]
-  if (![...bound].some(c => c.startsWith(`${first} `))) return `and no bound chord starts with ${first}, so Claude Code does not pass the chord on`
+  if (![...starts].some(c => c.startsWith(`${first} `))) return `and no bound chord starts with ${first}, so Claude Code does not pass the chord on`
   return ''
 }
 // The settings' errors (chordsOf), shown as toasts once a load (namedErrors), and the chords to hold to the bindings

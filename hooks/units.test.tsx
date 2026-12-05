@@ -2,7 +2,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { draw as drawLine, register as loadAgain } from './units'
-import { chordBlocked, chordsOf, cutLabels, rowLines } from './units-actions'
+import { DEFAULT_CHORDS, chordBlocked, chordsOf, cutLabels, rowLines } from './units-actions'
 import { OLD_MAP_FETCH, boardOf, boardOfFeed, paneParts, parseFetch, rebuildingNote, tableText } from './sources'
 import { cols, onDesktop } from './elements'
 import type { Feed, State } from './sources'
@@ -3172,6 +3172,23 @@ test('a chord setting that Claude Code never passes on, by its defaults or keybi
   expect(chordBlocked('ctrl+x b', user), 'a default chord the user file sets to null').toContain('a chord Claude Code binds')
   expect(chordBlocked('ctrl+x p', user), 'a chord bound with command:').toContain('a chord Claude Code binds')
   expect(chordBlocked('ctrl+x b', { bindings: 'x' }), 'a default chord, a user file of another shape').toContain('a chord Claude Code binds')
+  // Bug it catches (#2868's last review): a null-only continuation counted as a chord that starts ctrl+e, so no toast,
+  // though Claude Code 2.1.337 starts no chord on ctrl+e then.
+  const nullOnly = { bindings: [{ context: 'Chat', bindings: { 'ctrl+e p': null } }] }
+  expect(chordBlocked('ctrl+e u', nullOnly), 'ctrl+e u, with only "ctrl+e p": null on ctrl+e').toContain('no bound chord starts with ctrl+e')
+  expect(chordBlocked('ctrl+e u', { bindings: [{ context: 'Chat', bindings: { 'ctrl+e p': 'app:toggleTodos' } }] }), 'ctrl+e u, with ctrl+e p bound').toBe('')
+  // Bug it catches (E1 of this card's review): an earlier ctrl+e p action, or a default one, still counted as starting
+  // its first key after a later block sets that chord to null, so no toast.
+  const nulledLater = { bindings: [{ context: 'Global', bindings: { 'ctrl+e p': 'app:toggleTodos' } }, { context: 'Chat', bindings: { 'ctrl+e p': null } }] }
+  expect(chordBlocked('ctrl+e u', nulledLater), 'ctrl+e u, ctrl+e p bound in Global then null in Chat').toContain('no bound chord starts with ctrl+e')
+  const allX = Object.fromEntries(DEFAULT_CHORDS.map(c => [c, null]))
+  expect(chordBlocked('ctrl+x n', { bindings: [{ context: 'Global', bindings: allX }] }), 'ctrl+x n, every default ctrl+x chord set to null').toContain('no bound chord starts with ctrl+x')
+  // Bug it catches (E2 of this card's review): a null in a context that is not active at the chat prompt took away the
+  // Global action of ctrl+e p, so a false toast; and an action only there counted as starting ctrl+e, so no toast.
+  const nulledElsewhere = { bindings: [{ context: 'Global', bindings: { 'ctrl+e p': 'app:toggleTodos' } }, { context: 'Settings', bindings: { 'ctrl+e p': null } }] }
+  expect(chordBlocked('ctrl+e u', nulledElsewhere), 'ctrl+e u, ctrl+e p bound in Global then null in Settings').toBe('')
+  const boundElsewhere = { bindings: [{ context: 'Settings', bindings: { 'ctrl+e p': 'app:toggleTodos' } }] }
+  expect(chordBlocked('ctrl+e u', boundElsewhere), 'ctrl+e u, ctrl+e p bound only in Settings').toContain('no bound chord starts with ctrl+e')
   const w = world(on, 'main', answer(snapshot()), { [`${HOME}/.claude/keybindings.json`]: JSON.stringify(user) }, true, { HOME })
   const again = reloaded(w, { unitsOpen: 'ctrl+k u', unitsPushNow: 'ctrl+x n', unitsPauseAfterCurrent: 'ctrl+e p' })
   await again.drawAbove()

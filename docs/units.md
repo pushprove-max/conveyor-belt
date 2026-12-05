@@ -586,7 +586,9 @@ under the plugin:
 Each setting is a chord of two keys that ends in a letter, for example `ctrl+x u`, `ctrl+x p` and `ctrl+x n`. Claude
 Code gives the plugin only a chord that nothing binds, so do not put the chord in `~/.claude/keybindings.json`. A
 line for it there, `command:` or `null` too, keeps the key from the plugin. The first key of the chord must start a chord that
-Claude Code binds. `ctrl+x` does. When a setting is not such a chord, two settings have the same chord, Claude Code
+Claude Code binds at the chat prompt, in the `Global` or `Chat` context. `ctrl+x` does. A line set to `null` does not start a chord. In the `Global`
+or `Chat` context, it also removes the action of an earlier line or a default for the same chord. A line in another
+context does not start a chord at the chat prompt. When a setting is not such a chord, two settings have the same chord, Claude Code
 binds the chord, or no bound chord starts with its first key, that action has no key, and a toast says why. The
 plugin reads `keybindings.json` when it loads, so a later change there gets no toast.
 
