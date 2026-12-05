@@ -11,6 +11,9 @@
 #   name <model> [<name>]                                         its display name, or none (the ID is kept)
 #   alias <model> add|remove <id>                                 another model ID that means the model
 #   missing                                                       the models with no price, one a line (pricesmissing)
+# Each change but missing may end `from <entry>`, the model's pack entry as JSON (null: none) that the Board's Undo
+# expects: the change is made only while the pack's entry is still that one, so an Undo never overwrites a save made
+# after the change it puts back (another tab's); else it is refused with why and the pack is left as it was.
 # An entry left with nothing is taken out, and so is prices with none. A bad value is refused with why, and the pack
 # is left as it was. Sourced by conveyor.sh.
 . "$HERE/lib/prompts.sh" || exit 1
@@ -25,8 +28,26 @@ PRICES_USAGE='usage: conveyor.sh prices set <model> <input> <output> <cache read
        | name <model> [<name>] | alias <model> add|remove <id> | missing'
 # Drops an entry left empty, then prices when it has none.
 PRICES_TIDY='if (.prices[$m] // {}) == {} then del(.prices[$m]) else . end | if .prices == {} then del(.prices) else . end'
+# packset of model m's entry (the filter's $m), with an Undo's from: the entry is compared with it in the same locked
+# read as the change, so a save between the compare and the write cannot be lost. none: no compare. Refused for that,
+# why is the last line said (the Board shows the last); the read for it only words the refusal.
+pricepack() { # <from: JSON entry, null or none> <model> [jq options] <jq filter using $m>
+  local f=$1 m=$2 rc; shift 2
+  [ "$f" = none ] && { packset --arg m "$m" "$@"; return; }
+  packset --arg m "$m" --argjson from "$f" "${@:1:$#-1}" "if (.prices[\$m] // null) != \$from then error(\"the entry changed\") else (${!#}) end" && return 0
+  rc=$?
+  jq -e --arg m "$m" --argjson from "$f" '(.prices // {})[$m] // null | . != $from' "$PACK" > /dev/null 2>&1 \
+    && echo "conveyor: prices: the entry of $m changed after the change this Undo puts back, so that save is kept; nothing changed" >&2
+  return $rc
+}
 priceset() {
-  local why='' x n=0 names=(input output 'cache read' 'cache write') model='^[A-Za-z0-9][]A-Za-z0-9._:/@[-]{0,191}$' rates=() m=${2:-} w
+  local why='' x n=0 names=(input output 'cache read' 'cache write') model='^[A-Za-z0-9][]A-Za-z0-9._:/@[-]{0,191}$' rates=() m=${2:-} w from=none
+  # An Undo's from <entry> at the end: one JSON value, null or an object.
+  if [ $# -ge 4 ] && [ "${*: -2:1}" = from ]; then
+    from=${!#}; set -- "${@:1:$#-2}"
+    jq -ne --argjson f "$from" '$f | . == null or type == "object"' > /dev/null 2>&1 \
+      || { echo "conveyor: prices ${1:-}: the entry after from is not JSON null or an object: $from; nothing changed" >&2; return 1; }
+  fi
   case ${1:-}:$# in set:5 | set:6 | clear:2 | add:7 | add:8 | remove:2 | name:2 | name:3 | alias:4) ;; *) echo "$PRICES_USAGE" >&2; return 2 ;; esac
   # A model as the Board's MODEL takes it (dashboard_server.py): one word that starts with a letter or a digit.
   [[ $m =~ $model ]] || why="\"$m\" is not a model ID"
@@ -62,15 +83,15 @@ priceset() {
   [ -z "$why" ] || { echo "conveyor: prices $1: $why; nothing changed" >&2; return 1; }
   w=null; [ "${#rates[@]}" != 4 ] || w=${rates[3]}
   case $1 in
-    set) packset --arg m "$m" --argjson i "$3" --argjson o "$4" --argjson r "$5" --argjson w "$w" \
+    set) pricepack "$from" "$m" --argjson i "$3" --argjson o "$4" --argjson r "$5" --argjson w "$w" \
       '.prices[$m] = ((.prices[$m] // {}) | del(.cacheWrite) + {input: $i, output: $o, cacheRead: $r} + (if $w == null then {} else {cacheWrite: $w} end))' ;;
-    clear) packset --arg m "$m" "if .prices[\$m] == null then . else .prices[\$m] |= del(.input, .output, .cacheRead, .cacheWrite) | $PRICES_TIDY end" ;;
-    add) packset --arg m "$m" --arg p "$3" --arg n "$4" --argjson i "$5" --argjson o "$6" --argjson r "$7" --argjson w "$w" \
+    clear) pricepack "$from" "$m" "if .prices[\$m] == null then . else .prices[\$m] |= del(.input, .output, .cacheRead, .cacheWrite) | $PRICES_TIDY end" ;;
+    add) pricepack "$from" "$m" --arg p "$3" --arg n "$4" --argjson i "$5" --argjson o "$6" --argjson r "$7" --argjson w "$w" \
       '.prices[$m] = {name: $n, provider: $p, input: $i, output: $o, cacheRead: $r} + (if $w == null then {} else {cacheWrite: $w} end)' ;;
-    remove) packset --arg m "$m" "if .prices[\$m] == null then . else del(.prices[\$m]) | $PRICES_TIDY end" ;;
-    name) packset --arg m "$m" --arg n "${3:-}" "if \$n == \"\" then (if .prices[\$m] == null then . else .prices[\$m] |= del(.name) | $PRICES_TIDY end)
+    remove) pricepack "$from" "$m" "if .prices[\$m] == null then . else del(.prices[\$m]) | $PRICES_TIDY end" ;;
+    name) pricepack "$from" "$m" --arg n "${3:-}" "if \$n == \"\" then (if .prices[\$m] == null then . else .prices[\$m] |= del(.name) | $PRICES_TIDY end)
       else .prices[\$m].name = \$n end" ;;
-    alias) packset --arg m "$m" --arg a "$4" --arg op "$3" "if \$op == \"add\" then .prices[\$m].aliases = ((.prices[\$m].aliases // []) - [\$a] + [\$a])
+    alias) pricepack "$from" "$m" --arg a "$4" --arg op "$3" "if \$op == \"add\" then .prices[\$m].aliases = ((.prices[\$m].aliases // []) - [\$a] + [\$a])
       elif .prices[\$m] == null then . else .prices[\$m].aliases -= [\$a] | if .prices[\$m].aliases == [] then .prices[\$m] |= del(.aliases) else . end | $PRICES_TIDY end" ;;
   esac
 }

@@ -75,9 +75,11 @@
   // The pack's prices as shown: as the changes saved here left them, until a snapshot read after them comes.
   const pricesShown = (d = S.d, read = S.read) => { const s = savedFor(S.priceSaved, d, read, d.prices); return s ? s.over
     : d.prices && d.prices.overrides && typeof d.prices.overrides === 'object' ? d.prices.overrides : {}; };
+  // A change's words without an Undo's `from <entry>` at their end (priceRun), which only guards the change.
+  const unguarded = (w) => (w.length >= 4 && w[w.length - 2] === 'from' ? w.slice(0, -2) : w);
   // The pack's prices after `prices <a>`, as the engine writes them (conveyor/commands/prices.sh).
-  function applied(o, a) {
-    const r = JSON.parse(JSON.stringify(o)), m = a[1], e = r[m] || {};
+  function applied(o, w) {
+    const a = unguarded(w), r = JSON.parse(JSON.stringify(o)), m = a[1], e = r[m] || {};
     if (a[0] === 'set') { delete e.cacheWrite; RATES.forEach((k, i) => { e[k] = Number(a[2 + i]); }); if (a[5] !== undefined) e.cacheWrite = Number(a[5]); }
     if (a[0] === 'clear') PRICE_KEYS.forEach(([k]) => { delete e[k]; });
     if (a[0] === 'name') { if (a[2]) e.name = a[2]; else delete e.name; }
@@ -105,8 +107,8 @@
       : [...check, ...(priced(e) ? [['prices', ['set', m, ...rates(e)]]] : []), ...(e.name ? [['prices', ['name', m, e.name]]] : [])];
     return [...back, ...list(e.aliases).map((x) => ['prices', ['alias', m, 'add', x]])];
   }
-  function priceWords(a) {
-    const m = a[1], cw = (x) => (x !== undefined ? `, $${x} cache write` : '');
+  function priceWords(w) {
+    const a = unguarded(w), m = a[1], cw = (x) => (x !== undefined ? `, $${x} cache write` : '');
     if (a[0] === 'set') return `price of ${m}: $${a[2]} input, $${a[3]} output, $${a[4]} cache read${cw(a[5])}`;
     if (a[0] === 'clear') return `${m} back to its built-in price`;
     if (a[0] === 'add') return `added ${a[3]} (${m}): $${a[4]} input, $${a[5]} output, $${a[6]} cache read${cw(a[7])}`;
@@ -117,10 +119,21 @@
   // Changes of the pack's prices sent as one, with the Undo that puts back what they replace; done when all are saved.
   // saved(a), when given, is called with each change a once the host saved it (run()).
   function priceRun(changes, done, saved) {
-    let o = pricesShown();
-    const undo = [];
-    changes.forEach((a) => { undo.unshift(...inverse(o, a)); o = applied(o, a); });
-    return run(changes.map((a) => ['prices', a, ...(saved ? [() => saved(a)] : [])]),changes.map(priceWords).join('; '), done, undo);
+    return run(changes.map((a) => ['prices', a, ...(saved ? [() => saved(a)] : [])]),changes.map(priceWords).join('; '), done, priceUndo(pricesShown(), changes));
+  }
+  // The Undo of changes made to the pack's prices o, last change first. The first step that puts back each change ends
+  // `from <the model's entry as the Undo's steps before it leave it>`, so the host makes it only while the pack still
+  // holds that entry: a save made since, in another tab, is kept, and the Undo is refused with why. The entry is not the
+  // one the change left: an alias an earlier step puts back goes to the end of the list. A remove's needs none: its Undo
+  // starts with an add, which the host refuses once the pack has the model again (inverse).
+  function priceUndo(o, changes) {
+    const backs = [];
+    changes.forEach((a) => { backs.unshift([a, inverse(o, a)]); o = applied(o, a); });
+    return backs.flatMap(([a, back]) => back.map((s, i) => {
+      const w = a[0] !== 'remove' && i === 0 ? [...s[1], 'from', JSON.stringify(o[s[1][1]] === undefined ? null : o[s[1][1]])] : s[1];
+      o = applied(o, w);
+      return ['prices', w];
+    }));
   }
 
   function pricesSection() {
@@ -623,6 +636,6 @@
   }
   window.DASH_APP.part('rules-prices', function (shared) {
     ({ MODEL, ROLES, S, num, list, ctl, plural, say, run, button, draw } = shared);
-    return { savedShown, standingShown, pickShown, splitShown, pricesShown, applied, priceWords, pricesSection, priceFacts, priceRowOf };
+    return { savedShown, standingShown, pickShown, splitShown, pricesShown, applied, priceWords, priceUndo, pricesSection, priceFacts, priceRowOf };
   });
 })();

@@ -116,7 +116,8 @@ test('Rules: a model line edits in place; Save sends its price, name and other I
 });
 
 // Bug: a changed price could not be put back to the built-in one. Reset to built-in sends the clear, the row is built
-// in again at once, and its Undo puts the price back.
+// in again at once, and its Undo puts the price back, only while the pack holds no entry of it (from null: the clear
+// left none), so a price saved since is not overwritten.
 test('Rules: Reset to built-in removes the override, and its Undo puts it back', async () => {
   const w = open();
   resetOf(w, 'claude-opus-5-5').click();
@@ -125,7 +126,25 @@ test('Rules: Reset to built-in removes the override, and its Undo puts it back',
   assert.deepEqual([inOut(rowOf(w, 'claude-opus-5-5')), fromOf(rowOf(w, 'claude-opus-5-5'))], ['$4 / $20', 'Built-in']);
   act(said(w), 'undo').click();
   await settle();
-  assert.deepEqual(posted(w), [['set', 'claude-opus-5-5', '1', '5', '0.1']]);
+  assert.deepEqual(posted(w), [['set', 'claude-opus-5-5', '1', '5', '0.1', 'from', 'null']]);
+});
+
+// Bug (F2): Undo of Remove :fast price sent the `prices set` it captured with no check of the stored price, so a fast
+// price saved since in another tab was overwritten. The Undo carries the entry its Remove left (`from null`), which the
+// host compares under the pack's lock (dashboard-server-prices.test.sh runs that refusal); refused, the line says why.
+test('Rules: Undo of Remove :fast price is sent only for the entry Remove left, and a refusal says why', async () => {
+  const w = open({ overrides: { 'claude-opus-5-5': { input: 1, output: 5, cacheRead: 0.1 }, 'claude-opus-5-5:fast': { input: 9, output: 40, cacheRead: 0.4 } } });
+  const line = () => tileOf(w, 'builder').querySelector('.rules-price-fastline');
+  act(line(), 'price-fast-edit').click();
+  act(line(), 'price-fast-remove').click();
+  await settle();
+  assert.deepEqual(posted(w), [['clear', 'claude-opus-5-5:fast']]);
+  const why = 'conveyor: prices: the entry of claude-opus-5-5:fast changed after the change this Undo puts back, so that save is kept; nothing changed';
+  w.reply = { ok: false, status: 409, text: () => Promise.resolve(why) };
+  act(said(w), 'undo').click();
+  await settle();
+  assert.deepEqual(posted(w), [['set', 'claude-opus-5-5:fast', '9', '40', '0.4', 'from', 'null']], 'the Undo names the entry it expects');
+  assert.match(said(w).textContent, /^Not done: .*changed after the change this Undo puts back, so that save is kept/);
 });
 
 // Issue 1034: the pack is not an input of the snapshot, so the snapshot kept from before a save is served for a while
@@ -259,7 +278,8 @@ test('Rules: Edit retried after a refused display name sends the name alone, and
   assert.deepEqual(posted(w), [['name', 'claude-sonnet-5-5', 'Sonnet (proxy)']], 'the price saved by the first Save is not sent again');
   act(said(w), 'undo').click();
   await settle();
-  assert.deepEqual(posted(w), [['name', 'claude-sonnet-5-5']], 'Undo puts back the name alone');
+  assert.deepEqual(posted(w), [['name', 'claude-sonnet-5-5', 'from', JSON.stringify({ input: 3, output: 10, cacheRead: 0.1, name: 'Sonnet (proxy)' })]],
+    'Undo puts back the name alone, guarded by the entry the name left');
 });
 
 // Bug: Save compared the typed price as text, so after a Save saved 3.0 (the pack then reads 3) and the host refused

@@ -1347,7 +1347,9 @@ provider (`anthropic/claude-sonnet-4-6`). A session with an alias is priced as i
 name on the Board. A new display name does not change the model's ID.
 
 Your prices, added models and aliases are saved in the pack (`prices` in `.conveyor/project.json`), so you commit them
-with the project. Each change has Undo.
+with the project. Each change has Undo. Undo puts back the old value only when the pack still holds the value your
+change left. When another save, for example from another tab, changed it after your change, Undo keeps that save and
+tells you why it did nothing.
 
 **Approve visible changes** is a switch per project, Off by default. On, a card whose change customers or staff
 will see stops until its issue has a `Visible change approved:` line, or a parent issue that it inherits the yes from
@@ -1903,7 +1905,8 @@ says "v<version> is already released".
 When the scan found 1 or more warnings, a **Diff scan warnings** box shows above the version and **Release**. It says
 the tag and the commit of the scan and how many warnings it found. Under that, it lists each warning that
 `release/run.json` keeps: its kind (trap, pattern or cascade), its pattern, its severity when it has one, its file and
-line, and what it found. When the project is on GitHub, the file and line is a link to that line. When the scan found more warnings than the box lists, the last line says how many it does not
+line, and what it found. When the project is on GitHub, the file and line is a link to that line in the commit of the
+scan, so the link still finds the line after it moves on the main branch. When the scan found more warnings than the box lists, the last line says how many it does not
 list. **Open the Diff Scan** under the list opens the [Diff Scan](#diff-scan) panel on the Tests tab, with the focus on
 it.
 Read the warnings before you release. They do not stop the release, and **Release** stays as the notes and the suite
@@ -2521,7 +2524,7 @@ The Diff Scan panel, on the Tests tab, shows the last diff scan of `release-prep
 Conveyor ([Release](#release)). A row names the project, the tag and the commit of the scan, when `release-prep`
 started and how many warnings the scan found. Under that, a table lists each warning that `release/run.json` keeps: its
 kind, its pattern, its severity when it has one, its file and line, and what it found. When the project is on GitHub,
-the file and line is a link to that line. When the scan found more warnings than the table lists, the last line says how many it does not list. The panel heading shows the number of warnings of all the
+the file and line is a link to that line in the commit of the scan. When the scan found more warnings than the table lists, the last line says how many it does not list. The panel heading shows the number of warnings of all the
 projects together. It shows no number when no scan found a warning: read each row to see if its scan ran.
 
 When the scan found no warnings, the row says "no scan warnings". The row also says when no scan ran yet, when the

@@ -171,18 +171,18 @@
     const m = typeof x.url === 'string' ? /^(https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/issues\/\d+$/.exec(x.url) : null;
     return m ? m[1] : null;
   }
-  // A file of the repository, as a link to it on GitHub; null when the repository is not on GitHub or the path climbs
-  // out of it.
-  function fileUrl(repoUrl, path) {
-    const repo = ownerRepo(repoUrl);
-    if (!repo || typeof path !== 'string' || !/^(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/.test(path) || path.split('/').some((s) => s === '.' || s === '..')) return null;
-    return `https://github.com/${repo}/blob/HEAD/${path}`;
+  // A file of the repository at commit ref (a 40-hex id: a line moved since still links to the line meant; none: HEAD) on
+  // GitHub; null when the repository is not on GitHub, the path climbs out of it or ref is given but no such id.
+  function fileUrl(repoUrl, path, ref) {
+    const repo = ownerRepo(repoUrl), badRef = ref !== undefined && !(typeof ref === 'string' && /^[0-9a-f]{40}$/.test(ref));
+    if (!repo || badRef || typeof path !== 'string' || !/^(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/.test(path) || path.split('/').some((s) => s === '.' || s === '..')) return null;
+    return `https://github.com/${repo}/blob/${ref === undefined ? 'HEAD' : ref}/${path}`;
   }
   // A `file:line` (or `file:a–b`), as a link to those lines on GitHub in the repository repoUrl; null when the span is no
   // file and line, or the repository is not on GitHub. A short path ("issues.sh:636") is the one path of known (the
   // paths the text and its kin name) that ends with it; none or more than one, and it has no directory, it is no link,
-  // as the repository root is only a guess.
-  function lineUrl(repoUrl, code, known) {
+  // as the repository root is only a guess. ref: as fileUrl's.
+  function lineUrl(repoUrl, code, known, ref) {
     const m = /^((?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+):([0-9]+)(?:[–-]([0-9]+))?$/.exec(code);
     if (!m) return null;
     let path = m[1];
@@ -191,7 +191,7 @@
       if (ends.length === 1) path = ends[0];
       else if (!path.includes('/')) return null;
     }
-    const url = fileUrl(repoUrl, path);
+    const url = fileUrl(repoUrl, path, ref);
     return url ? { url: `${url}#L${m[2]}${m[3] ? `-L${m[3]}` : ''}`, at: `${path}:${m[2]}` } : null;
   }
   // A file path with a directory and a line ("shared/taxonomy/fields.ts:239") written without backticks.
@@ -214,9 +214,9 @@
     return a;
   }
   // A span of code: monospace, italic and in the accent colour (app.css .why-code); a file and line in it is a link of
-  // class cls to that line on GitHub (lineUrl), with the link returned so a caller can say more of it on hover.
-  function codeEl(repoUrl, s, known, cls) {
-    const c = h('code', 'why-code', s), to = lineUrl(repoUrl, s, known);
+  // class cls to that line on GitHub (lineUrl, at commit ref), with the link returned so a caller can say more of it on hover.
+  function codeEl(repoUrl, s, known, cls, ref) {
+    const c = h('code', 'why-code', s), to = lineUrl(repoUrl, s, known, ref);
     return to ? { el: linkTo(c, to.url, cls), to } : { el: c, to: null };
   }
   // A code span that lists files and lines ("a.sh:3, lib/b.sh:9-12"): each given to code, so each is a link of its own,
@@ -227,15 +227,15 @@
     q.split(/(,\s*)/).forEach((p, i) => (i % 2 ? plain(p) : code(p)));
   }
   // Text s drawn into el: a span of class `${cls}-line` a sentence, its code spans (eachPlace) and bare file paths as
-  // codeEl draws them (links of class `${cls}-at`), its tags as chips (tagged, in app-parts.js), the rest as text. pad: as sentences'.
-  function fill(el, s, repoUrl, known, cls, pad) {
-    for (const parts of sentences(s, pad)) el.append(sentenceEl(parts, repoUrl, known, cls));
+  // codeEl draws them (links of class `${cls}-at`), its tags as chips (tagged, in app-parts.js), the rest as text. pad: as sentences'. ref: fileUrl's.
+  function fill(el, s, repoUrl, known, cls, pad, ref) {
+    for (const parts of sentences(s, pad)) el.append(sentenceEl(parts, repoUrl, known, cls, ref));
     return el;
   }
   // One sentence of sentences() as fill draws it: a span of class `${cls}-line`.
-  function sentenceEl(parts, repoUrl, known, cls) {
+  function sentenceEl(parts, repoUrl, known, cls, ref) {
     const line = h('span', `${cls}-line`);
-    const code = (q) => line.append(codeEl(repoUrl, q, known, `${cls}-at`).el);
+    const code = (q) => line.append(codeEl(repoUrl, q, known, `${cls}-at`, ref).el);
     for (const [i, p] of parts.entries()) {
       if ('code' in p) eachPlace(p.code, code, (q) => line.append(q));
       else tagged(p.text, i === 0, (t) => barePaths(t, code, (q) => line.append(q)), (c) => line.append(c));

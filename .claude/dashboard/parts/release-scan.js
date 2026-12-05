@@ -13,8 +13,11 @@
 (() => {
   'use strict';
   const KINDS = { trap: 'Trap', pattern: 'Pattern', cascade: 'Cascade' };
-  // Text s in el as the Board draws text; a file:line in it links to that line in the repository repoUrl (none: no link).
-  const fill = (ctx, el, s, repoUrl = null) => ctx.text.fill(el, s, repoUrl, new Set(), 'why');
+  // Text s in el as the Board draws text; a file:line in it links to that line in the repository repoUrl (none: no link)
+  // at the commit the scan read (pw.sha), not the default branch's head, where the line may have moved since; a scan
+  // with no full commit id gives no link.
+  const fill = (ctx, el, s, repoUrl = null, pw = null) => ctx.text.fill(el, s, repoUrl, new Set(), 'why', undefined,
+    pw && typeof pw.sha === 'string' ? pw.sha : '');
   // A project's repository on GitHub, from its release record's url (panels/release.js), or null.
   const repoOf = (ctx, rec) => ctx.text.repoOf({ repoUrl: rec && rec.url });
   const one = (s) => String(s).replace(/[\s`]+/g, ' ').trim();  // a value as a code span holds it
@@ -49,7 +52,7 @@
       `The diff scan of \`${rangeOf(pw)}\` found ${warnings(n)}. A warning does not stop the release. Read each one before you release.`);
     const ul = h('ul', 'release-scan-items');
     const repoUrl = repoOf(ctx, rec);
-    ul.append(...lines.map((l) => fill(ctx, h('li'), l, repoUrl)));
+    ul.append(...lines.map((l) => fill(ctx, h('li'), l, repoUrl, pw)));
     if (n > lines.length) ul.append(fill(ctx, h('li'), `${n - lines.length} more not shown here.`));
     box.prepend(h('strong', 'why-label', 'Diff scan warnings'));
     const id = `release-${VIEW}`, go = h('a', 'btn btn-quiet release-scan-open', 'Open the Diff Scan');
@@ -69,12 +72,12 @@
     && Number.isInteger(pw.count) && pw.count > 0 ? pw.count : 0);
   // The Diff Scan's total: the warnings of each project that releases, as its rows say them (found).
   const scanTotal = (d) => releasing(d).reduce((a, r) => a + found(r.release.patternWarnings), 0);
-  function warnTable(ctx, items, repoUrl) {
+  function warnTable(ctx, items, repoUrl, pw) {
     const h = ctx.h, t = h('table', 'tests-table release-scan-table'), head = h('tr'), body = h('tbody'), thead = h('thead');
     ['Kind', 'Id', 'Severity', 'File:line', 'Summary'].forEach((x) => { const th = h('th', null, x); th.scope = 'col'; head.append(th); });
     items.forEach((p) => {
       const tr = h('tr', 'release-scan-row');
-      [p.kind, p.id ? `\`${p.id}\`` : '', p.sev, `\`${p.at}\``, p.sum].forEach((x) => tr.append(fill(ctx, h('td'), x, repoUrl)));
+      [p.kind, p.id ? `\`${p.id}\`` : '', p.sev, `\`${p.at}\``, p.sum].forEach((x) => tr.append(fill(ctx, h('td'), x, repoUrl, pw)));
       body.append(tr);
     });
     thead.append(head); t.append(thead, body);
@@ -94,7 +97,7 @@
     if (err) { say(`The diff scan of \`${rangeOf(pw)}\`${at} failed, so it gave no warnings: ${err}`); return li; }
     say(`The diff scan of \`${rangeOf(pw)}\`${at}: ${n ? warnings(n) : 'no scan warnings'}.`);
     const items = list(pw.items).map(itemParts).filter(Boolean);
-    if (items.length) li.append(warnTable(ctx, items, repoOf(ctx, rec)));
+    if (items.length) li.append(warnTable(ctx, items, repoOf(ctx, rec), pw));
     if (n > items.length) say(`${n - items.length} more not shown here.`);
     return li;
   }
