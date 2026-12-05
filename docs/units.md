@@ -605,7 +605,8 @@ pane off reads the board when you press a key. Each key does the same as a press
 
 A toast then shows what was done or `Not done:` and the answer, and the line on the actions tab shows it too. When the
 actions tab has no such button for the session's own project now (for example nothing landed and not pushed, or the
-project is paused), the key sends nothing and a toast says why. In Claude Desktop the keys do nothing.
+project is paused), the key sends nothing and a toast says why. In Claude Desktop the keys do nothing: use the
+right-click menu ([In Claude Desktop](#in-claude-desktop)).
 
 ## In Claude Desktop
 
@@ -653,7 +654,30 @@ these variables.
 
 The Code tab of Claude Desktop runs the plugin itself, with `/units` and the pane, the same as Claude Code. It does
 not need this file. In the Code tab, the whole pane scrolls, and the head and the tabs do not stay at the top
-([The pane](#the-pane)). A session keeps the plugin version it started with. After a plugin update, run `/reload-plugins`,
+([The pane](#the-pane)). The tabs are one row of buttons side by side, and the tab in use is the filled one. When they
+do not fit the pane's width, the row shows the tab in use and `+4 more`, one under the other when the two do not fit
+side by side: click `+4 more` to show the other tabs under it. The
+Needs you tab shows each card as one button. A card that waits for your yes to a visible change also shows its Before
+and After pictures, as in Claude Code
+([The Needs you tab](#the-needs-you-tab)).
+
+In place of [Your own keys](#your-own-keys), the Code tab adds a Conveyor group to the right-click menu, for the
+session's own project. Each row of the group starts with `Conveyor ·`:
+
+- `Conveyor · Push now`, `Conveyor · Pause after current` and `Conveyor · Stop now: requeue N`: the same as their
+  buttons on the actions tab.
+- `Conveyor · Open the Board`: opens the Board.
+
+**Push now** and **Stop now** ask for a second click, as their buttons do. The first click only asks. Open the menu
+again within 5 seconds: the row then reads `Click again:` and what it does. Click it to send the action. The second
+click counts from when you click, also when the board takes longer than 5 seconds to read.
+
+A row shows only when the actions tab has its button now. For example, **Push now** is not there when nothing landed
+and was not pushed, and the rows of an action that is still out are not there until it answers. The menu works with
+the pane off too. Then each menu reads the board when it opens and shows only **Open the Board** until that read
+ends, and each click reads the board again before it sends. A toast shows what each click did.
+
+A session keeps the plugin version it started with. After a plugin update, run `/reload-plugins`,
 then `/clear`, to get the `/units` and the pane of the new version. When a newer version is installed than the one
 the session runs, the session start tells you to do this.
 
