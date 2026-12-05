@@ -405,14 +405,16 @@
     if (typeof redraw === 'function') footers.set(panel, redraw);
     const was = li.querySelector(':scope > .board-foot'), focus = focusIn(was, li.ownerDocument.activeElement);
     if (was) was.remove();
-    if (!S.d || S.ctx.picking()) { late = true; rowFoot(li, panel, c, own || S.ctx, focus); return; }
+    // The Inspector of a landed card has the lines of its Landed today row (as below, when the part lists no such card).
+    const asRow = panel === 'inspect' && c && c.landed === true ? 'landed' : panel;
+    if (!S.d || S.ctx.picking()) { late = true; rowFoot(li, asRow, c, own || S.ctx, focus, fold); return; }
     // The Inspector reads a card of another project from that project's part; every other panel from this one.
     const of = cardRepo(c), P = projectOf(panel === 'inspect' ? of : S.d.repo);
     if (!P) { reading(li, panel, of, focus); return; }
     const got = footItem(panel, c, P);
     if (!got) {
       // A landed card past the part's newest landings: its own row carries its Done-when check, stalls, split and seats.
-      if (panel === 'landed' || (panel === 'inspect' && c && c.landed === true)) rowFoot(li, 'landed', c, S.ctx, focus, fold);
+      if (asRow === 'landed') rowFoot(li, 'landed', c, S.ctx, focus, fold);
       return;
     }
     const { k, item, repo, landed } = got, box = S.ctx.h('div', 'board-foot'), where = `foot:${panel}:${repo}:${c.card}`;

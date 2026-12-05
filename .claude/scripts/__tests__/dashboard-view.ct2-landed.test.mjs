@@ -154,6 +154,23 @@ test('Landed today with no Board part yet: a row shows its Done-when check and s
   assert.equal(other.querySelector('.board-foot'), null, 'a row with no check and no seats has no lines');
 });
 
+// Bug it catches: while the Board part holds no card of the row, the Inspector asked for the row's own lines as
+// 'inspect', and rowFoot drew them only for 'landed', so the Inspector of a landed card showed only the Done-when count
+// and "The seats show when the Board shows this card's project", though its row showed both.
+test('Landed today with no Board part yet: Inspect shows the card\'s Done-when line and seats, as its row does', () => {
+  const w = landedPage(), d = two();
+  delete d.panels.board;
+  Object.assign(d.panels.landed.data.cards[0], { doneWhen: { items: 3, met: 2, failed: ['the third'] }, seats: { builder: { model: 'claude-opus-5-5', by: 'judge' } } });
+  deliver(w, d);
+  rowsOf(w).find((li) => li.textContent.includes('Landed one')).querySelector('[data-act="inspect"]').click();
+  const insp = $(w, '#card-inspect');
+  insp.querySelector('.insp-tabs [data-tab="donewhen"]').click();
+  assert.equal(insp.querySelector('.insp-body details.board-donewhen > summary')?.textContent, 'Done when: 2 of 3 met, 1 failed', 'the line, not only the count');
+  insp.querySelector('.insp-tabs [data-tab="seats"]').click();
+  assert.ok(insp.querySelector('.insp-body .board-seats .board-seats-line'), `its seats: ${insp.querySelector('.insp-body').textContent}`);
+  assert.ok(!insp.querySelector('.insp-body').textContent.includes('The seats show when'), 'no word that the seats wait for the project');
+});
+
 // --- A split umbrella: its word and its note ---
 
 const SAMPLE = 'https://github.com/example/sample/issues';

@@ -744,7 +744,7 @@
     }
     if (said.has(rec.repo)) { const t = h('span', 'undo-line', said.get(rec.repo)); t.setAttribute('role', 'status'); go.append(t); }
     // The diff scan's warnings above the version and Release, which they never disable (parts/release-scan.js).
-    const scan = window.DASH_APP.use('release-scan', {}).scanPart(ctx, m.patternWarnings);
+    const scan = window.DASH_APP.use('release-scan', {}).scanPart(ctx, m.patternWarnings, rec);
     card.append(head, steps, ...(scan ? [scan] : []), go);
     // The question shows while it is of the version in the field and the button pressed can still run: no run under
     // way, and Release waiting for nothing.

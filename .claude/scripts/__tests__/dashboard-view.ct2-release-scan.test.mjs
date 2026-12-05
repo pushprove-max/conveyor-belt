@@ -134,3 +134,21 @@ test('v2 Release: the callout\'s Open the Diff Scan opens Tests > Diff Scan in f
   assert.equal(w.document.activeElement, panel(w, 'release-diffscan'), 'with the Diff Scan view in focus');
   assert.equal(view(w).querySelectorAll('tbody tr').length, 2, 'showing the scan the callout named');
 });
+// Each file:line link of el, as [the code span's text, its link's address].
+const links = (el) => Array.from(el.querySelectorAll('a code'), (c) => [c.textContent, c.parentElement.getAttribute('href')]);
+const LINES = [['conveyor/s.py:12', 'https://github.com/example/plugin/blob/HEAD/conveyor/s.py#L12'],
+  ['conveyor/lib/lock.sh:40', 'https://github.com/example/plugin/blob/HEAD/conveyor/lib/lock.sh#L40']];
+// Bug this guards: the Diff Scan drew each warning's file:line as a code span with no link (its text was filled with
+// no repository), though the project is on GitHub and the mockup links each to its line.
+test('v2 Diff Scan view: each file:line links to that line of the project on GitHub', async () => {
+  const w = testsPage();
+  deliver(w, scanned(TWO));
+  await settle();
+  assert.deepEqual(links(view(w)), LINES);
+});
+// Bug this guards: the Release callout drew the same warnings' file:line with no link to the line, as the Diff Scan did.
+test('v2 Release: the callout\'s file:line links to that line of the project on GitHub', () => {
+  const w = page();
+  deliver(w, scanned(TWO));
+  assert.deepEqual(links(scan(w)), LINES);
+});

@@ -869,10 +869,10 @@ When the data does not come, they say why.
   **This machine is a bottleneck**, for the machine you picked) shows a busy CPU, a long wait for the disk, full
   memory, a /tmp (tmpfs) that is 40% full or more, a full disk or slow hooks. With none of these, **Host headroom looks
   clean** shows in its place. It names only the readings that the reading has, and names the readings it does not
-  have apart (macOS gives no /tmp reading). With no host reading at all, **No host reading** shows. Click **Open
+  have apart (macOS gives no I/O wait and no /tmp reading). With no host reading at all, **No host reading** shows. Click **Open
   Machine tuning** in any one to open the **Machine tuning** tab for the same machine. Then **Card wall-clock time** shows the
   time of the cards' steps in the time range as one bar: **AI wait**, **Tests**, **Hooks & tools**, **Git/worktree**
-  and **Slot/lock wait**, each with its time and share. Eight charts follow. Pick a lens to see only some of them:
+  and **Slot/lock wait**, each with its time and share. Eight charts follow, in two columns (one on a narrow screen). Pick a lens to see only some of them:
   **All**, **AI & CLI**, **Conveyor Pipeline** or **Machine OS**. Put the pointer on a point of a chart to see its
   time and value. A dashed line marks a change of the machine's tuning, with the words **Tuning applied**. The
   machine charts show the machine's samples. On **Live (5m)**, the machine charts also show the readings the tab got,
@@ -1310,7 +1310,8 @@ the input price. A price shows up to 4 decimal places.
   seat runs, or that Needs you counts and no other line shows, such as the Codex model that a family name (`sol`)
   runs. Its tile or line has **This is…**, which marks the ID as a known model: pick the model (the Board picks the
   likely one first). **Add as new model** opens Add model with the ID filled in. An alias of a model with no price,
-  or of a model with only its provider, has no price too. A seat on that alias, or card sessions that used it, show
+  or of a model with only its provider, has no price too. So does an alias of a fast mode with no price of its own.
+  A built-in fast mode price counts only while its model has no price of yours. A seat on that alias, or card sessions that used it, show
   the alias, not its model. When the alias is in your pack, its tile or line has **Not <model>** in place of these
   buttons. It takes the alias off that model, and then the tile or line has **This is…** and **Add as new model**.
 - A model's fast mode is a line in its tile or open line, with **Edit :fast**. A fast mode whose model has no price
@@ -1902,7 +1903,7 @@ says "v<version> is already released".
 When the scan found 1 or more warnings, a **Diff scan warnings** box shows above the version and **Release**. It says
 the tag and the commit of the scan and how many warnings it found. Under that, it lists each warning that
 `release/run.json` keeps: its kind (trap, pattern or cascade), its pattern, its severity when it has one, its file and
-line, and what it found. When the scan found more warnings than the box lists, the last line says how many it does not
+line, and what it found. When the project is on GitHub, the file and line is a link to that line. When the scan found more warnings than the box lists, the last line says how many it does not
 list. **Open the Diff Scan** under the list opens the [Diff Scan](#diff-scan) panel on the Tests tab, with the focus on
 it.
 Read the warnings before you release. They do not stop the release, and **Release** stays as the notes and the suite
@@ -2519,8 +2520,8 @@ settings are saved:
 The Diff Scan panel, on the Tests tab, shows the last diff scan of `release-prep` for each project that releases with
 Conveyor ([Release](#release)). A row names the project, the tag and the commit of the scan, when `release-prep`
 started and how many warnings the scan found. Under that, a table lists each warning that `release/run.json` keeps: its
-kind, its pattern, its severity when it has one, its file and line, and what it found. When the scan found more warnings
-than the table lists, the last line says how many it does not list. The panel heading shows the number of warnings of all the
+kind, its pattern, its severity when it has one, its file and line, and what it found. When the project is on GitHub,
+the file and line is a link to that line. When the scan found more warnings than the table lists, the last line says how many it does not list. The panel heading shows the number of warnings of all the
 projects together. It shows no number when no scan found a warning: read each row to see if its scan ran.
 
 When the scan found no warnings, the row says "no scan warnings". The row also says when no scan ran yet, when the

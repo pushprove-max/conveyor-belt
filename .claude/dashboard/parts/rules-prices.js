@@ -28,6 +28,11 @@
   const FAMILIES = ['fable', 'mythos', 'opus', 'sonnet', 'haiku'];
   const PROVIDERS = [['claude', 'Claude'], ['openai', 'OpenAI'], ['antigravity', 'Antigravity'], ['other', 'Other'], ['opencode', 'OpenCode']];
   const priced = (e) => !!e && RATES.every((k) => num(e[k]) !== null);
+  // The price row known() in dashboard_limit_pricing.py finds for model m, from the pack's prices over and the built-in
+  // rows built (a Map), or null: the pack's rates, else the built-in row, but not a built-in fast mode of a model the
+  // pack prices (use_prices drops it, as that fast mode costs twice the pack's price).
+  const priceRowOf = (over, built, m) => (priced(over[m]) ? over[m]
+    : m.endsWith(':fast') && priced(over[m.slice(0, -5)]) ? null : built.get(m) || null);
   // A gemini- ID is a model antigravity (agy) runs.
   const providerOf = (m, e) => (e && PROVIDERS.some(([k]) => k === e.provider) ? e.provider : m.startsWith('opencode:') ? 'opencode'
     : /^claude-/.test(m) ? 'claude' : /^gpt-/.test(m) ? 'openai' : /^gemini-/.test(m) ? 'antigravity' : 'other');
@@ -166,12 +171,15 @@
     // An alias whose model has no rate (none, or a pack model with only its provider left): known() gives it no price.
     // A fast mode with no rate of its own is priced at twice its model's rate (seatPrice), so it is rated when its model is.
     const unrated = (m) => { const c = aliasTo.has(m) ? canon(m) : null; return !!c && !rateOf(c) && !(c.endsWith(':fast') && rateOf(c.slice(0, -5))); };
+    // An alias known() gives no price row, which Needs you counts (noprice()): unrated, or an alias of a fast mode with
+    // no row of its own (priceRowOf), as known() reads price rows only and has no twice-its-model estimate.
+    const noRow = (m) => { const c = aliasTo.has(m) ? canon(m) : null; return !!c && !priceRowOf(over, built, c); };
     // The ID a seat, a step's sessions and a line count id as: an alias with no rate is itself (its No price line or
     // tile has its one action, Not <model>), else canon.
     const priceAs = (id) => (unrated(id) ? id : canon(id));
     // The pack model whose alias id is, or null (a built-in alias, or no alias).
     const packOf = (id) => (packed.has(id) && aliasTo.get(id)) || null;
-    const P = { p, over, names, built, nameOf, aliasTo, canon, isModel, models, rateOf, unrated, priceAs, packOf };
+    const P = { p, over, names, built, nameOf, aliasTo, canon, isModel, models, rateOf, unrated, noRow, priceAs, packOf };
     priceUse(P);
     priceOffered(P);
     return P;
@@ -219,7 +227,7 @@
   // The models offered with no price (noPrice), the models that are not OpenCode's by name (known), and the known
   // model an ID likely is (likely); added to P.
   function priceOffered(P) {
-    const { ms, roles, seen, over, canon, isModel, models, nameOf, unrated } = P;
+    const { ms, roles, seen, over, canon, isModel, models, nameOf, noRow } = P;
     // Offered or run with no price: a model a role runs, or one the models.allowed in force offers a role (the pack's
     // list when it sets one, with the host's Codex models added to its codex list when that list has a model in it, else the built-in models with the
     // host's Codex models in place of the built-in Codex ones, and none of them when the host has no Codex,
@@ -236,8 +244,9 @@
       });
     });
     const ran = new Set(seen.filter((x) => x.lane !== true).map((x) => x.model));
-    // An alias is priced only when the model it means has a rate (unrated): one meaning an unpriced ID is No price.
-    const none = (m) => !m.startsWith('opencode:') && (unrated(m) || !isModel(canon(m))) && !ran.has(m);
+    // An alias is priced only when the model it means has a rate of its own (noRow), as known() reads it: one meaning
+    // an unpriced ID is No price.
+    const none = (m) => !m.startsWith('opencode:') && (noRow(m) || !isModel(canon(m))) && !ran.has(m);
     const noPrice = [...offered].filter((m) => !/^[a-z]{2,}$/.test(m) && none(m));
     // The models Needs you counts (the part's prices.missing, noprice()): the model a family name resolves to (sol:
     // the Codex model it runs) is in no list above until a step runs it, so each one no row shows is added.
@@ -448,6 +457,10 @@
   // model's fast mode line, with Edit :fast and its Reset or Remove; Change this price, or the price open in it there;
   // Remove for an added model. An OpenCode ID: Not <model>, Back to OpenCode's, or Set my price and This is…. An ID no
   // model prices: This is… and Add as new model, or Not <model> for a pack alias.
+  // Remove :fast price of the fast mode m (<model>:fast), the pack's own price of it: `prices clear`, and an open
+  // editor of m closes. The model's fast line and an open seat on m have it.
+  const fastRemove = (m) => button('Remove :fast price', 'btn-quiet', 'price-fast-remove', `Remove :fast price of ${m.slice(0, -5)}`,
+    () => priceRun([['clear', m]], () => { if (S.priceEdit && S.priceEdit.model === m) S.priceEdit = null; }));
   function more(P, id, kind, at) {
     const h = S.ctx.h, { over, built, nameOf } = P, acts = h('div', 'rules-price-acts'), out = [acts], ed = editIn(at, id);
     if (kind === 'none') {
@@ -467,9 +480,13 @@
       return out;
     }
     // A seat on a fast mode of a model: Change this price opens the fast mode's own price, at the price shown; one the
-    // pack prices that is not built in has Remove :fast price (a built-in one has Reset :fast in the open price).
+    // pack prices that is not built in has Remove :fast price (a built-in one has Reset :fast in the open price). Open,
+    // a price the pack sets has Remove :fast price beside the editor's Reset, as the model's own fast line has.
     if (fastBase(P, id)) {
-      if (ed) return [editRow(P, ed)];
+      if (ed) {
+        if (priced(over[id])) acts.append(fastRemove(id));
+        return [editRow(P, ed), ...(acts.firstChild ? [acts] : [])];
+      }
       acts.append(button('Change this price', 'btn-quiet', 'price-edit', `Change the price of ${id}`, () => openEdit(P, id, true, seatPrice(P, id).r || undefined, at)));
       if (priced(over[id]) && !built.has(id)) acts.append(button('Remove :fast price', 'btn-quiet', 'price-fast-reset', `Take the fast mode price of ${id.slice(0, -5)} off`, () => priceRun([['clear', id]])));
       return out;
@@ -482,8 +499,7 @@
       fl.append(h('span', null, `:fast ${usd(fast[0].input)} in · ${usd(fast[0].output)} out · cache read ${usd(fast[0].cacheRead)} · cache write ${usd(writeOf(fast[0]))} · ${fast[1]}`),
         button('Edit :fast', 'btn-quiet', 'price-fast-edit', `Edit the fast mode price of ${id}`, () => openEdit(P, `${id}:fast`, true, fast[0], at)));
       if (priced(fo)) {
-        fl.append(...(fb ? [resetButton(P, `${id}:fast`, fb)] : []), button('Remove :fast price', 'btn-quiet', 'price-fast-remove', `Remove :fast price of ${id}`,
-          () => priceRun([['clear', `${id}:fast`]], () => { if (S.priceEdit && S.priceEdit.model === `${id}:fast`) S.priceEdit = null; })));
+        fl.append(...(fb ? [resetButton(P, `${id}:fast`, fb)] : []), fastRemove(`${id}:fast`));
       }
       out.unshift(fl);
     }
@@ -607,6 +623,6 @@
   }
   window.DASH_APP.part('rules-prices', function (shared) {
     ({ MODEL, ROLES, S, num, list, ctl, plural, say, run, button, draw } = shared);
-    return { savedShown, standingShown, pickShown, splitShown, pricesShown, applied, priceWords, pricesSection, priceFacts };
+    return { savedShown, standingShown, pickShown, splitShown, pricesShown, applied, priceWords, pricesSection, priceFacts, priceRowOf };
   });
 })();

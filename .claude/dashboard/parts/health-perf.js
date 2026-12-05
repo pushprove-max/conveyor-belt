@@ -182,8 +182,9 @@
       over(tmpFull, SLOW.tmpPct) && `/tmp is ${u(tmpFull, '%')} full (${pair(tmp)}).`,
       num(disk.freePct) && disk.freePct < SLOW.diskFreePct && `The disk has only ${u(disk.freePct, '%')} free.`,
       over(d.pipeline.hookMs, SLOW.hookMs) && `The median hook takes ${u(d.pipeline.hookMs, ' ms')}.`];
-    // Which host readings the reading has (read) and has not (unread): a missing one is not under its limit.
-    const had = [['CPU', num(busy) || num(cpu.iowait)], ['memory', num(full)], ['/tmp', num(tmpFull)], ['disk', num(disk.freePct)], ['hook times', num(d.pipeline.hookMs)]];
+    // Which host readings the reading has (read) and has not (unread): a missing one is not under its limit. CPU use
+    // and I/O wait apart: macOS gives CPU use but no I/O wait (portable.sh p_hostlook).
+    const had = [['CPU', num(busy)], ['I/O wait', num(cpu.iowait)], ['memory', num(full)], ['/tmp', num(tmpFull)], ['disk', num(disk.freePct)], ['hook times', num(d.pipeline.hookMs)]];
     return { api: api.filter(Boolean), host: host.filter(Boolean), read: had.filter(([, x]) => x).map(([k]) => k), unread: had.filter(([, x]) => !x).map(([k]) => k) };
   }
   // A list in words: "a, b and c" (or "a, b or c").
@@ -275,7 +276,7 @@
   // The lens (All, or one of the three kinds) and the charts it shows, with the legend of the tuning marks when one is
   // drawn.
   function charts(ctx, d, bar) {
-    const box = ctx.h('div', 'perf-lens'), grid = ctx.h('div', 'metric-charts three perf-charts');
+    const box = ctx.h('div', 'perf-lens'), grid = ctx.h('div', 'metric-charts perf-charts');
     box.dataset.key = 'charts';
     const lens = bar(ctx, 'Lens', LENSES, S.lens, (id) => { S.lens = id; ctx.redraw(); });
     grid.append(...CHARTS.filter((c) => S.lens === 'all' || c[1] === S.lens).map((c) => chart(ctx, c, d)));
@@ -352,5 +353,5 @@
     box.append(grid, callouts(ctx, S.data, button, tune), breakdown(ctx, S.data, name), charts(ctx, S.data, bar), consumers(ctx, S.data));
     return box;
   }
-  window.DASH_APP.part('health-perf', (shared) => ({ view: (ctx, el) => view(ctx, el, shared), leave, wake }));
+  window.DASH_APP.part('health-perf', (shared) => ({ view: (ctx, el) => view(ctx, el, shared), leave, wake, anomalies }));
 })();

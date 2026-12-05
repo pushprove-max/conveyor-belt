@@ -512,6 +512,9 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 /* The Compare dialog (parts/needs-shots.js): a .modal-card of ct-shell.css, on v2.html. */
 .shot-compare { display: flex; flex-direction: column; gap: var(--sp-2); }
 .shot-compare img { display: block; max-width: 100%; max-height: 70vh; border: 0; }
+/* The single screenshot, an item of the dialog's flex column: centred, not stretched to the column's width, so
+   max-height scales its width with its height and a portrait image keeps its proportions. */
+.shot-compare .sheet-body > img { align-self: center; }
 .shot-compare .sheet-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .shot-files { font-family: var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 .shot-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--sp-3); }
@@ -847,7 +850,8 @@ strong.text-pill { font-weight: 700; }
 /* The wall-clock bar (.segbar with its .legend), the lens's charts (.chart-svg) and the top consumers
    (.metrics-table). Each chart's line and points take its lens's series colour; a tuning mark is dashed in --warn. */
 .perf-wall .legend { margin-top: var(--sp-1); }
-.metric-charts.perf-charts { margin-bottom: 0; }
+/* The mockup's two columns of charts; one on a narrow window (the @media block after .metric-charts below). */
+.metric-charts.perf-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 0; }
 .perf-chart { --perf: var(--series-1); margin: 0; }
 .perf-chart[data-lens="ai"] { --perf: var(--series-2); }
 .perf-chart[data-lens="pipe"] { --perf: var(--series-3); }
@@ -934,6 +938,7 @@ strong.text-pill { font-weight: 700; }
 .spark.s2 .spark-dot { fill: var(--series-2); }
 .metric-charts.two { grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); }
 .metric-charts.three { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
+@media (max-width: 700px) { .metric-charts.perf-charts { grid-template-columns: minmax(0, 1fr); } }
 .chart { min-width: 0; }
 .chart-svg .gridl { stroke: var(--border); stroke-width: 1; stroke-dasharray: 2 3; }
 .fill-paused, .chart-svg .paused { fill: var(--border); background: var(--border); opacity: .6; }

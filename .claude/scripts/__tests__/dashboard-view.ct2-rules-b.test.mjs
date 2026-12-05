@@ -266,3 +266,25 @@ test('v2 Rules › Model Prices: your :fast price over a built-in one has Reset 
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.args || p.body.args), [['clear', 'claude-opus-5-5:fast']]);
 });
+
+// Bug it catches: a seat on an alias priced as claude-opus-5-5:fast, with your :fast price over the built-in one, had
+// Change this price open the editor alone (editRow), with Reset :fast but never Remove :fast price, which the model's
+// own fast line offers beside it.
+test('v2 Rules › Model Prices: Change this price on a seat on a fast mode you price has Reset :fast and Remove :fast price', async () => {
+  const w = v2({ query: '?tab=rules&view=prices' }), d = full();
+  d.panels.rules.data.prices = { builtIn: [row('claude-opus-5-5', 4, 20, 0.2), row('claude-opus-5-5:fast', 8, 40, 0.4)], names: { 'claude-opus-5-5': 'Opus 5.5' }, seen: [],
+    overrides: { 'claude-opus-5-5:fast': { input: 9, output: 40, cacheRead: 0.4, aliases: ['gpt-daybreak-blue-latest'] } } };
+  d.panels.rules.data.modelSettings.reviewer.model = 'gpt-daybreak-blue-latest';
+  deliver(w, d);
+  const seat = () => pricesP(w).querySelector('.rules-price-seat[data-seat="reviewer"]');
+  assert.equal(seat().dataset.model, 'claude-opus-5-5:fast', 'the seat runs the fast mode');
+  act(seat(), 'price-edit').click();
+  assert.equal(act(seat(), 'price-fast-reset')?.textContent, 'Reset :fast to built-in ($8 / $40 / $0.4 / $10)');
+  const remove = act(seat(), 'price-fast-remove');
+  assert.ok(remove, `Remove :fast price beside the open price: ${seat().textContent}`);
+  assert.deepEqual(said(remove), ['Remove :fast price', 'Remove :fast price of claude-opus-5-5']);
+  w.posts.splice(0);
+  remove.click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.args || p.body.args), [['clear', 'claude-opus-5-5:fast']]);
+});
