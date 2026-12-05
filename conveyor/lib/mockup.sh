@@ -108,7 +108,7 @@ mockupframes() { # <html file>
 # engine has no fact that tells a page change from another (the owner's ruling of 2026-12-05). cardbuild() and
 # cardfix() (lib/card.sh), and the test fix and check fix (cardfailed(), cardtest(), lib/cardland.sh), put it in their
 # own part of the prompt, after the card prompt that holds the mockup line, never in sprompt: the review reads no picture.
-MOCKUPSHOTS='If your change touches an HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in spacing, colour and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For a change with no page (a terminal view, an engine change), skip it.'
+MOCKUPSHOTS='If your change touches an HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in spacing, colour and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For a change with no page (a terminal view, an engine change), skip it. The page'"'"'s pictures are taken with the Needs you list closed; add `?dock=open` to the page to picture the list.'
 mockupshots() { # <worktree>
   [ -f "$1.mockup.html" ] || return 0
   printf '%s\n' "$MOCKUPSHOTS"

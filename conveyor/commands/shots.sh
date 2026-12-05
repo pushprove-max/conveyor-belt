@@ -4,7 +4,7 @@
 # compare (.claude/scripts/mockup-diff.mjs, in jsdom) cannot. It writes four PNG files, the mockup and the page each at
 # SHOTS_WIDTHS CSS pixels wide, each the full page up to SHOTS_HIGH pixels high, to <worktree>.shots/ beside the
 # worktree it is run in (not in it), and prints their paths. The page argument takes an address part and --data as
-# mockup-diff.mjs does (its address() and snapshot(), reused). The folder and the run count go when the card ends
+# mockup-diff.mjs does (its address() and snapshot(), reused); with no dock part, dock=closed is added (shotsdock). The folder and the run count go when the card ends
 # (mutclear(), lib/push.sh).
 # The owner's order of 2026-11-14 keeps every browser out of the tests: the Board's layout tests ran a Chromium a case,
 # side by side across cards with no limit, and blocked cards for hours. The owner allowed this one browser step of a
@@ -152,6 +152,16 @@ try {
 process.exit(process.exitCode ?? 0);
 EOF
 
+# The page argument with dock=closed added to its address part when that part has no dock part, so the Board's
+# pictures show the page, not the Needs you dock drawn over it at 390 px (parts/ct-shell.js); a caller's dock part
+# (dock=open to picture the dock) is kept. A page with no dock ignores the part. A #fragment stays after the query.
+shotsdock() { # <page[?query][#fragment]>
+  local f=${1%%[?#]*} q='' r
+  r=${1:${#f}}
+  if [[ $r == \?* ]]; then q=${r%%#*}; r=${r:${#q}}; fi
+  [[ $q =~ [?\&]dock([=\&]|$) ]] || { if [[ $q == '' || $q == '?' ]]; then q='?dock=closed'; else q+='&dock=closed'; fi; }
+  printf '%s\n' "$f$q$r"
+}
 shotsdue() { [ "$SECONDS" -ge "$SHOTS_DUE" ]; } # slot_take's stop (SLOT_STOP): the slot's wait has passed
 shotsusage() { echo "usage: conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>]" >&2; }
 # The run: see the head of this file. Exit 0 with the four paths printed, else 1 to 6, each with a line that says no
@@ -164,6 +174,7 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
   for f in "$m" "${p%%[?#]*}" ${data:+"$data"}; do
     [ -f "$f" ] && [ -r "$f" ] || { echo "shots: $f is not a file that can be read; no pictures taken" >&2; return 2; }
   done
+  p=$(shotsdock "$p")
   wt=$(git -C "$CALLED" rev-parse --show-toplevel 2>/dev/null) && [ -n "$wt" ] || { echo "shots: $CALLED is in no worktree; no pictures taken" >&2; return 2; }
   bin=$(shotsbin) || { echo "shots: no browser on this host" >&2; return 6; }
   # The card's run count, read and raised under an flock on the count file itself, so two runs of one card at once

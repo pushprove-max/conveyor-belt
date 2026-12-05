@@ -631,7 +631,9 @@ opened it. On a tablet or a phone (1100 pixels wide or less), **Menu** holds the
 **Preferences**, the keys and the user guide, and **Restart feed** during a feed fault. Menu stays open after the
 first click on **Restart feed**, so you can give the second click.
 
-The **Needs you** dock is on the right of each view, and it is open when the page opens. It holds the Needs you
+The **Needs you** dock is on the right of each view, and it is open when the page opens. With `dock=closed` in the
+page's address (`index.html?dock=closed`), the page opens with the dock closed; `dock=open` opens it as usual. The
+page reads this part only when it opens, and does not change it in the address. The dock holds the Needs you
 panel, with the same rows and buttons. Its sections are **Issues from others**, **Active Asks**, **Open Decisions**,
 **Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you** and
 **System & Queue Alerts**, each with its count. Each section has a border around its head and its groups.

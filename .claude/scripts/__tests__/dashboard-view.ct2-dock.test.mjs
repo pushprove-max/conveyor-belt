@@ -37,6 +37,26 @@ test('v2 page: Needs you is in the Action Dock, open and compact, with its count
   assert.equal(p.querySelector('.panel-head').hidden, true, 'the dock\'s head is its head');
 });
 
+// Bugs it catches (issue 2962): ?dock=closed ignored, so a phone picture of the page (taken by the pictures command) shows only
+// the dock over it; or a page started closed whose Needs you pill no longer opens the dock. With no dock part the page
+// starts open: the case above.
+test('v2 page: ?dock=closed starts the dock closed, and the Needs you pill still opens it', () => {
+  const w = v2({ query: '?tab=overview&dock=closed' });
+  deliver(w, full());
+  assert.deepEqual([dock(w).hidden, $(w, '#pill-needs').getAttribute('aria-expanded')], [true, 'false'], 'closed at the start');
+  $(w, '#pill-needs').click();
+  assert.deepEqual([dock(w).hidden, $(w, '#pill-needs').getAttribute('aria-expanded')], [false, 'true'], 'the pill opens it');
+  assert.match(w.location.search, /[?&]dock=closed(&|$)/, 'the part is not written back as the dock opens');
+});
+
+// Bug it catches (issue 2962): a dock part other than closed (the one shots' callers give to picture the list) that
+// closes the dock.
+test('v2 page: ?dock=open starts the dock open', () => {
+  const w = v2({ query: '?tab=overview&dock=open' });
+  deliver(w, full());
+  assert.deepEqual([dock(w).hidden, $(w, '#pill-needs').getAttribute('aria-expanded')], [false, 'true']);
+});
+
 // Bugs it catches: the Expand toggle that does not widen the dock or say the way back, and the widths, the phone rule
 // or the 3D full-screen guard not as the mockup draws them (M311, M353).
 test('v2 page: Expand widens the dock and Compact makes it narrow again; the stylesheet has the mockup\'s widths', () => {

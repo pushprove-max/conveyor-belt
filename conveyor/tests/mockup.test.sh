@@ -10,11 +10,12 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/review.sh" # afterrun(): cardfix() on the after_nogo checkpoint
 
-# The brief line that asks a build or fix for pictures of its mockup and page (issue 2918), in the owner's words, so a
+# The brief line that asks a build or fix for pictures of its mockup and page (issue 2918; its last sentence, on the
+# Needs you list shots closes, issue 2962), in the owner's words, so a
 # change to its text fails the cases. Its command word is joined here: .conveyor/no-browser-tests.sh refuses a test
 # file that names the command and its subcommand together, as a test that runs it would.
 SHOTSW=shots
-SHOTSL="If your change touches an HTML page, run conveyor.sh $SHOTSW <mockup> <page> once it is done, read the pictures, and name each difference in spacing, colour and wrapping in your reply under \"Look:\". Fix each one that the issue does not explain. For a change with no page (a terminal view, an engine change), skip it."
+SHOTSL="If your change touches an HTML page, run conveyor.sh $SHOTSW <mockup> <page> once it is done, read the pictures, and name each difference in spacing, colour and wrapping in your reply under \"Look:\". Fix each one that the issue does not explain. For a change with no page (a terminal view, an engine change), skip it. The page's pictures are taken with the Needs you list closed; add \`?dock=open\` to the page to picture the list."
 
 # mkhtml <file> <bytes> [<first line>]: an HTML file of that many bytes, its first line given or `<!doctype html>`.
 mkhtml() {

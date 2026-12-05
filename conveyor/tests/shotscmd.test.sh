@@ -54,6 +54,22 @@ t_shotscmdpaths() {
   flock -n "$LOCK" true && flock -n "$T/$CASE/slots/1" true || fail "the run ended and still holds the machine's lock or its test slot"
 }
 
+# Bugs caught (issue 2962): the page is pictured with the Board's Needs you dock open over it (no dock=closed added),
+# a caller's dock=open is overwritten, or the added part breaks the caller's other parts or its #fragment.
+t_shotscmddock() {
+  local w a want got
+  shotsin
+  shotsbrowse() { printf '%s\n' "$5" > "$T/$CASE/page"; shotsdraw "$@"; }
+  w=$(shotsreal wt1)
+  for a in 'p.html|p.html?dock=closed' 'p.html?dock=open|p.html?dock=open' 'p.html?tab=rules&view=x#r|p.html?tab=rules&view=x&dock=closed#r' \
+    'p.html#r|p.html?dock=closed#r' 'p.html?|p.html?dock=closed' 'p.html?dockx=1|p.html?dockx=1&dock=closed'; do
+    rm -f "$w.shots.count" "$T/$CASE/page"; want=$T/$CASE/wt1/${a#*|}
+    shots m.html "${a%%|*}" > "$T/$CASE/out" 2>&1 || fail "shots m.html ${a%%|*} failed: $(cat "$T/$CASE/out")"
+    got=$(cat "$T/$CASE/page" 2>&1)
+    [ "$got" = "$want" ] || fail "shots m.html ${a%%|*} gave the browser the page $got, not $want"
+  done
+}
+
 # Bugs caught: a second card's run starts a browser while the first holds the lock, or waits with no limit, so a card
 # blocks on another's browser; or a run that waits does not get the lock once the first ended (an immediate try in
 # place of a wait), so the next card goes without pictures.
