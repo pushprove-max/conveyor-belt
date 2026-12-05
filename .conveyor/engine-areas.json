@@ -871,6 +871,7 @@
 {"area": "followups", "test": "visibleinherit.test.sh"}
 {"area": "followups", "test": "records.test.sh"}
 {"area": "followups", "test": "recshut.test.sh"}
+{"area": "followups", "test": "precheck.test.sh"}
 {"area": "followups", "test": "alreadyfix.test.sh"}
 {"area": "followups", "test": "pick.test.sh"}
 {"area": "followups", "test": "fail.test.sh"}

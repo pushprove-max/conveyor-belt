@@ -5,7 +5,7 @@
 # only in its worktree and the temporary folders, and the engine runs them again after the session), the commit trailers
 # the pack requires of the files the change adds (owing()), and, given the issue number and a file with the reply so far
 # (a relative path is read from the folder it was called in), the form of its `## Done when` section and the markers it
-# must name (dwform()), and the docs lines the change leaves untrue that the reply does not keep (docdrift()). It prints each failure and exits 1; with none it prints `precheck: passed` and exits 0. It stages
+# must name (dwform()), what its DONE-OUTSIDE line names that the review cannot read (outsidebad()), and the docs lines the change leaves untrue that the reply does not keep (docdrift()). It prints each failure and exits 1; with none it prints `precheck: passed` and exits 0. It stages
 # nothing: the trailers and the markers are read from a copy of the index, in which the reply file is not part of the
 # change, and the new files' objects go to a temporary folder (a session may not write in the repository's own object
 # folder). It makes no state folder; in a card's worktree it adds the reply file it left out to <worktree>.briefs/reply
@@ -15,6 +15,7 @@
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/lint.sh" || exit 1
 . "$HERE/lib/donewhen.sh" || exit 1
+. "$HERE/lib/outsidehold.sh" || exit 1 # outsidebad(): what the reply's DONE-OUTSIDE line names that its review cannot read
 # The rule Mutation checks (mutwhen()) and the owner's decisions heading (DECIDEHEAD), so dwform() withdraws the items
 # donewhen() withdraws.
 . "$HERE/lib/control.sh" && . "$HERE/lib/mutate.sh" && . "$HERE/lib/lane.sh" || exit 1
@@ -69,6 +70,8 @@ fi
 if [ $# = 3 ]; then
   pcform=$(GIT_INDEX_FILE=$PCIDX dwform "$PCTOP" "$pcissue" "$pcreply") || { pcclean; echo "conveyor precheck: the Done-when form could not be checked" >&2; exit 2; }
   [ -z "$pcform" ] || { PCBAD=1; printf 'The Done-when section of the reply does not hold:\n%s\n' "$pcform"; }
+  pcside=$(outsidebad "$(cat "$pcreply")") || { pcclean; echo "conveyor precheck: the reply's DONE-OUTSIDE line could not be checked" >&2; exit 2; }
+  [ -z "$pcside" ] || { PCBAD=1; printf '%s\n' "$pcside"; }
 fi
 pcclean
 [ $PCBAD = 0 ] || exit 1

@@ -29,3 +29,26 @@ outsideholds() { # <control record> <open issues json> <issues, a number a line>
       + (if $known then "" else "; whether it waits for a dependency is not known (the open issues could not be read)" end)' \
     <<<"${o:-[]}"
 }
+
+# The line a no-change reply ends with: its last line that holds more than white space, before a trailing `## Done
+# when` section (nochange(), lib/followups.sh, reads the ALREADY-DONE or DONE-OUTSIDE line so).
+endline() { # <reply>
+  sed '/^## Done when[[:space:]]*$/,$d' <<<"$1" | grep -v '^[[:space:]]*$' | tail -n 1
+}
+
+# What a reply's DONE-OUTSIDE line (endline()) names that its review cannot read, one problem a line; nothing when the
+# reply ends with no DONE-OUTSIDE line or the line holds. The review is shown only records in conveyor/state/ and issues
+# named as #<number> (outsidefacts(), lib/followups.sh), so the line must name one of them, and each path it names
+# must be under conveyor/state/ (#2961: lines that named a picture in /tmp, a card's .trailers file or no evidence at
+# all each went to a review that blocked the card). Precheck prints these (commands/precheck.sh).
+outsidebad() { # <reply>
+  local said w ok=''
+  said=$(endline "$1")
+  [[ $said == "DONE-OUTSIDE:"* ]] || return 0
+  [ -z "$(outsidenums "$said")" ] || ok=1
+  while IFS= read -r w; do
+    if [[ $w == conveyor/state/?* && $w != *..* ]]; then ok=1
+    else printf 'The DONE-OUTSIDE line names %s, which is not in conveyor/state/: its review reads only records in conveyor/state/ and issues named as #<number>. Make the change in the repository, or name the record or the issue.\n' "$w"; fi
+  done < <(tr -s '[:space:]' '\n' <<<"${said#DONE-OUTSIDE:}" | sed -E "s/^[\`\"'(<[]+//; s/[\`\"'),;:.>]+\$//" | grep -F /)
+  [ -n "$ok" ] || echo 'The DONE-OUTSIDE line names no record in conveyor/state/ and no issue as #<number>: its review has no evidence to read. Make the change in the repository, or name the record or the issue.'
+}

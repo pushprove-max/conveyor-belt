@@ -435,7 +435,8 @@ its reply ends with one of two lines:
 
 - `ALREADY-DONE: <where it is fixed>`: main already does what the issue asks. A reviewer checks this against main.
 - `DONE-OUTSIDE: <what it did and where the evidence is>`: the issue asks for no change to a tracked file, and the
-  session did the work outside the repository, for example records in the state folder or issues it filed. A
+  session did the work outside the repository, for example records in the state folder or issues it filed. The
+  session's precheck refuses a line that names a path outside `conveyor/state/`, or no state file and no issue. A
   reviewer checks each `Done when` item against the evidence that the line names. The reviewer sees each state file that
   the line names cut at 4000 bytes, and at most 40000 characters in all. The files that the line names come first,
   then its folders; in a folder, the files that the session changed come first, the smallest first. A file that the
