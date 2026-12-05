@@ -1872,30 +1872,45 @@ test('plugin problems the Foreman noted: "N plugin problems noted" with a link t
 })
 
 // Bugs it catches (review follow-ups of #2877): in a 24-column dock the plugin problems' link was one row of 61
-// columns, in Machine details and in the pane with no snapshot (foremanModel); and a link broken over rows, whose only
-// URL was `file:///r/my%20main/co`, a wrong file. The terminal pane draws one Link to the whole URL, its label cut to the
-// pane; Desktop, which takes no file:// Link, and /units at 40 columns keep the whole URL as text.
-test('in a 24-column dock the plugin problems link fits the pane and opens the whole URL, in Machine details and with no snapshot', async ($, on) => {
+// columns, in Machine details and in the pane with no snapshot (foremanModel); a link broken over rows, whose only
+// URL was `file:///r/my%20main/co`, a wrong file; and a Link whose label was the URL cut to the pane, which Claude Code
+// 2.1.337 draws with hyperlinks off (FORCE_HYPERLINK=0) as the label, a space and the whole URL, a row wider than 24 again.
+// The terminal pane draws a Link with no label, so it shows the URL alone, and only where the whole URL fits; in a
+// narrower pane, a line that points to /units. Desktop at 24 columns and /units at 40 keep the whole URL as text (the
+// Desktop row lost it for the pointer line: review E2).
+test('in a 24-column dock the plugin problems link row fits the pane with hyperlinks off, in Machine details and with no snapshot', async ($, on) => {
   const fetch = withForeman(['me', '4242', COMMIT_A, 'me', '1', COMMIT_A, UP]).replace('\nhost\t', '\npluginbugs\t2\t/r/my main/conveyor/state/foreman/plugin-bugs.md\nhost\t')
   const link = 'file:///r/my%20main/conveyor/state/foreman/plugin-bugs.md'
   await foremanWorld($, on, fetch)
   await pressDetails($)
-  const drawn = async (surface: 'terminal' | 'desktop') => {
-    const ui = await ($ as any).ui.mount({ plugin: 'conveyor-belt', surface, component: 'Pane', requestId: 'units', props: { title: 'Conveyor', isFocused: false, bodyColumns: 24, placement: 'dock' } })
-    const links = ((await ui.findAll({ type: 'Link' })) as { props: Record<string, unknown> }[]).map(l => l.props as { href: string; label: string })
+  const drawn = async (surface: 'terminal' | 'desktop', bodyColumns: number) => {
+    const ui = await ($ as any).ui.mount({ plugin: 'conveyor-belt', surface, component: 'Pane', requestId: 'units', props: { title: 'Conveyor', isFocused: false, bodyColumns, placement: 'dock' } })
+    const links = ((await ui.findAll({ type: 'Link' })) as { props: Record<string, unknown> }[]).map(l => l.props as { href: string; label?: string })
     const texts = ((await ui.findAll({ type: 'Text' })) as { text: string }[]).map(t => t.text)
     await ui.unmount()
     return { links, texts }
   }
-  const term = await drawn('terminal')
-  expect(term.links.map(l => [l.href, cols(`  ${l.label}`) <= 24]), 'the terminal Machine details links: the URL, and whether the row fits 24').toEqual([[link, true]])
-  const desk = await drawn('desktop')
-  expect([desk.links, desk.texts.includes(link)], 'Desktop: no Link, and the whole URL as text').toEqual([[], true])
-  // With no snapshot the pane's lines come from foremanModel: the same Link run, in the width.
+  // The kit gives the element tree, not the terminal's cells, and FORCE_HYPERLINK=0 changes only how Claude Code draws
+  // a Link of that tree. So the case applies Claude Code 2.1.337's no-hyperlink form to each Link: the label, a space
+  // and the whole URL; with no label, the URL alone.
+  const shown = (l: { href: string; label?: string }) => (l.label === undefined ? l.href : `${l.label} ${l.href}`)
+  const term = await drawn('terminal', 24)
+  expect([term.links, term.texts.includes('its file: see /units')], 'terminal at 24: no Link, and the line that points to /units').toEqual([[], true])
+  const wide = await drawn('terminal', 72)
+  expect(wide.links.map(l => [l.href, shown(l) === link, cols(`  ${shown(l)}`) <= 72]), 'terminal at 72: the Link, its no-hyperlink text the URL alone, and whether it fits').toEqual([[link, true, true]])
+  const desk = await drawn('desktop', 24)
+  expect([desk.links, desk.texts.includes(link)], 'Desktop at 24: no Link, and the whole URL as text').toEqual([[], true])
+  // With no snapshot the pane's lines come from foremanModel. Each row as the pane's own draw makes it, with each Link
+  // in its no-hyperlink form, so a run that the draw makes a Link (u) counts its whole URL.
   const f = parseFetch(fetch)
   const s: State = { now: NOW, ...boardOf(f), snap: null, pluginBugs: f?.pluginBugs ?? null, limit: null, fast: { state: 'unread' }, research: { state: 'none' } }
-  const row = paneParts(s, 24, 0).rest.find(l => l.some(x => x.u))
-  expect([row?.find(x => x.u)?.u, cols(row?.map(x => x.t).join('') ?? '') <= 24], 'the no-snapshot link row: its URL, and whether it fits 24').toEqual([link, true])
+  const Text = (p: object) => ({ type: 'Text', props: p })
+  const Link = (p: object) => ({ type: 'Link', props: p })
+  const rows = (w: number) => paneParts(s, w, 0).rest.map((l, i) => (drawLine(Text, l, `n${i}`, undefined, undefined, undefined, Link) as any[])
+    .map(x => (x.type === Link || x.type === 'Link' ? shown(x.props): [x.props.children].flat().join(''))).join(''))
+  const narrow = rows(24)
+  expect([narrow.includes('  its file: see /units'), narrow.filter(t => cols(t) > 24)], 'the no-snapshot pane at 24, hyperlinks off: the pointer line, and the rows wider than 24').toEqual([true, []])
+  expect(rows(72).filter(t => t.includes(link)), 'the no-snapshot pane at 72, hyperlinks off: the Link row shows the URL once').toEqual([`  ${link}`])
   for (const [what, st] of [['no snapshot', s], ['a snapshot', { ...s, snap: boardOf(f).snap }]] as const) {
     expect(tableText(st, 40).split('\n'), `/units at 40 columns with ${what}`).toContain(`  ${link}`)
   }

@@ -1087,11 +1087,15 @@ const foremanDetail = (detail: string, w: number): Line[] => {
   return out.map(t => fitWidth([{ t, d: true }], w))
 }
 // The plugin problems' file as a file:// URL, which the terminal opens, indented two. The URL itself is never cut or
-// broken, as a cut URL opens the wrong file: /units shows it whole; the pane (pane) draws a Link to it whose label, the
-// URL cut to the width, is all it shows.
+// broken, as a cut URL opens the wrong file: /units shows it whole. The pane (pane) draws a Link with no label to it
+// only when the whole URL fits: a terminal with no hyperlinks draws a labeled Link as the label and then the whole URL.
+// When it does not fit, a short line points to /units; Desktop, which wraps text and takes no file:// Link, shows the
+// whole URL as text there (dt).
 const bugsLink = (bugs: PluginBugs, w: number, pane: boolean): Line => {
   const url = `file://${encodeURI(bugs.path)}`
-  return pane ? [{ t: '  ', d: true }, { t: plain(fitWidth([{ t: url }], w - 2)), u: url, d: true }] : [{ t: `  ${url}`, d: true }]
+  if (!pane) return [{ t: `  ${url}`, d: true }]
+  return cols(url) <= w - 2 ? [{ t: '  ', d: true }, { t: url, u: url, d: true }]
+    : [{ t: '  ', d: true }, { t: plain(fitWidth([{ t: 'its file: see /units' }], w - 2)), dt: url, d: true }]
 }
 // The indicator and the lines under it. None where no Foreman is expected. The plugin problems the Foreman noted
 // follow, with a link to their file (bugsLink): only the owner can fix or file them in the plugin's repository.

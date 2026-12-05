@@ -294,8 +294,8 @@ A word wider than the pane breaks between whole characters.
   the problem leaves the count. A line in the file that already has `filed as #<n>` is not counted.
 - **`[ Machine details ]`**: closed at first. Click it, or press `m` while the pane has the focus, to open or close it.
   It shows the session that has the Foreman role, the waiter and the watchers, the link to the plugin problems file,
-  the test map line and the weekly limit. When the link is wider than the pane, the pane shows only its start, but
-  the link still opens the whole file. `/units` shows the whole link.
+  the test map line and the weekly limit. When the link is wider than the pane, the pane shows `its file: see /units`
+  in its place. `/units` and the pane in Claude Desktop show the whole link.
 - The old-engine line and the whole-suite line, when there is one (while it runs, a second line with its counts, or the progress of the pass that runs failed cases again, when it has some), and the cards that need you, one line each. Then `FOREMAN HAS IT`, one line for each card that the Foreman works on, with its note. `NEEDS YOU` in the count band does not count these cards.
 - **ON THE BELT**, in the On the belt tab: the same heading for each project as in `/units`, own project first and a
   blank line between two projects, with the dim line of each other project after the last heading. Under each

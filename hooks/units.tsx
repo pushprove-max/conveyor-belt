@@ -767,6 +767,6 @@ export const draw = (Text: any, line: Line, key: string, Button?: any, press?: (
   ? <Markdown key={x.md.key} text={x.md.text} onLinkPress={(l: { href: string }) => link?.(x.md?.key ?? '', l.href)} />
   : x.k && Button
   ? <Button key={x.k} label={x.t.replace(/^\[ | \]$/g, '')} hotkey="m" onPress={press} />
-  : x.u && Link ? <Link key={`${key}-${i}`} href={x.u} label={x.t} />
+  : x.u && Link ? <Link key={`${key}-${i}`} href={x.u} />
   : x.p && Progress ? <Progress key={`${key}-${i}`} {...x.p} {...(x.c ? { color: x.c } : {})} />
   : <Text key={`${key}-${i}`} color={x.c} bold={x.b} dimColor={x.d} inverse={x.i}>{x.t}</Text>))

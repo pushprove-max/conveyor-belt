@@ -5,16 +5,17 @@
 // p: the pane draws the run as a Progress with these props and the colour c (with no value, a spinner; with a value
 // and max, a bar); t is its text where no Progress is drawn (the /units text and a surface with no Progress).
 // desk: the run's form on the Desktop surface (onDesktop): a Progress with these props, or with null no run at all.
-// u: the terminal pane draws the run as a Link to this URL, with t as its label; the Desktop surface, which takes no
-// link that is not https, shows the URL as text (onDesktop).
+// u: the terminal pane draws the run as a Link to this URL, with no label (t is the URL itself); the Desktop surface, which takes no
+// link that is not https, shows the URL as text (onDesktop). dt: the run's text on the Desktop surface, in place of t.
 // md: the pane draws the run as a Markdown with that key and text, whose links it answers (a card's paths); t is its
 // plain form, the /units text's.
 export type Bar = { label: string; value?: number; max?: number; valueText?: string }
-export type Seg = { t: string; c?: string; b?: boolean; d?: boolean; i?: boolean; k?: string; p?: Bar; desk?: Bar | null; u?: string; md?: { key: string; text: string } }
+export type Seg = { t: string; c?: string; b?: boolean; d?: boolean; i?: boolean; k?: string; p?: Bar; desk?: Bar | null; u?: string; md?: { key: string; text: string }; dt?: string }
 export type Line = Seg[]
 // A line as the Desktop surface draws it: each run with a Desktop form (desk) takes it, or is left out when it is null;
-// a link run (u) is its URL as text.
-export const onDesktop = (line: Line): Line => line.flatMap(({ u, ...x }) => (u !== undefined ? [{ ...x, t: u }]
+// a link run (u) is its URL as text, and a run with a Desktop text (dt) is that text.
+export const onDesktop = (line: Line): Line => line.flatMap(({ u, dt, ...x }) => (u !== undefined ? [{ ...x, t: u }]
+  : dt !== undefined ? [{ ...x, t: dt }]
   : x.desk === undefined ? [x] : x.desk ? [{ ...x, p: x.desk }] : []))
 
 // Claude Code theme keys, never raw colours, so a light or colour-blind theme recolours every view. `you`: what needs
