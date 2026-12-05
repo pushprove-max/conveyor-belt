@@ -87,6 +87,17 @@ filing 'gh api -X POST repos/o/n/issues -f title=x'
 filing 'gh api -X POST repos/o/n/import/issues --input b.json'
 filing 'gh api -X POST repos/o/n/environments/../issues --input b.json'
 filing 'gh api -X PUT repos/o/n/environments/production --input b.json; gh api repos/o/n/issues --input b.json'
+# Bug caught (follow-up F1 of #2886): a redirection is no flag, so a settings write that sends its errors to a file
+# was refused as a filing. A redirection adds no argument; one to an expansion is still not read as a plain word.
+allowed 'gh api -X PUT repos/o/n/environments/production --input b.json 2>err'
+allowed 'gh api -X PUT repos/o/n/environments/production --input b.json >out 2>&1'
+filing 'gh api -X PUT repos/o/n/issues --input b.json 2>err'
+# Bug caught (follow-up F2 of #2886): an unquoted expansion, brace list or glob in a flag value splits into more words;
+# with M='POST repos/o/n/issues -f title=x --jq' the written path becomes the jq expression and gh posts an issue.
+filing 'gh api -X $M repos/o/n/environments/production'
+filing 'gh api -X `cat m` repos/o/n/environments/production'
+filing 'gh api -X {POST,repos/o/n/issues} repos/o/n/environments/production'
+filing 'gh api -X $M repos/o/n/issues/7'
 }
 
 # D3: filing words in a search's quoted pattern are text, not a command; a filing after the search, or in a command
