@@ -1109,8 +1109,8 @@ Each run of a card's changed tests writes one `test` line to the card records, `
 - `ranCases`: the cases the runner selected of each file it ran only part of, `{"<file>": [cases]}`, from its log
   lines `TESTRUN case<TAB><file><TAB><case>`; absent when it gives none. The search for the landing that broke a case
   on main counts a card that ran the case so.
-- `refused`: `refused full run: <the reason seen>`, when the step refused to run the whole selection (below, When a
-  full test run is allowed).
+- `refused`: `refused full run: <the reason seen>`, when the step could not compare its list and ran the card's
+  whole selection with no pass kept (below, When a full test run is allowed).
 - `mutation`: the Test step's mutation check of the card's changed test files, when the rule Mutation checks is at
   `test` or `both` and the check ran (below, Mutation checks).
 - `tests`: the counts a host's runner prints; a failed run also has `failures`, `reason` and `tail`. In `failures`, a
@@ -1547,9 +1547,9 @@ A full run, of the whole selection, is allowed in three cases only:
 
 Before it runs, the test step finds why it would run each file: what did not pass, what the card's change changed and
 what main changed (above). When that cannot be found (the last run's list is missing, or names a tree or commit that
-cannot be compared), it would run the whole selection. A card's run that would, and is none of the three, refuses the
-full run: it runs only what its list did not keep as passed (with no list, or when the card's tree cannot be read
-now, nothing was kept and every file runs), its
+cannot be compared), it runs the whole selection. No pass of that list is kept: a pass on code that cannot be
+compared shows nothing about the code now. A card's run that does so, and is none of the three, is a refused full
+run: it drops its list and runs every file of the card's selection on the tree now, its
 test line records `refused: "refused full run: <the reason seen>"`, and `health` lists it under
 `refused` (`{card, issue, reason, since}`, for 24 hours), which wakes the Foreman once.
 

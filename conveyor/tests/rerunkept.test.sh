@@ -32,9 +32,10 @@ t_rerunmoved() {
 
 # Issue 461 (#415 ran all 45 of its test files twice on 2026-11-14): a test step that would run the whole selection
 # again after a fix and review round that changed nothing refuses the full run. Here the fix session leaves the change
-# as it was, and the last run's list names a commit that is none (as a spoilt list would): the run after the round
-# runs only what was not kept as passed (flaky), not a.test and c.test; its line records the refusal and why, and the
-# record check takes that line. The first run, before any list, ran the whole selection and refused nothing. Health
+# as it was, and the last run's list names a commit that is none (as a spoilt list would). Bug this guards against
+# (#2892): the refused run copied the list's `pass` rows under new headers with no `changed` line, so a.test and
+# c.test were kept as passed on code it could not compare. The list is dropped: the run is given none and runs the
+# card's selection on the tree now; its line records the refusal and why, and the record check takes that line. The first run, before any list, ran the whole selection and refused nothing. Health
 # lists a refused line from the records, so the Foreman's watcher wakes on it: snaplines.test.sh, t_snaplinessame, and
 # conveyor/foreman/foreman.test.sh, t_wake.
 t_rerunrefused() {
@@ -48,7 +49,8 @@ t_rerunrefused() {
   awk 'BEGIN { FS = OFS = "\t" } $1 == "base" { $2 = "0000000000000000000000000000000000000001" } 1' "$T/$CASE/cards/c7.rerun" > "$STUB/list" \
     && mv "$STUB/list" "$T/$CASE/cards/c7.rerun" || fail "the list's commit could not be spoilt"
   rerunstep || fail "the step after the fix did not pass: $(ran 3)"
-  [ "$(ran 3)" = flaky ] || fail "the refused full run ran more than what was not kept as passed: $(ran 3): $(cat "$STUB/rerun.3" 2>&1)"
+  [ ! -e "$STUB/rerun.3" ] && [ "$(ran 3)" = "one two flaky three" ] \
+    || fail "the refused run kept the old list's passes, not running the selection on the tree now: $(ran 3): $(cat "$STUB/rerun.3" 2>&1)"
   [ "$(jq -r .refused "$T/$CASE/cards/c7.testrec")" = "refused full run: the commit last tested on (0000000000000000000000000000000000000001) cannot be compared with HEAD" ] \
     || fail "the test line does not record the refusal and why: $(cat "$T/$CASE/cards/c7.testrec" 2>&1)"
   # Its test line as card() records a pass: line()'s fields, testrec()'s part and firstrun()'s. Its time is now, as
