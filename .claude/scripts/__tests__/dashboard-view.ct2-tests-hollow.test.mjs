@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page's hollow tests (#77): the Hollow filter chip, an opened row's hollow cases with their kind and reason
-// (a judge's, once one ended with them, in place of the engine's cheap check), and the Optimize preview body naming
-// them. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS, with the Tests model and the
-// actions).
+// Control Tower v2's Tests › File Explorer (v2.html): the hollow tests (#77), the Hollow filter chip, an opened row's
+// hollow cases with their kind and reason (a judge's, once one ended with them, in place of the engine's cheap check),
+// and the Optimize preview body naming them. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three files of
+// TESTS, with the Tests model and the actions) and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, act, cases, iso, TA } from './dashboard-view.helpers.mjs';
+import { deliver, act, cases, iso, TA } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, X, rec, snap, tp, rowOf, open } = TA;
@@ -13,7 +14,7 @@ const E2E = 'conveyor/tests/e2e.test.sh';
 // Bug it catches: a test that proves nothing looked like any other on the Tests page, and the
 // Optimize issue did not name it, so its card left it as it was; the cheap check's guess still showed after a judge
 // had read the file; or a file with many hollow cases made a body longer than the server takes.
-test('Tests hollow: the Hollow chip counts the files with hollow cases, a row lists them (the judge\'s over the cheap check\'s), and Optimize names them', () => {
+test('v2 Tests hollow: the Hollow chip counts the files with hollow cases, a row lists them (the judge\'s over the cheap check\'s), and Optimize names them', () => {
   const d = snap({ acts: [rec({ state: 'done', end: iso(Date.now()), verdict: 'keep',
     hollow: [{ case: 'merges two cards', kind: 'mock-echo', reason: 'it checks the stub returns what the stub was given' }] })] });
   const files = d.panels.tests.data.tests.files, of = (f) => files.find((x) => x.file === f);
@@ -21,7 +22,7 @@ test('Tests hollow: the Hollow chip counts the files with hollow cases, a row li
   of(MERGE).hollow = [{ case: 'the cheap guess', kind: 'no-assert', reason: 'no expect or assert call' }];
   // So many hollow cases that the issue body (at most 2500 characters) holds some and counts the rest.
   of(E2E).hollow = Array.from({ length: 80 }, (_, i) => ({ case: `case number ${i} of the long list`, kind: 'no-assert', reason: 'no expect or assert call' }));
-  const w = boot({ tab: 'tests' });
+  const w = v2({ query: '?tab=tests&view=explorer' });
   deliver(w, d);
   const chip = Array.from(tp(w).querySelectorAll('[data-act="filter"]')).find((b) => b.dataset.filter === 'hollow');
   assert.equal(chip.textContent, 'Hollow 3');

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page lists every test file (issue 34): a file a card ran, a whole-only file that only a whole-suite run
-// ran, and a file never run; its Last run took column, its sortable columns and its search box. Shared setup:
-// dashboard-view.helpers.mjs; the tests part is the one the engine makes for such a project (testfiles.test.sh,
-// tfrunner).
+// Control Tower v2's Tests › File Explorer (v2.html) lists every test file (issue 34): a file a card ran, a whole-only
+// file that only a whole-suite run ran, and a file never run; its Last run took column, its sortable columns and its
+// search box. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page); the tests
+// part is the one the engine makes for such a project (testfiles.test.sh, tfrunner).
 import assert from 'node:assert/strict';
-import { P, TESTS, T0, clone, boot, deliver, full, act, panel, cases } from './dashboard-view.helpers.mjs';
+import { P, TESTS, T0, clone, deliver, full, act, panel, cases } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const tp = (w) => panel(w, 'tests');
+const page = () => v2({ query: '?tab=tests&view=explorer' });
 const CARD = 'lib/c.test.sh', WHOLE = 'conveyor/conveyor.test.sh', NEVER = 'lib/n.test.sh';
 const at = (h) => new Date(T0 - h * 3600000).toISOString();
 // CARD: one card run, flaky (so it needs a look and comes first with no sort), 2 CPU s in 600 s of clock. WHOLE:
@@ -27,7 +29,7 @@ const PART = { ...clone(TESTS), settings: { ...clone(TESTS.settings), files: { [
       lastRun: { sec: 600, cpu: 2, clockPerCpu: 300, time: at(1), whole: false } }),
     file({ file: NEVER, flaky: 1, issue: 77 }),
   ] };
-const show = () => { const w = boot({ tab: 'tests' }); const d = full(); d.panels.tests.data.tests = clone(PART); deliver(w, d); return w; };
+const show = () => { const w = page(); const d = full(); d.panels.tests.data.tests = clone(PART); deliver(w, d); return w; };
 const rows = (w) => Array.from(tp(w).querySelectorAll('.tests-row'));
 const names = (w) => rows(w).map((r) => r.dataset.file);
 const cells = (r) => Array.from(r.children, (td) => td.textContent);
@@ -37,7 +39,7 @@ const search = (w, v) => { const s = act(tp(w), 'search'); s.value = v; s.dispat
 
 // Bug: the page listed only the files a card had timed, so conveyor/conveyor.test.sh (wholeOnly) and a file never run
 // were missing, and a whole-suite run of a file showed nowhere.
-test('Tests: every test file has a row: the card run, the whole-only file with its chip and whole-suite run, the never-run file', () => {
+test('v2 Tests: every test file has a row: the card run, the whole-only file with its chip and whole-suite run, the never-run file', () => {
   const w = show();
   assert.deepEqual(names(w), [CARD, WHOLE, NEVER], 'with no sort: the file that needs a look first, then the snapshot\'s order; the file never timed last');
   assert.match(cells(rowOf(w, WHOLE)).at(-1), /Whole suite only/);
@@ -58,12 +60,12 @@ test('Tests: every test file has a row: the card run, the whole-only file with i
 // and offered "File an issue: speed up", an issue no change can meet. WHOLE here is as the engine now gives such a
 // file (testfiles.test.sh, tfslower): not slow on purpose, 900 CPU s, not slower; its last run took 3 times its CPU
 // time on the clock, which the Board would show as Waits.
-test('Tests: a wholeOnly runner has "Runs other test files", no Slower than usual or Waits, and no speed-up action', () => {
+test('v2 Tests: a wholeOnly runner has "Runs other test files", no Slower than usual or Waits, and no speed-up action', () => {
   const part = clone(PART);
   part.settings.files[WHOLE] = { wholeOnly: true };
   Object.assign(part.files[0], { cpu: 900, median: 900, slowOnPurpose: null, slower: false,
     lastRun: { ...part.files[0].lastRun, cpu: 900, sec: 2700, clockPerCpu: 3 } });
-  const w = boot({ tab: 'tests' }), d = full(); d.panels.tests.data.tests = part; deliver(w, d);
+  const w = page(), d = full(); d.panels.tests.data.tests = part; deliver(w, d);
   const chips = cells(rowOf(w, WHOLE)).at(-1);
   assert.match(chips, /Runs other test files/);
   assert.doesNotMatch(chips, /budget|Slower than usual|Waits|Slow on purpose/i);
@@ -87,7 +89,7 @@ test('Tests: a wholeOnly runner has "Runs other test files", no Slower than usua
 });
 
 // The clock time of the newest run, card or whole suite, and when it ran on hover.
-test('Tests: Last run took shows each file\'s newest run\'s clock time, with its date and time on hover', () => {
+test('v2 Tests: Last run took shows each file\'s newest run\'s clock time, with its date and time on hover', () => {
   const w = show();
   assert.deepEqual(rows(w).slice(0, 2).map((r) => cells(r)[7]), ['10 min 0 s', '8 min 7 s']);
   const took = rowOf(w, WHOLE).children[7];
@@ -95,7 +97,7 @@ test('Tests: Last run took shows each file\'s newest run\'s clock time, with its
   assert.equal(took.title, '11/09/2026, 10:00:00 AM, whole suite');
 });
 
-test('Tests: a column heading sorts the rows, a second click reverses them, and an arrow shows the sort', () => {
+test('v2 Tests: a column heading sorts the rows, a second click reverses them, and an arrow shows the sort', () => {
   const w = show();
   assert.equal(head(w, 'cpu').closest('th').getAttribute('aria-sort'), 'none');
   head(w, 'cpu').click();
@@ -116,7 +118,7 @@ test('Tests: a column heading sorts the rows, a second click reverses them, and 
   assert.deepEqual(names(w), [NEVER, CARD, WHOLE], 'Z to A');
 });
 
-test('Tests: the search box keeps the rows whose path holds its text, with the filter chip, and says when none match', () => {
+test('v2 Tests: the search box keeps the rows whose path holds its text, with the filter chip, and says when none match', () => {
   const w = show();
   search(w, 'LIB/');
   assert.deepEqual(names(w), [CARD, NEVER], 'any part of the path, in any case');
@@ -135,8 +137,8 @@ test('Tests: the search box keeps the rows whose path holds its text, with the f
 // A row found by a case name says which case; a row its path matched names none, even when a case matches too.
 // WHOLE's other case names come from the snapshot's other parts that name a file's cases: a failure's cases, a
 // hollow case, a wait and a flaky entry; each is searched for, so a part the search leaves out fails its own line.
-test('Tests: the search finds a file by one of its case names, and names the case that matched', () => {
-  const w = boot({ tab: 'tests' }), d = full(), part = clone(PART);
+test('v2 Tests: the search finds a file by one of its case names, and names the case that matched', () => {
+  const w = page(), d = full(), part = clone(PART);
   Object.assign(part.files[0], { failures: [{ card: 'c-9', issue: 9, time: at(3), verdict: 'main', cases: ['failedone'], tail: null }],
     hollow: [{ case: 'hollowone', kind: 'no assert', reason: 'r' }], waits: [{ case: 'waitone', kind: 'sleep', at: 'x.sh:3', reason: 'r' }] });
   d.panels.tests.data.tests = part;

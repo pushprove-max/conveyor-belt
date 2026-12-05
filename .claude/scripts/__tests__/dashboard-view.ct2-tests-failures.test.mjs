@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page's failures (#188): "Fails often" counts the failures no card's change caused, those a card's change
-// caused show apart as "failed on N card changes", each failure says its kind in the row and its detail, and Fix failures
-// previews an issue that asks a card to make the file succeed reliably. Shared setup: dashboard-view.helpers.mjs (TA.snap():
-// the three files of TESTS with the Tests model; fail(): one failed test step).
+// Control Tower v2's Tests › File Explorer (v2.html): the failures (#188). "Fails often" counts the failures no card's
+// change caused, those a card's change caused show apart as "failed on N card changes", each failure says its kind in
+// the row and its detail, and Fix failures previews an issue that asks a card to make the file succeed reliably. Shared
+// setup: dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS with the Tests model; fail(): one failed test
+// step) and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { boot, deliver, next, settle, act, cases, iso, P, TA, fail, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, act, cases, iso, P, TA, fail, T0 } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, X, rec, snap, tp, rowOf, opened, open } = TA;
+const page = () => v2({ query: '?tab=tests&view=explorer' });
 const TAIL = 'ok one\nnot ok mergeclean: the lock file was left by another case';
 // merge.test.sh failed on main once and flaked once, and caught one card change; x.test.mjs caught three card changes
 // and nothing else. The acts given are the actions of the snapshot; tail is the output end of its main failure.
@@ -18,7 +21,7 @@ function show(acts = [], tail = TAIL) {
   of(MERGE).failures = [fail(509, 1, 'main', ['mergeclean'], tail), fail(451, 2, 'card', ['mergeorder']), fail(435, 3, 'flaky', ['mergeclean', 'mergewait'])];
   of(X).failures = [fail(601, 1, 'card', ['one']), fail(602, 2, 'card', ['two']), fail(603, 3, 'card', ['one'])];
   of(X).failedSteps = 3;
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, d);
   return w;
 }
@@ -31,7 +34,7 @@ const CAUSES = [{ case: 'mergeclean', kind: 'shared state', reason: 'two cases w
 // Bug it guards (#188): a ratchet guard that failed because 3 cards broke the ratchet showed "Fails often", though it
 // did its job each time. Its card failures show apart, as "failed on" card changes with their cards; the file with a
 // flaky and a main failure is the one that fails often, and its row says which kinds.
-test('Tests failures: card failures never set Fails often and show apart as card failures; flaky and main ones do', () => {
+test('v2 Tests failures: card failures never set Fails often and show apart as card failures; flaky and main ones do', () => {
   const w = show();
   assert.doesNotMatch(status(w, X).textContent, /Fails often/);
   const caught = status(w, X).querySelector('.tests-card-fails');
@@ -47,7 +50,7 @@ test('Tests failures: card failures never set Fails often and show apart as card
 
 // Bug it guards (#188): the detail of a file gave no failure, so the owner could not tell a flaky one from one that did
 // its job. Overview lists each failed step with its kind, card and cases, and the card failures apart with links.
-test('Tests failures: an opened row lists each failure with its kind, card and cases, and the card failures apart', () => {
+test('v2 Tests failures: an opened row lists each failure with its kind, card and cases, and the card failures apart', () => {
   const w = show();
   const more = open(w, MERGE);
   const items = Array.from(more.querySelectorAll('.tests-fail-list > li'));
@@ -62,8 +65,8 @@ test('Tests failures: an opened row lists each failure with its kind, card and c
 
 // Bug it guards (#188): a failure from before verdicts were kept vanished from the count, or was taken for the card's.
 // It counts for Fails often and says it has no verdict on record; with no flaky or main failure, no Fix failures.
-test('Tests failures: a failure with no verdict on record counts for Fails often, says so, and offers no Fix failures', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests failures: a failure with no verdict on record counts for Fails often, says so, and offers no Fix failures', () => {
+  const w = page();
   deliver(w, snap());
   assert.equal(status(w, MERGE).querySelector('.tests-fail-kinds').textContent, 'Failed: 2 with no verdict on record');
   assert.match(status(w, MERGE).textContent, /Fails often/);
@@ -75,7 +78,7 @@ test('Tests failures: a failure with no verdict on record counts for Fails often
 // Bug it guards: an output end longer than the body was cut from its end, so the draft kept a code block's closing
 // fence and lost its opener: the fence left opened a block that hid the Done-when section, and gh_write refused the
 // issue. The engine's own check (issueform(), conveyor/lib/issueform.sh) reads the body, as gh_write does.
-test('Tests failures: Fix failures with a long fenced output end keeps a Done-when section issueform reads', () => {
+test('v2 Tests failures: Fix failures with a long fenced output end keeps a Done-when section issueform reads', () => {
   const w = show([], `\`\`\`\n${Array.from({ length: 60 }, (_, i) => `not ok ${i} ${'x'.repeat(70)}`).join('\n')}\n\`\`\``);
   act(open(w, MERGE), 'fix-failures').click();
   const body = act(opened(w, MERGE), 'issue-body').value;
@@ -87,7 +90,7 @@ test('Tests failures: Fix failures with a long fenced output end keeps a Done-wh
 // Bug it guards (#188): "Fails often" had no means to resolve it. Fix failures opens the issue preview with the failing
 // cases, their kinds and output ends, the judge's causes and the Done-when the card's check holds; filing it posts one
 // test-issue with the title the engine knows. A file whose every failure is a card's has no Fix failures.
-test('Tests failures: Fix failures previews the issue with cases, kinds, output, causes and Done-when, and files it', async () => {
+test('v2 Tests failures: Fix failures previews the issue with cases, kinds, output, causes and Done-when, and files it', async () => {
   // Bug it guards (issue 1430): every cause of the judge was a CAUSE line, a cause of a case outside the failures the
   // draft names too (here mergeorder, whose one failure a card caused); the assertion on #451|mergeorder below catches it.
   const w = show([judged('keep', { causes: [...CAUSES, { case: 'mergeorder', kind: 'order', reason: 'a card changed the order' }] })]);
@@ -119,7 +122,7 @@ test('Tests failures: Fix failures previews the issue with cases, kinds, output,
 // Bug it guards (#1384, R8): the Fix failures preview was made once, when opened, so after a later "Test history starts
 // at" was saved it still showed, and filed, the failures before the new start. A snapshot under another start makes the
 // draft again from the failures it counts (the engine leaves out the older ones); with none left to fix it closes.
-test('Tests failures: an open Fix failures preview is made again when the test history start changes', () => {
+test('v2 Tests failures: an open Fix failures preview is made again when the test history start changes', () => {
   const w = show();
   act(open(w, MERGE), 'fix-failures').click();
   assert.match(act(opened(w, MERGE), 'issue-body').value, /card #435: flaky/);
@@ -136,10 +139,10 @@ test('Tests failures: an open Fix failures preview is made again when the test h
 // Bug it guards (R323): one verdict per step (main before card) hid a card's catch: a step whose mergeorder was the
 // card's and mergeclean main's showed no caught card change, and Fix failures listed mergeorder to fix. Each case's own
 // verdict (caseVerdicts) counts: the step is a catch for mergeorder, and Fix failures names mergeclean alone.
-test('Tests failures: a step with a card case and a main case is a catch for the one and a failure to fix for the other', () => {
+test('v2 Tests failures: a step with a card case and a main case is a catch for the one and a failure to fix for the other', () => {
   const d = snap(), f = d.panels.tests.data.tests.files.find((x) => x.file === MERGE);
   f.failures = [{ ...fail(510, 1, 'main', ['mergeclean', 'mergeorder', 'mergewait'], TAIL), caseVerdicts: { mergeclean: 'main', mergeorder: 'card', mergewait: 'machine' } }];
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, d);
   const said = 'the step with failures [mergeclean main, mergeorder card, mergewait machine]';
   assert.equal(status(w, MERGE).querySelector('.tests-card-fails')?.textContent, 'failed on 1 card change', `${said} shows its card failure`);
@@ -157,11 +160,11 @@ test('Tests failures: a step with a card case and a main case is a catch for the
 
 // Bug it guards (follow-up of #1453): the Fix failures draft gave each step one verdict, so a step whose mergeclean
 // failed on main and mergewait flaked named mergewait as "failed on main too". The draft names each case with its own.
-test('Tests failures: the Fix failures draft names a step\'s main case and flaky case each with its own verdict', () => {
+test('v2 Tests failures: the Fix failures draft names a step\'s main case and flaky case each with its own verdict', () => {
   const d = snap(), f = d.panels.tests.data.tests.files.find((x) => x.file === MERGE);
   const given = 'the step with failures [mergeclean main, mergewait flaky, mergeorder card]';
   f.failures = [{ ...fail(511, 1, 'main', ['mergeclean', 'mergeorder', 'mergewait'], TAIL), caseVerdicts: { mergeclean: 'main', mergeorder: 'card', mergewait: 'flaky' } }];
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, d);
   act(open(w, MERGE), 'fix-failures').click();
   const body = act(opened(w, MERGE), 'issue-body').value;
@@ -172,10 +175,10 @@ test('Tests failures: the Fix failures draft names a step\'s main case and flaky
 
 // Bug it guards (#188): a file with many failures gave a Fix failures body over the 2500 characters the server takes,
 // so the issue could not be filed, or its Done-when was cut off. The list stops with "and N more" and Done-when stays.
-test('Tests failures: with 40 flaky failures the Fix failures body stays within 2500 characters and keeps its Done-when', () => {
+test('v2 Tests failures: with 40 flaky failures the Fix failures body stays within 2500 characters and keeps its Done-when', () => {
   const d = snap(), f = d.panels.tests.data.tests.files.find((x) => x.file === MERGE);
   f.failures = Array.from({ length: 40 }, (_, i) => fail(700 + i, i + 1, 'flaky', [`case${i}`], 'x'.repeat(300)));
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, d);
   act(open(w, MERGE), 'fix-failures').click();
   const body = act(opened(w, MERGE), 'issue-body').value;
@@ -186,7 +189,7 @@ test('Tests failures: with 40 flaky failures the Fix failures body stays within 
 
 // Bug it guards (#188): the judge's stabilise verdict led nowhere, and its causes were lost in its text. The Judge tab
 // lists the causes, and "Optimize with this verdict" opens the Fix failures preview, with the verdict.
-test('Tests failures: a stabilise verdict lists its causes and Optimize with this verdict opens the Fix failures preview', () => {
+test('v2 Tests failures: a stabilise verdict lists its causes and Optimize with this verdict opens the Fix failures preview', () => {
   const w = show([judged('stabilise', { causes: CAUSES })]);
   open(w, MERGE);
   act(opened(w, MERGE), 'tab-judge').click();

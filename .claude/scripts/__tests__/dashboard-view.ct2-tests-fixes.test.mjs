@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page's other fix actions (#189): Fix hollow cases on a Hollow file, Fix the waiting on a file that Waits,
-// and Make it run and Delete it on a file Never run, whose row says why it did not run. Each opens the issue preview
-// with its evidence and the Done-when its card's check proves. Shared setup: dashboard-view.helpers.mjs (TA.snap():
-// the three files of TESTS, with the Tests model; merge.test.sh waits, 2.5 times its CPU seconds on the clock).
+// Control Tower v2's Tests › File Explorer (v2.html): the other fix actions (#189). Fix hollow cases on a Hollow file,
+// Fix the waiting on a file that Waits, and Make it run and Delete it on a file Never run, whose row says why it did
+// not run. Each opens the issue preview with its evidence and the Done-when its card's check proves. Shared setup:
+// dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS, with the Tests model; merge.test.sh waits, 2.5 times
+// its CPU seconds on the clock) and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, act, cases, iso, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, act, cases, iso, TA } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, X, rec, snap, rowOf, opened, open } = TA;
+const page = () => v2({ query: '?tab=tests&view=explorer' });
 const NEVER = 'tests/never.test.sh', SKIPPED = 'tests/skipped.test.sh';
 const HOLLOW = [{ case: 'loads', kind: 'no-assert', reason: 'no expect or assert call' }];
 const WAITS = [{ case: 'mergewait', kind: 'polling', at: 'conveyor/tests/merge.test.sh:40', reason: 'it polls the lock file every second' }];
@@ -20,7 +23,7 @@ function show({ acts = [], waits = WAITS, whole = null } = {}) {
   if (whole) of(whole).wholeOnly = true;
   of(MERGE).waits = waits;
   files.push(never(NEVER, { kind: 'patterns', reason: 'the pack\'s tests.patterns do not match it' }), never(SKIPPED, null));
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, d);
   return w;
 }
@@ -30,7 +33,7 @@ const preview = (w, f, how) => { act(open(w, f), how).click(); const more = open
 // Bug it guards (#189): a Hollow file named its problem with no way to resolve it. Fix hollow cases previews an issue
 // that lists each case as a HOLLOW line (as the card's check reads them), asks to assert or delete with a COVERED-BY
 // line, and holds the Done-when the check proves; filing it posts one test-issue with the title the engine knows.
-test('Tests fixes: Fix hollow cases previews each case with its kind and reason, COVERED-BY and the Done-when, and files it', async () => {
+test('v2 Tests fixes: Fix hollow cases previews each case with its kind and reason, COVERED-BY and the Done-when, and files it', async () => {
   const w = show();
   assert.equal(act(open(w, MERGE), 'fix-hollow'), null, 'a file with no hollow case has no Fix hollow cases');
   const [title, body] = preview(w, X, 'fix-hollow');
@@ -47,7 +50,7 @@ test('Tests fixes: Fix hollow cases previews each case with its kind and reason,
 
 // Bug it guards (#189): a fixed file stayed Hollow. Once a later judge names no hollow case, the status clears and
 // Fix hollow cases is gone.
-test('Tests fixes: a later judge that names no hollow case clears Hollow and its Fix hollow cases', () => {
+test('v2 Tests fixes: a later judge that names no hollow case clears Hollow and its Fix hollow cases', () => {
   const w = show({ acts: [rec({ file: X, state: 'done', end: iso(Date.now()), verdict: 'keep', hollow: [] })] });
   assert.doesNotMatch(status(w, X).textContent, /Hollow/);
   assert.equal(act(open(w, X), 'fix-hollow'), null);
@@ -55,7 +58,7 @@ test('Tests fixes: a later judge that names no hollow case clears Hollow and its
 
 // Bug it guards (#189): a file marked Waits had no way to resolve it. Fix the waiting previews an issue with the clock
 // and CPU of its recent runs and the WAIT lines its judge named, and the Done-when of the card's 3 runs.
-test('Tests fixes: Fix the waiting previews the clock and CPU of its runs and its WAIT lines, with the Done-when', () => {
+test('v2 Tests fixes: Fix the waiting previews the clock and CPU of its runs and its WAIT lines, with the Done-when', () => {
   const w = show();
   assert.equal(act(open(w, X), 'fix-waits'), null, 'a file that does not wait has no Fix the waiting');
   const [title, body] = preview(w, MERGE, 'fix-waits');
@@ -67,7 +70,7 @@ test('Tests fixes: Fix the waiting previews the clock and CPU of its runs and it
 });
 
 // Bug it guards (#189): with no judge's WAIT lines the body showed an empty list. It says no wait is named yet.
-test('Tests fixes: Fix the waiting with no WAIT lines says the judge named none', () => {
+test('v2 Tests fixes: Fix the waiting with no WAIT lines says the judge named none', () => {
   const [, body] = preview(show({ waits: null }), MERGE, 'fix-waits');
   assert.match(body, /\nThe judge has named no wait of it yet: find the waits in the file/);
   assert.doesNotMatch(body, /WAIT:/);
@@ -75,7 +78,7 @@ test('Tests fixes: Fix the waiting with no WAIT lines says the judge named none'
 
 // Bug it guards (#189): a file Never run gave no reason and no action. Its row says why when the engine can tell, and
 // Make it run and Delete it preview their issues with that reason and their Done-when.
-test('Tests fixes: a Never run file shows why in its row, and Make it run and Delete it preview their issues', () => {
+test('v2 Tests fixes: a Never run file shows why in its row, and Make it run and Delete it preview their issues', () => {
   const w = show();
   assert.match(status(w, NEVER).textContent, /Never run/);
   assert.equal(status(w, NEVER).querySelector('.tests-never-why').textContent, 'Not run: the pack\'s tests.patterns do not match it');
@@ -95,11 +98,11 @@ test('Tests fixes: a Never run file shows why in its row, and Make it run and De
 
 // Bug it guards (issue 1430): a tracked file whose runs are all before the history start has no runs since it, so it
 // showed Never run and offered Make it run and Delete it, though it has runs on record (the engine's everRun).
-test('Tests fixes: a file run only before the history start is not Never run, and offers no Make it run or Delete it', () => {
+test('v2 Tests fixes: a file run only before the history start is not Never run, and offers no Make it run or Delete it', () => {
   const OLD = 'tests/old.test.sh', d = snap();
   Object.assign(d.panels.tests.data.tests.settings, { historyStart: iso(Date.now() - 3600000) });
   d.panels.tests.data.tests.files.push({ ...never(OLD, null), everRun: true });
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, d);
   assert.doesNotMatch(status(w, OLD).textContent, /Never run/);
   const more = open(w, OLD);
@@ -112,7 +115,7 @@ test('Tests fixes: a file run only before the history start is not Never run, an
 // speedproof.sh optproof()), its body the DIRECT line as that check reads it, and filing it posts one test-issue. Bug it guards too:
 // a runner (wholeOnly, here X) with the verdict indirect was offered the rewrite, whose card's check times the file
 // alone, which a card's Test step never does for a runner, so that card was always refused.
-test('Tests fixes: an indirect verdict makes Rewrite as a direct check the primary step, its preview holding the file and its DIRECT lines', async () => {
+test('v2 Tests fixes: an indirect verdict makes Rewrite as a direct check the primary step, its preview holding the file and its DIRECT lines', async () => {
   const direct = [{ protects: 'the install holds the right files', check: 'compare the installed list with the manifest', cases: ['relfiles', 'relpins'] }];
   const done = { state: 'done', end: iso(Date.now()), verdict: 'indirect', direct, text: 'It runs the suite again.\nVERDICT: indirect\n' };
   const w = show({ acts: [rec(done), rec({ ...done, id: 'judge-x', file: X })], whole: X });
@@ -136,7 +139,7 @@ test('Tests fixes: an indirect verdict makes Rewrite as a direct check the prima
 // Bug it guards (#827): a judge's check text held a | (control rules P3=off | on), the draft wrote it as it was, and
 // the card's check, which splits a DIRECT line at |, read the words after it as cases the file must keep. The draft
 // writes a | inside a field as /, so its DIRECT line has exactly three fields.
-test('Tests fixes: Rewrite as a direct check writes a | inside a DIRECT field as /, so the line keeps three fields', () => {
+test('v2 Tests fixes: Rewrite as a direct check writes a | inside a DIRECT field as /, so the line keeps three fields', () => {
   const direct = [{ protects: 'the stop is clean', check: 'control rules P3=off | on', cases: ['relstop'] }];
   const w = show({ acts: [rec({ state: 'done', end: iso(Date.now()), verdict: 'indirect', direct, text: 'VERDICT: indirect\n' })] });
   const line = preview(w, MERGE, 'rewrite-direct')[1].split('\n').find((l) => l.startsWith('- DIRECT: '));
@@ -151,7 +154,7 @@ test('Tests fixes: Rewrite as a direct check writes a | inside a DIRECT field as
 // (recentcpu() and slowestrun(), lib/speedproof.sh read the "Last runs, newest first" line).
 const parts = (n) => Array.from({ length: n }, (_, i) => ({ protects: `the part ${i} of the install holds its files`, check: `compare list ${i} with the manifest`, cases: [`relpart${i}`] }));
 const indirect = (n) => show({ acts: [rec({ state: 'done', end: iso(Date.now()), verdict: 'indirect', direct: parts(n), text: 'VERDICT: indirect\n' })] });
-test('Tests fixes: Rewrite as a direct check past the body limit keeps every DIRECT line and the runs line, dropping the verdict line', () => {
+test('v2 Tests fixes: Rewrite as a direct check past the body limit keeps every DIRECT line and the runs line, dropping the verdict line', () => {
   // 18 DIRECT lines: past the limit with the runs and verdict lines, inside it with the runs line alone.
   const body = preview(indirect(18), MERGE, 'rewrite-direct')[1];
   assert.ok(body.length <= 2500, `the body fits the limit: ${body.length}`);
@@ -160,7 +163,7 @@ test('Tests fixes: Rewrite as a direct check past the body limit keeps every DIR
   assert.match(body, /\n- Last runs, newest first: \d/, `the runs line, which the card's CPU limit comes from, stays:\n${body}`);
   assert.ok(!body.includes("The judge's verdict ("), `the verdict line went to make room:\n${body}`);
 });
-test('Tests fixes: Rewrite as a direct check whose DIRECT lines alone go over the body limit makes no draft and says why', async () => {
+test('v2 Tests fixes: Rewrite as a direct check whose DIRECT lines alone go over the body limit makes no draft and says why', async () => {
   const w = indirect(40);
   act(open(w, MERGE), 'rewrite-direct').click();
   await settle();
@@ -174,7 +177,7 @@ test('Tests fixes: Rewrite as a direct check whose DIRECT lines alone go over th
 // now, which is false (every DIRECT line still counts), and the refusal blamed the DIRECT lines alone. The snapshots
 // are the engine's (testspart(), lib/testfiles.sh): with the start set, only the run on or after it; with the start
 // cleared (null), every run, at most the newest five. 18 DIRECT lines fit beside one run and not beside five.
-test('Tests fixes: a Rewrite preview that no longer fits once more runs count says the draft does not fit, with the runs line', () => {
+test('v2 Tests fixes: a Rewrite preview that no longer fits once more runs count says the draft does not fit, with the runs line', () => {
   const acts = [rec({ state: 'done', end: iso(Date.now()), verdict: 'indirect', direct: parts(18), text: 'VERDICT: indirect\n' })];
   const older = [[4, 420, 13], [5, 410, 12]].map(([c, i, h]) => ({ cpu: 10, sec: 20, card: `c${c}-${i}`, time: `2026-11-09T${h}:00:00Z`, issue: i, repo: 'sample',
     url: `https://github.com/example/sample-project/issues/${i}` }));
@@ -184,7 +187,7 @@ test('Tests fixes: a Rewrite preview that no longer fits once more runs count sa
     f.runs = [...f.runs, ...older].filter((r) => !start || r.time >= start);
     return d;
   };
-  const w = boot({ tab: 'tests' });
+  const w = page();
   deliver(w, at('2026-11-09T15:30:00Z'));
   assert.ok(preview(w, MERGE, 'rewrite-direct')[1], 'the preview opens with the one run on or after the start');
   const d = at(null);
@@ -200,7 +203,7 @@ test('Tests fixes: a Rewrite preview that no longer fits once more runs count sa
 // "Split the test file <file>" and says how to split it; File posts one test-issue with that title and the body as the
 // owner edited it. Bug it guards too: a runner (wholeOnly, here X) is the sum of other test files, so splitting it
 // splits nothing; its Split it is disabled, with why.
-test('Tests fixes: Split it under More previews the split issue and files the edited body; a runner has it disabled', async () => {
+test('v2 Tests fixes: Split it under More previews the split issue and files the edited body; a runner has it disabled', async () => {
   const w = show({ whole: X });
   act(open(w, X), 'more').click();
   const off = act(opened(w, X), 'split');
@@ -235,7 +238,7 @@ test('Tests fixes: Split it under More previews the split issue and files the ed
 
 // Bug it guards (#768): the judge's newest verdict split was a verdict no action acted on, and its row still suggested
 // Run. Split it is then the one primary step (and so not in More too), and its preview names the judge's reason.
-test('Tests fixes: the newest verdict split makes Split it the primary step, its preview holding the judge\'s reason', () => {
+test('v2 Tests fixes: the newest verdict split makes Split it the primary step, its preview holding the judge\'s reason', () => {
   const w = show({ acts: [rec({ state: 'done', end: iso(Date.now()), verdict: 'split', text: 'Its cases test two unrelated features.\nVERDICT: split\n' })] });
   const steps = open(w, MERGE).querySelector('.tests-steps');
   assert.deepEqual(Array.from(steps.querySelectorAll('.btn-primary'), (b) => b.textContent), ['Split it']);
