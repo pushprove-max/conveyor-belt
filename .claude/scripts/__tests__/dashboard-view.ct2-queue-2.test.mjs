@@ -5,7 +5,7 @@
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { T0, iso, clone, state, deliver, next, tick, later, settle, key, P, CONTROL, full, bcard, column, inCol, act, note, record, dragTo, ruled, queueCards, cases } from './dashboard-view.helpers.mjs';
-import { v2, $, shown } from './dashboard-view.ct2-helpers.mjs';
+import { v2, $, shown, pulseHead } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // v2's page on Queue, at Held & Queued.
@@ -471,8 +471,9 @@ test('the Board: Start now\'s line after Pause all projects that no snapshot sho
   const w = queue(), d = full();
   d.panels.board.data.control.mode = 'run';
   deliver(w, d);
-  const head = w.document.getElementById('machine-head');
-  act(head, 'machine-pause').click();
+  // Bug it catches too: Pause and Undo clicked in a closed Machine Pulse, where no user can press them: pulseHead()
+  // opens it by its pill and throws when the head stays hidden.
+  act(pulseHead(w), 'machine-pause').click();
   await settle(); await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.action), ['pause'], 'Pause all projects sends pause');
   const start = async (n) => {
@@ -485,7 +486,7 @@ test('the Board: Start now\'s line after Pause all projects that no snapshot sho
   };
   assert.match(await start(20), /^#20 does not start yet\. Every project paused by you \(Pause all projects\)\. Resume all projects to pick again\. Then #20 starts/,
     'machine read running, Pause all projects taken, no snapshot since');
-  act(head, 'undo').click();
+  act(pulseHead(w), 'undo').click();
   await settle(); await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.action), ['resume'], 'Undo sends resume');
   assert.match(await start(21), /^#21 starts at the next pick, beyond the cap when no slot is free\./, 'machine read running, Resume all projects taken');
@@ -497,14 +498,14 @@ test('the Board: Start now\'s line after Pause all projects and an Undo the host
   const w = queue(), d = full();
   d.panels.board.data.control.mode = 'run';
   deliver(w, d);
-  const head = w.document.getElementById('machine-head');
-  act(head, 'machine-pause').click();
+  // Pause, Undo and the refusal in an open Machine Pulse (pulseHead()), as the user sees them.
+  act(pulseHead(w), 'machine-pause').click();
   await settle(); await settle();
   w.replies = { machine: { ok: false, status: 500, text: () => Promise.resolve('conveyor: the machine state could not be written') } };
-  act(head, 'undo').click();
+  act(pulseHead(w), 'undo').click();
   await settle(); await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.action), ['pause', 'resume'], 'Pause all projects, then its Undo');
-  assert.match(head.querySelector('.machine-note').textContent, /^Not changed: conveyor: the machine state could not be written/, 'the head shows the refusal');
+  assert.match(pulseHead(w).querySelector('.machine-note').textContent, /^Not changed: conveyor: the machine state could not be written/, 'the head shows the refusal');
   w.reply = record({ held: [], mode: 'run' });
   act(bcard(w, 20), 'now').click(); act(bcard(w, 20), 'now').click();
   await settle();

@@ -184,8 +184,11 @@ test('v2 marks an estimated cost with ~ in the head tiles, the machine head, Cos
   rec.week.perLanded.estimate = 1;
   rec.week.perLanded.byModel['claude-sonnet-5-5'].estimate = 1;
   // The machine's cost holds the estimated project's, so it is an estimate too; the other project's stays exact.
-  data.panels.metrics.data.compare = { projects: [{ repo: 'sample', landed: 7, leadSec: 7110, usd: 14, usdEstimate: 1 }, { repo: 'other', landed: 1, leadSec: 600, usd: 6, usdEstimate: 0 }],
-    machine: { landed: 8, leadSec: 7110, usd: 20, usdEstimate: 1 } };
+  // sample's estimated step is of a blocked card: its cost per landed card is exact (perLandedEstimate 0), and other's
+  // per landed card holds an estimated step its week's cost does not mark.
+  data.panels.metrics.data.compare = { projects: [{ repo: 'sample', landed: 7, leadSec: 7110, usd: 14, usdEstimate: 1, perLandedUsd: 2, perLandedEstimate: 0 },
+    { repo: 'other', landed: 1, leadSec: 600, usd: 6, usdEstimate: 0, perLandedUsd: 6, perLandedEstimate: 1 }],
+    machine: { landed: 8, leadSec: 7110, usd: 20, usdEstimate: 1, perLandedUsd: 2.5, perLandedEstimate: 1 } };
   next(w, data);
   assert.deepEqual(['today', 'week', 'per'].map((k) => fig(w, k)), ['~$4.25', '~$14.00', '~$1.00'], 'the same dollars, now an estimate: each tile has ~');
   const cost = shown(w, 'cost');
@@ -212,6 +215,10 @@ test('v2 marks an estimated cost with ~ in the head tiles, the machine head, Cos
   assert.match(chart.querySelector('.bar title').textContent, /: ~\$3\.00 a landed card/, 'the model chart\'s tooltip');
   assert.deepEqual(Array.from(mp.querySelectorAll('.metrics-compare tbody tr'), (tr) => tr.children[4].textContent), ['~$14.00', '$6.00', '~$20.00'],
     'the comparison: the estimated project, the exact one, the machine over both');
+  // Bug it catches: Per landed took the week's estimate mark (usdEstimate), so a landed card's exact $2.00 showed ~$2.00
+  // beside a blocked card's estimated step, and an estimated per landed card of a week marked exact showed no ~.
+  assert.deepEqual(Array.from(mp.querySelectorAll('.metrics-compare tbody tr'), (tr) => tr.children[5].textContent), ['$2.00', '~$6.00', '~$2.50'],
+    'Per landed: each row\'s ~ is that of its landed cards\' steps');
   const metrics = flat(mp);
   const card = (title) => flat(Array.from(mp.querySelectorAll('table.recent-cards tr.row')).find((tr) => tr.textContent.includes(title)));
   assert.match(card('Old record'), /this run: ~\$0\.80, /, 'an estimated "this run" of a card whose issue cost is exact');

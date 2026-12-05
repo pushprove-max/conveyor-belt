@@ -477,7 +477,9 @@ Tests:
   to show spacing, colour and wrapping. Run it in a card's worktree. It writes four PNG files to `<worktree>.shots/`,
   beside the worktree: the mockup and the page, each 1280 and 390 CSS pixels wide and the full page up to 6,000 pixels
   high. Then it prints their paths. The page can have an address part (`v2.html?tab=rules`), and `--data` gives the
-  page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The browser is the Chromium that
+  page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
+  with a `panels` object. Both commands refuse a file that has no `panels` object, such as the output of
+  `conveyor.sh snapshot`, because the page shows nothing from it. The browser is the Chromium that
   Playwright installed on the host. The machine runs one browser at a time, and the browser holds one test slot while
   it runs. A run that fails takes no pictures, and the card goes on. These exit codes tell why:
   - 3: another card held the browser for 300 seconds (`shots: another card holds the browser; no pictures taken`).

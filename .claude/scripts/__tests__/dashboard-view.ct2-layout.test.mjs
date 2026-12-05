@@ -12,8 +12,14 @@ import { css, cssAt, T0, STORE, iso, clone, panel, saved, settle, deliver, next,
 import { v2, $, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-// Preferences (#customize, drawn by app.js's drawCustomize), opened from the top bar.
-const prefs = (w) => { $(w, '#customize-open').click(); return $(w, '#customize'); };
+// Preferences (#customize, drawn by app.js's drawCustomize), opened from the top bar. Bug it catches: Preferences never
+// opened, yet the controls drawn in the hidden sheet were read and changed, so each case that opens it here passed.
+const prefs = (w) => {
+  $(w, '#customize-open').click();
+  const sheet = $(w, '#customize');
+  assert.equal(sheet.hidden, false, 'Preferences is open, so its controls show');
+  return sheet;
+};
 // The ids of the panels v2's grid shows (not hidden by the reader; a panel of another view is still in the list).
 // The page's core, as app.js hands it to its parts (DASH_APP.core).
 const coreOf = (w) => { let app = null; w.DASH_APP.core((a) => { app = a; return {}; }); return app; };
@@ -230,12 +236,8 @@ test('density and theme are chosen in Preferences and kept', () => {
 // Preferences' Open at start choice (issue 1787): whether a Claude Code session's start opens the Board. It is kept on
 // the server (open.json, POST /open-at-start: dashboard-server-time.test.sh), so the page shows the server's value
 // when it loads and posts a change there.
-// sheet: Preferences, from prefs(). Bug it catches: Preferences never opened, yet the radios drawn in the hidden sheet
-// were read and picked, so both checks passed.
-const openRadios = (sheet) => {
-  assert.equal(sheet.hidden, false, 'Preferences is open, so its Open at start radios show');
-  return Array.from(sheet.querySelectorAll('input[name="choice-open at start"]'), (r) => [r.value, r.checked]);
-};
+// sheet: Preferences, from prefs(), which checks that it is open.
+const openRadios = (sheet) => Array.from(sheet.querySelectorAll('input[name="choice-open at start"]'), (r) => [r.value, r.checked]);
 
 // Bugs it catches: a page that shows On whatever the server keeps (another browser's Off not shown), and a pick that
 // stays in this browser, so board_open, which reads open.json, still opens the Board.

@@ -6,7 +6,7 @@
 // not the snapshot. Each view is picked from v2.html's view ribbon. Shared setup: dashboard-view.helpers.mjs (BH) and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { settle, act, cases, BH, T0, iso } from './dashboard-view.helpers.mjs';
+import { settle, act, cases, next, BH, T0, iso } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -290,4 +290,24 @@ test('View ribbon, 2 runs of 1 task: a tablist of 7 tabs, and aria-selected foll
     await key(k);
     assert.deepEqual(now(), [to, [to], [to]], `${k}: ${to} has the focus, is selected and is the one Tab stop`);
   }
+});
+
+// Bug it catches: a project steered in place kept the Task page's origin of the project before in the place's history
+// state (benchFrom), so fromAddr() gave it back: a task of the new project opened from the ribbon said Back to Task Map,
+// the page a task of the other project was opened from, where its own Back is the Scoreboard.
+test('Task Map, a square, another project steered: its Task page opened from the ribbon says Back to Scoreboard', async () => {
+  const set = BH.study(), w = v2({ query: '?tab=bench' }), d = BH.open(w, set);
+  await settle(); await settle();
+  const b = d.panels.bench.data;
+  Object.assign(b, { repos: ['sample', 'widgetshop'], others: { widgetshop: { ...JSON.parse(JSON.stringify(b)), repo: 'widgetshop' } } });
+  d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  next(w, d);
+  await settle();
+  go(w, 'map'); await settle();
+  act(bp(w), `sq-${set.shows[BH.STUDY].tasks[2].id}`).click(); await settle();
+  assert.equal(act(bp(w), 'task-back').textContent, '← Back to Task Map', 'a task of sample opened from its map');
+  w.document.querySelector('#steer [data-project="widgetshop"]').click();
+  await settle(); await settle();
+  go(w, 'task'); await settle();
+  assert.equal(act(bp(w), 'task-back').textContent, '← Back to Scoreboard', `widgetshop's Task page: ${w.location.href}`);
 });

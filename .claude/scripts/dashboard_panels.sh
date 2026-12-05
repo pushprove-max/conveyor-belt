@@ -205,8 +205,9 @@ PANELS_JQ='
   def total: if length == 0 then 0 elif any(. == null) then null else add * 10000 | round / 10000 end;
   # A project'"'"'s GOs of first reviews, whole: its cost.firstGoCount, or from an older snapshot its share (to 3 places) of firstGoOf rounded whole (0.14 of 559 is 78); null with none.
   def gocount: if (.firstGoOf | type) == "number" and .firstGoOf > 0 and (.firstGo | type) == "number" then (.firstGoCount | numbers) // (.firstGo * .firstGoOf | round) else null end;
-  # The dollars per landed card of the records read: each project'"'"'s cost.perLanded weighed by its landed cards (landedAfter), to 4 places; null with none, or a project with landings and no figure.
+  # The dollars per landed card of the records read: each project'"'"'s cost.perLanded weighed by its landed cards (landedAfter), to 4 places; null with none, or a project with landings and no figure. perlandedest: how many priced steps of that figure are estimates, of the projects its average holds alone (Cost and Metrics alike).
   def perlanded: [.[] | {n: (.snap.cost.landedAfter | add), usd: .snap.cost.perLanded} | select(.n > 0)] | if length == 0 or any(.usd == null) then null else (map(.usd * .n) | add) / (map(.n) | add) * 10000 | round / 10000 end;
+  def perlandedest: [.[].snap.cost | select((.landedAfter | add) > 0) | .perLandedEstimate | numbers] | add // 0;
   def link($r): if $r.repoUrl != null and (.issue | type) == "number" and .issue > 0 then "\($r.repoUrl)/issues/\(.issue)" else null end;
   # repoUrl too: a card with no GitHub issue (a main-red fix, a Tests page card) has no url to take the repository
   # from, and its review'"'"'s file paths link to their lines in it (the page'"'"'s repoOf).
@@ -535,8 +536,7 @@ PANELS_JQ='
            perLandedLeftOut: ([$R[].snap.cost.perLandedLeftOut | numbers] | add // 0),
            # How many of the priced steps of each figure are priced as an estimate: the figure is then shown as one.
            todayEstimate: ([$R[].snap.cost.todayEstimate | numbers] | add // 0), weekEstimate: ([$R[].snap.cost.weekEstimate | numbers] | add // 0),
-           # Per landed card counts only the projects its average holds (those with a reviewed landing), as above.
-           perLandedEstimate: ([$R[].snap.cost | select((.landedAfter | add) > 0) | .perLandedEstimate | numbers] | add // 0),
+           perLandedEstimate: ($R | perlandedest),
            # The figures of each project on its own, shown in place of the sums when the page is filtered to one project.
            byRepo: ($R | map({key: .repo, value: (.snap.cost | {todayUsd: .today, weekUsd: .week, perLandedUsd: .perLanded, landedAfter, firstGo: (.firstGo | numbers // null), firstGoCount: gocount, firstGoOf: (.firstGoOf | numbers // 0), unpricedSteps,
              todayLeftOut: (.todayLeftOut | numbers // 0), weekLeftOut: (.weekLeftOut | numbers // 0), perLandedLeftOut: (.perLandedLeftOut | numbers // 0),
@@ -627,14 +627,14 @@ PANELS_JQ='
         # The 7 days side by side: each project (projects, each naming its repo) and the machine. The time to land of the machine is the median over the landed cards of every project (an issue
         # already fixed, closed, is landed too, as in the median of each project; one closed while blocked has no time to land), never a mean of their medians; null when a record gave no cards.
         # usd is the dollars of the priced steps, usdLeftOut the steps it leaves out (weekLeftOut of cost). blocked and firstGo (the share of first reviews passed) are those of metrics.week, runHours, cardsPerRunH and usdPerRunH those of metrics.rates.d7,
-        # perLandedUsd that of Cost (cost.perLanded; perlanded for the machine). The machine adds blocked and running hours, takes firstGo from every week'"'"'s firstReviewGo of firstReviewOf added (the cards of each project'"'"'s own share), and its rates from the sums, never a mean; each null where a project gave none.
+        # perLandedUsd that of Cost (cost.perLanded; perlanded for the machine), and perLandedEstimate its steps priced as an estimate (of the landed cards alone, not the week of usdEstimate). The machine adds blocked and running hours, takes firstGo from every week'"'"'s firstReviewGo of firstReviewOf added (the cards of each project'"'"'s own share), and its rates from the sums, never a mean; each null where a project gave none.
         compare: (def d7: (.snap.metrics.rates | objects | .d7 | objects) // {}; def sum: if length == 0 or any(type != "number") then null else add end; def per($u; $n; $p): if ($u | type) == "number" and ($n | type) == "number" and $n > 0 then $u / $n * $p | round / $p else null end;
           {projects: [$R[] | .snap.metrics.week as $w | d7 as $h | {repo, landed: ($w.landed // null), blocked: ($w.blocked | numbers // null), firstGo: ($w.firstReviewPass | numbers // null), leadSec: ($w.leadSec.p50 // null), usd: .snap.cost.week,
-            usdLeftOut: (.snap.cost.weekLeftOut | numbers // 0), usdEstimate: (.snap.cost.weekEstimate | numbers // 0), runHours: ($h.runningHours | numbers // null), cardsPerRunH: ($h.cardsPerHour | numbers // null), usdPerRunH: ($h.usdPerHour | numbers // null), perLandedUsd: (.snap.cost.perLanded | numbers // null)}],
+            usdLeftOut: (.snap.cost.weekLeftOut | numbers // 0), usdEstimate: (.snap.cost.weekEstimate | numbers // 0), runHours: ($h.runningHours | numbers // null), cardsPerRunH: ($h.cardsPerHour | numbers // null), usdPerRunH: ($h.usdPerHour | numbers // null), perLandedUsd: (.snap.cost.perLanded | numbers // null), perLandedEstimate: (.snap.cost.perLandedEstimate | numbers // 0)}],
           machine: ({landed: ([$R[].snap.metrics.week.landed] | if any(. == null) then null else add end), blocked: ([$R[].snap.metrics.week.blocked] | sum), runHours: ([$R[] | d7.runningHours] | sum),
               firstGo: per([$R[].snap.metrics.week.firstReviewGo] | sum; [$R[].snap.metrics.week.firstReviewOf] | sum; 1000),
               leadSec: (if any($R[]; .snap.metrics.cards | type != "array") then null else [$R[].snap.metrics.cards[] | select(.state | IN("landed", "closed")) | .metrics.leadSec | numbers] | sort
-                  | if length == 0 then null else (.[(length - 1) / 2 | floor] + .[length / 2 | floor]) / 2 | round end end), usd: ([$R[].snap.cost.week] | total), usdLeftOut: ([$R[].snap.cost.weekLeftOut | numbers] | add // 0), usdEstimate: ([$R[].snap.cost.weekEstimate | numbers] | add // 0), perLandedUsd: ($R | perlanded)} | . + {cardsPerRunH: per([$R[] | d7.landed] | sum; .runHours; 1000), usdPerRunH: per([$R[] | d7.usd] | sum; .runHours; 10000)})})}} end),
+                  | if length == 0 then null else (.[(length - 1) / 2 | floor] + .[length / 2 | floor]) / 2 | round end end), usd: ([$R[].snap.cost.week] | total), usdLeftOut: ([$R[].snap.cost.weekLeftOut | numbers] | add // 0), usdEstimate: ([$R[].snap.cost.weekEstimate | numbers] | add // 0), perLandedUsd: ($R | perlanded), perLandedEstimate: ($R | perlandedest)} | . + {cardsPerRunH: per([$R[] | d7.landed] | sum; .runHours; 1000), usdPerRunH: per([$R[] | d7.usd] | sum; .runHours; 10000)})})}} end),
    # The one Conveyor of the machine over every project, each project on its own, and each Foreman. The settings of
    # the machine are those of the host file on the host, as the health of every record names them (health.machine;
    # null from a host file that sets none, and from a snapshot from before it said). A card holds a slot from its

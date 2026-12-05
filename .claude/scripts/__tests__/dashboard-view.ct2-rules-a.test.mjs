@@ -133,9 +133,14 @@ test('v2 Needs you: View in Lanes opens Rules › Lanes with its planner, and Ba
   const w = show('?tab=overview&view=active', d);
   $(w, '#panel-needs [data-group="unserved"] a[data-act="lanes-see"]').click();
   assert.deepEqual([view(w), active(w), setsShown(w), planner(w).hidden, short(w).hidden], ['lanes', 'lanes', ['belt'], false, true], 'Rules › Lanes, the planner shown');
+  assert.equal(new URL(w.location.href).searchParams.get('project'), 'sample', 'the jump shows the row\'s project');
   // jsdom moves back and fires popstate in a later task: the event is the barrier.
   await new Promise((go) => { w.addEventListener('popstate', go, { once: true }); w.history.back(); });
   assert.deepEqual([new URL(w.location.href).searchParams.get('tab'), view(w), active(w)], ['overview', 'active', 'active'], 'the Live Floor view left');
+  // Bug it catches too: the row's project was picked in the address left before the jump added a place in Back, so
+  // Back gave On the Belt cut to that project, where the owner had every project shown.
+  const q = new URL(w.location.href).searchParams;
+  assert.deepEqual([q.get('project'), q.get('repo')], [null, null], `every project, as the owner left it: ${w.location.href}`);
 });
 
 // Bug it catches: the Belt & lanes link to Rules › Lanes put Lanes in place of the Rules view in the browser's

@@ -479,8 +479,15 @@ window.DASH_APP.panel({
       const a = h('a', 'needs-rules-link', text), q = `&project=${encodeURIComponent(x.repo)}&repo=${encodeURIComponent(x.repo)}&view=${view}${rule ? `&rule=${rule}` : ''}#`;
       a.href = ctx.panelHref(id).replace('#', q); a.dataset.act = act;
       // The view and the rule go in the jump's new address alone (goTo's set): put in the address left, they named
-      // Live Floor's Lanes view on Board v2, and its jump then landed on the first view of the panel, Rules.
-      a.addEventListener('click', (e) => { if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; e.preventDefault(); ctx.pickRepo(x.repo); ctx.goTo(id, rule ? { rule, view } : { view }); });
+      // Live Floor's Lanes view on Board v2, and its jump then landed on the first view of the panel, Rules. The project
+      // goes there too: picked before the jump, it went in the address left, so Back kept it. pickRepo() after the jump
+      // then reads the project's parts and says which project shows.
+      a.addEventListener('click', (e) => {
+        if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        ctx.goTo(id, { project: x.repo, repo: x.repo, view, ...(rule ? { rule } : {}) });
+        ctx.pickRepo(x.repo);
+      });
       return a;
     };
     // The models a project runs or offers with no price: one line, the count, and a link to the list in Model prices.

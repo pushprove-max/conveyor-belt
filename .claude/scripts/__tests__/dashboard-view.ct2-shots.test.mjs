@@ -142,6 +142,24 @@ test('Needs you v2: the single screenshot dialog keeps the image\'s proportions'
   assert.ok(img, 'the dialog has the image');
   assert.equal(w.getComputedStyle(img).alignSelf, 'center', 'not stretched across the column');
 });
+// A stylesheet test: jsdom lays nothing out, so the CSS a 350 px phone gets (cssAt) is put on the page and the
+// thumbnail's computed style is read. Bug it catches: the thumbnail was 240px wide at most whatever its row, so in a
+// row of a deck of the Action Dock on a 350 px phone (about 220px of room) it spilled out of the row.
+test('Needs you v2: a screenshot thumbnail is never wider than its row on a narrow phone', () => {
+  const w = v2({ tab: 'overview' });
+  deliver(w, data(A));
+  const st = w.document.createElement('style');
+  st.textContent = cssAt(350);
+  w.document.head.append(st);
+  const img = w.document.querySelector('li[data-key="waiting:c1-12"] .yes-shots li.shot img');
+  assert.ok(img, 'the thumbnail is drawn');
+  assert.equal(w.getComputedStyle(img).maxWidth, 'min(240px, 100%)', 'at most 240px, and at most its row');
+  // The image's 100% is of its shot, a flex item: with no min-width 0 and max-width 100% the shot grows to the
+  // image's own width, so the image's cap holds nothing.
+  const shot = img.closest('li.shot');
+  assert.equal(w.getComputedStyle(shot).minWidth, '0px', 'the shot can shrink below its image');
+  assert.equal(w.getComputedStyle(shot).maxWidth, '100%', 'the shot is never wider than its row');
+});
 // Bug: the curtain's stage took its height from the Before image, so a taller After image was cut off at the bottom.
 // A stylesheet rule: jsdom has no layout, so the test reads the rule that puts both images in one grid cell.
 test('Needs you: the curtain stage stacks both images in one grid cell', () => {

@@ -681,13 +681,13 @@ answer "$PM" "$P_URL" 1794000000 "$CM" "$C_URL" 0
 run
 # Snapshots with no blocked, first-review or run-hour figures: those are null, never 0.
 NO='blocked: null, firstGo: null, runHours: null, cardsPerRunH: null, usdPerRunH: null'
-q ".panels.metrics.data.compare == {projects: [{repo: \"sample\", landed: 2, leadSec: 200, usd: 10, usdLeftOut: 0, usdEstimate: 0, $NO, perLandedUsd: 2.5},
-  {repo: \"widgetshop\", landed: 1, leadSec: 500, usd: 4, usdLeftOut: 0, usdEstimate: 0, $NO, perLandedUsd: 0.5}],
-  machine: {landed: 3, leadSec: 300, usd: 14, usdLeftOut: 0, usdEstimate: 0, $NO, perLandedUsd: 1}}" \
+q ".panels.metrics.data.compare == {projects: [{repo: \"sample\", landed: 2, leadSec: 200, usd: 10, usdLeftOut: 0, usdEstimate: 0, $NO, perLandedUsd: 2.5, perLandedEstimate: 0},
+  {repo: \"widgetshop\", landed: 1, leadSec: 500, usd: 4, usdLeftOut: 0, usdEstimate: 0, $NO, perLandedUsd: 0.5, perLandedEstimate: 0}],
+  machine: {landed: 3, leadSec: 300, usd: 14, usdLeftOut: 0, usdEstimate: 0, $NO, perLandedUsd: 1, perLandedEstimate: 0}}" \
   "metrics: each project and the machine side by side, the machine's time to land over every landed card"
 answer "$PM" "$P_URL" 1794000000 "$(jq -c '.cost.week = null | .cost.perLanded = null' <<<"$C")" "$C_URL" 0
 run
-q ".panels.metrics.data.compare.machine == {landed: null, leadSec: null, usd: null, usdLeftOut: 0, usdEstimate: 0, $NO, perLandedUsd: null}" "a project that measured nothing, or has an unpriced week or landings with no cost per landed card, leaves the machine's figure unknown, never the sum of the rest"
+q ".panels.metrics.data.compare.machine == {landed: null, leadSec: null, usd: null, usdLeftOut: 0, usdEstimate: 0, $NO, perLandedUsd: null, perLandedEstimate: 0}" "a project that measured nothing, or has an unpriced week or landings with no cost per landed card, leaves the machine's figure unknown, never the sum of the rest"
 # Bug it catches: the side by side gave only landed, leadSec and usd, so the Board could not show the blocked cards,
 # the 1st-GO share and the run-hour figures of projects with 7 days of live measurements (week, rates.d7). The
 # machine adds the blocked cards and the running hours of both (1 + 0, 10 + 2), takes the share of first reviews passed
@@ -1140,6 +1140,10 @@ q '.panels.cost.data.cards | [.todayEstimate, .weekEstimate, .perLandedEstimate,
   "Cost's three figures, each project's and each card's row carry how many of their steps are estimates"
 q '[(.panels.metrics.data.compare | (.projects | map(.usdEstimate)), .machine.usdEstimate), (.panels.machine.data | .todayEstimate, (.projects | map(.todayEstimate)))]
   == [[2, 1], 3, 1, [1, 0]]' "the side-by-side cost and the machine's cost today carry their estimates"
+# Bug it catches: the side by side had no estimate count of the cost per landed card, so Metrics marked it with the
+# week's (usdEstimate): widgetshop's week has an estimated step (1) and its landed cards none (0).
+q '.panels.metrics.data.compare | [(.projects | map(.perLandedEstimate)), .machine.perLandedEstimate] == [[1, 0], 1]' \
+  "the side-by-side cost per landed card carries the estimate count of the landed cards' steps alone"
 # Bug it catches: the Board's paused-by-daily-limit line showed cost.today with its estimated steps as the guard's spend;
 # the Board part carries the estimate count so the line can leave such a figure out (null when the snapshot gives none).
 q '.panels.board.data | [.todayEstimate, .others.widgetshop.todayEstimate]
@@ -1150,12 +1154,14 @@ q '.panels.metrics.data.cards | map(select(.repo == "sample")) | (map([.issue, .
 q '.panels.cost.data.cards.picks | map([.repo, .group, .estimate]) == [["sample", "small docs", 1], ["widgetshop", "small code", null]]' "a Pick row keeps how many of its steps are estimates"
 # Bug: a Building card dropped its estimate mark. And the count of estimates for each landed card summed every
 # project, also widgetshop with no reviewed landing, whose dollars the average leaves out: its estimate put ~ on
-# sample's exact dollars.
+# sample's exact dollars, on Cost and on the machine row of Metrics.
 answer "$P" "$P_URL" 1794000000 "$(jq -c '.belt[0].estimate = true | .cost += {landedAfter: {"1": 0, "2": 0, "3": 0, more: 0}, perLandedEstimate: 1}' <<<"$C")" "$C_URL" 0
 run
 q '.panels.board.data.others.widgetshop.building | map([.issue, .estimate]) == [[5, true]]' "a Building card keeps its estimate mark"
 q '.panels.cost.data.cards | [.perLandedUsd, .perLandedEstimate, .byRepo.widgetshop.perLandedEstimate] == [2.5, 0, 1]' \
   "the estimates for each landed card count only the projects its average holds; the project's own figure keeps its own"
+q '.panels.metrics.data.compare | [.machine.perLandedEstimate, (.projects | map(.perLandedEstimate))] == [0, [0, 1]]' \
+  "the machine row of Metrics counts the same estimates as Cost; each project row keeps its own"
 ) & PIECES+=($!)
 pieces
 ) & started machine

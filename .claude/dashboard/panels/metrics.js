@@ -358,7 +358,7 @@
           const cell = (v) => h('td', v === NONE ? 'unknown' : null, v);
           const whole = (v) => (num(v) ? String(v) : NONE), usd = (v) => money(v, r.usdEstimate > 0);
           tr.append(name, cell(whole(r.landed)), cell(whole(r.blocked)), cell(pct(r.firstGo)), cell(num(r.usd) ? `${usd(r.usd)}${left(r.usdLeftOut)}` : NONE),
-            cell(usd(r.perLandedUsd)), cell(whole(r.runHours)), cell(num(r.cardsPerRunH) ? r.cardsPerRunH.toFixed(2) : NONE), cell(usd(r.usdPerRunH)), cell(sec(r.leadSec)));
+            cell(money(r.perLandedUsd, r.perLandedEstimate > 0)), cell(whole(r.runHours)), cell(num(r.cardsPerRunH) ? r.cardsPerRunH.toFixed(2) : NONE), cell(usd(r.usdPerRunH)), cell(sec(r.leadSec)));
           body.append(tr);
         });
         t.append(thead, body);
