@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's lanes, under Cards at once (parts/rules-lanes.js): the control record's lanes and laneLend, sent as
-// `control lanes edit <json>` and `control lanes lend on|off`, and the queue now through them. Shared setup:
-// dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom: the lanes planner at Rules › Lanes, under Cards at once
+// (parts/rules-lanes.js): the control record's lanes and laneLend, sent as `control lanes edit <json>` and
+// `control lanes lend on|off`, and the queue now through them. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, ruled, rulesP, key } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, ruled, rulesP, key } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 // The Rules part at <cap> cards at once (the record's), with its lanes (undefined: no key) and laneLend, and its queue:
 // #21 pinned, a review follow-up #20, #22, and a ready Tests page card; more(part), when given, changes it further.
@@ -18,10 +20,11 @@ function data(cap, lanes, lend, more) {
   if (more) more(r);
   return d;
 }
-// The page shown with that part, and the host answering each change with the record as it was: the page then shows
-// that record again, so each action of a case starts from the same lanes.
+// v2's page at Rules › Lanes (the view that draws the whole planner) shown with that part, and the host answering each
+// change with the record as it was: the page then shows that record again, so each action of a case starts from the
+// same lanes.
 function shownWith(cap, lanes, lend, more) {
-  const w = boot({ tab: 'rules' }), d = data(cap, lanes, lend, more), rec = JSON.stringify(d.panels.rules.data.control);
+  const w = v2({ query: '?tab=rules&view=lanes' }), d = data(cap, lanes, lend, more), rec = JSON.stringify(d.panels.rules.data.control);
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(rec) };
   deliver(w, d);
   return w;

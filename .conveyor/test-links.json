@@ -449,7 +449,7 @@
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     ".claude/scripts/__tests__/dashboard-server-plugin.test.sh",
     ".claude/scripts/__tests__/dashboard-view.ct2-page-live.test.mjs",
-    ".claude/scripts/__tests__/dashboard-view.rules-index.test.mjs",
+    ".claude/scripts/__tests__/dashboard-view.ct2-rules-index.test.mjs",
     ".claude/scripts/__tests__/dashboard.test.sh",
     "conveyor/tests/landmerge.test.sh",
     "docs-claims.test.sh"

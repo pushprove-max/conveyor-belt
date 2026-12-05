@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules panel as indexed settings (#861): a search box and seven groups on the left, the group's rules on the right,
-// each rule's choices one segmented control. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination on its page in jsdom: the Rules panel at Rules › Rules as indexed settings
+// (#861), a search box and seven groups on the left, the group's rules on the right, each rule's choices one segmented
+// control; and Queue › Queue Forecast. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
+// (v2.html's page).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, deliver, next, settle, full, act, rulesP, record, css, cssRule, cases, STORE, expand, iso, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, rulesP, record, css, cssRule, cases, expand, iso, T0 } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// v2's page at Rules › Rules, the view of the rules' groups.
+const page = () => v2({ query: '?tab=rules&view=rules' });
+// v2's page at Queue › Queue Forecast, the view of the rules-produce panel.
+const forecast = () => v2({ query: '?tab=overview&view=forecast' });
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 const shown = (el) => !el.closest('[hidden]');
 const shownRules = (w) => Array.from(rulesP(w).querySelectorAll('.rules-row'), (r) => r).filter(shown).map((r) => r.dataset.rule);
 const shownSets = (w) => Array.from(rulesP(w).querySelectorAll('.rules-set')).filter(shown).map((s) => s.dataset.set);
 const typeFind = (w, v) => { const f = act(rulesP(w), 'rules-find'); f.value = v; f.dispatchEvent(new w.Event('input')); };
-// Bug (#1038): the Rules panel took two of three columns, beside a small panel, and a layout kept with it at that
-// width kept it there; its group list and label columns then left a rule's help a word a line.
-const spansAll = (w, cols, layout) => {
-  assert.equal(w.document.getElementById('grid').dataset.cols, String(cols), layout);
-  assert.equal(rulesP(w).style.gridColumn, `1 / span ${cols}`, layout);
-  assert.deepEqual(Array.from(w.document.getElementById('size-rules').options, (o) => o.value), ['full'], `${layout}: no narrower width is offered`);
-};
 
 // Bugs: the index did not list the seven groups, or a group showed another group's rules, or the search missed a rule
 // by its name or showed the groups with no match, so a rule could not be found or the pane stayed a long flat list.
@@ -28,11 +28,10 @@ const spansAll = (w, cols, layout) => {
 // Bug: docs/board.md put "Last change here" at the top of the Rules panel and the save line under it, while the panel
 // draws the save line first, so a user read the two lines in the wrong order. The page's Rules section must name its
 // two top lines in the order they are drawn.
-// The 1440 px default layout of #1038 (below) and the docs check read this same first draw, so they share its page.
-test('Rules: at 3 grid columns the default layout spans every column; docs/board.md names the two top lines in drawn order; the index lists seven groups and no Issue order; Queue & intake shows only its rules, under its three part headings; "push" shows only the matching rules', () => {
-  const w = boot({ tab: 'rules' });
+// The docs check reads this same first draw, so it shares its page.
+test('Rules: docs/board.md names the two top lines in drawn order; the index lists seven groups and no Issue order; Queue & intake shows only its rules, under its three part headings; "push" shows only the matching rules', () => {
+  const w = page();
   deliver(w, full());
-  spansAll(w, 3, 'the default layout at 1440 px');
   const drawn = Array.from(rulesP(w).querySelector('.rules-top').children, (c) => c.textContent);
   const saves = drawn.findIndex((t) => t.startsWith('The Board saves a rule')), last = drawn.findIndex((t) => t.startsWith('Last change here'));
   assert.ok(saves >= 0 && last >= 0, drawn.join(' | '));
@@ -76,7 +75,7 @@ test('Rules: at 3 grid columns the default layout spans every column; docs/board
 // words under its name, by a choice it offers, or by a word such as budget or PR; and no filter showed only the rules
 // that differ from the preset in force. Fails while the search misses any of these, or the filter shows another row.
 test('Rules: a search finds a rule by its help, a choice or a keyword, across groups; Modified from preset shows only the rules changed since the preset', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full(), r = d.panels.rules.data, SOLO = { id: 'solo', name: 'Solo', from: null, version: 1, what: 'One card at a time.', builtin: true, set: { cap: 1, rules: { teststep: 'solo' } } };
   r.control = { ...r.control, cap: 3, landAs: 'pr', rules: { ...r.control.rules, teststep: 'on', cardusd: 20, issueusd: 50, dayusd: 100 },
     preset: { id: 'solo', version: 1, at: iso(T0), set: SOLO.set, was: null } };
@@ -125,7 +124,7 @@ test('Rules: a search finds a rule by its help, a choice or a keyword, across gr
 // Bug: the redraw dropped a rule, moved one out of every group, showed another value than the record's, or changed
 // the call a rule sends. Each rule the old flat pane had: its group, the value it shows and the call it sends.
 test('Rules: every rule of the old pane is in a group, with the same value and the same save call', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full(), c = d.panels.rules.data.control;
   Object.assign(c, { order: [21], landAs: null, prMerge: null, account: null, reviewAccount: null });
   Object.assign(c.rules, { push: false, visible: false, split: 'shadow', pick: 'off' });
@@ -172,12 +171,12 @@ test('Rules: every rule of the old pane is in a group, with the same value and t
 // Bug it catches: Next up drew the ready cards with no GitHub issue in the snapshot's record order, so with B pinned by
 // its id it showed A first, though testpick() takes B first.
 test('Queue forecast: Next up shows a ready card pinned by its id before an older one not pinned', () => {
-  const w = boot();
+  const w = forecast();
   const d = full(), a = 'c20261101T000000-sample-0', b = 'c20261101T000001-sample-0';
   d.panels.rules.data.cards = [a, b].map((card, i) => ({ card, title: `Card ${i}`, kind: 'Card', priority: null, created: '2026-11-01T00:00:00Z', held: false, waitsFor: [], rule: null }));
   d.panels.rules.data.control.order = [b];
   deliver(w, d);
-  // Queue forecast starts closed and a closed panel is not drawn, so the case opens it, as the owner does.
+  // A closed panel is not drawn: expand() opens Queue Forecast if its view left it closed.
   const rows = Array.from(expand(w, 'rules-produce').querySelectorAll('.rules-produce .rules-next[data-card]'), (x) => x.dataset.card);
   assert.deepEqual(rows, [b, a], `cards [${a}, ${b}] with order [${b}]: Next up's cards`);
 });
@@ -185,7 +184,7 @@ test('Queue forecast: Next up shows a ready card pinned by its id before an olde
 // Bug it catches: Builds next listed a card the snapshot marks to wait for a release (release, conveyor/lib/snapshot.sh),
 // which pick skips and Queue leaves out: the forecast's ready rule did not check release.
 test('Queue forecast: Builds next leaves out a card that waits for a release, as Queue does', () => {
-  const w = boot();
+  const w = forecast();
   const d = full(), a = 'c20261101T000000-sample-0', b = 'c20261101T000001-sample-0';
   d.panels.rules.data.cards = [a, b].map((card, i) => ({ card, title: `Card ${i}`, kind: 'Card', priority: null, created: '2026-11-01T00:00:00Z', held: false, waitsFor: [], rule: null, ...(card === b ? { release: '1.2.0' } : {}) }));
   deliver(w, d);
@@ -196,7 +195,7 @@ test('Queue forecast: Builds next leaves out a card that waits for a release, as
 // Bugs: an On/Off rule's state was not the pressed part of one control, or it waited for a Save; a seat's pick was sent
 // before its Save, or the seat said its model again beside the selects that show it.
 test('Rules: an On/Off rule is one control with its state pressed and saves at once; a seat saves only on its Save', async () => {
-  const w = boot({ tab: 'rules' });
+  const w = page();
   const d = full();
   d.panels.rules.data.control.rules.push = false;
   w.reply = record({ rules: { ...d.panels.rules.data.control.rules, push: true } });
@@ -255,15 +254,3 @@ test('Rules: an armed part of a segmented control draws its focus outline in a c
     assert.ok((hi + 0.05) / (lo + 0.05) >= 3, `--bad ${bad} on --bad-bg ${bg}`);
   }
 });
-
-// Bug (#1038), the other widths and layouts (the 1440 px default layout is checked in the first case): one case a
-// width and layout, so each Board fixture runs in its own case.
-const keptWide = JSON.stringify({ tabs: { rules: { order: ['rules', 'rules-presets'], sizes: { rules: 'wide', 'rules-presets': 'small' }, lengths: {}, collapsed: [], hidden: [] } } });
-for (const [width, cols, layout, store] of [[1440, 3, 'a kept narrower width', { [STORE]: keptWide }], [900, 2, 'the default layout', {}],
-  [900, 2, 'a kept narrower width', { [STORE]: keptWide }]]) {
-  test(`Rules: at ${cols} grid columns the Rules panel spans every column, with ${layout}`, () => {
-    const w = boot({ tab: 'rules', width, store });
-    deliver(w, full());
-    spansAll(w, cols, `${layout} at ${width} px`);
-  });
-}

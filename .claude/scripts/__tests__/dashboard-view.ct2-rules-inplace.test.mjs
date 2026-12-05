@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab keeps its rows through a draw (#1937, parts/rules-place.js) and puts each control in as its new copy,
-// so a control acts on what is shown now, not on the draw it was first made in; the focus and the caret go to the new
-// copy, the field the user is in stays the node it is when drawn the same, and the panel's own line stays put. The identity of each panel's rows is checked in dashboard-inplace.test.mjs.
-// Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Rules destination (and Queue › All Open Issues) on its page in jsdom: the Rules panels keep their
+// rows through a draw (#1937, parts/rules-place.js) and put each control in as its new copy, so a control acts on what
+// is shown now, not on the draw it was first made in; the focus and the caret go to the new copy, the field the user is
+// in stays the node it is when drawn the same, and the panel's own line stays put. The identity of each panel's rows is
+// checked in dashboard-inplace.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
+// (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, full, act, panel, pricesP, ruled, rulesP, settle, clone, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, full, act, panel, pricesP, ruled, rulesP, settle, clone, cases } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// v2's page at Rules › <view>: rules (the rules' groups), lanes, presets or prices.
+const page = (view) => v2({ query: `?tab=rules&view=${view}` });
+// v2's page at Queue › All Open Issues, the view of the rules-issues panel.
+const issuesPage = () => v2({ query: '?tab=overview&view=issues' });
 const price = (model, input, output) => ({ model, input, output, cacheRead: input / 10, cacheWrite: input * 1.25 });
 const PRICES = { builtIn: [price('claude-opus-5-5', 4, 20), price('claude-sonnet-5-5', 2, 10), price('gpt-6.1-sol', 2, 10)], overrides: {},
   names: { 'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'gpt-6.1-sol': 'GPT-6.1 Sol' }, seen: [{ model: 'claude-sonnet-5-5', sessions: 2, routes: [], as: null }] };
@@ -16,7 +23,7 @@ const press = (w) => act(lineOf(w), 'price-line');
 // Bug it catches: a model line's button, drawn the same when Change this price opened under it (open), still read
 // that no edit was open: a press closed the line in name only, as the open edit held it open.
 test('Model prices: the line button closes the line and the edit opened since it was drawn', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page('prices');
   const d = full();
   d.panels.rules.data.prices = clone(PRICES);
   deliver(w, d);
@@ -36,7 +43,7 @@ const preset = (id, name) => ({ id, name, from: null, version: 1, what: `${name}
 // the new preset was never found. Bug it catches too: Find, put in as its new copy, lost the focus and the caret of
 // the user typing in it.
 test('Presets: Find, through a refresh, keeps the focus and caret and finds a preset the refresh added', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page('presets');
   const d = full();
   d.panels.rules.data.presets = { file: 'presets.json', unread: null, presets: [preset('a', 'Early'), preset('b', 'Late')], skipped: [], here: null };
   deliver(w, d);
@@ -58,12 +65,12 @@ test('Presets: Find, through a refresh, keeps the focus and caret and finds a pr
 // Bug it catches: the open issues' search, drawn anew when a refresh brought a new label to filter by, swapped a copy
 // of the list that was never on the page: typing in it filtered nothing.
 test('All open issues: the search filters the list on the page after a refresh drew its tools anew', () => {
-  const w = boot();
+  const w = issuesPage();
   const d = full(), issue = (n, title, labels) => ({ repo: 'sample', issue: n, title, priority: 'P1', labels, created: '2026-11-01T00:00:00Z' });
   d.panels.rules.data.open.issues = [issue(76, 'Split the stack', ['P1']), issue(77, 'Fix the login', ['P1'])];
   deliver(w, d);
   const ip = panel(w, 'rules-issues');
-  ip.querySelector('.tool.collapse').click();  // All open issues starts closed on Overview
+  assert.equal(ip.dataset.collapsed, 'false', 'All Open Issues is open at its own view');
   const tools = ip.querySelector('.rules-held-tools');
   const e = clone(d);
   e.panels.rules.data.open.issues[1].labels = ['P1', 'area:auth'];
@@ -79,7 +86,7 @@ test('All open issues: the search filters the list on the page after a refresh d
 // Bug it catches: the Presets draw moved the panel's line (what an action did, with its Undo) out of the page and back
 // into its new list at each refresh, so a screen reader read it again and a press on its Undo could be lost.
 test('Presets: a refresh leaves the panel\'s line where it is', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page('presets');
   const d = full();
   d.panels.rules.data.presets = { file: 'presets.json', unread: null, presets: [{ id: 'solo', name: 'Solo', from: null, version: 1, what: 'One card at a time.', builtin: true, set: { cap: 1 } }], skipped: [], here: null };
   deliver(w, d);
@@ -102,7 +109,7 @@ const saved = (d, model, input) => { d.panels.rules.data.prices.overrides[model]
 // Bug it catches: the fold of the other models counted as one control, so a new price of one model in it drew the
 // fold and every line in it anew at each refresh.
 test('Model prices: an open fold of the other models keeps its node and each line through a new price', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page('prices');
   const d = full();
   d.panels.rules.data.prices = clone(PRICES);
   d.panels.rules.data.prices.builtIn.push(price('claude-haiku-5-5', 1, 5), price('gpt-6-astra', 1, 4));
@@ -130,7 +137,7 @@ test('Model prices: an open fold of the other models keeps its node and each lin
 // it had found (with no key) beside the rows of the draw, so a model showed twice, and Find typed again drew the
 // prices of the draw it was made in.
 test('Model prices: Find a model, through a refresh with a new price, shows each model once at its new price', () => {
-  const w = boot({ tab: 'rules' });
+  const w = page('prices');
   const d = full();
   d.panels.rules.data.prices = clone(PRICES);
   d.panels.rules.data.prices.builtIn.push(price('claude-haiku-5-5', 1, 5), price('gpt-6-astra', 1, 4));
@@ -169,7 +176,7 @@ const lanesRow = (w) => ruled(w).querySelector('[data-rule="lanes"]');
 // Bug it catches: the Lanes rule's controls were one control, so a queue change that moved one lane's forecast drew
 // every lane anew.
 test('Lanes: a queue change that moves one lane\'s forecast keeps each lane', () => {
-  const w = boot({ tab: 'rules' }), d = lanesData([[], [], ['test']]);
+  const w = page('lanes'), d = lanesData([[], [], ['test']]);
   deliver(w, d);
   const lanes = () => Array.from(lanesRow(w).querySelectorAll('.lanes-lane')), was = lanes(), now = () => lanes()[2].querySelector('.lanes-now').textContent;
   assert.equal(was.length, 3, 'a lane for each card at once');
@@ -186,7 +193,7 @@ test('Lanes: a queue change that moves one lane\'s forecast keeps each lane', ()
 // Bug it catches: a lane kept through a refresh dropped with the lanes of its first draw: a kind dropped on Card 3
 // after another tab gave it Main-red fixes sent Card 3 without it, and took Main-red fixes off.
 test('Lanes: a kind dropped on a lane kept through a refresh keeps the lanes the refresh brought', async () => {
-  const w = boot({ tab: 'rules' }), d = lanesData([[], [], ['test']]), e = lanesData([[], [], ['test', 'red']]);
+  const w = page('lanes'), d = lanesData([[], [], ['test']]), e = lanesData([[], [], ['test', 'red']]);
   answer(w, e);
   deliver(w, d);
   const third = act(lanesRow(w), 'lane-3');
@@ -201,7 +208,7 @@ test('Lanes: a kind dropped on a lane kept through a refresh keeps the lanes the
 // Bug it catches: a control drawn the same was kept through a refresh with new data, and its press read the snapshot
 // it was first drawn from. Each case refreshes with new data, then presses the control shown.
 test('Presets: Save its rules as a preset, after a refresh, saves the rules now', async () => {
-  const w = boot({ tab: 'rules' }), d = full();
+  const w = page('presets'), d = full();
   d.panels.rules.data.control = { ...d.panels.rules.data.control, cap: 3, preset: null };
   d.panels.rules.data.presets = { file: 'presets.json', unread: null, presets: [preset('a', 'Early')], skipped: [], here: null };
   deliver(w, d);
@@ -215,7 +222,7 @@ test('Presets: Save its rules as a preset, after a refresh, saves the rules now'
 });
 
 test('Model prices: Change this price of a fast mode seat, after a refresh, opens the price now', () => {
-  const w = boot({ tab: 'rules' }), d = full();
+  const w = page('prices'), d = full();
   d.panels.rules.data.prices = clone(PRICES);
   d.panels.rules.data.modelSettings.reviewer.model = 'gpt-6.1-sol:fast';
   deliver(w, d);
@@ -228,7 +235,7 @@ test('Model prices: Change this price of a fast mode seat, after a refresh, open
 });
 
 test('Lanes: the Undo of a lower cap, its step pressed after a refresh, puts back the lanes now', async () => {
-  const w = boot({ tab: 'rules' }), d = lanesData([[], [], ['test']]), e = lanesData([[], [], ['test', 'red']]), cut = lanesData([[], []]);
+  const w = page('lanes'), d = lanesData([[], [], ['test']]), e = lanesData([[], [], ['test', 'red']]), cut = lanesData([[], []]);
   cut.panels.rules.data.control.cap = 2;
   answer(w, cut);  // as `control cap 2` answers: the lanes past the cap cut
   deliver(w, d);
@@ -241,12 +248,12 @@ test('Lanes: the Undo of a lower cap, its step pressed after a refresh, puts bac
 });
 
 test('All open issues: Select all shown, after a refresh with as many issues, selects the issues now', () => {
-  const w = boot();
+  const w = issuesPage();
   const d = full(), issue = (n, title) => ({ repo: 'sample', issue: n, title, priority: 'P1', labels: ['P1'], created: '2026-11-01T00:00:00Z' });
   d.panels.rules.data.open.issues = [issue(76, 'Split the stack'), issue(77, 'Fix the login')];
   deliver(w, d);
   const ip = panel(w, 'rules-issues');
-  ip.querySelector('.tool.collapse').click();  // All open issues starts closed on Overview
+  assert.equal(ip.dataset.collapsed, 'false', 'All Open Issues is open at its own view');
   // The user is on the box, so the refresh keeps it: with the handlers of its first draw, it selected #76 and #77.
   const all = act(ip, 'pick-all');
   all.focus();
@@ -265,7 +272,7 @@ test('All open issues: Select all shown, after a refresh with as many issues, se
 // ("no name"); the next ones draw it the same. The user is in the name field, which the refreshes keep, with the
 // handlers of the last draw: kept with those of its first draw, it turned on the Save buttons of that draw.
 test('Presets: a name typed after a refresh turns on the Save shown', () => {
-  const w = boot({ tab: 'rules' }), d = full();
+  const w = page('presets'), d = full();
   d.panels.rules.data.control = { ...d.panels.rules.data.control, cap: 3, preset: null };
   d.panels.rules.data.presets = { file: 'presets.json', unread: null, presets: [preset('a', 'Early')], skipped: [], here: null };
   deliver(w, d);
@@ -285,7 +292,7 @@ test('Presets: a name typed after a refresh turns on the Save shown', () => {
 // Bug it catches: New preset pressed twice drew a second draft, but the name field kept on the page typed into the
 // first: Save sent a preset with no name.
 test('Presets: New preset pressed twice, then a name typed, saves the preset with that name', async () => {
-  const w = boot({ tab: 'rules' }), d = full();
+  const w = page('presets'), d = full();
   d.panels.rules.data.presets = { file: 'presets.json', unread: null, presets: [preset('a', 'Early')], skipped: [], here: null };
   deliver(w, d);
   const pp = panel(w, 'rules-presets');
@@ -300,7 +307,7 @@ test('Presets: New preset pressed twice, then a name typed, saves the preset wit
 // the ID as the model picked before the refresh, not the one picked on the page. The list the user is in is kept:
 // This is… of the new draw read the value of that draw's copy of the list, not of the list kept.
 test('Model prices: This is…, after a refresh, prices the ID as the model picked on the page', async () => {
-  const w = boot({ tab: 'rules' }), d = full();
+  const w = page('prices'), d = full();
   d.panels.rules.data.prices = clone(PRICES);
   d.panels.rules.data.prices.seen.push({ model: 'mystery-9', sessions: 1, routes: [], as: null });
   deliver(w, d);
@@ -322,7 +329,7 @@ test('Model prices: This is…, after a refresh, prices the ID as the model pick
 // Bug it catches: Pick settings' Save, kept through a refresh, read the seats of its first draw, and an effort set
 // after the refresh was in the new draw's seats: Save left it out.
 test('Rules: Pick settings Save, after a refresh, sends an effort set since', async () => {
-  const w = boot({ tab: 'rules' }), d = full(), r = d.panels.rules.data;
+  const w = page('rules'), d = full(), r = d.panels.rules.data;
   r.control = { ...r.control, rules: { ...r.control.rules, pick: 'on' } };
   r.packPick = { lists: { builder: { 'claude-opus-5-5': { min: 'low', max: 'high' } } }, efforts: { claude: ['low', 'medium', 'high'] } };
   deliver(w, d);
@@ -339,7 +346,7 @@ test('Rules: Pick settings Save, after a refresh, sends an effort set since', as
 // Bug it catches: a group of the Rules index, pressed after a refresh, showed its rules in the draw's copy of the
 // panel, off the page: the page went on showing the group before.
 test('Rules: a group of the index, pressed after a refresh, shows its rules on the page', () => {
-  const w = boot({ tab: 'rules' }), d = full();
+  const w = page('rules'), d = full();
   deliver(w, d);
   const e = clone(d);
   e.panels.rules.data.control.cap = 5;
@@ -354,12 +361,12 @@ test('Rules: a group of the index, pressed after a refresh, shows its rules on t
 // open list (jsdom has no list to open: the node kept is what keeps it open); a filter kept with the handlers of its
 // first draw would act on that draw's snapshot.
 test('All open issues: the state filter in use stays the node it is through a refresh, and filters by the state picked', () => {
-  const w = boot();
+  const w = issuesPage();
   const d = full(), issue = (n, title) => ({ repo: 'sample', issue: n, title, priority: 'P1', labels: ['P1'], created: '2026-11-01T00:00:00Z' });
   d.panels.rules.data.open.issues = [issue(76, 'Split the stack'), issue(77, 'Fix the login')];
   deliver(w, d);
   const ip = panel(w, 'rules-issues');
-  ip.querySelector('.tool.collapse').click();  // All open issues starts closed on Overview
+  assert.equal(ip.dataset.collapsed, 'false', 'All Open Issues is open at its own view');
   const s = act(ip, 'istate');
   s.focus();
   const e = clone(d);
@@ -377,7 +384,7 @@ test('All open issues: the state filter in use stays the node it is through a re
 // Bug it catches: Search rules, kept through a refresh with the user in it, filtered the rules of the draw's copy of
 // the panel, off the page.
 test('Rules: Search rules, in use through a refresh, filters the rules on the page', () => {
-  const w = boot({ tab: 'rules' }), d = full();
+  const w = page('rules'), d = full();
   deliver(w, d);
   const find = act(rulesP(w), 'rules-find');
   find.focus();
@@ -392,7 +399,7 @@ test('Rules: Search rules, in use through a refresh, filters the rules on the pa
 
 // Bug it catches: a refresh drew a preset's pick button anew, and the focus of the user on it was lost.
 test('Presets: the pick button with the focus keeps it through a refresh', () => {
-  const w = boot({ tab: 'rules' }), d = full();
+  const w = page('presets'), d = full();
   d.panels.rules.data.presets = { file: 'presets.json', unread: null, presets: [preset('a', 'Early'), preset('b', 'Late')], skipped: [], here: null };
   deliver(w, d);
   const pp = panel(w, 'rules-presets');
@@ -408,7 +415,7 @@ test('Presets: the pick button with the focus keeps it through a refresh', () =>
 // Judge Off, and the others of nested()); and the limits' grid, a box of rows that NEST did not name, was put in as a new
 // copy at each refresh, which drops the nodes and moves the focus out of a limit's row.
 test('Rules: rules under an Off rule show nested and dimmed with a note, and a refresh that turns it On keeps their nodes and the focus', () => {
-  const w = boot({ tab: 'rules' }), d = full(), r = d.panels.rules.data;
+  const w = page('rules'), d = full(), r = d.panels.rules.data;
   r.packSplit = { doneWhen: { n: 4, from: 'default', default: 4 }, files: { n: 6, from: 'default', default: 6 }, areas: { n: 3, from: 'default', default: 3 },
     chars: { n: 3000, from: 'default', default: 3000 } };
   r.control = { ...r.control, judgeOn: false, landAs: 'main', suiteMode: 'serial', suiteAtOnce: 4,
