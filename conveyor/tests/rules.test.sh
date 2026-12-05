@@ -48,6 +48,9 @@ EOS
     { [ "$i" = review ] && [ "$(head -n 1 "$d/$i")" = "$(cat "$d/reviewhead")" ] && [ "$r" -gt 1 ] || [ "$r" = 1 ]; } \
       && [ "$(wc -l <<<"$h")" = 1 ] && [ "${h:-0}" -gt "$r" ] && [ "$(grep -n '^# Issue #7:' "$d/$i" | head -n 1 | cut -d: -f1)" -gt "$h" ] \
       || fail "prompt $i ($k): the rules do not open it, or the card id line [lines ${h//$'\n'/,}] is not once between the rules [line $r] and the issue"
+    # Bug: a prompt keeps the '# Issue #7:' heading but drops the issue body, so the session never reads the issue.
+    [ "$(sed -n '/^# Issue #7:/,$p' "$d/$i" | sed '1d;/^$/d' | head -n 1)" = 'body of 7' ] \
+      || fail "prompt $i ($k): the line after its issue heading is not the issue body 'body of 7'"
   done
   grep -qx 'FAIL widget.test.ts' "$d/3" && grep -qx 'Mutation-verified: broke X' "$d/review" || fail "the test fix is not given the test output, or the reviewer the trailers"
   # Bug (#779): a card session is not told that a test checks its behaviour directly, and that a proxy check (other
