@@ -119,13 +119,21 @@
     return v;
   }
   function sync() { cur = fromAddress(); write(false); apply(); draw(); }
+  // The jump's set (app.js's params: in place of the entry in view) after write(true), from address left (entry state).
+  // When write pushed nothing and set changed the address, left is put back and the new address pushed after it.
+  function setPushed(left, state, set) {
+    const pushed = window.location.href !== left, H = window.history;
+    base.params(set);
+    const to = window.location.href;
+    if (!pushed && to !== left) try { const now = H.state; H.replaceState(state, '', left); H.pushState(now, '', to); } catch { /* a file */ }
+  }
   // A jump to panel id: the address of its destination's view is written first (a new place in Back), so the tab's
   // panels and Rules' own views are drawn for it; then app.js scrolls to it and gives it the focus (run()). set: the
   // jump's one-time ask for the new address (goTo's: ?view= picks the view it lands on, ?rule=), never put in the
-  // address it left, so Back returns to that view; run(set) when no view shows the panel.
+  // address it left, so Back returns to that view (setPushed, also when the address names the view); run(set) when no view shows the panel.
   function jump(id, run, set) {
     const tab = app.tabOf(id), at = landing(id, tab, idsOn(tab), set && set.view), was = app.tab;
-    if (at) { cur = at; write(true); if (set) base.params(set); apply(); viewChanged(was === tab ? was : null); }
+    if (at) { cur = at; const left = window.location.href, state = window.history.state; write(true); if (set) setPushed(left, state, set); apply(); viewChanged(was === tab ? was : null); }
     jumping = true;
     try { run(at ? undefined : set); } finally { jumping = false; }
     if (!at) sync(); else draw();

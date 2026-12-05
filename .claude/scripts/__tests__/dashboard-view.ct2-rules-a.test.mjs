@@ -143,6 +143,21 @@ test('v2 Needs you: View in Lanes opens Rules › Lanes with its planner, and Ba
   assert.deepEqual([q.get('project'), q.get('repo')], [null, null], `every project, as the owner left it: ${w.location.href}`);
 });
 
+// Bug it catches: on Rules › Model prices with every project shown, the dock's View in Model prices named the same
+// view, so the jump pushed no place in Back and its project went in place of the address left: Back skipped the
+// all-project view.
+test('v2 Needs you: View in Model prices from Rules › Model prices adds a place in Back, and Back gives every project', async () => {
+  const d = full();
+  d.panels.needs.data.prices = [{ repo: 'sample', models: ['claude-new-9'] }];
+  const w = show('?tab=rules&view=prices', d), before = w.history.length;
+  $(w, '#panel-needs a[data-act="prices-see"]').click();
+  const q = () => new URL(w.location.href).searchParams;
+  assert.deepEqual([view(w), q().get('project'), w.history.length], ['prices', 'sample', before + 1], `the row's project, as a new place in Back: ${w.location.href}`);
+  // jsdom moves back and fires popstate in a later task: the event is the barrier.
+  await new Promise((go) => { w.addEventListener('popstate', go, { once: true }); w.history.back(); });
+  assert.deepEqual([q().get('tab'), view(w), q().get('project'), q().get('repo')], ['rules', 'prices', null, null], `every project, as the owner left it: ${w.location.href}`);
+});
+
 // Bug it catches: the Belt & lanes link to Rules › Lanes put Lanes in place of the Rules view in the browser's
 // history, so Back skipped the Rules view (the mockup's link adds a place in Back).
 test('v2 Rules: Back after the link to Rules › Lanes gives the Rules view again', async () => {
