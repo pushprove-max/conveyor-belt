@@ -115,8 +115,11 @@ test('an outside finding links to its follow-up; a self-heals finding links to t
   const go = heal.querySelector('a[data-act="open-selfheals"]');
   assert.equal(go.textContent, 'Open in Self-heals');
   // The link opens the Self-heals list: the page at its address shows #panel-selfheals in view. A link to a page
-  // that does not show it (index.html?tab=overview#panel-selfheals) fails here.
+  // that does not show it (index.html?tab=overview#panel-selfheals) fails here. The page is loaded by the link's query
+  // and fragment only, so its path is checked apart: a link to another page (/account.html?tab=…#panel-selfheals),
+  // which the Board server refuses, fails the first check.
   const u = new URL(go.href), x = v2({ query: `${u.search}${u.hash}` });
+  assert.equal(u.pathname, new URL(w.location.href).pathname, `the link opens the Board page: ${go.href}`);
   deliver(x, full());
   const sh = panel(x, 'selfheals');
   assert.ok(sh && !sh.hasAttribute('data-ct-off'), `the Self-heals list is in view at ${go.href}`);
