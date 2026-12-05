@@ -407,10 +407,10 @@
   const kindSaid = (v) => KIND[v] || 'no verdict on record';
   const casesSaid = (x) => (list(x.cases).filter((c) => typeof c === 'string').join(', ') || 'no case named');
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  // Its failures that count for Fails often, by kind, in words: "2 flaky, 1 failed on main too".
+  // Its failures that count for Fails often, by kind, [count, word, tile kind] each above 0: [[2, 'flaky', 'warn']].
   function failKinds(f) {
     const xs = notCard(f), n = (v) => xs.filter((x) => x.verdict === v).length;
-    return [[n('flaky'), 'flaky'], [n('main'), 'failed on main too'], [n(null), 'with no verdict on record']].filter(([k]) => k > 0).map(([k, w]) => `${k} ${w}`).join(', ');
+    return [[n('flaky'), 'flaky', 'warn'], [n('main'), 'failed on main too', 'bad'], [n(null), 'with no verdict on record', '']].filter(([k]) => k > 0);
   }
   // ---- Whole suite only and Wall only (#190) ----
   // What a wholeOnly file costs: a card's Test step never runs it, so a change to it is tested by a whole-suite run

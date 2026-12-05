@@ -7,7 +7,7 @@
 // (panels/declined.js) as index.html draws them. Card 6B: the Lanes view (panels/lanes.js) and its landing states. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
 // (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, full, panel, act, settle, cases, iso, T0, P, trackOf, openEvery } from './dashboard-view.helpers.mjs';
+import { deliver, next, full, panel, act, settle, cases, iso, T0, P, trackOf, openEvery, factText } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -160,8 +160,8 @@ test('v2 Release: ?notesOf=plugin&notes=1.1.0#release-notes opens Release at tha
 // Bugs it catches: v2 Release losing the run's progress bar, its timed-out cases or the scope of a reused run.
 test('v2 Release: a run shows its progress bar, its timed-out cases and the reuse scope', () => {
   const w = show(data({ ...RUN, ended: null, state: 'running', done: 120, of: 1400, failed: 0, cases: [], files: { done: 12, of: 140, failed: [] } }));
-  const bar = stepOf(w, 'full-suite').querySelector('progress');
-  assert.deepEqual([bar.value, bar.max], [12, 140]);
+  // #2955: the progress bar is the Test files measure's bar (12 of 140: 9%).
+  assert.equal(stepOf(w, 'full-suite').querySelector('[data-figure="progress"] .fact-fill').style.width, '9%');
   next(w, data({ ...RED, failed: 2, cases: ['stall', 'metrics'], timedout: ['metrics'] }));
   assert.deepEqual(lines(stepOf(w, 'full-suite'), '[data-list="timedout"] li'), ['metrics: timed out']);
   next(w, data({ ...RUN, ended: '2026-11-14T08:15:00Z', state: 'passed', failed: 0, cases: [], reused: { sha: 'c'.repeat(40), ran: ['t/f1.test.sh'], kept: 2 } }));
@@ -173,9 +173,10 @@ test('v2 Release: a run shows its progress bar, its timed-out cases and the reus
 test('v2 Release: a red run shows its rerun, Fixes of this run: X of Y landed, and Release anyway names the failed cases', () => {
   const w = show(data({ ...RED, ended: null, state: 'running',
     rerun: { round: 2, judged: 1, total: 2, case: 'a.test: breaks', at: '2026-11-14T08:21:00Z', done: 3, failed: 1, files: { done: 1, of: 4, failed: ['a.test'] } } }));
-  assert.match(stepOf(w, 'full-suite').querySelector('[data-figure="rerun"]').textContent, /^Running the failed cases again: 1 of 2 cases done, now a\.test: breaks/);
+  assert.equal(factText(stepOf(w, 'full-suite').querySelector('[data-figure="rerun"] > .fact-measure')), 'Running the failed cases again 1 of 2 cases done ');
+  assert.equal(stepOf(w, 'full-suite').querySelector('[data-figure="rerun"] > code').textContent, 'a.test: breaks');
   next(w, data({ ...RED, fixes: [{ issue: 753, state: 'landed' }, { issue: 754, state: 'open' }] }));
-  assert.match(stepOf(w, 'full-suite').querySelector('[data-list="fixes"]').textContent, /Fixes of this run: 1 of 2 landed/);
+  assert.equal(factText(stepOf(w, 'full-suite').querySelector('[data-list="fixes"] .fact-measure')), 'Fixes of this run 1 of 2 landed ');
   act(card(w), 'release-anyway').click();
   assert.match(label(w, 'release-anyway'), /Failed files: a\.test\. Failed cases: a\.test: breaks\.$/);
 });

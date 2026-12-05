@@ -5,7 +5,7 @@
 // other cases are in dashboard-view.ct2-release.test.mjs. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, full, panel, act, settle, later, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, full, panel, act, settle, later, cases, countTiles } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -231,7 +231,7 @@ test('v2 Release: while the coverage map is made after a failed suite, the panel
   assert.equal(s2.dataset.state, 'failed');
   assert.match(s2.querySelector('.release-line').textContent, /^Failed on bbbbbbbbbbbb · makes the coverage map · /);
   assert.equal(s2.querySelector('[data-figure="progress"]'), null, 'no progress bar while the map is made');
-  assert.match(s2.textContent, /2 files done · 1 failed/);
+  assert.deepEqual(countTiles(s2), ['2 files done', '1 failed']);
   assert.deepEqual(Array.from(s2.querySelectorAll('[data-list="machine-steps"] li'), (li) => [li.dataset.step, li.dataset.state]),
     [['start', 'done'], ['setup', 'done'], ['checkout', 'done'], ['run', 'done'], ['map', 'now'], ['results', 'todo'], ['done', 'todo']]);
   assert.equal(act(card(w), 'release').textContent, 'Release 1.0.0: the run of 1.0.0 makes the coverage map');

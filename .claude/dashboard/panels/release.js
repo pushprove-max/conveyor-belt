@@ -321,23 +321,22 @@
     return li;
   }
 
-  // A run's test files as a line (its progress bar while it runs: files done of all), and its failed files by name.
-  // A run with no file counts (a full test's ended line) names the files of its failed cases ("<file>: <case>").
-  function counts(h, x, going) {
+  // A run's test files (T: ctx.text's parts): a measure of files done of all with its bar while it runs, else a count
+  // tile; the failed ones as a red tile and by name, or with no file counts, the files of its failed cases ("<file>: <case>").
+  function counts(h, T, x, going) {
     const out = [], f = x.files && typeof x.files === 'object' ? x.files : {};
     const of = num(f.of) && f.of > 0 ? f.of : null;
     const names = Array.isArray(f.failed) ? f.failed : [...new Set(list(x.cases).map((c) => String(c).split(': ')[0]))];
-    const bad = names.length ? ` · ${names.length} failed` : '';
+    const bad = names.length ? [T.count(names.length, 'failed', 'bad')] : [];
     if (going && of !== null && num(f.done)) {
-      const bar = h('progress', 'tests-progress');
-      bar.max = of; bar.value = Math.min(f.done, of);
-      bar.setAttribute('aria-label', 'Test files done');
-      const p = h('p', 'row-meta');
+      const p = h('p', 'row-meta fact-row');
       p.dataset.figure = 'progress';
-      p.append(bar, h('span', null, `${f.done} of ${of} files done${bad}`));
+      p.append(T.measure('Test files', f.done, `${of} done`), ...bad);
       out.push(p);
     } else if (num(f.done)) {
-      out.push(h('p', 'row-meta', `${f.done} ${f.done === 1 ? 'file' : 'files'} done${bad}`));
+      const p = h('p', 'row-meta fact-row');
+      p.append(T.count(f.done, f.done === 1 ? 'file done' : 'files done'), ...bad);
+      out.push(p);
     }
     if (names.length) {
       const ul = h('ul', 'release-cases');
@@ -361,14 +360,16 @@
   // run's result, not as the progress.
   function rerunLines(h, ctx, run) {
     const r = run.rerun && typeof run.rerun === 'object' && num(run.rerun.round) ? run.rerun : null;
-    if (!r) return counts(h, run, true);
-    const p = h('p', 'row-meta');
+    const T = ctx.text;
+    if (!r) return counts(h, T, run, true);
+    const p = h('p', 'row-meta fact-row');
     p.dataset.figure = 'rerun';
-    p.append(`Running the failed cases again: ${num(r.judged) ? r.judged : 0} of ${num(r.total) ? r.total : '?'} cases done${r.case ? `, now ${r.case}` : ''}`);
-    if (typeof r.at === 'string') p.append(' · last moved ', ctx.since(r.at, ' ago'));
+    p.append(T.measure('Running the failed cases again', num(r.judged) ? r.judged : 0, `${num(r.total) ? r.total : '?'} cases done`));
+    if (r.case) p.append(h('span', null, 'now'), T.named('test', String(r.case)));
+    if (typeof r.at === 'string') { const t = h('span', null, 'last moved '); t.append(ctx.since(r.at, ' ago')); p.append(t); }
     const first = h('p', 'row-meta', 'First run:');
     first.dataset.figure = 'first-run';
-    return [p, ...counts(h, r, true), first, ...counts(h, run, false)];
+    return [p, ...counts(h, T, r, true), first, ...counts(h, T, run, false)];
   }
 
   // The failed cases of release-prep's red suite that passed their one rerun (the record's alone, verdict flaky): they
@@ -410,7 +411,9 @@
           : 'Every fix has landed. The suite runs again when their commits are on the branch it tests and no other card is open.';
     const p = h('p', 'row-meta', next);
     p.dataset.figure = 'fixes-next';
-    box.append(h('p', 'row-meta', `Fixes of this run: ${fx.filter((f) => f.state === 'landed').length} of ${fx.length} landed`), ul, p);
+    const done = h('p', 'row-meta fact-row');
+    done.append(ctx.text.measure('Fixes of this run', fx.filter((f) => f.state === 'landed').length, `${fx.length} landed`));
+    box.append(done, ul, p);
     return box;
   }
 
@@ -587,7 +590,7 @@
       }
       // While the map is made, the suite's counts are its result (no progress bar).
       s2 = step(h, 'Full suite', s.mapFailed ? 'failed' : s.mapping || s.suite ? 'now' : 'todo', line, ...lines, modeLine(h, run, !s.mapping),
-        ...(s.mapping ? counts(h, run, false) : rerunLines(h, ctx, run)), moved, stopBox);
+        ...(s.mapping ? counts(h, ctx.text, run, false) : rerunLines(h, ctx, run)), moved, stopBox);
     } else if (s.notStarted) {
       // A run that did not start: its failed step's chip says why, with one fix line, and the two ways on.
       // On this machine (its worktree could not be made) the machine's chips are not shown, so the reason is listed, and
@@ -621,7 +624,7 @@
         : !u.ran.length ? `Reused the green run of ${typeof u.time === 'string' ? ctx.clock(u.time) : 'an earlier time'} on ${short(u.sha)}`
           : `Reran ${files(u.ran.length)}, reused ${u.kept} passed ${u.kept === 1 ? 'file' : 'files'} from ${short(u.sha)}`);
       scope.dataset.figure = 'suite-scope';
-      s2 = step(h, 'Full suite', s.failed ? 'failed' : s.moved ? 'todo' : 'done', line, scope, modeLine(h, c, false), ...counts(h, c, false), flakyList(h, c),
+      s2 = step(h, 'Full suite', s.failed ? 'failed' : s.moved ? 'todo' : 'done', line, scope, modeLine(h, c, false), ...counts(h, ctx.text, c, false), flakyList(h, c),
         s.failed ? fixesList(h, ctx, c, typeof rec.url === 'string' ? rec.url : '') : null, reasonsList(h, why[1]));
     } else if (green && !s.skipped) {
       s2 = greenStep(h, ctx, green, s.cur, why[1]);
@@ -631,7 +634,7 @@
     if (full) {
       const p = h('p', 'row-meta', `A full test run is under way${full.sha ? ` on ${short(full.sha)}` : ''}`);
       p.dataset.kind = 'full test';
-      s2.append(p, ...counts(h, full, true));
+      s2.append(p, ...counts(h, ctx.text, full, true));
     }
     // 3. The tag and the GitHub release.
     const relDone = s.released || (s.cur && s.cur.state === 'released');

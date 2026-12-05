@@ -468,15 +468,14 @@
       pb.append(bar);
       parts.push(h('h3', null, 'Tests'), pb, h('p', null, p.whole || p.text));
     } else if (tests) {
-      const pb = h('div', 'b3-pb'), bar = h('i');
-      fill(bar, tests.done / tests.of);
-      pb.append(bar);
-      parts.push(h('h3', null, 'Tests'), pb, h('p', null, `${tests.done} of ${tests.of} run, ${num(tests.failed) ? tests.failed : 0} failed`));
+      // The Board's facts as parts (ctx.text): the share run as a measure with its bar, the failed count as a red tile.
+      const row = h('p', 'fact-row');
+      row.append(ctx.text.measure('Progress', tests.done, `${tests.of} run`), ctx.text.count(num(tests.failed) ? tests.failed : 0, 'failed', 'bad'));
+      parts.push(h('h3', null, 'Tests'), row);
     } else if (c.files && c.kind === 'run') {
-      const pb = h('div', 'b3-pb'), bar = h('i');
-      fill(bar, c.files.run / c.files.of);
-      pb.append(bar);
-      parts.push(h('h3', null, 'Tests'), pb, h('p', null, `${c.files.run} of ${c.files.of} test files run`));
+      const row = h('p', 'fact-row');
+      row.append(ctx.text.measure('Progress', c.files.run, `${c.files.of} test files run`));
+      parts.push(h('h3', null, 'Tests'), row);
     }
     if (c.reviews.length) {
       parts.push(h('h3', null, 'Reviews'));

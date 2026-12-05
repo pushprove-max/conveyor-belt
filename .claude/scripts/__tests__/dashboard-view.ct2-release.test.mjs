@@ -5,7 +5,7 @@
 // since the tag, closed until opened. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
 // (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, full, panel, act, settle, cases, css } from './dashboard-view.helpers.mjs';
+import { deliver, next, full, panel, act, settle, cases, css, factText, countTiles } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -216,9 +216,14 @@ test('v2 Release D2: a run under way shows a progress bar of files done of all, 
   const w = page();
   deliver(w, data({ ...RUN, ended: null, state: 'running', done: 120, of: 1400, failed: 2, cases: ['code.test: breaks', 'code.test: flips'],
     files: { done: 12, of: 140, failed: ['code.test'] } }));
-  const bar = stepOf(w, 'full-suite').querySelector('progress');
-  assert.deepEqual([bar.value, bar.max], [12, 140]);
-  assert.match(stepOf(w, 'full-suite').querySelector('[data-figure="progress"]').textContent, /12 of 140 files done · 1 failed/);
+  // Bug it catches (#2955): the file progress as a plain sentence, and the failed count with no colour. It is a measure
+  // of the test files done of all with a bar of the share (12 of 140: 9%), then the failed count as a red count tile.
+  const prog = stepOf(w, 'full-suite').querySelector('[data-figure="progress"]');
+  const m = prog.querySelector(':scope > .fact-measure');
+  assert.equal(factText(m), 'Test files 12 of 140 done ', 'the label over its value, today\'s numbers and words');
+  assert.equal(m.querySelector('.fact-bar > .fact-fill').style.width, '9%', 'the bar shows the share of files done');
+  assert.deepEqual(countTiles(prog), ['1 failed']);
+  assert.ok(prog.querySelector('.fact-count').classList.contains('fact-bad'), 'the failed count is red');
   assert.deepEqual(Array.from(stepOf(w, 'full-suite').querySelectorAll('[data-list="failed"] li'), (x) => x.textContent), ['code.test']);
   assert.equal(chip(w), 'Suite running');
   // #31: the line, a span with a time in it, showed as "[object HTMLSpanElement]".
@@ -246,11 +251,14 @@ test('v2 Release #1240: while the failed cases run again, the row shows the case
     files: { done: 140, of: 140, failed: ['code.test'] },
     rerun: { round: 2, judged: 1, total: 2, case: 'code.test: breaks', since: '2026-11-14T08:20:00Z', at: '2026-11-14T08:21:00Z', done: 3, failed: 1, files: { done: 1, of: 4, failed: ['code.test'] } } }));
   const re = stepOf(w, 'full-suite').querySelector('[data-figure="rerun"]');
-  assert.match(re.textContent, /^Running the failed cases again: 1 of 2 cases done, now code\.test: breaks · last moved .+ ago$/);
+  // #2955: the cases done of all are a measure, the case is code (a test), then the last move.
+  assert.deepEqual(Array.from(re.children, (c) => factText(c).trim()), ['Running the failed cases again 1 of 2 cases done', 'now', 'code.test: breaks', `last moved ${re.lastElementChild.querySelector('time').textContent}`]);
+  assert.match(re.lastElementChild.textContent, / ago$/);
+  assert.equal(re.querySelector(':scope > code').className, 'why-code fact-test');
   assert.ok(re.querySelector('time.since'), 'the last move is a live time element');
-  const bars = stepOf(w, 'full-suite').querySelectorAll('progress');
-  assert.deepEqual(Array.from(bars, (b) => [b.value, b.max]), [[1, 4]], 'the one bar is the rerun\'s, not the first run\'s 140 of 140');
-  assert.match(stepOf(w, 'full-suite').querySelector('[data-figure="first-run"]').nextElementSibling.textContent, /^140 files done · 1 failed$/);
+  const prog = stepOf(w, 'full-suite').querySelectorAll('[data-figure="progress"]');
+  assert.deepEqual(Array.from(prog, (p) => factText(p.querySelector('.fact-measure')).trim()), ['Test files 1 of 4 done'], 'the one bar is the rerun\'s, not the first run\'s 140 of 140');
+  assert.deepEqual(countTiles(stepOf(w, 'full-suite').querySelector('[data-figure="first-run"]').nextElementSibling), ['140 files done', '1 failed']);
 });
 
 // Bug this guards (#791): a press that starts the suite sent no mode, so every release suite ran its files one by one,

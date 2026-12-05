@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { deliver, next, settle, act, cases, iso, P, TA, fail, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, act, cases, iso, P, TA, fail, T0, countTiles } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -42,7 +42,15 @@ test('v2 Tests failures: card failures never set Fails often and show apart as c
   assert.match(caught.title, /^The card's own change made it fail: #601, #602, #603\. /);
   assert.equal(status(w, X).querySelector('.tests-fail-kinds'), null, 'no failure of it counts');
   assert.match(status(w, MERGE).textContent, /Fails often/);
-  assert.equal(status(w, MERGE).querySelector('.tests-fail-kinds').textContent, 'Failed: 1 flaky, 1 failed on main too');
+  // Bug it catches too (#2955): the kinds as one sentence with no colour. Each is a count tile, flaky amber and failed
+  // on main too red, not cut (no tests-clamp); the sentence stays its title.
+  const kinds = status(w, MERGE).querySelector('.tests-fail-kinds');
+  assert.deepEqual(countTiles(kinds), ['1 flaky', '1 failed on main too']);
+  assert.deepEqual(Array.from(kinds.querySelectorAll('.fact-count'), (t) => t.className), ['fact-count fact-warn', 'fact-count fact-bad']);
+  assert.equal(kinds.classList.contains('tests-clamp'), false, 'a tile is never cut');
+  assert.equal(kinds.title, 'Failed: 1 flaky, 1 failed on main too');
+  // Bug: the tiles drawn with no visible "Failed:" label, so they read as plain counts.
+  assert.equal(kinds.firstElementChild.textContent, 'Failed:');
   assert.equal(status(w, MERGE).querySelector('.tests-card-fails').textContent, 'failed on 1 card change');
   const chip = Array.from(tp(w).querySelectorAll('[data-act="filter"]')).find((b) => b.dataset.filter === 'fails');
   assert.equal(chip.textContent, 'Fails often 1');
@@ -68,7 +76,9 @@ test('v2 Tests failures: an opened row lists each failure with its kind, card an
 test('v2 Tests failures: a failure with no verdict on record counts for Fails often, says so, and offers no Fix failures', () => {
   const w = page();
   deliver(w, snap());
-  assert.equal(status(w, MERGE).querySelector('.tests-fail-kinds').textContent, 'Failed: 2 with no verdict on record');
+  const kinds = status(w, MERGE).querySelector('.tests-fail-kinds');
+  assert.deepEqual(countTiles(kinds), ['2 with no verdict on record']);
+  assert.equal(kinds.firstElementChild.textContent, 'Failed:', 'the note visibly starts with "Failed:"');
   assert.match(status(w, MERGE).textContent, /Fails often/);
   const more = open(w, MERGE);
   assert.match(more.querySelector('.tests-fail-list > li').textContent, /no verdict on record/);

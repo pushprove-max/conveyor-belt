@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { VIEW, T0, STORE, iso, clone, css, BELT3D_IDS, OVERVIEW, boot, panel, state, expand, order, settle, deliver, next, tick, full, navBtn, trackOf, fig, cases } from './dashboard-view.helpers.mjs';
+import { VIEW, T0, STORE, iso, clone, css, BELT3D_IDS, OVERVIEW, boot, panel, state, expand, order, settle, deliver, next, tick, full, navBtn, trackOf, fig, cases, factText, countTiles } from './dashboard-view.helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
@@ -390,7 +390,7 @@ test('belt3d: hover shows the full title in the tooltip; a click opens the detai
   assert.ok(box.classList.contains('open') && !box.hasAttribute('inert'));
   assert.deepEqual(Array.from(box.querySelectorAll('.b3-six li'), (li) => [li.className, li.childNodes[1].textContent]),
     [['s-done', 'Build'], ['s-done', 'Review'], ['s-skipped', 'Fix'], ['s-failed', 'Test'], ['s-todo', 'Land'], ['s-todo', 'Push']]);
-  for (const s of ['Stuck', '#13', 'Broken build', 'Stuck at Test', '40 of 40 run, 3 failed', 'Round 1: GO', 'Stuck because', 'tests failed twice', 'Stuck for 15 min.', 'Cost so far $0.75']) {
+  for (const s of ['Stuck', '#13', 'Broken build', 'Stuck at Test', 'Progress40 of 40 run', '3failed', 'Round 1: GO', 'Stuck because', 'tests failed twice', 'Stuck for 15 min.', 'Cost so far $0.75']) {
     assert.ok(box.textContent.includes(s), `the details show "${s}": ${box.textContent}`);
   }
   frames(w);
@@ -403,8 +403,14 @@ test('belt3d: hover shows the full title in the tooltip; a click opens the detai
     'a narrow panel: the details open below the floor at its width, and the floor keeps the whole stage');
   w.scene3d.o.pick('sample:c7-9');
   assert.deepEqual(Array.from(box.querySelectorAll('.b3-six em'), (e) => e.textContent), ['30 s', '31 s', 'skipped', '2 min so far', '', '']);
-  for (const s of ['142 of 205 run, 0 failed', 'Round 1: GO (no findings)', 'Cost so far $0.50 · 0 turns in this step']) assert.ok(box.textContent.includes(s), `"${s}": ${box.textContent}`);
-  assert.equal(box.querySelector('.b3-pb i').style.transform, 'scaleX(0.693)');
+  for (const s of ['Round 1: GO (no findings)', 'Cost so far $0.50 · 0 turns in this step']) assert.ok(box.textContent.includes(s), `"${s}": ${box.textContent}`);
+  // Bug it catches (#2955): "142 of 205 run, 0 failed" as a sentence. The share run is a measure with its bar (69%),
+  // the failed count a red count tile, dim at 0.
+  const tests = box.querySelector('.fact-row');
+  assert.equal(factText(tests.querySelector('.fact-measure')), 'Progress 142 of 205 run ');
+  assert.equal(tests.querySelector('.fact-fill').style.width, '69%');
+  assert.deepEqual(countTiles(tests), ['0 failed']);
+  assert.equal(tests.querySelector('.fact-count').className, 'fact-count fact-bad fact-zero');
   w.scene3d.o.pick('sample:c3-63');
   assert.ok(box.textContent.includes('Round 1: NO-GO (1 P1, 2 P2)') && box.textContent.includes('Review 2'), box.textContent);
   w.scene3d.o.pick('sample#24');
@@ -435,10 +441,15 @@ test('belt3d: the details\' × pressed while the card\'s time runs on is never r
   // A minute on, the next snapshot: the card ran a turn more.
   w.clock += 60000;
   const later = full();
-  later.panels.belt3d.data.belt.find((c) => c.card === 'c7-9').turns = 1;
+  const c79 = later.panels.belt3d.data.belt.find((c) => c.card === 'c7-9');
+  c79.turns = 1;
+  // A card with no case counts, only its test files run: they are a measure too (#2955: "3 of 9 test files run").
+  Object.assign(c79.track, { tests: null, files: { run: 3, of: 9 } });
   next(w, later);
   await settle();
   assert.notEqual(box.textContent, was, 'the running time in the details changed');
+  assert.equal(factText(box.querySelector('.fact-row > .fact-measure')), 'Progress 3 of 9 test files run ');
+  assert.equal(box.querySelector('.fact-row .fact-fill').style.width, '33%');
   assert.ok(!gone.includes(x) && box.querySelector('.b3-close') === x, 'the × pressed is still in the details');
   x.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true }));
   x.click();

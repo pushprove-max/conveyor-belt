@@ -1869,8 +1869,9 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
    "Not run". A release made with `release-run skip` ran no suite, so the step shows "Not run". When the suite ended and the run makes the coverage map, the step shows passed or failed with the
    commit, and its failed test files, and says that the run makes the coverage map. This is also true when the
    suite's status could not be posted. **Stop** still shows, and stops
-   only the map: the suite's result stays. **Release** and **Release anyway** wait until the map is made. While the suite runs, a bar shows the test files done of all the test files, with the names of the files
-   that failed. A test case that ran out of time shows as "<case>: timed out". When release-prep runs the failed
+   only the map: the suite's result stays. **Release** and **Release anyway** wait until the map is made. While the suite runs, the measure **Test files** shows the test files done of all the test files, with a bar. A red
+   count tile shows the number of files that failed, and their names are under it. **Fixes of this run** is a measure
+   of the fix cards that landed of all the fix cards. A test case that ran out of time shows as "<case>: timed out". When release-prep runs the failed
    cases again, the step says how many of the failed cases are done, and what runs now, with when it last moved. When
    Each failed case runs again one time. The bar then shows the test files of the run now. Under it, a "First run:" heading shows. Below the heading are the number of test
    files done and failed, and the names of the failed files. When the run under way, or the last run,
@@ -2288,7 +2289,8 @@ A file shows "Fails often" when 2 or more card Test steps failed in it for a rea
 Conveyor gives each failure a verdict. Flaky: the case failed, then passed when it ran again. Main: the case failed on
 main too. Card: the card's own change made it fail, so the test did its job. Fails often counts the flaky and main
 failures, and the failures from before Conveyor kept verdicts ("no verdict on record"). It never counts a card
-failure. The status of the file says the kinds in grey text, for example "Failed: 1 flaky, 1 failed on main too".
+failure. The status of the file says the kinds as count tiles after "Failed:", for example **1** flaky and **1**
+failed on main too. A flaky count is amber and a failed on main too count is red.
 The status of a file with a catch says the Caught count, for example "caught 3 card changes". Card failures show
 apart, as "failed on 3 card changes". Point at that text to see the cards. A card failure counts in Caught only when
 its card landed and its landed change did not change the file. A case can also have the
