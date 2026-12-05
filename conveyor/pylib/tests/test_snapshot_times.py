@@ -207,6 +207,21 @@ class Times(unittest.TestCase):
         with self.assertRaisesRegex(facts.Refused, re.escape("times is not 1 or empty: times=yes")):
             facts.parse([*snapfix.snapargs("/m", "/d", LIMITS), "times=yes"])
 
+    def test_build_p95_counts_only_lines_with_a_total(self):
+        """Bug caught (#2950): a line with no total, a total that is no number of seconds (a string, true, -1, NaN) or
+        a line that is not JSON was counted as a build, or stopped the reader, so the Board's Old limit came from no
+        real build time. Five good totals among them give their p95 (the last, 50 s); four give None; so does no file."""
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(facts.times_p95(d), "no snapshot.json.times")
+            odd = ['not json', '[]', '{"s": []}', '{"s": {"python": 3}}', '{"s": {"total": "9"}}', '{"s": {"total": true}}',
+                   '{"s": {"total": -1}}', '{"s": {"total": NaN}}', '']
+            good = [f'{{"s": {{"total": {t}}}}}' for t in (10, 50, 20, 40, 30)]
+            for lines, want in ((odd + good[:4], None), (odd + good, 50)):
+                with self.subTest(lines=len(lines)):
+                    with open(os.path.join(d, "snapshot.json.times"), "w", encoding="utf-8") as f:
+                        f.write("\n".join(lines) + "\n")
+                    self.assertEqual(facts.times_p95(d), want)
+
 
 if __name__ == "__main__":
     unittest.main()

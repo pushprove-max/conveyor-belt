@@ -14,11 +14,11 @@ const renders = (w, id = 'belt') => Number(panel(w, id).dataset.renders);
 const beltPart = (data, title) => { const part = clone(data.panels.belt); part.data.cards[0].title = title; return part; };
 const frame = (w) => { for (const f of w.frames.splice(0)) f(); };
 const scroll = (w) => w.dispatchEvent(new w.Event('scroll'));
-// Each arrange() round reads the window's width once (columns(), at 1440 px wide: both of its queries); no other
-// code of the page asks for this query.
+// Each arrange() round asks each panel it may cut once whether the view leaves it out (data-view-off); no other code
+// of the page asks an element for that attribute. Counted on On the belt, which each round of this view cuts.
 function arranges(w) {
-  const seen = { n: 0 }, real = w.matchMedia;
-  w.matchMedia = (q) => { if (q === '(max-width: 1080px)') seen.n += 1; return real(q); };
+  const seen = { n: 0 }, real = w.Element.prototype.hasAttribute, belt = panel(w, 'belt');
+  w.Element.prototype.hasAttribute = function (k) { if (k === 'data-view-off' && this === belt) seen.n += 1; return real.call(this, k); };
   return seen;
 }
 // v2's page at Live Floor › On the Belt, its first view, on the live feed.

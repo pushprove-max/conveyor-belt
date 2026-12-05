@@ -30,8 +30,8 @@ function belt3() {
 }
 const body = (w, id) => panel(w, id).querySelector('.panel-body');
 const timelines = (w, id) => Array.from(panel(w, id).querySelectorAll('details.track-detail'));
-// What a panel's height and place are made of: its fill, its body's cut, its span and place in the grid, its rows.
-const box = (w, id) => { const p = panel(w, id); return [p.style.minHeight, body(w, id).style.maxHeight, p.dataset.span, p.dataset.row, p.dataset.col, p.dataset.rows]; };
+// What a panel's height is made of: its body's cut and its rows.
+const box = (w, id) => { const p = panel(w, id); return [body(w, id).style.maxHeight, p.dataset.rows]; };
 // The reader's place: the page scrolled down 300 px and the panel's body 120 px. jsdom lays nothing out, so a focus
 // moves the page and the body as a browser does: unless asked not to, it scrolls its element into view (here, to 0).
 function reading(w, id) {

@@ -8,7 +8,7 @@ import re
 
 from . import health, healthin, hostcli, procs, stuck
 from .cards import filingnow, landed, needs, readat, ups
-from .facts import PackError, readjson, readtext, writeatomic
+from .facts import PackError, readjson, readtext, times_p95, writeatomic
 from .jqv import fromdate_or, isnum, todate
 from .linesum import HEALTH, linesum
 from .timesplan import timesadd
@@ -355,5 +355,5 @@ def body(f, k, c, r, old, v):
                 "homes": hostcli.homes(v["host"]), "refused": lp_["refused"], "untimed": lp_["untimed"], "split": lp_["split"],
                 "unchecked": lp_["unchecked"], "report": tr, "routes": hostcli.routesnow(f), "quarantined": quarantined(f),
                 "unknownRecords": unknown(k), "serviceOld": healthin.machinerefuses(f), "machineHold": mh,
-                "blockPause": m.bpause or None, "landingPr": health.landingpr(r, v["lp"]), "landingMerged": health.landingmerged(r, v["lm"])})
+                "blockPause": m.bpause or None, "snapshotBuildP95": times_p95(f.st), "landingPr": health.landingpr(r, v["lp"]), "landingMerged": health.landingmerged(r, v["lm"])})
     return timesadd(f, health.withnames(out, health.names(r, old)))

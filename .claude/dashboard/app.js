@@ -7,8 +7,8 @@
 // The page has tabs, Overview (what reports and what changes the loop), 3D View, Rules, Tests, Self-heals and Benchmarks; a panel states its tab
 // and is drawn only on it, and each tab keeps its own layout. A panel states its default length in rows (`rows`, a
 // number or 'all'); the owner sets it with the handle on its lower edge (or its keyboard), a longer list scrolls inside the
-// body under a head that stays, and the panel says "6 of 23" with one control to show all. The panels are packed on a
-// fine row grid, each placed at the first place it fits, so no column has an empty block between panels.
+// body under a head that stays, and the panel says "6 of 23" with one control to show all. The panels are in one
+// column, in the layout's order (parts/ct-shell.js and ct-shell.css lay out index.html).
 (function () {
   'use strict';
   // The layout of each tab, density, theme, time and date, in this browser only. The suffix -2 came with the Overview
@@ -29,8 +29,7 @@
   const PREFS0 = { density: 'comfortable', theme: 'system', time: '12-hour', date: 'mm/dd/yyyy' };
   const ROWS = 6;            // the default length of a panel that states none
   const ROW_SEL = '.rows > li';
-  const ROW_PX = 8;          // the fine row grid the panels are packed on
-  const SNAP = 6;            // panels that share a row end at the same line when they are this many grid rows apart or less
+  const ROW_PX = 8;          // a row that ends this far below a length drag's edge still counts as above it (lengthDrag)
   const REFRESH_MS = 15000;
   const ALIVE_MS = 45000;   // the collector's heartbeat is written every 15 s; three misses is a stopped collector
   const STALE_MS = 300000;  // a collection runs every 60 s (more while idle: alive.js idleSec, status() in app-feed.js)
@@ -54,8 +53,7 @@
   const panels = new Map();
   const RETRY_MS = 15000;   // a live feed the server refused is asked for again after this
   let layouts = {}, prefs = null, tab = 'overview', grid = null, loaded = false, failedLoads = 0, updatedAt = null, alive = null, aliveSeenAt = 0, aliveOld = false, view = null, dragging = null;
-  // placed: the key of the layout last arranged and each panel's column then (arrange()).
-  let arranging = false, queued = false, placed = null;
+  let arranging = false, queued = false;
   // The live feed: the page server's /events. While it is open each change comes as it happens, one panel at a
   // time, and data.js is not read; while it is not, data.js is read every REFRESH_MS as before.
   // At start a page with a feed does not read data.js: it draws from the feed's first snapshot. It reads data.js at
@@ -66,10 +64,10 @@
   // The head line's tiles: head.js states them (DASH_APP.head); headView is what they are drawn in.
   let headMod = null, headView = null;
   // What app.js uses of its parts (parts/app-*.js), bound as each loads (core).
-  let PAGE, address, answerer, applyLayout, applyLook, arrangeSoon, behind, buildHead, cap, change, clip, clock, countOnly, countTab, depPicked,
+  let PAGE, address, answerer, applyLayout, arrangeSoon, behind, buildHead, cap, change, clip, clock, depPicked,
     depRef, details, draw, drawHead, dur, earlierTip, failure, failureLine, failureShort, findingText, findings, splitNotBuilt,
     fixNow, flip, follow, fresh, goTo, idsOf, inRow, issueLink, joined, judged, keep, keptGet, keptScope,
-    lay, lengthDrag, lengthOk, list, loopEnd, machineWord, machineState, modelName, move, output, overlay, pack, pageOf,
+    lay, lengthDrag, lengthOk, list, loopEnd, machineWord, machineState, modelName, move, output, overlay, pageOf,
     panelFaults, panelHref, param, params, partOf, pickRepo, project, projectSort, readLayout, refresh, refusal,
     restart, restartHere, retryText, reviewChip, rowsAbove, save, say, setLength, setTab, shownAgain, since,
     skeleton, stateBlock, survived, tabFromAddress, anchored, tabOf, tag, testProgress, tick, tip, toggle, took, tool, track,
@@ -293,56 +291,9 @@
     setLength(p, v, `${p.mod.title} shows ${v === 'all' ? `all ${n}` : `${v} of ${n}`} rows`);
     p.grip.focus();
   }
-  // On a phone the tab list scrolls sideways: the selected tab is brought into view inside the list (never the page, so
-  // a wide screen, where all six fit, does not move). Again only when the tab, or the list's width or the room it has,
-  // changed (a count appearing, a turned phone), so a refresh does not undo the reader's own scroll.
-  let shownTab = '';
-  function showTab() {
-    const list = document.querySelector('#tabs .tabs-list'), b = byId(`tab-${tab}`);
-    if (!list || !b) return;
-    const key = `${tab}|${list.scrollWidth}|${list.clientWidth}`;
-    if (key === shownTab) return;
-    shownTab = key;
-    const l = list.getBoundingClientRect(), r = b.getBoundingClientRect();
-    if (r.right > l.right) list.scrollLeft += r.right - l.right;
-    if (r.left < l.left) list.scrollLeft -= l.left - r.left;
-  }
-  function drawTabs() {
-    const bar = byId('tabs');
-    if (!bar) return;
-    // A page with the head alone has the tabs as links (startHead): each takes its count, as the Board's tab does.
-    if (!grid) { bar.querySelectorAll('a.tab').forEach((a) => countTab(a, a.dataset.tab)); return; }
-    if (!bar.firstChild) {
-      const list2 = h('div', 'tabs-list');
-      list2.setAttribute('role', 'tablist'); list2.setAttribute('aria-label', 'Dashboard views');
-      TABS.forEach(([t, name]) => {
-        const b = h('button', 'tab');
-        b.type = 'button'; b.id = `tab-${t}`; b.dataset.tab = t;
-        b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', 'grid');
-        b.append(h('span', 'tab-name', name), h('span', 'tab-count'));
-        b.addEventListener('click', () => setTab(t, true));
-        b.addEventListener('keydown', (e) => {
-          const i = TABS.findIndex((x) => x[0] === t);
-          const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key];
-          if (to === undefined) return;
-          e.preventDefault();
-          const nt = TABS[(to + TABS.length) % TABS.length][0];
-          setTab(nt, true);
-          byId(`tab-${nt}`).focus();
-        });
-        list2.append(b);
-      });
-      bar.append(list2);
-    }
-    TABS.forEach(([t]) => {
-      const b = byId(`tab-${t}`), on = t === tab;
-      // Each value written only when it differs (app.setAttr and the others): each refresh draws the tabs.
-      app.setAttr(b, 'aria-selected', on); app.setAttr(b, 'tabindex', on ? 0 : -1);
-      countTab(b, t);
-    });
-    app.setAttr(grid, 'role', 'tabpanel'); app.setAttr(grid, 'aria-labelledby', `tab-${tab}`);
-    showTab();  // after the counts: they change the tabs' widths
-  }
+  // Called each time the counts can change (each snapshot, a project picked, a layout applied). The page has no tab
+  // bar: parts/ct-shell.js wraps this name and draws its destinations and their badges then.
+  function drawTabs() {}
 
   // ---- words a phone can open ----
   // A phone shows no hover text. An item that explains itself only there (a step of a card's track, a fix's reason, a
@@ -423,7 +374,7 @@
       if (rest.join() !== l.order.join()) flip(() => { l.order = rest; applyLayout(); });
     });
     el.addEventListener('drop', (e) => e.preventDefault());
-    const p = { mod, el, body, count, tools, foot, rowsNote, showAll, grip, drawn: undefined, pick: '', state: 'loading', renders: 0, nums: new Map(), natural: 0 };
+    const p = { mod, el, body, count, tools, foot, rowsNote, showAll, grip, drawn: undefined, pick: '', state: 'loading', renders: 0, nums: new Map() };
     showAll.addEventListener('click', () => {
       // Show fewer of a panel whose lists were shown whole (clipApply): each list of its rows back to its first page,
       // the focus on the list's Show more.
@@ -475,7 +426,7 @@
       headActs(...nodes) { if (!nodes.length && !acts.firstChild && acts.hidden) return; acts.replaceChildren(...nodes); acts.hidden = !nodes.length; },
       // title(text): the panel's heading says text ("Board: sample", a panel that shows one project), or its title again.
       title(text) { app.setText(heading, text || mod.title); },
-      // relength(): the panel's rows changed without a new part (a group opened): its length and place are worked out again. arranged(fn): fn runs once after the next arrange() has cut each panel to its length (app-layout.js).
+      // relength(): the panel's rows changed without a new part (a group opened): its length is worked out again. arranged(fn): fn runs once after the next arrange() has cut each panel to its length (app-layout.js).
       relength() { clip(p); arrangeSoon(); }, arranged: (fn) => app.arranged(fn),
       // expand(id): panel id opened when it is collapsed, for a control that jumps into it (the presets' panels).
       expand: (id) => app.expand(id),
@@ -627,35 +578,6 @@
     };
     return { id, title: id, size: 'small', tab: 'overview', rows: 'all', statedRows: true, isEmpty: () => false, render: block, empty: block, error: block };
   }
-  // A page with the Board's head and no panels (the retired account page): the same tiles, status mark, times and restart, from the
-  // same data, and the tabs as links to the Board, each with the Board's count (drawTabs()). A tile links to its panel
-  // on the Board.
-  function startHead() {
-    countOnly();  // the panel files loaded only for the tabs' counts: nothing else on this page sees them
-    watchMotion();
-    readLayout();
-    applyLook();
-    const bar = byId('tabs');
-    if (bar) {
-      const links = h('div', 'tabs-list');
-      TABS.forEach(([t, name]) => { const a = h('a', 'tab'); a.href = `index.html?tab=${t}`; a.dataset.tab = t; a.append(h('span', 'tab-name', name), h('span', 'tab-count')); links.append(a); });
-      bar.append(links);
-      drawTabs();  // no data yet: each count hidden
-    }
-    buildHead();
-    wireMenu();
-    // A resize fits the head again only when the window's or the head's width (or what the head shows) changed:
-    // refit(true), not fitHead().
-    window.addEventListener('resize', () => app.refit(true));
-    // A restart costs the collector's time: it asks for a second click, as on the Board.
-    twice(byId('restart'), 'spend', 'Click again to restart the Board\'s feed', restart);
-    tick();
-    window.setInterval(tick, 1000);
-    doc.addEventListener('visibilitychange', shownAgain);
-    watchView();
-    refresh(follow());
-    window.setInterval(() => refresh(), REFRESH_MS);
-  }
   // A 24-hour Time this browser kept before the Board sent any is sent once. It is not sent on each visit: the kept
   // Time is also the default that any other change saves, and would undo a Time set later in another browser. It is
   // kept only when the server keeps no Time yet (first: the server checks as it writes, set_time() in
@@ -677,11 +599,11 @@
       const heightOnly = window.innerWidth === seenW && window.innerHeight !== seenH;
       seenW = window.innerWidth; seenH = window.innerHeight;
       if (heightOnly) return;
-      app.refit(true); showTab(); arrangeSoon();
+      app.refit(true); arrangeSoon();
     });
   }
   function start() {
-    if (!byId('grid')) { startHead(); return; }
+    if (!byId('grid')) return;  // the panels' place (index.html's #grid): a page without one has nothing to draw
     watchMotion();
     grid = byId('grid');
     (Array.isArray(window.DASH_PANELS) ? window.DASH_PANELS : []).forEach((id) => { if (!modules.has(id)) modules.set(id, missing(id)); });
@@ -734,7 +656,7 @@
   const PARTS = ['parts/app-text.js', 'parts/app-parts.js', 'parts/app-format.js', 'parts/app-steps.js', 'parts/app-followups.js', 'parts/app-pins.js','parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-hold.js', 'parts/app-feed.js'];
   const binds = [];
   const app = { ALIVE_MS, CLOCKS, DATES, DENSITIES, FOLD_MS, MOTION_MS, NOTHING, PREFS0, RETRY_MS, ROW_PX, ROW_SEL,
-    SEEN_KEY, SIZES, SNAP, STALE_MS, STEP_NAMES, STORE_KEY, TABS, TAB_KEY, THEMES, TIME_SENT_KEY, ago, asks, byId,
+    SEEN_KEY, SIZES, STALE_MS, STEP_NAMES, STORE_KEY, TABS, TAB_KEY, THEMES, TIME_SENT_KEY, ago, asks, byId,
     chip, counter, doc, drawTabs, submitter, form, goLogin, h, icon, modules, money, motion, now, num, panels, parse, pausedSaid,
     post, prefsOf, stamp, stored, twice, uncounted, undoLine, bind(f) { binds.push(f); f(); } };
   Object.defineProperty(app, 'last', { get: () => last, set: (v) => { last = v; } });
@@ -742,7 +664,6 @@
   Object.defineProperty(app, 'prefs', { get: () => prefs, set: (v) => { prefs = v; } });
   Object.defineProperty(app, 'tab', { get: () => tab, set: (v) => { tab = v; } });
   Object.defineProperty(app, 'grid', { get: () => grid });
-  Object.defineProperty(app, 'placed', { get: () => placed, set: (v) => { placed = v; } });
   Object.defineProperty(app, 'loaded', { get: () => loaded, set: (v) => { loaded = v; } });
   Object.defineProperty(app, 'arranging', { get: () => arranging, set: (v) => { arranging = v; } });
   Object.defineProperty(app, 'tipAt', { get: () => tipAt, set: (v) => { tipAt = v; } });
@@ -761,10 +682,10 @@
   Object.defineProperty(app, 'view', { get: () => view, set: (v) => { view = v; } });
   function core(fn) {
     Object.defineProperties(app, Object.getOwnPropertyDescriptors(fn(app)));
-    ({ PAGE, address, answerer, applyLayout, applyLook, arrangeSoon, behind, buildHead, cap, change, clip, clock, countOnly, countTab,
+    ({ PAGE, address, answerer, applyLayout, arrangeSoon, behind, buildHead, cap, change, clip, clock,
       depPicked, depRef, details, draw, drawHead, dur, earlierTip, failure, failureLine, failureShort, findingText,
       findings, splitNotBuilt, fixNow, flip, follow, fresh, goTo, idsOf, inRow, issueLink, joined, judged, keep, keptGet,
-      keptScope, lay, lengthDrag, lengthOk, list, loopEnd, machineWord, machineState, modelName, move, output, overlay, pack,
+      keptScope, lay, lengthDrag, lengthOk, list, loopEnd, machineWord, machineState, modelName, move, output, overlay,
       pageOf, panelFaults, panelHref, param, params, partOf, pickRepo, project, projectSort, readLayout, refresh,
       refusal, restart, restartHere, retryText, reviewChip, rowsAbove, save, say, setLength, setTab,
       shownAgain, since, skeleton, stateBlock, survived, tabFromAddress, anchored, tabOf, tag, testProgress, tick, tip, toggle,
@@ -796,5 +717,5 @@
     get out() { return ctlOut > 0; },
   };
   window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, get overlay() { return overlay; },
-    get pack() { return pack; }, get tab() { return tab; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
+    get tab() { return tab; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

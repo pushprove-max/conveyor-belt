@@ -2,8 +2,8 @@
 // Control Tower v2's rules (index.html): the destination an address opens, a
 // destination's address, the panels each view shows, the parts of the Tests panel each Tests view draws, the
 // destinations' badges, the views' figures, the weekly meter, the project the steering bar steers, the KPI tiles'
-// links, the Needs you count in Scope, the command palette's entries and matches, and the Action Dock's filters and
-// sections. Each takes data and gives data, with no page: window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
+// links, the Needs you count in Scope, the command palette's entries and matches, the Action Dock's filters and
+// sections, and the strip's scroll to its active destination. Each takes data and gives data, with no page: window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
 (() => {
   'use strict';
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -263,6 +263,12 @@
       return { key, title, tone, n: own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0), groups: own };
     }).filter((s) => s.groups.length);
   }
+  // The strip's scroll (its scrollLeft now: left) that puts the active button in its middle, where there is room: nav
+  // and btn are their boxes on the page ({left, width}). A box that is not read leaves the scroll as it is.
+  function navLeft(nav, btn, left) {
+    if (![nav && nav.left, nav && nav.width, btn && btn.left, btn && btn.width, left].every(num)) return left;
+    return Math.max(0, Math.round(left + btn.left + btn.width / 2 - (nav.left + nav.width / 2)));
+  }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, steered,
-    needsCount, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections };
+    needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections };
 })();

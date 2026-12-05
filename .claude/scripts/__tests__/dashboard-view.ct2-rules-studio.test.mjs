@@ -18,7 +18,6 @@ const viewBtn = (w, k) => act(bar(w), `rules-view-${k}`);
 const badge = (w, k) => { const c = viewBtn(w, k).querySelector('.panel-count'); return c ? c.textContent : null; };
 const address = (w, k) => new URL(w.location.href).searchParams.get(k);
 const shownPanels = (w) => Array.from(grid(w).querySelectorAll(':scope > .panel[data-tab="rules"]:not([data-view-off])'), (p) => p.id);
-const frames = (w) => { while (w.frames.length) w.frames.shift()(); };
 const shownRules = (w) => Array.from(rulesP(w).querySelectorAll('.rules-row')).filter((r) => !r.closest('[hidden]')).map((r) => r.dataset.rule);
 // A preset in force that two rows of the Rules panel differ from (Cards at once and the Test step), two presets listed,
 // one model run with no price, and two projects.
@@ -85,18 +84,6 @@ test('Rules views: a change made on the Board redraws the counts at once', () =>
   assert.equal(badge(w, 'rules'), '2');
   act(rulesP(w), 'teststep-solo').click();
   assert.equal(badge(w, 'rules'), '1', 'the Rules count follows the change, before any snapshot');
-});
-
-// Bug: the panels a view hides still took rows in the grid, so Model prices started below the empty rows of the
-// panels above it. All projects shows in Projects only, so the view's panel starts on the first row.
-test('Rules views: the layout places only the view\'s panel: Model prices starts on the first row', () => {
-  const w = page('?tab=rules&view=prices');
-  deliver(w, studio());
-  frames(w);
-  assert.equal(panel(w, 'rules-prices').dataset.row, '0', `Model prices is first, not below hidden panels: ${panel(w, 'rules-prices').style.gridRow}`);
-  viewBtn(w, 'rules').click();
-  frames(w);
-  assert.equal(rulesP(w).dataset.row, '0', 'a view picked is laid out again, its panel first');
 });
 
 // Bug: a link or a reload with ?view= or ?rule= opened another view: ?rule= must open Rules at the rule's group, over a

@@ -14,8 +14,7 @@ const fresh = (data, t) => { const part = clone(data.panels.rules); part.data.re
 // A Declined line more, the n-th: another card's finding.
 const line = (data, n) => ({ ...data.panels.declined.data.lines[0], id: `d0000000000${n}f`, card: `c5-${n}`, issue: 100 + n, finding: `[P2] c.txt:${n} another` });
 // The page at query drawn from the feed's first snapshot (with more Declined lines, changed by fix), every frame it
-// asked for run, and an observer on the whole page. Each panel has a box (rects): with none, jsdom packs every panel at
-// no height, so no panel had a packed height (minHeight) for an update of another panel to take off and put back.
+// asked for run, and an observer on the whole page. Each panel has a box (rects), as in a browser.
 function drawn(more = 0, query = '?tab=overview&view=board', fix = () => {}) {
   const w = v2({ feed: true, rects: true, query });
   const es = w.sources[0], data = full();
@@ -78,8 +77,7 @@ test('v2 quiet: a Belt redraw with the same steps writes nothing to its step tra
 });
 
 // Bug it catches: a panel message that changed one panel's count rewrote the frame of every panel (its rows, length
-// and grip, its Show all, its place in the page), and took every other panel's packed height (minHeight) off and put
-// it back, so one change cost a style recalculation of the whole page. On v2 the view ribbon (#subribbon) shows
+// and grip, its Show all, its place in the page), so one change cost a style recalculation of the whole page. On v2 the view ribbon (#subribbon) shows
 // Declined's count, as the old Board's tab did, so changes there are allowed.
 test('v2 quiet: a panel message that changes one panel\'s count changes only that panel and the view ribbon that counts it', () => {
   const { w, es, data, seen } = drawn(0, '?tab=overview&view=declined');

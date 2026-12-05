@@ -231,6 +231,17 @@ test('needsCount: the tile read over each part as its panel shows it; null when 
   assert.equal(CT.needsCount(() => ({ value: Number.NaN }), part, only('a')), null);
 });
 
+// Bugs it catches: a strip scrolled to put the active button at its left edge or past it (cut under the name), a
+// negative scroll for a button near the start, and a box that was not read (no layout) moving the strip.
+test('navLeft: the scroll that puts the button in the strip\'s middle, 0 at least; unchanged for a box not read', () => {
+  const nav = { left: 100, width: 300 };
+  assert.equal(CT.navLeft(nav, { left: 500, width: 100 }, 0), 300, 'centre 550 to the strip\'s 250');
+  assert.equal(CT.navLeft(nav, { left: 200, width: 100 }, 300), 300, 'in the middle already');
+  assert.equal(CT.navLeft(nav, { left: 100, width: 80 }, 40), 0, 'near the start: 0, not -70');
+  assert.equal(CT.navLeft(nav, null, 40), 40, 'no button');
+  assert.equal(CT.navLeft({ left: 100 }, { left: 500, width: 100 }, 40), 40, 'a strip with no width');
+});
+
 // Bug it catches: a palette with no entry for a view the issue names, an entry that opens no view of the shell, or
 // matches that leave out a group's word or show more than the list holds.
 test('palette: an entry for each view of each destination and the named ones; matches by label or group, 16 at most', () => {
