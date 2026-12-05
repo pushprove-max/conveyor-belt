@@ -515,6 +515,7 @@ class CardRecord(Shape):
     pingedAt: Date = ABSENT
     head: AStr = ABSENT
     yesFrom: ANum = ABSENT
+    contractWaived: AStr = ABSENT  # landed: the owner's reason to let it past the persisted-contract check (landone())
     # The unmet Done-when items a landed card keeps its issue open for, on its landed and issue lines (lib/dwopen.sh).
     open: AStrs = ABSENT
     paths: AStrs = ABSENT
@@ -560,8 +561,7 @@ class CardRecord(Shape):
     slotWait: float | None = ABSENT
     # When a test step waited for slots (testrec(), lib/testrun.sh): [from, to] pairs of epoch seconds.
     slotWaitAt: Annotated[list[Annotated[list[float], span]], nonempty] | None = ABSENT
-    # When a test step's runs ended, epoch seconds (testrec(), lib/testrun.sh).
-    runEnd: float | None = ABSENT
+    runEnd: float | None = ABSENT  # when a test step's runs ended, epoch seconds (testrec(), lib/testrun.sh)
     run: float | None = ABSENT
     slotsFree: float | None = ABSENT
     selected: Annotated[Selected, ALT] = ABSENT

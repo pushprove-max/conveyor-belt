@@ -553,6 +553,14 @@ check after its lint. A refusal stops its checks and tests, no batch takes it, a
 The check also runs on each commit just before it lands, so a card in a batch is checked on top of the cards before
 it. A refusal there lands nothing, and the card goes back to its own landing gate. If the landing gate then
 passes the change and the same refusal comes again when the card lands, the card is blocked.
+The check reads file and export names, not stored shapes, so it can refuse a change that stores nothing new. To let
+one such change through, run `conveyor.sh decide <card> "WAIVE-CONTRACT: <why>"` and then retry the card. The issue's
+next card lands past the check with no fix session, and the reason of its `landed` line keeps your reason. A push of
+that commit does not refuse it either. The waiver is for that one card only: if the card is blocked again, or you
+retry the issue with `--fresh`, record a new waiver for the next card. The waiver must be the first line of the
+decision and give a reason. Only your newest decision that names `WAIVE-CONTRACT:` counts. If it has another form,
+the card is blocked, and the reason names that line. Record a correct waiver to replace it. Other words in a
+decision, or in the issue, do not waive the check.
 Each check reads all the commits that a push can check. With **Push on landing** off, a landed card that is not pushed and
 has a finding that got no follow-up issue is checked again with the cards after it. Each card after it must also pass
 without it, because a push can start after it. A check does not start at a commit inside a batch where no push can start.

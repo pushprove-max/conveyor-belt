@@ -2079,7 +2079,13 @@ project's engine (the pack's pin, or the newest commit taken on this machine), a
 run from a checkout with no such commit uses the engine's own `.claude/hooks/`. A refusal goes to a fix session with
 the check's message, and the card goes round to a review. The check names one writer at a time, so a refusal that
 names another writer gets its own fix session. A refusal that a fix session already had (`cfix`), or a check that
-cannot run, blocks the card with a reason that starts `contract:`. With batches on, a card that waits to land runs the same check
+cannot run, blocks the card with a reason that starts `contract:`. A refusal that the owner waived (`contractwaived`: the
+newest kept decision that names `WAIVE-CONTRACT:` has it as its first line with a reason, and the card is the one card
+of the issue picked at or after that decision's time) goes on to land with no fix session: the reason is in `cwaived`
+and as `contractWaived` on the card's `<worktree>.ready`. `landone()` runs no check for such a card. Its landed line
+keeps `contractWaived`, and its `reason` starts `the owner waived the persisted-contract check: `. The hook's
+`--contract-range` (`conveyor_waived`, by `waivedlanded` in `jq/reviewed.jq`) does not refuse a writer when each
+commit of the range that changes it has such a landed line. When the newest such decision has another form, the card is blocked. With batches on, a card that waits to land runs the same check
 after its lint (`contractwait`, in `settle()`): a refusal removes its `<worktree>.ready`, so no batch takes it, and its
 landing gate deals with it at its turn. `landone()` (`lib/claim.sh`) runs the check again on each commit it is about to
 land, over the ranges a push of that commit can check (below). A refusal there, or a check that

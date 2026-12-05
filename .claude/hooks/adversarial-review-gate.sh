@@ -137,7 +137,11 @@ MARKER="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}/.cla
 # give no line, so that commit stays unreviewed. No conveyor.sh beside this hook's install, no state folder from it, or no
 # records file (a machine Conveyor does not run on): no line.
 # pre-push's parts_note reads this through --conveyor-reviewed, so the two cannot disagree.
-conveyor_reviewed() {
+conveyor_reviewed() { conveyor_landed 'reviewedlanded($l)'; }
+# conveyor_waived -- the commits of those records Conveyor landed on the owner's waiver of the persisted-contract check
+# (waivedlanded), one a line, which persisted_contract_ok does not refuse.
+conveyor_waived() { conveyor_landed 'waivedlanded($l)' | cut -d ' ' -f 1; }
+conveyor_landed() { # <the rule's def of the landed lines of the records $l>
   local f e r
   e=$(cd "${BASH_SOURCE[0]%/*}/../../conveyor" 2>/dev/null && pwd)/conveyor.sh; [ -f "$e" ] || return 0
   f=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
@@ -145,7 +149,7 @@ conveyor_reviewed() {
   [ -r "$f" ] || return 0
   # The rule is the engine's (jq/reviewed.jq, as lib/contract.sh reads it); none read: no line.
   r=${e%/conveyor.sh}/jq/reviewed.jq; [ -r "$r" ] || return 0; r=$(<"$r")
-  jq -nrR "$r"'[inputs | fromjson? | objects] as $l | reviewedlanded($l)
+  jq -nrR "$r"'[inputs | fromjson? | objects] as $l | '"$1"'
     | select((.sha | type) == "string" and (.sha | test("^[0-9a-f]{40}$")))
     | select((.card | type) == "string" and (.card | test("^[A-Za-z0-9._-]+$")))
     | "\(.sha) \(.card)"' "$f" 2>/dev/null || true
@@ -486,7 +490,7 @@ repository_write_file() { # <mode> <path>
 }
 
 persisted_contract_ok() { # <mode>
-  local mode=$1 files tests sources writers path test source covered
+  local mode=$1 files tests sources writers path test source covered waived='' cs
   files=$(changed_files "$mode" -- .)
   [ -n "$files" ] || return 0
   tests=$(printf '%s\n' "$files" | grep -E '(^|/)__tests__/|\.(test|spec)\.(ts|tsx|js|sh)$' || true)
@@ -505,9 +509,13 @@ persisted_contract_ok() { # <mode>
     esac
   done <<< "$sources"
   [ -n "$writers" ] || return 0
+  [ "$mode" != gate ] || waived=$(conveyor_waived)
 
   while IFS= read -r path; do
     [ -n "$path" ] || continue
+    # A writer each commit of the range that changes it was waived on (conveyor_waived) needs no test here.
+    [ -n "$waived" ] && cs=$(git rev-list --full-history "$BASE_REF..$TIP_REF" -- "$path" 2>/dev/null) && [ -n "$cs" ] \
+      && ! grep -qvxF -f <(printf '%s\n' "$waived") <<<"$cs" && continue
     covered=0
     while IFS= read -r test; do
       [ -n "$test" ] || continue

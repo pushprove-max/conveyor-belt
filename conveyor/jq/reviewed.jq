@@ -16,3 +16,6 @@ def reviewedlanded($l):
   | range(0; $l | length) as $i | $l[$i]
   | select(.step == "landed" and .result == "ok")
   | select(landreviewed or (.leftover == true and (.card | type) == "string" and ($fl[.card] // -1) > $i));
+# The landed lines of the records $l whose change the owner let past the persisted-contract check (contractWaived, which
+# landone() in lib/claim.sh writes): the push's check (conveyor_waived() in the hook) does not refuse their writers.
+def waivedlanded($l): $l[] | select(.step == "landed" and .result == "ok" and (.contractWaived | type) == "string" and .contractWaived != "");
