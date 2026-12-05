@@ -280,9 +280,10 @@ def refs(path):
         elif loc in dirs and not test and not (here + "/").startswith(loc + "/") and loc != "." \
                 and not re.match(r"\"?/\$", text[m.end():]):
             out.update(f for f in files if os.path.dirname(f) == loc)
-    # A TS import names its file without the extension (from "./auto": auto.tsx).
+    # A TS import names its file without the extension (from "./auto": auto.tsx). A bare import ("import './cells.js'")
+    # loads its file for what it sets, so it is followed too.
     if ext in (".html", ".css", ".js", ".mjs", ".ts", ".tsx"):
-        for m in re.finditer(r"(?:\b(?:src|href)=|\bfrom\s+|\bimport\s*\(\s*|\burl\(\s*)" + Q, text):
+        for m in re.finditer(r"(?:\b(?:src|href)=|\bfrom\s+|\bimport\s*\(\s*|\bimport\s+|\burl\(\s*)" + Q, text):
             p = norm(os.path.join(here, m.group(1).split("?")[0]))
             p = next((q for q in [p] + ([p + ".ts", p + ".tsx"] if p and ext in (".ts", ".tsx") else []) if q in files), None)
             if p: out.add(p)
