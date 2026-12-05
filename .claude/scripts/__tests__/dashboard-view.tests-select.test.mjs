@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Tests page's layout and its selection (issue 73): the checkboxes, the bar of the files selected with Judge,
 // Optimize and Run on all of them in one POST, the answer for each file and the files left out with why; the figures
-// that filter; and the column hints. The Test settings panel is in dashboard-view.tests-limits.test.mjs. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the
+// that filter; and the column hints. The Test settings panel is in dashboard-view.ct2-tests-limits.test.mjs. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the
 // three files of TESTS, with the Tests model and the actions).
 import assert from 'node:assert/strict';
 import { boot, deliver, next, settle, act, cases, clone, css, iso, T0, TA } from './dashboard-view.helpers.mjs';

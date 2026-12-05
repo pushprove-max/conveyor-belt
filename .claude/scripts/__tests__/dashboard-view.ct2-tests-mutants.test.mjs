@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Tests page's mutation checks (#79): the Mutants caught column, an opened row's check state and surviving mutants,
-// Mutation check in the bar (one ask for the files selected), the survivors in Optimize's preview, and the mutants
-// caught before and after a landed Optimize. The snapshot's mutation and mutationPlace come from the engine
-// (testfiles.test.sh tfoptimize, mutate.test.sh mutask). Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three
-// files of TESTS, with the Tests model).
+// Control Tower v2's Tests › File Explorer (v2.html): the mutation checks (#79): the Mutants caught column, an opened
+// row's check state and surviving mutants, Mutation check in the bar (one ask for the files selected), the survivors
+// in Optimize's preview, and the mutants caught before and after a landed Optimize. The snapshot's mutation and
+// mutationPlace come from the engine (testfiles.test.sh tfoptimize, mutate.test.sh mutask). Shared setup:
+// dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS, with the Tests model) and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, act, cases, iso, T0, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, act, cases, iso, T0, TA } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, X, snap, tp, rowOf, open, reply } = TA;
@@ -27,7 +29,7 @@ function snapshot() {
   of(E2E).mutation = check({ file: E2E, state: 'running', tried: 3, end: null });
   return d;
 }
-const show = (d = snapshot()) => { const w = boot({ tab: 'tests' }); deliver(w, d); return w; };
+const show = (d = snapshot()) => { const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d); return w; };
 const cellOf = (w, f) => rowOf(w, f).querySelector('.tests-mutants');
 const names = (w) => Array.from(tp(w).querySelectorAll('.tests-row'), (r) => r.dataset.file);
 const stateOf = (w, f) => open(w, f).querySelector('.tests-mut-state').textContent;
@@ -35,7 +37,7 @@ const stateOf = (w, f) => open(w, f).querySelector('.tests-mut-state').textConte
 // Bug it guards (D1): a page with no way to see how many mutants a file's tests caught, a column that did not sort by
 // it, or an opened row that did not say which mutants survived, where and what changed; an Optimize history that hid
 // the mutants caught before and after it landed; a running check shown as no check.
-test('Tests mutants: the column shows "14 / 20" with when and which commit on hover, and sorts; an opened row lists 6 survivors with their line and change', () => {
+test('v2 Tests mutants: the column shows "14 / 20" with when and which commit on hover, and sorts; an opened row lists 6 survivors with their line and change', () => {
   const w = show();
   assert.equal(cellOf(w, MERGE).textContent, '14 / 20');
   assert.match(cellOf(w, MERGE).title, /^Checked .+ on commit abc1234$/);
@@ -57,7 +59,7 @@ test('Tests mutants: the column shows "14 / 20" with when and which commit on ho
 
 // Bug it catches (issue 2634): a file with no mutation data drew a blank Mutants caught cell, where the other number
 // columns show "—".
-test('Tests mutants: a file with no check, a failed check or a done check of 0 mutants shows "—" in Mutants caught', () => {
+test('v2 Tests mutants: a file with no check, a failed check or a done check of 0 mutants shows "—" in Mutants caught', () => {
   const d = snapshot(), of = (f) => d.panels.tests.data.tests.files.find((x) => x.file === f);
   of(MERGE).mutation = null;
   of(X).mutation = check({ file: X, state: 'failed', reason: 'no test ran', of: 4, tried: 0, killed: null });
@@ -68,7 +70,7 @@ test('Tests mutants: a file with no check, a failed check or a done check of 0 m
 
 // Bug it guards (D2): one POST a file, a check started at once, rows that did not show the files queued, a bar that
 // did not say that a check waits while a card needs a test slot, or a paused check shown as done.
-test('Tests mutants: Mutation check on 3 selected files posts one ask with those files; the rows show "queued", then their place', async () => {
+test('v2 Tests mutants: Mutation check on 3 selected files posts one ask with those files; the rows show "queued", then their place', async () => {
   const d = snapshot(), files = d.panels.tests.data.tests.files;
   files.find((f) => f.file === X).mutation = check({ file: X, state: 'stopped', reason: 'card c1-57 is in its test step', of: 4, tried: 1, killed: 1, end: null });
   const w = show(d);
@@ -96,7 +98,7 @@ test('Tests mutants: Mutation check on 3 selected files posts one ask with those
 // Bug it catches: the connection dropped after the 200 came, while its text was read, and the bar marked both files
 // refused, though the build machine had queued them. The row's Run and the Tests settings' Save read the answer the
 // same way (send(), parts/tests-mutation.js; the Save in panels/tests.js).
-test('Tests mutants: Mutation check whose 200 loses its text on the way shows the files queued, not refused', async () => {
+test('v2 Tests mutants: Mutation check whose 200 loses its text on the way shows the files queued, not refused', async () => {
   const w = show();
   [MERGE, X].forEach((f) => act(rowOf(w, f), 'select').click());
   w.reply = { ok: true, status: 200, text: () => Promise.reject(new TypeError('network error')) };
@@ -108,7 +110,7 @@ test('Tests mutants: Mutation check whose 200 loses its text on the way shows th
 
 // Bug it guards (D3): an Optimize issue whose body did not name the mutants its tests did not catch, so its card could not
 // add the assertions that catch them.
-test('Tests mutants: the Optimize preview of a file with survivors names each one in its body', () => {
+test('v2 Tests mutants: the Optimize preview of a file with survivors names each one in its body', () => {
   const w = show();
   act(open(w, MERGE), 'optimize').click();
   const body = tp(w).querySelector('[data-act="issue-body"]').value;

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-// The dashboard page's Tests page (#520): Test limits, the pack's test settings, in the Test settings panel (#1088);
-// the Rules tab keeps one line where its Machine section was. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's Tests › Test Settings & Auto-file (v2.html) (#520): Test limits, the pack's test settings, in the
+// Test settings panel (#1088); Rules › Rules keeps one line where its Machine section was. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, panel, rulesP, cases, T0, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, panel, rulesP, cases, TA } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { tp, sp, setSaid } = TA;
+const page = () => v2({ query: '?tab=tests&view=settings' });
 const sec = (w) => sp(w).querySelector('.tests-limits');
 const lim = (w, k) => sec(w).querySelector(`[data-limit="${k}"]`);
 // The Test history section and its one row with a Save, "Test history starts at": <v> typed in its field.
@@ -17,8 +20,8 @@ const START = '2026-11-22T06:30:00Z';
 
 // Issue 346. Bug: the machine room is removed, so no card waits for the load, yet a snapshot that still carries the
 // machine's load drew a Load limit row whose Save sends an action the build machine refuses.
-test('Tests: no Load limit row, even from a snapshot that still carries the machine\'s load', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests: no Load limit row, even from a snapshot that still carries the machine\'s load', () => {
+  const w = page();
   const d = full();
   d.panels.tests.data.machine = { maxLoad: 30, unread: false, cores: 16, load: 31.5 };
   deliver(w, d);
@@ -30,8 +33,8 @@ test('Tests: no Load limit row, even from a snapshot that still carries the mach
 // Bugs (each row's Save works alike; the Load limit's case, removed with it by issue 346, was on Take a file off card
 // runs, removed by issue 2641, and is here on Test history starts at): a value typed was sent before Save, a new
 // snapshot lost it, and a refusal from the build machine lost the value typed.
-test('Tests: a value typed sends nothing until Save, a new snapshot keeps it, and a refusal keeps it unsaved', async () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests: a value typed sends nothing until Save, a new snapshot keeps it, and a refusal keeps it unsaved', async () => {
+  const w = page();
   deliver(w, full());
   assert.ok(!shown(w, 'history-start-save'), 'nothing to save before a change');
   put(w, START);
@@ -52,8 +55,8 @@ test('Tests: a value typed sends nothing until Save, a new snapshot keeps it, an
 // Bug it guards: the answer's headers came but the connection dropped during its body, so r.text() rejected; that
 // rejection skipped the code that clears S.busy, and every later Save said to wait until a person reloaded the page.
 // And: the 200 had come, so the build machine saved the value, but the Save said "Not saved".
-test('Tests: a Save whose 200 breaks off during the body is saved and lets the next Save send', async () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests: a Save whose 200 breaks off during the body is saved and lets the next Save send', async () => {
+  const w = page();
   deliver(w, full());
   put(w, START);
   w.reply = { ok: true, status: 200, text: () => Promise.reject(new TypeError('network error')) };
@@ -69,22 +72,24 @@ test('Tests: a Save whose 200 breaks off during the body is saved and lets the n
 });
 
 // Issue 392. Bug: when the pack does not read, the snapshot sends tests: null, and the page still drew the settings,
-// with only the Test limits heading.
-test('Tests: Test settings holds no section when the snapshot has no test figures', () => {
-  const w = boot({ tab: 'tests' });
+// with only the Test limits heading. The Tests panel's own warning is read in File Explorer, the view that shows it.
+test('v2 Tests: Test settings holds no section when the snapshot has no test figures', async () => {
+  const w = page();
   const d = full();
   d.panels.tests.data.tests = null;
   deliver(w, d);
-  assert.match(tp(w).querySelector('.warn-note').textContent, /could not read the test figures/);
   assert.match(sp(w).querySelector('.warn-note').textContent, /could not read the test settings/);
   assert.equal(sp(w).querySelector('.tests-set-part'), null);
   assert.equal(sec(w), null);
+  $(w, '#sub-explorer').click();
+  await settle();
+  assert.match(tp(w).querySelector('.warn-note').textContent, /could not read the test figures/);
 });
 
 // Issue 1088. Bugs: the settings were a folded section at the foot of the Tests panel; "Saves to" was said under
 // almost every row; In force repeated the values the selects showed; a settings message went to the other panel.
-test('Test settings: its own panel holds Test actions, Test limits and Auto-file, each saying once where it saves; the Tests panel holds none', async () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Test settings: its own panel holds Test actions, Test limits and Auto-file, each saying once where it saves; the Tests panel holds none', async () => {
+  const w = page();
   deliver(w, TA.snap());
   assert.ok(sp(w), 'a Test settings panel');
   assert.equal(sp(w).dataset.tab, 'tests', 'on the Tests tab');
@@ -98,10 +103,6 @@ test('Test settings: its own panel holds Test actions, Test limits and Auto-file
     [['Saves to: Control record: this project'], ['Saves to: Pack file: this project'], ['Saves to: Control record: this project'], ['Saves to: Pack file: this project'], ['Saves to: Pack file: this project']]);
   assert.equal(sp(w).querySelectorAll('.rules-row .tests-where').length, 0, 'no row says where it saves');
   assert.match(sp(w).querySelector('[data-limit="purpose"]').textContent, /conveyor\/tests\/e2e\.test\.sh: runs the whole loop/);
-  // The Tests panel keeps none of them, nor their controls.
-  for (const s of ['.tests-settings', '.tests-actions', '.tests-limits', '.tests-auto', '[data-act="tmodel-cli"]', '[data-act="history-start-field"]', '[data-act="auto-on"]']) {
-    assert.equal(tp(w).querySelector(s), null, `${s} is not in the Tests panel`);
-  }
   // A control of the panel says what it did in the panel's own note.
   w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: the pack does not read') };
   act(sp(w), 'auto-on').click();
@@ -109,11 +110,21 @@ test('Test settings: its own panel holds Test actions, Test limits and Auto-file
   await settle();
   assert.match(setSaid(w), /Not done: conveyor: the pack does not read/);
   assert.doesNotMatch(tp(w).querySelector('.tests-note').textContent, /Not done/);
+  // The Tests panel keeps none of them, nor their controls, in any view that shows it: each view draws only its own
+  // parts, so each is read.
+  for (const view of ['explorer', 'patterns', 'map', 'history']) {
+    $(w, `#sub-${view}`).click();
+    await settle();
+    assert.ok(tp(w).querySelector('.tests'), `${view}: the Tests panel is drawn`);
+    for (const s of ['.tests-settings', '.tests-actions', '.tests-limits', '.tests-auto', '[data-act="tmodel-cli"]', '[data-act="history-start-field"]', '[data-act="auto-on"]']) {
+      assert.equal(tp(w).querySelector(s), null, `${view}: ${s} is not in the Tests panel`);
+    }
+  }
 });
 
-// Two places for one setting drift apart: the Rules tab keeps no Load limit, and says where the test limits are.
-test('Rules: no Load limit field, and one line that says test limits are on the Tests page', () => {
-  const w = boot({ tab: 'rules' });
+// Two places for one setting drift apart: Rules keeps no Load limit, and says where the test limits are.
+test('v2 Rules: no Load limit field, and one line that says test limits are on the Tests page', () => {
+  const w = v2({ query: '?tab=rules&view=rules' });
   const d = full();
   d.panels.rules.data.machine = { maxLoad: 30, unread: false, cores: 16, load: 31.5 };  // as the collector gave it before #520: still not drawn
   deliver(w, d);
@@ -129,8 +140,8 @@ test('Rules: no Load limit field, and one line that says test limits are on the 
 
 // #349: no test file has a CPU budget. Bug caught: Test limits still has a CPU budget for a test file, or a list of the
 // budgets of single files, though the engine holds no file to one.
-test('Tests: Test limits names the pack file, its row of the files slow on purpose the files; no row sets a CPU budget', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests: Test limits names the pack file, its row of the files slow on purpose the files; no row sets a CPU budget', () => {
+  const w = page();
   deliver(w, full());
   assert.equal(sec(w).querySelector(':scope > .tests-where').textContent, 'Saves to: Pack file: this project');
   assert.match(lim(w, 'purpose').textContent, /conveyor\/tests\/e2e\.test\.sh: runs the whole loop/);
@@ -142,8 +153,8 @@ test('Tests: Test limits names the pack file, its row of the files slow on purpo
 // #457's hard box is shown only when the snapshot names it: a row for a setting the engine does not have would say
 // nothing true. Bug (issue 2641): "Take a file off card runs" (the pack's slowIssues) showed an On / Off toggle whose
 // own words said it has no effect, On or Off; a snapshot that names it, either way, now draws no such row.
-test('Tests: the #457 hard box shows when the snapshot names it; Take a file off card runs never shows', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests: the #457 hard box shows when the snapshot names it; Take a file off card runs never shows', () => {
+  const w = page();
   const d = full();
   delete d.panels.tests.data.tests.settings.box;
   d.panels.tests.data.tests.settings.slowIssues = true;
@@ -174,8 +185,8 @@ test('Tests: the #457 hard box shows when the snapshot names it; Take a file off
 // Issue 1338. Bug it catches: the Test settings did not show the test history's start, or a change to it was not sent
 // to `conveyor.sh test-settings history-start` (the control record), a text that is no UTC time was sent on, or the
 // setting sat under the Test limits heading, which says the pack file, when it saves to the control record.
-test('Tests: "Test history starts at" shows the start in force, and a change posts it to test-settings history-start', async () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Tests: "Test history starts at" shows the start in force, and a change posts it to test-settings history-start', async () => {
+  const w = page();
   const d = full();
   d.panels.tests.data.tests.settings.historyStart = '2026-11-21T00:00:00Z';
   deliver(w, d);
@@ -207,8 +218,8 @@ test('Tests: "Test history starts at" shows the start in force, and a change pos
 const survey = (w) => { const el = w.document.getElementById('tests-survey'); assert.ok(el && sp(w).contains(el), 'the section #tests-survey is in Test settings'); return el; };
 const stateSaid = (w) => survey(w).querySelector('[data-limit="survey-state"] .board-value').textContent;
 const opts = (w, a) => Array.from(act(survey(w), a).options, (o) => [o.value, o.textContent]);
-test('Test settings: the Test-speed survey section shows Off, Weekly and Monthly, the hour 00 to 23, and the last and next survey', () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Test settings: the Test-speed survey section shows Off, Weekly and Monthly, the hour 00 to 23, and the last and next survey', () => {
+  const w = page();
   deliver(w, full());
   assert.equal(survey(w).querySelector('.tests-set-head').textContent, 'Test-speed survey');
   assert.equal(survey(w).querySelector(':scope > .tests-where').textContent, 'Saves to: Pack file: this project');
@@ -231,8 +242,8 @@ test('Test settings: the Test-speed survey section shows Off, Weekly and Monthly
 // `conveyor.sh test-settings survey weekly` and `survey-hour 5`, or did not say what it saved, as Test limits does;
 // or the line of the last and next survey still read the snapshot from before the save, and said Off, or the old
 // hour's date, beside a setting saved on.
-test('Test settings: Weekly picked and saved sends test-settings survey weekly, the hour 05 survey-hour 5, and each says what it saved', async () => {
-  const w = boot({ tab: 'tests' });
+test('v2 Test settings: Weekly picked and saved sends test-settings survey weekly, the hour 05 survey-hour 5, and each says what it saved', async () => {
+  const w = page();
   deliver(w, full());
   const pick = (a, v) => { const f = act(survey(w), a); f.value = v; f.dispatchEvent(new w.Event('change')); };
   pick('survey-field', 'weekly');
