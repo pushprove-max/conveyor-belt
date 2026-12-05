@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// Setup's Start from a preset, for a preset that holds both rules of a test pair the engine refuses together
-// (testskipbad in lib/control.sh): Next on Testing & checks sends both of the preset's values, the Off first. The other test
-// pairs of a preset: dashboard-view.setup-b.test.mjs. Shared setup: dashboard-view.helpers.mjs.
+// Setup's Start from a preset on Control Tower v2's Rules destination (v2.html), for a preset that holds both rules of
+// a test pair the engine refuses together (testskipbad in lib/control.sh): Next on Testing & checks sends both of the
+// preset's values, the Off first. The other test pairs of a preset: dashboard-view.ct2-setup-b.test.mjs. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { clone, boot, deliver, settle, full, act, cases, startFrom } from './dashboard-view.helpers.mjs';
+import { clone, deliver, settle, full, act, cases, startFrom } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const box = (w) => w.document.getElementById('onboard');
@@ -24,7 +26,7 @@ async function toTesting(w) {
 // Bug it catches: it waited for a step named Limits, which the setup no longer has, so it walked past Testing & checks
 // and dropped the test rules' sends: the cases then checked Next on Automation & Foreman.
 async function presetLimits(here, preset, from = `preset:${preset.id}`) {
-  const w = boot({ query: '?tab=rules&project=sample' }), d = full(), r = d.panels.rules.data;
+  const w = v2({ query: '?tab=rules&project=sample' }), d = full(), r = d.panels.rules.data;
   r.control = { ...clone(DEFAULTS), onboarded: null };
   r.control.rules = { ...r.control.rules, ...here };
   r.repoUrl = 'https://github.com/example/sample-project';

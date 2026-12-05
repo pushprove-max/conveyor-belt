@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// The setup's Start from a preset or a project with None or a preset picked: what Keep this value on Lanes and Next on
-// Landing and push send (follow-ups of #1887). The other preset cases: dashboard-view.setup-b.test.mjs. Shared setup:
-// dashboard-view.helpers.mjs.
+// The setup's Start from a preset or a project with None or a preset picked, on Control Tower v2's Rules destination
+// (v2.html): what Keep this value on Lanes and Next on Landing and push send (follow-ups of #1887). The other preset
+// cases: dashboard-view.ct2-setup-b.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { clone, boot, deliver, full, settle, act, cases, startFrom } from './dashboard-view.helpers.mjs';
+import { clone, deliver, full, settle, act, cases, startFrom } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8'));
@@ -17,7 +18,7 @@ const FACTORY = { id: 'factory', name: 'Factory default', from: null, version: 1
 // given, and the preset picked (null: None); the setup moved on to the step whose name matches at, and the changes
 // sent before it dropped.
 async function setupAt(control, presets, preset, at) {
-  const w = boot({ query: '?tab=rules&project=sample' }), d = full(), r = d.panels.rules.data;
+  const w = v2({ query: '?tab=rules&project=sample' }), d = full(), r = d.panels.rules.data;
   r.control = { ...clone(DEFAULTS), onboarded: null, ...control };
   Object.assign(r, { repoUrl: 'https://github.com/example/sample-project', pushCheck: true, packLandAs: 'main', packPrMerge: 'button',
     presets: { file: 'presets.json', unread: null, presets: clone(presets), skipped: [], here: null } });
@@ -115,7 +116,7 @@ test('Setup preset: Finish sends no lanes, account, review-account or suite-mach
 
 // Bug it catches: with None, the defaults of Test before a push and Send landed cards to were sent as the pack's
 // values now (push-check on, land-as main), fixed settings in place of the pack's. The record holds neither (null): a
-// record that holds one keeps it (#1968, dashboard-view.setup-asks.test.mjs).
+// record that holds one keeps it (#1968, dashboard-view.ct2-setup-asks.test.mjs).
 test('Setup preset: with None, Next on Landing and push sends push-check default and land-as default', async () => {
   const w = await setupAt({ pushCheck: null, landAs: null }, [], null, /Landing/);
   const sends = await click(w, 'onboard-next');

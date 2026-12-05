@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Self-heals tab (issue 1562, its first slice): the self-heals list on a page of its own, drawn from the Declined
-// part's heals: the title line, the tiles, the area cards, the entries with their toolbar, the detail panel and its
-// actions, the checked rows' bar, the dropped entries and the docs list. Shared setup: dashboard-view.helpers.mjs.
+// The Self-heals destination (issue 1562, its first slice) on Control Tower v2's page (v2.html): the self-heals list
+// on a page of its own, drawn from the Declined part's heals: the title line, the tiles, the area cards, the entries
+// with their toolbar, the detail panel and its actions, the checked rows' bar, the dropped entries, the docs list and
+// the Batch Composer's drawer. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, next, full, settle, P, css, cssRule, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, panel, deliver, next, full, settle, P, css, cssRule, cases } from './dashboard-view.helpers.mjs';
+import { v2, $, drawer } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const REPO = 'https://github.com/example/sample-project';
@@ -32,9 +34,12 @@ const heals = (over = {}) => [{ repo: 'sample', repoUrl: REPO, sorted: null, day
 const page = (w) => panel(w, 'selfheals');
 const q = (w, sel) => page(w).querySelector(sel);
 const qa = (w, sel) => Array.from(page(w).querySelectorAll(sel));
+// The Batch Composer is a drawer in the overlay slot over the page (parts/ct-overlays.js), not in the panel.
+const dq = (w, sel) => drawer(w).querySelector(sel);
+const da = (w, sel) => Array.from(drawer(w).querySelectorAll(sel));
 const rowIds = (w) => qa(w, '.sh-entries .sh-row').map((r) => r.dataset.key.split(':')[1]);
 function open(over) {
-  const w = boot({ tab: 'selfheals' }), data = full();
+  const w = v2({ tab: 'selfheals' }), data = full();
   data.panels.declined.data.heals = heals(over);
   deliver(w, data);
   return { w, data };
@@ -42,12 +47,12 @@ function open(over) {
 
 // Bugs: the list had no page of its own, so its entries were read only as a plain list on Overview; the tab showed no
 // count; a tile, area card or row read the wrong field (the days left from the time when the entry was seen since).
-test('Self-heals: the tab before Benchmarks draws the title line, the tiles, the area cards, the rows and the docs list', () => {
+test('Self-heals: the destination before Benchmarks draws the title line, the tiles, the area cards, the rows and the docs list', async () => {
   const { w } = open();
-  const tabs = Array.from(w.document.querySelectorAll('#tabs .tab'), (b) => b.dataset.tab);
-  assert.deepEqual(tabs.slice(-2), ['selfheals', 'bench'], 'the tab is before Benchmarks, the last');
-  const tab = w.document.getElementById('tab-selfheals');
-  assert.equal(tab.querySelector('.tab-count').textContent, '· 5', 'the count badge: the entries on the list');
+  const navs = Array.from(w.document.querySelectorAll('#top-nav [data-nav]'), (b) => b.dataset.nav);
+  assert.deepEqual(navs.slice(navs.indexOf('selfheals'), navs.indexOf('selfheals') + 2), ['selfheals', 'benchmarks'], 'the destination is right before Benchmarks');
+  const tab = $(w, '#nav-selfheals');
+  assert.equal(tab.querySelector('.nav-badge').textContent, '5', 'the count badge: the entries on the list');
   assert.equal(tab.getAttribute('aria-label'), 'Self-heals: 5 entries on the list');
   assert.equal(page(w).dataset.state, 'ready');
   assert.equal(q(w, '.sh-title').textContent, 'Self-heals list');
@@ -113,7 +118,8 @@ test('Self-heals: the tab before Benchmarks draws the title line, the tiles, the
   // Bugs it catches: the link to the setting went nowhere; it opened Rules on its first group (Models), so the
   // expiry setting, in Picking, stayed hidden.
   q(w, '.sh-rules').click();
-  assert.equal(w.document.getElementById('tab-rules').getAttribute('aria-selected'), 'true', 'Rules › Self-heals opens the Rules tab');
+  await settle();
+  assert.equal($(w, '#nav-rules').getAttribute('aria-current'), 'page', 'Rules › Self-heals opens Rules');
   const setting = w.document.querySelector('.rules-row[data-rule="healsdays"]');
   assert.ok(setting && !setting.hidden && !setting.closest('.rules-set').hidden, 'Rules › Self-heals shows the Self-heals expiry setting');
 });
@@ -126,7 +132,7 @@ test('Self-heals: a Ctrl-click or Command-click on Rules › Self-heals is left 
     const ev = new w.MouseEvent('click', { bubbles: true, cancelable: true, [key]: true });
     q(w, '.sh-rules').dispatchEvent(ev);
     assert.equal(ev.defaultPrevented, false, `a click with ${key} keeps the browser's own action`);
-    assert.equal(w.document.getElementById('tab-selfheals').getAttribute('aria-selected'), 'true', `a click with ${key} keeps this tab on Self-heals`);
+    assert.equal($(w, '#nav-selfheals').getAttribute('aria-current'), 'page', `a click with ${key} keeps this tab on Self-heals`);
   });
 });
 
@@ -148,9 +154,9 @@ test('Self-heals: the sort line says when the sort ran, and a finding and a reas
   const sorted = q(w, '.sh-sorted');
   assert.match(sorted.textContent, /^The sort of the queued follow-ups ran .+ ago, and moved 2 of 3 to the lists\.$/);
   assert.equal(sorted.querySelector('time.since')?.dateTime, iso(T0 - 3600000), 'the time the sort ran');
-  const codes = (sel) => qa(w, `${sel} code.why-code`).map((c) => c.textContent);
+  const codes = (sel, at = qa) => at(w, `${sel} code.why-code`).map((c) => c.textContent);
   // Each line under a row with no detail panel: its text and its code spans.
-  const lines = (sel) => qa(w, sel).map((p) => [p.textContent, Array.from(p.querySelectorAll('code.why-code'), (c) => c.textContent)]);
+  const lines = (sel, at = qa) => at(w, sel).map((p) => [p.textContent, Array.from(p.querySelectorAll('code.why-code'), (c) => c.textContent)]);
   const row = '.sh-row[data-key="sample:h0000000000b1"]';
   assert.deepEqual(codes(`${row} .sh-row-title`), ['poll()', 'conveyor/README.md:209'], 'the row title');
   assert.equal(q(w, `${row} .sh-open a`), null, 'a file link inside the button that opens the row');
@@ -168,12 +174,12 @@ test('Self-heals: the sort line says when the sort ran, and a finding and a reas
   assert.deepEqual(lines('.sh-dropped .sh-fix'), [['Why: the wait ends', ['wait']], ['Proof: old.js:1 sets it', ['old.js:1']]], "a dropped entry's reason and proof");
   assert.equal(page(w).textContent.includes('`'), false, `the page shows a backtick: ${page(w).textContent}`);
   q(w, '.sh-area[data-area="area:board"] [data-act="heals-batch"]').click();
-  assert.deepEqual(codes('.sh-sheet-row .sh-row-title'), ['poll()', 'conveyor/README.md:209'], 'a batch sheet row');
-  assert.deepEqual(lines('.sh-sheet-row .sh-fix'), [['Fix: call poll() after the write', ['poll()']], ['Why: the next() turn picks it up', ['next()']],
+  assert.deepEqual(codes('.sh-sheet-row .sh-row-title', da), ['poll()', 'conveyor/README.md:209'], 'a batch sheet row');
+  assert.deepEqual(lines('.sh-sheet-row .sh-fix', da), [['Fix: call poll() after the write', ['poll()']], ['Why: the next() turn picks it up', ['next()']],
     ['Proof: lib/a.sh:3 reads it late', ['lib/a.sh:3']]], 'its Fix line, reason and proof');
-  q(w, '[data-act="sheet-more"]').click();
-  assert.deepEqual(codes('.sh-sheet-more .sh-row-title'), ['tick'], 'an entry in "Add from other areas"');
-  assert.equal(page(w).textContent.includes('`'), false, `the batch sheet shows a backtick: ${page(w).textContent}`);
+  dq(w, '[data-act="sheet-more"]').click();
+  assert.deepEqual(codes('.sh-sheet-more .sh-row-title', da), ['tick'], 'an entry in "Add from other areas"');
+  assert.equal(drawer(w).textContent.includes('`'), false, `the batch sheet shows a backtick: ${drawer(w).textContent}`);
 });
 
 // Bug it catches: an audit finding that quotes two places (`a.sh:3, b.sh:9`) lost the quote from its title, and the
@@ -190,10 +196,11 @@ test('Self-heals: a finding that quotes two places keeps the second in its title
   const want = 'the batch lands a card untested (also at conveyor/tests/b.test.sh:116, conveyor/lib/a.sh:600)';
   // Each title but the row's (a button, where a link would also open the row) links each restored place to its line.
   // Bug it catches: a title that showed the restored places as code with no link to them.
-  const title = (sel, what, links = true) => {
-    assert.equal(q(w, sel).textContent.trim(), want, `${what} of: ${two}`);
-    assert.deepEqual(qa(w, `${sel} code.why-code`).map((c) => c.textContent), ['conveyor/tests/b.test.sh:116', 'conveyor/lib/a.sh:600'], `${what}'s code spans of: ${two}`);
-    assert.deepEqual(qa(w, `${sel} a`).map((a) => a.href), links ? [`${REPO}/blob/HEAD/conveyor/tests/b.test.sh#L116`, `${REPO}/blob/HEAD/conveyor/lib/a.sh#L600`] : [],
+  // at: where the title is, the page (qa) or the Batch Composer's drawer (da).
+  const title = (sel, what, links = true, at = qa) => {
+    assert.equal(at(w, sel)[0].textContent.trim(), want, `${what} of: ${two}`);
+    assert.deepEqual(at(w, `${sel} code.why-code`).map((c) => c.textContent), ['conveyor/tests/b.test.sh:116', 'conveyor/lib/a.sh:600'], `${what}'s code spans of: ${two}`);
+    assert.deepEqual(at(w, `${sel} a`).map((a) => a.href), links ? [`${REPO}/blob/HEAD/conveyor/tests/b.test.sh#L116`, `${REPO}/blob/HEAD/conveyor/lib/a.sh#L600`] : [],
       `${what}'s links of: ${two}`);
   };
   const row = '.sh-row[data-key="sample:h0000000000c1"]';
@@ -209,18 +216,18 @@ test('Self-heals: a finding that quotes two places keeps the second in its title
   q(w, '.sh-dropped-link').click();
   title('.sh-dropped .sh-row-title', "a dropped entry's title");
   q(w, '.sh-area[data-area="area:board"] [data-act="heals-batch"]').click();
-  title('.sh-sheet-row .sh-row-title', "a batch sheet row's title");
+  title('.sh-sheet-row .sh-row-title', "a batch sheet row's title", true, da);
   // Bug it catches: the sheet row (no detail panel, no tooltip) clipped its title to one line, so on a phone the
   // "(also at ...)" part was cut off, and Files it touches named only the first file. jsdom cascades the stylesheet
   // but lays nothing out, so the check is the computed white-space of the title.
   const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st);
-  assert.equal(w.getComputedStyle(q(w, '.sh-sheet-row .sh-row-title')).whiteSpace, 'normal', `the batch sheet row's title wraps, for: ${two}`);
+  assert.equal(w.getComputedStyle(dq(w, '.sh-sheet-row .sh-row-title')).whiteSpace, 'normal', `the batch sheet row's title wraps, for: ${two}`);
   // Bug it catches: a row of Add from other areas (sh-doc, not sh-sheet-row) kept the one clipped line, so on a phone
   // the second place of an entry of another area was cut off.
-  q(w, '[data-act="sheet-more"]').click();
-  title('.sh-sheet-more li[data-key="sample:h0000000000c4"] .sh-row-title', 'an Add from other areas title');
-  assert.equal(w.getComputedStyle(q(w, '.sh-sheet-more .sh-row-title')).whiteSpace, 'normal', `the Add from other areas row's title wraps, for: ${two}`);
-  assert.deepEqual(qa(w, '.sh-files li').map((li) => li.textContent), ['conveyor/lib/a.sh1 entry', 'conveyor/tests/b.test.sh1 entry'],
+  dq(w, '[data-act="sheet-more"]').click();
+  title('.sh-sheet-more li[data-key="sample:h0000000000c4"] .sh-row-title', 'an Add from other areas title', true, da);
+  assert.equal(w.getComputedStyle(dq(w, '.sh-sheet-more .sh-row-title')).whiteSpace, 'normal', `the Add from other areas row's title wraps, for: ${two}`);
+  assert.deepEqual(da(w, '.sh-files li').map((li) => li.textContent), ['conveyor/lib/a.sh1 entry', 'conveyor/tests/b.test.sh1 entry'],
     `Files it touches names each file of: ${two}`);
 });
 
@@ -246,9 +253,9 @@ test('Self-heals: "What is a self-heal?" is closed at first, opens on a click wi
   has('round', 'does not stop a card', 'no fix round', 'A batch card, filed from this page, fixes the entries of an area together');
   has('drop', 'nobody fixes, files in a batch card or sees again for 21 days leaves the list', 'the Rules setting Self-heals expiry', 'dropped entries keep');
   has('logs', 'seen in real logs or records is harm, also when it heals itself', 'A finding with no kind is harm');
-  const link = about.querySelector('.sh-about-more a');
+  // v2 draws the guide link as a button that opens the help dialog (parts/ct-overlays.js), whose link goes to the rules.
+  const link = about.querySelector('.sh-about-more [data-focus="about-link"]');
   assert.equal(link.textContent, 'Harm or self-heals');
-  assert.equal(link.href, 'https://github.com/pushprove-max/conveyor-belt/blob/main/docs/cards.md#harm-or-self-heals', "the link goes to this project's guide rules");
   // Bug it catches: a snapshot drew the page again and took the keyboard focus off the guide link or the summary.
   link.focus();
   const later = full();
@@ -258,12 +265,14 @@ test('Self-heals: "What is a self-heal?" is closed at first, opens on a click wi
   assert.equal(again, about, 'the next snapshot keeps the part, its node the same (#1939)');
   assert.ok(again.querySelector('li[data-about="drop"]').textContent.includes('22 days'), 'with the days of the new snapshot');
   assert.equal(again.open, true, 'the next snapshot keeps it open');
-  assert.equal(w.document.activeElement, again.querySelector('.sh-about-more a'), 'bug: the snapshot took the focus off the guide link');
+  assert.equal(w.document.activeElement, again.querySelector('.sh-about-more [data-focus="about-link"]'), 'bug: the snapshot took the focus off the guide link');
   again.querySelector('summary').focus();
   const last = full();
   last.panels.declined.data.heals = heals({ days: 23 });
   next(w, last);
   assert.equal(w.document.activeElement, q(w, '.sh-head details.sh-about summary'), 'bug: the snapshot took the focus off the summary');
+  q(w, '.sh-about-more [data-focus="about-link"]').click();
+  assert.equal($(w, '#overlay-bg > #sh-help a').href, 'https://github.com/pushprove-max/conveyor-belt/blob/main/docs/cards.md#harm-or-self-heals', "the link goes to this project's guide rules");
 });
 
 // Bugs: a chip, the sort or the search showed rows of another kind, order or text; a chip's count was not of its kind.
@@ -413,7 +422,7 @@ test('Self-heals: Select all shown checks and clears only the rows the kind chip
 // owner could not tell the list was old; the empty page hid when the sort of the queued follow-ups ran (issue 1694: a
 // sort that moved nothing leaves the lists empty).
 test('Self-heals: the empty state says what the page is for, and a failed read keeps the last list with its time', () => {
-  const w = boot({ tab: 'selfheals' }), data = full();
+  const w = v2({ tab: 'selfheals' }), data = full();
   data.panels.declined.data.heals = [{ repo: 'sample', repoUrl: REPO, sorted: { time: iso(T0 - 3600000), items: 4, moved: 0 }, days: 30, areas: [], entries: [], docs: { areas: [], entries: [] }, dropped: [] }];
   deliver(w, data);
   assert.equal(page(w).dataset.state, 'empty');
@@ -515,7 +524,7 @@ test('Self-heals: one of two checked entries leaving writes the selection bar in
   assert.equal(q(w, '.sh-bar [data-act="heals-batch"]'), batch, 'File a batch card is the node it was');
   // The kept button files the entries checked now: a2 alone, not the a3 that left.
   batch.click();
-  assert.deepEqual(qa(w, '.sh-sheet-row').map((r) => r.dataset.key), ['sample:h0000000000a2'], 'the kept button opens the sheet with the entry checked now');
+  assert.deepEqual(da(w, '.sh-sheet-row').map((r) => r.dataset.key), ['sample:h0000000000a2'], 'the kept button opens the sheet with the entry checked now');
 });
 // Bug it catches: Move up to harm on the bar is keyed by its count, so a checked entry leaving puts in a new button;
 // with no data-focus the focus the owner had on it was lost.
