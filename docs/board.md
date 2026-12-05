@@ -205,6 +205,13 @@ the note under **Pause all projects** say what the button does, at each width.
     cards), `childUsd` (the spend of the slice cards), `usd` (both) and `leftOut`.
     `conveyor.sh snapshot` gives `blockedSpend` and `splitOutcome` under `metrics`, and `conveyor.sh history` gives
     them as `metrics.blockedSpend` and `metrics.splitOutcome`.
+  - **Metrics** data also gives `resume` and `warm` for the cards that ended in the 7 days. `resume` counts the fix
+    sessions: `fixes`, `resumedFix` (the fixes that continued the review's session), `cold` (the fixes that started a
+    new session), `resumeLost` (the fixes whose continued session was lost), `resumedFixRate`, `warmUsd` and `coldUsd`
+    (the spend of each kind) and `leftOut` (the fixes with no price). `warm` counts the keep-warm pings that the model
+    charged for: `pings`, `used` (the next fix of the card continued the session), `unused` (the next fix started a new
+    session, or no fix came because the review said GO), `usedUsd`, `unusedUsd` and `leftOut`.
+    `conveyor.sh snapshot` gives them under `metrics`.
   - **Metrics** has a **Reviewers (30 days)** table above **Recent cards**. It has one row for each reviewer model and effort
     of the last 30 days. Each row shows the reviews, the findings, and how many findings the judge accepted, declined
     and found outside the card's change. A finding that the judge sends to the self-heals list or the docs list

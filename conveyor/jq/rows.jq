@@ -195,15 +195,22 @@ def stepline($pt): firstused | {step, time, sec: (if .step | IN("judge", "warm")
       # slotWait) its last run's wait; waitAt: when that wait was, its slotWaitAt ([[<from>, <to>], ...]), none on a line
       # from before it, whose wait rates() takes as the step's first seconds; runEnd: when its runs ended, its runEnd,
       # none on a line from before it, whose seconds rates() places back from its time.
+      # resumedFix, resumeLost: a fix line's, true only (session1(), lib/session.sh): resumeroll() (jq/metrics.jq) counts
+      # the fixes that resumed the review's session and the ones whose resume was lost.
       + ({result, effort, counts, tests, stats, unread, alsoUsed, ran: .sec, route, wait: (if .step == "test" then .slotWait // .wait else null end),
           waitAt: (if .step == "test" then .slotWaitAt else null end), runEnd: (if .step == "test" then .runEnd else null end),
           judgeWrites: (.judge | if type == "object" and (.usage | type) == "object" and ((.usage.write | numbers // 0) + (.usage.write1h | numbers // 0)) > 0
-            then {model, write: (.usage.write | numbers // 0), write1h: (.usage.write1h | numbers // 0)} else null end)} | with_entries(select(.value != null)));
-# The session or review a blocked line says failed (spent): a step like the others, result fail.
+            then {model, write: (.usage.write | numbers // 0), write1h: (.usage.write1h | numbers // 0)} else null end),
+          resumedFix: (if .step == "fix" and .resumedFix == true then true else null end), resumeLost: (if .step == "fix" and .resumeLost == true then true else null end)}
+        | with_entries(select(.value != null)));
+# The session or review a blocked line says failed (spent): a step like the others, result fail; a failed fix keeps
+# its resumedFix and resumeLost, as stepline's.
 def spentline($pt): (.spent | firstused) as $sp
       | {step: $sp.step, time, sec: ((.time | fromdate) - ($pt | fromdate)), tokens: {claude: ($sp.tokens.claude // 0), codex: ($sp.tokens.codex // 0)},
          usage: $sp.usage} + (if $sp.model then {model: $sp.model} else {} end)
-      + ({result: "fail", effort: $sp.effort, stats: $sp.stats, unread: $sp.unread, alsoUsed: $sp.alsoUsed, ran: $sp.sec, route: $sp.route} | with_entries(select(.value != null)));
+      + ({result: "fail", effort: $sp.effort, stats: $sp.stats, unread: $sp.unread, alsoUsed: $sp.alsoUsed, ran: $sp.sec, route: $sp.route,
+          resumedFix: (if $sp.step == "fix" and $sp.resumedFix == true then true else null end),
+          resumeLost: (if $sp.step == "fix" and $sp.resumeLost == true then true else null end)} | with_entries(select(.value != null)));
 # The state of card $k before its first line. k: the card; an, at: how many lines it has, the last one's time; log: the
 # log; le, lc, lb: the last closing line or push (endline), the last landed or closed line, the last blocked line's
 # time. Of the lines that are no mark: n, gt: how many, the last one's time; first: the first one; l: the last one that

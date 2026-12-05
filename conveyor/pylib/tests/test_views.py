@@ -195,6 +195,26 @@ class Rows(unittest.TestCase):
                             input="\n".join(lines) + "\n", capture_output=True, text=True, check=True)
         self.assertEqual([[s["step"], s.get("model"), s.get("usage"), s.get("ran")] for s in json.loads(jq.stdout)[0]["steps"]], want, "rows.jq's steps")
 
+    def test_a_fix_step_keeps_its_resume(self):
+        """Bug caught (#2943): a fix line's resumedFix and resumeLost (session1(), lib/session.sh) were not on its step,
+        so resumeroll() (jq/metrics.jq) read every fix as cold and every ping as unused. A fix step keeps each when
+        true; a fix line with resumedFix false and a build line with resumeLost keep neither. rows.jq gives the same.
+        Bug caught (review E1): a fix that failed and blocked the card (its blocked line's spent, spentline()) lost both,
+        so its resume counted as cold and its lost resume not at all."""
+        lines = [line("picked", time="2026-11-01T06:00:00Z", title="t"), line("build", time="2026-11-01T06:01:00Z", resumeLost=True),
+                 line("fix", time="2026-11-01T06:02:00Z", resumedFix=True), line("fix", time="2026-11-01T06:03:00Z", resumeLost=True),
+                 line("fix", time="2026-11-01T06:04:00Z", resumedFix=False),
+                 line("blocked", time="2026-11-01T06:05:00Z", spent={"step": "fix", "resumedFix": True}),
+                 line("blocked", time="2026-11-01T06:06:00Z", spent={"step": "fix", "resumeLost": True})]
+        want = [["build", None, None], ["fix", True, None], ["fix", None, True], ["fix", None, None], ["fix", True, None], ["fix", None, True]]
+        code, out, err = run("rows", *ROWARGS, data="\n".join(lines) + "\n")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual([[s["step"], s.get("resumedFix"), s.get("resumeLost")] for s in json.loads(out)[0]["steps"]], want)
+        jq = subprocess.run(["jq", "-cs", "--argjson", "max", ROWARGS[0], *[a for n, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:])
+                                                                          for a in ("--arg", n, v)], "-f", os.path.join(CONVEYOR, "jq", "rows.jq")],
+                            input="\n".join(lines) + "\n", capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(jq.stdout)[0]["steps"], json.loads(out)[0]["steps"], "rows.jq's steps (the second) differ from the Python's")
+
     def test_a_loopend_line_gives_its_stop_and_leaves_the_card_at_its_stage(self):
         """Bug caught (review of #2903, F1): the loopend line that cardfix() (lib/card.sh) writes after review 1's
         line, with no stop, when the warm-only fix round found its session cold, gave its row no loopEnd, so the track
