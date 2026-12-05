@@ -526,8 +526,13 @@ that decision, the answer blocks the card, and the reason names the option. For 
 `decide` keeps your decision, names the option and exits with status 1. A decision in your own words that starts with
 `FILE: ` gets the same open decision.
 `conveyor.sh decide` refuses to run inside a card's own process, and the `decided-write-guard.sh` hook refuses a card
-session's Edit, Write or MultiEdit of a `<card id>.decided` file. These guards do not stop a session's shell command
-that writes that file, or that runs `conveyor.sh decide` with the card's mark removed from its environment.
+session's Edit, Write or MultiEdit of a `<card id>.decided` file. A Claude Code card session runs its shell commands
+in the Claude Code sandbox. In the cards folder, a command can write only the card's worktree, its briefs folder and
+its trailers file. It cannot write the `.decided` file of its own card or of another card. When the cards folder
+is in `/tmp` or `$TMPDIR`, the command cannot write that folder either. The command also cannot
+write that file through `conveyor.sh decide`. On Linux the sandbox needs `bubblewrap` and `socat`, and a host that
+lets Claude Code make user namespaces. When the sandbox cannot start, the session runs without it, and its shell
+commands can then write a `.decided` file.
 The question is also an open decision `ask-<card id>` in the decision ledger, so the Foreman and `auto decide` see
 it. In the ledger, each option starts with its number, for example `2. keep`. An option that ends with
 "(Recommended)" is its recommended option. With no such option, it has none, and
