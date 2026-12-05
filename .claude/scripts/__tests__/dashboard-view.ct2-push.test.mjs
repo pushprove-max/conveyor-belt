@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's push rule ("Push when a card lands"); on the Control tab's Board, what landed and is not pushed with
-// Push landed, and the full test suite with Run full test suite and Push anyway; and a push that failed its check on
-// Needs you. Shared setup: dashboard-view.helpers.mjs.
-import { test } from 'node:test';
+// Pushing on Control Tower v2's page (v2.html), in jsdom: the Rules view's push rule ("Push when a card lands"); Live
+// Floor's Push & Checks (board-push), what landed and is not pushed with Push landed, and the full test suite with Run
+// full test suite and Push anyway; a push that failed its check on Needs you; and Telemetry's Health Status rows that
+// push. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, later, full, act, rulesP, ruled, panel, board, pushP, STORE, OVERVIEW_IDS, OVERVIEW_SIZES, OVERVIEW_CLOSED, T0, iso } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, later, full, act, rulesP, ruled, panel, pushP, T0, iso, cases, STORE, OVERVIEW_IDS, OVERVIEW_SIZES, OVERVIEW_CLOSED } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
+const test = cases(import.meta.url);
+const rules = () => v2({ query: '?tab=rules&view=rules' });
+const control = () => v2({ query: '?tab=overview&view=push' });
+const HEALTH = '?tab=overview&view=health';
+const health = () => v2({ query: HEALTH });
 const A = 'a'.repeat(40);
 const RED = { time: '2026-11-14T08:00:00Z', id: '0123456789ab', kind: 'run', push: true, sha: A, state: 'failed', exit: 1, pushed: null, cases: [
   { case: 'code.test: breaks', line: 'FAIL [breaks]: off', runs: ['failed', 'failed', 'failed'], verdict: 'fix', why: null, issue: 101, reused: false },
@@ -21,13 +27,13 @@ function data({ push = true, unpushed = [{ card: 'c1-7', issue: 7, since: '2026-
   return d;
 }
 const row = (w, k) => ruled(w).querySelector(`[data-rule="${k}"]`);
-// The Board's Push landed and Full test suite, each with what it acts on, in their own panel.
+// Push & Checks' Push landed and Full test suite, each with what it acts on, in their own panel.
 const part = (w, k) => pushP(w).querySelector(`[data-push="${k}"]`);
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 
 // Bugs this guards: the rule could not be set from the Board, or an engine that does not know it was sent it.
-test('Rules: Push when a card lands, on by default, is turned off and on from its row', async () => {
-  const w = boot({ tab: 'rules' });
+test('v2 Rules: Push when a card lands, on by default, is turned off and on from its row', async () => {
+  const w = rules();
   deliver(w, data());
   assert.deepEqual(['push-on', 'push-off'].map((a) => act(rulesP(w), a).getAttribute('aria-pressed')), ['true', 'false'], 'on: Conveyor pushes each card when it lands');
   assert.match(row(w, 'push').textContent, /Conveyor pushes each card when it lands/);
@@ -44,17 +50,17 @@ test('Rules: Push when a card lands, on by default, is turned off and on from it
   assert.equal(row(w, 'push').querySelector('.rules-off').textContent, 'off: land only: cards land on main, and Push landed on the Overview tab pushes them');
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'push-on').click()), [{ action: 'rules', args: ['push=on'], repo: 'sample' }]);
   // A record with no rules.push is an engine that does not know the rule: neither choice is sent.
-  const old = boot({ tab: 'rules' });
+  const old = rules();
   deliver(old, data({ push: 'none' }));
   assert.ok(act(rulesP(old), 'push-on').disabled && act(rulesP(old), 'push-off').disabled, 'an older engine is sent neither');
   assert.match(row(old, 'push').textContent, /needs a newer Conveyor/);
 });
 
 // Bugs this guards: the owner could not see what landed and is not pushed, nor push it from the Board behind a test
-// run; and (UX38) Push landed and Run full test suite sat among the Rules tab's switches, in their style, as if they
-// were settings saved on touch: they are on the Control tab's Board, and the Rules tab has neither.
-test('Control: the landed cards not pushed are counted and named, and Push landed asks for the run that pushes them', async () => {
-  const w = boot({ tab: 'control' });
+// run; and (UX38) Push landed and Run full test suite sat among the Rules switches, in their style, as if they were
+// settings saved on touch: they are in Push & Checks, and the Rules view has neither.
+test('v2 Push & Checks: the landed cards not pushed are counted and named, and Push landed asks for the run that pushes them', async () => {
+  const w = control();
   deliver(w, data({ push: false }));
   assert.match(part(w, 'landed').textContent, /2 landed, not pushed/);
   assert.deepEqual(Array.from(part(w, 'landed').querySelectorAll('.board-push-item'), (x) => x.textContent), ['#7', '#8']);
@@ -72,17 +78,17 @@ test('Control: the landed cards not pushed are counted and named, and Push lande
   // Run full test suite runs it and pushes nothing.
   assert.deepEqual(await sent(w, () => act(pushP(w), 'full-test').click()), [], 'the first click only asks');
   assert.deepEqual(await sent(w, () => act(pushP(w), 'full-test').click()), [{ action: 'full-test', args: [], repo: 'sample' }]);
-  // The Rules tab has neither action, nor their rows.
-  const r = boot({ tab: 'rules' });
+  // The Rules view has neither action, nor their rows.
+  const r = rules();
   deliver(r, data());
-  for (const a of ['push-landed', 'full-test', 'push-anyway']) assert.equal(act(rulesP(r), a), null, `the Rules tab has no ${a}`);
+  for (const a of ['push-landed', 'full-test', 'push-anyway']) assert.equal(act(rulesP(r), a), null, `the Rules view has no ${a}`);
   assert.equal(ruled(r).querySelector('[data-rule="landed"], [data-rule="full-test"]'), null);
 });
 
 // Bugs this guards (issue 25): with the push rule off, the only way to push what landed was Push landed, behind a whole
 // suite run; Push now, beside it, pushes with no run, on a second click, and is off with its reason when it cannot work.
-test('Control: Push now sits beside Push landed, sends push-now on a second click, and needs no full test suite', async () => {
-  const w = boot({ tab: 'control' });
+test('v2 Push & Checks: Push now sits beside Push landed, sends push-now on a second click, and needs no full test suite', async () => {
+  const w = control();
   deliver(w, data({ push: false }));
   const btns = Array.from(part(w, 'landed').querySelectorAll('button'), (b) => b.dataset.act);
   assert.equal(btns.indexOf('push-now'), btns.indexOf('push-landed') + 1, `Push now is next to Push landed: ${btns}`);
@@ -107,8 +113,8 @@ test('Control: Push now sits beside Push landed, sends push-now on a second clic
 // not be told from a stuck one; a push whose process was gone, a failed push and a Push now that left main ahead of the
 // remote looked the same. Under the Push buttons: the hook running with its commit, process, elapsed time and newest
 // line; a stale push with its log; a failure with its failed test and log; main still ahead.
-test('Control: the push in progress shows its hook, time and newest line; a stale or failed push and main still ahead say so', () => {
-  const w = boot({ tab: 'control' }), log = '/s/pushlogs/1.log', state = () => part(w, 'landed').querySelector('.board-push-state');
+test('v2 Push & Checks: the push in progress shows its hook, time and newest line; a stale or failed push and main still ahead say so', () => {
+  const w = control(), log = '/s/pushlogs/1.log', state = () => part(w, 'landed').querySelector('.board-push-state');
   const with_ = (o) => { const d = data(); Object.assign(d.panels.board.data, o); return d; };
   deliver(w, with_({ pushing: { pid: 42, since: '2026-11-14T08:00:00Z', sha: A, log, sec: 9, line: '3/9 passed', stale: false }, pushLast: null }));
   assert.equal(state().dataset.state, 'running');
@@ -141,8 +147,8 @@ test('Control: the push in progress shows its hook, time and newest line; a stal
 // Bugs this guards: a project with no full test suite was offered both buttons, and a second press during a run started
 // another (the host refuses it too; its refusal is shown); (UX38) the reason sat under both buttons while neither
 // looked off: each button is disabled, and says why beside it in a sentence.
-test('Control: no test.full, or a run under way, turns both buttons off with the reason', async () => {
-  const w = boot({ tab: 'control' });
+test('v2 Push & Checks: no test.full, or a run under way, turns both buttons off with the reason', async () => {
+  const w = control();
   deliver(w, data({ fullTest: { command: false, why: 'the pack names no full test suite (test.full)', running: null, last: null } }));
   assert.ok(act(pushP(w), 'push-landed').disabled && act(pushP(w), 'full-test').disabled, 'both are off');
   // In the Board's words, never the setting's file key (issue 415).
@@ -162,8 +168,8 @@ test('Control: no test.full, or a run under way, turns both buttons off with the
 // confirm, or one that did not name the failed cases, or was sent without the id of the red run the confirm named (the
 // host then pushed over whichever red run was last, one with cases the owner was not shown). Issue 407: it asked in a
 // browser dialog, unlike every other guard on the page; now its second click's words name the cases.
-test('Control: a red run lists each failed case and its outcome, and Push anyway asks first, naming them', async () => {
-  const w = boot({ tab: 'control' });
+test('v2 Push & Checks: a red run lists each failed case and its outcome, and Push anyway asks first, naming them', async () => {
+  const w = control();
   deliver(w, data({ push: false, fullTest: { command: true, why: null, running: null, last: RED } }));
   const box = part(w, 'full-test').querySelector('.board-push-last');
   assert.equal(box.dataset.state, 'failed');
@@ -199,8 +205,8 @@ test('Control: a red run lists each failed case and its outcome, and Push anyway
 
 // Bug this guards (#2524): a red run's cases that filed no issue (not confirmed as code bugs) showed as "not judged",
 // and the result did not say how many failures were not confirmed.
-test('Control: a red run says how many failures were not confirmed as code bugs, and each one why', () => {
-  const w = boot({ tab: 'control' });
+test('v2 Push & Checks: a red run says how many failures were not confirmed as code bugs, and each one why', () => {
+  const w = control();
   const old = { case: 'old.test: old', line: 'FAIL [old]: off', runs: ['failed', 'failed', 'failed'], verdict: 'unconfirmed', why: 'it was already failing before the landed commits: it fails alone at origin\'s `0c8fefb87e91` too', issue: null, reused: false };
   const red = { ...RED, cases: [...RED.cases, old], unconfirmed: [RED.cases[2], old].map(({ case: c, line, why }) => ({ case: c, line, why })) };
   deliver(w, data({ fullTest: { command: true, why: null, running: null, last: red } }));
@@ -216,8 +222,8 @@ test('Control: a red run says how many failures were not confirmed as code bugs,
 
 // Bug this guards (#2875): a red run's failed cases showed all open, one long line each, on every page load, and pushed
 // the rest of the panel far down; and a fold the reader opened that a refresh closed again.
-test('Control: a red run\'s failed cases are one closed fold that counts them, and it stays open across a refresh once opened', () => {
-  const w = boot({ tab: 'control' });
+test('v2 Push & Checks: a red run\'s failed cases are one closed fold that counts them, and it stays open across a refresh once opened', () => {
+  const w = control();
   const old = { case: 'old.test: old', verdict: 'unconfirmed', why: 'it fails at origin too' };
   const red = { ...RED, cases: [...RED.cases, old], unconfirmed: [old] };
   deliver(w, data({ fullTest: { command: true, why: null, running: null, last: red } }));
@@ -242,8 +248,8 @@ test('Control: a red run\'s failed cases are one closed fold that counts them, a
 
 // Bug this guards (#2529): a full run that waited for card test runs read as a slow suite: its result did not say how
 // long it waited (its line's yieldSec).
-test('Control: a run that waited for card test runs says for how long; one that did not, or a line with no yieldSec, says nothing', () => {
-  const w = boot({ tab: 'control' });
+test('v2 Push & Checks: a run that waited for card test runs says for how long; one that did not, or a line with no yieldSec, says nothing', () => {
+  const w = control();
   const green = { ...RED, state: 'passed', exit: 0, cases: [], pushed: { ok: true, reason: null } };
   const note = () => part(w, 'full-test').querySelector('[data-figure="yield"]');
   deliver(w, data({ fullTest: { command: true, why: null, running: null, last: { ...green, yieldSec: 150 } } }));
@@ -256,8 +262,8 @@ test('Control: a run that waited for card test runs says for how long; one that 
 
 // Bug this guards (#44): a Push landed or Run full test suite that reused an earlier whole-suite run read as a whole
 // suite run, so the owner could not tell that no test ran, or that only some files reran.
-test('Control: a run that reused an earlier run says "Reused the green run of" its time and commit, or how many files reran', () => {
-  const w = boot({ tab: 'control' });
+test('v2 Push & Checks: a run that reused an earlier run says "Reused the green run of" its time and commit, or how many files reran', () => {
+  const w = control();
   const green = { ...RED, state: 'passed', exit: 0, cases: [], pushed: { ok: true, reason: null } };
   deliver(w, data({ fullTest: { command: true, why: null, running: null, last: { ...green, reused: { sha: A, time: '2026-11-14T07:40:00Z', ran: [], kept: 3 } } } }));
   const scope = () => part(w, 'full-test').querySelector('[data-figure="suite-scope"]');
@@ -271,8 +277,8 @@ test('Control: a run that reused an earlier run says "Reused the green run of" i
 // Bug this guards (#2690): the newest full test run showed no time, so a run that ended with no result 18 days ago
 // kept its error chip and "Did not run on" every day, as if it were a current error. Now each newest-run line says its
 // age; an error run over 24 hours old is a muted line with no chip; a recent error and a red run of any age keep theirs.
-test('Control: an old full test run with no result is a muted line with its age; a recent one and a red run keep their chip', () => {
-  const w = boot({ tab: 'control' }), MIN = 60000, H = 60 * MIN, DAY = 24 * H;
+test('v2 Push & Checks: an old full test run with no result is a muted line with its age; a recent one and a red run keep their chip', () => {
+  const w = control(), MIN = 60000, H = 60 * MIN, DAY = 24 * H;
   const lost = { time: iso(T0 - 18 * DAY), id: '0123456789ab', kind: 'run', push: false, sha: A, state: 'error', exit: null, pushed: null, cases: [],
     reason: 'the run ended without a result: its process is gone, and it left its running marker' };
   const box = () => part(w, 'full-test').querySelector('.board-push-last');
@@ -320,17 +326,19 @@ test('Control: an old full test run with no result is a muted line with its age;
   assert.match(box().querySelector('.board-from').textContent, /^The last full test, 2 days ago, /, `an error run (time ${edge.time}) read a day later, with only readAt changed, counts 2 days`);
 });
 
+// Needs you as v2's Action Dock shows it, on a page with Needs you alone.
+const needsPage = (d) => { const w = v2({ list: ['needs'] }); deliver(w, d); return w; };
+
 // Bugs this guards: a push that failed its check reached the owner only after a retry failed too, and Needs you then
 // said the loop pushes again by itself, which it does not until a fix lands on main. It is listed at its first failure
 // (the snapshot's push item with check) with the check's name, its failing lines, and what moves it on.
-test('Needs you: a push that failed its check names the check, shows its failing lines and says a fix on main moves it on', () => {
-  const w = boot();
+test('v2 Needs you: a push that failed its check names the check, shows its failing lines and says a fix on main moves it on', () => {
   const d = full();
   d.panels.needs.data.cards.blocked.push({ repo: 'sample', card: 'c9-15', issue: 15, title: 'Pay page', since: '2026-11-14T08:00:00Z', push: true, check: 'typecheck-web',
     reason: 'push blocked: typecheck-web failed after #15; a retry fails the same way, so the push waits for a fix to land on main; not pushed: #15',
     tail: "exit 1 (124 is the 600s timeout): web/pay.ts(3,7): error TS2322: Type 'string' is not assignable to type 'number'.\npush-checks: FAILED typecheck-web\nerror: failed to push some refs to 'origin'" });
-  deliver(w, d);
-  const item = panel(w, 'needs').querySelector('li[data-key="blocked:c9-15"]');
+  const w = needsPage(d);
+  const item = shown(w, 'needs').querySelector('li[data-key="blocked:c9-15"]');
   // Issue 407: it leads with one plain sentence; the reason as recorded is shown whole, with no tap (no hover on a phone).
   assert.equal(item.querySelector('.why-said').textContent, 'Push refused: the check typecheck-web failed');
   assert.equal(item.querySelector('.why-block details'), null, 'the whole reason is shown, not folded');
@@ -346,14 +354,13 @@ test('Needs you: a push that failed its check names the check, shows its failing
 // Bug this guards: with the push's fix card landed (fix.state landed: the engine lists it while Auto-push landed cards
 // is off or Conveyor is stopped), Needs you still told the owner to land a fix that is on main, beside a Last push row
 // that says the fix landed.
-test('Needs you: a push that failed its check, with its fix card landed, sends the owner to Push now, not to land a fix', () => {
-  const w = boot();
+test('v2 Needs you: a push that failed its check, with its fix card landed, sends the owner to Push now, not to land a fix', () => {
   const d = full();
   d.panels.needs.data.cards.blocked.push({ repo: 'sample', card: 'c9-15', issue: 15, title: 'Pay page', since: '2026-11-14T08:00:00Z', push: true, check: 'typecheck-web',
     fix: { card: 'c9-0', state: 'landed', needsYou: true },
     reason: 'push blocked: typecheck-web failed after #15. Its fix card c9-0 landed, and the rule Push when a card lands is off: push main with Push now. Not pushed: #15' });
-  deliver(w, d);
-  const hint = panel(w, 'needs').querySelector('li[data-key="blocked:c9-15"] .hint').textContent;
+  const w = needsPage(d);
+  const hint = shown(w, 'needs').querySelector('li[data-key="blocked:c9-15"] .hint').textContent;
   assert.equal(hint, 'The fix for typecheck-web is on main: fix card c9-0 landed. Conveyor does not push it by itself while Auto-push landed cards is off or Conveyor is stopped. Use Push now.');
 });
 
@@ -370,12 +377,12 @@ const codeRow = (w) => panel(w, 'health').querySelector('dt[data-check="Dashboar
 
 // Bug this guards (#2014): with main ahead of origin/main, Health's Dashboard code row said so only as the raw error,
 // with no count a person reads at once and no way to push from there. With ahead it says the count in words, and has
-// Push landed and Push now as the Board has them: each posts only on a second click, and forgets the first one after a
-// while. Also caught: they pushed the project the Board shows, not the checkout's own (belt); a first click on the
-// Board's Push now armed Health's copy, so one Health click pushed; a refusal showed in another panel, not in Health;
-// and with no card landing to push (a commit made by hand, which push-now refuses) the row still offered the buttons.
-test('Health: Dashboard code row with main 3 commits ahead says so, and Push landed and Push now post on a second click', async () => {
-  const w = boot();
+// Push landed and Push now as Push & Checks has them: each posts only on a second click, and forgets the first one
+// after a while. Also caught: they pushed the project the Board shows, not the checkout's own (belt); a first click on
+// Push & Checks' Push now armed Health's copy, so one Health click pushed; a refusal showed in another panel, not in
+// Health; and with no card landing to push (a commit made by hand, which push-now refuses) the row still offered them.
+test('v2 Health: Dashboard code row with main 3 commits ahead says so, and Push landed and Push now post on a second click', async () => {
+  const w = health();
   const d = ahead();
   deliver(w, d);
   const row = () => codeRow(w);
@@ -386,8 +393,11 @@ test('Health: Dashboard code row with main 3 commits ahead says so, and Push lan
   assert.deepEqual(await sent(w, () => act(row(), 'push-landed').click()), [{ action: 'full-test', args: ['push'], repo: 'belt' }], 'it pushes the checkout\'s project, not the one the Board shows');
   assert.equal(act(row(), 'push-landed').textContent, 'Push landed', 'once sent, it no longer asks for a second click');
   assert.match(row().textContent, /Done\. The Board shows it in about a minute\./, 'the answer shows in Health');
-  assert.deepEqual(await sent(w, () => act(part(w, 'landed'), 'push-now').click()), [], 'the Board\'s Push now only asks');
-  assert.deepEqual(await sent(w, () => act(row(), 'push-now').click()), [], 'Health\'s Push now is not armed by the Board\'s first click');
+  // Push & Checks is another view: shown() opens it as a user does, then Health's view again.
+  const board = shown(w, 'board-push').querySelector('[data-push="landed"]');
+  assert.deepEqual(await sent(w, () => act(board, 'push-now').click()), [], 'Push & Checks\' Push now only asks');
+  shown(w, 'health');
+  assert.deepEqual(await sent(w, () => act(row(), 'push-now').click()), [], 'Health\'s Push now is not armed by Push & Checks\' first click');
   later(w);
   assert.equal(act(row(), 'push-now').textContent, 'Push now', 'the first click is forgotten after a while');
   assert.deepEqual(await sent(w, () => act(row(), 'push-now').click()), [], 'so the next click is a first one again');
@@ -406,19 +416,21 @@ test('Health: Dashboard code row with main 3 commits ahead says so, and Push lan
   assert.deepEqual(['push-landed', 'push-now'].map((a) => act(row(), a)), [null, null], 'no push button for a reason a push does not fix');
 });
 
-// Bug this guards: Health drew the buttons only once a Board panel had been drawn, and not under All projects, so
-// with Pause and stop, Held and queued issues and Push and tests folded the row named buttons it did not show.
-test('Health: the Dashboard code row has its push buttons with each Board panel folded, and they post', async () => {
+// Bug this guards: Health drew the buttons only once a Board panel had been drawn, so with Pause and stop, Held and
+// queued issues and Push and tests folded the row named buttons it did not show. Folded, not only out of view: v2
+// hides a panel of another view (data-ct-off) but still draws it, so out of view alone would not catch the bug.
+test('v2 Health: the Dashboard code row has its push buttons with each Board panel folded, and they post', async () => {
   const layout = { order: OVERVIEW_IDS, sizes: OVERVIEW_SIZES, lengths: {}, collapsed: OVERVIEW_CLOSED.concat('board-loop', 'board', 'board-push'), hidden: [] };
-  const w = boot({ store: { [STORE]: JSON.stringify({ tabs: { overview: layout } }) } });
+  const w = v2({ query: HEALTH, store: { [STORE]: JSON.stringify({ tabs: { overview: layout } }) } });
   deliver(w, ahead());
   assert.equal(pushP(w).querySelector('[data-push]'), null, 'Push and tests is folded, so not drawn');
   assert.deepEqual(await sent(w, () => act(codeRow(w), 'push-now').click()), []);
   assert.deepEqual(await sent(w, () => act(codeRow(w), 'push-now').click()), [{ action: 'push-now', args: [], repo: 'belt' }]);
 });
 
-test('Health: the Dashboard code row has its push buttons under All projects', async () => {
-  const w = boot();
+// Bug this guards: Health drew the buttons only for one project shown, not under All projects.
+test('v2 Health: the Dashboard code row has its push buttons under All projects', async () => {
+  const w = health();
   const d = ahead();
   d.panels.machine.data.repos = ['sample', 'belt'];
   deliver(w, d);
@@ -430,8 +442,8 @@ test('Health: the Dashboard code row has its push buttons under All projects', a
 // so the Board checkout's own (steered) record was gone: the row kept the count but lost both buttons, and told the
 // owner to push main by hand while a landing waited. Push landed is checked too: Push now alone passed with Push landed
 // lost at that Show.
-test('Health: the Dashboard code row has its push buttons with Show at another project, and they push the checkout\'s own', async () => {
-  const w = boot({ query: '?project=sample' });
+test('v2 Health: the Dashboard code row has its push buttons with Show at another project, and they push the checkout\'s own', async () => {
+  const w = v2({ query: `${HEALTH}&project=sample` });
   const d = ahead();
   d.panels.machine.data.repos = ['sample', 'belt'];
   deliver(w, d);
@@ -447,8 +459,8 @@ test('Health: the Dashboard code row has its push buttons with Show at another p
 // landed on another panel. Each project's row now has Push landed and Push now for that project, each posting on a
 // second click. Also caught: one click armed every Health copy (another project's row, the Dashboard code row), so a
 // click on another row pushed; and the answer showed in the wrong row.
-test('Health: the Last push row of each project has Push landed and Push now, armed apart from every other row', async () => {
-  const w = boot();
+test('v2 Health: the Last push row of each project has Push landed and Push now, armed apart from every other row', async () => {
+  const w = health();
   const d = ahead(), recs = d.panels.health.data.records;
   Object.assign(recs[0], { unpushed: [{ card: 'c1-7', issue: 7, since: '2026-11-14T07:00:00Z' }], fullTest: { command: true, why: null, running: null, last: null } });
   deliver(w, d);
@@ -466,7 +478,7 @@ test('Health: the Last push row of each project has Push landed and Push now, ar
 
 // Health with one project shown (as Show at one project gives it): its Last push row is "Last push", with no project
 // in its name, and repo has a card landing to push.
-function shown(repo, fullTest = { command: true, why: null, running: null, last: null }) {
+function oneShown(repo, fullTest = { command: true, why: null, running: null, last: null }) {
   const d = ahead(), hd = d.panels.health.data;
   hd.records = [{ ...hd.records[1], repo, steered: false, fullTest }];
   return d;
@@ -475,11 +487,11 @@ const lastRow = (w) => panel(w, 'health').querySelector('dt[data-check="Last pus
 
 // Bug this guards: with Show at one project, each project's row is "Last push", so the draw for another project kept
 // the first one's armed Push now (ctx.patch keeps an armed button as it is), and the next click pushed the first one.
-test('Health: a Last push Push now armed for one project is not kept when Show turns to another', async () => {
-  const w = boot();
-  deliver(w, shown('sample'));
+test('v2 Health: a Last push Push now armed for one project is not kept when Show turns to another', async () => {
+  const w = health();
+  deliver(w, oneShown('sample'));
   assert.deepEqual(await sent(w, () => act(lastRow(w), 'push-now').click()), [], 'the first click only asks');
-  next(w, shown('belt'));
+  next(w, oneShown('belt'));
   assert.equal(act(lastRow(w), 'push-now').textContent, 'Push now', "the other project's button is not armed");
   assert.deepEqual(await sent(w, () => act(lastRow(w), 'push-now').click()), [], 'its first click only asks');
   assert.deepEqual(await sent(w, () => act(lastRow(w), 'push-now').click()), [{ action: 'push-now', args: [], repo: 'belt' }]);
@@ -491,9 +503,9 @@ for (const [kind, fullTest, said] of [
   ['a full run under way', { command: true, why: null, running: { sha: 'c'.repeat(40) }, last: null }, /If Auto-push landed cards is off, use Push landed or Push now when the row no longer says why they cannot work\.$/],
   ['no full suite set up', { command: false, why: 'test.full', running: null, last: null }, /If Auto-push landed cards is off, click Push now, then click again\.$/],
 ]) {
-  test(`Health: with ${kind}, the Last push Next step names only the push buttons that can work`, () => {
-    const w = boot();
-    deliver(w, shown('sample', fullTest));
+  test(`v2 Health: with ${kind}, the Last push Next step names only the push buttons that can work`, () => {
+    const w = health();
+    deliver(w, oneShown('sample', fullTest));
     assert.match(lastRow(w).querySelector('.check-next').textContent, said);
   });
 }
@@ -502,9 +514,9 @@ for (const [kind, fullTest, said] of [
 // in the row; and once the fix card landed with Auto-push landed cards off (conveyor/tests/pushblockfix.test.sh), the row
 // dropped both buttons and said Conveyor pushes it next, though with the rule off it waits for Push now.
 for (const state of ['build', 'landed']) {
-  test(`Health: a failing push whose fix card is at ${state} has the push buttons in its row`, async () => {
-    const w = boot();
-    const d = shown('sample');
+  test(`v2 Health: a failing push whose fix card is at ${state} has the push buttons in its row`, async () => {
+    const w = health();
+    const d = oneShown('sample');
     Object.assign(d.panels.health.data.records[0], { pushFailingSince: '2026-11-14T07:50:00Z', pushError: { reason: 'exit 1', kind: 'check', check: 'typecheck-web', fix: { card: 'c9-0', state, needsYou: false } } });
     deliver(w, d);
     assert.match(lastRow(w).querySelector('.check-next').textContent, /If it is off, click Push landed or Push now, then click again\.$/);
@@ -515,25 +527,25 @@ for (const state of ['build', 'landed']) {
 
 // Bug this guards: with Auto-push landed cards off, the engine marks the landed fix card needsYou true (pushError.fix in
 // conveyor/lib/views.sh), and the row told the owner the push waits until a fix lands, though it is on main already.
-test('Health: a failing push whose fix card landed with Auto-push landed cards off says it landed, not that a fix must land', () => {
-  const w = boot();
-  const d = shown('sample');
+test('v2 Health: a failing push whose fix card landed with Auto-push landed cards off says it landed, not that a fix must land', () => {
+  const w = health();
+  const d = oneShown('sample');
   Object.assign(d.panels.health.data.records[0], { pushFailingSince: '2026-11-14T07:50:00Z', pushError: { reason: 'exit 1', kind: 'check', check: 'typecheck-web', fix: { card: 'c9-0', state: 'landed', needsYou: true } } });
   deliver(w, d);
-  const next = lastRow(w).querySelector('.check-next').textContent;
-  assert.doesNotMatch(next, /waits until a fix lands/);
-  assert.match(next, /fix card c9-0 landed\..*If it is off, click Push landed or Push now, then click again\.$/);
+  const said = lastRow(w).querySelector('.check-next').textContent;
+  assert.doesNotMatch(said, /waits until a fix lands/);
+  assert.match(said, /fix card c9-0 landed\..*If it is off, click Push landed or Push now, then click again\.$/);
 });
 
 // Bug this guards (review finding E1): with Conveyor stopped (loop false), the engine marks the landed fix needsYou
 // true and no loop pushes it (owed() runs only in the loop, conveyor/lib/push.sh), yet the row said Conveyor pushes it
 // next if Auto-push landed cards is on.
-test('Health: a failing push whose fix card landed while Conveyor is stopped sends the owner to the push buttons', () => {
-  const w = boot();
-  const d = shown('sample');
+test('v2 Health: a failing push whose fix card landed while Conveyor is stopped sends the owner to the push buttons', () => {
+  const w = health();
+  const d = oneShown('sample');
   Object.assign(d.panels.health.data.records[0], { loop: false, state: 'stopped', pushFailingSince: '2026-11-14T07:50:00Z', pushError: { reason: 'exit 1', kind: 'check', check: 'typecheck-web', fix: { card: 'c9-0', state: 'landed', needsYou: true } } });
   deliver(w, d);
-  const next = lastRow(w).querySelector('.check-next').textContent;
-  assert.doesNotMatch(next, /Conveyor pushes it next/, `loop false, fix landed: ${next}`);
-  assert.equal(next, "Next: Conveyor's fix card c9-0 landed. Conveyor is not running, so it does not push it. To push it, click Push landed or Push now, then click again.");
+  const said = lastRow(w).querySelector('.check-next').textContent;
+  assert.doesNotMatch(said, /Conveyor pushes it next/, `loop false, fix landed: ${said}`);
+  assert.equal(said, "Next: Conveyor's fix card c9-0 landed. Conveyor is not running, so it does not push it. To push it, click Push landed or Push now, then click again.");
 });

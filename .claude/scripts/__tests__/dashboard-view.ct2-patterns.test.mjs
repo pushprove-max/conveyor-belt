@@ -3,7 +3,7 @@
 // Commit patterns box alone (parts/tests-patterns.js, window.CT_SHELL.testsParts) and the other Tests views leave it
 // out; Diff Scan shows the release-diffscan panel (parts/release-scan.js), a row for each project that releases with
 // Conveyor. The box's controls are dashboard-view.ct2-patterns-2.test.mjs's and its self-heal triage
-// dashboard-view.ct2-patterns-3.test.mjs's; the Diff Scan's states are dashboard-view.release-scan.test.mjs's. Shared
+// dashboard-view.ct2-patterns-3.test.mjs's; the Diff Scan's states are dashboard-view.ct2-release-scan.test.mjs's. Shared
 // setup: dashboard-view.helpers.mjs (TA.snap()) and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
 import { deliver, settle, act, cases, panel, TA } from './dashboard-view.helpers.mjs';

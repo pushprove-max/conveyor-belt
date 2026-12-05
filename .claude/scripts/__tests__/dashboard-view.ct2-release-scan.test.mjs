@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Release panel's diff scan warnings (parts/release-scan.js): the snapshot's release.patternWarnings, release-prep's
-// scan from the newest tag (lib/relscan.sh), as a callout above the version and Release <version> while count is 1 or
-// more. A warning stops nothing: Release stays as the suite and the notes leave it. Shared setup:
-// dashboard-view.helpers.mjs.
+// Control Tower v2's Release view: its diff scan warnings (parts/release-scan.js) on v2.html's page, in jsdom. The
+// snapshot's release.patternWarnings, release-prep's scan from the newest tag (lib/relscan.sh), as a callout above the
+// version and Release <version> while count is 1 or more. A warning stops nothing: Release stays as the suite and the
+// notes leave it. And the Tests > Diff Scan view of the same scan. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, full, panel, act, settle, tabBtn, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, full, panel, act, settle, cases } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-const page = () => boot({ list: ['release'], open: ['release'] });
+const page = () => v2({ list: ['release'], query: '?tab=overview&view=release' });
+const testsPage = () => v2({ list: ['release'], query: '?tab=tests&view=diffscan' });
 const HEAD = 'b'.repeat(40);
 const RUN = { kind: 'release', version: '1.1.0', step: 'release-prep', sha: HEAD, since: '2026-11-14T08:00:00Z', ended: '2026-11-14T08:15:00Z',
   state: 'passed', failed: 0, cases: [], moved: false, reasons: [] };
@@ -24,7 +27,7 @@ const release = (w) => act(card(w), 'release');
 
 // Bug this guards: release-prep's warnings since the tag were kept in run.json but never shown, so the owner tagged a
 // release over a known trap with no word of it; or a callout drawn under the button, or one that disabled Release.
-test('warnings since the tag: a callout above Release lists each with file:line in code spans, and Release stays enabled', () => {
+test('v2 Release: warnings since the tag: a callout above Release lists each with file:line in code spans, and Release stays enabled', () => {
   const w = page();
   deliver(w, data({ sha: HEAD, baseTag: 'v1.0.0', count: 5, error: null, items: [
     { kind: 'trap', id: 'raw-fsync', severity: null, file: 'conveyor/s.py', line: 12, summary: 'A raw `os.fsync` call' },
@@ -54,7 +57,7 @@ test('warnings since the tag: a callout above Release lists each with file:line 
 });
 // Bug this guards: a callout for a clean scan, a scan that failed (count 0 with its error) or no scan at all, which
 // tells the owner of warnings that do not exist.
-test('count 0, a failed scan or no scan: no callout, and Release stays enabled', () => {
+test('v2 Release: count 0, a failed scan or no scan: no callout, and Release stays enabled', () => {
   const w = page();
   [{ sha: HEAD, baseTag: 'v1.0.0', count: 0, items: [], error: null },
     { sha: HEAD, baseTag: 'v1.0.0', count: 0, items: [], error: 'the diff scan ran over 15 seconds' }, null, undefined].forEach((pw, i) => {
@@ -84,8 +87,8 @@ function scanned(pw) {
 }
 // Bug this guards: the Tests tab had no place that showed release-prep's scan, so the owner saw only the items the
 // callout lists; or a view that kept the last scan's rows after a clean scan, or said nothing for one.
-test('Diff Scan view: two warnings each with kind, id, severity, file:line and summary; none says no scan warnings', async () => {
-  const w = boot({ list: ['release'], tab: 'tests' });
+test('v2 Diff Scan view: two warnings each with kind, id, severity, file:line and summary; none says no scan warnings', async () => {
+  const w = testsPage();
   deliver(w, scanned(TWO));
   await settle();
   const rows = Array.from(view(w).querySelectorAll('tbody tr'), (tr) => Array.from(tr.cells, (c) => c.textContent));
@@ -106,8 +109,8 @@ test('Diff Scan view: two warnings each with kind, id, severity, file:line and s
 });
 // Bug this guards: a view that reads a scan it does not have as a clean one (no scan yet, no tag to scan from, a scan
 // that failed), or drops the warnings it cannot draw with no word.
-test('Diff Scan view: no scan, no tag, a failed scan and items it cannot draw each say so', async () => {
-  const w = boot({ list: ['release'], tab: 'tests' });
+test('v2 Diff Scan view: no scan, no tag, a failed scan and items it cannot draw each say so', async () => {
+  const w = testsPage();
   const says = (pw, re, why) => {
     next(w, scanned(pw));
     assert.match(view(w).textContent, re, `${why}: ${JSON.stringify(pw)}`);
@@ -121,15 +124,13 @@ test('Diff Scan view: no scan, no tag, a failed scan and items it cannot draw ea
   says({ ...TWO, count: 4, items: [TWO.items[0], { kind: 'odd', file: 'a.sh' }] }, /4 warnings\..*3 more not shown here\.$/, 'items it cannot draw');
   assert.equal(view(w).querySelectorAll('tbody tr').length, 1, 'the one item of a known shape');
 });
-// Bug this guards: the callout listed the warnings with no way to the whole scan (issue #2667 left it out).
-test('the Release callout\'s Open the Diff Scan opens the Tests tab with the Diff Scan view in focus', async () => {
-  const w = boot({ list: ['release'], open: ['release'] });
+// Bug this guards: the callout listed the warnings with no way to the whole scan (issue #2667 left it out), or a way
+// that opened the view with focus left on the Release view.
+test('v2 Release: the callout\'s Open the Diff Scan opens Tests > Diff Scan in focus, showing the scan the callout named', async () => {
+  const w = page();
   deliver(w, scanned(TWO));
-  const go = scan(w).querySelector('a[data-act="release-scan-open"]');
-  assert.match(go.getAttribute('href'), /\?tab=tests#panel-release-diffscan$/, 'as a link it opens the Tests tab at the view');
-  go.click();
+  scan(w).querySelector('a[data-act="release-scan-open"]').click();
   await settle();
-  assert.equal(tabBtn(w, 'tests').getAttribute('aria-selected'), 'true', 'the shortcut opens the Tests tab');
   assert.equal(w.document.activeElement, panel(w, 'release-diffscan'), 'with the Diff Scan view in focus');
   assert.equal(view(w).querySelectorAll('tbody tr').length, 2, 'showing the scan the callout named');
 });

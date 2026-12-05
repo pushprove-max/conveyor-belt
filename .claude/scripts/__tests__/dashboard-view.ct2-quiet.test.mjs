@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// An idle Board writes nothing (issue 1972): each draw set its attributes, texts and styles again whether or not the
-// value changed, and each write, of the same value too, made the browser work out the style of that part of the page
-// again, so the page stuttered with no input. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's page writes nothing while idle (issue 1972), on v2.html's page in jsdom: each draw set its
+// attributes, texts and styles again whether or not the value changed, and each write, of the same value too, made the
+// browser work out the style of that part of the page again, so the page stuttered with no input. Shared setup:
+// dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, panel, tick, full, act, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, panel, tick, full, act, cases } from './dashboard-view.helpers.mjs';
+import { v2, $, pulse } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -11,11 +13,11 @@ const test = cases(import.meta.url);
 const fresh = (data, t) => { const part = clone(data.panels.rules); part.data.readAt = iso(t); return part; };
 // A Declined line more, the n-th: another card's finding.
 const line = (data, n) => ({ ...data.panels.declined.data.lines[0], id: `d0000000000${n}f`, card: `c5-${n}`, issue: 100 + n, finding: `[P2] c.txt:${n} another` });
-// The page drawn from the feed's first snapshot (with more Declined lines, at a tab, changed by fix), every frame it
+// The page at query drawn from the feed's first snapshot (with more Declined lines, changed by fix), every frame it
 // asked for run, and an observer on the whole page. Each panel has a box (rects): with none, jsdom packs every panel at
 // no height, so no panel had a packed height (minHeight) for an update of another panel to take off and put back.
-function drawn(more = 0, tab = null, fix = () => {}) {
-  const w = boot({ feed: true, rects: true, tab });
+function drawn(more = 0, query = '?tab=overview&view=board', fix = () => {}) {
+  const w = v2({ feed: true, rects: true, query });
   const es = w.sources[0], data = full();
   for (let n = 1; n <= more; n += 1) data.panels.declined.data.lines.push(line(data, n));
   fix(data);
@@ -49,7 +51,7 @@ const counted = (m) => m.type === 'attributes' && m.attributeName === 'data-rend
 // Bug it catches: a live panel message whose drawn values are the ones on the page (the feed sends one when only the
 // Rules part's read time, readAt, moved), and the 1 s tick with the clock still, rewrote attributes, texts and styles
 // of every panel (hidden, aria-label, data-lists, style, Queue forecast's hidden count) with the values they had.
-test('a panel message that changes nothing drawn and five ticks write nothing to the page', () => {
+test('v2 quiet: a panel message that changes nothing drawn and five ticks write nothing to the page', () => {
   const { w, es, data, seen } = drawn();
   es.emit('panel', { id: 'rules', part: fresh(data, T0 - 5000), updatedAt: iso(T0 - 5000) });
   frames(w);
@@ -61,8 +63,8 @@ test('a panel message that changes nothing drawn and five ticks write nothing to
 // Bug it catches: a Belt redraw whose steps are as drawn wrote each step's aria-label, aria-current, title and
 // data-state (and the track's aria-label) again with the same value: track() runs for each card at every Belt part,
 // and the Rules part and the tick above never call it.
-test('a Belt redraw with the same steps writes nothing to its step tracks', () => {
-  const { w, es, data, seen } = drawn();
+test('v2 quiet: a Belt redraw with the same steps writes nothing to its step tracks', () => {
+  const { w, es, data, seen } = drawn(0, '?tab=overview&view=active');
   const belt = panel(w, 'belt'), tracks = Array.from(belt.querySelectorAll('ol.track6'));
   assert.equal(tracks.filter((ol) => ol.children.length).length, 2, 'both Belt cards draw their steps');
   const renders = belt.dataset.renders;
@@ -76,32 +78,29 @@ test('a Belt redraw with the same steps writes nothing to its step tracks', () =
 });
 
 // Bug it catches: a panel message that changed one panel's count rewrote the frame of every panel (its rows, length
-// and grip, its Show all, its place in the grid), the tabs and the head line, and took every other panel's packed
-// height (minHeight) off and put it back, so one change cost a style recalculation of the whole page.
-test('a panel message that changes one panel\'s count changes only that panel and its tab', () => {
-  const { w, es, data, seen } = drawn();
-  const packed = Array.from(w.document.querySelectorAll('.panel'), (el) => el.style.minHeight).filter(Boolean);
-  assert.ok(packed.length > 1, 'other panels have a packed height to keep');
+// and grip, its Show all, its place in the page), and took every other panel's packed height (minHeight) off and put
+// it back, so one change cost a style recalculation of the whole page. On v2 the view ribbon (#subribbon) shows
+// Declined's count, as the old Board's tab did, so changes there are allowed.
+test('v2 quiet: a panel message that changes one panel\'s count changes only that panel and the view ribbon that counts it', () => {
+  const { w, es, data, seen } = drawn(0, '?tab=overview&view=declined');
   const part = clone(data.panels.declined);
   part.data.lines.push(line(data, 1));
   es.emit('panel', { id: 'declined', part, updatedAt: iso(T0 - 20000) });
   frames(w);
   tick(w, 0); frames(w);
   const got = seen.takeRecords();
-  const inside = (m) => panel(w, 'declined').contains(m.target) || w.document.getElementById('tab-overview').contains(m.target);
+  const inside = (m) => panel(w, 'declined').contains(m.target) || $(w, '#subribbon').contains(m.target);
   assert.match(panel(w, 'declined').querySelector('.panel-count').textContent, /2/, 'the count drawn is the new one');
   assert.ok(got.length > 0, 'the change is drawn');
   const out = got.filter((m) => !inside(m)).map(said);
-  assert.deepEqual(out, [], `a Declined part with one more line changed, outside its panel and its tab:\n${out.join('\n')}`);
+  assert.deepEqual(out, [], `a Declined part with one more line changed, outside its panel and what counts it:\n${out.join('\n')}`);
 });
 
 // Bug it catches: with a list shown past its first page, the foot's Show fewer needs data-lists="1", and each draw
 // took it off and set it again (two writes of the same value) at every update of any panel.
-test('a foot that says Show fewer keeps its data-lists through an update of another panel', () => {
-  const { w, es, data, seen } = drawn(7);
+test('v2 quiet: a foot that says Show fewer keeps its data-lists through an update of another panel', () => {
+  const { w, es, data, seen } = drawn(7, '?tab=overview&view=declined');
   const p = panel(w, 'declined'), foot = p.querySelector('.panel-foot .show-all');
-  p.querySelector('[aria-controls="panel-declined-body"]').click();  // Overview opens with it collapsed
-  frames(w);
   act(p, 'list-all').click();
   frames(w);
   assert.deepEqual([foot.textContent, foot.dataset.lists], ['Show fewer', '1'], 'Declined shows all 8 of its lines');
@@ -113,21 +112,24 @@ test('a foot that says Show fewer keeps its data-lists through an update of anot
 });
 
 // Bug it catches: each head draw opened an open tip again (its text, its place and aria-describedby written), hid the
-// machine head again with no machine part, and wrote the setup line's words, its button and that it is shown.
-test('a head draw keeps an open tip, a machine head with no part and the setup line as they are', () => {
-  const { w, es, data, seen } = drawn(0, 'rules', (d) => {
+// machine head again with no machine part, and wrote the setup line's words, its button and that it is shown. On v2
+// the machine head is in Machine Pulse; the Cost today tip (.stat-mark) and the setup line are drawn as on the old Board.
+test('v2 quiet: a head draw keeps an open tip, a machine head with no part and the setup line as they are', () => {
+  const { w, es, data, seen } = drawn(0, '?tab=rules&view=rules', (d) => {
     delete d.panels.machine;
     d.panels.cost.data.cards.todayLeftOut = 2;
     d.panels.rules.data.control = { ...d.panels.rules.data.control, onboarded: null };
   });
-  const doc = w.document, mark = Array.from(doc.querySelectorAll('.stat-mark')).find((el) => !el.hidden);
+  // Machine Pulse opened first: the click on its pill would close the tip.
+  const head = pulse(w), doc = w.document, mark = Array.from(doc.querySelectorAll('.stat-mark')).find((el) => !el.hidden);
+  assert.ok(mark, 'the Cost today tile has its mark: it leaves something out');
   mark.click();
-  const parts = [mark, doc.getElementById('tip'), doc.getElementById('machine-head'), doc.getElementById('onboard-line')];
+  const parts = [mark, doc.getElementById('tip'), head, doc.getElementById('onboard-line')];
   assert.deepEqual(parts.map((el) => Boolean(el)), [true, true, true, true], 'the tip, the machine head and the setup line are drawn');
   assert.deepEqual(parts.slice(1).map((el) => el.hidden), [false, true, false], 'the tip open, the machine head hidden, the setup line shown');
   seen.takeRecords();
   es.emit('panel', { id: 'rules', part: fresh(data, T0 - 5000), updatedAt: iso(T0 - 5000) });
   frames(w);
   const got = seen.takeRecords().filter((m) => parts.some((el) => el.contains(m.target))).map(said);
-  assert.deepEqual(got, [], `a Rules part with only a new readAt, on the Rules tab with the Cost today tip open, changed:\n${got.join('\n')}`);
+  assert.deepEqual(got, [], `a Rules part with only a new readAt, on Rules with the Cost today tip open, changed:\n${got.join('\n')}`);
 });
