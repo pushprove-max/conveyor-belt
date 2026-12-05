@@ -3258,7 +3258,8 @@ the files and goes on to land while that card holds them. The card it went past 
 (before it lands), and is brought onto main and reviewed again if main moved under it, even
 when its change still applies there. Two ordered cards never go past each other. Among waiting cards with no holder, an ordered card goes first, the earlier in
 `order` first; otherwise the older pick goes first, except that a card whose change applies to main goes before an older
-waiting card whose change does not and that is not earlier in `order`.
+waiting card whose change does not and that is not earlier in `order`. When the changes of two waiting cards both no
+longer apply to main, the older pick goes first, and the other card waits for it.
 
 ## Declined findings
 

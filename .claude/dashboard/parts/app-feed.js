@@ -333,7 +333,7 @@
       a.addEventListener('click', (e) => {
         if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;  // a new tab or window opens it as a link
         if (t.words && t.gap.hidden) { e.preventDefault(); t.gap.textContent = t.words; t.gap.hidden = false; fitHead(); return; }
-        if (!modules.has(spec.panel)) return;  // a page with the head alone (account.html): the link opens the Board
+        if (!modules.has(spec.panel)) return;  // a page with the head alone (the retired account page): the link opens the Board
         e.preventDefault();
         goTo(spec.panel);
       });
@@ -587,7 +587,7 @@
     if (doc.title !== t) doc.title = t;  // the same title set again is still a change to the page
   }
   // One panel's new part from the live feed: the panels drawn from it are drawn again, and no other (a panel of the
-  // other tab is kept for when that tab opens). A page with the head alone (account.html) has no panels: it keeps the change of
+  // other tab is kept for when that tab opens). A page with the head alone (the retired account page) has no panels: it keeps the change of
   // any part its snapshot holds, so its head tiles follow the feed as the Board's do.
   function applyPanel(msg) {
     if (!app.loaded || !msg || typeof msg !== 'object') return;

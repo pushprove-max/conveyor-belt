@@ -438,7 +438,7 @@
     while (last && last !== box && helpLine(last)) last = last.previousElementSibling;
     if (last !== box) el.append(box);
   }
-  // A page with the head alone (account.html) draws no panel: the panel files it loads are kept here, apart from
+  // A page with the head alone (the retired account page) draws no panel: the panel files it loads are kept here, apart from
   // modules, for one use, each tab's count (attention()). startHead() in app.js moves them here (countOnly()) before
   // anything reads modules.
   const counters = new Map();
