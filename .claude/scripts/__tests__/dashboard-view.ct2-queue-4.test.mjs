@@ -210,7 +210,13 @@ test('follow-ups: Start now on a card with no issue in Held and Queue sends now 
   start(held, 'c9-z').click();
   await settle();
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'now', args: ['c9-z'], repo: 'sample' } }], 'two clicks on Start now of held c9-z in Held send now c9-z');
-  const rows = onBelt(w), row = (key) => rows.querySelector(`li[data-key="${key}"]`).textContent;
+  // The slot beyond the cap is said in the card's Card Inspector (its summary), not on its row.
+  const rows = onBelt(w), row = (key) => {
+    const li = rows.querySelector(`li[data-key="${key}"]`);
+    assert.equal(li.querySelector('[data-note="beyond"]'), null, `${key}: no beyond chip on the row`);
+    li.querySelector('[data-act="inspect"]').click();
+    return w.document.querySelector('#card-inspect .insp-top').textContent;
+  };
   assert.ok(row('sample:c9-a').includes('beyond the cap: control now c9-a'), `c9-a, no issue, beyond "control now": ${row('sample:c9-a')}`);
   assert.ok(/beyond the cap: control now(?! c9)/.test(row('sample:c9-41')), `c9-41, issue #41, beyond "control now": ${row('sample:c9-41')}`);
 });

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// A card's finished review line, On the belt (panels/belt.js, row(): the review's parts()) and Landed
-// (panels/landed.js), as a fold (fold()): its summary is the line as the panel draws it, and opened it lists that review's findings, each a block in the layout of
+// A card's finished review line, in the Card Inspector (parts/belt-inspect.js: the review's parts()) and Landed
+// (panels/landed.js, row()), as a fold (fold()): its summary is the line as the panel draws it, and opened it lists that review's findings, each a block in the layout of
 // a Done-when item (dwItems(), parts/board-cards.js). The findings are not in the snapshot: they are read from the page
 // server (GET reviews: `conveyor.sh history reviews <card>` on the build machine) when the owner opens a line, and kept
 // by card and its count of reviews, so a card with a new review is read again. The Card Inspector's judge chips list
@@ -229,7 +229,7 @@
     if (outcome === 'waiting') return text('Waiting for the next review.');
     return pill('⚠ Not fixed', 'warn', end ? `No fix round came after this review: ${end}.` : 'No fix round came after this review.');
   }
-  // A review's parts, wherever the Board draws a review (the Card Inspector, the card rows of On the belt and Landed). head: its state
+  // A review's parts, wherever the Board draws a review (the Card Inspector, the card rows of Landed). head: its state
   // chip (ctx.reviewChip), a mark a severity count ("1 P1", in the level's colour) and one red chip for the findings
   // that came back after their fix rounds (ctx.survived, all of them). judge: the judge's chips (BELT_RULES.breakdown;
   // JUDGE gives each its tone and list), none for a review the judge did not read. A chip with a count above 0 is a
@@ -254,7 +254,7 @@
     });
     return { head, judge };
   }
-  // A finished review on a card's row (On the belt, Landed): one row, its fold, whose line is the review's parts (parts(): a
+  // A finished review on a card's row (Landed): one row, its fold, whose line is the review's parts (parts(): a
   // judge chip with 0 left out) with the judge chips at its end, then the list of the chip open (sorted()), then why the
   // fix loop ended on it (ctx.loopEnd, a line of its own). A press on a chip opens its list under the row and closes it
   // on a second press; a press on another chip of the review opens that one in its place. Which chip is open is kept by
@@ -275,7 +275,7 @@
     line.append(...head);
     if (judge.length) { const j = h('span', 'review-judge'); j.append(...judge); line.append(j); }
     li.append(fold(ctx, c, r, count, running, [line]));
-    // The place of the open chip's list, on a review with judge chips only (the panel's judge help line goes after it).
+    // The place of the open chip's list, on a review with judge chips only.
     if (judge.length) li.append(h('div', 'review-judge-at'));
     if (e) li.append(h('p', 'loop-end review-loop-end', e));
     li.facts = factsOf(li);

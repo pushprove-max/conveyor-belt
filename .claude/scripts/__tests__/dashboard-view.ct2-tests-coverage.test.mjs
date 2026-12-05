@@ -3,8 +3,8 @@
 // from the coverage report its test run wrote (the test record's coverage, testlist.sh uncovered()). Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { T0, iso, panel, deliver, trackOf, full, cases, openEvery } from './dashboard-view.helpers.mjs';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { T0, iso, panel, deliver, trackOf, full, cases } from './dashboard-view.helpers.mjs';
+import { v2, inspectSteps } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const at = (s) => iso(T0 - 1000000 + s * 1000);
@@ -26,7 +26,7 @@ test('v2 a test step lists the changed lines no test reached by file, and says u
     { name: 'review 1', state: 'now', sec: null }] });
   deliver(w, data);
   const row = panel(w, 'belt').querySelector(`li[data-key="sample:${card.card}"]`);
-  const boxes = Array.from(openEvery(w, row.querySelector('details.track-detail')).querySelectorAll('.test-coverage'));
+  const boxes = Array.from(inspectSteps(w, row).querySelectorAll('.test-coverage'));
   assert.equal(boxes.length, 2, 'each test step shows its coverage');
   assert.equal(boxes[0].querySelector('.test-sum').textContent,
     'Changed lines no test reached: unknown (the coverage report names line 9 of src/a.js, which has 2 lines in the tested patch)');

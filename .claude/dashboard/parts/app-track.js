@@ -278,7 +278,7 @@
     if (typeof card === 'string') det.dataset.card = card;
     const total = h('p', 'tl-total'), ol = h('ol', 'timeline');
     // What was drawn before of this card's own steps, never of an earlier attempt's inside it. was may be the
-    // "Show the time of every step" of an earlier card id (a retry, panels/belt.js): its own steps are one of this card's earlier
+    // "Show the time of every step" of an earlier card id (a retry): its own steps are one of this card's earlier
     // attempts now, which keeps their open output boxes, and this card's steps take nothing from it.
     const mine = was && was.dataset.card === card ? was.querySelector(':scope > ol.timeline') : null;
     const ups = filed || filedOf(t, earlier);
@@ -466,7 +466,16 @@
     const clocks = b.start !== null && b.end !== null ? `, ${clock(new Date(b.start).toISOString())} to ${b.state === 'now' ? 'now' : clock(new Date(b.end).toISOString())}` : '';
     const reason = b.state === 'failed' ? `: ${b.why ? b.why.split('\n')[0] : b.parts[b.parts.length - 1].name}` : '';
     // The step's state is a chip in its row's colour (STEP_CHIP), with the step's own word; the rest stays its words.
-    b.tip.replaceChildren(`${b.name}: `, chip(STEP_WORD[b.state], STEP_CHIP[b.state][1]), `${time ? `, ${time}` : ''}${clocks}${reason}`);
+    // The one-second tick calls this again: while the state is as drawn, only the two texts change in place, so the
+    // tick adds or takes no node (ct2-timeline.test.mjs).
+    const head = `${b.name}: `, rest = `${time ? `, ${time}` : ''}${clocks}${reason}`;
+    if (b.tip.dataset.state === b.state && b.tip.childNodes.length === 3) {
+      if (b.tip.firstChild.data !== head) b.tip.firstChild.data = head;
+      if (b.tip.lastChild.data !== rest) b.tip.lastChild.data = rest;
+      return;
+    }
+    b.tip.dataset.state = b.state;
+    b.tip.replaceChildren(head, chip(STEP_WORD[b.state], STEP_CHIP[b.state][1]), rest);
   }
   // The total line over "Show the time of every step" (total): the axis's length and ends, the time in steps when pauses make it
   // shorter (a judge's bar not added: its seconds are in its review's), and the queue's wait apart. ax: the axis's
@@ -517,7 +526,7 @@
       };
     }
   }
-  // A closed "Show the time of every step" with no steps drawn in it, only its summary (panels/belt.js draws them when it opens): it is
+  // A closed "Show the time of every step" with no steps drawn in it, only its summary (the panel draws them when it opens): it is
   // hidden as trackDetail's is, when it has no step and no earlier attempt to show.
   // newest (panels/landed.js, panels/needs.js): given, the shell draws its steps in itself on its first open, from the
   // card newest(det) gives then (the row's card of the last draw, as a kept shell's own card can be an older one), and

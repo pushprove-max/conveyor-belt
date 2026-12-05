@@ -91,7 +91,7 @@
     const n = (k) => (num(j[k]) && j[k] > 0 ? j[k] : 0);
     return [['Accepted', n('accepted')], ['Declined', n('declined')], ['Outside', n('outside')], ['Self-heals', n('selfheals')]];
   }
-  // The judge chips of a review (the Card Inspector's, the belt's card rows': parts/belt-reviews.js parts()), by breakdown label: the sort of the findings the chip lists (a finding's sort in
+  // The judge chips of a review (the Card Inspector's: parts/belt-reviews.js parts()), by breakdown label: the sort of the findings the chip lists (a finding's sort in
   // GET reviews), the chip's tone (kind: a card kind's colour, lk-<kind>, in place of a tone) and its list's heading.
   const JUDGE = {
     Accepted: { sort: 'accepted', tone: 'info', head: 'Accepted: the fix session must fix these' },

@@ -936,7 +936,7 @@ export const SAYS = {
   empty: 'No rules to show', failed: 'The Board could not read the rules' },
   needs: { title: 'Needs you', count: '3', data: ['Button copy', 'Staff see a new button.', 'Waiting for your yes', 'Broken build', 'tests failed twice', 'Blocked', 'Ship it?', 'Retry puts #13 back in the queue, and a new card builds it in its turn.', 'Blocked because: tests failed twice. Retry starts a new card, from the kept work if there is any.'], empty: 'Nothing needs you', failed: 'The Board could not read Needs you' },
   belt: { title: 'On the belt', count: '2 of 3', data: ['Rebuild the dashboard', '↳ #58', 'Review 2 of 3', '5 min in this step', 'Started', '11:20 AM', 'Overall', '40 min', 'gpt-x', 'Cost so far$1.25412ktokens','Plugin thing', 'Building', 'no reading yet',
-    'Build', 'Fix', 'Test', 'Land', 'Push', 'Show the time of every step', 'Review 1: changes asked', '1 P1, 2 P2'], empty: 'The belt is empty', failed: 'The Board could not read the belt' },
+    'Build', 'Fix', 'Test', 'Land', 'Push'], empty: 'The belt is empty', failed: 'The Board could not read the belt' },
   belt3d: { title: 'Belt 3D', count: '', data: ['Running3', 'Build1', 'Review1', 'Test1', 'Stuck2', 'Waiting1', 'Held1', 'Queued2', 'Just landed2', '#63', 'Rebuild the dashboard', 'Review 2 · 5 min',
     'Test 142/205', 'Stuck at Test', 'tests failed twice', 'Waiting for your yes', 'Visible change: Staff see a new button.', 'Next up', 'next up', 'Second half', 'waits on #20, queued',
     'Split the PROD stack', 'held on the Board', 'Landed one', 'Landed 1 h 00 min ago'],

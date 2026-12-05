@@ -126,7 +126,7 @@ window.DASH_APP.panel({
       if (f && f.said) box.append(h('span', 'board-from', f.said));
       return box;
     };
-    // Its reviews in order, one row a review as On the belt draws it (REVIEWS.row: the state chip, a mark a severity
+    // Its reviews in order, one row a review (REVIEWS.row: the state chip, a mark a severity
     // count, the "came back" chip, the judge chips with 0 left out, a chip's findings under the row, why the fix loop
     // ended). The list is kept on the card's row (ctx.list), so an open list stays across a draw. Null for a card with
     // no reviews.

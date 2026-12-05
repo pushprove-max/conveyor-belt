@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// A card row's reviews on Control Tower v2's belt (parts/belt-reviews.js row(), parts()) in jsdom: each review one row
+// A card row's reviews on Control Tower v2's Landed today (parts/belt-reviews.js row(), parts()) in jsdom: each review one row
 // of parts (the state chip, a mark a severity count, the red "came back" chip and the judge chips, a 0 left out), a
 // press on a judge chip that opens that kind's findings under the row, and "Fix loop ended" under each review that
 // ended a fix loop. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
@@ -16,21 +16,23 @@ const ACC2 = '[P2] lib/e.sh:5 The lock is held.';
 const REVIEWS = [
   { round: 1, time: '2026-01-01T00:01:00Z', findings: [{ text: ACC, sort: 'accepted', reason: 'a real gap' }, { text: DEC, sort: 'declined', reason: 'not this change' }, { text: '[P3] lib/f.sh:2 A stale cache.', sort: 'selfheals', reason: 'it heals' }] },
   { round: 2, time: '2026-01-01T00:02:00Z', findings: [{ text: ACC2, sort: 'accepted', reason: 'the lock leaks' }] }];
-// c3-63 with four finished reviews: 1 with every judge count and a finding that came back, 2 and 3 each ending a fix
-// loop (the loop stopped and started again), 3 with no kept findings, 4 the judge did not read.
+// Landed today's c5-7 with four finished reviews: 1 with every judge count and a finding that came back, 2 and 3 each
+// ending a fix loop (the loop stopped and started again), 3 with no kept findings, 4 the judge did not read. (A card on
+// the belt shows its reviews in its Card Inspector, not on its row: dashboard-view.ct2-belt-row.test.mjs.)
 function page() {
-  const d = full(), c = d.panels.belt.data.cards[0];
-  c.reviews = [
+  const d = full(), c = d.panels.landed.data.cards[0];
+  c.reviews = 4;
+  c.rounds = [
     { round: 1, verdict: 'NO-GO', counts: counts(0, 1, 3, 1), judge: { ran: true, accepted: 1, declined: 1, outside: 1, selfheals: 1 }, survived: [{ id: 'E1', rounds: 1 }] },
     { round: 2, verdict: 'NO-GO', counts: counts(0, 0, 1, 0), judge: { ran: true, accepted: 1, declined: 0, outside: 0, selfheals: 0 }, loopEnd: { stop: 'repeat', own: 2 } },
     { round: 3, verdict: 'NO-GO', counts: counts(0, 1, 0, 0), judge: { ran: true, accepted: 1, declined: 0 }, loopEnd: { stop: 'max-reviews', own: 3, rounds: 1 } },
     { round: 4, verdict: 'GO', counts: counts(0, 0, 0, 0), judge: { ran: false, why: 'the review had no finding' } }];
-  const w = v2({ tab: 'overview' });
-  w.reviewsReply = { ok: true, status: 200, json: () => Promise.resolve({ card: 'c3-63', reviews: REVIEWS }) };
+  const w = v2({ query: '?tab=overview&view=landed' });
+  w.reviewsReply = { ok: true, status: 200, json: () => Promise.resolve({ card: 'c5-7', reviews: REVIEWS }) };
   deliver(w, d);
   return w;
 }
-const rows = (w) => Array.from(panel(w, 'belt').querySelectorAll('li[data-key="sample:c3-63"] .reviews > li.review'));
+const rows = (w) => Array.from(panel(w, 'landed').querySelectorAll('.rows > li .reviews > li.review'));
 const parts = (w, i) => rows(w)[i].querySelector('summary > .review-parts');
 const chip = (w, i, sort) => parts(w, i).querySelector(`.review-judge > [data-sort="${sort}"]`);
 const lists = (w, i) => rows(w)[i].querySelectorAll('.insp-judge-list');
@@ -50,7 +52,7 @@ test('a card row draws each review as the state chip, a mark a count, the came-b
     [['BUTTON', 'Accepted 1'], ['BUTTON', 'Declined 1'], ['BUTTON', 'Outside 1'], ['BUTTON', 'Self-heals 1']]);
   assert.deepEqual(Array.from(parts(w, 1).querySelectorAll('.review-judge > *'), (b) => b.textContent), ['Accepted 1'], 'a judge chip with 0 is not drawn');
   assert.equal(parts(w, 3).querySelector('.review-judge'), null, 'a review the judge did not read has no judge chips');
-  const row = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] .reviews');
+  const row = rows(w)[0].parentNode;
   assert.equal(row.querySelector('.judged'), null, 'no "judge: ..." line');
   assert.doesNotMatch(row.textContent, /judge: \d|, \d P\d/, 'no sentence');
   rows(w).forEach((li, i) => assert.ok(Array.from(parts(w, i).childNodes).every((n) => n.nodeType === 1), `review ${i + 1}: every part is an element, no bare text`));
@@ -90,7 +92,8 @@ test('a new review keeps the focus on a link in a card row\'s open judge list', 
   const go = () => lists(w, 0)[0].querySelector('a.insp-judge-go');
   go().focus();
   const d = full();
-  d.panels.belt.data.cards[0].reviews = [...w.DASH.panels.belt.data.cards[0].reviews, { round: 5, verdict: 'GO', counts: counts(0, 0, 0, 0), judge: { ran: false } }];
+  const was = w.DASH.panels.landed.data.cards[0];
+  Object.assign(d.panels.landed.data.cards[0], { reviews: 5, rounds: [...was.rounds, { round: 5, verdict: 'GO', counts: counts(0, 0, 0, 0), judge: { ran: false } }] });
   next(w, d);
   await settled();
   assert.equal(rows(w).length, 5, 'the new review is drawn');

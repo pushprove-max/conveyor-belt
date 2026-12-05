@@ -403,7 +403,7 @@ button, input { font: inherit; color: inherit; }
 .warn-note { margin-bottom: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn); font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
 .num { font-variant-numeric: tabular-nums; }
 /* A text the Board rewrites in place (each second, or as a figure counts to its new value) never wraps, and its digits
-   are all one width: a timer ticking from "9 min" to "10 min" moves no line under it (as .track-now does for "now:").
+   are all one width: a timer ticking from "9 min" to "10 min" moves no line under it.
    Where its row can still wrap, the text holds a width that a usual value fits (below), so a tick does not move the row's
    other parts either. The per-second update writes to these, or to text inside them, only (the Belt view's labels are
    inside .b3-lb and .b3-ro; dashboard-view.ct2-live-texts.test.mjs). */
@@ -414,6 +414,7 @@ button, input { font: inherit; color: inherit; }
    digit widens it. */
 .card-times .since { display: inline-block; min-width: 11ch; }
 .row-meta > .since { min-width: 15ch; }
+.belt-card > .row-meta > .since { min-width: 24ch; } /* a belt card's "10 h 05 min in this step" (panels/belt.js) */
 .b3-row-min { min-width: 11ch; }
 .live-cost { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 28ch; }
 .row-main > .num { margin-left: auto; font-weight: 700; }
@@ -561,17 +562,9 @@ button, input { font: inherit; color: inherit; }
 .step6[data-back="true"] .step-chip { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
 .step6[data-state="skipped"] .step-name { text-decoration: line-through; }
 .step6[data-state="todo"] .step-chip { border-style: dashed; }
-/* The step line is one line high whatever it holds: the live "now:" text (and a push failure's reason) is cut to the
-   width left over, its full text on hover, so a new action never grows or shrinks the card and the page never jumps.
-   Its width is the card's (contain: inline-size): the unwrapped text would otherwise widen the card's grid column. */
-.track-now { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin-top: var(--sp-2); overflow: hidden; white-space: nowrap; contain: inline-size; font-size: var(--fs-sm); color: var(--muted); }
-.track-now > * { flex: 0 0 auto; }
-.track-now > .live-action, .track-now > .failed { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.track-now .failed, .insp-live .failed { color: var(--bad); font-weight: 650; }
+.insp-live .failed { color: var(--bad); font-weight: 650; }
 /* The live action is a button (the keyboard reaches it) drawn as the line's text. */
-.track-now > button.live-action, .insp-live > button.live-action { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: start; }
-.track-now > button.live-action { white-space: nowrap; }
-.track-now > button.live-action:focus-visible { outline-offset: -2px; } /* .track-now hides what overflows it */
+.insp-live > button.live-action { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: start; }
 .track-detail { margin-top: var(--sp-2); font-size: var(--fs-sm); }
 .track-detail > summary { cursor: pointer; color: var(--muted); }
 /* Every step as a timeline: a row a step, a 1px line between rows. Four columns: its name, a chip of its state, its
@@ -581,7 +574,7 @@ button, input { font: inherit; color: inherit; }
    then, belt.js), failed red; a step with no time has no time and no bar. Its state, clock times and a failure's
    reason show on hover or focus. */
 /* The total line is written again each second while a step runs: one line high, cut to the card's width (contain:
-   inline-size, as .track-now), its full text on hover and tap (app.js, said()). */
+   inline-size: its width never grows the card), its full text on hover and tap (app.js, said()). */
 .track-detail .tl-total { margin: var(--sp-1) 0 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; contain: inline-size; }
 .track-detail .timeline { margin: var(--sp-1) 0 0; padding: 0; display: grid; gap: 2px; list-style: none; font-variant-numeric: tabular-nums; }
 .tl-item { position: relative; display: grid; grid-template-columns: minmax(10ch, 16ch) 11ch minmax(0, 1fr) 9ch; grid-template-areas: "name state lane time";
@@ -2635,7 +2628,7 @@ html.b3-filling .action-dock { display: none; }
   background: var(--surface-2); border: 1px solid var(--border); border-left: 3px solid var(--info); border-radius: var(--radius-sm); font: inherit; }
 .pcard { cursor: pointer; }
 .pcard:hover { border-color: var(--info); }
-.pcard-top, .pcard-chips, .belt-notes, .belt-now, .insp-top, .insp-judge, .pcard-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.pcard-top, .pcard-chips, .belt-now, .insp-top, .insp-judge, .pcard-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 /* The name of the card a card waits behind stays on the chip's line ("Waiting behind <name>"). */
 .chip[data-note="gaveway"] .declined-line { display: inline; }
 .pcard-ref, .pcard-model, .pcard-refs, .pcard-last, .pcard-facts, .pcard-run-head { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); }
@@ -2645,8 +2638,7 @@ html.b3-filling .action-dock { display: none; }
 .pcard-title { font-size: var(--fs-xs); font-weight: 600; line-height: 1.35; }
 .pcard-link { font-size: var(--fs-xs); }
 .insp-title { margin: 6px 0 0; font-size: var(--fs-md); font-weight: 700; line-height: 1.4; }
-/* The Card Inspector's step line and its live line in full (panels/belt.js, inspectLines): the row's .track-now, but
-   wrapped and never cut. */
+/* The Card Inspector's step line and its live line in full (panels/belt.js, inspectLines), wrapped and never cut. */
 .insp-now { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; }
 .insp-live { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin: 6px 0 0; font-size: var(--fs-sm); color: var(--muted); }.insp-tabs { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .insp-body { display: flex; flex-direction: column; gap: 12px; }

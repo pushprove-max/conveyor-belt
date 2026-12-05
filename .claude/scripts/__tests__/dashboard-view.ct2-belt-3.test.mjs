@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// A card's own lines on Control Tower v2's page (index.html): its notes on Live Floor's On the Belt (the chips of
-// noteChips(), parts/belt-inspect.js), and its lines on the rows of Needs you and Landed today (foot(),
+// A card's own lines on Control Tower v2's page (index.html): its notes in the Card Inspector of a card on Live Floor's
+// On the Belt (the chips of noteChips(), parts/belt-inspect.js; its row shows none), and its lines on the rows of Needs you and Landed today (foot(),
 // parts/board-cards.js): Held & Queued has no Building, Review, Needs you or Landed today column, so these rows carry
 // the card's Done-when check and its stalls. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
@@ -18,7 +18,17 @@ async function settled() { for (let i = 0; i < 6; i += 1) await settle(); }
 const dwParts = (li) => Array.from(li.querySelectorAll('.chip, .dw-label, .dw-line'), (e) => e.textContent.trim());
 // A card's row on On the Belt, and the note chip of a kind on it (data-note: gaveway, beyond), null when none.
 const beltRow = (w, key) => shown(w, 'belt').querySelector(`li[data-key="${key}"]`);
-const note = (w, key, kind) => beltRow(w, key).querySelector(`.belt-notes [data-note="${kind}"]`);
+// The notes are in the card's Card Inspector, never on its row: the Inspector's summary (.insp-top), read with the
+// Inspector open, then closed (Esc), after a check that the row has no note chip.
+const summary = (w, key) => {
+  const r = beltRow(w, key);
+  assert.equal(r.querySelector('[data-note]'), null, `${key}: no note chip on the row`);
+  r.querySelector('[data-act="inspect"]').click();
+  const top = w.document.querySelector('#card-inspect .insp-top');
+  w.document.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  return top;
+};
+const note = (w, key, kind) => summary(w, key).querySelector(`[data-note="${kind}"]`);
 // Two projects on the host, each with its Board and rules, so Show offers sample and All projects.
 function twoBoards(d) {
   const b = d.panels.board.data;
@@ -41,8 +51,8 @@ test('On the belt says "Waiting behind #N" with what the card does meanwhile, an
   assert.equal(gave && gave.textContent, 'Waiting behind #41', 'sample:c3-63 with gaveWay 41');
   assert.equal(gave.dataset.tip, 'It let #41 land first. While it waits, it fixes its failed tests.', 'sample:c3-63 with gaveWayFixing true');
   assert.equal(note(w, 'widgetshop:c4-5', 'gaveway'), null, 'widgetshop:c4-5 with no gaveWay shows none');
-  assert.ok(beltRow(w, 'widgetshop:c4-5').textContent.includes('beyond the cap: main is red'), 'widgetshop:c4-5 with beyond "main is red"');
-  assert.ok(!beltRow(w, 'sample:c3-63').textContent.includes('beyond the cap'), 'sample:c3-63 with no beyond shows none');
+  assert.ok(summary(w, 'widgetshop:c4-5').textContent.includes('beyond the cap: main is red'), 'widgetshop:c4-5 with beyond "main is red"');
+  assert.ok(!summary(w, 'sample:c3-63').textContent.includes('beyond the cap'), 'sample:c3-63 with no beyond shows none');
 });
 
 // Bug it catches: the row's notes were drawn again only when gaveWay changed, so a card that started fixing its failed
@@ -99,7 +109,7 @@ test('a retried card, a failing push and a landed card show their seats with no 
 
 // Bug it catches: with All projects chosen, foot() returned before it drew anything, so On the belt showed neither
 // "Waiting behind #N" nor "beyond the cap", on a page opened at All projects (the Board never drawn) and after a switch.
-test('with All projects chosen On the belt still says "Waiting behind #N" and "beyond the cap", from the belt row', () => {
+test('with All projects chosen On the belt still says "Waiting behind #N" and "beyond the cap", in the card\'s Inspector', () => {
   const w = v2({ tab: 'overview' });
   const d = twoBoards(full()), cards = d.panels.belt.data.cards;
   Object.assign(cards.find((c) => c.card === 'c3-63'), { gaveWay: 41, gaveWayFixing: false });
@@ -109,9 +119,9 @@ test('with All projects chosen On the belt still says "Waiting behind #N" and "b
     const gave = note(w, 'sample:c3-63', 'gaveway');
     assert.equal(gave && gave.textContent, 'Waiting behind #41', `${when}: sample:c3-63 with gaveWay 41`);
     assert.equal(gave.dataset.tip, 'It let #41 land first. While it waits, it fits its change onto main.', `${when}: sample:c3-63 with gaveWayFixing false`);
-    assert.ok(beltRow(w, 'widgetshop:c4-5').textContent.includes('beyond the cap: main is red'), `${when}: widgetshop:c4-5 with beyond "main is red"`);
+    assert.ok(summary(w, 'widgetshop:c4-5').textContent.includes('beyond the cap: main is red'), `${when}: widgetshop:c4-5 with beyond "main is red"`);
     assert.equal(note(w, 'widgetshop:c4-5', 'gaveway'), null, `${when}: widgetshop:c4-5 with no gaveWay shows none`);
-    assert.ok(!beltRow(w, 'sample:c3-63').textContent.includes('beyond the cap'), `${when}: sample:c3-63 with no beyond shows none`);
+    assert.ok(!summary(w, 'sample:c3-63').textContent.includes('beyond the cap'), `${when}: sample:c3-63 with no beyond shows none`);
     assert.equal(shown(w, 'belt').querySelector('.board-donewhen, .board-seats-line, [data-act="seats"]'), null, `${when}: no other card line shows`);
   };
   check('page opened at All projects');
@@ -161,7 +171,7 @@ test('Settings and the Done-when line keep the keyboard focus when they open on 
 
 // A card whose step the engine ended for making no progress must say so, or the owner cannot tell a card that ran
 // twice from one that ran once. Bug it catches: the stall line left with the Board's Building and Needs you columns.
-test('a stalled card says how many times the engine ended its step on its On the belt and Needs you rows, why in its Inspector, and nothing when none did', () => {
+test('a stalled card says how many times the engine ended its step in its Inspector summary and its Needs you row, why in its Inspector, and nothing when none did', () => {
   const w = v2({ tab: 'overview' });
   const data = full(), b = data.panels.board.data;
   // c3-63's belt row draws its chip from the belt snapshot; its Inspector draws the reason from the Board's review row.
@@ -170,13 +180,13 @@ test('a stalled card says how many times the engine ended its step on its On the
   b.blocked[0].stalls = 2;
   deliver(w, data);
   const stall = (el) => { const s = el.querySelector('.board-stalls'); return s ? s.textContent : null; };
-  assert.ok(Array.from(beltRow(w, 'sample:c3-63').querySelectorAll('.belt-notes .chip'), (c) => c.textContent).includes('Stalled once'), 'sample:c3-63 on the belt, stalls 1');
+  assert.ok(Array.from(summary(w, 'sample:c3-63').querySelectorAll('.chip'), (c) => c.textContent).includes('Stalled once'), 'sample:c3-63 Inspector summary, stalls 1');
   // The reason, "ended for no progress", shows on the card's Inspector under Seats & Actions.
   beltRow(w, 'sample:c3-63').querySelector('[data-act="inspect"]').click();
   const insp = w.document.getElementById('card-inspect');
   insp.querySelector('.insp-tabs [data-tab="seats"]').click();
   assert.equal(stall(insp), 'Stalled once: ended for no progress', 'sample:c3-63 Inspector, Seats & Actions, stalls 1');
-  assert.ok(!beltRow(w, 'widgetshop:c4-5').textContent.includes('Stalled'), 'widgetshop:c4-5 on the belt, no stall: shows none');
+  assert.ok(!summary(w, 'widgetshop:c4-5').textContent.includes('Stalled'), 'widgetshop:c4-5 Inspector summary, no stall: shows none');
   assert.equal(stall(shown(w, 'needs').querySelector('li[data-key^="blocked:c2-13"]')), 'Stalled 2 times: ended for no progress', 'blocked c2-13, stalls 2');
   assert.equal(stall(shown(w, 'needs').querySelector('li[data-key^="waiting:c1-12"]')), null, 'waiting c1-12, no stall: shows none');
 });

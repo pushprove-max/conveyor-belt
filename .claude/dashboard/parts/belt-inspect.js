@@ -2,7 +2,7 @@
 // On the belt's views on Control Tower v2 (panels/belt.js, which asks for this part by name: DASH_APP.use): the Stages
 // board (a column a step, with the Push terminus), the Card Inspector (a drawer with four tabs) and the Live Activity
 // modal of a card's `now:` line. Each takes the one overlay slot of parts/ct-overlays.js (window.CT_OVERLAYS). The
-// Inspector draws what the belt row and the Board already draw, in place of the row's own lines: Steps & Timeline is
+// Inspector draws the card's whole detail, which the belt row leaves out (its live line, reviews and notes): Steps & Timeline is
 // the card's step track and its timeline (ctx.track, ctx.trackDetail: the Lint command folds, the failing Test file
 // folds with Expected, Got and Timed out, and a test step's wait · run split), Reviews is a fold a review
 // (parts/belt-reviews.js) over the judge's chips, each of which opens its findings, Done when is the card's check, and Seats & Actions is its
@@ -14,12 +14,13 @@
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const keyOf = (c) => `${c.repo}:${c.card}`;
   const refOf = (c) => (num(c.issue) && c.issue > 0 ? `#${c.issue}` : (typeof c.name === 'string' && c.name) || c.card);
-  // The Inspector: its drawer (el), the card it shows (key, card), its tab, the ctx of the panel that opened it and
+  // The Inspector: its drawer (el), the card it shows (key, card; repo and id: its project and card id as drawn, which
+  // a retry's new card lists among its earlier attempts), its tab, the ctx of the panel that opened it and
   // what draws the card's buttons there (acts), and the buttons drawn (actsBox, for actsKey); json: the card as last
   // drawn, so a snapshot that left it as it was draws nothing; dwShut: the owner closed the card's Done-when line;
   // judge: the judge chip open on each review (its index: the chip's label), forgotten when the Inspector closes.
   // lines(c): the card's step and live lines for its summary (panels/belt.js), or null (Landed today's cards).
-  const S = { el: null, key: null, card: null, tab: 'steps', ctx: null, acts: null, lines: null, actsBox: null, actsKey: null, json: null, gone: false, dwShut: false, judge: new Map() };
+  const S = { el: null, key: null, card: null, repo: null, id: null, tab: 'steps', ctx: null, acts: null, lines: null, actsBox: null, actsKey: null, json: null, gone: false, dwShut: false, judge: new Map() };
   let live = null;  // the Live Activity modal
 
   // ---- the Stages board ----
@@ -134,7 +135,7 @@
     });
     return a;
   }
-  // A card's chips the list row and a stage card show: stalls, the card it waits behind, its slot beyond the cap
+  // A card's chips the Inspector's summary and a stage card show: stalls, the card it waits behind, its slot beyond the cap
   // (beyondCap) and its split (splitNote).
   function noteChips(ctx, c) {
     const out = [], n = num(c.stalls) ? c.stalls : 0, beyond = R().beyondText(c), split = R().splitText(c.split);
@@ -199,20 +200,23 @@
     // Opened again after a close (or on another card): no judge list open, and the Reviews blocks drawn new.
     if (S.key !== k || !shown()) { S.judge = new Map(); if (el.querySelector('.insp-body').dataset.tab === 'reviews') el.querySelector('.insp-body').dataset.tab = ''; }
     if (tab && R().tabs(c).some(([t]) => t === tab)) S.tab = tab;
-    Object.assign(S, { key: k, card: c, ctx, acts, lines, json: null, gone: false, belt });
+    Object.assign(S, { key: k, card: c, repo: c.repo, id: c.card, ctx, acts, lines, json: null, gone: false, belt });
     draw();
     OV.dialog(el, 'drawer', el.querySelector('.insp-tabs [aria-selected="true"]'), from);
   }
   const shown = () => Boolean(S.el && !S.el.hidden && window.CT_OVERLAYS && window.CT_OVERLAYS.shows(S.el));
   // Each draw of the belt (belt true) or of Landed today (belt false, its cards as its Inspect opens them): the Inspector
   // open on a card of that list draws that card again when it changed; a card that left the belt keeps what was drawn
-  // and says so. A landed card not in the list (one page of it) keeps what was drawn.
+  // and says so. A landed card not in the list (one page of it) keeps what was drawn. A retry starts a new card id: the
+  // Inspector follows the card whose earlier attempts hold the card it shows, on the same tab, and its timeline keeps
+  // what was open (the old timeline is that attempt's line now: trackDetail).
   function refresh(ctx, cards, belt = true) {
     if (!shown() || S.belt !== belt) return;
-    const c = (Array.isArray(cards) ? cards : []).find((x) => x && keyOf(x) === S.key);
+    const list = (Array.isArray(cards) ? cards : []).filter((x) => x && typeof x === 'object');
+    const c = list.find((x) => keyOf(x) === S.key)
+      || list.find((x) => x.repo === S.repo && Array.isArray(x.earlier) && x.earlier.some((e) => e && e.card === S.id));
     if (!c) { if (belt && !S.gone) { S.gone = true; draw(); } return; }
-    S.gone = false;
-    S.card = c;
+    Object.assign(S, { gone: false, key: keyOf(c), card: c, repo: c.repo, id: c.card });
     S.ctx = ctx;
     draw();
   }
@@ -261,10 +265,19 @@
     const panel = el.querySelector('.insp-body');
     // Reviews keeps each review's block (its folds, Reviewed lines among them, stay open): drawReviews.
     if (S.tab === 'reviews') drawReviews(ctx, c, panel);
-    else { const keep = window.DASH_APP.use('belt-reviews', {}).place(panel); panel.replaceChildren(...tabBody(ctx, c)); keep(); }
+    else { const keep = window.DASH_APP.use('belt-reviews', {}).place(panel), back = stepPlace(ctx, panel); panel.replaceChildren(...tabBody(ctx, c)); keep(); back(); }
     panel.dataset.tab = S.tab;
     const foot = el.querySelector('.sheet-foot');
     foot.replaceChildren(h('span', 'ct-mono ct-muted', `${c.card}${c.model ? ` · ${ctx.modelName(c.model)}${c.effort ? ` · ${c.effort}` : ''}` : ''}`));
+  }
+  // A step's bar or a lint command's name that holds the keyboard keeps it when the timeline is drawn again, as place()
+  // keeps a link, a button or a fold's summary: the same one by its place among its kind. A lint command's tip stays as
+  // it was (ctx.focusKeeper: the focus opens it, so one that was shut is shut again).
+  function stepPlace(ctx, panel) {
+    const at = document.activeElement, kind = at && panel.contains(at) ? ['.tl-item', '.lint-cmd-word'].find((k) => at.matches(k)) : null;
+    if (!kind) return () => {};
+    const i = Array.from(panel.querySelectorAll(kind)).indexOf(at), put = ctx.focusKeeper();
+    return () => { const back = panel.querySelectorAll(kind)[i]; if (back) put(back); };
   }
   // The card's summary above the tabs: its project, reference, parent, lane, step and chips (its stalls, the card it
   // waits behind, its slot beyond the cap, its split), then its title, then the lines the panel that opened it gives
@@ -299,7 +312,7 @@
   // severity count and one chip for the findings that came back; opened, each finding with its Reviewer, Judge and Fix
   // rows and Reviewed lines), then row 2, the judge's chips (all four counts, a zero too: judgeRow), the list of the
   // chip open, and why the fix loop ended on it. The judge's text line ("judge: 2 accepted, ...") is not drawn here:
-  // its chips say it. A block stays the same node while its review is as it was (ctx.list, as the belt row's review
+  // its chips say it. A block stays the same node while its review is as it was (ctx.list, as Landed's review
   // lines): a new token count redraws no open fold or list; a kept fold learns the card's count of reviews and whether
   // it runs (RV.sync), and an open list is drawn again when that count or the card's follow-ups changed.
   function drawReviews(ctx, c, panel) {
@@ -327,6 +340,14 @@
       if (was !== box.facts) showJudge(box, false);
     });
     if (!all.length) panel.append(h('p', 'board-from', 'No review of this card has finished yet.'));
+    // Above the reviews while one has judge chips: what the judge does (the row of On the belt shows no review). A help
+    // line (data-help), so ctx.list keeps it where it is.
+    const help = panel.querySelector(':scope > .insp-judge-help'), judged = Boolean(panel.querySelector(':scope > .insp-review > .insp-judge'));
+    if (judged && !help) {
+      const p = h('p', 'board-from help-line insp-judge-help', 'The judge decides which review findings the builder must fix.');
+      p.dataset.help = 'inspect';
+      panel.prepend(p);
+    } else if (!judged && help) help.remove();
   }
   // Row 2 of a review: "Judge" and its four chips (RV.parts with zero: a chip with 0 is dim and no button). A press on a
   // chip with a count opens its list under the row, and closes it on a second press; a press on another chip of the

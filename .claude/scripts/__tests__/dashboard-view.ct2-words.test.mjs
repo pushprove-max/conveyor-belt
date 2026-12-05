@@ -91,7 +91,9 @@ test('On the Belt: a session\'s action is said as the kind of work, its full tex
     d.panels.belt.data.cards[0].live = { turns: 3, lastOutputAt: d.updatedAt, action };
     const w = at('active');
     deliver(w, d);
-    const el = panel(w, 'belt').querySelector('.live-action');
+    // The live line is in the card's Card Inspector (the row shows none).
+    panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] [data-act="inspect"]').click();
+    const el = w.document.querySelector('#card-inspect .insp-live .live-action');
     el.click();
     return [el.textContent, w.document.querySelector('#live-activity .term-body').textContent.replace(/^1/, '')];
   };

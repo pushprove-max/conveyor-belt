@@ -83,7 +83,7 @@ test('v2 page: a time keeps counting between refreshes without a re-render: the 
   const w = v2({ list: ['belt'] });
   deliver(w, full());
   const row = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
-  const t = row.querySelector('.track-now time[data-since]'), all = row.querySelector('.card-times time[data-since]');
+  const t = row.querySelector('.row-meta > time[data-since]'), all = row.querySelector('.card-times time[data-since]');
   assert.equal(t.textContent, '5 min in this step');
   assert.equal(all.textContent, '40 min');
   tick(w, 120000);
@@ -624,13 +624,18 @@ test('v2 page: the live feed: its snapshot draws the page, a change redraws only
   const before = Object.fromEntries(FEW.map((id) => [id, Number(panel(w, id).dataset.renders)]));
   const part = clone(full().panels.belt);
   part.data.cards[0].live = { turns: 7, lastOutputAt: iso(T0 - 4000), action: 'Bash: npm test' };
+  part.data.cards[0].tokens = { claude: 700000, codex: 12300 };
   es.emit('panel', { id: 'belt', part, updatedAt: iso(T0) });
   const belt = panel(w, 'belt').textContent;
-  for (const s of ['now: running a command', '7 model replies', '4 s since its last output']) assert.ok(belt.includes(s), `the belt shows "${s}": ${belt}`);
+  assert.ok(belt.includes('712ktokens'), `the belt row shows the new cost: ${belt}`);
   assert.equal(Number(panel(w, 'belt').dataset.renders), before.belt + 1, 'the panel the change is for is drawn again');
   for (const id of FEW) if (id !== 'belt') assert.equal(Number(panel(w, id).dataset.renders), before[id], `${id} is not drawn again`);
+  // The live line is in the card's Card Inspector (the row shows none).
+  panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] [data-act="inspect"]').click();
+  const line = $(w, '#card-inspect .insp-live').textContent;
+  for (const s of ['now: running a command', '7 model replies', '4 s since its last output']) assert.ok(line.includes(s), `the Inspector shows "${s}": ${line}`);
   // On v2 a press on the line opens the command itself in Live Activity (parts/belt-inspect.js), its line numbered 1.
-  panel(w, 'belt').querySelector('.live-action').click();
+  $(w, '#card-inspect .insp-live .live-action').click();
   assert.equal($(w, '#live-activity .term-body').textContent, '1Bash: npm test', 'the command itself on a press');
   assert.equal($(w, '#updated').textContent, 'under a minute ago', 'the change carries when it was published');
   refresh(w);
@@ -656,8 +661,8 @@ test('v2 page: the live feed: a feed that does not open at start has the page re
   for (const id of FEW) assert.equal(state(w, id), 'ready', `${id} is drawn from data.js`);
 });
 
-// The newer snapshot's running step drawn: its 2 model replies (full() has no live fields).
-const newer2 = (w) => /2 model replies/.test(panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] .track-now').textContent);
+// The newer snapshot's card drawn: its 200k tokens (full() has 412k).
+const newer2 = (w) => /200ktokens/.test(panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] .row-meta').textContent);
 test('v2 page: the live feed: a data.js asked for before the feed\'s snapshot, answering after it, is not drawn over it', () => {
   const w = v2({ feed: true, list: FEW });
   const es = w.sources[0];
@@ -669,9 +674,9 @@ test('v2 page: the live feed: a data.js asked for before the feed\'s snapshot, a
   // does not keep a new cached copy per poll; a query string added again fails here.
   assert.equal(pending(w, 'data.js')?.getAttribute('src'), 'data.js', 'data.js is polled at one stable address');
   assert.equal(pending(w, 'alive.js')?.getAttribute('src'), 'alive.js', 'alive.js is polled at one stable address');
-  // The feed opens and its snapshot is newer: a running step's live fields.
+  // The feed opens and its snapshot is newer: a card's new token count.
   const newer = full(T0 + 5000);
-  newer.panels.belt.data.cards[0].live = { turns: 2, lastOutputAt: iso(T0), action: 'Bash: newer' };
+  newer.panels.belt.data.cards[0].tokens = { claude: 200000, codex: 0 };
   es.readyState = 1; es.emit('open');
   es.emit('snapshot', newer);
   assert.ok(newer2(w));
@@ -788,9 +793,13 @@ test('v2 page: the seconds since a running step\'s last output count each second
   const part = clone(full().panels.belt);
   part.data.cards[0].live = { turns: 1, lastOutputAt: iso(w.clock - 6000), action: 'Read' };
   es.emit('panel', { id: 'belt', part, updatedAt: iso(w.clock) });
-  assert.ok(panel(w, 'belt').textContent.includes('6 s since its last output'));
+  // It is in the card's Card Inspector (the row shows no live line), which the panel's tick counts on.
+  assert.ok(!panel(w, 'belt').textContent.includes('since its last output'), 'not on the row');
+  panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] [data-act="inspect"]').click();
+  const line = () => $(w, '#card-inspect .insp-live').textContent;
+  assert.ok(line().includes('6 s since its last output'), line());
   tick(w, 3000);
-  assert.ok(panel(w, 'belt').textContent.includes('9 s since its last output'));
+  assert.ok(line().includes('9 s since its last output'), line());
 });
 
 test('v2 page: health has no age line for a reading that names no stream', () => {

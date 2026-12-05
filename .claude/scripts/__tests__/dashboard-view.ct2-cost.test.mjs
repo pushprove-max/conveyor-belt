@@ -132,21 +132,26 @@ test('a changed draw of Cost to no spend takes its help line off', () => {
   assert.equal(p.querySelectorAll('.help-line[data-help]').length, 0, 'the help line stays on an empty Cost');
 });
 
-// Bug it catches (review E1): each changed draw took the help lines in a panel's body off before it drew, and put
-// them back after, so a kept row with one (On the belt's judged review) changed at each refresh.
-test('a changed draw of On the belt keeps the judge help line in the review row it keeps', () => {
+// Bug it catches (review E1): each changed draw took the help lines off before it drew, and put them back after, so
+// a kept list with one changed at each refresh. The judge's line is in the Card Inspector's Reviews tab, above the
+// reviews (the belt row shows no review): a new snapshot of the open Inspector keeps it as it is.
+test('a changed draw of On the belt keeps the judge help line in the Inspector\'s Reviews tab', () => {
   const judged = (d) => { d.cards[0].reviews[0].judge = { ran: true, accepted: 1, declined: 1 }; };
   const { w, p, send } = feed('belt', '?tab=overview&view=active', judged);
-  const line = Array.from(p.querySelectorAll('.help-line[data-help]')).find((x) => x.previousElementSibling && x.previousElementSibling.matches('.review-judge-at'));
+  assert.equal(p.querySelector('.review-judge-at, .reviews'), null, 'no review on the row');
+  p.querySelector(`li[data-key="sample:c3-63"] [data-act="inspect"]`).click();
+  const insp = w.document.getElementById('card-inspect');
+  insp.querySelector('.insp-tabs [data-tab="reviews"]').click();
+  const line = insp.querySelector('.insp-judge-help');
   assert.ok(line, 'the judged review has its help line');
   const seen = [], obs = new w.MutationObserver((ms) => seen.push(...ms));
-  obs.observe(p, { childList: true, subtree: true });
+  obs.observe(insp, { childList: true, subtree: true });
   send((d) => { judged(d); d.cards[0].live = { action: 'Read app.js', turns: 3 }; });
   seen.push(...obs.takeRecords()); obs.disconnect();
-  assert.ok(p.querySelector('.live-action'), 'the new live action is drawn');
+  assert.ok(insp.querySelector('.insp-live .live-action'), 'the new live action is drawn');
   assert.deepEqual(helpIn(seen, 'removedNodes').map((n) => n.textContent), [], 'a help line was taken off');
   assert.deepEqual(helpIn(seen, 'addedNodes').map((n) => n.textContent), [], 'a help line was added');
-  assert.ok(line.isConnected && line.previousElementSibling.matches('.review-judge-at'), 'the judge help line stays under its line');
+  assert.ok(line.isConnected && line.nextElementSibling.matches('.insp-review'), 'the judge help line stays above the reviews');
 });
 
 // A cost that holds a step priced as an estimate (#1585: its usage was read in part, or not at all) is shown with `~`
@@ -252,9 +257,11 @@ test('3D View marks an estimated cost so far with ~ in a card\'s details', async
   await settle();
   const box = w.document.querySelector('#panel-belt3d .b3-detail');
   w.scene3d.o.pick('sample:c7-9');
-  assert.match(box.textContent, /Cost so far ~\$0\.50 · /, 'an estimated card');
+  // The cost is a measure (ctx.text), a count tile of turns after it: read the measure alone.
+  const cost = () => Array.from(box.querySelectorAll('.fact-measure'), flat).find((t) => t.startsWith('Cost so far'));
+  assert.equal(cost(), 'Cost so far~$0.50', 'an estimated card');
   w.scene3d.o.pick('sample:c3-63');
-  assert.match(box.textContent, /Cost so far \$1\.25 · /, 'a card with none stays exact');
+  assert.equal(cost(), 'Cost so far$1.25', 'a card with none stays exact');
 });
 
 // Landed and Cost keep their rows by card (issue 547): each new part drew every row anew, so the focus, a selection

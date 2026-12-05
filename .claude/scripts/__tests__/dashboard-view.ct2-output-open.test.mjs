@@ -4,8 +4,8 @@
 // closed. Needs you kept its row but never drew a longer output into it, and Lanes drew its rows anew, its output
 // closed. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, deliver, next, trackOf, full, cases, openEvery, outText } from './dashboard-view.helpers.mjs';
-import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
+import { T0, iso, deliver, next, trackOf, full, cases, outText } from './dashboard-view.helpers.mjs';
+import { v2, shown, inspectSteps } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const at = (s) => iso(T0 - 1000000 + s * 1000);
@@ -21,8 +21,9 @@ test('v2 On the Belt: a step\'s "Show output" on the timeline stays open, with t
     { name: 'tests failed', state: 'failed', sec: 100, at: at(700), why: 'exit 1', output: tail }, { name: 'fix 1', state: 'now', sec: null }] });
   card.track = track('not ok 1 - pays once');
   deliver(w, data);
-  const row = () => shown(w, 'belt').querySelector(`li[data-key="sample:${card.card}"]`);
-  openEvery(w, row().querySelector('details.track-detail'));
+  // The card's timeline is in its Card Inspector, drawn again there on a refresh.
+  inspectSteps(w, shown(w, 'belt').querySelector(`li[data-key="sample:${card.card}"]`));
+  const row = () => w.document.querySelector('#card-inspect .insp-body');
   row().querySelector('details.output').open = true;
   card.track = track('not ok 1 - pays once\nnot ok 2 - refunds');
   next(w, data);

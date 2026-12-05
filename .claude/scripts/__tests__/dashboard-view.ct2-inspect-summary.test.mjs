@@ -2,8 +2,8 @@
 // The Card Inspector's summary on Control Tower v2 (parts/belt-inspect.js summary, panels/belt.js inspectLines) in
 // jsdom: a belt card's full live line (the time in the step, "now: ...", its model replies and the time since its last
 // output, counting on), its wait, hold and blocked lines, "Review N passed" and "Back to Build" with its reason, while
-// its Reviews tab keeps the review list with the judge chips and "Fix loop ended". The main screen's rows keep their
-// own lines in this slice. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
+// its Reviews tab keeps the review list with the judge chips, "Fix loop ended" and the judge's sentence. The main
+// screen's rows show none of these (dashboard-view.ct2-belt-row.test.mjs). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { T0, iso, deliver, next, full, panel, trackOf, counts, tick, cases } from './dashboard-view.helpers.mjs';
 import { v2, $, flat, key } from './dashboard-view.ct2-helpers.mjs';
@@ -75,8 +75,8 @@ test('a blocked push: the summary has Review 3 passed, the step in the bad colou
 
 // Bug it catches: one card's Inspector that drops one of its parts: the Reviews tab losing the review list, the judge
 // chips or "Fix loop ended" once the summary holds the live line, or the summary losing the live line or the wait line
-// while the Reviews tab shows; or the main-screen row losing its own live line and reviews in this slice.
-test('one card\'s Inspector has its reviews with judge chips and Fix loop ended, its full live line and its wait line; the row keeps its lines', () => {
+// while the Reviews tab shows; or the Reviews tab losing the judge's sentence once the row no longer draws reviews.
+test('one card\'s Inspector has its reviews with judge chips and Fix loop ended, the judge\'s sentence, its full live line and its wait line', () => {
   const w = page(), sum = open(w, 'sample:c3-63');
   insp(w).querySelector('.insp-tabs [data-tab="reviews"]').click();
   assert.deepEqual(Array.from(sum.querySelector('.insp-live').children, flat), ['3 min in this step', 'now: running a command', '3 model replies', '8 s since its last output']);
@@ -85,9 +85,14 @@ test('one card\'s Inspector has its reviews with judge chips and Fix loop ended,
   assert.equal(reviews.length, 2);
   assert.deepEqual(Array.from(reviews[0].querySelectorAll('.insp-judge [data-sort]'), (b) => b.dataset.sort), ['accepted', 'declined']);
   assert.equal(flat(reviews[1].lastElementChild), 'Fix loop ended: a fixed finding came back, all findings P2 or P3 (2 reviews)');
-  const r = row(w, 'sample:c3-63');
-  assert.match(flat(r.querySelector('.track-now')), /now: running a command/);
-  assert.equal(r.querySelectorAll(':scope > .reviews > *').length, 2);
+  // Once, above the reviews, and still once after another tab and back.
+  const said = () => Array.from(insp(w).querySelectorAll('.insp-judge-help'), flat);
+  assert.deepEqual(said(), ['The judge decides which review findings the builder must fix.']);
+  assert.equal(reviews[0].previousElementSibling.classList.contains('insp-judge-help'), true);
+  insp(w).querySelector('.insp-tabs [data-tab="steps"]').click();
+  insp(w).querySelector('.insp-tabs [data-tab="reviews"]').click();
+  assert.deepEqual(said(), ['The judge decides which review findings the builder must fix.']);
+  assert.equal(insp(w).querySelector('.insp-review').previousElementSibling.classList.contains('insp-judge-help'), true);
 });
 
 // Bug it catches: Esc after Live Activity, opened from the Inspector's "now:", gives the focus to that "now:" (hidden
@@ -109,37 +114,31 @@ test('Esc after Live Activity from the Inspector\'s now:, and after Open Card In
   assert.equal(w.document.activeElement, go, `the focus after Esc: ${w.document.activeElement.outerHTML.slice(0, 80)}`);
 });
 
-// Bug it catches: the row's `now:` opens Live Activity, then Open Card Inspector; the card's next command makes the row
-// draw a new `now:` button, so the opener the overlays keep is a detached node, and Esc after Live Activity from the
-// Inspector, or after Open Card Inspector again, leaves the keyboard focus nowhere. It must go to the row's new `now:`.
-test('Esc after a live update replaced the row\'s now: that opened the Inspector gives the focus to the row\'s new now:', () => {
-  const w = page(), nowOf = () => row(w, 'sample:c3-63').querySelector('.track-now [data-act="live-activity"]');
+// Bug it catches: the Inspector's `now:` opens Live Activity, then Open Card Inspector; the card's next command draws a
+// new `now:` in the Inspector, so an opener the overlays keep as that detached node leaves the keyboard focus nowhere
+// after Esc. The row has no `now:` any more (it is only in the Inspector), so Esc goes to the row's Inspect.
+test('Esc after a live update replaced the Inspector\'s now: gives the focus back to the row\'s Inspect', () => {
+  const w = page(), go = row(w, 'sample:c3-63').querySelector('[data-act="inspect"]');
   const inspNow = () => insp(w).querySelector('.insp-live [data-act="live-activity"]');
-  const old = nowOf();
-  old.focus();
+  assert.equal(row(w, 'sample:c3-63').querySelector('[data-act="live-activity"]'), null, 'the row has no now:');
+  go.focus();
+  go.click();
+  const old = inspNow();
   old.click();
   $(w, '#live-activity [data-act="open-inspector"]').click();
   next(w, snap('Read: lib/a.sh'));
-  const fresh = nowOf();
-  assert.equal(old.isConnected, false, 'the live update drew a new now: button in the row');
+  assert.equal(old.isConnected, false, 'the live update drew a new now: in the Inspector');
+  assert.equal(go.isConnected, true, 'the row keeps its Inspect through a live update');
   inspNow().click();
   assert.equal(w.CT_OVERLAYS.shows($(w, '#live-activity')), true, 'Live Activity opened from the Inspector');
   key(w, 'Escape', w.document.activeElement);
-  assert.equal(w.document.activeElement, fresh, `the focus after Esc from Live Activity: ${w.document.activeElement.outerHTML.slice(0, 80)}`);
-  fresh.click();
-  $(w, '#live-activity [data-act="open-inspector"]').click();
-  next(w, snap('Bash: npm test'));
-  const third = nowOf();
-  assert.equal(fresh.isConnected, false, 'a second live update drew a new now: button');
+  assert.equal(w.document.activeElement, go, `the focus after Esc from Live Activity: ${w.document.activeElement.outerHTML.slice(0, 80)}`);
+  go.click();
   inspNow().click();
   $(w, '#live-activity [data-act="open-inspector"]').click();
-  assert.equal(w.CT_OVERLAYS.shows(insp(w)), true, 'Open Card Inspector again opened the Inspector');
-  key(w, 'Escape', w.document.activeElement);
-  assert.equal(w.document.activeElement, third, `the focus after Esc from the Inspector: ${w.document.activeElement.outerHTML.slice(0, 80)}`);
-  // The card's step reports no command: the row has no `now:` any more, so Esc goes to the row's Inspect.
-  third.click();
   next(w, snap(null));
-  assert.equal(nowOf(), null, 'the row has no now: once no command is reported');
+  assert.equal(inspNow(), null, 'the Inspector has no now: once no command is reported');
+  assert.equal(w.CT_OVERLAYS.shows(insp(w)), true, 'Open Card Inspector opened the Inspector');
   key(w, 'Escape', w.document.activeElement);
-  assert.equal(w.document.activeElement, row(w, 'sample:c3-63').querySelector('[data-act="inspect"]'), `the focus after Esc with no now:: ${w.document.activeElement.outerHTML.slice(0, 80)}`);
+  assert.equal(w.document.activeElement, go, `the focus after Esc from the Inspector: ${w.document.activeElement.outerHTML.slice(0, 80)}`);
 });

@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { T0, iso, VIEW, panel, deliver, next, full, settle, trackOf, timesOf, cases, openEvery } from './dashboard-view.helpers.mjs';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { v2, inspectSteps, flat } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -138,7 +138,7 @@ test('Needs you: blocked and waiting cards of a project that skips the Test step
     assert.ok(blocked && waiting, `the Needs you rows of ${repo}'s blocked and waiting cards`);
     assert.deepEqual(names(blocked.querySelector('ol.track6')), skip === true ? FIVE : SIX, `the blocked track of ${repo} (testSkip ${skip})`);
     assert.deepEqual(names(waiting.querySelector('ol.track6')), skip === true ? FIVE : SIX, `the waiting track of ${repo} (testSkip ${skip})`);
-    assert.equal(blocked.querySelector('.stopped').textContent, skip === true ? 'Failed at Land (step 4 of 5)' : 'Failed at Land (step 5 of 6)', `the failed step of ${repo}, counted among the steps drawn`);
+    assert.equal(flat(blocked.querySelector('.stopped')), skip === true ? 'Failed at LandStep4 of 5' : 'Failed at LandStep5 of 6', `the failed step of ${repo}, counted among the steps drawn`);
   }
 });
 
@@ -148,7 +148,7 @@ test('Needs you: a card that failed in the Test step keeps that step and its sum
   const w = page({ blocked: [blockedCard(0, true, '+++!..')] });
   const li = rowOf(w, 'blocked', 'c2-31');
   assert.deepEqual(names(li.querySelector('ol.track6')), SIX, 'the track of a card failed in Test, testSkip true');
-  assert.equal(li.querySelector('.stopped').textContent, 'Failed at Test (step 4 of 6)', 'the summary of the failed Test step, testSkip true');
+  assert.equal(flat(li.querySelector('.stopped')), 'Failed at TestStep4 of 6', 'the summary of the failed Test step, testSkip true');
 });
 
 // Bug it catches: a Needs you row kept its key, so turning the rule on kept six chips, and turning it off kept five.
@@ -159,7 +159,7 @@ test('Needs you: blocked and waiting rows draw their track again when the rule c
   assert.deepEqual(tracks(), [SIX, SIX], 'blocked and waiting tracks with testSkip false');
   next(w, dataOf(at(true)));
   assert.deepEqual(tracks(), [FIVE, FIVE], 'blocked and waiting tracks after testSkip turned from false to true');
-  assert.equal(rowOf(w, 'blocked', 'c2-31').querySelector('.stopped').textContent, 'Failed at Land (step 4 of 5)', 'the blocked summary after testSkip turned true');
+  assert.equal(flat(rowOf(w, 'blocked', 'c2-31').querySelector('.stopped')), 'Failed at LandStep4 of 5', 'the blocked summary after testSkip turned true');
   next(w, dataOf(at(false)));
   assert.deepEqual(tracks(), [SIX, SIX], 'blocked and waiting tracks after testSkip turned from true to false');
 });
@@ -187,17 +187,14 @@ test('Landed Today: the timeline of a card, and of its earlier attempt, has no s
   }
 });
 
-// The same timeline in On the Belt (drawn as its fold opens) and Needs you, and a snapshot with no records (its 17
+// The same timeline in On the Belt (in a card's Card Inspector) and Needs you, and a snapshot with no records (its 17
 // summed slots, the tests slot skipped). Bug it catches: these drew the skipped test run with the rule on.
 test('On the Belt and Needs you: the timeline has no skipped test run with the rule on, from records or summed slots', () => {
   const slots = (card) => ({ ...card, track: { ...card.track, detail: card.track.detail.map((s) => (s.name === 'tests' ? { ...s, state: 'skipped' } : s)) } });
   const w = page({ belt: RULES.map(([, , skip], k) => withRecords(beltCard(k, skip))), blocked: RULES.map(([, , skip], k) => withRecords(blockedCard(k, skip))),
     waiting: RULES.map(([, , skip], k) => slots(waitingCard(k, skip))) });
   for (const [repo, skip, k] of RULES.map(([r, , s], i) => [r, s, i])) {
-    const fold = panel(w, 'belt').querySelector(`li[data-key="${repo}:c1-${21 + k}"] .more > details.track-detail`);
-    fold.open = true;
-    fold.dispatchEvent(new w.Event('toggle'));
-    const open = panel(w, 'belt').querySelector(`li[data-key="${repo}:c1-${21 + k}"] .more > details.track-detail`);
+    const open = inspectSteps(w, panel(w, 'belt').querySelector(`li[data-key="${repo}:c1-${21 + k}"]`));
     assert.deepEqual(bars(open), BARS(skip), `the belt timeline of ${repo} (testSkip ${skip})`);
     assert.deepEqual(bars(openEvery(w, rowOf(w, 'blocked', `c2-${31 + k}`).querySelector('details.track-detail'))), BARS(skip), `the blocked timeline of ${repo} (testSkip ${skip})`);
     const tests = bars(openEvery(w, rowOf(w, 'waiting', `c3-${41 + k}`).querySelector('details.track-detail'))).filter((n) => n === 'Tests');

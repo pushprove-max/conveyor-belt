@@ -4,7 +4,7 @@
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { deliver, next, P, trackOf, counts, full, cases, openEvery, measures, countTiles } from './dashboard-view.helpers.mjs';
-import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
+import { v2, shown, inspectSteps } from './dashboard-view.ct2-helpers.mjs';
 // v2's page at Live Floor's On the Belt; shown() opens the view that shows each panel a check reads.
 const ACTIVE = '?tab=overview&view=active';
 
@@ -41,9 +41,9 @@ test('a fix session is labelled with what started it, its reason on hover, never
     const d = full();
     d.panels.belt.data.cards[0].track = trackOf('++>...', label, { records: [...before, { name: label, state: 'now', sec: null }] });
     next(w, d);
-    openEvery(w, shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
-    const row = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]'), bars =row.querySelectorAll('.timeline > li.tl-item .tl-label');
-    const pill = row.querySelector('.row-main .chip');
+    // The bars are in the card's Card Inspector.
+    const row = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]'), bars = inspectSteps(w, row).querySelectorAll('.timeline > li.tl-item .tl-label');
+    const pill = row.querySelector('.row-meta > .chip');
     assert.equal(bars[bars.length - 1].textContent, pill.textContent, 'the pill and the bar in progress say the same');
     return [pill.textContent, pill.title];
   };
@@ -81,10 +81,16 @@ test('a card shows one line a finished review: none, one, three, and one recorde
     const data = full();
     data.panels.belt.data.cards[0].reviews = reviews;
     next(w, data);
-    const ul = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] .reviews');
-    // Each line is the parts of its review's fold summary, then its "Fix loop ended" line under it (parts/belt-reviews.js row()).
-    return ul.hidden ? null : Array.from(ul.children, (li) => [...li.querySelector(':scope > details > summary > .review-parts').children, ...li.querySelectorAll(':scope > .loop-end')]
-      .map((n) => n.textContent).join(' ').trim());
+    // The reviews are in the card's Card Inspector (its Reviews tab), never on its row.
+    const row = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
+    assert.equal(row.querySelector('.reviews, .review-fold, .review-sum'), null, 'no review on the row');
+    row.querySelector('[data-act="inspect"]').click();
+    const insp = w.document.getElementById('card-inspect');
+    insp.querySelector('.insp-tabs [data-tab="reviews"]').click();
+    // Each line is the parts of its review's fold summary, then its "Fix loop ended" line under it (drawReviews()).
+    const blocks = Array.from(insp.querySelectorAll('.insp-review'));
+    return blocks.length ? blocks.map((b) => [...b.querySelector('.review-sum').children, ...b.querySelectorAll(':scope > .loop-end')]
+      .map((n) => n.textContent).join(' ').trim()) : null;
   };
   const r = (round, verdict, c) => ({ round, verdict, counts: c, sec: 60, fixed: false });
   deliver(w, full());
@@ -113,7 +119,7 @@ test('a card shows one line a finished review: none, one, three, and one recorde
   Object.assign(data.panels.landed.data.cards[0], { reviews: 3, followups: [31, 32], rounds: [r(1, 'NO-GO', counts(0, 2, 0, 0)), r(2, 'NO-GO', null), { ...r(3, 'NO-GO', counts(0, 1, 1, 0)), survived: [{ id: 'E1', rounds: 2 }], loopEnd: { stop: 'max-reviews', own: 3, rounds: 0 } }],
     track: trackOf('+++++!', '', { reason: 'GitHub did not close the issue' }) });
   next(w, data);
-  // Its review rows are the belt's (row(): the parts, then "Fix loop ended" under the row), then the follow-ups chip.
+  // Its review rows (REVIEWS.row(): the parts, then "Fix loop ended" under the row), then the follow-ups chip.
   const landed = shown(w, 'landed').querySelectorAll('.rows > li');
   assert.deepEqual(Array.from(landed[0].querySelectorAll(':scope > .reviews > li'), (li) => [...li.querySelector(':scope > details > summary > .review-parts').children,
     ...li.querySelectorAll(':scope > .loop-end')].map((n) => n.textContent).join(' ').trim()),
@@ -168,7 +174,7 @@ test('a card waiting on a same-file card reads "waiting on #N (state)" on the be
   // The belt card keeps the review track it waits to begin.
   Object.assign(data.panels.belt.data.cards[0], { step: 'waiting', waitsOn: { card: 'c1-55', issue: 55, state: 'queued' } });
   deliver(w, data);
-  const chip = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] .row-main .chip').textContent;
+  const chip = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] .row-meta > .chip').textContent;
   assert.ok(chip.includes('Waiting on #55 (queued)') && !/Review/.test(chip), `the belt chip: ${chip}`);
 });
 

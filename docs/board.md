@@ -254,7 +254,7 @@ the note under **Pause all projects** say what the button does, at each width.
     builder gave no line. Code shows as code, and each sentence is on its own line. A **Likely** or **Uncertain** chip
     marks what the session did not verify. A finding's level (**P0** to **P3**) and ID (**E1**, **E2** and so on)
     show as chips too. With every project shown, these lines do not
-    show: pick a project. In On the belt, a card that lets another card land first shows "Waiting behind #N". When that other card has no issue, it shows the card's name in place of
+    show: pick a project. In the Card Inspector of a card on the belt, a card that lets another card land first shows "Waiting behind #N". When that other card has no issue, it shows the card's name in place of
     #N. Hover
     over it or tap it to see what the card does while it waits. A main-red fix that takes a slot beyond the cap shows
     "beyond the cap" and why. These two show with every project shown too. Above the
@@ -267,7 +267,8 @@ the note under **Pause all projects** say what the button does, at each width.
     times; it retries the card in the project that the drawer names); or **Landed #N** with its start time, landing
     time, overall time, reviews and cost and **Open Landed Today**. A part that was split again shows **Split, not
     built**. Press Esc or **Close** to close the drawer.
-  - Review rows: in **On the belt** and in **Landed today**, each finished review of a card has one row. The row shows the review and its
+  - Review rows: in **Landed today**, each finished review of a card has one row. On the belt shows the reviews of a
+    card in its Card Inspector. The row shows the review and its
     result, for example **Review 1: changes asked**. Then it shows a mark for each severity count, for example **2
     P1**, and a red chip for the findings that came back after their fix rounds. At the right are the judge's chips:
     **Accepted**, **Declined**, **Outside** and **Self-heals**, each with its count. A chip with a count of 0 does
@@ -677,10 +678,13 @@ limit of the project that **Show** picks, and the toggle **List** and **Stages**
 the review follow-ups of those projects that are queued or held, as the head of **Queue (builds next)** counts them.
 A follow-up on the belt is not counted. The view opens at **List**. The count and the toggle also show when no card is on the belt.
 
-- **List** shows a row for each card. After the card's times, chips show its notes: "Stalled once", "Waiting behind
-  #N", why it took a slot beyond the cap, for example "beyond the cap: main is red", and the split of its issue, for
-  example "Would have split into 2". Hover over "Waiting behind #N" or tap it to see what the card does while it
-  waits. Under its steps are its buttons and **Inspect**. With no card, the list says "The belt is empty".
+- **List** shows a row for each card. The row has the card's head (its reference, marks, title and lane), one line
+  under it and its steps. The line shows when the card started and its overall time, a chip for its step, the time
+  in this step while a step runs (for example "3 min in this step"), the project, the model and effort, and the cost.
+  A card with no step in work shows no time in the step. Under its steps are its buttons and **Inspect**. All text on
+  the row is the size of the title or smaller. The row does not show the reviews, **now:**, the time since the last
+  output, "Review 3 passed", "Back to Build" or the card's notes: open **Inspect** to see them. With no card, the list
+  says "The belt is empty".
 - **Stages** shows a column for each step: Build, Review, Fix, Test, Land and Push. A card is in the column of its
   step in work. It shows its time in the step, its cost and tokens, its model and effort, and **now:**. Click a card
   or its **Inspect** to open its Card Inspector. A column with no card says "Idle".
@@ -690,7 +694,7 @@ A follow-up on the belt is not counted. The view opens at **List**. The count an
   the full test suite, the open Landing PR and the check run. Click the box, or its **Push & Checks**, to open that
   view for the project of the box.
 
-Click **now:** on a row, a Stages card or the Card Inspector to open **Live Activity**. It shows the card's title, what the card does now and the raw
+Click **now:** on a Stages card or in the Card Inspector to open **Live Activity**. It shows the card's title, what the card does now and the raw
 command or action in a terminal box. **Open Card Inspector** opens the Card Inspector of the card.
 
 **Inspect** opens the **Card Inspector** of the card at the right of the page. Its head shows the card's project,
@@ -703,8 +707,10 @@ its last output. The Card Inspector has four tabs. The arrow keys move between t
 - **Steps & Timeline**: the steps of the card and every recorded step. A test step shows its wait and its run, for
   example "wait 40 s · run 1 min". A lint step has a fold for each lint command. A failed test step has a fold for
   each failing test file, with "Timed out" for a file its time limit stopped, and each case with its **Expected** and
-  **Got** values.
-- **Reviews (N)**: a block for each finished review. Its first row shows the review, a mark for each severity count,
+  **Got** values. When Conveyor retries the card, the Inspector moves to the new attempt. An earlier attempt that
+  you opened stays open.
+- **Reviews (N)**: a block for each finished review. When a review has judge chips, a line above the blocks says
+  "The judge decides which review findings the builder must fix." The first row of a block shows the review, a mark for each severity count,
   and one red chip for the findings that came back after their fix rounds. Its **Judge** row has four chips:
   **Accepted**, **Declined**, **Outside** and **Self-heals**, each with its count, a zero too. Press a chip with a
   count to see those findings under the row: each one with its severity, its file and line, the reviewer's text and
@@ -1815,7 +1821,7 @@ which one stops it and how to start the picks again.
 A card with no GitHub issue also has **Start now**, in the group **Held cards with no GitHub issue** of Held and in the
 groups of Queue. It shows "Click again to start <card id> now", and the second click sends `conveyor.sh
 control now` with the card id. A card that waits on an open issue has no **Start now**. When the card takes a slot
-beyond **Cards at once**, its row in On the belt shows "beyond the cap: control now" and the card id.
+beyond **Cards at once**, its Card Inspector shows "beyond the cap: control now" and the card id.
 
 ## Settings for one card
 
@@ -2109,9 +2115,9 @@ issue number, as a link, and the issue title.
 
 ## Card steps
 
-- In On the belt and Landed today, open **Show the time of every step** to see each step of a card on one time
-  axis. The judge of a review has a bar of its own, with its own time. The review's time already includes the
-  judge's time, so the time in steps under the axis counts the judge's time one time only.
+- In Landed today, open **Show the time of every step** to see each step of a card on one time axis. For a card in
+  On the belt, open its Card Inspector: **Steps & Timeline** shows the same steps. The judge of a review has a bar
+  of its own, with its own time. The review's time already includes the judge's time, so the time in steps under the axis counts the judge's time one time only.
 - An earlier attempt of the card is one closed line above its steps. An attempt that ended shows **Earlier attempt**,
   its start and end times, its time, a red **Ended** chip, and under them the part **Ended because** with the first
   sentence of the reason. An attempt that a review blocked shows "Earlier attempt: <times>, <time>, blocked:" and what
@@ -2171,7 +2177,7 @@ issue number, as a link, and the issue title.
   ([Lint](configuration.md#lint)).
 - After a review passes, the card gets ready to land. It checks that its change still fits main, runs lint, and can
   wait before its Test or Land step. In that time the Land step shows "Land: getting ready" as running, and Build
-  shows as done. The card's row shows a chip such as "Review 3 passed", then a chip that says what the card does:
+  shows as done. The Card Inspector shows a chip such as "Review 3 passed", then a chip that says what the card does:
   "Checking that the change still fits main", "Lint", or "Waiting for" and what it waits for (the landing turn, room
   under the card cap or the release). The Test step stays to come until its tests run.
 - When the card's records do not say what it does, as for a card from before these records, the row says "Between
@@ -2179,7 +2185,7 @@ issue number, as a link, and the issue title.
   "Writing the brief".
 - When the change no longer fits `main` at the landing, the card builds its change again on the new `main` (or ports
   it). The card goes back to Build. While it builds again, the Build step shows "Build: rebuilding after a conflict"
-  in the warning colour, with the mark ↩. The card's row shows the chip "Back to Build" and a chip with the reason:
+  in the warning colour, with the mark ↩. The Card Inspector shows the chip "Back to Build" and a chip with the reason:
   the files that conflict and the issue or card that changed them on `main`, such as "Conflict in a.txt with #5". When the records do not name the files, the reason is "The change conflicts with main". The timeline has a
   **Back to Build** row with the same reason. After the new build, the review runs again. When the new build changes
   only documentation (`*.md` files) and the rest of the change is the one the last review read, that review stays and

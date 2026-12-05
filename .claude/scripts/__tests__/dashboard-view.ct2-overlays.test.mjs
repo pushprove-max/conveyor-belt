@@ -369,13 +369,17 @@ test('v2 page: a step pill, a fix label and a push failure open their full words
   assert.equal(pill.getAttribute('aria-describedby'), 'tip');
   pill.click();
   assert.equal(tipText(w), null, 'a second tap closes them');
-  const failed = row.querySelector('.track-now .failed');
+  // The push failure is in the card's Card Inspector, with its live line (the row shows none).
+  assert.equal(row.querySelector('.failed'), null, 'no push failure line on the row');
+  const failedIn = () => { inView(w, 'belt').querySelector('li[data-key="sample:c3-63"] [data-act="inspect"]').click(); return $(w, '#card-inspect .insp-live .failed'); };
+  const failed = failedIn();
   failed.click();
   assert.equal(tipText(w), `Push failed: ${card.track.reason}`, 'a cut push failure opens in full');
   w.document.body.click();
   assert.equal(tipText(w), null, 'a tap elsewhere closes it');
   assert.equal(failed.hasAttribute('aria-describedby'), false);
-  failed.click();
+  key(w, 'Escape');  // closes the Inspector; Escape on the row's step pill, with no overlay open:
+  pill.click();
   key(w, 'Escape');
   assert.equal(tipText(w), null, 'Escape closes it');
   const fix = Array.from(openEvery(w, inView(w, 'landed').querySelector('details.track-detail')).querySelectorAll('.timeline .tl-label')).find((l) => /^Fix 1/.test(l.textContent));
@@ -384,7 +388,7 @@ test('v2 page: a step pill, a fix label and a push failure open their full words
   // The line drawn again (a new push failure came in) takes the item it was opened from away: the words close.
   const d2 = clone(data);
   d2.panels.belt.data.cards[0].track.reason = 'exit 1 (the remote refused the push)';
-  inView(w, 'belt').querySelector('li[data-key="sample:c3-63"] .track-now .failed').click();
+  failedIn().click();
   assert.equal(tipText(w), `Push failed: ${card.track.reason}`, 'open before the new failure comes in');
   next(w, d2);
   tick(w, 1000);

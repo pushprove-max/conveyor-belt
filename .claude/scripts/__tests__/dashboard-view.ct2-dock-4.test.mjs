@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { T0, iso, clone, panel, deliver, next, settle, P, trackOf, counts, full, openEvery, fig } from './dashboard-view.helpers.mjs';
-import { v2, $, shown } from './dashboard-view.ct2-helpers.mjs';
+import { v2, $, shown, inspectSteps } from './dashboard-view.ct2-helpers.mjs';
 
 // Needs you lists the cards of every record, so the answer carries the card's repository with its number.
 // Bug: only the number was sent, and the host acted on main's issue of that number: approving another repository's
@@ -333,12 +333,18 @@ test("a review step says what the judge made of it, in flight and landed, and on
   data.panels.landed.data.cards.push({ ...clone(two), repo: 'widgetshop', card: 'c9-9', issue: 9, fixes: 1, rounds:[r(1, 'NO-GO', true, { ran: true, accepted: 2, declined: 0, go: false }), r(2, 'GO', false, { ran: false, why: 'the review had no finding' })] });
   deliver(w, data);
   const row = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
-  openEvery(w, row.querySelector('details.track-detail'));
-  // In flight, each finished review's judge chips (a 0 left out), and no judge line beside them.
-  assert.deepEqual(said(row.querySelector('.reviews')), [], 'no judge line on a card in flight');
-  assert.deepEqual(Array.from(row.querySelectorAll('.reviews > li'), (li) => Array.from(li.querySelectorAll('.review-judge > *'), (b) => b.textContent).join(', ')),
+  // In flight, the row shows no review; its Inspector's Reviews tab has each finished review's judge chips (the ones
+  // with a count open a list), and no judge line beside them.
+  assert.equal(row.querySelector('.reviews, .review-judge'), null, 'no review on the row of a card in flight');
+  row.querySelector('[data-act="inspect"]').click();
+  const insp = w.document.getElementById('card-inspect');
+  insp.querySelector('.insp-tabs [data-tab="reviews"]').click();
+  assert.deepEqual(said(insp.querySelector('.insp-body')), [], 'no judge line on a card in flight');
+  assert.deepEqual(Array.from(insp.querySelectorAll('.insp-review'), (s) => Array.from(s.querySelectorAll('.insp-judge [data-sort]'), (b) => b.textContent).join(', ')),
     ['Accepted 1, Declined 2', 'Declined 1', ''], 'each finished review of a card in flight');
-  assert.deepEqual(Array.from(row.querySelectorAll('.tl-item'), (li) => said(li).join('')), SAID, 'each review step of its timeline');
+  // Its timeline is in the Inspector's Steps & Timeline tab.
+  insp.querySelector('.insp-tabs [data-tab="steps"]').click();
+  assert.deepEqual(Array.from(insp.querySelectorAll('.insp-body .tl-item'), (li) => said(li).join('')), SAID, 'each review step of its timeline');
   const landed = shown(w, 'landed').querySelector('.rows > li');
   // Its review rows: the belt's judge chips (a 0 left out), and no judge line beside them.
   assert.deepEqual(said(landed.querySelector(':scope > .reviews')), [], 'no judge line on a landed card\'s review rows');
@@ -532,7 +538,7 @@ test('a card whose tests passed on re-run is drawn with "passed on re-run", neve
   const test6 = row.querySelectorAll('ol.track6 > li.step6')[3];
   assert.equal(test6.querySelector('.step-name').textContent, 'Test passed on re-run');
   assert.match(test6.getAttribute('aria-label'), /^Test passed on re-run: done/);
-  const bar = openEvery(w, row.querySelector('details.track-detail')).querySelector('.timeline > li.tl-item .tl-label');
+  const bar = inspectSteps(w, row).querySelector('.timeline > li.tl-item .tl-label');
   assert.equal(bar.firstChild.textContent, 'Tests');
   assert.ok(Array.from(bar.querySelectorAll('.chip'), (c) => c.textContent).includes('passed on re-run'), 'the Tests bar says it passed on re-run');
   // A plain success: Test, with no such words.
@@ -552,7 +558,7 @@ test('a Tests bar shows its run\'s case total, kept once the run ended', () => {
   const rec = (n, i) => ({ name: 'tests passed', state: 'done', sec: 60, at: iso(T0 - (cases.length - i) * 60000), ...(n === undefined ? {} : { cases: n }) });
   data.panels.belt.data.cards[0].track = trackOf('++++>.', 'landing', { records: cases.map(rec) });
   deliver(w, data);
-  const bars = openEvery(w, shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail')).querySelectorAll('.timeline > li.tl-item .tl-label');
+  const bars = inspectSteps(w, shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]')).querySelectorAll('.timeline > li.tl-item .tl-label');
   const chips = Array.from(bars, (b) => Array.from(b.querySelectorAll('.chip'), (c) => c.textContent).filter((t) => /\btests?$/.test(t)));
   assert.deepEqual(chips, [['7 tests'], ['4 tests'], ['1 test'], [], []],
     'runs of 7, 4 and 1 cases each show their own total ("1 test" for one); a run with no total and a run of 0 show none');
@@ -566,8 +572,7 @@ test('a passing test run flags no slow file, though its step holds an old slow l
   const rec = (sec, slow) => ({ name: 'tests passed', state: 'done', sec, at: iso(T0 - sec * 1000), ...(slow === undefined ? {} : { slow }) });
   data.panels.belt.data.cards[0].track = trackOf('++++>.', 'landing', { records: [rec(240, [{ file: 's.test', cpu: 10.24, budget: 8 }]), rec(60)] });
   deliver(w, data);
-  openEvery(w, shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
-  const items = Array.from(shown(w, 'belt').querySelectorAll('li[data-key="sample:c3-63"] details.track-detail .timeline > li.tl-item'));
+  const items = Array.from(inspectSteps(w, shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]')).querySelectorAll('.timeline > li.tl-item'));
   assert.ok(items.length >= 2);
   for (const li of items) {
     assert.doesNotMatch(li.textContent, /slow file|budget/i);
