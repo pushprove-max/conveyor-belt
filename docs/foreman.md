@@ -332,8 +332,9 @@ files in starts new issues held, follow-ups too. That is the record of the repos
 Else it is the record of the checkout the command runs in. The records of other projects do not change. A command that files no
 issue runs as usual: `gh issue edit` and the other `gh issue` subcommands, a `gh api` call on one issue or on comments
 (`repos/<owner>/<name>/issues/<number>` or `.../issues/comments`, with any method, the owner and name written out or as
-`{owner}/{repo}`, and a body in quotes with code spans, `$` or line breaks in it), a
-`gh api` read with no field, a `curl` or `wget` read of one URL with no body and no method, a `curl` that sends a body to one URL on a host that is
+`{owner}/{repo}`, and a body in quotes with code spans, `$` or line breaks in it), a `gh api` call with any method on
+another path of a repository, written out with no `issues` part (such as `repos/<owner>/<name>/environments/production`
+with `--input <file>`), a `gh api` read with no field, a `curl` or `wget` read of one URL with no body and no method, a `curl` that sends a body to one URL on a host that is
 not GitHub's (such as a local proxy at `http://127.0.0.1:4000/...`, with a header value from a variable in double
 quotes), and a search such as `rg` or `grep` whose quoted pattern has `gh issue create` in it. A filing command that is
 not one plain `gh issue create` (see below) does not run, also when the host file has only one record. The Foreman is

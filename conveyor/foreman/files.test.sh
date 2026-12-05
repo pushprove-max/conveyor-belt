@@ -76,6 +76,19 @@ allowed 'gh api -X PATCH repos/{owner}/{repo}/issues/7 -F body=@b.md'
 filing 'gh api repos/o/n/issues/7 -f body=x; gh api repos/o/n/issues --input b.json'
 }
 
+# A gh api write to a repository path with no issues part (environment settings, #2886) files no issue: allowed. Bug
+# caught: any `gh api` with `--input` was read as a filing, so the Foreman could not set an environment's protection
+# rules. A post to the issues list, the import list or a path that `..` takes back to it still files one.
+t_settings() {
+case_ settings
+allowed "gh api -X PUT repos/o/n/environments/production --input b.json --jq '.name'"
+allowed 'gh api -X POST repos/o/n/environments/production/deployment-branch-policies -f name=main'
+filing 'gh api -X POST repos/o/n/issues -f title=x'
+filing 'gh api -X POST repos/o/n/import/issues --input b.json'
+filing 'gh api -X POST repos/o/n/environments/../issues --input b.json'
+filing 'gh api -X PUT repos/o/n/environments/production --input b.json; gh api repos/o/n/issues --input b.json'
+}
+
 # D3: filing words in a search's quoted pattern are text, not a command; a filing after the search, or in a command
 # substitution in its double-quoted pattern, still files.
 t_search() {
@@ -176,7 +189,7 @@ printf '%s\n' '#!/usr/bin/env bash' "exec bash $(printf %q "$SRC/foreman.sh") \"
 grep -qF '"permissionDecision":"deny"' "$T/err" || fail "the hook gave no deny on stderr, so the case proves nothing; command: $c; stderr: $(cat "$T/err" 2>/dev/null); calls: $(cat "$T/calls" 2>/dev/null)"
 }
 
-cases=(edit api search comment curl stderr)
+cases=(edit api settings search comment curl stderr)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
