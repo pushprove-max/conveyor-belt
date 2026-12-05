@@ -2114,6 +2114,13 @@ issue number, as a link, and the issue title.
 - When the card's records do not say what it does, as for a card from before these records, the row says "Between
   steps". No step shows as running: each step that ended shows as done. A card that has built never shows Build with
   "Writing the brief".
+- When the change no longer fits `main` at the landing, the card builds its change again on the new `main` (or ports
+  it). The card goes back to Build. While it builds again, the Build step shows "Build: rebuilding after a conflict"
+  in the warning colour, with the mark ↩. The card's row shows the chip "Back to Build" and a chip with the reason:
+  the files that conflict and the issue or card that changed them on `main`, such as "Conflict in a.txt with #5". When the records do not name the files, the reason is "The change conflicts with main". The timeline has a
+  **Back to Build** row with the same reason. After the new build, the review runs again. When the new build changes
+  only documentation (`*.md` files) and the rest of the change is the one the last review read, that review stays and
+  no new review runs.
 - Each lint check shows in the card's steps as **lint**, closed under its bar, on one line: "5 lint commands · 3 pass
   · 2 with no file or no finding of this change". Open it to see a row for each command: a short name (the
   script's file name, such as `lint-shell.sh`; the size check as "Size, limit 800 lines"; for an inline command, its

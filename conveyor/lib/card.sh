@@ -271,7 +271,7 @@ emptychange() { # <card> <issue number> <worktree> <branch, or ''>
 # shellcheck disable=SC2034 # locals that only its steps in lib/cardland.sh, or settle() (lib/claim.sh), read
 card() { # <card> <issue> [<branch> <tip>]
   local c=$1 n=$2 br=${3:-} tip=${4:-} wt=$CARDS/$1 issue b t pass res vis pvis pinh unclear msg d err isfu='' dec='' why ups='' fileup='' left='' rebased='' tfix='' last rc sec out merged away
-  local from='' fromk='' was='' mode='' note='' old more base inh='' ib='' rv=$REVIEW yesfrom='' extra
+  local from='' fromk='' was='' mode='' note='' old cf='' more base inh='' ib='' rv=$REVIEW yesfrom='' extra
   local yfile='' mline='' # yfile: ybase is written beside the worktree, as .approvals; mline: the brief line of the card's mockup copy (cardmockup())
   local me cc seen=none sect='' nyes=0 heldto='' vmode='' ybase rules sprompt asksaid hdr fin='' finrev earlier='' prv='' caught='' owe tdrop tsess='' cmsg rtr rrev ro='[]' pro='[]' rmsg ported='' kp='' mates=() t5=() trc ran apart='' back='' rf sf='' sk='' mk='' pk='' pt='' ps='' pre='' tb=false
   local vrule=on rounds=0 rep hard refix='' waitsec=0 behind='[]' cpid ctree chead cseen own kept='' docpass='' docs parsecheck='' pfix='' # waitsec, behind: the seconds it has waited on other cards, and those cards (settle())

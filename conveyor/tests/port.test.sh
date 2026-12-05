@@ -127,6 +127,33 @@ t_rebaseempty() {
   [ -z "$(ls "$T/$CASE/cards")" ] || fail "a rebuild that left no change left files beside the cards: $(ls "$T/$CASE/cards")"
 }
 
+# Bug it catches (#2958): the Board gave a card back in Build after a landing conflict one fixed reason for every
+# conflict, as the start lines of its rebuild (caphold()'s, while it waits for room under the cap, and began()'s) named
+# no file and no issue. landconflict() on git's own text of a three-way merge that conflicts (merge3(), as land() runs
+# it), main moved by a commit that closed #5: both lines name a.txt and #5. conflictof() on a text that names no file
+# gives {}; on one that names a file twice and a file with a space, each file once; on five files, three and a count.
+# Main moved by a branch card ("Conveyor card c9, branch b9", cardsubject()): the reason names card c9, not no one.
+t_rebaseconflict() {
+  rebasesetup 13
+  echo ':' > "$STUB/rebuild"
+  # wakeloop: the call caphold() makes once its start line is written; here it also ends the wait for room.
+  conflicted 13 'git -C "$R" commit -q --amend -m other -m "Closes #5" || exit 3; land1
+    t="rebase onto main conflicts: $(cd "$R" && export GIT_INDEX_FILE=$T/$CASE/index && git read-tree HEAD && merge3 "$wt.patch" 2>&1 || :)"
+    LOOPCARD=1; wakeloop() { rm -f "$wt.capheld"; }; go=end; landconflict
+    { conflictof "$wt" "" "rebase onto main conflicts: its three-way merge does not leave the card own change"
+      conflictof "$wt" "" "$(printf "rebase onto main conflicts: error: patch failed: b.txt:3\nerror: b.txt: patch does not apply\nU c d.txt")"
+      conflictof "$wt" "" "$(printf "rebase onto main conflicts: U a\nU b\nU c\nU d\nU e")"; } > "$T/$CASE/odd"
+    git -C "$R" commit -q --amend -m other -m "Conveyor card c9, branch b9" && conflictof "$wt" "$old" "$why" > "$T/$CASE/branch"'
+  local want='"Conflict in a.txt with #5"' got
+  got=$(st 'select(.issue == 13 and .step == "start" and .of == "rebase") | [.waitFor, .reason] | tojson' | tr '\n' ' ')
+  [ "$got" = "[\"cap\",$want] [null,$want] " ] || fail "the start lines of the rebuild after a conflict in a.txt, main moved by a commit that closed #5: $got"
+  got=$(tr '\n' ' ' < "$T/$CASE/odd")
+  [ "$got" = '{} {"reason":"Conflict in b.txt and c d.txt"} {"reason":"Conflict in a, b, c and 2 more"} ' ] \
+    || fail "conflictof on a text with no file, on b.txt named twice and c d.txt, and on five files: $got"
+  got=$(cat "$T/$CASE/branch" 2>/dev/null)
+  [ "$got" = '{"reason":"Conflict in a.txt with card c9"}' ] || fail "conflictof with main moved by a branch card (Conveyor card c9, branch b9): $got"
+}
+
 # Bug: the earlier loop's review was put back in place of the port's own before the yes was
 # checked, so a port whose visible change goes beyond its parent's yes landed on the earlier review's INHERITED: part.
 # The yes check (visgate(), lib/card.sh) of follow-up #100101, whose parent #7 has the owner's yes (inherit()), on

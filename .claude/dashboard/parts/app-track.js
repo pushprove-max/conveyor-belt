@@ -39,9 +39,13 @@
     if (s.name === 'Review' && n >= 1 && (n > 1 || s.state === 'now')) return `Review ${n}${num(s.of) && n <= s.of ? ` of ${s.of}` : ''}`;
     return fixName(s, n) || s.name;
   }
-  // Build step s's name in its reply check fix or lint fix, or after it; null for another step or state.
+  // A running Build step that rebuilds or ports the card's change after a landing conflict (track.jq back): drawn in
+  // the warning colour (ct-shell.css .step6[data-back]) with the mark ↩.
+  const backNow = (s) => s.name === 'Build' && s.back === true && s.state === 'now';
+  // Build step s's name in its reply check fix or lint fix, or after it, or in a rebuild; null for another step or state.
   function buildFixName(s) {
     if (s.name !== 'Build') return null;
+    if (backNow(s)) return 'Build: rebuilding after a conflict';
     if (s.replyFix === 'now' && s.state === 'now') return 'Build · reply check fix';
     if (s.replyFix === 'done' && s.state === 'done') return 'Build · reply check fixed';
     if (s.lintFix === 'now' && s.state === 'now') return 'Build · lint fix';
@@ -85,10 +89,11 @@
       const s = x.s, join = li.children[0], [mark, name, time] = li.children[1].children, label = stepName(s);
       // Each value is written only when it differs: every refresh of a card on the belt runs this for each step.
       setData(li, 'state', s.state);
+      setData(li, 'back', backNow(s) || null);
       setHidden(join, x.i === 0);
       setAttr(join, 'aria-hidden', 'true');
       setData(join, 'filled', s.state !== 'todo');
-      setText(mark, STEP_MARK[s.state]);
+      setText(mark, backNow(s) ? '↩' : STEP_MARK[s.state]);
       setText(name, label);
       // The step's time is drawn again only when what it shows changed (its key, kept on the node): a running step's
       // time counts on in place (since) through a refresh.

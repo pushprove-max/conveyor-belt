@@ -556,6 +556,8 @@ button, input { font: inherit; color: inherit; }
 .step6[data-state="now"] .step-chip { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .step6[data-state="now"] .step-chip.beat { animation: beat 260ms var(--ease) 1; }
 .step6[data-state="failed"] .step-chip { background: var(--bad-bg); color: var(--bad); border-color: var(--bad); }
+/* Build back in work after a landing conflict (app-track.js backNow): the warning colour, not the running step's. */
+.step6[data-back="true"] .step-chip { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
 .step6[data-state="skipped"] .step-name { text-decoration: line-through; }
 .step6[data-state="todo"] .step-chip { border-style: dashed; }
 /* The step line is one line high whatever it holds: the live "now:" text (and a push failure's reason) is cut to the

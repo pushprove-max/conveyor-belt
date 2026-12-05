@@ -18,6 +18,12 @@ READY = ("fit", "lint", "wait")
 WAITFOR = {"turn": "the landing turn", "cap": "room under the card cap", "release": "the release"}
 
 
+def conflictwhy(ln):
+    # jq/track.jq conflictwhy: why a card is back in Build, from a start line of its rebuild or port.
+    r = ln.get("reason") if isinstance(ln, dict) else None
+    return r if isinstance(r, str) and r != "" else "The change conflicts with main"
+
+
 def took(ln):
     return alt(ln.get("took"), 0)
 
@@ -357,7 +363,7 @@ def sixof(c, u, kind, after, dec, between):
         return 0
     if kind == "fix" and (u.rc or u.lg == "review"):
         return u.cur
-    return alt({"build": 0, "proof": 0, "review": 1, "fix": 2, "test": 3}.get(kind), 4)
+    return alt({"build": 0, "proof": 0, "rebase": 0, "review": 1, "fix": 2, "test": 3}.get(kind), 4)
 
 
 def whyof(u6, log, after, perr):
@@ -396,6 +402,8 @@ def steps6(c, u, s6, six, kind, top, pre, of, log):
         d = {"name": SIX[i], "state": st, "sec": s.get("sec")}
         if i == 4 and six == 4 and kind in READY:
             d["ready"] = True
+        if i == 0 and six == 0 and kind == "rebase":
+            d["back"] = True
         if i == 0 and six == 0 and u.rc:
             d["replyFix"] = "now"
         elif i == 0 and s.get("replyFix") is not None:
@@ -465,7 +473,8 @@ def track(c, of, perr):
     kept = [alt(y.get("reason"), "") for y in log if y.get("step") == "worktree" and alt(y.get("reason"), "") != ""]
     since = None if at is None else alt(g(c, "proof", "at") if isinstance(g(c, "proof", "at"), str) else None, g(last, "time")) if kind == "proof" \
         else alt(g(c, "live", "at") if isinstance(g(c, "live", "at"), str) else None, g(last, "time"))
-    return {"steps": steps, "at": six, "label": label, "since": since, "reason": why, "lastReview": lastrev, "kept": kept[0] if kept else None,
+    return {"steps": steps, "at": six, "label": label, "since": since, "reason": why, "lastReview": lastrev,
+            "back": {"reason": conflictwhy(([y for y in log if g(y, "step") == "start" and g(y, "of") == "rebase"] or [{}])[-1])} if kind == "rebase" and six == 0 else None, "kept": kept[0] if kept else None,
             "grown": None if not gl else {"before": g(gl[-1], "files"), "after": gl[-1].get("after")},
             "files": None if src is None else (alt(src.get("files"), None) if kind == "test" else src.get("files")),
             "tests": None if src is None else (alt(src.get("tests"), None) if kind == "test" else src.get("tests")),
@@ -611,6 +620,10 @@ def records(log, label, after, dec, last, why):
         at = alt(ln.get("judgedAt"), ln.get("time")) if st == "judge" else alt(ln.get("pingedAt"), ln.get("time")) if st == "warm" else ln.get("time")
         out.append({"name": lname(ln, nth), "state": lstate(ln), "sec": sec, "at": at, **lextra(ln), **lmore(ln),
                     **({"waits": ws} if ws and st != "start" and not between else {})})
+        # The rebuild or port after a landing conflict: a row "back to Build" with its reason, once a rebuild (a wait
+        # for room under the cap writes a start line of the rebase before began()'s, caphold(), lib/cardland.sh).
+        if st == "start" and ln.get("of") == "rebase" and not (i > 0 and g(log[i - 1], "step") == "start" and g(log[i - 1], "of") == "rebase"):
+            out.append({"name": "back to Build", "state": "done", "sec": None, "at": ln.get("time"), "chip": [conflictwhy(ln), "warn"]})
     if label != "" and after != "wait":
         if after in FAILS:
             x = {k: v for k, v in {"state": "failed", "at": g(last, "time"), "why": why}.items() if v is not None and v != ""}

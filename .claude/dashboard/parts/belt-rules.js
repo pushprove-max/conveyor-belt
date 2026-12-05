@@ -124,5 +124,12 @@
     const r = t && typeof t === 'object' ? t.lastReview : null;
     return r && typeof r === 'object' && Number.isInteger(r.round) && r.round >= 1 && r.verdict === 'GO' ? [`Review ${r.round} passed`, 'ok'] : null;
   }
-  window.BELT_RULES = { STAGES, FIXES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, passedChip };
+  // The chips on a card row in place of the step's while the card rebuilds or ports its change after a landing
+  // conflict (the track's back, track.jq): [["Back to Build", "warn"], [<the reason>, "warn"]], each drawn with the
+  // warning chip's own icon; null for a card that is not back in Build, or a back with no reason.
+  function backChips(t) {
+    const b = t && typeof t === 'object' ? t.back : null;
+    return b && typeof b === 'object' && typeof b.reason === 'string' && b.reason ? [['Back to Build', 'warn'], [b.reason, 'warn']] : null;
+  }
+  window.BELT_RULES = { STAGES, FIXES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, passedChip, backChips };
 })();

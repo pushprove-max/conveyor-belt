@@ -539,12 +539,12 @@ cardfailed() {
 # no other fix card while it is open and does not itself wait for main (redfix()). As it waits, its live record says so and is brought up to date (as in
 # releasewait(), lib/push.sh), so `health` and the loop's stuck check (turnended(), lib/run.sh) see a card that waits.
 # The wait is the card's wait cap, from every caller: opened (waitopen(), lib/waits.sh) before the start line marked waitFor: cap is written, and ended (waitend()) in one write once the wait ends, or by endcard() (lib/run.sh) when `shut` kills the card in it. So a card that `shut` ends at any point of the wait has the wait on its blocked line, up to the kill (bug: shut could kill it in a gap where the wait was not kept).
-caphold() { # <card> <issue> <worktree> <the step it waits to work in> [why it waits, after "card <card>"]
-  local at
+caphold() { # <card> <issue> <worktree> <the step it waits to work in> [why it waits, after "card <card>"] [more fields of the start line, a JSON object]
+  local at m=${6:-'{}'}
   [ -n "${LOOPCARD:-}" ] && { [ "$2" != 0 ] || [ -n "${br:-}" ]; } || { rm -f "$3.capheld"; return 0; }
   : > "$3.capheld" || return 0
   locked turnfree "$1"; waitopen "$1" cap || :
-  record "$1" "$2" start ok "$(jq -cn --arg s "$4" --arg b "$([ "$4" != test ] || echo "${tbefore:-}")" '{of: $s, waitFor: "cap"} + (if $b == "" then {} else {before: $b} end)')" # before: in pretest()'s fit onto main (tstep())
+  record "$1" "$2" start ok "$(jq -cn --arg s "$4" --arg b "$([ "$4" != test ] || echo "${tbefore:-}")" --argjson m "$m" '{of: $s, waitFor: "cap"} + (if $b == "" then {} else {before: $b} end) + $m')" # before: in pretest()'s fit onto main (tstep())
   echo "conveyor: card $1 ${5:-did not land}; it waits for room under the card cap before it works again"; wakeloop
   at=$(date -u +%FT%TZ)
   while [ -e "$3.capheld" ]; do
@@ -735,10 +735,10 @@ landconflict() {
     docs=$(cardpatch "$wt" ':(exclude)*.md'); docsonly "$wt.patch" "$docs" || docs=''; docpass=''; ! testedhere "$wt" || docpass=$docs
     rebased=1; caught=1; locked giveway "$c" "$wt"; why=$t; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); printf '%s\n' "$old" > "$wt.base"
     # It waits for room before the reset, so the session starts on main as it is once the wait ends.
-    caphold "$c" "$n" "$wt" rebase
+    cf=$(conflictof "$wt" "$old" "$why") || cf='{}'; caphold "$c" "$n" "$wt" rebase '' "$cf" # cf: what conflicted, on its start lines (conflictof())
     err=$(git -C "$wt" reset -q --hard "refs/heads/$BRANCH" 2>&1) \
       || { block "$c" "$n" "$wt" "$why [the engine could not reset the worktree to main for the rebuild:${err:0:300}]"; return; }
-    began "$c" "$n" rebase
+    began "$c" "$n" rebase "$cf"
     redbrief "$c" "$n" "$br"; t=$(session "$wt" "$(rebaseprompt "$sprompt" "$wt" "$why" "$old")" rebase) || {
       # The reviewed change goes back into the worktree, in place of the half-made rebuild, so block keeps it.
       git -C "$wt" reset -q --hard "$old" 2>/dev/null && git -C "$wt" clean -fdq 2>/dev/null && git -C "$wt" apply --index "$wt.patch" 2>/dev/null \
@@ -761,10 +761,10 @@ landconflict() {
     ported=1; caught=1; pass=0; rounds=0; rm -rf "$wt.rounds"; rebased=''; tfix=''; pretfix=''; locked giveway "$c" "$wt"; why=$t; fin=$res; kp=$wt.patch; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); printf '%s\n' "$old" > "$wt.base"
     finend=$ended
     left=''; dec=''; fileup=''
-    caphold "$c" "$n" "$wt" rebase # before the reset, as for the rebuild above
+    cf=$(conflictof "$wt" "$old" "$why") || cf='{}'; caphold "$c" "$n" "$wt" rebase '' "$cf" # before the reset, as for the rebuild above
     err=$(git -C "$wt" reset -q --hard "refs/heads/$BRANCH" 2>&1) \
       || { block "$c" "$n" "$wt" "$why [the engine could not reset the worktree to main for the port:${err:0:300}]"; return; }
-    began "$c" "$n" rebase
+    began "$c" "$n" rebase "$cf"
     redbrief "$c" "$n" "$br"; t=$(session "$wt" "$(rebaseprompt "$sprompt" "$wt" "$why" "$old" port)" rebase) || {
       git -C "$wt" reset -q --hard "$old" 2>/dev/null && git -C "$wt" clean -fdq 2>/dev/null && git -C "$wt" apply --index "$wt.patch" 2>/dev/null \
         || t="${t%%$'\n'*} [the engine could not put the reviewed change back in the worktree. The kept patch is what the failed port left]$([[ $t != *$'\n'* ]] || printf '\n%s' "${t#*$'\n'}")"

@@ -1426,6 +1426,12 @@ for" the landing turn, room under the card cap or the release, from a `start` li
 `waitFor`. A card that built and has no such line now, such as an older card, shows "Between steps"
 ([Card steps](board.md#card-steps)).
 
+When the change does not apply to `main` at the landing, the card builds it again on `main` (or ports it), from a
+`start` line with `of: "rebase"` until its `rebase` line. That `start` line's `reason` names the files that conflict
+and the issue or card that changed them on `main`, such as "Conflict in a.txt with #5". On the Board, the card
+is back in Build: the Build step shows "Build: rebuilding after a conflict" in the warning colour, and the row and the
+timeline show "Back to Build" with that reason ("The change conflicts with main" when the line names no file).
+
 `conveyor.sh history records <card id>`, or `conveyor.sh history <card id>`, prints the card's record lines, its `land` and `fit` lines among them.
 
 ### How a batch lands

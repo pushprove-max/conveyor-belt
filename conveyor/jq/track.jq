@@ -12,6 +12,10 @@
     # (pretest: lines with before "review", pretest(), lib/cardland.sh), until they pass; from a rebuild on, everything is the landing step.
     def place($kind): if $kind == "file" then 16 elif $kind == "rebase" then 12 elif $kind == "land" or ($kind | IN("fit", "lint", "wait")) or .phase == "rebuild" then 13 elif $kind == "build" or $kind == "proof" then 5
       elif .phase == "tfix" or .phase == "pretest" or $kind == "test" then 11 elif $kind == "review" then [6, 8, 10][[.nrev, 2] | min] else [7, 9][[.nfix, 1] | min] end;
+    # Why a card is back in Build after a landing conflict: the reason of a start line of its rebuild or port, "Conflict
+    # in <files> with <issue or card>" (conflictof(), lib/claim.sh); "The change conflicts with main" for a line
+    # with no reason, as an older card's or one whose conflict named no file (track.py conflictwhy).
+    def conflictwhy: if (.reason | type) == "string" and .reason != "" then .reason else "The change conflicts with main" end;
     def track($of; $perr): . as $c | .x.log as $log
       | ["queued", "picked", "worktree ready", "dependencies linked", "brief written", "building", "review 1", "fix 1", "review 2", "fix 2", "review 3",
          "tests", "rebuild", "landing", "pushed", "issue closed", "follow-ups filed"] as $names
@@ -104,8 +108,9 @@
       | [range(17) as $i | $t.s[$i] | {name: $names[$i], state: (if $i == $at then (if $dec then "todo" elif $label =="fix after failed tests" or ($after | IN("pushfail", "pushheld", "issuefail")) then "failed" else "now" end)
           elif .state == "todo" and $i < $reached and ($i != 12 or $reached > 13) and ($pre and $i >= 6 and $i <= 10 | not) then "skipped" else .state end), sec} + (if $i == 16 and .n != null then {n} else {} end)] as $detail
       # The six steps every card is drawn with: Build (the set-up from the worktree on, then the build; never
-      # the time the issue sat queued), Review and Fix (every round, with their count), Test, Land (the rebuild after a
-      # conflict is part of the landing) and Push (the push of main, the close of the issue and the follow-ups named on it).
+      # the time the issue sat queued), Review and Fix (every round, with their count), Test, Land (the landing; the
+      # rebuild or port after its conflict runs on Build again, $back below, but its seconds count on Land) and Push (the
+      # push of main, the close of the issue and the follow-ups named on it).
       # The loop files the follow-ups before it lands: that filing is part of Land, so the track only ever moves on from
       # left to right (a filing drawn as Push would step back to Land when the landing begins).
       # Each is done, now, skipped, failed or todo, with its seconds.
@@ -160,7 +165,11 @@
             | if $l.stop == "yes" then . else .s[$i].sec = (.s[$i].sec // 0) + ($l.took // 0) | .s[$i].state = "failed" end
           else . end | .prev = $l | if $l.step == "fix" then .lk = null else . end)) as $u
       | (if $after == "wait" or $between then null elif $after then 5 elif $c.result != "" then null elif $dec then $u.cur // 0 elif $kind == null then 0 elif $kind == "fix" and ($u.rc or $u.lg == "review") then $u.cur
-         else {build: 0, proof: 0, review: 1, fix: 2, test: 3}[$kind] // 4 end) as $six
+         else {build: 0, proof: 0, rebase: 0, review: 1, fix: 2, test: 3}[$kind] // 4 end) as $six
+      # back: the card rebuilds or ports its change after a landing conflict (landconflict(), lib/cardland.sh: its start
+      # line of the rebase): it is back in Build, drawn in the warning colour, with the reason its last start line of the
+      # rebase gives (conflictwhy).
+      | ($kind == "rebase" and $six == 0) as $back
       # Push is done once main is pushed and the issue is closed: by GitHub (an issue line that is ok), or found closed
       # (x.shut) after GitHub did not close it, closed by hand; it stays failed only while the issue is open.
       | ($u.s | .[5].state = (if $u.closed or ($u.pushed and ($u.issue == "ok" or $c.issue == 0 or $c.x.shut == true)) then "done"
@@ -184,6 +193,7 @@
             # Land is skipped only on a card closed unlanded.
             state: (if .state == "todo" and $i < $top and ($i != 4 or $u.closed) and ($pre and ($i == 1 or $i == 2) | not) and ($ahead and $i == 3 | not) then "skipped" else .state end), sec}
           + (if $i == 4 and $six == 4 and $ready then {ready: true} else {} end)
+          + (if $i == 0 and $back then {back: true} else {} end)
           + (if $i == 0 and $six == 0 and $u.rc then {replyFix: "now"} elif $i == 0 and .replyFix != null then {replyFix} else {} end)
           + (if $i == 0 and $six == 0 and $kind == "fix" and $u.lg == "review" then {lintFix: "now"} elif $i == 0 and .lintFix != null then {lintFix} else {} end)
           # A lint fix on Fix (the landing gate's, or the review gate's after a fix round) or on Land (the review gate's
@@ -199,7 +209,7 @@
                    | {n: (($u.runs // 0) + 1 + (if $b == null then 0 else 1 end))} + (if $b == null then {} else {sec: ((.sec // 0) + $b)} end) else {} end)
              elif $i == 5 and $u.filed != null then {followups: $u.filed} else {} end)],
          at: $six, label: $label, since: (if $at == null then null elif $kind == "proof" then ($c.proof.at | strings) // $last.time else ($c.live.at | strings) // $last.time end),
-         reason: $why, lastReview: $lastReview,
+         reason: $why, lastReview: $lastReview, back: (if $back then {reason: ([$log[] | select(.step == "start" and .of == "rebase")] | last | conflictwhy)} else null end),
          # How the card took up its issue's kept patch, as its worktree line says ("resumed from the kept patch of card
          # <card>: ...", or why it was built from nothing); null for a card whose worktree line gives no reason.
          kept: ([$log[] | select(.step == "worktree") | .reason // "" | select(. != "")] | first),
@@ -299,7 +309,11 @@
                     # A lint line's commands, {n, run, result, sec, findings}: the Board shows a row a command in place of the reason.
                     lint: (if $l.step == "lint" and ($l.lintCommands | length) > 0 then $l.lintCommands else null end)}
                    + (if $ws != [] and $l.step != "start" and ($between | not) then {waits: $ws} else {} end)
-                   | with_entries(select(.value != null and .value != "")))]
+                   | with_entries(select(.value != null and .value != ""))),
+                # The rebuild or port after a landing conflict: a row "back to Build" with its reason, once a rebuild (a
+                # wait for room under the cap writes a start line of the rebase before began()'s, caphold(), lib/cardland.sh).
+                (if $l.step == "start" and $l.of == "rebase" and ($k > 0 and $log[$k - 1].step == "start" and $log[$k - 1].of == "rebase" | not)
+                 then {name: "back to Build", state: "done", sec: null, at: $l.time, chip: [($l | conflictwhy), "warn"]} else empty end)]
            + (if $label == "" or $after == "wait" then [] else [{name: $label, sec: null} + (if $after | IN("pushfail", "pushheld", "issuefail")
                # A failed push or close of the issue: when it was last seen (the last line's time) and why, as the push step says.
                then {state: "failed", at: $last.time, why: $why} | with_entries(select(.value != null and .value != "")) elif $dec then {state: "todo"} else {state: "now"} end)] end))};
