@@ -77,6 +77,11 @@ t_p2warmreview2() {
     told 2 "echo fix2 >> a.txt" && printf "%s\n" "[P2] b.txt:1 a new leak" "VERDICT: NO-GO" > "$wt.review" && pass=3
     res=$(verdict "$wt.review"); afterreview; echo "$after $stop $p2warm" >> "$T/$CASE/r2"'
   [ "$(jq -c '[.after, .stop]' <<<"$AFTER")" = '["fix",""]' ] || fail "warm review 2 (${P2WARM[1]}) after a P1 fix round did not go to a fix round: $AFTER"
+  # Bug it catches: cardfix() set p2warmed at review 2 but ran no fix session, or a fresh one (told runs none, so the
+  # one session logged is review 2's warm round).
+  local s; s=$(cat "$STUB/sessions" 2>&1)
+  [ "$(wc -l <<<"$s")" -eq 1 ] && [[ " $s " == *" --resume b1-2 "* ]] \
+    || fail "cardfix() at warm review 2 (${P2WARM[1]}) did not run one fix session that resumes the build session b1-2: ${s:-no session} $(cat "$T/$CASE/run.out" 2>&1)"
   [ ! -e "$T/$CASE/r2cold" ] && [ "$(cat "$T/$CASE/r2" 2>&1)" = $'warmed=1\nlast new-p2 ' ] \
     || fail "review 3 ([P2] b.txt:1 a new leak), with the session warm after review 2's warm P2 round, did not end the loop as new-p2 (want 'warmed=1', 'last new-p2 '): $(cat "$T/$CASE/r2" "$T/$CASE/r2cold" 2>&1)"
 }
