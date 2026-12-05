@@ -604,7 +604,7 @@ cardreview() {
 # shellcheck disable=SC2034 # last and isfu: card()'s, read by cardlanding() (lib/cardland.sh) when a warm-only fix round finds its session cold
 cardfix() {
   # rl: this review's line, whose judge's reasons go with the fix round's findings (rounded()).
-  afterreview; local rl=$rline; [ -z "$rline" ] || reviewlines "$c" "$n" "$res" "$(jq -c --argjson e "$ended" '. + $e' <<<"$rline")"; rline=''
+  afterreview; local rl=$rline dwh=''; [ -z "$rline" ] || reviewlines "$c" "$n" "$res" "$(jq -c --argjson e "$ended" '. + $e' <<<"$rline")"; rline=''
   [ "$after" != priv ] || { privshut "$c" "$n" "$wt" "$issue" "$priv" "$pass"; return; }
   [ "$after" != nofinding ] || { block "$c" "$n" "$wt" "review $pass is NO-GO with no finding to fix: ${why:0:200}"; return; }
   if [ "$after" != fix ]; then mode=''
@@ -614,7 +614,7 @@ cardfix() {
     [ -d "$wt" ] || { block "$c" "$n" "$wt" "fix: the card's work folder $wt is gone, so the step did not start"; return; }; [ "$mode" != land ] || mode=''; [ -z "$priv" ] || { privfix=$((${privfix:-0} + 1)); echo "conveyor: card $c: a finding of its last review is a privacy hit in its own change, so it goes to fix round $privfix of $PRIVFIXES for it: ${priv:0:200}"; } # its work folder gone (#2713: removed under a card in flight, as by a restart), the card blocks here, its reason naming the folder: a fix session run in an empty place made no change and blocked with a reason that did not
     [ -z "$p1" ] || { p1fix=1; echo "conveyor: card $c: its last review holds a P0 or P1 finding, so it goes to one fix round and a review of that fix: ${p1:0:200}"; }
     lintfixed=''; locked giveway "$c" "$wt" fix; began "$c" "$n" fix
-    old=$(cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" fix || return 0; more=''; [ -z "$rep" ] || more=$'\n\n'"$(again "$rep")"
+    old=$(cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" fix || return 0; dwh=$(dwhold "$wt" "$old" "$issue"); more=''; [ -z "$rep" ] || more=$'\n\n'"$(again "$rep")" # dwh: the Done-when evidence the review read, which a fix that changes nothing keeps (dwheld(), lib/dwwhy.sh), so reusable() can take that review again
     # The fix is told the accepted findings only: a finding the judge declined (a DECLINED line) or found outside the change (an OUTSIDE line, filed when the card lands), a P3 listed only
     # (a MINOR line, minor()), or a rollout action (a ROLLOUT line, no defect), is not its to fix. Each finding it is told is led by its id (donewhen.sh numbered(), fixlines()).
     # It runs on the fix seat (seat(): the builder's unless the control record sets fix). Its round's number is one no round in the folder has (roundno()), and its entry in the attempts record, which the next fix prompt and a retry's brief show (fixattempt(), lib/attempts.sh), is written when it and its mutation check's resumes end, with the last reply: checked() can run a session that replaces that reply, and can block the card.
@@ -623,7 +623,7 @@ cardfix() {
     fixed=$((fixed + 1)); local fr mt=0 nt; fr=$(roundno "$wt" "$((pass + rounds))"); t=$(mutsession "$c" "$n" "$wt" "$fp" fix fix "$t") || mt=1 # mutsession() before fixattempt(): a resume's reply tells the round's final diff
     fixattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$fr" "$pass" "$res" "$(lastreply "$wt.out")" "$ids" "$rl" || :; [ "$mt" = 0 ] || { block "$c" "$n" "$wt" "fix: $t"; return; }; t=$(willtimed "$wct" "$t"); checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" || return
     # This fix round's findings, with their ids, and the diff it made, for the review after it (donewhen.sh repeats(), rereview()).
-    mkdir -p "$wt.rounds" && cardgit "$wt" add -A && nt=$(cardgit "$wt" write-tree) && git -C "$wt" diff "$old" "$nt" > "$wt.rounds/$fr.diff" \
+    mkdir -p "$wt.rounds" && cardgit "$wt" add -A && nt=$(cardgit "$wt" write-tree) && dwheld "$wt" "$dwh" "$nt" "$issue" && git -C "$wt" diff "$old" "$nt" > "$wt.rounds/$fr.diff" \
       && rounded "$wt" "$fr" "$ids" "$rl" && refix=$fr && fixtree=$old || ! cardhung "$c" "$n" "$wt" fix || return 0
     go=next; return
   fi

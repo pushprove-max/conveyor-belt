@@ -2868,6 +2868,7 @@
 {"area": "helper-review", "test": "wtgone.test.sh"}
 {"area": "helper-review", "test": "attempts.test.sh"}
 {"area": "helper-review", "test": "reviewback.test.sh"}
+{"area": "helper-review", "test": "reusetree.test.sh"}
 {"area": "helper-reviewacct", "file": "conveyor/tests/helpers/reviewacct.sh"}
 {"area": "helper-reviewacct", "test": "reviewacct.test.sh"}
 {"area": "helper-reviewacct", "test": "redcap.test.sh"}

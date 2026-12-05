@@ -749,7 +749,9 @@ it, and reads the code before it accepts a finding marked `differs` or `none`. T
 keeps the number of findings of each mark as `proofLines`.
 
 Each review's line also keeps what the review read, as `scope`: `whole` for the whole change, `fix` for only the fix of
-the last review's findings, and `reused` when the last review stands and no new review runs. The one review of a port,
+the last review's findings, and `reused` when the last review stands and no new review runs. A fix that changes nothing
+keeps the `D<n>` lines the last review read, so that review can stand. It does not keep them when its reply marks a new
+item `not met`, adds an `Assumed:` line or asks the owner a question. The one review of a port,
 which reads only what the port changed from the kept patch, has no `scope`: its line has `portDiff` set to `true`.
 
 A Claude review or judge can read and search the files, but it cannot edit them. When ast-grep is installed

@@ -126,7 +126,7 @@ trailerview() { # <worktree>
 . "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1 # dwkeep() and dwwhy(), the block reason of a Done-when check that could not run (dwchecked())
 . "${BASH_SOURCE[0]%/*}/setgone.sh" || return 1 # setgone() and setnamed(), the pack settings docdrift() finds removed and the page lines naming one
 . "${BASH_SOURCE[0]%/*}/dwgone.sh" || return 1 # dwgone, withdrawnpart(): the items the rule Mutation checks off withdraws
-DWITEMS="$DWINLINE$DWSECT"'def dwtexts: (.body // "") as $b
+DWITEMS="$DWINLINE$DWSECT$DWLINE"'def dwtexts: (.body // "") as $b
     | dwbullets($b) | if . == [] then $b | dwinline else . end;
   def mutitem: test("\\bmut(ants?|ations?)\\b"; "i")
     and test("[0-9]\\s*%|\\bpercent|\\bscores?\\b|\\bkill\\s+rates?\\b|\\bat\\s+least\\s+[0-9]|\\ball\\s+(the\\s+)?mutants\\b"; "i");
@@ -139,8 +139,8 @@ DONEWHEN="$DWITEMS"'def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; 
   def toks($s): [refs($s)[] | .p];
   (.body // "") as $b | dwtexts as $texts | ($texts | length) as $items
   | select($items > 0) | ($texts | dwgone($b)) as $gone
-  | [sect($r; true) // [] | .[] | . as $x | capture("^\\s*(?:[-*+]\\s+)?`?D(?<n>[0-9]+)`?\\s+(?<k>met|not met)\\s*(?:\\[[^\\]]*\\]\\s*)?:\\s*(?<e>.*?)\\s*$"; "i")
-      | .n |= tonumber | .k |= ascii_downcase | .line = $x] as $d
+  | [sect($r; true) // [] | .[] | . as $x | dwline # DWLINE, lib/dwwhy.sh
+      | .line = $x] as $d
   | "withdrawn: the rule Mutation checks is off" as $wd
   | [range(1; $items + 1) as $n | ([$d[] | select(.n == $n)] | first) as $x
       | if IN($gone[]; $n) then {n: $n, met: true, paths: []}
