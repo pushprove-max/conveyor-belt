@@ -19,8 +19,8 @@ const state = atom({ plugin: 'conveyor-belt', key: 'state' } as const, null)
 const frame = atom({ plugin: 'conveyor-belt', key: 'frame' } as const, 0)
 // The pane's Machine details: opened and closed by its Button (a click, or `m` while the pane has the focus).
 const details = atom({ plugin: 'conveyor-belt', key: 'details' } as const, false)
-// The pane's tab, Board or Actions (hooks/units-actions.tsx): picked by a click or by 1 or 2 while the pane has the
-// focus; 'board' at the start of each session, never saved.
+// The pane's tab, Board, Actions or On the belt (hooks/units-actions.tsx): picked by a click or by 1, 2 or 3 while the
+// pane has the focus; 'board' at the start of each session, never saved.
 const tab = atom({ plugin: 'conveyor-belt', key: 'tab' } as const, 'board' as Tab)
 // The time the views count from while the board stands still: the second's clock writes it alone, so a running
 // step's seconds count on with no new state or toast check. A newer state's own `now` wins.
@@ -700,7 +700,7 @@ export const register: Register = (on, options) => {
     const open = (await read($, details)) === true
     const flip = () => { void update($, details, v => !v).catch(() => undefined) }
     const now = await drawnAt($, s)
-    const { top, rest } = paneParts(now, w, f, open)
+    const { top, rest, belt } = paneParts(now, w, f, open)
     // On Desktop a run with a Desktop form takes it (onDesktop): a belt card's step line is one native bar.
     const desktop = e.surface === 'desktop'
     const lines = (ls: Line[], k: string) => ls.map((l, i) => <Box key={`${k}${i}`} flexDirection="row">{l.length ? draw(Text, desktop ? onDesktop(l) : l, `${k}${i}`, Button, flip, Progress) : <Text> </Text>}</Box>)
@@ -717,7 +717,7 @@ export const register: Register = (on, options) => {
         {lines(top, 't')}
         {snap ? tabsEl({ Box, Text, Button }, snap, cur, w, pick) : null}
         <Box key="body" flexDirection="column" {...scroll}>
-          {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctx, now.boardUrl ?? '') : lines(rest, 'p')}
+          {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctx, now.boardUrl ?? '') : lines(snap && cur === 'belt' ? belt : rest, 'p')}
         </Box>
       </Box>
     )

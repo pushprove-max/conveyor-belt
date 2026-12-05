@@ -134,7 +134,8 @@ export type Landed = Card & Times & Priced & { closed: boolean; at: number | nul
 // engine): true leaves the Test column out of its BUILD MATRIX (matrixTable()). landingPr: the number of the open
 // landing pull request of Land as pr (landingPrOf()), absent with none; prWait: how many cards wait in it (its card
 // count, never fewer than the cards prCardsOf() finds). Those cards are off the belt: the BUILD MATRIX has no row for them.
-export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number; testSkip?: boolean | null; landingPr?: number; prWait?: number;machinePaused?: boolean | null
+// followups: the follow-up cards among its cards on the belt (followupsOf()), for its ON THE BELT head (projectHead()).
+export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number; followups?: number; testSkip?: boolean | null; landingPr?: number; prWait?: number;machinePaused?: boolean | null
   mode?: 'run' | 'pause' | 'stop' | null; stays?: number; full?: { command: boolean; running: boolean } | null }
 // machine: where a release's suite runs when that is not this machine ({kind: ssh or devbox, name, step: the step the run
 // is at (start, setup, checkout, run, map, results, done), given: a devbox's lease went back}), else null. coverage:
@@ -462,6 +463,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
       ...(x.waitsOn === null || typeof x.waitsOn === 'string' ? { waitsOn: x.waitsOn } : {}), ...(x.push === true ? { push: true, ...(one(x.check) ? { check: one(x.check), ...(isObj(x.fix) && x.fix.state === 'landed' ? { fixLanded: one(x.fix.card) } : {}) } : {}) } : {}) }
   })
   const lp = landingPrOf(j.health), pr = lp && { ...lp, found: prCardsOf(j, lp) }
+  const follow = followupsOf(j, repo)
   return {
     // machinePaused: the machine's pause (health.machine, the same in every record): none set (null) is not paused, a
     // host file that does not read ({unread: true}) or a snapshot that does not say is null.
@@ -475,7 +477,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
       full: j.fullTest && typeof j.fullTest === 'object' ? { command: j.fullTest.command === true, running: !!j.fullTest.running && typeof j.fullTest.running === 'object' } : null,
       ...(j.recordsNow && typeof j.recordsNow === 'object' ? { behind: true, now: num(j.recordsNow.building), waiting: num(j.recordsNow.waitingCount) ?? num(j.health?.waitingCount) }
         : { behind: false, now: null, waiting: num(j.health?.waitingCount) }), cap: num(j.health?.builderCap),
-      onBelt: j.belt.length, landing: j.belt.filter((x: any) => x?.offCap === true || x?.step === 'push' || x?.step === 'issue').length,
+      onBelt: j.belt.length, landing: j.belt.filter((x: any) => x?.offCap === true || x?.step === 'push' || x?.step === 'issue').length, followups: follow.belt,
       testSkip: typeof j.testSkip === 'boolean' ? j.testSkip : null, ...(pr ? { landingPr: pr.number, prWait: Math.max(pr.cards, pr.found) } : {}) },
     needs: [
       ...j.needsYou.waiting.map((x: any): Need => ({ ...card(x), ...timesOf(x), yes: true, text: one(x.sentence), since: time(x.since), parent: parentOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics) })),
@@ -500,7 +502,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     // Of those, the ones pick takes now: not held, waiting for nothing and skipped by no rule.
     cardsReady: (Array.isArray(j.queue.cards) ? j.queue.cards : []).filter((x: any) => x && typeof x === 'object' && x.held !== true
       && !(Array.isArray(x.waitsFor) && x.waitsFor.length) && (x.rule ?? null) === null).length,
-    followups: followupsOf(j, repo),
+    followups: follow,
     // The issues skipped for a held Depends on line (BAD_DEPS_RULE, above), by number; one with no number shows in the count only.
     badDeps: (Array.isArray(j.queue.skipped) ? j.queue.skipped : []).filter((x: any) => x && typeof x === 'object' && num(x.issue) !== null && BAD_DEPS_RULE.test(one(x.rule)))
       .map((x: any): Ref => ({ repo, issue: num(x.issue) as number, title: one(x.title) })),
@@ -1120,38 +1122,18 @@ const fitting = (rights: Seg[][], w: number, left: Line = []): Seg[] =>
 const loopText = (snap: Snap): string => snap.loops
   .map(l => (l.loop === false ? `${l.repo}: no loop process` : l.state && l.state !== 'running' ? `${l.repo} ${l.state}${l.reason ? `: ${l.reason}` : ''}` : ''))
   .filter(Boolean).join(' · ')
-// The cards on the belt against the builder cap, for the head of ON THE BELT: `1 of 7`, and `1 of 7, 1 landing not
-// counted` for a card that lands or has landed, in Push, the one kind on the belt that takes no slot. With more than
-// one project, each project's count after its name: `bakery 1 of 3 · gadgetlab 1`; a project whose loop gives no cap has its count on the belt only. None when the belt is empty and no
-// loop gives a cap. While the snapshot is behind, the count is loop.json's now (now): the kept belt can still hold a
+// A project's cards that take a slot, for its head in ON THE BELT and BUILD MATRIX (slotsOf()). A card that lands or
+// has landed, in Push, is the one kind on the belt that takes no slot. While the snapshot is behind, the count is
+// loop.json's now (now): the kept belt can still hold a
 // card's old row beside the cards started since, which would count it twice. When now is unknown (a snapshot made where
 // the loop does not run has no loop.json to read), the count is health.building, then the belt's cards that take a slot:
 // never 0 for a count nobody knows. The Board counts it so only while the snapshot is behind its card records
 // (recordsNewer), not when only loop.json is newer. When not behind, the count is the larger of health.building and the
 // belt's cards that take a slot: health.building is the loop's count at its last write of loop.json, which a turn that
-// fills many slots leaves below the belt (slotCount(), BUILD MATRIX's count too).
+// fills many slots leaves below the belt (slotCount(), BUILD MATRIX's count too). With no health.building (no loop
+// runs), every card on the belt; with a cap, less the cards in Push, which the head names `landing not counted`.
 const slotCount = (l: Loop): number => (l.behind ? l.now ?? l.building ?? l.onBelt - l.landing
-  : l.building === null ? l.onBelt : Math.max(l.building, l.onBelt - l.landing))
-const beltCounts = (snap: Snap): string[] => {
-  const capped = (l: Loop) => l.cap !== null && (l.behind ? l.now ?? l.building : l.building) !== null
-  const one = (l: Loop) => {
-    const n = l.behind || capped(l) ? slotCount(l) : null
-    if (n === null) return `${l.onBelt}`
-    return l.cap !== null ? `${n} of ${l.cap}${l.landing ? `, ${l.landing} landing not counted` : ''}` : `${n}`
-  }
-  if (!snap.belt.length && !snap.loops.some(capped)) return []
-  if (snap.loops.length > 1) return snap.loops.map(l => `${l.repo} ${one(l)}`)
-  return [snap.loops[0] ? one(snap.loops[0]) : `${snap.belt.length}`]
-}
-// The head of ON THE BELT with its counts in brackets, wrapped at the width when they do not fit on one line.
-// After the counts, the follow-up cards among them (followupsOf()): `· 2 follow-ups`; none without one.
-const beltHead = (snap: Snap, w: number): Line[] => {
-  const p = beltCounts(snap), fu = snap.followups?.belt ? [count(snap.followups.belt, 'follow-up')] : []
-  if (!p.length) return [[...head('ON THE BELT', 0), ...fu.map((x): Seg => ({ t: ` · ${x}`, c: C.head }))]]
-  const t = ` (${p.join(' · ')})${fu.map(x => ` · ${x}`).join('')}`
-  if (cols(`ON THE BELT${t}`) <= w) return [[{ t: 'ON THE BELT', c: C.head, b: true }, { t, c: C.head }]]
-  return wrapParts([...p.map((x, i) => `${i ? '' : 'ON THE BELT ('}${x}${i === p.length - 1 ? ')' : ''}`), ...fu], w, '', ' · ', { c: C.head })
-}
+  : l.building === null ? l.onBelt - (l.cap !== null ? l.landing : 0) : Math.max(l.building, l.onBelt - l.landing))
 // The head's follow-ups figures (followupsOf()), every follow-up counted once, the follow-up issues queued among them:
 // `follow-ups 6 (2 on the belt · 2 queued · 1 held)`, as parts to wrap whole; none without one.
 const followParts = (snap: Snap): string[] => {
@@ -1352,18 +1334,41 @@ const beltTitle = (s: State, b: Belt, w: number): Line[] => {
   const right = fittingBeside(b, [{ t: ' ' }], [[...times, costOf(b)], ...(b.reading ? [[...times, cost(b, true)], [cost(b, true)]] : [])], w)
   return [titled(b, [{ t: ' ' }], right, w), ...(right.at(-1)?.t === costOf(b).t ? [] : gapLine(b, 3, w))]
 }
-// The pane's ON THE BELT, above BUILD MATRIX: the head, then two lines a card: its title line and its step line, which
+// ON THE BELT's head of a project, the right side of its section(): `bookstore · 1/7 slots` (slotsOf(), its waiting
+// parts where they fit), then `1 landing not counted` for its cards in Push when its loop gives a cap, then the
+// follow-up cards among its cards (Loop followups): `bookstore · 6/8 slots · 1 follow-up`. section() (spread) cuts
+// `ON THE BELT` to make room for its right side and drops one too wide whole, so none of it is lost: where it does
+// not fit beside `ON THE BELT` (the waiting parts give way first, as in BUILD MATRIX), the project and its slots stay
+// on the right and the landing and follow-up counts go on dim lines under the head; where the project and its slots
+// do not fit either, the head is `ON THE BELT` alone and all of them go on the dim lines (wrapParts).
+const BELT_HEAD = 'ON THE BELT'
+const projectHead = (l: Loop, w: number): Line[] => {
+  const room = w - cols(BELT_HEAD) - 2
+  const more = [...(l.cap !== null && l.landing ? [`${l.landing} landing not counted`] : []), ...(l.followups ? [count(l.followups, 'follow-up')] : [])]
+  const one = withWait(room, wait => [`${l.repo} · ${slotsOf(l, wait)}`, ...more].join(' · '))
+  if (cols(one) <= room) return [section(BELT_HEAD, one, w)]
+  const base = `${l.repo} · ${slotsOf(l, false)}`
+  if (cols(base) <= room) return [section(BELT_HEAD, base, w), ...wrapParts(more, w, '  ')]
+  return [section(BELT_HEAD, '', w), ...wrapParts([l.repo, slotsOf(l, false), ...more], w, '  ')]
+}
+// ON THE BELT, drawn as BUILD MATRIX is (matrixModel): a section() head for each project with cards on the belt, own
+// project first and a blank line between two, that project's cards under it (cards()); then a dim line for each idle
+// project. With no card on the belt, the first project's head and `the belt is empty`.
+const beltSections = (snap: Snap, w: number, cards: (list: Belt[]) => Line[]): Line[] => {
+  const { full, idle } = projectGroups(snap)
+  return [
+    ...(full.length ? full.flatMap((g, i) => [...(i ? [[] as Line] : []), ...projectHead(g.l, w), ...cards(g.cards)])
+      : [...(idle[0] ? projectHead(idle[0].l, w) : [section(BELT_HEAD, '', w)]), empty('the belt is empty')]),
+    ...(full.length ? idle : idle.slice(1)).map(g => idleLine(g.l, w)),
+  ]
+}
+// The pane's On the belt tab (paneParts belt): ON THE BELT, two lines a card: its title line and its step line, which
 // the pane draws as a spinner and a bar (stepBars). The track, rounds and live fields are BUILD MATRIX's and WORKER
-// ACTIVITY's.
-const paneBelt = (s: State, snap: Snap, w: number): Line[] => [
-  ...beltHead(snap, w),
-  ...(snap.belt.length ? [] : [empty('the belt is empty')]),
-  ...snap.belt.flatMap(b => [...beltTitle(s, b, w), ...stepBars(b, snap, s.now, w)]),
-]
-export const beltModel = (s: State, snap: Snap, w: number, short: boolean, frame: number): Line[] => [
-  ...beltHead(snap, w),
-  ...(snap.belt.length ? [] : [empty('the belt is empty')]),
-  ...snap.belt.flatMap((b, i): Line[] => {
+// ACTIVITY's, in the Board tab.
+const paneBelt = (s: State, snap: Snap, w: number): Line[] =>
+  beltSections(snap, w, list => list.flatMap(b => [...beltTitle(s, b, w), ...stepBars(b, snap, s.now, w)]))
+export const beltModel = (s: State, snap: Snap, w: number, short: boolean, frame: number): Line[] =>
+  beltSections(snap, w, list => list.flatMap((b, i): Line[] => {
     const t = b.track
     const rv = t?.steps[1]
     // The review round in progress, or the one just reviewed while it is fixed; past the reviews, none.
@@ -1389,8 +1394,7 @@ export const beltModel = (s: State, snap: Snap, w: number, short: boolean, frame
       ...(t && t.at === 5 && t.steps[5].state === 'failed' && t.reason ? [fitWidth([{ t: `   ✗ ${t.reason}`, c: C.bad }], w)] : []),
       ...liveLine(b, s.now, w),
     ]
-  }),
-]
+  }))
 
 // An issue waited on, with why it does not move when the snapshot says: `#967 (held)`.
 const waitRef = (x: Waiting, n: number) => `#${n}${x.states[n] ? ` (${x.states[n]})` : ''}`
@@ -1812,8 +1816,8 @@ const notesOf = (s: State): string[] => [...s.notes, ...ageNotes(s)]
 export const tableText = (s: State, w: number): string => (s.snap ? board(s, s.snap, w, false, 0) : [noteLine(s), ...foremanModel(s, w), ...engineModel(s, w), ...testMapModel(s, w)]).map(plain).join('\n')
 
 // The side pane, the Build matrix layout (#497): the head, the count band and the follow-ups figures, the Foreman's state, Machine details (one
-// toggle line until it is opened), then ON THE BELT (each card's title and step line: paneBelt), BUILD MATRIX, WORKER
-// ACTIVITY, PICK ORDER and LANDED TODAY, each a table that scans. A line that would wrap is cut at the width; a note (a fetch error, a record not read) wraps at its spaces,
+// toggle line until it is opened), then BUILD MATRIX, WORKER ACTIVITY, PICK ORDER and LANDED TODAY, each a table that
+// scans; ON THE BELT (each card's title and step line: paneBelt) is the On the belt tab's. A line that would wrap is cut at the width; a note (a fetch error, a record not read) wraps at its spaces,
 // and a word in it wider than the pane (a host file path) breaks between whole characters (pieces).
 const padR = (t: string, n: number) => `${t}${' '.repeat(Math.max(0, n - cols(t)))}`
 const padL = (t: string, n: number) => `${' '.repeat(Math.max(0, n - cols(t)))}${t}`
@@ -1909,18 +1913,25 @@ const matrixTable = (s: State, cards: Belt[], w: number, testSkip: boolean, fram
 // project's landing pull request is off the belt and has no row: the head counts it (slotsOf()). frame: the belt
 // mark's turn, which the cell of each card's running step shows (markOf).
 export const matrixModel = (s: State, snap: Snap, w: number, frame: number): Line[] => {
-  const own = snap.own ?? ''
-  const groups = [...snap.loops].sort((a, b) => Number(b.repo === own) - Number(a.repo === own))
-    .map(l => ({ l, cards: snap.belt.filter(b => (b.repo || own) === l.repo) }))
-  const full = groups.filter(g => g.cards.length), idle = groups.filter(g => !g.cards.length)
+  const { full, idle } = projectGroups(snap)
   // section() (spread) drops a right side wider than w - 3 whole.
   const right = (l: Loop) => withWait(w - 3, wait => `${l.repo} · ${slotsOf(l, wait)}`)
   return [
     ...(full.length ? full.flatMap((g, i) => [...(i ? [[] as Line] : []), section('BUILD MATRIX', right(g.l), w), ...matrixTable(s, g.cards, w, g.l.testSkip === true, frame)])
       : [section('BUILD MATRIX', idle[0] ? right(idle[0].l) : '', w), empty('nothing on the belt')]),
-    ...(full.length ? idle : idle.slice(1)).map(g => fitWidth([{ t: withWait(w, wait => `  ${g.l.repo} ${slotsOf(g.l, wait)}`), d: true }], w)),
+    ...(full.length ? idle : idle.slice(1)).map(g => idleLine(g.l, w)),
   ]
 }
+// The projects, own project first, each with its cards on the belt (a card of the open project has no repo: it goes
+// under snap.own's loop): full, those with a card; idle, the rest. BUILD MATRIX's and ON THE BELT's groups.
+const projectGroups = (snap: Snap) => {
+  const own = snap.own ?? ''
+  const groups = [...snap.loops].sort((a, b) => Number(b.repo === own) - Number(a.repo === own))
+    .map(l => ({ l, cards: snap.belt.filter(b => (b.repo || own) === l.repo) }))
+  return { full: groups.filter(g => g.cards.length), idle: groups.filter(g => !g.cards.length) }
+}
+// An idle project in BUILD MATRIX and ON THE BELT: one dim line, `  bookstore 0/7 slots`.
+const idleLine = (l: Loop, w: number): Line => fitWidth([{ t: withWait(w, wait => `  ${l.repo} ${slotsOf(l, wait)}`), d: true }], w)
 
 // A live command made short: a path in the card's own worktree (its folder is named by the card id) reads
 // `worktree`, any other absolute or home path its last part, so no machine path is shown.
@@ -2071,7 +2082,7 @@ const countBand = (parts: Seg[], w: number): Line[] => {
   return [fitWidth(join(parts.slice(0, 2), ' · '), w), fitWidth(join(parts.slice(2), ' · '), w)]
 }
 
-const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean): { top: Line[]; rest: Line[] } => {
+const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean): { top: Line[]; rest: Line[]; belt: Line[] } => {
   const counts = pickCounts(snap)
   const ready = snap.queue === null ? '?' : `${counts.ready}${snap.queueMore ? '+' : ''}`
   const status: Seg[] = [...(s.foreman ? [{ t: foremanText(s.foreman), c: s.foreman.ok ? C.ok : C.you, b: !s.foreman.ok }] : []), ...loopSegs(snap)]
@@ -2101,7 +2112,7 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
     ...wrapParts(followParts(snap), w, ''),
     rule(w),
   ]
-  return { top, rest: [
+  return { top, belt: paneBelt(s, snap, w), rest: [
     ...(status.length || bugs ? [spread(status, bugs, w)] : []),
     // Machine details: the waiter, the watchers, the plugin problems' file, the test map and the weekly limit.
     [{ t: '[ Machine details ]', k: 'details' }],
@@ -2114,7 +2125,6 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
     ...suitesModel(s, snap, w).map(l => fitWidth(l, w)),
     ...(snap.needs.length ? [[], ...needsModel(s, snap, w, true)] : []),
     ...(snap.foremanHas?.length ? [[], ...foremanHasModel(s, snap, w, true)] : []), [],
-    ...paneBelt(s, snap, w), [],
     ...matrixModel(s, snap, w, frame), [],
     ...activityModel(s, snap, w, frame), [],
     ...pickModel(snap, w),
@@ -2130,9 +2140,10 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
   ] }
 }
 // open: Machine details is opened. top: the head and the count band, under which the pane draws its tabs (units.tsx);
-// rest: the Board tab under them. With no snapshot there is no count band: top is empty, and rest is the note.
-export const paneParts = (s: State, w: number, frame: number, open = false): { top: Line[]; rest: Line[] } =>
-  (s.snap ? paneBoard(s, s.snap, w, frame, open) : { top: [], rest: [...noteLines(s.note, w), ...foremanModel(s, w), ...engineModel(s, w), ...testMapModel(s, w)] })
+// rest: the Board tab under them; belt: the On the belt tab (paneBelt). With no snapshot there is no count band and no
+// tab: top and belt are empty, and rest is the note.
+export const paneParts = (s: State, w: number, frame: number, open = false): { top: Line[]; rest: Line[]; belt: Line[] } =>
+  (s.snap ? paneBoard(s, s.snap, w, frame, open) : { top: [], belt: [], rest: [...noteLines(s.note, w), ...foremanModel(s, w), ...engineModel(s, w), ...testMapModel(s, w)] })
 export const paneModel = (s: State, w: number, frame: number, open = false): Line[] => {
   const { top, rest } = paneParts(s, w, frame, open)
   return [...top, ...rest]

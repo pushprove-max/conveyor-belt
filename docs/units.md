@@ -26,16 +26,7 @@ right-aligned and the title is what gives way.
   can pick now, and `held` is those that you hold. A card that a rule skips, or that waits on an open issue or a
   release, is in neither. A card on the belt that the queue still lists counts once, on the belt. When the figures
   do not fit beside the weekly limit, they go on a line of their own under the head, and wrap between whole figures.
-  With no follow-up, they do not show. While the loop runs with a builder
-  cap, the `ON THE BELT` head gives the cards on the belt and the cap. The count is never below the cards on the belt
-  that the cap counts, even when the loop's last count is lower. It also gives a card that lands or has landed,
-  which the cap does not count (`ON THE BELT (2 of 7, 1 landing not counted)`). When the snapshot is older than the
-  card records or the loop's own count, the head gives the count the loop gives now. When the loop gives no count, the
-  head gives the snapshot's count, or else the cards on the belt that the cap counts. With no card on the belt and no
-  count from the loop or the snapshot, the head shows `ON THE BELT` with no count. The Board uses the loop's count only when the snapshot is older than the card records. With more than
-  one project, each project's count follows its name (`ON THE BELT (bakery 1 of 3 · gadgetlab 1)`). When follow-up
-  cards are on the belt, their count follows (`ON THE BELT (3 of 7) · 2 follow-ups`). A card that landed and waits
-  for its push is not in it. In `/units` a
+  With no follow-up, they do not show. In `/units` a
   dim line under the head gives how many findings the review's judge declined today (`judge declined 3 findings today`), from the
   snapshot's declined list (its `declined` and `declinedRest` lines by the judge, by this machine's day, each line
   once).
@@ -138,8 +129,19 @@ right-aligned and the title is what gives way.
   with its block reason until the next snapshot, and then leaves it. A landed or shut card leaves both lists. When the Foreman session that wrote
   the note ends or loses the role, the note goes away within five minutes, and a card that is still blocked shows
   under `NEEDS YOU` again. With no such card, the heading does not show.
-- **ON THE BELT**: under the heading, the same count against the builder cap as the head, when the loop gives it; then
-  four lines a card and a blank line between cards.
+- **ON THE BELT**: a heading for each project with cards on the belt, as BUILD MATRIX has: `ON THE BELT` on the
+  left, and on the right the project and its slots in use against the builder cap (`bookstore · 3/4 slots`, or
+  `bookstore · 3 building` when the loop gives no cap), the same count as BUILD MATRIX. The count is never below the
+  cards on the belt that the cap counts, even when the loop's last count is lower. When the snapshot is older than the
+  card records, the count is the one the loop gives now. When the loop gives no count, the heading gives the
+  snapshot's count, or else the cards on the belt that the cap counts. The cap does not count a card that lands or
+  has landed: with a cap, `1 landing not counted` follows the slots. When follow-up cards are on the belt, their count
+  comes last: `bookstore · 6/8 slots · 1 follow-up`. A follow-up card that landed and waits for its push is not in that
+  count. When the pane is too narrow for all of it, the parts that do not fit go on dim lines under the heading, and
+  none is left out. The session's own project comes first, and a blank line comes between two projects. Under each heading are
+  that project's cards: four lines a card and a blank line between cards. After the last heading, each project with
+  no card on the belt has one dim line with its name and its slots. With no card on the belt, the first project's
+  heading shows, and under it `the belt is empty`.
   1. The issue and its short title in bold (a follow-up: what it fixes and the issue it came from, `Board: … ↳ #12`,
      never the raw `[P2] path:line …` title), then right-aligned when the card was picked up (local time, with the date
      when it is not today), its overall time so far (from its pick-up, never the time it sat queued; a card resumed
@@ -255,7 +257,6 @@ not be read, a fetch error and the snapshot age note. These wrap too, so no numb
 
 - The pass line of a whole-suite run that runs failed cases again goes on a line of its own. On a very narrow pane,
   `failed cases again:` and the pass go on two lines.
-- The `ON THE BELT` head breaks inside a project's part, at its commas and then at its spaces.
 - In PICK ORDER, a parent's title goes on lines under its row when its counts leave it no room, and a dependency's
   state under `Requires` breaks at its spaces. When a long project name leaves too little room beside the issue ID,
   the counts, the title and the states go on lines under the ID, indented by two spaces.
@@ -276,15 +277,16 @@ A word wider than the pane breaks between whole characters.
   lines: `ON BELT` and `READY` on the first, `WAITING` and `NEEDS YOU` on the second. `NEEDS YOU` is not cut off.
   With an open follow-up, the follow-ups figures of the `/units` head show on a line of their own under the band
   (`follow-ups 6 (2 on the belt · 2 queued · 1 held)`), and wrap between whole figures.
-- **The tabs**, under the count band: `Board` and the actions tab. The pane opens on Board in each session. Click a tab, or
-  press `1` (Board) or `2` (the actions tab) while the pane has the focus. Each tab has its key after it in dim text. When
-  cards need you, the actions tab shows how many after its name: `· 1 needs you`, `· 2 need you`. When that tab is
-  wider than the pane, it shows only the count: `· 1`. When the two tabs
-  do not fit on one line, each goes on a line of its own. When a tab's key does not fit next to it, the key goes on
-  the line under it. Board shows the parts below. The actions tab shows the
-  parts in [The actions tab](#the-actions-tab).
+- **The tabs**, under the count band: `Board`, the actions tab and `On the belt`. The pane opens on Board in each
+  session. Click a tab, or press `1` (Board), `2` (the actions tab) or `3` (On the belt) while the pane has the focus.
+  Each tab has its key after it in dim text. When cards need you, the actions tab shows how many after its name:
+  `· 1 needs you`, `· 2 need you`. When that tab is wider than the pane, it shows only the count: `· 1`. The On the
+  belt tab shows the number of cards on the belt after its name: `On the belt · 15`. When the tabs do not fit on one
+  line, each goes on a line of its own. When a tab's key does not fit next to it, the key goes on the line under it.
+  Board shows the parts below, except ON THE BELT. On the belt shows ON THE BELT. The actions tab shows the parts in
+  [The actions tab](#the-actions-tab).
   In the terminal, the head, the count band and the tabs stay at the top of the pane. The part under the tabs
-  scrolls: press PgUp or PgDn while the pane has the focus. Each tab keeps its scroll place when you go to the other
+  scrolls: press PgUp or PgDn while the pane has the focus. Each tab keeps its scroll place when you go to another
   tab and back. In the Code tab of Claude Desktop, the whole pane scrolls, with the head and the tabs.
 - **The status line**: the Foreman's state (`Foreman listening`, or `Foreman not listening` with the reason), a loop
   that is not picking (`shop paused`), and on the right `! 2 plugin problems` when the Foreman noted some. The count
@@ -294,8 +296,10 @@ A word wider than the pane breaks between whole characters.
   It shows the session that has the Foreman role, the waiter and the watchers, the link to the plugin problems file,
   the test map line and the weekly limit.
 - The old-engine line and the whole-suite line, when there is one (while it runs, a second line with its counts, or the progress of the pass that runs failed cases again, when it has some), and the cards that need you, one line each. Then `FOREMAN HAS IT`, one line for each card that the Foreman works on, with its note. `NEEDS YOU` in the count band does not count these cards.
-- **ON THE BELT**: the same head as in `/units`, then two lines for each card: its title line, as in `/units`, and
-  under it the step line on one line: a spinner, the name of the step that runs and where the card is in its steps
+- **ON THE BELT**, in the On the belt tab: the same heading for each project as in `/units`, own project first and a
+  blank line between two projects, with the dim line of each other project after the last heading. Under each
+  heading, two lines for each card of that project: its title line, as in `/units`, and under it the step line on one
+  line: a spinner, the name of the step that runs and where the card is in its steps
   (`Review · step 2 of 6 · round 1`), then a bar of 10 cells for the steps done (`▰▰▱▱▱▱▱▱▱▱`). A project with the
   rule "Skip the Test step" on counts 5 steps. The steps done are the steps the track marks done or skipped. A card
   that waits for your decision or for another card, or whose Push failed, shows the same text with no spinner. In a
