@@ -265,8 +265,14 @@ at git in that checkout.
 Some guards of Conveyor do not start on a call that they cannot refuse, for example `git-safety.sh` on a command with
 no `git`. Each guard of `.conveyor/hooks.json` always runs.
 
-The Edit and Write guard `plan-before-edit.sh` is off by default. To turn it on, set `CONVEYOR_PLAN_REQUIRED=1` in
-the environment that runs `conveyor.sh`; the card's sessions get it from there. When it is on, it refuses each Edit,
+The Edit and Write guard `plan-before-edit.sh` is on in the build session of a medium or large card, of a card whose
+issue names a path in `pipelineFiles`, and of a retried card. The size is that of the groups in
+[Pick settings](configuration.md#pick-settings), also when that rule is Off. Conveyor gives such a session
+`CONVEYOR_PLAN_REQUIRED=1`, and its brief tells it where to write the plan. Each other session gets
+`CONVEYOR_PLAN_REQUIRED=0`, so the guard is off: the build of a small card on its first try, every fix, test fix
+and rebase session, and the repair after a weak mutation score. The guard changes no tool of the session. Each new
+build session starts with no plan, and so does a try that starts again from nothing after an API refusal or a stall:
+Conveyor removes the plan of an earlier session or try. A session that Conveyor resumes keeps its plan. When it is on, it refuses each Edit,
 Write and MultiEdit call until the session writes its plan to the file `plan` in the card's briefs folder. The plan
 must have a `## Cause` or `## Design` section, a `## Invariants` section and a `## Tests` section. Each section must
 hold at least 20 characters of real text: a line that starts with a placeholder such as `TODO` or `TBD` does not

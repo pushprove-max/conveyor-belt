@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-. "$HERE/lib/packread.sh" || exit 1 # the pack's fields, checked against the schema (PACK; packok(), packget())
+. "$HERE/lib/packread.sh" && . "$HERE/lib/waittext.sh" || exit 1 # the pack's fields, checked against the schema (PACK; packok(), packget()); the header's wait text and per-test limit, and a claude session's in their place (WAITLOOP, RUNLOOP, waittext())
 . "$HERE/lib/areas.sh" && . "$HERE/lib/trust.sh" || exit 1 # the pack's path-to-area map (AREAPATHS, which names() reads; areafor(), filearea()); the review's security check (TRUSTPATHS, which names() reads; trusted(), trustreview())
-. "$HERE/lib/waittext.sh" || exit 1 # the header's wait text and per-test limit, and a claude session's in their place (WAITLOOP, RUNLOOP, waittext())
 # The pack's names: the remote and branch a card lands on and the loop pushes to (REMOTE, BRANCH), the labels
 # (BUILT, FOLLOWUP, TYPE, PRIOS, AREA, NONPRODUCT, and AREAPATHS: the path-to-area map, lib/areas.sh), the owner whose yes a visible change needs (OWNER), the logins counted as the owner's (PACKOWNERS, openedby(),
 # lib/paths.sh; not OWNERS, the test files' jq in lib/testfiles.sh), and what is
@@ -648,14 +647,14 @@ SHAREDREAD='The change touches <files>, which most tests read: no test file ran 
 # test.cardFiles (testcap()).
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 CAPPED='<left> of the <all> test files linked to the change did not run, as a card runs at most <max> (test.cardFiles), those that failed most recently first. The release'"'"'s whole-suite run covers them.'
-# shellcheck disable=SC2034 # used in lib/testrun.sh
-NOTBACK='main'"'"'s code could not be put back, so the test files did not run without the fix'
-# shellcheck disable=SC2034 # used in lib/card.sh
-BUGBUILD='# Back to the build: <why>
+# shellcheck disable=SC2034 # NOTBACK used in lib/testrun.sh, BUGBUILD in lib/card.sh
+NOTBACK='main'"'"'s code could not be put back, so the test files did not run without the fix' BUGBUILD='# Back to the build: <why>
 This issue is a bug, so at least one test case your change adds or changes must fail on main'"'"'s code without your
 fix (your test files alone, and the inline tests of your product files without the rest of their change, are run
 in a worktree of main), and none does. Add or change a test case that fails on
 main'"'"'s code without the fix and passes with it, and keep the fix. The check'"'"'s result:'
+# <plan: 0 or 1, planneed() of lib/modelpick.sh> <worktree>: with 1, the build brief's section on the plan file the hook plan-before-edit.sh (CONVEYOR_PLAN_REQUIRED, builder() of lib/session.sh) asks for before the session's first edit, else nothing (cardbuild(), lib/card.sh).
+planbrief() { [ "$1" != 1 ] || printf '\n\n# Write your plan before you edit\nBefore your first edit, write your plan to the file %s, in Markdown, with a `## Cause` or `## Design` section, a `## Invariants` section and a `## Tests` section. Until the plan is complete, the guard refuses your edits of other files (not of the plan or of the decision file) and says what the plan lacks. Write the file again when the plan changes.' "$2.briefs/plan"; }
 # shellcheck disable=SC2034 # A bug card's build brief (bugproof.sh bugfirst(); BUGFIRSTSTEP with teststeponly() on), and the review's text above the build's `Cause:` lines (causekept()) and BUGREVIEW, both read in lib/card.sh
 BUGFIRST='# This is a bug
 This is a bug. Before you change code, write or find the case that fails and run it. Name the cause in your reply as `Cause: <file>:<line> <what is wrong>`. Fix the cause, not the place the failure shows.' BUGFIRSTSTEP='# This is a bug

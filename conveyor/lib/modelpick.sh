@@ -65,7 +65,7 @@ PICKLADDER='[{"model":"claude-sonnet-5-5","effort":"medium"},{"model":"claude-so
 PICKELIGIBLE='def eligible($c): IN("small docs", "small code") or (startswith("medium ") and ($c.picks[.] | objects) != null);'
 # shellcheck disable=SC2034 # PICK, PICKCARD, PICKSEAT and PICKSEATS are card()'s, read by line() in lib/records.sh and seat() in lib/control.sh
 modelpick() { # <card> <issue>: sets card()'s PICK, PICKCARD and PICKSEAT
-  local c=${CARDCTL:-} rule old a b by=auto issue size t1 t2 t3 t4 pipe group back bk PICKHOLD=''
+  local c=${CARDCTL:-} rule old a b by=auto issue group back bk PICKHOLD=''
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
   rule=$(jq -r '.rules.pick // "off"' <<<"$c" 2>/dev/null)
   [ "$rule" = shadow ] || [ "$rule" = on ] || return 0
@@ -109,17 +109,38 @@ modelpick() { # <card> <issue>: sets card()'s PICK, PICKCARD and PICKSEAT
     pickseats "$2" "$c"; pickjudge "$1" "$2" "$c"; return 0
   fi
   issue=$(gh issue view "$2" --json number,title,body,labels 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 0
-  size=$(jq -c --arg area "$AREA" "$SPLITSIZE" <<<"$issue") && packget split.doneWhen t1 split.files t2 split.areas t3 split.chars t4 pipelineFiles pipe || return 0
-  group=$(jq -r --argjson t "[$t1,$t2,$t3,$t4]" 'def under($k): (.doneWhen | length) < $t[0] * $k and (.files | length) < $t[1] * $k and .areas < $t[2] * $k and .chars < $t[3] * $k;
-    if under(1) then "small" elif under(2) then "medium" else "large" end' <<<"$size") || return 0
-  if [ -n "$(onpipeline "$(jq -r '(.title // "") + "\n" + (.body // "")' <<<"$issue")" <<<"$pipe")" ]; then group+=' pipeline'
-  elif jq -e --argjson s "$size" 'any(.labels[]?; .name == "documentation") or ($s.files | length > 0 and all(.[]; test("\\.md$") or startswith("docs/")))' <<<"$issue" >/dev/null; then group+=' docs'
-  else group+=' code'; fi
+  group=$(cardgroup "$issue") || return 0
   PICK=$(jq -cn --arg g "$group" --argjson b "$b" --arg by "$by" --arg m "$rule" '{group: $g, choice: $b, by: $by, trial: false, mode: $m}') || return 0
   PICKCARD=$1
   pickpromote "$1" "$2" "$c" "$b" || picktrial "$1" "$2" "$c" "$b"
   pickseats "$2" "$c"
   pickjudge "$1" "$2" "$c" "$issue"
+}
+# <issue json>: prints the issue's group, "<size> <kind>", as the top of this file says; with the rule Pick settings
+# off too, as planneed() reads it for every card. Fails when the issue or the pack cannot be read.
+cardgroup() {
+  local size t1 t2 t3 t4 pipe group
+  size=$(jq -c --arg area "$AREA" "$SPLITSIZE" <<<"$1") && packget split.doneWhen t1 split.files t2 split.areas t3 split.chars t4 pipelineFiles pipe || return 1
+  group=$(jq -r --argjson t "[$t1,$t2,$t3,$t4]" 'def under($k): (.doneWhen | length) < $t[0] * $k and (.files | length) < $t[1] * $k and .areas < $t[2] * $k and .chars < $t[3] * $k;
+    if under(1) then "small" elif under(2) then "medium" else "large" end' <<<"$size") && [ -n "$group" ] || return 1
+  if [ -n "$(onpipeline "$(jq -r '(.title // "") + "\n" + (.body // "")' <<<"$1")" <<<"$pipe")" ]; then group+=' pipeline'
+  elif jq -e --argjson s "$size" 'any(.labels[]?; .name == "documentation") or ($s.files | length > 0 and all(.[]; test("\\.md$") or startswith("docs/")))' <<<"$1" >/dev/null; then group+=' docs'
+  else group+=' code'; fi
+  printf '%s\n' "$group"
+}
+# <issue json> <issue number> <the card it resumes (resumeplan(), lib/card.sh), or ''> <card>: prints 1 when the card's
+# build sessions (its first build, and a bug card's rebuild) must write a plan before they edit (CONVEYOR_PLAN_REQUIRED,
+# which builder() in lib/session.sh gives the hook .claude/hooks/plan-before-edit.sh), else 0. 1 for a retried card (it
+# resumes a blocked card; its issue has retried lines, as `retry` moved them there; or, with no GitHub issue (0), it
+# was given back of a card, testcardwas(), lib/testaction.sh, kept patch or not) and for an issue whose group
+# (cardgroup()) is medium, large or pipeline; 0 for a small docs or small code issue on its first try. An issue whose
+# group cannot be read gets 0, with why on stderr.
+planneed() {
+  local g r=$3
+  if [ "$2" = 0 ]; then r+=$(testcardwas "$4"); else r+=$(stdb ask issue retried "$2" 2>/dev/null | jq -c --argjson n "$2" 'objects | select(.issue == $n)' 2>/dev/null); fi
+  [ -z "$r" ] || { echo 1; return 0; }
+  g=$(cardgroup "$1") || { echo "conveyor: the issue's size cannot be read, so its build plans before it edits only as a small card does: not at all" >&2; echo 0; return 0; }
+  case $g in medium\ * | large\ * | *\ pipeline) echo 1 ;; *) echo 0 ;; esac
 }
 # The judge's fit of its answer to what the pack allows each seat, in jq, with $r the pack's pick lists (pick: {<seat>:
 # {<model>: {min, max}}}; {} when it sets none): effs($r; $e; $s; $g; $m), the efforts seat $s may take on model $m of

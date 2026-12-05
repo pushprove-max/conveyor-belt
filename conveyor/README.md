@@ -1611,6 +1611,20 @@ ends or after it, and the refusal gives the seconds left. It also refuses a `tim
 `timeout $T`, and a duration of 0. The guard does not check a command with no `timeout`, a wait loop, or a `timeout`
 in script text.
 
+### The plan before the first edit
+
+Conveyor gives a card's build session `CONVEYOR_PLAN_REQUIRED=1` when the issue is medium or large, when it names a
+path in the pack's `pipelineFiles`, or when the card is a retry, also of a card with no GitHub issue. Medium and large are the sizes of the
+groups of the rule Pick settings, from the pack's `split` limits, also when that rule is off. The rebuild of a bug card
+whose new tests do not fail without the fix gets the same value. With 1, the build brief tells the session to write its
+plan to the file `plan` in the card's briefs folder, and the guard `plan-before-edit.sh` refuses each edit until that
+plan is there ([Card sessions](../docs/cards.md)). Every other session gets `CONVEYOR_PLAN_REQUIRED=0`: the first
+build of a small card that names no pipeline file, each fix, test fix, rebase, docs fix and check fix session, and
+the repair after a weak mutation score. Conveyor changes no `--tools` or `--disallowedTools` value for it, so the
+session keeps its prompt cache. Each new build session starts with no plan, and so does a try that starts again from
+nothing after an API refusal or a stall: Conveyor removes the plan of an earlier session or try first. A session that
+Conveyor resumes, after it was cut off or after your answer to its question, keeps its plan.
+
 ### Test file times
 
 Conveyor records the clock seconds and the CPU seconds of each test file it runs, and the Board's Tests page shows
