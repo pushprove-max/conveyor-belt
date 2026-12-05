@@ -983,6 +983,10 @@ whatever kind the judge gives it.
   below). At the cap, a P0 or P1 gets a card of its own, and a P2 or P3 goes to the self-heals list. Such a finding keeps the
   kind `harm` on the list: the Self-heals page shows it under the Real bugs chip. A P2 or P3 of these with the mark
   `[cleanup]` (below) goes on the list as `cleanup`.
+- A finding that is only about the message or the trailers of the landed commit gets no follow-up, because no card can
+  change a commit that is on main. Before its `Proof:`, such a finding names a trailer or the commit message, and no
+  file other than the card's trailers file. Its proof can name any file. The card's `filed` line keeps it in its
+  `commitonly` field.
 - A `self-heals`, `cleanup` or `already guarded` finding goes to the self-heals list with its kind. A `docs drift`
   finding goes to the docs list, also on a line that the card changed. No follow-up is filed for them. On a follow-up card, they also get no fix round. The
   review shows each one as a `SELFHEALS:` line, with its kind and the judge's reason.
@@ -1087,7 +1091,10 @@ Board and the Foreman's status say when the sort ran.
 
 A change can need a step when you deploy it: a migration before the deploy, a new environment value or a flag. The
 reviewer writes this step as a `ROLLOUT:` line: the action, what fails without it, and its file and line. The builder
-writes one as a `Rollout:` line of the card's commit trailers. A rollout action is not a finding. It does not stop the
+writes one as a `Rollout:` line of the card's commit trailers. Conveyor does not keep a trailer line that is too long,
+that comes after the tenth line, or that does not have the form `<Token>: <text>`. When the card has such a line, it gets
+one fix session that must write the line again. If the line is still there after that session, the card stops before it
+lands, and the reason shows the first 80 characters of each such line. A rollout action is not a finding. It does not stop the
 card, and the judge does not read it. A later review that gives GO decides the reviewer's actions: it gets the actions
 in force, and drops each one that it does not write again, for example one that a fix made obsolete. The card's commit
 message has each action in force as a `Rollout:` line, so the push carries it, and the Landed today panel shows it

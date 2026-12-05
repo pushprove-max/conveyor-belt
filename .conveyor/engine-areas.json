@@ -997,6 +997,7 @@
 {"area": "card", "file": "conveyor/lib/card.sh"}
 {"area": "card", "test": "switchlight.test.sh"}
 {"area": "card", "file": "conveyor/lib/cardland.sh"}
+{"area": "card", "file": "conveyor/lib/cardtrail.sh"}
 {"area": "card", "file": "conveyor/lib/cardgit.sh"}
 {"area": "card", "test": "cardgit.test.sh"}
 {"area": "helper-judge", "test": "cardgit.test.sh"}

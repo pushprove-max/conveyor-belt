@@ -2080,7 +2080,8 @@ findings makes the command's result an execution error.
 then on each pass of the review loop `cardreview()` (the review), `cardfix()` (a fix round, or on to land),
 `cardready()` (the owner's yes, the trailers and the ready file), `cardlanding()` (the checks, the tests, in
 `cardtest()` and `cardfailed()`, and the land step, in `cardland()`) and `landconflict()` (the one rebuild or port of a
-change whose landing conflicts). The steps from `cardready()` on are in `lib/cardland.sh`.
+change whose landing conflicts). The steps from `cardready()` on are in `lib/cardland.sh`. The texts of the trailer
+gate of `cardready()` are in `lib/cardtrail.sh`.
 
 The review gate (`lintgate`) is at the top of each pass of the review loop, in `cardreview()`: after the change is
 staged, before the choice between a kept review and a review session. With the rule Lint check on, it runs the ratchet on the

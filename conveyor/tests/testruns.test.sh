@@ -349,6 +349,31 @@ t_trailermissing() {
     && [ "$(git -C "$R" rev-parse main)" = "$head" ] || fail "a card missing a required trailer was not blocked with the reason, or landed: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
 }
 
+# Bug (#2749): a `Rollout:` line the card wrote in its trailers file that the trailer filter drops (here, one of 300
+# characters) was lost with no word, and the card landed without it. It gets one fix session told the dropped line,
+# and still dropped after it, the card blocks with nothing landed. A whole card, as t_trailermissing: the block comes
+# after that one fix session and before the tests and the commit, card()'s own order of steps. Each way the filter
+# drops a line is in the fixture: too long, not of the `<Token>: <text>` shape, and the eleventh kept-shape line
+# (Note-j; Note-i is the tenth and is kept). A gate that told only one of them fails here.
+t_trailerdropped() {
+  local head long more="'not a trailer line'" i why
+  setup "[$(issue 8 2026-01-01)]"
+  long="Rollout: seed the models bucket $(printf '%*s' 268 '' | tr ' ' x)"
+  [ ${#long} = 300 ] || fail "the fixture's line is not 300 characters: ${#long}"
+  for i in a b c d e f g h i j; do more+=" 'Note-$i: n$i'"; done # a token is letters and hyphens only
+  # The build and the fix session each write the same change and the same dropped lines, so the fix fixes nothing.
+  echo "printf two > b.txt; printf '%s\n' 'Mutation-verified: kept' '$long' '' 'Co-Authored-By: someone' $more > \"\$PWD.trailers\"" > "$STUB/build"
+  echo "$GO" > "$STUB/review.1"; head=$(git -C "$R" rev-parse main)
+  rulecard 8
+  [ "$(st '.step' | tr '\n' ' ')" = "picked worktree deps brief start build start review start fix blocked " ] && [ "$(wc -l < "$STUB/sessions")" = 2 ] \
+    && grep -qF -- "- ${long:0:40}" "$STUB/brief" && grep -qxF -- '- not a trailer line' "$STUB/brief" && grep -qxF -- '- Note-j: nj' "$STUB/brief" \
+    && ! grep -qxF -- '- Note-i: ni' "$STUB/brief" && ! grep -qF -- '- Co-Authored-By: someone' "$STUB/brief" \
+    || fail "a card whose trailers file holds a dropped 300-character Rollout: line, a line not of the trailer shape and an eleventh trailer did not get one fix session told those three lines (and not the tenth trailer or the Co-Authored-By line), then stop: $(st '"\(.step) \(.reason)"' | tr '\n' ,) brief: $(tail -n 8 "$STUB/brief")"
+  why=$(st 'select(.step == "blocked") | .reason')
+  grep -qF "is still dropped after its one fix session; nothing landed: ${long:0:80}; not a trailer line; Note-j: nj" <<<"$why" \
+    && [ "$(git -C "$R" rev-parse main)" = "$head" ] || fail "a card with dropped trailer lines (too long, malformed, eleventh) was not blocked with the start of each line in its reason, or landed: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
+}
+
 # Bug: a path holding a newline escaped the pack's trailer rule: read a line a name, neither half matches the rule's
 # when, so the card owed no trailer and committed without one. owing() (lib/donewhen.sh) reads the added names whole.
 t_trailerpath() {

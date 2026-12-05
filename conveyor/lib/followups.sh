@@ -312,13 +312,28 @@ p2rule() { local r f; r=$(ctl 2>/dev/null | jq -r '.rules.p2followups // empty' 
 # has no type label and keeps its Cleanup: line (healsbatch(), lib/heals.sh). Bug: each was harm, so such a batch was
 # built as a bug and blocked for having no failing test. Its jq form is cleanfinding (lib/healsharmbatch.sh).
 cleanmark() { grep -qiE '^(\[[^]]*\][[:space:]]*)*\[cleanup\]' <<<"$1"; } # <finding>
+# Whether <finding> is only about a landed commit's message or trailers: its claim (before `Proof:`, which may cite code)
+# names a trailer or the commit message, and no word of it a file (a "/", ":<line>", ".<ext>") but <card>.trailers. No
+# card can change a commit on main, so followups() and capheals() (lib/fufile.sh) file no card for it and log it on the
+# filed line (commitonly). Bug (#2749): such a follow-up always blocked, also one whose proof cited code. A claim that
+# names any other file is filed as before: one about the engine's trailer code is a bug to fix.
+commitonly() { # <finding>
+  local w c=${1%%Proof:*}; grep -qiE 'trailer|commit message' <<<"$c" || return 1
+  w=$(tr -s "[:space:]()<>,;\"'\`" '\n' <<<"$c" | grep -vE '\.trailers(:[0-9]+)?[.:]?$'); ! grep -qE '/|:[0-9]|[A-Za-z0-9_-]\.[A-Za-z]' <<<"$w"
+}
+# <review file>: tofile()'s findings, one a line, but each commitonly() one, which goes to <worktree>.commitonly for the
+# filed line (landfile(), lib/cardland.sh). Fails when that file cannot be written, so followups() fails and none is lost.
+commitout() {
+  local f; rm -f "${1%.review}.commitonly"
+  while IFS= read -r f; do if commitonly "$f"; then printf '%s\n' "$f" >> "${1%.review}.commitonly" || return 1; else printf '%s\n' "$f"; fi; done < <(tofile "$1")
+}
 rlpick() {
   [ -n "${rlfind:-}" ] && [[ $1 == "$rlfind"* ]] || return 0
   if [ "$(jq --arg f "$1" "$HELDIN"'. as $l | $f | heldin($l)' <<<"$2" 2>/dev/null)" = false ]; then echo rl; else echo hold; fi
 }
 followups() { # <card> <issue json> <review file>
   local f mark where n pn p2 nums=() more=() found=() pipe cost own='' free rsv rl rel held='' res pm g masked depth kind area fa nocard='' fc=${3%.review}.fucards
-  local why ofc=${3%.review}.outfiled ek pk healed=0 lw from lv k kept=() go=() tcrel=() fg=() ff=() ft=() fz=() fl=() fb=() fw=() fr=() fm=() fx=(); local -A gi=(); [ -z "${rlfind:-}" ] || heldlist held || held='' # what waits for the owner, read for the finding of a retry by review-land (rl, below); none read holds it
+  local why ofc=${3%.review}.outfiled cof=${3%.review}.commitonly ek pk healed=0 lw from lv k kept=() go=() tcrel=() fg=() ff=() ft=() fz=() fl=() fb=() fw=() fr=() fm=() fx=(); local -A gi=(); [ -z "${rlfind:-}" ] || heldlist held || held='' # what waits for the owner, read for the finding of a retry by review-land (rl, below); none read holds it
   depth=$(fudepth "$2") && [[ $depth =~ ^[0-9]+$ ]] || depth=$MAX_DEPTH # one that cannot be read counts as the cap
   packget pipelineFiles pipe || { echo "cannot read the pack's pipeline files"; return 1; }
   pm=$(privmode)
@@ -330,7 +345,7 @@ followups() { # <card> <issue json> <review file>
   # Issue 0's parent is the issue its card follows up, if any (--only takes its follow-ups). pn names it in a follow-up card: #<issue>, else the branch,
   # else the card id (bug: "Review follow-up of #"); a follow-up issue keeps "Follow-up to #<n>" (#0 with no parent), the only form jq/upnext.jq and snapshot.sh read.
   [ "$n" != 0 ] || n=$(tcparent "$1"); [[ $n =~ ^[1-9][0-9]*$ ]] && pn="#$n" || pn=$(stdb ask card "$1" 2>/dev/null | jq -rn 'first(inputs | objects | select(.step == "picked") | .branch | strings) // empty' 2>/dev/null); pn=${pn:-$1}
-  rm -f "${3%.review}.fulow"; mapfile -t found < <(tofile "$3")
+  rm -f "${3%.review}.fulow"; f=$(commitout "$3") || { echo "a finding about the landed commit's message could not be written to $cof"; return 1; }; mapfile -t found < <(printf '%s' "$f")
   rm -f "$fc" "$ofc"; [ "$(ctl 2>/dev/null | jq -r '.rules.followupissues' 2>/dev/null)" != false ] || nocard=1; [ -n "$nocard" ] || pn="#$n"
   # A finding of the last review the judge sorted as a kind kept off the belt goes to its list (healsadd()), not to a
   # follow-up: the card's own issue, its area, its heal (last: read collapses an empty tab field) and the card that lands it. At the
@@ -341,7 +356,7 @@ followups() { # <card> <issue json> <review file>
     healed=$((healed + 1))
   done < <(leftovers "$3" | jq -rR --slurpfile e <(jq -c --argjson k "$LISTKINDS" 'select(.effect | IN($k[]))' "${3%.review}.effects" 2>/dev/null) \
     '. as $f | first($e[] | select(.finding == $f)) | [.effect, .reason, .finding, (.heal | strings // "")] | map(gsub("[[:space:]]+"; " ")) | join("\t")')
-  [ ${#found[@]} != 0 ] || { [ "$healed" = 0 ] || { echo '[]'; return 0; }; nofiling "$3"; return 1; }
+  [ ${#found[@]} != 0 ] || { [ "$healed" = 0 ] && [ ! -s "$cof" ] || { echo '[]'; return 0; }; nofiling "$3"; return 1; }
   p2=$(p2rule "${found[@]}")
   for f in "${found[@]}"; do
     mark=''; [[ $f =~ \[P([0-3])\] ]] && mark=${BASH_REMATCH[1]}; cost=$(onpipeline "$f" <<<"$pipe") || { unfile "$n" "$3" "${nums[@]}"; echo "cannot tell whether a finding names a pipeline file (finding: ${f:0:200})"; return 1; }
