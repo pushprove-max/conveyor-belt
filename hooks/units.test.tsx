@@ -450,6 +450,28 @@ test('the pane draws ON THE BELT with each card\'s step line, above BUILD MATRIX
   expect(kids(termRow ?? {}).map(c => c.type), 'the terminal step row\'s parts').toEqual(['Progress', 'Text', 'Text', 'Text'])
 })
 
+// Bug it catches (#2877): a belt card's title line that cuts or pushes out its cost, `$3.48` drawn as `$3.4`. At the
+// pane's full width of 60 the title row must end in the whole ` $3.48` and fit in the 60, as must every body row
+// (p<n>). The live pane's cut has a cause outside this tree, found and fixed apart. A row's width is as the terminal draws it: a Progress is its label and 3 columns (as the
+// step line test counts), a Button its `[ label ]`.
+test('on the terminal a belt card\'s title line at the pane\'s width keeps its whole $3.48', async ($, on) => {
+  world(on, 'main', answer(snapshot({ belt: [{ ...BELT, usd: 3.48, reading: true }] })))
+  await start($, 'main')
+  await units($)
+  const W = 60
+  const ui = await ($ as any).ui.mount({ plugin: 'conveyor-belt', surface: 'terminal', component: 'Pane', requestId: 'units', props: { title: 'Conveyor', isFocused: false, bodyColumns: W, placement: 'dock' } })
+  const boxes = (await ui.findAll({ type: 'Box' })) as PaneBox[]
+  await ui.unmount()
+  const textOf = (n: PaneNode): string => (n.children ?? []).map(c => (typeof c === 'string' ? c : textOf(c as PaneNode))).join('')
+  const width = (row: PaneBox) => kids(row).reduce((n, k) => n + (k.type === 'Progress' ? cols(String(k.props?.label ?? '')) + 3
+    : k.type === 'Button' ? cols(`[ ${String(k.props?.label ?? '')} ]`) : cols(textOf(k))), 0)
+  const body = boxes.filter(b => /^p\d+$/.test(String(b.key)))
+  const title = body.find(b => b.text.includes('#3863'))
+  expect(body.length > 5, 'the terminal pane\'s body rows').toBe(true)
+  expect(body.filter(b => width(b) > W).map(b => `${width(b)}: ${b.text}`), 'the terminal body rows wider than the pane').toEqual([])
+  expect([title?.text.endsWith(' $3.48'), title ? width(title) <= W : false], `the terminal title row: ${title?.text}`).toEqual([true, true])
+})
+
 // A node of the mounted pane's tree, as findAll gives it: `children` are its nested nodes, with their keys in props.
 type PaneNode = { type?: string; props?: Record<string, unknown>; children?: unknown[] }
 type PaneBox = PaneNode & { key: string | undefined; text: string }
