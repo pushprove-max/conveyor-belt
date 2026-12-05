@@ -121,6 +121,17 @@ class Paths(unittest.TestCase):
         self.assertEqual(needs.paths(S(self.cards, self.st), card({"step": "build"}, {"step": "worktree"}, BLOCKED)), [])
         self.assertEqual(needs.paths(S(), card({"step": "build"}, BLOCKED)), [])
 
+    def test_log_kept_in_a_state_folder_inside_the_cards_folder(self):
+        # Bug it catches: with stateDir the cards folder's state subfolder, the kept log was named state/kept/c1/c1.test,
+        # which the file mode of hooks/units-fetch.sh reads from the checkout ('no such file there'). It must start with
+        # ../ to be read from the cards folder.
+        inside = os.path.join(self.cards, "state")
+        os.makedirs(os.path.join(inside, "kept", "c1"))
+        c = card({"step": "review"}, {"step": "start", "of": "test"}, BLOCKED)
+        want = [{"label": "log", "path": "../cards/state/kept/c1/c1.test", "line": None}]
+        self.assertEqual(needs.paths(self.put("kept/c1/c1.test", st=inside), c), want)
+        self.assertEqual(needs.paths(S(self.cards + "/", inside, None), c), want)
+
     def test_changed_at_most_three_inside_the_checkout(self):
         # Bug it catches: more than 3 changed files, or a path that is no file of the checkout.
         got = needs.paths(S(), card(BLOCKED), ["/abs.txt", "a/./b.txt", "a.txt", "web/pay.ts", "b.txt", "c.txt"])

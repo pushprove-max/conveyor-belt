@@ -94,6 +94,12 @@ mkdir -p "$M/state/kept/c7" && echo 'kept log' > "$M/state/kept/c7/c7.out"
 same 'a log kept away opens from the cards folder here, and is copied from the build machine' \
   "$(printf '%s\nERR \nexit 0' "$M/conveyor-cards-b/../state/kept/c7/c7.out") $(printf '%s\nERR \nexit 0' "$COPY/c7.out") kept log" \
   "$(file "$M/bakery" bakery c7 log ../state/kept/c7/c7.out) $(file "$M/other" bakery c7 log ../state/kept/c7/c7.out) $(cat "$COPY/c7.out")"
+# Bug it catches: a log kept in a state folder inside the cards folder was named state/kept/c7/c7.out and looked up in
+# the checkout ('no such file there'); steplog() now names it through the cards folder, and that path opens here.
+mkdir -p "$M/conveyor-cards-b/state/kept/c7" && echo 'kept inside' > "$M/conveyor-cards-b/state/kept/c7/c7.out"
+same 'a log kept in a state folder inside the cards folder opens from the cards folder' \
+  "$(printf '%s\nERR \nexit 0' "$M/conveyor-cards-b/../conveyor-cards-b/state/kept/c7/c7.out")" \
+  "$(file "$M/bakery" bakery c7 log ../conveyor-cards-b/state/kept/c7/c7.out)"
 same 'a path out of the checkout of any other shape is refused: another card, a .. after a folder, not a log' \
   "$(printf '\nERR not a path in the checkout: %s\nexit 2' ../state/kept/c8/c8.out ../state/kept/../kept/c7/c7.out ../state/kept/c7/c7.out)" \
   "$(file "$M/bakery" bakery c7 log ../state/kept/c8/c8.out)$(file "$M/bakery" bakery c7 log ../state/kept/../kept/c7/c7.out)$(file "$M/bakery" bakery c7 test ../state/kept/c7/c7.out)"
