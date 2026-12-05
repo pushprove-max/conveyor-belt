@@ -46,7 +46,10 @@ t_contractwaivedecide() {
 # such a card refused). Read here: a decision in words ("Let it through") and the words in the body waive nothing; the
 # newest waiver counts, so a valid one after a bare one waives (bug: the bare one blocked the card for good), and a bare
 # one after a valid one blocks, naming its line; the waiver holds for the one card picked after it, not the card
-# before it nor a third card picked after a second (bug: a `retry --fresh` landed a new change on the old waiver).
+# before it nor a third card picked after a second (bug: a `retry --fresh` landed a new change on the old waiver). For
+# a card with no GitHub issue, the cards it was given back from (its record's was, of the cards with no issue or of
+# main-red fix cards) count as picked too (bug: `retry <card> --fresh` gives a new card id, and its new patch landed on
+# the waiver recorded for the card before it); a record that does not read refuses.
 t_contractwaiveread() {
   setup '[]'
   jq -cn '{card: "c1-7", t: "2026-11-30T00:00:00Z"}, {card: "c2-7", t: "2026-12-01T00:00:10Z"}
@@ -61,6 +64,13 @@ t_contractwaiveread() {
     p c3-7 7; contractwaived c3-7 7 "$(i 7 body)"; echo "third card rc=$?"
     b=$(jq -rn --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" "$DECIDESEC$DECIDEJQ\"body\" | decided(\$h; \$n; \"2026-12-01T00:00:00Z\"; \"WAIVE-CONTRACT: in the body\")")
     p c5-0 0; contractwaived c5-0 0 "$(i 0 "$b")"; echo "body rc=$?"
+    mkdir -p "${TACARDS%/*}"; jq -cn "{cards: [{id: \"e5\", card: \"c6-0\", was: [\"c5-0\"]}]}" > "$TACARDS"
+    # as retry() does: the waived card c5-0 lines go to the retried records (a check that stops reading them waives c6-0)
+    moveout ".card == \$c" --arg c c5-0; echo "c5-0 live $(grep -c "\"c5-0\"" "$ST/cards.jsonl"), retried $(stdb ask lines retried | grep -c "\"c5-0\"")"
+    p c6-0 0; contractwaived c6-0 0 "$(i 0 "$b")"; echo "fresh retry rc=$?"
+    jq -cn "{reds: [{sha: \"abc\", card: \"c7-0\", was: [\"c5-0\"]}]}" > "$MAINRED"
+    p c7-0 0; contractwaived c7-0 0 "$(i 0 "$b")"; echo "main-red retry rc=$?"
+    echo "{" > "$TACARDS"; contractwaived c6-0 0 "$(i 0 "$b")"; echo "unread record rc=$?"; rm -f "$TACARDS" "$MAINRED"
     b=$(jq -rn --arg b "$b" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" "$DECIDESEC$DECIDEJQ\$b | decided(\$h; \$n; \"2026-12-01T00:00:05Z\"; \"WAIVE-CONTRACT:\")")
     contractwaived c5-0 0 "$(i 0 "$b")"; echo "bare after valid rc=$?"'
   local want="words rc=1
@@ -74,6 +84,13 @@ the owner's waiver of 2026-12-01T00:00:02Z is for the one card picked after it, 
 third card rc=1
 in the body
 body rc=0
+c5-0 live 0, retried 1
+the owner's waiver of 2026-12-01T00:00:00Z is for the one card picked after it, and c5-0, c6-0 were picked after it
+fresh retry rc=1
+the owner's waiver of 2026-12-01T00:00:00Z is for the one card picked after it, and c5-0, c7-0 were picked after it
+main-red retry rc=1
+the record of the cards given back before card c6-0 could not be read
+unread record rc=2
 the issue body, line 13: > WAIVE-CONTRACT:
 bare after valid rc=2"
   [ "$(cat "$T/$CASE/run.out")" = "$want" ] || fail "the owner's decisions were not read as one card's waiver only in their one shape, the newest first: $(cat "$T/$CASE/run.out")"

@@ -557,7 +557,7 @@ The check reads file and export names, not stored shapes, so it can refuse a cha
 one such change through, run `conveyor.sh decide <card> "WAIVE-CONTRACT: <why>"` and then retry the card. The issue's
 next card lands past the check with no fix session, and the reason of its `landed` line keeps your reason. A push of
 that commit does not refuse it either. The waiver is for that one card only: if the card is blocked again, or you
-retry the issue with `--fresh`, record a new waiver for the next card. The waiver must be the first line of the
+retry the issue or a card with no GitHub issue with `--fresh`, record a new waiver for the next card. The waiver must be the first line of the
 decision and give a reason. Only your newest decision that names `WAIVE-CONTRACT:` counts. If it has another form,
 the card is blocked, and the reason names that line. Record a correct waiver to replace it. Other words in a
 decision, or in the issue, do not waive the check.

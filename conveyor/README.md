@@ -2081,7 +2081,8 @@ the check's message, and the card goes round to a review. The check names one wr
 names another writer gets its own fix session. A refusal that a fix session already had (`cfix`), or a check that
 cannot run, blocks the card with a reason that starts `contract:`. A refusal that the owner waived (`contractwaived`: the
 newest kept decision that names `WAIVE-CONTRACT:` has it as its first line with a reason, and the card is the one card
-of the issue picked at or after that decision's time) goes on to land with no fix session: the reason is in `cwaived`
+of the issue picked at or after that decision's time; for a card with no GitHub issue, of that card and the cards it
+was given back from) goes on to land with no fix session: the reason is in `cwaived`
 and as `contractWaived` on the card's `<worktree>.ready`. `landone()` runs no check for such a card. Its landed line
 keeps `contractWaived`, and its `reason` starts `the owner waived the persisted-contract check: `. The hook's
 `--contract-range` (`conveyor_waived`, by `waivedlanded` in `jq/reviewed.jq`) does not refuse a writer when each

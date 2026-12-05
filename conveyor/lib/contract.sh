@@ -131,16 +131,20 @@ CONTRACTWAIVED='the owner waived the persisted-contract check: '
 # GitHub issue's decisions file, decidedpart()) that names CONTRACTWAIVE, by the time of its heading (DECIDEAT). Its
 # text elsewhere in the body is the issue's, never a waiver. That decision waives when its first line is CONTRACTWAIVE
 # and a reason, and <card> is the one card picked at or after its time: of the issue's cards, kept and given back, or
-# of <card> alone for issue 0. Bug: a waiver held for each later card of the issue, so a `retry --fresh` after a waived
-# card blocked built another change, which landed on the old waiver with no owner's look. Bug: an older malformed
+# of <card> and the cards it was given back from for issue 0 (testcardwas(), lib/testaction.sh; redwas(),
+# lib/redfix.sh). Bug: a waiver held for each later card of the issue, so a `retry --fresh` after a waived card
+# blocked built another change, which landed on the old waiver with no owner's look; for issue 0 the retry's new card
+# id alone was read, so it did still. Bug: an older malformed
 # waiver blocked the card though the owner recorded a valid one after it. 0: prints the reason (300 characters at
 # most). 1: none, or one for another card (it prints which). 2: the newest names CONTRACTWAIVE in any other shape (no
 # reason, or not the decision's first line), or a record that does not read: prints which line, or why.
 contractwaived() { # <card> <issue> <issue json>
-  local d o p
+  local d o p w=''
   d=$(decidedpart "$3") || { echo "the owner's decisions kept for the issue could not be read"; return 2; }
-  p=$(stdb ask issue retried "$2" -- issue cards "$2" 2>/dev/null | jq -Rnc --arg c "$1" --argjson n "$2" \
-    '[inputs | fromjson? | objects | select(.step == "picked" and .issue == $n and ($n != 0 or .card == $c)) | {card, time}]') \
+  [ "$2" != 0 ] || w=$({ [ ! -e "${TACARDS:-}" ] || testcardwas "$1"; } && { [ ! -e "${MAINRED:-}" ] || redwas "$1"; }) \
+    || { echo "the record of the cards given back before card $1 could not be read"; return 2; }
+  p=$(stdb ask issue retried "$2" -- issue cards "$2" 2>/dev/null | jq -Rnc --arg c "$1" --arg w "$w" --argjson n "$2" \
+    '([$c] + ($w | split("\n"))) as $cs | [inputs | fromjson? | objects | select(.step == "picked" and .issue == $n and ($n != 0 or (.card | IN($cs[])))) | {card, time}]') \
     || { echo "the card records could not be read for the cards picked after the owner's waiver"; return 2; }
   o=$(jq -r --arg d "$d" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg w "$CONTRACTWAIVE" --arg c "$1" --argjson p "$p" "$DECIDESEC"'
     def waivers($src): split("\n") as $o | ($o | decidesec($h)) as $s | select($s != null)
