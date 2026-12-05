@@ -110,25 +110,30 @@ test('Held: a wait line opened with "N more" stays open, the same list, after th
 // Bug it catches (F1 of #2956's review): the snapshot's state "waiting for a yes" (conveyor/pylib/snapshot/cards.py
 // depstate) was cut into a "waiting for" chip and "a yes" as a name, and a wait was a quiet chip, not the Board's warn;
 // and a state that names an issue and a card ("waiting for #6, c…-0") lost the issue's link.
+// Bug it catches (F1 of the follow-up review): another repository's issue of the same owner as the engine writes it
+// ("tools #7", snapshot/cards.py needs) was a card's name in a state and plain text in the waits, with no link.
 test('Held: a waiting card says the state of each issue it waits on as a chip, and each issue in it as a link', () => {
-  const d = full(), b = d.panels.board.data, card = 'c20261101T000000-sample-0', ns = [20, 21, 'other/repo#600', 22, 23];
+  const d = full(), b = d.panels.board.data, card = 'c20261101T000000-sample-0', ns = [20, 21, 'other/repo#600', 22, 23, 'tools #8', 24];
   const x = { repo: 'sample', issue: 47, title: 'Waits on five', url: `${P}/47`, priority: 'P2', labels: [], reasons: [{ kind: 'waits', waitsFor: ns }] };
   b.open = { ...clone(OPEN), held: clone(OPEN.held).concat([x]) };
   // The snapshot's waits give the state of each issue it waits on (waitsOn): a state that names issues, one that names
   // an issue and a card, and the snapshot's own "waiting for a yes".
   b.waits = [{ ...x, waitsFor: ns, waitsOn: [{ issue: 20, state: 'waiting for #5, o/r#2' }, { issue: 21, state: 'blocked' },
-    { issue: 22, state: 'waiting for a yes' }, { issue: 23, state: `waiting for #6, ${card}` }] }];
+    { issue: 22, state: 'waiting for a yes' }, { issue: 23, state: `waiting for #6, ${card}` },
+    { issue: 24, state: 'waiting for #6, tools #7' }] }];
   const w = queue();
   deliver(w, d);
   const line = bcard(w, x.issue).querySelector('.board-wait');
   line.querySelector('button.fact-more').click();
   const chips = Array.from(line.querySelectorAll('.board-wait-on .chip'), (c) => [c.textContent, c.className]);
   assert.deepEqual(chips, [['waiting for', 'chip chip-warn'], ['blocked', 'chip chip-bad'], ['waiting for a yes', 'chip chip-warn'],
-    ['waiting for', 'chip chip-warn']], line.outerHTML);
+    ['waiting for', 'chip chip-warn'], ['waiting for', 'chip chip-warn']], line.outerHTML);
   assert.deepEqual(Array.from(line.querySelectorAll('.fact-card'), (c) => c.textContent), [card], 'the card it names is a card\'s name');
   assert.deepEqual(Array.from(line.querySelectorAll('a.issue'), (a) => [a.textContent, a.href]),
     [['#20', `${P}/20`], ['#5', `${P}/5`], ['o/r#2', 'https://github.com/o/r/issues/2'], ['#21', `${P}/21`],
-      ['other/repo#600', 'https://github.com/other/repo/issues/600'], ['#22', `${P}/22`], ['#23', `${P}/23`], ['#6', `${P}/6`]], 'each issue, of this project or another, a link to it');
+      ['other/repo#600', 'https://github.com/other/repo/issues/600'], ['#22', `${P}/22`], ['#23', `${P}/23`], ['#6', `${P}/6`],
+      ['tools #8', 'https://github.com/example/tools/issues/8'], ['#24', `${P}/24`], ['#6', `${P}/6`],
+      ['tools #7', 'https://github.com/example/tools/issues/7']], 'each issue, of this project or another, a link to it');
 });
 
 // Bug it catches: a rule, a lane and a slice were plain words in a chip or a line, and a slice's state a word.

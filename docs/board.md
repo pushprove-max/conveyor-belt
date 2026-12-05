@@ -1726,7 +1726,8 @@ these cards wait.
 
 **Held and queued issues** has two columns: **Held (not built)** and **Queue (builds next)**. An issue that is not being built is in Held (not built) for one of four reasons: **Held by you**, **Held by a label**,
 **Skipped by a rule** or **Waiting on #N**. "Waiting on" shows a yellow **Waiting** chip, then each issue as a link to it.
-An issue in another repository ("owner/repo#7") is a link to that repository's issue. Each issue that the snapshot
+An issue in another repository ("owner/repo#7", or "repo #7" for a repository of the same owner) is a link to that
+repository's issue. Each issue that the snapshot
 gives a state for shows that state as a chip after it, for example **blocked** in red. A wait is a yellow chip:
 **waiting for a yes** is one chip, and a state that names what that issue waits for ("waiting for #5, owner/repo#2")
 shows a **waiting for** chip, then each issue as a link and each card by its name. A
