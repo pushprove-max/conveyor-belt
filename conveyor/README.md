@@ -463,7 +463,11 @@ The card gets no fix session for them. It lands, and each harm finding is filed 
 way; a finding of another kind goes to its list. The review's line says `new-p2` as the reason that the loop ended. A
 review with a new P0 or P1, or with a finding that comes back, does not end the loop this way: the other reasons
 apply to it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card at the
-follow-up depth cap, as it files no follow-up. This does not occur if another reason ends the loop at that review: `max-reviews` at
+follow-up depth cap, as it files no follow-up. A first review with a harm P2 finding also gets one fix round when
+the fix can continue the warm build session (the session a fix for review findings continues): that fix runs in the build
+session. When that session goes cold before the fix starts (for example during a wait for the model API), no fix runs:
+the review ends the loop with `new-p2`, and its findings are filed. The second review, a review with only P3 findings, a first review after the session went
+cold, or a retried card that carries fix rounds ends the loop with `new-p2`. This does not occur if another reason ends the loop at that review: `max-reviews` at
 its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. One scope rule holds at every level, P0 to P3: a finding is accepted
 when it is inside the diff (any file and line it names is a changed line, or one of the two lines a removal sits between), or outside it because the card's change
 causes it, such as a caller the change breaks; the judge's reason names the changed line. A finding is declined only when

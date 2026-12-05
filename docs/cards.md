@@ -797,7 +797,13 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
   `harm` finding becomes a follow-up card, except as a follow-up card files them (Declined findings and follow-ups, below). A finding of another kind goes to its list (Harm or self-heals, below). A
   review with a P0 or P1, or with a finding that comes back, does not end the loop this way: the reasons above apply to
   it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card whose issue is a
-  follow-up at the follow-up depth cap, as it files no follow-up. This does not occur if one of the reasons above ends the loop
+  follow-up at the follow-up depth cap, as it files no follow-up. A first review with a `harm` P2 finding also gets
+  one fix round when the fix can continue the build session (the session is still warm, as a fix for review findings
+  continues it, above). That fix runs in the session that built the change. When that session goes cold before the
+  fix starts (for example during a wait for the model API), no fix runs: the review ends the loop with `new-p2`, and
+  its findings are filed. The second review, a review with only P3
+  findings, a first review after that session went cold, or a retried card that carries fix rounds ends the loop
+  with `new-p2`. This does not occur if one of the reasons above ends the loop
   at that review: `max-reviews` at its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. A fix
   round follows too while the card has had fewer reviews than the rule `reviewsmin` says, and at each such review
   while the rule `minorstop` is off.
@@ -1065,7 +1071,8 @@ starts a new line, code shows in a code font, and a file and line in it opens th
 
 `harm` findings still open after the last review become follow-up issues, as below, and these become cards of their
 own. With the default review rules, this includes the first review: when it is a `NO-GO` whose findings are all P2
-or P3, the loop ends there (`new-p2`, above), and the card gets no fix session for them. With `reviewsmin` over 1, or
+or P3, the loop ends there (`new-p2`, above), and the card gets no fix session for them. A `harm` P2 in that review
+gets one fix round when the build session is still warm, as `new-p2` says. With `reviewsmin` over 1, or
 `minorstop` off, such a review gets a fix round instead, as `new-p2` says. A card whose issue is at the follow-up depth cap gets a
 fix round for them instead, as it files no follow-up, also for a finding that names one of the pack's `pipelineFiles`.
 It gets no fix round when another reason above ends the loop at that review, such as `max-reviews` at its last

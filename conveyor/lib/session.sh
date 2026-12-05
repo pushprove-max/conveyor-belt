@@ -550,15 +550,15 @@ session1() {
   # Every session, each fix round too, runs at the effort of its seat.
   f=$(seatwait "$role" "$s" "$1" "${3:-build}") || { echo "$f"; return 1; }
   # OpenCode takes no effort here; OpenCode, Codex and agy run on no Claude account. A Codex model named by its family is the newest of it (codexmodel()).
-  local fxok=''; # fxok: resume the warm session (fixresume()): a review or test fix, or a Mutation checks resume (MUTRESUME: mutsession(), lib/mutate.sh)
+  local fxok='' fxa; f=$(seatroute "$agent" "$model") || { echo "$f"; return 1; }; { read -r model; read -r dir; read -r fxa; } <<<"$f" # fxok: resume the warm session (fixresume()): a review or test fix, or a Mutation checks resume (MUTRESUME: mutsession(), lib/mutate.sh); model, dir and fxa (fixresume()'s agent): seatroute(), lib/claudelast.sh
   { [ -n "${MUTRESUME:-}" ] || { [ "${3:-build}" = fix ] && [[ $role =~ ^(fix|testFix)$ ]]; }; } && fxok=1
   case $agent in
-    opencode) effort=''; read=$OPENCODEREAD; ocv=$(ocready "$1") || { echo "$ocv"; return 1; }; [ -z "$fxok" ] || fx=$(fixresume "$1" "$model" "" opencode) ;; # ocv: OpenCode's major version, for builder(); fx: the warm OpenCode session a review fix or a test fix resumes (--session)
-    antigravity) read=$AGYREAD; f=$(agyready "$1") || { echo "$f"; return 1; }; [ -z "$fxok" ] || fx=$(fixresume "$1" "$model" "" antigravity) ;; # fx: the warm agy conversation a review fix or a test fix resumes (--conversation)
-    codex) read=$CODEXREAD; model=$(codexmodel "$model") || { echo "$model"; return 1; }; f=$(cxready "$1") || { echo "$f"; return 1; }; [ -z "$fxok" ] || fx=$(fixresume "$1" "$model" "" codex) ;;
-    *) dir=$(acctenv "$ACCT") || { echo "$dir"; return 1; }; [ -z "$fxok" ] || fx=$(fixresume "$1" "$model" "$dir") ;; # fx: the warm session a review fix or a test fix resumes (lib/claudelast.sh)
+    opencode) effort=''; read=$OPENCODEREAD; ocv=$(ocready "$1") || { echo "$ocv"; return 1; } ;; # ocv: OpenCode's major version, for builder()
+    antigravity) read=$AGYREAD; f=$(agyready "$1") || { echo "$f"; return 1; } ;;
+    codex) read=$CODEXREAD; f=$(cxready "$1") || { echo "$f"; return 1; } ;;
   esac
-  [ "$agent" != codex ] || : > "$1.out.codex" # a try on Codex: apitries() reads its words as Codex's (session() removes it)
+  [ -z "$fxok" ] || fx=$(fixresume "$1" "$model" "$dir" "$fxa") # fx: the warm session (Claude, OpenCode --session, Codex thread or agy --conversation) a review fix or a test fix resumes (lib/claudelast.sh)
+  [ -z "$fxok" ] || [ ! -e "$1.p2warm" ] || { [ -n "$fx" ] || { : > "$1.p2cold"; echo "the build session went cold before the fix round of review 1's P2 findings could resume it"; return 1; }; rm -f "$1.p2warm"; }; [ "$agent" != codex ] || : > "$1.out.codex" # .p2warm: a fix round afterreview() (lib/card.sh) gave review 1's P2 findings only as the warm session could fix them; its first try with that session gone cold (a wait for the API, a seat or a slot since) runs no session, marks <worktree>.p2cold and fails, and cardfix() files the findings as new-p2 would (bug: a cold fix ran on findings that were to be filed). .out.codex: a try on Codex, so apitries() reads its words as Codex's (session() removes it)
   rm -f "$1.spent" "$1.stalled"; serenaargs "$1" "$(serenarole "${3:-build}" "$role")" "$agent" # Serena when the rule Serena names its role (lib/serena.sh): SERENA_A, SERENA_NO and SERENA_SAY, for builder()
   # The session runs on the cores left for card work (lib/slots.sh slot_keepwords).
   local KEEP bp p rid ri rd='' rt k wl ws pw rk='' mt rb rbt dw=${5:-} cw=${6:-} cz='' er='' ee='' es='' nout=''; slot_keepwords; pw=$(waittext "$agent" "$2"); [ -n "$fx" ] && [ -n "$dw" ] && { newtexts dw; newtexts cw; dw=$(waittext "$agent" "$dw"); cw=$(waittext "$agent" "$cw"); fixwarm "$1" "$cw"; } || dw='' # pw: the prompt with the wait text of the seat's CLI (waittext(), lib/waittext.sh); dw: the prompt of the try that resumes the warm session fx: the delta (<5>, cardfix(), lib/card.sh: the fix's part of its prompt, without the card prompt <6> that session holds) when its record says it did not compact and was told card prompt <6> as it is now (fixwarm(), lib/claudelast.sh), else the whole prompt; a try after a lost resume (fixlost()) or a stall runs fresh, on the whole prompt
