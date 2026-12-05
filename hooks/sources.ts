@@ -219,9 +219,9 @@ const one = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim
 // `maprec <main>`, the main checkout of the record whose feed snapshot's testMap is this checkout's map; empty with none.
 // mapHost: `maphost <ssh target>`, the machine whose feed alone carries that map (another can keep a checkout at the
 // same path): the ssh target the fetch reads the map at, empty for this machine; null with no such line, as a fetch of
-// an older engine prints none. ownAt: `ownat <ssh target> <main>`, where own holds when it is the record named as this
-// checkout's folder (snapshots over ssh): a feed's board takes own only from a feed of that machine whose record of
-// that name is on that main (boardOfFeed); null with no such line.
+// an older engine prints none. ownAt: `ownat <ssh target> <main>`, where own holds (the target `act` runs at, empty for this machine):
+// a feed's board takes own only from a feed of that machine whose record of that name is on that main (boardOfFeed);
+// null with no such line, as a fetch of an older engine prints none.
 export type OwnAt = { ssh: string; main: string }
 export type Fetched = { research: string; home: string; own: string; ownAt: OwnAt | null; fast: Fast; foreman: string[] | null; foremanDir: string; pluginBugs: PluginBugs | null; testMap: TestMap | null; mapRec: string; mapHost: string | null; engine: string | null; host: { name: string; how: string; rc: number; looked: string[] } | null; records: { repo: string; json: unknown }[] }
 export const parseFetch = (stdout: string): Fetched | null => {
@@ -237,7 +237,7 @@ export const parseFetch = (stdout: string): Fetched | null => {
     else if (f[0] === 'foremandir') out.foremanDir = f[1] ?? ''
     else if (f[0] === 'pluginbugs' && /^[1-9]\d*$/.test(f[1] ?? '') && f[2]) out.pluginBugs = { n: Number(f[1]), path: f[2] }
     else if (f[0] === 'testmap') out.testMap = testMapOf(f.slice(1).join('\t'))
-    else if (f[0] === 'ownat' && f[1] && f[2]) out.ownAt = { ssh: f[1], main: f.slice(2).join('\t') }
+    else if (f[0] === 'ownat' && f.length >= 3 && f[2]) out.ownAt = { ssh: f[1] ?? '', main: f.slice(2).join('\t') }
     else if (f[0] === 'maprec') out.mapRec = f.slice(1).join('\t')
     else if (f[0] === 'maphost') out.mapHost = f[1] ?? ''
     else if (f[0] === 'engine' && one(f.slice(1).join(' '))) out.engine = one(f.slice(1).join(' '))
@@ -610,14 +610,17 @@ const REBUILDING = /^units: the (.+) snapshot is rebuilding \(\d+m behind; count
 // map is then never taken, not even from a feed of one machine (local): the session's host file can point at another
 // build machine with a checkout at the same path, and, when a maprec line named a record, a note says to pin a newer engine. With no such record, a feed of another machine, or
 // a feed whose stream is down (its snapshot is old), the board has no testMap: the fetch's testmap line gives the map
-// then, feed or not. ownAt: the fetch's ownat line; with one, own is the board's only in a feed of that ssh target whose
-// record named own is on that main, as the actions go to that machine: a feed that comes, or changes machine or main,
-// between fetches is drawn with no fetch, so it is checked here on each build, not by the fetch.
+// then, feed or not. ownAt: the fetch's ownat line; own is the board's only in a feed of that ssh target (empty: a feed
+// of one machine) whose record named own is on that main, as the actions go to that machine: a feed that comes, or
+// changes machine or main, between fetches is drawn with no fetch, so it is checked here on each build, not by the
+// fetch. A fetch of an older engine names own with no ownat line: no project gets the keys then, with OLD_OWN_FETCH.
 const sameMachine = (f: Feed, ssh: string | null) => (ssh === null ? false : ssh ? f.ssh === ssh : f.local)
 export const OLD_MAP_FETCH = "units: the test map is not shown: this project's engine is too old to say which machine the map is on; move plugin.commit in .conveyor/project.json to a newer engine"
+export const OLD_OWN_FETCH = "units: no project gets the keys on the live feed's board: this project's engine is too old to say which machine its record is on; move plugin.commit in .conveyor/project.json to a newer engine"
 export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: string | null, ownAt: OwnAt | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> & Partial<Pick<State, 'testMap'>> => {
-  const mine = !ownAt || (sameMachine(f, ownAt.ssh) && f.records.some(r => r.repo === own && r.main === ownAt.main)) ? own : ''
+  const mine = ownAt && sameMachine(f, ownAt.ssh) && f.records.some(r => r.repo === own && r.main === ownAt.main) ? own : ''
   const b = boardFrom(f.host, f.records, mine, f.live)
+  if (own && !ownAt) b.notes.push(OLD_OWN_FETCH)
   // stream.rebuilding holds only records whose own stream is up: another record's feed that is down does not hide one.
   b.notes.unshift(...(f.rebuilding ?? []).filter(x => x.lag > 60).map(x => rebuildingNote(x.repo, x.lag)))
   if (!f.live) b.notes.unshift(`units: the live stream is down${f.error ? ` (${f.error})` : ''}; the board is as ${f.host || 'the host'} was ${f.heardAt ? `at ${clockOf(f.heardAt)}` : 'last heard'}`)

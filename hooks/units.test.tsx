@@ -31,7 +31,7 @@ const ago = (min: number) => new Date(NOW - min * 60_000).toISOString()
 const snapshot = (over: object = {}) => JSON.stringify({
   time: ago(0), day: '2026-11-09', needsYou: { waiting: [], blocked: [] }, belt: [], queue: { next: [], held: {} }, landed: [], health: {}, cost: { today: 0 }, ...over,
 })
-const answer = (snap: string | null, host = 'host\tbuildbox\tssh\t0') => `paths\t${WS}/Research\t${HOME}\tbookstore\nfast\tok\tfast-lane\t0\t0\t\n${host}\n${snap === null ? '' : `bookstore\t${snap}\n`}`
+const answer = (snap: string | null, host = 'host\tbuildbox\tssh\t0') => `paths\t${WS}/Research\t${HOME}\tbookstore\nownat\towner@buildbox\t${MAIN}\nfast\tok\tfast-lane\t0\t0\t\n${host}\n${snap === null ? '' : `bookstore\t${snap}\n`}`
 const BELT = { card: 'c3-3863', issue: 3863, title: 'Rebuild the dashboard', step: 'build', review: null, of: 3, stepAt: ago(10), model: 'claude-fable-5-2', tokens: {}, usd: null, reading: false }
 const WAITING = { card: 'c1-3861', issue: 3861, title: 'Fast lane', sentence: 'Staff land a lane change as a card.', since: ago(12) }
 const LANDED = { card: 'c5-3862', issue: 3862, title: 'One snapshot record', step: 'landed', time: ago(13), usd: 4.2, reviews: 2, followups: [], sha: 'f1d6', pushed: true }
@@ -1082,8 +1082,8 @@ test('a live feed that is down says when it was last heard in the Board\'s 24-ho
 // Bug: the feed's board took its first record for the session's own, whatever record the fetch named: a session in
 // gadgetlab showed bakery's card as #12.
 test('the live feed\'s board takes the session\'s own project from the fetch: a session in the second project', async ($, on) => {
-  const records = TWO_PROJECTS.split('\n').slice(3, 5).map(l => ({ repo: l.split('\t')[0], snap: JSON.parse(l.slice(l.indexOf('\t') + 1)) }))
-  const w = world(on, 'main', 'paths\t\t/r/home\tgadgetlab\nfast\tnone\nhost\t\tfeed\t0\n', { [FEED]: JSON.stringify({ host: 'lab', records, stream: { live: true, heardAt: ago(0) } }) })
+  const records = TWO_PROJECTS.split('\n').slice(3, 5).map(l => ({ repo: l.split('\t')[0], main: `/r/${l.split('\t')[0]}`, snap: JSON.parse(l.slice(l.indexOf('\t') + 1)) }))
+  const w = world(on, 'main', 'paths\t\t/r/home\tgadgetlab\nownat\t\t/r/gadgetlab\nfast\tnone\nhost\t\tfeed\t0\n', { [FEED]: JSON.stringify({ host: 'lab', local: true, records, stream: { live: true, heardAt: ago(0) } }) })
   await start($, 'main')
   await units($)
   await w.clock.settle()
@@ -2094,7 +2094,7 @@ test('the pane opens on the Board tab with no action button; 2 shows the Actions
 // the same machine with bookstore on another main, was drawn with the own project's keys and PUSH AND TESTS while the
 // actions still went to buildbox.
 test('a feed that comes between fetches gets the own project\'s keys only on the ownat machine and main', async ($, on) => {
-  const w = world(on, 'main', answer(ACTING).replace('\nfast\t', `\nownat\towner@buildbox\t${MAIN}\nfast\t`))
+  const w = world(on, 'main', answer(ACTING))
   await start($, 'main')
   await w.clock.settle()
   expect(await key($, '2')).toBe(true)

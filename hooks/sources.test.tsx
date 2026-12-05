@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from 'claude-code/testing'
 import { TWO_PROJECTS } from './fixtures/units-two-projects'
-import { activityModel, ageNotes, boardOf, boardOfFeed, fastText, OLD_MAP_FETCH, paneModel, parseFetch, parseLimit, parseStream, researchText, seatFromGit, seenOf, shortTitle, STEP_NAMES, tableText, toasts } from './sources'
+import { activityModel, ageNotes, boardOf, boardOfFeed, fastText, OLD_MAP_FETCH, OLD_OWN_FETCH, paneModel, parseFetch, parseLimit, parseStream, researchText, seatFromGit, seenOf, shortTitle, STEP_NAMES, tableText, toasts } from './sources'
 import type { Fast, Research, State } from './sources'
 import { clockOf, cols, plain } from './elements'
 
@@ -420,7 +420,7 @@ test("a card the live feed says was retried shows under NEEDS YOU with its reaso
     const f = parseStream(feed(retried))
     if (!f) throw new Error(`parseStream gave null for the feed ${feed(retried)}`)
     // The session's own project is the feed's record, so its cards are `#<issue>`, with no project name.
-    return { now: NOW, ...boardOfFeed(f, 'bookstore', '', null), limit: null, fast: { state: 'none' }, research: { state: 'none' } }
+    return { now: NOW, ...boardOfFeed(f, 'bookstore', '', null, { ssh: 'owner@buildbox', main: '/r/main' }), limit: null, fast: { state: 'none' }, research: { state: 'none' } }
   }
   const before = stateOf([]), retried = stateOf([{ card: had.card, issue: had.issue, at: new Date(NOW).toISOString() }])
   expect(tableText(before, 100)).toContain('FOREMAN HAS IT (1)')
@@ -1291,12 +1291,38 @@ test('a feed\'s board takes the fetch\'s own only from a feed of the ownat machi
     ['feed at owner@oven, bakery on /srv/bakery, ownat owner@lab /srv/bakery', feed('owner@oven', '/srv/bakery'), at, ''],
     ['feed at owner@lab, bakery on /srv/other, ownat owner@lab /srv/bakery', feed('owner@lab', '/srv/other'), at, ''],
     ['feed of one machine, bakery on /srv/bakery, ownat owner@lab /srv/bakery', feed('', '/srv/bakery', true), at, ''],
-    ['feed at owner@oven, no ownat line (own is a record whose main is this checkout)', feed('owner@oven', '/srv/other'), null, 'bakery'],
   ]
   for (const [what, f, o, own] of cases) {
     const b = boardOfFeed(f, 'bakery', '', null, o)
     expect(b.snap?.own, what).toBe(own)
   }
+})
+
+// #2879 review F1: an older engine's fetch (fetchPath runs the project's engine) names own with no ownat line, so the
+// pane cannot know where own holds. Bugs it catches: with no ownat line, oven's bakery, lab's bakery on another main,
+// or a feed of one machine drew bakery as the session's own (keys, PUSH AND TESTS) while the actions went to lab, with
+// no note to say why the keys are gone; and the newer fetch's ownat line for one machine (no ssh target) not read, or
+// its own dropped on that machine's feed.
+test('a feed\'s board gives no keys to an own with no ownat line, and takes an own of one machine only from that machine\'s feed on its main', () => {
+  const json = JSON.parse(snapshot({}))
+  const feed = (ssh: string, main: string, local = false) => ({ host: 'lab', local, ssh, records: [{ repo: 'bakery', main, json }], live: true, heardAt: NOW, error: '' })
+  const line = 'paths\t\t/h\tbakery\nownat\t\t/srv/bakery\nhost\t\tfeed\t0\n'
+  const here = parseFetch(line)?.ownAt ?? null
+  expect(here, line).toEqual({ ssh: '', main: '/srv/bakery' })
+  const cases: [string, ReturnType<typeof feed>, typeof here, string][] = [
+    ['feed at owner@oven, bakery on /srv/bakery, no ownat line', feed('owner@oven', '/srv/bakery'), null, ''],
+    ['feed at owner@lab, bakery on /srv/other, no ownat line', feed('owner@lab', '/srv/other'), null, ''],
+    ['feed of one machine, bakery on /srv/bakery, no ownat line', feed('', '/srv/bakery', true), null, ''],
+    ['feed of one machine, bakery on /srv/bakery, ownat on one machine /srv/bakery', feed('', '/srv/bakery', true), here, 'bakery'],
+    ['feed of one machine, bakery on /srv/other, ownat on one machine /srv/bakery', feed('', '/srv/other', true), here, ''],
+    ['feed at owner@lab, bakery on /srv/bakery, ownat on one machine /srv/bakery', feed('owner@lab', '/srv/bakery'), here, ''],
+  ]
+  for (const [what, f, o, own] of cases) {
+    const b = boardOfFeed(f, 'bakery', '', null, o)
+    expect(b.snap?.own, what).toBe(own)
+    expect(b.notes.includes(OLD_OWN_FETCH), `${what}: the note that the engine is too old`).toBe(o === null)
+  }
+  expect(boardOfFeed(feed('', '/srv/bakery', true), '', '', null, null).notes, 'no own, no ownat line: nothing to say').not.toContain(OLD_OWN_FETCH)
 })
 
 // Bug it catches: the pane drew a fetch's failure note and a record's not-read note at their full width, so in a
