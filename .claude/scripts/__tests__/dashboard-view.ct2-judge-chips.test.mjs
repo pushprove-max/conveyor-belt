@@ -125,15 +125,12 @@ test('an outside finding links to its follow-up; a self-heals finding links to t
   assert.ok(sh && !sh.hasAttribute('data-ct-off'), `the Self-heals list is in view at ${go.href}`);
 });
 
-// Bug it catches: the Inspector drawing the counts two times (the "judge: ..." line beside its chips), or the change
-// taking that line off the belt's card row too, where no chips say it. Also: "Fix loop ended" left out of the review
-// or drawn before its open list.
-test('the Inspector draws no "judge: ..." line, its card row on the belt still does; Fix loop ended is the review\'s last line', async () => {
+// Bug it catches: the Inspector drawing the counts two times (the "judge: ..." line beside its chips). Also: "Fix loop
+// ended" left out of the review or drawn before its open list.
+test('the Inspector draws no "judge: ..." line; Fix loop ended is the review\'s last line', async () => {
   const w = page();
   assert.equal(insp(w).querySelector('.judged'), null);
   assert.doesNotMatch(insp(w).querySelector('.insp-body').textContent, /judge: \d+ accepted/);
-  const row = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
-  assert.match(row.querySelector('.judged').textContent, /^judge: 2 accepted, 1 declined, 1 outside the change, 1 to the self-heals or docs list$/);
   chip(w, 1, 'accepted').click();
   await settled();
   assert.equal(review(w, 1).lastElementChild.textContent, 'Fix loop ended: a fixed finding came back, all findings P2 or P3 (2 reviews)');

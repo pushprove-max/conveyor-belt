@@ -82,8 +82,9 @@ test('a card shows one line a finished review: none, one, three, and one recorde
     data.panels.belt.data.cards[0].reviews = reviews;
     next(w, data);
     const ul = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] .reviews');
-    // Each line is the summary of its review's fold (parts/belt-reviews.js).
-    return ul.hidden ? null : Array.from(ul.children, (li) => Array.from(li.querySelector(':scope > details > summary').children, (n) => n.textContent).join(' ').trim());
+    // Each line is the parts of its review's fold summary, then its "Fix loop ended" line under it (parts/belt-reviews.js row()).
+    return ul.hidden ? null : Array.from(ul.children, (li) => [...li.querySelector(':scope > details > summary > .review-parts').children, ...li.querySelectorAll(':scope > .loop-end')]
+      .map((n) => n.textContent).join(' ').trim());
   };
   const r = (round, verdict, c) => ({ round, verdict, counts: c, sec: 60, fixed: false });
   deliver(w, full());
@@ -92,7 +93,7 @@ test('a card shows one line a finished review: none, one, three, and one recorde
   assert.deepEqual(lines([r(1, 'GO', counts(0, 0, 0, 0))]), ['Review 1: passed']);
   // A review recorded with no counts shows its verdict alone.
   assert.deepEqual(lines([r(1, 'NO-GO', counts(1, 0, 2, 1)), r(2, 'NO-GO', null), r(3, 'GO', null)]),
-    ['Review 1: changes asked 1 P0, 2 P2, 1 P3', 'Review 2: changes asked', 'Review 3: passed']);
+    ['Review 1: changes asked 1 P0 2 P2 1 P3', 'Review 2: changes asked', 'Review 3: passed']);
   assert.doesNotMatch(shown(w, 'belt').textContent, /counts not recorded/);
   // Issue 306: a finding that came back after its fix rounds (the review's survived) showed as one more finding.
   const back = { ...r(3, 'NO-GO', counts(0, 1, 0, 0)), survived: [{ id: 'E2', rounds: 2 }] };

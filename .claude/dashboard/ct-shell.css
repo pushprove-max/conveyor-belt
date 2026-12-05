@@ -334,9 +334,9 @@ html.b3-filling .action-dock { display: none; }
 .insp-body { display: flex; flex-direction: column; gap: 12px; }
 .insp-review { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .insp-judge { margin: 0; font-size: var(--fs-xs); gap: 6px; }
-/* A review's judge chips (parts/belt-inspect.js judgeRow): a chip with a count is a button with a turning mark and a
+/* A review's judge chips (parts/belt-inspect.js judgeRow; a card row's .review-judge takes no icon either): a chip with a count is a button with a turning mark and a
    ring while its list is open; a chip with 0 is dim. Its list has a left rule in the chip's colour. */
-.insp-judge .chip > .ico { display: none; }
+.insp-judge .chip > .ico, .review-judge .chip > .ico { display: none; }
 button.insp-judge-chip { border: 1px solid transparent; font-family: inherit; cursor: pointer; }
 button.insp-judge-chip::before { content: "▶"; font-size: 9px; transition: transform .15s; }
 button.insp-judge-chip:hover, button.insp-judge-chip[aria-expanded="true"] { border-color: currentColor; }

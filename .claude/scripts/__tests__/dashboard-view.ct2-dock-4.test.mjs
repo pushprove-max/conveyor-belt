@@ -323,13 +323,18 @@ test("a review step says what the judge made of it, in flight and landed, and on
   // Landed: two cards of one project and one of another.
   const [one, two] = data.panels.landed.data.cards;
   // A card's fix rounds are its fixes, a fix before its first review too: two was fixed once before it was reviewed.
-  Object.assign(one, { reviews: 3, rounds, fixes: 2, track: { ...trackOf('++++++', ''), records: flying.track.records } });
+  // one is the card in flight once it landed: its Landed row's declined count opens that card's lines in Declined (the
+  // belt's card row draws the judge's chips, parts/belt-reviews.js row(), and has no such jump).
+  Object.assign(one, { card: flying.card, issue: flying.issue, reviews: 3, rounds, fixes: 2, track: { ...trackOf('++++++', ''), records: flying.track.records } });
   Object.assign(two, { rounds: [r(1, 'NO-GO', true, { ran: true, accepted: 2, declined: 1, go: false })], fixes: 2 });
   data.panels.landed.data.cards.push({ ...clone(two), repo: 'widgetshop', card: 'c9-9', issue: 9, fixes: 1, rounds:[r(1, 'NO-GO', true, { ran: true, accepted: 2, declined: 0, go: false }), r(2, 'GO', false, { ran: false, why: 'the review had no finding' })] });
   deliver(w, data);
   const row = shown(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
   openEvery(w, row.querySelector('details.track-detail'));
-  assert.deepEqual(said(row.querySelector('.reviews')), LINES, 'each finished review of a card in flight');
+  // In flight, each finished review's judge chips (a 0 left out), and no judge line beside them.
+  assert.deepEqual(said(row.querySelector('.reviews')), [], 'no judge line on a card in flight');
+  assert.deepEqual(Array.from(row.querySelectorAll('.reviews > li'), (li) => Array.from(li.querySelectorAll('.review-judge > *'), (b) => b.textContent).join(', ')),
+    ['Accepted 1, Declined 2', 'Declined 1', ''], 'each finished review of a card in flight');
   assert.deepEqual(Array.from(row.querySelectorAll('.tl-item'), (li) => said(li).join('')), SAID, 'each review step of its timeline');
   const landed = shown(w, 'landed').querySelector('.rows > li');
   // Its reviews line (its rollout lines stand between it and the first line).
@@ -349,7 +354,7 @@ test("a review step says what the judge made of it, in flight and landed, and on
   const titles = () => Array.from(panel(w, 'declined').querySelectorAll('.rows > .row .title'), (n) => n.textContent);
   // Closed, Declined findings draws no line until it opens (#1973): the lines below are the jump's own draw.
   assert.equal(titles().length, 0, 'closed, Declined findings shows no line yet');
-  const open = row.querySelector('.reviews button[data-act="declined-of"]');
+  const open = landed.querySelector('button[data-act="declined-of"]');
   assert.equal(open.textContent, '2 declined');
   // Declined findings starts closed: the jump opens it, or the lines it picked stay out of sight.
   assert.equal(panel(w, 'declined').dataset.collapsed, 'true', 'Declined findings starts closed');

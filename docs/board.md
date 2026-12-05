@@ -245,8 +245,18 @@ the note under **Pause all projects** say what the button does, at each width.
     times; it retries the card in the project that the drawer names); or **Landed #N** with its start time, landing
     time, overall time, reviews and cost and **Open Landed Today**. A part that was split again shows **Split, not
     built**. Press Esc or **Close** to close the drawer.
-  - Review lines: in **On the belt** and **Landed today**, each finished review of a card has one line, for example
-    "Review 1: changes asked, 2 P1". Open the line to see the findings of that review, each in its own block. The top
+  - Review rows: in **On the belt**, each finished review of a card has one row. The row shows the review and its
+    result, for example **Review 1: changes asked**. Then it shows a mark for each severity count, for example **2
+    P1**, and a red chip for the findings that came back after their fix rounds. At the right are the judge's chips:
+    **Accepted**, **Declined**, **Outside** and **Self-heals**, each with its count. A chip with a count of 0 does
+    not show. On a phone, the chips go under the row. All parts of the row have the same text size. Press a judge chip to see those
+    findings under the row, as in the Card Inspector. Press it again to close the list. A review shows one list at a
+    time. If the Board does not keep the findings of a review, the list says so. A review that ended a fix loop
+    shows **Fix loop ended** and the reason on a line under its row. The card's cost in the line above its steps has
+    the cost colour.
+  - Review lines: in **Landed today**, each finished review of a card has one line, for example "Review 1: changes
+    asked, 2 P1".
+  - Open a review row or line to see the findings of that review, each in its own block. The top
     of the block shows the priority, the ID (such as E1) when a review named the finding, the judge's kind, the
     first sentence and the file and line. On a phone the file and line are on a second line. Then the block has three
     rows. **Reviewer** shows the proof and the code that it quotes, with **Reviewed lines**. **Judge** shows how the

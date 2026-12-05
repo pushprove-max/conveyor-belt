@@ -775,6 +775,20 @@ summary.tl-review { cursor: pointer; }
 .review-fold > summary::-webkit-details-marker { display: none; }
 .review-fold > summary::before { content: "▸"; color: var(--muted); flex: none; }
 .review-fold[open] > summary::before { content: "▾"; }
+/* A review row on a card (row(), parts/belt-reviews.js): the arrow, then the review's parts in one box that wraps under
+   the arrow's line and never takes the line from it; every part at the chips' size, whatever the row's length; the
+   judge chips at the row's right, on a line of their own under it on a phone; the open chip's list and "Fix loop ended" each a
+   line of their own under the row. */
+.review > .review-fold { flex: 1 1 100%; }
+.review > .review-fold > summary { align-items: baseline; }
+.review-parts { display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: center; gap: var(--sp-1); min-width: 0; font-size: var(--fs-xs); }
+.review-judge { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); margin-left: auto; }
+@media (max-width: 700px) { .review-judge { flex-basis: 100%; margin-left: 0; } }
+.review-judge-at, .review-loop-end, .review > .help-line { flex: 1 1 100%; min-width: 0; }
+.review-judge-at:empty { display: none; }
+.review-loop-end { margin: 0; color: var(--muted); }
+/* The card's cost in its meta row, in the cost colour (as .btn-cost). */
+.row-meta > .live-cost { color: var(--warn); }
 .review-findings { color: var(--text); font-size: var(--fs-sm); }
 .review-findings .dw-head { flex-wrap: wrap; }
 .review-findings .dw-head > .finding-at { flex: none; margin: 0; }

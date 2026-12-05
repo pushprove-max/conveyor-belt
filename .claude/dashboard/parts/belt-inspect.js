@@ -259,17 +259,10 @@
     const panel = el.querySelector('.insp-body');
     // Reviews keeps each review's block (its folds, Reviewed lines among them, stay open): drawReviews.
     if (S.tab === 'reviews') drawReviews(ctx, c, panel);
-    else { const keep = place(panel); panel.replaceChildren(...tabBody(ctx, c)); keep(); }
+    else { const keep = window.DASH_APP.use('belt-reviews', {}).place(panel); panel.replaceChildren(...tabBody(ctx, c)); keep(); }
     panel.dataset.tab = S.tab;
     const foot = el.querySelector('.sheet-foot');
     foot.replaceChildren(h('span', 'ct-mono ct-muted', `${c.card}${c.model ? ` · ${ctx.modelName(c.model)}${c.effort ? ` · ${c.effort}` : ''}` : ''}`));
-  }
-  // The focused control of panel, found again after a draw by its kind and place among its kind.
-  function place(panel) {
-    const at = document.activeElement, sel = 'a[href], button, summary, select, input';
-    if (!at || !panel.contains(at)) return () => {};
-    const sig = (x) => `${x.tagName}|${x.dataset.act || ''}|${x.className}`, i = Array.from(panel.querySelectorAll(sel)).filter((x) => sig(x) === sig(at)).indexOf(at);
-    return () => { const back = Array.from(panel.querySelectorAll(sel)).filter((x) => sig(x) === sig(at))[i]; if (back) back.focus({ preventScroll: true }); };
   }
   // The card's summary above the tabs: its project, reference, parent, lane, step and chips, then its title.
   function summary(ctx, c) {
@@ -311,10 +304,14 @@
     const items = all.map((r, i) => ({ r, i, key: `${i}:${JSON.stringify(r)}` }));
     const facts = (box) => { Object.assign(box, { ctx, c, count: all.length }); return JSON.stringify([all.length, [...ctx.filedOf(c.track, c.earlier)]]); };
     ctx.list(panel, items, (x) => x.key, ({ r, i }) => {
-      const box = h('section', 'insp-review'), b = R().breakdown(r.judge), e = ctx.loopEnd(r);
+      const box = h('section', 'insp-review'), e = ctx.loopEnd(r);
       Object.assign(box, { r, at: i });
-      box.append(RV.fold(ctx, c, r, all.length, !c.landed, reviewHead(ctx, r)));
-      if (b) box.append(judgeRow(ctx, box, b), h('div', 'insp-judge-at'));
+      const { head, judge } = RV.parts(ctx, r, { zero: true, press: (label) => {
+        if (S.judge.get(box.at) === label) S.judge.delete(box.at); else S.judge.set(box.at, label);
+        showJudge(box, true);
+      } });
+      box.append(RV.fold(ctx, c, r, all.length, !c.landed, head));
+      if (judge.length) box.append(judgeRow(ctx, judge), h('div', 'insp-judge-at'));
       if (e) box.append(h('p', 'loop-end insp-loop-end', e));
       box.facts = facts(box);
       showJudge(box, true);
@@ -327,34 +324,12 @@
     });
     if (!all.length) panel.append(h('p', 'board-from', 'No review of this card has finished yet.'));
   }
-  // Row 1 of a review: its chip, a mark a severity count ("1 P1", in the level's colour) and one red chip for the
-  // findings that came back after their fix rounds (ctx.survived, all of them).
-  function reviewHead(ctx, r) {
-    const h = ctx.h, out = [ctx.reviewChip(r)], f = ctx.findings(r), s = ctx.survived(r);
-    if (f) f.split(', ').forEach((n) => { const m = h('span', 'declined-level insp-sev', n); m.dataset.level = n.split(' ').pop(); out.push(m); });
-    if (s) { const chip = ctx.chip(s, 'bad'); chip.classList.add('survived'); out.push(chip); }
-    return out;
-  }
-  // Row 2 of a review (box): "Judge" and the four chips of breakdown b (BELT_RULES.JUDGE: each one's tone and list). A
-  // chip with a count above 0 is a button that opens its list under the row, and closes it on a second press; a press on
-  // another chip of the review opens that one in its place. A chip with 0 is dim and no button.
-  function judgeRow(ctx, box, b) {
-    const h = ctx.h, row = h('div', 'insp-judge');
-    row.append(h('span', 'board-label', 'Judge'), ...b.map(([label, n]) => {
-      const J = R().JUDGE[label], chip = ctx.chip(`${label} ${n}`, n ? J.tone : 'quiet');
-      if (!n) { chip.classList.add('insp-judge-none'); chip.setAttribute('aria-disabled', 'true'); return chip; }
-      const btn = h('button', `${chip.className} insp-judge-chip`);
-      if (J.kind) btn.classList.add('lane-chip', `lk-${J.kind}`);
-      btn.type = 'button';
-      btn.dataset.act = 'judge-list';
-      btn.dataset.sort = J.sort;
-      btn.append(...chip.childNodes);
-      btn.addEventListener('click', () => {
-        if (S.judge.get(box.at) === label) S.judge.delete(box.at); else S.judge.set(box.at, label);
-        showJudge(box, true);
-      });
-      return btn;
-    }));
+  // Row 2 of a review: "Judge" and its four chips (RV.parts with zero: a chip with 0 is dim and no button). A press on a
+  // chip with a count opens its list under the row, and closes it on a second press; a press on another chip of the
+  // review opens that one in its place.
+  function judgeRow(ctx, chips) {
+    const row = ctx.h('div', 'insp-judge');
+    row.append(ctx.h('span', 'board-label', 'Judge'), ...chips);
     return row;
   }
   // A review's judge chips and list as S.judge holds them (the label of its open chip, by review). again: a read of
@@ -366,7 +341,7 @@
     box.querySelectorAll(':scope > .insp-judge > button[data-sort]').forEach((b) => b.setAttribute('aria-expanded', String(Boolean(J) && b.dataset.sort === J.sort)));
     if (!J) { at.replaceChildren(); return; }
     const RV = window.DASH_APP.use('belt-reviews', {});
-    at.replaceChildren(RV.sorted(box.ctx, box.c, box.r, box.count, J, again, () => showJudge(box, false)));
+    RV.put(at, RV.sorted(box.ctx, box.c, box.r, box.count, J, again, () => showJudge(box, false)));
   }
   // Done when and Seats & Actions: the card's own lines from the Board (DASH_APP.cardFoot) cut between the two tabs:
   // its Done-when check on Done when; its seats, stalls, split, slot and the note of a change on Seats & Actions,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// A card's finished review line, On the belt (panels/belt.js) and Landed (panels/landed.js), as a fold (fold()): its
-// summary is the line as the panel draws it, and opened it lists that review's findings, each a block in the layout of
+// A card's finished review line, On the belt (panels/belt.js, row(): the review's parts()) and Landed
+// (panels/landed.js), as a fold (fold()): its summary is the line as the panel draws it, and opened it lists that review's findings, each a block in the layout of
 // a Done-when item (dwItems(), parts/board-cards.js). The findings are not in the snapshot: they are read from the page
 // server (GET reviews: `conveyor.sh history reviews <card>` on the build machine) when the owner opens a line, and kept
 // by card and its count of reviews, so a card with a new review is read again. The Card Inspector's judge chips list
@@ -75,9 +75,11 @@
     const ctx = det.ctx, h = ctx.h, got = READS.get(keyOf(det.dataset)), sum = det.firstElementChild;
     det.painted = true;
     if (got && got.busy) got.shown.add(det);
-    const shown = got && got.data ? findings(det, got.data) : null, chip = sum.querySelector(':scope > .review-holds');
+    const shown = got && got.data ? findings(det, got.data) : null, chip = sum.querySelector('.review-holds');
     if (chip) chip.remove();
-    if (shown && shown.of) { const c = ctx.chip(`${shown.hold} of ${shown.of} fixes hold`, 'ok'); c.classList.add('review-holds'); sum.append(c); }
+    // On a card row (row()) it is one of the row's parts, before the judge chips.
+    const host = sum.querySelector(':scope > .review-parts') || sum;
+    if (shown && shown.of) { const c = ctx.chip(`${shown.hold} of ${shown.of} fixes hold`, 'ok'); c.classList.add('review-holds'); host.insertBefore(c, host.querySelector(':scope > .review-judge')); }
     const body = shown ? shown.el : got && got.error ? h('p', 'board-from', `The findings did not come: ${got.error}`)
       : got && got.busy ? h('p', 'board-from', 'Reading the findings…') : null;
     ctx.patch(det, [sum, body]);
@@ -128,7 +130,7 @@
     const d = { repo: c.repo, card: c.card, count: String(count) }, was = READS.get(keyOf(d));
     if (!was || was.busy || (again && was.error)) read({ dataset: d }, then);
     const got = READS.get(keyOf(d));
-    if (got.busy) return say('Reading the findings…');
+    if (got.busy) { box.dataset.busy = 'true'; return say('Reading the findings…'); }
     if (got.error) return say(`The findings did not come: ${got.error}`);
     const rv = got.data.reviews.find((x) => x && typeof x === 'object' && x.round === r.round), list = keptOf(rv);
     const these = list.filter((f) => f.sort === sort);
@@ -227,16 +229,96 @@
     if (outcome === 'waiting') return text('Waiting for the next review.');
     return pill('⚠ Not fixed', 'warn', end ? `No fix round came after this review: ${end}.` : 'No fix round came after this review.');
   }
-  // A finished review's line, as On the belt draws it: its round and verdict, its findings by
-  // level, the findings that came back after their fix rounds (ctx.survived), why the fix loop ended on it
-  // (ctx.loopEnd) and what the judge made of it (ctx.judged).
-  function line(ctx, c, r) {
-    const h = ctx.h, out = [ctx.reviewChip(r)], f = ctx.findings(r), s = ctx.survived(r), e = ctx.loopEnd(r), j = ctx.judged(r, c.card);
-    if (f) out.push(h('span', null, f));
-    if (s) out.push(h('span', 'survived', s));
-    if (e) out.push(h('span', 'loop-end', e));
-    if (j) out.push(j);
-    return out;
+  // A review's parts, wherever the Board draws a review (the Card Inspector, On the belt's card rows). head: its state
+  // chip (ctx.reviewChip), a mark a severity count ("1 P1", in the level's colour) and one red chip for the findings
+  // that came back after their fix rounds (ctx.survived, all of them). judge: the judge's chips (BELT_RULES.breakdown;
+  // JUDGE gives each its tone and list), none for a review the judge did not read. A chip with a count above 0 is a
+  // button that calls press(label, event); one with 0 is dim and no button when zero is true (the Inspector), else it is
+  // left out.
+  function parts(ctx, r, { zero, press }) {
+    const h = ctx.h, R = window.BELT_RULES, head = [ctx.reviewChip(r)], f = ctx.findings(r), s = ctx.survived(r);
+    if (f) f.split(', ').forEach((n) => { const m = h('span', 'declined-level insp-sev', n); m.dataset.level = n.split(' ').pop(); head.push(m); });
+    if (s) { const chip = ctx.chip(s, 'bad'); chip.classList.add('survived'); head.push(chip); }
+    const judge = (R.breakdown(r && r.judge) || []).filter(([, n]) => n || zero).map(([label, n]) => {
+      const J = R.JUDGE[label], chip = ctx.chip(`${label} ${n}`, n ? J.tone : 'quiet');
+      if (!n) { chip.classList.add('insp-judge-none'); chip.setAttribute('aria-disabled', 'true'); return chip; }
+      const btn = h('button', `${chip.className} insp-judge-chip`);
+      if (J.kind) btn.classList.add('lane-chip', `lk-${J.kind}`);
+      btn.type = 'button';
+      btn.dataset.act = 'judge-list';
+      btn.dataset.sort = J.sort;
+      btn.setAttribute('aria-expanded', 'false');
+      btn.append(...chip.childNodes);
+      btn.addEventListener('click', (e) => press(label, e));
+      return btn;
+    });
+    return { head, judge };
   }
-  window.DASH_APP.part('belt-reviews', () => ({ fold, sync, line, sorted }));
+  // A finished review on a card's row (On the belt): one row, its fold, whose line is the review's parts (parts(): a
+  // judge chip with 0 left out) with the judge chips at its end, then the list of the chip open (sorted()), then why the
+  // fix loop ended on it (ctx.loopEnd, a line of its own). A press on a chip opens its list under the row and closes it
+  // on a second press; a press on another chip of the review opens that one in its place. Which chip is open is kept by
+  // card and round (JUDGE_OPEN), so a row drawn again keeps it. count: the card's finished reviews; running: the card can
+  // still get a review.
+  const JUDGE_OPEN = new Map();
+  function row(ctx, c, r, count, running) {
+    const h = ctx.h, li = h('li', 'review'), e = ctx.loopEnd(r);
+    Object.assign(li, { ctx, c, r, count });
+    const key = c && r ? openOf({ repo: c.repo, card: c.card, round: r.round }) : '';
+    const { head, judge } = parts(ctx, r, { zero: false, press: (label, ev) => {
+      // A chip sits on the fold's line: its press opens its list, never the fold.
+      ev.preventDefault();
+      if (JUDGE_OPEN.get(key) === label) JUDGE_OPEN.delete(key); else JUDGE_OPEN.set(key, label);
+      showRow(li, true);
+    } });
+    const line = h('span', 'review-parts');
+    line.append(...head);
+    if (judge.length) { const j = h('span', 'review-judge'); j.append(...judge); line.append(j); }
+    li.append(fold(ctx, c, r, count, running, [line]));
+    // The place of the open chip's list, on a review with judge chips only (the panel's judge help line goes after it).
+    if (judge.length) li.append(h('div', 'review-judge-at'));
+    if (e) li.append(h('p', 'loop-end review-loop-end', e));
+    li.facts = factsOf(li);
+    showRow(li, true);
+    return li;
+  }
+  const factsOf = (li) => JSON.stringify([li.count, [...li.ctx.filedOf(li.c.track, li.c.earlier)]]);
+  // A kept row (row()) of card c that now has count reviews: its fold learns it (sync), and its open list is drawn
+  // again when that count or the card's follow-ups changed.
+  function rowSync(li, count, running, c) {
+    sync(li.firstChild, count, running, c);
+    Object.assign(li, { c, count });
+    const was = li.facts;
+    li.facts = factsOf(li);
+    if (was !== li.facts) showRow(li, false);
+  }
+  // A row's chips and list as JUDGE_OPEN holds them. again: a read of the findings that failed is asked again (a press,
+  // a new row), not when the read it waits for ends.
+  function showRow(li, again) {
+    const at = li.querySelector(':scope > .review-judge-at'), r = li.r;
+    if (!at) return;
+    const key = li.c && r ? openOf({ repo: li.c.repo, card: li.c.card, round: r.round }) : '';
+    const open = JUDGE_OPEN.get(key) || null, J = open ? window.BELT_RULES.JUDGE[open] : null;
+    li.querySelectorAll('.review-judge > button[data-sort]').forEach((b) => b.setAttribute('aria-expanded', String(Boolean(J) && b.dataset.sort === J.sort)));
+    if (!J) { if (at.firstChild) at.replaceChildren(); return; }  // a closed list is not drawn again: the row stays as it is
+    put(at, sorted(li.ctx, li.c, r, li.count, J, again, () => showRow(li, false)));
+  }
+  // The focused control of panel, found again after a draw by its kind and place among its kind.
+  function place(panel) {
+    const at = document.activeElement, sel = 'a[href], button, summary, select, input';
+    if (!at || !panel.contains(at)) return () => {};
+    const sig = (x) => `${x.tagName}|${x.dataset.act || ''}|${x.className}`, i = Array.from(panel.querySelectorAll(sel)).filter((x) => sig(x) === sig(at)).indexOf(at);
+    return () => { const back = Array.from(panel.querySelectorAll(sel)).filter((x) => sig(x) === sig(at))[i]; if (back) back.focus({ preventScroll: true }); };
+  }
+  // An open judge list (sorted()) drawn into at (a card row's or the Inspector's). A list of the same kind that is drawn
+  // stays while the new one reads (a new review asks for the findings again), and the focus in it is found again after
+  // the draw (place): a refresh never takes the keyboard off a link in an open list.
+  function put(at, box) {
+    const was = at.firstChild;
+    if (box.dataset.busy && was && !was.dataset.busy && was.dataset.sort === box.dataset.sort) return;
+    const keep = place(at);
+    at.replaceChildren(box);
+    keep();
+  }
+  window.DASH_APP.part('belt-reviews', () => ({ fold, sync, parts, row, rowSync, sorted, put, place }));
 })();
