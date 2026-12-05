@@ -149,7 +149,7 @@ test('v2 Telemetry: the badge follows each snapshot while Health is on another t
 });
 
 // The page's read of alive.js answered as the Board's heartbeat writes it, with the live feed's last beat at `at` (ms).
-// Defined in this file, as in dashboard-view.page-live.test.mjs: the bug check puts only the card's test files on
+// Defined in this file, as in dashboard-view.ct2-page-live.test.mjs: the bug check puts only the card's test files on
 // main's code, where a new helper is missing.
 const heard = (w, at) => {
   w.DASH_ALIVE = { at: iso(w.clock), view: null, snapshotAgeSec: 5, cycleStartedAt: null, lastCycleSec: null, stream: { heardAt: iso(at), host: 'buildhost' } };

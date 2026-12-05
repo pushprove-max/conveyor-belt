@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Health's lists, Health's one-line errors and a blocked Fast lane landing read as plain rows and lines, not one block
-// of text. Bug it catches: the Flaky tests list ran its cases together in one paragraph, a
-// git error showed as git printed it, and a blocked landing's reason ran on beside its chip, so the owner had to read
-// raw text to find what failed. A test step's log keeping its mono block is in dashboard-view.ct2-dock-2. Shared
-// setup: dashboard-view.helpers.mjs.
+// of text, on Control Tower v2's page (v2.html): Health at Telemetry's Health Status, Lanes at Live Floor's Lanes. Bug
+// it catches: the Flaky tests list ran its cases together in one paragraph, a git error showed as git printed it, and a
+// blocked landing's reason ran on beside its chip, so the owner had to read raw text to find what failed. A test
+// step's log keeping its mono block is in dashboard-view.ct2-dock-2. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, full, withOpen, cases, outText, settle, openEvery } from './dashboard-view.helpers.mjs';
+import { deliver, full, withOpen, cases, outText, settle, openEvery } from './dashboard-view.helpers.mjs';
+import { v2, shown, telemetryPage as page, dd } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const P = 'https://github.com/example/sample/issues';
-const dd = (w, label) => panel(w, 'health').querySelector(`dt[data-check="${label}"]`).nextElementSibling;
 // A row's name, its count chip and its issue link (null when none).
 const row = (li) => [li.querySelector('.finding-text').textContent, li.querySelector('.chip').textContent, li.querySelector('a.issue')?.getAttribute('href') ?? null];
 
-test('Health: each flaky case is one row with its name, count chip and issue link, with no mono block', () => {
+test('v2 Health: each flaky case is one row with its name, count chip and issue link, with no mono block', () => {
   const data = full(), r = data.panels.health.data.records[0];
   r.repoUrl = 'https://github.com/example/sample';
   r.flaky = [{ case: 'b.test: flaky', count: 3, issue: 16, url: `${P}/16` }, { case: 'c.test: other', count: 1, issue: null, url: null },
     { case: 'd.test', count: 1, issue: null, url: null }];
-  const w = boot();
+  const w = page('health');
   deliver(w, data);
   openEvery(w, dd(w, 'Flaky tests').querySelector(':scope > details.output'));  // its lines are built once it opens (#2628)
   // One line a test file, each with its cases under it (the file lines: dashboard-view.ct2-telemetry).
@@ -34,13 +35,13 @@ test('Health: each flaky case is one row with its name, count chip and issue lin
   assert.deepEqual(files.map(file), [['b.test', `${blob}/b.test`], ['c.test', `${blob}/c.test`], ['d.test', `${blob}/d.test`]]);
 });
 
-test('Health: a one-line git error is a plain sentence, the raw line under a closed "Raw error"; a one-line raw error has no failures list', () => {
+test('v2 Health: a one-line git error is a plain sentence, the raw line under a closed "Raw error"; a one-line raw error has no failures list', () => {
   const data = full(), hd = data.panels.health.data;
   const git = 'origin/main could not be fetched: fatal: Could not read from remote repository.';
   hd.update = { checkedAt: null, head: 'abc1234', error: git, moved: null };
   hd.accounts = { list: [], error: 'could not read the host file: Permission denied' };
   hd.stream = { live: false, heardAt: null, since: null, error: 'the snapshot of buildhost failed: jq: parse error', writtenAt: null };
-  const w = boot();
+  const w = page('health');
   deliver(w, data);
   const code = dd(w, 'Dashboard code'), raw = code.querySelector(':scope > details.output');
   assert.equal(code.querySelector(':scope > .detail').textContent, 'The Board could not get main from GitHub.');
@@ -53,36 +54,36 @@ test('Health: a one-line git error is a plain sentence, the raw line under a clo
   const feed = dd(w, 'Age of the data on this page');
   assert.equal(feed.querySelector(':scope > .detail').textContent, 'The snapshot of buildhost failed.');
   assert.equal(feed.querySelector(':scope > details.output > summary').textContent, 'Raw error');
-  assert.equal(outText(feed.querySelector(':scope > details.output')),'the snapshot of buildhost failed: jq: parse error');
+  assert.equal(outText(feed.querySelector(':scope > details.output')), 'the snapshot of buildhost failed: jq: parse error');
 });
 
 // Bug it catches: an error with no ": " (its sentence is the whole line) and an expired login (HTTP 401, said in the
 // Board's own sentence) showed no "Raw error" and no Copy output, so the owner could not copy the host's error.
-test('Health: a one-line error its sentence says whole, and an expired login, still keep the raw error with Copy output', () => {
+test('v2 Health: a one-line error its sentence says whole, and an expired login, still keep the raw error with Copy output', () => {
   const data = full(), hd = data.panels.health.data;
   const merge = 'a merge is in progress in the checkout; it is left as it is', expired = 'HTTP 401 Unauthorized';
   hd.update = { checkedAt: null, head: 'abc1234', error: merge, moved: null };
   hd.accounts = { error: null, list: [{ machine: null, name: 'default', email: 'noreply@example.com', usedPct: null, fiveHourPct: null,
     resetsAt: null, readAt: null, error: expired, usedFor: ['build'] }] };
-  const w = boot();
+  const w = page('health');
   deliver(w, data);
   for (const [label, sentence, raw] of [['Dashboard code', 'a merge is in progress in the checkout; it is left as it is', merge],
     ['Account default on this machine', 'this login has expired: sign in again on this machine', expired]]) {
-    const row = dd(w, label), out = row.querySelector(':scope > details.output');
-    assert.ok(Array.from(row.querySelectorAll(':scope > .detail'), (s) => s.textContent).includes(sentence), label);
+    const r = dd(w, label), out = r.querySelector(':scope > details.output');
+    assert.ok(Array.from(r.querySelectorAll(':scope > .detail'), (s) => s.textContent).includes(sentence), label);
     assert.equal(out && out.querySelector('summary').textContent, 'Raw error', `${label}: the raw error is folded under it`);
-    assert.equal(outText(out), raw,`${label}: as the host gave it`);
+    assert.equal(outText(out), raw, `${label}: as the host gave it`);
     assert.equal(out.querySelector('button.output-copy').textContent, 'Copy the raw text', `${label}: Copy the raw text`);
   }
 });
 
-test('Lanes: a blocked Fast lane landing shows its reason as one plain line, then its log under "Show output" in mono', () => {
+test('v2 Lanes: a blocked Fast lane landing shows its reason as one plain line, then its log under "Show output" in mono', () => {
   const data = full();
   const reason = 'the changed tests failed again after their one fix round (exit 1); nothing landed.\nsecond line of the reason';
   data.panels.lanes.data.records[0].fast.landing = { state: 'blocked', card: 'c9-123', reason, tail: 'not ok 1 - pays once\nnot ok 2 - refunds' };
-  const w = boot({ open: ['lanes'] });  // Lanes starts collapsed, and is drawn only when open (#1973)
+  const w = v2({ query: '?tab=overview&view=lanes', list: ['lanes'] });
   deliver(w, data);
-  const li = panel(w, 'lanes').querySelector('li[data-lane="Fast lane"]');
+  const li = shown(w, 'lanes').querySelector('li[data-lane="Fast lane"]');
   const why = li.querySelector('.landing-reason'), out = li.querySelector(':scope > details.output');
   assert.equal(why.textContent, 'the changed tests failed again after their one fix round (exit 1); nothing landed.');
   assert.equal(why.title, reason, 'the whole reason on hover');
@@ -96,22 +97,23 @@ test('Lanes: a blocked Fast lane landing shows its reason as one plain line, the
 const CMD_ERROR = ["the Board could not get main from GitHub: Command 'git fetch origin main' returned non-zero exit status 128.",
   "fatal: unable to access 'https://example.com/sample.git/'", 'retrying', 'retrying', 'https://example.com/help:1 gave no answer',
   'the step that ran it on the build box xx: a label of 40 characters'].join('\n');
-// changed: the Board's held issues too, #76 held again after an edit (Show the change), each text of two lines.
-const withCmdError = (tab = null, changed = false) => {
+// changed: the Board's held issues too, #76 held again after an edit (Show the change), each text of two lines. o:
+// v2()'s options.
+const withCmdError = (o = {}, changed = false) => {
   const data = changed ? withOpen() : full();
   if (changed) Object.assign(data.panels.board.data.open.held[0], { reasons: [{ kind: 'you', changed: 'someone' }],
     changed: { by: 'someone', before: 'Split it in two.\nLand each part.', now: 'Split it in three.\nLand each part.' } });
-  data.panels.health.data.update ={ checkedAt: null, head: 'abc1234', error: CMD_ERROR, moved: null };
+  data.panels.health.data.update = { checkedAt: null, head: 'abc1234', error: CMD_ERROR, moved: null };
   data.panels.lanes.data.records[0].fast.landing = { state: 'blocked', card: 'c9-123', reason: 'tests failed', tail: 'not ok 1 - pays once\nERROR: refunds' };
-  const w = boot({ tab });
+  const w = v2(o);
   deliver(w, data);
   return w;
 };
 
 // Bug it catches (#1884 D6): a raw error showed the command it ran inside one line of text, and a "fatal: ..." line
 // as one string, so the owner had to pick the command out by eye. Each line now has its own part.
-test('Health: a Raw error that quotes a command draws a Command part with a code block; a label line its label and value; another line a list item', () => {
-  const w = withCmdError(), out = dd(w, 'Dashboard code').querySelector(':scope > details.output');
+test('v2 Health: a Raw error that quotes a command draws a Command part with a code block; a label line its label and value; another line a list item', () => {
+  const w = withCmdError({ list: ['health'], query: '?tab=overview&view=health' }), out = dd(w, 'Dashboard code').querySelector(':scope > details.output');
   const rows = Array.from(out.querySelectorAll('ol.output-rows > li.output-line'));
   const part = (li) => Array.from(li.querySelectorAll('.finding-part'), (p) => [p.dataset.part, p.querySelector('.finding-part-value').textContent]);
   assert.equal(rows.length, 5, `five rows for ${JSON.stringify(CMD_ERROR)}: the two equal lines are one`);
@@ -129,10 +131,10 @@ test('Health: a Raw error that quotes a command draws a Command part with a code
 // Bug it catches: CMD_ERROR has several lines, so Health draws it as Show output (plain()), and the case above never
 // ran the one-line path (healthError) whose fold is "Raw error". A one-line error that quotes a command draws its
 // Command part with a code block there too.
-test('Health: a one-line error that quotes a command draws a Command part with a code block under Raw error', () => {
+test('v2 Health: a one-line error that quotes a command draws a Command part with a code block under Raw error', () => {
   const data = full(), one = CMD_ERROR.split('\n')[0];
   data.panels.health.data.update = { checkedAt: null, head: 'abc1234', error: one, moved: null };
-  const w = boot();
+  const w = page('health');
   deliver(w, data);
   const out = dd(w, 'Dashboard code').querySelector(':scope > details.output');
   assert.equal(out.querySelector('summary').textContent, 'Raw error', `the fold of the one-line error ${JSON.stringify(one)}`);
@@ -144,8 +146,8 @@ test('Health: a one-line error that quotes a command draws a Command part with a
 
 // Bug it catches (#1884): the output's raw text was reached only by a Copy output button that behaved unlike the
 // review's Copy. It is now the last part of each output, named Copy the raw text, and acts as the review's button.
-test('an output ends with "Copy the raw text", which copies its raw text and says Copied for 2 seconds', async () => {
-  const w = withCmdError(), out = dd(w, 'Dashboard code').querySelector(':scope > details.output');
+test('v2 Health: an output ends with "Copy the raw text", which copies its raw text and says Copied for 2 seconds', async () => {
+  const w = withCmdError({ list: ['health'], query: '?tab=overview&view=health' }), out = dd(w, 'Dashboard code').querySelector(':scope > details.output');
   const button = out.lastElementChild;
   assert.ok(button.matches('button.output-copy'), 'the last part of the output');
   assert.equal(button.textContent, 'Copy the raw text');
@@ -173,18 +175,23 @@ const openAll = (w) => {
   }
   assert.fail(`folds still closed after 20 rounds: ${w.document.querySelectorAll(`details:not([open]), ${SHOW_CHANGE}`).length}`);
 };
-// Bug it catches (#1884 D4): outputs in Overview and Rules showed as a raw text block (pre, .output-text) the owner had to read whole.
-// Bug it catches too: the page had no issue held again after an edit and Show the change was never clicked, so a raw
-// block in either side of the change went unseen. Held #76 here was changed after the yes, its texts of two lines.
-for (const tab of ['overview', 'rules']) {
-  test(`${tab}: with each panel drawn and each fold opened, no visible pre and no visible .output-text`, () => {
-    const w = withCmdError(tab, true);
+// Bug it catches (#1884 D4): outputs on the Overview tab (Live Floor, Queue and Telemetry) and Rules showed as a raw
+// text block (pre, .output-text) the owner had to read whole. Bug it catches too: the page had no issue held again
+// after an edit and Show the change was never clicked, so a raw block in either side of the change went unseen. Held
+// #76 here was changed after the yes, its texts of two lines. Every panel of the tab is drawn, the ones of another
+// view of it too (marked data-ct-off), so each is checked; but the Board, drawn only while its view is shown
+// (parts/board-push.js), so the Overview tab opens at Queue's Held & Queued.
+for (const [tab, view] of [['overview', 'board'], ['rules', null]]) {
+  test(`v2 ${tab}: with each panel drawn and each fold opened, no visible pre and no visible .output-text`, () => {
+    const w = withCmdError(view ? { query: `?tab=${tab}&view=${view}` } : { tab }, true);
     openAll(w);
-    const shown = Array.from(w.document.querySelectorAll('pre, .output-text')).filter((x) => !x.closest('[hidden]'));
-    assert.deepEqual(shown.map((x) => `${x.tagName.toLowerCase()}.${x.className}`), [], `raw text blocks on ${tab}`);
+    const seen = Array.from(w.document.querySelectorAll('pre, .output-text')).filter((x) => !x.closest('[hidden]'));
+    assert.deepEqual(seen.map((x) => `${x.tagName.toLowerCase()}.${x.className}`), [], `raw text blocks on ${tab}`);
     if (tab === 'overview') {
       assert.ok(w.document.querySelector('ol.output-rows'), 'its outputs are drawn, as rows');
-      assert.deepEqual(Array.from(w.document.querySelectorAll('.bcard[data-issue="76"] .rules-change-side'), (x) => x.querySelectorAll('.text-row').length), [2, 2],
+      // v2 draws the change as a side-by-side diff (parts/board-cards.js changeView): a row a line on each side.
+      const diff = w.document.querySelector('.bcard[data-issue="76"] .rules-change .diff-split');
+      assert.deepEqual(['left', 'right'].map((s) => diff && diff.querySelectorAll(`.d-row[data-side="${s}"]`).length), [2, 2],
         'Show the change of held #76 is open, each side drawn as rows');
     }
   });

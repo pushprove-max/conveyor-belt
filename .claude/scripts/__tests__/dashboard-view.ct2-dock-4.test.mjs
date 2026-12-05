@@ -267,7 +267,7 @@ test('Needs you: an issue waiting for the yes before its build shows its section
 
 // Bugs: the Declined panel lists the findings in another order than the collector's newest first, or without who
 // declined one and why; "File as issue" sends on the first click, sends another line's id or another project's, or is
-// still offered for a finding already filed (dashboard-view.overview.test.mjs: Declined, Show every line).
+// still offered for a finding already filed (dashboard-view.ct2-overview.test.mjs: Declined, Show every line).
 test('Declined: the findings newest first with who and why; "File as issue", confirmed, asks the host to file that finding once', async () => {
   const w = v2({ open: ['declined'] });  // Declined starts collapsed, and is drawn only when open (#1973)
   const data = full();

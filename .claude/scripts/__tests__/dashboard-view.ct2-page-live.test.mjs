@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// The dashboard page as a whole: nothing a source wrote becomes markup, a refresh redraws only what changed, one look,
-// the top bar and the live feed. Shared setup: dashboard-view.helpers.mjs.
+// Control Tower v2's page (v2.html) as a whole: nothing a source wrote becomes markup, a refresh redraws only what
+// changed, one look, the status mark and the live feed. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
-import { read, html, css, LIST, T0, iso, clone, RULES_IDS, BELT3D_IDS, TAB, OVERVIEW, OVERVIEW_IDS, boot, $, panel, expand, state, pending, deliver, refresh, next, tick, later, seen, act, rulesP, P, full, SAYS, cases, settle, cssBlock, cssRule, cssVars, contrast } from './dashboard-view.helpers.mjs';
+import { read, css, LIST, T0, iso, clone, RULES_IDS, BELT3D_IDS, TAB, OVERVIEW, OVERVIEW_IDS, $, panel, expand, state, pending, deliver, refresh, next, tick, later, seen, act, rulesP, P, full, SAYS, cases, settle, cssBlock, cssRule, cssVars, contrast } from './dashboard-view.helpers.mjs';
+import { v2, shown, V2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // The page's read of alive.js answered as the Board's heartbeat writes it, with the live feed's stream-alive.json
@@ -18,8 +20,8 @@ const heard = (w, at) => {
 // each panel file a worker loads is code it compiles again, so loading every panel is most of the file's time.
 
 // ---- nothing a source wrote becomes markup, and only a GitHub issue address becomes a link ----
-test('source text is shown as text, never as markup', () => {
-  const w = boot({ list: OVERVIEW });
+test('v2 page: source text is shown as text, never as markup', () => {
+  const w = v2({ list: OVERVIEW });
   const evil = '<img src=x onerror=alert(1)><b>bold</b>';
   const data = full();
   data.panels.belt.data.cards[0].title = evil;
@@ -37,14 +39,14 @@ test('source text is shown as text, never as markup', () => {
   deliver(w, data);
   assert.equal(w.document.querySelectorAll('img, b').length, 0, 'no element came from source text');
   assert.ok(panel(w, 'belt').textContent.includes(evil), 'the text itself is shown');
-  const c = boot({ list: ['board'] });
+  const c = v2({ list: ['board'] });
   deliver(c, data);
   assert.equal(c.document.querySelectorAll('img, b').length, 0, 'no element came from source text in the Board\'s panels');
   assert.ok(panel(c, 'board').textContent.includes(evil));
 });
 
-test('an issue number is a link only to a GitHub issue address', () => {
-  const w = boot({ list: ['belt'] });
+test('v2 page: an issue number is a link only to a GitHub issue address', () => {
+  const w = v2({ list: ['belt'] });
   const data = full();
   const [first, second] = data.panels.belt.data.cards;
   data.panels.belt.data.cards = [first, { ...clone(second), card: 'c9-90', issue: 90, url: 'javascript:alert(1)' },
@@ -58,8 +60,8 @@ test('an issue number is a link only to a GitHub issue address', () => {
 });
 
 // ---- a refresh leaves a panel alone unless its own data changed ----
-test('a refresh re-renders only the panels whose data changed', () => {
-  const w = boot({ list: OVERVIEW, open: OVERVIEW });  // a collapsed panel is not drawn until it opens
+test('v2 page: a refresh re-renders only the panels whose data changed', () => {
+  const w = v2({ list: OVERVIEW, open: OVERVIEW });  // a collapsed panel is not drawn until it opens
   deliver(w, full());
   const kept = Object.fromEntries(OVERVIEW.map((id) => [id, panel(w, id).querySelector('.panel-body').firstElementChild]));
   const same = full();
@@ -76,8 +78,8 @@ test('a refresh re-renders only the panels whose data changed', () => {
   for (const id of OVERVIEW) if (id !== 'landed') assert.equal(panel(w, id).dataset.renders, '1', `${id} did not change, so it was not drawn again`);
 });
 
-test('a time keeps counting between refreshes without a re-render: the time in the step and the overall time', () => {
-  const w = boot({ list: ['belt'] });
+test('v2 page: a time keeps counting between refreshes without a re-render: the time in the step and the overall time', () => {
+  const w = v2({ list: ['belt'] });
   deliver(w, full());
   const row = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
   const t = row.querySelector('.track-now time[data-since]'), all = row.querySelector('.card-times time[data-since]');
@@ -92,7 +94,7 @@ test('a time keeps counting between refreshes without a re-render: the time in t
 // ---- one look: variables, contrast, focus, skeletons ----
 const block = cssBlock, vars = cssVars;
 
-test('text meets AA contrast on every surface it is used on, in both themes', () => {
+test('v2 page: text meets AA contrast on every surface it is used on, in both themes', () => {
   const light = vars(block(':root {')), dark = vars(block(':root[data-theme="dark"] {'));
   const system = vars(block(':root:not([data-theme]) {'));
   for (const [k, v] of Object.entries(dark)) assert.equal(system[k], v, `the system's dark theme and the chosen one give --${k} the same value`);
@@ -108,7 +110,7 @@ test('text meets AA contrast on every surface it is used on, in both themes', ()
   }
 });
 
-test('one type scale, one spacing scale and one colour set, all variables', () => {
+test('v2 page: one type scale, one spacing scale and one colour set, all variables', () => {
   const root = vars(block(':root {'));
   for (const k of ['fs-xs', 'fs-sm', 'fs-md', 'fs-lg', 'fs-xl', 'fs-2xl', 'sp-1', 'sp-2', 'sp-3', 'sp-4', 'sp-5', 'sp-6', 'motion', 'font']) assert.ok(root[k], `--${k} is defined`);
   const rules = css.slice(css.indexOf('* { box-sizing'));
@@ -119,14 +121,16 @@ test('one type scale, one spacing scale and one colour set, all variables', () =
   assert.match(rules, /:focus-visible \{ outline: 2px solid var\(--focus\); outline-offset: 2px;/, 'focus is visible on everything that takes it');
 });
 
-test('the page loads only its own files and is never blank', () => {
-  assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self';[^"]*connect-src 'self'[^"]*">/);
-  assert.deepEqual(Array.from(html.matchAll(/<script src="([^"]+)">/g), (m) => m[1]), ['app.js', 'head.js', 'panels/index.js', 'boot.js']);
-  assert.doesNotMatch(html, /<script>|<style|style="|https?:\/\//, 'no inline code or style, and nothing from another host');
-  assert.ok((html.match(/class="skeleton"/g) || []).length >= 3, 'placeholders show before the page\'s code has run');
+// v2.html puts the machine's projects panel on the Overview tab, at Telemetry's Projects & Foremen (parts/ct-shell.js).
+const TAB2 = (id) => (id === 'machine' ? 'overview' : TAB(id));
+test('v2 page: the page loads only its own files, and each panel shows a skeleton until its data comes', () => {
+  assert.match(V2, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self';[^"]*connect-src 'self'[^"]*">/);
+  assert.deepEqual(Array.from(V2.matchAll(/<script src="([^"]+)">/g), (m) => m[1]),
+    ['app.js', 'head.js', 'panels/index.js', 'parts/ct-shell-rules.js', 'parts/ct-overlays.js', 'parts/ct-account.js', 'parts/ct-shell.js', 'boot.js']);
+  assert.doesNotMatch(V2, /<script>|<style|style="|https?:\/\//, 'no inline code or style, and nothing from another host');
   for (const tab of ['overview', 'rules']) {
-    const w = boot({ tab, list: LIST.filter((x) => TAB(x) === tab) });
-    for (const id of LIST.filter((x) => TAB(x) === tab)) {
+    const w = v2({ tab, list: LIST.filter((x) => TAB2(x) === tab) });
+    for (const id of LIST.filter((x) => TAB2(x) === tab)) {
       assert.equal(state(w, id), 'loading');
       assert.ok(panel(w, id).querySelector('.panel-body .skeleton'), `${id} shows a skeleton until its data arrives`);
       assert.equal(panel(w, id).getAttribute('aria-labelledby'), `panel-${id}-title`);
@@ -140,7 +144,7 @@ test('the page loads only its own files and is never blank', () => {
 
 // Bug it guards (#2628): each loading shell was three thin bars, so the Overview grid jumped (a layout shift of 0.83) as
 // the panels filled. A stylesheet check: jsdom lays nothing out, so no height can be measured.
-test('a panel shell holds the height of its first rows until its data comes', () => {
+test('v2 page: a panel shell holds the height of its first rows until its data comes', () => {
   const shell = parseFloat(cssRule('.skeleton')['min-height']), body = parseFloat(cssRule('.panel-body')['min-height']);
   assert.ok(shell >= 2 * body, `the loading shell reserves more than an empty body's ${body}px: ${shell}px`);
 });
@@ -148,7 +152,7 @@ test('a panel shell holds the height of its first rows until its data comes', ()
 // The other cases load the panels themselves (helpers.mjs boot): this one runs the page's own loader, boot.js. A
 // loader that took its files from anywhere but the list, or started the page before every file had loaded or
 // failed, draws panels with no code behind them or never starts at all.
-test('the loader adds one file per listed panel and starts the page once each has loaded or failed', () => {
+test('v2 page: the loader adds one file per listed panel and starts the page once each has loaded or failed', () => {
   const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom');
   const w = new JSDOM('<!doctype html><head></head><body></body>', { runScripts: 'outside-only', virtualConsole: new VirtualConsole() }).window;
   let started = 0;
@@ -165,8 +169,8 @@ test('the loader adds one file per listed panel and starts the page once each ha
 });
 
 // ---- the top bar: is this live ----
-test('the status says whether the data is fresh, stale or missing', () => {
-  const w = boot({ list: [] });
+test('v2 page: the status says whether the data is fresh, stale or missing', () => {
+  const w = v2({ list: [] });
   const word = () => w.document.getElementById('status').textContent;
   assert.equal(word(), 'Loading');
   deliver(w, full());
@@ -192,16 +196,16 @@ const headLine = () => {
 };
 const bannerAsGuideSays = (w) => {
   const mark = w.document.getElementById('status').textContent;
-  const { shown, none } = headLine();
-  const hidden = shown.includes(mark) ? false : none.includes(mark) ? true : undefined;
+  const { shown: lined, none } = headLine();
+  const hidden = lined.includes(mark) ? false : none.includes(mark) ? true : undefined;
   assert.notEqual(hidden, undefined, `docs/board.md does not say if the mark "${mark}" has a line under the head`);
   assert.equal(w.document.getElementById('banner').hidden, hidden, `docs/board.md and the page differ on the line under the mark "${mark}"`);
 };
 
 // Bug caught (issue 2673): the page showed Stale, and told the owner to restart the feed, 300 s into a healthy idle
 // Board's 600 s cycle. alive.js's idleSec (dashboard.sh's alive) moves the line out by one idle cycle, no more.
-test('an idle Board is Stale only once its data is older than one idle cycle past the usual limit', () => {
-  const w = boot({ list: [] });
+test('v2 page: an idle Board is Stale only once its data is older than one idle cycle past the usual limit', () => {
+  const w = v2({ list: [] });
   const word = () => w.document.getElementById('status').textContent;
   deliver(w, full());
   const beat = (idleSec) => {
@@ -219,9 +223,9 @@ test('an idle Board is Stale only once its data is older than one idle cycle pas
   assert.equal(word(), 'Stale', 'given idleSec 600, data 915 s old (past 300 s + 600 s) did not read as Stale');
 });
 
-test('a first load that fails says so in every panel; a later one keeps the last snapshot', () => {
+test('v2 page: a first load that fails says so in every panel; a later one keeps the last snapshot', () => {
   // Each panel open: a collapsed panel is not drawn until it opens (dashboard-view.panel-collapsed.test.mjs).
-  const w = boot({ list: [...OVERVIEW, ...BELT3D_IDS, 'board', 'machine', 'rules'], open: OVERVIEW_IDS });
+  const w = v2({ list: [...OVERVIEW, ...BELT3D_IDS, 'board', 'machine', 'rules'], open: [...OVERVIEW_IDS, 'machine'] });
   pending(w, 'data.js').dispatchEvent(new w.Event('error'));
   assert.equal(w.document.getElementById('status').textContent, 'No data');
   assert.equal(w.document.getElementById('banner').hidden, false);
@@ -232,14 +236,16 @@ test('a first load that fails says so in every panel; a later one keeps the last
     assert.equal(state(w, id), 'error', `${id} is not left as a skeleton`);
     assert.ok(panel(w, id).textContent.includes(SAYS[id].failed));
   }
-  for (const id of OVERVIEW_IDS.filter((x) => !OVERVIEW.includes(x))) assert.equal(state(w, id), 'error', `${id} is not left as a skeleton`);
+  for (const id of [...OVERVIEW_IDS.filter((x) => !OVERVIEW.includes(x)), 'machine']) assert.equal(state(w, id), 'error', `${id} is not left as a skeleton`);
   // The other tab, opened before any data: its panels say so too.
-  w.document.getElementById('tab-belt3d').click();
+  w.document.getElementById('nav-belt3d').click();
   for (const id of BELT3D_IDS) assert.equal(state(w, id), 'error', `${id} is not left as a skeleton`);
-  w.document.getElementById('tab-rules').click();
-  RULES_IDS.forEach((id) => expand(w, id));
-  for (const id of RULES_IDS) assert.equal(state(w, id), 'error', `${id} is not left as a skeleton`);
-  w.document.getElementById('tab-overview').click();
+  w.document.getElementById('nav-rules').click();
+  // The machine's projects panel is on the Overview tab on v2 (TAB2), checked there above.
+  const rulesIds = RULES_IDS.filter((x) => TAB2(x) === 'rules');
+  rulesIds.forEach((id) => expand(w, id));
+  for (const id of rulesIds) assert.equal(state(w, id), 'error', `${id} is not left as a skeleton`);
+  w.document.getElementById('nav-live').click();
   next(w, full());
   assert.equal(w.document.getElementById('status').textContent, 'Polling');
   assert.equal(w.document.getElementById('banner').hidden, true);
@@ -255,8 +261,8 @@ test('a first load that fails says so in every panel; a later one keeps the last
   assert.equal(w.document.getElementById('status').textContent, 'Stale');
 });
 
-test('a heartbeat that stops is a stopped collector, and a changed page reloads itself', async () => {
-  const w = boot({ list: [] });
+test('v2 page: a heartbeat that stops is a stopped collector, and a changed page reloads itself', async () => {
+  const w = v2({ list: [] });
   const beat = (at, view) => { w.DASH_ALIVE = { at: iso(at), view, snapshotAgeSec: 5, cycleStartedAt: iso(at), lastCycleSec: 3 }; pending(w, 'alive.js').dispatchEvent(new w.Event('load')); };
   deliver(w, full());
   await settle();  // the page's history read is answered: no request in flight
@@ -294,8 +300,8 @@ const newCopy = (w) => {
 const answerField = (w) => panel(w, 'needs').querySelector('input[aria-label="Answer to q-ship"]');
 const type = (w, field, text) => { field.value = text; field.dispatchEvent(new w.Event('input', { bubbles: true })); };
 
-test('a new copy waits while a Needs you answer has text, says so beside the status mark, and reloads once the field is cleared', async () => {
-  const w = boot({ list: ['needs'] });
+test('v2 page: a new copy waits while a Needs you answer has text, says so in the alert strip, and reloads once the field is cleared', async () => {
+  const w = v2({ list: ['needs'] });
   deliver(w, full());
   await settle();
   type(w, answerField(w), 'Ship on Monday');
@@ -305,7 +311,7 @@ test('a new copy waits while a Needs you answer has text, says so beside the sta
   const note = w.document.getElementById('new-view');
   assert.equal(note.hidden, false);
   assert.equal(note.textContent, 'New version. Reload');
-  assert.equal(note.previousElementSibling.id, 'status', 'the notice is beside the status mark');
+  assert.equal(note.closest('#alert-strip').hidden, false, 'the notice shows in the alert strip');
   assert.equal(note.querySelector('button').textContent, 'Reload');
   type(w, answerField(w), '');
   assert.equal(w.navigations, 1, 'an emptied field leaves nothing to lose');
@@ -313,8 +319,8 @@ test('a new copy waits while a Needs you answer has text, says so beside the sta
   assert.equal(w.navigations, 1, 'once');
 });
 
-test('a new copy that waits on a typed answer reloads once the page is hidden', async () => {
-  const w = boot({ list: ['needs'] });
+test('v2 page: a new copy that waits on a typed answer reloads once the page is hidden', async () => {
+  const w = v2({ list: ['needs'] });
   deliver(w, full());
   await settle();  // the history read is answered: the draft alone holds the reload
   type(w, answerField(w), 'Ship on Monday');
@@ -326,12 +332,13 @@ test('a new copy that waits on a typed answer reloads once the page is hidden', 
 
 // Bug it catches: the notice's Reload, clicked while a Needs you answer holds a typed draft, reloaded the page at once
 // and lost the draft.
-test('the notice\'s Reload button waits while a typed draft would be lost, and says so', async () => {
-  const w = boot({ list: ['needs'] });
+test('v2 page: the notice\'s Reload button waits while a typed draft would be lost, and says so', async () => {
+  const w = v2({ list: ['needs'] });
   deliver(w, full());
   await settle();  // the history read is answered: the draft alone holds the reload
   type(w, answerField(w), 'Ship on Monday');
   newCopy(w);
+  tick(w, 1000);  // v2 shows the alert strip, with the notice's Reload, at the next 1 s tick
   const button = w.document.querySelector('#new-view button');
   button.focus();
   button.click();
@@ -342,21 +349,22 @@ test('the notice\'s Reload button waits while a typed draft would be lost, and s
 });
 
 // Bug it catches: a Reload that waits on busy() never loading, as its own click is what took the focus off the field.
-test('the notice\'s Reload button reloads the page when only the focus in a field held it', async () => {
-  const w = boot({ list: ['needs'] });
+test('v2 page: the notice\'s Reload button reloads the page when only the focus in a field held it', async () => {
+  const w = v2({ list: ['needs'] });
   deliver(w, full());
   await settle();
   answerField(w).focus();
   newCopy(w);
   assert.equal(w.navigations, 0, 'a focused field holds the reload by itself');
+  tick(w, 1000);  // v2 shows the alert strip, with the notice's Reload, at the next 1 s tick
   const button = w.document.querySelector('#new-view button');
   button.focus();  // jsdom's click() moves no focus, as a browser's press does
   button.click();
   assert.equal(w.navigations, 1);
 });
 
-test('a new copy waits while a field has the focus', async () => {
-  const w = boot({ list: ['needs'] });
+test('v2 page: a new copy waits while a field has the focus', async () => {
+  const w = v2({ list: ['needs'] });
   deliver(w, full());
   await settle();
   answerField(w).focus();
@@ -368,8 +376,8 @@ test('a new copy waits while a field has the focus', async () => {
   assert.equal(w.navigations, 1);
 });
 
-test('a new copy waits while a two-click button is armed', async () => {
-  const w = boot({ list: [] });
+test('v2 page: a new copy waits while a two-click button is armed', async () => {
+  const w = v2({ list: [] });
   deliver(w, full());
   await settle();
   w.document.getElementById('restart').click();
@@ -384,8 +392,8 @@ test('a new copy waits while a two-click button is armed', async () => {
 
 // Bug: the arm was found by a "Click again" label, so a panel's own two-click button with another label (Rules' "Turn
 // P2 off: skip 2") reloaded the page between its two clicks.
-test('a new copy waits while a panel\'s own two-click button is armed, whatever its label says', () => {
-  const w = boot({ tab: 'rules', list: ['rules'] });
+test('v2 page: a new copy waits while a panel\'s own two-click button is armed, whatever its label says', () => {
+  const w = v2({ tab: 'rules', list: ['rules'] });
   deliver(w, full());
   act(rulesP(w), 'rule-P2').click();
   assert.equal(act(rulesP(w), 'rule-P2').textContent, 'Turn P2 off: skip 2');
@@ -402,8 +410,8 @@ test('a new copy waits while a panel\'s own two-click button is armed, whatever 
 const releaseRec = (repo) => ({ repo, url: `https://github.com/example/${repo}`, suites: [],
   release: { tag: null, count: 1, next: '1.0.0', notes: true, written: ['1.0.0'], head: 'b'.repeat(40), releases: true, commits: [] } });
 const versions = (w) => Array.from(panel(w, 'release').querySelectorAll('[data-field="version"]'));
-test('a new copy waits while a draft the panel drew again has text', async () => {
-  const w = boot({ list: ['release'], open: ['release'] });  // collapsed, it is not drawn until it opens
+test('v2 page: a new copy waits while a draft the panel drew again has text', async () => {
+  const w = v2({ list: ['release'], open: ['release'] });  // collapsed, it is not drawn until it opens
   const d = full();
   d.panels.release.data.records = [releaseRec('plugin')];
   deliver(w, d);
@@ -424,8 +432,8 @@ test('a new copy waits while a draft the panel drew again has text', async () =>
 // Bug (E5): a typed field was known by its panel and label only, and each project in Release has a "Version to
 // release" field: after one was typed in and cleared, the other's untouched version counted as typed and held the
 // reload; and a draft in one must still hold it after the other is cleared.
-test('a typed field cleared no longer holds a new copy, though another field has its label and a value', async () => {
-  const w = boot({ list: ['release'], open: ['release'] });  // collapsed, it is not drawn until it opens
+test('v2 page: a typed field cleared no longer holds a new copy, though another field has its label and a value', async () => {
+  const w = v2({ list: ['release'], open: ['release'] });  // collapsed, it is not drawn until it opens
   const d = full();
   d.panels.release.data.records = [releaseRec('plugin'), releaseRec('widgets'), releaseRec('tools')];
   deliver(w, d);
@@ -447,8 +455,8 @@ test('a typed field cleared no longer holds a new copy, though another field has
 
 // Bug it catches: busy() counted a typed field only while it had text, so release notes opened for an edit and cleared
 // were lost to the notice's Reload (its click takes the focus off the box).
-test('the notice\'s Reload waits while an edit of saved release notes is cleared', async () => {
-  const w = boot({ list: ['release'], open: ['release'] });  // collapsed, it is not drawn until it opens
+test('v2 page: the notice\'s Reload waits while an edit of saved release notes is cleared', async () => {
+  const w = v2({ list: ['release'], open: ['release'] });  // collapsed, it is not drawn until it opens
   w.notesBody = () => ({ source: 'main', text: '## Fixed\n- A fix.\n' });
   const d = full();
   d.panels.release.data.records = [releaseRec('plugin')];
@@ -461,6 +469,7 @@ test('the notice\'s Reload waits while an edit of saved release notes is cleared
   box().focus();
   type(w, box(), '');
   newCopy(w);
+  tick(w, 1000);  // v2 shows the alert strip, with the notice's Reload, at the next 1 s tick
   const button = w.document.querySelector('#new-view button');
   button.focus();
   button.click();
@@ -475,8 +484,8 @@ test('the notice\'s Reload waits while an edit of saved release notes is cleared
 // Bug it catches: a typed field was known by its place among the panel's fields of its label, and the notes boxes of
 // two projects at one version share a label: Cancel on the first moved the second's cleared edit to the first place,
 // so it no longer counted as typed and the notice's Reload lost it.
-test('the notice\'s Reload waits for cleared release notes after another project\'s notes box at that version closes', async () => {
-  const w = boot({ list: ['release'], open: ['release'] });  // collapsed, it is not drawn until it opens
+test('v2 page: the notice\'s Reload waits for cleared release notes after another project\'s notes box at that version closes', async () => {
+  const w = v2({ list: ['release'], open: ['release'] });  // collapsed, it is not drawn until it opens
   w.notesBody = () => ({ source: 'main', text: '## Fixed\n- A fix.\n' });
   const d = full();
   d.panels.release.data.records = [releaseRec('plugin'), releaseRec('widgets')];
@@ -493,6 +502,7 @@ test('the notice\'s Reload waits for cleared release notes after another project
   assert.equal(boxes().length, 1, 'the first project\'s box closed');
   boxes()[0].focus();
   newCopy(w);
+  tick(w, 1000);  // v2 shows the alert strip, with the notice's Reload, at the next 1 s tick
   const button = w.document.querySelector('#new-view button');
   button.focus();
   button.click();
@@ -501,30 +511,38 @@ test('the notice\'s Reload waits for cleared release notes after another project
   assert.equal(boxes()[0].value, '', 'the box still holds the edit');
 });
 
-// Bug: only the fields in the page were looked at: a Needs you draft left on Overview while the owner looked at
-// another tab was lost to a reload.
-test('a new copy waits while a draft has text in a panel of another tab', async () => {
-  const w = boot({ list: ['needs', 'machine'] });
-  deliver(w, full());
-  const needs = panel(w, 'needs');
-  type(w, answerField(w), 'Ship on Monday');
-  w.document.getElementById('tab-rules').click();
-  assert.equal(needs.isConnected, false, 'Needs you is out of the page');
+// Bug: only the fields in the page were looked at: a draft left on Overview while the owner looked at another tab was
+// lost to a reload. On v2 Needs you is in the Action Dock on every destination, so the draft out of the page is
+// Release's version (Live Floor's Release), while Rules is in view.
+test('v2 page: a new copy waits while a draft has text in a panel of another tab', async () => {
+  const w = v2({ list: ['release', 'machine'], open: ['release'], query: '?tab=overview&view=release' });
+  const d = full();
+  d.panels.release.data.records = [releaseRec('plugin')];
+  deliver(w, d);
+  await settle();  // the history read is answered: the draft alone holds the reload
+  const release = panel(w, 'release');
+  type(w, versions(w)[0], '1.1.0');
+  versions(w)[0].blur();
+  w.document.getElementById('nav-rules').click();
+  assert.equal(release.isConnected, false, 'Release is out of the page');
   await settle();  // every read the page sent is answered: the draft alone holds the reload
   newCopy(w);
   tick(w, 1000);
   assert.equal(w.navigations, 0);
-  w.document.getElementById('tab-overview').click();
+  w.document.getElementById('nav-live').click();
+  shown(w, 'release');
   await settle();
-  type(w, answerField(w), '');
+  assert.equal(versions(w)[0].value, '1.1.0', 'the draft is back with its panel');
+  type(w, versions(w)[0], '');
+  versions(w)[0].blur();
   tick(w, 1000);
   assert.equal(w.navigations, 1, 'the draft was what held it');
 });
 
 // Bug (E4): Rules' Undo on the note line kept its armed mark after its arm lapsed (the note is not drawn again), and
 // the page never reloaded.
-test('a new copy waits while the Rules note\'s Undo is armed, and reloads once its arm lapses', async () => {
-  const w = boot({ tab: 'rules', list: ['rules'] });
+test('v2 page: a new copy waits while the Rules note\'s Undo is armed, and reloads once its arm lapses', async () => {
+  const w = v2({ tab: 'rules', list: ['rules'] });
   const off = full();
   off.panels.rules.data.control.rules.P2 = false;
   deliver(w, off);
@@ -546,8 +564,8 @@ test('a new copy waits while the Rules note\'s Undo is armed, and reloads once i
 
 // Bug: a request a panel sent itself (Health's Work now) was not counted, and a counted one stopped counting at its
 // answer's headers, before its body was read: a reload lost the answer.
-test('a new copy waits while a request is in flight, until its answer\'s body is read', async () => {
-  const w = boot({ list: ['health'] });
+test('v2 page: a new copy waits while a request is in flight, until its answer\'s body is read', async () => {
+  const w = v2({ list: ['health'] });
   let body;
   w.workReply = { ok: true, status: 200, json: () => new Promise((r) => { body = r; }) };
   deliver(w, full());
@@ -566,8 +584,8 @@ test('a new copy waits while a request is in flight, until its answer\'s body is
 });
 
 // Issue 407: a restart costs the collector's time, so it acts on a second click like every such button, and looks it.
-test('the collector can be restarted from the page, on a second click', async () => {
-  const w = boot({ list: [] });
+test('v2 page: the collector can be restarted from the page, on a second click', async () => {
+  const w = v2({ list: [] });
   const restart = w.document.getElementById('restart');
   assert.equal(restart.dataset.guard, 'spend');
   w.reply = { ok: true, status: 202, text: () => Promise.resolve('restarting') };
@@ -589,8 +607,8 @@ test('the collector can be restarted from the page, on a second click', async ()
 // ---- the live feed: the page server's /events ----
 // The page, not a panel, decides what the feed draws: three panels are enough to see one drawn and the others not.
 const FEW = ['belt', 'landed', 'health'];
-test('the live feed: its snapshot draws the page, a change redraws only its own panel, and data.js is read only while it is closed', () => {
-  const w = boot({ feed: true, list: FEW, open: FEW });  // a collapsed panel is not drawn until it opens
+test('v2 page: the live feed: its snapshot draws the page, a change redraws only its own panel, and data.js is read only while it is closed', () => {
+  const w = v2({ feed: true, list: FEW, open: FEW });  // a collapsed panel is not drawn until it opens
   assert.deepEqual(w.sources.map((s) => s.url), ['events'], 'the page opens one feed, at its own address');
   const es = w.sources[0];
   // Issue 565: the feed's first message is the whole of data.js, so a page with a feed does not read data.js too at start.
@@ -606,9 +624,11 @@ test('the live feed: its snapshot draws the page, a change redraws only its own 
   es.emit('panel', { id: 'belt', part, updatedAt: iso(T0) });
   const belt = panel(w, 'belt').textContent;
   for (const s of ['now: running a command', '7 model replies', '4 s since its last output']) assert.ok(belt.includes(s), `the belt shows "${s}": ${belt}`);
-  assert.equal(panel(w, 'belt').querySelector('.live-action').dataset.tip, 'Bash: npm test', 'the command itself on tap');
   assert.equal(Number(panel(w, 'belt').dataset.renders), before.belt + 1, 'the panel the change is for is drawn again');
   for (const id of FEW) if (id !== 'belt') assert.equal(Number(panel(w, id).dataset.renders), before[id], `${id} is not drawn again`);
+  // On v2 a press on the line opens the command itself in Live Activity (parts/belt-inspect.js), its line numbered 1.
+  panel(w, 'belt').querySelector('.live-action').click();
+  assert.equal($(w, '#live-activity .term-body').textContent, '1Bash: npm test', 'the command itself on a press');
   assert.equal($(w, '#updated').textContent, 'under a minute ago', 'the change carries when it was published');
   refresh(w);
   assert.equal(pending(w, 'data.js'), null, 'no data.js is read while the feed is open');
@@ -620,8 +640,8 @@ test('the live feed: its snapshot draws the page, a change redraws only its own 
   assert.equal(w.sources.length, 2, 'a feed closed for good is asked for again later');
 });
 
-test('the live feed: a feed that does not open at start has the page read data.js at once, and once', () => {
-  const w = boot({ feed: true, list: FEW, open: FEW });  // a collapsed panel is not drawn until it opens
+test('v2 page: the live feed: a feed that does not open at start has the page read data.js at once, and once', () => {
+  const w = v2({ feed: true, list: FEW, open: FEW });  // a collapsed panel is not drawn until it opens
   const es = w.sources[0];
   assert.equal(pending(w, 'data.js'), null);
   // The feed fails before it opens (the browser tries again): the page does not wait for the next refresh to draw.
@@ -633,8 +653,10 @@ test('the live feed: a feed that does not open at start has the page read data.j
   for (const id of FEW) assert.equal(state(w, id), 'ready', `${id} is drawn from data.js`);
 });
 
-test('the live feed: a data.js asked for before the feed\'s snapshot, answering after it, is not drawn over it', () => {
-  const w = boot({ feed: true, list: FEW });
+// The newer snapshot's running step drawn: its 2 model replies (full() has no live fields).
+const newer2 = (w) => /2 model replies/.test(panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] .track-now').textContent);
+test('v2 page: the live feed: a data.js asked for before the feed\'s snapshot, answering after it, is not drawn over it', () => {
+  const w = v2({ feed: true, list: FEW });
   const es = w.sources[0];
   es.readyState = 0; es.emit('error');
   deliver(w, full());
@@ -649,11 +671,11 @@ test('the live feed: a data.js asked for before the feed\'s snapshot, answering 
   newer.panels.belt.data.cards[0].live = { turns: 2, lastOutputAt: iso(T0), action: 'Bash: newer' };
   es.readyState = 1; es.emit('open');
   es.emit('snapshot', newer);
-  assert.ok(panel(w, 'belt').querySelector('.live-action')?.dataset.tip === 'Bash: newer');
+  assert.ok(newer2(w));
   // The old data.js answers now: it is dropped, and every panel stays the feed's.
   const renders = Object.fromEntries(FEW.map((id) => [id, Number(panel(w, id).dataset.renders)]));
   deliver(w, full());
-  assert.ok(panel(w, 'belt').querySelector('.live-action')?.dataset.tip === 'Bash: newer', 'the older data.js did not draw over the feed\'s snapshot');
+  assert.ok(newer2(w), 'the older data.js did not draw over the feed\'s snapshot');
   for (const id of FEW) assert.equal(Number(panel(w, id).dataset.renders), renders[id], `${id} is not drawn again from the old data.js`);
   // The same when the feed opened and closed again before data.js answered: its snapshot is newer all the same.
   es.readyState = 0; es.emit('error');
@@ -666,11 +688,11 @@ test('the live feed: a data.js asked for before the feed\'s snapshot, answering 
   es.emit('snapshot', newer);
   es.readyState = 0; es.emit('error');
   deliver(w, full());
-  assert.ok(panel(w, 'belt').querySelector('.live-action')?.dataset.tip === 'Bash: newer');
+  assert.ok(newer2(w));
 });
 
-test('health says how old what the page shows is: Live, or the seconds since the host was last heard, counting', () => {
-  const w = boot({ feed: true, list: ['health'] });
+test('v2 page: health says how old what the page shows is: Live, or the seconds since the host was last heard, counting', () => {
+  const w = v2({ feed: true, list: ['health'] });
   const es = w.sources[0];
   const data = full();
   data.panels.health.data.stream = { live: false, heardAt: iso(T0 - 12000), since: iso(T0 - 9000), error: 'buildhost: no line in 30 s' };
@@ -702,8 +724,8 @@ test('health says how old what the page shows is: Live, or the seconds since the
 // Issue 2672: data.js is built only on a change (no keep-alive publish), so the page takes the stream's age from
 // alive.js, which carries the live feed's stream-alive.json. Bug caught: Live read when data.js was written, so a quiet
 // live feed went to "the live feed stopped" 90 s after its last change; or Live stayed once the host went quiet.
-test('health says Live from alive.js with no new data.js, and stops when alive.js stops hearing the host', () => {
-  const w = boot({ feed: true, list: ['health'] });
+test('v2 page: health says Live from alive.js with no new data.js, and stops when alive.js stops hearing the host', () => {
+  const w = v2({ feed: true, list: ['health'] });
   const es = w.sources[0];
   const data = full();
   data.panels.health.data.stream = { live: true, heardAt: iso(T0), since: null, error: null };
@@ -737,8 +759,8 @@ test('health says Live from alive.js with no new data.js, and stops when alive.j
   assert.match(text(), /Age of the data on this page.*11 min old.*the live feed stopped/);
 });
 
-test('the live feed: a change to a panel of the other tab is kept and drawn when that tab opens; its count on the tab moves at the next frame', () => {
-  const w = boot({ feed: true, list: ['board'], tab: 'rules' });
+test('v2 page: the live feed: a change to a panel of the other tab is kept and drawn when that tab opens', () => {
+  const w = v2({ feed: true, list: ['board'], tab: 'rules' });
   const es = w.sources[0];
   es.readyState = 0; es.emit('error'); // the feed opens after a first failed try: the page is drawn from data.js meanwhile
   const d = full();
@@ -749,16 +771,13 @@ test('the live feed: a change to a panel of the other tab is kept and drawn when
   part.data.state = 'paused';
   es.emit('panel', { id: 'board', part, updatedAt: iso(T0) });
   assert.equal(panel(w, 'board-loop'), null, 'Pause and stop is not drawn on Rules');
-  // The tabs are drawn at most once a frame, after every event that came before that frame (issue 498).
-  for (const f of w.frames.splice(0)) f();
-  assert.equal(w.document.getElementById('tab-overview').querySelector('.tab-count').textContent, '· 1', 'Overview counts the pause');
-  w.document.getElementById('tab-overview').click();
+  w.document.getElementById('nav-live').click();
   assert.equal(state(w, 'board-loop'), 'ready');
   assert.match(panel(w, 'board-loop').querySelector('.board-state').textContent, /Paused/, 'drawn from the change kept while Rules was in view');
 });
 
-test('the seconds since a running step\'s last output count each second', () => {
-  const w = boot({ feed: true, list: ['belt'] });
+test('v2 page: the seconds since a running step\'s last output count each second', () => {
+  const w = v2({ feed: true, list: ['belt'] });
   const es = w.sources[0];
   es.readyState = 0; es.emit('error'); // the feed opens after a first failed try: the page is drawn from data.js meanwhile
   deliver(w, full());
@@ -771,8 +790,8 @@ test('the seconds since a running step\'s last output count each second', () => 
   assert.ok(panel(w, 'belt').textContent.includes('9 s since its last output'));
 });
 
-test('health has no age line for a reading that names no stream', () => {
-  const w = boot({ list: ['health'] });
+test('v2 page: health has no age line for a reading that names no stream', () => {
+  const w = v2({ list: ['health'] });
   deliver(w, full());
   assert.doesNotMatch(panel(w, 'health').textContent, /Age of the data on this page|s old|Live/);
 });

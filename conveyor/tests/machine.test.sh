@@ -235,7 +235,7 @@ t_machinegate() {
   [ "$(jq -c '[.running, .wants]' "$MACH/slots/solo.json")" = '[1,true]' ] || fail "this loop's slot file does not say its card waits: $(cat "$MACH/slots/solo.json")"
   # #6 open and its loop running (it holds the run lock: here this case does), health says why #6 waits, and so does
   # the Board's queue row: the snapshot's queue.order (dashboard.sh's boardOf), whose room board.js draws
-  # (dashboard-view.overview.test.mjs, "a card the machine holds back"). Bug: the held card's row did not say why.
+  # (dashboard-view.ct2-overview.test.mjs, "a card the machine holds back"). Bug: the held card's row did not say why.
   echo "[$(issue 6 2026-01-01)]" > "$STUB/issues.json"
   exec {lk}>>"$STATE.run" && flock "$lk" || fail "the loop's run lock was not taken"
   snap=$(bash "$SRC/conveyor.sh" snapshot --fresh); exec {lk}>&-
