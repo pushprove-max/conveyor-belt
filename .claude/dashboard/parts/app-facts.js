@@ -61,29 +61,32 @@
   // it (an issue's or a card's link): by place, so two items with the same text in two projects keep their own links.
   // names(items, kind, part): each item drawn by part (a node, or text), else as it is when it is a node, else
   // named(kind, item); ", " between them. An empty or missing list is an empty span.
+  // at, last in both forms, is the list's place (the card and the line it is on): two lists of the same names in two
+  // places open apart. A list with no place is one of its names alone.
   // Both forms are drawn by nameList, the one list with an "N more" button.
   function names(...args) {
     if (typeof args[0] !== 'string') return namesOfItems(...args);
-    const [kind, list, hrefOf] = args;
+    const [kind, list, hrefOf, at] = args;
     const all = (Array.isArray(list) ? list : []).map((x, i) => [x, i]).filter(([x]) => typeof x === 'string' && x);
-    return nameList(all.map(([x, i]) => named(kind, x, typeof hrefOf === 'function' ? hrefOf(i) : undefined)), '');
+    return nameList(all.map(([x, i]) => named(kind, x, typeof hrefOf === 'function' ? hrefOf(i) : undefined)), '', at);
   }
-  function namesOfItems(items, kind, part) {
+  function namesOfItems(items, kind, part, at) {
     const draw = (x) => (typeof part === 'function' ? part(x) : x instanceof window.Node ? x : named(kind, String(x)));
-    return nameList((Array.isArray(items) ? items : []).map(draw), ', ');
+    return nameList((Array.isArray(items) ? items : []).map(draw), ', ', at);
   }
-  // The lists opened with "N more", each by the texts of its names: a redraw of the same names draws the list open,
-  // so it is the same as the list on the page, and the Board keeps that one open in place (parts/board-rows.js keeps
-  // a part drawn the same). Two lists of the same names open together at the next redraw.
+  // The lists opened with "N more", each by its place and the texts of its names: a redraw of the same names in the
+  // same place draws the list open, so it is the same as the list on the page, and the Board keeps that one open in
+  // place (parts/board-rows.js and app-parts.js renew keep a part drawn the same; app-parts.js edited has the parts
+  // over the list hold it as opened).
   const opened = new Set();
   // What takes the focus in a name (a link, a button).
   const FOCUSABLE = 'a[href], button';
   // The drawn names (nodes or text), sep between them: the first NAMES_SHOWN, then one button "N more" that puts the
   // others in its place, in their order. The focus goes to the first of them that takes it, else to the list, so Tab
   // goes on through the names it opened.
-  function nameList(drawn, sep) {
+  function nameList(drawn, sep, at) {
     const nodes = drawn.map((x) => (x instanceof window.Node ? x : document.createTextNode(String(x))));
-    const el = h('span', 'fact-names'), key = nodes.map((x) => x.textContent).join('\n');
+    const el = h('span', 'fact-names'), key = JSON.stringify([typeof at === 'string' ? at : '', ...nodes.map((x) => x.textContent)]);
     const add = (xs, from) => xs.forEach((x, i) => { if (sep && from + i) el.append(sep); el.append(x); });
     const open = nodes.length > NAMES_SHOWN && opened.has(key);
     add(open ? nodes : nodes.slice(0, NAMES_SHOWN), 0);
@@ -93,9 +96,11 @@
     more.type = 'button';
     more.addEventListener('click', () => {
       opened.add(key);
-      more.remove();
-      add(rest, NAMES_SHOWN);
-      el.tabIndex = -1;
+      app.edited(el, () => {
+        more.remove();
+        add(rest, NAMES_SHOWN);
+        el.tabIndex = -1;
+      });
       const to = rest.map((x) => (x.nodeType !== 1 ? null : x.matches(FOCUSABLE) ? x : x.querySelector(FOCUSABLE))).find(Boolean);
       (to || el).focus();
     });

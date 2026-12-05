@@ -455,7 +455,7 @@ window.DASH_APP.panel({
       const range = short(x.from) ? `Failed at ${at}. It last passed at ${short(x.from)}.` : `Failed at ${at}. The record shows no run that passed before it.`;
       // The failing cases: their count as a tile, then their names as code (the first 3, and "N more").
       const failing = h('p', `reason${cases.length ? ' fact-row' : ''}`, cases.length ? null : 'The run named no failing case.');
-      if (cases.length) failing.append(ctx.text.count(cases.length, cases.length === 1 ? 'failing case' : 'failing cases', 'bad'), ctx.text.names('test', cases));
+      if (cases.length) failing.append(ctx.text.count(cases.length, cases.length === 1 ? 'failing case' : 'failing cases', 'bad'), ctx.text.names('test', cases, null, `${x.repo} fails on main`));
       li.append(head, failing, h('p', 'reason', range));
       if (!filed) li.append(h('p', 'hint', 'Conveyor could not file an issue for it.'));
       li.append(meta);

@@ -3,7 +3,7 @@
 // control record's rules.split: off, shadow or on), the umbrella in Held on Queue's board, and the Health Status
 // measure of the checked cards. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, act, rulesP, ruled, panel, withOpen, dragTo, P, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, record, rulesP, ruled, panel, withOpen, dragTo, P, cases } from './dashboard-view.helpers.mjs';
 import { v2, queue, telemetryPage } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -62,10 +62,10 @@ test('Setup: a project not yet onboarded is asked Split large issues, with On as
 // Bugs this guards (#1130): an umbrella of a split showed as a plain held issue with a Queue button that cleared the
 // hold and built nothing, with no word on why; an issue waiting on it named only the umbrella; and a slice in Held only
 // because it waits on another issue was labelled held.
-test('Board: an umbrella of a split shows its slices with their state and no Queue; a plain held issue keeps its Queue', async () => {
+// #9 split into #7 (landed today), #63 (in review), #21 (queued), #76 (held by you), #77 (in Held only as it waits on
+// #76) and #99 (closed on an earlier day); #30 waits on #9, so its wait line names the same 6 slices.
+function umbrellaBoard() {
   const w = queue();
-  // #9 split into #7 (landed today), #63 (in review), #21 (queued), #76 (held by you), #77 (in Held only as it waits on
-  // #76) and #99 (closed on an earlier day).
   const d = withOpen({ held: [
     { repo: 'sample', issue: 76, title: 'Split the PROD stack', url: `${P}/76`, priority: 'P2', labels: [], reasons: [{ kind: 'you' }] },
     { repo: 'sample', issue: 9, title: 'Big one', url: `${P}/9`, priority: 'P2', labels: [], reasons: [{ kind: 'you' }], umbrella: [7, 63, 21, 76, 77, 99] },
@@ -77,7 +77,11 @@ test('Board: an umbrella of a split shows its slices with their state and no Que
   b.control = { ...b.control, held: [76, 9] };
   b.landed.push({ repo: 'sample', card: 'c6-9', issue: 9, title: 'Big one', url: `${P}/9`, step: 'closed', usd: 0, reviews: 0, split: { result: 'split', slices: 6, filed: [7, 63, 21, 76, 77, 99] } });
   deliver(w, d);
-  const card = (n) => panel(w, 'board').querySelector(`.board-col[data-col="held"] .bcard[data-issue="${n}"]`);
+  return { w, card: (n) => panel(w, 'board').querySelector(`.board-col[data-col="held"] .bcard[data-issue="${n}"]`) };
+}
+
+test('Board: an umbrella of a split shows its slices with their state and no Queue; a plain held issue keeps its Queue', async () => {
+  const { w, card } = umbrellaBoard();
   // The slices are a list of names (app-facts.js names): the first 3 shown, the other 3 behind a "3 more" button.
   const um = card(9).querySelector('.board-umbrella'), more = um.querySelector('button.fact-more');
   assert.deepEqual([Array.from(um.querySelectorAll('a.issue'), (a) => a.textContent), more.textContent], [['#7', '#63', '#21'], '3 more']);
@@ -100,6 +104,19 @@ test('Board: an umbrella of a split shows its slices with their state and no Que
   slicesMore.click();
   assert.deepEqual([links(), wait.querySelector('button.fact-more')], [[9, 7, 63, 21, 76, 77, 99].map((n) => [`#${n}`, `${P}/${n}`]), null],
     '"3 more" opens the other slices in its place, each a link');
+});
+
+// Bug this guards (F2 of #2956's review): an opened list was kept by its names' text alone, so opening #9's slices and
+// then releasing #76 drew #30's "its slices" list, of the same names, open too, though nobody opened it.
+test('Board: opening one list of slices leaves another list of the same slices closed after the Board draws again', async () => {
+  const { w, card } = umbrellaBoard();
+  card(9).querySelector('.board-umbrella button.fact-more').click();
+  w.reply = record({ held: [9] });
+  act(card(76), 'release').click();
+  await settle();
+  assert.equal(card(76), null, 'the Board drew again: #76 left Held');
+  const umMore = card(9).querySelector('.board-umbrella button.fact-more'), waitMore = card(30).querySelector('[data-reason="waits"] button.fact-more');
+  assert.deepEqual([umMore, waitMore && waitMore.textContent], [null, '3 more'], 'the list opened stays open; the other stays closed');
 });
 
 // Bug this guards: the shadow trial had no figures: how many were kept or would split, and how their first reviews went.

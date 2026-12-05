@@ -35,7 +35,7 @@
     const ctx = S.ctx, s = splitWaits(x), c = ctx.chip(SPLIT_HELD, tone);
     if (!s.w.length) { c.lastChild.append(s.done); return c; }
     const one = (w) => { const el = ctx.h('span', null); el.append(ctx.text.named('card', w.card), w.shut ? ' (shut)' : ''); return el; };
-    c.lastChild.append('waits for ', ctx.text.names(s.w, null, one));
+    c.lastChild.append('waits for ', ctx.text.names(s.w, null, one, `${x.url} split`));
     return c;
   }
   function chipsOf(x) {
@@ -217,19 +217,25 @@
   }
   // "Waiting on #12, #15": each issue a link to it, so the card it waits on is one click away; another
   // repository's ("owner/repo#7") is said as that, a link to it too (refOf). Each one the snapshot gives a state for
-  // (waitsOn) says why it does not move, as a chip: "Waiting on #12 held". A state that names the issues it waits for
-  // ("waiting for #5, o/r#2") is a "waiting for" chip and each of those a link. One that is an umbrella waits on its
-  // slices, and says so: "Waiting on #12 (its slices #20, #21)". Drawn as parts: the state a warn "Waiting" chip, then
-  // " on " and the issues, 3 of them and an "N more" button for the others (app-facts.js names).
+  // (waitsOn) says why it does not move, as a chip: "Waiting on #12 held". The snapshot's "waiting for a yes"
+  // (snapshot/cards.py depstate) is one warn chip. A state that names what it waits for ("waiting for #5, o/r#2, c…-0")
+  // is a warn "waiting for" chip, each issue in it a link and any other name (a card) a card's name. One that is an
+  // umbrella waits on its slices, and says so: "Waiting on #12 (its slices #20, #21)". Drawn as parts: the state a warn "Waiting" chip, then " on " and
+  // the issues, 3 of them and an "N more" button for the others (app-facts.js names, each list in its place on the card).
+  const WAIT_YES = 'waiting for a yes';
   function waitingChip(ns, url, on) {
     const ctx = S.ctx, c = ctx.h('span', 'fact-row board-wait');
     const link = refOf(url);
     const state = (n) => {
       const um = slicesOf(issues(S.d.open && S.d.open.held).find((x) => x && x.issue === n));
-      if (um.length) return [' (its slices ', ctx.text.names(um, null, link), ')'];
+      if (um.length) return [' (its slices ', ctx.text.names(um, null, link, `${url} waits: slices of ${n}`), ')'];
       const w = issues(on).find((x) => x && x.issue === n), st = w && typeof w.state === 'string' ? w.state : '';
-      const m = /^waiting for (\S.*)$/.exec(st);
-      if (m) return [' ', partChip({ state: 'waiting for' }), ' ', ctx.text.names(m[1].split(', '), null, link)];
+      if (st === WAIT_YES) return [' ', ctx.chip(st, 'warn')];
+      const m = /^waiting for (.+)$/.exec(st);
+      if (m) {
+        const ref = (r) => (OWN_REF.test(r) || OTHER_REF.test(r) ? link(r) : ctx.text.named('card', r));
+        return [' ', ctx.chip('waiting for', 'warn'), ' ', ctx.text.names(m[1].split(', '), null, ref, `${url} waits: ${n} waits for`)];
+      }
       return st ? [' ', partChip({ state: st })] : [];
     };
     const one = (n) => {
@@ -237,7 +243,7 @@
       s.append(link(n), ...(typeof n === 'number' ? state(n) : []));
       return s;
     };
-    c.append(ctx.chip('Waiting', 'warn'), ' on ', ctx.text.names(issues(ns), null, one));
+    c.append(ctx.chip('Waiting', 'warn'), ' on ', ctx.text.names(issues(ns), null, one, `${url} waits`));
     c.dataset.reason = 'waits';
     return c;
   }
@@ -348,7 +354,7 @@
     const h = S.ctx.h, um = slicesOf(item), link = refOf(item.url);
     if (!um.length) return;
     const p = h('p', 'board-from board-umbrella');
-    p.append('Split into ', S.ctx.text.names(um, null, link), '; closes when they land');
+    p.append('Split into ', S.ctx.text.names(um, null, link, `${item.url} slices`), '; closes when they land');
     el.append(p);
     const ul = h('ul', 'board-slices'), raw = unshaped();
     um.forEach((n) => {
@@ -363,9 +369,10 @@
   // An issue a card names (r: n or "#n" of this card's repository, "owner/repo#n" of another) as a link to it, from the
   // card's own issue address url: its number swapped, and for another repository its owner and repository too.
   // issueLink takes only a GitHub issue address, else the issue's plain text; any other r is its text.
+  const OWN_REF = /^#[1-9][0-9]*$/, OTHER_REF = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$/;
   const refOf = (url) => (r) => {
-    const own = typeof r === 'number' ? r : /^#[1-9][0-9]*$/.test(String(r)) ? Number(String(r).slice(1)) : null;
-    const m = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$/.exec(String(r)), at = typeof url === 'string' ? url : null;
+    const own = typeof r === 'number' ? r : OWN_REF.test(String(r)) ? Number(String(r).slice(1)) : null;
+    const m = OTHER_REF.exec(String(r)), at = typeof url === 'string' ? url : null;
     if (own !== null) return S.ctx.issueLink({ issue: own, url: at && at.replace(/\/\d+$/, `/${own}`) });
     if (m) return S.ctx.issueLink({ issue: Number(m[2]), name: m[0], url: at && at.replace(/[^/]+\/[^/]+\/issues\/\d+$/, `${m[1]}/issues/${m[2]}`) });
     return String(r);
@@ -379,7 +386,7 @@
     if (S.released.has(item.issue) && waitsOf(item).length && !(ctl() && issues(ctl().held).includes(item.issue))) {
       // Each issue it still waits on a link to it, 3 and an "N more" button for the others.
       const n = h('p', 'board-from');
-      n.append('Released from hold. Still waits on ', S.ctx.text.names(waitsOf(item), null, refOf(item.url)), '.');
+      n.append('Released from hold. Still waits on ', S.ctx.text.names(waitsOf(item), null, refOf(item.url), `${item.url} released`), '.');
       n.setAttribute('role', 'status');
       el.append(n);
     }

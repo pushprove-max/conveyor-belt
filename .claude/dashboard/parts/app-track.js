@@ -573,13 +573,14 @@
   const testsSaid = (names, rounds) => `${names.length} test${names.length === 1 ? '' : 's'} failed${rounds}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`;
   // The sentence a blocked card leads with (failure's said), drawn: a card its tests stopped (tests) as parts, a bad
   // "Tests failed" chip, a count tile of the tests and one of the fix rounds, then the tests' names as code, 3 and an
-  // "N more" button (app-facts.js names); any other as its sentence, with code spans and paths as fill draws them.
-  function saidEl(f, repoUrl, known) {
+  // "N more" button (app-facts.js names, in its place at: the card and the line); any other as its sentence, with code
+  // spans and paths as fill draws them.
+  function saidEl(f, repoUrl, known, at) {
     if (!f.tests) return fill(h('p', 'reason why-said'), f.said, repoUrl, known, 'why-said');
     const { count, names } = app.findingText, n = f.tests.names.length, k = f.tests.fixes, p = h('p', 'reason why-said fact-row');
     p.append(chip('Tests failed', 'bad'), count(n, n === 1 ? 'test' : 'tests', 'bad'));
     if (k) p.append(count(k, k === 1 ? 'fix round' : 'fix rounds'));
-    p.append(names(f.tests.names, 'test'));
+    p.append(names(f.tests.names, 'test', null, at));
     return p;
   }
   // A failed run of no test files ("of" 0, no timeout) is a command that failed before any test ran (the project's
@@ -729,7 +730,7 @@
     const f = failure(c), { said, full, fails } = f;
     const repoUrl = repoOf(c), known = new Set(pathsIn(full));
     const out = doc.createDocumentFragment();
-    out.append(saidEl(f, repoUrl, known));
+    out.append(saidEl(f, repoUrl, known, `${c.card} failure`));
     const body = reviewWhy(full, repoUrl, known) || (fails && testFails(fails)) || (said !== full && clipped(full, repoUrl, known));
     if (body) out.append(whyBlock('Why it blocked', body));
     return out;
@@ -743,7 +744,7 @@
     const f = failure(c), { said, full, fails, checks } = f;
     const repoUrl = repoOf(c), known = new Set(pathsIn(full));
     const lead = doc.createDocumentFragment();
-    lead.append(saidEl(f, repoUrl, known));
+    lead.append(saidEl(f, repoUrl, known, `${c.card} failure lead`));
     // A card the project's checks stopped leads with their output (the ShellCheck line); that is all of its reason.
     if (checks && said !== full) {
       lead.append(whyBlock('Why it blocked', clipped(full, repoUrl, known)));

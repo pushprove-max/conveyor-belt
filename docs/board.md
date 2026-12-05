@@ -1727,10 +1727,11 @@ these cards wait.
 **Held and queued issues** has two columns: **Held (not built)** and **Queue (builds next)**. An issue that is not being built is in Held (not built) for one of four reasons: **Held by you**, **Held by a label**,
 **Skipped by a rule** or **Waiting on #N**. "Waiting on" shows a yellow **Waiting** chip, then each issue as a link to it.
 An issue in another repository ("owner/repo#7") is a link to that repository's issue. Each issue that the snapshot
-gives a state for shows that state as a chip after it, for example **blocked** in red. A state that names the issues
-that issue waits for ("waiting for #5, owner/repo#2") shows each of them as a link too. A
+gives a state for shows that state as a chip after it, for example **blocked** in red. A wait is a yellow chip:
+**waiting for a yes** is one chip, and a state that names what that issue waits for ("waiting for #5, owner/repo#2")
+shows a **waiting for** chip, then each issue as a link and each card by its name. A
 card that waits on more than 3 issues shows 3 and an **N more** button that shows the others in the line. A list
-that you opened stays open when the Board updates. A rule that
+that you opened stays open when the Board updates. Another list with the same issues stays closed. A rule that
 skips an issue shows its name as code. "Why an issue is held, and how to free it", under the Held (not built) heading, says where to change each. Its last line names the rules that skip issues: Build issues and Never build, on the Rules page.
 With the rule **Auto-push landed cards** off, an open issue whose card landed is not work to build. All open issues shows it
 as **Landed, not pushed**, and the count of open issues names it apart. "Holds keep N issues back" does not count
