@@ -1186,8 +1186,10 @@ last run (failed, killed or timed out) and the tests the command selects for the
 whose content differs between the staged change last tested and the staged change now (the two trees are compared,
 not the two patches). A change to only comments, blank lines, trailing spaces or indentation in a `.sh`, `.js`,
 `.mjs` or `.py` file does not count: the passes of the tests that read that file stay, and those tests do not run
-again. In any other file type, any edit counts. When the session edits only the bodies of some cases in a test file
-that had a failed case, only those cases and the failed ones run again. The file's other passed cases stay passed. An
+again. Spaces that are part of the program's text or of its syntax count as a change: spaces in a heredoc, in a quoted
+string, in a Python triple-quoted string or in a JS template string, and the indentation of Python code. In any
+other file type, any edit counts. When the session edits only the bodies of some cases in a test file that had a
+failed case, only those cases and the failed ones run again. The file's other passed cases stay passed. An
 edit outside the cases, such as a helper, runs the whole file again. Every other case that passed in the last run is not run again and
 counts as passed. Each run has the same time limit.
 

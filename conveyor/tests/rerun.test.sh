@@ -336,3 +336,54 @@ t_rerunfastfitwhole() {
       || fail "with $why (.fastfit given), the list kept a pass that the change of y.sh drops, or left out its changed or main line (exit $(cat "$T/$CASE/rc")): $(cat "$T/$CASE/kept" "$T/$CASE/run.out")"
   done
 }
+
+# codesame() on two trees: a fix that changes only blanks that are data, or Python indentation, is not printed: pi.py
+# (a line moved out of an `if`), hd.sh (heredoc text indented), tq.py (triple-quoted text indented), tb.py (a blank line
+# added in triple-quoted text), tp.py (trailing blanks on the line that opens a triple-quoted string), tl.js (template
+# text indented), to.js (trailing blanks on the line that opens a template). One that re-indents code of ok.sh and
+# ok.js, or edits a comment, adds trailing blanks and blank lines at the end of ok.py, is. Bug it catches (#2891): each
+# line was cut of its leading and trailing blanks and blank ones left out, so each of the seven kept a stale pass.
+t_rerunsameliteral() {
+  setup '[]'
+  local a b f
+  printf '%s\n' 'if x:' '    a()' '    b()' > "$R/pi.py"; printf '%s\n' 'cat <<EOF' 'a b' 'EOF' > "$R/hd.sh"
+  printf '%s\n' 's = """' 'a' '"""' | tee "$R/tq.py" > "$R/tb.py"; printf '%s\n' 's = """a' '"""' > "$R/tp.py"
+  printf '%s\n' 'const s = `a' 'b' '`;' | tee "$R/tl.js" > "$R/to.js"
+  printf '%s\n' 'f() {' '  echo s' '}' > "$R/ok.sh"; printf '%s\n' 'if (x) {' '  f();' '}' > "$R/ok.js"
+  printf '%s\n' '# p' 'def p():' '    return 1' > "$R/ok.py"
+  git -C "$R" add -A && a=$(git -C "$R" write-tree) || fail "the first tree could not be written"
+  printf '%s\n' 'if x:' '    a()' 'b()' > "$R/pi.py"; printf '%s\n' 'cat <<EOF' '  a b' 'EOF' > "$R/hd.sh"
+  printf '%s\n' 's = """' '  a' '"""' > "$R/tq.py"; printf '%s\n' 's = """' 'a' '' '"""' > "$R/tb.py"
+  printf '%s\n' 's = """a  ' '"""' > "$R/tp.py"; printf '%s\n' 'const s = `a' '    b' '`;' > "$R/tl.js"
+  printf '%s\n' 'const s = `a  ' 'b' '`;' > "$R/to.js"
+  printf '%s\n' 'f() {' '      echo s  ' '}' > "$R/ok.sh"; printf '%s\n' '  if (x) {' 'f();' '}' > "$R/ok.js"
+  printf '%s\n' '# p, again' 'def p():  ' '    return 1' '' '' > "$R/ok.py"
+  git -C "$R" add -A && b=$(git -C "$R" write-tree) || fail "the second tree could not be written"
+  f='pi.py hd.sh tq.py tb.py tp.py tl.js to.js ok.sh ok.js ok.py'
+  fx_in "printf '%s\n' $f | codesame '$R' $a $b"
+  [ "$RC" = 0 ] && [ "$(paste -sd ' ' "$T/$CASE/run.out")" = 'ok.sh ok.js ok.py' ] \
+    || fail "codesame '$R' <tree a> <tree b> on $f printed other than ok.sh ok.js ok.py (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# As t_rerunsameliteral, where a literal opens is read by the language's quotes and comments: nt.js (the text of a
+# template inside a template's `${}` indented) and mq.sh (the second line of a single-quoted string indented) are not
+# printed; qh.sh (a `cat <<EOF` inside quotes, then a code line indented), rx.js (a backtick in a regex, then a code
+# line indented and a comment edited) and pc.py (a `"""` in a comment, then trailing blanks on a code line) are. Bug it
+# catches (#2891): a count of backticks or of `"""` on a line, and a `<<` read outside quotes, opened or closed a
+# literal there, so each of the five was read the wrong way.
+t_rerunsamequoted() {
+  setup '[]'
+  local a b f
+  printf '%s\n' 'const s = `a${f(`' 'b' '`)}`;' > "$R/nt.js"; printf '%s\n' "x='a" "b'" > "$R/mq.sh"
+  printf '%s\n' "printf '%s' 'cat <<EOF'" 'echo x' > "$R/qh.sh"; printf '%s\n' 'const r = /`/;' '// c' 'f();' > "$R/rx.js"
+  printf '%s\n' 'x = 1  # """' 'y = 2' > "$R/pc.py"
+  git -C "$R" add -A && a=$(git -C "$R" write-tree) || fail "the first tree could not be written"
+  printf '%s\n' 'const s = `a${f(`' '  b' '`)}`;' > "$R/nt.js"; printf '%s\n' "x='a" "  b'" > "$R/mq.sh"
+  printf '%s\n' "printf '%s' 'cat <<EOF'" '  echo x' > "$R/qh.sh"; printf '%s\n' 'const r = /`/;' '// c, again' '  f();' > "$R/rx.js"
+  printf '%s\n' 'x = 1  # """' 'y = 2  ' > "$R/pc.py"
+  git -C "$R" add -A && b=$(git -C "$R" write-tree) || fail "the second tree could not be written"
+  f='nt.js mq.sh qh.sh rx.js pc.py'
+  fx_in "printf '%s\n' $f | codesame '$R' $a $b"
+  [ "$RC" = 0 ] && [ "$(paste -sd ' ' "$T/$CASE/run.out")" = 'qh.sh rx.js pc.py' ] \
+    || fail "codesame '$R' <tree a> <tree b> on $f printed other than qh.sh rx.js pc.py (exit $RC): $(cat "$T/$CASE/run.out")"
+}
