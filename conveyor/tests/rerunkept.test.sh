@@ -38,10 +38,13 @@ t_rerunmoved() {
 # card's selection on the tree now; its line records the refusal and why, and the record check takes that line. The first run, before any list, ran the whole selection and refused nothing. Health
 # lists a refused line from the records, so the Foreman's watcher wakes on it: snaplines.test.sh, t_snaplinessame, and
 # conveyor/foreman/foreman.test.sh, t_wake.
+# a.txt links to a.test and b.test only, not to rerunfiles()'s three files: so c.test's case three is outside the
+# card's selection, and a refused run that ran the full suite in place of TEST_FILES would run it too.
 t_rerunrefused() {
-  rerunwt 'echo two >> a.txt' '1 fail flaky' '2 fail flaky'
+  rerunsetup '1 fail flaky' '2 fail flaky'; rerunfiles; linkset '{"a.txt": ["a.test", "b.test"]}'
+  git -C "$R" worktree add -q --detach "$T/$CASE/cards/c7" && rerunedit 'echo two >> a.txt' || fail "the card's worktree could not be made"
   ! rerunstep || fail "the first test step passed"
-  [ "$(ran 1)" = "one two flaky three" ] && [ "$(jq -r '.refused // "none"' "$T/$CASE/cards/c7.testrec")" = none ] \
+  [ "$(ran 1)" = "one two flaky" ] && [ "$(jq -r '.refused // "none"' "$T/$CASE/cards/c7.testrec")" = none ] \
     || fail "the first run was not of the whole selection, or refused: $(ran 1): $(cat "$T/$CASE/cards/c7.testrec" 2>&1)"
   # The failed step's test line, as card() records it: the card was tested before (testlist.sh testedbefore()).
   echo '{"card":"c7","issue":7,"step":"test","time":"2026-01-01T00:01:00Z","tokens":{"claude":0,"codex":0},"result":"fail","sha":"","reason":"","repo":"main"}' >> "$ST/cards.jsonl"
@@ -49,8 +52,8 @@ t_rerunrefused() {
   awk 'BEGIN { FS = OFS = "\t" } $1 == "base" { $2 = "0000000000000000000000000000000000000001" } 1' "$T/$CASE/cards/c7.rerun" > "$STUB/list" \
     && mv "$STUB/list" "$T/$CASE/cards/c7.rerun" || fail "the list's commit could not be spoilt"
   rerunstep || fail "the step after the fix did not pass: $(ran 3)"
-  [ ! -e "$STUB/rerun.3" ] && [ "$(ran 3)" = "one two flaky three" ] \
-    || fail "the refused run kept the old list's passes, not running the selection on the tree now: $(ran 3): $(cat "$STUB/rerun.3" 2>&1)"
+  [ ! -e "$STUB/rerun.3" ] && [ "$(ran 3)" = "one two flaky" ] \
+    || fail "the refused run kept the old list's passes, or ran outside the card's selection (a.test and b.test), not the selection on the tree now: $(ran 3): $(cat "$STUB/rerun.3" 2>&1)"
   [ "$(jq -r .refused "$T/$CASE/cards/c7.testrec")" = "refused full run: the commit last tested on (0000000000000000000000000000000000000001) cannot be compared with HEAD" ] \
     || fail "the test line does not record the refusal and why: $(cat "$T/$CASE/cards/c7.testrec" 2>&1)"
   # Its test line as card() records a pass: line()'s fields, testrec()'s part and firstrun()'s. Its time is now, as
