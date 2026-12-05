@@ -519,6 +519,12 @@ print(json.dumps(d.card_costs({"cards": []})))`], { encoding: 'utf8' }));
   deliver(w, d);
   assert.equal(prices(w).querySelector('.rules-noprice'), null,
     Array.from(prices(w).querySelectorAll('.rules-noprice'), (x) => x.dataset.model).join(', '));
+  // Bug: an ID with an alias was never No price, so the check above passed even when a built-in alias meant a model
+  // with no rate. The real alias pointed at an ID absent from the table is a No price line, as known() gives it none.
+  assert.ok(part.aliases['gpt-daybreak-blue-latest'], JSON.stringify(part.aliases));
+  d.panels.rules.data.prices.aliases = { ...part.aliases, 'gpt-daybreak-blue-latest': 'gpt-absent-from-table' };
+  next(w, d);
+  assert.deepEqual(Array.from(prices(w).querySelectorAll('.rules-noprice'), (x) => x.dataset.model), ['gpt-daybreak-blue-latest']);
 });
 
 // Bug: a model ID that is an alias, or a model the pack renames, shown as the raw ID elsewhere on the Board. A running

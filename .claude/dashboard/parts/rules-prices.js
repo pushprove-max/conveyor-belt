@@ -142,8 +142,10 @@
     // its end when the ID itself is no model and that one is, as known() in dashboard_limit_pricing.py takes it; an
     // unpriced slug stays itself, so it is one Offered row with no price).
     const aliasTo = new Map(), packed = new Set();
-    Object.entries(p.aliases && typeof p.aliases === 'object' ? p.aliases : {}).forEach(([x, m]) => { if (typeof m === 'string' && !Object.hasOwn(over, x)) aliasTo.set(x, m); });
+    Object.entries(p.aliases && typeof p.aliases === 'object' ? p.aliases : {}).forEach(([x, m]) => { if (typeof m === 'string') aliasTo.set(x, m); });
     Object.keys(over).sort().forEach((m) => list(over[m] && over[m].aliases).forEach((x) => { if (typeof x === 'string' && !packed.has(x)) { packed.add(x); aliasTo.set(x, m); } }));
+    // An alias that is a model itself (in the built-in table or named in the pack) is left out, as use_prices leaves it.
+    [...aliasTo.keys()].filter((x) => built.has(x) || Object.hasOwn(over, x)).forEach((x) => aliasTo.delete(x));
     // Each form is tried in known()'s order, through the aliases: the ID as it is (an alias opus[1m] is its own model,
     // not the one opus names), with no [1m], with no [1m] and no date, the agy slug; then, for a claude- ID, the same
     // forms with each dot between two digits as a dash (claude-opus-5.5 is claude-opus-5-5). The first with a rate wins,
@@ -161,7 +163,11 @@
     const isModel = (m) => built.has(m) || priced(over[m]) || !!(over[m] && over[m].provider);
     const models = [...new Set([...built.keys(), ...Object.keys(over)])].filter((m) => isModel(m) && !(m.endsWith(':fast') && isModel(m.slice(0, -5))));
     const rateOf = (m) => (priced(over[m]) ? over[m] : built.get(m) || null);
-    const P = { p, over, names, built, nameOf, aliasTo, canon, isModel, models, rateOf };
+    // An alias whose model has no rate (none, or a pack model with only its provider left): known() gives it no price.
+    const unrated = (m) => aliasTo.has(m) && !rateOf(canon(m));
+    // The pack model whose alias id is, or null (a built-in alias, or no alias).
+    const packOf = (id) => (packed.has(id) && aliasTo.get(id)) || null;
+    const P = { p, over, names, built, nameOf, aliasTo, canon, isModel, models, rateOf, unrated, packOf };
     priceUse(P);
     priceOffered(P);
     return P;
@@ -208,7 +214,7 @@
   // The models offered with no price (noPrice), the models that are not OpenCode's by name (known), and the known
   // model an ID likely is (likely); added to P.
   function priceOffered(P) {
-    const { ms, roles, seen, over, aliasTo, canon, isModel, models, nameOf } = P;
+    const { ms, roles, seen, over, canon, isModel, models, nameOf, unrated } = P;
     // Offered or run with no price: a model a role runs, or one the models.allowed in force offers a role (the pack's
     // list when it sets one, with the host's Codex models added to its codex list when that list has a model in it, else the built-in models with the
     // host's Codex models in place of the built-in Codex ones, and none of them when the host has no Codex,
@@ -225,7 +231,8 @@
       });
     });
     const ran = new Set(seen.filter((x) => x.lane !== true).map((x) => x.model));
-    const none = (m) => !m.startsWith('opencode:') && !isModel(canon(m)) && !aliasTo.has(m) && !ran.has(m);
+    // An alias is priced only when the model it means has a rate (unrated): one meaning an unpriced ID is No price.
+    const none = (m) => !m.startsWith('opencode:') && (unrated(m) || !isModel(canon(m))) && !ran.has(m);
     const noPrice = [...offered].filter((m) => !/^[a-z]{2,}$/.test(m) && none(m));
     // The models Needs you counts (the part's prices.missing, noprice()): the model a family name resolves to (sol:
     // the Codex model it runs) is in no list above until a step runs it, so each one no row shows is added.
@@ -435,10 +442,14 @@
   // What a tile or an open line has under its prices, for id (kind: kindOf) in its place at (a seat, or 'line'): a
   // model's fast mode line, with Edit :fast and its Reset or Remove; Change this price, or the price open in it there;
   // Remove for an added model. An OpenCode ID: Not <model>, Back to OpenCode's, or Set my price and This is…. An ID no
-  // model prices: This is… and Add as new model.
+  // model prices: This is… and Add as new model, or Not <model> for a pack alias.
   function more(P, id, kind, at) {
     const h = S.ctx.h, { over, built, nameOf } = P, acts = h('div', 'rules-price-acts'), out = [acts], ed = editIn(at, id);
     if (kind === 'none') {
+      // A pack alias: `conveyor.sh prices` refuses This is… and Add model on an ID another pack model has as an alias,
+      // so its one step takes it off that model. Each action here is one step: a refusal leaves the pack as it was.
+      const to = P.packOf(id);
+      if (to) { acts.append(button(`Not ${nameOf(to)}`, 'btn-quiet', 'price-unalias', `Take ${id} off ${to}`, () => priceRun([['alias', to, 'remove', id]]))); return out; }
       acts.append(...thisIs(P, id), button('Add as new model', 'btn-quiet', 'price-new', `Add ${id} as a model of its own`, () => { S.priceAdd = addDraft(id); S.priceOpen.add('rest'); draw(); }));
       return out;
     }
@@ -584,7 +595,7 @@
   // Save in Add model (addForm): sends the model typed (f), or says what is missing.
   function addSave(P, f) {
     const m = f.model.trim(), n = f.name.trim(), v = PRICE_KEYS.map(([k]) => f[k].trim());
-    const why = !MODEL.test(m) ? 'Give the model ID, as sessions report it.' : P.isModel(m) || P.aliasTo.has(m) ? `${m} is priced already: use Change this price on it.`
+    const why = !MODEL.test(m) ? 'Give the model ID, as sessions report it.' : P.isModel(m) || (P.aliasTo.has(m) && !P.unrated(m)) ? `${m} is priced already: use Change this price on it.`
       : !n || n.length > 60 ? 'Give a display name of up to 60 characters.' : v.slice(0, 3).some((x) => !x) ? 'Give the input, output and cache read prices.' : null;
     if (why) { say(why); return; }
     priceRun([['add', m, f.provider, n, ...v.slice(0, 3), ...(v[3] ? [v[3]] : [])]], () => { S.priceAdd = null; });
