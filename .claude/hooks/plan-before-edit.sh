@@ -3,9 +3,10 @@
 # PreToolUse hook on Edit|Write|MultiEdit of a card session: plan before edit. With CONVEYOR_PLAN_REQUIRED=1 it refuses
 # each file write until the session has written its design plan to $CONVEYOR_BRIEFS/plan, a Markdown file with a
 # `## Cause` (or `## Design`), a `## Invariants` and a `## Tests` section, each of them holding at least 20 characters
-# that are not white space or a placeholder line (one that starts with TODO, TBD, FIXME or XXX, or is only `...`,
-# `<...>`, `[...]` or a fence). Unset, empty or 0, it lets every call through; any other value is refused. It changes
-# no tool list (--tools, --disallowedTools), so the session's prompt cache stays whole.
+# that are not white space or a placeholder line (one that starts with TODO, TBD, FIXME or XXX, with or without
+# emphasis or code marks, or is only `...`, `<...>`, `[...]` or a fence). Unset, empty or 0, it lets every call
+# through; any other value is refused. It changes no tool list (--tools, --disallowedTools), so the session's prompt
+# cache stays whole.
 # Always let through a call whose every path (hook_edit_paths, lib/edit-payload.sh) is the plan itself (the path as it
 # resolves now, p_realpath, is $CONVEYOR_BRIEFS/plan resolved, so a link that leads out of the briefs folder is not it)
 # or the card's decision file (ASKFILE in conveyor/lib/paths.sh, .conveyor/decision.json in the project), so an owner's
@@ -38,18 +39,21 @@ type p_realpath p_fdis unfenced > /dev/null 2>&1 \
 P64=$(hook_edit_paths "$INPUT") \
   || block "read no JSON object with a tool_input.file_path string (and an edits[] of objects, each with no file_path or a string one) in this call, so it cannot tell which file the call writes."
 ROOT=${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}
-ASK='' PLAN='' BR=''
-[ -z "$ROOT" ] || ASK=$(p_realpath "$ROOT")/.conveyor/decision.json
-[ -z "${CONVEYOR_BRIEFS:-}" ] || { BR=$(p_realpath "$CONVEYOR_BRIEFS") && PLAN=$BR/plan; }
+ASK='' PLAN='' BR='' RP=''
+# rp <path>: p_realpath's path in RP, with the path's own trailing newlines (the `x` keeps them from $(); only
+# p_realpath's one newline goes), so a path with a newline at its end never compares equal to the path without it.
+rp() { RP=$(p_realpath "$1" && printf x) && RP=${RP%x} && RP=${RP%$'\n'}; }
+[ -z "$ROOT" ] || { rp "$ROOT" && ASK=$RP/.conveyor/decision.json; }
+[ -z "${CONVEYOR_BRIEFS:-}" ] || { rp "$CONVEYOR_BRIEFS" && BR=$RP && PLAN=$BR/plan; }
 # first: the first path of the call that is neither the plan nor the decision file; with none, the call passes.
 first=''
 while IFS= read -r p; do
   # The `x` keeps a path's own trailing newlines, which $() would strip.
   p=$(printf '%s' "$p" | base64 -d 2>/dev/null && printf x) || block "could not decode a path of this call."
   p=${p%x}
-  case $p in /*) t=$(p_realpath "$p") ;; *) [ -n "$ROOT" ] || block "$p is relative and no project folder is known."; t=$(p_realpath "$ROOT/$p") ;; esac
-  [ -n "$ASK" ] && [ "$t" = "$ASK" ] && continue
-  [ -n "$PLAN" ] && [ "$t" = "$PLAN" ] && [ ! -L "$PLAN" ] && continue
+  case $p in /*) rp "$p" ;; *) [ -n "$ROOT" ] || block "$p is relative and no project folder is known."; rp "$ROOT/$p" ;; esac
+  [ -n "$ASK" ] && [ "$RP" = "$ASK" ] && continue
+  [ -n "$PLAN" ] && [ "$RP" = "$PLAN" ] && [ ! -L "$PLAN" ] && continue
   first=$p; break
 done <<<"$P64"
 [ -n "$first" ] || exit 0
@@ -60,7 +64,7 @@ need="Write your design plan to $PLAN first: a '## Cause' (or '## Design'), a '#
 # Each check of the plan is made after the open, on what was opened: the descriptor is the file now at the plan's path
 # (p_fdis), which is no link and still resolves to itself. A check before the open would let a link put in the plan's
 # place after it be read.
-{ [ ! -L "$PLAN" ] && [ -f "$PLAN" ] && p_fdis 3 "$PLAN" && [ "$(p_realpath "$PLAN")" = "$PLAN" ]; } \
+{ [ ! -L "$PLAN" ] && [ -f "$PLAN" ] && p_fdis 3 "$PLAN" && rp "$PLAN" && [ "$RP" = "$PLAN" ]; } \
   || block "$PLAN is a link, is not a plain file inside $BR, or changed after it was opened. $need"
 TEXT=$(cat <&3)
 exec 3<&-
@@ -69,9 +73,10 @@ exec 3<&-
 MARKED=$(unfenced 0 '' "$TEXT" 1) || block "$PLAN cannot be read: $(unfenced 0 '' "$TEXT")" "$need"
 
 RE_HEAD='^ {0,3}##?([[:space:]]|$)' RE_NEED='^ {0,3}##[[:space:]]+(Cause|Design|Invariants|Tests)[[:space:]]*$'
-# A placeholder line, after any list mark (compared in lower case): one that starts with a placeholder word, or holds
-# only an ellipsis, a <...> or [...] stand-in, or a fence (a block's closing fence, which the reader leaves unmarked).
-RE_STUB='^[[:space:]]*([-*+]|[0-9]+[.)])?[[:space:]]*((todo|tbd|fixme|xxx)([^[:alnum:]_].*)?|n/a|\.\.\.|…|<[^>]*>|\[[^]]*\]|[`~]+)?[.:]?[[:space:]]*$'
+# A placeholder line, after any list mark and any emphasis or code marks (*, _, `, ~; compared in lower case): one that
+# starts with a placeholder word (closing marks after it allowed), or holds only an ellipsis, a <...> or [...]
+# stand-in, or a fence (a block's closing fence, which the reader leaves unmarked).
+RE_STUB='^[[:space:]]*([-*+]|[0-9]+[.)])?[[:space:]]*[*_`~]*((todo|tbd|fixme|xxx)[*_`~]*([^[:alnum:]_].*)?|n/a|\.\.\.|…|<[^>]*>|\[[^]]*\]|[`~]+)?[.:]?[[:space:]]*$'
 declare -A AT=() FILL=()
 sec='' ln=0
 while IFS= read -r line; do
