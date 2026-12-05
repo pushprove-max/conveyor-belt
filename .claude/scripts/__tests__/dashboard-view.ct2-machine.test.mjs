@@ -4,8 +4,8 @@
 // Scope pill's filter and sort by project on every list. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, deliver, refresh, settle, full, act, expand, METRIC_TOTALS, cases, css, read } from './dashboard-view.helpers.mjs';
-import { v2, $, shown, showAt, CT, pulse, pulseHead as head } from './dashboard-view.ct2-helpers.mjs';
+import { T0, iso, clone, deliver, refresh, settle, full, act, expand, METRIC_TOTALS, cases, css, read, countTiles } from './dashboard-view.helpers.mjs';
+import { v2, $, shown, showAt, CT, pulse, pulseHead as head, dayLimited } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // A panel as a user reads it: its view shown, and opened when it starts collapsed (a collapsed panel is not drawn).
@@ -78,7 +78,8 @@ test('the machine: one machine head on every destination, with its state, the sl
   // that could not be read at all shows no head.
   const none = two(); none.panels.machine.data.cap = null;
   const free = head(page(none));
-  assert.deepEqual(fact(free.querySelector('.machine-slots')), ['Slots, no machine limit', '7', null]);
+  assert.deepEqual(fact(free.querySelector('.machine-slots')), ['Slots', '7', null]);
+  assert.equal(free.querySelector('.machine-slots').title, '7 machine slots in use, no limit for the machine', 'no limit said on hover');
   assert.deepEqual(fact(free.querySelector('.machine-cost')), ['Cost today', '$6.50', null]);
   const bad = two(); bad.panels.machine = { error: 'buildhost did not answer', data: null };
   assert.equal(pulse(page(bad)).hidden, true);
@@ -110,10 +111,39 @@ test('the machine: the head\'s machine line is a state chip and measures for the
 // a 410 px popover did. Stylesheet rules with no layout to measure in jsdom: the popover is wider, each value stays on
 // one line and its bar goes under it at the measure's width.
 test('the machine: the head\'s measures put their bars under their values in a wider Machine Pulse', () => {
-  assert.match(read('ct-shell.css'), /\n#pulse-pop \{ width: min\(500px, calc\(100vw - 24px\)\); \}/);
+  assert.match(read('ct-shell.css'), /\n#pulse-pop \{ width: min\(520px, calc\(100vw - 24px\)\); \}/);
   assert.match(css, /\n\.machine > \.fact-measure \.fact-value \{ font-variant-numeric: tabular-nums; white-space: nowrap; \}/);
   assert.match(css, /\n\.machine > \.fact-share \.fact-value \{ display: flex; flex-direction: column; gap: 2px; \}/);
   assert.match(css, /\n\.machine > \.fact-share \.fact-bar \{ width: 100%; \}/);
+});
+
+// Bug it catches: paused by the all-projects daily limit, the head's row wrapped in Machine Pulse at a desktop width:
+// the chip "Paused by the all-projects daily limit" and the label "Slots, no machine limit", with "$412.30 of $800.00"
+// and three gaps, need far more than the popover's 466 px. Bug caught too: a sum that left out the chip's icon and its
+// gap, so a row 14 px too wide passed. jsdom lays nothing out (and no browser test is allowed), so this sums a high
+// bound of each part's width: its text at 0.6em a character (a mono font's advance, wider than the sans's mean), and a
+// chip's padding, each icon (.ico) and the gap after it, at the sizes and gaps app.css sets, against the room
+// ct-shell.css leaves in the popover.
+test('the machine: paused by the all-projects daily limit, the head\'s name, chip, slots and cost fit one line of Machine Pulse', () => {
+  const el = head(page(dayLimited('paused by all-projects daily limit')));
+  const shell = read('ct-shell.css'), num = (re, s = css) => Number(s.match(re)[1]);
+  const fs = (k) => 16 * num(new RegExp(`--fs-${k}: ([\\d.]+)rem`)), sp = (k) => num(new RegExp(`--sp-${k}: (\\d+)px`));
+  const room = num(/\n#pulse-pop \{ width: min\((\d+)px/, shell) - 2 * num(/\n\.ct-pop \{[^}]*border: (\d+)px/, shell)
+    - 2 * num(/\n#pulse-pop \.machine \{ padding: \d+px (\d+)px/, shell);
+  // The chip's gap and side padding, and the row's gap between parts, as app.css sets them.
+  const [, chipGap, chipPad] = css.match(/\n\.chip \{[^}]*gap: var\(--sp-(\d)\); padding: 2px var\(--sp-(\d)\);[^}]*font-size: var\(--fs-xs\)/);
+  const rowGap = sp(num(/\n\.machine \{[^}]*gap: var\(--sp-\d\) var\(--sp-(\d)\)/));
+  const ico = num(/\n\.ico \{ width: ([\d.]+)em;/) * fs('xs');
+  const em = (text, size) => 0.6 * size * text.length;
+  const chipWide = (p) => em(p.textContent, fs('xs')) + 2 * sp(chipPad) + p.querySelectorAll('.ico').length * (ico + sp(chipGap));
+  const wide = (p) => (p.classList.contains('chip') ? chipWide(p)
+    : Math.max(em(p.querySelector('.fact-label').textContent, fs('xs')), em(p.querySelector('.fact-value').firstChild.textContent, fs('md'))));
+  const parts = ['.machine-name', ':scope > .chip', '.machine-slots', '.machine-cost'].map((s) => el.querySelector(s));
+  assert.equal(parts[1].querySelectorAll('.ico').length, 1, 'the state chip draws its icon, counted in its width');
+  const need = parts.reduce((a, p) => a + wide(p), 0) + rowGap * (parts.length - 1);
+  assert.ok(need <= room, `the row needs about ${Math.round(need)} px of ${room}: ${parts.map((p) => JSON.stringify(said(p))).join(', ')}`);
+  // The chip's full words stay on hover.
+  assert.equal(el.querySelector(':scope > .chip').title, 'Paused by the all-projects daily limit');
 });
 
 test('the machine: its one control pauses or resumes the whole machine and names no project', async () => {
@@ -380,7 +410,10 @@ test('the machine: Cost and Health are cut to the project Scope shows, and Cost 
   assert.deepEqual(checks(), ['Conveyor'], 'Health checks that project\'s record alone');
   showAt(w, 'widgetshop');
   assert.match(figure('today'), /\$2\.25/);
-  assert.match(panel(w, 'cost').textContent, /1 step has no price, and the figures above do not include it \(1 today, 1 in 7 days\)/);
+  assert.match(panel(w, 'cost').textContent, /1 step has no price, and the figures above do not include it:/);
+  // Bug it catches (#2957): the steps left out of each figure as words in the sentence, not as warning tiles.
+  const left = panel(w, 'cost').querySelector('.unpriced-left');
+  assert.deepEqual([countTiles(left), Array.from(left.querySelectorAll('.fact-count'), (t) => t.classList.contains('fact-warn'))], [['1 today', '1 in 7 days'], [true, true]], left.outerHTML);
   assert.match(panel(w, 'cost').textContent, /Every session on this machine: \$12\.50 today/, 'the sessions stay the machine\'s');
 });
 

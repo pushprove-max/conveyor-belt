@@ -44,6 +44,7 @@ from .testhist import (
     optimize,
     startlines,
     strs,
+    suitetimed,
     testruns,
 )
 from .testmap import mapboard, testacts
@@ -277,7 +278,8 @@ class Part:
             x = r[-1]
             last = {"sec": x.get("sec"), "cpu": x.get("cpu"),
                     "clockPerCpu": r3(x["sec"] / x["cpu"]) if x.get("sec") is not None and gt0(x.get("cpu")) else None,
-                    "time": x.get("time"), "whole": x.get("whole"), **({"survey": True} if x.get("survey") is True else {})}
+                    "time": x.get("time"), "whole": x.get("whole"), **({"survey": True} if x.get("survey") is True else {}),
+                    **({"hand": True} if x.get("hand") is True else {})}
         fs = failed.get(fl) or []
         mut = max_by([x for x in self.mu if jcmp(x.get("file"), fl) == 0], lambda x: x.get("at"))
         js = max_by([x for x in self.tj if x["file"] == fl], lambda x: alt(x.get("end"), ""))
@@ -321,12 +323,9 @@ def testspart(f, lines, ctl, since, defs, refs):
         x["neverRun"] = nv.get(x["file"])
     out["settings"].update(report=rp, cpuTime=cpuplan(f))
     hs = alt(out["settings"]["historyStart"], "")
-    w = max_by([x for x in p.su if fromstart(hs, x)], lambda x: alt(x.get("time"), ""))
-    if w is not None:
-        fs = w.get("files")
-        cs = nums(x.get("cpu") for x in (fs.values() if isinstance(fs, dict) else []) if isinstance(x, dict))
-        w = {"time": w.get("time"), "cpu": r3(add(cs)) if cs else None}
-    out["suite"] = w
+    # The last whole-suite run: a line with a number in wall only; a run of chosen files or a stopped run (wall null) never.
+    w = suitetimed([x for x in p.su if fromstart(hs, x)])
+    out["suite"] = None if w is None else {"time": w["time"], "cpu": w["cpu"]}
     return out
 
 

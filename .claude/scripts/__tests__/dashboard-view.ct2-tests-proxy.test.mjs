@@ -56,7 +56,7 @@ test('Tests proxy: at 1440px no text in the Status cell of a 37-line proxy row i
   assert.equal(stuck(w, cell, 40), undefined);
 });
 
-// The first element in cell (or the cell itself) whose width or min-width app.css sets wider than max ch, said as the
+// The first element in cell (or the cell itself) whose width or min-width ct-shell.css sets wider than max ch, said as the
 // element and the value, or undefined. jsdom gives a ch value in px by the element's font size, so max ch is read the
 // same way, from a probe span in the element. A value measured in other than px or ch is said too: it cannot be held to max.
 // An element that takes no room in the column (not shown, or placed absolute or fixed, as a head's hint), and all in
@@ -117,7 +117,7 @@ function stuck(w, cell, max) {
 
 // Bug it catches: at 1440px with the Tests panel set to Small (about 420px), the table's columns need about 750px even
 // when each head wraps, so Status, the last column, was out of view until the user scrolled sideways. jsdom lays
-// nothing out (and the owner allows no browser test), so this reads the computed style app.css gives at 1440px: the
+// nothing out (and the owner allows no browser test), so this reads the computed style ct-shell.css gives at 1440px: the
 // heading and every row's Status cell, proxy row too, stay at the scroller's right edge over the panel's fill. Bug
 // caught too: a wholeOnly file's cost sentence and the chips were nowrap, so the pinned cell was wider than the panel,
 // cut its sentence and covered File; no text in a Status cell may have a run that cannot break longer than 16
@@ -136,7 +136,7 @@ test('Tests proxy: a Small Tests panel at 1440px keeps every Status cell at the 
   assert.ok(rowOf(w, E2E).querySelector('.tests-status .tests-proxy-why'), 'the proxy row shows its why');
   // Bug it catches: the width check read only width and min-width, so a large padding on the Status heading or on a
   // chip in a Status cell widened Status past the Small panel and these checks still passed. The review's proof rule,
-  // and the same padding on a chip, are added to app.css's rules in turn: the same checks (smallStatus) must fail on
+  // and the same padding on a chip, are added to ct-shell.css's rules in turn: the same checks (smallStatus) must fail on
   // each, naming it, so a check dropped from them fails here too.
   for (const [rule, named] of [['.tests-table th.tests-status { padding-left: 500px; }', /^<th class="[^"]*tests-status[^"]*"> and its parents in the cell have sides of 508px/],
     ['.tests-table .tests-status .chip-ok { padding-right: 500px; }', /^<span class="chip chip-ok[^"]*"> and its parents in the cell have sides of 524px/]]) {

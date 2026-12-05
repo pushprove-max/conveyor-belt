@@ -122,7 +122,7 @@
     open: new Set(), armed: null, unarm: null, moved: new Map(), picked: new Set(), waitsOpen: false, dep: null, depText: '',
     drafts: null, priceEdit: null, priceAdd: null, priceFind: '', priceSaved: new Map(), priceThis: new Map(), priceOpen: new Set(),
     standingSaved: new Map(), pickSaved: new Map(), splitSaved: new Map(), pickDraft: new Map(), cores: null, bare: null, bareFor: null, idle: null, shown: new Map(),
-    ruleSet: 'models', ruleFind: '', ruleModified: false, choosing: null, probe: false };
+    ruleSet: 'models', ruleFind: '', ruleModified: false, choosing: null, probe: false, lintOpen: new Set() };
   // choosing: the overlay's ctx.picking, kept from its last draw: true while the tab in view shows the project choice.
   // S.ctx.picking() cannot say it: a panel's own ctx says so for that panel, whichever tab is in view. probe: true while the setup draws the rows only to read them (onbAsked, parts/rules-setup.js), or a machine not saved (onbDraw).
   // The setup of a repository not yet onboarded (drawOnboard()): its box and the line above the panels, once made; open;
@@ -143,7 +143,7 @@
   // settings and its limits of Split large issues, as a change saved here left them, until a snapshot read after it (savedShown);
   // pickDraft, each project's seat's models checked and ranges picked, not yet saved ("<repo> <seat>": {<model>: {min, max}}).
   // The Rules panel's index (index()), kept for this page only: ruleSet, the group picked (SETS); ruleFind, the search
-  // typed; ruleModified, the filter Modified from preset on.
+  // typed; ruleModified, the filter Modified from preset on. lintOpen: each lint command (its command and files) whose "N more" files the user opened, drawn open until they change.
 
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const list = (v) => (Array.isArray(v) ? v : []);
@@ -625,7 +625,7 @@
         note.setAttribute('aria-live', 'polite');
         el.replaceChildren(h('div', 'rules'), note);
       }
-      // Queue forecast and the Presets list scroll inside (app.css): a snapshot or a redraw keeps their place.
+      // Queue forecast and the Presets list scroll inside (ct-shell.css): a snapshot or a redraw keeps their place.
       const tops = ['.rules-produce', '.pre-tscroll'].map((sel) => { const was = el.querySelector(sel); return [sel, was ? was.scrollTop : 0]; });
       // Its sections are put in place (parts/rules-place.js): a kept row stays the node it is, with its new text.
       placed(el.querySelector('.rules'), () => PANELS.find((x) => x[0] === id)[3](all), lock, ctx);

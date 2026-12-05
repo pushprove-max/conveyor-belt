@@ -356,6 +356,23 @@ check "--contract-range HEAD~1 HEAD <HEAD's id>: the waived commit's writer pass
   "$( (cd "$SANDBOX/repo" && hook --contract-range HEAD~1 HEAD "$(git rev-parse HEAD)" >/dev/null 2>&1); echo $?)"
 check "--contract-range HEAD~1 HEAD 'HEAD; true': a waived argument that is no commit id is refused" 1 \
   "$( (cd "$SANDBOX/repo" && hook --contract-range HEAD~1 HEAD 'HEAD; true' 2>/dev/null); echo $?)"
+# Bug it catches (#2969): the check piped a shared file's whole text into `grep -q`, which exits at its first match, so
+# printf wrote into a closed pipe and, with SIGPIPE ignored (as under the engine), printed "printf: Broken pipe" where
+# the refusal should be. Each text the check reads is 60 KB with its match on the first line: the shared/ file (its
+# `export interface`), the repository source (a name of it, the reader search) and the changed test (the names the
+# test search finds). The output is the BLOCKED line alone.
+PAD=$(printf '// padding line %s of a large file\n' $(seq 1200))
+build \
+  "shared/hold.ts:export interface Hold { id: string }
+$PAD
+export function parseHold(x) { return x; }" \
+  "src/repositories/hold-repository.ts:export function readHold() { return parseHold(1); }
+$PAD" \
+  "src/__tests__/hold.test.ts:parseHold();
+$PAD"
+out=$( (trap '' PIPE; cd "$SANDBOX/repo" && hook --contract-range HEAD~1 HEAD 2>&1 >/dev/null; echo "rc=$?") )
+check "--contract-range HEAD~1 HEAD, SIGPIPE ignored, 60 KB shared/hold.ts, reader and test: only the refusal, no broken pipe" \
+  "BLOCKED: persisted-contract writer shared/hold.ts needs one changed test that names both it and a changed reader."$'\n'"rc=2" "$out"
 
 build \
   'src/repositories/widget-repository.ts:export function writeWidget() {}' \

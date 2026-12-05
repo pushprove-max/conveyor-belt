@@ -54,6 +54,22 @@ t_shotscmdpaths() {
   flock -n "$LOCK" true && flock -n "$T/$CASE/slots/1" true || fail "the run ended and still holds the machine's lock or its test slot"
 }
 
+# Bugs caught (issue 2962): the page is pictured with the Board's Needs you dock open over it (no dock=closed added),
+# a caller's dock=open is overwritten, or the added part breaks the caller's other parts or its #fragment.
+t_shotscmddock() {
+  local w a want got
+  shotsin
+  shotsbrowse() { printf '%s\n' "$5" > "$T/$CASE/page"; shotsdraw "$@"; }
+  w=$(shotsreal wt1)
+  for a in 'p.html|p.html?dock=closed' 'p.html?dock=open|p.html?dock=open' 'p.html?tab=rules&view=x#r|p.html?tab=rules&view=x&dock=closed#r' \
+    'p.html#r|p.html?dock=closed#r' 'p.html?|p.html?dock=closed' 'p.html?dockx=1|p.html?dockx=1&dock=closed'; do
+    rm -f "$w.shots.count" "$T/$CASE/page"; want=$T/$CASE/wt1/${a#*|}
+    shots m.html "${a%%|*}" > "$T/$CASE/out" 2>&1 || fail "shots m.html ${a%%|*} failed: $(cat "$T/$CASE/out")"
+    got=$(cat "$T/$CASE/page" 2>&1)
+    [ "$got" = "$want" ] || fail "shots m.html ${a%%|*} gave the browser the page $got, not $want"
+  done
+}
+
 # Bugs caught: a second card's run starts a browser while the first holds the lock, or waits with no limit, so a card
 # blocks on another's browser; or a run that waits does not get the lock once the first ended (an immediate try in
 # place of a wait), so the next card goes without pictures.
@@ -84,6 +100,27 @@ t_shotscmdwait() {
   [ "$(cat "$T/$CASE/first.rc")" = 0 ] && [ -s "$(shotsreal wt1).shots/page-390.png" ] || fail "the first run did not end with its pictures: $(cat "$T/$CASE/first")"
   [ "$(cat "$T/$CASE/third.rc")" = 0 ] && [ "$(cat "$T/$CASE/runs")" = "$T/$CASE/wt1"$'\n'"$T/$CASE/wt2" ] \
     || fail "a run that waited for the lock did not get the browser once the first ended (exit $(cat "$T/$CASE/third.rc")): $(cat "$T/$CASE/third")"
+}
+
+# Bug caught (the review of issue 2957): the Board's page (it loads app.js, which reads data.js) is pictured with no
+# --data, so its pictures show "The Board could not read the rules" or the loading page, not the card's change, and use
+# one of the card's runs. Such a run must end 2 before the browser and the run count; with --data it still runs, and a
+# page that loads no app.js (a plain page, the guide) needs no --data.
+t_shotscmdnodata() {
+  local out rc w b
+  shotsin
+  shotsbrowse() { printf '%s\n' "$5|$6" >> "$T/$CASE/runs"; shotsdraw "$@"; }
+  w=$(shotsreal wt1) b=$(cd "$SRC/../.claude/dashboard" && pwd -P) || fail "the Board's folder"
+  # A snapshot with a panels object, as the Board's data.js has: the browser step refuses one with none (snapshot()).
+  echo '{"panels": {}}' > "$T/$CASE/wt1/s.json" || fail "the snapshot"
+  out=$(shots m.html "$b/index.html?tab=rules" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [ "$out" = "shots: $b/index.html is the Board's page, which shows no data with no --data <snapshot.json>; no pictures taken" ] \
+    || fail "shots m.html '$b/index.html?tab=rules' (no --data) did not end 2 with its line (exit $rc): $out"
+  [ ! -e "$T/$CASE/runs" ] && [ ! -e "$w.shots.count" ] || fail "a Board page with no --data started the browser or used a run: $(cat "$T/$CASE/runs" "$w.shots.count" 2>&1)"
+  out=$(shots m.html "$b/index.html?tab=rules" --data s.json 2>&1) && out=$(shots m.html "$b/guide.html" 2>&1) \
+    || fail "shots on the Board page with --data, or on the guide with none, did not run: $out"
+  [ "$(cat "$T/$CASE/runs")" = "$b/index.html?tab=rules&dock=closed|$T/$CASE/wt1/s.json"$'\n'"$b/guide.html?dock=closed|" ] \
+    || fail "the browser did not get the Board page with its snapshot and the guide with none: $(cat "$T/$CASE/runs")"
 }
 
 # Bug caught: two runs of one card at once both read the same run count and both start a browser, so a card runs

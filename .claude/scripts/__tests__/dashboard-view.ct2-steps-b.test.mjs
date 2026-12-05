@@ -4,8 +4,8 @@
 // was cut or sat on the next bar, and a step that has no time showed a "0 s" bar. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { css, T0, iso, panel, deliver, tick, trackOf, counts, full, cases, openEvery } from './dashboard-view.helpers.mjs';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { css, T0, iso, panel, deliver, tick, trackOf, counts, full, cases } from './dashboard-view.helpers.mjs';
+import { v2, inspectSteps } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -25,8 +25,9 @@ function drawn() {
   const w = v2(), data = full();
   data.panels.belt.data.cards[0].track = trackOf('++.>..', 'fix 1', { since: at(995), records: RECORDS });
   deliver(w, data);
-  openEvery(w, panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
-  return { w, items: Array.from(panel(w, 'belt').querySelectorAll('li[data-key="sample:c3-63"] details.track-detail .timeline > li.tl-item')) };
+  // The card's timeline is in its Card Inspector.
+  const det = inspectSteps(w, panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]'));
+  return { w, items: Array.from(det.querySelectorAll('.timeline > li.tl-item')) };
 }
 
 test('a card with Setup, Build, Lint, Review 1 and Fix 1 draws one row a step, each with the chip of its state, its time in its own column and no time on a bar', () => {

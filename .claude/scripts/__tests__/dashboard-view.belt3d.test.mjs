@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { VIEW, T0, STORE, iso, clone, css, BELT3D_IDS, OVERVIEW, boot, panel, state, expand, order, settle, deliver, next, tick, full, navBtn, trackOf, fig, cases, factText, countTiles } from './dashboard-view.helpers.mjs';
+import { VIEW, T0, STORE, iso, clone, css, BELT3D_IDS, OVERVIEW, boot, panel, state, expand, order, settle, deliver, next, tick, full, navBtn, trackOf, fig, cases, factText, countTiles, measures, P } from './dashboard-view.helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
@@ -104,7 +104,10 @@ test('belt3d: a held issue that waits on another stays in the Held bay and says 
   w.scene3d.o.pick('sample#77');
   const ps = Array.from(b3(w).querySelectorAll('.b3-detail p'), (p) => p.textContent);
   assert.ok(ps.includes('Held on the Board. Conveyor does not pick it until someone releases it.'), ps.join(' | '));
-  assert.ok(ps.some((t) => t.startsWith('Waits on #20')), ps.join(' | '));
+  // The issue it waits on is a link: #20 is on the board with its own address. The chip says the state alone.
+  const dep = b3(w).querySelector('.b3-detail .b3-deps');
+  assert.deepEqual([dep.firstChild.textContent, dep.querySelector('.b3-dep a.fact-issue').textContent, dep.querySelector('.b3-dep a.fact-issue').href], ['Waits on', '#20', `${P}/20`]);
+  assert.equal(b3(w).querySelector('.b3-detail .b3-chip').textContent, 'Held');
   assert.ok(!ps.some((t) => /starts when/.test(t)), 'no promise that releasing it starts it');
 });
 
@@ -117,6 +120,100 @@ test('belt3d: a waiting card names another repository\'s issue as "repo #N" and 
   const w = await open3d(data);
   assert.equal(b3(w).querySelector('.b3-bc[data-issue="78"] .b3-s').textContent, 'waits on conveyor-belt #1993; waits on 3d-tools #7; waits on o/r#2',
     'waitsFor ["conveyor-belt #1993", "3d-tools #7", "o/r#2", "12 #3", "junk"]: each other repository\'s issue named, the rest dropped');
+});
+
+// Bug it catches (Board facts as parts): an issue a card waits on that is not on the board was text with no link, and
+// another repository's issue was a chip with no link, though the Board's own wait line links it. #99 links by the
+// card's own issue address, its number swapped; "3d-tools #7" (the same owner's, as conveyor/tests/deps.test.sh has it)
+// with its repository swapped too, and "other/repo#600" with its owner and repository. A card the Board has for
+// other/repo#600 (in another project) shows its title and state: the lookup was by the waiting card's project and the
+// whole reference, so it never found one.
+test('belt3d: the details link an issue not on the board by the card\'s own address, and another repository\'s by its own', async () => {
+  const data = full();
+  data.panels.belt3d.data.queue.waiting = [{ repo: 'sample', issue: 79, title: 'Waits on three', url: `${P}/79`, waitsFor: [99, '3d-tools #7', 'other/repo#600'] }];
+  data.panels.belt3d.data.queue.next.push({ repo: 'tools', issue: 600, title: 'Far card', url: 'https://github.com/other/repo/issues/600' });
+  const w = await open3d(data);
+  w.scene3d.o.pick('sample#79');
+  assert.deepEqual(Array.from(b3(w).querySelectorAll('.b3-detail .b3-dep'), (p) => Array.from(p.children, (e) => [e.textContent, e.className, e.href || null])),
+    [[['#99', 'fact-id fact-issue', `${P}/99`]], [['3d-tools #7', 'fact-id fact-issue', 'https://github.com/example/3d-tools/issues/7']],
+      [['other/repo#600', 'fact-id fact-issue', 'https://github.com/other/repo/issues/600'], ['Far card', '', null], ['Queued', 'chip chip-quiet', null]]]);
+});
+
+// Bug it catches (Board facts as parts): a held card's details listed every issue it waits on at once (16 lines for
+// 16 dependencies). They show 3 and one "13 more" button that puts the others in its place, in their order.
+test('belt3d: the details show 3 issues a card waits on and an "N more" button that opens the others', async () => {
+  const data = full(), all = Array.from({ length: 16 }, (_, i) => 100 + i);
+  data.panels.belt3d.data.queue.held = [{ repo: 'sample', issue: 81, title: 'Waits on many', url: `${P}/81`, waitsFor: all }];
+  const w = await open3d(data);
+  w.scene3d.o.pick('sample#81');
+  const said = () => Array.from(b3(w).querySelectorAll('.b3-detail .b3-dep a.fact-issue'), (a) => a.textContent);
+  assert.deepEqual(said(), ['#100', '#101', '#102'], 'the first 3');
+  const more = b3(w).querySelector('.b3-detail .b3-deps button.fact-more');
+  assert.equal(more && more.textContent, '13 more');
+  more.click();
+  assert.deepEqual(said(), all.map((n) => `#${n}`), 'all 16, in order, once opened');
+  assert.equal(b3(w).querySelector('.b3-detail .fact-more'), null, 'the button is gone');
+});
+
+// Bug it catches: the details are drawn in place (ctx.patch), which kept the "13 more" button on the page but gave it
+// the click of the copy drawn last, so a click after a redraw put the others in that copy's list, not on the page.
+test('belt3d: the "N more" button in the details still opens the list after the details are drawn again', async () => {
+  const data = full(), all = Array.from({ length: 16 }, (_, i) => 100 + i);
+  data.panels.belt3d.data.queue.held = [{ repo: 'sample', issue: 81, title: 'Waits on many', url: `${P}/81`, waitsFor: all }];
+  const w = await open3d(data);
+  w.scene3d.o.pick('sample#81');
+  const two = clone(data);
+  two.panels.belt3d.data.queue.held[0].title = 'Waits on many, renamed';
+  next(w, two);
+  frames(w);
+  const box = b3(w).querySelector('.b3-detail');
+  assert.match(box.textContent, /Waits on many, renamed/, 'the details were drawn again');
+  box.querySelector('.b3-deps button.fact-more').click();
+  assert.deepEqual(Array.from(box.querySelectorAll('.b3-dep a.fact-issue'), (a) => a.textContent), all.map((n) => `#${n}`), 'all 16 on the page');
+  assert.equal(box.querySelector('.fact-more'), null, 'the button is gone');
+});
+
+// Bug it catches (Board facts as parts): a card on the belt that waits for another to land first had the chip
+// "Running: Waits on #55 to land" above the #55 link, and the chip of a held dependency repeated its own issues as
+// text ("Held · waits on #20"). Each chip says the state alone; the issues are links. Its word and its colour come from
+// one state: the Waiting chip had the Running colour (b3-c-run, and the info tone as another card's dependency).
+test('belt3d: a card waiting for another to land says Waiting in the waiting colour, and a held dependency\'s chip says Held', async () => {
+  const data = full();
+  Object.assign(data.panels.belt3d.data.belt[0], { step: 'waiting', waitsOn: { card: 'c1-55', issue: 55, state: 'queued' } });
+  data.panels.belt3d.data.queue.held = [{ repo: 'sample', issue: 55, title: 'Held first', url: `${P}/55`, waitsFor: [20] },
+    { repo: 'sample', issue: 56, title: 'Held after', url: `${P}/56`, waitsFor: [63] }];
+  const w = await open3d(data);
+  w.scene3d.o.pick('sample:c3-63');
+  const box = b3(w).querySelector('.b3-detail');
+  assert.deepEqual([box.querySelector('.b3-chip').textContent, box.querySelector('.b3-chip').className], ['Waiting', 'b3-chip b3-c-waiting']);
+  assert.deepEqual(Array.from(box.querySelector('.b3-dep').children, (e) => [e.textContent, e.className]),
+    [['#55', 'fact-id fact-issue'], ['Held first', ''], ['Held', 'chip chip-quiet']]);
+  assert.equal(box.querySelector('.b3-deps').textContent, '#55Held firstHeldto land first');
+  w.scene3d.o.pick('sample#56');
+  assert.deepEqual(Array.from(box.querySelector('.b3-dep').children, (e) => [e.textContent, e.className]),
+    [['#63', 'fact-id fact-issue'], ['Rebuild the dashboard', ''], ['Waiting', 'chip chip-warn']], 'as a dependency: Waiting, in the warning tone');
+});
+
+// Bug it catches: the details of a card waiting for #55 to land were drawn anew each time its timer moved on (the
+// redraw took out every node after the ×), so the #55 link or the card's own issue link a keyboard user had tabbed to
+// was taken out and the focus was lost. The details are now drawn in place: the same links stay, and keep the focus.
+test('belt3d: a focused dependency link or issue link in the details keeps the focus as the card\'s time moves on', async () => {
+  const data = full();
+  Object.assign(data.panels.belt3d.data.belt[0], { step: 'waiting', waitsOn: { card: 'c1-55', issue: 55, state: 'queued' } });
+  const w = await open3d(data);
+  w.scene3d.o.pick('sample:c3-63');
+  const box = b3(w).querySelector('.b3-detail'), close = box.querySelector('.b3-close');
+  for (const sel of ['.b3-dep a.fact-issue', 'h2 a']) {
+    const link = box.querySelector(sel), was = box.textContent;
+    link.focus();
+    assert.equal(w.document.activeElement, link, `${sel}: focused`);
+    tick(w, 60000);
+    frames(w);
+    assert.notEqual(box.textContent, was, `${sel}: the details were drawn again with the new time`);
+    assert.ok(link.isConnected && box.querySelector(sel) === link, `${sel}: the same link is still in the details`);
+    assert.equal(w.document.activeElement, link, `${sel}: the link keeps the focus after a minute`);
+  }
+  assert.equal(box.querySelector('.b3-close'), close, 'the × is the node it was');
 });
 
 // Bug it catches: a long queue spilling crates past its bay, or a bay that shows three and hides that there are more.
@@ -390,7 +487,7 @@ test('belt3d: hover shows the full title in the tooltip; a click opens the detai
   assert.ok(box.classList.contains('open') && !box.hasAttribute('inert'));
   assert.deepEqual(Array.from(box.querySelectorAll('.b3-six li'), (li) => [li.className, li.childNodes[1].textContent]),
     [['s-done', 'Build'], ['s-done', 'Review'], ['s-skipped', 'Fix'], ['s-failed', 'Test'], ['s-todo', 'Land'], ['s-todo', 'Push']]);
-  for (const s of ['Stuck', '#13', 'Broken build', 'Stuck at Test', 'Progress40 of 40 run', '3failed', 'Review 1: passed', 'Stuck because', 'tests failed twice', 'Stuck for 15 min.', 'Cost so far $0.75']) {
+  for (const s of ['Stuck', '#13', 'Broken build', 'Stuck at Test', 'Progress40 of 40 run', '3failed', 'Review 1: passed', 'Stuck because', 'tests failed twice', 'Stuck for 15 min.', 'Cost so far$0.75']) {
     assert.ok(box.textContent.includes(s), `the details show "${s}": ${box.textContent}`);
   }
   frames(w);
@@ -403,7 +500,11 @@ test('belt3d: hover shows the full title in the tooltip; a click opens the detai
     'a narrow panel: the details open below the floor at its width, and the floor keeps the whole stage');
   w.scene3d.o.pick('sample:c7-9');
   assert.deepEqual(Array.from(box.querySelectorAll('.b3-six em'), (e) => e.textContent), ['30 s', '31 s', 'skipped', '2 min so far', '', '']);
-  for (const s of ['Review 1: passed', 'Cost so far $0.50 · 0 turns in this step']) assert.ok(box.textContent.includes(s), `"${s}": ${box.textContent}`);
+  assert.ok(box.textContent.includes('Review 1: passed'), box.textContent);
+  // Bug it catches (Board facts as parts): "Cost so far $0.50 · 0 turns in this step" was one sentence. The cost is a
+  // measure and the turns a count tile, dim at 0.
+  const meta = box.querySelector('.b3-meta');
+  assert.deepEqual([measures(meta), countTiles(meta), meta.querySelector('.fact-count').classList.contains('fact-zero')], [[['Cost so far', '$0.50']], ['0 turns in this step'], true]);
   // Bug it catches (#2955): "142 of 205 run, 0 failed" as a sentence. The share run is a measure with its bar (69%),
   // the failed count a red count tile, dim at 0.
   const tests = box.querySelector('.fact-row');
@@ -432,7 +533,12 @@ test('belt3d: hover shows the full title in the tooltip; a click opens the detai
     assert.ok(mix && Number(mix[1]) <= 20, `--${t}-bg is a faint tint of --${t}: ${tint[1]}`);
   }
   w.scene3d.o.pick('sample#24');
-  assert.ok(box.textContent.includes('Waiting on#20 Next up (Queued)'), box.textContent);
+  // Bug it catches (Board facts as parts): the card it waits on was the text "#20 Next up (Queued)" and the chip said
+  // "Waits on #20". The chip says the state; the line has #20 as a link to its issue, its title and its state as a chip.
+  assert.equal(box.querySelector('.b3-chip').textContent, 'Waiting');
+  const dep = box.querySelector('.b3-dep');
+  assert.deepEqual(Array.from(dep.children, (e) => [e.textContent, e.className, e.href || null]),
+    [['#20', 'fact-id fact-issue', `${P}/20`], ['Next up', '', null], ['Queued', 'chip chip-quiet', null]]);
   box.querySelector('.b3-close').click();
   assert.ok(!box.classList.contains('open'));
   frames(w);

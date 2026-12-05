@@ -6,12 +6,10 @@
 // its harm entries, its area cards' kind pills and Check which are fixed. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { T0, iso, deliver, next, settle, full, panel, act, cssAt, cssRule, P, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, deliver, next, settle, full, panel, act, css as CSS, cssAt, cssRule, P, cases } from './dashboard-view.helpers.mjs';
 import { v2, $, key, showAt, drawer } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-const CSS = readFileSync(new URL('../../dashboard/app.css', import.meta.url), 'utf8');
 const REPO = 'https://github.com/example/sample-project';
 const DAY = 86400000;
 const H = (x) => `h0000000000${x}`;
@@ -30,6 +28,9 @@ const page = (w) => panel(w, 'selfheals');
 const q = (w, sel) => page(w).querySelector(sel);
 const qa = (w, sel) => Array.from(page(w).querySelectorAll(sel));
 const words = (el) => el.textContent.replace(/\s+/g, ' ').trim();
+// The parts of a line of facts: a measure as [label, value], a count tile as [number, word].
+const facts = (el) => Array.from(el.children, (x) => (x.matches('.fact-measure') ? ['measure', x.querySelector('.fact-label').textContent, x.querySelector('.fact-value').textContent]
+  : x.matches('.fact-count') ? ['count', x.querySelector('.fact-n').textContent, x.querySelector('.fact-word').textContent] : [x.className, x.textContent]));
 const sheetOf = (w) => w.location.search && new URL(w.location.href).searchParams.get('sheet');
 const sheetRows = (w) => Array.from(drawer(w).querySelectorAll('.sh-sheet-row'), (r) => r.dataset.key);
 // The page on Self-heals with the entries above, or d (o: v2()'s options). The build machine's answer to the sheet's card
@@ -69,6 +70,13 @@ test('v2 Self-heals: the live parts show, a Real bug stays until fixed, the harm
   q(w, '.sh-tile[data-tile="harm"]').click();
   q(w, '.sh-dropped-link').click();
   assert.ok(qa(w, '.sh-gone-why').some((s) => s.textContent === 'fixed on main by #77'), 'a fixed drop names the card that fixed it');
+  // Bug: why it left was plain words with the issue in them; the state is a chip in its colour and the issue a link chip.
+  const gone = (n) => qa(w, '.sh-gone-why').find((s) => s.querySelector('.fact-issue')?.textContent === n);
+  assert.deepEqual(['#77', '#81'].map((n) => [gone(n).firstElementChild.className, gone(n).firstElementChild.textContent]),
+    [['chip chip-ok', 'fixed on main'], ['chip chip-bad', 'moved up to harm']]);
+  // Bug: the issue was a chip with no link (a span), so the owner could not open the card it was filed as or fixed by.
+  assert.deepEqual(['#77', '#81'].map((n) => [gone(n).querySelector('.fact-issue').localName, gone(n).querySelector('.fact-issue').getAttribute('href')]),
+    [['a', `${REPO}/issues/77`], ['a', `${REPO}/issues/81`]]);
 });
 
 // Bugs it catches: the Batch Composer was drawn in place of the page, so the list, its rows and its scroll were gone;
@@ -184,7 +192,7 @@ test('v2 Self-heals: File docs sweep card opens its composer in the drawer over 
   assert.ok(foot.matches('footer.sh-sheet-bar'), 'the footer is the last part of the docs sweep composer');
   assert.deepEqual(Array.from(foot.querySelectorAll('button'), (b) => b.dataset.act), ['sheet-cancel', 'sheet-held', 'sheet-queue']);
   assert.equal(sheet.querySelector('.sh-sheet-head button'), null, 'no filing control in the header');
-  assert.equal(words(foot.querySelector('.sh-sheet-said')), 'Project: sample · 1 entry kept', 'a docs sweep is one card: no estimate');
+  assert.deepEqual(facts(foot.querySelector('.sh-sheet-said')), [['measure', 'Project', 'sample'], ['count', '1', 'entry kept']], 'a docs sweep is one card: no estimate');
 });
 
 // Bugs it catches: the drawer's queue button counted the cards itself in place of `heals batch --count`'s answer, or
@@ -249,10 +257,11 @@ test('v2 Self-heals: the filing controls sit in a footer that stays in view, wit
   assert.ok(foot.matches('footer.sh-sheet-bar'), 'the footer is the last part of the composer');
   assert.deepEqual(Array.from(foot.querySelectorAll('button'), (b) => b.dataset.act), ['sheet-cancel', 'sheet-held', 'sheet-queue']);
   assert.equal(sheet.querySelector('.sh-sheet-head button'), null, 'no filing control in the header');
-  assert.equal(words(foot.querySelector('.sh-sheet-said')), 'Project: sample · 2 entries kept · 1 card estimated');
-  // jsdom has no layout, so the sticky rule that keeps the footer in view as the drawer scrolls is read from app.css.
+  // Bug: the facts were one line joined with dots; the project is a measure, the entries and the cards count tiles.
+  assert.deepEqual(facts(foot.querySelector('.sh-sheet-said')), [['measure', 'Project', 'sample'], ['count', '2', 'entries kept'], ['count', '1', 'card estimated']]);
+  // jsdom has no layout, so the sticky rule that keeps the footer in view as the drawer scrolls is read from ct-shell.css.
   assert.match(CSS, /\.sh-sheet-bar \{[^}]*position: sticky; bottom: 0;/);
-  // Likewise read from app.css (no layout): a short sheet fills the drawer and its entries take the space left, so the
+  // Likewise read from ct-shell.css (no layout): a short sheet fills the drawer and its entries take the space left, so the
   // footer sits at the drawer's bottom, not just under the last entry.
   assert.match(CSS, /\.sh-drawer > \.sh-sheet \{ flex: 1 0 auto; display: flex; flex-direction: column; \}/);
   assert.match(CSS, /\.sh-drawer > \.sh-sheet > \.sh-sheet-split \{ flex-grow: 1; \}/);
@@ -402,7 +411,7 @@ test('v2 Self-heals harm entries: a Real bugs chip after All counts and filters 
   const w = listOf(HARM);
   const chips = qa(w, '.sh-chip');
   assert.deepEqual(chips.slice(0, 2).map((c) => [c.dataset.kind, c.textContent]), [['all', 'All 5'], ['harm', 'Real bugs 2']], 'Real bugs N comes right after All');
-  // jsdom draws no layout, so the dot's tone can only be read from the rule of app.css that colours it.
+  // jsdom draws no layout, so the dot's tone can only be read from the rule of ct-shell.css that colours it.
   assert.equal(cssRule('.sh-k-harm .sh-dot').background, 'var(--bad)', 'the chip\'s dot is in the page\'s red tone');
   // Bug it catches too: the rule was read alone, so a Real bugs chip drawn without sh-k-harm or its dot still passed.
   assert.ok(chips[1].querySelector('.sh-dot')?.matches('.sh-k-harm .sh-dot'), `the Real bugs chip's dot is one the red rule colours: ${chips[1].outerHTML}`);
@@ -468,7 +477,7 @@ test('v2 Self-heals area pills: a click on a kind pill shows that area\'s entrie
   const w = listOf(PILLS);
   const p = pill(w, 'area:board', 'wait');
   assert.deepEqual(Array.from(p.children, (c) => [c.className, c.textContent]), [['sh-kind-name', 'Waits longer'], ['sh-kind-n', '2']], 'the kind and the count are two parts, no space in their text');
-  // jsdom draws no layout, so the gap can only be read from the rule of app.css that spaces the count.
+  // jsdom draws no layout, so the gap can only be read from the rule of ct-shell.css that spaces the count.
   assert.equal(cssRule('.sh-kind-n')['margin-left'], 'var(--sp-1)', 'the layout spaces the count from the kind');
   assert.equal(p.tagName, 'BUTTON');
   assert.equal(filterSaid(w), null, 'no filter line with no pill pressed');
@@ -697,7 +706,7 @@ test('v2 Check which are fixed: a done check shows its tiles, the Fixed, file un
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'heals', args: ['fixed', H('u1')], repo: 'sample' }]);
   q(w, '.sh-dropped-link').click();
   const gone = q(w, '.sh-dropped li');
-  assert.deepEqual(Array.from(gone.querySelectorAll('.chip'), words).map((s) => s.replace(/of .+$/, 'of')), ['Fixed on main · check of']);
+  assert.deepEqual(Array.from(gone.querySelectorAll('.sh-row-meta > .chip'), words).map((s) => s.replace(/of .+$/, 'of')), ['Fixed on main · check of']);
   assert.equal(words(gone.querySelector('.sh-check-why')), 'Sonnet: the guard at d1.js:9 stops it');
 });
 
@@ -705,7 +714,7 @@ test('v2 Check which are fixed: a done check shows its tiles, the Fixed, file un
 // did not call fixed. o2, marked open by Sonnet, left the list since for a batch card (the snapshot shows it nowhere),
 // and u1, marked fixed with its file unchanged, was dropped as fixed by a landing (#90). Bugs it guards: Still open
 // counted the entries the snapshot shows, 1 over "1 Haiku · 0 Sonnet" where the check's record says 2 (1 and 1); and
-// u1's dropped row credited the check ("Fixed on main · check of") for the landing's fix: its mark alone passes.
+// u1's dropped row credited the check ("Fixed on main · check of") for the landing's fix: its mark alone is enough.
 test('v2 Check which are fixed: the Last check of an open entry has no Drop as fixed or Keep', () => {
   const u1 = { ...CHECKED[0], repo: 'sample', dropped: { time: AT, why: 'fixed', filed: 90 } };
   const w = openLists({ ...checked('sample', DONE, [CHECKED[1]]), dropped: [...CHECK_DROPPED, u1] });
@@ -717,7 +726,7 @@ test('v2 Check which are fixed: the Last check of an open entry has no Drop as f
   assert.equal(q(w, '.sh-last-check [data-act="heals-keep"]'), null);
   q(w, '.sh-dropped-link').click();
   const rows = qa(w, '.sh-dropped li'), row = (x) => rows.find((li) => li.textContent.includes(`${x}.js:1`));
-  assert.deepEqual([row('u1').querySelectorAll('.chip').length, row('u1').querySelector('.sh-check-why')], [0, null], `a landing's fix is not the check's: ${words(row('u1'))}`);
+  assert.deepEqual([row('u1').querySelectorAll('.sh-row-meta > .chip').length, row('u1').querySelector('.sh-check-why')], [0, null], `a landing's fix is not the check's: ${words(row('u1'))}`);
   assert.equal(words(row('d1').querySelector('.sh-check-why')), 'Sonnet: the guard at d1.js:9 stops it', 'the check\'s own drop is still credited');
 });
 

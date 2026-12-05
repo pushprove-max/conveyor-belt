@@ -38,8 +38,10 @@
   // names it; once it pauses the picks (the part's state LIMIT), the head has its chip, a link to the All projects
   // panel (ALL, panels/machine.js) and the line that says what waits and until when.
   const LIMIT = 'paused by all-projects daily limit', ALL = 'machine-all';
+  // A state's chip: [its words, its tone, its full words for the hover when the words are short]. The limit's chip is
+  // short, so the head's row keeps one line in Machine Pulse at a desktop width (ct-shell.css).
   const STATE = { running: ['Running', 'ok'], paused: ['Paused', 'warn'], stopped: ['Stopped', 'bad'], 'not read': ['Not read', 'warn'],
-    [LIMIT]: ['Paused by the all-projects daily limit', 'warn'] };
+    [LIMIT]: ['Paused by limit', 'warn', 'Paused by the all-projects daily limit'] };
   // The line of a machine the all-projects limit paused (machinedaywhy(), conveyor/lib/records.sh). Its spend is named
   // only when no step of today is priced as an estimate: the limit counts no estimated step (as pausedSaid() in app.js).
   function limitSaid(d, ctx) {
@@ -48,7 +50,7 @@
     return `Paused: today's spend of every project${spent} reached 90% of the${n(d.dayUsd) > 0 ? ` ${ctx.money(d.dayUsd)}` : ''} all-projects daily limit. ${running} No project starts a new card until midnight, or until you raise or turn off the limit on the Rules tab.`;
   }
   let sent = null;  // the machine control sent last: {text, state: the state it was sent in, to: the state the host took it to, or null}
-  let folded = true;  // on a phone, the machine head is its one line (app.css) until tapped open
+  let folded = true;  // on a phone, the machine head is its one line (ct-shell.css) until tapped open
   function machine(el, d, ctx) {
     const h = ctx.h, repos = Array.isArray(d.repos) ? d.repos.filter((r) => typeof r === 'string') : [];
     if (sent && sent.state !== d.state) sent = null;
@@ -59,7 +61,8 @@
     const held = el.contains(el.ownerDocument.activeElement) ? el.ownerDocument.activeElement.dataset.act : null;
     el.dataset.key = key;
     el.dataset.state = String(d.state);
-    const [word, tone] = STATE[d.state] || ['State not read', 'warn'];
+    const [word, tone, full] = STATE[d.state] || ['State not read', 'warn'];
+    const state = () => { const c = ctx.chip(word, tone); if (full) c.title = full; return c; };
     // The Board's facts as parts (ctx.text, parts/app-facts.js): the machine's name, the slots and today's cost each a
     // measure, with its share bar when it has a limit; the state a chip; steps with no price a chip of their own. The
     // labels are short, so the row stays one line in Machine Pulse at a desktop width (ct-shell.css); each figure's
@@ -69,7 +72,7 @@
     name.classList.add('machine-name');
     // Slots, never "cards building": the Cards building tile counts cards against the card cap, a landing card not
     // among them, so the same words over a different figure read as two counts of one thing.
-    const slots = measure(cap !== null ? 'Slots' : 'Slots, no machine limit', used, cap);
+    const slots = measure('Slots', used, cap);
     slots.classList.add('machine-slots');
     // The figure in words, for this hover and Machine Pulse's pill (parts/ct-shell.js).
     slots.title = slots.dataset.said = cap !== null ? `${used} of ${cap} machine slots in use` : `${used} machine slots in use, no limit for the machine`;
@@ -79,16 +82,16 @@
     cost.classList.add('machine-cost');
     cost.title = `Today's cost of every project: ${spent}${limit ? ` of the ${limit} all-projects limit` : ''}`;
     const gap = () => (n(d.todayLeftOut) > 0 ? [ctx.chip(`${plural(d.todayLeftOut, 'step has', 'steps have')} no price`, 'warn')] : []);
-    // On a phone (app.css) the head is this one line until a tap opens the rest; wider, the line is not shown. Its
+    // On a phone (ct-shell.css) the head is this one line until a tap opens the rest; wider, the line is not shown. Its
     // parts wrap (.fact-row) on a narrow phone.
     const fold = h('button', 'machine-fold'), act = h('span', 'machine-fold-act'), line = h('span', 'fact-row machine-fold-line');
     fold.type = 'button'; fold.dataset.act = 'machine-fold';
-    line.append(h('span', 'machine-fold-host', d.host || where), ctx.chip(word, tone), measure('Slots', used, cap), measure('Cost today', spent, limit), ...gap());
+    line.append(h('span', 'machine-fold-host', d.host || where), state(), measure('Slots', used, cap), measure('Cost today', spent, limit), ...gap());
     fold.append(line, act);
     const unfold = (on) => { folded = !on; el.classList.toggle('open', on); fold.setAttribute('aria-expanded', String(on)); act.textContent = on ? 'Hide' : 'Show'; };
     unfold(!folded);
     fold.addEventListener('click', () => unfold(folded));
-    const parts = [fold, name, ctx.chip(word, tone), slots, cost, ...gap()];
+    const parts = [fold, name, state(), slots, cost, ...gap()];
     // Pause and resume undo each other: one click, and the line that says it was done has Undo. While the change waits
     // for the loop (the state read is still the one it was sent in) the button gives way to that line. An Undo that went
     // through takes back a change the loop never showed: the state read is right again, so the button comes back.
@@ -108,7 +111,7 @@
       b.type = 'button'; b.dataset.act = `machine-${act}`;
       b.title = act === 'pause' ? 'No project starts a new card; cards running finish. No project\'s own pause or cap changes.' : 'Each project picks again as its own record says.';
       b.addEventListener('click', () => { b.disabled = true; send(act); });
-      // What it does, printed at phone width (app.css, .phone-note), where no hover text shows.
+      // What it does, printed at phone width (ct-shell.css, .phone-note), where no hover text shows.
       parts.push(b, h('span', 'phone-note', b.title));
     }
     // Paused: who paused it and how to start it again, in one line. By the all-projects limit, a link to where it is

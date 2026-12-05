@@ -281,8 +281,8 @@ t_tfempty() {
 # nothing; an older run is not used), and the pack's test.report.
 t_tfsuite() {
   setup '[]'; tune '.test.report = {runner: "vitest", format: "jest-json", path: "report.json"}'
-  { jq -cn '{time: "2026-11-10T00:00:00Z", how: "full", sha: "abc", files: {"a.test.sh": {result: "ok", sec: 9, cpu: 99}}}'
-    jq -cn '{time: "2026-11-12T00:00:00Z", how: "full", sha: "abd", files: {"a.test.sh": {result: "ok", sec: 9, cpu: 6.25}, "b.test.sh": {result: "ok", sec: 3, cpu: 2}, "c.test.ts": {result: "ok", sec: 4, cpu: null}}}'
+  { jq -cn '{time: "2026-11-10T00:00:00Z", how: "full", sha: "abc", wall: 20, files: {"a.test.sh": {result: "ok", sec: 9, cpu: 99}}}'
+    jq -cn '{time: "2026-11-12T00:00:00Z", how: "full", sha: "abd", wall: 20, files: {"a.test.sh": {result: "ok", sec: 9, cpu: 6.25}, "b.test.sh": {result: "ok", sec: 3, cpu: 2}, "c.test.ts": {result: "ok", sec: 4, cpu: null}}}'
   } >> "$ST/suiteruns.jsonl"
   got=$(tf_in testspart 2026-11-09) || fail "testspart failed: $got"
   [ "$(jq -c '[.suite, .settings.report]' <<<"$got")" = '[{"time":"2026-11-12T00:00:00Z","cpu":8.25},{"runner":"vitest","format":"jest-json","path":"report.json"}]' ] \

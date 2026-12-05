@@ -267,3 +267,35 @@ t_precheckmarkfail() {
   preout reply.md
   [ "$RC" = 2 ] && [[ $out == *'could not be named'* ]] || fail "precheck 7 reply.md, with the reply's name not writable, did not fail (exit $RC): $out"
 }
+
+# #2961. Bug it catches: a session that made no change ended with a DONE-OUTSIDE line naming a picture in /tmp, and
+# precheck passed it, so the review of the line read no evidence and blocked the card (three cards in 30 days).
+# Precheck must refuse that line in the session, which can still make the change.
+t_precheckdoneout() {
+  prewt 'fine' $'DONE-OUTSIDE: took the picture: `/tmp/rp/page390.png`\n\n'"$PDW"
+  rm -f "$W/t.test.sh"; git -C "$W" show HEAD:a.txt > "$W/a.txt" || fail "a.txt is not in the worktree's commit"
+  [ -z "$(git -C "$W" status --porcelain)" ] || fail "the worktree is not clean: $(git -C "$W" status --porcelain)"
+  preout
+  [ "$RC" = 1 ] && [[ $out == *'names /tmp/rp/page390.png, which is not in conveyor/state/'* ]] \
+    || fail "precheck 7 on the reply $(cat "$T/$CASE/reply") did not refuse its /tmp evidence (exit $RC): $out"
+}
+
+# #2961. Bug it catches: each DONE-OUTSIDE line the review could not read went to a review. outsidebad() refuses a path
+# outside conveyor/state/ (the three blocked cards' /tmp picture, ../ shots folder and card .trailers file) and a line
+# with no record and no #<number>, and passes a line that names only those, a reply with no such line, and a line
+# inside the Done-when section.
+t_outsidebad() {
+  local r o
+  # shellcheck source=../lib/outsidehold.sh
+  . "$SRC/lib/outsidehold.sh" || fail "lib/outsidehold.sh could not be sourced"
+  for r in 'DONE-OUTSIDE: filed #12 to #14; the hold is in `conveyor/state/control.json`.' 'DONE-OUTSIDE: filed #12' \
+    "DONE-OUTSIDE: wrote (conveyor/state/cards.jsonl)"$'\n\n## Done when\nD1 met: #12' 'ALREADY-DONE: a.txt on main' '' \
+    $'## Done when\nDONE-OUTSIDE: /tmp/x'; do
+    o=$(outsidebad "$r") && [ -z "$o" ] || fail "outsidebad refused the reply <$r>: $o"
+  done
+  o=$(outsidebad $'Done.\nDONE-OUTSIDE: wrote a Rollout line in conveyor-cards/c1.trailers (it replaces #1537), see `/tmp/a.png` and ../c1.shots/p.png, also conveyor/state/../x\n## Done when\nD1 met: x')
+  [ "$(grep -c 'which is not in conveyor/state/' <<<"$o")" = 4 ] && [[ $o == *'names conveyor-cards/c1.trailers,'* && $o == *'names /tmp/a.png,'* && $o == *'names ../c1.shots/p.png,'* && $o == *'names conveyor/state/../x,'* ]] \
+    && [[ $o != *'no record'* ]] || fail "outsidebad on a line with four paths outside conveyor/state/ did not name each one: $o"
+  o=$(outsidebad 'DONE-OUTSIDE: no tracked file changed; the owner decided to close it')
+  [[ $o == *'names no record in conveyor/state/ and no issue'* ]] || fail "outsidebad passed a DONE-OUTSIDE line with no evidence: $o"
+}

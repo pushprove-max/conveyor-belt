@@ -57,12 +57,10 @@
     }
     return id;
   }
+  // A review's findings by level, each [count, level] above 0, most severe first; [] with no counts (a count tile a level).
+  const findingCounts = (r) => { const c = r && r.counts; return c && typeof c === 'object' ? ['P0', 'P1', 'P2', 'P3'].filter((k) => typeof c[k] === 'number' && c[k] > 0).map((k) => [c[k], k]) : []; };
   // A review's findings by level, "1 P1, 2 P2"; one recorded with no counts shows its verdict alone: ''.
-  function findings(r) {
-    const c = r && r.counts;
-    if (!c || typeof c !== 'object') return '';
-    return ['P0', 'P1', 'P2', 'P3'].filter((k) => typeof c[k] === 'number' && c[k] > 0).map((k) => `${c[k]} ${k}`).join(', ');
-  }
+  const findings = (r) => findingCounts(r).map(([n, k]) => `${n} ${k}`).join(', ');
   // The findings of a review that came back after the fix rounds told to fix them (its survived, each {id, rounds}):
   // "E2 came back after 2 fix rounds"; '' when none did.
   function survived(r) {
@@ -128,7 +126,7 @@
   const FAILLINE = /\bFAIL(?:ED)?\b|\b(?:error|Error|ERROR)\b|: (?:cannot|can't) |No such file or directory|Permission denied|command not found/;
   // ---- a finding's or a reason's text, drawn as the Declined panel first drew it (#403) ----
   // Declined, a card's review output, a blocked card's reason and Health's lists all draw their text with these
-  // (window.DASH_APP.text, findingText here): each `code` span set apart (app.css .why-code), each file and line a link to that line.
+  // (window.DASH_APP.text, findingText here): each `code` span set apart (ct-shell.css .why-code), each file and line a link to that line.
   // A text with no code span and no path draws as plain text.
   // A code span: a run of backticks, then text, then a run of the same length (as in Markdown), so a span in double
   // backticks can hold a single backtick: ``a `b` c`` is the code "a `b` c". One space just inside each end of a span
@@ -213,7 +211,7 @@
     a.append(el);
     return a;
   }
-  // A span of code: monospace, italic and in the accent colour (app.css .why-code); a file and line in it is a link of
+  // A span of code: monospace, italic and in the accent colour (ct-shell.css .why-code); a file and line in it is a link of
   // class cls to that line on GitHub (lineUrl, at commit ref), with the link returned so a caller can say more of it on hover.
   function codeEl(repoUrl, s, known, cls, ref) {
     const c = h('code', 'why-code', s), to = lineUrl(repoUrl, s, known, ref);
@@ -249,7 +247,7 @@
     return { at: -1, label: '' };
   }
   // dwRow: a row of a Done-when item's block, its label bold then its body (dwItems() in board-cards.js; belt-reviews.js).
-  const findingText = { dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, get KINDS() { return KINDS; } };
+  const findingText = { dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).
@@ -362,7 +360,7 @@
     return box;
   }
   // A labelled part, added to box (a div.finding-parts): its label name, then its value, two columns off a phone and
-  // the label over the value on one (app.css). Used by findingParts and by the lint and test rows (app-steps.js).
+  // the label over the value on one (ct-shell.css). Used by findingParts and by the lint and test rows (app-steps.js).
   function labelledPart(box, name, ...value) {
     const p = h('div', 'finding-part'), v = h('div', 'finding-part-value');
     p.dataset.part = name;
@@ -679,8 +677,9 @@
     const n = item && item.issue, p = item && item.part, at = p && Number.isInteger(p.n) && Number.isInteger(p.of) && p.n >= 1 && p.n <= p.of && splitPart(item.name) ? ` (${p.n}/${p.of})` : '';
     return item && typeof item.name === 'string' && item.name ? item.name + at : typeof n === 'number' && n > 0 ? `#${n}` : 'branch';
   }
+  const issueUrl = (u) => typeof u === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+$/.test(u); // a GitHub issue's address (also app-facts.js issueRef)
   function issueLink(item) {
-    if (!item || typeof item.url !== 'string' || !/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+$/.test(item.url)) return h('span', 'issue', issueLabel(item));
+    if (!item || !issueUrl(item.url)) return h('span', 'issue', issueLabel(item));
     const a = h('a', 'issue', issueLabel(item)); a.href = item.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a;
   }
   // Reuses the node of every item that is still there (by key), so a row keeps its focus, its typed text and the

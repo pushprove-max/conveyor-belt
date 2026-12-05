@@ -5,7 +5,7 @@
 // is its own view and the view opens it. No test lays the page out in a browser. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { iso, T0, P, CARD_METRICS, METRIC_TOTALS, panel, deliver, full, cases } from './dashboard-view.helpers.mjs';
+import { iso, T0, P, CARD_METRICS, METRIC_TOTALS, panel, deliver, full, cases, factText, countTiles } from './dashboard-view.helpers.mjs';
 import { v2, shown, telemetryPage } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -78,11 +78,12 @@ test('v2 Metrics: a restarted card shows the total of its runs, "2 runs" and "th
   const row = Array.from(shown(w, 'metrics').querySelectorAll('details.card-detail')).find((d) => d.querySelector('summary').textContent.includes('Restarted'));
   assert.ok(row, 'the restarted card has its row');
   assert.equal(row.closest('tr').cells[3].textContent, '$2.00', 'its Spend');
-  const meta = row.querySelector('.row-meta').textContent;
+  // Its facts as parts (#2957): a measure or a count tile each, read as words; "this run" a row of its own.
+  const meta = row.querySelector('.row-meta'), parts = Array.from(meta.children, factText);
   // The fixes and test runs of every run, not the run's own (0 fixes, 1 test run) alone.
-  assert.match(meta, /^lead .*building 8 min.*3 reviews\s*1 fixes\s*2 test runs/);
-  assert.match(meta, /2 runs, 31 min in all/);
-  assert.match(meta, /this run: \$0\.80, 10 min, building 3 min, .* 1 reviews, 0 fixes, 1 test runs/);
+  for (const p of ['Lead 1 h 36 min', 'Building 8 min', '3 reviews', '1 fixes', '2 test runs', '2 runs', 'In all 31 min']) assert.ok(parts.includes(p), `${p} in ${JSON.stringify(parts)}`);
+  const run = Array.from(Array.from(meta.querySelectorAll(':scope > .fact-row')).find((r) => r.firstChild.textContent === 'this run').children, factText);
+  assert.deepEqual([run.slice(0, 4), run.slice(-3)], [['this run', 'Cost $0.80', 'Run 10 min', 'Building 3 min'], ['1 reviews', '0 fixes', '1 test runs']], JSON.stringify(run));
   const cost = Array.from(shown(w, 'cost').querySelectorAll('table.per-card tr.row')).find((tr) => tr.textContent.includes('Restarted'));
   assert.equal(cost && cost.cells[2].textContent, '2', 'the cost row says the card is 2 runs');
 });
@@ -111,10 +112,14 @@ test('v2 Metrics: All numbers counts the test failures by verdict, with the time
   const w = page(data);
   const row = Array.from(panel(w, 'metrics').querySelectorAll('details.metrics-all tr')).find((tr) => tr.querySelector('th').textContent === 'Test failures');
   assert.ok(row, 'All numbers has a Test failures row');
-  const [today, week] = Array.from(row.querySelectorAll('td'), (td) => td.textContent);
-  assert.equal(today, '—');
-  assert.match(week, /^3 the card's \(to fix\), 2 failing on main too \(waited\), 4 flaky; .+ running them on main$/);
-  assert.doesNotMatch(week, /—/);
+  const [today, week] = Array.from(row.querySelectorAll('td'));
+  assert.equal(today.textContent, '—');
+  // Each verdict a count tile, its colour by state (#2957): a failed count red (the card's and main's), flaky amber;
+  // the time a measure. Catches a failure on main drawn amber, as flaky is.
+  assert.deepEqual(countTiles(week), ['3 the card\'s (to fix)', '2 failing on main too (waited)', '4 flaky']);
+  assert.deepEqual(Array.from(week.querySelectorAll('.fact-count'), (t) => t.className), ['fact-count fact-bad', 'fact-count fact-bad', 'fact-count fact-warn']);
+  assert.match(factText(week.querySelector('.fact-measure')), /^Running them on main .+$/);
+  assert.doesNotMatch(week.textContent, /—/);
 });
 
 // Bug it catches: "First-review GO 52%" used the reviewer's GO code (UX15). The tile, its sparkline and All numbers say

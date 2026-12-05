@@ -19,6 +19,22 @@ BUGSECJQ='def upto(f): (map(f) | index(true)) as $e | if $e == null then . else 
     else [range($o | length) | select($o[.] == "== " + $f or ($o[.] | endswith("== " + $f)))
       | . as $s | $o[$s + 1:] | upto(startswith("== ") or test("^-- (ok|FAIL|timeout|notrun) "))[]] end;
   def plugcases: [.[] | . as $l | capture("^\\((?<r>pass|fail)\\) (?<n>.*\\S)") | .n |= sub(" \\[[0-9.]+ ?m?s\\]$"; "") | .l = $l];'
+# The jq def casetext($o; $c): of a run's output lines $o, the failure output of case $c ({file, case, line}: case ""
+# is the whole file, its lines bugsec(); line, the case's record line, " (at ...)" taken off), as bugcases() reads it
+# below. casetexts($o; $c) is the text under each line of the case, not only the first: node's spec reporter prints a
+# failed case's line twice, its failure details under the second copy (#2968: flaky.sh cardread() reads them). Needs
+# BUGSECJQ and CUTJQ (lib/failat.sh) before it.
+# shellcheck disable=SC2034 # read by flaky.sh cardread()
+CASETEXTJQ='def res: test("^\\s*((not )?ok\\b|[✔✖] |FAIL \\[)|^\\((pass|fail)\\) ");
+  def endsat($k): [., gsub("\\\\(?<c>[\\\\#])"; .c)] | any(sub(" \\(at .*\\)$"; "") | contains($k) and (split($k) | last | test("^(\\s*(#.*|\\([0-9]+(\\.[0-9]+)?m?s\\)))?$")));
+  def caselines($sec; $c): $sec | map(sub("^\\s+"; "") | (contains($c.case) or (gsub("\\\\(?<c>[\\\\#])"; .c) | contains($c.case))) as $n
+      | [$n and (sub(" \\(at .*\\)$"; "") == $c.line), $n and (cut | sub(" \\(at .*\\)$"; "") == $c.line), $n and endsat($c.case)])
+    | [(map(.[0]) | indices(true)), (map(.[1] and .[2]) | indices(true)), (map(.[1]) | indices(true))] | map(select(. != [])) | .[0] // [];
+  def caseat($sec; $i): $sec[$i:] | .[:1] + (.[1:] | upto(res));
+  def casetext($o; $c): bugsec($o; $c.file) as $sec
+    | if $c.case == "" then $sec else caselines($sec; $c)[0] as $i | if $i == null then [] else caseat($sec; $i) end end;
+  def casetexts($o; $c): bugsec($o; $c.file) as $sec
+    | if $c.case == "" then $sec else [caselines($sec; $c)[] as $i | caseat($sec; $i)[]] end;'
 
 # The record of a run (<run worktree>.test, its exit <exit>) that bugpassed() reads: testfails() (lib/testrun.sh) of it
 # when its runner wrote logs (testlogs()), {} when they cannot be read; null when it wrote none, as such a run says no
@@ -65,16 +81,9 @@ bugcases() { # <run worktree> <exit> <issue json> [<test file>...]
         ($late | split("\n")[] | select(. as $f | IN($g[]; $f)) | {name: ., file: ., case: ""})] | unique_by([.file, .case]) end' --args "$@") \
     || { echo '[]'; return 0; }
   [ -n "$err" ] || { jq -c 'map(del(.line))' <<<"$u"; return 0; }
-  { sed 's/\x1b\[[0-9;]*m//g' "$w.test" 2>/dev/null || :; } | tr -d '\000\r' | jq -cRn --argjson u "$u" --arg err "$err" "$BUGSECJQ$CUTJQ"'
-    def res: test("^\\s*((not )?ok\\b|[✔✖] |FAIL \\[)|^\\((pass|fail)\\) ");
-    def endsat($k): [., gsub("\\\\(?<c>[\\\\#])"; .c)] | any(sub(" \\(at .*\\)$"; "") | contains($k) and (split($k) | last | test("^(\\s*(#.*|\\([0-9]+(\\.[0-9]+)?m?s\\)))?$")));
+  { sed 's/\x1b\[[0-9;]*m//g' "$w.test" 2>/dev/null || :; } | tr -d '\000\r' | jq -cRn --argjson u "$u" --arg err "$err" "$BUGSECJQ$CUTJQ$CASETEXTJQ"'
     [inputs] as $o
-    | [$u[] | . as $c | bugsec($o; $c.file) as $sec
-      | (if $c.case == "" then $sec
-         else ($sec | map(sub("^\\s+"; "") | (contains($c.case) or (gsub("\\\\(?<c>[\\\\#])"; .c) | contains($c.case))) as $n
-             | [$n and (sub(" \\(at .*\\)$"; "") == $c.line), $n and (cut | sub(" \\(at .*\\)$"; "") == $c.line), $n and endsat($c.case)])
-           | (map(.[0]) | index(true)) // (map(.[1] and .[2]) | index(true)) // (map(.[1]) | index(true))) as $i
-           | if $i == null then [] else $sec[$i:] | .[:1] + (.[1:] | upto(res)) end end) as $text
+    | [$u[] | . as $c | casetext($o; $c) as $text
       | select($text | join("\n") | contains($err)) | del(.line)]' 2>/dev/null || echo '[]'
 }
 

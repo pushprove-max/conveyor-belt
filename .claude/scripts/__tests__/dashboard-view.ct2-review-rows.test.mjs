@@ -3,8 +3,8 @@
 // from the record's review text. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's
 // page).
 import assert from 'node:assert/strict';
-import { T0, iso, deliver, next, trackOf, full, cases, openEvery, counts, outText, settle } from './dashboard-view.helpers.mjs';
-import { v2, shown as reveal } from './dashboard-view.ct2-helpers.mjs';
+import { T0, iso, deliver, next, trackOf, full, cases, counts, outText, settle } from './dashboard-view.helpers.mjs';
+import { v2, shown as reveal, inspectSteps } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const at = (s) => iso(T0 - 1000000 + s * 1000);
@@ -17,7 +17,8 @@ const DECLINED = '[P2] .claude/scripts/__tests__/dashboard-local.test.sh:501 The
 const REASON = 'rare case, because the check names `one` word only.';
 const TEXT = `${ACCEPTED}\nDECLINED: ${DECLINED} (judge: ${REASON})`;
 
-// The Every step detail of a card whose review 1 is the given record, as the Board draws it.
+// The Every step detail of a card whose review 1 is the given record, as the Board draws it: in the card's Card
+// Inspector (inspectSteps). row(): the Inspector's tab body, drawn again there on a refresh.
 function shown(rec) {
   const w = boot();
   const data = full();
@@ -26,8 +27,8 @@ function shown(rec) {
     { name: 'picked', state: 'done', sec: null, at: at(0) }, { name: 'review 1 (NO-GO)', state: 'done', sec: 60, at: at(10), ...rec },
     { name: 'fix 1', state: 'now', sec: null }] });
   deliver(w, data);
-  const row = () => belt(w).querySelector(`li[data-key="sample:${card.card}"]`);
-  return { w, d: openEvery(w, row().querySelector('details.track-detail')), row, data };
+  const d = inspectSteps(w, belt(w).querySelector(`li[data-key="sample:${card.card}"]`));
+  return { w, d, row: () => w.document.querySelector('#card-inspect .insp-body'), data };
 }
 
 // Bug it guards (#1374): the verdict chip, the findings count and the judge's counts were in the narrow label, five lines
@@ -264,7 +265,7 @@ test('an earlier attempt\'s outside finding names the follow-up the retry filed'
     { name: 'picked', state: 'done', sec: null, at: at(100) }, { name: 'follow-ups filed', state: 'done', sec: 2, at: at(200), n: 1, outside: [{ finding: OUT, issue: 100102 }] }] });
   card.earlier = [prior];
   deliver(w, data);
-  const det = openEvery(w, belt(w).querySelector(`li[data-key="sample:${card.card}"] details.track-detail`));
+  const det = inspectSteps(w, belt(w).querySelector(`li[data-key="sample:${card.card}"]`));
   const finding = det.querySelector(':scope > details.tl-earlier .review-findings > .output-finding');
   assert.match(finding.querySelector('.finding-sorted').textContent, /Filed as a follow-up: #100102$/, 'the earlier attempt\'s review row');
   const link = finding.querySelector('.finding-sorted > .issue');

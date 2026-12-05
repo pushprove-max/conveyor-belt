@@ -5,7 +5,7 @@
 // dashboard-view.ct2-helpers.mjs (index.html's page). More of Health Status: dashboard-view.ct2-health-2.test.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { T0, iso, clone, panel, pending, deliver, next, tick, full, settle, cases, outText, openEvery } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, panel, pending, deliver, next, tick, full, settle, cases, outText, openEvery, factText } from './dashboard-view.helpers.mjs';
 import { telemetryPage as page, failingRows, dd } from './dashboard-view.ct2-helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
@@ -391,7 +391,11 @@ test('Health: a live stream whose snapshot is rebuilding stays Live and says how
   const text = dd(w, 'Age of the data on this page').textContent;
   const said = `the stream ${JSON.stringify(stream)}`;
   assert.match(text, /Live/, `${said}: ${text}`);
-  assert.match(text, /the bookstore snapshot is rebuilding \(5m behind; counts are live\)/, `${said}: ${text}`);
+  // Bug it catches (Board facts as parts): the note was the sentence "the bookstore snapshot is rebuilding (5m behind;
+  // counts are live)". Its state is a warning chip and how far behind a measure; the words stay.
+  const note = dd(w, 'Age of the data on this page').querySelector('.fact-row');
+  assert.deepEqual(Array.from(note.children, (e) => [factText(e).trim(), e.className]),
+    [['the bookstore snapshot', ''], ['rebuilding', 'chip chip-warn'], ['Behind 5m', 'fact-measure'], ['counts are live', '']], `${said}: ${text}`);
   // Bug too: the note began with the prefix of /[u]nits' own note, a word the Board has retired (dashboard-local.test.sh).
   assert.doesNotMatch(text, /bakery|the live stream is down|[u]nits:/, `${said}: ${text}`);
   // Bug (#1933 review): with two records, the other one's feed going down made the stream not live, and that hid this
@@ -401,7 +405,7 @@ test('Health: a live stream whose snapshot is rebuilding stays Live and says how
   part.data.stream = down;
   es.emit('panel', { id: 'health', part, updatedAt: iso(T0) });
   const downText = dd(w, 'Age of the data on this page').textContent;
-  assert.match(downText, /the bookstore snapshot is rebuilding \(5m behind; counts are live\)/, `the stream ${JSON.stringify(down)}: ${downText}`);
+  assert.match(factText(dd(w, 'Age of the data on this page')), /the bookstore snapshotrebuildingBehind 5mcounts are live/, `the stream ${JSON.stringify(down)}: ${downText}`);
   // Bug: that mixed stream's row had no expiry mark (only a live stream's had one), so once its last write was past
   // STREAM_EXPIRE_MS (90 s) the tick never drew it again and it kept saying the counts are live.
   tick(w, 91000);
@@ -729,10 +733,12 @@ test('Metrics: a step that ran through the API proxy says so in the card timelin
   deliver(w, data);
   const det = Array.from(panel(w, 'metrics').querySelectorAll('details.card-detail')).find((d) => d.querySelector('.title').textContent === 'Landed one');
   det.querySelector('summary').click();
-  // A long step line is one small item a part (app-parts.js textParts): its parts joined as the line joined them.
-  const lines = Array.from(det.querySelectorAll('.timeline li'), (li) => (li.querySelector('.text-pills') ? Array.from(li.querySelectorAll('.text-pill'), (p) => p.textContent).join(' · ') : li.textContent));
-  // '<model> at <effort>', as the Board says it elsewhere: the timeline said 'claude-sonnet-5-5 medium'.
-  assert.match(lines[0], /^build · .* · claude-sonnet-5-5 at medium · through the API proxy · /);
+  // A step line is its parts (#2957): each read as words, joined here with " · " to match on.
+  const lines = Array.from(det.querySelectorAll('.timeline li'), (li) => Array.from(li.children, (c) => factText(c).trim()).join(' · '));
+  // The model and the effort each under its label: the timeline said 'claude-sonnet-5-5 medium', which did not say
+  // which word is which.
+  assert.match(lines[0], /^build · .* · Model claude-sonnet-5-5 · Effort medium · through the API proxy · /);
+  assert.ok(det.querySelector('.timeline li .chip'), 'the route is a chip');
   assert.match(lines[1], / · on the subscription login( · |$)/);
   assert.doesNotMatch(lines[2], /API proxy|subscription/, 'a step with no route names none');
 });

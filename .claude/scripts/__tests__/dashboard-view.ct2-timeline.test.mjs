@@ -4,11 +4,11 @@
 // one-second tick put the axis again, every bar's place and length with it, and each bar's time back in its place (a
 // node taken out and put in again), and a redraw gave the focus back to the timeline in a way that scrolls it into
 // view. The tick now changes the running bar's width and the time texts only; a redraw keeps the timeline open and the
-// reader's place. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
+// reader's place. A belt card's timeline is in its Card Inspector. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { T0, iso, clone, panel, deliver, next, tick, trackOf, counts, full, openEvery } from './dashboard-view.helpers.mjs';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { v2, inspectSteps } from './dashboard-view.ct2-helpers.mjs';
 
 // Live Floor › On the Belt (the belt panel; Needs you is in the Action Dock on every view), or o.query's view.
 const show = (o = {}) => v2({ query: '?tab=overview&view=active', ...o });
@@ -44,6 +44,11 @@ function reading(w, id) {
   };
 }
 const place = (w, id) => [w.scrollY, body(w, id).scrollTop];
+// A belt card's timeline is in its Card Inspector (its row has none): the Inspector opened on the card of key, and
+// its tab body, which holds the timeline, open.
+const insp = (w, key) => { inspectSteps(w, panel(w, 'belt').querySelector(`li[data-key="${key}"]`)); return w.document.querySelector('#card-inspect .insp-body'); };
+const keyOf = (c) => `${c.repo}:${c.card}`;
+const timeline = (w) => w.document.querySelector('#card-inspect .insp-body > details.track-detail');
 // Each finished bar's place and length, and where each bar's time sits (its row's time column), in a panel.
 const bars = (p) => Array.from(p.querySelectorAll('.tl-item')).map((li) => {
   const bar = li.querySelector('.tl-bar'), dur = li.querySelector('.tl-dur');
@@ -59,9 +64,8 @@ test('a tick moves no finished bar, and a running bar that grows past a quarter 
     { name: 'picked', state: 'done', sec: null, at: ago(0) }, { name: 'building', state: 'done', sec: 600, at: ago(600) },
     { name: 'review 1 (GO)', state: 'done', sec: 400, at: ago(1000) }, { name: 'tests', state: 'now', sec: null }] });
   deliver(w, data);
-  const p = panel(w, 'belt'), row = p.querySelector('li[data-key="sample:c3-63"]');
-  openEvery(w, row.querySelector('details.track-detail'));
-  const now = row.querySelector('.tl-item[data-state="now"]');
+  const p = insp(w, 'sample:c3-63');
+  const now = p.querySelector('.tl-item[data-state="now"]');
   assert.equal(now.querySelector('.tl-dur').parentNode, now, 'the time is in its own column, never on the bar');
   const before = bars(p);
   const seen = new w.MutationObserver(() => {});
@@ -86,32 +90,40 @@ test('the one-second tick moves the running bar and its time texts only: no node
   const w = show();
   const frames = () => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.frames.splice(0).forEach((f) => f()); };
   deliver(w, belt3());
-  timelines(w, 'belt').forEach((d) => { openEvery(w, d); });
+  const t = insp(w, 'sample:c3-63');
   frames();
   reading(w, 'belt');
   const p = panel(w, 'belt');
-  const nodes = p.querySelectorAll('*').length, was = box(w, 'belt'), where = place(w, 'belt'), drawn = bars(p);
-  const now = p.querySelector('li[data-key="sample:c3-63"] .tl-item[data-state="now"]');
+  const nodes = [p, t].map((x) => x.querySelectorAll('*').length), was = box(w, 'belt'), where = place(w, 'belt'), drawn = bars(t);
+  const now = t.querySelector('.tl-item[data-state="now"]');
   assert.equal(now.querySelector('.tl-dur').textContent, '5 s');
   const width = now.querySelector('.tl-bar').style.width;
-  // Every node added to or taken from the panel (a text replaced in place is not one), and every arrange: each one
-  // measures every panel, at once or in the frame arrangeSoon asks for.
+  // Every node added to or taken from the panel or the Inspector's timeline (a text replaced in place is not one), and
+  // every arrange: each one measures every panel, at once or in the frame arrangeSoon asks for.
   const seen = new w.MutationObserver(() => {});
-  seen.observe(p, { childList: true, subtree: true });
+  [p, t].forEach((x) => seen.observe(x, { childList: true, subtree: true }));
   const gbcr = w.Element.prototype.getBoundingClientRect;
   let measured = 0;
   w.Element.prototype.getBoundingClientRect = function () { if (this.classList.contains('panel')) measured += 1; return gbcr.call(this); };
-  let beat = 0;
-  for (let i = 0; i < 10; i += 1) { tick(w, 1000); frames(); beat += p.querySelectorAll('.tl-item[data-state="now"] .tl-bar.beat').length; }
+  // The beat is on each row's running step (its track's chip) and on the Inspector's running bar, counted apart: a
+  // tick that beats the rows alone leaves the timeline's bar still.
+  let beat = 0, barBeat = 0;
+  for (let i = 0; i < 10; i += 1) {
+    tick(w, 1000);
+    frames();
+    beat += p.querySelectorAll('.step6[data-state="now"] .step-chip.beat').length;
+    barBeat += t.querySelectorAll('.tl-item[data-state="now"] .tl-bar.beat').length;
+  }
   const moved = seen.takeRecords().filter((r) => [...r.addedNodes, ...r.removedNodes].some((n) => n.nodeType === 1));
   assert.deepEqual(moved.map((r) => r.target.className), [], 'no element is added, removed or put back by the tick');
-  assert.equal(p.querySelectorAll('*').length, nodes, 'the count of nodes in the panel');
+  assert.deepEqual([p, t].map((x) => x.querySelectorAll('*').length), nodes, 'the count of nodes in the panel and the timeline');
   assert.deepEqual(box(w, 'belt'), was, "the panel's height and place");
-  assert.deepEqual(bars(p), drawn, 'every finished bar keeps its place and length');
+  assert.deepEqual(bars(t), drawn, 'every finished bar keeps its place and length');
   assert.deepEqual(place(w, 'belt'), where, "the page's and the body's scroll");
   assert.ok(beat > 0, 'the tick ran its beat, with motion on');
+  assert.ok(barBeat > 0, "the Inspector's running bar pulses");
   assert.equal(measured, 0, 'the tick never calls the panel arrange, nor does a frame it asks for');
-  assert.ok(timelines(w, 'belt').every((d) => d.open), 'every timeline stays open');
+  assert.equal(timeline(w).open, true, 'the timeline stays open');
   // What does move: the running bar and its time.
   assert.equal(now.querySelector('.tl-dur').textContent, '15 s', "the running bar's time counts on");
   assert.notEqual(now.querySelector('.tl-bar').style.width, width, 'and its bar grows');
@@ -122,9 +134,10 @@ test('the one-second tick moves the running bar and its time texts only: no node
 test('under reduced motion the one-second tick asks for no frame and no arrange', () => {
   const w = show({ reducedMotion: true });
   deliver(w, belt3());
-  timelines(w, 'belt').forEach((d) => { openEvery(w, d); });
+  const t = insp(w, 'sample:c3-63');
   w.frames.splice(0).forEach((f) => f());
   const p = panel(w, 'belt');
+  assert.ok(t.querySelector('.tl-item[data-state="now"] .tl-bar'), 'the Inspector draws the running bar the beat would mark');
   const frames = w.frames.length;
   const gbcr = w.Element.prototype.getBoundingClientRect;
   let measured = 0;
@@ -134,18 +147,17 @@ test('under reduced motion the one-second tick asks for no frame and no arrange'
   } finally { w.Element.prototype.getBoundingClientRect = gbcr; }
   assert.equal(w.frames.length, frames, 'the tick asks for no frame');
   assert.equal(measured, 0, 'the tick never calls the panel arrange');
-  assert.equal(p.querySelectorAll('.tl-bar.beat').length, 0, 'no beat under reduced motion');
+  assert.equal([p, t].reduce((n, x) => n + x.querySelectorAll('.step-chip.beat, .tl-bar.beat').length, 0), 0, 'no beat on a row or the timeline under reduced motion');
 });
 
-test('with three timelines open, a refresh with the same cards and steps keeps all three open, the focus and both scroll positions', () => {
+test('with a timeline open, a refresh with the same cards and steps keeps it open, the focus and both scroll positions', () => {
   const w = show();
   const data = belt3();
   deliver(w, data);
-  const dets = timelines(w, 'belt');
-  assert.equal(dets.length, 3);
-  dets.forEach((d) => { d.open = true; });
-  // The owner clicked "Every step" on the second card: the focus is on it.
-  dets[1].querySelector('summary').focus();
+  assert.equal(timelines(w, 'belt').length, 0, 'no row holds a timeline');
+  // The owner opened the second card's Inspector and is on its timeline's summary.
+  insp(w, keyOf(data.panels.belt.data.cards[1]));
+  timeline(w).querySelector('summary').focus();
   reading(w, 'belt');
   const was = box(w, 'belt'), where = place(w, 'belt');
   // The same cards and steps, the tokens counted on: the belt is drawn again.
@@ -153,26 +165,27 @@ test('with three timelines open, a refresh with the same cards and steps keeps a
   const renders = panel(w, 'belt').dataset.renders;
   next(w, data);
   assert.notEqual(panel(w, 'belt').dataset.renders, renders, 'the belt was drawn again');
-  assert.deepEqual(timelines(w, 'belt').map((d) => d.open), [true, true, true], 'all three stay open');
-  assert.equal(w.document.activeElement, timelines(w, 'belt')[1].querySelector('summary'), 'the focus stays where it was');
+  assert.equal(timeline(w).open, true, 'it stays open');
+  assert.equal(w.document.activeElement, timeline(w).querySelector('summary'), 'the focus stays where it was');
   assert.deepEqual(place(w, 'belt'), where, "the page's and the body's scroll are where they were");
   assert.deepEqual(box(w, 'belt'), was, 'no height changed: no row did');
 });
 
-test('a refresh that adds a step to an open timeline keeps it open and the reader in place; only that timeline grows', () => {
+test('a refresh that adds a step to an open timeline keeps it open and the reader in place; the timeline grows by the step', () => {
   const w = show();
   const data = belt3();
   deliver(w, data);
-  timelines(w, 'belt').forEach((d) => { openEvery(w, d).querySelector('summary').focus(); });
+  insp(w, keyOf(data.panels.belt.data.cards[2]));
+  timeline(w).querySelector('summary').focus();
   reading(w, 'belt');
-  const bars = () => timelines(w, 'belt').map((d) => d.querySelectorAll('.tl-item').length);
+  const bars = () => timeline(w).querySelectorAll('.tl-item').length;
   const before = bars(), where = place(w, 'belt');
   // The third card's tests passed and it is landing.
   data.panels.belt.data.cards[2].track = trackOf('+++++.', 'landing', { since: iso(T0), records: [...clone(DONE),
     { name: 'tests passed', state: 'done', sec: 5, at: iso(T0) }, { name: 'landing', state: 'now', sec: null }] });
   next(w, data);
-  assert.deepEqual(bars(), [before[0], before[1], before[2] + 1], "only that card's timeline grows, by the new step");
-  assert.deepEqual(timelines(w, 'belt').map((d) => d.open), [true, true, true], 'it and the others stay open');
+  assert.equal(bars(), before + 1, "the card's timeline grows, by the new step");
+  assert.equal(timeline(w).open, true, 'it stays open');
   assert.deepEqual(place(w, 'belt'), where, "the page's and the body's scroll are where they were");
 });
 

@@ -6,7 +6,7 @@
 // The palette's entries and the Needs you count's rule are checked with no page in dashboard-logic.ct2-shell.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { read, deliver, next, refresh, pending, iso, tick, full, cases, saved, later, T0, STORE, trackOf, openEvery, tile, clone } from './dashboard-view.helpers.mjs';
+import { css, deliver, next, refresh, pending, iso, tick, full, cases, saved, later, T0, STORE, trackOf, openEvery, tile, clone } from './dashboard-view.helpers.mjs';
 import { v2, live, $, key, two, shown as inView } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -239,7 +239,8 @@ test('v2 page: on a phone Menu holds the utilities, with a two-click Restart dur
   assert.deepEqual([$(w, '#cmdk').hidden, focused(w)], [false, $(w, '#cmdk-in')]);
   // The collapse at 1100px (a tablet and a phone: issue 2949) is a stylesheet rule and jsdom lays nothing out: the rule
   // and the controls it hides are what can be checked. Each utility of the strip is one Menu holds.
-  const css = read('ct-shell.css'), narrow = css.slice(css.indexOf('@media (max-width: 1100px)'), css.indexOf('@media (max-width: 700px)'));
+  // The shell's own 1100px block is the sheet's last one; the panels' blocks come before it.
+  const at = css.lastIndexOf('@media (max-width: 1100px)'), narrow = css.slice(at, css.indexOf('@media (max-width: 700px)', at));
   assert.match(narrow, /\.top-right \.util-collapse \{ display: none; \}[\s\S]*#btn-mobile-menu \{ display: inline-flex; \}/);
   assert.deepEqual(Array.from(w.document.querySelectorAll('.top-right .util-collapse'), (b) => b.id), ['btn-cmdk', 'btn-account', 'customize-open', 'btn-keys', 'btn-guide']);
 });
@@ -310,7 +311,8 @@ test('v2 page: on a tablet with two projects Menu has no Project group and its f
 // mark while a card needs you. jsdom lays nothing out, so the phone rule is read from the stylesheet and the mark
 // (the class zero) from the page.
 test('v2 page: Needs you carries the calm mark at 0 that the phone does not hide, and loses it when a card needs you', () => {
-  const css = read('ct-shell.css'), phone = css.slice(css.indexOf('@media (max-width: 700px)'));
+  // The shell's own phone block is the sheet's last 700px one; the panels' blocks come before it.
+  const phone = css.slice(css.lastIndexOf('@media (max-width: 700px)'));
   assert.doesNotMatch(phone, /needs-pill/, 'the phone rule hides no Needs you pill');
   const d = full(), none = clone(d);
   Object.assign(none.panels.needs.data.cards, { waiting: [], blocked: [], opened: [], asks: [] });
@@ -367,13 +369,17 @@ test('v2 page: a step pill, a fix label and a push failure open their full words
   assert.equal(pill.getAttribute('aria-describedby'), 'tip');
   pill.click();
   assert.equal(tipText(w), null, 'a second tap closes them');
-  const failed = row.querySelector('.track-now .failed');
+  // The push failure is in the card's Card Inspector, with its live line (the row shows none).
+  assert.equal(row.querySelector('.failed'), null, 'no push failure line on the row');
+  const failedIn = () => { inView(w, 'belt').querySelector('li[data-key="sample:c3-63"] [data-act="inspect"]').click(); return $(w, '#card-inspect .insp-live .failed'); };
+  const failed = failedIn();
   failed.click();
   assert.equal(tipText(w), `Push failed: ${card.track.reason}`, 'a cut push failure opens in full');
   w.document.body.click();
   assert.equal(tipText(w), null, 'a tap elsewhere closes it');
   assert.equal(failed.hasAttribute('aria-describedby'), false);
-  failed.click();
+  key(w, 'Escape');  // closes the Inspector; Escape on the row's step pill, with no overlay open:
+  pill.click();
   key(w, 'Escape');
   assert.equal(tipText(w), null, 'Escape closes it');
   const fix = Array.from(openEvery(w, inView(w, 'landed').querySelector('details.track-detail')).querySelectorAll('.timeline .tl-label')).find((l) => /^Fix 1/.test(l.textContent));
@@ -382,7 +388,7 @@ test('v2 page: a step pill, a fix label and a push failure open their full words
   // The line drawn again (a new push failure came in) takes the item it was opened from away: the words close.
   const d2 = clone(data);
   d2.panels.belt.data.cards[0].track.reason = 'exit 1 (the remote refused the push)';
-  inView(w, 'belt').querySelector('li[data-key="sample:c3-63"] .track-now .failed').click();
+  failedIn().click();
   assert.equal(tipText(w), `Push failed: ${card.track.reason}`, 'open before the new failure comes in');
   next(w, d2);
   tick(w, 1000);

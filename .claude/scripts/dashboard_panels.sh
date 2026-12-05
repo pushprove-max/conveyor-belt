@@ -94,7 +94,7 @@
 #           unpricedSteps, cards (today's, each with its usd, todayEstimate and weekEstimate; a restarted card's row with runs, its dollars every run's),
 #           picks (the rule Pick settings' cards by group and builder choice, each row with its repo), trials
 #           ({dropped, flagged}: the rule's dropped challengers and flagged trial cards, each with its repo), replays (each
-#           record's last judge replay study and its judge settings, of an engine that runs the study), sessions
+#           record's repoUrl, last judge replay study and judge settings, of an engine that runs the study), sessions
 #           (every session on this machine: todayUsd, weekUsd, at list prices).
 #   board   the Board, of the record on host.json's main (repo null when none is), with repos (every record's repo, in
 #           host.json's order) and others ({repo: the same part, of that record} for every other record): repoUrl (its
@@ -555,9 +555,9 @@ PANELS_JQ='
            # file, each with its repo; a snapshot from before it carried them gives none.
            trials: {dropped: [$R[] as $r | ($r.snap.cost.trials.dropped // [])[] | {repo: $r.repo} + .],
              flagged: [$R[] as $r | ($r.snap.cost.trials.flagged // [])[] | {repo: $r.repo} + .]},
-           # Each record whose engine runs the judge replay study: its last replay (null when none ran) and its judge
-           # settings, whose models the replay can be asked on.
-           replays: [$R[] | select(.snap.cost | has("replay")) | {repo, last: .snap.cost.replay, judge: (.snap.modelSettings.judge // null)}]} end),
+           # Each record whose engine runs the judge replay study: its repoUrl, its last replay (null when none ran; each finding
+           # where the two differ with its issue url, link) and its judge settings, whose models the replay can be asked on.
+           replays: [$R[] as $r | select($r.snap.cost | has("replay")) | {repo: $r.repo, repoUrl: ($r.repoUrl // null), last: ($r.snap.cost.replay | if type == "object" and (.differ | type) == "array" then .differ |= map(if type == "object" then . + {url: link($r)} else . end) else . end), judge: ($r.snap.modelSettings.judge // null)}]} end),
         cardsError: $cerr,
         sessions: (if $lim.limit == null then null else {todayUsd: $lim.limit.today.spentUsd, todayComplete: ($lim.limit.today.complete // false), weekUsd: ($lim.limit.cost.week // null)} end),
         sessionsError: $lim.error}} end),

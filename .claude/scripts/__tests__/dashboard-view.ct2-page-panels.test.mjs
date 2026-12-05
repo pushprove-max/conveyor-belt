@@ -26,13 +26,13 @@ test('v2 page: every panel is one file in panels/ and one entry of the list, eac
   for (const id of LIST.flatMap(family)) assert.equal(shown(w, id).querySelector('.panel-title').textContent, titleOf(id), `${id} is shown under its title`);
 });
 
-// Issue 2639: the 3D View tab's header showed a blank place next to the drag grip, as app.css cut its "Belt 3D" title
+// Issue 2639: the 3D View tab's header showed a blank place next to the drag grip, as the Board's stylesheet cut its "Belt 3D" title
 // to one hidden pixel. It shows its title as every other tab does. Bug it catches: a rule that hides the Belt 3D title
-// (or every panel title) again. jsdom has no layout, so the check is the computed styles of index.html's stylesheets
-// (app.css, then ct-shell.css), loaded into the page.
+// (or every panel title) again. jsdom has no layout, so the check is the computed styles of index.html's stylesheet
+// (ct-shell.css), loaded into the page.
 test('v2 page: the Belt 3D title shows in its header, as the other titles do', () => {
   const b = v2({ tab: 'belt3d' }), t = v2({ tab: 'tests' });
-  for (const w of [b, t]) { const st = w.document.createElement('style'); st.textContent = `${css}\n${read('ct-shell.css')}`; w.document.head.append(st); }
+  for (const w of [b, t]) { const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st); }
   const look = (w, id) => { const c = w.getComputedStyle(shown(w, id).querySelector('.panel-title')); return [c.position, c.width, c.height, c.overflow, c.clipPath, c.display, c.visibility]; };
   const belt = look(b, 'belt3d'), tests = look(t, 'tests');
   assert.notEqual(belt[1], '1px', 'the Belt 3D title is not cut to one pixel');

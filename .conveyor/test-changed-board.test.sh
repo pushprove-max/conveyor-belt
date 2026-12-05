@@ -23,10 +23,10 @@ cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-s
 mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/code.awk" "$R/conveyor/lib/"
 printf '%s\n' '{"outside": "conveyor/lib/code.awk"}' '{"area": "a", "file": "conveyor/x.sh"}' '{"area": "a", "test": "a.test.sh"}' > "$R/.conveyor/engine-areas.json"
 printf 't_aone() {\n  :\n}\n' > "$R/conveyor/tests/a.test.sh"; echo 'echo one' > "$R/conveyor/x.sh"
-(cd "$ROOT" && git ls-files -z "$D" .claude/dashboard/panels .claude/dashboard/app.css .claude/dashboard/app.js .claude/dashboard/belt3d-scene.js | tar -cf - --null -T -) | tar -xf - -C "$R" || { echo "not ok - the Board files could not be copied"; exit 1; }
+(cd "$ROOT" && git ls-files -z "$D" .claude/dashboard/panels .claude/dashboard/ct-shell.css .claude/dashboard/app.js .claude/dashboard/belt3d-scene.js | tar -cf - --null -T -) | tar -xf - -C "$R" || { echo "not ok - the Board files could not be copied"; exit 1; }
 # This checkout's links of the page's stylesheet, app.js and guide (.conveyor/test-links.json), so the links of the
 # other files changed below do not add to their lists.
-jq '{".claude/dashboard/app.css": .[".claude/dashboard/app.css"], ".claude/dashboard/app.js": .[".claude/dashboard/app.js"], "docs/board.md": .["docs/board.md"],
+jq '{".claude/dashboard/ct-shell.css": .[".claude/dashboard/ct-shell.css"], ".claude/dashboard/app.js": .[".claude/dashboard/app.js"], "docs/board.md": .["docs/board.md"],
   ".claude/scripts/__tests__/dashboard-view.ct2-selfheals.test.mjs": .[".claude/scripts/__tests__/dashboard-view.ct2-selfheals.test.mjs"]}' \
   "$HERE/test-links.json" > "$R/.conveyor/test-links.json" || { echo "not ok - the page's test links could not be read"; exit 1; }
 mkdir -p "$R/docs"; cp "$ROOT/docs/board.md" "$R/docs/board.md"; cp "$ROOT/docs-claims.test.sh" "$R/docs-claims.test.sh"
@@ -79,9 +79,9 @@ done
 
 # Issue 1439. Bug: a font size off the scale in the page's stylesheet did not list ct2-page-live, the test that checks
 # every font size there is on the scale, as no rule reads that test as the stylesheet's.
-got=$(listed .claude/dashboard/app.css 'font-size: var(--fs-sm);' 'font-size: 13px;')
+got=$(listed .claude/dashboard/ct-shell.css 'font-size: var(--fs-sm);' 'font-size: 13px;')
 has "$got" dashboard-view.ct2-page-live.test.mjs \
-  || no "a font size of 13px in app.css does not list dashboard-view.ct2-page-live.test.mjs: $(tr '\n' ' ' <<<"$got")"
+  || no "a font size of 13px in ct-shell.css does not list dashboard-view.ct2-page-live.test.mjs: $(tr '\n' ' ' <<<"$got")"
 
 # Bug: a focus call without preventScroll in app.js did not list the focus test, the test that checks every focus call
 # in .claude/dashboard, as no rule reads that test as app.js's, and main went red for it. Any code change to app.js

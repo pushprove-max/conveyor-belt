@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Panels in a narrow place (issue 1430) on Control Tower v2's page, which loads app.css (index.html), and ct-shell.css
-// sets none of these rules: the Metrics charts in a very narrow panel, the Release changes in its Small column and
+// Panels in a narrow place (issue 1430) on Control Tower v2's page, which loads ct-shell.css (index.html), its shell's
+// section setting none of these rules: the Metrics charts in a very narrow panel, the Release changes in its Small column and
 // the Rules' produce tiles and lanes in a small panel. jsdom lays nothing out and reads no @container rule, so each
-// case reads the rule of app.css that sets it: no width, scrollWidth or computed grid can be measured here.
+// case reads the rule of ct-shell.css that sets it: no width, scrollWidth or computed grid can be measured here.
 import assert from 'node:assert/strict';
 import { css, cases } from './dashboard-view.helpers.mjs';
 

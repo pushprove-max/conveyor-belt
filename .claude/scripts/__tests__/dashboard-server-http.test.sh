@@ -24,7 +24,7 @@ import dashboard_server as ds
 
 OUT = sys.argv[2]
 FILES = {'data.js': b'window.DASH = {"panels": {}, "pad": "%s"};\n' % (b'x' * 4000), 'app.js': b'(function () { "use strict"; }());\n' * 200,
-         'app.css': b'.card { color: var(--ink); }\n' * 200}
+         'ct-shell.css': b'.card { color: var(--ink); }\n' * 200}
 for name, body in FILES.items():
     with open(os.path.join(OUT, name), 'wb') as f:
         f.write(body)

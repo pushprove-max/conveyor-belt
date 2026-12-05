@@ -41,7 +41,7 @@ test('Held & Queued: a rule-skipped card links to Rules, which opens the Rules v
   const wait = { repo: 'sample', issue: 44, title: 'Second half', url: `${P}/44`, priority: 'P2', labels: [], reasons: [{ kind: 'waits', waitsFor: [20, 22] }] };
   const w = at('board');
   deliver(w, withOpen({ count: 10, split: { ...OPEN.split, labelOrRule: 4 }, held: clone(OPEN.held).concat([wait]) }));
-  const chip = bcard(w, 44).querySelector('.chip[data-reason="waits"]');
+  const chip = bcard(w, 44).querySelector('[data-reason="waits"]');
   assert.equal(chip.textContent, 'Waiting on #20, #22');
   assert.deepEqual(Array.from(chip.querySelectorAll('a.issue'), (a) => a.href), [`${P}/20`, `${P}/22`], 'each issue it waits on is a link to it');
   const link = bcard(w, 23).querySelector('a[data-act="rules-open"]');
@@ -91,7 +91,9 @@ test('On the Belt: a session\'s action is said as the kind of work, its full tex
     d.panels.belt.data.cards[0].live = { turns: 3, lastOutputAt: d.updatedAt, action };
     const w = at('active');
     deliver(w, d);
-    const el = panel(w, 'belt').querySelector('.live-action');
+    // The live line is in the card's Card Inspector (the row shows none).
+    panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] [data-act="inspect"]').click();
+    const el = w.document.querySelector('#card-inspect .insp-live .live-action');
     el.click();
     return [el.textContent, w.document.querySelector('#live-activity .term-body').textContent.replace(/^1/, '')];
   };

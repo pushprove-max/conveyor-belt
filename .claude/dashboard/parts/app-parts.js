@@ -12,7 +12,7 @@
   const bindNames = () => ({ chip, codeBox, fill, h, labelledPart } = app);
   // The shortest text drawn as a list of its sentences, and the shortest Metrics or Cost text drawn as its parts.
   const SENTENCES_MIN = 150, JOINED_MIN = 110;
-  // A code span longer than this is drawn as its own code block (app.css .finding-code), not in the line.
+  // A code span longer than this is drawn as its own code block (ct-shell.css .finding-code), not in the line.
   const CODE_MAX = 56;
   // The texts drawn as one list item a sentence: Health's next steps, a state's detail (stateBlock), a rule's words (on
   // the Rules tab and in the setup), a foot line and a hint.
@@ -292,6 +292,16 @@
     if (typeof n.shell === 'string') n.shell = plain(n.cloneNode(false));
     return n;
   }
+  // n, on the page, as edit changes it after its draw (a list opened with "N more", app-facts.js names): the parts that
+  // hold n keep how they were drawn (made, by mark) with n as it is after edit, so a redraw that draws n the same way
+  // keeps the part, and n, in place.
+  function edited(n, edit) {
+    const was = plain(n.cloneNode(true));
+    edit();
+    const now = plain(n.cloneNode(true));
+    for (let x = n; x; x = x.parentElement) if (typeof x.made === 'string') x.made = x.made.replace(was, () => now);
+    return n;
+  }
   // The keyed nodes of box that may move to another parent (key -> node): each key once in box and once in nodes. A key
   // twice on either side is matched only among its own siblings, so a key two lists share never takes a row of the other.
   function movable(box, nodes) {
@@ -472,6 +482,6 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { md, textParts, findingTitle, tagged, markChips, levelChip, earlierLine, marked, renew, patch, patchRow, refill, helpLine, setText, setAttr, setHidden, setStyle, setData };
+    return { md, textParts, findingTitle, tagged, markChips, levelChip, earlierLine, marked, renew, patch, patchRow, refill, edited, helpLine, setText, setAttr, setHidden, setStyle, setData };
   });
 })();

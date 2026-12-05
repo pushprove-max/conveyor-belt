@@ -246,6 +246,22 @@ fithigh() { # <worktree> <files that conflict, one a line> <the merge with its m
   printf -- '- %s\n' "${why[@]}"
   [ -z "$d" ] || printf '\nThe merge, from the conflicts with their markers to the text that replaced them:\n```diff\n%s\n```\n' "$d"
 }
+# What a landing conflict hit, as the reason of the start lines of the rebuild or port that follows it (landconflict(),
+# lib/cardland.sh), which the Board shows (track.jq conflictwhy): {reason: "Conflict in <files> with <by>"}, up
+# to three of the files git named in <why> (land()'s "rebase onto main conflicts: ..." text), and from the message of
+# main's last commit on them since <base>, the issue it closed ("#N") or else the card that landed it ("card <id>"),
+# from its line "Conveyor card <id>" or a branch card's "Conveyor card <id>, branch <branch>" (cardsubject()).
+# {} when git named no file. Bug: the Board gave every conflict the same reason, with no word on what conflicted.
+conflictof() { # <worktree> <base commit, or ""> <why>
+  local f=() by=''
+  mapfile -t f < <(sed -nE -e 's/^error: patch failed: (.+):[0-9]+$/\1/p' -e 's/^error: (.+): patch does not apply$/\1/p' -e 's/^U (.+)$/\1/p' \
+    -e "s/^Applied patch to '(.+)' with conflicts\\.\$/\\1/p" -e 's/^CONFLICT \([^)]*\): Merge conflict in (.+)$/\1/p' <<<"${3#rebase onto main conflicts: }" | awk '!s[$0]++')
+  [ ${#f[@]} -gt 0 ] || { echo '{}'; return 0; }
+  [ -z "$2" ] || by=$(git -C "$1" log -1 --format=%B "$2..refs/heads/$BRANCH" -- "${f[@]}" 2>/dev/null | sed -nE -e 's/^Closes #([0-9]+)$/#\1/p' -e 's/^Conveyor card ([^ ,]+)(, branch [^ ]+)?$/card \1/p'); by=${by%%$'\n'*}
+  jq -cn --arg by "$by" '$ARGS.positional as $f | ($f | length) as $n | {reason: ("Conflict in "
+    + (if $n == 1 then $f[0] elif $n <= 3 then ($f[:-1] | join(", ")) + " and " + $f[-1] else ($f[:3] | join(", ")) + " and \($n - 3) more" end)
+    + (if $by == "" then "" else " with \($by)" end))}' --args "${f[@]}"
+}
 # One fit of a card's change onto a main that moved (settle(), rebatch()) goes on the card's records: step fit, result
 # ok or failed, fitKind clean, threeway, union, judge or session, and sec, the seconds since the fit began. With no
 # start, no line: a stacked card's fit (settle()) goes onto another card's change, not main; its later move onto main is

@@ -50,12 +50,12 @@ const controlSaid = (ctx, body) => ctx.post('control', body).then((r) => r.text(
   () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }));
 window.DASH_APP.controlSaid = controlSaid;  // a card's buttons on the belt send through it too (panels/belt.js cardActs)
 // The block reasons with a fix Conveyor can run itself (docs/board.md, Needs you, which lists each): the reason's
-// start, the arguments the fix adds to retry after the issue, and what it does. Each here is a kept patch that cannot
+// start, the arguments the fix adds to retry after the issue, and what it does (its parts; n() is the issue as a new link). Each here is a kept patch that cannot
 // be used (card(), lib/card.sh): the issue is built again from nothing. A landing conflict has no Fix of its own: Retry already brings
 // the kept patch onto main in one session. A reason not here has no fix Conveyor can run, and shows no Fix. The /units pane reads this block in this form (hooks/actions.ts parseFixes).
 const FIXES = [
   [/^(worktree: the kept patch of card \S+ could not be taken out of the worktree|review [0-9]+: the engine could not compare the port with the kept patch)/,
-    ['--fresh'], (n) => `Fix builds ${n} again from nothing, without its kept work, which Conveyor cannot use. That work moves to kept-dropped/ in the state folder.`],
+    ['--fresh'], (n) => ['Fix builds ', n(), ' again from nothing, without its kept work, which Conveyor cannot use. That work moves to kept-dropped/ in the state folder.']],
 ];
 // The step a blocked card's next-step line names, by its kind of block (docs/board.md, Needs you), read from the first line
 // of its reason: the rest of it is a review finding or test output, which can hold any words. A review, test or
@@ -196,12 +196,14 @@ window.DASH_APP.panel({
     el.append(ctx.state('empty', 'Nothing needs you', 'Nothing blocks a card, and no test fails on main. No project refused a Conveyor update, and no visible change waits for your yes. No pipeline change waits for you, and no decision is open.'));
     // Each project whose snapshot is behind its card records (ctx.behind): its cards here are the records' own.
     ctx.behind(el, d && d.behind);
-    // A push failing while the loop tries it again needs nothing of the owner, but is said under the tick.
+    // A push failing while the loop tries it again needs nothing of the owner, but is said under the tick: the one calm chip, the pushes as a count tile,
+    // and each fix card's issue once a project (the first 3 and "N more", names()), a link when the failing push's issue gives its repository.
     const r = d && Array.isArray(d.retrying) ? d.retrying.filter((x) => x && typeof x === 'object') : [];
     if (!r.length) return;
-    const fixes = r.map((x) => x.fix).filter((n) => Number.isInteger(n) && n > 0);
-    const line = ctx.h('p', 'hint needs-retrying', `Nothing needs you. ${r.length === 1 ? 'One push fails' : `${r.length} pushes fail`}, and Conveyor tries again${fixes.length
-      ? `. ${fixes.length === 1 ? 'A fix card' : 'Fix cards'} (${fixes.map((n) => `#${n}`).join(', ')}) ${fixes.length === 1 ? 'is' : 'are'} on the belt` : ''}.`);
+    const seen = new Set(), fixes = r.filter((x) => Number.isInteger(x.fix) && x.fix > 0 && !seen.has(`${x.repo}#${x.fix}`) && seen.add(`${x.repo}#${x.fix}`));
+    const line = ctx.h('p', 'hint needs-retrying fact-row'), href = (i) => { const repo = ctx.text.repoOf(fixes[i]); return repo ? `${repo}/issues/${fixes[i].fix}` : ''; };
+    line.append(ctx.chip('Nothing needs you', 'ok'), ctx.text.count(r.length, `${r.length === 1 ? 'push fails' : 'pushes fail'}, tried again`, 'warn'), ...(fixes.length
+      ? [ctx.h('span', 'fact-label', fixes.length === 1 ? 'Fix card' : 'Fix cards'), ctx.text.names('issue', fixes.map((x) => `#${x.fix}`), href), ctx.chip('on the belt', 'info')] : []));
     line.setAttribute('role', 'status');
     el.append(line);
   },
@@ -261,7 +263,8 @@ window.DASH_APP.panel({
         : again ? ctx.chip('Retried, waiting for its turn', 'quiet') : kind === 'blocked' && hasNote(c) ? foremanChip() : ctx.chip('Blocked', 'bad'));
       const meta = h('p', 'row-meta');
       meta.append(ctx.tag(c.repo), ctx.since(c.since, ' ago'));
-      const n = c.issue > 0 ? `#${c.issue}` : 'its issue';
+      // The card's issue as each hint names it: a new named() link a call (a node shows in one place only), "its issue" with none.
+      const repo = ctx.text.repoOf(c), n = () => (c.issue > 0 ? ctx.text.named('issue', `#${c.issue}`, repo ? `${repo}/issues/${c.issue}` : '') : 'its issue');
       if (kind === 'blocked') return blockedRow(c, li, head, meta, n, again);
       li.append(head, h('p', 'reason', `What customers or staff will see: ${c.sentence || 'the reviewer gave no sentence'}`));
       // A follow-up whose change goes beyond the yes of an issue above it says what goes beyond it, as its reviewer said.
@@ -280,7 +283,8 @@ window.DASH_APP.panel({
       const steps = ctx.track(track, c.track, c.testSkip), at = steps ? steps.map((s) => s.state).lastIndexOf('failed') : -1;
       if (steps) {
         const sec = at >= 0 && typeof steps[at].sec === 'number' && Number.isFinite(steps[at].sec) ? ctx.took(steps[at].sec) : '';
-        if (at >= 0) out.push(h('p', 'stopped', `Failed at ${steps[at].name} (step ${at + 1} of ${steps.length})${sec ? ` after ${sec}` : ''}`));
+        // Where it stopped: the failed step as a chip, then which step of how many and how long it ran as measures.
+        if (at >= 0) { const p = h('p', 'stopped fact-row'); p.append(ctx.chip(`Failed at ${steps[at].name}`, 'bad'), ctx.text.measure('Step', at + 1, steps.length), ...(sec ? [ctx.text.measure('Ran for', sec)] : [])); out.push(p); }
         out.push(track, stepsOpen.has(c.card) ? Object.assign(ctx.trackDetail(c.track, c.card, null, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip), { open: true }) : ctx.trackShell(c.track, c.card, c.earlier, (det) => (det.closest('li') || {}).card || c));
       }
       const done = Array.isArray(c.reviews) ? c.reviews : [];
@@ -305,12 +309,14 @@ window.DASH_APP.panel({
     // one that failed its check (c.check names it) is pushed again only once a fix lands on main, and by the loop only
     // while Push on landing is on (owed(), conveyor/lib/push.sh): the hint says both, as the row does not read the rule. Once its
     // fix card landed (c.fix.state; listed then only while the rule is off or no loop runs), it says Push now. It, and a card already retried, has no buttons: what happens next is said under the failure.
+    // A landed fix: the check as code with the chip "on main", and its fix card with the chip "landed", then the step to take.
+    const fixedFacts = (c) => { const facts = h('span', 'fact-row'), card = typeof c.fix.card === 'string' ? c.fix.card : ''; facts.append(h('span', 'fact-label', 'The fix for'), ctx.text.named('test', String(c.check)), ctx.chip('on main', 'ok'), ...(card ? [h('span', 'fact-label', 'Fix card'), ctx.text.named('card', card), ctx.chip('landed', 'ok')] : [])); return facts; };
     const blockedRow = (c, li, head, meta, n, again) => {
       const { lead, rest } = ctx.failureShort(c), acts = !c.push && !again, landed = c.push && c.check && c.fix && typeof c.fix === 'object' && c.fix.state === 'landed';
-      const does = h('p', 'hint retry-does', landed ? `The fix for ${c.check} is on main${typeof c.fix.card === 'string' && c.fix.card ? `: fix card ${c.fix.card} landed` : ''}. Conveyor does not push it by itself while Auto-push landed cards is off or Conveyor is stopped. Use Push now.`
-        : c.push && c.check ? `Land a fix for ${c.check} on main. It does not retry until main moves. Then Conveyor pushes again by itself if Auto-push landed cards is on. If it is off, use Push now.`
+      const does = h('p', 'hint retry-does');
+      does.append(...(landed ? [fixedFacts(c), ' Conveyor does not push it by itself while Auto-push landed cards is off or Conveyor is stopped. Use Push now.'] : [c.push && c.check ? `Land a fix for ${c.check} on main. It does not retry until main moves. Then Conveyor pushes again by itself if Auto-push landed cards is on. If it is off, use Push now.`
         : c.push ? 'Conveyor pushes again by itself when the cause has a fix. You do not need to retry.'
-          : again ? `${n} is back in the queue. A new card builds it in its turn.` : `Retry puts ${n} back in the queue, and a new card builds it in its turn.`);
+          : again ? [n(), ' is back in the queue. A new card builds it in its turn.'] : ['Retry puts ', n(), ' back in the queue, and a new card builds it in its turn.']].flat()));
       // The Foreman's note and its age, above why the card failed: "Foreman: <note>", or "Waits for your answer: <note>".
       const f = noteOf(c);
       li.classList.toggle('is-foreman', hasNote(c));
@@ -327,7 +333,7 @@ window.DASH_APP.panel({
       if (acts) {
         const fix = fixOf(c);
         li.append(h('p', 'hint block-step', stepOf(c, ctx.failure(c).said)));
-        if (fix) li.append(h('p', 'hint fix-does', fix[2](n)));
+        if (fix) { const p = h('p', 'hint fix-does'); p.append(...fix[2](n)); li.append(p); }
         li.append(blockedActions(c, fix), ...(isPart(c) ? [window.DASH_APP.use('needs-amend', {}).amendBox(c, named(c), ctx)] : []));
         more.append(does);
       } else li.append(does);
@@ -439,7 +445,7 @@ window.DASH_APP.panel({
     const short = (s) => (typeof s === 'string' && s ? s.slice(0, 12) : null);
     const testsRow = (x) => {
       const li = h('li', 'row'), head = h('div', 'row-main');
-      const cases = Array.isArray(x.cases) ? x.cases.filter((c) => typeof c === 'string') : [];
+      const cases = Array.isArray(x.cases) ? x.cases.filter((c) => typeof c === 'string' && c) : [];
       const filed = typeof x.issue === 'number' && x.issue > 0;
       if (filed) head.append(ctx.issueLink(x));
       head.append(h('span', 'title', 'The whole test fails on main'), ctx.chip('Tests failing', 'bad'));
@@ -447,7 +453,10 @@ window.DASH_APP.panel({
       meta.append(h('span', null, x.repo), ctx.since(x.since, ' ago'));
       const at = short(x.to) || 'a commit not recorded';
       const range = short(x.from) ? `Failed at ${at}. It last passed at ${short(x.from)}.` : `Failed at ${at}. The record shows no run that passed before it.`;
-      li.append(head, h('p', 'reason', cases.length ? `Failing cases: ${cases.join(', ')}` : 'The run named no failing case.'), h('p', 'reason', range));
+      // The failing cases: their count as a tile, then their names as code (the first 3, and "N more").
+      const failing = h('p', `reason${cases.length ? ' fact-row' : ''}`, cases.length ? null : 'The run named no failing case.');
+      if (cases.length) failing.append(ctx.text.count(cases.length, cases.length === 1 ? 'failing case' : 'failing cases', 'bad'), ctx.text.names('test', cases, null, `${x.repo} fails on main`));
+      li.append(head, failing, h('p', 'reason', range));
       if (!filed) li.append(h('p', 'hint', 'Conveyor could not file an issue for it.'));
       li.append(meta);
       return li;

@@ -54,8 +54,9 @@ t_p2warmresume() {
 # Card c7's review 2, after review 1's P1 had its fix round (told 1), with the build session warm (<worktree>.claudelast
 # <age> seconds old). P2WARM: review 1's P1, then review 2's one new harm P2.
 P2WARM=('[P1] a.txt:1 the total is wrong' '[P2] a.txt:2 the count is one short')
+# The record holds the tools and route a Claude build records (cltools()), as fixresume() resumes only a session of the same.
 warmrec() { # <age>: the command, for afterrun's shell, that writes the build session's record <age> seconds old
-  echo 's=$(seat fix) && jq -cn --argjson s "$s" --argjson e "$((EPOCHSECONDS - '"$1"'))" "{id: \"b1-2\", agent: \$s.agent, model: \$s.model, account: \"\", end: \$e, ctx: 60000}" > "$wt.claudelast"'
+  echo 's=$(seat fix) && jq -cn --argjson s "$s" --argjson e "$((EPOCHSECONDS - '"$1"'))" --argjson t "$(cltools "$wt")" "{id: \"b1-2\", agent: \$s.agent, model: \$s.model, account: \"\", end: \$e, ctx: 60000} + \$t" > "$wt.claudelast"'
 }
 review2() { # <age> [<after>]
   setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo two >> a.txt' b.txt base; echo '{}' > "$FXWT.settings"

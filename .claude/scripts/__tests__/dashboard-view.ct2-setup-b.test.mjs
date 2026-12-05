@@ -350,9 +350,9 @@ test('Setup B: Set up later stays for the visit after a switch under Show to ano
 });
 
 // Bug it catches: the pick row's own rule set one column at every width, so Settings by card group stacked its label
-// above its controls on a desktop and a tablet. jsdom lays nothing out, so the rule is read from app.css: outside any
+// above its controls on a desktop and a tablet. jsdom lays nothing out, so the rule is read from ct-shell.css: outside any
 // @media or @container block, no rule for the pick row sets the row's columns (the base .rules-row's two stay).
-test('Setup B: app.css keeps the Settings by card group row in two columns on a desktop and a tablet', () => {
+test('Setup B: ct-shell.css keeps the Settings by card group row in two columns on a desktop and a tablet', () => {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, ''), blocks = [];
   let depth = 0, start = 0;
   for (let i = 0; i < text.length; i += 1) {
@@ -360,7 +360,7 @@ test('Setup B: app.css keeps the Settings by card group row in two columns on a 
     else if (text[i] === '}' && --depth === 0) { blocks.push(text.slice(start, i + 1).trim()); start = i + 1; }
   }
   const own = blocks.filter((b) => !b.startsWith('@') && /^\.rules-row\[data-rule="pick"\]\s*\{/.test(b));
-  assert.ok(own.length > 0, 'app.css has the pick row\'s own rule');
+  assert.ok(own.length > 0, 'ct-shell.css has the pick row\'s own rule');
   assert.deepEqual(own.filter((x) => /grid-template-columns/.test(x)), [], 'no top-level pick-row rule sets its columns');
 });
 
@@ -380,18 +380,18 @@ test('Setup B: a change under Show to a project not set up marks the Rules badge
   assert.equal(mark(w), '', 'back to sample: no badge');
 });
 
-// jsdom lays nothing out, so the layout is read from app.css's rules. Bug it catches: the setup kept the box's fixed
+// jsdom lays nothing out, so the layout is read from ct-shell.css's rules. Bug it catches: the setup kept the box's fixed
 // place and width over the page, or a phone row that does not stack, controls under 44px, or a sideways scroll.
 // The old Board's checks that the setup's side margins match its grid's padding (var(--sp-5), phone var(--sp-3)) are
 // deleted with that grid: on v2, ct-shell.css sets the grid's padding to 0.
-test('Setup B: app.css lays the setup out in the page on a desktop and a tablet, and stacked on a phone', () => {
+test('Setup B: ct-shell.css lays the setup out in the page on a desktop and a tablet, and stacked on a phone', () => {
   const rule = (sel, text = css) => { const m = new RegExp(`(^|\\n)\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`).exec(text); return m ? m[2] : null; };
   const desk = rule('.onboard');
   assert.ok(desk && !/position:\s*fixed/.test(desk) && !/width:\s*min\(/.test(desk), `.onboard is in the page, not a box over it: ${desk}`);
   assert.match(rule('.rules-row'), /grid-template-columns: minmax\(16ch, 26ch\) minmax\(0, 1fr\)/, 'a row: label and help left, control right');
   assert.match(rule('.onboard-steps'), /flex-wrap: wrap/, 'the steps wrap');
-  const phone = css.slice(css.indexOf('@media (max-width: 700px) {\n  .grid {'));
-  const block = phone.slice(0, phone.indexOf('\n}\n'));
+  // The phone block that holds the setup's rules (the old grid's rule that opened it is gone with that grid).
+  const block = css.split('@media (max-width: 700px) {').slice(1).map((b) => b.slice(0, b.indexOf('\n}\n'))).find((b) => b.includes('\n  .onboard {')) || '';
   assert.match(rule('.onboard .rules-row', block), /grid-template-columns: minmax\(0, 1fr\)/, 'phone: each row stacked');
   assert.match(rule('.onboard button, .onboard select, .onboard input:not([type="checkbox"]):not([type="radio"])', block), /min-height: 44px/, 'phone: controls 44px or more');
   assert.match(rule('.onboard label:has(input[type="checkbox"], input[type="radio"])', block) || '', /min-height: 44px/, 'phone: a checkbox\'s or radio\'s label (Serena\'s roles) 44px or more');

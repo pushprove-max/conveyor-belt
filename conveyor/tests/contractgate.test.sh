@@ -367,6 +367,22 @@ t_contractnohook() {
     || fail "the gate refused a change (change: $GADGET) though main's pre-push hook runs no contract check: $(cat "$T/$CASE/run.out")"
 }
 
+# #2969. Bug it catches: the fix line's reason was the first 300 characters of the check's output, so a check that
+# printed shell errors before its refusal left only "printf: Broken pipe" there, and the owner waived the check blind.
+# The reason holds the check's BLOCKED line: the writer it names and the test it wants.
+t_contractfixreason() {
+  contractmain '[]' 0
+  local noise="hook.sh: line 392: printf: Broken pipe"$'\n'"hook.sh: line 392: printf: write error: Broken pipe"
+  FXWT=$T/$CASE/cards/c7; git -C "$R" worktree add -q --detach "$FXWT" || fail "the card's worktree"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'contractrun() { CONTRACT_OUT=$(printf "%s\n" '"$(printf %q "$noise")"' "$MSG" "conveyor: a line after the refusal"); return 2; }
+    contractwaived() { return 1; }; readyrm() { :; }; locked() { :; }; began() { :; }; redbrief() { :; }; session() { echo "{}"; }
+    checkedgate() { jq -r .reason <<<"$7" > "$STUB/fixreason"; return 1; }
+    MSG='"$(printf %q "$MSG")"'; cfix=""; contractgate c7 7 "$FXWT" "{}" prompt br'
+  [ "$(cat "$STUB/fixreason" 2>&1)" = "contract: $MSG" ] \
+    || fail "the fix line's reason is not the check's refusal (check output: noise, then $MSG): $(cat "$STUB/fixreason" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
 # Card #7 with main's pre-push hook <hook> (lines after its shebang; it names CONVEYOR_PUSH_GATE, so the landing gate
 # runs it, pushgate() in lib/contract.sh), and the pack changed by the jq filter <tune>. Its build adds web.ts; its
 # reviews are GO. card() runs it to its landing or block.

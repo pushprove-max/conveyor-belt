@@ -16,10 +16,9 @@
 // same element from one refresh to the next, so only what changed is redrawn.
 (function () {
   const BEAT_MS = 4000;  // the step in progress beats once in this long, with motion on
-  const REVIEWS = window.DASH_APP.use('belt-reviews', {});  // a review line's fold (parts/belt-reviews.js)
   // On Control Tower v2 (index.html: its overlay slot, parts/ct-overlays.js): the List | Stages toggle, the Card
-  // Inspector and Live Activity (parts/belt-inspect.js). A row there shows its card's notes as chips, and its own lines
-  // (Done when, seats) are in its Inspector. A page with no v2 shell draws the belt as before.
+  // Inspector and Live Activity (parts/belt-inspect.js). A row there has the Inspect button, and its own lines
+  // (Done when, seats) are in its Inspector. A page with no v2 shell draws them under the row.
   const INSPECT = window.DASH_APP.use('belt-inspect', {});
   const v2 = INSPECT.v2;
   let view = 'list';  // v2's view of the belt: 'list' (the default) or 'stages'
@@ -28,7 +27,7 @@
   const LANE_KINDS = { issue: 'GitHub issues', followup: 'Review follow-ups', test: 'Test fixes', red: 'Main-red fixes', release: 'Release fixes', hand: 'Hand branches', heal: 'Self-heals' };
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const kindOf = (c) => (Object.prototype.hasOwnProperty.call(LANE_KINDS, c.cardKind) ? c.cardKind : 'issue');
-  // The lane card c started on ("Card 3", its picked line's), in its kind's colour (app.css .lk-*), the kind named on
+  // The lane card c started on ("Card 3", its picked line's), in its kind's colour (ct-shell.css .lk-*), the kind named on
   // hover and to a screen reader: never the colour alone. The list row and a Stages card draw it.
   function laneChip(ctx, c) {
     const k = kindOf(c), lc = ctx.chip(`Card ${c.lane}`, 'quiet');
@@ -71,19 +70,24 @@
     return el;
   }
   // When the card was picked up, and its overall time from then to now (the earlier cards' seconds added: its tooltip
-  // then says so, and "Show the time of every step" shows those earlier attempts).
+  // then says so, and the Card Inspector's Steps & Timeline shows those earlier attempts). Both are measures (ctx.text):
+  // Started and Overall.
   function times(c, ctx) {
-    const h = ctx.h, box = h('span', 'card-times');
+    const h = ctx.h, box = h('span', 'card-times fact-row');
     const start = c.start || c.pickedAt;
     if (!start) return box;
-    box.append(h('span', null, `started ${ctx.when(start)}`), h('span', null, ' · '));
+    box.append(ctx.text.measure('Started', ctx.when(start)));
     let all = null;
-    if (num(c.totalSec)) all = h('span', null, `${ctx.dur(c.totalSec)} overall`);
-    else if (c.pickedAt) all = ctx.since(c.pickedAt, ' overall', num(c.priorSec) ? c.priorSec : 0);
+    if (num(c.totalSec)) all = h('span', null, ctx.dur(c.totalSec));
+    else if (c.pickedAt) all = ctx.since(c.pickedAt, '', num(c.priorSec) ? c.priorSec : 0);
     else box.append(h('span', null, 'overall time not read'));
-    if (all) box.append(ctx.earlierTip(all, c.earlier));
+    if (all) box.append(ctx.text.measure('Overall', ctx.earlierTip(all, c.earlier)));
     return box;
   }
+  // Whether card c (its track t) runs a step now, so its row says the time in this step: a step of its track in work,
+  // or, with no track yet (a card read from the card records), a step begun. A track between steps, or a landed card
+  // that waits for Push landed (no step in work), runs none.
+  const runs = (c, t) => (t ? Array.isArray(t.steps) && t.steps.some((s) => s && s.state === 'now') : typeof c.stepAt === 'string' && c.stepAt !== '');
   // The pieces of a line in order, each [kind, value, make]: a piece whose kind and value are the ones shown stays that
   // node (its value is never compared as a node), and only a changed piece is drawn again (all of them when again). A
   // kept piece is never moved, so a focused link keeps its focus.
@@ -113,6 +117,57 @@
     shut: [['stop-card', 'Stop, keep work', 'final', 'Click again: stop this card and keep its work'],
       ['start-over', 'Start over', 'final', 'Click again: stop this card, drop its work and build it again']],
   };
+  // The step's pill of card c (what: doing()), as the row's meta line (passed and back null) and the Card Inspector's
+  // summary draw it: "Waiting on #N (state)", a fix by what started it (its reason on hover), "Review 3 passed" before
+  // the pill (passed: BELT_RULES.passedChip), or, back in Build after a landing conflict, "Back to Build" and its reason
+  // in place of the pill (back: BELT_RULES.backChips; the Build step names the rebuild).
+  function stepPill(ctx, c, what, passed, back) {
+    const h = ctx.h;
+    if (back) { const both = h('span', 'belt-now'); both.append(...back.map((x) => ctx.chip(...x))); return both; }
+    const [step, why] = [].concat(what), pill = ctx.chip(step, c.track && c.track.reason ? 'bad' : 'info');
+    if (why) ctx.tip(pill, why);
+    if (!passed) return pill;
+    const both = h('span', 'belt-now');
+    both.append(ctx.chip(...passed), pill);
+    return both;
+  }
+  // The live line of card c, in the Card Inspector's summary only (the row shows none): the step in progress, measured
+  // (how long it has run, how far a running test run has got: its tests, else its files, ctx.testProgress), why a push
+  // failed, and the running step's live fields, streamed as the session or review prints them: what it does now, its
+  // model replies (turns; none for a test run, which runs no model), and how long since its last output. A press on
+  // "now:" opens Live Activity with the card. The Inspector is an overlay that Live Activity takes the slot from: Esc
+  // then gives the focus back to the Inspector's opener (CT_OVERLAYS.dialog with no from), never to the hidden "now:".
+  function liveParts(ctx, c) {
+    const h = ctx.h, t = c.track && typeof c.track === 'object' ? c.track : null;
+    const since = (t && t.since) || c.stepAt;
+    const parts = [ctx.since(since, ' in this step')];
+    const prog = ctx.testProgress(t);
+    if (prog) parts.push(h('span', 'test-progress', prog));
+    // The reason in full, and on hover and tap too.
+    if (t && t.reason) parts.push(ctx.tip(h('span', 'failed', `Push failed: ${t.reason}`), `Push failed: ${t.reason}`));
+    const live = c.live && typeof c.live === 'object' ? c.live : null;
+    // What it does now, in words ("now: running a command"). A button, so the keyboard reaches it.
+    const actionEl = (a) => {
+      const b = h('button', 'live-action', `now: ${actionSaid(a)}`);
+      b.type = 'button';
+      b.dataset.act = 'live-activity';
+      b.title = 'Open Live Activity: the raw command or action';
+      b.addEventListener('click', () => INSPECT.activity(ctx, c, actionSaid(a), null, (from) => inspect(ctx, c, from)));
+      return b;
+    };
+    if (live && typeof live.action === 'string' && live.action) parts.push(actionEl(live.action));
+    if (live && c.step !== 'tests' && num(live.turns) && live.turns > 0) parts.push(h('span', null, `${live.turns} model ${live.turns === 1 ? 'reply' : 'replies'}`));
+    if (live && typeof live.lastOutputAt === 'string') parts.push(quiet(live.lastOutputAt, ctx));
+    return parts;
+  }
+  // The Card Inspector's lines of card c under its title (parts/belt-inspect.js, summary): its step's pill with its
+  // wait ("Waiting on #N"), "Review 3 passed" or "Back to Build" and its reason, then its live line in full.
+  function inspectLines(ctx, c) {
+    const h = ctx.h, step = h('div', 'insp-now'), line = h('p', 'insp-live');
+    step.append(stepPill(ctx, c, doing(c, ctx), window.BELT_RULES.passedChip(c.track), window.BELT_RULES.backChips(c.track)));
+    line.append(...liveParts(ctx, c));
+    return [step, line];
+  }
   // inspect: v2's Inspect button, put after the card's buttons, or null.
   function cardActs(box, c, ctx, acts, inspect = null) {
     const h = ctx.h, note = h('p', 'answer-note'), buttons = [];
@@ -141,8 +196,8 @@
   // Only the commands this Board knows, each once (Object.hasOwn: not a name such as toString), of card c's acts.
   const canOf = (c) => (Array.isArray(c.acts) ? [...new Set(c.acts)].filter((a) => typeof a === 'string' && Object.hasOwn(ACTS, a)) : []);
   // v2: card c's Card Inspector (parts/belt-inspect.js), at tab or the one it showed, with the card's buttons on
-  // Seats & Actions. from: the control pressed.
-  const inspect = (ctx, c, from, tab = null) => INSPECT.open(ctx, c, { tab, from, acts: (box, x) => cardActs(box, x, ctx, canOf(x)) });
+  // Seats & Actions and its step and live lines in its summary (inspectLines). from: the control pressed.
+  const inspect = (ctx, c, from, tab = null) => INSPECT.open(ctx, c, { tab, from, acts: (box, x) => cardActs(box, x, ctx, canOf(x)), lines: (x) => inspectLines(ctx, x) });
   function inspectButton(ctx, li) {
     const b = ctx.h('button', 'btn btn-primary', 'Inspect');
     b.type = 'button';
@@ -181,29 +236,6 @@
     return box;
   }
 
-  // Every recorded step and its time, on demand: its steps and earlier attempts are drawn only while it is open
-  // (ctx.trackDetail); closed, it is its summary alone (ctx.trackShell), holding what was drawn when it was last open
-  // (held), so it opens again with the same output boxes, earlier attempts and set-up open. It stays open or closed
-  // through a redraw, and the keyboard's place in it stays where it was. The focus is put back without scrolling: a
-  // focus that scrolls its element into view moved the page and the panel under the reader at each redraw. was: the
-  // "Show the time of every step" of the row's earlier card id, for a row that has none yet.
-  function every(li, c, ctx, was) {
-    const more = li.querySelector(':scope > .more'), cur = more.firstChild || was;
-    // The places the keyboard can be: a fold, a step's bar, a lint command's name (its tip is open on the new name only if it was open).
-    const keys = 'summary, .tl-item, .lint-cmd-word';
-    const at = more.firstChild ? Array.from(more.firstChild.querySelectorAll(keys)).indexOf(li.ownerDocument.activeElement) : -1;
-    const keep = ctx.focusKeeper();
-    const t = c.track && typeof c.track === 'object' ? c.track : null;
-    const drawn = cur && cur.querySelector(':scope > ol.timeline') ? cur : (cur && cur.held) || null;
-    let det;
-    if (cur && cur.open) { det = ctx.trackDetail(t, c.card, drawn || cur, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip); det.open = true; }
-    else { det = ctx.trackShell(t, c.card, c.earlier); det.held = drawn; }
-    more.replaceChildren(det);
-    const back = at >= 0 ? det.querySelectorAll(keys)[at] : null;
-    if (back && back.classList.contains('lint-cmd-word')) keep(back);
-    else if (back) back.focus({ preventScroll: true });
-  }
-
   window.DASH_APP.panel({
     id: 'belt',
     title: 'On the belt',
@@ -212,10 +244,10 @@
     order: 4,
     projects: true,  // filtered to one project, cap is that project's own (the part's byRepo)
     rows: 5,  // a card is four lines: five of them fill the panel's default length
-    // Its help lines (app.js, panel()): the steps, the count and the judge, each under the part it explains.
+    // Its help lines (app.js, panel()): the steps and the count, each under the part it explains. The judge's is in the
+    // Card Inspector's Reviews tab, with the reviews (parts/belt-inspect.js).
     help: [['.panel-head', 'afterend', 'Each card goes through Build, Review, Test, Land and Push. A project with Run the Test step Off has no Test. ▶ marks the step in work.'],
-      ['.panel-head', 'afterend', 'The count is cards building, of the Cards at once limit in Rules. Fix N is fix round N.'],
-      ['.review-judge-at', 'afterend', 'The judge decides which review findings the builder must fix.']],
+      ['.panel-head', 'afterend', 'The count is cards building, of the Cards at once limit in Rules. Fix N is fix round N.']],
     // Every card on the belt counts against the cap, in any step and waiting or not, but one that lands (offCap)
     // or has landed and waits for its push or for its issue to close, as the Cards building tile of the head counts them
     // (head.js). While a project's snapshot is behind its card records, the count is the loop's own now (the part's building, from
@@ -234,13 +266,14 @@
     // Each second, whether or not a new snapshot came: the time since a running step's last output counts on, and
     // the step in progress beats now and then (a short motion replayed by the clock, none under reduced motion).
     tick(el, ctx) {
-      el.querySelectorAll('time[data-output-at]').forEach((n) => {
+      // The open Card Inspector's (its summary's live line: parts/belt-inspect.js); a row shows none.
+      const insp = el.ownerDocument.getElementById('card-inspect');
+      (insp ? Array.from(insp.querySelectorAll('time[data-output-at]')) : []).forEach((n) => {
         const text = quietText(n.dataset.outputAt, ctx);
         if (n.textContent !== text) n.textContent = text;
       });
-      // A step in progress grows on its card's timeline, its time counting on; nothing else on the page moves. A
-      // closed timeline is not retimed.
-      el.querySelectorAll('.track-detail[open]').forEach((det) => { if (det.retime) det.retime(); });
+      // A step in progress grows on its card's timeline (in the open Inspector), its time counting on; nothing else on
+      // the page moves.
       INSPECT.tick();
       if (!ctx.motion()) return;
       const t = Date.now();
@@ -249,7 +282,8 @@
       // The beats restart with no forced layout (no read of offsetWidth): the class goes off from all now and comes
       // back on in a later frame. The frame's own style step must see the class off first, and frame callbacks run
       // before that step, so the class comes back in the frame after the next one.
-      const chips = Array.from(el.querySelectorAll('.step6[data-state="now"] .step-chip, .tl-item[data-state="now"] .tl-bar'));
+      // The open Card Inspector's timeline (a belt card's every step) beats as the rows do.
+      const chips = [el, insp].flatMap((x) => (x ? Array.from(x.querySelectorAll('.step6[data-state="now"] .step-chip, .tl-item[data-state="now"] .tl-bar')) : []));
       if (!chips.length) return;
       chips.forEach((c) => c.classList.remove('beat'));
       const on = () => chips.forEach((c) => c.classList.add('beat'));
@@ -277,14 +311,10 @@
       // A panel drawn whole (ctx.whole: a new time format, project or model name) keeps no row as it was.
       const again = ctx.whole;
       ctx.list(el.firstChild, d.cards, (c) => `${c.repo}:${c.card}`, () => {
-        const li = h('li', 'row belt-card'), more = h('div', 'more');
-        li.append(h('div', 'row-main'), h('p', 'row-meta'), h('ol', 'track6'), h('div', 'answer card-acts'), h('p', 'track-now'), h('ul', 'reviews'), more);
-        // "Show the time of every step" draws its steps when it opens, and drops them when it closes. toggle does not bubble: it is
-        // caught on its way down, and only for "Show the time of every step" itself, never a fold inside it.
-        more.addEventListener('toggle', (e) => {
-          const det = e.target;
-          if (det.parentNode === more && det.open !== Boolean(det.querySelector(':scope > ol.timeline')) && li.card) every(li, li.card, ctx, null);
-        }, true);
+        const li = h('li', 'row belt-card');
+        // Only the head, one meta line, the track and the buttons: the live line, the reviews, the note chips, "Back to
+        // Build" and every recorded step (its Steps & Timeline tab) are in the card's Inspector (inspectLines, INSPECT).
+        li.append(h('div', 'row-main'), h('p', 'row-meta'), h('ol', 'track6'), h('div', 'answer card-acts'));
         return li;
       }, (li, c) => {
         // A card whose part is as it was keeps its row as it is: one card's new figures redraw only that card.
@@ -292,34 +322,19 @@
         if (li.json === json && !again) return;
         li.json = json;
         li.card = c;
-        const [head, meta, track, acts, now, reviews, more] = li.children;
+        const [head, meta, track, acts] = li.children;
         // Each part of the row is drawn again only when what it shows changed (its key, kept on the node).
         const redo = (node, key) => { const k = JSON.stringify(key); if (node.key === k && !again) return false; node.key = k; return true; };
         const what = doing(c, ctx);
-        // Each piece of the head is drawn again only when what it shows changed (pieces): a new step redraws its pill,
-        // never the issue link that may hold the focus. The title is the same node from one refresh to the next, its
+        // Each piece of the head (the reference, the title, the parent, the lane) is drawn again only when what it shows
+        // changed (pieces), never the issue link that may hold the focus. The title is the same node from one refresh to the next, its
         // text set in place only when the title changed (title.said), as a finding's title is drawn as its parts after
         // (textParts), so its text is not the title's.
         const said = c.title || 'untitled', heads = [['link', [c.issue, c.name, c.part, c.url], () => ctx.issueLink(c)], ['title', null, () => h('span', 'title')]];
         if (typeof c.parent === 'number' && c.parent > 0) heads.push(['parent', c.parent, () => h('span', 'parent', `↳ #${c.parent}`)]);
-        // The lane it started on ("Card 3", its picked line's), in its kind's colour (app.css .lk-*), the kind named
+        // The lane it started on ("Card 3", its picked line's), in its kind's colour (ct-shell.css .lk-*), the kind named
         // on hover and to a screen reader: never the colour alone.
         if (Number.isInteger(c.lane) && c.lane >= 1) heads.push(['lane', [c.lane, kindOf(c)], () => laneChip(ctx, c)]);
-        heads.push(['times', [c.start, c.pickedAt, c.totalSec, c.priorSec, c.earlier], () => times(c, ctx)]);
-        // v2: its notes as chips (stalls, the card it waits behind, its slot beyond the cap, its split), in place of
-        // the lines under the row.
-        if (ct) heads.push(['notes', [c.stalls, c.gaveWay, c.gaveWayFixing, c.beyond, c.issue, c.split], () => { const s = h('span', 'belt-notes'); s.append(...INSPECT.noteChips(ctx, c)); return s; }]);
-        // After a passed review, while the card gets ready to land or is between steps: "Review 3 passed" before the
-        // step's pill, the two in one piece so they wrap together.
-        const passed = window.BELT_RULES.passedChip(c.track);
-        heads.push(['pill', [what, Boolean(c.track && c.track.reason), passed], () => {
-          const [step, why] = [].concat(what), pill = ctx.chip(step, c.track && c.track.reason ? 'bad' : 'info');
-          if (why) ctx.tip(pill, why);
-          if (!passed) return pill;
-          const both = h('span', 'belt-now');
-          both.append(ctx.chip(...passed), pill);
-          return both;
-        }]);
         pieces(head, heads, again);
         const title = head.children[1];
         // On v2 through the Board's shared text part (a code span for text in backticks), as the Inspector draws it.
@@ -330,7 +345,7 @@
         // The dollars and the tokens (the builder's and the reviewer's together) are the finished steps and the running one so far; before
         // any token is read there is no figure, and when the running session's route reports no usage until it ends (atEnd), it says so.
         const tok = c.tokens && num(c.tokens.claude) && num(c.tokens.codex) ? c.tokens.claude + c.tokens.codex : null;
-        // One unwrapped piece of the meta row, dollars and tokens together a held width (app.css, .live-cost): it counts on as refreshes come.
+        // One unwrapped piece of the meta row, dollars and tokens together a held width (ct-shell.css, .live-cost): it counts on as refreshes come.
         // A proof run that waits for a test slot (its live action, testrun.sh) runs no tests yet.
         const slotWait = c.step === 'proof' && c.live && typeof c.live.action === 'string' && c.live.action.startsWith('waiting for a test slot');
         // The effort the step runs at beside its model, as the seat lines name it (board.js seatText()); none known, the model alone.
@@ -343,17 +358,28 @@
         const testNow = !!(t && Array.isArray(t.steps) && t.steps[3] && t.steps[3].state === 'now');
         const skipped = c.testSkipped === true && !testNow;
         const model = c.fromRecords === true ? 'new card: details come with the next snapshot' : (c.model ?`${ctx.modelName(c.model)}${typeof c.effort === 'string' && c.effort ? ` at ${c.effort}` : ''}` : '') || (slotWait ? 'waiting for a test slot' : skipped && (c.step === 'tests' || c.step === 'landing') ? 'waiting to land' : c.step === 'tests' || c.step === 'proof' ? 'running tests' : 'no AI model in this step');
-        if (redo(meta, [c.repo, model])) meta.replaceChildren(ctx.tag(c.repo), h('span', null, model), h('span', 'live-cost'));
-        // The cost is the same node from one change to the next: the dollars are drawn again only when they changed (so
-        // they count on from the figure shown), the tokens' text is set in place.
+        // The meta line, each piece kept as its node while what it shows is as it was (pieces): when the card was picked
+        // up and its overall time, the step's pill (in the bad colour after a failed push), the time in this step while
+        // a step runs (runs), the project, the model and the cost. The dollars are drawn again only when they changed
+        // (so they count on from the figure shown); the tokens' number is set in place below. As parts (ctx.text): the
+        // dollars the measure Cost so far, the tokens a count tile, left out until a token is read.
+        const since = (t && t.since) || c.stepAt;
+        const metas = [['times', [c.start, c.pickedAt, c.totalSec, c.priorSec, c.earlier], () => times(c, ctx)],
+          ['pill', [what, Boolean(t && t.reason)], () => stepPill(ctx, c, what, null, null)]];
+        if (runs(c, t) && since) metas.push(['since', since, () => ctx.since(since, ' in this step')]);
+        metas.push(['repo', c.repo, () => ctx.tag(c.repo)], ['model', model, () => h('span', null, model)],
+          ['cost', [c.card, c.reading, c.atEnd, c.usd, c.estimate === true], () => {
+            const s = h('span', 'live-cost');
+            if (c.reading) s.append(ctx.text.measure('Cost so far', ctx.number(`usd:${c.card}`, c.usd, (v) => ctx.money(v, c.estimate === true))), ctx.text.count('', 'tokens'));
+            else s.append(c.atEnd === true ? 'cost shown when the step ends' : 'no reading yet');
+            return s;
+          }]);
+        pieces(meta, metas, again);
         const cost = meta.lastChild;
-        if (redo(cost, [c.card, c.reading, c.atEnd, c.usd, c.estimate === true])) {
-          if (c.reading) cost.replaceChildren(ctx.number(`usd:${c.card}`, c.usd, (v) => ctx.money(v, c.estimate === true)), h('span'));
-          else cost.replaceChildren(c.atEnd === true ? 'cost shown when the step ends' : 'no reading yet');
-        }
         if (c.reading) {
-          const text = tok !== null ? ` · ${count(tok)} tokens so far` : typeof c.usd === 'number' ? ' so far' : '';
-          if (cost.lastChild.textContent !== text) cost.lastChild.textContent = text;
+          const tile = cost.lastChild, n = tok !== null ? count(tok) : '';
+          tile.hidden = tok === null;
+          if (tile.firstChild.textContent !== n) { tile.firstChild.textContent = n; tile.classList.toggle('fact-zero', tok === 0); }
         }
         // Its Test step that ran no test stays drawn, skipped as the track gives it, with the rule Skip the Test step on too.
         track.hidden = !ctx.track(track, t, skipped ? false : c.testSkip);
@@ -362,65 +388,6 @@
         // Only the commands this Board knows (canOf); on v2, then Inspect.
         const can = canOf(c);
         if (redo(acts, [c.repo, c.card, ct, ...can])) cardActs(acts, c, ctx, can, ct ? inspectButton(ctx, li) : null);
-        // The step in progress, measured: how long it has run, how far a running test run has got (its tests, else
-        // its files: ctx.testProgress), why a push failed.
-        // Each piece is its kind, what it shows and how to draw it. A piece whose kind and value are the ones shown stays
-        // that node (never compared as a node: an open popover marks its item), so a tapped live action or push error
-        // keeps its popover open through a token update.
-        const since = (t && t.since) || c.stepAt;
-        const parts = [['since', since, () => ctx.since(since, ' in this step')]];
-        const prog = ctx.testProgress(t);
-        if (prog) parts.push(['prog', prog, () => h('span', 'test-progress', prog)]);
-        // The line is one line high (app.css, .track-now): a text cut to fit there carries its full text as its title,
-        // and a tap opens it (a phone shows no title).
-        const full = (cls, text) => ctx.tip(h('span', cls, text), text);
-        if (t && t.reason) parts.push(['failed', t.reason, () => full('failed', `Push failed: ${t.reason}`)]);
-        // The running step's live fields, streamed as the session or review prints them: what it does now,
-        // its model replies (turns; none for a test run, which runs no model), and how long since its last output.
-        const live = c.live && typeof c.live === 'object' ? c.live : null;
-        // What it does now, in words ("now: running a command"); the command or file itself on hover and tap. A button,
-        // so the keyboard reaches it: Enter opens the same words a tap does.
-        // On v2 a press opens Live Activity (parts/belt-inspect.js), with the card as it is then (li.card).
-        const actionEl = (a) => {
-          const b = h('button', 'live-action', `now: ${actionSaid(a)}`);
-          b.type = 'button';
-          if (!ct) return ctx.tip(b, a);
-          b.dataset.act = 'live-activity';
-          b.title = 'Open Live Activity: the raw command or action';
-          b.addEventListener('click', () => {
-            const x = li.card, on = x && x.live && typeof x.live.action === 'string' ? x.live.action : a;
-            INSPECT.activity(ctx, x, actionSaid(on), b, (from) => inspect(ctx, li.card, from));
-          });
-          return b;
-        };
-        if (live && typeof live.action === 'string' && live.action) parts.push(['action', live.action, () => actionEl(live.action)]);
-        if (live && c.step !== 'tests' && num(live.turns) && live.turns > 0) parts.push(['turns', live.turns, () => h('span', null, `${live.turns} model ${live.turns === 1 ? 'reply' : 'replies'}`)]);
-        if (live && typeof live.lastOutputAt === 'string') parts.push(['quiet', live.lastOutputAt, () => quiet(live.lastOutputAt, ctx)]);
-        pieces(now, parts, again);
-        // One row a finished review: its state chip, a mark a severity count (the chip alone when none were counted).
-        // Each line is kept by its review (ctx.list): a review that comes adds its line, and the earlier lines stay.
-        const done = (Array.isArray(c.reviews) ? c.reviews : []).map((r, i) => ({ r, key: `${i}:${JSON.stringify(r)}` }));
-        reviews.hidden = done.length === 0;
-        if (again) reviews.replaceChildren();
-        // Each line is a fold that opens to the review's findings (parts/belt-reviews.js); a kept one learns the card's
-        // count of reviews, so an open one reads again once a new review came.
-        // Its row: REVIEWS.row (the review's parts and judge chips, the list of the chip open, why the fix loop ended).
-        ctx.list(reviews, done, (x) => x.key, ({ r }) => REVIEWS.row(ctx, c, r, done.length, !c.landed),
-          (row) => REVIEWS.rowSync(row, done.length, !c.landed, c));
-        // A retried card has a new card id, so its row is new: until it has drawn once, what was open is taken from
-        // the row of its latest earlier card id still shown ("Show the time of every step" and its earlier attempts stay open).
-        let was = null;
-        if (!more.firstChild && Array.isArray(c.earlier)) {
-          const rows = Array.from(el.firstChild.children);
-          const prev = c.earlier.slice().reverse().map((e) => e && rows.find((r) => r !== li && r.dataset.key === `${c.repo}:${e.card}`)).find(Boolean);
-          was = prev ? prev.querySelector(':scope > .more > details.track-detail') : null;
-        }
-        // A drawn "Show the time of every step" stays the node it is: closed, it is its summary alone, so only whether it
-        // shows changes; open, it is drawn again only when the card's steps changed (every keeps what was open in it).
-        const steps = redo(more, [t, c.card, c.earlier, c.repo]), cur = more.firstChild;
-        if (!cur) every(li, c, ctx, was);
-        else if (cur.open) { if (steps) every(li, c, ctx, null); }
-        else { const shown = !ctx.trackShell(t, c.card, c.earlier).hidden; if (cur.hidden === shown) cur.hidden = !shown; }
         // The card's own lines from the Board: its Done-when check, stalls, split and seats, "Waiting behind #N" and the
         // slot beyond the cap (panels/board.js, cardFoot), these two drawn from the row (c: gaveWay, gaveWayFixing,
         // beyond) with this panel's ctx while the Board holds no project (every project shown). On v2 they are in the

@@ -4,7 +4,7 @@
 // and Landed Today. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { T0, iso, css, deliver, next, trackOf, full, cases, openEvery } from './dashboard-view.helpers.mjs';
-import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
+import { v2, shown, inspectSteps } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const at = (s) => iso(T0 - 1000000 + s * 1000);
@@ -13,7 +13,8 @@ const SHELL = 'bash .conveyor/lint-shell.sh {files}';
 const RUFF = "command -v ruff >/dev/null || { echo 'lint: missing ruff'; exit 127; }; ruff check --no-fix {files}";
 const REASON = 'lint command 1 (bash .conveyor/lint-shell.sh {files}): pass, 4 s; lint command 2 (size, limit 800 lines): pass, 1 s';
 
-// The Every step detail of a card whose steps are the records, as v2 draws it at On the Belt.
+// The Every step detail of a card whose steps are the records, as v2 draws it for a card on the Belt: in its Card
+// Inspector (inspectSteps), drawn again there on a refresh.
 function drawn(records, now = 'review 1') {
   const w = v2({ query: '?tab=overview&view=active' });
   const data = full();
@@ -23,8 +24,8 @@ function drawn(records, now = 'review 1') {
   put(now);
   deliver(w, data);
   const row = () => shown(w, 'belt').querySelector(`li[data-key="sample:${card.card}"]`);
-  const d = openEvery(w, row().querySelector('details.track-detail'));
-  return { w, d, redraw: (name) => { put(name); next(w, data); return row().querySelector('details.track-detail'); } };
+  const d = inspectSteps(w, row());
+  return { w, d, redraw: (name) => { put(name); next(w, data); return w.document.querySelector('#card-inspect .insp-body > details.track-detail'); } };
 }
 const detail = (records) => drawn(records).d;
 // v2's page at Live Floor's Landed Today with a landed card whose lint step ran these commands, not yet pushed.
@@ -210,7 +211,7 @@ test('a failed deepEqual of a pooled case prints its expected and actual values 
 });
 
 // Bug it guards (#1884, D4): on a phone a lint command's name, chip and time were squeezed on one row. The name has a
-// line of its own, the chip and the time under it. A text check of app.css, which index.html loads: jsdom has no layout
+// line of its own, the chip and the time under it. A text check of ct-shell.css, which index.html loads: jsdom has no layout
 // to measure.
 test('on a phone a lint command shows its name on one line, then its chip and its time', () => {
   const phone = /@media \(max-width: 700px\) \{[^}]*\.lint-cmd-head, \.test-file-head \{ grid-template-columns: max-content max-content; \}\s*\.lint-cmd-head > \.lint-cmd-word,[^{]*\{ grid-column: 1 \/ -1; \}/;
@@ -269,7 +270,8 @@ test('an open Show command stays open when the card is drawn again', () => {
 });
 
 // Bug it guards (#1367): a live update (the review ends) drew the card's timeline again and the keyboard fell off the
-// command name, which closed its tip. The focus returns to the same name in the new timeline, with its tip open.
+// command name, which closed its tip. The focus returns to the same name in the new timeline, with its tip open: in
+// the card's Card Inspector, the one place a belt card's timeline is (belt-inspect.js, stepPlace).
 test('keyboard focus stays on a command name, and its tip stays open, when the card is drawn again', () => {
   const { w, d, redraw } = drawn([{ name: 'lint', state: 'done', sec: 5, at: at(10), why: REASON, lint: [
     { n: 1, run: SHELL, result: 'pass', sec: 4, findings: 0 }, { n: 2, run: RUFF, result: 'pass', sec: 1, findings: 0 }] }]);
@@ -284,19 +286,9 @@ test('keyboard focus stays on a command name, and its tip stays open, when the c
 });
 
 // Bug it guards (#1367): the keyboard returning to the name fired focusin, which opened again a tip the reader had
-// closed with Escape. The focus returns and the tip stays shut.
-test('a tip closed with Escape stays shut when the card is drawn again', () => {
-  const { w, d, redraw } = drawn([{ name: 'lint', state: 'done', sec: 5, at: at(10), why: REASON, lint: [{ n: 1, run: RUFF, result: 'pass', sec: 1, findings: 0 }] }]);
-  d.querySelector('.lint-cmd-word').focus();
-  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' }));
-  const box = w.document.getElementById('tip');
-  assert.equal(box.hidden, true, 'Escape closed the tip');
-  const word = redraw('review 2').querySelector('.lint-cmd-word');
-  assert.equal(w.document.activeElement, word, 'the keyboard is on the same name');
-  assert.equal(box.hidden, true, 'its tip is still shut');
-});
-
-// Bug it guards (#1367): the same in Landed, whose row is drawn again when its push state changes.
+// closed with Escape. The focus returns and the tip stays shut. (In a belt card's Card Inspector, Escape closes the
+// Inspector itself, parts/ct-overlays.js, so this is a Landed row's case.) Landed's row is drawn again when its push
+// state changes.
 test('in the Landed panel, a tip closed with Escape stays shut when the row is drawn again', () => {
   const { w, data, card, row, d } = landed([{ n: 1, run: RUFF, result: 'pass', sec: 1, findings: 0 }]);
   d.querySelector('.lint-cmd-word').focus();

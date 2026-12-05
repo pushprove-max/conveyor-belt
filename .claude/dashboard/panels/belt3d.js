@@ -36,6 +36,8 @@
   // landed counts the newest landed cards the snapshot keeps, not the day's count (Landed today): so "Just landed", as its bay.
   const HEAD = { run: 'Running', blocked: 'Stuck', waiting: 'Waiting', held: 'Held', queued: 'Queued', landed: 'Just landed' };
   const BAYS = [['queued', 'Queued'], ['waiting', 'Waiting on a card'], ['held', 'Held'], ['landed', 'Just landed']];
+  // The chip tone of a card's state in the details, as its bay's colour (ct-shell.css .b3-c-*).
+  const TONE = { run: 'info', blocked: 'bad', waiting: 'warn', held: 'quiet', queued: 'quiet', landed: 'ok' };
   const MARK = { done: '✓', now: '▶', skipped: '–', failed: '✕', todo: '' };
   const SIGN = { done: '✓', skipped: '–', failed: '✕' };
   const ORD = ['next up', '2nd in line', '3rd in line'];
@@ -175,6 +177,12 @@
     return mins(c) < 1 ? 'Landed just now' : `Landed ${time(c)} ago`;
   }
   const say = (c) => (c.kind === 'run' ? 'Running: ' : '') + status(c);
+  // The state a chip of the details shows a card in, word and colour from the one kind: a card on the belt that waits
+  // for another to land first is waiting; any other card its own kind.
+  const shownKind = (c) => (c.kind === 'run' && c.waitsOn !== null && c.waitsOn !== undefined && !progress(c) ? 'waiting' : c.kind);
+  // The state of a card that waits on others, as a chip of the details says it: its word alone (Waiting, Held), as the
+  // cards it waits on are links in its line below (dep). null for any other card.
+  const chipWord = (c) => (shownKind(c) !== c.kind ? HEAD.waiting : (c.kind === 'held' || c.kind === 'waiting') && c.waitsFor.length ? HEAD[c.kind] : null);
   // A running card that went back: the way it went (from, to), else null; its status's amber second line; its round,
   // past the first, else null.
   const backWay = (c) => (c.kind === 'run' && c.back ? c.back : null);
@@ -185,8 +193,13 @@
   // A card's number, or a main-red fix card's name (it has no issue): "Main is red (<commit>)".
   const no = (c) => c.name || `#${c.issue}`;
   const named = (c) => (view.multi ? `${c.repo} ${no(c)}` : no(c));
-  // What a card waits on: the first card of that issue (on the belt, stuck, queued, then landed).
-  const find = (c, n) => view.byIssue.get(`${c.repo}#${n}`) || null;
+  // What a card waits on: the first card of that issue (on the belt, stuck, queued, then landed). n as ctx.text.issueRef
+  // reads it: an issue of c's own project by its number, one of another repository by its address.
+  const find = (c, n) => {
+    const x = view.ctx.text.issueRef(c.url, n);
+    if (!x) return null;
+    return x.name ? (x.url && view.cards.find((d) => d.url === x.url)) || null : view.byIssue.get(`${c.repo}#${x.issue}`) || null;
+  };
   const where = (d) => (d.kind === 'run' ? `now in ${NAMES[d.at]}` : KIND[d.kind].toLowerCase());
   function bayLine(c, i) {
     if (c.kind === 'queued') return ORD[i] || 'in line';
@@ -444,8 +457,9 @@
     const head = h('h2');
     head.append(ctx.issueLink(c));
     if (view.multi) head.append(h('span', 'b3-repo', c.repo));
-    const chip = h('p', `b3-chip b3-c-${c.kind}`);
-    chip.append(h('i'), say(c));
+    // A card that waits on others says its state alone (chipWord): the cards it waits on are links in its lines below (dep).
+    const chip = h('p', `b3-chip b3-c-${shownKind(c)}`);
+    chip.append(h('i'), chipWord(c) || say(c));
     const six = h('ol', 'b3-six');
     // A card of a project that skips the Test step (testSkip) lists no Test step, as its track on the belt does, but
     // a Test step that failed or is in work stays: it is the step the card stopped in.
@@ -484,16 +498,31 @@
       });
     }
     if (c.kind === 'blocked') parts.push(h('h3', null, c.yes ? 'Waiting for your yes' : 'Stuck because'), h('p', 'why', c.reason), h('p', null, Number.isNaN(c.since) ? '' : `${c.yes ? 'Waiting' : 'Stuck'} for ${time(c)}.`));
-    if (c.kind === 'run' && c.waitsOn !== null && c.waitsOn !== undefined) { const d = find(c, c.waitsOn); parts.push(h('h3', null, 'Waiting on'), h('p', null, `${ref(c.waitsOn)}${d ? ` ${d.title} (${status(d)})` : ''}, to land first`)); }
-    if (c.kind === 'waiting') parts.push(h('h3', null, 'Waiting on'), ...c.waitsFor.map((n) => { const d = find(c, n); return h('p', null, `${ref(n)}${d ? ` ${d.title} (${status(d)})` : ''}`); }));
+    // A card c waits on, as parts (ctx.text): its issue a link (the found card's address, else the one ctx.text.issueRef
+    // makes from c's own), then, when the Board has that card (find), its title and its state a chip in the colour of
+    // the state shown (shownKind). A list of them shows 3 and an "N more" button for the others (names), in one line.
+    const dep = (n) => {
+      const d = find(c, n), x = ctx.text.issueRef(c.url, n), to = d && typeof d.url === 'string' ? d.url : x && x.url, s = h('span', 'b3-dep');
+      s.append(ctx.text.named('issue', ref(n), to || undefined), ...(d ? [...(d.title ? [h('span', null, d.title)] : []), ctx.chip(chipWord(d) || status(d), TONE[shownKind(d)] || 'quiet')] : []));
+      return s;
+    };
+    const deps = (...xs) => { const p = h('p', 'fact-row b3-deps'); p.append(...xs); return p; };
+    const all = () => ctx.text.names(c.waitsFor, null, dep, `b3 ${c.repo}#${c.issue} waits`);
+    if (c.kind === 'run' && c.waitsOn !== null && c.waitsOn !== undefined) parts.push(h('h3', null, 'Waiting on'), deps(dep(c.waitsOn), 'to land first'));
+    if (c.kind === 'waiting') parts.push(h('h3', null, 'Waiting on'), deps(all()));
     // Releasing it is needed, not enough: an open issue it depends on, or a rule that skips it, still keeps it back.
     if (c.kind === 'held') parts.push(h('h3', null, 'Held'), h('p', null, 'Held on the Board. Conveyor does not pick it until someone releases it.'),
-      ...c.waitsFor.map((n) => { const d = find(c, n); return h('p', null, `Waits on ${ref(n)}${d ? ` ${d.title} (${status(d)})` : ''}`); }));
-    if (c.usd !== null) parts.push(h('p', 'b3-meta', `Cost so far ${ctx.money(c.usd, c.estimate)}${c.kind === 'run' && c.turns !== null && c.turns !== undefined ? ` · ${c.turns} turns in this step` : ''}`));
-    // The × stays: the text is redrawn as the card's time runs, and a × drawn anew between its press and its release
-    // lost the click (the browser gives it to the element pressed, then gone), so the details did not close.
-    while (view.close.nextSibling) view.close.nextSibling.remove();
-    box.append(...parts);
+      ...(c.waitsFor.length ? [deps('Waits on', all())] : []));
+    // Its cost a measure and, on the belt, its model turns in this step a count tile (ctx.text).
+    if (c.usd !== null) {
+      const meta = h('p', 'b3-meta fact-row');
+      meta.append(ctx.text.measure('Cost so far', ctx.money(c.usd, c.estimate)), ...(c.kind === 'run' && num(c.turns) ? [ctx.text.count(c.turns, 'turns in this step')] : []));
+      parts.push(meta);
+    }
+    // Drawn in place (ctx.patch): the text is redrawn as the card's time runs, and a node drawn anew lost what it held.
+    // The × (already in the box) stays: one drawn anew between its press and its release lost the click (the browser
+    // gives it to the element pressed, then gone), so the details did not close. A link kept keeps the keyboard focus.
+    ctx.patch(box, [view.close, ...parts]);
   }
 
   // ---- what the scene draws, as plain data and the elements it places ----

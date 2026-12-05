@@ -10,7 +10,7 @@
 // view shows is tested with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup: dashboard-view.helpers.mjs
 // and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, full, panel, settle, later, advance, cases, EMPTY, CARD_METRICS, T0, iso, pending, tick, cssRule, tile, next, act, fail, clone, openEvery, TA } from './dashboard-view.helpers.mjs';
+import { deliver, full, panel, settle, later, advance, cases, EMPTY, CARD_METRICS, T0, iso, pending, tick, cssRule, tile, next, act, fail, clone, openEvery, TA, factText, P } from './dashboard-view.helpers.mjs';
 import { v2, $, live, snap, dayLimited, flat } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -263,11 +263,15 @@ test('v2 Telemetry: Metrics & Projections shows its project tabs, Reviewers (30 
   assert.equal(side.querySelector('tr[data-key="machine"] th').textContent, 'Build machine');
   assert.ok(texts(p, 'h3.group-title').includes('Recent cards'));
   const card = p.querySelector('table.recent-cards > tbody > tr');
-  const meta = texts(card, '.row-meta > span');
-  assert.deepEqual(meta.slice(0, 22), ['lead 1 h 36 min', 'cycle 36 min', 'queued 1 h 00 min', 'waiting for room 1 min', 'building 10 min',
-    'in review 10 min', 'fixing 10 min', 'in tests 5 min', 'landing 1 min', 'landed to pushed 4 min', 'waiting on the owner —', '2 files, +30 −4',
-    '2 pts of the weekly limit', '3.0M tokens', '2 reviews', '3 fixes', '4 test runs', 'findings 2 P1, 1 P2', '0 rebuilds', '0 retries', 'depth 0',
+  // Each figure a measure under its label or a count tile (#2957), read as words; a group of parts under one label
+  // (Diff, Findings) is read a part at a time.
+  const said = (el) => (el.classList.contains('fact-row') ? Array.from(el.children, (c) => factText(c).trim()).join(' ') : factText(el));
+  const meta = Array.from(card.querySelectorAll('.row-meta > span'), said);
+  assert.deepEqual(meta.slice(0, 22), ['Lead 1 h 36 min', 'Cycle 36 min', 'Queued 1 h 00 min', 'Waiting for room 1 min', 'Building 10 min',
+    'In review 10 min', 'Fixing 10 min', 'In tests 5 min', 'Landing 1 min', 'Landed to pushed 4 min', 'Waiting on the owner —', 'Diff 2 files Added +30 Removed −4',
+    'Weekly limit 2 pts', 'Tokens 3.0M', '2 reviews', '3 fixes', '4 test runs', 'Findings 2 P1 1 P2', '0 rebuilds', '0 retries', 'Depth 0',
     '0 follow-ups'], 'the 22 figures of the card, each in its place');
+  assert.ok(card.querySelector('.row-meta > .fact-measure.unknown'), 'a figure not read (waiting on the owner) is dimmed');
   assert.equal(card.querySelectorAll('ol.timeline > li').length, CARD_METRICS.timeline.length, 'a step timeline line for each step');
 });
 
@@ -319,7 +323,7 @@ test('v2 Telemetry: Metrics side by side shows Blocked, 1st-GO %, Per landed and
   assert.deepEqual(rows.map((r) => r.slice(1, 9)), [['7', '2', '62.5%', '$14.00', '$2.00', '20', '0.35', '$0.70'], ['0', '—', '—', '$0.00', '—', '—', '—', '—'],
     ['7', '—', '50%', '$14.00', '$2.00', '—', '—', '—']], `each row's figures, a figure not given a dash, never 0: ${JSON.stringify(rows)}`);
   // Bug it catches: the ten columns are wider than a 320 px phone, and a table with no box of its own that scrolls
-  // across was cut at the panel's edge. jsdom lays nothing out, so the box's rule is read from app.css.
+  // across was cut at the panel's edge. jsdom lays nothing out, so the box's rule is read from ct-shell.css.
   assert.ok(side.parentElement.matches('.metrics-scroll'), `the table sits in its scroll box: ${side.parentElement.className}`);
   assert.equal(cssRule('.metrics-scroll')['overflow-x'], 'auto', 'the box scrolls across');
 });
@@ -412,7 +416,9 @@ test('v2 Telemetry: the machine line, its folded phone line and the Cost today t
 test('v2 Telemetry: paused by the all-projects daily limit: the chip, the link to All projects, the line, the tile and the projects\' chip', () => {
   const w = page('projects', dayLimited(LIMIT));
   const chip = 'Paused by the all-projects daily limit';
-  assert.equal(flat(machineHead(w).querySelector('.chip')), chip);
+  // The head's chip is short, so its row keeps one line in Machine Pulse; its full words are the hover.
+  assert.equal(flat(machineHead(w).querySelector('.chip')), 'Paused by limit');
+  assert.equal(machineHead(w).querySelector('.chip').title, chip);
   const raise = machineHead(w).querySelector('.machine-raise');
   assert.equal(raise.textContent, 'Raise or turn off the limit');
   // Bug it catches: All projects shows in the Rules Projects view only, so a link with no view opened a view without it.
@@ -735,7 +741,8 @@ test('v2 Health: a card stuck because its engine is stopped by a signal says so 
 // the owner opens it.
 const WORK = { host: 'devbox', groups: [
   { card: 'c20261117T000001-sample-5', issue: 5, project: 'sample', step: 'test', closed: false, cpu: 90, stop: null, processes: [{ pid: 300, cpu: 90, command: 'node --test a.test.js' }] },
-  { card: 'c20261117T000002-sample-6', issue: 6, project: 'sample', step: null, closed: true, cpu: 80, stop: 'kill 400 401', processes: [{ pid: 400, cpu: 80, command: 'node leftover.js' }] }],
+  { card: 'c20261117T000002-sample-6', issue: 6, project: 'sample', step: null, closed: true, cpu: 80, stop: 'kill 400 401', processes: [{ pid: 400, cpu: 80, command: 'node leftover.js' }] },
+  { card: 'c20261117T000003-sample-0', issue: 0, project: 'sample', step: 'build', closed: false, cpu: 5, stop: null, processes: [] }],
   other: [{ pid: 500, cpu: 60, command: 'firefox' }, { pid: 501, cpu: 20, command: 'node stray.js' }] };
 const workNow = (w) => el(w).querySelector('details.work-now');
 
@@ -743,7 +750,9 @@ const workNow = (w) => el(w).querySelector('details.work-now');
 // leftover of a closed card was not told from a live card's work, nor given the command that stops it; work no card
 // owns was left out; the view closed, or lost what it read, when the live feed drew the panel again.
 test('v2 Health: Work now reads the host when opened, lists busy work by card and step, marks a closed card\'s leftovers with their stop command, and the work no card owns', async () => {
-  const w = page('health');
+  const data = full();
+  data.panels.health.data.records[0].repoUrl = 'https://github.com/example/sample-project';
+  const w = page('health', data);
   w.workReply = { ok: true, status: 200, json: () => Promise.resolve(WORK) };
   assert.ok(workNow(w) && !workNow(w).open, 'Work now is there, closed');
   assert.equal(w.workAsks || 0, 0, 'nothing is read before the owner opens it');
@@ -751,8 +760,17 @@ test('v2 Health: Work now reads the host when opened, lists busy work by card an
   workNow(w).dispatchEvent(new w.Event('toggle'));
   await settled();
   assert.equal(w.workAsks, 1, 'opening it reads the host once');
-  assert.deepEqual(Array.from(workNow(w).querySelectorAll('.work-head'), (p) => p.textContent),
-    ['Card #5 (sample), test step: 90% of a core', 'Card #6 (sample), closed: left over: 80% of a core', 'No card owns']);
+  // Bug it catches (Board facts as parts): each card's head was the sentence "Card #5 (sample), test step: 90% of a
+  // core". It is the card by its issue (a card with no issue by its id), its project, its step as a chip (a
+  // closed card's left-over work as a warning chip) and its CPU as a measure.
+  assert.deepEqual(Array.from(workNow(w).querySelectorAll('.work-head'), (p) => (p.children.length ? Array.from(p.children, (e) => [factText(e).trim(), e.className]) : p.textContent)), [
+    [['#5', 'fact-id fact-issue'], ['(sample)', ''], ['test step', 'chip chip-info'], ['CPU 90% of a core', 'fact-measure']],
+    [['#6', 'fact-id fact-issue'], ['(sample)', ''], ['closed: left over', 'chip chip-warn'], ['CPU 80% of a core', 'fact-measure']],
+    [['c20261117T000003-sample-0', 'fact-id fact-card'], ['(sample)', ''], ['build step', 'chip chip-info'], ['CPU 5% of a core', 'fact-measure']],
+    'No card owns']);
+  // Bug it catches (Board facts as parts): the issue was a chip with no link. It links to the issue in its project's
+  // repository (the Health record of that project); a card with no issue has none.
+  assert.deepEqual(Array.from(workNow(w).querySelectorAll('.work-head > .fact-id'), (e) => e.href || null), [`${P}/5`, `${P}/6`, null]);
   const left = workNow(w).querySelector('.work-left');
   assert.equal(left.querySelector('.work-stop code').textContent, 'kill 400 401', 'the leftovers name the command that stops them');
   assert.deepEqual(Array.from(workNow(w).querySelectorAll('.work-other li'), (li) => li.textContent),
@@ -762,7 +780,7 @@ test('v2 Health: Work now reads the host when opened, lists busy work by card an
   const before = el(w).dataset.renders;
   next(w, moved); // the live feed draws the panel again
   assert.notEqual(el(w).dataset.renders, before, 'the panel was drawn again');
-  assert.ok(workNow(w).open && workNow(w).querySelectorAll('.work-group').length === 3, 'a redraw keeps it open with what it read');
+  assert.ok(workNow(w).open && workNow(w).querySelectorAll('.work-group').length === 4, 'a redraw keeps it open with what it read');
   assert.equal(w.workAsks, 1, 'a redraw does not read the host again');
   workNow(w).querySelector('button').click();
   await settled();

@@ -31,7 +31,7 @@
     const isMoved = ok && Math.abs(a.v - b.v) > 2 * se, better = (a.v > b.v) === up;
     const word = !ok ? [K.NOT_KEPT, 'quiet'] : isMoved ? (better ? ['Moved, better', 'ok'] : ['Moved, worse', 'bad']) : ['In its usual range', 'quiet'];
     const fmt = (x) => (x.v === null ? K.NOT_KEPT : k === 'landed' ? `${Math.round(x.v * 100)}${after}` : k === 'tokens' ? `${Math.round(x.v / 1000)}${after}` : `${Math.round(x.v * 10) / 10}${after}`);
-    return { label, k, word, b, a, se, fmt, isMoved, better, judged: ok, did: ok ? `${said[a.v > b.v ? 1 : 0]} (${fmt(a)} against ${fmt(b)}${per})` : '' };
+    return { label, k, word, b, a, se, fmt, isMoved, better, judged: ok, went: ok ? said[a.v > b.v ? 1 : 0] : '', figures: ok ? `${fmt(a)} against ${fmt(b)}${per}` : '' };
   }
   function spark(r) {
     const el = K.svg('svg', { viewBox: '0 0 100 14', preserveAspectRatio: 'none', class: 'bench-svg bench-spark', 'aria-hidden': 'true' });
@@ -69,8 +69,13 @@
     const rows = DRIFT.map((x) => driftRow(x, dr)), moved = rows.filter((r) => r.isMoved);
     // The mockup has this line only for a figure that moved (it was judged); with none moved it shows "not kept". Its closing
     // sentence says the rest stayed in range only when every one of them was judged: a figure not judged stayed in no range.
+    // Its leading words are the row's label; each moved figure a measure (its label over its numbers) with what it did
+    // as a chip, good or bad.
     if (!moved.length) return K.NOT_KEPT;
-    return `On the belt, cards on ${groupName(dr.after)} ${moved.map((r) => r.did).join(', ')}: ${moved.length === 1 ? 'that moved past its usual range' : 'those moved past their usual range'}.${rows.every((r) => r.judged) ? ' The other figures stayed in their usual range.' : ''}`;
+    const row = h('div', 'fact-row bench-drift-moved');
+    moved.forEach((r) => row.append(K.B.ctx.text.measure(r.label, r.figures), K.chip(r.went, r.better ? 'ok' : 'bad')));
+    return [h('div', 'board-label', `On the belt, cards on ${groupName(dr.after)}`), row,
+      `${moved.length === 1 ? 'That moved past its usual range' : 'Those moved past their usual range'}.${rows.every((r) => r.judged) ? ' The other figures stayed in their usual range.' : ''}`];
   }
 
   // ---- Versions ----

@@ -7,7 +7,7 @@
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { deliver, settle, full, cases, trackOf, openEvery } from './dashboard-view.helpers.mjs';
-import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
+import { v2, shown, inspectSteps } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -102,8 +102,8 @@ test('v2 On the Belt and Lanes: a review output of a card with no issue links it
     records: [{ name: 'review 1 (NO-GO)', state: 'done', sec: 60, at: '2026-01-01T00:01:00Z', output: tail }] } });
   data.panels.lanes.data.records[0].fast.landing = { state: 'blocked', card: 'c0-red', reason: 'review NO-GO', tail, since: null, repoUrl };
   deliver(w, data);
-  const belt = () => shown(w, 'belt').querySelector(`li[data-key="sample:${card.card}"]`);
-  openEvery(w, belt().querySelector('details.track-detail'));
+  // The card's timeline is in its Card Inspector.
+  const belt = () => inspectSteps(w, shown(w, 'belt').querySelector(`li[data-key="sample:${card.card}"]`));
   const href = (el) => { const a = el && el.querySelector('li.output-finding .finding-at a'); return a ? a.getAttribute('href') : null; };
   const want = `${repoUrl}/blob/HEAD/conveyor/lib/card.sh#L52`;
   assert.equal(href(belt()), want, 'On the belt: the place links to its line in the record\'s repository');

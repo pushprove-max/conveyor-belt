@@ -272,7 +272,7 @@ test('the Board: an issue held only by an issue it waits on is in Held, counted 
   deliver(w, withOpen({ count: 10, split: { ...OPEN.split, labelOrRule: 4 }, held: clone(OPEN.held).concat([wait]) }));
   assert.ok(inCol(w, 'held').includes(44) && !inCol(w, 'queue').includes(44), 'in Held, not in the queue');
   assert.equal(factText(board(w).querySelector('[data-figure="split"]')), '10 open3 queued1 held by you4 held by a label or skipped by a rule2 on the belt');
-  assert.deepEqual(Array.from(bcard(w, 44).querySelectorAll('.chip[data-reason]'), (c) => c.textContent), ['Waiting on #20']);
+  assert.deepEqual(Array.from(bcard(w, 44).querySelectorAll('[data-reason]'), (c) => c.textContent), ['Waiting on #20']);
   // A drag to the queue names what holds it, with a space after the colon (a text rewrite once lost it: "held:Waiting").
   dragTo(w, bcard(w, 44), column(w, 'queue'));
   await settle();

@@ -59,6 +59,17 @@ export function live(o, data) {
   return w;
 }
 export const $ = (w, sel) => w.document.querySelector(sel);
+// A belt card's every recorded step on v2: its row has no "Show the time of every step", so its Inspect button opens
+// its Card Inspector, whose Steps & Timeline tab holds the timeline, open (parts/belt-inspect.js, steps()). Throws when
+// the row has no Inspect button or the Inspector draws no timeline, so a check never reads a missing one.
+export function inspectSteps(w, row) {
+  const b = row.querySelector('[data-act="inspect"]');
+  if (!b) throw new Error(`no Inspect button on the row ${row.dataset.key}`);
+  b.click();
+  const det = $(w, '#card-inspect .insp-body > details.track-detail[open]');
+  if (!det) throw new Error(`the Card Inspector of ${row.dataset.key} draws no open timeline`);
+  return det;
+}
 // Machine Pulse (index.html's #pulse-pop) opened as a user opens it, by its pill on the strip when closed; its machine
 // head, shown or not. Throws when the popover stays closed, so a check never reads a closed popover.
 export function pulse(w) {

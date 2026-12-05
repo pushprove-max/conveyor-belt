@@ -307,20 +307,23 @@ flakyrun() { # <worktree> [testfails() of the run again, when it failed]
 # for want of room: testfails() host; a case its file does not hold; a file it reported ok without running it:
 # okempty(), #2139) adds none; a file the card's change (staged in
 # <worktree>) adds, edits, renames or deletes is the card's own, and adds none, as does every case when the change
-# cannot be read. A file the step's time limit stopped in the card's last run (<last run>: testfails() stopped and
+# cannot be read, and so is a case whose failure names a file of the change or whose file the test map links to one
+# (cardread(), #2968: a guard test that reads the file the card changed). A file the step's time limit stopped in the card's last run (<last run>: testfails() stopped and
 # timeout) adds none either, unless NOTPASSED names it for that run (failed with no case, or stopped by its own limit:
 # ownLimit): a stop by the step's limit alone is no failure of the file (#1927). A second fix round of the card that fails the case again adds no entry (one card is one source:
 # flakyfile()). Such an entry (a card's, with a note) keeps the case off card test steps only once its issue is filed
 # (flakyoff()). The verdicts stay as they are when the record cannot be written: the card's log gets one line.
 flakycard() { # <card> <worktree> <verdicts: [{case, file, verdict}]> <the units main's run names passed: [{file, case}]> <main's commit> <last run: testfails(), or null>
-  local chg e err n=${1##*-} w=()
+  local chg cand e err n=${1##*-} w=()
   [ -n "$5" ] && [ "$4" != '[]' ] || return 0
   [[ $n =~ ^[1-9][0-9]*$ ]] || n=null
   chg=$(cardstaged "$2") || return 0
   # The run's result goes in by file, not as an argument: one argument over 128 KiB fails to start jq on Linux.
-  mapfile -t w < <(jq -r --slurpfile p <(printf '%s' "$4") --slurpfile l <(printf '%s' "${6:-null}") --argjson chg "$chg" "$NOTPASSED"'[$p[0][] | if .case == null then .file else "\(.file): \(.case)" end] as $ok
+  cand=$(jq -c --slurpfile p <(printf '%s' "$4") --slurpfile l <(printf '%s' "${6:-null}") --argjson chg "$chg" "$NOTPASSED"'[$p[0][] | if .case == null then .file else "\(.file): \(.case)" end] as $ok
     | ($l[0] | objects // {}) as $l | ([($l.stopped | arrays // [])[], ($l.timeout.file? | strings)] - ({failures: ({files: []} + $l)} | notpassed)) as $lt
-    | .[] | select(.verdict == "card" and (.file | strings) and (.file | IN($chg[]) | not) and (.case | IN($ok[])) and ((.case == .file and (.file | IN($lt[]))) | not)) | .case' <<<"$3" 2>/dev/null)
+    | [.[] | select(.verdict == "card" and (.file | strings) and (.file | IN($chg[]) | not) and (.case | IN($ok[])) and ((.case == .file and (.file | IN($lt[]))) | not))]' <<<"$3" 2>/dev/null) || cand='[]'
+  [ "$cand" != '[]' ] || return 0
+  mapfile -t w < <(cardread "$2" "$chg" "$5" "${6:-null}" "$cand")
   [ ${#w[@]} != 0 ] || return 0
   # A case the record already has from this card (an earlier fix round) is left out: it is no new sighting.
   e=$(jq -cn --arg k "$1" --argjson n "$n" --arg s "${5:0:12}" --slurpfile r <(jq -ce objects "$FLAKY" 2>/dev/null || echo '{}') '[$r[0].entries[]? | select(.source == $k) | .case] as $had
@@ -332,6 +335,34 @@ flakycard() { # <card> <worktree> <verdicts: [{case, file, verdict}]> <the units
   if [ -z "$e" ]; then err="conveyor: card $1: the flaky-test record could not be written"
   elif ! err=$(flaky "$1" "$e" 2>&1 >/dev/null) && [[ $err == *'; nothing added'* ]]; then err="conveyor: card $1: the flaky-test record could not be written"; fi
   [ -z "$err" ] || printf '%s\n' "$err" >&2
+}
+# Of <cases> (flakycard()'s verdicts, each {case, file}), the cases that are no failure of the card's own change, one a
+# line (#2968): a case whose failure output (bugcase.sh casetexts() of <worktree>.test, the card's output of its last
+# run, its line as <last run> names it) names a file of <changed files> (its whole path, after the start, a space,
+# a slash or a mark, and before the end or a mark that is not part of a name), whose file the links of the change
+# link to (testlist.sh linkedby() with all, as the Test step reads .conveyor/test-links.json in <worktree>: a key
+# with a *, a link to one case of the file), or whose file the test map (maplinked(), as <main's commit> has it) links
+# to one of them, is the card's: a guard test that reads that file fails because of the change, and passes on main,
+# which does not have it. A case with no output on record names no file; a links file or map that is not there or
+# cannot be read links none.
+cardread() { # <worktree> <changed files: JSON list> <main's commit> <last run: testfails(), or null> <cases: JSON>
+  local f s mk='' ln
+  ln=$(linkedby "$1" all 2>/dev/null | cut -d'#' -f1) || ln=''
+  while IFS= read -r f; do
+    while IFS= read -r s; do [ -z "$s" ] || mk+=$f$'\t'$s$'\n'; done < <(maplinked "$f" "$3" "$1" 2>/dev/null || :)
+  done < <(jq -r '[.[].file] | unique[]' <<<"$5")
+  { sed 's/\x1b\[[0-9;]*m//g' "$1.test" 2>/dev/null || :; } | tr -d '\000\r' | jq -rRn --argjson c "$2" --arg mk "$mk" --arg ln "$ln" \
+    --slurpfile l <(printf '%s' "${4:-null}") --slurpfile v <(printf '%s' "$5") "$BUGSECJQ$CUTJQ$CASETEXTJQ"'
+    def rxq: gsub("(?<c>[\\\\^$.|?*+()\\[\\]{}])"; "\\\(.c)");
+    def names($p): test("(^|[^A-Za-z0-9_.-])" + ($p | rxq) + "($|[^A-Za-z0-9_/-])");
+    [inputs] as $o | ($l[0] | objects // {}) as $l | [$ln | split("\n")[] | select(. != "")] as $ln
+    | [$mk | split("\n")[] | select(. != "") | split("\t")] as $mk
+    | $v[0][] | .file as $f | (if .case == $f then "" else .case | ltrimstr($f + ": ") end) as $k
+    | (([$l.files[]? | select(.file == $f) | .cases[]? | select(.name == $k) | .line | strings][0] // $k) | sub(" \\(at .*\\)$"; "")) as $line
+    | select(($f | IN($ln[])) | not)
+    | select(any($mk[]; .[0] == $f and (.[1] | IN($c[]))) | not)
+    | select(casetexts($o; {file: $f, case: $k, line: $line}) | join("\n") as $t | any($c[]; . as $p | $t | names($p)) | not)
+    | .case'
 }
 # Of a first run's record ({exit, failures}, tests()), the units that did not pass in it ($l: testfails() of the run
 # again) passed in the run again: its file passed, or (a case) the case printed ok. Each as notpassed() names it: a

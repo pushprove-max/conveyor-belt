@@ -166,10 +166,11 @@
     });
     acts.append(cancel, held, queue);
     head.append(main);
-    // The footer (sticky, app.css: it stays in view as the entries scroll): the project, the entries kept, the cards
-    // they make once counted, and the filing buttons.
-    const facts = [`Project: ${sh.repo}`, `${plural(v.kept.length, 'entry', 'entries')} kept`].concat(docs || n === null ? [] : [`${plural(n, 'card', 'cards')} estimated`]);
-    foot.append(h('p', 'sh-sheet-said', facts.join(' · ')), acts);
+    // The footer (sticky, ct-shell.css: it stays in view as the entries scroll): the project, the entries kept, the cards
+    // they make once counted, and the filing buttons: the project a measure, the entries and the cards count tiles.
+    const T = S.ctx.text, facts = h('p', 'sh-sheet-said fact-row');
+    facts.append(T.measure('Project', sh.repo), T.count(v.kept.length, `${v.kept.length === 1 ? 'entry' : 'entries'} kept`), ...(docs || n === null ? [] : [T.count(n, `${n === 1 ? 'card' : 'cards'} estimated`)]));
+    foot.append(facts, acts);
     const note = h('p', 'sh-note', sh.note);
     note.setAttribute('aria-live', 'polite');
     const split = h('div', 'sh-split sh-sheet-split');

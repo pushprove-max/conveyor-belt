@@ -246,9 +246,9 @@ diff_tier() {
   files=$(runtime_files "$mode")
   if [ -z "$files" ]; then
     echo "EMPTY"
-  elif echo "$files" | grep -qvE "$LOW_TIER_PATTERN"; then
+  elif grep -qvE "$LOW_TIER_PATTERN" <<<"$files"; then
     echo "FULL"
-  elif echo "$files" | grep -v '\.css$' | grep -qiE "$GUARD_CLASS_PATTERN"; then
+  elif grep -qiE "$GUARD_CLASS_PATTERN" <<<"$(grep -v '\.css$' <<<"$files")"; then
     echo "FULL"
   else
     echo "LOW"
@@ -305,8 +305,8 @@ diff_class() {
   elif [ -n "$(gate_ci_files "$mode")" ]; then
     echo gate-ci
   elif [ -n "$files" ] \
-    && ! printf '%s\n' "$files" | grep -qvE "$TOOLING_PATTERN" \
-    && ! printf '%s\n' "$files" | grep -qiE "$GUARD_CLASS_PATTERN"; then
+    && ! grep -qvE "$TOOLING_PATTERN" <<<"$files" \
+    && ! grep -qiE "$GUARD_CLASS_PATTERN" <<<"$files"; then
     echo tooling
   elif [ "$shipped" -le 1 ]; then
     echo runtime
@@ -330,10 +330,10 @@ converged_ok() {
   # EXACT tokens, never substrings -- 'no-codex' is not the codex token.
   local toks
   toks=$(echo "$1" | tr ',' '\n' | sed 's/[[:space:]]//g')
-  if echo "$toks" | grep -qxi codex; then
+  if grep -qxi codex <<<"$toks"; then
     case "$2" in gate-ci|runtime|cross-file|risky) return 0 ;; esac
   fi
-  if echo "$toks" | grep -qxi codex-self-review; then
+  if grep -qxi codex-self-review <<<"$toks"; then
     case "$2" in runtime|tooling) return 0 ;; esac
   fi
   return 1
@@ -363,7 +363,7 @@ test_names() { # <mode> <test> <source>
   local mode=$1 test=$2 source=$3 contents token
   contents=$(file_at_tip "$mode" "$test")
   while IFS= read -r token; do
-    [ -n "$token" ] && printf '%s\n' "$contents" | grep -Fq "$token" && return 0
+    [ -n "$token" ] && grep -Fq -- "$token" <<<"$contents" && return 0
   done < <(names_for "$mode" "$source")
   return 1
 }
@@ -376,7 +376,7 @@ test_names_writer_and_reader() { # <mode> <test> <source>
   local mode=$1 test=$2 source=$3 contents token readers=0 writers=0
   contents=$(file_at_tip "$mode" "$test")
   while IFS= read -r token; do
-    [ -n "$token" ] && printf '%s\n' "$contents" | grep -Fq "$token" || continue
+    [ -n "$token" ] && grep -Fq -- "$token" <<<"$contents" || continue
     if [[ "$token" =~ ^(get|read|find|load|list|query|parse|map|fetch|scan|decode)[A-Z_] ]]; then
       readers=$((readers+1))
     elif [[ "$token" =~ ^(write|save|create|put|update|delete|upsert|insert|store|increment|append|persist|record|set|add|remove|batch|transact)[A-Z_] ]]; then
@@ -389,14 +389,14 @@ test_names_writer_and_reader() { # <mode> <test> <source>
 shared_contract_file() { # <mode> <path>
   local mode=$1 path=$2 text token repo_text
   text=$(file_at_tip "$mode" "$path")
-  printf '%s\n' "$text" | grep -qE 'export[[:space:]]+(interface|type)|[Ss]chema' || return 1
+  grep -qE 'export[[:space:]]+(interface|type)|[Ss]chema' <<<"$text" || return 1
   if [ "$mode" = record ] && ! git diff --cached --quiet 2>/dev/null; then
     repo_text=$(git grep -h '' "${REPOSITORY_SOURCE_PATHSPEC[@]}" 2>/dev/null || true)
   else
     repo_text=$(git grep -h '' "${TIP_REF:-HEAD}" "${REPOSITORY_SOURCE_PATHSPEC[@]}" 2>/dev/null || true)
   fi
   while IFS= read -r token; do
-    [ -n "$token" ] && printf '%s\n' "$repo_text" | grep -Fq "$token" && return 0
+    [ -n "$token" ] && grep -Fq -- "$token" <<<"$repo_text" && return 0
   done < <(names_for "$mode" "$path")
   return 1
 }
@@ -599,7 +599,7 @@ fi
 # brick every unrelated Bash call. jq is a documented, guaranteed dependency;
 # this is the accidental-breakage safety net, not evasion hardening.
 if ! command -v jq >/dev/null 2>&1; then
-  if printf '%s' "$INPUT" | grep -qE 'deploy\.sh'; then
+  if grep -qE 'deploy\.sh' <<<"$INPUT"; then
     echo "BLOCKED: review gate needs jq to verify what looks like a deploy command, but jq is not installed -- failing closed. Install jq (or use the documented emergency bypass)." >&2
     exit 2
   fi
@@ -700,7 +700,7 @@ if [ "${CONVEYOR_REVIEW_GATE_BYPASS:-0}" = "1" ]; then
   HOOK_FIRE_ADVISE=1; echo "REVIEW GATE BYPASSED via exported CONVEYOR_REVIEW_GATE_BYPASS=1 -- owner-authorized emergencies only. This deploy ships WITHOUT a converged adversarial review." >&2
   exit 0
 fi
-if echo "$CMD" | grep -qE '^[[:space:]]*CONVEYOR_REVIEW_GATE_BYPASS=1[[:space:]]'; then
+if grep -qE '^[[:space:]]*CONVEYOR_REVIEW_GATE_BYPASS=1[[:space:]]' <<<"$CMD"; then
   # The prefix token bypasses ONE simple command. With separators present,
   # the bypassed first segment is stripped and the REMAINDER stays gated --
   # `BYPASS=1 git push A && git push B` must not exempt the second push.
@@ -756,7 +756,7 @@ if [ -f "$MARKER" ]; then
   if [ "$RECORDED_HASH" = "$HASH" ]; then
     # EXACT verdict match: prefix matching accepted CONVERGED-NO-GO and
     # LOW-TIER-<anything>, letting a failed round authorize a deploy.
-    if echo "$VERDICT" | grep -qiE '^converged-go$'; then
+    if grep -qiE '^converged-go$' <<<"$VERDICT"; then
       # A codex-only CONVERGED-GO attests every attestable class: gate-ci,
       # runtime, cross-file and risky. The class is recomputed here rather than
       # read from the marker: the marker is bound to this exact diff, so the
@@ -771,7 +771,7 @@ if [ -f "$MARKER" ]; then
     # LOW-TIER marker is honored only while the diff still qualifies as LOW --
     # a later edit adding a FULL-tier file re-blocks even with a matching hash
     # (belt over the hash braces; hash would differ anyway).
-    if echo "$VERDICT" | grep -qiE '^low-tier-go$' && [ "$(diff_tier gate)" = "LOW" ]; then
+    if grep -qiE '^low-tier-go$' <<<"$VERDICT" &&[ "$(diff_tier gate)" = "LOW" ]; then
       echo "Adversarial review gate: LOW-TIER review on record (single Codex round, CSS/test-only diff) -- deploy permitted."
       exit 0
     fi

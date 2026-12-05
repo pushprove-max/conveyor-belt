@@ -212,7 +212,11 @@ test('Rules: an On/Off rule is one control with its state pressed and saves at o
   await settle();
   assert.deepEqual(w.posts, [], 'a pick sends nothing');
   assert.equal(shown(inForce()), true, 'unsaved: what is in force is said');
-  assert.equal(inForce().textContent, 'In force: claude claude-opus-5-5 · high');
+  // Bug: "In force" was one sentence joined with dots, so the reader had to know which word was the CLI, the model and
+  // the effort. It is the line's label, then a labelled measure for each fact, with today's values.
+  assert.equal(inForce().querySelector(':scope > .board-label').textContent, 'In force');
+  assert.deepEqual(Array.from(inForce().querySelectorAll(':scope > .fact-measure'), (m) => [m.querySelector('.fact-label').textContent, m.querySelector('.fact-value').textContent]),
+    [['CLI', 'claude'], ['Model', 'claude-opus-5-5'], ['Effort', 'high']]);
   w.reply = record({ model: { cli: 'claude', model: 'claude-opus-5-5', effort: 'low' } });
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'builder-save').click()), [{ action: 'model', args: ['claude', 'claude-opus-5-5', 'low'], repo: 'sample' }]);
 });

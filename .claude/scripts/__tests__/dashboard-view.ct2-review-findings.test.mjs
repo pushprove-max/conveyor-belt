@@ -158,12 +158,17 @@ test('v2 Landed Today: a finding of a review whose loop ended on new P2 findings
 
 // Bug it catches: a finding the next review found again read as fixed, and a running card's last review gave no word
 // that its findings still wait for a review; a failed read showed nothing.
-test('v2 On the Belt: a restated finding says Came back, the last review of a running card waits, and a failed read says why', async () => {
+test('v2 On the Belt, Card Inspector: a restated finding says Came back, the last review of a running card waits, and a failed read says why', async () => {
   const w = beltPage();
   const data = full(), card = data.panels.belt.data.cards[0], OUT = '[P2] lib/c.sh:2 The old reader drops a tab. Proof: It splits on spaces.';
   card.reviews = [{ round: 1, verdict: 'NO-GO', counts: counts(0, 1, 0, 0) }, { round: 2, verdict: 'NO-GO', counts: counts(0, 1, 0, 0) }];
   deliver(w, data);
-  const dets = () => Array.from(panel(w, 'belt').querySelectorAll('li[data-key="sample:c3-63"] .reviews details.review-fold'));
+  // The reviews of a card on the belt are in its Card Inspector's Reviews tab, not on its row.
+  const row = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"]');
+  assert.equal(row.querySelector('details.review-fold'), null, 'no review on the row');
+  row.querySelector('[data-act="inspect"]').click();
+  $(w, '#card-inspect .insp-tabs [data-tab="reviews"]').click();
+  const dets = () => Array.from($(w, '#card-inspect').querySelectorAll('.insp-review details.review-fold'));
   open(w, dets()[0]);
   await settled();
   assert.equal(dets()[0].querySelector('.board-from').textContent, 'The findings did not come: no review detail', 'a 502 of GET reviews for c3-63');

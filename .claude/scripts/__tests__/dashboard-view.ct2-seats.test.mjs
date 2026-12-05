@@ -170,7 +170,7 @@ test('a project switch drops every pick and open Settings, one still being asked
   assert.equal(bcard(w, 20).querySelector('.board-seats-form'), null);
 });
 
-// jsdom does no layout, so widths are checked by the computed styles of app.css, loaded into the page here.
+// jsdom does no layout, so widths are checked by the computed styles of ct-shell.css, loaded into the page here.
 function openForm() {
   const w = page();
   deliver(w, full());

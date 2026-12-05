@@ -5,8 +5,8 @@
 // checks on v2: dashboard-view.ct2-belt.test.mjs. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { T0, iso, clone, panel, deliver, next, tick, trackOf, timesOf, full, cases, openEvery } from './dashboard-view.helpers.mjs';
-import { v2, live, $ } from './dashboard-view.ct2-helpers.mjs';
+import { T0, iso, clone, panel, deliver, next, tick, trackOf, timesOf, full, cases } from './dashboard-view.helpers.mjs';
+import { v2, live, $, inspectSteps } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -24,28 +24,16 @@ function part(w, belt) {
 }
 
 // Bug it catches: a token count of card A, sent by the live feed as a Belt part, drew card B's row again, and A's
-// head, its cost and its live action with it; a live action tapped open lost its words at the next tick, as the
-// update replaced it with a copy.
+// head, its meta line (its times, step chip and cost) and its focused Inspect button with it. (The live action is in
+// the Card Inspector, not on the row.)
 test('a Belt part where only one card\'s tokens changed redraws only that card\'s figures', () => {
   const data = full();
-  data.panels.belt.data.cards[0].live = { turns: 7, lastOutputAt: iso(T0 - 4000), action: 'Bash: npm test' };
   const w = live({}, data);
   const a = row(w, 'sample:c3-63'), b = row(w, 'widgetshop:c4-5');
   const head = a.querySelector('.row-main'), heads = nodes(head), others = nodes(b);
-  const cost = a.querySelector('.live-cost'), action = a.querySelector('.live-action');
-  assert.match(cost.textContent, /412k tokens so far/);
-  // Issue 598: the live action was a span, out of the keyboard's reach. It is a button that takes focus and opens the
-  // full command (Enter on a button clicks it).
-  assert.equal(action.tagName, 'BUTTON');
-  assert.equal(action.type, 'button');
-  action.focus();
-  assert.ok(w.document.activeElement === action, 'the live action takes focus');
-  // The live action's words tapped open: on v2 a press opens Live Activity, with the full command.
-  action.click();
-  const pop = $(w, '#live-activity');
-  assert.equal(pop.hidden, false, 'the tapped live action shows its words');
-  // The terminal box puts its line number, 1, before the line.
-  assert.equal(pop.querySelector('.term-body').textContent, '1Bash: npm test', 'its words are the full command');
+  const metas = nodes(a.querySelector('.row-meta')), cost = a.querySelector('.live-cost'), go = a.querySelector('[data-act="inspect"]');
+  assert.match(cost.textContent, /412ktokens/);
+  go.focus();
   const renders = panel(w, 'belt').dataset.renders;
   const belt = clone(data.panels.belt);
   belt.data.cards[0].tokens = { claude: 900000, codex: 12300 };
@@ -58,10 +46,10 @@ test('a Belt part where only one card\'s tokens changed redraws only that card\'
   assert.ok(a2 === a, 'card A is the same row');
   assert.ok(a2.querySelector('.row-main') === head, "card A's head is the same node");
   same(nodes(a2.querySelector('.row-main')), heads, "card A's head holds the same nodes");
+  same(nodes(a2.querySelector('.row-meta')), metas, "card A's meta line holds the same nodes");
   assert.ok(a2.querySelector('.live-cost') === cost, 'the cost is the same node');
-  assert.match(a2.querySelector('.live-cost').textContent, /912k tokens so far/, 'with the new figure');
-  assert.ok(a2.querySelector('.live-action') === action, 'the live action is the same node');
-  assert.equal(pop.hidden, false, 'its words stay open through the update and the tick');
+  assert.match(a2.querySelector('.live-cost').textContent, /912ktokens/, 'with the new figure');
+  assert.equal(w.document.activeElement, go, 'the focus stays on Inspect');
 });
 
 // Bug it catches: with one project shown, a token count of a card of another project (not shown) drew every shown row
@@ -127,9 +115,9 @@ test('a card the snapshot reader added from the card records shows on the belt, 
   assert.ok(!/no AI model in this step/.test(meta), `it does not say its step runs no model: ${meta}`);
 });
 
-// Bug it catches: each card's timeline and its earlier attempts were built at every change, though "Every step" was
-// closed; and an open one must still follow each change with the keyboard where it was.
-test('"Every step" holds no steps while closed, draws them and its earlier attempts on open, and follows a change while open', () => {
+// Bug it catches: each card's timeline and its earlier attempts were built on its row at every change; the row holds
+// none, and the card's Card Inspector shows them and follows each change with the keyboard where it was.
+test('a row holds no step of its timeline; its Inspector draws the steps and earlier attempts and follows a change', () => {
   const w = v2();
   const data = full();
   const card = data.panels.belt.data.cards[0];
@@ -140,32 +128,21 @@ test('"Every step" holds no steps while closed, draws them and its earlier attem
   Object.assign(card, timesOf(T0, 1200), { earlier: [prior], track: trackOf('+++>..', 'tests', { since: at(900), records }) });
   deliver(w, data);
   const r = row(w, 'sample:c3-63');
-  const closed = r.querySelector('.more > details.track-detail');
-  assert.equal(closed.open, false);
-  assert.equal(closed.hidden, false, 'it is shown, to be opened');
-  assert.deepEqual(Array.from(closed.children, (n) => n.tagName), ['SUMMARY'], 'closed, it is its summary alone');
-  assert.equal(r.querySelector('.tl-item'), null, 'no step is drawn');
-  const det = openEvery(w, closed);
-  assert.equal(det.open, true);
-  assert.equal(det.querySelectorAll(':scope > ol.timeline > li.tl-item').length, 4, 'opened, it shows the steps');
+  assert.equal(r.querySelector('details.track-detail, .tl-item'), null, 'no timeline and no step on the row');
+  const det = inspectSteps(w, r);
+  assert.equal(det.querySelectorAll(':scope > ol.timeline > li.tl-item').length, 4, 'the Inspector shows the steps');
   assert.equal(det.querySelectorAll(':scope > details.tl-earlier').length, 1, 'and the earlier attempt');
-  // The keyboard on the Review bar; a change adds a step.
-  const items = () => Array.from(r.querySelectorAll('.more > details.track-detail > ol.timeline > li.tl-item'));
+  // The keyboard on the Review bar, the earlier attempt opened; a change adds a step.
+  const items = () => Array.from($(w, '#card-inspect .insp-body > details.track-detail').querySelectorAll(':scope > ol.timeline > li.tl-item'));
+  det.querySelector(':scope > details.tl-earlier').open = true;
   items()[2].focus();
   card.track = trackOf('++++>.', 'landing', { since: iso(T0), records: [...clone(records.slice(0, 3)),
     { name: 'tests passed', state: 'done', sec: 100, at: iso(T0) }, { name: 'landing', state: 'now', sec: null }] });
   next(w, data);
   assert.deepEqual(items().map((li) => li.querySelector('.tl-label').firstChild.textContent), ['Setup', 'Build', 'Review 1', 'Tests', 'Land'], 'its steps follow the change');
   assert.equal(w.document.activeElement, items()[2], 'the focus stays on the same step');
-  // Closed again, its steps are dropped; opened again, the earlier attempt opened inside it is still open (it once
-  // started closed, as the closed one kept only its summary).
-  const open = r.querySelector('.more > details.track-detail');
-  open.querySelector(':scope > details.tl-earlier').open = true;
-  open.open = false;
-  open.dispatchEvent(new w.Event('toggle'));
-  assert.equal(r.querySelector('.tl-item'), null, 'closed again, no step is drawn');
-  const again = openEvery(w, r.querySelector('.more > details.track-detail'));
-  assert.equal(again.querySelector(':scope > details.tl-earlier').open, true, 'reopened, the earlier attempt is still open');
+  assert.equal($(w, '#card-inspect details.tl-earlier').open, true, 'the earlier attempt stays open');
+  assert.equal(r.querySelector('.tl-item'), null, 'still no step on the row');
 });
 
 // Bug it catches: the beat forced a layout each time (a read of offsetWidth between the class off and on) to restart
@@ -198,15 +175,14 @@ test('a beat of three running chips reads no offsetWidth and puts the class back
 // with insertBefore, and a moved node is blurred: the focus on the second card's control fell to the page's body.
 test('a Belt part without the first card leaves the focus on the control of the second card that had it', () => {
   const data = full();
-  data.panels.belt.data.cards[1].live = { turns: 3, lastOutputAt: iso(T0 - 4000), action: 'Bash: npm run lint' };
   const w = live({}, data);
-  const action = row(w, 'widgetshop:c4-5').querySelector('.live-action');
+  const action = row(w, 'widgetshop:c4-5').querySelector('[data-act="inspect"]');
   action.focus();
   const belt = clone(data.panels.belt);
   belt.data.cards = belt.data.cards.filter((c) => c.card !== data.panels.belt.data.cards[0].card);
   part(w, belt);
   assert.equal(row(w, 'sample:c3-63'), null, 'the first card left the belt');
-  assert.ok(row(w, 'widgetshop:c4-5').querySelector('.live-action') === action, 'the second card keeps its control');
+  assert.ok(row(w, 'widgetshop:c4-5').querySelector('[data-act="inspect"]') === action, 'the second card keeps its control');
   assert.equal(w.document.activeElement, action, `the focus stays on it, not on ${w.document.activeElement.tagName}`);
 });
 

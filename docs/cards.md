@@ -261,7 +261,8 @@ the card goes on without them.
 When a card has a mockup, its build and fix briefs have this line after the mockup line: `If your change touches an
 HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in
 spacing, colour and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For a change
-with no page (a terminal view, an engine change), skip it.` A card with no mockup does not get the line. The review
+with no page (a terminal view, an engine change), skip it.` The line then says that the page's pictures are taken
+with the Needs you list closed, and that `?dock=open` added to the page pictures the list. A card with no mockup does not get the line. The review
 brief never has the line, because the reviewer does not read pictures.
 
 A Claude, OpenCode or Antigravity build session that makes no progress, or that the model API refuses, continues once in the same session
@@ -434,7 +435,8 @@ its reply ends with one of two lines:
 
 - `ALREADY-DONE: <where it is fixed>`: main already does what the issue asks. A reviewer checks this against main.
 - `DONE-OUTSIDE: <what it did and where the evidence is>`: the issue asks for no change to a tracked file, and the
-  session did the work outside the repository, for example records in the state folder or issues it filed. A
+  session did the work outside the repository, for example records in the state folder or issues it filed. The
+  session's precheck refuses a line that names a path outside `conveyor/state/`, or no state file and no issue. A
   reviewer checks each `Done when` item against the evidence that the line names. The reviewer sees each state file that
   the line names cut at 4000 bytes, and at most 40000 characters in all. The files that the line names come first,
   then its folders; in a folder, the files that the session changed come first, the smallest first. A file that the
@@ -613,7 +615,8 @@ The pass stays the card's lint result, and the card gets no new `lint` line.
 After the lint commands, the landing gate runs the persisted-contract check when the project's pre-push hook runs it
 (the hook names `--contract-range`). The check is the copy in the Conveyor install that the project uses: the
 commit the pack pins, or the newest commit taken on this machine. So a change that the pre-push hook would refuse does
-not land. A refusal goes to a fix session with the check's message. Then the card goes to a review again. The check
+not land. A refusal goes to a fix session with the check's message. The card's fix line keeps the reason `contract:
+<the check's BLOCKED line>`, which names the writer and the test the check wants for it. Then the card goes to a review again. The check
 also runs before each review session, so the fix of a refusal comes before a review reads the change. The
 check names one writer at a time, so a refusal that names a different writer gets its own fix session. A refusal that a fix
 session already had blocks the card with the reason `contract: the persisted-contract check still refuses the change
@@ -1425,6 +1428,12 @@ fits main" from the fit's `start` line until a line after its `fit` line, "Lint"
 for" the landing turn, room under the card cap or the release, from a `start` line of the Test or Land step with
 `waitFor`. A card that built and has no such line now, such as an older card, shows "Between steps"
 ([Card steps](board.md#card-steps)).
+
+When the change does not apply to `main` at the landing, the card builds it again on `main` (or ports it), from a
+`start` line with `of: "rebase"` until its `rebase` line. That `start` line's `reason` names the files that conflict
+and the issue or card that changed them on `main`, such as "Conflict in a.txt with #5". On the Board, the card
+is back in Build: the Build step shows "Build: rebuilding after a conflict" in the warning colour, and the row and the
+timeline show "Back to Build" with that reason ("The change conflicts with main" when the line names no file).
 
 `conveyor.sh history records <card id>`, or `conveyor.sh history <card id>`, prints the card's record lines, its `land` and `fit` lines among them.
 

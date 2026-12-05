@@ -5,7 +5,7 @@
 // code block. The earlier attempt's parts are in dashboard-view.ct2-belt-5. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { panel, deliver, full, cases, iso, T0, act, ruled, settle, refresh } from './dashboard-view.helpers.mjs';
+import { panel, deliver, full, cases, iso, T0, act, ruled, settle, refresh, factText } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -98,8 +98,9 @@ test("a 'Next:' text of three sentences, a state detail, a foot line and a hint 
 });
 
 // Bug it catches: Show 5 more in Metrics' Recent cards drew the next rows by itself, not by the panel's draw, so their
-// long step lines stayed one run of text while the first rows were drawn as parts.
-test("Metrics: Show more draws the next cards' long step lines as parts too", () => {
+// step lines stayed one run of text while the first rows were drawn as parts (#2957: the step as its label, then
+// labelled measures).
+test("Metrics: Show more draws the next cards' step lines as parts too", () => {
   const data = full(), m = data.panels.metrics.data, first = m.cards[0];
   m.cards = Array.from({ length: 8 }, (_, i) => ({ ...first, card: `c5-${i}`, issue: 100 + i, title: `Card ${i}`, at: iso(T0 - (i + 1) * 60000) }));
   const w = v2({ list: ['metrics'] });
@@ -109,8 +110,9 @@ test("Metrics: Show more draws the next cards' long step lines as parts too", ()
   act(panel(w, 'metrics'), 'list-more').click();
   assert.equal(cards().length, 8, 'Show more shows the rest');
   for (const c of cards()) {
-    const long = Array.from(c.querySelectorAll('ol.timeline > li')).filter((li) => li.textContent.length >= 110);
-    assert.ok(long.length && long.every((li) => li.querySelector('.text-pills')), `the long step lines of ${c.querySelector('.title').textContent} are parts`);
+    const lines = Array.from(c.querySelectorAll('ol.timeline > li'));
+    assert.ok(lines.length && lines.every((li) => li.firstChild.classList.contains('stat-label') && li.querySelector(':scope > .fact-measure')),
+      `the step lines of ${c.querySelector('.title').textContent} are parts`);
   }
 });
 
@@ -265,27 +267,44 @@ test('a linked place of more than 56 characters in a finding title is its own co
   assert.equal(code.textContent, place);
 });
 
-// Bug it catches: a Metrics step line joined ten readings with " · " in one run of text. Each is its own small item,
-// the first (the step) in bold; a line under 110 characters stays as written.
-test("Metrics: a step line of 110 characters or more joined with ' · ' is one small item a part, the first in bold", () => {
+// Bug it catches (#2957): a Metrics step line joined its readings with " · ", and Per landed card, by model joined its
+// models with "; ", so a reader had to know the order of the facts. A step line is the step as its label, then each
+// reading as a measure under its label; by model is a row a model, its name the row's label, its cost and tokens measures.
+test('Metrics: a step line and Per landed card, by model are labelled measures, a row a model', () => {
   const data = full(), rec = data.panels.metrics.data.records[0];
-  // The week's cost per landed card by model, two models joined with "; ": over 110 characters; today's, one model.
+  // The week's cost per landed card by model, two models; today's, one model.
   rec.week = { ...rec.week, perLanded: { ...rec.week.perLanded, byModel: { 'claude-sonnet-5-5': { usd: 3, tokens: 1500000, leftOut: 2 }, 'gpt-6.1-sol': { usd: 1.5, tokens: 750000, tokensLeftOut: 1 } } } };
   const w = v2({ list: ['metrics'] });
   deliver(w, data);
   const byModel = Array.from(panel(w, 'metrics').querySelectorAll('.metrics-table tr')).find((tr) => tr.firstChild.textContent === 'Per landed card, by model');
-  const week = byModel.children[2], today = byModel.children[1];
-  assert.deepEqual(Array.from(week.querySelectorAll('.text-pill'), (p) => [p.tagName, p.textContent.includes('; ')]), [['STRONG', false], ['SPAN', false]], `one item a model: ${week.textContent}`);
-  assert.equal(today.querySelector('.text-pills'), null, `one model, no list: ${today.textContent}`);
-  const lines = Array.from(panel(w, 'metrics').querySelectorAll('ol.timeline > li'));
-  const long = lines.find((li) => li.querySelector('.text-pills'));
-  assert.ok(long, `a long line is parts: ${lines.map((li) => li.textContent).join(' | ')}`);
-  const pills = Array.from(long.querySelectorAll('.text-pill'));
-  assert.equal(pills[0].tagName, 'STRONG', 'the first part in bold');
-  assert.ok(pills.slice(1).every((p) => p.tagName === 'SPAN'), 'the others not');
-  assert.ok(pills.length > 2 && pills.every((p) => !p.textContent.includes(' · ')), `one item a part: ${pills.map((p) => p.textContent).join(' | ')}`);
-  assert.match(pills[0].textContent, /^build/, 'the step first');
-  for (const li of lines.filter((x) => !x.querySelector('.text-pills'))) assert.ok(li.children.length > 0 || li.textContent.length < 110 || !li.textContent.includes(' · '), `a short line stays: ${li.textContent}`);
+  const rows = (td) => Array.from(td.querySelectorAll('.metric-models > .fact-row'), (r) => Array.from(r.children, (c) => factText(c).trim()));
+  // The steps a figure leaves out are a warning count tile after its measure.
+  assert.deepEqual(rows(byModel.children[2]), [['claude-sonnet-5-5', 'Cost $3.00', '2 steps not priced, left out', 'Tokens 1.5M'],
+    ['gpt-6.1-sol', 'Cost $1.50', 'Tokens 750k', '1 step with usage not read, left out']], `a row a model: ${byModel.children[2].innerHTML}`);
+  assert.ok(byModel.children[2].querySelector('.fact-count.fact-warn'), 'a left-out count is a warning tile');
+  assert.equal(rows(byModel.children[1]).length, 1, 'one model, one row');
+  const line = panel(w, 'metrics').querySelector('ol.timeline > li');
+  const parts = Array.from(line.children, (c) => factText(c).trim());
+  assert.ok(line.firstChild.classList.contains('stat-label') && parts[0] === 'build', `the step first, as the line's label: ${parts}`);
+  assert.deepEqual(Array.from(line.querySelectorAll(':scope > .fact-measure > .fact-label'), (l) => l.textContent).slice(0, 3), ['Time', 'Tokens', 'Cost'], `each reading under its label: ${parts}`);
+  assert.ok(!line.textContent.includes(' · '), `no reading joined with " · ": ${line.textContent}`);
+  // Bugs these catch (#2957 review): facts still joined inside one measure ("claude-sonnet-5-5 at medium", "Bash 5,
+  // Edit 2", "2 files, +30 −4"), a share with no bar (cache hits, tests passed of all), and a review's verdict left
+  // in the step's label ("review: changes asked") and not a chip.
+  const fill = (el) => el.querySelector('.fact-fill').style.width;
+  const tiles = (el) => Array.from(el.querySelectorAll('.fact-count'), (c) => factText(c).trim());
+  const label = (el, l) => Array.from(el.querySelectorAll('.fact-measure')).find((m) => m.querySelector('.fact-label').textContent === l);
+  assert.deepEqual([factText(label(line, 'Model')).trim(), factText(label(line, 'Effort')).trim()], ['Model claude-sonnet-5-5', 'Effort medium'], line.innerHTML);
+  const tools = Array.from(line.querySelectorAll(':scope > .fact-row')).find((r) => r.firstChild.textContent === 'Tool calls');
+  assert.deepEqual(tiles(tools), ['5 Bash', '2 Edit'], `a tile a tool: ${line.innerHTML}`);
+  assert.deepEqual([factText(label(line, 'Cache hits')).trim(), fill(label(line, 'Cache hits'))], ['Cache hits 97%', '97%'], 'cache hits is a share with its bar');
+  const [, review, tests] = panel(w, 'metrics').querySelectorAll('ol.timeline > li');
+  const verdict = review.querySelector(':scope > .chip');
+  assert.deepEqual([review.firstChild.textContent, verdict && verdict.className, verdict && verdict.textContent], ['review', 'chip chip-warn', 'changes asked'], review.innerHTML);
+  const passed = label(tests, 'Tests passed');
+  assert.deepEqual([factText(passed).trim(), fill(passed), tiles(tests)], ['Tests passed 9 of 12', '75%', ['1 failed', '2 skipped']], tests.innerHTML);
+  const diff = Array.from(panel(w, 'metrics').querySelectorAll('.row-meta > .fact-row')).find((r) => r.firstChild.textContent === 'Diff');
+  assert.deepEqual(Array.from(diff.children, (c) => factText(c).trim()), ['Diff', '2 files', 'Added +30', 'Removed −4'], diff.innerHTML);
 });
 
 // Bug it catches: the Lanes rule's words ran on as one paragraph of three sentences, on the Rules tab and in the setup

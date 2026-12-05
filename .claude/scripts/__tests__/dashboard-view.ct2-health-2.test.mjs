@@ -5,7 +5,7 @@
 // dashboard-view.ct2-health.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs
 // (index.html's page).
 import assert from 'node:assert/strict';
-import { T0, iso, panel, deliver, tick, full, cases, OVERVIEW } from './dashboard-view.helpers.mjs';
+import { T0, iso, panel, deliver, tick, full, cases, OVERVIEW, settle, clone, next, P } from './dashboard-view.helpers.mjs';
 import { telemetryPage as page, failingRows, dd, v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -96,4 +96,44 @@ test('One machine: a panel the Board cannot read says why on tap and what to do,
   assert.equal(belt.querySelector('.state-detail').dataset.tip, `Details: ${why}`);
   assert.match(shown(w, 'needs').textContent, /The Board could not read the cards, so it shows none\. Press Restart the Board's feed in this panel\./);
   assert.doesNotMatch(overviewText(w), /build machine|Build machine/);
+});
+
+// Bug it catches (Board facts as parts): on a Board of one project whose host file has no records, its Health record is
+// named "project" (hostfile.sh), while Work now names the project by its checkout's folder ("sample"): the lookup by
+// name missed, and the issue had no link though Health had the project's address. With two records, a project that
+// neither names gets none.
+test('Health: Work now links the issue of a Board of one project whose Health record has another name', async () => {
+  const w = page('health'), data = full(), groups = [{ card: 'c20261117T000001-sample-5', issue: 5, project: 'sample', step: 'test', closed: false, cpu: 90, stop: null, processes: [] }];
+  Object.assign(data.panels.health.data.records[0], { repo: 'project', repoUrl: 'https://github.com/example/sample-project' });
+  deliver(w, data);
+  w.workReply = { ok: true, status: 200, json: () => Promise.resolve({ host: 'devbox', groups, other: [] }) };
+  const work = () => panel(w, 'health').querySelector('details.work-now');
+  work().open = true;
+  work().dispatchEvent(new w.Event('toggle'));
+  for (let i = 0; i < 4; i += 1) await settle();
+  const href = () => { const a = work().querySelector('.work-head > .fact-id'); return a && (a.href || null); };
+  assert.equal(href(), `${P}/5`, 'records [{repo: "project"}], group project "sample"');
+  const two = clone(data);
+  two.panels.health.data.records.push({ ...two.panels.health.data.records[0], repo: 'other', repoUrl: 'https://github.com/example/other' });
+  next(w, two);
+  assert.equal(href(), null, 'records "project" and "other", group project "sample": no record is its own');
+});
+
+// Bug it catches: with Show at one project (?project=sample) on a host of two, the filter left Health one record
+// (sample's), while GET work answers for the whole host: another project's busy card #5 took that one record and
+// linked to sample's repository. The records are read before the filter, so belt's #5 links to belt's.
+test('Health: Work now links another project\'s issue to its own repository with Show at one project', async () => {
+  const w = v2({ query: '?tab=overview&view=health&project=sample' }), data = full();
+  const groups = [{ card: 'c20261117T000001-belt-5', issue: 5, project: 'belt', step: 'test', closed: false, cpu: 90, stop: null, processes: [] }];
+  data.panels.machine.data.repos = ['sample', 'belt'];
+  data.panels.health.data.records[0].repoUrl = 'https://github.com/example/sample-project';
+  data.panels.health.data.records.push({ ...data.panels.health.data.records[0], repo: 'belt', repoUrl: 'https://github.com/example/belt' });
+  deliver(w, data);
+  w.workReply = { ok: true, status: 200, json: () => Promise.resolve({ host: 'devbox', groups, other: [] }) };
+  const work = () => panel(w, 'health').querySelector('details.work-now');
+  work().open = true;
+  work().dispatchEvent(new w.Event('toggle'));
+  for (let i = 0; i < 4; i += 1) await settle();
+  const a = work().querySelector('.work-head > .fact-id');
+  assert.equal(a && a.href, 'https://github.com/example/belt/issues/5', 'belt\'s #5 at Show sample');
 });

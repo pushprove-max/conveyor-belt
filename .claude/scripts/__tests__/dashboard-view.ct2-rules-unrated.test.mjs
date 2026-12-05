@@ -81,7 +81,9 @@ test('Rules: a pack alias with no price offers Not <model> alone, one step that 
   assert.ok(act(lineOf(w, ALIAS), 'price-this'), 'off gpt-local: This is… can give it a model');
   act(said(w), 'undo').click();
   await settle();
-  assert.deepEqual(posted(w), [['alias', 'gpt-local', 'add', ALIAS]]);
+  // The Undo is one step, guarded by gpt-local's entry as Not Local left it (priceUndo), so a save made since is kept.
+  const left = { provider: 'openai', name: 'Local', aliases: ['gpt-6.1-sol'] };
+  assert.deepEqual(posted(w), [['alias', 'gpt-local', 'add', ALIAS, 'from', JSON.stringify(left)]]);
 });
 
 // Bug: once a review ran the alias (it is in the snapshot's seen), priceUse() left it out of Seen but not priced as an

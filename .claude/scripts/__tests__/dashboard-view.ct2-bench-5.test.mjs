@@ -6,7 +6,7 @@
 // not the snapshot. Each view is picked from index.html's view ribbon. Shared setup: dashboard-view.helpers.mjs (BH) and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { settle, act, cases, next, BH, T0, iso } from './dashboard-view.helpers.mjs';
+import { settle, act, cases, next, BH, T0, iso, countTiles, measures, factText } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -55,6 +55,11 @@ test('Scoreboard, 7 arms on 50 tasks: the mockup\'s sections in its order, with 
   assert.equal(box(w, 'Value: resolve rate against cost').querySelector('polyline.bench-front').getAttribute('points').split(' ').length, 6);
   assert.equal(text(box(w, 'Value: resolve rate against cost').querySelector('.bench-callout')), 'Conveyor v1.9.0 buys its 12 extra fixes at $6.71 each over Claude alone.');
   assert.deepEqual(rows(box(w, 'Hidden tests'))[0], ['Conveyor v1.9.0', '81 of 94 86%', '4 in 2 tasks', '3']);
+  // Bug it catches (D5 of #2957): an arm's score line was one joined string ("37 resolved · 2 broke tests"), its facts in
+  // an order the reader must know; each is a count tile, resolved green and broke tests red.
+  const score = box(w, 'Hidden tests').querySelector('.bench-crow .bench-cscore');
+  assert.deepEqual([countTiles(score), Array.from(score.querySelectorAll('.fact-count'), (t) => t.className)],
+    [['37 resolved', '2 broke tests'], ['fact-count fact-ok', 'fact-count fact-bad']], 'the score line as count tiles');
   assert.deepEqual(rows(box(w, 'Patch quality'))[0], ['Conveyor v1.9.0', '30/37', '100%', '100%', '19%', '100%']);
   assert.deepEqual(rows(box(w, 'Lines of code'))[0], ['Conveyor v1.9.0', '+9 −3', '+14', '2.0', '1.3×']);
   assert.equal(text(box(w, 'Lines of code').querySelector('.bench-hsub')), 'Medians over each arm\'s resolved tasks. The reference fix of a median task is +7 −3 in 1 file.');
@@ -64,10 +69,10 @@ test('Scoreboard, 7 arms on 50 tasks: the mockup\'s sections in its order, with 
     ['Build: wrong or no change2', 'Review: passed a wrong change3', 'Fix round: broke it again3', 'Test step: tests wrong3', 'Blocked: never landed2']);
   assert.deepEqual(Array.from(box(w, 'What it agrees on').querySelectorAll('.bench-col'), (c) => [c.dataset.arms, c.firstChild.textContent]),
     [['0', '13'], ['1', '2'], ['2', '4'], ['3', '1'], ['4', '1'], ['5', '4'], ['6', '3'], ['7', '22']]);
-  assert.deepEqual(Array.from(box(w, 'Next run to make').querySelectorAll('li'), text), [
+  assert.deepEqual(Array.from(box(w, 'Next run to make').querySelectorAll('li'), (li) => factText(li).replace(/\s+/g, ' ').trim()), [
     // The noise of 150 tasks as the engine says it (SWE_NOISED): sqrt(300) = 17.3, rounded up to 18.
     'Conveyor v1.9.0 against Conveyor, Codex builds v1.9.0: tied at 50 tasks. 100 more tasks (150 in all) show a difference of 18 tasks, 12%. About $330, 65.0 h of machine time. open question',
-    'Claude + Caveman fired in only 92% of tasks. Check its arm before the next run. arm problem', 'Tasks 51 to 100 have no result yet for any arm.']);
+    'Claude + Caveman fired in only 92% of tasks. Check its arm before the next run. arm problem', 'No result yet for any arm Tasks 51 to 100']);
   const hist = q(w, 'details.bench-history');
   assert.equal(hist.open, false, 'the run history is folded');
   assert.deepEqual(Array.from(hist.querySelectorAll('tbody tr'), (r) => r.dataset.run), [BH.STUDY, ...OLDS.map(([, id]) => id), BH.ARCHIVED]);
@@ -76,6 +81,12 @@ test('Scoreboard, 7 arms on 50 tasks: the mockup\'s sections in its order, with 
   await settle();
   assert.equal(pages(w).find(([, c]) => c === 'true')[0], 'Compare');
   assert.deepEqual([act(bp(w), 'cmp-a').value, act(bp(w), 'cmp-b').value], ['arm:conveyor', 'arm:solo']);
+  // Bug it catches: Live Run's last run of many tasks gave each arm's resolved tasks joined with commas ("Conveyor v1.9.0
+  // 37 of 50, Claude alone 25 of 50"); each is a measure with the arm's name over "x of 50" and a bar of that share.
+  go(w, 'run');
+  const vw = q(w, '.bench-vw'), first = vw.querySelector('.fact-measure');
+  assert.deepEqual([vw.firstChild.textContent, measures(vw).length, measures(vw)[0], first.querySelector('.fact-fill').style.width],
+    ['It ran 50 tasks with 7 arms. ', 7, ['Conveyor v1.9.0', '37 of 50'], '74%']);
 });
 
 // Bug it guards: a card whose test step failed, then failed again after its fix round, is blocked at the end; the loss was
@@ -146,8 +157,12 @@ test('Scoreboard, 2 runs of 1 task: nothing can be told yet, and what the result
   assert.deepEqual(rows(page(w).querySelectorAll('.bench-t')[1]), [['Conveyor, Codex builds v1.7.0', '+1 −1', '+7', '2'], ['Claude + Ponytail', 'not kept', 'not kept', 'not kept'], ['Claude, then a review', '+1 −1', 'none', '1'],
     ['Claude alone', '+1 −1', 'none', '1'], ['Conveyor v1.7.0', '+1 −1', '+7', '2']], 'the lines come from the patches kept; a patch not kept is not kept, never 0');
   assert.match(text(q(w, '.bench-callout-warn')), /^Every arm passed the task's hidden tests: that is all the results keep\. The run records resolved yes or no and the patch, and the harness report with each fail-to-pass and pass-to-pass test is removed\./);
-  assert.deepEqual(Array.from(box(w, 'Next run to make').querySelectorAll('li'), text), ['Is Conveyor better than Claude alone? 50 tasks, 2 arms: about $112 and 20.0 h of machine time. Shows a 10-task difference.',
-    'Does v1.7.0 work at all? 5 tasks, Conveyor only: about $9.60 and 1.8 h of machine time.', 'The other 10 arms were never checked. A check costs 1 small task each.']);
+  // Each question, its tasks and arms as count tiles, and its cost and machine time as measures.
+  const words = (li) => Array.from(li.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join('');
+  assert.deepEqual(Array.from(box(w, 'Next run to make').querySelectorAll('li'), (li) => [li.querySelector('b')?.textContent, countTiles(li), measures(li), words(li)]), [
+    ['Is Conveyor better than Claude alone?', ['50 tasks', '2 arms'], [['Cost', 'about $112'], ['Machine time', '20.0 h']], 'Shows a 10-task difference.'],
+    ['Does v1.7.0 work at all?', ['5 tasks'], [['Arms', 'Conveyor only'], ['Cost', 'about $9.60'], ['Machine time', '1.8 h']], ''],
+    [undefined, [], [], 'The other 10 arms were never checked. A check costs 1 small task each.']]);
 });
 
 // Bug it guards: nothing told whether a new engine version made Conveyor better or worse. Versions has the mockup's
@@ -175,7 +190,9 @@ test('Versions, 6 versions of the Conveyor arm: the verdict, the trend, the tabl
   assert.equal(text(q(w, '.bench-answers')), 'This page answers: Did a change to the engine make Conveyor better or worse? Two sources: benchmark runs of each version, and the cards the belt builds anyway (the drift watch, at no cost).');
   assert.deepEqual(heads(w), ['v1.9.0 against v1.8.0', 'Resolve rate by engine version', 'Drift watch: the belt\'s own cards', 'Tasks that flipped from v1.8.0 to v1.9.0']);
   assert.equal(text(q(w, '.bench-vv')), 'No regression. v1.9.0 resolves 37 of 50, 2 more than v1.8.0: inside the noise of 10 tasks.');
-  assert.equal(text(q(w, '.bench-vw')), 'On the belt, cards on v1.9.0 waited less (4 min against 12 min a card): that moved past its usual range. The other figures stayed in their usual range.');
+  const vw = q(w, '.bench-vw');
+  assert.deepEqual([text(vw.querySelector('.board-label')), measures(vw), Array.from(vw.querySelectorAll('.chip'), text), vw.lastChild.textContent],
+    ['On the belt, cards on v1.9.0', [['Minutes waited a card', '4 min against 12 min a card']], ['waited less'], 'That moved past its usual range. The other figures stayed in their usual range.']);
   const trend = q(w, 'svg.bench-trend');
   assert.deepEqual(Array.from(trend.querySelectorAll('text'), (t) => t.textContent).filter((t) => /^v|Claude/.test(t)), ['v1.4.0', 'v1.5.0', 'v1.6.0', 'v1.7.0', 'v1.8.0', 'v1.9.0', 'Claude alone']);
   assert.equal(trend.querySelectorAll('circle.bench-vdot').length, 6);

@@ -5,7 +5,7 @@
 // and on the right a search of every rule and the preset in force. The view is the address's ?view= (with none:
 // Onboarding & Setup (setup) while the project is not set up and its setup asks a rule, else Rules: a project set up
 // before stays on Rules, its new rules counted as new on the setup's button); #grid's data-rules-view names it, each of the
-// tab's panels not in it (but All projects, ALL, the machine's, in Projects) has data-view-off, and app.css shows only the view's panel (the setup's box, #onboard, for
+// tab's panels not in it (but All projects, ALL, the machine's, in Projects) has data-view-off, and ct-shell.css shows only the view's panel (the setup's box, #onboard, for
 // setup); the layout packs only the panels shown (app-layout.js). The setup view opens the setup, by its button or the address,
 // or with none to show, the Setup complete card (a project set up; else a line); the setup shut (Later, Finish) shows Rules (or, with Rules hidden, the first view shown). ?rule= at load opens Rules, expanded, where rules-rows.js picks the
 // rule's group (a link in the page sets ?view= with it: panels/needs.js); ?group= at load the same, at that group. The bar is drawn again after each draw of
@@ -149,7 +149,7 @@
     N.busy = true;
     try { paintNow(grid, ctx); } finally { N.busy = false; }
   }
-  // The Undo bar (#2538, slice 2): after #grid, pinned to the bottom of the window (app.css), the line Last change here
+  // The Undo bar (#2538, slice 2): after #grid, pinned to the bottom of the window (ct-shell.css), the line Last change here
   // as the Rules panel's head draws it (lastLine), shown in each view while that line has an Undo; so its Undo asks
   // again for a change that skips queued issues and refuses one for another project (undoAsk), and sends no lanes
   // changed since (lanesStill). Its controls are off while a change is out (lock), as a panel's are.

@@ -139,11 +139,12 @@ the note under **Pause all projects** say what the button does, at each width.
     the daily limit counts only exact prices: the reason under it shows the spend that the limit counts. Cards in progress finish. Conveyor starts no new card until the next day, or until you
     raise or turn off the limit.
     When today's spend of every project reaches 90% of the all-projects daily limit, the machine head shows the chip
-    **Paused by the all-projects daily limit**, the link **Raise or turn off the limit**, which opens
+    **Paused by limit** (hover it for the full words, "Paused by the all-projects daily limit"), the link **Raise or turn off the limit**, which opens
     [All projects](#all-projects), and the line "Paused: today's spend of every project, $720.40, reached 90% of the
     $800.00 all-projects daily limit. The 3 cards running finish. No project starts a new card until midnight, or
     until you raise or turn off the limit on the Rules tab." **Cost today** shows its "of $800.00" in the warning
-    colour. Each project and Foreman that this limit pauses shows the same chip on its row of **Projects and Foremen**.
+    colour. Each project and Foreman that this limit pauses shows the chip
+    **Paused by the all-projects daily limit** on its row of **Projects and Foremen**.
     When the weekly Claude reading reaches the percent of **Pause at the weekly Claude limit** (Rules tab), the state
     shows **Paused by guard**. A line under it shows the reading, the guard and when picks resume: "Picks held by the
     usage guard: 62% of 50%; picks resume when the weekly reading falls under 50%, or the guard is set above 62% or
@@ -174,7 +175,24 @@ the note under **Pause all projects** say what the button does, at each width.
     **Cards / run h**, **Cost / run h** and the median time from an issue's opening to its landing. **Per landed** is
     the cost per landed card that **Cost** shows. On a narrow screen, scroll the table sideways. **Recent cards** is
     a table with a row for each card: **Card**, **Outcome**, **Builder**, **Spend**, **Lead / Run** and **Reviews /
-    Fixes**. Click a card to see all its figures and its steps. The panel's length counts only the rows of **Recent
+    Fixes**. Click a card to see all its figures and its steps. Each figure is a measure with its label, such as
+    **Lead** over 1 h 36 min, and each count is a count tile, such as **2** reviews. A figure with no value shows a dash
+    in a dim colour. **Diff** shows the changed files as a count tile, then the measures **Added** and **Removed**.
+    The findings of a card show a count tile for each level, such as **2** P1.
+    Each step is one line: the step name, then a chip for its result (a review's verdict, such as "changes asked"; a
+    failed or blocked result is red), then measures such as **Time**, **Tokens**, **Cost**, **Model** and **Effort**,
+    a chip for the route of a Claude session, count tiles for its findings, **Tests passed** (the tests that passed of
+    all the tests, with a bar) with count tiles for the tests that failed and that were skipped, then **Model
+    replies**, a count tile for the calls of each tool and **Cache hits** with a bar. In **All
+    numbers**, **Cards ended** shows count tiles: the cards that ended, **landed** in green and **blocked** in red.
+    **Block rate** shows the rate as a measure with a bar, then a count tile for each reason. **Cards at once** shows
+    the share of the most cards at once, on average, with a bar. Each other row with more than one figure shows each
+    figure as a measure with its label, and **Per landed card, by model** shows one line for each model. In **Per
+    landed card** and in each model's line, the steps that the cost or the tokens leave out (with no price, or with
+    usage not read) show as amber count tiles after the measure. In the panel's head, the period
+    shows its landed cards as a green count tile, then the measures **Cost**, **Period** and **Running** (the running
+    hours of all its hours, with a bar). In **Most costly cards in the period**, a card shows its state or verdict as a
+    chip (a landed state green, a blocked state red), the measure **Round**, its reviews, fixes and rebuilds as count tiles, and the measure **Card limit** (its cost of the card limit, with a bar that turns amber at 80%). The panel's length counts only the rows of **Recent
     cards**. With no recent cards, the panel's length does not cut the sections. **24 hours** is the current hour and
     the 23 hours before it, by hour. **7 days** is today and the 6 days before it, by day. A day's rate is that day's
     sum over its running hours. The tiles and the two trend charts compare with the period before: the 24 hours or the
@@ -221,7 +239,7 @@ the note under **Pause all projects** say what the button does, at each width.
     of the last 30 days. Each row shows the reviews, the findings, and how many findings the judge accepted, declined
     and found outside the card's change. A finding that the judge sends to the self-heals list or the docs list
     counts as accepted, or as outside when the judge found it outside the change. The row also shows the declined
-    share as a percent, and the declined findings by kind, such as `claim wrong`. A declined finding keeps the kind
+    share as a percent, and the declined findings by kind as count tiles, such as **2** claim wrong. A declined finding keeps the kind
     of the ruling it had at that review, also when it is ruled again later. Only a review that the judge ruled on
     counts. A card that Conveyor has archived is not counted, also when its review is less than 30 days old. On a
     phone, each reviewer is a block with a label over each figure.
@@ -236,7 +254,7 @@ the note under **Pause all projects** say what the button does, at each width.
     builder gave no line. Code shows as code, and each sentence is on its own line. A **Likely** or **Uncertain** chip
     marks what the session did not verify. A finding's level (**P0** to **P3**) and ID (**E1**, **E2** and so on)
     show as chips too. With every project shown, these lines do not
-    show: pick a project. In On the belt, a card that lets another card land first shows "Waiting behind #N". When that other card has no issue, it shows the card's name in place of
+    show: pick a project. In the Card Inspector of a card on the belt, a card that lets another card land first shows "Waiting behind #N". When that other card has no issue, it shows the card's name in place of
     #N. Hover
     over it or tap it to see what the card does while it waits. A main-red fix that takes a slot beyond the cap shows
     "beyond the cap" and why. These two show with every project shown too. Above the
@@ -249,7 +267,8 @@ the note under **Pause all projects** say what the button does, at each width.
     times; it retries the card in the project that the drawer names); or **Landed #N** with its start time, landing
     time, overall time, reviews and cost and **Open Landed Today**. A part that was split again shows **Split, not
     built**. Press Esc or **Close** to close the drawer.
-  - Review rows: in **On the belt** and in **Landed today**, each finished review of a card has one row. The row shows the review and its
+  - Review rows: in **Landed today**, each finished review of a card has one row. On the belt shows the reviews of a
+    card in its Card Inspector. The row shows the review and its
     result, for example **Review 1: changes asked**. Then it shows a mark for each severity count, for example **2
     P1**, and a red chip for the findings that came back after their fix rounds. At the right are the judge's chips:
     **Accepted**, **Declined**, **Outside** and **Self-heals**, each with its count. A chip with a count of 0 does
@@ -317,7 +336,14 @@ the note under **Pause all projects** say what the button does, at each width.
 - **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
   Click a card to open its details. Under **Reviews**, each review is one row: its state chip, for example **Review
   2: changes asked**, and one mark for each severity count, for example **1 P1** and **2 P2**. The row has no judge
-  chips, and nothing in it opens a list of findings.
+  chips, and nothing in it opens a list of findings. A card that waits on others has a chip with only its state,
+  **Held** or **Waiting**. A card on the belt that waits for another card to land first also shows **Waiting**, in
+  the colour of the Waiting bay. Under **Waiting on** or **Held**, one line names each issue that the card waits on.
+  Each issue is a link to it on GitHub, also an issue of another repository, when the card has a GitHub issue. When
+  the Board has a card for that issue, in this project or in another, its title and its state as a chip follow, for
+  example **Queued** or **Held**. The line shows 3 issues and a button such as **13 more** that shows the others. The
+  last line shows the measure **Cost so far** and, for a card on the belt, a count tile such as **3 turns in this
+  step**.
 - **Rules**: **All projects** first, in the **Projects** view ([All projects](#all-projects)), then the panels **Presets**,
   **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
   **Model prices**, one at a time: a bar at the top picks the view ([Rules](#rules)). Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
@@ -374,7 +400,10 @@ last output can be up to 15 s behind. If the page cannot keep its live connectio
 every 15 s, and these figures can be up to 30 s behind.
 
 On the belt, a running card shows the model of its step with the effort beside it, for example "Claude Opus 5.5 at
-high". When the effort is not known, it shows the model alone.
+high". When the effort is not known, it shows the model alone. The head of the card's row shows two measures:
+**Started**, the time Conveyor picked the card, and **Overall**, its time from then to now. Beside the model, the
+measure **Cost so far** shows the card's dollars, and a count tile shows its tokens, for example **412k tokens**.
+Before Conveyor reads a token, the tile is not there.
 
 A new issue shows in Queue when the loop next asks GitHub for the open issues, before each pick. When the loop does not
 run, it shows when the Board's feed next asks GitHub. An issue that you release shows in Queue when the Board next reads
@@ -447,8 +476,8 @@ build machine for its state every 600 seconds, not every 60 seconds. Within 60 s
 every 60 seconds again.
 
 Sometimes a project's snapshot takes too long to make again. The feed then stays live, and the **Age of the data on
-this page** row in Health says `the <repo> snapshot is rebuilding (<n>m behind; counts are live)` while it is
-more than a minute behind. It says this also when the feed of another project is down. The counts on the belt are current. The other data of that project is as old as its last
+this page** row in Health shows "the <repo> snapshot", a yellow **rebuilding** chip, the measure **Behind** (for
+example "5m") and "counts are live" while it is more than a minute behind. It says this also when the feed of another project is down. The counts on the belt are current. The other data of that project is as old as its last
 snapshot.
 
 When Conveyor cannot make a new snapshot of a project, the **Snapshot (state record of Conveyor)** row in Health shows
@@ -613,7 +642,9 @@ opened it. On a tablet or a phone (1100 pixels wide or less), **Menu** holds the
 **Preferences**, the keys and the user guide, and **Restart feed** during a feed fault. Menu stays open after the
 first click on **Restart feed**, so you can give the second click.
 
-The **Needs you** dock is on the right of each view, and it is open when the page opens. It holds the Needs you
+The **Needs you** dock is on the right of each view, and it is open when the page opens. With `dock=closed` in the
+page's address (`index.html?dock=closed`), the page opens with the dock closed; `dock=open` opens it as usual. The
+page reads this part only when it opens, and does not change it in the address. The dock holds the Needs you
 panel, with the same rows and buttons. Its sections are **Issues from others**, **Active Asks**, **Open Decisions**,
 **Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you** and
 **System & Queue Alerts**, each with its count. Each section has a border around its head and its groups.
@@ -647,10 +678,13 @@ limit of the project that **Show** picks, and the toggle **List** and **Stages**
 the review follow-ups of those projects that are queued or held, as the head of **Queue (builds next)** counts them.
 A follow-up on the belt is not counted. The view opens at **List**. The count and the toggle also show when no card is on the belt.
 
-- **List** shows a row for each card. After the card's times, chips show its notes: "Stalled once", "Waiting behind
-  #N", why it took a slot beyond the cap, for example "beyond the cap: main is red", and the split of its issue, for
-  example "Would have split into 2". Hover over "Waiting behind #N" or tap it to see what the card does while it
-  waits. Under its steps are its buttons and **Inspect**. With no card, the list says "The belt is empty".
+- **List** shows a row for each card. The row has the card's head (its reference, marks, title and lane), one line
+  under it and its steps. The line shows when the card started and its overall time, a chip for its step, the time
+  in this step while a step runs (for example "3 min in this step"), the project, the model and effort, and the cost.
+  A card with no step in work shows no time in the step. Under its steps are its buttons and **Inspect**. All text on
+  the row is the size of the title or smaller. The row does not show the reviews, **now:**, the time since the last
+  output, "Review 3 passed", "Back to Build" or the card's notes: open **Inspect** to see them. With no card, the list
+  says "The belt is empty".
 - **Stages** shows a column for each step: Build, Review, Fix, Test, Land and Push. A card is in the column of its
   step in work. It shows its time in the step, its cost and tokens, its model and effort, and **now:**. Click a card
   or its **Inspect** to open its Card Inspector. A column with no card says "Idle".
@@ -660,17 +694,23 @@ A follow-up on the belt is not counted. The view opens at **List**. The count an
   the full test suite, the open Landing PR and the check run. Click the box, or its **Push & Checks**, to open that
   view for the project of the box.
 
-Click **now:** on a row or a Stages card to open **Live Activity**. It shows the card's title, what the card does now and the raw
+Click **now:** on a Stages card or in the Card Inspector to open **Live Activity**. It shows the card's title, what the card does now and the raw
 command or action in a terminal box. **Open Card Inspector** opens the Card Inspector of the card.
 
 **Inspect** opens the **Card Inspector** of the card at the right of the page. Its head shows the card's project,
-issue, lane, step and chips, and its title. It has four tabs. The arrow keys move between the tabs.
+issue, lane, step and chips, and its title. For a card on the belt, the head also shows the step line and the live
+line in full. The step line shows what the card waits on, for example "Waiting on #12 (landing)", and "Review 3
+passed". For a card that went back to Build, it shows **Back to Build** and the reason. The live line shows the time
+in the step, **now:** and what the card does, its model replies, "Push failed" and the reason, and the time since
+its last output. The Card Inspector has four tabs. The arrow keys move between the tabs.
 
 - **Steps & Timeline**: the steps of the card and every recorded step. A test step shows its wait and its run, for
   example "wait 40 s · run 1 min". A lint step has a fold for each lint command. A failed test step has a fold for
   each failing test file, with "Timed out" for a file its time limit stopped, and each case with its **Expected** and
-  **Got** values.
-- **Reviews (N)**: a block for each finished review. Its first row shows the review, a mark for each severity count,
+  **Got** values. When Conveyor retries the card, the Inspector moves to the new attempt. An earlier attempt that
+  you opened stays open.
+- **Reviews (N)**: a block for each finished review. When a review has judge chips, a line above the blocks says
+  "The judge decides which review findings the builder must fix." The first row of a block shows the review, a mark for each severity count,
   and one red chip for the findings that came back after their fix rounds. Its **Judge** row has four chips:
   **Accepted**, **Declined**, **Outside** and **Self-heals**, each with its count, a zero too. Press a chip with a
   count to see those findings under the row: each one with its severity, its file and line, the reviewer's text and
@@ -712,14 +752,26 @@ When the data does not come, they say why.
   the cards that the card records hold blocked or waiting for your yes now, and On the belt counts the cards that the
   loop builds now (none when the loop does not run). When **Show** is set to that project, its row in **Projects and
   Foremen** on Rules shows the same count in its "cards building now" as On the belt.
-- **A blocked card.** A blocked card shows, in this order: why it failed, in one sentence; the first finding of its
+- **A blocked card.** A blocked card shows, in this order: why it failed, in one sentence (a card its tests stopped
+  shows a red **Tests failed** chip, the count of failed tests, the count of fix rounds, and the first 3 test names as
+  code, with an **N more** button that shows the other names in the line); the first finding of its
   review, the first failed test file with its first failure line, or, when a run of the project's checks failed before
   any test ran, the output of those checks; the next step; what **Fix** does, when it has Fix; then its
   buttons. Under the buttons, open **The full reason and every step** to read the other findings and
   their full proof, what Retry does, the card's output, the step where it failed, its track, every step and its
   reviews. It stays open or closed as you left it when the Board reads Conveyor again. A card that the project's
   checks blocked a second time, after their one fix session, has no failed test run: the output of the checks is in
-  that closed part, not next to the one-sentence reason.
+  that closed part, not next to the one-sentence reason. The step where it failed shows as a red chip, such as
+  **Failed at Test**, then **Step** (such as "4 of 6", with a bar) and, when Conveyor knows how long the step ran, **Ran for**. The issue
+  that the Retry and Fix lines name is a link to its page.
+- **A push that fails while Conveyor tries again.** When nothing else needs you, a line under the check mark shows
+  the green chip **Nothing needs you**, a tile with the count of pushes that fail and are tried again, and, when a fix
+  card for one is on the belt, **Fix card** with the issue of each fix card as a link and the chip **on the belt**.
+  Only the first three fix cards show. When there are more, a button such as **2 more** shows the others in its place.
+  When the fix card of a push that fails a check has landed, the blocked card shows the check as code with the chip
+  **on main**, and the fix card with the chip **landed**.
+- **The whole test fails on main.** The row shows a tile with the count of failing cases, then the first three
+  cases as code. When there are more, a button such as **4 more** shows the others in its place.
 - **A card that asks you.** When a card's build session asks you a decision
   ([A decision the build asks you](cards.md#a-decision-the-build-asks-you)), the card shows under **Cards that ask
   you** with its question and one button for each option, in order. Until you answer, its track on the belt reads
@@ -912,6 +964,9 @@ When the data does not come, they say why.
   The Next step names only the buttons that can work now. When a push fails, the row has the same buttons while
   cards that landed wait for a push, also when the fix card is on main. When the fix card is on main and Conveyor
   does not run, the Next step says that Conveyor does not push it, and names the buttons to push it.
+- **Weekly spend** in Health shows for a machine that pays by API. With a weekly spending cap, it shows a pace chip,
+  for example **Under pace**, and the measure **Weekly cap spent**, for example "$412.50 of $1,000.00", with a bar of
+  the share spent. With no cap, it shows **No cap set** and the measure **Spent this week**.
 - Flaky tests and Test times have their own buttons (above). Each other Health row keeps its next step as text. The
   step is on the machine (sign in, start Conveyor, free disk space, send SIGCONT), is a choice of a value on the Rules
   tab (a reviewer and its model, the account that takes the work, a lower **Cards at once** for **Weekly spend** and
@@ -922,9 +977,13 @@ When the data does not come, they say why.
   main from GitHub." Click **Raw error** to read the error one row for each line, with **Copy the raw text** to copy
   it as it came.
 - **Work now**, at the foot of Health, shows what keeps the Conveyor machine busy now. Open it to read the machine.
-  Each card's busy processes come first, grouped by card and step, the heaviest CPU first. Then come the busy
+  Each card's busy processes come first, grouped by card and step, the heaviest CPU first. The head of each group
+  shows the card's issue (or the card id when it has no issue), its project, its step as a chip, for example **test
+  step**, and the measure **CPU**, for example "90% of a core". The issue is a link to it on GitHub when Health
+  knows the GitHub address of that card's project, also on a Board of one project. With **Show** at one project,
+  the issue of another project's card links to its own project, not to the project you show. Then come the busy
   processes that no card owns, such as another program or a stray test process. A closed card that still runs
-  processes shows **closed: left over**, with the command that stops them. **Read again** reads the machine again.
+  processes shows a yellow **closed: left over** chip, with the command that stops them. **Read again** reads the machine again.
   It is the same list as `conveyor.sh work`.
 - Health has three tabs. **Status** shows the checks above and **Work now**. **Performance** shows six tiles of the
   Conveyor machine, each with a small line chart: **CPU & forks/s**, **Memory & /tmp** (or **Memory & Swap**),
@@ -1217,7 +1276,9 @@ one control, and the value in force is the selected part.
      Judge is also On or Off. **May decline as a rare case** has one switch for each level, P0 to P3. Turn a level on
      to let the Judge decline a finding at that level as a rare case. **Findings the Judge always accepts** lists the
      finding kinds the Judge accepts every time. A seat is saved only when you press its **Save**. While a seat has a
-     change that is not saved, the row shows the model in force.
+     change that is not saved, the row shows the model in force: the label **In force**, then the measures **CLI**,
+     **Model** and **Effort**. A model that the CLI does not list has "(not listed)" after it, and then the line also
+     shows when the seat has no change.
    - **Automatic model routing**: **Auto-pick models by card group**.
    - **Accounts & code search**: **Card account** and **Review account** pick the accounts ([Accounts](#accounts)).
      **Serena (code search in card sessions)** has one checkbox for each kind of card session: Build, Fix, Test fix,
@@ -1312,7 +1373,7 @@ one control, and the value in force is the selected part.
    - **Pre-push verification**: **Test before a push** and **Batch pushes after combined tests**.
 6. **Spend & limits**
    - **Usage & dollar guards**: **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude
-     use reaches this percent. The use now is beside it. Then **Card dollar limit**, **Issue dollar limit** and
+     use reaches this percent. Beside it, the measure **Used** shows the use now, with a bar. Then **Card dollar limit**, **Issue dollar limit** and
      **Project daily dollar limit** ([Dollar
      limits](configuration.md#dollar-limits)). The card and issue limits are Off, $5, $10, $20, $50 or $100. The daily
      limit is Off, $50, $100, $200, $500 or $1000: near it, no new card starts until the next day, or until you raise
@@ -1445,6 +1506,7 @@ leaves the merge to you, with **Merge the pull request** in Push and tests on th
 Idle merges it when no card is on the belt and no issue can be picked. When **Test before a push** or **Batch pushes
 after combined tests** is on, the test files
 linked to its cards must pass first, when the pack can run one test file at a time ([Merge PR](configuration.md#merge-pr)).
+Beside the choices, the measure **Merged** shows the choice in force, such as "when Conveyor is idle".
 
 **Test before a push** is a switch per project. On, before each push Conveyor runs the test files linked to the
 landings since the last push, and a file that fails holds the push. Off, a push runs no test first, and the tab says
@@ -1465,7 +1527,9 @@ the test files linked to the landings, and **All files** runs every test file of
 
 **Lint check** is a switch per project, On by default. On, the pack's lint commands run on each card's change before
 its review, and before its landing unless the last pass still stands ([Lint](cards.md#lint)). Off, no lint command runs, and the tab says "off: no lint command runs, and cards
-land with no lint check". Under the switch, the tab lists the pack's lint commands, each with the files it reads. You
+land with no lint check". Under the switch, the tab lists the pack's lint commands, each as code, then "on" and the
+files it reads, each as code: the first 3, then a button "N more" that shows the others. The list stays open when the tab refreshes, until its
+files change. A command with no files says "no files". You
 cannot change them here: they are set in the `lint` field of `.conveyor/project.json` ([Lint](configuration.md#lint)).
 
 **Split large issues** has three settings per project: Off, Shadow and On. On is the default for a new project. A project that set the rule keeps its setting. Shadow records what
@@ -1499,18 +1563,26 @@ leave the tab, the changes stay until you save or cancel them. A seat with no mo
 effort**, and **Save** removes its list
 ([The judge's choice of seats](configuration.md#the-judges-choice-of-seats)). A
 card shows its seats in one list ([Settings for one card](#settings-for-one-card)). Under its figures, the **Cost** panel shows how
-many cards landed in the last 7 days after 1, 2, 3 or more reviews. Then it shows "First review GO: 50% of 4 reviewed cards that
+many cards landed in the last 7 days after 1, 2, 3 or more reviews: green count tiles after the label **Landed in the
+last 7 days**. Then it shows "First review GO: 50% of 4 reviewed cards that
 landed in the last 7 days": the share of those cards with a review whose first review was `GO`. With no such card, that line does not
-show. **Per card, last 7 days** is a table with a row for each card: **Card**, **Status**, **Runs**, **Today** and
+show. When steps have no price, a warning says that the figures do not include them. Under it, count tiles show how
+many steps each figure leaves out, such as **1** today. **Per card, last 7 days** is a table with a row for each card: **Card**, **Status**, **Runs**, **Today** and
 **7 days**. The **Cost** panel then shows **Cost by card group and builder model**: one row for each group and
 builder, with its cards, the spend per landed card, the share of cards that landed with no retry, the review rounds
 per landed card and the cards still open. The spend is all the steps of those cards, also the steps of the earlier
 blocked, stopped and retried cards of the same issue. A card is still open when it is on the belt or blocked; a card
 that you retried or stopped is not. When one of the steps has no price, the spend is "unknown" ([Pick settings](configuration.md#pick-settings)).
 
-Beside that table, the **Cost** panel shows **Judge replay** for each project. It shows the last replay: how many
-findings the replay judge ruled on as your judge did, each finding where the rulings are different, and the two
-costs. Choose a model and an effort, then click **Estimate the cost**. The panel shows the estimate, and **Run the
+Under that table, each group with no more trials shows its project, a **no more trials** chip, the measures
+**Group**, **Builder** and **Effort**, a red count tile of the blocked trial cards and each of those cards.
+
+Beside that table, the **Cost** panel shows **Judge replay** for each project. It shows the last replay as measures:
+**Model**, **Effort**, **Ran**, **Agreed with the recorded judge** (the findings that the replay judge ruled on as
+your judge did, with a bar), **Cost** and the cost of the recorded judge. Count tiles show the reviews and the
+findings with no answer. When reviews were left out, a reason block **Left out** says why. Each finding where the
+rulings are different shows its issue as a link, then the ruling of **The recorded judge** and the ruling of **The
+replay**, each as a chip, and the replay judge's reason in a reason block. Choose a model and an effort, then click **Estimate the cost**. The panel shows the estimate, and **Run the
 replay**. Click it two times to start the replay. Only an admin can start a replay. The result shows in the panel when the replay ends ([Judge replay](configuration.md#judge-replay)).
 
 The **Foreman acts without asking** rules turn each standing kind of yes on or off ([Standing yes](foreman.md#standing-yes)).
@@ -1676,7 +1748,15 @@ these cards wait.
 ## Held issues and dependencies
 
 **Held and queued issues** has two columns: **Held (not built)** and **Queue (builds next)**. An issue that is not being built is in Held (not built) for one of four reasons: **Held by you**, **Held by a label**,
-**Skipped by a rule** or **Waiting on #N**. "Why an issue is held, and how to free it", under the Held (not built) heading, says where to change each. Its last line names the rules that skip issues: Build issues and Never build, on the Rules page.
+**Skipped by a rule** or **Waiting on #N**. "Waiting on" shows a yellow **Waiting** chip, then each issue as a link to it.
+An issue in another repository ("owner/repo#7", or "repo #7" for a repository of the same owner) is a link to that
+repository's issue. Each issue that the snapshot
+gives a state for shows that state as a chip after it, for example **blocked** in red. A wait is a yellow chip:
+**waiting for a yes** is one chip, and a state that names what that issue waits for ("waiting for #5, owner/repo#2")
+shows a **waiting for** chip, then each issue as a link and each card by its name. A
+card that waits on more than 3 issues shows 3 and an **N more** button that shows the others in the line. A list
+that you opened stays open when the Board updates. Another list with the same issues stays closed. A rule that
+skips an issue shows its name as code. "Why an issue is held, and how to free it", under the Held (not built) heading, says where to change each. Its last line names the rules that skip issues: Build issues and Never build, on the Rules page.
 With the rule **Auto-push landed cards** off, an open issue whose card landed is not work to build. All open issues shows it
 as **Landed, not pushed**, and the count of open issues names it apart. "Holds keep N issues back" does not count
 it, and the row of its parent issue shows it as landed. The push closes it.
@@ -1708,11 +1788,11 @@ starts at **Ascending**.
 
 An issue that [Split large issues](configuration.md#split-large-issues) split is the umbrella of its slices. It stays
 in Held until each slice lands, and then Conveyor closes it. Its card says "Split into #a, #b; closes when they land"
-and lists each slice with its state: landed, building with its step (for example "building: testing"), blocked,
-waiting or held. The umbrella has no **Queue**, and
+and lists each slice with its state as a chip: landed, building with its step (for example "building: testing"),
+blocked, waiting or held. Each slice number is a link to its issue. The umbrella has no **Queue**, and
 a drag to Queue does not release it: queue its slices, which keep their own **Queue**. An issue that waits on an umbrella says so, as "Waiting on #12 (its slices
-#20, #21)". When the slices are cards with no GitHub issue, the umbrella shows "Held as the umbrella of a split: waits
-for <card ids>" in place of **Held by you**, and has no **Queue**. The card ids are the slices that the umbrella
+#20, #21)". Each slice is a link to it. More than 3 slices show 3 and an **N more** button that shows the others in the line. When the slices are cards with no GitHub issue, the umbrella shows "Held as the umbrella of a split: waits
+for <card ids>" in place of **Held by you**, and has no **Queue**. Each card id is a chip. The card ids are the slices that the umbrella
 waits for: a slice whose current card you shut with a plain `conveyor.sh shut <card id>` is not in the list. A slice
 that a grown slice was cut into stays in the list until it lands, and so does a slice whose card Conveyor shut. While the split holds the umbrella,
 `conveyor.sh control release <umbrella issue>` refuses it and changes nothing, as does a **Queue** pressed on the Board
@@ -1742,7 +1822,7 @@ which one stops it and how to start the picks again.
 A card with no GitHub issue also has **Start now**, in the group **Held cards with no GitHub issue** of Held and in the
 groups of Queue. It shows "Click again to start <card id> now", and the second click sends `conveyor.sh
 control now` with the card id. A card that waits on an open issue has no **Start now**. When the card takes a slot
-beyond **Cards at once**, its row in On the belt shows "beyond the cap: control now" and the card id.
+beyond **Cards at once**, its Card Inspector shows "beyond the cap: control now" and the card id.
 
 ## Settings for one card
 
@@ -2036,13 +2116,14 @@ issue number, as a link, and the issue title.
 
 ## Card steps
 
-- In On the belt and Landed today, open **Show the time of every step** to see each step of a card on one time
-  axis. The judge of a review has a bar of its own, with its own time. The review's time already includes the
-  judge's time, so the time in steps under the axis counts the judge's time one time only.
+- In Landed today, open **Show the time of every step** to see each step of a card on one time axis. For a card in
+  On the belt, open its Card Inspector: **Steps & Timeline** shows the same steps. The judge of a review has a bar
+  of its own, with its own time. The review's time already includes the judge's time, so the time in steps under the axis counts the judge's time one time only.
 - An earlier attempt of the card is one closed line above its steps. An attempt that ended shows **Earlier attempt**,
   its start and end times, its time, a red **Ended** chip, and under them the part **Ended because** with the first
   sentence of the reason. An attempt that a review blocked shows "Earlier attempt: <times>, <time>, blocked:" and what
-  blocked it. Open the line to see the full reason and the attempt's own steps.
+  blocked it, with "blocked" as a red chip. Hover over a step's row to see its name, its state as a chip, its time
+  and, for a failed step, why it failed. Open the line to see the full reason and the attempt's own steps.
 - In Metrics, a step line of 110 characters or more whose parts are joined with " · " or "; " shows one small item for
   each part, the first in bold. The same is true for such a cell in a Metrics or Cost table.
 - Each step is one row: its name, a chip with its state (Done, Running, Failed, To come or Skipped), its bar and its
@@ -2097,12 +2178,19 @@ issue number, as a link, and the issue title.
   ([Lint](configuration.md#lint)).
 - After a review passes, the card gets ready to land. It checks that its change still fits main, runs lint, and can
   wait before its Test or Land step. In that time the Land step shows "Land: getting ready" as running, and Build
-  shows as done. The card's row shows a chip such as "Review 3 passed", then a chip that says what the card does:
+  shows as done. The Card Inspector shows a chip such as "Review 3 passed", then a chip that says what the card does:
   "Checking that the change still fits main", "Lint", or "Waiting for" and what it waits for (the landing turn, room
   under the card cap or the release). The Test step stays to come until its tests run.
 - When the card's records do not say what it does, as for a card from before these records, the row says "Between
   steps". No step shows as running: each step that ended shows as done. A card that has built never shows Build with
   "Writing the brief".
+- When the change no longer fits `main` at the landing, the card builds its change again on the new `main` (or ports
+  it). The card goes back to Build. While it builds again, the Build step shows "Build: rebuilding after a conflict"
+  in the warning colour, with the mark ↩. The Card Inspector shows the chip "Back to Build" and a chip with the reason:
+  the files that conflict and the issue or card that changed them on `main`, such as "Conflict in a.txt with #5". When the records do not name the files, the reason is "The change conflicts with main". The timeline has a
+  **Back to Build** row with the same reason. After the new build, the review runs again. When the new build changes
+  only documentation (`*.md` files) and the rest of the change is the one the last review read, that review stays and
+  no new review runs.
 - Each lint check shows in the card's steps as **lint**, closed under its bar, on one line: "5 lint commands · 3 pass
   · 2 with no file or no finding of this change". Open it to see a row for each command: a short name (the
   script's file name, such as `lint-shell.sh`; the size check as "Size, limit 800 lines"; for an inline command, its
@@ -2272,9 +2360,11 @@ slower than usual or that wait, and the table shows those files only, as their f
 
 The table shows every test file of the project: each file's CPU seconds, its median, its last runs, the clock time of
 its newest run (Last run took; point at it to see when that run was) and its status (Slower than usual, Waits,
-Flaky and others). A file with an issue shows a link to it, "#NN". The runs are those of card Test steps and of
-whole-suite runs (Run full test suite, Push landed, and the suite of a release), and the times the test-speed survey
-saved in `.conveyor/test-times.json`. A file with no time yet shows
+Flaky and others). A file with an issue shows a link to it, "#NN". The runs are those of card Test steps, of
+whole-suite runs (Run full test suite, Push landed, and the suite of a release) and of runs of chosen files by hand,
+and the times the test-speed survey saved in `.conveyor/test-times.json`. A file that only a run by hand ran shows as
+run, with its result, and the page says "run by hand" for that run. The page names only a run of the whole suite as the
+last whole-suite run, never a run by hand. A file with no time yet shows
 "Not timed yet" in place of its figures and comes after the timed files. A file with clock times only shows "Wall
 only": its test runner's report gives no CPU seconds, so its CPU columns are empty. A file that only whole-suite runs run
 (`wholeOnly` in the pack's `test.files`) shows "Whole suite only". Such a file starts other test files, and each of
@@ -2403,6 +2493,12 @@ the step ran the file and that the file passed. When it did not, the card is blo
 that asks a card to delete the file. For each case that matters, the card names the test that proves it on a
 `COVERED-BY` line. The review of the card checks these lines, as it does for an Optimize card that deletes a file.
 
+A test file that you run yourself counts as run when you record its result. `conveyor.sh tests run <test file>...`
+runs each file that you name, one at a time, with the pack's `test.fileCommand` on a test slot, and records the
+results. It runs no file that the pack marks `wholeOnly`. `conveyor.sh tests record <results file>` records the
+results of files that you ran with another command. The page shows such a run as "run by hand", with its result. The
+two commands are in [Commands](commands.md).
+
 The Mutants caught column shows the newest mutation check of a file, as "14 / 20": the check made 20 small changes
 (mutants) to the code that the file tests, and the file failed on 14 of them. The column shows a dash until a check of
 the file ends. Point at the count to see when the check ran and on which commit. A check that runs, waits in the
@@ -2441,7 +2537,7 @@ seconds. The failures of the file come next, when it has any. Last, the 3 latest
 the Timeline.
 
 The Timeline lists every event of the file, newest first: its runs (each with its card's issue, "whole suite" and
-its result, or "test-speed survey"), its Optimize issues, the test edits of landed cards and the runs of Judge. The filter chips All, Runs,
+its result, "run by hand" and its result, or "test-speed survey"), its Optimize issues, the test edits of landed cards and the runs of Judge. The filter chips All, Runs,
 Optimize, Test edits and Judge show one kind of event. A test edit shows the issue of its card, as a link, and its
 time. A weakened edit has the chip "Weakened". When you open the Timeline, the Board reads the older runs and test
 edits of the file from the machine Conveyor runs on, and adds them below the newest. While it reads, the Timeline says
@@ -2689,7 +2785,7 @@ map** read the arms in the same way. An archived run is not in it.
 - Four figures: the most tasks resolved, with the change from the version before; the Conveyor arm's cost for each
   resolved task; its median minutes for each task; and the tasks that no arm resolves.
 - **Jump to**: a button for each section below. A click scrolls to that section. **Run History** also opens the run
-  history.
+  history. After the buttons, count tiles give the shared tasks and the arms.
 - **Leaderboard**: the arms in tiers. An arm is in the same tier as the leader of its tier when the difference is
   under the noise. Each row shows the resolved tasks, the 95% range of the resolve rate, the clean fixes, the tasks
   where the patch broke other tests, the cost for each resolved task, the median minutes and how often the arm fired.
@@ -2697,7 +2793,8 @@ map** read the arms in the same way. An archived run is not in it.
 - **Value: resolve rate against cost**: each arm's resolve rate, with its 95% range, against its cost for each task.
   A dashed line joins the arms that no other arm beats on both.
 - **Hidden tests**: for each arm, a bar of its tasks by class: resolved, fixed but broke other tests, partial fix, no
-  fix and no patch. A table gives the fail-to-pass tests that succeeded, the pass-to-pass tests that broke and the
+  fix and no patch. Over the bar, count tiles give the resolved tasks in green and the tasks that broke tests in red.
+  When the results keep no hidden tests, **Hidden tests** shows "not kept" in place of the red tile. A table gives the fail-to-pass tests that succeeded, the pass-to-pass tests that broke and the
   partial fixes.
 - **Patch quality**: for the resolved tasks, the clean fixes, and the share of patches that are lint clean, at most
   twice the size of the reference fix, change a file that the reference fix does not change (strays), and prove the fix.
@@ -2711,13 +2808,15 @@ map** read the arms in the same way. An archived run is not in it.
   build, a review, a fix round, the test step, or a block. With no Conveyor arm in the runs, this box does not show.
 - **What it agrees on**: the shared tasks by how many arms resolve them.
 - **Next run to make**: the run that answers the biggest open question, with its cost and machine time ("not kept"
-  where a result did not keep one), and each arm that did not always fire. **Plan this run** opens **Plan a Run** with that run set.
+  where a result did not keep one), and each arm that did not always fire. When no arm has a result for the next tasks
+  of the pinned order, **No result yet for any arm** gives them, for example "Tasks 51 to 100". **Plan this run** opens **Plan a Run** with that run set.
 - **Run history**: folded at the foot of the page. Each run, newest first, with what ran, its tasks, its state, its
   start and its cost. A run that you stopped shows "stopped at" and the number of tasks it reached, for example
   "stopped at 31". An archived run shows "archived". Tick runs to **Archive**, **Restore** or **Delete** them. With
   fewer than 3 shared tasks, the page keeps the same folded run history. With fewer than 3 shared tasks, the note on
   the patches says "All five made the same one-line fix" when every arm changed the same code files by the same
-  lines, and shows "not kept" for the cost of the next run when a result did not keep it.
+  lines. Each next run has a count tile for its tasks, a count tile for its arms (or **Arms** "Conveyor only"), then
+  **Cost** and **Machine time**, or **Cost and machine time** "not kept" when a result did not keep them.
 
 **Versions & Drift** compares the versions of the Conveyor arm in the order of their releases. A version named by a commit
 comes after the releases. Each version reads its runs as **Scoreboard** reads an arm. The verdict judges the newest
@@ -2731,8 +2830,9 @@ for each version after the first, the steps whose engine files changed since the
 flipped or not. It shows a dash when no step changed, or when the page has not read them. The **Drift watch** compares the project's own cards before and after the last engine change
 (see [Drift watch](benchmarks.md#drift-watch)). Each figure shows **Moved, better** or **Moved, worse** when the two
 means are more than two standard errors apart, and **In its usual range** when they are not. It shows "not kept" when
-a group has no spread for the figure, or fewer than 5 cards. The verdict's line about the belt names the figures that
-moved past their usual range, and adds that the other figures stayed in it only when every figure is judged. When none moved, or the drift watch has not run, the line says "not kept". **Tasks that flipped** lists each task that one of the two newest versions resolved and
+a group has no spread for the figure, or fewer than 5 cards. The verdict's row **On the belt** shows each figure that
+moved past its usual range: its label over the newer mean against the older mean, and a chip with what it did, green
+when better and red when worse. The line after it adds that the other figures stayed in it only when every figure is judged. When none moved, or the drift watch has not run, the line says "not kept". **Tasks that flipped** lists each task that one of the two newest versions resolved and
 the other did not, with the first step where the two runs went apart. The page sends `bench swe diff` for
 each version and the version before it, the newest first and one at a time: then each task shows the engine commits that
 changed that step. `bench swe diff` reads the kept result of a task. A run with `--again` shows its own result, from another try, even when the outcome is the same. A task
@@ -2759,14 +2859,15 @@ kept" for a run from before the engine kept them. A result that the run
 reuses takes no time and costs nothing: the time left and the estimate count only the tasks that the run runs. A run
 with `--again` reuses no result, so they count each of its tasks. Four figures give the same: the task runs done, the
 time left at this pace, the cost spent so far, and **Not run**, the number of task runs that did not run. When there are
-some, **Not run** has a chip with their causes and "tried again next run". **Tasks by arm** has a row for each task and a column for each arm: resolved, unresolved, not run, waiting, or
+some, **Not run** has a chip for each cause and "tried again next run". **Tasks by arm** has a row for each task and a column for each arm: resolved, unresolved, not run, waiting, or
 the step and minutes of the work now. **Score so far** gives each arm's resolved count on the tasks that every arm
 graded, with its 95% range. A task that an arm did not run is left out for every arm. **Events tail**, under the two boxes, is a terminal box with the last events of the run, newest first: a line for each event, with its time, arm, task and result. **Stop the run** stops the
 whole run: the work in progress and the tasks that it did not reach yet. Finished results stay. After you click it,
 the button stays off until the build machine has ended the run and its containers. The page shows no answer to it, only a refusal. A
 Stop names its run, so a late Stop never stops a newer run.
 **Live Run** in the page row shows the run that goes, or else the last run. When no run
-goes, the page shows the last run: how it ended, and each arm's result, sessions, tokens, minutes and cost. A task
+goes, the page shows the last run: how it ended, and each arm's result, sessions, tokens, minutes and cost. When the
+run had more than 1 task, the verdict gives each arm's resolved tasks as a measure with a bar, for example "3 of 5". A task
 that has no grade shows "not kept", never unresolved. When the run did not start, or its process ended with no end
 recorded, the verdict shows "not kept" for the end, and the run history shows its state ("did not start" or
 "interrupted"). A run with no estimate to judge it by, or a figure that is not known, shows "not kept" in that place.
@@ -2776,13 +2877,15 @@ verdict gives how many arms resolve the task, and what that says: no arm resolve
 arm does (it tells the arms apart only on cost and time), or some do. A table gives each arm's result, minutes, hidden
 tests (for example "2 of 2 fail-to-pass · 41 of 41 pass-to-pass") and a note: the step where a Conveyor arm went wrong, or "did not fire" for another arm that did not fire.
 **Conveyor's card, step by step** shows the card's steps as a bar: the width of each step is its time ("Width is time:
-not kept" when the steps keep no time). **The review, in full** is folded. **This task over time** has a dot for each
+not kept" when the steps keep no time). Each part of the bar shows the step's name. Under the bar, each step shows its
+name, the result of a review or a test as a chip, and **Model** and **Tokens**, for example "300k tok", when they are
+kept. **The review, in full** is folded. **This task over time** has a dot for each
 run of the Conveyor arm on the task, by version. The facts give the repository, the difficulty, the size of the
 reference fix and the task image, for example "4.1 GB, kept", or "not kept" for a result from before the engine kept
 the size. Under the facts, **Back to** opens the page that you opened the task from, or **Scoreboard** when you open
 the task from a link. After the browser's Back or Forward, it names the page of the task shown. **Switch task** opens another shared task. Three more buttons follow:
 
-- **Open the patch** shows the files of one patch, with the lines each file adds and removes: the Conveyor arm's, or
+- **Open the patch** shows the files of one patch, each file as code with the lines it adds and removes: the Conveyor arm's, or
   the first arm's that kept one. Click it again to close it.
 - **Open the logs** shows the end of the log that each arm kept for the task: the output of its run on the task, in
   a terminal box with numbered lines, **Copy** and **Wrap**, and its failure lines on top. An arm that kept no log is
@@ -2802,7 +2905,7 @@ the task from a link. After the browser's Back or Forward, it names the page of 
 
   Only an admin can use it.
 
-**Task Map** shows all the tasks of SWE-bench Verified, grouped by repository, a square for each task. A square is
+**Task Map** shows all the tasks of SWE-bench Verified, grouped by repository, a square for each task. Each repository's name has count tiles for its tasks and for the tasks that ran. A square is
 coloured by how many arms resolve the task, or by the result of one arm that you pick in **Colour by**. A grey square
 has not run yet. Point at a square to see the task. Click a square to open the task on **Task**.
 
@@ -2829,7 +2932,8 @@ checked gets no new preflight. When all the other arms that you picked are ready
 again. It stays off with no arm picked, while all the arms that you picked are being checked, and
 while an action that you sent has no answer yet. After a check, the Board reads the arms again, so the arms show their
 new state, until a read answers and no arm is being checked. The **Arm check** report names the arms
-while they are being checked, then says that they are ready, or which arms are not ready and their state. A failed check says why it failed. A
+while they are being checked, then says that they are ready. Else it shows **Ready**, the arms that are ready (no
+**Ready** when no arm is ready), and **Not ready**, each arm that is not ready with its state as a chip. A failed check says why it failed. A
 refused check shows no report, and the report goes when you change the question or an arm. When a button is off, one line
 under the buttons says why. The cost is an estimate: each session costs the mean of
 this project's own priced card sessions, or of those on the arm's model when the arm has a model. When no session of
@@ -2913,10 +3017,12 @@ With no entry, the tab says what the list is for.
   and a filter chip for each kind with its count: **Waits longer**, **Runs again**, **Text fixes itself**, **Extra
   work only**, **Docs or comment**, **Cleanup** and **Already guarded**. **All** shows the entries of every kind, in the tile filter when a tile is pressed. Right after **All**, a chip with a red dot, **Real bugs N**, shows only the entries of kind harm: those the judge marked as harm, and the findings parked at the follow-up depth cap or as a follow-up's P2 or P3. The kind pill of each one reads **Real bug**. Each row shows the
   finding's level, its title, its kind, its file and line, its area, the issue it was found on (the card, for a card
-  with no GitHub issue) and, when it was seen again, "seen N×". At the right, a ring and "N d left" show the days left. They are amber at 7 days or less. A **Real bug** shows "stays until fixed" and no ring, is in no **Leave in 7 days** count, and comes last in **Leaves soonest**. Under
+  with no GitHub issue) and, when it was seen again, a green count tile such as **2×** seen. At the right, a ring and "N d left" show the days left. They are amber at 7 days or less. A **Real bug** shows "stays until fixed" and no ring, is in no **Leave in 7 days** count, and comes last in **Leaves soonest**. Under
   the list, **Show 100 more** and **Show all (N)** when more than 100 rows match (the search, the chips, the tiles
   and the sort use all the entries), "Showing N of M" (the N rows on the page, of the M entries) and **Dropped entries (M)**, which opens the M entries that left the list, each with its
-  file and line, why it left (expired after the days unseen, dropped by you, or moved up to harm), the judge's reason
+  file and line, why it left as a chip (expired, dropped by you, moved up to harm in red, or fixed on main in green)
+  with the card it was filed as or the card that fixed it, such as "fixed on main by #77": an issue number is a link chip,
+  and a card ID (a card filed with no issue) is a chip with no link. Then come the judge's reason
   and the proof. An entry that a check dropped shows "Fixed on main · check of <date>" and Sonnet's reason.
   An entry that a landed card fixed does not, also when a check marked it before.
   Before the kind of a checked entry, a chip gives the check's mark: "Check: fixed, file unchanged", or "Check: open"
@@ -2957,8 +3063,9 @@ the sheet shows No area, and the card gets the area of the file that its first e
 the bar says to check the entries of one project only.
 
 - **Top**: the path **Self-heals list › group › area** and the title.
-- **Bottom**: a bar at the bottom of the drawer that stays in view while you scroll the entries. It says the project, how many entries you keep and
-  how many cards they make, and holds **Cancel**, **File held** and **File N batch cards and
+- **Bottom**: a bar at the bottom of the drawer that stays in view while you scroll the entries. It shows the measure **Project**, a count tile
+  of the entries you keep, such as **2** entries kept, and once they are counted a count tile of the cards they make,
+  such as **1** card estimated. It holds **Cancel**, **File held** and **File N batch cards and
   queue**, where N is the number of cards that the kept entries make (a docs sweep: **File and queue · N entries**).
   The build machine gives N: the sheet asks `conveyor.sh heals batch <area> --count` with the ids of the kept entries
   each time they change, and again each time the Board gets new data, also when the list did not change, because an

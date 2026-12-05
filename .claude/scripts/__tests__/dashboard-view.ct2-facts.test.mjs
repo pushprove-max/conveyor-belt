@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Board facts as parts (parts/app-facts.js, added to window.DASH_APP.text): the count tile (count), the measure
-// (measure) and the named thing (named), each drawn on the page in jsdom. One page is booted for the file. Shared
+// (measure), the named thing (named) and a list of them (names), each drawn on the page in jsdom. One page is booted for the file. Shared
 // setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { boot, cases, css, cssAt, VIEW } from './dashboard-view.helpers.mjs';
+import { boot, cases, css, cssAt } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 let w0 = null;
@@ -47,6 +46,11 @@ test('measure: the label over the value; with of, "x of y" and a 90 px bar of th
   assert.equal(width(0, 0), '0%', '0 of 0 is an empty bar, not NaN');
   assert.equal(width(5, 3), '100%', 'more than the whole is a full bar, no more');
   assert.equal(width('some', 'many'), '0%', 'text with no number is an empty bar');
+  // Bug it catches (#2957 review): a share in percent ("33%") drew no bar, or read "33% of 100%".
+  const share = T().measure('Block rate', '33.3%', '%');
+  assert.deepEqual([share.className, share.querySelector('.fact-value').textContent.trim(), share.querySelector('.fact-bar').getAttribute('aria-label'), share.querySelector('.fact-fill').style.width],
+    ['fact-measure fact-share', '33.3%', '33.3%', '33%'], share.outerHTML);
+  assert.equal(width('120%', '%'), '100%', 'a percent above 100 is a full bar, no more');
 });
 
 // Bug it catches: a clock time's bar read the minutes alone ("3:10 of 10:00" drew 30%, "0:45 of 10:00" an empty bar),
@@ -82,6 +86,26 @@ test('named: an issue or a card is a link chip; a file, a test, a rule, a lane o
   assert.deepEqual([other.localName, other.className, other.textContent, other.children.length], ['span', '', '<b>x</b>', 0], 'any other kind is its text, as typed');
 });
 
+// Bug it catches: a long list of names drawn whole (or as a comma sentence), a "N more" with the wrong count, a button
+// that does not open the others in place or loses the focus to the page, or an empty name drawn as an empty code span.
+test('names: the first 3 as code and one button "N more" that opens the others in place; 3 or fewer have no button', () => {
+  const codes = (el) => Array.from(el.querySelectorAll('code.fact-test'), (c) => c.textContent);
+  const made = T().names('test', ['a', '', 'b', null, 'c', 'd', 'e']), el = w0.document.body.appendChild(made);
+  try {
+    assert.deepEqual(codes(el), ['a', 'b', 'c'], el.outerHTML);
+    const more = el.querySelector('button.fact-more');
+    assert.deepEqual([more.textContent, more.type], ['2 more', 'button']);
+    more.click();
+    assert.deepEqual(codes(el), ['a', 'b', 'c', 'd', 'e'], 'the others, in order, in its place');
+    assert.equal(el.querySelector('button'), null, 'the button goes once they show');
+    assert.equal(w0.document.activeElement, el, 'the focus stays in the list');
+  } finally { el.remove(); }
+  for (const list of [['a', 'b', 'c'], [], undefined]) {
+    const few = T().names('test', list);
+    assert.deepEqual([codes(few), few.querySelector('button')], [Array.isArray(list) ? list : [], null], `${JSON.stringify(list)}: no button`);
+  }
+});
+
 // The tile's, the number's and the word's colours of each kind's tile and of a tile with no kind, as the page
 // computes them with `sheet` in place: jsdom applies the cascade, var() and inheritance for color.
 const colours = (sheet) => {
@@ -111,7 +135,7 @@ const featuresOn = (sheet) => sheet.replace(/@media[^{]*/g, (m) => m.replace(/\(
 // (`.fact-bad .fact-word`, a bare `.fact-word`, a colour on the tile that the word inherits), at any window width,
 // in the dark theme or with reduced motion. The old check matched two selector texts only, so a descendant rule
 // passed it; a check at one desktop width, or with the other features off, missed a rule inside such an @media block.
-test('app.css: a kind colours the number, and never the tile or the word, at every width and media feature', () => {
+test('ct-shell.css: a kind colours the number, and never the tile or the word, at every width and media feature', () => {
   const check = (sheet) => {
     const seen = new Set();
     for (const [on, src] of [['features off', sheet], ['features on', featuresOn(sheet)]]) {
@@ -132,7 +156,7 @@ test('app.css: a kind colours the number, and never the tile or the word, at eve
   check(css);
   // The reviews' proof inputs and the finding's other shapes: each puts a colour on a word or a tile, so the check
   // must fail. The last three are set only for phones, only in the dark theme and only with reduced motion, in
-  // blocks with the conditions app.css's own blocks use.
+  // blocks with the conditions ct-shell.css's own blocks use.
   const wordRed = '.fact-bad > .fact-word { color: var(--bad); }';
   for (const [bad, msg] of [['.fact-bad .fact-word { color: var(--bad); }', /bad does not colour the word/],
     ['.fact-word { color: var(--bad); }', /the word has the plain tile's colour/],
@@ -145,9 +169,9 @@ test('app.css: a kind colours the number, and never the tile or the word, at eve
 });
 
 // Bug it catches: a row of tiles that is not a wrapping flex row, or a tile that cannot shrink, cuts a tile at a
-// phone's width, or a 0 that is not dim. A rule test: jsdom has no layout, so the look is read from app.css's rules.
-test('app.css: a row of tiles wraps, no tile is cut, and a 0 is dim', () => {
-  const css = readFileSync(`${VIEW}/app.css`, 'utf8'), esc = (s) => s.replace(/[.>]/g, '\\$&');
+// phone's width, or a 0 that is not dim. A rule test: jsdom has no layout, so the look is read from ct-shell.css's rules.
+test('ct-shell.css: a row of tiles wraps, no tile is cut, and a 0 is dim', () => {
+  const esc = (s) => s.replace(/[.>]/g, '\\$&');
   const rule = (sel) => (new RegExp(`(?:^|\\} )${esc(sel)} \\{([^}]*)\\}`, 'm').exec(css) || [])[1] || '';
   assert.match(rule('.fact-row'), /display: flex;/);
   assert.match(rule('.fact-row'), /flex-wrap: wrap/);
@@ -158,4 +182,22 @@ test('app.css: a row of tiles wraps, no tile is cut, and a 0 is dim', () => {
   assert.match(rule('.fact-count'), /max-width: 100%/);
   assert.match(rule('.fact-count > .fact-word'), /overflow-wrap: anywhere/);
   assert.match(rule('.fact-bar'), /width: 90px/);
+});
+
+// Bug it catches (#2957 review): a measure or a count tile with no reading ("—", marked .unknown) kept the full text
+// colour, as .fact-value and .fact-n set their own, so a missing value did not look missing. jsdom applies the cascade.
+test('ct-shell.css: a measure or a count tile marked unknown draws its "—" in the muted colour, as .unknown text is', () => {
+  T();
+  const w = w0, st = w.document.createElement('style'), box = w.document.createElement('div');
+  st.textContent = cssAt(1440, css);
+  w.document.head.append(st);
+  w.document.body.append(box);
+  try {
+    const col = (el) => w.getComputedStyle(el).color;
+    const mark = (el) => { el.classList.add('unknown'); return box.appendChild(el); };
+    const muted = col(Object.assign(box.appendChild(w.document.createElement('span')), { className: 'unknown' }));
+    const value = col(mark(T().measure('Lead', '—')).querySelector('.fact-value')), n = col(mark(T().count('—', 'fixes')).querySelector('.fact-n'));
+    assert.deepEqual([value, n], [muted, muted], 'the "—" of a measure and of a count tile is muted');
+    assert.notEqual(col(box.appendChild(T().measure('Lead', '4 min')).querySelector('.fact-value')), muted, 'a value that is there keeps the text colour');
+  } finally { st.remove(); box.remove(); }
 });

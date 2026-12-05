@@ -5,7 +5,7 @@
 // history (issue 547); the rule Pick settings' table of picked cards, its trials and the judge replay (#763).
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, deliver, next, tick, later, settle, full, fig, cases, panel, act } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, deliver, next, tick, later, settle, full, fig, cases, panel, act, factText, countTiles } from './dashboard-view.helpers.mjs';
 import { v2, shown, flat } from './dashboard-view.ct2-helpers.mjs';
 // v2's page at Telemetry's Cost & Judge Replay, the view that shows Cost.
 const COST = '?tab=overview&view=cost';
@@ -132,21 +132,26 @@ test('a changed draw of Cost to no spend takes its help line off', () => {
   assert.equal(p.querySelectorAll('.help-line[data-help]').length, 0, 'the help line stays on an empty Cost');
 });
 
-// Bug it catches (review E1): each changed draw took the help lines in a panel's body off before it drew, and put
-// them back after, so a kept row with one (On the belt's judged review) changed at each refresh.
-test('a changed draw of On the belt keeps the judge help line in the review row it keeps', () => {
+// Bug it catches (review E1): each changed draw took the help lines off before it drew, and put them back after, so
+// a kept list with one changed at each refresh. The judge's line is in the Card Inspector's Reviews tab, above the
+// reviews (the belt row shows no review): a new snapshot of the open Inspector keeps it as it is.
+test('a changed draw of On the belt keeps the judge help line in the Inspector\'s Reviews tab', () => {
   const judged = (d) => { d.cards[0].reviews[0].judge = { ran: true, accepted: 1, declined: 1 }; };
   const { w, p, send } = feed('belt', '?tab=overview&view=active', judged);
-  const line = Array.from(p.querySelectorAll('.help-line[data-help]')).find((x) => x.previousElementSibling && x.previousElementSibling.matches('.review-judge-at'));
+  assert.equal(p.querySelector('.review-judge-at, .reviews'), null, 'no review on the row');
+  p.querySelector(`li[data-key="sample:c3-63"] [data-act="inspect"]`).click();
+  const insp = w.document.getElementById('card-inspect');
+  insp.querySelector('.insp-tabs [data-tab="reviews"]').click();
+  const line = insp.querySelector('.insp-judge-help');
   assert.ok(line, 'the judged review has its help line');
   const seen = [], obs = new w.MutationObserver((ms) => seen.push(...ms));
-  obs.observe(p, { childList: true, subtree: true });
+  obs.observe(insp, { childList: true, subtree: true });
   send((d) => { judged(d); d.cards[0].live = { action: 'Read app.js', turns: 3 }; });
   seen.push(...obs.takeRecords()); obs.disconnect();
-  assert.ok(p.querySelector('.live-action'), 'the new live action is drawn');
+  assert.ok(insp.querySelector('.insp-live .live-action'), 'the new live action is drawn');
   assert.deepEqual(helpIn(seen, 'removedNodes').map((n) => n.textContent), [], 'a help line was taken off');
   assert.deepEqual(helpIn(seen, 'addedNodes').map((n) => n.textContent), [], 'a help line was added');
-  assert.ok(line.isConnected && line.previousElementSibling.matches('.review-judge-at'), 'the judge help line stays under its line');
+  assert.ok(line.isConnected && line.nextElementSibling.matches('.insp-review'), 'the judge help line stays above the reviews');
 });
 
 // A cost that holds a step priced as an estimate (#1585: its usage was read in part, or not at all) is shown with `~`
@@ -207,8 +212,8 @@ test('v2 marks an estimated cost with ~ in the head tiles, the machine head, Cos
   const mp = shown(w, 'metrics');
   assert.equal(mp.querySelector('[data-tile="cost"] .num').textContent, '~$4.50', 'Metrics\' cost per landed card tile');
   const sum = (label) => Array.from(mp.querySelectorAll('table.metrics-table:not(.metrics-compare) tbody tr')).find((tr) => tr.firstChild.textContent === label);
-  assert.deepEqual(Array.from(sum('Per landed card').cells, (td) => td.textContent).slice(1).map((v) => v.split(',')[0]), ['$4.50', '~$4.50'], 'the summary: today exact, the 7 days an estimate');
-  assert.match(sum('Per landed card, by model').cells[2].textContent, /~\$3\.00, /, 'the summary\'s model figure for the 7 days');
+  assert.deepEqual(Array.from(sum('Per landed card').cells).slice(1).map((td) => td.querySelector('.fact-value').textContent), ['$4.50', '~$4.50'], 'the summary: today exact, the 7 days an estimate');
+  assert.equal(sum('Per landed card, by model').cells[2].querySelector('.fact-measure .fact-value').textContent, '~$3.00', 'the summary\'s model figure for the 7 days');
   const chart = mp.querySelector('[data-chart="models"]');
   assert.equal(chart.querySelector('.tick.value').textContent, '~$3.00', 'the model chart\'s bar');
   assert.match(chart.querySelector('svg').getAttribute('aria-label'), /~\$3\.00/, 'the model chart\'s words for a screen reader');
@@ -220,11 +225,13 @@ test('v2 marks an estimated cost with ~ in the head tiles, the machine head, Cos
   assert.deepEqual(Array.from(mp.querySelectorAll('.metrics-compare tbody tr'), (tr) => tr.children[5].textContent), ['$2.00', '~$6.00', '~$2.50'],
     'Per landed: each row\'s ~ is that of its landed cards\' steps');
   const metrics = flat(mp);
-  const card = (title) => flat(Array.from(mp.querySelectorAll('table.recent-cards tr.row')).find((tr) => tr.textContent.includes(title)));
-  assert.match(card('Old record'), /this run: ~\$0\.80, /, 'an estimated "this run" of a card whose issue cost is exact');
-  assert.match(card('Landed one'), /this run: \$0\.80, /, 'an exact "this run" of a card whose issue cost is an estimate');
+  // A card's "this run" row: its label, then its cost as a measure (#2957).
+  const card = (title) => factText(Array.from(Array.from(mp.querySelectorAll('table.recent-cards tr.row')).find((tr) => tr.textContent.includes(title))
+    .querySelectorAll('.row-meta > .fact-row')).find((r) => r.firstChild.textContent === 'this run').children[1]);
+  assert.equal(card('Old record'), 'Cost ~$0.80', 'an estimated "this run" of a card whose issue cost is exact');
+  assert.equal(card('Landed one'), 'Cost $0.80', 'an exact "this run" of a card whose issue cost is an estimate');
   assert.match(metrics, /Landed one.*~\$6\.00/, 'a Metrics card with an estimated step');
-  assert.match(metrics, /review: changes asked.*~\$1\.00 \(an estimate: the tokens it counted, at its model's price\)/, 'the estimated step itself, and how it was made');
+  assert.match(metrics, /review ?changes asked.*~\$1\.00 \(an estimate: the tokens it counted, at its model's price\)/, 'the estimated step itself, and how it was made');
   assert.match(metrics, /build.*\$2\.00/, 'the exact step');
   assert.doesNotMatch(metrics, /~\$2\.00/, 'the exact step has no ~');
 });
@@ -250,9 +257,11 @@ test('3D View marks an estimated cost so far with ~ in a card\'s details', async
   await settle();
   const box = w.document.querySelector('#panel-belt3d .b3-detail');
   w.scene3d.o.pick('sample:c7-9');
-  assert.match(box.textContent, /Cost so far ~\$0\.50 · /, 'an estimated card');
+  // The cost is a measure (ctx.text), a count tile of turns after it: read the measure alone.
+  const cost = () => Array.from(box.querySelectorAll('.fact-measure'), flat).find((t) => t.startsWith('Cost so far'));
+  assert.equal(cost(), 'Cost so far~$0.50', 'an estimated card');
   w.scene3d.o.pick('sample:c3-63');
-  assert.match(box.textContent, /Cost so far \$1\.25 · /, 'a card with none stays exact');
+  assert.equal(cost(), 'Cost so far$1.25', 'a card with none stays exact');
 });
 
 // Landed and Cost keep their rows by card (issue 547): each new part drew every row anew, so the focus, a selection
@@ -365,7 +374,12 @@ test('Cost: Pick settings trials shows each dropped challenger and each flagged 
   };
   deliver(w, d);
   const p = panel(w, 'cost');
-  assert.match(p.querySelector('ul.trials li[data-dropped="small docs"]').textContent, /no more trials in small docs.*c1-5, c1-10.*default builder/);
+  // Bug it catches: the dropped challenger as one sentence, its group, builder and blocked cards with no label (#2957).
+  const dropped = p.querySelector('ul.trials li[data-dropped="small docs"]');
+  assert.deepEqual([flat(dropped.querySelector('.chip')), ...Array.from(dropped.querySelectorAll('.fact-measure'), factText), ...countTiles(dropped),
+    ...Array.from(dropped.querySelectorAll('.fact-card'), (c) => c.textContent), flat(dropped.querySelector('.foot'))],
+  ['no more trials', 'Group small docs', 'Builder claude-sonnet-5-5', 'Effort medium','2 trial cards blocked', 'c1-5', 'c1-10', 'Cards in this group build on the default builder.'], dropped.outerHTML);
+  assert.ok(dropped.querySelector('.fact-count').classList.contains('fact-bad'), 'the blocked trial cards are a red tile');
   // Bug: the line said the review and judge use the defaults, but a reviewer or judge set for the issue (control card)
   // keeps the trial and is the one used (percard, lib/control.sh).
   assert.match(p.querySelector('ul.trials li[data-flagged="c1-15"]').textContent,
@@ -379,13 +393,36 @@ test('Cost: Pick settings trials shows each dropped challenger and each flagged 
 test('Cost: the judge replay shows the last result, and runs only after its estimate and a second click', async () => {
   const w = v2({ query: COST });
   const d = full();
-  d.panels.cost.data.cards.replays = [{ repo: 'sample', judge: { choices: ['claude-haiku-5-5'], allowed: { claude: ['claude-haiku-5-5'] }, clis: { claude: { efforts: ['low', 'medium'] } } },
+  d.panels.cost.data.cards.replays = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample-project', judge: { choices: ['claude-haiku-5-5'], allowed: { claude: ['claude-haiku-5-5'] }, clis: { claude: { efforts: ['low', 'medium'] } } },
     last: { time: '2026-11-08T12:00:00Z', model: 'claude-haiku-5-5', effort: 'low', reviews: 3, skipped: 1, findings: 3, agree: 2, unanswered: 1, usd: 0.3, recordedUsd: 6,
-      differ: [{ card: 'c1-7', issue: 7, n: 2, finding: '[P2] a.txt:1 F-two', recorded: 'decline', replay: 'accept', reason: 'the change causes it' }] } }];
+      differ: [{ card: 'c1-7', issue: 7, url: 'https://github.com/example/sample-project/issues/7', n: 2, finding: '[P2] a.txt:1 F-two', recorded: 'decline', replay: 'accept', reason: 'the change causes it: `git diff` shows it' }] } }];
   deliver(w, d);
   const box = () => panel(w, 'cost').querySelector('.replay[data-repo="sample"]');
-  assert.match(box().querySelector('.replay-last').textContent, /agreed with the recorded judge on 2 of 3 findings of 3 reviews\. 1 got no answer\. 1 review was left out: it had no diff, or not the diff that its judge read\. Cost: \$0\.30; the recorded judge cost \$6\.00/);
-  assert.match(box().querySelector('.replay-differ').textContent, /#7 \[P2\] a\.txt:1 F-two.*recorded judge: decline\. The replay: accept, the change causes it/);
+  // Bug it catches: the last replay as one sentence whose facts have no label (#2957); the agreed findings with no bar;
+  // why a review was left out cut from its sentence.
+  const last = box().querySelector('.replay-last');
+  // Bug it catches (#2957 review): the date of the last replay (Ran) left out of the row.
+  assert.deepEqual(Array.from(last.querySelectorAll('.fact-measure'), (m) => factText(m).trim()),
+    ['Model claude-haiku-5-5', 'Effort low', 'Ran 11/08/2026, 7:00 AM', 'Agreed with the recorded judge 2 of 3 findings', 'Cost $0.30', 'The recorded judge cost, on the same reviews $6.00'], last.outerHTML);
+  assert.deepEqual(countTiles(last), ['3 reviews', '1 got no answer'], last.outerHTML);
+  assert.equal(last.querySelector('.fact-share .fact-fill').style.width, '67%', 'the 2 of 3 findings agreed as a bar');
+  // Bug it catches (#2957 review): why reviews were left out outside the Board's reason block.
+  const skipped = box().querySelector('.why-block.replay-skipped');
+  assert.deepEqual([skipped.dataset.by, flat(skipped.querySelector('.why-label')), flat(skipped.querySelector('.why-text'))],
+    ['code', 'Left out', '1 review was left out: it had no diff, or not the diff that its judge read.'], box().outerHTML);
+  const differ = box().querySelector('.replay-differ li');
+  // The issue a link chip; the finding through the Board's text parts, its [P2] tag a chip.
+  // Bug it catches (#2957 review): the issue chip was a span that could not open the issue.
+  const issue = differ.querySelector('.row-main > .fact-issue');
+  assert.deepEqual([issue.localName, issue.getAttribute('href'), issue.textContent, flat(differ.querySelector('.replay-finding .chip')), flat(differ.querySelector('.replay-finding'))],
+    ['a', 'https://github.com/example/sample-project/issues/7', '#7', 'P2', 'P2 a.txt:1 F-two'], differ.outerHTML);
+  // Bug it catches (#2957 review): each ruling, a state word, drawn as a measure and not a chip under its judge's name.
+  assert.deepEqual([...Array.from(differ.querySelectorAll('.row-meta > *'), (x) => `${x.className}: ${flat(x)}`)],
+    ['stat-label: The recorded judge', 'chip chip-quiet: decline', 'stat-label: The replay', 'chip chip-info: accept'], differ.outerHTML);
+  // Bug it catches (#2957 review): the replay judge's reason as plain text, its backticks shown and not a code span.
+  const why = differ.querySelector(':scope > .why-block[data-by="judge"]');
+  assert.deepEqual([flat(why.querySelector('.why-label')), flat(why.querySelector('.why-text')), why.querySelector('.why-text code') && why.querySelector('.why-text code').textContent],
+    ['The replay judge\'s reason', 'the change causes it: git diff shows it', 'git diff'], differ.outerHTML);
   assert.equal(act(box(), 'replay-run'), null, 'no Run before an estimate');
   const e = act(box(), 'replay-effort');
   e.value = 'low'; e.dispatchEvent(new w.Event('change'));

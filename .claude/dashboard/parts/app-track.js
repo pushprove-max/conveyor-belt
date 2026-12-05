@@ -39,9 +39,13 @@
     if (s.name === 'Review' && n >= 1 && (n > 1 || s.state === 'now')) return `Review ${n}${num(s.of) && n <= s.of ? ` of ${s.of}` : ''}`;
     return fixName(s, n) || s.name;
   }
-  // Build step s's name in its reply check fix or lint fix, or after it; null for another step or state.
+  // A running Build step that rebuilds or ports the card's change after a landing conflict (track.jq back): drawn in
+  // the warning colour (ct-shell.css .step6[data-back]) with the mark ↩.
+  const backNow = (s) => s.name === 'Build' && s.back === true && s.state === 'now';
+  // Build step s's name in its reply check fix or lint fix, or after it, or in a rebuild; null for another step or state.
   function buildFixName(s) {
     if (s.name !== 'Build') return null;
+    if (backNow(s)) return 'Build: rebuilding after a conflict';
     if (s.replyFix === 'now' && s.state === 'now') return 'Build · reply check fix';
     if (s.replyFix === 'done' && s.state === 'done') return 'Build · reply check fixed';
     if (s.lintFix === 'now' && s.state === 'now') return 'Build · lint fix';
@@ -85,10 +89,11 @@
       const s = x.s, join = li.children[0], [mark, name, time] = li.children[1].children, label = stepName(s);
       // Each value is written only when it differs: every refresh of a card on the belt runs this for each step.
       setData(li, 'state', s.state);
+      setData(li, 'back', backNow(s) || null);
       setHidden(join, x.i === 0);
       setAttr(join, 'aria-hidden', 'true');
       setData(join, 'filled', s.state !== 'todo');
-      setText(mark, STEP_MARK[s.state]);
+      setText(mark, backNow(s) ? '↩' : STEP_MARK[s.state]);
       setText(name, label);
       // The step's time is drawn again only when what it shows changed (its key, kept on the node): a running step's
       // time counts on in place (since) through a refresh.
@@ -273,7 +278,7 @@
     if (typeof card === 'string') det.dataset.card = card;
     const total = h('p', 'tl-total'), ol = h('ol', 'timeline');
     // What was drawn before of this card's own steps, never of an earlier attempt's inside it. was may be the
-    // "Show the time of every step" of an earlier card id (a retry, panels/belt.js): its own steps are one of this card's earlier
+    // "Show the time of every step" of an earlier card id (a retry): its own steps are one of this card's earlier
     // attempts now, which keeps their open output boxes, and this card's steps take nothing from it.
     const mine = was && was.dataset.card === card ? was.querySelector(':scope > ol.timeline') : null;
     const ups = filed || filedOf(t, earlier);
@@ -304,8 +309,9 @@
       const r = earlierReason(e);
       const { block, last, full } = r;
       const times = `${when(e.start)} to ${when(e.end)}`, long = num(e.sec) ? took(e.sec) : 'time not read';
-      // One that ended (not blocked by a review) is drawn as parts: its times, its duration, Ended and Ended because.
-      if (block || last) d.firstChild.textContent = `Earlier attempt: ${times}, ${long}, blocked: ${block ? `the fix did not hold after ${block[2]} ${block[3]}` : `the last review ${last[1]}`}`;
+      // One that ended (not blocked by a review) is drawn as parts: its times, its duration, Ended and Ended because. One
+      // a review blocked keeps its line, its state a bad "blocked" chip and its reason the words after it.
+      if (block || last) d.firstChild.replaceChildren(`Earlier attempt: ${times}, ${long}, `, chip('blocked', 'bad'), `: ${block ? `the fix did not hold after ${block[2]} ${block[3]}` : `the last review ${last[1]}`}`);
       else d.firstChild.replaceChildren(...earlierLine(times, long, full ? first(full) : 'no reason recorded'));
       const why = earlierWhy(r, repoUrl, saidLines(e.track));
       if (why) d.firstChild.after(why);
@@ -361,7 +367,7 @@
     const bars = groups.map((g) => { const b = barOf(g), i = all.indexOf(g[0]), f = g.length !== 1 ? null : i === all.length - 1 && g[0].state === 'now' ? fixNow(t) : fixOf(all, i); return f ? Object.assign(b, { name: f.name, said: f.why }) : b; });
     return { bars, wait };
   }
-  // The row of bar b in "Show the time of every step": its name, a chip of its state, its time and its lane on the time axis (app.css,
+  // The row of bar b in "Show the time of every step": its name, a chip of its state, its time and its lane on the time axis (ct-shell.css,
   // .tl-item), then what its steps say. at: the track (t), the card, the timeline drawn before (mine), the steps
   // (all), and the repository for the findings (repoUrl, repo).
   // A step between a review and the landing (Fits main, Lint, Between steps): its result chip (track.py records),
@@ -459,7 +465,17 @@
     b.bar.hidden = !time;
     const clocks = b.start !== null && b.end !== null ? `, ${clock(new Date(b.start).toISOString())} to ${b.state === 'now' ? 'now' : clock(new Date(b.end).toISOString())}` : '';
     const reason = b.state === 'failed' ? `: ${b.why ? b.why.split('\n')[0] : b.parts[b.parts.length - 1].name}` : '';
-    b.tip.textContent = `${b.name}: ${STEP_WORD[b.state]}${time ? `, ${time}` : ''}${clocks}${reason}`;
+    // The step's state is a chip in its row's colour (STEP_CHIP), with the step's own word; the rest stays its words.
+    // The one-second tick calls this again: while the state is as drawn, only the two texts change in place, so the
+    // tick adds or takes no node (ct2-timeline.test.mjs).
+    const head = `${b.name}: `, rest = `${time ? `, ${time}` : ''}${clocks}${reason}`;
+    if (b.tip.dataset.state === b.state && b.tip.childNodes.length === 3) {
+      if (b.tip.firstChild.data !== head) b.tip.firstChild.data = head;
+      if (b.tip.lastChild.data !== rest) b.tip.lastChild.data = rest;
+      return;
+    }
+    b.tip.dataset.state = b.state;
+    b.tip.replaceChildren(head, chip(STEP_WORD[b.state], STEP_CHIP[b.state][1]), rest);
   }
   // The total line over "Show the time of every step" (total): the axis's length and ends, the time in steps when pauses make it
   // shorter (a judge's bar not added: its seconds are in its review's), and the queue's wait apart. ax: the axis's
@@ -470,7 +486,7 @@
     const at = (ms) => when(new Date(ms).toISOString());
     const text = (timed ? `${took(span / 1000)} from ${at(from)} to ${open ? 'now' : at(to)}${work < span / 1000 - 60 ? `, ${took(work)} of it in steps` : ''}` : `${took(work)} in steps`)
       + (num(wait) ? ` · waited ${took(wait)} in the queue before` : '');
-    // The line is one line high and may be cut (app.css, .tl-total): its full text is its tip.
+    // The line is one line high and may be cut (ct-shell.css, .tl-total): its full text is its tip.
     if (total.textContent !== text) { total.textContent = text; tip(total, text); }
   }
   // Each bar's time, place and length on the axis and its words, at the draw. The axis is fixed then: while a step
@@ -510,7 +526,7 @@
       };
     }
   }
-  // A closed "Show the time of every step" with no steps drawn in it, only its summary (panels/belt.js draws them when it opens): it is
+  // A closed "Show the time of every step" with no steps drawn in it, only its summary (the panel draws them when it opens): it is
   // hidden as trackDetail's is, when it has no step and no earlier attempt to show.
   // newest (panels/landed.js, panels/needs.js): given, the shell draws its steps in itself on its first open, from the
   // card newest(det) gives then (the row's card of the last draw, as a kept shell's own card can be an older one), and
@@ -548,19 +564,33 @@
   function failure(c) {
     const full = typeof c.reason === 'string' && c.reason.trim() ? c.reason.trim() : 'no reason recorded';
     const steps = sixOf(c.track) ? c.track.steps : [], at = steps.map((s) => s.state).lastIndexOf('failed');
-    const { names, timeout, fails, rounds } = failedTests(stepsOf(c.track), full);
+    const { names, timeout, fails, rounds, fixes } = failedTests(stepsOf(c.track), full);
     const nogo = (Array.isArray(c.reviews) ? c.reviews : []).filter((r) => r && r.verdict === 'NO-GO').length;
     // A review that could not finish ("review 2: review failed (exit 3; …)", "review 2 ended without one clear
     // verdict") stopped the card, not an earlier round's NO-GO: its own sentence leads.
     const reviewBroke = /^review \d+(:| ended\b)/i.test(full);
-    let said;
+    let said, tests = null;
     if (c.push || /^push\b/i.test(full)) said = pushRefused(c, full);
-    else if (names.length) said = `${names.length} test${names.length === 1 ? '' : 's'} failed${rounds}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`;
+    else if (names.length) { tests = { names, fixes }; said = testsSaid(names, rounds); }
     else if (timeout) said = `The tests timed out${typeof timeout.file === 'string' && timeout.file ? ` in ${timeout.file}` : ''}${rounds}`;
     else if (nogo && !reviewBroke && (at === 1 || /NO-GO/.test(full))) said = `Review asked for changes ${TIMES[nogo] || `${nogo} times`}`;
     else said = first(full);
     const checks = ranNoTest(fails);
-    return { said, full, fails: checks ? null : fails, checks };
+    return { said, full, fails: checks ? null : fails, checks, tests };
+  }
+  // The sentence of a card its failed tests stopped (failure): "5 tests failed after 2 fix rounds: a, b, c and 2 more".
+  const testsSaid = (names, rounds) => `${names.length} test${names.length === 1 ? '' : 's'} failed${rounds}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`;
+  // The sentence a blocked card leads with (failure's said), drawn: a card its tests stopped (tests) as parts, a bad
+  // "Tests failed" chip, a count tile of the tests and one of the fix rounds, then the tests' names as code, 3 and an
+  // "N more" button (app-facts.js names, in its place at: the card and the line); any other as its sentence, with code
+  // spans and paths as fill draws them.
+  function saidEl(f, repoUrl, known, at) {
+    if (!f.tests) return fill(h('p', 'reason why-said'), f.said, repoUrl, known, 'why-said');
+    const { count, names } = app.findingText, n = f.tests.names.length, k = f.tests.fixes, p = h('p', 'reason why-said fact-row');
+    p.append(chip('Tests failed', 'bad'), count(n, n === 1 ? 'test' : 'tests', 'bad'));
+    if (k) p.append(count(k, k === 1 ? 'fix round' : 'fix rounds'));
+    p.append(names(f.tests.names, 'test', null, at));
+    return p;
   }
   // A failed run of no test files ("of" 0, no timeout) is a command that failed before any test ran (the project's
   // checks): it names no test, so its output is what the card leads with. A run of files whose failure names no case
@@ -582,7 +612,7 @@
       fails = s.failures;
     });
     const n = (/\bthe changed tests failed again after their (\d+) fix rounds?\b/.exec(full.split('\n')[0]) || [])[1];
-    return { names, timeout, fails, rounds: n ? ` after ${n} fix round${n === '1' ? '' : 's'}` : '' };
+    return { names, timeout, fails, rounds: n ? ` after ${n} fix round${n === '1' ? '' : 's'}` : '', fixes: n ? Number(n) : 0 };
   }
   // The sentence of a card whose push was refused (failure): the check that failed, else the reason's first sentence.
   function pushRefused(c, full) {
@@ -597,7 +627,7 @@
     return `${(sp > 60 ? cut.slice(0, sp) : cut).replace(/[\s,:;]+$/, '')}…`;
   }
   // The sentence a blocked card leads with, then its explanation, shown without a tap in a block labelled "Why it
-  // blocked" (app.css .why-block), by the kind of block: a review block ("the fix for [P1] ... did not hold after 1
+  // blocked" (ct-shell.css .why-block), by the kind of block: a review block ("the fix for [P1] ... did not hold after 1
   // round") draws its finding as the Declined panel does (level, linked place, claim, proof); a test block its failing
   // files and cases with their first failure lines (testFails); any other the reason as recorded, in full. A sentence
   // that already says the whole reason has no block. Code spans and file paths are drawn as fill draws them, linked in
@@ -706,10 +736,10 @@
     return box;
   }
   function failureLine(c) {
-    const { said, full, fails } = failure(c);
+    const f = failure(c), { said, full, fails } = f;
     const repoUrl = repoOf(c), known = new Set(pathsIn(full));
     const out = doc.createDocumentFragment();
-    out.append(fill(h('p', 'reason why-said'), said, repoUrl, known, 'why-said'));
+    out.append(saidEl(f, repoUrl, known, `${c.card} failure`));
     const body = reviewWhy(full, repoUrl, known) || (fails && testFails(fails)) || (said !== full && clipped(full, repoUrl, known));
     if (body) out.append(whyBlock('Why it blocked', body));
     return out;
@@ -720,10 +750,10 @@
   // test file with its first failing case, in "Why it blocked"; rest is the whole explanation as failureLine draws it,
   // in "Why it blocked, in full", or null when the lead already says all of it. A plain reason leads with its sentence.
   function failureShort(c) {
-    const { said, full, fails, checks } = failure(c);
+    const f = failure(c), { said, full, fails, checks } = f;
     const repoUrl = repoOf(c), known = new Set(pathsIn(full));
     const lead = doc.createDocumentFragment();
-    lead.append(fill(h('p', 'reason why-said'), said, repoUrl, known, 'why-said'));
+    lead.append(saidEl(f, repoUrl, known, `${c.card} failure lead`));
     // A card the project's checks stopped leads with their output (the ShellCheck line); that is all of its reason.
     if (checks && said !== full) {
       lead.append(whyBlock('Why it blocked', clipped(full, repoUrl, known)));

@@ -695,7 +695,7 @@ nochange() { # <card> <issue> <worktree> <brief>
   ! rednochange "$c" "$n" "$wt" "$NOCHANGE" "$why" "$([ ! -e "$wt.patch" ] || echo keep)" || return 0
   ! wontfix "$c" "$n" "$wt" || return 0 # the answer to its decision chose to end the card with no change (lib/decision.sh): it closes, with no review
   r=$(lastreply "$wt.out" whole)
-  said=$(sed '/^## Done when[[:space:]]*$/,$d' <<<"$r" | grep -v '^[[:space:]]*$' | tail -n 1)
+  said=$(endline "$r")
   case $said in "ALREADY-DONE: "*[![:space:]]*) k=fixed ;; "DONE-OUTSIDE: "*[![:space:]]*) k=outside ;; *) k='' ;; esac
   [ -n "$k" ] && [ -z "$(git -C "$wt" status --porcelain 2>&1)" ] \
     || { ncblock "$c" "$n" "$wt" "$NOCHANGE" "$why"; return; }

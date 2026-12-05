@@ -12,7 +12,7 @@
 //   a card for each area (its group and name from its label, its count, an age bar in three parts of the days, the kinds
 //     with their counts, and how far it is from a batch); a click on a kind pill filters the entries to that area's
 //     entries of that kind (issue 1692);
-//   the entries, a list beside a detail panel (stacked under it at phone width, app.css): search, sort and a filter
+//   the entries, a list beside a detail panel (stacked under it at phone width, ct-shell.css): search, sort and a filter
 //     chip for each kind; a row is picked by a click and shown in the panel; checked rows get a bar with Move up to harm.
 //     Move up to harm (`conveyor.sh heals harm`, a card each: confirmed by a second click) and Drop now (`heals drop`,
 //     also confirmed) take an entry off the page at once; the dropped entries are under the list's footer;
@@ -344,7 +344,7 @@
     a.rs.forEach((r) => kinds.set(r.kind, (kinds.get(r.kind) || 0) + 1));
     ctx.setText(top.lastChild, String(n));
     swap(age, ageBar(a));
-    // A pill is a button: its kind and its count are two parts (app.css spaces them), and a click filters the entries
+    // A pill is a button: its kind and its count are two parts (ct-shell.css spaces them), and a click filters the entries
     // to what it counts (a second click ends the filter).
     ctx.list(pills, [['harm']].concat(KINDS, [[null]]).map(([k]) => k).filter((k) => kinds.has(k)), (k) => k || '', (k) => {
       const id = pillId(a.repo, a.area, k), p = h('button', `sh-kind sh-k-${k || 'none'}`), label = k ? NAMES[k] : `kind ${NOT_READ}`;
@@ -423,7 +423,7 @@
     const meta = h('p', 'sh-row-meta');
     meta.append(...chk.rowChips(r.e), kindPill(r.kind), h('code', 'sh-at', r.place || `file ${NOT_READ}`), h('span', 'sh-row-area', r.e.area || 'No area'), h('span', 'sh-from', `from ${fromOf(r.e)}`));
     if (many) meta.append(S.ctx.tag(r.e.repo));
-    if (r.seen) meta.append(h('span', 'sh-seen', `seen ${r.seen}×`));
+    if (r.seen) { const seen = S.ctx.text.count(`${r.seen}×`, 'seen', 'ok'); seen.classList.add('sh-seen'); meta.append(seen); } // a count tile
     swap(main.lastChild, meta);
     swap(left, ring(r));
   }
@@ -588,10 +588,12 @@
   function goneEl(e) {
     const li = h('li', e.dropped.why === 'harm' ? 'sh-harm' : null), meta = h('p', 'sh-row-meta'), WHY = { expired: 'expired', dropped: 'dropped by you', harm: 'moved up to harm', fixed: 'fixed on main' };
     li.dataset.key = goneKey(e);  // the row of a drop, kept through a refresh
-    // filed: the card it was filed as (harm), or the landed card that fixed it (fixed).
-    meta.append(h('code', 'sh-at', placeOf(text(e)) || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(e)}`),
-      h('span', 'sh-gone-why', `${WHY[e.dropped.why] || e.dropped.why}${e.dropped.filed ? ` ${e.dropped.why === 'fixed' ? 'by' : 'as'} ${typeof e.dropped.filed === 'number' ? `#${e.dropped.filed}` : e.dropped.filed}` : ''}`),
-      S.ctx.since(e.dropped.time, ' ago'));
+    // Why it left is a chip (moved up to harm red, fixed on main green), then filed: the card it was filed as (harm), or
+    // the landed card that fixed it (fixed), an issue's link or a card's chip.
+    const why = h('span', 'sh-gone-why'), f = e.dropped.filed, T = S.ctx.text;
+    why.append(S.ctx.chip(WHY[e.dropped.why] || e.dropped.why, { harm: 'bad', fixed: 'ok' }[e.dropped.why]));
+    if (f) why.append(` ${e.dropped.why === 'fixed' ? 'by' : 'as'} `, typeof f === 'number' ? T.named('issue', `#${f}`, e.repoUrl ? `${e.repoUrl}/issues/${f}` : undefined) : T.named('card', String(f)));
+    meta.append(h('code', 'sh-at', placeOf(text(e)) || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(e)}`), why, S.ctx.since(e.dropped.time, ' ago'));
     li.append(said(h('span', 'sh-row-title'), titleOf(e), e), meta, ...chk.gone(e, meta), ...notesOf(e));
     return li;
   }

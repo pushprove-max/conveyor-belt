@@ -8,8 +8,7 @@
 // Start's second click and Live Run, the verdict and the order, the estimate tiles and Copy command, the task counts at
 // one click, and the Arm check report. Shared setup: dashboard-view.helpers.mjs (BH) and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import { settle, act, next, full, cases, BH, tick as clockTick } from './dashboard-view.helpers.mjs';
+import { settle, act, next, full, cases, BH, tick as clockTick, css } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -233,14 +232,13 @@ test('Plan a run, the study\'s arms: the verdict first, Before you start last wi
   await settle();
   assert.deepEqual(copied, ['conveyor.sh bench swe 100 --arm conveyor --arm solo']);
   assert.equal(text(page(w).querySelector('.bench-cmdbox .output-note')), 'Copied.');
-  // Bug it guards: the command had no box and no styled head, as app.css (which index.html loads before ct-shell.css)
-  // styles a box only as a code block's (.code-box, .tests-md-code). jsdom has no layout, so the classes and app.css's
-  // rules for them are read.
+  // Bug it guards: the command had no box and no styled head, as ct-shell.css (index.html's stylesheet) styles a box
+  // only as a code block's (.code-box, .tests-md-code). jsdom has no layout, so the classes and ct-shell.css's rules
+  // for them are read.
   const box = page(w).querySelector('.bench-cmdbox');
   assert.deepEqual([box.classList.contains('code-box'), box.querySelector('.term-body').classList.contains('tests-md-code')], [true, true], 'the command box takes the code block\'s classes');
-  const css = fs.readFileSync(new URL('../../dashboard/app.css', import.meta.url), 'utf8');
-  assert.match(css, /^\.code-box \.term-head \{/m, 'app.css styles the head of a .code-box');
-  assert.match(css, /^\.tests-md-code \{[^}]*background/m, 'app.css draws the box of .tests-md-code');
+  assert.match(css, /^\.code-box \.term-head \{/m, 'ct-shell.css styles the head of a .code-box');
+  assert.match(css, /^\.tests-md-code \{[^}]*background/m, 'ct-shell.css draws the box of .tests-md-code');
   ['conveyor', 'solo'].forEach((a) => act(bp(w), `arm-${a}`).click());
   assert.equal(act(bp(w), 'copy-cmd').disabled, true, 'no arm ticked: no command to copy');
 });
@@ -311,7 +309,9 @@ test('Plan a run, Check the arms first with Docker stopped: the failed arm\'s re
   clockTick(w, 5000);
   await settle(); await settle();
   const r = page(w).querySelector('.bench-armcheck');
-  assert.ok(r && /Not ready: Claude \+ Caveman \(failed: Docker did not answer/.test(text(r)), `the report says the arm failed and why: ${r && text(r)}`);
+  const not = r && Array.from(r.querySelectorAll('.fact-measure')).find((m) => m.querySelector('.fact-label').textContent === 'Not ready');
+  assert.ok(not && /^Claude \+ Caveman failed Docker did not answer/.test(text(not.querySelector('.fact-value'))), `the report says the arm failed and why under Not ready: ${r && text(r)}`);
+  assert.ok(Array.from(not.querySelectorAll('.chip')).some((c) => c.textContent.includes('failed')), 'failed is a chip');
   assert.deepEqual(Array.from(r.querySelectorAll('code'), (c) => c.textContent), ['docker info'], 'the code in the reason is a code span');
   assert.ok(!r.textContent.includes('`'), `no backtick shows: ${r.textContent}`);
 });

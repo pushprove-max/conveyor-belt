@@ -558,7 +558,7 @@
   }
   // ---- the Needs you Action Dock (the mockup's: M7350-7425) ----
   // The dock holds the Needs you panel (CT.DOCKED) on every view, beside the panels of the view, under its own head:
-  // its count, Expand (420px to min(760px, 68vw): ct-shell.css) and Close. It opens at the start; Close, the Needs you
+  // its count, Expand (420px to min(760px, 68vw): ct-shell.css) and Close. It opens at the start (not at ?dock=closed); Close, the Needs you
   // pill, the Needs you tile and n hide and show it, and a jump to the panel (app.goTo) shows it. Its filters show the
   // panel's groups of one kind (CT.dockShows), under the mockup's sections (CT.dockSections); the panel draws its
   // groups, rows and answers as on index.html.
@@ -567,7 +567,7 @@
   const docked = () => app.panels.get(CT.DOCKED) || null;
   function mountDock() {
     const p = docked(), el = byId('action-dock');
-    if (!p || !el) return;
+    if (!p || !el) return; dock.open = app.param('dock') !== 'closed';  // ?dock=closed: read once, never written back
     const btn = (id, fn) => { const b = h('button', 'btn btn-sm btn-quiet'); b.type = 'button'; b.id = id; b.addEventListener('click', fn); return b; };
     const head = h('div', 'dock-head'), title = h('div', 'dock-title'), acts = h('div', 'dock-acts'), body = h('div', 'dock-body');
     const close = btn('dock-close-btn', () => showDock(false));

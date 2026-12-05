@@ -4,7 +4,7 @@
 // that count, a new Needs you item marked once. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { css, T0, SEEN, iso, clone, deliver, next, settle, P, STEPS, trackOf, counts, full, cases, outText, openEvery } from './dashboard-view.helpers.mjs';
+import { css, T0, SEEN, iso, clone, deliver, next, settle, P, STEPS, trackOf, counts, full, cases, outText, openEvery, countTiles } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -26,7 +26,11 @@ test('a blocked card shows the step it failed at with its seconds, its track and
   deliver(w, data);
   const row = (key) => needs(w).querySelector(`li[data-key="${key}"]`);
   const blocked = row('blocked:c2-13');
-  assert.equal(blocked.querySelector('.stopped').textContent, 'Failed at Fix (step 3 of 6) after 12 min');
+  // Board facts as parts: the step it failed at is a state chip, which step of how many and how long it ran are measures.
+  const stopped = blocked.querySelector('.stopped');
+  assert.deepEqual(Array.from(stopped.children, (x) => [x.className, x.textContent.trim()]),
+    [['chip chip-bad', 'Failed at Fix'], ['fact-measure fact-share', 'Step3 of 6'], ['fact-measure', 'Ran for12 min']], stopped.outerHTML);
+  assert.equal(stopped.querySelector('.fact-fill').style.width, '50%', 'step 3 of 6 is half the bar');
   const steps = Array.from(blocked.querySelectorAll('ol.track6 > li.step6'));
   assert.deepEqual(steps.map((s) => s.querySelector('.step-name').textContent), STEPS, 'the same six steps as on the belt');
   assert.equal(steps.map((s) => ({ done: '+', now: '>', skipped: '-', failed: '!', todo: '.' }[s.dataset.state])).join(''), '++!...');
@@ -34,7 +38,7 @@ test('a blocked card shows the step it failed at with its seconds, its track and
   assert.equal(steps[2].querySelector('.step-time').textContent, '12 min');
   assert.equal(steps[4].getAttribute('aria-label'), 'Land: to come');
   // At phone width, the steps keep their marks and names and hide their times, drawn through jsdom's cascade with
-  // app.css (a done step's label keeps its time: dashboard-view.ct2-belt-5). The sheets are app.css's one-line rules
+  // ct-shell.css (a done step's label keeps its time: dashboard-view.ct2-belt-5). The sheets are ct-shell.css's one-line rules
   // that name a step's time, mark or name: the whole file costs jsdom far more to parse and match. jsdom applies no
   // @media rule, so the phone sheet is the rules of the 700px blocks, unwrapped.
   const stepRules = (lines) => lines.filter((l) => /^(?![@\s]).*\.step-(time|mark|name)\b.*\{.*\}$/.test(l)).join('\n');
@@ -316,7 +320,9 @@ test('a card the Test step blocked after its fix rounds says the round count bes
   blocked.push({ ...clone(blocked[0]), card: 'c8-14', issue: 14, reason: 'the changed tests failed again after their 1 fix round (exit 1); nothing landed.',
     track: ran({ of: 4, timeout: null, files: [{ file: 'b.test.sh', cases: [{ name: 'beta', line: 'FAIL [beta]' }] }] }) });
   deliver(w, data);
-  const said = (card) => needs(w).querySelector(`li[data-key="blocked:${card}"] .why-said`).textContent;
+  const saidEl = (card) => needs(w).querySelector(`li[data-key="blocked:${card}"] .why-said`), said = (card) => saidEl(card).textContent;
   assert.equal(said('c2-13'), 'The tests timed out in a.test.sh after 3 fix rounds', `a timeout, for the reason: ${blocked[0].reason}`);
-  assert.equal(said('c8-14'), '1 test failed after 1 fix round: beta', `a failed case, for the reason: ${blocked[1].reason}`);
+  // The failed cases are drawn as parts (parts/app-track.js saidEl): the round count is a count tile beside the cases.
+  assert.deepEqual([countTiles(saidEl('c8-14')), Array.from(saidEl('c8-14').querySelectorAll('code'), (c) => c.textContent)], [['1 test', '1 fix round'], ['beta']],
+    `a failed case, for the reason: ${blocked[1].reason}`);
 });

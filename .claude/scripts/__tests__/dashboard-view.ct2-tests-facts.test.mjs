@@ -24,9 +24,12 @@ test('v2 Tests: the latest full-suite run is its label over the measures Wall ti
   assert.equal(run.querySelector('.board-label').textContent, 'Latest full-suite run', run.outerHTML);
   assert.deepEqual(got.slice(0, 3), [['Wall time', '8 min 8 s'], ['CPU', '1500.5 s'], ['Files', '42']], run.outerHTML);
   assert.equal(got[3][0], 'Ended');
-  // Its end as the Board says a time of another day (the page's clock is Nov 9): its date and its time of day, 7:00 AM
-  // in the helpers' zone (TZ America/New_York), so a wrong hour or day fails. The date's form follows the host's locale.
-  assert.match(got[3][1], /\b20\b/, `its end, with its day: ${got[3][1]}`);
+  // Its end as the Board says a time of another day (the page's clock is Nov 9): the Board's own when() of the run's
+  // time, so a wrong hour, day, month or year fails (10/20/2026 for 11/20/2026), and 7:00 AM in the helpers' zone (TZ
+  // America/New_York), so a when() that lost the time of day fails too. The date's form follows the host's locale.
+  let app = null;
+  w.DASH_APP.core((a) => { app = a; return {}; });
+  assert.equal(got[3][1], app.when(time), `its end, with its date: ${got[3][1]}`);
   assert.match(got[3][1], /\b7:00\s?AM\b/, `its end, at its time of day: ${got[3][1]}`);
   assert.doesNotMatch(run.textContent, / · /, 'no fact is joined with a dot');
   assert.ok(run.querySelector('.fact-row'), 'the measures sit in a row that wraps (.fact-row)');

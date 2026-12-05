@@ -11,7 +11,8 @@
 // picks: [the rule Pick settings' cards, one row a group and builder choice: {repo, group, model, effort, cards, landed,
 // usd (null when a step has no price), firstTry, reviews, open}] | null, trials: {dropped: [{repo, group, model, effort,
 // cards}], flagged: [{repo, card, issue, group, files}]} (none from an older host), replays: [each project whose engine
-// runs the judge replay study: {repo, last: its last replay (null when none ran), judge: its judge seat's settings}]};
+// runs the judge replay study: {repo, repoUrl (its repository's https address, else null), last: its last replay (null
+// when none ran; each of its differ with url, its issue's address, else null), judge: its judge seat's settings}]};
 // sessions is every session on this machine ({todayUsd, weekUsd}). The three figures are the priced steps' dollars,
 // and the steps they leave out are listed with why; a host from before that gives null for a figure with an
 // unpriced step, shown as "not priced". A card's own sum with an unpriced step in it is null, never a part sum.
@@ -39,14 +40,33 @@ function replayBox(r, ctx) {
   head.append(h('span', null, 'Judge replay '), ctx.tag(r.repo));
   box.append(head);
   if (x && typeof x === 'object') {
-    box.append(h('p', 'foot replay-last', `${ctx.modelName(x.model)}${x.effort ? ` ${x.effort}` : ''}, ${ctx.when(x.time)}: it agreed with the recorded judge on ${x.agree} of ${x.findings} findings of ${x.reviews} reviews.`
-      + (x.unanswered ? ` ${x.unanswered} got no answer.` : '') + (x.skipped ? ` ${x.skipped === 1 ? '1 review was left out: it had' : `${x.skipped} reviews were left out: they had`} no diff, or not the diff that ${x.skipped === 1 ? 'its' : 'their'} judge read.` : '')
-      + ` Cost: ${replayCost(ctx, x.usd)}; the recorded judge cost ${replayCost(ctx, x.recordedUsd)} on the same reviews.`));
+    // Its last replay's facts as parts (ctx.text): the model, its effort and when as measures, the findings it agreed
+    // on as a measure with its bar, the reviews and those with no answer as count tiles, and the two costs as measures.
+    // Why a review was left out stays a sentence.
+    const T = ctx.text, last = h('p', 'foot replay-last fact-row');
+    last.append(T.measure('Model', ctx.modelName(x.model)), ...(x.effort ? [T.measure('Effort', x.effort)] : []), T.measure('Ran', ctx.when(x.time)),
+      T.measure('Agreed with the recorded judge', x.agree, `${x.findings} findings`), T.count(x.reviews, 'reviews'),
+      ...(x.unanswered ? [T.count(x.unanswered, 'got no answer', 'warn')] : []), T.measure('Cost', replayCost(ctx, x.usd)),
+      T.measure('The recorded judge cost, on the same reviews', replayCost(ctx, x.recordedUsd)));
+    box.append(last);
+    // Why reviews were left out: the engine's reason, in the Board's reason block (data-by code, as a reason the
+    // engine gives).
+    if (x.skipped) {
+      const why = ctx.text.judgeWhy('Left out', `${x.skipped === 1 ? '1 review was left out: it had' : `${x.skipped} reviews were left out: they had`} no diff, or not the diff that ${x.skipped === 1 ? 'its' : 'their'} judge read.`, null, new Set());
+      why.classList.add('replay-skipped');
+      why.dataset.by = 'code';
+      box.append(why);
+    }
     if (Array.isArray(x.differ) && x.differ.length) {
       const ul = h('ul', 'rows compact replay-differ');
       x.differ.forEach((d) => {
-        const li = h('li', 'row');
-        li.append(h('div', 'row-main', `#${d.issue} ${d.finding}`), h('p', 'row-meta', `The recorded judge: ${d.recorded}. The replay: ${d.replay}${d.reason ? `, ${d.reason}` : ''}`));
+        // A finding where the two differ: its issue as a link chip (to its url, the snapshot's), then each ruling as a
+        // chip under its judge's name; the replay judge's reason stays a sentence, in the Board's reason block.
+        const li = h('li', 'row'), main = h('div', 'row-main'), meta = h('p', 'row-meta fact-row');
+        main.append(ctx.text.named('issue', `#${d.issue}`, d.url), ctx.text.fill(h('span', 'replay-finding'), String(d.finding), null, new Set(), 'replay'));
+        meta.append(h('span', 'stat-label', 'The recorded judge'), ctx.chip(String(d.recorded), 'quiet'), h('span', 'stat-label', 'The replay'), ctx.chip(String(d.replay), 'info'));
+        li.append(main, meta);
+        if (typeof d.reason === 'string' && d.reason.trim()) li.append(ctx.text.judgeWhy('The replay judge\'s reason', d.reason, r.repoUrl, new Set()));
         ul.append(li);
       });
       box.append(ul);
@@ -147,9 +167,12 @@ window.DASH_APP.panel({
       figures.append(figure('today', 'Cost of cards today', c.todayUsd, c.todayEstimate), figure('week', 'Cost of cards, last 7 days', c.weekUsd, c.weekEstimate),
         figure('per', 'Cost per landed card (7 days)', c.perLandedUsd, c.perLandedEstimate));
       out.push(figures);
+      // The landings of the 7 days: the line's leading words as its label, a green count tile for each count of reviews.
       const after = Object.entries(c.landedAfter || {}).filter(([, n]) => n > 0)
-        .map(([k, n]) => `${n} after ${k === 'more' ? 'more than 3' : k} ${k === '1' ? 'review' : 'reviews'}`);
-      out.push(h('p', 'foot', after.length ? `Landed in the last 7 days: ${after.join(', ')}.` : 'No card landed in the last 7 days.'));
+        .map(([k, n]) => ctx.text.count(n, `after ${k === 'more' ? 'more than 3' : k} ${k === '1' ? 'review' : 'reviews'}`, 'ok'));
+      const landed = h('p', after.length ? 'foot fact-row landed-after' : 'foot', after.length ? null : 'No card landed in the last 7 days.');
+      if (after.length) landed.append(h('span', 'stat-label', 'Landed in the last 7 days'), ...after);
+      out.push(landed);
       // firstGoCount: how many of the reviewed landings (firstGoOf of them) had a first review of GO; not shown with none.
       // The percent is from the whole count, never from the share firstGo, which is to 3 places (125 of 1004 is 0.125,
       // which is 13%, not the 12% of the count), and in whole numbers: 0.145 * 100 is below 14.5 in floating point,
@@ -162,9 +185,11 @@ window.DASH_APP.panel({
       }
       if (c.unpricedSteps && Array.isArray(c.unpriced)) {
         // The figures are the priced steps' dollars; the steps left out are named, each with why.
+        // The sentence says why; the steps left out of each figure follow it as warning count tiles.
         const left = [['today', c.todayLeftOut], ['in 7 days', c.weekLeftOut], ['per landed card', c.perLandedLeftOut]]
-          .filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`);
-        out.push(h('p', 'warn-note', `${c.unpricedSteps} ${c.unpricedSteps === 1 ? 'step has' : 'steps have'} no price, and the figures above do not include ${c.unpricedSteps === 1 ? 'it' : 'them'}${left.length ? ` (${left.join(', ')})` : ''}:`));
+          .filter(([, n]) => n > 0).map(([k, n]) => ctx.text.count(n, k, 'warn'));
+        out.push(h('p', 'warn-note', `${c.unpricedSteps} ${c.unpricedSteps === 1 ? 'step has' : 'steps have'} no price, and the figures above do not include ${c.unpricedSteps === 1 ? 'it' : 'them'}:`));
+        if (left.length) { const row = h('p', 'fact-row unpriced-left'); row.append(...left); out.push(row); }
         const ul = h('ul', 'rows compact');
         ul.dataset.key = 'unpriced';
         c.unpriced.forEach((x) => {
@@ -241,7 +266,12 @@ window.DASH_APP.panel({
       if (dropped.length || flagged.length) {
         const ul = h('ul', 'trials');
         dropped.forEach((x) => {
-          const li = h('li', 'row', `${x.repo}: no more trials in ${x.group}. Two trial cards on ${ctx.modelName(x.model)}${x.effort ? ` ${x.effort}` : ''} were blocked (${x.cards.join(', ')}), so cards in this group build on the default builder.`);
+          // Its project, its state as a chip, its group, builder and effort as measures, the blocked trial cards as a red count
+          // tile and each by its name; what follows stays a sentence.
+          const li = h('li', 'row'), facts = h('p', 'fact-row');
+          facts.append(ctx.tag(x.repo), ctx.chip('no more trials', 'warn'), ctx.text.measure('Group', x.group), ctx.text.measure('Builder', ctx.modelName(x.model)), ...(x.effort ? [ctx.text.measure('Effort', x.effort)] : []),
+            ctx.text.count(x.cards.length, 'trial cards blocked', 'bad'), ...x.cards.map((k) => ctx.text.named('card', k)));
+          li.append(facts, h('p', 'foot', 'Cards in this group build on the default builder.'));
           li.dataset.dropped = x.group; li.dataset.key = `dropped:${x.repo}|${x.group}`;
           ul.append(li);
         });

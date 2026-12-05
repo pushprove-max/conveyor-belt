@@ -5,7 +5,7 @@
 // the head line's tiles with their longer labels still fit the head line. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, deliver, next, settle, full, expand, act, tiles, shownTiles, trackOf, $, css, read, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, deliver, next, settle, full, expand, act, tiles, shownTiles, trackOf, $, css, cases } from './dashboard-view.helpers.mjs';
 import { v2, v2Open, pulseHead, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -54,7 +54,8 @@ const OVERVIEW = [
   ['#stats .stat-label', 'Waiting to build', 'Queued'], ['#machine-head span', 'Slots', 'cards building now'],
   ['#panel-board-loop .board-label', 'This project', 'Conveyor'], ['#panel-board-loop .board-label', 'Weekly Claude limit used', 'Weekly limit'],
   ['#panel-board-loop .board-from', 'no automatic pause set', 'no guard'],
-  ['#panel-belt summary', 'Show the time of every step', 'Every step'], ['#panel-landed summary', 'Show the time of every step', 'Every step'],
+  // A belt card's row has no timeline (its Card Inspector does); Landed's rows draw the same summary.
+  ['#panel-landed summary', 'Show the time of every step', 'Every step'],
   ['#panel-board summary', 'Why an issue is held, and how to free it', 'What these mean'],
   ['#panel-board h3.board-head', 'Held (not built)', 'Held'], ['#panel-board h3.board-head', 'Queue (builds next)', 'Queue'],
   ['#panel-rules-issues option', 'Builds next', 'Next up'], ['#panel-rules-produce h4.board-label', 'Builds next, in this order', 'Next up'],
@@ -180,7 +181,6 @@ const HELP = [
   ['needs', 'overview', 'This list can be older than the belt. The Health panel shows the age of the data.'],
   ['belt', 'overview', 'Each card goes through Build, Review, Test, Land and Push. A project with Run the Test step Off has no Test. ▶ marks the step in work.'],
   ['belt', 'overview', 'The count is cards building, of the Cards at once limit in Rules. Fix N is fix round N.'],
-  ['belt', 'overview', 'The judge decides which review findings the builder must fix.'],
   ['board', 'overview', 'Rules that skip issues: Build issues and Never build, on the Rules page.'],
   ['rules-issues', 'overview', 'Select issues. Hold stops them. Queue lets Conveyor pick them. Order first builds them first.'],
   ['cost', 'overview', 'Dollars at list prices. ~ marks an estimate.'],
@@ -199,7 +199,6 @@ const AT = {
   'This list can be older than the belt. The Health panel shows the age of the data.': ['previous', '.behind'],
   'Each card goes through Build, Review, Test, Land and Push. A project with Run the Test step Off has no Test. ▶ marks the step in work.': ['previous', '.panel-head'],
   'The count is cards building, of the Cards at once limit in Rules. Fix N is fix round N.': ['previous', '.help-line'],
-  'The judge decides which review findings the builder must fix.': ['previous', '.review-judge-at'],
   'Rules that skip issues: Build issues and Never build, on the Rules page.': ['parent', 'details.board-meanings'],
   'Select issues. Hold stops them. Queue lets Conveyor pick them. Order first builds them first.': ['previous', '.board-from'],
   '90th: 9 of 10 cards were faster than this.': ['previous', '[data-tile="cycle"] .tile-sub'],
@@ -297,13 +296,13 @@ test('Overview: a part with no data (no snapshot behind, no open issue, no block
 test('Projects & Foremen: the Foremen that could not be read have no help line', noPartData('projects'));
 
 // Bug it catches: the note under "Pause <project> after current" (Pause and stop, in Live Floor's On the Belt) hidden
-// at desktop width, as it was before at each width but a phone's. The page has index.html's stylesheets, app.css then
+// at desktop width, as it was before at each width but a phone's. The page has index.html's stylesheet,
 // ct-shell.css; jsdom applies no @media rule, so what shows is what a desktop shows. The old Board's note under "Pause
 // all projects" (its head) is not checked: v2's Machine Pulse hides it at each width (ct-shell.css, #pulse-pop .machine).
 test('at desktop width the note under Pause <project> after current shows', () => {
   const w = v2({ width: 1440 });
   deliver(w, one());
-  const st = w.document.createElement('style'); st.textContent = `${css}\n${read('ct-shell.css')}`; w.document.head.append(st);
+  const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st);
   const n = shown(w, 'board-loop').querySelector('.board-bar .phone-note');
   assert.match(n.textContent, /^Pause after current: /);
   for (let e = n; e; e = e.parentElement) assert.notEqual(w.getComputedStyle(e).display, 'none', `${e.className || e.tagName} of the note "${n.textContent.slice(0, 40)}" shows`);
@@ -328,5 +327,7 @@ test('at a head line 760px wide, no tile\'s right edge is past the head line\'s 
     right += width(t);
     assert.ok(right <= 760, `the tile ${t.dataset.stat} ends at ${right}px, past the head line's 760px: ${shownTiles(w).join()}`);
   }
-  assert.ok(['today', 'needs'].every((k) => shownTiles(w).includes(k)), `Cost today and Needs you always show: ${shownTiles(w).join()}`);
+  assert.ok(shownTiles(w).includes('today'), `Cost today always shows: ${shownTiles(w).join()}`);
+  // Up to 1100px Needs you is the top row's pill alone, with no tile (issue 2959, parts/ct-top.js place()).
+  assert.ok(!shownTiles(w).includes('needs'), `no Needs you tile at 760px: ${shownTiles(w).join()}`);
 });

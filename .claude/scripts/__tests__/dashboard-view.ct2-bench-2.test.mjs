@@ -9,7 +9,7 @@
 // jsdom only. Shared setup: dashboard-view.helpers.mjs (BH) and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { settle, act, cases, BH, iso, T0, tick as clockTick } from './dashboard-view.helpers.mjs';
+import { settle, act, cases, BH, iso, T0, tick as clockTick, measures } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
@@ -281,7 +281,8 @@ test('Versions, 6 versions on 50 tasks, one drift figure moved and one not judge
   const some = BH.study();
   some.drift.after = { ...some.drift.after, reviews: null };
   const w = await opened(some, 'versions');
-  assert.equal(text(q(w, '.bench-vw')), 'On the belt, cards on v1.9.0 waited less (4 min against 12 min a card): that moved past its usual range.');
+  const vw = q(w, '.bench-vw');
+  assert.deepEqual([measures(vw), vw.lastChild.textContent], [[['Minutes waited a card', '4 min against 12 min a card']], 'That moved past its usual range.']);
 });
 
 // The 12 tasks of the Conveyor arm's resolved ones that the newest version, v1.9.0, resolves no more, or the unresolved ones it resolves.

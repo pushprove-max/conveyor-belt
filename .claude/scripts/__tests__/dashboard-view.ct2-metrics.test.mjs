@@ -9,7 +9,7 @@
 // conveyor/lib/snapshot.sh reviewerrates()), with the figures as the part holds them.
 // The tests use jsdom only (no browser). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, panel, deliver, full, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, panel, deliver, full, cases, factText, countTiles } from './dashboard-view.helpers.mjs';
 import { telemetryPage, shown } from './dashboard-view.ct2-helpers.mjs';
 import { RATES } from '../../../hooks/fixtures/metrics-rates.mjs';
 
@@ -80,6 +80,8 @@ function data() {
 
 const body = (w) => panel(w, 'metrics').querySelector('.panel-body');
 const text = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : null);
+// Each child of el as words, its count tiles and measures read as said (factText): ['180 landed', 'Cost $720.00'].
+const said = (el) => Array.from(el.children, (c) => factText(c).replace(/\s+/g, ' ').trim());
 const headings = (w) => Array.from(body(w).querySelectorAll('figcaption.group-title, p.group-title'), text);
 const tileOf = (w, k) => { const t = body(w).querySelector(`[data-tile="${k}"]`); return t && [text(t.querySelector('.num')), text(t.querySelector('.tile-sub')), text(t.querySelector('.delta'))]; };
 const chartOf = (w, k) => body(w).querySelector(`[data-chart="${k}"]`);
@@ -106,7 +108,7 @@ function samePerPeriod(w) {
 // other period's window fails here.
 const FIGURES = {
   d7: {
-    tab: '7 days', sum: '180 landed · $720.00 · last 7 days · 144 of 168 h running', bucket: 'average per running hour, by day', bars: 6, avg: 'avg 1.25',
+    tab: '7 days', sum: ['180 landed', 'Cost $720.00', 'Period last 7 days', 'Running 144 h of 168 h'], bucket: 'average per running hour, by day', bars: 6, avg: 'avg 1.25',
     usd: /average \$5\.00, previous 7 days \$4\.00/,
     tiles: [['1.25', '180 landed in 144 running hours', '▲ up 0.25 (25%) vs previous 7 days'],
       ['$5.00', '$720.00 in 144 running hours', '▲ up $1.00 (25%) vs previous 7 days'],
@@ -120,11 +122,11 @@ const FIGURES = {
     after: '60% of the landed cards landed after one review.', afterBars: ['108', '50', '14', '8'],
     quality: [['Passed first review', '60%', '▲ from 55%'], ['Rebuild rate', '7%', '▼ from 9%'], ['Follow-up rate', '34%', '▲ from 33%'], ['Findings per card', '2.0', '▼ from 2.3']],
     blocks: ['tests failed 12 (60%)', 'conflict 8 (40%)'],
-    costly: [[['#422', 'Orders: sort by date', '$8.91'], ['changes asked r3 · 3 reviews · 2 fixes', '89% of the $10.00 card limit']],
-      [['#417', 'Import: stream large files', '$5.00'], ['passed r3 · 1 rebuild', '50% of the $10.00 card limit']]],
+    costly: [[['#422', 'Orders: sort by date', '$8.91'], ['changes asked', 'Round 3', '3 reviews', '2 fixes', 'Card limit 89% of $10.00']],
+      [['#417', 'Import: stream large files', '$5.00'], ['passed', 'Round 3', '1 rebuild', 'Card limit 50% of $10.00']]],
   },
   h24: {
-    tab: '24 hours', sum: '33 landed · $132.00 · last 24 hours · 22 of 24 h running', bucket: 'per running hour', bars: 22, avg: 'avg 1.50',
+    tab: '24 hours', sum: ['33 landed', 'Cost $132.00', 'Period last 24 hours', 'Running 22 h of 24 h'], bucket: 'per running hour', bars: 22, avg: 'avg 1.50',
     usd: /average \$6\.00, previous 24 hours \$6\.00/,
     tiles: [['1.50', '33 landed in 22 running hours', '▲ up 0.30 (25%) vs previous 24 hours'],
       ['$6.00', '$132.00 in 22 running hours', '= same as previous 24 hours'],
@@ -139,12 +141,15 @@ const FIGURES = {
     after: '60.6% of the landed cards landed after one review. 1 landed with no review.', afterBars: ['20', '9', '3', '0'],
     quality: [['Passed first review', '64%', '▲ from 58%'], ['Rebuild rate', '6%', '= same'], ['Follow-up rate', '31%', '▼ from 36%'], ['Findings per card', '1.8', '▼ from 2.1']],
     blocks: ['tests failed 2 (67%)', 'visible change 1 (33%)'],
-    costly: [[['#422', 'Orders: sort by date', '$8.91'], ['changes asked r3 · 3 reviews · 2 fixes', '89% of the $10.00 card limit']]],
+    costly: [[['#422', 'Orders: sort by date', '$8.91'], ['changes asked', 'Round 3', '3 reviews', '2 fixes', 'Card limit 89% of $10.00']]],
   },
 };
 function figures(w, e) {
   assert.equal(periodTab(w, e.tab).getAttribute('aria-selected'), 'true', `${e.tab} is open`);
-  assert.equal(text(panel(w, 'metrics').querySelector('.metrics-sum')), e.sum);
+  // The period's figures as parts (#2957): each read as words, the landed a green tile, the running hours with a bar.
+  const sum = panel(w, 'metrics').querySelector('.metrics-sum');
+  assert.deepEqual(said(sum), e.sum);
+  assert.ok(sum.querySelector('.fact-count').classList.contains('fact-ok') && sum.querySelector('.fact-share .fact-bar'), sum.outerHTML);
   assert.deepEqual(headings(w), SECTIONS(e.bucket));
   assert.deepEqual(['rate', 'burn', 'cost', 'cycle', 'go', 'block'].map((k) => tileOf(w, k)), e.tiles);
   assert.equal(chartOf(w, 'cards').querySelectorAll('g.bar rect.fill-s1').length, e.bars, 'a bar for each running bucket');
@@ -163,7 +168,7 @@ function figures(w, e) {
   assert.deepEqual(rowsOf(w, 'quality'), e.quality);
   assert.deepEqual(Array.from(chartOf(w, 'quality').querySelectorAll('.legend li'), text), e.blocks);
   const parts = (el) => Array.from(el.children, text);
-  assert.deepEqual(Array.from(chartOf(w, 'costly').querySelectorAll('li.row'), (li) => [parts(li.querySelector('.row-main')), parts(li.querySelector('.row-meta'))]), e.costly);
+  assert.deepEqual(Array.from(chartOf(w, 'costly').querySelectorAll('li.row'), (li) => [parts(li.querySelector('.row-main')), said(li.querySelector('.row-meta'))]), e.costly);
   samePerPeriod(w);
 }
 
@@ -185,11 +190,62 @@ test('v2 metrics by running hour: the mockup\'s sections in order with the fixtu
   const burn = tile('burn').querySelector('.delta');
   assert.ok(!burn.classList.contains('good') && !burn.classList.contains('bad'), 'the change of cost per running hour has no colour');
   const costly = Array.from(chartOf(w, 'costly').querySelectorAll('li.row'));
-  assert.ok(costly[0].querySelector('.meter-fill').classList.contains('hot') && !costly[1].querySelector('.meter-fill').classList.contains('hot'),
-    'the meter turns to the warning colour at 80% of the card limit');
+  // Catches a card limit whose share is a bar apart from its measure (#2957): the bar is the measure's own.
+  const bar = (li) => li.querySelector('.row-meta .fact-measure.fact-share .fact-fill');
+  assert.ok(costly.every(bar) && !costly.some((li) => li.querySelector('.meter')), 'each card limit is a measure with its own bar');
+  assert.ok(bar(costly[0]).classList.contains('hot') && !bar(costly[1]).classList.contains('hot'),
+    'the bar turns to the warning colour at 80% of the card limit');
+  assert.equal(bar(costly[0]).style.width, '89%', 'the bar shows the card\'s share of the limit');
 
   periodTab(w, '24 hours').click();
   figures(w, FIGURES.h24);
+});
+
+// Bug it catches (#2957): All numbers said "Cards ended: 12 (8 landed, 4 blocked)" and "Block rate 33.3%: 2 tests
+// failed, 1 conflict" as strings, so the landed and blocked counts had no colour and the reader had to know their
+// order. Each count is a count tile: the total plain, landed green, blocked red, a blocked 0 dim; the block rate a
+// measure with a tile for each reason, or "none" with no reason. A share (the block rate, the cards at once of the
+// most) is a measure with its bar: without the bar the reader must read the percent alone.
+test('v2 metrics: All numbers shows Cards ended as count tiles, landed green and blocked red, and Block rate with a tile a reason', () => {
+  const d = data(), r = d.panels.metrics.data.records[0];
+  r.week = { ...r.week, cards: 12, landed: 8, blocked: 4, blockRate: 0.333, blocks: { 'tests failed': 2, conflict: 1 } };
+  r.today = { ...r.week, cards: 3, landed: 3, blocked: 0, blockRate: 0, blocks: {} };
+  const w = page(d);
+  const row = (label) => Array.from(body(w).querySelectorAll('details.metrics-all tbody tr')).find((tr) => tr.querySelector('th').textContent === label);
+  const [, today, week] = row('Cards ended').cells;
+  assert.deepEqual(countTiles(week), ['12 cards ended', '8 landed', '4 blocked'], week.outerHTML);
+  assert.deepEqual(Array.from(week.querySelectorAll('.fact-count'), (t) => t.className), ['fact-count', 'fact-count fact-ok', 'fact-count fact-bad'], 'landed green, blocked red');
+  assert.equal(today.querySelectorAll('.fact-count')[2].className, 'fact-count fact-bad fact-zero', 'no card blocked today: the red tile is dim');
+  const [, noBlocks, blocks] = row('Block rate').cells;
+  const bar = (el) => el.querySelector('.fact-share .fact-fill') && el.querySelector('.fact-share .fact-fill').style.width;
+  assert.deepEqual([factText(blocks.querySelector('.fact-measure')).trim(), bar(blocks), countTiles(blocks)], ['Block rate 33.3%', '33%', ['2 tests failed', '1 conflict']], blocks.outerHTML);
+  assert.deepEqual([factText(noBlocks.querySelector('.fact-measure')).trim(), bar(noBlocks), countTiles(noBlocks), noBlocks.querySelector('.fact-row > :last-child').textContent],
+    ['Block rate 0%', '0%', [], 'none'], 'no reason: the rate, an empty bar and "none"');
+  const [, , atOnce] = row('Cards at once').cells;
+  assert.deepEqual([factText(atOnce.querySelector('.fact-share')).trim(), bar(atOnce)], ['Of the most, on average 43.8%', '44%'], atOnce.outerHTML);
+});
+
+// Bug it catches (#2957 review): a card's and a step's findings were one measure "Findings 2 P1, 1 P2", and Per
+// landed card put its steps left out inside the Cost and Tokens values "$4.50 (2 steps not priced, left out)": two
+// facts in one value. Each is now a count tile of its own. Also: a failed test step's chip was yellow, where the
+// Board's facts draw a failed state red, and a costly card with no verdict showed its state blocked grey.
+test('v2 metrics: findings and the steps a figure leaves out are count tiles, and a failed step is red', () => {
+  const d = data(), r = d.panels.metrics.data.records[0];
+  r.rates.d7.costly = [{ ...COSTLY[0], verdict: null, state: 'blocked' }];
+  r.week ={ ...r.week, perLanded: { usd: 4.5, tokens: 2250000, leftOut: 2, tokensLeftOut: 1, byModel: { 'claude-sonnet-5-5': { usd: 3, tokens: 1500000, leftOut: 1, tokensLeftOut: 0 } } } };
+  const w = page(d);
+  const row = (label) => Array.from(body(w).querySelectorAll('details.metrics-all tbody tr')).find((tr) => tr.querySelector('th').textContent === label);
+  const values = (el) => Array.from(el.querySelectorAll('.fact-measure'), (m) => factText(m).trim());
+  const [, , per] = row('Per landed card').cells, [, , byModel] = row('Per landed card, by model').cells;
+  assert.deepEqual([values(per), countTiles(per)], [['Cost $4.50', 'Tokens 2.3M'], ['2 steps not priced, left out', '1 step with usage not read, left out']], per.outerHTML);
+  assert.deepEqual([values(byModel), countTiles(byModel)], [['Cost $3.00', 'Tokens 1.5M'], ['1 step not priced, left out']], byModel.outerHTML);
+  const card = Array.from(body(w).querySelectorAll('table.recent-cards > tbody > tr')).find((tr) => tr.textContent.includes('Landed one'));
+  const findings = (el) => Array.from(el.querySelectorAll('.fact-row')).find((f) => f.querySelector(':scope > .stat-label') && f.querySelector(':scope > .stat-label').textContent === 'Findings');
+  assert.deepEqual(countTiles(findings(card.querySelector('.row-meta'))), ['2 P1', '1 P2'], card.outerHTML);
+  assert.deepEqual(countTiles(findings(card.querySelector('li[data-key="step:review"]'))), ['2 P1', '1 P2'], 'the review step');
+  assert.equal(card.querySelector('li[data-key="step:test"] > .chip').className, 'chip chip-bad', 'a failed step is red');
+  const costly = chartOf(w, 'costly').querySelector('li.row .row-meta > .chip');
+  assert.deepEqual([costly.textContent, costly.className], ['blocked', 'chip chip-bad'], 'a blocked costly card is red');
 });
 
 // Bug it catches: the tiles' sparklines were read by no test, so a tile wrapper that drew none, or one with its class,
@@ -368,7 +424,9 @@ test('v2 metrics by running hour: a period with no landed card shows none for Me
 
 // ---- the Reviewers table ----
 const reviewers = (w) => panel(w, 'metrics').querySelector('table.metrics-reviewers');
-const reviewerRows = (w) => Array.from(reviewers(w).querySelectorAll('tbody tr'), (tr) => [tr.dataset.key, ...Array.from(tr.children, text)]);
+// A cell of count tiles (Declined by kind, #2957) reads as its tiles' words joined: '2 claim wrong, 1 rare case'.
+const reviewerRows = (w) => Array.from(reviewers(w).querySelectorAll('tbody tr'), (tr) => [tr.dataset.key,
+  ...Array.from(tr.children, (c) => (c.querySelector('.fact-count') ? countTiles(c).join(', ') : text(c)))]);
 function withRates(rates) {
   const d = full();
   d.panels.metrics.data.records[0].reviewerRates = rates;
@@ -397,7 +455,7 @@ test('v2 metrics: the Reviewers table has a row for each reviewer model with the
   const rows = reviewerRows(w);
   assert.equal(rows.length, 2, `two reviewer models give two rows: ${JSON.stringify(rows)}`);
   // Bug it catches: a row that showed another reviewer's name, or no effort, beside the right figures.
-  assert.deepEqual(rows[0], ['reviewer:claude-opus-5-5/high', 'Opus 5.5 · high', '2', '6', '3', '2', '1', '33%', 'claim wrong 2, rare case 1'],
+  assert.deepEqual(rows[0], ['reviewer:claude-opus-5-5/high', 'Opus 5.5 · high', '2', '6', '3', '2', '1', '33%', '2 claim wrong, 1 rare case'],
     `the first reviewer's row for ${JSON.stringify(TWO[0])}`);
   assert.deepEqual(rows[1], ['reviewer:gpt-5.5-codex/', 'gpt-5.5-codex', '1', '0', '0', '0', '0', '—', '—'],
     `the second reviewer's row (no effort, no display name) for ${JSON.stringify(TWO[1])}`);

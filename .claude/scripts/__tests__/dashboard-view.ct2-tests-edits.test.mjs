@@ -27,6 +27,24 @@ const shown = (root) => Array.from(root.querySelectorAll('.tests-edit'), (li) =>
 const section = (w) => tp(w).querySelector('.tests-edits');
 const filter = (w, k) => Array.from(section(w).querySelectorAll('[data-act="edits-filter"]')).find((b) => b.dataset.filter === k);
 
+// Bug it catches: an edit's issue drawn with no link when no kept test run has an issue URL, though the payload names
+// the project's GitHub repository (repoUrl), in Test edits by cards and in an opened row's Timeline.
+test('v2 Tests edits: an edit\'s issue links in the project\'s repoUrl when no test run has an issue URL, in Test edits and the Timeline', () => {
+  const w = v2({ query: '?tab=tests&view=history' });
+  const d = full(), part = clone(TESTS), R = 'https://github.com/example/sample-project';
+  part.edits = EDITS;
+  part.files.forEach((f) => { f.runs = f.runs.map((r) => ({ ...r, url: null })); });
+  d.panels.tests.data.tests = part;
+  d.panels.tests.data.repoUrl = R;
+  deliver(w, d);
+  const link = (li) => { const a = li.querySelector('.issue'); return [a.tagName, a.textContent, a.href]; };
+  assert.deepEqual(link(section(w).querySelector('.tests-edit')), ['A', '#44', `${R}/issues/44`], 'Test edits by cards');
+  $(w, '#subribbon [data-sub="explorer"]').click();
+  act(Array.from(tp(w).querySelectorAll('.tests-row')).find((r) => r.dataset.file === MERGE), 'open').click();
+  const more = Array.from(tp(w).querySelectorAll('.tests-open')).find((r) => r.dataset.file === MERGE);
+  assert.deepEqual(link(more.querySelector('.tests-tl .tests-edit')), ['A', '#44', `${R}/issues/44`], 'the Timeline');
+});
+
 // Bug it catches: a card that weakened a test to get green (an assertion removed, an expected value changed, a skip
 // added) looked like any other edit, so the pattern across cards did not show; or a file's row did not list its own.
 test('v2 Tests edits: Weakened shows only the edits with a count above zero, All edits shows every one, and an opened row lists its own', () => {

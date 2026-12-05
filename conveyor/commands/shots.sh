@@ -4,7 +4,7 @@
 # compare (.claude/scripts/mockup-diff.mjs, in jsdom) cannot. It writes four PNG files, the mockup and the page each at
 # SHOTS_WIDTHS CSS pixels wide, each the full page up to SHOTS_HIGH pixels high, to <worktree>.shots/ beside the
 # worktree it is run in (not in it), and prints their paths. The page argument takes an address part and --data as
-# mockup-diff.mjs does (its address() and snapshot(), reused). The folder and the run count go when the card ends
+# mockup-diff.mjs does (its address(), snapshot() and boardPage(), reused); with no dock part, dock=closed is added (shotsdock). The folder and the run count go when the card ends
 # (mutclear(), lib/push.sh).
 # The owner's order of 2026-11-14 keeps every browser out of the tests: the Board's layout tests ran a Chromium a case,
 # side by side across cards with no limit, and blocked cards for hours. The owner allowed this one browser step of a
@@ -20,7 +20,7 @@
 # - At most SHOTS_MAX runs for one card (<worktree>.shots.count, read and raised under its own flock): the next ends 5.
 # - The browser is the newest Chromium that Playwright installed on the host (shotsbin); with none the run ends 6, and
 #   `conveyor.sh doctor` names it as a note (shotsnote).
-# Any other failure (a file that cannot be read: 2; a browser that took fewer than four pictures: 1) takes no picture
+# Any other failure (a file that cannot be read, or the Board's page with no --data: 2; a browser that took fewer than four pictures: 1) takes no picture
 # either. A card never blocks on a failed run. Sourced by conveyor.sh, and by doctor() (lib/setup.sh) for shotsnote
 # alone: only `conveyor.sh shots` takes pictures.
 SHOTS_WAIT=300 SHOTS_LIMIT=120 SHOTS_MAX=3 SHOTS_HIGH=6000 SHOTS_WIDTHS='1280 390'
@@ -151,7 +151,22 @@ try {
 }
 process.exit(process.exitCode ?? 0);
 EOF
+# The Board-page check: <page file> <mockup-diff.mjs>; exit 10 when boardPage() takes the page, 0 when not, else 1.
+SHOTS_BOARD='import fs from "node:fs"; import { pathToFileURL } from "node:url";
+const [page, diffjs] = process.argv.slice(1);
+const { boardPage } = await import(pathToFileURL(diffjs).href);
+process.exit(boardPage(fs.readFileSync(page, "utf8")) ? 10 : 0);'
 
+# The page argument with dock=closed added to its address part when that part has no dock part, so the Board's
+# pictures show the page, not the Needs you dock drawn over it at 390 px (parts/ct-shell.js); a caller's dock part
+# (dock=open to picture the dock) is kept. A page with no dock ignores the part. A #fragment stays after the query.
+shotsdock() { # <page[?query][#fragment]>
+  local f=${1%%[?#]*} q='' r
+  r=${1:${#f}}
+  if [[ $r == \?* ]]; then q=${r%%#*}; r=${r:${#q}}; fi
+  [[ $q =~ [?\&]dock([=\&]|$) ]] || { if [[ $q == '' || $q == '?' ]]; then q='?dock=closed'; else q+='&dock=closed'; fi; }
+  printf '%s\n' "$f$q$r"
+}
 shotsdue() { [ "$SECONDS" -ge "$SHOTS_DUE" ]; } # slot_take's stop (SLOT_STOP): the slot's wait has passed
 shotsusage() { echo "usage: conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>]" >&2; }
 # The run: see the head of this file. Exit 0 with the four paths printed, else 1 to 6, each with a line that says no
@@ -164,6 +179,18 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
   for f in "$m" "${p%%[?#]*}" ${data:+"$data"}; do
     [ -f "$f" ] && [ -r "$f" ] || { echo "shots: $f is not a file that can be read; no pictures taken" >&2; return 2; }
   done
+  # The Board's page (it loads app.js, which reads data.js) opened from disk has no data.js: its pictures would show
+  # the loading page or "could not read" and not the change, so it is refused before it uses a run. The rule is
+  # mockup-diff.mjs's boardPage(), which its compare refuses by too: exit 10 is the Board's page, 0 another page.
+  if [ -z "$data" ]; then
+    rc=0; node --input-type=module -e "$SHOTS_BOARD" "${p%%[?#]*}" "$HERE/../.claude/scripts/mockup-diff.mjs" < /dev/null || rc=$?
+    case $rc in
+      0) ;;
+      10) echo "shots: ${p%%[?#]*} is the Board's page, which shows no data with no --data <snapshot.json>; no pictures taken" >&2; return 2 ;;
+      *) echo "shots: ${p%%[?#]*} cannot be read as a page (exit $rc); no pictures taken" >&2; return 2 ;;
+    esac
+  fi
+  p=$(shotsdock "$p")
   wt=$(git -C "$CALLED" rev-parse --show-toplevel 2>/dev/null) && [ -n "$wt" ] || { echo "shots: $CALLED is in no worktree; no pictures taken" >&2; return 2; }
   bin=$(shotsbin) || { echo "shots: no browser on this host" >&2; return 6; }
   # The card's run count, read and raised under an flock on the count file itself, so two runs of one card at once

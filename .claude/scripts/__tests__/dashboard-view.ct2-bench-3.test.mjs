@@ -6,7 +6,7 @@
 // dashboard-view.helpers.mjs (BH) and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { settle, act, cases, BH, STORE } from './dashboard-view.helpers.mjs';
+import { settle, act, cases, BH, STORE, countTiles, measures } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
@@ -117,7 +117,9 @@ test('Versions, 6 versions on 50 tasks: the drift subtitle and belt line name th
   const set = BH.study();
   const w = await opened(set, 'versions');
   assert.equal(text(box(w, 'Drift watch: the belt\'s own cards').querySelector('.bench-hsub')), 'Cards that ended on the engine commit before (61 cards) and on v1.9.0 (54 cards).');
-  assert.equal(text(q(w, '.bench-vw')), 'On the belt, cards on v1.9.0 waited less (4 min against 12 min a card): that moved past its usual range. The other figures stayed in their usual range.');
+  const vw = q(w, '.bench-vw');
+  assert.deepEqual([text(vw.querySelector('.board-label')), measures(vw), Array.from(vw.querySelectorAll('.chip'), text), vw.lastChild.textContent],
+    ['On the belt, cards on v1.9.0', [['Minutes waited a card', '4 min against 12 min a card']], ['waited less'], 'That moved past its usual range. The other figures stayed in their usual range.']);
   const day = (iso) => { const d = new Date(iso); return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const dates = Array.from(q(w, '.bench-versions').querySelectorAll('tbody tr'), (r) => text(r.children[1]));
   assert.ok(dates.every((d) => /^\d{2}-\d{2}$/.test(d)), dates.join(', '));
@@ -145,9 +147,10 @@ test('Live run, a run going with 2 task runs not run (an image and a grading): t
   Object.assign(cells[0], { resolved: false, result: 'not run: its Docker image could not be fetched or built' });
   Object.assign(cells[1], { resolved: false, result: 'not run: the harness could not grade it (exit 1)' });
   const w = await opened(set, 'run');
-  assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-stat')).map((s) => [text(s.children[0]), text(s.children[1]), text(s.children[2])]).pop(),
-    ['2', 'Not run', 'image fetch failed, grading failed · tried again next run']);
-  assert.ok(guide('board.md').includes('Not run has a chip with their causes and "tried again next run"'), 'docs/board.md names the chip of Not run and its words');
+  const st = Array.from(page(w).querySelectorAll('.bench-stat')).pop();
+  assert.deepEqual([text(st.children[0]), text(st.children[1]), Array.from(st.children[2].querySelectorAll('.chip'), text), text(st.children[2].querySelector('.bench-muted'))],
+    ['2', 'Not run', ['image fetch failed', 'grading failed'], 'tried again next run'], 'a chip for each cause');
+  assert.ok(guide('board.md').includes('Not run has a chip for each cause and "tried again next run"'), 'docs/board.md names the chips of Not run and its words');
   assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-legend span')).map(text).pop(), 'Not run (image)');
 });
 
@@ -169,7 +172,8 @@ test('Task, 7 arms on one task of the study: the split step, Task image, and the
   assert.equal(page(w).querySelectorAll('.bench-patch, .bench-log').length, 0, 'the patch and the logs are shut');
   act(bp(w), 'open-patch').click();
   const shown = Array.from(page(w).querySelectorAll('.bench-patch'), text);
-  assert.deepEqual(shown, ['Conveyor v1.9.0: pkg/models.py +9 −3, tests/test_models.py +14 −0'], 'one patch, not a list of the 7 arms\' patches');
+  assert.deepEqual(shown, ['Conveyor v1.9.0: pkg/models.py +9 −3tests/test_models.py +14 −0'], 'one patch, not a list of the 7 arms\' patches');
+  assert.deepEqual(Array.from(q(w, '.bench-patch').querySelectorAll('code.fact-file'), text), ['pkg/models.py', 'tests/test_models.py'], 'each file is code');
   assert.equal(act(bp(w), 'open-patch').getAttribute('aria-expanded'), 'true');
   act(bp(w), 'open-patch').click();
   assert.equal(page(w).querySelectorAll('.bench-patch').length, 0, 'the same button shuts it');
@@ -593,8 +597,9 @@ test('Scoreboard, 2 runs of 1 task, arms with no per-task cost kept: the next ru
   const set = BH.few();
   set.hist.arms.forEach((a) => { a.perTask = null; });
   const w = await opened(set);
-  const lis = Array.from(box(w, 'Next run to make').querySelectorAll('li'), text);
-  assert.deepEqual(lis.slice(0, 2), ['Is Conveyor better than Claude alone? 50 tasks, 2 arms: not kept. Shows a 10-task difference.', 'Does v1.7.0 work at all? 5 tasks, Conveyor only: not kept.']);
+  const lis = Array.from(box(w, 'Next run to make').querySelectorAll('li'), (li) => [li.querySelector('b')?.textContent, countTiles(li), measures(li)]);
+  assert.deepEqual(lis.slice(0, 2), [['Is Conveyor better than Claude alone?', ['50 tasks', '2 arms'], [['Cost and machine time', 'not kept']]],
+    ['Does v1.7.0 work at all?', ['5 tasks'], [['Arms', 'Conveyor only'], ['Cost and machine time', 'not kept']]]]);
 });
 
 // Bug it guards: Versions wrote the month before the day whatever the Date in Preferences was.
@@ -638,6 +643,10 @@ test('Scoreboard, 7 arms on 50 tasks, one arm with results that kept no grade: t
   });
   assert.ok(!notes(w).some((n) => /kept before the grade/.test(n)) && !text(page(w)).includes('kept before the grade'), 'no note on results kept before the grade');
   assert.ok(text(box(w, 'Hidden tests')).includes('not kept'), 'the arm\'s cells say not kept');
+  // Bug it catches: an arm with no hidden tests kept showed a red tile of 0 broke tests, a count it never had.
+  const solo = Array.from(box(w, 'Hidden tests').querySelectorAll('.bench-cscore')).filter((r) => measures(r).some(([k, v]) => k === 'Hidden tests' && v === 'not kept'));
+  assert.equal(solo.length, 1, 'one score line, Claude alone\'s, says Hidden tests not kept');
+  assert.deepEqual(countTiles(solo[0]).map((t) => t.replace(/^\d+ /, '')), ['resolved'], `its only count tile is resolved, with no broke tests tile: ${countTiles(solo[0]).join(' | ')}`);
 });
 
 // Bug it guards: the few-task Scoreboard's patch note named no test file where the mockup says "only Conveyor added a test

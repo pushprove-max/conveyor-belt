@@ -122,6 +122,46 @@ class Track(unittest.TestCase):
         self.assertFalse(any("writing the brief" in json.dumps(t) for t in got[:5]), "a card past its build named as writing the brief")
         self.assertEqual([t["detailAt"] for t in got], [13, 13, None, 13, 13, 4], "the 17 steps' step in work")
 
+    def test_back_to_build_after_a_go(self):
+        """Bug caught (#2958): a card whose change no longer fit main after a GO review rebuilds (or ports) it, and the
+        track drew that on Land with "rebuilding after a conflict" and no word on why, and its timeline had no row for
+        the return; then each conflict got the same fixed reason, with no word on what conflicted. Each card: a rebuild in
+        work (a wait for room under the cap first, then the session's start line) is Build, running, back, with the reason
+        its start line of the rebase names (the files and the issue that moved main), and one "back to Build" row with that
+        reason as its chip; once the rebuild ended and its review runs, Build is no longer back and the row stays. jq's
+        track gives the same."""
+        why = "Conflict in a.txt and b.txt with #12"
+        head = [ln("picked", "01:00:00"), ln("worktree", "01:01:00"), ln("brief", "01:02:00"), ln("start", "01:02:01", of="build"),
+                ln("build", "01:10:00", took=400), ln("start", "01:10:01", of="review"), ln("review", "01:20:00", took=300, result="NO-GO"),
+                ln("start", "01:20:01", of="fix"), ln("fix", "01:30:00", took=200), ln("start", "01:30:01", of="review"),
+                ln("review", "01:40:00", took=100, result="GO"), ln("start", "01:40:01", of="test"), ln("test", "01:45:00", took=200, result="pass"),
+                ln("start", "01:45:01", of="land"), ln("start", "01:46:00", of="rebase", waitFor="cap", took=59, reason=why),
+                ln("start", "01:47:00", of="rebase", reason=why)]
+        later = [ln("rebase", "01:55:00", took=480), ln("start", "01:55:01", of="review")]
+        cards = [{"card": f"c-{k}", "issue": 7, "step": "brief", "result": "", "title": "t", "x": {"at": "brief", "log": v}}
+                 for k, v in (("back", head), ("after", head + later))]
+        got = [track.track(c, 3, None) for c in cards]
+        self.assertEqual(enc(got), jq(source("jq/track.jq") + " map(track(3; null))", cards), "jq's track and its port")
+        marks = {"done": "+", "now": ">", "skipped": "-", "failed": "!", "todo": "."}
+        seen = [[t["label"], t["at"], "".join(marks[s["state"]] for s in t["steps"]), t["steps"][0].get("back"), t["back"]] for t in got]
+        self.assertEqual(seen, [
+            ["rebuilding after a conflict", 0, ">+++..", True, {"reason": why}],
+            ["review 3 after the rebuild", 1, "+>++..", None, None]])
+        for t in got:
+            rows = [r for r in t["records"] if r["name"] == "back to Build"]
+            self.assertEqual(rows, [{"name": "back to Build", "state": "done", "sec": None, "at": "2026-11-10T01:46:00Z",
+                                     "chip": [why, "warn"]}], "one row a rebuild, at its first start line")
+
+    def test_conflictwhy_is_jq_conflictwhy(self):
+        """Bug caught (#2958): the reason of a return to Build was one fixed text, the same for every conflict, in place of
+        the reason its start line gives; or odd data on that line (no reason, as on an older card; an empty one; one that
+        is no string; no line at all) broke the track. jq's conflictwhy gives the same."""
+        lines = [{}, None, {"reason": ""}, {"reason": None}, {"reason": 3}, {"reason": "Conflict in a.txt"},
+                 {"reason": "Conflict in a, b, c and 2 more with #12"}]
+        got = [track.conflictwhy(x) for x in lines]
+        self.assertEqual(got, ["The change conflicts with main"] * 5 + ["Conflict in a.txt", "Conflict in a, b, c and 2 more with #12"])
+        self.assertEqual(enc(got), jq(source("jq/track.jq") + " map(conflictwhy)", lines), "jq's conflictwhy and its port")
+
     def test_reviews_is_jq_reviews(self):
         # The review rounds of a card's log, as the cost rows and the landed rows read them.
         want = jq(source("jq/track.jq") + " map(reviews)", CARDS)

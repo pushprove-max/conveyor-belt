@@ -2280,7 +2280,10 @@ made after it closed count, and the next entry that meets the rule with them fil
 A card whose run again still failed adds an entry for each case that passed in it (its file passed, or the case
 printed `ok`); a case that failed again, or did not run, adds none from that run. A case that the card gets to fix
 (it failed in each run of the card) adds one entry, with the card as its source, when it passed on main (the case
-printed `ok`; for a file with no cases, the file passed) and is in a file the card's change does not add, edit, rename or delete. A file
+printed `ok`; for a file with no cases, the file passed) and is in a file the card's change does not add, edit, rename or delete.
+Such a case adds no entry when the card's change edits a file that the case reads. This is a file whose path the case's
+own failure output names, or a file that the test map (`test.map`) or `.conveyor/test-links.json` links to its test
+file. A guard test that reads such a file fails because of the change, so its failure stays the card's. A file
 that only the Test step's time limit stopped in the card's last run adds no entry: that stop is not a failure. A file
 that its own time limit stopped is a failure, and adds an entry as above. A file that a run again or the run on main
 shows as `ok` but did not run passed nothing, so it adds no entry. This is a file with the line `-- ok <file> (cached)`,

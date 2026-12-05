@@ -3,16 +3,16 @@
 // line and back as it ticked, so its card grew and shrank by a line and the page under it moved. Each live text is
 // one unwrapped run of fixed-width digits (white-space: nowrap, tabular-nums), and the per-second update writes to no
 // other text, on Control Tower v2's page (index.html). jsdom does no layout, so the rules are read from the stylesheets
-// index.html loads, app.css then ct-shell.css, in that order. Shared setup: dashboard-view.helpers.mjs and
+// index.html loads, ct-shell.css. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { css as app, read, T0, iso, tick, full, cases, openEvery } from './dashboard-view.helpers.mjs';
-import { live as feedOpen, shown } from './dashboard-view.ct2-helpers.mjs';
+import { css as sheet, T0, iso, tick, full, cases } from './dashboard-view.helpers.mjs';
+import { live as feedOpen, shown, inspectSteps } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-const css = `${app}\n${read('ct-shell.css')}`.replace(/\/\*[\s\S]*?\*\//g, '');
+const css = sheet.replace(/\/\*[\s\S]*?\*\//g, '');
 
-// Every live text, as app.css names it. A Belt view label is written inside .b3-lb or .b3-ro, which hold it unwrapped.
+// Every live text, as ct-shell.css names it. A Belt view label is written inside .b3-lb or .b3-ro, which hold it unwrapped.
 const LIVE = ['.since', '.live-quiet', '.live-cost', '.board-took', '.tl-total', '.tl-dur', '.tl-tip', '.expires', '[data-age-from]', '#clock', '#updated', '.b3-lb', '.b3-ro', '.b3-row-min'];
 
 // The declarations of every rule whose selector list names `sel` exactly, merged in order (a later one wins).
@@ -53,8 +53,8 @@ test('each live text never wraps and has digits all one width; where its row wra
   }
   // The overall timer in the card's head row, a Needs-you "… ago" and the cost in a meta row, a phone's Belt list time
   // (rows that wrap): each holds room for its longest usual text, all of it. A width that fits only part of the text (the
-  // cost's dollars, not its "999k tokens so far") still lets a tick that adds a digit push the text onto a new line.
-  const held = { '.card-times .since': '10 h 05 min overall', '.row-meta > .since': '10 h 05 min ago', '.live-cost': '$100.00 · 999k tokens so far', '.b3-row-min': '10 h 05 min' };
+  // cost's dollars, not its "999k tokens" tile) still lets a tick that adds a digit push the text onto a new line.
+  const held = { '.card-times .since': '10 h 05 min', '.row-meta > .since': '10 h 05 min ago', '.belt-card > .row-meta > .since': '10 h 05 min in this step', '.live-cost': '$100.00  999k tokens', '.b3-row-min': '10 h 05 min' };
   for (const [sel, text] of Object.entries(held)) {
     const m = /^(\d+)ch$/.exec(decls(sel)['min-width'] || '');
     assert.ok(m, `${sel}: holds its width`);
@@ -71,9 +71,10 @@ test('the four texts the audit found are live texts: the card\'s overall timer, 
   const w = feedOpen({ query: '?tab=overview&view=active' }, data());
   const live = (el, what) => { assert.ok(el, `${what} is drawn`); assert.ok(el.matches(LIVE.join(', ')), `${what} (${el.className}) is a live text`); };
   const belt = shown(w, 'belt');
-  live(belt.querySelector('.row-main .card-times .since'), 'the "N overall" timer');
-  live(belt.querySelector('.row-meta .num').parentElement, 'the cost counter');
-  const total = openEvery(w, belt.querySelector('.track-detail')).querySelector('.tl-total');
+  live(belt.querySelector('.row-meta .card-times .since'), 'the Overall timer');
+  live(belt.querySelector('.row-meta .num').closest('.live-cost'), 'the cost counter'); // in its measure Cost so far
+  // The card's timeline is in its Card Inspector.
+  const total = inspectSteps(w, belt.querySelector('li.belt-card')).querySelector('.tl-total');
   live(total, 'the "Every step" total');
   tick(w, 61000);
   assert.equal(total.dataset.tip, total.textContent, 'the cut total carries its full text, as it is now');
@@ -109,17 +110,17 @@ const outside = (els) => els.filter((el) => !el.closest(LIVE.join(', '))).map((e
 const named = (els) => (sel) => els.some((el) => el.closest(sel));
 
 // Each v2 place with live texts of its own, its feed open (Live), each panel shown that draws one: Live Floor (On the
-// Belt with each "Every step" open, a closed one is not retimed; Needs you; Declined Findings, whose .expires is drawn
+// Belt with a card's Card Inspector open on its timeline, a closed one is not retimed; Needs you; Declined Findings, whose .expires is drawn
 // once it is shown), Queue's Held & Queued (the check run's time) and 3D View.
 for (const [where, query, ids, expect] of [
-  ['Live Floor', '?tab=overview&view=active', ['declined', 'needs', 'belt'], ['.card-times .since', '.track-now > .since', '.live-quiet', '.tl-total', '.tl-dur', '.row-meta > .since', '.expires', '[data-age-from]', '#clock', '#updated']],
+  ['Live Floor', '?tab=overview&view=active', ['declined', 'needs', 'belt'], ['.card-times .since', '.belt-card > .row-meta > .since', '.tl-total', '.tl-dur', '.row-meta > .since', '.expires', '[data-age-from]', '#clock', '#updated']],
   ['Queue', '?tab=overview&view=board', ['board'], ['.board-took']],
   ['3D View', '?tab=belt3d', [], ['.b3-lb', '.b3-ro', '.b3-row-min']],
 ]) {
   test(`${where}: each text the per-second update writes is a live text`, () => {
     const w = feedOpen({ query }, data());
     for (const id of ids) shown(w, id);
-    if (ids.includes('belt')) shown(w, 'belt').querySelectorAll('.more > details.track-detail').forEach((d) => openEvery(w, d));
+    if (ids.includes('belt')) inspectSteps(w, shown(w, 'belt').querySelector('li.belt-card'));
     const els = written(w);
     assert.deepEqual(outside(els), [], 'a text that ticks but may wrap');
     // The fixture draws every live text of the place, so a new one is caught.

@@ -333,7 +333,7 @@ const PANELS = [
       // The last row is seen again: more days left keeps it last, as the rows are sorted by days left.
       x.entries[2].sightings = 2; x.entries[2].seen = d.updatedAt;
     },
-    renamed: (body) => [[body.querySelector('.sh-tile[data-tile="seen"] .sh-tile-n'), '1'], [body.querySelector('.sh-row[data-key="sample:h3"] .sh-seen'), 'seen 2×'],
+    renamed: (body) => [[body.querySelector('.sh-tile[data-tile="seen"] .sh-tile-n'), '1'], [body.querySelector('.sh-row[data-key="sample:h3"] .sh-seen .fact-n'), '2×'],
       [body.querySelector('.sh-doc[data-key="sample:d2"] .sh-row-title'), /lags \(renamed\)$/], [body.querySelector('.sh-chip[data-kind="all"] .sh-chip-n'), '3']],
     parts: (row) => [row.querySelector(':scope > .sh-check'), row.querySelector(':scope > .sh-area-batch'), ...row.querySelectorAll(':scope > .sh-pills > .sh-kind')].filter(Boolean),
     churn: (d) => {

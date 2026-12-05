@@ -27,7 +27,7 @@ test('v2 page: a hidden page draws none of ten updates, and draws the last once 
   es.emit('snapshot', snap);
   for (let i = 1; i <= 9; i += 1) {
     const part = clone(full().panels.belt);
-    part.data.cards[0].live = { turns: i, lastOutputAt: iso(T0 - 4000), action: 'Bash: npm test' };
+    part.data.cards[0].tokens = { claude: 400000 + i * 1000, codex: 12300 };
     es.emit('panel', { id: 'belt', part, updatedAt: iso(T0) });
   }
   es.emit('error'); es.emit('open');
@@ -41,7 +41,7 @@ test('v2 page: a hidden page draws none of ten updates, and draws the last once 
     assert.equal(Number(panel(w, id).dataset.renders), before[id] + (changed.includes(id) ? 1 : 0), `${id} ${changed.includes(id) ? 'drawn once' : 'not drawn'} when shown`);
   }
   assert.ok(!shown(w, 'landed').textContent.includes(gone), 'Landed today shows the snapshot kept');
-  assert.ok(shown(w, 'belt').textContent.includes('9 model replies'), 'the belt shows the last update');
+  assert.ok(shown(w, 'belt').textContent.includes('421ktokens'), 'the belt shows the last update');
 });
 
 // Bug (issue 599): a page in a background tab read alive.js and data.js every refresh period, all day, and when shown
@@ -110,7 +110,7 @@ test('v2 page: a page shown after a long hide says Feed stopped when its heartbe
 test('v2 page: the 1 s timer changes nothing while the page is hidden, and the times and the strip catch up when shown', () => {
   const w = v2();
   deliver(w, full());
-  const t = () => shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] .track-now time[data-since]').textContent;
+  const t = () => shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] .row-meta > time[data-since]').textContent;
   assert.equal(t(), '5 min in this step');
   seen(w, false);
   const o = watch(w);

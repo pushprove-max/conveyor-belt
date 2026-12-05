@@ -10,20 +10,20 @@
 #   time, or null), slower ({share, runs, minRuns}) and files (each file's own settings, as the pack holds them), and report (the pack's test.report, {runner, format, path, env,
 #   args, option}, null with none: the runner whose report gives a Wall only file's clock seconds, #190), and cpuTime
 #   (cpuplan(): {file, was, command}, the test command Record CPU time saves, or {why}; null when it cannot be told);
-# suite: the newest whole-suite run on record ($SUITERUNS) on or after the history's start, {time, cpu: the CPU seconds of its files summed, null with
+# suite: the newest whole-suite run on record ($SUITERUNS: a line with a number in wall) on or after the history's start, {time, cpu: the CPU seconds of its files summed, null with
 #   none}, null with no run: what a change to a wholeOnly file waits for (#190);
 # rules: the test rules (lib/testrules.sh): the pack's switch, guards and rules (testrulesettings()), and last: the
 #   list of the last pass (testrulespass()), {time, on, matches, burst}, null before the first, and log: the last
 #   TESTRULES_SHOWN lines of the rules' log ($TESTRULESLOG), newest first; null when the pack cannot be read;
 # files: each test file main's checkout tracks (a name with `.test.` in it), and each other file with a run on record:
-#   a card's test line (times, and clocks: a file timed by the clock only, from its runner's report, has cpu null) or a whole-suite run ($SUITERUNS, suiterec() of lib/testlist.sh); the highest CPU seconds
+#   a card's test line (times, and clocks: a file timed by the clock only, from its runner's report, has cpu null) or a line of $SUITERUNS (a whole-suite run, suiterec() of lib/testlist.sh, or a run by hand); the highest CPU seconds
 #   now first, a file with none last: file, cpu (its newest run's that has CPU seconds; null with none), median (of
 #   every run on record with CPU seconds), change (cpu against median, as a share: 0.5 is 50% over; null when the
 #   median is 0 or null), runs (its last TESTKEEP runs, newest first: {cpu, sec: clock seconds, null on a line that
-#   gives none; card (null for a whole-suite run and for a time the test-speed survey saved), time, whole (a
-#   whole-suite run), a whole-suite run's result: ok, fail or null, and a survey time's survey: true}; [] for a file never
-#   run; a survey time of a file that is not listed is left out), lastRun ({sec, cpu, clockPerCpu, time, whole, and
-#   survey: true when it is a survey time} of its newest run; null with none), timedRuns (its runs with CPU seconds),
+#   gives none; card (null for a whole-suite run, a run by hand and a time the test-speed survey saved), time, whole (a
+#   whole-suite run), a suite run line's result: ok, fail or null, a survey time's survey: true and a run by hand's
+#   hand: true (a $SUITERUNS line with how "hand": whole false)}; [] for a file never run; a survey time of a file that is not listed is left out), lastRun ({sec, cpu, clockPerCpu, time, whole, and
+#   survey: true or hand: true as its run has} of its newest run; null with none), timedRuns (its runs with CPU seconds),
 #   runsOnRecord (its runs on record; its older runs and test edits are not here but in testolder(), below, so the part does not grow with every run),
 #   everRun (a run on record at all, one before the history start too: the Board's Never run has none), wholeOnly (its test.files entry's wholeOnly), failedSteps (the test steps
 #   that failed with it among the failed files, or with a case it defines that its runner named, or timed out in it;
@@ -424,6 +424,8 @@ HISTFROM='def fromstart($s): select($s == "" or ((.time | strings) >= $s));
           | .timed |= (if type == "array" then map(select(.file as $k | ($o[$k] | strings) >= $s)) else . end)]
       | .h[$c] += [{t: $l.time, c: $cf, p: ($l.partial | if type == "array" then . else [] end), r: ($l.reused == true)}])).out end;'
 histstart() { ctl 2>/dev/null | jq -r '.testsFrom // ""' 2>/dev/null || :; }
+# SPTIMED: the newest whole-suite run of $SUITERUNS, the newest line with a wall (lib/suiteplan.sh says what it gives).
+SPTIMED='def suitetimed: map(objects | select(.wall | numbers)) | max_by(.time // "") | if . == null then null else {time, wall, yieldSec: ((.yieldSec | numbers | select(. >= 0 and . == floor)) // null), cpu: ([.files | objects | .[] | objects | .cpu | numbers] | if . == [] then null else add * 1000 | round / 1000 end), files: (.files | if type == "object" then length else null end)} end;'
 # The retried lines, the ended list's (endedrecs(), lib/records.sh: archived cards'), then the card records, as the Tests part reads them (TESTLINE),
 # each from its summary (linesum()); nothing when they cannot be read. The snapshot's copy (READG, snapcopy()) is summed in place: copied, it was read whole.
 testlines() { # in a snapshot, the lines its Tests part key was made from (SK_LINES, snapkeys(), lib/snapshot.sh): no program starts
@@ -434,15 +436,15 @@ testlines() { # in a snapshot, the lines its Tests part key was made from (SK_LI
   rm -rf "$td"
 }
 # The runs of the test files on record, in no order, as the Tests part and testolder() read them: each card test
-# line's times and clocks ($ls) and each whole-suite run ($su), {file, cpu, sec, card, time, whole, and a whole-suite
-# run's result}; and each test edit of a landed line ($cr, the lines oldest first), newest first, with its card, issue and time.
+# line's times and clocks ($ls) and each line of $SUITERUNS ($su), {file, cpu, sec, card, time, whole, and a suite
+# line's result}: whole false and hand true for a run of chosen files by hand (how "hand"), whole true for any other; and each test edit of a landed line ($cr, the lines oldest first), newest first, with its card, issue and time.
 # shellcheck disable=SC2016 # jq's variables, not the shell's
 RUNDEFS='def testruns($ls; $su): ($ls[] | . as $l | (.times | objects) as $t | ($l.clocks | objects // {}) as $k | $t + $k | keys[] as $f
         | select(($t[$f] | type) == "number" or ($k[$f] | type) == "number")
         | {file: $f, cpu: (($t[$f] | numbers) // null), sec: (($k[$f] | numbers) // null), card: $l.card, time: $l.time, whole: false}),
-       ($su[] | . as $w | .files | objects | to_entries[] | select(.value | type == "object")
-        | {file: .key, cpu: ((.value.cpu | numbers) // null), sec: ((.value.sec | numbers) // null), card: null, time: $w.time, whole: true,
-           result: ((.value.result | strings) // null)});
+       ($su[] | . as $w | (.how == "hand") as $hand | .files | objects | to_entries[] | select(.value | type == "object")
+        | {file: .key, cpu: ((.value.cpu | numbers) // null), sec: ((.value.sec | numbers) // null), card: null, time: $w.time, whole: ($hand | not),
+           result: ((.value.result | strings) // null)} + (if $hand then {hand: true} else {} end));
   def alledits($cr): [$cr | reverse[] | select(.step == "landed" and (.testedits | type == "array")) | . as $l
         | .testedits[] | objects | select(.file | type == "string") | {card: $l.card, issue: $l.issue, time: $l.time} + .];'
 # testolder <test file> -- the runs and test edits of one test file that the Tests part leaves out (its runs and edits
@@ -623,7 +625,7 @@ testspart() { # <the first day of the 7 days, YYYY-MM-DD>
         | (if ($c | length) >= $mn and ($c | length) > $rn then $c[:-$rn] | median else null end) as $usual
         | {file: $f, cpu: $now, median: ($m | r3), change: (if $m > 0 then ($now - $m) / $m | r3 else null end),
            runs: ($r[-$keep:] | reverse | map(del(.file))),
-           lastRun: (if $r == [] then null else $r[-1] | {sec, cpu, clockPerCpu: (if .sec != null and .cpu > 0 then .sec / .cpu | r3 else null end), time, whole} + (if .survey == true then {survey: true} else {} end) end),
+           lastRun: (if $r == [] then null else $r[-1] | {sec, cpu, clockPerCpu: (if .sec != null and .cpu > 0 then .sec / .cpu | r3 else null end), time, whole} + (if .survey == true then {survey: true} else {} end) + (if .hand == true then {hand: true} else {} end) end),
            timedRuns: ($c | length), runsOnRecord: ($r | length), everRun: ($r != [] or $ever[$f] == true), wholeOnly: $wo, failedSteps: ($failed[$f] // [] | length),
            failures: ($failed[$f] // [] | to_entries | map(.value + if .key < $keep then {} else {tail: null} end)),
            caught: ($catch[$f].caught // 0), changedToPass: ($catch[$f].changed // 0),
@@ -650,10 +652,8 @@ testspart() { # <the first day of the 7 days, YYYY-MM-DD>
   nv=$(neverwhy "$(jq -c '[.files[] | select((.everRun | not) and (.removed | not)) | .file]' <<<"$out")") || nv='{}'
   packget test.report rp 2>/dev/null && [ -n "$rp" ] || rp=null
   cp=$(cpuplan 2>/dev/null) || cp=null
-  jq -c --slurpfile nv <(printf '%s' "$nv") --argjson rp "$rp" --argjson cp "$cp" --rawfile su "$su" "$JSONL$HISTFROM"'(.settings.historyStart // "") as $st | $nv[0] as $nv | ($su | jsonl | map(fromstart($st))) as $su | .files |= map(.neverRun = ($nv[.file] // null))
-    | .settings.report = $rp | .settings.cpuTime = $cp
-    | .suite = ($su | max_by(.time // "") | if . == null then null
-        else {time, cpu: ([.files | objects | .[] | objects | .cpu | numbers] | if . == [] then null else add * 1000 | round / 1000 end)} end)' <<<"$out"
+  jq -c --slurpfile nv <(printf '%s' "$nv") --argjson rp "$rp" --argjson cp "$cp" --rawfile su "$su" "$JSONL$HISTFROM$SPTIMED"'(.settings.historyStart // "") as $st | $nv[0] as $nv | ($su | jsonl | map(fromstart($st))) as $su | .files |= map(.neverRun = ($nv[.file] // null))
+    | .settings.report = $rp | .settings.cpuTime = $cp | .suite = ($su | suitetimed | if . == null then null else {time, cpu} end)' <<<"$out"
 }
 # Why a test file of main's checkout with no run on record never ran (#189), when the engine can tell, for the
 # Board's Never run: {file: {kind, reason}}; a file it cannot tell of is left out. The first that holds, in this order:

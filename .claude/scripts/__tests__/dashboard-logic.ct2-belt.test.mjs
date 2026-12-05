@@ -157,3 +157,13 @@ test('passedChip: "Review N passed" for a last review that passed, else null', (
     assert.equal(R.passedChip(t), null, `no chip for ${JSON.stringify(t)}`);
   }
 });
+
+// Bug it catches (#2958): a card that rebuilt after a GO because its change no longer fit main showed no word of why;
+// or a card not back in Build, a back with no reason or odd data showed "Back to Build".
+test('backChips: "Back to Build" and the reason while the card rebuilds after a conflict, else null', () => {
+  assert.deepEqual(R.backChips({ back: { reason: 'Conflict in a.txt with #5' } }),
+    [['Back to Build', 'warn'], ['Conflict in a.txt with #5', 'warn']]);
+  for (const t of [{ back: null }, {}, null, undefined, { back: { reason: '' } }, { back: { reason: 3 } }, { back: 'yes' }]) {
+    assert.equal(R.backChips(t), null, `no chips for ${JSON.stringify(t)}`);
+  }
+});

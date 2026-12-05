@@ -77,9 +77,17 @@ test('List is the default; Stages shows the six columns; the row notes are chips
   const seg = head(w).querySelector('.belt-view');
   assert.deepEqual(Array.from(seg.querySelectorAll('button'), (b) => [b.textContent, b.getAttribute('aria-pressed')]), [['List', 'true'], ['Stages', 'false']]);
   assert.deepEqual([belt(w).querySelector('.rows.belt').hidden, belt(w).querySelector('.belt-stages').hidden], [false, true]);
-  const notes = Array.from(row(w, 'sample:c3-63').querySelectorAll('.belt-notes .chip'), (x) => [x.dataset.note || '', x.textContent]);
+  // The notes are chips in the card's Inspector, never on its row (the row keeps its head, meta line, track and buttons).
+  const notesOf = (k) => {
+    assert.equal(row(w, k).querySelector('[data-note]'), null, `${k}: no note chip on the row`);
+    row(w, k).querySelector('[data-act="inspect"]').click();
+    const top = insp(w).querySelector('.insp-top');
+    key(w, 'Escape', w.document.activeElement);
+    return top;
+  };
+  const notes = Array.from(notesOf('sample:c3-63').querySelectorAll('.chip'), (x) => [x.dataset.note || '', x.textContent]).filter(([n, t]) => n || t.startsWith('Stalled'));
   assert.deepEqual(notes, [['', 'Stalled once'], ['beyond', 'beyond the cap: main is red'], ['split', 'Would have split into 2']]);
-  const wait = row(w, 'widgetshop:c4-5').querySelector('.belt-notes [data-note="gaveway"]');
+  const wait = notesOf('widgetshop:c4-5').querySelector('[data-note="gaveway"]');
   assert.deepEqual([wait.textContent, wait.dataset.tip], ['Waiting behind #8', 'It let #8 land first. While it waits, it fits its change onto main.']);
   assert.equal(belt(w).querySelector('.board-foot'), null, 'no Done when or seats under a v2 row: they are in the Inspector');
   const board = stagesOf(w);
@@ -199,7 +207,10 @@ test('Inspect opens the 4 tabs; Steps & Timeline has the lint and test folds and
   assert.equal(w.document.activeElement.dataset.tab, 'reviews');
   key(w, 'Escape', w.document.activeElement);
   assert.deepEqual([insp(w).hidden, w.document.activeElement], [true, go], 'Esc closes it, the focus back on Inspect');
-  const now = row(w, 'sample:c3-63').querySelector('[data-act="live-activity"]');
+  // "now:" is in the Inspector's live line, not on the row.
+  assert.equal(row(w, 'sample:c3-63').querySelector('[data-act="live-activity"]'), null);
+  go.click();
+  const now = insp(w).querySelector('.insp-live [data-act="live-activity"]');
   assert.equal(now.textContent, 'now: running a command');
   now.click();
   const live = $(w, '#live-activity');
@@ -680,7 +691,7 @@ test('a card in Tests shows Skip tests, land; Skip tests, fix comes only after a
   next(w, actsData(['land', 'fix', 'shut']));
   assert.deepEqual(actsOf(w, 'widgetshop:c4-5'), ['Skip tests, land', 'Skip tests, fix', 'Stop, keep work', 'Start over'], 'after a failure (the track counts none: a first try\'s)');
   assert.equal(row(w, 'widgetshop:c4-5').querySelector('.card-acts button:last-of-type').dataset.act, 'inspect', 'Inspect after the card\'s buttons');
-  assert.ok(row(w, 'widgetshop:c4-5').querySelector('.card-acts').nextElementSibling.classList.contains('track-now'), 'the row is right under the step track');
+  assert.ok(row(w, 'widgetshop:c4-5').querySelector('.card-acts').previousElementSibling.classList.contains('track6'), 'the buttons are right under the step track');
   assert.notEqual(row(w, 'widgetshop:c4-5').querySelector('[data-act="skip-tests-land"]'), land, 'drawn again when which buttons apply changed');
   const kept = row(w, 'widgetshop:c4-5').querySelector('[data-act="stop-card"]');
   const d = actsData(['land', 'fix', 'shut']);
@@ -691,7 +702,7 @@ test('a card in Tests shows Skip tests, land; Skip tests, fix comes only after a
 
 // Bug it catches: a card's buttons in one row that runs off a phone's screen (the row without the class of the
 // wrapping rule, or that rule without wrap), or a button under the 44px tap target there (the rule gone, or a button
-// that its selector does not match). A stylesheet case: jsdom lays nothing out, so it reads app.css at a phone's width
+// that its selector does not match). A stylesheet case: jsdom lays nothing out, so it reads ct-shell.css at a phone's width
 // and a desk's (cssAt).
 test('the row of a card\'s buttons wraps, and on a phone each button is 44px high', () => {
   const w = actsPage(['land', 'fix', 'shut']);

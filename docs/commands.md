@@ -414,7 +414,9 @@ Tests:
 - `precheck [<issue> <reply file>]` runs, in the worktree it is called in, what the engine checks after a build or fix
   session: the pack's `test.checkCommand`, the commit trailers that the pack's `commit.trailers` requires of the
   files the change adds, and, with an issue number and a file that holds the reply so far, the form of the reply's
-  `## Done when` section. It also lists the lines of the pages that the change does not change (the `.md` files under
+  `## Done when` section. When that reply ends with a `DONE-OUTSIDE` line, it lists each path the line names that is not
+  under `conveyor/state/`, and says so when the line names no state file and no issue as `#<number>`: the review of the
+  line can read only those. It also lists the lines of the pages that the change does not change (the `.md` files under
   `docs/` and each `README.md`) that name a function, command, pack setting or rule key that the change removes or renames, as
   `<page>:<line>: names <name>, which this change removed`. When another pack setting has the same key as the removed
   one (the `on` of each test rule), the name is the full name of the removed setting, such as `test.rules.on`. For a field of a list
@@ -433,6 +435,19 @@ Tests:
   survey is off by default. Turn it on in the Board's Test settings, Test-speed survey, or with
   `test-settings survey weekly` or `test-settings survey monthly`.
 - `flaky add <case> <source> <note>` adds a flaky-test entry. `flaky off` adds one and files no issue.
+- `tests record <results file> [--sha <commit>] [--note <text>]` records the results of test files that you ran
+  yourself, so that the Tests page counts them as run. Each line of the results file is
+  `<test file><TAB><ok | fail>[<TAB><clock seconds>[<TAB><CPU seconds>]]`. The commit is the head of main when you
+  do not give `--sha`. The command adds one run to `suiteruns.jsonl` in the state folder. It writes nothing and
+  names the line when a line has a different form, when a result is not `ok` or `fail`, or when git does not list
+  the file at the commit. The Tests page shows such a run as "run by hand".
+- `tests run <test file>...` runs each test file that you name, one at a time, with the pack's `test.fileCommand` on
+  a test slot, on the head of main. Then it records the results as `tests record` does: `ok` when the file passed,
+  else `fail`, with the times its runner gave. It runs no file that the pack marks `wholeOnly`, and says so. It runs
+  nothing when you name more than 400 files, a path that is not a test file of main, or a file two times. When a file
+  cannot run at all, for example when the test temp space has no room for it, it stops there and records only the
+  files before it. When you stop the command (Ctrl-C, or a TERM signal), it stops the file that runs and records only
+  the files before it. It exits 1 when a file failed, did not run or was stopped.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root
@@ -477,10 +492,13 @@ Tests:
 - `shots <mockup.html> <page.html> [--data <snapshot.json>]` takes pictures of a mockup and of a page in a browser,
   to show spacing, colour and wrapping. Run it in a card's worktree. It writes four PNG files to `<worktree>.shots/`,
   beside the worktree: the mockup and the page, each 1280 and 390 CSS pixels wide and the full page up to 6,000 pixels
-  high. Then it prints their paths. The page can have an address part (`index.html?tab=rules`), and `--data` gives the
+  high. Then it prints their paths. The page can have an address part (`index.html?tab=rules`). When that part has no
+  `dock`, `shots` adds `dock=closed`, so the Board's pictures show the page and not the **Needs you** dock over it.
+  Give `dock=open` (`index.html?dock=open`) to picture the dock. A page with no dock ignores the part. `--data` gives the
   page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
   with a `panels` object. Both commands refuse a file that has no `panels` object, such as the output of
-  `conveyor.sh snapshot`, because the page shows nothing from it. The browser is the Chromium that
+  `conveyor.sh snapshot`, because the page shows nothing from it. Both commands also refuse the Board's page (a page
+  that loads `app.js`) with no `--data`, because that page shows no data from the file alone. The browser is the Chromium that
   Playwright installed on the host. The machine runs one browser at a time, and the browser holds one test slot while
   it runs. A run that fails takes no pictures, and the card goes on. These exit codes tell why:
   - 3: another card held the browser for 300 seconds (`shots: another card holds the browser; no pictures taken`).

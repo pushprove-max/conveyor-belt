@@ -249,12 +249,15 @@ const V2_FILES = (() => {
   assert.ok(from >= 0 && to > from, `index.html loads panels/index.js and then boot.js: ${all.join(', ')}`);
   return all.slice(from + 1, to);
 })();
-// index.html's stylesheet app.css, null when the source has none: a case that reads it fails at that read, and a case
-// that reads none still runs.
-export const css = fs.existsSync(path.join(VIEW, 'app.css')) ? read('app.css') : null;
-const appCss = () => { assert.ok(css !== null, 'the source has no app.css'); return css; };
+// index.html's one stylesheet, ct-shell.css: the Board's look first, then Control Tower v2's shell.
+export const css = read('ct-shell.css');
+// Its first part, the Board's look, before the section "Control Tower v2's shell": the rules its header comment states
+// (the motion and the colour variables) hold there.
+const SHELL_MARK = "/* ---- Control Tower v2's shell ---- */";
+assert.ok(css.includes(SHELL_MARK), `ct-shell.css has its section ${SHELL_MARK}`);
+export const lookCss = css.slice(0, css.indexOf(SHELL_MARK));
 // jsdom lays nothing out and applies every @media rule as if it matched, so a case that reads the styles of a window
-// of a given width uses cssAt(): each @media block of app.css (or of the sheet given) that matches a window `width` px wide, unwrapped, and
+// of a given width uses cssAt(): each @media block of ct-shell.css (or of the sheet given) that matches a window `width` px wide, unwrapped, and
 // none of the others. A media condition is a comma list of `(min-width: Npx)` and `(max-width: Npx)` joined by `and`;
 // any other feature (prefers-color-scheme, prefers-reduced-motion) is false: the page is checked with the defaults.
 const mediaMatches = (cond, width) => cond.split(',').some((one) => one.trim().split(/\s+and\s+/).every((f) => {
@@ -262,7 +265,7 @@ const mediaMatches = (cond, width) => cond.split(',').some((one) => one.trim().s
   if (!m) return false;
   return m[1] === 'min' ? width >= Number(m[2]) : width <= Number(m[2]);
 }));
-export function cssAt(width, sheet = appCss()) {
+export function cssAt(width, sheet = css) {
   const src = sheet.replace(/\/\*[\s\S]*?\*\//g, '');
   let out = '', i = 0;
   for (let at = src.indexOf('@media', i); at >= 0; at = src.indexOf('@media', i)) {
@@ -275,17 +278,17 @@ export function cssAt(width, sheet = appCss()) {
   }
   return out + src.slice(i);
 }
-// The declarations of the first rule of app.css whose selector list names sel, as { property: value }: for a
-// stylesheet test, as jsdom lays nothing out. It fails the case when app.css has no such rule.
+// The declarations of the first rule of ct-shell.css whose selector list names sel, as { property: value }: for a
+// stylesheet test, as jsdom lays nothing out. It fails the case when ct-shell.css has no such rule.
 export function cssRule(sel) {
-  const plain = appCss().replace(/\/\*[\s\S]*?\*\//g, '');
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
   const block = plain.split('}').map((b) => b.split('{')).find((p) => p.length === 2 && p[0].split(',').map((s) => s.trim()).includes(sel));
-  assert.ok(block, `app.css has a rule for ${sel}`);
+  assert.ok(block, `ct-shell.css has a rule for ${sel}`);
   return Object.fromEntries(block[1].split(';').filter((d) => d.includes(':')).map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]));
 }
-// The text of app.css's first block that starts with `start` (a theme's :root), and the --variables it sets, as
+// The text of ct-shell.css's first block that starts with `start` (a theme's :root), and the --variables it sets, as
 // { name: value }; and the WCAG contrast ratio of two #rrggbb colours, for the cases that check text against its ground.
-export const cssBlock = (start) => { const i = appCss().indexOf(start); assert.ok(i >= 0, `no ${start}`); return css.slice(i, css.indexOf('}', i)); };
+export const cssBlock = (start) => { const i = css.indexOf(start); assert.ok(i >= 0, `no ${start}`); return css.slice(i, css.indexOf('}', i)); };
 export const cssVars = (text) => Object.fromEntries(Array.from(text.matchAll(/--([a-z0-9-]+):\s*([^;]+);/g), (m) => [m[1], m[2].trim()]));
 function luminance(hex) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
@@ -607,6 +610,8 @@ export function factText(el) {
 }
 // The count tiles in an element, each as its words: ['4 failed cases', '1 flaky'].
 export const countTiles = (el) => Array.from(el.querySelectorAll('.fact-count'), factText);
+// The measures in an element, each as [label, value]: [['Cost', 'about $112'], ['Conveyor', '3 of 5']].
+export const measures = (el) => Array.from(el.querySelectorAll('.fact-measure'), (m) => [m.querySelector('.fact-label').textContent, m.querySelector('.fact-value').textContent.trim()]);
 export const settle = () => new Promise((r) => setImmediate(r));
 export const pending = (w, name) => w.document.head.querySelector(`script[src^="${name}"]`);
 // The page reads data.js by adding a script tag; the test answers it, as the browser would once the file ran.
@@ -930,8 +935,8 @@ export const SAYS = {
     'Forecast for the queue: about $2.85.', 'Skipped', 'Infra thing', 'Conveyor never builds area:infra'],
   empty: 'No rules to show', failed: 'The Board could not read the rules' },
   needs: { title: 'Needs you', count: '3', data: ['Button copy', 'Staff see a new button.', 'Waiting for your yes', 'Broken build', 'tests failed twice', 'Blocked', 'Ship it?', 'Retry puts #13 back in the queue, and a new card builds it in its turn.', 'Blocked because: tests failed twice. Retry starts a new card, from the kept work if there is any.'], empty: 'Nothing needs you', failed: 'The Board could not read Needs you' },
-  belt: { title: 'On the belt', count: '2 of 3', data: ['Rebuild the dashboard', '↳ #58', 'Review 2 of 3', '5 min in this step', 'started 11:20 AM', '40 min overall', 'gpt-x', '$1.25 · 412k tokens so far', 'Plugin thing', 'Building', 'no reading yet',
-    'Build', 'Fix', 'Test', 'Land', 'Push', 'Show the time of every step', 'Review 1: changes asked', '1 P1, 2 P2'], empty: 'The belt is empty', failed: 'The Board could not read the belt' },
+  belt: { title: 'On the belt', count: '2 of 3', data: ['Rebuild the dashboard', '↳ #58', 'Review 2 of 3', '5 min in this step', 'Started', '11:20 AM', 'Overall', '40 min', 'gpt-x', 'Cost so far$1.25412ktokens','Plugin thing', 'Building', 'no reading yet',
+    'Build', 'Fix', 'Test', 'Land', 'Push'], empty: 'The belt is empty', failed: 'The Board could not read the belt' },
   belt3d: { title: 'Belt 3D', count: '', data: ['Running3', 'Build1', 'Review1', 'Test1', 'Stuck2', 'Waiting1', 'Held1', 'Queued2', 'Just landed2', '#63', 'Rebuild the dashboard', 'Review 2 · 5 min',
     'Test 142/205', 'Stuck at Test', 'tests failed twice', 'Waiting for your yes', 'Visible change: Staff see a new button.', 'Next up', 'next up', 'Second half', 'waits on #20, queued',
     'Split the PROD stack', 'held on the Board', 'Landed one', 'Landed 1 h 00 min ago'],
@@ -948,13 +953,13 @@ export const SAYS = {
     'Dismiss (do not build)', 'Dismiss all shown (1)', 'Show every line'], empty: 'No declined finding', failed: 'The Board could not read the declined findings' },
   health: { title: 'Health', count: '', data: ['buildhost', 'Reachable', 'Conveyor', 'Running', 'Last push', 'All pushed', 'Usage limit', '44% of the 7-day limit used', 'account default, noreply-a@example.com: build and fix and reviews', 'checks fine'], empty: 'No health reading yet', failed: 'The Board could not read Health' },
   lanes: { title: 'Lanes', count: '', data: ['Fast lane', 'Not committed', '1 file changed, not committed', 'Branch:fix-123-fast', 'Landing: on the belt', 'Review1 of 3', 'Research lane', 'Working: Compare OCR vendors, last activity 1 min ago', 'Branch:research-notes'], empty: 'No lanes set up', failed: 'The Board could not read the lanes' },
-  cost: { title: 'Cost', count: '', data: ['$4.25', 'Cost of cards today', '$14.00', 'Cost of cards, last 7 days', '$1.00', 'Landed in the last 7 days: 3 after 1 review, 1 after 2 reviews.', 'Per card, last 7 days', 'Landed days ago', '$0.00$6.25', 'Broken build', 'Blocked', '$0.75$3.50','Every session on this machine: $12.50 today, $80.00 this limit week.'], empty: 'No spend in the last 7 days', failed: 'The Board could not read Cost' },
-  metrics: { title: 'Metrics', count: '', data: ['Lead time (opened to landed)', '1 h 58 min (90th: 2 h 21 min)', 'Passed first review', '66.7%', 'Findings per card', 'Block rate', '50%: 1 timeout, 1 visible change',
-    'Per landed card', '$4.50, 2.3M tokens', 'claude-sonnet-5-5 $3.00, 1.5M tokens', 'Waiting on the owner', '43.8% of the most on average, 4 at most', 'load 4.5 at most, disk free 0 GB at least, memory used 12 GB at most', '1 pushed', '1 failed', '9 (7 landed, 2 blocked)',
-    'Landed one', 'lead 1 h 36 min', 'waiting for room 1 min', 'waited on cap 2 min, Depends on 1 min', 'main broken by c4-6', '2 files, +30 −4', '2 pts of the weekly limit', 'findings 2 P1, 1 P2', 'Old record', 'lead —', 'diff —', 'blocked: timeout',
+  cost: { title: 'Cost', count: '', data: ['$4.25', 'Cost of cards today', '$14.00', 'Cost of cards, last 7 days', '$1.00', 'Landed in the last 7 days3after 1 review1after 2 reviews', 'Per card, last 7 days', 'Landed days ago', '$0.00$6.25', 'Broken build', 'Blocked', '$0.75$3.50','Every session on this machine: $12.50 today, $80.00 this limit week.'], empty: 'No spend in the last 7 days', failed: 'The Board could not read Cost' },
+  metrics: { title: 'Metrics', count: '', data: ['Lead time (opened to landed)', 'Median1 h 58 min90th2 h 21 min', 'Passed first review', '66.7%', 'Findings per card', 'Block rate', 'Block rate50% 1timeout1visible change',
+    'Per landed card', 'Cost$4.50Tokens2.3M', 'claude-sonnet-5-5Cost$3.00Tokens1.5M', 'Waiting on the owner', 'Of the most, on average43.8% At most4','Load at most4.5Disk free at least0 GBMemory used at most12 GB', '1pushed', '1failed', '9cards ended7landed2blocked',
+    'Landed one', 'Lead1 h 36 min', 'Waiting for room1 min', 'waited oncap2 minDepends on1 min', 'main broken by c4-6', 'Diff2filesAdded+30Removed−4','Weekly limit2 pts', 'Findings2P11P2', 'Old record', 'Lead—', 'Diff—', 'blocked: timeout',
     'Landed, today / 7 days', 'Card picked to landed (median)','Passed first review', 'Cost per landed card', 'All numbers', 'Recent cards',
-    'build · 10 min · 1.0M tokens · $2.00 · claude-sonnet-5-5 at medium · 12 model replies · API 7 min · tool calls Bash 5, Edit 2 · 1 refused · cache hits 97% · ran claude-opus-5-5', 'review: changes asked · 5 min · 500k tokens · $1.00 · gpt-6.1-sol · findings: 2 P1, 1 P2',
-    'tests: 9 passed, 1 failed, 2 skipped of 12 (3 files)'], empty: 'Nothing measured in the last 7 days', failed: 'The Board could not read Metrics' },
+    'buildTime10 minTokens1.0MCost$2.00Modelclaude-sonnet-5-5EffortmediumModel replies12API7 minTool calls5Bash2Edit1refusedCache hits97% Ranclaude-opus-5-5',
+    'reviewchanges askedTime5 minTokens500kCost$1.00Modelgpt-6.1-solFindings2 P1, 1 P2', 'Tests passed9 of 12 1failed2skippedFiles3'],empty: 'Nothing measured in the last 7 days', failed: 'The Board could not read Metrics' },
 };
 
 // ---- lookups more than one file's cases use ----

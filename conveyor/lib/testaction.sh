@@ -660,13 +660,18 @@ tarun() { # <the record> <worktree> <prompt>
   [ -n "$keep" ] || tadrop "$wt"
   taqueue # the next queued action, now that this one has ended
 }
+# 0 when <path> is a test file of main at <commit>: a relative path with no . or .. part, named *.test.* or *.spec.* or
+# matched by tests.patterns (patterntest()), and a file of that commit. tafile() and `tests run` (suiterun()) check it.
+testofmain() { # <commit> <path>
+  [[ -n $1 && -n $2 && $2 != /* && /$2/ != */../* && /$2/ != */./* && $2 != *$'\n'* ]] && { [[ ${2##*/} =~ \.(test|spec)\. ]] || patterntest "$2"; } \
+    && [ "$(git -C "$MAIN" cat-file -t "$1:$2" 2>/dev/null)" = blob ]; }
 # `testaction run <test file>` (README.md, Test actions): the file alone, run now through the pack's test.fileCommand, on main
 # as it is at the ask, in a worktree of that commit ($CARDS/testactions/<id>, removed when the run ends), on one of the
 # machine's test slots, waited for as a card's test step waits for one (tests()). It is no session: it needs no seat.
 # The run's CONVEYOR_TEST_RERUN list names the file alone, a `fail` line with no case: test.fileCommand runs that file
 # whole and nothing else (with none set, the run fails naming it). A path that is not a test file of main (a file whose own name has
 # `.test.` or `.spec.`, or one the pack's own tests.patterns match, patterntest(); a helper in a __tests__ folder is not
-# one) is refused (exit 2), and nothing runs. Its record in $TESTACTS/<id>.json, as a session's: {id, action: "run", file, project, commit, start,
+# one: testofmain()) is refused (exit 2), and nothing runs. Its record in $TESTACTS/<id>.json, as a session's: {id, action: "run", file, project, commit, start,
 # end, state (queued, running, done, stopped, failed or timed out), load (the machine's 1-minute load at the ask), limit
 # (TEST_TIMEOUT, the seconds the test run may run once it has its slot, as a card's test step; once it ran, that limit
 # times the load factor as it started, the one it has, from its start: testonce(), lib/testrun.sh, talimit()), result (pass
@@ -679,9 +684,7 @@ tafile() { # <test file>
   local f=$1 id sha
   # sha: the commit of main at the ask, the one the run runs, even when it is queued.
   sha=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)
-  [[ -n $sha && -n $f && $f != /* && /$f/ != */../* && /$f/ != */./* && $f != *$'\n'* ]] && { [[ ${f##*/} =~ \.(test|spec)\. ]] || patterntest "$f"; } \
-    && [ "$(git -C "$MAIN" cat-file -t "$sha:$f" 2>/dev/null)" = blob ] \
-    || { echo "conveyor: $f is not a test file of $BRANCH; nothing run" >&2; return 2; }
+  testofmain "$sha" "$f" || { echo "conveyor: $f is not a test file of $BRANCH; nothing run" >&2; return 2; }
   id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
   mkdir -p "$TESTACTS" || { echo "conveyor: the test actions' folder could not be made; nothing run" >&2; return 1; }
   taput "$TESTACTS/$id.json" "$(jq -cn --arg id "$id" --arg f "$f" --arg p "$REPO" --arg t "$(clock)" --arg l "$(p_load)" --arg lim "${TEST_TIMEOUT:-}" --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" \

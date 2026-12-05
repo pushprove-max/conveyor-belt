@@ -6,7 +6,7 @@
 // dashboard-view.ct2-helpers.mjs. A page loads only the panels its case reads (boot's `list`): it then evaluates and
 // frames fewer panels than a page of every panel.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, trackOf, counts, act, record, clone, cases, P, LIST, TAB, family } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, trackOf, counts, act, record, clone, cases, P, LIST, TAB, family, countTiles } from './dashboard-view.helpers.mjs';
 import { v2, shown, showAt } from './dashboard-view.ct2-helpers.mjs';
 const test = cases(import.meta.url);
 
@@ -38,7 +38,10 @@ test('v2 Needs you: a blocked card leads with why it failed in one sentence and 
     reason: 'build: `make pay` failed at web/pay.ts:12. Nothing landed.' });
   const w = needsPage(d);
   const t = blockedRow(w);
-  assert.equal(lines(t)[0], '2 tests failed: pays once, refunds', 'the reason first');
+  // The reason first, as parts (parts/app-track.js saidEl): the Tests failed chip, the count and the cases' names.
+  const lead = t.children[1];
+  assert.deepEqual([lead.classList.contains('why-said'), lead.querySelector('.chip').textContent, countTiles(lead), Array.from(lead.querySelectorAll('code'), (c) => c.textContent)],
+    [true, 'Tests failed', ['2 tests'], ['pays once', 'refunds']], 'the reason first');
   assert.equal(t.querySelector('details.why'), null, 'the explanation is not folded');
   // Bug #472: the failing cases and their first failure lines were behind a tap; the first is shown.
   const cases = (el) => Array.from(el.querySelectorAll('.why-block .test-case'), (x) => x.textContent);
@@ -47,7 +50,12 @@ test('v2 Needs you: a blocked card leads with why it failed in one sentence and 
   const more = t.querySelector(':scope > details.block-more');
   assert.deepEqual(cases(more), ['pays onceexpected 1, got 2', 'refundsexpected 0, got 1'], 'every failing case in the full reason');
   assert.deepEqual(lines(more).slice(1, 3), ['Retry puts #13 back in the queue, and a new card builds it in its turn.', 'Show output']);
-  assert.equal(more.querySelector('.stopped').textContent, 'Failed at Test (step 4 of 6)', 'where it stopped comes after');
+  // Bug: the Retry hint named the issue as plain text; it is a link to the issue's page.
+  const linkOf = (el) => Array.from(el.querySelectorAll('a.fact-issue'), (a) => [a.textContent, a.getAttribute('href')]);
+  assert.deepEqual(linkOf(more.querySelector('.retry-does')), [['#13', `${P}/13`]], 'the issue in the Retry hint is a link');
+  // Bug: the stopped step lost its count, or showed a run time the step does not have: the chip, then "Step 4 of 6"
+  // as a measure, and no "Ran for" for a step with no time.
+  assert.deepEqual(Array.from(more.querySelector('.stopped').children, (x) => x.textContent), ['Failed at Test', 'Step4 of 6 '], 'where it stopped comes after');
   assert.doesNotMatch(needs(w).textContent, /conveyor\.sh/, 'no command where a button does it');
   assert.equal(lines(blockedRow(w, 'c3-14'))[0], 'Review asked for changes three times');
   // Bug #437: a blocked card's reason showed its raw backticks and its file paths as plain text, unlike a declined
@@ -129,6 +137,10 @@ test('v2 Needs you: a blocked card shows its first finding, next step and Retry 
   const again = blockedRow(w, 'c2-13:retried');
   assert.notEqual(again, t, 'the row is drawn anew');
   assert.equal(again.querySelector(':scope > details.block-more').open, true, 'a new part for the same card keeps it open');
+  // Bug: the hint of a retried card named the issue as plain text; it is a link to the issue's page.
+  const hint = again.querySelector('.retry-does');
+  assert.equal(hint.textContent, '#13 is back in the queue. A new card builds it in its turn.');
+  assert.equal(hint.querySelector('a.fact-issue').getAttribute('href'), `${P}/13`, 'the issue in the hint is a link');
 });
 
 // Bug: a repeat's block that names a new P0 first ("the fix for [P0] ...; [P1] ... did not hold after 1 round",
@@ -380,22 +392,45 @@ test('v2 Needs you: a long reason with no known shape leads with its first sente
 
 // Bug: with a push failing and being retried, Health said "Failing" while Needs you showed a green tick and "Nothing
 // needs you", and the card was on the belt and in Landed today at once (the collector's side is dashboard-cards.test.sh).
-test('v2 Needs you: with nothing to answer, a push failing while it is retried is said under the tick, with its fix card', () => {
+// Board facts as parts: the line was one sentence ("Nothing needs you. 2 pushes fail, ... A fix card (#12) is on the
+// belt"), with the fix card's issue as text and no link. Bug it catches: the calm words not the one ok chip, the pushes
+// not a count tile, a fix card's issue not a link to its issue, the same fix card listed twice, or more than 3 fix
+// cards drawn at once with no "N more" (review E1).
+test('v2 Needs you: with nothing to answer, a push failing while it is retried is a calm chip, a count tile of pushes and a link to its fix card', () => {
   const quiet = () => {
     const d = full();
     Object.assign(d.panels.needs.data, { cards: { waiting: [], blocked: [], before: [], pipeline: [] }, tests: [], engines: [], decisions: [] });
     return d;
   };
+  const line = (w) => needs(w).querySelector('.needs-retrying');
+  const parts = (w) => Array.from(line(w).children, (x) => [x.localName, x.className, x.textContent]);
+  const ids = (w) => Array.from(line(w).querySelectorAll('.fact-names > .fact-issue'), (x) => [x.localName, x.textContent, x.getAttribute('href')]);
   const d = quiet();
-  d.panels.needs.data.retrying = [{ repo: 'sample', card: 'c4-65', issue: 65, title: 'Pay page', url: null, fix: 69 }];
+  d.panels.needs.data.retrying = [{ repo: 'sample', card: 'c4-65', issue: 65, title: 'Pay page', url: `${P}/65`, fix: 69 },
+    { repo: 'sample', card: 'c4-66', issue: 66, url: null, fix: 69 }, { repo: 'sample', card: 'c4-67', issue: 67, url: null, fix: 70 },
+    { repo: 'sample', card: 'c4-68', issue: 68, url: `${P}/68`, fix: 71 }, { repo: 'sample', card: 'c4-72', issue: 72, url: `${P}/72`, fix: 73 }];
   const w = needsPage(d);
   assert.equal(needs(w).dataset.state, 'empty');
-  assert.match(needs(w).textContent, /Nothing needs you/);
-  assert.equal(needs(w).querySelector('.needs-retrying').textContent, 'Nothing needs you. One push fails, and Conveyor tries again. A fix card (#69) is on the belt.');
+  assert.equal(line(w).getAttribute('role'), 'status');
+  assert.deepEqual(parts(w), [
+    ['span', 'chip chip-ok', 'Nothing needs you'],
+    ['span', 'fact-count fact-warn', '5pushes fail, tried again'],
+    ['span', 'fact-label', 'Fix cards'],
+    ['span', 'fact-names', '#69#70#711 more'],
+    ['span', 'chip chip-info', 'on the belt']], line(w).outerHTML);
+  assert.deepEqual(ids(w), [['a', '#69', `${P}/69`], ['span', '#70', null], ['a', '#71', `${P}/71`]], 'the first 3 fix cards, each a link when its push gives the repository');
+  line(w).querySelector('button.fact-more').click();
+  assert.deepEqual(ids(w).slice(3), [['a', '#73', `${P}/73`]], '"1 more" opens the fourth, with its own link');
+  assert.equal(line(w).querySelectorAll('.chip-ok').length, 1, '"Nothing needs you" is the one calm chip');
+  const one = quiet();
+  one.panels.needs.data.retrying = [{ repo: 'sample', card: 'c4-65', issue: 65, url: `${P}/65`, fix: 69 }];
+  next(w, one);
+  assert.deepEqual(parts(w).map((x) => x[2]), ['Nothing needs you', '1push fails, tried again', 'Fix card', '#69', 'on the belt']);
+  assert.equal(line(w).querySelector('button'), null, 'one fix card: no "N more"');
   const two = quiet();
   two.panels.needs.data.retrying = [{ repo: 'sample', card: 'c4-65', issue: 65, fix: null }, { repo: 'widgetshop', card: 'c5-7', issue: 7, fix: null }];
   next(w, two);
-  assert.equal(needs(w).querySelector('.needs-retrying').textContent, 'Nothing needs you. 2 pushes fail, and Conveyor tries again.');
+  assert.deepEqual(parts(w).map((x) => x[2]), ['Nothing needs you', '2pushes fail, tried again'], 'no fix card: no label and no link');
   next(w, quiet());
   assert.equal(needs(w).querySelector('.needs-retrying'), null, 'nothing failing: the tick alone');
 });

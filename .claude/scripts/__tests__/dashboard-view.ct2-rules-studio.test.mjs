@@ -208,7 +208,7 @@ test('Rules views: a project not set up opens on Setup with its count; Set up on
 });
 
 // Bug: text in the bar under 4.5:1 on its own ground in either theme: the bar, a count, the picked view, the search's
-// prompt and the preset pill (Preset: or No preset). Its colours are read from app.css as the browser would apply
+// prompt and the preset pill (Preset: or No preset). Its colours are read from ct-shell.css as the browser would apply
 // them (no layout is needed to read a colour); a rule that sets no colour or ground takes the one named beside it.
 test('Rules views: the bar, its counts, its search prompt and the preset pill meet 4.5:1 in both themes', () => {
   readable([['.rules-subnav'], ['.panel-count'], ['.chip-info'], ['.chip-quiet'], ['.rules-subnav-find::placeholder', null, 'var(--surface)'],
@@ -451,7 +451,7 @@ test('Rules Undo bar: hides over lanes changed since, and its Undo held from bef
 });
 
 // Bug: tile, pill, card or Undo bar text under 4.5:1 on its own ground in either theme. A card is also a .rules-group,
-// whose own ground comes later in app.css: the card's rule names both classes, so it is the one that applies.
+// whose own ground comes later in ct-shell.css: the card's rule names both classes, so it is the one that applies.
 test('Rules summary: the tiles, the pill picked, the cards and the Undo bar meet 4.5:1 in both themes', () => {
   readable([['.rules-tile-name', null, 'var(--surface)'], ['.rules-tile-value', cssRule('.btn').color, 'var(--surface)'],
     ['.rules-index-item[aria-pressed="true"]'], ['.rules-group.rules-card'], ['.rules-undo-bar'], ['.rules-last', 'var(--text)']]);

@@ -180,7 +180,7 @@ contractwaived() { # <card> <issue> <issue json>
 # .claude/hooks/adversarial-review-gate.sh). A waiver that does not read blocks the card, naming its line.
 # shellcheck disable=SC2034 # cwaived is card()'s local, read by cardland() (lib/cardland.sh)
 contractgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <branch>
-  local c=$1 n=$2 wt=$3 out rc t b w
+  local c=$1 n=$2 wt=$3 out rc t b w r
   cwaived=''
   contractrun "$wt"; rc=$?; out=$CONTRACT_OUT
   [ $rc != 0 ] || return 0
@@ -197,7 +197,10 @@ contractgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>
   began "$c" "$n" fix
   redbrief "$c" "$n" "$6"; t=$CONTRACTFIX$'\n'${out:0:2000}; t=$(WARMRESUME=1 session "$wt" "$5"$'\n\n'"$t" fix builder "$t" "$5") || { block "$c" "$n" "$wt" "fix: $t"; return 1; }
   cfix+=$b$'\n'
-  checkedgate "$c" "$n" "$wt" "$4" "$5" fix "$(jq -c --arg r "contract: ${out:0:300}" '. + {reason: $r}' <<<"$t")" || return 1
+  # The fix line's reason is the check's last BLOCKED line (a refusal, 2, always has one): the writer it names and what
+  # it wants. Bug: the output's start was kept, and a shell error the hook printed first stood in for the refusal.
+  r=$(grep 'BLOCKED:' <<<"$out" | tail -n 1)
+  checkedgate "$c" "$n" "$wt" "$4" "$5" fix "$(jq -c --arg r "contract: ${r:0:300}" '. + {reason: $r}' <<<"$t")" || return 1
   git -C "$wt" add -A 2>/dev/null; trialflag "$wt"
   return 2
 }

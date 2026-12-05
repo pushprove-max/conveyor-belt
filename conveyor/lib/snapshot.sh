@@ -116,7 +116,8 @@
 #   conflict", and after the landing "pushing", "push failed; it is tried again", "waiting for GitHub to close the
 #   issue"; "Landed, waiting for Push landed", at null, while push is off and its commit is not pushed; after a passed
 #   review "checking that the change still fits main", "lint" or "waiting for the landing turn", on Land with ready:
-#   true, and lastReview {round, verdict}; "between steps", at null, for a card past its build with no step in work), since when that began (the live record's at while it runs), reason why Push failed (the push's error, or the issue left open), files a test
+#   true, and lastReview {round, verdict}; "between steps", at null, for a card past its build with no step in work;
+#   "rebuilding after a conflict" on Build with back: true, and back {reason}, while the card rebuilds or ports), since when that began (the live record's at while it runs), reason why Push failed (the push's error, or the issue left open), files a test
 #   run's {run, of}, with now {file, at} the file that runs now and when it began (session.sh watch()), tests its cases {done, of, failed} (null when its command said no count: a line
 #   `TESTRUN cases=N`; done and failed are the cases its runner named as ended, session.sh watch()), list the list of
 #   tests it was given ({mode: "changed", files, by: "map" or "name", age: the made test map's commits behind} or
