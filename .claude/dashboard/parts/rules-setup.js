@@ -527,19 +527,15 @@
   // places of the three. The engine refuses teststeponly=on with teststep=solo or testskip=on after each change: a copy
   // of teststeponly on and testskip off into a project with testskip on is refused when teststeponly goes first.
   const STARTS = ['push', 'start', 'start-collaborator'];
-  // Most and Least reviews per card go as two actions, and the engine refuses each that leaves Least over Most
-  // (reviewsbad(), pylib/control/rules.py): Least goes first when the Most sent is under the Least in force (Most 10,
-  // Least 8 to Most 4, Least 2), else Most goes first (Most 3, Least 1 to Most 10, Least 8). One order always holds.
-  function onbReviewsOrder(ks) {
-    const i = ks.indexOf('reviewsmax'), j = ks.indexOf('reviewsmin'), c = ctl(), out = ks.slice();
-    if (i < 0 || j < 0) return ks;
-    const mx = onbValue('reviewsmax', c)[1].map((a) => /^reviewsmax=(\d+)$/.exec(list(a[1])[0])).find(Boolean);
-    const minFirst = Boolean(mx) && Number(mx[1]) < reviewsNow(c && c.rules, S.d.packReviews).min;
-    [out[Math.min(i, j)], out[Math.max(i, j)]] = minFirst ? ['reviewsmin', 'reviewsmax'] : ['reviewsmax', 'reviewsmin'];
-    return out;
+  // Most and Least reviews per card go as one `rules` action, in the place of the first: the engine refuses an action
+  // that leaves the stored Least over the stored Most (reviewsbad(), pylib/control/rules.py), so it checks the final
+  // pair. Two actions in either order can be refused: the Least shown is capped at Most, not the Least stored.
+  const onbReview = (x) => x.length === 2 && x[0] === 'rules' && list(x[1]).length > 0 && list(x[1]).every((a) => /^reviewsm(ax|in)=/.test(String(a)));
+  function onbReviewsOne(all) {
+    const i = all.findIndex(onbReview), args = all.filter(onbReview).flatMap((x) => list(x[1]));
+    return all.flatMap((x, n) => (n === i ? [['rules', args]] : onbReview(x) ? [] : [x]));
   }
   function onbOrder(ks) {
-    ks = onbReviewsOrder(ks);
     const v = ks.includes('push') && onbValue('push', ctl()), first = v && v[2].rules.push === false ? ['push'] : [];
     ks = first.concat(ks.filter((k) => !STARTS.includes(k)), ks.filter((k) => STARTS.includes(k) && !first.includes(k)));
     const slots = ks.filter((k) => ONB_OFF[k]);
@@ -576,7 +572,7 @@
     if (OB.start) { OB.start = false; onbDraw(); onbFocusStep(); return; }
     if (onbDrafted(null) || onbCut()) return;
     const steps = onbSteps(), [name, ks] = steps[OB.step], repo = S.d.repo;
-    const todo = ks.filter((k) => !OB.set.has(k)), all = onbOrder(todo).flatMap((k) => onbValue(k, ctl())[1]);
+    const todo = ks.filter((k) => !OB.set.has(k)), all = onbReviewsOne(onbOrder(todo).flatMap((k) => onbValue(k, ctl())[1]));
     const keep = !all.some(([a, v]) => a === 'lanes' && list(v)[0] !== 'lend');
     const sends = all.map((x) => (x[0] === 'cap' && keep ? [x[0], list(x[1]).concat('keep')].concat(x.slice(2)) : x));
     const copied = todo.some((k) => onbCopy(k, ctl()) || onbOwn(k, ctl()));

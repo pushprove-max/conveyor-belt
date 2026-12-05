@@ -9,10 +9,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { main, compare, limitOf, MOCKUP_SH } from '../mockup-diff.mjs';
+import { main, compare, limitOf, MOCKUP_SH, address, snapshot, load } from '../mockup-diff.mjs';
+import { full } from './dashboard-view.helpers.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../mockup-diff.mjs', import.meta.url));
 const BOARD = fileURLToPath(new URL('../../dashboard/index.html', import.meta.url));
+const V2 = fileURLToPath(new URL('../../dashboard/v2.html', import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mockup-diff-'));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 let n = 0;
@@ -97,6 +99,45 @@ test('an item moved across an item of another kind gives an order line', () => {
   const x = (kind, text) => ({ kind, text });
   assert.deepEqual(compare([x('link', 'Account'), x('button', 'Customize')], [x('button', 'Customize'), x('link', 'Account')]),
     ['order: link Account']);
+});
+
+// Bug it catches: the report read the Board page as it loads, with no view chosen and no data, so a mockup of the
+// Rules page's Models & AI was compared with the empty startup view. The page address picks the view and --data gives
+// the page a snapshot with review data, read once the page drew it.
+test('a page address and --data compare the Rules page at Models & AI, drawn from the snapshot', async () => {
+  const d = full(), r = d.panels.rules.data;
+  Object.assign(r, { packReviews: { max: 6, min: 2, minorStop: false }, reviewStops: { go: 29, newP2: 14, maxReviews: 4, repeat: 2, other: 1 } });
+  const snap = path.join(dir, 'snap.json');
+  fs.writeFileSync(snap, JSON.stringify(d));
+  const mock = file('<h2>Models &amp; AI</h2><h3>Reviews</h3><span class="chip">Clean review 29</span>');
+  const { code, out } = await main([mock, `${V2}?tab=rules&group=models`, '--data', snap]);
+  assert.equal(code, 1, out);
+  const page = out.slice(out.indexOf(`page ${V2}`)).split('\n');
+  for (const x of ['heading Models & AI', 'heading Reviews', 'chip Clean review 29']) assert.ok(page.includes(`  ${x}`), `the page lists ${x}: ${out}`);
+  assert.equal(diffs(out).filter((l) => l.startsWith('only in mockup')).length, 0, out);
+});
+
+// Bug it catches: a snapshot that is not a JSON object given to the page as its data, or a page that never reads its
+// data.js waited on for ever.
+test('--data refuses a missing, empty or non-object snapshot, and a page that never reads data.js', async () => {
+  const at = (name, text) => { const f = path.join(dir, name); fs.writeFileSync(f, text); return f; };
+  for (const [f, re] of [[path.join(dir, 'none.json'), /not a JSON snapshot/], [at('empty.json', ''), /not a JSON snapshot/],
+    [at('list.json', '[{"a":1},{"b":2}]'), /a snapshot is a JSON object/], [at('null.json', 'null'), /a snapshot is a JSON object/]]) {
+    const { code, out } = await main([file(PAGE), file(PAGE), '--data', f]);
+    assert.equal(code, 2, `${f}: ${out}`);
+    assert.match(out, re, f);
+  }
+  for (const args of [[file(PAGE), file(PAGE), '--data'], [file(PAGE), '--data', at('ok.json', '{}'), file(PAGE)]]) {
+    assert.equal((await main(args)).code, 2, `usage refused: ${args.join(' ')}`);
+  }
+  await assert.rejects(load(file(PAGE), snapshot(at('ok.json', '{}')), 50), /did not read data\.js in 50 ms/);
+});
+
+// Bug it catches: the address part read as part of the file name (the page not found), or a # part lost.
+test('address splits a page argument at its first ? or #', () => {
+  assert.deepEqual(address('v2.html'), { file: 'v2.html', at: '' });
+  assert.deepEqual(address('v2.html?tab=rules&group=models#x'), { file: 'v2.html', at: '?tab=rules&group=models#x' });
+  assert.deepEqual(address('v2.html#top'), { file: 'v2.html', at: '#top' });
 });
 
 test('compare counts each copy of an item and takes empty lists', () => {

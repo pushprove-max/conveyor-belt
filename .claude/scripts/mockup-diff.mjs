@@ -6,6 +6,9 @@
 // the tab names, the panel titles (<summary>) and the text of each chip; then each item that is in one page and not
 // the other (`only in mockup: <kind> <text>`, `only in page: <kind> <text>`) and each item in both whose place in the
 // page order differs (`order: <kind> <text>`). Exit 0 with no difference, 1 with any, 2 when a file cannot be read.
+// The page argument may carry an address part, which the page reads as a browser would, to show one view
+// (`v2.html?tab=rules&group=models`); --data <snapshot.json> gives the page that snapshot as its data.js, and the page
+// is read once it drew it. With neither, the page is read as it loads, with no view chosen and no data.
 // Text in <script>, <style>, <template> and in an element with `hidden` or aria-hidden="true" is left out. jsdom has no
 // layout: spacing, colours and wrapping are not compared.
 import fs from 'node:fs';
@@ -111,30 +114,100 @@ export function compare(mock, page) {
   return lines;
 }
 
-// load(file): the file's document once its scripts ran. Throws when the file is missing, not a file or too big.
-export async function load(file) {
+// The most time a page given a snapshot has to read its data.js once it loaded.
+const DATA_WAIT_MS = 30000;
+
+// address(arg): {file, at}: the file of a page argument and the address part after it (`?tab=rules&group=models`,
+// `#x`), which the page reads as a browser would, to show one view of the Board.
+export function address(arg) {
+  const i = arg.search(/[?#]/);
+  return i < 0 ? { file: arg, at: '' } : { file: arg.slice(0, i), at: arg.slice(i) };
+}
+
+// snapshot(file): the text of the data.js that sets the Board's data to the JSON object in file (a snapshot, as the
+// host's data.js holds it). Throws when the file cannot be read, is not JSON, or is not an object.
+export function snapshot(file) {
+  let d;
+  try { d = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new Error(`${file}: not a JSON snapshot: ${e.message}`); }
+  if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error(`${file}: a snapshot is a JSON object`);
+  return `window.DASH = ${JSON.stringify(d)};`;
+}
+
+// A page given a snapshot is read at this address, as its host serves it (jsdom asks no interceptor for a file:
+// address, so a file: page would read the data.js on disk). The .invalid name is never asked of the network.
+const HOST = 'http://board.invalid/';
+// served(file, data, opts, at): sets opts to read page file at HOST: each file of the page's folder from disk, data.js
+// as data, any other address (outside the folder, another host) a 404; window.fetch, which jsdom lacks and the Board
+// reads its host with, answers a 404 too. Returns a promise that ends once the page drew its data.js: the page draws
+// it in the load handler of that script, which removes the script first (app-feed.js).
+function served(file, data, opts, at) {
+  const dir = path.dirname(path.resolve(file));
+  const reply = (body, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/javascript' } });
+  opts.url = HOST + encodeURIComponent(path.basename(file)) + at;
+  opts.resources = { interceptors: [requestInterceptor((req) => {
+    const u = new URL(req.url);
+    if (u.origin !== new URL(HOST).origin) return reply('', 404);
+    let rel;
+    try { rel = decodeURIComponent(u.pathname.slice(1)); } catch { return reply('', 404); }
+    if (rel === 'data.js') return reply(data);
+    const f = path.resolve(dir, rel);
+    if (!f.startsWith(dir + path.sep) || !fs.existsSync(f) || !fs.statSync(f).isFile()) return reply('', 404);
+    return reply(fs.readFileSync(f));
+  })] };
+  let read = null;
+  const drawn = new Promise((res) => { read = res; });
+  opts.beforeParse = (win) => {
+    win.fetch = () => Promise.resolve({ ok: false, status: 404, url: '', json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+    new win.MutationObserver((recs) => {
+      if (recs.some((r) => Array.from(r.removedNodes).some((n) => n.tagName === 'SCRIPT' && (n.getAttribute('src') || '').split(/[?#]/)[0] === 'data.js'))) read();
+    }).observe(win.document, { childList: true, subtree: true });
+  };
+  return drawn;
+}
+
+// load(arg, data): the document of page argument arg (a file, with an address part: address()) once its scripts ran;
+// with data (snapshot() text), once the page read it as its data.js and drew it. Throws when the file is missing, not
+// a file or too big, or when a page given data does not read its data.js in wait ms.
+export async function load(arg, data = null, wait = DATA_WAIT_MS) {
+  const { file, at } = address(arg);
   const st = fs.statSync(file);
   if (!st.isFile()) throw new Error(`${file} is not a file`);
   const max = limitOf(fs.readFileSync(MOCKUP_SH, 'utf8'));
   if (st.size > max) throw new Error(`${file} is over ${max} bytes`);
   const html = fs.readFileSync(file, 'utf8');
-  const dom = new JSDOM(html, {
-    url: pathToFileURL(path.resolve(file)).href, runScripts: 'dangerously', resources: LOCAL_ONLY,
-    pretendToBeVisual: true, virtualConsole: new VirtualConsole(),
-  });
+  const opts = { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: new VirtualConsole() };
+  let drawn = null;
+  if (data === null) Object.assign(opts, { url: pathToFileURL(path.resolve(file)).href + at, resources: LOCAL_ONLY });
+  else drawn = served(file, data, opts, at);
+  const dom = new JSDOM(html, opts);
   const w = dom.window;
   // The load event waits for the scripts a page adds while it starts too (the Board's boot.js adds its parts and panels).
   if (w.document.readyState !== 'complete') await new Promise((res) => w.addEventListener('load', res));
+  if (data !== null) {
+    let timer;
+    const late = new Promise((res) => { timer = setTimeout(res, wait, 'late'); });
+    const got = await Promise.race([drawn, late]);
+    clearTimeout(timer);
+    if (got === 'late') { w.close(); throw new Error(`${file} did not read data.js in ${wait} ms`); }
+    // The draw's own promises and the next frame run before the page is read.
+    await new Promise((res) => w.requestAnimationFrame(() => setImmediate(res)));
+  }
   return dom;
 }
 
 // main(args): {code, out}; the command prints out and ends with code.
 export async function main(args) {
-  if (args.length !== 2) return { code: 2, out: 'usage: mockup-diff.mjs <mockup.html> <page.html>' };
+  const usage = { code: 2, out: 'usage: mockup-diff.mjs <mockup.html> <page.html>[?<address>] [--data <snapshot.json>]' };
+  const at = args.indexOf('--data');
+  if (at >= 0 && (at !== 2 || args.length !== 4)) return usage;
+  if (at < 0 && args.length !== 2) return usage;
+  let data = null;
+  if (at >= 0) { try { data = snapshot(args[3]); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${e.message}` }; } }
+  args = args.slice(0, 2);
   const lists = [];
-  for (const file of args) {
+  for (const [n, file] of args.entries()) {
     let dom;
-    try { dom = await load(file); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${file}: ${e.message}` }; }
+    try { dom = await load(file, n === 1 ? data : null); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${file}: ${e.message}` }; }
     try { lists.push(items(dom.window.document)); } finally { dom.window.close(); }
   }
   const [mock, page] = lists;
