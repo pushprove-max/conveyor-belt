@@ -584,13 +584,20 @@ line of tiles under the strip has no **Needs you** tile, so you see the count on
 
 On a phone (700 pixels wide or less), the strip has two rows. The first row holds the name, **Machine Pulse**,
 **Needs you** and **Menu** (the button with three lines). The second row holds the destinations, which scroll
-sideways. On a narrow phone, the word of **Machine Pulse** is cut so that the first row stays one row. From 560 to 700
-pixels wide, **Cost today** (its label over its figure) and the feed's state (its mark, such as **Live**, and the
-time of the last update) are also in the first row, before **Machine Pulse**. Then they are not in the line of tiles. Click **Cost today**
-to go to the cost, as from its tile. When the first row has no room for them, the feed's state goes back to the line
-of tiles first, then **Cost today**. Under 560 pixels wide, both stay in the line of tiles.
-**Show** is not in the row: it is the first item of **Menu**, under **Project**, with the name of the project it
-shows. Click it to pick a project. With one project, there is no **Show**.
+sideways. On a narrow phone, the word of **Machine Pulse** is cut so that the first row stays one row.
+
+From 560 to 700 pixels wide, the first row holds, in this order: the name, **Cost today** (its label over its
+figure), the feed's state, **Show**, **Machine Pulse**, **Needs you** and **Menu**. The feed's state is two lines: its
+word with its mark in the state's color (such as **Live** or **Polling**), and under it the time of the last update.
+**Cost today** and the feed's state are then not in the line of tiles. Click **Cost today** to go to the cost, as from
+its tile. **Show** gives the name of the project it shows, such as "All projects (2)", and a small arrow. Click it to
+pick a project. The first row stays one row. When it has no room, the name in **Show** is cut with "…" first. Then
+the feed's state goes back to the line of tiles, then **Cost today**.
+
+Under 560 pixels wide, **Cost today** and the feed's state stay in the line of tiles, and **Show** is at the right end
+of that line. The line wraps when it has no room, and **Show** stays at the right end, also on a line of its own. The name in
+**Show** is cut to fit. **Show** is never in
+**Menu**. With one project, there is no **Show**.
 
 On a tablet or a phone, when the page opens, and when you go to another destination, the strip scrolls to put that
 destination's button in view. When you scroll the strip yourself, it stays where you put it until you go to another
@@ -612,7 +619,8 @@ wider, and **Compact** makes it narrow again. **Close**, the **Needs you** butto
 **Needs you** tile and `n` hide the dock and show it again. Under the head, the filters **All**, **Asks &
 Decisions**, **Approvals**, **Blocked**, **External** and **Alerts** each show their count and the groups of that
 kind. A filter shows only when it has something. On a phone or a narrow window, the dock is over the page, at most 440
-pixels wide. In **3D View** full screen, the dock is hidden.
+pixels wide. Under 560 pixels wide, it starts under the line of tiles while that line is in view, so **Show** stays
+in view. In **3D View** full screen, the dock is hidden.
 
 With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show
 it in those panels. The rest of the page still shows every project. **Filter whole Board to** sets **Show** to that

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // The top row's figures (issue 2959: parts/ct-top.js, index.html #top-figs) on Control Tower v2's page, in jsdom, one
 // page a width: Needs you in row 1 at 0 at 1100px and less with no Needs you tile in the KPI row there, Cost today and
-// the feed's state in row 1 from 560 to 700px, and each figure one element of the page. jsdom lays nothing out: a case
+// the feed's state in row 1 from 560 to 700px, and each figure one element of the page; the project picker (issue
+// 2963) in row 1, and in the KPI row under 560px. jsdom lays nothing out: a case
 // that needs row 1 to overflow gives the row's box its widths. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { full, deliver, next, cases, read, settle, tick, pending, iso, T0 } from './dashboard-view.helpers.mjs';
-import { v2, $, resizeTo } from './dashboard-view.ct2-helpers.mjs';
+import { v2, $, resizeTo, two } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // The page at width px on Overview, with Needs you at 0; before: a script run before the page's files; d: its data.
@@ -178,4 +179,119 @@ test('660px: a cost that grows in row 1 moves the feed\'s state back when row 1 
   cost(w).querySelector('.stat-value').textContent = '$99,999.99';
   await settle();
   assert.deepEqual([where(cost(w), w), where(feed(w), w)], ['row1', 'kpi']);
+});
+
+// The project picker (issue 2963).
+const scope = (w) => $(w, '#pill-scope');
+// Bugs it catches: at 660px the picker left out of row 1 (only in Menu, a press away), out of its place (after the
+// feed's state, before the machine state), drawn with the word Show: that takes row 1's room, an accessible name
+// with no Show:, or a press on it that opens nothing.
+test('660px with two projects: the picker is in row 1 with the name and no Show:, and a press opens it', () => {
+  const w = page(660, '', two()), b = scope(w);
+  assert.deepEqual([where(b, w), b.hidden, b.previousElementSibling.id, b.nextElementSibling.id], ['row1', false, 'top-figs', 'pill-pulse']);
+  assert.equal(b.textContent, 'All projects (2)▾', 'the name and its arrow, no Show:');
+  assert.equal(b.getAttribute('aria-label'), 'Show: All projects (2)', 'Show: stays in its accessible name');
+  assert.equal(w.document.querySelectorAll('#pill-scope').length, 1, 'one picker in the page');
+  b.click();
+  assert.deepEqual([$(w, '#scope-pop').hidden, b.getAttribute('aria-expanded')], [false, 'true'], 'the press opens the picker');
+  assert.ok($(w, '#scope-pop [data-act="scope"][data-project="widgetshop"]'), 'the picker lists the projects');
+  // jsdom lays nothing out, so the cut that comes first when row 1 has no room is read from the stylesheet.
+  assert.match(read('ct-shell.css'), /^ {2}\.top-right #pill-scope \{ flex: 0 1 auto; min-width: 90px; \}$/m, 'the name is cut down to 90px');
+});
+
+// Bug it catches: under 560px (no room in row 1) the picker kept in row 1, hidden, or put in the KPI row away from
+// its end, so the project in view is not seen with no press.
+test('390px with two projects: the picker is at the KPI row\'s end, not in row 1, and a press opens it', () => {
+  const w = page(390, '', two()), b = scope(w);
+  assert.deepEqual([where(b, w), kpi(w).lastElementChild === b, b.hidden], ['kpi', true, false]);
+  assert.equal(row1(w).querySelector('#pill-scope'), null, 'not in row 1');
+  assert.equal(b.textContent, 'All projects (2)▾');
+  b.click();
+  assert.equal($(w, '#scope-pop').hidden, false, 'the press opens the picker');
+});
+
+// Bugs it catches: at 390px a KPI row with the cost, the feed's state on one line and the picker that scrolls
+// sideways, so the picker at its end starts out of view; and a picker that wraps onto a line of its own drawn at that
+// line's left edge, not at the row's right end. jsdom lays nothing out, so the wrap, the picker that shrinks to the
+// row's width and its push to the right end are read from the stylesheet.
+test('390px: the KPI row wraps and the picker shrinks to its width at the right end, with no sideways scroll', () => {
+  const css = read('ct-shell.css');
+  assert.match(css, /^@media \(max-width: 559px\) \{\n {2}\.kpi-strip \{ flex-wrap: wrap; row-gap: 6px; \}$/m, 'the KPI row wraps');
+  assert.match(css, /^ {2}\.kpi-strip #pill-scope \{ flex: 0 1 auto; max-width: 100%;[^}]* margin-left: auto; \}$/m, 'the picker shrinks, its name cut, at the right end');
+});
+
+// Bugs it catches: at 390px the feed's state that keeps its push to the right beside a shown picker (the two split
+// the line's free room), or that loses it with one project, where the picker is in the KPI row but hidden. The rule's
+// selector is read from the stylesheet and run on the page, as jsdom computes no margins.
+test('390px: the feed\'s state gives up its push to the right only beside a shown picker', () => {
+  const rule = /^ {2}(\.kpi-strip:has\([^{]*\) > \.kpi-strip-meta) \{ margin-left: 10px; \}$/m.exec(read('ct-shell.css'));
+  assert.ok(rule, 'the rule that sets the feed\'s state\'s margin beside the picker');
+  const one = page(390), both = page(390, '', two());
+  assert.deepEqual([where(scope(one), one), scope(one).hidden], ['kpi', true], 'one project: the picker is in the KPI row, hidden');
+  assert.equal(one.document.querySelector(rule[1]), null, 'one project: the feed\'s state keeps margin-left: auto');
+  assert.equal(both.document.querySelector(rule[1]), feed(both), 'two projects: the feed\'s state is 10px from the tiles');
+});
+
+// Bug it catches: at 390px the Needs you dock, open over the page, drawn from under row 1, so it covers the KPI row's
+// end and the picker there cannot be seen or pressed until the dock closes; and a dock that stays low once the KPI
+// row is scrolled out of view. jsdom lays nothing out: the KPI row's bottom is given, and the rule that reads
+// --ct-kpi-end is read from the stylesheet.
+test('390px with two projects: the Needs you dock starts under the KPI row while it is in view', () => {
+  const stub = `window.kpiBottom = 140;
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    const bottom = this.id === 'kpi-strip' ? window.kpiBottom : 0;
+    return { left: 0, right: 0, top: 0, bottom, width: 0, height: 0, x: 0, y: 0 };
+  };`;
+  const w = page(390, stub, two()), end = () => w.document.documentElement.style.getPropertyValue('--ct-kpi-end');
+  assert.equal(end(), '140px', 'the KPI row\'s bottom, as drawn');
+  w.kpiBottom = -40;
+  w.dispatchEvent(new w.Event('scroll'));
+  assert.equal(end(), '0px', 'scrolled out of view: the dock goes back up under row 1');
+  assert.match(read('ct-shell.css'), /^ {2}\.action-dock, \.action-dock\.expanded \{ top: max\(var\(--ct-top-h\), var\(--ct-kpi-end, 0px\)\); \}$/m);
+});
+
+// Bug it catches: a fit check that reads only scrollWidth, which does not count a row whose pills, at its right end,
+// go past its left edge (toward the name), so the feed's state stays in a row 1 with no room for it. jsdom lays
+// nothing out: row 1's box starts at 200px, and its parts at 150px while it holds the feed's state, else at 210px.
+test('660px with two projects and row 1 past its left edge: the feed\'s state goes back to the KPI row', () => {
+  const stub = `HTMLElement.prototype.getBoundingClientRect = function () {
+    const box = this.closest('.top-right'), tight = box && box.querySelector('.kpi-strip-meta');
+    const left = this === box ? 200 : box && this.parentNode === box ? (tight ? 150 : 210) : 0;
+    return { left, right: left + 40, top: 0, bottom: 0, width: box ? 40 : 0, height: 0, x: left, y: 0 };
+  };`;
+  const w = page(660, stub, two());
+  assert.deepEqual([where(cost(w), w), where(feed(w), w), where(scope(w), w)], ['row1', 'kpi', 'row1']);
+});
+
+// Bug it catches: a resize that leaves the picker in the row the first width put it in, moves a copy, or keeps the
+// words of the first width (no Show: over 700px, or Show: in row 1 at 660px).
+test('a resize from 390 to 660 to 1280px moves the same picker and draws its words for the width', () => {
+  const w = page(390, '', two()), b = scope(w);
+  resize(w, 660);
+  assert.deepEqual([where(b, w), b.textContent, kpi(w).lastElementChild === feed(w)], ['row1', 'All projects (2)▾', false], '660px: in row 1, and the feed\'s state is in row 1 too');
+  resize(w, 1280);
+  assert.deepEqual([where(b, w), b.nextElementSibling.id, b.textContent, b.hasAttribute('aria-label')], ['row1', 'pill-pulse', 'Show:All projects (2)', false], '1280px: as before the change');
+  assert.deepEqual([scope(w), kpi(w).lastElementChild], [b, feed(w)], 'the same picker; the feed\'s state at the KPI row\'s end');
+});
+
+// Bug it catches: a picker shown with one project, where it has nothing to pick.
+test('660px with one project: no picker', () => {
+  const w = page(660);
+  assert.equal(scope(w).hidden, true);
+});
+
+// Bugs it catches: the feed's state in row 1 drawn as a chip with its time beside it (one wide line), or with the
+// clock that runs or the word Updated in it. jsdom lays nothing out: the two lines are the block's two shown children,
+// the word first, and the column and the chip with no shape are read from the stylesheet.
+test('660px: the feed\'s state in row 1 is its word over the time of the last update, two elements', () => {
+  const w = page(660), f = feed(w), css = read('ct-shell.css');
+  assert.equal(where(f, w), 'row1');
+  const hidden = (el) => el.classList.contains('meta-updated') || el.id === 'clock';  // hidden in row 1 (asserted below)
+  const shown = Array.from(f.children).filter((el) => !hidden(el));
+  assert.deepEqual(shown.map((el) => el.id), ['status', 'updated-at'], 'the word, then the time');
+  assert.match(shown[0].textContent, /^(Live|Polling)$/, 'the state\'s word');
+  assert.match(shown[1].textContent, /^\d{1,2}:\d{2} [AP]M$/, 'the clock time of the last update');
+  assert.match(css, /^\.top-figs \.kpi-strip-meta \{[^}]*flex-direction: column;/m, 'one under the other');
+  assert.match(css, /^\.top-figs #status \.chip \{ padding: 0; background: none;/m, 'no chip shape');
+  assert.match(css, /^\.top-figs \.meta-updated \{ display: none; \}$/m, 'no word Updated in row 1');
 });
