@@ -719,16 +719,16 @@ answers() { # <worktree>
         | select($o != null) | {id, answer: .answer[:500], first: ($o | {round, at, line: .line[:500]})})'
 }
 # What the fix session after a review that repeats a finding is told, after the review: each finding that came back,
-# the finding as the earlier review gave it (its proof with it) and the diff of the fix round after that review.
+# the finding as the earlier review gave it (its proof with it) and the diff of the fix round after that review, each
+# round's diff once: a later finding of the same round points to it (againdiff(), lib/dwwhy.sh).
 again() { # <repeats() lines>
-  local l d
+  local l d shown=$'\n'
   printf '%s\n' '# These findings came back after a fix round for them' \
     'The review found each of them again after an earlier fix session changed the code for it: that fix did not hold. Do not make the same change again: read in the proof why it did not hold, and take another approach.'
   while IFS= read -r l; do
     d=$(jq -r .diff <<<"$l")
-    jq -r '"\n## \(.line)\nIt came back after \(.rounds) fix round\(if .rounds == 1 then "" else "s" end) for it. The earlier review said:\n\(.before)\nThe diff of the fix round after that review (the file \(.diff)):"' <<<"$l"
-    printf '```diff\n%s\n```\n' "$(head -c 20000 "$d" 2>/dev/null)"
-    [ "$(wc -c < "$d" 2>/dev/null || echo 0)" -le 20000 ] || echo "That diff is cut short here: read all of it in its file."
+    jq -r '"\n## \(.line)\nIt came back after \(.rounds) fix round\(if .rounds == 1 then "" else "s" end) for it. The earlier review said:\n\(.before)"' <<<"$l"
+    againdiff "$d" "$shown"; shown+=$d$'\n'
   done <<<"$1"
 }
 # Does the review after fix round <round> review the fix alone? Yes when the fix's diff touches no more than the

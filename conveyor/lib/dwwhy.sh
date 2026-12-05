@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# The block reason of a Done-when check that could not run, its check again after a fix (dwagain()), and the evidence a review fix that changed nothing keeps (dwhold(), dwheld()), and the checks after a fix (checkedrest(); checkedgate(), a gate fix's, on the reply dwsave() kept). Sourced by lib/donewhen.sh: dwchecked() (and dwagain()) sends donewhen()'s
+# The block reason of a Done-when check that could not run, its check again after a fix (dwagain()), and the evidence a review fix that changed nothing keeps (dwhold(), dwheld()), the checks after a fix (checkedrest(); checkedgate(), a gate fix's, on the reply dwsave() kept), and each fix round's diff that again() (lib/donewhen.sh) shows once (againdiff()). Sourced by lib/donewhen.sh: dwchecked() (and dwagain()) sends donewhen()'s
 # stderr to a new file beside the worktree (mktemp: made only where no file is, under a name no session knows), never
 # to <worktree>.dwerr itself: a session can leave that path as a symlink to a file outside the worktree, and a write
 # through it would overwrite that file. It removes the new file and any <worktree>.dwerr once the check ran, and blocks
@@ -137,3 +137,13 @@ DWLINE='def dwline: capture("^\\s*(?:[-*+]\\s+)?`?D(?<n>[0-9]+)`?\\s+(?<k>met|no
   | .n |= tonumber | .k |= ascii_downcase;'
 # The item numbers of the `D<n> not met` lines on stdin (a <worktree>.donewhen: the reply's lines), sorted.
 dwnotmet() { jq -Rr "$DWLINE"'dwline | select(.k == "not met") | .n' | sort -u; }
+# The diff of a fix round under a finding of again() (lib/donewhen.sh): its first 20000 bytes, in a diff fence, and
+# a line saying so when the file holds more. When <shown> (the diff files again() showed before, a line each, between
+# newlines) names <diff file>, one line points to that diff shown above instead, so a round's diff shows once (#2937).
+againdiff() { # <diff file> <shown>
+  if [[ $2 == *$'\n'"$1"$'\n'* ]]; then
+    printf 'The diff of the fix round after that review (the file %s) is shown above, under an earlier finding.\n' "$1"; return 0
+  fi
+  printf 'The diff of the fix round after that review (the file %s):\n```diff\n%s\n```\n' "$1" "$(head -c 20000 "$1" 2>/dev/null)"
+  [ "$(wc -c < "$1" 2>/dev/null || echo 0)" -le 20000 ] || echo "That diff is cut short here: read all of it in its file."
+}

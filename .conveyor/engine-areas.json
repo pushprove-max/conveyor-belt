@@ -605,6 +605,7 @@
 {"area": "testrun", "test": "findingid.test.sh"}
 {"area": "testrun", "test": "donewhen.test.sh"}
 {"area": "testrun", "test": "dwerr.test.sh"}
+{"area": "testrun", "test": "againdiff.test.sh"}
 {"area": "testrun", "test": "dwreply.test.sh"}
 {"area": "testrun", "test": "dwmut.test.sh"}
 {"area": "testrun", "test": "checkcmd.test.sh"}
