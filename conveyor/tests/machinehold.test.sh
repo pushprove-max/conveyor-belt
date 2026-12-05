@@ -242,21 +242,24 @@ t_repairlands() {
   echo 'echo "harness() { return 0; }" > conveyor/lib/slots.sh' > "$STUB/build"
   # loop: card() writes the pass line with the lane's reason and lands while the hold stands; no function gives them
   ( loop run 1 > "$STUB/run.out" 2>&1 ) & lp=$!
-  # A card the lane does not pass waits for the machine: the control is mended then, so that the run ends.
   # The ceiling is the run's own work (a build, a review, the card's two runs, main's run and the lane's three clean
   # runs), scaled by the load factor: the case alone took 30 s on a quiet machine and 106 s on a busy one, so
   # wait_until's fixed 120 s ran out under a full test's load. It stays under the case's own limit (the file's
   # # timeout: line), so a hang still fails here.
   WAIT_CEILING=$(loadlimit 240) wait_until '[ -n "$(st '"'"'select(.step == "landed") | .issue'"'"')" ] || grep -qs "waiting for the machine" "$T/$CASE/cards/"*.live' 'cat "$STUB/run.out"' \
     || fail "the card neither landed nor waited: $(cat "$STUB/run.out")"
-  [ -n "$(st 'select(.step == "landed") | .issue')" ] || sed -i '/^main fail three$/d' "$STUB/plan"
+  # Read before the control is mended below: only the controls passing on main end the hold.
+  [ -e "$ST/machinehold.json" ] || fail "the repair lane ended the hold, which only the controls passing on main end"
+  # The control is mended now, whether the card landed or waits for the machine, so that the run ends. Bug it caught: with
+  # the hold left, `run` does not end while a look at the hold runs (runends(), lib/run.sh), and at a poll of 1 s a look
+  # that takes over a second starts again at each turn, so the run never ended once the card landed and the case timed out.
+  sed -i '/^main fail three$/d' "$STUB/plan"
   wait "$lp"; out=$(cat "$STUB/run.out")
   [ "$(cleanruns)" = 'card.repair broken,card.repair mended,card mended,' ] \
     || fail "the repair lane did not run the control without and with the change, then the changed tests, each in a clean harness of the worktree's own: $(cat "$STUB/clean" 2>&1)"
   [ "$(st 'select(.step == "test" and .before == null) | .result' | tr '\n' ,)" = 'held,pass,' ] && [[ $(tline 2 .reason) == "repair lane: c.test failed on main's code at "* ]] \
     || fail "the card's test step was not passed by the repair lane: $(st 'select(.step == "test" and .before == null) | "\(.result) \(.reason)"' | tr '\n' ,)"
   [ "$(st 'select(.step == "landed") | .issue')" = 7 ] || fail "the repair card did not land: $out"
-  [ -e "$ST/machinehold.json" ] || fail "the repair lane ended the hold, which only the controls passing on main end"
   loop check || fail "the record check refuses the repair lane's test line"
 }
 
