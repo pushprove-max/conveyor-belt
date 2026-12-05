@@ -4,7 +4,7 @@
 // full test suite and Push anyway; a push that failed its check on Needs you; and Telemetry's Health Status rows that
 // push. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, later, full, act, rulesP, ruled, panel, pushP, record, $, T0, iso, cases, STORE, OVERVIEW_IDS, OVERVIEW_SIZES, OVERVIEW_CLOSED } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, later, full, act, rulesP, ruled, panel, pushP, record, $, T0, iso, cases, factText, countTiles, STORE, OVERVIEW_IDS, OVERVIEW_SIZES, OVERVIEW_CLOSED } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -237,7 +237,9 @@ test('v2 Push & Checks: a red run says how many failures were not confirmed as c
   const red = { ...RED, cases: [...RED.cases, old], unconfirmed: [RED.cases[2], old].map(({ case: c, line, why }) => ({ case: c, line, why })) };
   deliver(w, data({ fullTest: { command: true, why: null, running: null, last: red } }));
   const box = part(w, 'full-test').querySelector('.board-push-last');
-  assert.equal(box.querySelector('[data-figure="unconfirmed"]').textContent, '2 failures not confirmed as code bugs: no issue filed');
+  assert.equal(factText(box.querySelector('[data-figure="unconfirmed"]')), '2 failures not confirmed as code bugs: no issue filed');
+  // Bug it catches too (#2955): the count drawn as words in the sentence, not as an amber count tile.
+  assert.equal(box.querySelector('[data-figure="unconfirmed"] > .fact-count').className, 'fact-count fact-warn');
   const li = box.querySelector('.board-push-case[data-verdict="unconfirmed"]');
   assert.equal(li.textContent, 'old.test: oldnot confirmed as a code bug, no issue filed: it was already failing before the landed commits: it fails alone at origin\'s 0c8fefb87e91 too');
   assert.equal(li.querySelector('code').textContent, '0c8fefb87e91', 'its why is drawn by the shared text part: a code span, not backticks');
@@ -256,7 +258,7 @@ test('v2 Push & Checks: a red run\'s failed cases are one closed fold that count
   const box = () => part(w, 'full-test').querySelector('.board-push-last');
   const fold = () => box().querySelector(':scope > details.board-push-fold');
   assert.equal(fold().open, false, 'closed on first draw');
-  assert.equal(fold().querySelector(':scope > summary').textContent, '4 failed cases: 1 confirmed as a code bug, 1 flaky, 1 declined, 1 not confirmed as a code bug');
+  assert.deepEqual(countTiles(fold().querySelector(':scope > summary')), ['4 failed cases', '1 confirmed as a code bug', '1 flaky', '1 declined', '1 not confirmed as a code bug']);
   assert.equal(fold().querySelectorAll('.board-push-case').length, 4, 'every case is in the fold');
   assert.equal(box().querySelectorAll('.board-push-case').length, 4, 'and none outside it');
   for (const [what, el] of [['the run line', box().querySelector('.board-push-head')],
@@ -268,7 +270,7 @@ test('v2 Push & Checks: a red run\'s failed cases are one closed fold that count
   det.open = true;
   det.dispatchEvent(new w.Event('toggle'));
   next(w, data({ fullTest: { command: true, why: null, running: null, last: { ...red, cases: [...red.cases, { case: 'new.test: new', verdict: 'fix', issue: 102 }] } } }));
-  assert.equal(fold().querySelector(':scope > summary').textContent, '5 failed cases: 2 confirmed as code bugs, 1 flaky, 1 declined, 1 not confirmed as a code bug', 'the refresh drew the new case');
+  assert.deepEqual(countTiles(fold().querySelector(':scope > summary')), ['5 failed cases', '2 confirmed as code bugs', '1 flaky', '1 declined', '1 not confirmed as a code bug'], 'the refresh drew the new case');
   assert.equal(fold().open, true, 'the fold the reader opened is still open after the refresh');
 });
 

@@ -662,6 +662,8 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
    number only; a 0 is dim. A row of tiles wraps at the panel's edge, and a tile's word wraps inside it, so no tile is
    cut. A measure: its label over its value, "x of y" with a 90 px bar of the share. A named issue or card: a link chip. */
 .fact-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
+/* A row of tiles in a fold's summary stays on the line of the fold's marker. */
+summary > .fact-row { display: inline-flex; vertical-align: middle; }
 .fact-count { display: inline-flex; align-items: baseline; gap: 5px; max-width: 100%; min-height: 28px; padding: 3px 10px; border: 1px solid var(--border);
   border-radius: 8px; background: var(--surface-2); color: var(--muted); font-size: var(--fs-sm); }
 .fact-count > .fact-word { min-width: 0; overflow-wrap: anywhere; }

@@ -69,25 +69,27 @@
     li.append(h('span', 'board-push-name', String(x.case || '')), window.DASH_APP.text.fill(h('span', 'board-from'), what, null, new Set(), 'declined'));
     return li;
   }
-  // The failed cases fold's summary: how many cases, then how many of each verdict (caseItem's words), in caseItem's
-  // order, a verdict with none left out. "3 failed cases: 1 confirmed as a code bug, 2 not confirmed as code bugs".
-  const VERDICT_WORDS = [['fix', 'confirmed as a code bug', 'confirmed as code bugs'], ['flaky', 'flaky', 'flaky'],
-    ['declined', 'declined', 'declined'], ['unconfirmed', 'not confirmed as a code bug', 'not confirmed as code bugs']];
+  // The failed cases fold's summary, as count tiles [n, word, kind]: how many cases first, then how many of each
+  // verdict (caseItem's words), in caseItem's order, a verdict with none left out. [[3, 'failed cases', 'bad'],
+  // [1, 'confirmed as a code bug', 'bad'], [2, 'not confirmed as code bugs', null]].
+  const VERDICT_WORDS = [['fix', 'confirmed as a code bug', 'confirmed as code bugs', 'bad'], ['flaky', 'flaky', 'flaky', 'warn'],
+    ['declined', 'declined', 'declined', null], ['unconfirmed', 'not confirmed as a code bug', 'not confirmed as code bugs', null]];
   function caseCounts(cases) {
     const all = Array.isArray(cases) ? cases : [];
     const of = (v) => all.filter((x) => (x && x.verdict) === v).length;
     const known = new Set(VERDICT_WORDS.map(([v]) => v));
     const rest = all.filter((x) => !known.has(x && x.verdict)).length;
-    const parts = VERDICT_WORDS.map(([v, one, many]) => [of(v), one, many]).concat([[rest, 'not judged', 'not judged']])
-      .filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
-    return `${all.length} failed ${all.length === 1 ? 'case' : 'cases'}${parts.length ? `: ${parts.join(', ')}` : ''}`;
+    const parts = VERDICT_WORDS.map(([v, one, many, kind]) => [of(v), one, many, kind]).concat([[rest, 'not judged', 'not judged', null]])
+      .filter(([n]) => n > 0).map(([n, one, many, kind]) => [n, n === 1 ? one : many, kind]);
+    return [[all.length, all.length === 1 ? 'failed case' : 'failed cases', 'bad'], ...parts];
   }
   // How many failed cases of run x were not confirmed as code bugs (its line's unconfirmed): none filed an issue. null
   // for a run with none, or a line from before the field.
   function unconfirmedNote(x) {
     const n = Array.isArray(x.unconfirmed) ? x.unconfirmed.length : 0;
     if (!n) return null;
-    const p = S.ctx.h('p', 'board-from', `${n} ${n === 1 ? 'failure' : 'failures'} not confirmed as ${n === 1 ? 'a code bug' : 'code bugs'}: no issue filed`);
+    const p = S.ctx.h('p', 'board-from');
+    p.append(S.ctx.text.count(n, `${n === 1 ? 'failure' : 'failures'} not confirmed as ${n === 1 ? 'a code bug' : 'code bugs'}`, 'warn'), ': no issue filed');
     p.dataset.figure = 'unconfirmed';
     return p;
   }
@@ -125,7 +127,11 @@
       det.open = S.casesOpen.has(det.dataset.run);
       det.addEventListener('toggle', (e) => { const d = e.currentTarget; if (d.open) S.casesOpen.add(d.dataset.run); else S.casesOpen.delete(d.dataset.run); });
       cases.forEach((c) => ul.append(caseItem(c)));
-      det.append(h('summary', 'board-push-sum', caseCounts(cases)), ul);
+      // The tiles in one wrapping row with the facts' gap (.fact-row), beside the fold's marker.
+      const sum = h('summary', 'board-push-sum'), tiles = h('span', 'fact-row');
+      tiles.append(...caseCounts(cases).map(([n, word, kind]) => S.ctx.text.count(n, word, kind)));
+      sum.append(tiles);
+      det.append(sum, ul);
       box.append(det);
     }
     const anyway = anywayButton(x, cases);
@@ -466,10 +472,10 @@
     const h = S.ctx.h, o = S.d.open, p = h('p', 'board-split');
     p.dataset.figure = 'split';
     if (!o || typeof o !== 'object' || !o.split) { p.textContent = S.d.issuesError ? '' : 'The Board does not know how the open issues split: the host did not say.'; p.hidden = !p.textContent; return p; }
-    const s = o.split;
-    p.append(h('span', 'board-value', `${o.count} open`), h('span', null, `${s.queued} queued`), h('span', null, `${s.you} held by you`),
-      h('span', null, `${s.labelOrRule} held by a label or skipped by a rule`),
-      ...(s.landed > 0 ? [h('span', null, `${s.landed} landed, not pushed`)] : []), h('span', null, `${s.belt} on the belt`));
+    const s = o.split, count = S.ctx.text.count;
+    p.append(count(o.count, 'open'), count(s.queued, 'queued'), count(s.you, 'held by you', 'warn'),
+      count(s.labelOrRule, 'held by a label or skipped by a rule'),
+      ...(s.landed > 0 ? [count(s.landed, 'landed, not pushed', 'warn')] : []), count(s.belt, 'on the belt', 'info'));
     return p;
   }
 

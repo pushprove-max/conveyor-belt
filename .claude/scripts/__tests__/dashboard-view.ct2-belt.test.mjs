@@ -5,7 +5,7 @@
 // merge control, and a card's buttons under its step track. The rules they draw from are tested with no page in dashboard-logic.ct2-belt.test.mjs. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { T0, iso, deliver, next, settle, full, clone, panel, trackOf, timesOf, counts, cases, pushP, act, cssAt, cssRule } from './dashboard-view.helpers.mjs';
+import { T0, iso, deliver, next, settle, full, clone, panel, trackOf, timesOf, counts, cases, pushP, act, cssAt, cssRule, countTiles } from './dashboard-view.helpers.mjs';
 import { v2, live, snap, $, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -624,7 +624,11 @@ test('Push & Checks: a red run\'s failed cases are one closed fold that counts t
   const last = () => ctl(w, 'full-test').querySelector('.board-push-last');
   const fold = () => last().querySelector(':scope > details.board-push-fold');
   assert.equal(fold().open, false, 'closed on first draw');
-  assert.equal(fold().querySelector(':scope > summary').textContent, '4 failed cases: 1 confirmed as a code bug, 1 flaky, 1 declined, 1 not confirmed as a code bug');
+  assert.deepEqual(countTiles(fold().querySelector(':scope > summary')), ['4 failed cases', '1 confirmed as a code bug', '1 flaky', '1 declined', '1 not confirmed as a code bug']);
+  // Bug it catches too (#2955): the failed counts drawn as one sentence, or with no colour: each is a count tile, in
+  // the shared .fact-row so the tiles have its gap and do not touch.
+  assert.deepEqual(Array.from(fold().querySelectorAll(':scope > summary > .fact-row > .fact-count'), (t) => t.className),
+    ['fact-count fact-bad', 'fact-count fact-bad', 'fact-count fact-warn', 'fact-count', 'fact-count']);
   assert.equal(fold().querySelectorAll('.board-push-case').length, 4, 'every case is in the fold');
   for (const [what, el] of [['the run line', last().querySelector('.board-push-head')], ['the not confirmed note', last().querySelector('[data-figure="unconfirmed"]')],
     ['Push anyway', act(pushP(w), 'push-anyway')]]) {
@@ -635,7 +639,7 @@ test('Push & Checks: a red run\'s failed cases are one closed fold that counts t
   const more = pushData({ pushing: null });
   more.panels.board.data.fullTest.last.cases = [...VERDICTS, { case: 'new.test: new', verdict: 'declined', why: 'outside the code: ENOSPC' }];
   next(w, more);
-  assert.equal(fold().querySelector(':scope > summary').textContent, '5 failed cases: 1 confirmed as a code bug, 1 flaky, 2 declined, 1 not confirmed as a code bug', 'the refresh drew the new case');
+  assert.deepEqual(countTiles(fold().querySelector(':scope > summary')), ['5 failed cases', '1 confirmed as a code bug', '1 flaky', '2 declined', '1 not confirmed as a code bug'], 'the refresh drew the new case');
   assert.equal(fold().open, true, 'the fold the reader opened is still open after the refresh');
 });
 

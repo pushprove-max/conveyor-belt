@@ -5,7 +5,7 @@
 // a project, the panels no destination draws and the setup's line on Rules only. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, deliver, full, withOpen, panel, expand, board, bcard, column, issuesP, OPEN, clone, settle, cases, css, cssAt, queueCards, read } from './dashboard-view.helpers.mjs';
+import { T0, deliver, full, withOpen, panel, expand, board, bcard, column, issuesP, OPEN, clone, settle, cases, css, cssAt, queueCards, read, factText } from './dashboard-view.helpers.mjs';
 import { v2, CT, shown as reveal, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -31,7 +31,7 @@ const LANDED = { repo: 'sample', issue: 50, title: 'Landed one', url: `${P}/50`,
 // Bug: with push off, the Board counted a landed, unpushed issue on the belt, so it looked like open work.
 test('Held & Queued: a landed, unpushed issue is counted apart in the split and its card says Landed, not pushed', () => {
   const w = page(withOpen({ count: 10, split: { ...OPEN.split, landed: 1 }, held: clone(OPEN.held).concat([LANDED]) }));
-  assert.equal(board(w).querySelector('[data-figure="split"]').textContent,
+  assert.equal(factText(board(w).querySelector('[data-figure="split"]')),
     '10 open3 queued1 held by you3 held by a label or skipped by a rule1 landed, not pushed2 on the belt');
   assert.deepEqual(Array.from(bcard(w, 50).querySelectorAll('.chip[data-reason]'), (c) => c.textContent), ['Landed, not pushed']);
 });

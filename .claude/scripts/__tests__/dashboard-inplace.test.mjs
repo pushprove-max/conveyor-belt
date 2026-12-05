@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
-import { panel, expand, deliver, next, full, clone, seen, tick, P, VIEW, cases } from './dashboard-view.helpers.mjs';
+import { panel, expand, deliver, next, full, clone, seen, tick, P, VIEW, cases, factText } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const RENAMED = ' (renamed)';
@@ -234,7 +234,7 @@ const PANELS = [
       [...b.held, ...b.queue, ...b.skipped, ...b.open.umbrellas].forEach((x) => { x.title += RENAMED; });
       b.open.count = 9;
     },
-    renamed: (body) => [[body.querySelector('.board-split > .board-value'), '9 open']],
+    renamed: (body) => [[body.querySelector('.board-split > .fact-count'), '9 open']],
     parts: (row) => [row.querySelector(':scope > .row-main > .issue'), row.querySelector(':scope > .board-moves'), row.querySelector(':scope > summary')].filter(Boolean),
     churn: (d) => {
       const b = d.panels.board.data;
@@ -473,8 +473,8 @@ for (const p of PANELS) {
     }
     for (const [node, text] of p.renamed ? p.renamed(body) : []) {
       assert.ok(node, `${p.id}: the part that shows ${text} is drawn`);
-      if (text instanceof RegExp) assert.match(node.textContent, text, `${p.id}: the new text is shown in place`);
-      else assert.equal(node.textContent, text, `${p.id}: the new text is shown in place`);
+      if (text instanceof RegExp) assert.match(factText(node), text, `${p.id}: the new text is shown in place`);
+      else assert.equal(factText(node), text, `${p.id}: the new text is shown in place`);
     }
     // The body, a kept row and every node inside a kept row: a refresh calls replaceChildren on none of them. The one
     // exception is the title node itself in this refresh, where each title's text changed (checked above): v2 draws it

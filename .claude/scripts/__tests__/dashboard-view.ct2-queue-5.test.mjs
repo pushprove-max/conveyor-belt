@@ -5,7 +5,7 @@
 // new snapshot, not the one it was first drawn from. The identity of each panel's rows is checked in
 // dashboard-inplace.test.mjs. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, P, CONTROL, full, bcard, column, act, record, cases, queueCards } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, P, CONTROL, full, bcard, column, act, record, cases, queueCards, factText } from './dashboard-view.helpers.mjs';
 import { shown, queue } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -134,7 +134,7 @@ test('the Board: the split line shows the split once the host says it', () => {
   const d = full();
   d.panels.board.data.open = { count: 6, split: { queued: 3, you: 1, labelOrRule: 1, landed: 0, belt: 2 }, held: [], umbrellas: [] };
   next(w, d);
-  assert.match(split().textContent, /^6 open3 queued1 held by you/, 'open.split given after open null');
+  assert.match(factText(split()), /^6 open3 queued1 held by you/, 'open.split given after open null');
   assert.doesNotMatch(split().textContent, /does not know/, 'and the line it showed before is gone');
 });
 

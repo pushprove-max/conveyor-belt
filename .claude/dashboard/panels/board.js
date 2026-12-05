@@ -445,24 +445,23 @@
       start === null ? h('span', null, '') : r.ended == null ? counting(r.started) : h('span', null, end === null ? '' : S.ctx.took((end - start) / 1000)));
     // Its result once it ended: fail, the other result, or none.
     if (r.ended != null) head.append(S.ctx.chip(...(r.result === 'fail' ? ['Failed', 'bad'] : r.result ? ['Passed', 'ok'] : ['Ended', 'quiet'])));
-    const done = num(r.done) ?? 0, all = num(r.all) ?? lanes.length;
-    const meter = h('span', 'board-meter');
-    meter.setAttribute('role', 'img');
-    meter.setAttribute('aria-label', `${done} of ${all} lanes done`);
-    const track = h('span', 'meter'), fill = h('span', 'meter-fill');
-    fill.style.transform = `scaleX(${all ? done / all : 0})`;
-    track.append(fill); meter.append(track);
+    // Its facts as parts (count tiles, measures, a lane's name as code: DASH_APP.text).
+    const done = num(r.done) ?? 0, all = num(r.all) ?? lanes.length, T = S.ctx.text, lane = (l) => T.named('lane', String(l.name));
     const prog = h('div', 'board-ctl');
-    prog.append(meter, h('span', 'board-value', `${done}/${all} lanes`));
-    if (num(r.leftSec) !== null && r.ended == null) prog.append(h('span', 'board-from', `~${S.ctx.took(r.leftSec)} left`));
+    prog.append(T.measure('Lanes', done, all));
+    if (num(r.leftSec) !== null && r.ended == null) prog.append(T.measure('Left', `~${S.ctx.took(r.leftSec)}`));
     const counts = h('p', 'board-split');
-    counts.append(h('span', null, `${n('passed')} passed`), h('span', null, `${n('failed')} failed`), h('span', null, `${n('running')} running`), h('span', null, `${n('queued')} queued`));
-    if (n('reused')) counts.append(h('span', null, `${n('reused')} reused`));
+    counts.append(T.count(n('passed'), 'passed', 'ok'), T.count(n('failed'), 'failed', 'bad'), T.count(n('running'), 'running', 'info'), T.count(n('queued'), 'queued'));
+    if (n('reused')) counts.append(T.count(n('reused'), 'reused'));
     tile.append(head, prog, counts);
     const failed = lanes.filter((l) => l && l.state === 'failed');
-    if (failed.length) tile.append(h('p', 'board-check-failed', `Failed: ${failed.map((l) => l.name).join(', ')}`));
+    if (failed.length) {
+      const p = h('p', 'board-check-failed', 'Failed: ');
+      failed.forEach((l, i) => p.append(...(i ? [', '] : []), lane(l)));
+      tile.append(p);
+    }
     // A running lane's name, then how long it has run, counting on.
-    const ran = (l) => (at(l.started) === null ? [String(l.name)] : [`${l.name} (`, counting(l.started), ')']);
+    const ran = (l) => (at(l.started) === null ? [lane(l)] : [lane(l), ' (', counting(l.started), ')']);
     const run = lanes.filter((l) => l && l.state === 'running');
     if (run.length) {
       const p = h('p', 'board-check-running', 'Running: ');
@@ -475,7 +474,8 @@
     det.addEventListener('toggle', () => { S.lanesOpen[key] = det.open; relength(); });
     const shown = S.lanesShown[key] || LANES;
     ul.append(...lanes.slice(0, shown).map((l) => {
-      const li = h('li', null, `${l.name} · ${l.state}`);
+      const li = h('li');
+      li.append(lane(l), ` · ${l.state}`);
       li.dataset.lane = String(l.name);  // its key in place (board-rows.js), so a refresh keeps each lane's own row
       if (l.state === 'running') { if (at(l.started) !== null) li.append(' (', counting(l.started), ')'); }
       else if (num(l.sec) !== null) li.append(` (${S.ctx.took(l.sec)})`);

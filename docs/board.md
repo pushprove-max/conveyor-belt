@@ -274,12 +274,15 @@ the note under **Pause all projects** say what the button does, at each width.
     held". It counts the queued follow-up cards with no GitHub issue and the follow-up issues in Queue, and says how
     many of the cards are held. A follow-up card that a rule skips, or that waits on an open issue, is not counted,
     also when it is held. Under Queue, two groups list the queued cards with no GitHub issue
-    ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Under the line of open issues, a
-    second line adds up the follow-up cards: "6 follow-up cards", then "2 on the belt", "2 queued" (the cards with
-    no GitHub issue to build next), "1 held" (those cards that are held) and, when there are any, "1 follow-up issues
-    queued". The line of open issues counts the follow-up issues in its queued figure too, but no card with no
+    ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Above the columns, two rows of count tiles
+    give the counts. A tile shows its number first, in bold, then its word. The first row counts the open issues:
+    **12** open first, then queued, held by you (an amber number), held by a label or skipped by a rule, landed, not
+    pushed (only when there are any, amber) and on the belt (blue). A tile with a count of 0 is dim, so the counts
+    that need you stand out. The second row adds up the follow-up cards: **6** follow-up cards first, then **2** on
+    the belt, **2** queued (the cards with no GitHub issue to build next), **1** held (those cards that are held,
+    amber) and, when there are any, **1** follow-up issues queued. The row of open issues counts the follow-up issues in its queued figure too, but no card with no
     GitHub issue. A card that is on the belt and still in the queue counts once, on the belt. The filter does not
-    change these figures. With no follow-up card, the Board shows none of these chips, groups or lines.
+    change these figures. With no follow-up card, the Board shows none of these chips, groups or the follow-up row.
   - Card buttons: in **On the belt**, a card has a row of buttons under its steps. A button shows only while its
     command can act on the card now. Each button acts on the second press. The first press
     changes its text to say what the second press does.
@@ -1759,7 +1762,8 @@ on the belt as "pushing" until Conveyor pushes it.
 On the Control Tower v2 page, with every project shown, **Push & Checks** shows these controls for each
 project that has something to push or check: landed cards not pushed, a push under way, a full test run under way or
 red, an open Landing PR, or a check run. Each project's name is above its controls, and each button acts on that
-project. When no project has something to push or check, each project shows its controls. While the Board asks the
+project. A check run shows **Lanes** as a measure, such as 3 of 5 with its bar, and **Left** with the time left. Under
+them, count tiles show the lanes passed, failed, running and queued. Each failed or running lane shows as code. When no project has something to push or check, each project shows its controls. While the Board asks the
 build machine for another project's data, a line says so. Push landed runs
 the project's full test suite, the `test.full` of the pack (the project's settings, `.conveyor/project.json`), on main.
 Setup sets `test.full` to your test command in a new pack. Green, it pushes the landed commits that the run tested. Red,
@@ -1781,8 +1785,8 @@ The newest run shows under **Run full test suite**, with its age at the end, for
 ended with no result shows an `error` chip for 24 hours. After that, it shows as plain grey text with no chip: "The last
 full test, 18 days ago, ended without a result: <reason>". The Board counts the 24 hours to the time Conveyor read
 the project. A failed run keeps its `failed` chip at any age. Its failed cases are in one closed fold under its line.
-The fold's title counts the cases and each verdict, for example "113 failed cases: 5 confirmed as code bugs, 108 not
-confirmed as code bugs". Open it to see each case and what Conveyor did with it. A fold you open stays open when the
+The fold's title shows count tiles: the cases first, then each verdict, for example **113** failed cases, **5**
+confirmed as code bugs and **108** not confirmed as code bugs. The failed cases and the code bugs have red numbers. Open it to see each case and what Conveyor did with it. A fold you open stays open when the
 Board refreshes.
 
 Push landed, Run full test suite and Release share their results for each commit. When one of them passed on the

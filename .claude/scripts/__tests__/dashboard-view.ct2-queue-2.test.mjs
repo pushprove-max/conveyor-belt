@@ -4,7 +4,7 @@
 // split so the runner runs the two side by side. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, state, deliver, next, tick, later, settle, key, P, CONTROL, full, bcard, column, inCol, act, note, record, dragTo, ruled, queueCards, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, state, deliver, next, tick, later, settle, key, P, CONTROL, full, bcard, column, inCol, act, note, record, dragTo, ruled, queueCards, cases, factText } from './dashboard-view.helpers.mjs';
 import { v2, $, shown, pulseHead } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -62,12 +62,21 @@ test('the Board: a check run shows its counts, failed and running lanes, every l
   Object.assign(data.panels.board.data, { state: 'paused', control: { ...clone(CONTROL), mode: 'pause' }, checkRuns: [run] });
   deliver(w, data);
   const tile = () => pushP(w).querySelector('[data-figure="checkrun"]');
-  const t = tile().textContent;
-  for (const s of ['nightly', '0123456', '10 min', '4/10 lanes', '~3 min left', '3 passed', '1 failed', '2 running', '4 queued', 'Failed: broken-0', 'Running: busy-0 (1 min), busy-1 (30 s)']) {
+  const t = factText(tile());
+  for (const s of ['nightly', '0123456', '10 min', 'Lanes 4 of 10', 'Left ~3 min', '3 passed', '1 failed', '2 running', '4 queued', 'Failed: broken-0', 'Running: busy-0 (1 min), busy-1 (30 s)']) {
     assert.ok(t.includes(s), `the tile says ${s}: ${t}`);
   }
   assert.ok(!t.includes('0123456789ab'), 'the commit is short');
-  assert.equal(tile().querySelector('.meter-fill').style.transform, 'scaleX(0.4)', 'the bar is the lanes done of all');
+  // Bug it catches (#2955): the check run's facts drawn as words in a run of text ("4/10 lanes  3 passed  1 failed"):
+  // the lanes not a measure with its share bar, a count not a tile, a failed count with no colour, a 0 not dim, or a
+  // failed or running lane's name not drawn as code.
+  const ms = Array.from(tile().querySelectorAll('.fact-measure'), factText);
+  assert.deepEqual(ms, ['Lanes 4 of 10 ', 'Left ~3 min'], 'the lanes and the time left are measures, the lanes with their share');
+  assert.equal(tile().querySelector('.fact-measure .fact-fill').style.width, '40%', 'the bar is the lanes done of all');
+  assert.deepEqual(Array.from(tile().querySelectorAll('.board-split > .fact-count'), (c) => [factText(c), c.className]),
+    [['3 passed', 'fact-count fact-ok'], ['1 failed', 'fact-count fact-bad'], ['2 running', 'fact-count fact-info'], ['4 queued', 'fact-count']]);
+  assert.deepEqual(Array.from(tile().querySelectorAll('.board-check-failed > code'), (c) => c.textContent), ['broken-0'], 'a failed lane is code');
+  assert.deepEqual(Array.from(tile().querySelectorAll('.board-check-running > code'), (c) => c.textContent), ['busy-0', 'busy-1'], 'a running lane is code');
   assert.match(loopP(w).querySelector('.board-state').textContent, /Paused for nightly/);
   // The same snapshot a minute on: the run's time and its running lanes' times count on.
   tick(w, 60000);
@@ -79,8 +88,13 @@ test('the Board: a check run shows its counts, failed and running lanes, every l
   assert.equal(items(), 10, 'Show more shows the rest');
   assert.equal(act(tile(), 'lanes-more'), null, 'no Show more once every lane is shown');
   // Fewer than a quarter done: the host gives no estimate, and none is drawn.
-  next(w, Object.assign(clone(data), { panels: { ...clone(data.panels), board: { error: null, data: { ...clone(data.panels.board.data), checkRuns: [{ ...run, done: 2, leftSec: null }] } } } }));
-  assert.ok(!tile().textContent.includes('left'), 'no time left without an estimate');
+  // The same redraw with no failed case: its 0 is dim and stays in its place.
+  next(w, Object.assign(clone(data), { panels: { ...clone(data.panels), board: { error: null, data: { ...clone(data.panels.board.data), checkRuns: [{ ...run, done: 2, leftSec: null, counts: { ...run.counts, failed: 0 } }] } } } }));
+  // Bug it catches: a Left measure kept from the draw before, after the host stopped sending an estimate.
+  assert.deepEqual(Array.from(tile().querySelectorAll('.fact-measure'), factText), ['Lanes 2 of 10 '], 'no time left without an estimate');
+  // Bug it catches: a 0 count that looks like any other, or a tile out of order after the redraw.
+  assert.deepEqual(Array.from(tile().querySelectorAll('.board-split > .fact-count'), (c) => [factText(c), c.className]),
+    [['3 passed', 'fact-count fact-ok'], ['0 failed', 'fact-count fact-bad fact-zero'], ['2 running', 'fact-count fact-info'], ['4 queued', 'fact-count']]);
   const bad = clone(data); bad.panels.board.data.checkRuns = [{ repo: 'sample', error: 'check run: progress unreadable: jq: parse error' }];
   next(w, bad);
   assert.ok(tile().textContent.includes('check run: progress unreadable: jq: parse error'), 'an unreadable run is said');
