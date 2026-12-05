@@ -114,8 +114,10 @@ t_mockupchain() {
     | map({number: .n, title: "t", body: "Follow-up to #\(.p) \($fu)", labels: [], authorAssociation: "OWNER"}) + [{number: 31, title: "t", body: "body of 31", labels: [], authorAssociation: "OWNER"}]')"
   mkdir -p "$d" "$ST/mockups" && mkhtml "$ST/mockups/7.html" 100 '<p>7</p>' || fail "the mockup could not be stored"
   for k in 9:card 23:deep 24:far 30:nomock 40:unread; do jq -cn --arg b "Follow-up to #${k%%:*} $fu" '{number: 0, body: $b}' > "$d/${k#*:}.json"; done
+  # #40 is deleted: its read fails with gh's exit 1, as GitHub's does, not an empty answer that ends the walk another way.
+  echo 40 > "$STUB/deleted"
   # <name>: card follows follow-up #9 (of #8, of #7): 7's, as a card with no issue; deep is 5 steps from #7: 7's; far is 6: none;
-  # nomock follows #30, of #31, neither with a mockup: none; unread follows #40, which GitHub does not give: none, no failure.
+  # nomock follows #30, of #31, neither with a mockup: none; unread follows #40, whose read fails: none, no failure.
   fx_in "for k in card deep far nomock unread; do
     cardmockup $d/w-\$k 0 \"\$(<$d/\$k.json)\" > $d/\$k.out; echo \$? > $d/\$k.rc
   done"
