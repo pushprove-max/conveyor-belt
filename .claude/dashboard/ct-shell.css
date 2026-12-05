@@ -566,9 +566,10 @@ button, input { font: inherit; color: inherit; }
 .track-now { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin-top: var(--sp-2); overflow: hidden; white-space: nowrap; contain: inline-size; font-size: var(--fs-sm); color: var(--muted); }
 .track-now > * { flex: 0 0 auto; }
 .track-now > .live-action, .track-now > .failed { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.track-now .failed { color: var(--bad); font-weight: 650; }
+.track-now .failed, .insp-live .failed { color: var(--bad); font-weight: 650; }
 /* The live action is a button (the keyboard reaches it) drawn as the line's text. */
-.track-now > button.live-action { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: start; white-space: nowrap; }
+.track-now > button.live-action, .insp-live > button.live-action { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: start; }
+.track-now > button.live-action { white-space: nowrap; }
 .track-now > button.live-action:focus-visible { outline-offset: -2px; } /* .track-now hides what overflows it */
 .track-detail { margin-top: var(--sp-2); font-size: var(--fs-sm); }
 .track-detail > summary { cursor: pointer; color: var(--muted); }
@@ -2640,7 +2641,10 @@ html.b3-filling .action-dock { display: none; }
 .pcard-title { font-size: var(--fs-xs); font-weight: 600; line-height: 1.35; }
 .pcard-link { font-size: var(--fs-xs); }
 .insp-title { margin: 6px 0 0; font-size: var(--fs-md); font-weight: 700; line-height: 1.4; }
-.insp-tabs { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+/* The Card Inspector's step line and its live line in full (panels/belt.js, inspectLines): the row's .track-now, but
+   wrapped and never cut. */
+.insp-now { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; }
+.insp-live { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin: 6px 0 0; font-size: var(--fs-sm); color: var(--muted); }.insp-tabs { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .insp-body { display: flex; flex-direction: column; gap: 12px; }
 .insp-review { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .insp-judge { margin: 0; font-size: var(--fs-xs); gap: 6px; }

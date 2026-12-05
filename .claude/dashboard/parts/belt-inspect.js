@@ -18,7 +18,8 @@
   // what draws the card's buttons there (acts), and the buttons drawn (actsBox, for actsKey); json: the card as last
   // drawn, so a snapshot that left it as it was draws nothing; dwShut: the owner closed the card's Done-when line;
   // judge: the judge chip open on each review (its index: the chip's label), forgotten when the Inspector closes.
-  const S = { el: null, key: null, card: null, tab: 'steps', ctx: null, acts: null, actsBox: null, actsKey: null, json: null, gone: false, dwShut: false, judge: new Map() };
+  // lines(c): the card's step and live lines for its summary (panels/belt.js), or null (Landed today's cards).
+  const S = { el: null, key: null, card: null, tab: 'steps', ctx: null, acts: null, lines: null, actsBox: null, actsKey: null, json: null, gone: false, dwShut: false, judge: new Map() };
   let live = null;  // the Live Activity modal
 
   // ---- the Stages board ----
@@ -184,10 +185,11 @@
     return el;
   }
   // The Inspector of card c, opened at tab (or the tab it showed for that card, else Steps & Timeline). from: the
-  // control pressed, where Esc gives the focus back; acts(box, c): draws the card's buttons in box (panels/belt.js).
-  // belt false: a card that is not on the belt (Landed today's), which a draw of the belt leaves as it is and a draw of
-  // Landed today draws again (refresh).
-  function open(ctx, c, { tab = null, from = null, acts = null, belt = true } = {}) {
+  // control pressed, where Esc gives the focus back; acts(box, c): draws the card's buttons in box (panels/belt.js);
+  // lines(c): the nodes its summary shows under the title (panels/belt.js: the step's pill with its wait or "Back to
+  // Build", and the live line in full). belt false: a card that is not on the belt (Landed today's), which a draw of the
+  // belt leaves as it is and a draw of Landed today draws again (refresh).
+  function open(ctx, c, { tab = null, from = null, acts = null, lines = null, belt = true } = {}) {
     const OV = window.CT_OVERLAYS;
     if (!OV || !c || typeof c !== 'object') return;
     const k = keyOf(c);
@@ -197,7 +199,7 @@
     // Opened again after a close (or on another card): no judge list open, and the Reviews blocks drawn new.
     if (S.key !== k || !shown()) { S.judge = new Map(); if (el.querySelector('.insp-body').dataset.tab === 'reviews') el.querySelector('.insp-body').dataset.tab = ''; }
     if (tab && R().tabs(c).some(([t]) => t === tab)) S.tab = tab;
-    Object.assign(S, { key: k, card: c, ctx, acts, json: null, gone: false, belt });
+    Object.assign(S, { key: k, card: c, ctx, acts, lines, json: null, gone: false, belt });
     draw();
     OV.dialog(el, 'drawer', el.querySelector('.insp-tabs [aria-selected="true"]'), from);
   }
@@ -264,7 +266,9 @@
     const foot = el.querySelector('.sheet-foot');
     foot.replaceChildren(h('span', 'ct-mono ct-muted', `${c.card}${c.model ? ` · ${ctx.modelName(c.model)}${c.effort ? ` · ${c.effort}` : ''}` : ''}`));
   }
-  // The card's summary above the tabs: its project, reference, parent, lane, step and chips, then its title.
+  // The card's summary above the tabs: its project, reference, parent, lane, step and chips (its stalls, the card it
+  // waits behind, its slot beyond the cap, its split), then its title, then the lines the panel that opened it gives
+  // (S.lines: a belt card's step pill and its live line in full).
   function summary(ctx, c) {
     const h = ctx.h, top = h('div', 'insp-top'), stage = R().stageOf(c);
     top.append(ctx.tag(c.repo), ctx.issueLink(c));
@@ -272,7 +276,7 @@
     if (Number.isInteger(c.lane) && c.lane >= 1) top.append(ctx.chip(`Card ${c.lane}`, 'quiet'));
     top.append(ctx.chip(c.landed === true ? 'Landed' : stage, c.track && c.track.reason ? 'bad' : 'info'), ...noteChips(ctx, c));
     const title = ctx.text.fill(h('p', 'insp-title'), typeof c.title === 'string' && c.title ? c.title : 'untitled', ctx.text.repoOf(c), new Set(), 'title');
-    const out = [top, title];
+    const out = [top, title, ...(S.lines ? S.lines(c) : [])];
     if (S.gone) out.push(h('p', 'board-from insp-gone', 'This card left the belt. What shows here is as it was then.'));
     return out;
   }

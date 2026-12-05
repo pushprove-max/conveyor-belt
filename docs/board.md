@@ -678,11 +678,15 @@ A follow-up on the belt is not counted. The view opens at **List**. The count an
   the full test suite, the open Landing PR and the check run. Click the box, or its **Push & Checks**, to open that
   view for the project of the box.
 
-Click **now:** on a row or a Stages card to open **Live Activity**. It shows the card's title, what the card does now and the raw
+Click **now:** on a row, a Stages card or the Card Inspector to open **Live Activity**. It shows the card's title, what the card does now and the raw
 command or action in a terminal box. **Open Card Inspector** opens the Card Inspector of the card.
 
 **Inspect** opens the **Card Inspector** of the card at the right of the page. Its head shows the card's project,
-issue, lane, step and chips, and its title. It has four tabs. The arrow keys move between the tabs.
+issue, lane, step and chips, and its title. For a card on the belt, the head also shows the step line and the live
+line in full. The step line shows what the card waits on, for example "Waiting on #12 (landing)", and "Review 3
+passed". For a card that went back to Build, it shows **Back to Build** and the reason. The live line shows the time
+in the step, **now:** and what the card does, its model replies, "Push failed" and the reason, and the time since
+its last output. The Card Inspector has four tabs. The arrow keys move between the tabs.
 
 - **Steps & Timeline**: the steps of the card and every recorded step. A test step shows its wait and its run, for
   example "wait 40 s · run 1 min". A lint step has a fold for each lint command. A failed test step has a fold for
