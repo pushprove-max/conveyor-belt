@@ -1057,7 +1057,7 @@ test('with the time option 24-hour, Worker activity and Landed today write 24-ho
   const hm = (min: number) => { const d = new Date(NOW - min * 60_000); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
   const pane = await draw($, 'Pane')
   expect(pane).toMatch(new RegExp(`WORKER ACTIVITY. #3863  build +${hm(10)} PICK ORDER`))
-  expect(pane).toMatch(new RegExp(`Cost${hm(13)} +#3862 `))
+  expect(pane).toMatch(new RegExp(`most recent of 1 ${hm(13)} ✓ #3862 `))
   expect(pane).not.toMatch(/\d [AP]M\b/)
 })
 
@@ -1069,7 +1069,7 @@ test('with the Board\'s Time 24-hour and the time option left at its default, th
   await w.clock.settle()
   const pane = await draw($, 'Pane')
   expect(pane).toMatch(/WORKER ACTIVITY. #3863  build +\d\d:\d\d PICK ORDER/)
-  expect(pane).toMatch(/Cost\d\d:\d\d +#3862 /)
+  expect(pane).toMatch(/most recent of 1 \d\d:\d\d ✓ #3862 /)
   expect(pane).not.toMatch(/\d [AP]M\b/)
 })
 

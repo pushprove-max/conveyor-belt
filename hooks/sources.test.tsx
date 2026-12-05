@@ -1393,7 +1393,7 @@ test('the pane at 60 columns: no line wider than the pane, and each matrix row e
   expect(matrix[3]).toMatch(/^#3864 +✓ ◐ · · · · +\S+ +\$1\.25  Rebuild \/units for Conveyor$/)
   expect(text).toMatch(/\n◆ #3861 Fast lane lands thro… · your yes: Staff land F… +12m\n✗ #3850 Logo upload · blocked: review 3 was NO-GO: … +1h 30m\n/)
   expect(text).toMatch(/\nPICK ORDER +next 5 of 10\+\n( \d #39\d\d Issue \d +P2\n){5}  nothing waiting\nheld back: 3 dormant\n/)
-  expect(text).toMatch(/\nLANDED TODAY · 7 +5 most recent of 7\nLanded +Issue +Verdict +Total +Cost\n(\S+ [AP]M +#380\d +2 reviews +– +\$4\.21\n){5}/)
+  expect(text).toMatch(/\nLANDED TODAY · 7 +5 most recent of 7\n( \S+ [AP]M ✓ #380\d One snapshot record +\$4\.21\n){5}/)
   expect(text).toMatch(/\nFAST LANE      1 commit on fast-lane: A long subject .*…\nRESEARCH LANE  working · last activity 1m ago$/)
 })
 
@@ -1417,6 +1417,25 @@ test('the pane at 60 columns: a landed card waiting for Push landed leaves the o
   expect(lines.find(l => l.includes('#3862'))).toMatch(/ \$4\.21$/)
   expect(lines.find(l => l.includes('#3860'))).toMatch(/ waiting$/)
   expect(lines).toContainEqual(expect.stringMatching(/^ +Landed, waiting for Push landed$/))
+})
+
+// #2880 (D4). Bug it catches: the pane drew LANDED TODAY as a Landed/Issue/Verdict/Total table with no title, so the
+// reader could not tell which work landed. The live belt mockup draws one row per card: the time, ✓, the issue, its
+// title and its cost on the right, on one line; a title too long for the pane is cut, never the cost. Review: the
+// row of a card closed as already fixed lost its `already fixed` label and read as a card that landed.
+test('the pane draws LANDED TODAY as one row per card with its title and its cost, as the live belt mockup does', () => {
+  const landed = [{ ...LANDED[0], title: 'Snapshot rebuild records why it was killed by the watchdog at night' }, LANDED[1], LANDED[2]]
+  const rows = (w: number) => section(paneModel(board({ landed }), w, 0).map(plain).join('\n'), 'LANDED TODAY').split('\n').slice(1)
+  const wide = rows(100)
+  expect(wide.join('\n'), 'no table head').not.toMatch(/Verdict|Total/)
+  expect(wide[0]).toMatch(/^ \S+ [AP]M ✓ #3862 Snapshot rebuild records why it was killed by the watchdog at night +\$4\.21$/)
+  expect(wide[1]).toMatch(/^ \S+ [AP]M ✓ #3860 Health record +not pushed$/)
+  expect(wide[2]).toMatch(/^ \S+ [AP]M ✓ #3858 Already there +already fixed  \$0\.40$/)
+  expect(wide).toHaveLength(3)
+  // At 60 columns the title gives way and the cost stays on the row.
+  const narrow = rows(60)
+  for (const l of narrow) expect(cols(l), `"${l}" at 60 columns`).toBeLessThanOrEqual(60)
+  expect(narrow[0]).toMatch(/^ \S+ [AP]M ✓ #3862 Snapshot rebuild [^$]*… +\$4\.21$/)
 })
 
 // #1585 review. Bugs it catches: in a 32-column pane, `DAY SPEND $4.10 + 1 step not priced` (35 columns) did not fit
@@ -1576,7 +1595,7 @@ test('a card with no issue has a short ID in every table, its whole name moves t
   const activity = activityModel(s, s.snap!, 62, 0).map(plain)
   expect(activity[1], 'WORKER ACTIVITY main-red row').toMatch(/^◐ red fedcba9  /)
   expect(activity[2], 'WORKER ACTIVITY other row').toMatch(/^◐ card 77  /)
-  expect(section(paneModel(s, 100, 0).map(plain).join('\n'), 'LANDED TODAY'), 'LANDED TODAY').toMatch(/\n\S+ [AP]M +red 0123456 +/)
+  expect(section(paneModel(s, 100, 0).map(plain).join('\n'), 'LANDED TODAY'), 'LANDED TODAY').toMatch(/\n \S+ [AP]M ✓ red 0123456 /)
 })
 
 // Issue 1372. Bug it catches: a card id of a card with no issue ends in `-0` (a Foreman order, a Tests page card); the
@@ -1627,9 +1646,9 @@ test('a review follow-up, a split part, a main-red fix card and a Tests page car
   const activity = activityModel(s, s.snap!, 62, 0).map(plain)
   expect(activity.slice(1, 7).map(l => l.slice(2).split('  ')[0])).toEqual(['fu #1571', 'sp #1453 (2/3)', 'red 19e3b6e', 'test snapexe', 'sp #1453', '#1524'])
   const landed = section(pane, 'LANDED TODAY')
-  expect(landed, 'LANDED TODAY').toMatch(/\n\S+ [AP]M +fu #1571 +/)
-  expect(landed, 'LANDED TODAY of a part with its place').toMatch(/\n\S+ [AP]M +sp #1453 \(2\/3\) +/)
-  expect(landed, 'LANDED TODAY of a part with no place').toMatch(/\n\S+ [AP]M +sp #1453 +[^( ]/)
+  expect(landed, 'LANDED TODAY').toMatch(/\n \S+ [AP]M ✓ fu #1571 /)
+  expect(landed, 'LANDED TODAY of a part with its place').toMatch(/\n \S+ [AP]M ✓ sp #1453 \(2\/3\) /)
+  expect(landed, 'LANDED TODAY of a part with no place').toMatch(/\n \S+ [AP]M ✓ sp #1453 [^( ]/)
   const needs = tableText(s, 100)
   // Read from the NEEDS YOU section alone: the same rows on ON THE BELT must not pass these for it.
   const needsYou = section(needs, 'NEEDS YOU')
@@ -1677,7 +1696,7 @@ test('the pane from two projects with 4 cards building, 5 waiting and 20 landed:
   expect(rows.map(l => l.split(/ +/)[0])).toEqual(['#485', '#486', '#487', '#7'])
   for (const l of rows) expect(l).toMatch(/ ◐ · · · · · /)
   expect(text).toMatch(/\nPICK ORDER +0 ready\nWaiting +Requires\n#489 +#485 +#486 +#487 +#488\n#490 +#489\n/)
-  expect(text).toMatch(/\nLANDED TODAY · 20 +5 most recent of 20\n[^]*\n\S+ [AP]M +#400 +✓ GO r2 +\S+ +\$4\.21\n/)
+  expect(text).toMatch(/\nLANDED TODAY · 20 +5 most recent of 20\n \S+ [AP]M ✓ #400 \S.* +\$4\.21\n/)
 })
 
 // Issue 1679. Bug it catches: BUILD MATRIX drew ▶ on the current step of a card that only waits on another card, so

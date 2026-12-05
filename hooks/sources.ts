@@ -1876,8 +1876,8 @@ const notesOf = (s: State): string[] => [...s.notes, ...ageNotes(s)]
 export const tableText = (s: State, w: number): string => (s.snap ? board(s, s.snap, w, false, 0) : [noteLine(s), ...foremanModel(s, w), ...engineModel(s, w), ...testMapModel(s, w)]).map(plain).join('\n')
 
 // The side pane, the Build matrix layout (#497): the head, the count band and the follow-ups figures, the Foreman's state, Machine details (one
-// toggle line until it is opened), then BUILD MATRIX, WORKER ACTIVITY, PICK ORDER and LANDED TODAY, each a table that
-// scans; ON THE BELT (each card's title and step line: paneBelt) is the On the belt tab's. A line that would wrap is cut at the width; a note (a fetch error, a record not read) wraps at its spaces,
+// toggle line until it is opened), then BUILD MATRIX, WORKER ACTIVITY and PICK ORDER, each a table that scans, and
+// LANDED TODAY, a row a card with its title (landedTable); ON THE BELT (each card's title and step line: paneBelt) is the On the belt tab's. A line that would wrap is cut at the width; a note (a fetch error, a record not read) wraps at its spaces,
 // and a word in it wider than the pane (a host file path) breaks between whole characters (pieces).
 const padR = (t: string, n: number) => `${t}${' '.repeat(Math.max(0, n - cols(t)))}`
 const padL = (t: string, n: number) => `${' '.repeat(Math.max(0, n - cols(t)))}${t}`
@@ -2095,41 +2095,34 @@ export const pickModel = (snap: Snap, w: number): Line[] => {
   ]
 }
 
-// LANDED TODAY: the five most recent, a row each: the clock time it landed, the issue, the last verdict and its round,
-// its overall time and its cost (or that it still waits), right-aligned. What it waits for (a track label such as
-// "Landed, waiting for Push landed") goes on a line of its own under its row: in the shared Cost column it widened
-// every row, and a narrow pane cut the other cards' costs off. So do the known dollars and the gap of a card with a step
-// not priced, `$4.10+` in Cost (matrixTable()).
-export const landedTable = (s: State, snap: Snap, w: number): Line[] => {
+// LANDED TODAY (the live belt mockup): the five most recent, a row each: the clock time it landed, ✓, the card's ID
+// and short title, and on the right its cost (or `pushing`, `issue open`, `waiting` or `not pushed`), after
+// `already fixed` for a card closed as already fixed; the title is what gives way. The cost is the short form
+// (`$4.10+`) where the whole text does not fit, with the known dollars and the gap on the line under the row (gapLine). A pane with no room for the cost beside the time, the ID and 6 columns
+// of title gives it on the line under the row in full (dollarsLine). What it waits for (a track label such as
+// "Landed, waiting for Push landed") goes on a line of its own under its row.
+export const landedTable = (snap: Snap, w: number): Line[] => {
   const shown = snap.landed.slice(0, NEXT)
-  const rows = shown.map(l => {
-    const last = l.rounds.at(-1)
-    const verdict: Seg = l.closed ? { t: 'already fixed', d: true } : last ? { t: `✓ ${last.verdict || 'no verdict'} r${last.round}`, c: last.verdict === 'GO' ? C.ok : C.you }
-      : { t: count(l.reviews, 'review'), d: true }
+  const rows = shown.flatMap((l): Line[] => {
     const waits = l.push !== 'now' && !l.issueOpen && l.waits ? l.waits : null
     const state: Seg | null = l.push === 'now' ? { t: 'pushing', c: C.you } : l.issueOpen ? { t: 'issue open', c: C.you } : waits ? { t: 'waiting', c: C.you }
       : l.push === 'failed' || l.pushed === false ? { t: 'not pushed', c: C.you } : null
-    const all = overallOf(l, s.now)
-    return { at: l.at ? clockOf(l.at) : 'time?', id: l.issue ? ref(l) : idOf(l), verdict, total: all === null ? '–' : fmtSec(all), state: state ?? cost(l, true),
-      waits, priced: state ? null : l }
+    const time: Seg = { t: ` ${l.at ? clockOf(l.at) : 'time?'} `, d: true }
+    const lead: Seg[] = [time, { t: '✓ ', c: C.ok }, { t: `${l.issue ? ref(l) : idOf(l)} `, c: C.name, b: true }]
+    const title = kindOf(l)?.title || shortTitle(l.title)
+    // A card closed as already fixed did not land: it says so before its cost.
+    const label: Seg[] = l.closed ? [{ t: 'already fixed', d: true }, { t: '  ' }] : []
+    const full: Seg[] = [...label, state ?? cost(l)]
+    // The empty last choice puts the right part on the line under the row.
+    const right = fitting(state ? [full, []] : [full, [...label, cost(l, true)], []], w, [...lead, { t: ' '.repeat(Math.min(6, cols(title))) }])
+    const pad: Seg = { t: ' '.repeat(cols(time.t)) }
+    const under: Line[] = right.length ? (right === full ? [] : gapLine(l, cols(pad.t), w))
+      : [...(l.closed ? [fitWidth([pad, ...label.slice(0, 1)], w)] : []),...(state ? [fitWidth([pad, state], w)] : dollarsLine(l, cols(pad.t), w))]
+    return [spread([...lead, { t: title, c: C.name }], right.length ? right : null, w), ...under, ...(waits ? [fitWidth([pad, { t: waits, c: C.you }], w)] : [])]
   })
-  const W = (h: string, f: (r: (typeof rows)[number]) => string) => Math.max(cols(h), ...rows.map(r => cols(f(r))))
-  const aW = W('Landed', r => r.at), iW = W('Issue', r => r.id), vW = W('Verdict', r => r.verdict.t), tW = W('Total', r => r.total), cW = W('Cost', r => r.state.t)
-  // A pane too narrow for the whole row leaves the Cost column out: the card's cost, or what it waits for, goes on the
-  // line under its row in full (dollarsLine), so it is never the part cut off.
-  const costCol = aW + iW + vW + tW + cW + 8 <= w
-  const under = (r: (typeof rows)[number]): Line[] => {
-    const waits = r.waits ? [fitWidth([{ t: `${' '.repeat(aW + 2)}` }, { t: r.waits, c: C.you }], w)] : []
-    if (costCol) return [...waits, ...(r.priced ? gapLine(r.priced, aW + 2, w) : [])]
-    return [...(r.priced ? dollarsLine(r.priced, aW + 2, w) : [fitWidth([{ t: ' '.repeat(aW + 2) }, r.state], w)]), ...waits]
-  }
   return [
     section(`LANDED TODAY · ${snap.landedCount}`, snap.landed.length ? `${shown.length} most recent of ${snap.landedCount}` : '', w),
-    ...(rows.length ? [fitWidth([{ t: `${padR('Landed', aW)}  ${padR('Issue', iW)}  ${padR('Verdict', vW)}  ${padL('Total', tW)}${costCol ? `  ${padL('Cost', cW)}` : ''}`, d: true }], w)]
-      : [empty('nothing landed today')]),
-    ...rows.flatMap((r): Line[] => [fitWidth([{ t: `${padR(r.at, aW)}  `, d: true }, { t: `${padR(r.id, iW)}  `, c: C.name, b: true }, { ...r.verdict, t: `${padR(r.verdict.t, vW)}  ` },
-      { t: padL(r.total, tW), d: true }, ...(costCol ? [{ t: '  ' }, { ...r.state, t: padL(r.state.t, cW) }] : [])], w),
-      ...under(r)]),
+    ...(rows.length ? rows : [empty('nothing landed today')]),
   ]
 }
 
@@ -2209,7 +2202,7 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
     ...unpushedLines(snap, w, ''),
     ...pushLines(s, snap, w, ''),
     ...(snap.deploy.length ? [[], ...deployModel(s, snap, w)] : []), [],
-    ...landedTable(s, snap, w),
+    ...landedTable(snap, w),
     ...(lanes.length ? [[], ...lanes.map(l => fitWidth(l, w))] : []),
     ...(notesOf(s).length ? [[], ...notesOf(s).flatMap(n => paneNote(snap, n, w))] : []),
   ] }
