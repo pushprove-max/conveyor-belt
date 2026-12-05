@@ -499,6 +499,7 @@ outkeep() { # <card> <step> <the line>
 # price to read keeps its session's output (outkeep).
 record() { # <card> <issue> <step> <result> [extra json]
   local l
+  case $3 in landed | closed | blocked) [ -z "${kwp:-}" ] || warmoff "$1" ;; esac # the card's keep-warm pings (kwp: card()'s, lib/card.sh) end first, so their warm lines come before its end line (warmoff(), lib/claudelast.sh)
   l=$(line "$@" 2>/dev/null) || l=$(line "$1" "$2" "$3" "$4" "$(jq -cn --arg x "${5:0:300}" '{unread: ("the fields of this line were not one JSON object, so they were left out: " + $x)}')" 2>/dev/null) || l=''
   [ -n "$l" ] && { locked append "$l" || { [ $? != 3 ] && sleep 1 && locked append "$l"; }; } && {
     case $3 in landed | closed | blocked) codeoff "$1" ;; esac # append() ran in locked's subshell: CODE is this shell's

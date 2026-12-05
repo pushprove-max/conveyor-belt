@@ -789,16 +789,17 @@ session's output, which Conveyor removes later. It holds no text of a prompt, a 
 - `serviceTier`: the last `service_tier` that the Codex session file names, when it names one. A Codex that reads your
   `config.toml` can ask for one.
 
-While the review and the judge of a card run, Conveyor keeps the card's last Claude session in the prompt cache for
-the fix. When the `fix` seat could continue that session (the same CLI, model and account), and the session has had no
+From the end of a card's build, through the checks before its review, and while its review and judge run, Conveyor
+keeps the card's last Claude session in the prompt cache for the fix. Before a session of the card starts again (a
+fix, a rebuild or a rebase), Conveyor stops these requests and starts them again after it. It stops them when the card ends. When the `fix` seat could continue that session (the same CLI, model and account), and the session has had no
 answer from the model for the time that the pack's `tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1`). The request has the same tools, Serena
 and route as the session had, so that it uses the same prompt cache. It runs with the card's hooks off, so it gets
 none of the card's allowed permissions: it cannot run a tool that asks for one, such as Bash, Edit or Write. The
 card's denied and ask permissions still apply to it.
-It sends two at most in one review. Each request shows in the card's steps as a `warm` line, and its bar on the card's track ends when the request ended. The card's records keep its tokens. Its dollars count in the card's cost, in the dollar limits and under fix in the Metrics cost by step.
+It sends two at most after each build, fix or rebase session, and two at most in each review. Each request shows in the card's steps as a `warm` line, and its bar on the card's track ends when the request ended. The card's records keep its tokens. Its dollars count in the card's cost, in the dollar limits and under fix in the Metrics cost by step.
 After an answer that reads the session's prompt cache, the time limit for a fix that continues the session starts
 again. A request that gets no answer, or whose answer reads none of that cache, shows `failed` with its reason, the
-time limit does not start again, and Conveyor sends no more requests in that review. Set `tunables.fixWarmPing` to 0 to send none. An
+time limit does not start again, and Conveyor sends no more requests until the next session or review of the card. Set `tunables.fixWarmPing` to 0 to send none. An
 OpenCode, Codex or Antigravity session gets no such request.
 
 A Codex fix session does the same with the card's last Codex session (`codex exec resume <thread_id>`), with the same

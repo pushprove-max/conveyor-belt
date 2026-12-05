@@ -488,21 +488,21 @@ ownerwait() { # <card> <issue> <worktree> <step>
 # are, and the check runs again on its reply, its line carrying that result; a second failure blocks the card with the items listed.
 # Then the docs lines the change leaves untrue that the reply does not keep (docschecked()), and the project's checks
 # (treecheck()), before any review or test: a failure goes to one fix session told their
-# output, and they run again on its change; a second failure blocks the card with that output. A fix session of either that changes the tree has the Done-when check run again on it with the reply that check read (dwagain(), lib/dwwhy.sh), and a failed item blocks the card. Fails when the card blocked.
+# output, and they run again on its change; a second failure blocks the card with that output. A fix session of either that changes the tree has the Done-when check run again on it with the reply that check read (dwagain(), lib/dwwhy.sh), and a failed item blocks the card. Fails when the card blocked. When it holds, the card's keep-warm ping starts (warmon(), lib/claudelast.sh): it keeps the session warm through the checks after it, to the next session, which ends it (began()).
 checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>
   local out t r dwt='' dwr=''
   dwchecked "$@" || return 1; dwt=$(treeof "$3"); dwr=$(lastreply "$3.out" whole) # the tree and reply that check read
   docschecked "$1" "$2" "$3" "$5" "$4" "$dwt" "$dwr" || return 1
   out=$(treecheck "$3"); r=$?
   [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
-  [ $r != 0 ] || return 0
+  [ $r != 0 ] || { warmon "$1" "$2" "$3"; return 0; }
   began "$1" "$2" fix; dwt=$(treeof "$3") # the tree the last Done-when check read: dwchecked()'s, or a DOCSFIX's dwagain()
   t=$(session "$3" "$5"$'\n\n'"$CHECKFIX"$'\n'"$out" fix) || { block "$1" "$2" "$3" "fix: $t"; return 1; }
   dwagain "$1" "$2" "$3" "$4" "$dwt" "$dwr" "$t" "the project's checks failed (test.checkCommand)" || return 1
   ownerwait "$1" "$2" "$3" fix || return 1
   out=$(treecheck "$3"); r=$?
   [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
-  [ $r = 0 ] || { block "$1" "$2" "$3" "the project's checks failed again after their one fix session; nothing landed."$'\n'"$out"; return 1; }
+  [ $r = 0 ] || { block "$1" "$2" "$3" "the project's checks failed again after their one fix session; nothing landed."$'\n'"$out"; return 1; }; warmon "$1" "$2" "$3"
 }
 # The docs part of checked(): the hits docdrift() gives the staged change (which donewhen() staged) that the last
 # session's reply does not keep go to one fix session, told the hits. A hit never blocks the card (a name match can be

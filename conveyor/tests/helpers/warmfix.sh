@@ -9,7 +9,8 @@
 # then the fix session runs on <seat> (fix, a review fix, by default; testFix, a test fix), and exits <exit> (0 by
 # default). Each session's claude arguments are in $STUB/sessions, one a line; the fix's fields in $T/$CASE/fix. With
 # WARMREC set (a case that calls warmrecok), the fix's fields then go to the card records through checked(), as
-# cardland.sh and card.sh write a fix's step line: only then, as checked() stages the worktree's whole change. The
+# cardland.sh and card.sh write a fix's step line: only then, as checked() stages the worktree's whole change, and the
+# keep-warm ping checked() starts then ends there (warmoff), as card()'s return ends it, so none outlives the case. The
 # build's stream has two answers, the first of context 500000: a .claudelast that took its context from the first
 # answer, not the last, fails each case.
 warmfix() { # <ctx> <change> [<exit>] [<seat>]
@@ -22,7 +23,7 @@ warmfix() { # <ctx> <change> [<exit>] [<seat>]
     jq -e ".id == \"b1-2\" and .ctx == '"$1"' and .step == \"build\" and (.end | type) == \"number\"" "$w.claudelast" > /dev/null || { echo "claudelast: $(cat "$w.claudelast")"; exit 5; }
     '"$2"'
     fixrun "$w" "the fix brief" fix '"${4:-fix}"' > "$T/$CASE/fix" || exit 6
-    '"${WARMREC:+checked c7 7 \"\$w\" \"\$(issue 7 2026-01-01)\" \"the fix brief\" fix \"\$(cat \"\$T/\$CASE/fix\")\" || exit 7}"
+    '"${WARMREC:+checked c7 7 \"\$w\" \"\$(issue 7 2026-01-01)\" \"the fix brief\" fix \"\$(cat \"\$T/\$CASE/fix\")\" || exit 7; warmoff}"
   [ "$RC" = "${3:-0}" ] || fail "warmfix $1 '$2' (seat ${4:-fix}): the build or the fix exited $RC, not ${3:-0}: $(cat "$T/$CASE/run.out")"
 }
 # The stream the shared claude stub gives each session ($STUB/claude-usage), as session b1-2: two answers, the first of

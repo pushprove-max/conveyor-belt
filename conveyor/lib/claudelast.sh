@@ -207,7 +207,8 @@ fixwarm() { # <worktree> <card prompt>
   c=$(attemptsout "$2"); t=$(attemptsout "$t")
   [ -n "$c" ] && [[ $t == *"$c"* ]]
 }
-# Keep-warm pings: while a card's review and judge run (cardreview(), lib/card.sh), the session a fix would resume is
+# Keep-warm pings: from the end of a card's session through the checks before its review, and while its review and judge
+# run (warmon(), below), the session a fix would resume is
 # asked for one short answer once it has been idle FIXWARMPING seconds (the pack's tunables.fixWarmPing, tunables(),
 # lib/prompts.sh; 0 or unset: none), so its prompt cache (CLAUDE_CODE_PROMPT_CACHE_TTL) is still warm when the fix
 # starts. WARMPROMPT: what a ping is told; WARMWAIT: the seconds a ping may run.
@@ -285,7 +286,7 @@ warmping() { # <worktree>
     && mv -f "$1.claudelast.new" "$1.claudelast" || { rm -f "$1.claudelast.new"; return 1; }
 }
 # Pings the session <worktree>.claudelast names each time it is due (warmdue()), at most twice, then ends: run in the
-# background for one review pass (cardreview(), lib/card.sh). A TERM (warmstop()) ends it at once in a wait, and after
+# background (warmon()) after a session or for one review pass. A TERM (warmstop()) ends it at once in a wait, and after
 # the end of a ping it is in, so that ping's line and record are whole.
 keepwarm() { # <worktree>
   local n=0 d sp='' stop=''
@@ -304,6 +305,23 @@ warmstop() { # <card> <issue> <worktree> <pid>
     record "$1" "$2" warm "$(jq -r 'if .ok then "ok" else "failed" end' <<<"$f")" "$(jq -c 'del(.ok)' <<<"$f")"
   done < <(jq -c 'objects' "$3.warm" 2>/dev/null)
   rm -f "$3.warm" "$3.warm.out"; return 0
+}
+# A card's one keep-warm handle, kwp (card()'s local, lib/card.sh): "<pid> <the shell that started it (BASHPID)> <card>
+# <issue> <worktree>". warmon() starts keepwarm() of <worktree> once a build, fix or rebase session's checks hold
+# (checked(), lib/donewhen.sh), so the pings run through the checks before the review too, and again for a review (cardreview()); a keepwarm() of this shell still running is
+# kept. warmoff() ends and joins it (warmstop()) before each build, fix or rebase session (began(), lib/card.sh), the
+# removal of its files (tidy(), lib/push.sh), a card's end line (record(), lib/records.sh) and card()'s return, so no ping writes <worktree>.claudelast beside a
+# session and none outlives the card. Only the shell that started it ends it: a subshell cannot wait for it, and
+# would leave the ping running beside the session. With <card>, only that card's.
+warmon() { # <card> <issue> <worktree>
+  local p o; read -r p o _ <<<"${kwp:-}"
+  [ -z "${kwp:-}" ] || [ "$o" != "$BASHPID" ] || ! kill -0 "$p" 2>/dev/null || return 0
+  warmoff; keepwarm "$3" >/dev/null 2>&1 8>&- & kwp="$! $BASHPID $1 $2 $3"
+}
+warmoff() { # [<card>]
+  local p o c i w; [ -n "${kwp:-}" ] || return 0; read -r p o c i w <<<"$kwp"
+  [ "$o" = "$BASHPID" ] && [ "${1:-$c}" = "$c" ] || return 0
+  kwp=''; warmstop "$c" "$i" "$w" "$p"
 }
 # The session id a build cut off (a stall, or an API refusal) resumes, from its output <file>: the one a Claude output
 # names (SESSID) when it holds an answer of the model (an assistant event whose model is not <synthetic>, the name
