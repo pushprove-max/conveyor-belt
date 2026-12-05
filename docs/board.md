@@ -90,12 +90,15 @@ thing and act on it there. Rules holds each thing that you set once.
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
 to build**, **Landed today** and **Needs you**. When the head line is too narrow for all of them, tiles drop from the
 line. **Cost today** and **Needs you** always show (on a tablet or a phone, [Control Tower v2](#control-tower-v2) says
-where they are). The machine head shows "N of M machine slots in use": the slots
-that all projects use, of the machine's limit. A card that lands uses a slot, but **Cards building** does not count it
-against the card cap, so the two figures can differ.
-When the all-projects daily dollar limit is on ([All projects](#all-projects)), the machine head shows "$412.30
-today, every project, of $800.00 all-projects limit", and **Cost today** shows "of $800.00" after its figure. On a
-phone, the folded machine line ends "$412.30 of $800.00 today".
+where they are). The machine head in Machine Pulse shows the machine's name under **Build machine** or **This
+machine**, the machine's state as a chip, then two measures. **Slots** shows "N of M" with a bar under it: the slots
+that all projects use, of the machine's limit. With no limit for the machine, the label is **Slots, no machine
+limit**. A card that lands uses a slot, but **Cards building** does not count it against the card cap, so the two
+figures can differ. **Cost today** shows today's cost of every project. A chip such as "2 steps have no price"
+follows when steps have no price. Point at a measure to read its full words.
+When the all-projects daily dollar limit is on ([All projects](#all-projects)), the cost measure shows "$412.30 of
+$800.00" with a bar, and the **Cost today** tile shows "of $800.00" after its figure. On a desktop the name, the state
+chip and the two measures are one line. On a phone the same parts wrap onto more lines.
 The **Landed today** tile counts each card that landed today in all projects. It shows a dash when a project does not
 give its count. The card that split an issue into slices landed nothing, so no landed count or rate counts it. The
 **Landed today** panel shows the row of that card, but its count and its sum do not count it, so the panel and the
@@ -976,8 +979,10 @@ When the data does not come, they say why.
   of main and how many files are not committed, each as its own count. Under them is the command for the lane now,
   with **Copy**: `conveyor.sh lane fast land`, `conveyor.sh lane fast reset` after its card landed, or the `create`
   command of a lane that has no worktree. A project with no lane shows `conveyor.sh lane fast create` with **Copy**.
-  The landing of the Fast lane shows the card that lands it, and code in its reason shows as code.
-- A blocked landing in the Fast lane shows its reason on one line. Its log is under **Show output**, one row for each
+  The landing of the Fast lane shows the card that lands it, and code in its reason shows as code. While its card is
+  in review, the measure **Review** shows the round, such as "1 of 3", with a bar. A landing that waits for your yes
+  shows its reason in a reason block under its chip.
+- A blocked landing in the Fast lane shows its reason on one line, in a reason block. Its log is under **Show output**, one row for each
   line, with **Copy the raw text**.
 
 ## Set up a new repository
@@ -1124,14 +1129,18 @@ show the Presets view. Click another tile to show the Rules view at that group.
 ### All projects
 
 **All projects** is the first panel of the Rules tab, full width, with the chip **This machine**. It shows in the
-**Projects** view of the bar, above **Projects and Foremen**. **Raise or turn off the limit** in the machine head opens
+**Projects** view of the bar, above **Projects and Foremen**. In **Projects and Foremen**, each project shows its state
+as a chip, then the measures **Cards at once** (the cards running of its limit, with a bar), **Landed today** and **Cost today**. Its rules
+show as the measure **Rules: builds**, a **Follow-ups** or **No follow-ups** chip and the measure **Never**. Its seats
+show as three measures: **Builder**, **Reviewer** and **Judge**, each with its model, or "off" for a judge that is off.
+**Raise or turn off the limit** in the machine head opens
 that view. It has three rows:
 
 - **All-projects daily dollar limit**: **Off** or **On**, a `$` field in whole dollars from 1 to 100000, and **Save**.
   When today's spend of every project on the machine together reaches 90% of the limit, no project starts a new card.
   Cards running finish. Picking starts again at midnight, or when you raise or turn off the limit. A bar shows today's
-  spend, with a mark at the 90% point, and a line under it: "Today $412.30 of $800.00 (52%). The pause comes at
-  $720.00." The bar shows in the warning colour when the limit paused the picks. The pause counts only the steps
+  spend, with a mark at the 90% point, and three measures under it: **Today** "$412.30 of $800.00", **Of the limit**
+  "52%" and **The pause comes at** "$720.00". The bar shows in the warning colour when the limit paused the picks. The pause counts only the steps
   with an exact price, so a day with estimated steps can pass the mark before it pauses. **Save** is off until you change
   the limit. **Save** runs `conveyor.sh machine daylimit` on the build machine. A line under the bar says what the
   build machine answered. A value that is not a whole number of dollars from 1 to 100000 is not sent.

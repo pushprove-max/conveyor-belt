@@ -392,16 +392,18 @@ const machineHead = (w) => w.document.getElementById('machine-head');
 // Bug it catches: the machine line with no word of the limit while it is on, or "of $<limit>" while it is off.
 test('v2 Telemetry: the machine line, its folded phone line and the Cost today tile name the limit while it is on', () => {
   const w = page('projects', dayLimited('running'));
-  assert.equal(flat(machineHead(w).querySelector('.machine-cost')), '$412.30 today, every project, of $800.00 all-projects limit');
-  assert.match(flat(machineHead(w).querySelector('.machine-fold')), /· \$412\.30 of \$800\.00 today/);
+  assert.equal(flat(machineHead(w).querySelector('.machine-cost')), 'Cost today$412.30 of $800.00');
+  assert.equal(machineHead(w).querySelector('.machine-cost').title, 'Today\'s cost of every project: $412.30 of the $800.00 all-projects limit');
+  assert.match(flat(machineHead(w).querySelector('.machine-fold')), /Cost today\$412\.30 of \$800\.00/);
   assert.equal(flat(tile(w, 'today').querySelector('.stat-sub')), 'of $800.00');
   assert.notEqual(tile(w, 'today').dataset.tone, 'warn', 'running: not the warning colour');
   assert.equal(machineHead(w).querySelector('.machine-raise'), null, 'running: no link to raise the limit');
   const off = dayLimited('running');
   off.panels.machine.data.dayUsd = 0;
   const o = page('projects', off);
-  assert.equal(flat(machineHead(o).querySelector('.machine-cost')), '$412.30 today, every project');
-  assert.match(flat(machineHead(o).querySelector('.machine-fold')), /· \$412\.30 today/);
+  assert.equal(flat(machineHead(o).querySelector('.machine-cost')), 'Cost today$412.30');
+  assert.equal(machineHead(o).querySelector('.machine-cost').title, 'Today\'s cost of every project: $412.30');
+  assert.match(flat(machineHead(o).querySelector('.machine-fold')), /Cost today\$412\.30Show$/);
   assert.equal(tile(o, 'today').querySelector('.stat-sub').hidden, true, 'off: no "of" on the tile');
 });
 

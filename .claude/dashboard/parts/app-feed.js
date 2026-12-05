@@ -423,7 +423,7 @@
     setHidden(el, !d);
     if (!d) return;
     try {
-      mod.draw(el, d, { h, chip, money, post, undoLine, pausedSaid, project: projectOnly, sorted: projectSort, setProject, setProjectSort,
+      mod.draw(el, d, { h, chip, money, text: app.findingText, post, undoLine, pausedSaid, project: projectOnly, sorted: projectSort, setProject, setProjectSort,
         updatedAt: () => app.updatedAt, get answerer() { return answerer(); }, panelHref: (id) => app.panelHref(id), goTo: (id) => (modules.has(id) ? (goTo(id), true) : false) });
     } catch { setHidden(el, true); }
   }

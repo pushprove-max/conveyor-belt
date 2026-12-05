@@ -199,7 +199,7 @@ test('v2 marks an estimated cost with ~ in the head tiles, the machine head, Cos
   assert.deepEqual(row(7), ['$2.50', '$2.50'], 'a card row with none stays exact');
   const pick = (g) => cost.querySelector(`table.picks tr[data-group="${g}"]`).cells[4].textContent;
   assert.deepEqual([pick('small docs'), pick('small code')], ['~$5.00', '$3.00'], 'a Pick row with an estimated step, and one with none');
-  assert.equal(w.document.querySelector('#machine-head .machine-cost strong').textContent, '~$4.25', 'the machine head\'s cost today');
+  assert.equal(w.document.querySelector('#machine-head .machine-cost .fact-value').textContent, '~$4.25', 'the machine head\'s cost today');
   const landed = shown(w, 'landed');
   assert.match(flat(landed), /landed .*~\$2\.50/, 'a Landed card with an estimated step');
   assert.match(flat(landed.querySelector('.foot')), /^2 cards, ~\$3\.00 at list prices$/, 'the Landed total, one of its cards estimated');
@@ -235,7 +235,7 @@ test('Telemetry\'s Projects & Foremen marks an estimated project\'s cost today w
   const data = full();
   data.panels.machine.data.projects[0].todayEstimate = 1;
   deliver(w, data);
-  assert.match(flat(shown(w, 'machine')), /~\$4\.25 today/, 'a project\'s cost today');
+  assert.match(flat(shown(w, 'machine')), /Cost today~\$4\.25/, 'a project\'s cost today');
 });
 
 // Bug it catches: a Belt 3D card's details showed an estimated cost so far as exact dollars. jsdom runs no WebGL: a

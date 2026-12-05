@@ -166,8 +166,11 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 /* The machine head, under the tabs on every tab: the machine's state, its slots in use, today's cost, its one control,
    and the project filter and sort. */
 .machine { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); padding: var(--sp-2) var(--sp-5); background: var(--surface); border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
-.machine-name { font-weight: 700; }
-.machine-slots strong, .machine-cost strong { font-variant-numeric: tabular-nums; }
+/* The head's measures keep each value on one line, its bar under it at the measure's width: a bar beside the value
+   makes the row too wide for one line in Machine Pulse (ct-shell.css). */
+.machine > .fact-measure .fact-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.machine > .fact-share .fact-value { display: flex; flex-direction: column; gap: 2px; }
+.machine > .fact-share .fact-bar { width: 100%; }
 .machine-filter, .machine-sort { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .machine .field { flex: none; min-height: 32px; font-size: var(--fs-sm); }
 .machine .btn { min-height: 32px; }
@@ -177,6 +180,7 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .machine-fold { display: none; align-items: center; gap: var(--sp-2); width: 100%; min-height: 36px; padding: 0; background: none; border: 0;
   text-align: left; font-weight: 600; cursor: pointer; }
 .machine-fold-act { margin-left: auto; color: var(--accent); }
+.machine-fold-line { flex: 1; }
 /* A row's project: its name beside a bar of the project's own colour (its place among the host's projects). */
 .project-tag { padding-left: var(--sp-2); border-left: 3px solid var(--border); font-weight: 600; }
 .project-tag[data-hue="0"] { border-left-color: var(--series-1); }

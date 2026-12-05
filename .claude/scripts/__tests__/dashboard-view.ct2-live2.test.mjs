@@ -345,8 +345,15 @@ test('v2 Lanes: the Fast lane shows each of the 6 landing states, and no landing
   ]);
   const w = show(d, '?tab=overview&view=lanes');
   assert.equal(panel(w, 'lanes').hidden, false, 'Lanes shows');
-  assert.match(said(w, 'onbelt'), /^Landing: on the belt \| c9-1 \| review 1 of 3 \| 2 min in this step$/, 'the landing card\'s ID after the chip');
-  assert.equal(said(w, 'waits'), 'Landing: waiting for your yes | The review asks for your yes on lib/x.sh.');
+  assert.match(said(w, 'onbelt'), /^Landing: on the belt \| c9-1 \| Review1 of 3 +\| 2 min in this step$/, 'the landing card\'s ID after the chip');
+  // The review round, a number with a limit, is a measure with its share bar: drawn as plain words it has no bar.
+  assert.equal(laneRow(w, 'onbelt').querySelector('.lane-landing .fact-measure.fact-share .fact-bar')?.getAttribute('aria-label'), '1 of 3', 'the review round as a measure');
+  assert.ok(laneRow(w, 'stuck').querySelector('p.landing-reason').classList.contains('why-block'), 'a blocked landing\'s reason stays a sentence in the reason block');
+  // A waiting landing's reason is a sentence in the reason block too: in the chip's line it has no block's look.
+  assert.equal(said(w, 'waits'), 'Landing: waiting for your yes');
+  const waits = laneRow(w, 'waits').querySelector('p.landing-reason');
+  assert.ok(waits.classList.contains('why-block'), 'a waiting landing\'s reason in the reason block');
+  assert.equal(waits.textContent, 'The review asks for your yes on lib/x.sh.');
   assert.equal(laneRow(w, 'waits').querySelector('.lane-landing code')?.textContent, 'lib/x.sh', 'the waiting reason\'s backticks draw a code span');
   assert.equal(said(w, 'stuck'), 'Landing: blocked');
   const why = laneRow(w, 'stuck').querySelector('p.landing-reason');

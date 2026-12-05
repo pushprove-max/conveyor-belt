@@ -293,7 +293,7 @@
     const tone = (chip && (/chip-(ok|warn|bad)/.exec(chip.className) || [])[1]) || 'warn';
     const word = !m || !chip ? 'Not read' : limited() ? 'Limit paused' : chip.textContent;
     const { slots, cost, day, left } = pulseFigures(m), said = headEl().querySelector('.machine-slots');
-    app.setAttr(b, 'title', [app.answerer() === 'the build machine' ? 'Build machine' : 'This machine', said ? said.textContent : '', left].filter(Boolean).join(' · '));
+    app.setAttr(b, 'title', [app.answerer() === 'the build machine' ? 'Build machine' : 'This machine', said ? said.dataset.said || '' : '', left].filter(Boolean).join(' · '));
     if (!keyed(b, [tone, word, slots, cost, day, left])) return;
     b.replaceChildren(h('span', `pulse-dot ${tone}`), h('span', 'ct-mono pulse-word', word), h('span', 'ct-dim', '·'), h('span', 'ct-mono', `${slots} slots`),
       h('span', 'ct-dim', '·'), h('span', 'ct-mono', `${cost}${day}`));

@@ -23,32 +23,47 @@
   const cap1 = (s) => WORDS.get(s) || s.charAt(0).toUpperCase() + s.slice(1);
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
 
-  function rulesSaid(r) {
-    if (!r || typeof r !== 'object') return 'Rules: not read';
+  // Its rules as the Board's facts (ctx.text): the priorities it builds and the labels it never builds as measures,
+  // follow-ups on or off as a chip.
+  function rulesSaid(r, ctx) {
+    const p = ctx.h('p', 'project-rules fact-row'), measure = ctx.text.measure;
+    if (!r || typeof r !== 'object') { p.append(measure('Rules', 'not read')); return p; }
     const on = ['P0', 'P1', 'P2', 'P3'].filter((k) => r[k] !== false);
     const never = Array.isArray(r.never) ? r.never : [];
-    return `Rules: builds ${on.length ? on.join(', ') : 'no priority'}${r.followups === false ? ', no follow-ups' : ', follow-ups'}${never.length ? `; never ${never.join(', ')}` : ''}`;
+    p.append(measure('Rules: builds', on.length ? on.join(', ') : 'no priority'), r.followups === false ? ctx.chip('No follow-ups', 'quiet') : ctx.chip('Follow-ups', 'ok'));
+    if (never.length) p.append(measure('Never', never.join(', ')));
+    return p;
   }
   const modelOf = (s) => (s && s.model ? `${s.model}${s.effort ? ` · ${s.effort}` : ''}` : 'not read');
   // The review's judge: off, or on with its model in force.
-  const judgeOf = (j) => (j && j.on === false ? 'judge off' : `judge ${j && j.on === true ? modelOf(j) : 'not read'}`);
+  const judgeOf = (j) => (j && j.on === false ? 'off' : j && j.on === true ? modelOf(j) : 'not read');
+  // Its three seats, each a measure under its label: Builder, Reviewer and Judge.
+  function seats(m, ctx) {
+    const p = ctx.h('p', 'project-models fact-row'), measure = ctx.text.measure;
+    if (!m || typeof m !== 'object') p.append(measure('Models', 'not read'));
+    else p.append(measure('Builder', modelOf(m.builder)), measure('Reviewer', modelOf(m.reviewer)), measure('Judge', judgeOf(m.judge)));
+    return p;
+  }
 
   function project(p, ctx) {
-    const h = ctx.h, li = h('li', 'project');
+    const h = ctx.h, li = h('li', 'project'), measure = ctx.text.measure;
     li.dataset.project = p.repo; li.dataset.state = String(p.state); li.dataset.key = `project:${p.repo}`;
     const head = h('div', 'project-head'), name = h('h3', 'project-name');
     name.append(ctx.tag(p.repo));
-    const slots = h('span', 'project-slots', `${num(p.used) ? p.used : '—'}${num(p.cap) ? ` of ${p.cap}` : ''} cards at once`);
+    // Its state a chip; its cards of its own cap a measure with its bar, landed today and today's cost measures; steps
+    // with no price a chip of their own.
+    const slots = measure('Cards at once', num(p.used) ? String(p.used) : '—', num(p.cap) ? String(p.cap) : null);
+    slots.classList.add('project-slots');
     head.append(name, ctx.chip(p.state ? cap1(p.state) : 'State not read', STATE[p.state] || 'warn'), slots,
-      h('span', null, `${p.landedToday} landed today`), h('span', 'num', `${ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0)} today${num(p.todayLeftOut) && p.todayLeftOut > 0 ? ` (${p.todayLeftOut} ${p.todayLeftOut === 1 ? 'step has' : 'steps have'} no price)` : ''}`));
+      measure('Landed today', num(p.landedToday) ? String(p.landedToday) : '—'), measure('Cost today', ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0)));
+    if (num(p.todayLeftOut) && p.todayLeftOut > 0) head.append(ctx.chip(`${p.todayLeftOut} ${p.todayLeftOut === 1 ? 'step has' : 'steps have'} no price`, 'warn'));
     li.append(head);
     // Paused or stopped: who did it and how to start it again, in one line.
     const why = ctx.pausedSaid(p.state, p.repo, p.guard, p.reason, { spent: p.todayUsd, estimate: p.todayEstimate, limit: p.rules ? p.rules.dayusd : null });
     if (why) li.append(h('p', 'project-paused', why));
     if (p.reason) li.append(h('p', 'reason', p.reason));
     // Its rules, its two models and its judge, one line each, so the projects compare side by side.
-    li.append(h('p', 'project-rules', rulesSaid(p.rules)));
-    li.append(h('p', 'project-models', p.models ? `Builder ${modelOf(p.models.builder)}; reviewer ${modelOf(p.models.reviewer)}; ${judgeOf(p.models.judge)}` : 'Models: not read'));
+    li.append(rulesSaid(p.rules, ctx), seats(p.models, ctx));
     // A record not read (no mode): what that stops, and what to try.
     if (p.mode !== 'run' && p.mode !== 'pause' && p.mode !== 'stop') li.append(h('p', 'unknown', `Conveyor could not read its settings on ${ctx.machine}, so it picks no new card. Run Conveyor's control command on ${ctx.machine}: it says what is wrong.`));
     const acts = h('div', 'project-acts');
@@ -179,7 +194,10 @@
     if (d.state === LIMIT) meter.classList.add('over');
     meter.setAttribute('role', 'img');
     meter.setAttribute('aria-label', `Today ${said} of ${ctx.money(set)}, the pause at ${ctx.money(at)}`);
-    return [meter, h('span', 'board-from num', `Today ${said} of ${ctx.money(set)}${pct === null ? '' : ` (${Math.round(pct)}%)`}. The pause comes at ${ctx.money(at)}.`)];
+    // Its figures as measures (ctx.text), the meter above their one bar: it marks where the pause comes.
+    const row = h('span', 'fact-row allp-figures'), measure = ctx.text.measure;
+    row.append(measure('Today', `${said} of ${ctx.money(set)}`), ...(pct === null ? [] : [measure('Of the limit', `${Math.round(pct)}%`)]), measure('The pause comes at', ctx.money(at)));
+    return [meter, row];
   }
   // Save sends the choice shown (cur: {on, value}); apLimit keeps Save and Enter off while it is the limit in force.
   function apSave(ctx, again, cur) {
