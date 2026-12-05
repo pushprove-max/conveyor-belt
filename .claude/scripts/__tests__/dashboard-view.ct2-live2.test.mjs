@@ -127,7 +127,9 @@ test('v2 Release: Release without tests hides for a version at or under the newe
   const w = show();
   assert.equal(label(w, 'release-skip'), 'Release without tests', 'shown for 1.1.0, above v1.0.0');
   for (const v of ['1.0.0', '0.9.9']) { type(w, v); assert.equal(act(card(w), 'release-skip'), null, `hidden for ${v}`); }
-  next(w, data({ ...RUN, step: 'release', ended: '2026-11-14T08:25:00Z', state: 'released', failed: 0, cases: [] }, { tag: 'v1.1.0', next: '1.2.0' }));
+  // The newest tag stays v1.0.0 (not read again yet), so only the released record's own version hides the button: a
+  // skipOf() that lost that check offers Release without tests for 1.1.0 here.
+  next(w, data({ ...RUN, step: 'release', ended: '2026-11-14T08:25:00Z', state: 'released', failed: 0, cases: [] }, { next: '1.2.0' }));
   type(w, '1.1.0');
   assert.equal(act(card(w), 'release-skip'), null, 'hidden for 1.1.0 once released');
 });
@@ -194,26 +196,33 @@ function landedData(cards, count = cards.length) { const d = full(); d.panels.la
 const showLanded = (d) => show(d, '?tab=overview&view=landed');
 const landedRow = (w, card) => panel(w, 'landed').querySelector(`li[data-key="sample/${card}"]`);
 
-// Bugs it catches: a v2 Landed Today row with made-up figures in place of the card's record: no steps to open, no
-// review rounds, an overall time that does not say it holds an earlier attempt, no Done-when line or seats (the
-// Board part's), or a start and overall time drawn for a card whose record has none.
+// Bugs it catches: a v2 Landed Today row with made-up figures in place of the card's record: no steps to open or steps
+// not from its record, no review rounds or a verdict not its own, an overall time that does not say it holds an
+// earlier attempt, no Done-when line or seats (the Board part's) or ones not its own, or a start and overall time drawn for a card whose record has none.
 test('v2 Landed Today: a row shows the card\'s own steps, reviews, earlier attempt, Done-when and seats, and no time it did not read', () => {
   const records = ['building', 'review 1 (GO)', 'landing'].map((name, i) => ({ name, state: 'done', sec: 60, at: iso(T0 - 1800000 + i * 60000) }));
   const d = landedData([
-    landedCard('c5-7', { track: trackOf('++++++', '', { at: null, since: null, records }), rounds: [{ round: 1, verdict: 'GO' }],
+    landedCard('c5-7', { track: trackOf('++++++', '', { at: null, since: null, records }), rounds: [{ round: 1, verdict: 'NO-GO' }, { round: 2, verdict: 'GO' }],
       earlier: [{ card: 'c4-7', start: iso(T0 - 9000000), end: iso(T0 - 7200000), sec: 1800, reason: 'the rebase failed', track: { records } }] }),
     landedCard('c9-9', { issue: 9, url: `${P}/9`, start: null, tookSec: null }),
   ]);
-  d.panels.board.data.landed = [{ ...d.panels.board.data.landed[0], card: 'c5-7', doneWhen: { items: 2, met: 2, failed: [] },
-    seats: { builder: { model: 'claude-opus-5-5', by: 'judge' } } }];
+  d.panels.board.data.landed = [{ ...d.panels.board.data.landed[0], card: 'c5-7', doneWhen: { items: 3, met: 3, failed: [] },
+    seats: { builder: { model: 'claude-fable-5-2', by: 'judge' } } }];
   const w = showLanded(d), row = landedRow(w, 'c5-7');
   assert.equal(panel(w, 'landed').hidden, false, 'Landed Today shows');
   const det = openEvery(w, row.querySelector('details.track-detail'));
-  assert.ok(det.querySelector('ol.timeline'), `its steps open from its record: ${det.outerHTML}`);
-  assert.match(row.querySelector('div.row-meta').textContent, /^Review 1: /, 'its review round');
+  // Each value below is the fixture's own (the records' step names and clock times, the two rounds' verdicts, 3 of 3
+  // met, the Judge's claude-fable-5-2): a row of fixed steps, a fixed verdict or fixed Done-when and seat text fails.
+  // The landed card's own timeline, a child of its details: the earlier attempt's timeline (drawn first, inside it,
+  // from the same records) must not stand in for a landed card whose own steps are gone.
+  const tl = det.querySelector(':scope > ol.timeline');
+  assert.ok(tl, `its steps open from its record: ${det.outerHTML}`);
+  assert.deepEqual(Array.from(tl.querySelectorAll('.tl-tip'), (x) => x.textContent), ['Build: done, 1 min, 11:29 AM to 11:30 AM',
+    'Review 1: done, 1 min, 11:30 AM to 11:31 AM', 'Land: done, 1 min, 11:31 AM to 11:32 AM'], 'the steps and times of its records');
+  assert.equal(row.querySelector('div.row-meta').textContent, 'Review 1: changes askedReview 2: passed', 'each review round with its verdict');
   assert.ok(Array.from(row.querySelectorAll('[title]')).some((x) => /^Includes the earlier attempt/.test(x.title)), 'its overall time says it holds the earlier attempt');
-  assert.ok(row.querySelector('summary[data-act="donewhen"]'), 'its Done-when line, from the Board part');
-  assert.ok(row.querySelector('.board-seats-line'), 'its seats, from the Board part');
+  assert.equal(row.querySelector('summary[data-act="donewhen"]')?.textContent, 'Done when: 3 of 3 met', 'its Done-when line, from the Board part');
+  assert.match(row.querySelector('.board-seats-line')?.textContent ?? '', /The Judge chose claude-fable-5-2/, 'its seats, from the Board part');
   assert.match(landedRow(w, 'c9-9').textContent, /start not read.*overall time not read/, 'no start or time is made up');
 });
 
@@ -386,10 +395,12 @@ test('v2 Lanes: each lane is a card with its project tag, branch and counts, the
   assert.deepEqual(keys.map(cmd), ['conveyor.sh lane fast land', null, 'conveyor.sh lane fast reset', 'conveyor.sh lane research create', 'conveyor.sh lane fast create'], 'the command that applies to each lane now');
   const got = [];
   Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: (t) => { got.push(t); return Promise.resolve(); } } });
-  const copy = laneCard(w, 'bare:none').querySelector('.lane-cmd button');
-  assert.equal(copy.textContent, 'Copy');
-  copy.click();
-  assert.deepEqual(got, ['conveyor.sh lane fast create'], 'Copy puts the command on the clipboard');
+  // Each lane with a command, the configured ones too, has its own Copy: a lane card that shows its command with no
+  // Copy, or a Copy that puts another lane's command, fails here.
+  const copies = keys.map((k) => laneCard(w, k).querySelector('.lane-cmd button'));
+  assert.deepEqual(copies.map((b) => b?.textContent ?? null), ['Copy', null, 'Copy', 'Copy', 'Copy'], 'a Copy beside each command');
+  copies.forEach((b) => b?.click());
+  assert.deepEqual(got, ['conveyor.sh lane fast land', 'conveyor.sh lane fast reset', 'conveyor.sh lane research create', 'conveyor.sh lane fast create'], 'Copy puts its own lane\'s command on the clipboard');
   const why = laneCard(w, 'shop:Fast lane').querySelector('p.landing-reason');
   assert.equal(why.textContent, 'tests failed in lib/pay.sh', 'the first line, with no backticks');
   assert.equal(why.querySelector('code')?.textContent, 'lib/pay.sh', 'the backticks draw a code span');
