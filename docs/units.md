@@ -381,11 +381,13 @@ A word wider than the pane breaks between whole characters.
   to more lines, so none is lost. A reason too wide for one line goes on to more lines at its spaces. A word wider
   than the line breaks between whole characters.
 - **LANDED TODAY · 20**: the count of every card landed today; on the right, `5 most recent of 20`. One row for each of the five most recent cards: the time
-  it landed, `✓`, the issue and its title, and on the right its cost (or `pushing`, `issue open` or `not pushed`):
-  `2:41 PM ✓ #2863 Snapshot rebuild records why it was killed   $4.20`. A title too long for the row is cut, not
-  the cost. A card that still waits shows `waiting` there, and what it waits for (such as
+  it landed, `✓`, the issue and its title, and on the right the last verdict and its round, then its cost (or
+  `pushing`, `issue open` or `not pushed`): `2:41 PM ✓ #2863 Snapshot rebuild records why it was killed  GO r2  $4.20`.
+  The verdict is green for `GO` and in the warning colour for any other verdict (`NO-GO r1`). It is the same text
+  as in `/units`. A card with no review shows no verdict. A title too long for the row is cut first. When the
+  verdict and the cost do not both fit, the row shows the cost and leaves out the verdict. A card that still waits shows `waiting` there, and what it waits for (such as
   `Landed, waiting for Push landed`) on the line under its row. A card closed as already fixed shows `already fixed`
-  before its cost. The card of an issue that was split into parts shows `split, not built` there while its parts
+  before its cost, in the place of the verdict. The card of an issue that was split into parts shows `split, not built` there while its parts
   have yet to land. Such a card landed nothing, so the counts of landed cards leave it out. A card with a step that has no price shows `$4.10 + 1 step not priced` as its cost where the row
   has room for it; if not, it shows `$4.10+`, and `$4.10 + 1 step not priced` on the line under its row. When the
   pane has no room for the cost beside the issue and some of its title, the cost (or what shows in its place) goes
