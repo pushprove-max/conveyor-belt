@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The dashboard page's Tests page, its actions (#521), the second part: no Tests model, the issue preview, and
-// Auto-file (the switch, the preview, the log, a rule's field). The first part is dashboard-view.tests-actions.test.mjs.
+// Auto-file (the switch, the preview, the log, a rule's field). The first part is dashboard-view.ct2-tests-actions.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs (TESTS: three files; TA: the snapshot with the actions).
 import assert from 'node:assert/strict';
 import { boot, deliver, next, settle, act, cases, iso, TA, T0 } from './dashboard-view.helpers.mjs';
