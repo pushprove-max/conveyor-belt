@@ -87,6 +87,9 @@ test('the Tests beat: two files Slower than usual, one Flaky, the rest fine; bot
   assert.match(asked, /\n[0-9a-f]{12}$/, 'the answer ends with the action id, as conveyor.sh testaction prints it');
   const judged = tl.act('testaction', ['judge', 'test/customers-lookup.test.ts'], 4);
   assert.ok(tl.act('testaction', ['judge', 'test/auth.test.ts'], 4) instanceof Error, 'a file with no answer is refused, not run silently');
+  // Only the shapes `conveyor.sh testaction` takes: an explain's --time with its Time setting missing, or one on judge, is refused.
+  assert.ok(tl.act('testaction', ['explain', '--time', 'UTC', over], 4) instanceof Error, 'explain --time with no Time setting is refused');
+  assert.ok(tl.act('testaction', ['judge', '--time', 'UTC', '24-hour', 'test/customers-lookup.test.ts'], 4) instanceof Error, '--time on a judge is refused');
   const acts = (t) => tl.snapshot(t).panels.tests.data.testActions.actions;
   assert.deepEqual(acts(4).map((a) => [a.action, a.state]), [['judge', 'running'], ['explain', 'running']]);
   const [judge, explain] = acts(7);

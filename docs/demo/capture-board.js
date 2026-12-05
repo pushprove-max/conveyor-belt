@@ -12,7 +12,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
-import { address, ready, SEL, testOpened, testRow } from './board-views.js';
+import { address, ready, SEL, testAnswer, testOpened, testRow, testTab } from './board-views.js';
 import { film, installClock } from './frame-clock.js';
 import { BELT3D, createTimeline, TEST_ANSWERS } from './timeline.js';
 
@@ -337,8 +337,10 @@ async function main() {
         // Explain the slowdown is in the row's More menu; Judge is on the row.
         if (how === 'explain') { await click(page, testOpened(file,'[data-act="more"]')); await sleep(400); }
         await click(page, testOpened(file,`[data-act="${how}"]`));
-        await page.waitForSelector(testOpened(file, '.tests-box .tests-result'), { timeout: 20000 });
-        await point(page, testOpened(file,'.tests-out'));
+        // The answer once the action ended; an ended Judge's is on the row's Judge tab, closed until clicked.
+        await page.waitForSelector(testAnswer(file, how), { timeout: 20000 });
+        if (testTab(how) !== 'overview') await click(page, testOpened(file, `[data-act="tab-${testTab(how)}"]`));
+        await point(page, testAnswer(file, how));
         await sleep(1500);
       }
     });

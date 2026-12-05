@@ -8,13 +8,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 import { deliver, next, settle } from './dashboard-view.helpers.mjs';
-import { address, ready, SEL, testOpened, testRow } from '../../../docs/demo/board-views.js';
+import { address, ready, SEL, testAnswer, testOpened, testRow, testTab } from '../../../docs/demo/board-views.js';
 import { createTimeline, TEST_ANSWERS } from '../../../docs/demo/timeline.js';
 
-// v2 at view key, the timeline's snapshot at story second t delivered; the case closes it.
-async function at(key, t) {
+// v2 at view key, the timeline's (tl's) snapshot at story second t delivered; the case closes it.
+async function at(key, t, tl = createTimeline()) {
   const w = v2({ query: new URL(address('https://dash.test', key)).search });
-  deliver(w, createTimeline().snapshot(t));
+  deliver(w, tl.snapshot(t));
   await settle();
   assert.ok(w.document.querySelector(ready(key)), `${key}: ready (${ready(key)}) at ${w.location.href}`);
   return w;
@@ -84,6 +84,38 @@ test('Tests › File Explorer: each file of the beat opens to its action', async
   } finally { w.close(); }
 });
 
+// The tests beat, each action clicked as the beat clicks it, the page's POST /control answered by the demo timeline's
+// act() as capture-board.js's /control route answers it (an Error is its 409), then the snapshot once both ended.
+// Bugs it catches: the demo refused the Board's explain (it sends --time <zone> <hours> before the file), so no answer
+// came; the beat pointed at .tests-out, which an ended Explain or Judge does not draw (its answer is Markdown); and an
+// ended Judge's answer is on the row's Judge tab, hidden until the beat opens it. Each stopped the beat before Belt 3D.
+test('Tests › File Explorer: each action of the beat, clicked, shows once ended the answer the beat points at', async () => {
+  const tl = createTimeline();
+  const w = await at('tests', 3, tl), stub = w.fetch;
+  w.fetch = (url, opt) => {
+    if (url !== 'control') return stub(url, opt);
+    stub(url, opt);  // the stub's checks of the send's shape
+    const m = JSON.parse(opt.body), r = tl.act(m.action, m.args, 3);
+    assert.ok(!(r instanceof Error), `the demo refused ${opt.body}: ${r && r.message}`);
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(r) });
+  };
+  try {
+    for (const [how, { file }] of Object.entries(TEST_ANSWERS)) {
+      await click(w, testRow(file));
+      if (how === 'explain') await click(w, testOpened(file, '[data-act="more"]'));
+      await click(w, testOpened(file, `[data-act="${how}"]`));
+    }
+    assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => p.body.args[0]), Object.keys(TEST_ANSWERS), 'each action was sent');
+    next(w, tl.snapshot(6));
+    await settle();
+    for (const [how, { file }] of Object.entries(TEST_ANSWERS)) {
+      if (!w.document.querySelector(testOpened(file, '.tests-box'))) await click(w, testRow(file));
+      if (testTab(how) !== 'overview') await click(w, testOpened(file, `[data-act="tab-${testTab(how)}"]`));
+      shown(w, testAnswer(file, how));
+    }
+  } finally { w.close(); }
+});
+
 // The README's Belt 3D clip waits for the panel's canvas under the ready state (jsdom draws no canvas).
 test('3D View: ready, with the Belt 3D panel', async () => {
   const w = await at('belt3d', 3);
@@ -94,4 +126,5 @@ test('3D View: ready, with the Belt 3D panel', async () => {
 test('board-views: an unknown view is refused by name', () => {
   assert.throws(() => address('https://dash.test', 'overview'), /no view overview/);
   assert.throws(() => ready('overview'), /no view overview/);
-});
+  // A test action with no known tab fails at once, not as a selector of pane "undefined" that never shows.
+  assert.throws(() => testAnswer('test/orders.test.ts', 'debug'), /no test action debug/);});

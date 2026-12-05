@@ -65,3 +65,13 @@ export const SEL = {
 // A test file's row on Tests › File Explorer (its name opens it), and sel in the row opened under it.
 export const testRow = (file) => `tr.tests-row[data-file="${file}"] [data-act="open"]`;
 export const testOpened = (file, sel) => `tr.tests-open[data-file="${file}"] ${sel}`;
+// The tab of an opened row where its ended action (how) shows: an ended Judge moves to the Judge tab, the rest stay on
+// Overview (panels/tests.js rowActions).
+const TEST_TABS = { explain: 'overview', judge: 'judge' };
+export function testTab(how) {
+  if (!Object.hasOwn(TEST_TABS, how)) throw new Error(`board-views: no test action ${how}`);
+  return TEST_TABS[how];
+}
+// The answer of the file's ended action how (Explain the slowdown, Judge this test) on its tab of the opened row:
+// drawn as Markdown once the action ends (tests-mutation.js boxText), never as the running text's .tests-out.
+export const testAnswer = (file, how) => testOpened(file, `[data-pane="${testTab(how)}"] .tests-box .tests-md`);
