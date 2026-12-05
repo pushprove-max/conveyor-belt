@@ -230,7 +230,7 @@
         | [range($u | length) as $i | ($f[$i] + (if any($up[]; . == $i) then 1 else 0 end)) / 10000];
       def lday: strflocaltime("%Y-%m-%d");
       ($now | hstart) as $h0 | ($t0p | hstart) as $hp
-      | {build: "build", rebase: "build", review: "review", judge: "judge", seats: "judge", split: "judge", fix: "fix", warm: "fix"} as $kind
+      | {build: "build", rebase: "build", review: "review", judge: "judge", seats: "judge", split: "judge", grown: "judge", fit: "judge", fix: "fix", warm: "fix"} as $kind
       # Each hour a step that ran in the stretches $iv ([[<from>, <to>], ...], oldest first) ran in, with the share of its
       # seconds in it; with no seconds, all in the hour of its end.
       | def spans($iv): ($iv | map(.[1] - .[0]) | add) as $t

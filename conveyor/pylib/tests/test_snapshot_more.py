@@ -190,6 +190,22 @@ class Rates(unittest.TestCase):
         tab = timerates.table([{"iv": [[h - 1200, h + 1800]], "e": h + 1800, "usd": 0.0001, "est": False, "k": "build", "o": "other"}], [], 0)
         self.assertAlmostEqual(tab[h]["usd"], 0.00006, places=12, msg=f"the part of a $0.0001 step that ran 30 of its 50 minutes in the hour: {tab}")
 
+    def test_grown_and_fit_steps_are_judge_dollars_as_jq(self):
+        """Bug (#2942): a grown or fit step (a row's judge call: growcheck(), fitrec()) had no kind, so it was no step
+        that ran (ran()) and its dollars were in no kind of the hour. Each is a judge step, in jq's rates() as here: a
+        grown step of $1 and a fit step of $2 are $3 of judge in the last 24 hours, and an unpriced grown step is left out."""
+        timerates = importlib.import_module("pylib.snapshot.timerates")
+        now = calendar.timegm((2026, 11, 14, 12, 0, 0))
+        st = [{"step": "grown", "sec": 60, "usd": 1, "time": "2026-11-14T11:30:00Z"}, {"step": "fit", "sec": 60, "usd": 2, "time": "2026-11-14T11:40:00Z"},
+              {"step": "grown", "sec": 60, "time": "2026-11-14T11:41:00Z"}]
+        prog = snapfix.source("jq/metrics.jq") + "\n.now as $n | rates([{card: \"c1\", issue: 1, result: \"ok\", x: {log: []}, steps: .steps}]; {}; []; []; 60; [];" \
+            " $n; $n - 604800; $n - 1209600; {}; {}; null) | .h24 | [.byStep.judge.usd, .usd, .leftOut]"
+        self.assertEqual(json.loads(jq(prog, {"now": now, "steps": st})), [3, 3, 1], "jq's rates() of a grown and a fit step")
+        h = timerates.hstart(7200 * 1000) + 3600
+        steps = [{"iv": [[h, h + 60]], "e": h + 60, "usd": 1, "est": False, "k": k, "o": "other"} for k in ("grown", "fit")]
+        self.assertTrue(all(timerates.ran({"step": k}) for k in ("grown", "fit")))
+        self.assertEqual(timerates.table(steps, [], 0)[h]["by"], {"judge": 2})
+
     def test_a_test_steps_slot_wait_is_left_out_where_it_was(self):
         """Bug: a test step's slot wait was taken from its start, so a run of 10 minutes, a wait of an hour and a run of 5
         read as 15 minutes at its end, in the hour it only waited. Its waitAt leaves out the hour it waited, as jq's runs."""

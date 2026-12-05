@@ -231,9 +231,12 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
            # priced at its model as the engine's spent() prices it (SPENTSTEPS, lib/records.sh). One with no sec ran no call
            # and costs nothing (spent(), lib/records.sh), so it is no step. So is a split line with no sec: its judge was
            # not asked (splitcall(), lib/slices.sh); one with sec holds that call's tokens and usage, which the Board prices.
+           # So is a grown line (growcheck(), lib/slices.sh), whose judge is asked by splitcall() too.
            # A warm line is priced as a judge line is; one with no usage reached no model, so it is no step either (spent()).
-           elif ($x.step | IN("seats", "build", "review", "test", "fix", "rebase")) or (($x.step | IN("judge", "split")) and ($x | has("sec")))
-             or ($x.step == "warm" and ($x.usage | type) == "object")
+           # So is a fit line (fitrec(), lib/claim.sh): one with a usage holds the fast resolver's judge call, and one with
+           # unread a call whose usage could not be read, a step with no price.
+           elif ($x.step | IN("seats", "build", "review", "test", "fix", "rebase")) or (($x.step | IN("judge", "split", "grown")) and ($x | has("sec")))
+             or (($x.step | IN("warm", "fit")) and ($x.usage | type) == "object") or ($x.step == "fit" and ($x.unread | type) == "string")
              then .s1 += [$x | stepline($gt)]
            elif $x.step == "blocked" and ($x.spent | type) == "object" then .s2 += [$x | spentline($gt)] else . end)
           | .n += 1 | .gt = (if $x.step | IN("judge", "warm") then $gt else $x.time end)

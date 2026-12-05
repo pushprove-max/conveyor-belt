@@ -424,7 +424,8 @@ def _nomark(s, x, gt):
     step = _step(x)
     if s.get("n") == 0 and isnum(s.get("n")):
         s["first"] = {k: x.get(k) for k in FIRST}
-    elif _is(*SESSIONS)(x) or (step in ("judge", "split") and "sec" in x) or (step == "warm" and isinstance(x.get("usage"), dict)):
+    elif _is(*SESSIONS)(x) or (step in ("judge", "split", "grown") and "sec" in x) or (step in ("warm", "fit") and isinstance(x.get("usage"), dict)) \
+            or (step == "fit" and isinstance(x.get("unread"), str)):
         s["s1"] = jadd(s.get("s1"), [stepline(x, gt)])
     elif step == "blocked" and isinstance(x.get("spent"), dict):
         s["s2"] = jadd(s.get("s2"), [spentline(x, gt)])

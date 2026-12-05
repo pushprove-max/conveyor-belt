@@ -193,14 +193,15 @@ t_mergereadmewait() {
 
 # The fast resolver (the owner, 2026-11-18, #381): a card's change and main both changed l4 of a.txt. One judge call
 # (a stub here, its answer <answer>) merges the conflict before any fitting session. Sets w (the worktree), onto (main's
-# commit), mt (the merge with its markers) and rc (fastfit's exit).
+# commit), mt (the merge with its markers), rc (fastfit's exit) and fj (the judge's line fastfit kept). The stub prints
+# FASTLINE, as judgecall() prints its fields, and exits FASTRC (0 when unset).
 fastcase() { # <answer>, as the judge writes it
   # PYMOD: how claimpy() runs pylib.claim, which calls pylib.fastfit (lib/records.sh, which the engine loads first).
   eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^stdbrpc() {/,/^}/p' "$SRC/lib/records.sh"; sed -n '/^claimpy() {/,/^}/p; /^FASTFIT_ASK=/p; /^fastfit() {/,/^}/p' "$SRC/lib/claim.sh")"
   # shellcheck disable=SC2034 # CODE: the folder claimpy() runs pylib.claim from (lib/paths.sh)
-  HERE=$SRC CODE=$SRC; FASTANSWER=$1; w=$T/$CASE/w
+  HERE=$SRC CODE=$SRC; FASTANSWER=$1; w=$T/$CASE/w; fj='not set'
   judgeon() { [ -z "${FASTOFF:-}" ]; }
-  judgecall() { : > "$T/$CASE/called"; printf '%s\n' "$3" > "$T/$CASE/asked"; printf '%s\n' "$FASTANSWER" > "$1.judge"; }
+  judgecall() { : > "$T/$CASE/called"; printf '%s\n' "$3" > "$T/$CASE/asked"; printf '%s\n' "$FASTANSWER" > "$1.judge"; [ -z "${FASTLINE:-}" ] || printf '%s\n' "$FASTLINE"; return "${FASTRC:-0}"; }
   mkdir -p "$w" && git -C "$w" init -q && seq 9 | sed 's/^/l/' > "$w/a.txt" && git -C "$w" add -A && git -C "$w" commit -qm base
   sed -i 's/^l4$/seven/' "$w/a.txt" && git -C "$w" diff --binary > "$w.patch" && git -C "$w" checkout -q -- a.txt
   sed -i 's/^l4$/main4/' "$w/a.txt" && git -C "$w" commit -qam "main moves" && onto=$(git -C "$w" rev-parse HEAD)
@@ -243,4 +244,34 @@ t_fastfitbad() {
 t_fastfitoff() {
   FASTOFF=1 fastcase '{"1": "main4\nseven"}'
   [ $rc = 2 ] && [ ! -e "$T/$CASE/called" ] || fail "the fast resolver ran with the judge off, or did not exit 2 (exit $rc)"
+  [ -z "$fj" ] || fail "the fast resolver that asked no judge kept a judge line: $fj"
+}
+
+# A judge line of a call that ran (sec), as judgecall() prints it: claude-opus-5-5, 50000 output tokens.
+FASTUSE='{"model":"claude-opus-5-5","effort":"high","sec":4,"tokens":{"claude":50000,"codex":0},"usage":{"input":0,"write":0,"write1h":0,"read":0,"output":50000}}'
+
+# Issue 2942 (D1). Bug it catches: fastfit() sent judgecall()'s line, with the call's usage, to /dev/null, so the paid
+# call that merged the conflict was on no card record. The merge fits: fj is the judge's line as it printed it.
+t_fastfituse() {
+  FASTLINE=$FASTUSE fastcase '{"1": "main4\nseven"}'
+  [ $rc = 0 ] && [ "$fj" = "$FASTUSE" ] || fail "the fast resolver that fitted (exit $rc) did not keep the judge's line $FASTUSE: '$fj'"
+}
+
+# Issue 2942 (D1). Bug it catches: a judge call that ran (sec) and failed, a paid call too, left no usage. The stub
+# prints its line with failed and exits 1: no fit (1), and fj holds that line.
+t_fastfitusefailed() {
+  local l; l=$(jq -c '. + {failed: "the judge call failed (exit 1), or gave no answer"}' <<<"$FASTUSE")
+  FASTLINE=$l FASTRC=1 fastcase '{"1": "main4\nseven"}'
+  [ $rc = 1 ] && [ "$fj" = "$l" ] || fail "the fast resolver whose judge call ran and failed (exit $rc) did not keep its line $l: '$fj'"
+}
+
+# Issue 2942 (D1). Bug it catches: a judge line with no sec (judgecall() could not start the call: no seat, say) is
+# no paid call; kept, it would bill a call that never ran. Two lines, or no JSON, are not one judge line either.
+t_fastfitnocall() {
+  local l
+  for l in '{"model":"claude-opus-5-5","failed":"no judge seat"}' "$FASTUSE"$'\n'"$FASTUSE" 'not json'; do
+    FASTLINE=$l FASTRC=1 fastcase '{"1": "main4\nseven"}'
+    [ $rc = 1 ] && [ -z "$fj" ] || fail "the fast resolver kept a judge line of no single call that ran (exit $rc) from the stub's $l: '$fj'"
+    rm -rf "$w" "$w.patch" "$w.judge"
+  done
 }

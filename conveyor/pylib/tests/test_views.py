@@ -70,6 +70,26 @@ class Steps(unittest.TestCase):
             + line("review", judge={"model": "k"}) + "," + line("fix", judge={"sec": None, "usage": {"output": 1}}) + ","
             '{"step":"judge","model":null,"usage":{"output":1},"tokens":null,"time":"2026-11-01T06:00:00Z"}]\n'), ""))
 
+    def test_grown_and_fit_judge_calls_are_steps(self):
+        """Bug caught (#2942): the judge call of a grown change (growcheck(), lib/slices.sh) and of the fast resolver
+        (fitrec(), lib/claim.sh) were no step spent() prices, so the card's dollar limit left them out. A grown or fit
+        line with a usage is a step, whole; one with none (a stand-in judge, a fit with no judge call) is not; and
+        SPENTSTEPS (lib/records.sh), the jq form, gives the same steps.
+        Bug caught (review E2): a grown or fit line whose judge call's usage could not be read (unread) was no step, so
+        spent() counted the card's total as whole and priced where a call ran that it could not price."""
+        u = {"output": 50000}
+        data = "\n".join([line("grown", result="kept", sec=4, model="m", usage=u), line("grown", result="kept"),
+                          line("fit", result="failed", fitKind="judge", sec=2, model="m", usage=u),
+                          line("fit", result="ok", fitKind="clean", sec=0), line("split", result="kept", sec=3, usage=u),
+                          line("grown", result="kept", sec=7, model="m", unread="x"), line("fit", result="ok", fitKind="judge", sec=8, model="m", unread="x"), ""])
+        code, out, err = run("steps", data=data)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual([[s["step"], s.get("sec")] for s in json.loads(out)], [["grown", 4], ["fit", 2], ["grown", 7], ["fit", 8]])
+        records = os.path.join(CONVEYOR, "lib", "records.sh")
+        jq = subprocess.run(["bash", "-c", 'eval "$(sed -n "/^SPENTSTEPS=/,/]\'$/p" "$1")"; jq -cs "$SPENTSTEPS"', "_", records],
+                            input=data, capture_output=True, text=True, check=True)
+        self.assertEqual(jq.stdout, out, "SPENTSTEPS's steps of the grown and fit lines")
+
     def test_strings_as_jq_writes_them(self):
         """Bug caught: a string is escaped otherwise than jq -c escapes it: DEL as \\u007f, other text as it is."""
         self.assertEqual(views.enc(["é\x7f\x1f/<\ud800"]), '["é\\u007f\\u001f/<�"]')
@@ -151,6 +171,29 @@ class Rows(unittest.TestCase):
                             input="\n".join(base + more) + "\n", capture_output=True, text=True, check=True)
         r = json.loads(jq.stdout)[0]
         self.assertEqual([r["step"], r["stage"], r["x"]["at"]], got[0], "rows.jq's stage of the card after its land and fit lines")
+
+    def test_grown_and_fit_judge_calls_are_billed_steps(self):
+        """Bug caught (#2942): the Board billed a split line's judge call (sec) but not a grown line's (growcheck(),
+        lib/slices.sh), nor the fast resolver's on a fit line (fitrec(), lib/claim.sh). A grown line with sec and a fit
+        line with a usage are steps of the row, with their model and usage; a grown line with no sec (no judge asked)
+        and a fit line with no usage (no judge call) are not; rows.jq gives the same steps.
+        Bug caught (review E2): a fit line whose judge call's usage could not be read (unread, a judge that timed out
+        before it gave token counts) was no step, so the Board showed no call where it ran one it could not price."""
+        u, gr = {"output": 50000}, {"mode": "shadow", "files": 5, "limit": 3, "verdict": "keep", "why": "w"}
+        lines = [line("picked", time="2026-11-01T06:00:00Z", title="t"),
+                 line("grown", time="2026-11-01T06:01:00Z", result="kept", sec=4, model="m", usage=u, grown=gr),
+                 line("grown", time="2026-11-01T06:02:00Z", result="kept", grown=gr),
+                 line("fit", time="2026-11-01T06:03:00Z", result="ok", fitKind="judge", sec=5, model="m", usage=u),
+                 line("fit", time="2026-11-01T06:04:00Z", result="ok", fitKind="clean", sec=0),
+                 line("fit", time="2026-11-01T06:05:00Z", result="failed", fitKind="judge", sec=6, model="m", unread="no token usage")]
+        code, out, err = run("rows", *ROWARGS, data="\n".join(lines) + "\n")
+        self.assertEqual((code, err), (0, ""))
+        want = [["grown", "m", u, 4], ["fit", "m", u, 5], ["fit", "m", None, 6]]
+        self.assertEqual([[s["step"], s.get("model"), s.get("usage"), s.get("ran")] for s in json.loads(out)[0]["steps"]], want)
+        jq = subprocess.run(["jq", "-cs", "--argjson", "max", ROWARGS[0], *[a for n, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:])
+                                                                          for a in ("--arg", n, v)], "-f", os.path.join(CONVEYOR, "jq", "rows.jq")],
+                            input="\n".join(lines) + "\n", capture_output=True, text=True, check=True)
+        self.assertEqual([[s["step"], s.get("model"), s.get("usage"), s.get("ran")] for s in json.loads(jq.stdout)[0]["steps"]], want, "rows.jq's steps")
 
     def test_a_loopend_line_gives_its_stop_and_leaves_the_card_at_its_stage(self):
         """Bug caught (review of #2903, F1): the loopend line that cardfix() (lib/card.sh) writes after review 1's

@@ -245,7 +245,7 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
   fi
   # The split line ends the plan: with slices filed, on disk (RECSYNC) before the hold; revive() holds the umbrella of a card stopped between the two. Bugs: held first, a stop between left it held with its plan unrecorded, which no card took up; held after a line a power cut could lose, or not held by revive(), it was built whole beside its slices. A judge asked (splitcall()) puts its call's usage on the line, which the Board prices as the step split. Bug: its tokens were on no line, priced at $0.
   RECSYNC=$(jq -r 'if .filed then 1 else "" end' <<<"$split") record "$1" "$2" split "$(jq -r 'if .verdict == "split" then "split" else "kept" end' <<<"$split")" \
-    "$(jq -c --arg m "$model" --argjson u "${use:-null}" '{split: .} + (if $m != "" and .verdict != "under" then {model: $m} else {} end) + ($u // {} | del(.model))' <<<"$split")"
+    "$(jq -c --arg k split --arg m "$model" --argjson u "${use:-null}" "$JUDGELINE" <<<"$split")"
   jq -e '.filed' <<<"$split" >/dev/null || return 0
   # The umbrella: held, told which slice covers each Done-when item, and its card closed; the issue stays open. Its slices become its parts (GitHub sub-issues): umbrellas() closes it once each is closed or landed.
   # On disk too (CTLSYNC, control() and ctlsync(), lib/control.sh): a power cut keeps the synced split line, and the hold with it. The hold keeps the umbrella's released entry (CONVEYOR_HOLDBY=split), so its parts read the text of the yes (relbody()).
@@ -493,11 +493,11 @@ splitmade() { # <card> <issue> <splitfile or splitcards>
 # core files that stay on the card and 1 to 5 slices (6 parts at most, as a split), each a title, Done-when items and the files it takes (GROWASK).
 # An answer is used only when it holds to the rules (GROWREAD): every file of the change is in exactly one part, the
 # core holds one at least, and a slice depends only on slices before it.
-# The card's grown line records it: result split or kept, grown {mode, files (the count before), limit, verdict
-# (keep, split, invalid, failed), why, core, slices ({title, doneWhen, files, dependsOn}), filed and after (On: the
-# issues filed, and the count once their files are dropped), cards (On, a split part: the cards made for its slices,
-# with filed []), withdrawn (On: the open slices of earlier cards of the
-# issue closed in their place, growprior(); when one cannot be closed, those closed before it), answer}, and model. In Shadow that is all.
+# The card's grown line records it (JUDGELINE, k grown): result split or kept, grown {mode, files (the count before), limit, verdict
+# (keep, split, invalid, failed), why, core, slices ({title, doneWhen, files, dependsOn}), filed and after (On: the issues filed, and the count once their files are dropped),
+# cards (On, a split part: the cards made for its slices, with filed []), withdrawn (On: the open slices of earlier cards of the issue closed in their place, growprior(); when one cannot be closed, those closed before it),
+# answer}, model, and the judge call's effort, sec, tokens and usage (splitcall()'s use, as a split line holds them: spent() and the Board price it). In Shadow that is all.
+JUDGELINE='{($k): .} + (if $m != "" and .verdict != "under" then {model: $m} else {} end) + ($u // {} | del(.model))' # a split or grown line ($k) with splitcall()'s model ($m) and use ($u); an under split asked no judge
 # On, a split part's slices are cards with no GitHub issue (growparts()), with no growprior(), growwait(), growclose() nor
 # growafter() (they read GitHub follow-ups, which a part has none of); its slices' files go back to HEAD and its fix
 # session runs as below. A slice is a split part too, so it is checked again before its own review. On, for an issue, each open
@@ -617,7 +617,7 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
       while IFS= read -r f; do
         if git -C "$3" cat-file -e "HEAD:$f" 2>/dev/null; then git --literal-pathspecs -C "$3" restore --source=HEAD --staged --worktree -- "$f"
         else git --literal-pathspecs -C "$3" rm -qf -- "$f"; fi >/dev/null 2>&1 \
-          || { record "$1" "$2" grown split "$(jq -c --arg m "$model" '{grown: .} + (if $m != "" then {model: $m} else {} end)' <<<"$g")"
+          || { record "$1" "$2" grown split "$(jq -c --arg k grown --arg m "$model" --argjson u "${use:-null}" "$JUDGELINE" <<<"$g")"
                block "$1" "$2" "$3" "split for its size: the engine could not drop $f from the change; its slices are filed as $sn"; return 1; }
       done < <(jq -r '.slices[].files[]' <<<"$g")
       after=$(growfiles "$3" | jq length) || after=null
@@ -625,7 +625,7 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
     fi
   fi
   record "$1" "$2" grown "$(jq -r 'if .verdict == "split" then "split" else "kept" end' <<<"$g")" \
-    "$(jq -c --arg m "$model" '{grown: .} + (if $m != "" then {model: $m} else {} end)' <<<"$g")"
+    "$(jq -c --arg k grown --arg m "$model" --argjson u "${use:-null}" "$JUDGELINE" <<<"$g")"
   jq -e '.filed' <<<"$g" >/dev/null || { [ -n "$part" ] || growbeside "$1" "$2" "$3"; return; }
   began "$1" "$2" fix
   t=$GROWFIX$'\n'$(jq -r '[.cards // (.filed | map("#\(.)")), .slices] | transpose[] | "- \(.[0]) \(.[1].title): \(.[1].files | join(", "))"' <<<"$g"); t=$(WARMRESUME=1 session "$3" "$5"$'\n\n'"$t" fix builder "$t" "$5") \
@@ -720,9 +720,9 @@ growhold() { # <map json>
 }
 # The grown line of card <card> with <grown json>, its why ended by <why>, and the card blocked: a slice it filed may
 # stay open (GitHub did not confirm its close), and the change kept whole beside it could build its work twice. Reads
-# growcheck()'s model.
+# growcheck()'s model and use (JUDGELINE).
 growstop() { # <card> <issue> <worktree> <grown json> <why>
-  record "$1" "$2" grown split "$(jq -c --arg r "$5" --arg m "$model" '{grown: (.why += "; \($r)")} + (if $m != "" then {model: $m} else {} end)' <<<"$4")"
+  record "$1" "$2" grown split "$(jq -c --arg r "$5" --arg k grown --arg m "$model" --argjson u "${use:-null}" ".why += \"; \(\$r)\" | $JUDGELINE" <<<"$4")"
   block "$1" "$2" "$3" "split for its size: $5; the change kept whole beside them could build their work twice"
 }
 # At a turn of the loop, outside the lock: each open issue of the list that is a parent (it has GitHub sub-issues,

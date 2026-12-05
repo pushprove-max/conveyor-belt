@@ -22,7 +22,7 @@ from .jqv import (
 )
 from .metrics import inn, landed, origin, r3, r4, share, spread, totals
 
-KIND = {"build": "build", "rebase": "build", "review": "review", "judge": "judge", "seats": "judge", "split": "judge", "fix": "fix", "warm": "fix"}
+KIND = {"build": "build", "rebase": "build", "review": "review", "judge": "judge", "seats": "judge", "split": "judge", "grown": "judge", "fit": "judge", "fix": "fix", "warm": "fix"}
 # The card origins byOrigin lists, in the order of rates() in jq/metrics.jq (cardorigin()'s, lib/cardlanes.sh).
 ORIGINS = ("github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other")
 STEPSEC = {"slotWait": "slotSec", "build": "buildSec", "review": "reviewSec", "fix": "fixSec", "tests": "testSec", "landing": "landSec",
