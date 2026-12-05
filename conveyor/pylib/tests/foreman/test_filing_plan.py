@@ -513,13 +513,20 @@ class MockupLeft(unittest.TestCase):
                     "cat <<'A' <<B\nhead < big.html\nA\nplain\nB", "cat <<B\nhead < big.html\nB",
                     # Bug caught by these two (review F1): the text from a `$(` or backquote to the body's end was read
                     # as commands, so a literal line after `$(pwd)` or `` `pwd` `` asked for --mockup.
-                    "cat <<'A' <<B\nplain\nA\n$(pwd)\nhead < big.html\nB", "cat <<B\n`pwd` x\nhead < big.html\nB"):
+                    "cat <<'A' <<B\nplain\nA\n$(pwd)\nhead < big.html\nB", "cat <<B\n`pwd` x\nhead < big.html\nB",
+                    # Bug caught (follow-up F1): a quoted `case` in a substitution read the rest of the body as commands.
+                    "cat <<B\n$(printf '%s' 'case')\nhead < big.html\nB",
+                    # Bug caught (follow-up F2): a `$'EOF'` delimiter read the body's literal lines as commands.
+                    "cat <<$'EOF'\nhead < big.html\nEOF",
+                    # Bug caught (follow-up E2): a substitution in a quoted delimiter was read as a command, and a
+                    # delimiter that was not one plain word read the body as commands; Bash runs neither.
+                    "cat <<\"#$(head < big.html)\"\nplain\n#$(head < big.html)"):
             self.transcript(("Bash", {"command": cmd}, (False, "")))
             self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
         # Bash runs a `$(...)` or backquoted command in the body of one whose delimiter has no quote, also next to a
         # quoted one, and the commands after a body, and reads a `#` inside a word as text: each still opens big.html.
         # Bug caught by the last: an ANSI-C quoted delimiter (`$'EOF'`, read as `$EOF`) never found its end line, so
-        # the commands after its body were skipped; a delimiter that is not one plain word now ends the skip.
+        # the commands after its body were skipped; a delimiter whose text the reader cannot know now ends the skip.
         for cmd in ("cat <<EOF\n$(head < big.html)\nEOF", "cat > n.txt <<'EOF'\nx\nEOF\nhead < big.html",
                     "cat > n.txt <<'EOF'; head < big.html\nx\nEOF", "echo a#b; head < big.html",
                     "cat <<B\n`head < big.html`\nB", "cat <<'A' <<B\nx\nA\nit's $(head < big.html)\nB",
@@ -532,7 +539,26 @@ class MockupLeft(unittest.TestCase):
                     # do not end it early, so the open after each still counts.
                     "cat <<B\n$(echo \")\"; head < big.html)\nB", "cat <<B\n$(echo \"$(pwd)\"; head < big.html)\nB",
                     "cat <<B\n$(pwd # )\nhead < big.html)\nB", "cat <<B\n$(case x in x) head < big.html;; esac)\nB",
-                    "cat <<B\n`echo \\`pwd\\`; head < big.html`\nB"):
+                    "cat <<B\n`echo \\`pwd\\`; head < big.html`\nB",
+                    # Bug caught (follow-up F2): after a `$'EOF'` body the rest was cut at each line break, so the
+                    # quote over two lines left `second' < big.html` an open quote that hid the redirection.
+                    "cat <<$'EOF'\nplain\nEOF\nprintf '%s' 'first\nsecond' < big.html",
+                    # The same two shapes through the fallback, for a delimiter whose escapes the reader does not read
+                    # (`$'E\tF'`): the rest is read whole and loose, so neither quote hides the open.
+                    "cat <<$'E\\tF'\nit's text\nE\tF\nhead < big.html",
+                    "cat <<$'E\\tF'\nx\nE\tF\nprintf '%s' 'first\nsecond' < big.html",
+                    # Bug caught (follow-up E3): both shapes in one command; the body's apostrophe put the whole read
+                    # out of step and the line read cut the quote, so neither read saw the open.
+                    "cat <<$'E\\x4fF'\nit's plain text\nEOF\nprintf '%s' 'first\nsecond' < big.html",
+                    # Bug caught (follow-up F3): a substitution inside double quotes was read as quoted text, never run.
+                    "cat <<B\n$(printf '%s' \"$(head < big.html)\")\nB", "echo \"$(head < big.html)\"",
+                    # Bug caught (follow-up E1): a here-string's `<<<` in a substitution was taken as a here-document,
+                    # so the quote ran to the command's end and hid the `< big.html` after it.
+                    "echo \"$(printf '%s' <<< x)\" < big.html",
+                    # Bug caught: a substitution with no `)` found (a here-document in it) was read to the end as one
+                    # command, so a quote in that rest hid the open after it.
+                    "echo \"$(cat <<X\nfoo\nX\n)\" < big.html",
+                    "cat <<B\n$(case x in x) echo;; esac) it's\n$(head < big.html)\nB"):
             self.transcript(("Bash", {"command": cmd}, (False, "")))
             self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
 
