@@ -335,7 +335,10 @@ Conveyor also looks for docs lines that the change makes untrue: a line of a pag
 change removes or renames, and a command or pack setting that the change adds and that no page names. The session's precheck lists
 these. After the session, each one that the reply does not keep goes to one fix session. To keep a line as it is, end
 the reply with `Docs kept: <page>:<line> <why>` (or `Docs kept: <name> <why>` for a name that no page names). A name
-can match by chance, so these lines never block the card.
+can match by chance, so these lines never block the card. When this fix session, or the fix session for the
+project's checks (`test.checkCommand`), changes a file, Conveyor checks the `D<n>` lines of the reply again against
+the changed files. This is the reply that the last Done-when check read, not the fix session's reply. The review, the
+card's `Done when` line on the Board and the issue's close then use that new result.
 
 A main-red fix card runs its cases on main one time before its build session. A case that fails that run keeps the
 card going. When every case passes that run, the card ends as `closed` with no session.

@@ -302,7 +302,7 @@ replyout() { # <worktree>
 # (no Done-when item in either form, or no change: an ALREADY-DONE goes its own way), and keeps the reply's D<n> lines and those notes
 # in <worktree>.donewhen for the review, with a note for each met item that cites no test file (below). On a failure its
 # last line on stderr is `<step>: exit <code>`, after what that step printed, which dwwhy() (lib/dwwhy.sh) reads.
-donewhen() { # <worktree> <issue json>
+donewhen() { # <worktree> <issue json> [<the reply, in place of the last session's: dwagain(), lib/dwwhy.sh>]
   local m k n p miss='[]' cf=() tl=() hl=() tc=() code='' tp untested='[]'
   local -A tt=() rn=()
   local -a DWGONE
@@ -312,7 +312,7 @@ donewhen() { # <worktree> <issue json>
   dwgoneargs
   # The issue and the reply come on stdin and in a file: either can be more than one argument can hold.
   # The reply is read as lastreply() reads it for the fix session (a Claude result, a Codex agent_message, OpenCode text).
-  k=$(jq -c --rawfile r <(lastreply "$1.out" whole) \
+  k=$(jq -c --rawfile r <(if [ $# -gt 2 ]; then printf '%s\n' "$3"; else lastreply "$1.out" whole; fi) \
     --argjson m "$m" --arg wt "$1" "${DWGONE[@]}" "$DONEWHEN" <<<"$2") || { echo "the Done-when jq: exit $?" >&2; return 1; }
   [ -n "$k" ] || return 0
   while IFS=$'\t' read -r n p; do
@@ -488,16 +488,17 @@ ownerwait() { # <card> <issue> <worktree> <step>
 # are, and the check runs again on its reply, its line carrying that result; a second failure blocks the card with the items listed.
 # Then the docs lines the change leaves untrue that the reply does not keep (docschecked()), and the project's checks
 # (treecheck()), before any review or test: a failure goes to one fix session told their
-# output, and they run again on its change; a second failure blocks the card with that output. Fails when the card blocked.
+# output, and they run again on its change; a second failure blocks the card with that output. A fix session of either that changes the tree has the Done-when check run again on it with the reply that check read (dwagain(), lib/dwwhy.sh). Fails when the card blocked.
 checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>
-  dwchecked "$@" && docschecked "$1" "$2" "$3" "$5" || return 1
-  local out t r
+  local out t r dwt='' dwr=''
+  dwchecked "$@" || return 1; dwt=$(treeof "$3"); dwr=$(lastreply "$3.out" whole) # the tree and reply that check read
+  docschecked "$1" "$2" "$3" "$5" "$4" "$dwt" "$dwr" || return 1
   out=$(treecheck "$3"); r=$?
   [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
   [ $r != 0 ] || return 0
-  began "$1" "$2" fix
+  began "$1" "$2" fix; dwt=$(treeof "$3") # the tree the last Done-when check read: dwchecked()'s, or a DOCSFIX's dwagain()
   t=$(session "$3" "$5"$'\n\n'"$CHECKFIX"$'\n'"$out" fix) || { block "$1" "$2" "$3" "fix: $t"; return 1; }
-  record "$1" "$2" fix ok "$(jq -c --arg r "the project's checks failed (test.checkCommand)" '. + {reason: $r}' <<<"$t")"
+  dwagain "$1" "$2" "$3" "$4" "$dwt" "$dwr" "$t" "the project's checks failed (test.checkCommand)" || return 1
   ownerwait "$1" "$2" "$3" fix || return 1
   out=$(treecheck "$3"); r=$?
   [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
@@ -506,13 +507,13 @@ checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <ste
 # The docs part of checked(): the hits docdrift() gives the staged change (which donewhen() staged) that the last
 # session's reply does not keep go to one fix session, told the hits. A hit never blocks the card (a name match can be
 # a false hit), so the card goes on after that session whatever it did. Fails when the card blocked.
-docschecked() { # <card> <issue> <worktree> <the sessions' prompt>
+docschecked() { # <card> <issue> <worktree> <the sessions' prompt> <issue json> <tree before> <reply> (dwagain())
   local h t
   h=$(docdrift "$3" <(lastreply "$3.out" whole)) || { block "$1" "$2" "$3" "the engine could not read the docs lines the change names"; return 1; }
   [ -n "$h" ] || return 0
   began "$1" "$2" fix
   t=$(session "$3" "$4"$'\n\n'"$DOCSFIX"$'\n'"$h" fix) || { block "$1" "$2" "$3" "fix: $t"; return 1; }
-  record "$1" "$2" fix ok "$(jq -c --arg r "docs lines name a changed name: ${h//$'\n'/; }" '. + {reason: $r}' <<<"$t")"
+  dwagain "$1" "$2" "$3" "$5" "$6" "$7" "$t" "docs lines name a changed name: ${h//$'\n'/; }" || return 1
   ownerwait "$1" "$2" "$3" fix
 }
 dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>: the Done-when part of checked()
