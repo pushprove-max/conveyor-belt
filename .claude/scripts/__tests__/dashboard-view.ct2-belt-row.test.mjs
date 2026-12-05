@@ -6,7 +6,7 @@
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { T0, iso, deliver, full, panel, trackOf, counts, cases } from './dashboard-view.helpers.mjs';
-import { v2, flat } from './dashboard-view.ct2-helpers.mjs';
+import { v2, flat, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const BACK = 'main changed lib/a.sh under it';
@@ -43,7 +43,8 @@ const meta = (r) => Array.from(r.querySelector(':scope > .row-meta').children, f
 // head, meta line, track or buttons. c3-63 has recorded steps, so a row that kept the timeline fold fails here.
 test('a row has only its head, one meta line, its track and its three buttons: no review, judge chip, Fix loop ended or now:', () => {
   const w = page(), r = row(w, 'sample:c3-63');
-  assert.deepEqual(Array.from(r.children, (x) => x.className), ['row-main', 'row-meta', 'track6', 'answer card-acts']);
+  assert.deepEqual(Array.from(r.children, (x) => x.className), ['row-main', 'row-meta', 'track-line']);
+  assert.deepEqual(Array.from(r.querySelector('.track-line').children, (x) => x.className), ['track6', 'answer card-acts']);
   assert.equal(r.querySelector('details.track-detail, .more'), null, 'no "Show the time of every step" on the row');
   assert.deepEqual(Array.from(r.querySelector('.row-main').children, flat), ['#63', 'Rebuild the dashboard', '↳ #58']);
   assert.equal(r.querySelectorAll('.track6 > li').length, 6, 'the six steps');
@@ -69,4 +70,18 @@ test('the meta line has the time in this step for a card whose step runs, and no
   // No track yet: the step's start from the card records; a landed card's Push in work counts too.
   assert.ok(meta(row(w, 'sample:c9-70')).includes('under a minute in this step'), JSON.stringify(meta(row(w, 'sample:c9-70'))));
   assert.ok(meta(row(w, 'widgetshop:c6-8')).includes('2 min in this step'), JSON.stringify(meta(row(w, 'widgetshop:c6-8'))));
+});
+
+// Bug it catches: the buttons on a line of their own under the track, or in another order (Inspect last), with other
+// words or actions, or Inspect no longer opening the card's Inspector. The two-press sends of Stop, keep work and
+// Start over from the row are the case "each of a card's buttons sends its action…" in dashboard-view.ct2-belt.test.mjs.
+test('the three buttons follow the track on its line in the order Inspect, Stop keep work, Start over, and Inspect opens the card', () => {
+  const w = page(), r = row(w, 'sample:c3-63'), line = r.querySelector(':scope > .track-line');
+  assert.ok(line.firstElementChild.classList.contains('track6'), 'the track starts the line');
+  const buttons = Array.from(line.querySelectorAll(':scope > .card-acts > button'));
+  assert.deepEqual(buttons.map((b) => b.textContent), ['Inspect', 'Stop, keep work', 'Start over']);
+  assert.deepEqual(buttons.map((b) => b.dataset.act), ['inspect', 'stop-card', 'start-over']);
+  buttons[0].click();
+  const insp = $(w, '#card-inspect');
+  assert.ok(insp && insp.textContent.includes('Rebuild the dashboard'), 'Inspect opens the card\'s Card Inspector');
 });

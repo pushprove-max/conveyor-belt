@@ -105,7 +105,7 @@
     nodes.forEach((n, i) => { if (box.children[i] !== n) box.insertBefore(n, box.children[i] || null); });
   }
 
-  // A card's buttons under its step track (docs/board.md, Tabs and panels: Card buttons), each sent on a second press (ctx.twice) through
+  // A card's buttons after its step track (docs/board.md, Tabs and panels: Card buttons), each sent on a second press (ctx.twice) through
   // POST /control with the card id alone (actions.json). Each is drawn only for a command the engine names in the
   // snapshot's acts, from that command's own check (actsnap(), lib/snapshot.sh), so no button is offered that its
   // command refuses: Skip tests, land (skip-tests <card> land) for land, Skip tests, fix (skip-tests <card> fix) for
@@ -168,7 +168,7 @@
     line.append(...liveParts(ctx, c));
     return [step, line];
   }
-  // inspect: v2's Inspect button, put after the card's buttons, or null.
+  // inspect: v2's Inspect button, put before the card's buttons (Inspect, Stop, keep work, Start over), or null.
   function cardActs(box, c, ctx, acts, inspect = null) {
     const h = ctx.h, note = h('p', 'answer-note'), buttons = [];
     note.setAttribute('aria-live', 'polite');
@@ -191,7 +191,7 @@
       buttons.push(b);
     }
     box.hidden = all.length === 0 && !inspect;
-    box.replaceChildren(...buttons, ...(inspect ? [inspect] : []), note);
+    box.replaceChildren(...(inspect ? [inspect] : []), ...buttons, note);
   }
   // Only the commands this Board knows, each once (Object.hasOwn: not a name such as toString), of card c's acts.
   const canOf = (c) => (Array.isArray(c.acts) ? [...new Set(c.acts)].filter((a) => typeof a === 'string' && Object.hasOwn(ACTS, a)) : []);
@@ -314,7 +314,10 @@
         const li = h('li', 'row belt-card');
         // Only the head, one meta line, the track and the buttons: the live line, the reviews, the note chips, "Back to
         // Build" and every recorded step (its Steps & Timeline tab) are in the card's Inspector (inspectLines, INSPECT).
-        li.append(h('div', 'row-main'), h('p', 'row-meta'), h('ol', 'track6'), h('div', 'answer card-acts'));
+        // The buttons follow the track on its line (.track-line), at the left, and wrap under it when the line has no room.
+        const line = h('div', 'track-line');
+        line.append(h('ol', 'track6'), h('div', 'answer card-acts'));
+        li.append(h('div', 'row-main'), h('p', 'row-meta'), line);
         return li;
       }, (li, c) => {
         // A card whose part is as it was keeps its row as it is: one card's new figures redraw only that card.
@@ -322,7 +325,7 @@
         if (li.json === json && !again) return;
         li.json = json;
         li.card = c;
-        const [head, meta, track, acts] = li.children;
+        const [head, meta, line] = li.children, [track, acts] = line.children;
         // Each part of the row is drawn again only when what it shows changed (its key, kept on the node).
         const redo = (node, key) => { const k = JSON.stringify(key); if (node.key === k && !again) return false; node.key = k; return true; };
         const what = doing(c, ctx);
@@ -383,9 +386,9 @@
         }
         // Its Test step that ran no test stays drawn, skipped as the track gives it, with the rule Skip the Test step on too.
         track.hidden = !ctx.track(track, t, skipped ? false : c.testSkip);
-        // The card's buttons under its track (cardActs), drawn again only when which of them apply changed, so a button
+        // The card's buttons after its track on its line (cardActs), drawn again only when which of them apply changed, so a button
         // armed by its first press stays armed through a refresh of the card's figures.
-        // Only the commands this Board knows (canOf); on v2, then Inspect.
+        // On v2 Inspect first, then only the commands this Board knows (canOf).
         const can = canOf(c);
         if (redo(acts, [c.repo, c.card, ct, ...can])) cardActs(acts, c, ctx, can, ct ? inspectButton(ctx, li) : null);
         // The card's own lines from the Board: its Done-when check, stalls, split and seats, "Waiting behind #N" and the
