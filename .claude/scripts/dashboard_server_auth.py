@@ -244,6 +244,21 @@ def no_login_here(store):
     return store.get(NO_LOGIN_HERE) is not False
 
 
+# The old Board's pages, which no request opens since Control Tower v2 took index.html's place: a signed-in request
+# gets a 404 too, while an installed folder still holds the file (Pages.send_head).
+RETIRED_PAGES = ('account.html',)
+
+
+def retired_page(handler):
+    """Whether the file the handler's request would serve (translate_path) is one of RETIRED_PAGES in its served
+    folder. The files are compared, not the address's text, so another spelling of the path (`//account.html`,
+    `/./account.html`, `/%61ccount.html`) is a retired page too."""
+    # os is the base part's, run in this namespace: globals() names it where a linter reads this file alone.
+    p_, target = globals()['os'].path, handler.translate_path(handler.path)
+    pages = (p_.join(handler.directory, name) for name in RETIRED_PAGES)
+    return p_.isfile(target) and any(p_.isfile(p) and p_.samefile(target, p) for p in pages)
+
+
 def role_of(store, name):
     """The role a logged-in name acts with: LOCAL is an admin; a user, their stored role."""
     return 'admin' if name == LOCAL else users_of(store).get(name, {}).get('role')

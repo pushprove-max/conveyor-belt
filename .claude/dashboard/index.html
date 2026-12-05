@@ -1,93 +1,170 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<html lang="en" data-motion="on" data-density="comfortable">
+<html lang="en" class="ct" data-motion="on" data-density="comfortable">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- Only sibling files load: the page's own code and the data.js it re-reads. -->
+<!-- The Board's page: Control Tower v2. Only sibling files load: the page's own code and the data.js it re-reads, with
+     no inline style or script. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'none'; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>Conveyor Board</title>
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="ct-shell.css">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 </head>
 <body>
-<a class="skip" href="#grid">Skip to the panels</a>
-<header class="top">
-  <div class="brand">
+<a class="skip" href="#main-col">Skip to main content</a>
+<!-- The 56px Top Telemetry Strip. parts/ct-shell.js fills the destinations, the pills and the alert strip. -->
+<header class="topbar">
+  <!-- The Board's logo and its name on the moving belt (app.css, "the name's belt"). -->
+  <a class="ct-brand brand" href="index.html?tab=overview" data-nav="live" title="Conveyor Board">
     <svg class="brand-mark" aria-hidden="true" viewBox="0 0 64 64">
-      <defs><linearGradient id="cv" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b8cf8"/><stop offset="1" stop-color="#4ade80"/></linearGradient></defs>
-      <rect x="1.5" y="1.5" width="61" height="61" rx="17" fill="#151821" stroke="url(#cv)" stroke-width="3"/>
-      <path d="M42.5 20.5A16 16 0 1 0 42.5 43.5" fill="none" stroke="url(#cv)" stroke-width="7.5" stroke-linecap="round"/>
+      <defs><linearGradient id="cv2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b8cf8"/><stop offset="1" stop-color="#4ade80"/></linearGradient></defs>
+      <rect x="1.5" y="1.5" width="61" height="61" rx="17" fill="#151821" stroke="url(#cv2)" stroke-width="3"/>
+      <path d="M42.5 20.5A16 16 0 1 0 42.5 43.5" fill="none" stroke="url(#cv2)" stroke-width="7.5" stroke-linecap="round"/>
       <rect x="35" y="26.5" width="16" height="11" rx="3" fill="#4ade80"/>
     </svg>
-    <h1><span class="word"><span class="belt" aria-hidden="true"></span><span class="roller l" aria-hidden="true"></span><span class="roller r" aria-hidden="true"></span><span class="lane" aria-hidden="true"><span class="parcel"></span></span><span class="w">Conveyor</span></span> <span class="brand-sub">Board</span></h1>
-  </div>
-  <!-- The head line's tiles: head.js states them, app.js draws them from the data the page has. -->
-  <nav id="stats" class="stats" aria-label="At a glance"></nav>
-  <div class="top-meta">
-    <span id="status" class="status" role="status"><span class="chip chip-quiet"><span>Loading</span></span></span>
-    <!-- A newer copy of the page that waits for the owner to finish (app.js, newView). -->
-    <span id="new-view" class="new-view" hidden>New version. <button type="button" id="reload" class="btn btn-quiet">Reload</button></span>
-    <span class="meta">Updated <span id="updated">never</span></span>
-    <span class="meta"><time id="clock">--:--</time></span>
-  </div>
-  <!-- On a phone the buttons are one Menu button's list (app.css, app.js wireMenu); wider, Menu is not shown. -->
-  <div class="top-actions">
-    <button type="button" class="btn top-menu" aria-expanded="false" aria-controls="top-menu-list">Menu</button>
-    <div class="top-menu-list" id="top-menu-list">
-      <a class="btn btn-quiet" href="account.html">Account</a>
-      <!-- Only while the status mark says Stale, No data or Feed stopped (app.js); the Health panel has it always. -->
-      <button type="button" id="restart" class="btn btn-quiet" hidden>Restart the Board's feed</button>
-      <button type="button" id="customize-open" class="btn" aria-expanded="false" aria-controls="customize"><span class="label">Customize</span></button>
-      <!-- The user guide (guide.html), in a new browser tab. -->
-      <a class="btn btn-quiet" href="guide.html" target="_blank" rel="noopener">User Guide</a>
-    </div>
+    <span class="word"><span class="belt" aria-hidden="true"></span><span class="roller l" aria-hidden="true"></span><span class="roller r" aria-hidden="true"></span><span class="lane" aria-hidden="true"><span class="parcel"></span></span><span class="w">Conveyor</span></span>
+  </a>
+
+  <nav id="top-nav" class="top-nav" aria-label="Primary dashboard views"></nav>
+
+  <div class="top-right">
+    <button type="button" id="pill-scope" class="inst-pill" aria-haspopup="dialog" aria-expanded="false" aria-controls="scope-pop" title="Filter projects and sort by project" hidden></button>
+    <button type="button" id="pill-pulse" class="inst-pill" aria-haspopup="dialog" aria-expanded="false" aria-controls="pulse-pop" title="Machine-wide pause, slots, all-projects daily limit, weekly limit and feed"></button>
+    <button type="button" id="pill-needs" class="needs-pill" aria-controls="action-dock" aria-expanded="true" title="Show or hide Needs you (n)"></button>
+    <button type="button" id="btn-cmdk" class="cmdk-trigger util-collapse" title="Open Command Palette (⌘K)" aria-label="Command Palette" aria-haspopup="dialog">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-3.5-3.5"/></svg>
+      <kbd>⌘K</kbd>
+    </button>
+    <button type="button" id="btn-account" class="icon-btn util-collapse" title="Account &amp; Security" aria-label="Account" aria-haspopup="dialog">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4 20a8 8 0 0116 0"/></svg>
+    </button>
+    <!-- Preferences: app.js opens and closes it (#customize, wireCustomize) and draws its choices (drawCustomize). -->
+    <button type="button" id="customize-open" class="icon-btn util-collapse" aria-expanded="false" aria-controls="customize" title="Preferences (theme, density, time, date, open at start)" aria-label="Preferences">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"/></svg>
+      <span class="label" hidden></span>
+    </button>
+    <button type="button" id="btn-keys" class="icon-btn util-collapse" aria-controls="keys" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V7a1 1 0 011-1zM7 10h.01M11 10h.01M15 10h.01M8 14h8"/></svg>
+    </button>
+    <a id="btn-guide" class="icon-btn util-collapse" href="guide.html" target="_blank" rel="noopener" title="User Guide (guide.html)" aria-label="User Guide">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 012-2h12v16H6a2 2 0 00-2 2V5z"/></svg>
+    </a>
+    <button type="button" id="btn-mobile-menu" class="btn btn-quiet" aria-haspopup="dialog" aria-expanded="false" aria-controls="menu-pop" aria-label="Menu">Menu</button>
   </div>
 </header>
-<!-- The tabs: Overview, the live page; Rules, each thing set once; and the others. app.js fills them. -->
-<nav id="tabs" class="tabs" aria-label="Dashboard views"></nav>
-<!-- The machine head, on every tab: the machine's one Conveyor over every project. head.js draws it. -->
-<section id="machine-head" class="machine" aria-label="Conveyor on the build machine" hidden></section>
-<p id="restart-note" class="note" role="status"></p>
-<p id="banner" class="banner" role="alert" hidden></p>
-<p id="announce" class="sr-only" aria-live="polite"></p>
 
-<aside id="customize" class="sheet" aria-label="Customize the dashboard" hidden>
+<!-- Shown while one of its lines has something to say: the machine paused or held by the all-projects daily limit, or
+     Polling with its Restart (parts/ct-shell.js), a feed fault with its Restart (app.js status()), the answer to a
+     restart (#restart-note), or a new version that waits (newView()). -->
+<section id="alert-strip" class="alert-strip" aria-label="Alerts" hidden>
+  <div id="ct-alerts" class="ct-alerts"></div>
+  <div class="row-wrap ct-feed">
+    <p id="banner" class="banner" role="alert" hidden></p>
+    <button type="button" id="restart" class="btn btn-quiet" hidden>Restart the Board's feed</button>
+  </div>
+  <span id="new-view" class="new-view" hidden>New version. <button type="button" id="reload" class="btn btn-quiet">Reload</button></span>
+  <p id="restart-note" class="note" role="status"></p>
+</section>
+<!-- The 7 KPI tiles: head.js states them and app.js draws them in #stats. -->
+<div id="kpi-strip" class="kpi-strip">
+  <nav id="stats" class="stats" aria-label="At a glance"></nav>
+  <div class="kpi-strip-meta">
+    <span id="status" class="status" role="status"><span class="chip chip-quiet"><span>Loading</span></span></span>
+    <span>Updated <span id="updated">never</span></span>
+    <time id="clock">--:--</time>
+  </div>
+</div>
+<nav id="subribbon" class="subribbon" aria-label="Section views" hidden></nav>
+
+<div id="workspace" class="workspace">
+  <main id="main-col" class="main-col">
+    <!-- Single-project steering: on a view with a panel that holds one project, while every project is shown. -->
+    <div id="steer" class="repo-steer" hidden></div>
+    <!-- The panels of the destination in view, in a fixed order (parts/ct-shell.js). -->
+    <div id="grid" class="grid" aria-busy="true"></div>
+  </main>
+  <!-- The Needs you Action Dock: parts/ct-shell.js puts the Needs you panel in it, under its head and filters. -->
+  <aside id="action-dock" class="action-dock" aria-label="Needs you Action Dock" hidden></aside>
+</div>
+
+<!-- The popovers of the strip. Scope, Machine Pulse and Menu: parts/ct-shell.js. Each overlay takes the one slot of
+     parts/ct-overlays.js: the one that opens closes the one before it. -->
+<div id="scope-pop" class="popover ct-pop" role="dialog" aria-label="Project scope and sort" hidden></div>
+<div id="pulse-pop" class="popover ct-pop" role="dialog" aria-label="Machine Pulse" hidden>
+  <!-- head.js draws the machine's state, slots, cost and Pause all projects here, on every view. -->
+  <section id="machine-head" class="machine" aria-label="Conveyor on the build machine" hidden></section>
+  <div id="pulse-more"></div>
+</div>
+<div id="menu-pop" class="popover ct-pop" role="dialog" aria-label="Menu" hidden></div>
+<aside id="customize" class="popover ct-pop ct-prefs" aria-label="Preferences" hidden>
   <header class="sheet-head">
-    <h2>Customize</h2>
+    <h2>Preferences</h2>
     <button type="button" id="customize-close" class="btn btn-quiet">Close</button>
   </header>
-  <p class="sheet-note">Show or hide each panel and set its width here. Drag a panel by its handle to move it, and its lower edge to set its length. Each tab keeps its own layout in this browser.</p>
+  <p class="sheet-note">Saved in this browser. Time and Open at start are also kept on the Board's host.</p>
   <div id="customize-body"></div>
 </aside>
-
-<!-- The page's keys: ? opens this list (app.js, wireKeys). -->
-<aside id="keys" class="sheet" aria-label="Keys" hidden>
-  <header class="sheet-head">
-    <h2>Keys</h2>
-    <button type="button" id="keys-close" class="btn btn-quiet">Close</button>
-  </header>
-  <ul class="sheet-note keys-list">
-    <li><kbd>1</kbd> to <kbd>6</kbd>: open Overview, 3D View, Rules, Tests, Self-heals or Benchmarks</li>
-    <li><kbd>n</kbd>: go to Needs you</li>
-    <li><kbd>/</kbd>: go to the Board filter</li>
-    <li><kbd>?</kbd>: show this list</li>
-  </ul>
-  <p class="sheet-note">The keys do nothing while you type in a field.</p>
-</aside>
-
-<main id="grid" class="grid" aria-busy="true">
-  <!-- Shown until the page's code has run, so the page is never blank. -->
-  <section class="panel" data-size="wide" aria-hidden="true"><div class="panel-body"><div class="skeleton"><span class="bar w60"></span><span class="bar w90"></span><span class="bar w75"></span></div></div></section>
-  <section class="panel" data-size="small" aria-hidden="true"><div class="panel-body"><div class="skeleton"><span class="bar w60"></span><span class="bar w90"></span><span class="bar w75"></span></div></div></section>
-  <section class="panel" data-size="full" aria-hidden="true"><div class="panel-body"><div class="skeleton"><span class="bar w60"></span><span class="bar w90"></span><span class="bar w75"></span></div></div></section>
-</main>
+<!-- The modals and drawers (parts/ct-overlays.js): one at a time, over the page, which is inert behind them. -->
+<div id="overlay-bg" class="overlay-bg" hidden>
+  <!-- ⌘K, Ctrl+K or the strip's button opens it. -->
+  <div id="cmdk" class="modal-card" role="dialog" aria-modal="true" aria-label="Command Palette" hidden>
+    <header class="sheet-head">
+      <h2>Command Palette</h2>
+      <button type="button" class="btn btn-quiet" data-close-overlay>Close</button>
+    </header>
+    <div class="sheet-body">
+      <input type="search" id="cmdk-in" class="cmdk-in" placeholder="Type to go to a view, a card #issue or a rule group, or to change a preference…" aria-label="Find a view, a card, a rule group or an action" autocomplete="off">
+      <div id="cmdk-list" class="cmdk-list"></div>
+    </div>
+    <footer class="sheet-foot">
+      <span class="ct-muted"><kbd>↑</kbd> <kbd>↓</kbd> move · <kbd>↵</kbd> open · <kbd>Esc</kbd> close</span>
+      <span id="cmdk-count" class="ct-mono ct-muted"></span>
+    </footer>
+  </div>
+  <!-- Account & Security: the Account button, Menu or the palette opens it (parts/ct-account.js draws its body). -->
+  <div id="account" class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="account-title" hidden>
+    <header class="sheet-head">
+      <h2 id="account-title">Account &amp; Security</h2>
+      <button type="button" class="btn btn-quiet" data-close-overlay>Close</button>
+    </header>
+    <div id="account-body" class="sheet-body"></div>
+  </div>
+  <!-- The page's keys: ? or the Keys button opens this list. -->
+  <div id="keys" class="modal-card" role="dialog" aria-modal="true" aria-label="Keyboard Shortcuts" hidden>
+    <header class="sheet-head">
+      <h2>Keyboard Shortcuts</h2>
+      <button type="button" id="keys-close" class="btn btn-quiet" data-close-overlay>Close</button>
+    </header>
+    <div class="sheet-body">
+      <h3 class="keys-head">Navigation</h3>
+      <dl class="keys-list">
+        <dt><kbd>1</kbd> – <kbd>8</kbd></dt><dd>Open Live Floor, Queue, 3D View, Tests, Self-heals, Benchmarks, Telemetry or Rules</dd>
+        <dt><kbd>n</kbd></dt><dd>Show or hide the Needs you dock</dd>
+        <dt><kbd>/</kbd></dt><dd>Go to the Queue filter</dd>
+        <dt><kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd></dt><dd>Open the Command Palette</dd>
+        <dt><kbd>t</kbd> / <kbd>d</kbd></dt><dd>Change the theme (Dark or Light) · the density (Comfortable or Compact)</dd>
+        <dt><kbd>?</kbd></dt><dd>Show this list</dd>
+        <dt><kbd>Esc</kbd></dt><dd>Close the open modal, drawer or popover</dd>
+      </dl>
+      <p class="ct-muted keys-note">The keys do nothing while you type in a field, or while a modal or a drawer is open.</p>
+    </div>
+  </div>
+</div>
+<!-- What an action did, with Undo when it can be undone (parts/ct-overlays.js toast()). -->
+<div id="toast-stack" class="toast-stack" role="status" aria-live="polite"></div>
+<p id="announce" class="sr-only" aria-live="polite"></p>
 <noscript><p class="banner">This page needs JavaScript to show what Conveyor is doing.</p></noscript>
 
 <script src="app.js"></script>
 <script src="head.js"></script>
 <script src="panels/index.js"></script>
+<script src="parts/ct-shell-rules.js"></script>
+<script src="parts/ct-overlays.js"></script>
+<script src="parts/ct-account.js"></script>
+<script src="parts/ct-shell.js"></script>
 <script src="boot.js"></script>
 </body>
 </html>

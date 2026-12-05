@@ -18,7 +18,7 @@ trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/out" "$T/auth"
 CONVEYOR_DASHBOARD_AUTH=$T/auth/dashboard-auth.json CONVEYOR_RULING_LOG=$T/rulings.jsonl XDG_CONFIG_HOME=$T/config \
   HOME=$T CONVEYOR_MAIN=$T "$PY" -I - "$HERE/.." "$T/out" <<'EOF'
-import builtins, functools, gzip, http.client, json, os, sys, threading
+import builtins, contextlib, functools, gzip, http.client, json, os, sys, threading
 sys.path.insert(0, sys.argv[1])
 import dashboard_server as ds
 
@@ -184,6 +184,34 @@ r.read()
 check('refused_post_closes', r.status == 401 and r.getheader('Connection') == 'close', (r.status, r.getheaders()))
 check('next_request_after_post', get(c, '/app.js', {'Host': other})[0] == 302, 'the unread body was read as a request')
 c.close()
+# Issue 2796: the old Board's account page still opened for a signed-in request (this device is signed in) after the
+# swap, in any spelling of its path, while an installed folder still holds the file. Each request on its own
+# connection: a 404 closes it.
+PAGES = {'account.html': b'<!doctype html><title>old account page</title>', 'index.html': b'<!doctype html><title>Control Tower</title>'}
+for name, body in PAGES.items():
+    with open(os.path.join(OUT, name), 'wb') as f:
+        f.write(body)
+
+
+def once(method, path, host=HOST):
+    """(status, lower-cased headers, body) of one request on a new connection, closed after it."""
+    with contextlib.closing(http.client.HTTPConnection('127.0.0.1', PORT, timeout=10)) as one:
+        one.request(method, path, headers={'Host': host})
+        r = one.getresponse()
+        return r.status, {k.lower(): v for k, v in r.getheaders()}, r.read()
+
+
+for method in ('GET', 'HEAD'):
+    for path in ('/account.html', '/account.html?tab=overview', '//account.html', '/./account.html', '/%61ccount.html',
+                 '/x/../account.html', '/account.html#top'):
+        s, _, got = once(method, path)
+        check('account_page_gone %s %s' % (method, path), s == 404 and b'old account page' not in got, (method, path, s, got[:200]))
+# The Board's own page still serves, at / and at its name, and with no login the account page asks for one first.
+for path in ('/', '/index.html'):
+    s, _, got = once('GET', path)
+    check('board_page_served %s' % path, s == 200 and got == PAGES['index.html'], (path, s, got[:200]))
+s, h, _ = once('GET', '/account.html', other)
+check('account_page_no_login_asks_login', s == 302 and h.get('location') == '/login', ('GET /account.html', other, s, h))
 srv.shutdown()
 print('PASS: dashboard-server-http (%d checks)' % passed[0])
 EOF
