@@ -39,7 +39,22 @@ def with_ask(line):
     j['needsYou']['asks'] = [json.loads(sys.argv[4])]
     return repo + '\\t' + json.dumps(j)
 asked = '\\n'.join(with_ask(l) for l in text.split('\\n'))
-print(json.dumps([s.units(text, now, limit), s.units(None, now), s.units(partial, now, limit), s.view_html(), s.units(pathed, now, limit), s.units(asked, now, limit)]))`,
+png = lambda n: s.PNG_HEAD + bytes(n - len(s.PNG_HEAD))
+files = {'a' * 40 + '.png': png(100), 'b' * 40 + '.png': png(120), 'c' * 40 + '.png': png(90), 'd' * 40 + '.png': png(400 * 1024 + 1)}
+kept = {'c20261126T120000-bakery-415': ('a', 'b'), 'c20261126T131502-bakery-412': ('c', 'd')}
+def with_shots(line):
+    repo, _, snap = line.partition('\\t')
+    if repo != 'bakery':
+        return line
+    j = json.loads(snap)
+    for x in j['needsYou']['waiting']:
+        b, a = kept[x['card']]
+        x['patch'] = 'p1'
+        x['shots'] = {'patch': 'p1', 'baseCommit': '4958fb6' + '0' * 33, 'shots': [{'file': a * 40 + '.png', 'beforeFile': b * 40 + '.png'}]}
+    return repo + '\\t' + json.dumps(j)
+shot = '\\n'.join(with_shots(l) for l in text.split('\\n'))
+print(json.dumps([s.units(text, now, limit), s.units(None, now), s.units(partial, now, limit), s.view_html(), s.units(pathed, now, limit), s.units(asked, now, limit),
+                  s.units(shot, now, limit, lambda repo, card, f: files.get(f) if repo == 'bakery' else None)]))`,
 join(HERE, 'server.py'), join(HERE, 'fixtures', 'units-answer.txt'), JSON.stringify({
   bakery: { 'c20261126T120000-bakery-415': [{ label: 'changed', path: '.claude/dashboard/queue.js', line: null }], 'c20261126T100000-bakery-399': [{ label: 'test', path: 'conveyor/tests/deps.test.sh', line: 212 }, { label: 'log', path: 'c20261126T100000-bakery-399.test', line: null }] },
   gadgetlab: { 'c20261126T090000-gadgetlab-80': [{ label: 'finding', path: 'lib/machine.sh', line: 607 }] },
@@ -50,7 +65,9 @@ join(HERE, 'server.py'), join(HERE, 'fixtures', 'units-answer.txt'), JSON.string
 // HTML: the view as server.py gives it, with the Board's metrics read in it (view_html). PATHED: the answer with
 // paths on bakery's #415 (waiting for a yes: a changed file), #399 (a failed test at a line and its log) and
 // gadgetlab's #80 (a finding). ASKED: the answer with bakery's #420 waiting for your decision, with its .out log.
-const [GOOD, FAILED, PARTIAL, HTML, PATHED, ASKED] = RESULTS
+// SHOT: the answer with screenshots kept for bakery's two cards waiting for a yes, read through units()' picture
+// reader: #415's Before (100 bytes) and After (120 bytes), #412's Before (90 bytes) and an After of 400 KB + 1 byte.
+const [GOOD, FAILED, PARTIAL, HTML, PATHED, ASKED, SHOT] = RESULTS
 
 // The view with a host that answers each request with answer(method, params); sent: every message the view posted;
 // tick: the view's 30 s refresh, run now. stored: the view's own storage before it loads (the Colours choice).
@@ -167,6 +184,68 @@ test('a card waiting for your decision shows in Needs you with its question, its
   assert.equal(card.querySelector('.finding-at').textContent, 'waiting 1h 0m · c20261126T080000-bakery-420', 'the time and card of ask #420, asked an hour before the 19:12 read')
   assert.deepEqual([...card.querySelectorAll('.u-links')].map(d => [d.querySelector('.lab').textContent, d.querySelector('.meta').textContent, d.querySelector('button.copy').textContent]),
     [['log', 'c20261126T080000-bakery-420.out', 'Copy']], 'the .out log path of ask #420')
+})
+
+// The pictures of a card's row: [its name or alt, the img's src and alt, or null where its alt shows in its place].
+const pics = (li) => [...li.querySelectorAll('.u-shot')].map(f => {
+  const img = f.querySelector('img')
+  return img ? [f.textContent, img.getAttribute('src'), img.getAttribute('alt')] : [f.querySelector('.alt').textContent, null, null]
+})
+
+test('a visible-change card shows its Before and After pictures, and the alt of one the server left out', async () => {
+  // Bug it catches (#2868 D5): the Chat card shows a visible change with no picture, so the owner approves it unseen;
+  // or a picture the server left out (over 400 KB) shows as a broken image, with no alt; or a picture shows on the
+  // wrong card, or swapped; or units() does not hand its reader to pictures() (the tool fails, or gives no picture).
+  // SHOT goes through server.py units() with a picture reader: #415 has both, #412's After is over 400 KB.
+  const data = structuredClone(SHOT)
+  const v = open(host(data))
+  await settle()
+  v.push(data)
+  await settle()
+  const src = (n) => `data:image/png;base64,${Buffer.concat([Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'), Buffer.alloc(n - 16)]).toString('base64')}`
+  const li = (id) => [...v.doc.querySelectorAll('#needs > li')].find(x => x.querySelector('.issue').textContent === id)
+  assert.deepEqual(pics(li('#415')), [['Before', src(100), 'Before: 4958fb6'], ['After', src(120), "After: the card's change"]], 'the pictures of #415')
+  assert.deepEqual(pics(li('#412')), [['Before', src(90), 'Before: 4958fb6'], ["After: the card's change", null, null]], 'the pictures of #412, whose After is over 400 KB')
+  assert.deepEqual(pics(li('#399')), [], 'a blocked card has no pictures')
+  // Bug it catches: the pictures sit under the evidence links, not in their own column beside the card's text as in
+  // the approved Chat mockup. jsdom has no layout, so the check is the row's two columns: the text, then the pictures.
+  assert.deepEqual([...li('#415').children].map(c => c.className), ['u-text', 'u-shots'], 'the columns of #415')
+  assert.ok(li('#415').querySelector('.u-text .finding-claim'), 'the card text is in the left column')
+})
+
+test('the tabs Needs you, On the belt and Landed switch the list, and the card has no action button', async () => {
+  // Bug it catches: the Chat view has no tabs of the approved mockup, so the cards on the belt and those landed
+  // today are only in full screen or not there at all; or the view grows a button that acts on a card (it only reads),
+  // checked on each tab, Needs you with its visible-change cards' pictures (SHOT) first.
+  const data = structuredClone(SHOT)
+  const landed = (n, step, at) => ({ card: `c1-${n}`, issue: n, title: `Card ${n}`, step, time: `2026-11-26T${at}:00Z` })
+  data.structuredContent.records[0].snapshot.landed = [landed(401, 'landed', '18:30'), landed(402, 'closed', '18:00'),
+    landed(403, 'landed', '10:00'), landed(404, 'landed', '09:30'), landed(405, 'landed', '09:00')]
+  data.structuredContent.records[1].snapshot.landed = [landed(90, 'landed', '12:00')]
+  const v = open(host(data))
+  await settle()
+  v.push(data)
+  await settle()
+  const acts = () => [...v.doc.querySelectorAll('#units button')].filter(b => !b.closest('.u-tabs, .tools, .ucard-actions') && !b.classList.contains('copy')).map(b => b.textContent)
+  const tabs = () => [...v.doc.querySelectorAll('.u-tabs [role=tab]')].map(t => `${t.textContent}${t.getAttribute('aria-selected') === 'true' ? ' *' : ''}`)
+  assert.deepEqual(tabs(), ['Needs you7 *', 'On the belt 4', 'Landed 19'], 'the tabs for units-answer.txt, Needs you first')
+  assert.ok(v.doc.querySelector('#needs .u-shot img'), 'Needs you shows a visible-change card with its pictures')
+  assert.deepEqual(acts(), [], 'buttons under Needs you other than the tabs, the head tools, Copy, Open the board and Read again')
+  v.doc.querySelector('.u-tabs [data-tab=belt]').click()
+  await settle()
+  assert.deepEqual(tabs()[1], 'On the belt 4 *')
+  assert.deepEqual(acts(), [], 'buttons under On the belt')
+  assert.deepEqual([...v.doc.querySelectorAll('#belt-rows > li .issue')].map(x => x.textContent), ['#431', '#436', '#429', 'gadgetlab#88'], 'the belt rows, in the snapshot\'s order')
+  assert.equal(v.doc.getElementById('needs'), null, 'Needs you is not drawn under On the belt')
+  v.doc.activeElement.dispatchEvent(new v.win.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  await settle()
+  assert.equal(v.doc.activeElement.dataset.tab, 'landed', 'ArrowRight moves the focus to Landed')
+  assert.deepEqual([...v.doc.querySelectorAll('#landed-rows > li')].map(x => `${x.querySelector('.issue').textContent} ${x.querySelector('.chip').textContent}`),
+    ['#401 landed 6:30 PM', '#402 closed 6:00 PM', 'gadgetlab#90 landed 12:00 PM', '#403 landed 10:00 AM', '#404 landed 9:30 AM'],
+    // Bug it catches: the inline card takes the first five of the projects' lists joined, so gadgetlab's noon landing
+    // is cut for bakery's morning ones.
+    'the inline Landed rows: the newest five of both projects')
+  assert.deepEqual(acts(), [], 'buttons under Landed')
 })
 
 test('the view answers the host teardown and reads no more after it', async () => {

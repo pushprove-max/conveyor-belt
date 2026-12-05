@@ -594,6 +594,19 @@ context does not start a chord at the chat prompt. When a setting is not such a 
 binds the chord, or no bound chord starts with its first key, that action has no key, and a toast says why. The
 plugin reads `keybindings.json` when it loads, so a later change there gets no toast.
 
+To start your chords with a key other than `ctrl+x`, bind a chord that starts with that key in
+`~/.claude/keybindings.json`, in the `Chat` or `Global` context. In this example, `ctrl+k ctrl+t` shows the to-do
+list, so `ctrl+k` starts a chord. Then `ctrl+k u`, `ctrl+k n` and `ctrl+k p` can be the three settings. The file has
+no line for these three chords:
+
+```json
+{
+  "bindings": [
+    { "context": "Chat", "bindings": { "ctrl+k ctrl+t": "app:toggleTodos" } }
+  ]
+}
+```
+
 The keys work at the prompt. The pane does not have to be open or have the focus, and a session that starts with the
 pane off reads the board when you press a key. Each key does the same as a press of its button:
 
@@ -616,9 +629,18 @@ Claude Desktop's Chat tab can show the board as a card in the chat. Ask Claude f
 shows:
 
 - Five figures: On belt, Ready, Waiting, Needs you and Day spend.
-- The first five cards that need you, then `and N more` when there are more. As on the Board, a card that waits for
+- Three tabs: **Needs you** with its count, **On the belt** with the count of cards on the belt, and **Landed** with
+  the count of cards landed today. The card opens on Needs you. Click a tab, or move between them with the arrow
+  keys, to show its list. On the belt lists each card with its step. Landed lists today's cards of all projects,
+  newest first, each with `landed` or `closed` and its time.
+- The first five cards of the tab, then `and N more` when there are more. As on the Board, a card that waits for
   your decision is one of them, with its question and `waits for your decision`. It shows first, with the cards
   that wait for your yes, and Needs you counts it.
+- To the right of the text of a card that waits for your yes to a visible change, its Before and After pictures
+  side by side (under the text when the card is narrow), the same pair as in [The Needs you tab](#the-needs-you-tab). When a picture cannot show, its text shows in its place:
+  `Before: 4958fb6`, `Before: none taken` or `After: the card's change`. The text shows when the picture is not
+  there, is not a PNG file or is over 400 KB. When the snapshots come from a build machine, each picture is copied
+  first to `~/.cache/conveyor/units/<card>/`. A picture that did not come is asked for again a minute later.
 - Under a card that needs you, the paths of its [links to the evidence](#links-to-the-evidence), one a line: the
   label, then the path in a fixed-width font, for example `test tests/test_cart.py:212`, and a **Copy**
   button. Copy puts the path, with its line, on your clipboard, and the button then says `Copied`. When Claude
@@ -642,7 +664,8 @@ shows:
   the time of the last good read and why the read failed. When no read has worked yet, the card shows no board, and
   the foot line says `no read has worked yet:` with why the read failed.
 
-The card only reads. Claude also gets the board as text, the head lines that `/units` shows.
+The card only reads: it has no buttons that act on a card. To approve, retry or close a card, use the Board or the
+pane. Claude also gets the board as text, the head lines that `/units` shows.
 
 To install it, run `conveyor.sh setup desktop` in your project's checkout. It writes the file
 `conveyor-units.mcpb` in the `desktop` folder of the state folder. On macOS, it opens the file, and Claude Desktop

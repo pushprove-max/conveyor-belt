@@ -6,13 +6,15 @@ One tool, `units`: it runs hooks/units-fetch.sh as /units runs it (hooks/units.t
 reads its answer with a port of the parse in hooks/sources.ts (parseFetch, and the parts of boardOf and headerModel
 the head needs), and with the weekly limit in the Board's limit.json gives the head lines /units prints as its text, and
 the fetch's answer as its structured content, each record's snapshot with its own field names, and each belt card's
-step and step bar as /units draws them (belt_bars), and each needs-you card's paths as /units takes them (need_paths).
+step and step bar as /units draws them (belt_bars), each needs-you card's paths as /units takes them (need_paths),
+and each card waiting for a yes to a visible change with its Before and After pictures as base64 PNG (pictures).
 The tool names the view
 ui://conveyor/units, view.html beside this file, which Desktop draws. It only reads.
 
 Usage: server.py [<checkout>]: the project's main checkout, where the fetch runs (default: the one this file is in).
 The fetch is the one /units runs: the install of the project's engine, else the plugin's own beside this file.
 """
+import base64
 import json
 import math
 import os
@@ -356,26 +358,133 @@ def need_paths(recs):
             if isinstance(x.get("paths"), list) and x["paths"]]
 
 
+# ---- the Before and After pictures of a card waiting for a yes to a visible change ----
+
+# A picture goes in the structured content only up to 400 KB: the content holds it whole, as base64.
+PIC_BYTES = 400 * 1024
+# A picture not found is asked for again a minute later, as /units asks (units-actions.tsx PIC_RETRY_MS).
+PIC_RETRY = 60
+SHOT = re.compile(r"[0-9a-f]{40,64}\.png")
+HASH = re.compile(r"[0-9a-f]{40,64}")
+# A PNG's signature, then the length and name of its first chunk, IHDR.
+PNG_HEAD = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
+
+
+def shots_of(x):
+    """A waiting card's pictures as sources.ts shotsPart picks them: {base, before, after} (base the base commit, None
+    when the snapshot gives none; before None when no Before was taken or there is no base), only while the shots were
+    kept for the card's patch as it is now, of the first screenshot named as a kept PNG, the first with a Before where
+    one has it. None with no such screenshot."""
+    s = x.get("shots")
+    if not isinstance(s, dict) or not isinstance(x.get("patch"), str) or not x["patch"] or s.get("patch") != x["patch"] \
+            or not isinstance(s.get("shots"), list):
+        return None
+    base = s["baseCommit"] if isinstance(s.get("baseCommit"), str) and HASH.fullmatch(s["baseCommit"]) else None
+    pairs = [{"after": y["file"], "before": y["beforeFile"] if base and isinstance(y.get("beforeFile"), str)
+              and SHOT.fullmatch(y["beforeFile"]) else None}
+             for y in s["shots"] if isinstance(y, dict) and isinstance(y.get("file"), str) and SHOT.fullmatch(y["file"])]
+    pair = next((y for y in pairs if y["before"]), pairs[0] if pairs else None)
+    return {"base": base, **pair} if pair else None
+
+
+def png_b64(b):
+    """bytes as the base64 the view draws: None unless a PNG (its signature and IHDR) of at most PIC_BYTES."""
+    ok = isinstance(b, bytes) and len(b) >= 33 and len(b) <= PIC_BYTES and b.startswith(PNG_HEAD)
+    return base64.b64encode(b).decode("ascii") if ok else None
+
+
+def pictures(recs, read):
+    """Each card waiting for a yes to a visible change, with its record's repo, in the records' order: {repo, card,
+    before, after}, each picture {alt, png}: png the base64 of its PNG (read(repo, card, file) gives its bytes or None;
+    png_b64), None when there is none to show, and the view shows its alt: `Before: <base commit>` (`Before: none
+    taken` with no base commit) and `After: the card's change`, as /units names them."""
+    out = []
+    for repo, j in recs:
+        for x in j["needsYou"]["waiting"]:
+            s = shots_of(x) or {"base": None, "before": None, "after": None}
+            card = one(x.get("card"))
+            png = [png_b64(read(repo, card, f)) if f and card else None for f in (s["before"], s["after"])]
+            out.append({"repo": repo, "card": card,
+                        "before": {"alt": f"Before: {s['base'][:7]}" if s["base"] else "Before: none taken", "png": png[0]},
+                        "after": {"alt": "After: the card's change", "png": png[1]}})
+    return out
+
+
+def read_shot(fetch, checkout, repo, card, file):
+    """A card's kept picture, as /units reads one (units-actions.tsx fileOf and readPic): the fetch's file mode finds it,
+    or copies it from a build machine to ~/.cache/conveyor/units/<card>/, and prints its path; at most PIC_BYTES + 1
+    bytes of it (one larger is not shown). None when the fetch has no file mode (it would run a whole fetch), or it
+    finds no file."""
+    try:
+        if '"$mode" = file' not in Path(fetch).read_text(encoding="utf-8", errors="replace"):
+            return None
+        r = subprocess.run(["bash", str(fetch), "file", repo, card, "shot", file], cwd=checkout, capture_output=True,
+                           timeout=FETCH_TIMEOUT, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    path = r.stdout.decode("utf-8", "replace").strip()
+    if r.returncode != 0 or not path or "\n" in path:
+        return None
+    try:
+        with open(path, "rb") as f:
+            return f.read(PIC_BYTES + 1)
+    except OSError:
+        return None
+
+
+class Pics:
+    """The pictures read in the server's life, by (repo, card, file): a file read is kept (one that cannot show too),
+    as its name is of its content; one not found is asked for again PIC_RETRY seconds later. read(repo, card, file)
+    gives a picture's bytes or None (read_shot). A tool call takes reader(now), then done()."""
+
+    def __init__(self, read):
+        self.read, self.kept, self.asked = read, {}, {}
+
+    def reader(self, now):
+        """The read of one tool call at now (seconds)."""
+        self.asked = {}
+
+        def get(repo, card, file):
+            k = (repo, card, file)
+            v = self.asked[k] if k in self.asked else self.kept.get(k)
+            if v is None or (isinstance(v, float) and now - v >= PIC_RETRY):
+                b = self.read(repo, card, file)
+                v = b if isinstance(b, bytes) else float(now)
+            self.asked[k] = v
+            return v if isinstance(v, bytes) else None
+        return get
+
+    def done(self):
+        """After a tool call: a picture it did not ask for is no longer kept (its card needs you no more)."""
+        self.kept, self.asked = self.asked, {}
+
+
+# The kept pictures of each checkout the server answers for (one: the server's).
+PICS = {}
+
+
 # ---- the tool ----
 
-def units(stdout, now, limit=None):
+def units(stdout, now, limit=None, read=None):
     """The tool's result for the fetch's answer (None when the fetch did not run), read at now (a UTC datetime), with
-    the Board's weekly limit (read_limit; None when not read)."""
+    the Board's weekly limit (read_limit; None when not read) and the waiting cards' pictures (pictures), whose bytes
+    read gives (Pics.reader; None: no picture is read, and each shows its alt)."""
     f = parse_fetch(stdout) if stdout is not None else None
-    read = [(r["repo"], read_snapshot(r["json"])) for r in (f["records"] if f else [])]
-    recs = [(repo, j) for repo, j in read if j is not None]
+    snaps = [(r["repo"], read_snapshot(r["json"])) for r in (f["records"] if f else [])]
+    recs = [(repo, j) for repo, j in snaps if j is not None]
     host = f["host"]["name"] if f and f["host"] else ""
     why = why_none(f) or ("" if recs else f"{host} gave no snapshot")
-    notes = [f"units: the {repo} snapshot cannot be read" for repo, j in read if j is None]
+    notes = [f"units: the {repo} snapshot cannot be read" for repo, j in snaps if j is None]
     note = f"{CANNOT} ({why})" if why else ""
     limit_line = limit_text(limit, now)
-    head = [note] if why else head_lines(host, recs, len(recs) < len(read), limit_line)
+    head = [note] if why else head_lines(host, recs, len(recs) < len(snaps), limit_line)
     content = {
         "readAt": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "note": note, "notes": notes, "head": head, "limitLine": limit_line,
         "host": f["host"] if f else None, "own": f["own"] if f else "", "foreman": f["foreman"] if f else None,
-        "records": [] if why else [{"repo": repo, "snapshot": j} for repo, j in read],
+        "records": [] if why else [{"repo": repo, "snapshot": j} for repo, j in snaps],
         "belt": [] if why else belt_bars(recs),
         "paths": [] if why else need_paths(recs),
+        "shots": [] if why else pictures(recs, read or (lambda *_: None)),
     }
     return {"content": [{"type": "text", "text": "\n".join(head)}], "structuredContent": content}
 
@@ -494,8 +603,12 @@ def answer(msg, checkout):
         if params.get("name") != "units":
             return (-32602, f"no tool {params.get('name')!r}")
         out = fetch(checkout)
+        now = datetime.now(UTC)
         # As units.tsx: the limit only with a fetch that ran.
-        return units(out, datetime.now(UTC), read_limit(checkout) if out is not None else None)
+        pics = PICS.setdefault(checkout, Pics(lambda repo, card, f: read_shot(fetch_path(checkout, os.environ), checkout, repo, card, f)))
+        r = units(out, now, read_limit(checkout) if out is not None else None, pics.reader(now.timestamp()))
+        pics.done()
+        return r
     if method == "resources/list":
         return {"resources": [{"uri": URI, "name": "Conveyor /units", "mimeType": MIME}]}
     if method == "resources/read":

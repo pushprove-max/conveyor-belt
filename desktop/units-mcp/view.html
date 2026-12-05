@@ -2,8 +2,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- /units in Claude Desktop's Chat tab: the view server.py names ui://conveyor/units. It draws the units tool's
      structured content (each record's snapshot, as `conveyor.sh snapshot` gives it) and reads it again every 30 s while
-     it shows, and on Read again. It only reads: a needs-you card's paths show as text with a Copy button, and it opens
-     no file. Out of inline it adds the Metrics section (the Board's Cost by step,
+     it shows, and on Read again. Its tabs Needs you, On the belt and Landed pick the list it shows; a card waiting for a
+     yes to a visible change shows its Before and After pictures (server.py pictures). It only reads: a needs-you
+     card's paths show as text with a Copy button, it opens no file, and no button acts on a card. Out of inline it adds the Metrics section (the Board's Cost by step,
      Time in each step, By model and By project, for 24 hours or 7 days); ⤢ Expand moves it to full screen and back,
      and Colours picks the light or dark theme, kept in the view's own storage. -->
 
@@ -95,6 +96,18 @@ button { font: inherit; color: inherit; }
 .step-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--accent); }
 .step.is-slow { color: var(--warn); }
 .step.is-slow .step-bar i { background: var(--warn); }
+/* The tabs Needs you, On the belt and Landed, and a visible-change card's Before and After pictures (server.py
+   pictures), as the approved mockup's Chat view. */
+.u-tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 9px; background: var(--surface-2); width: max-content; max-width: 100%; }
+.u-tabs button { border: 0; background: transparent; color: var(--muted); font-size: var(--fs-sm); font-weight: 650; padding: 4px 12px; border-radius: 7px; cursor: pointer; }
+.u-tabs button[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
+.u-tabs .n { display: inline-block; min-width: 18px; margin-left: 4px; padding: 0 5px; border-radius: 9px; background: var(--p1); color: var(--on-accent); font-size: 11px; }
+.row.has-shots { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-3); align-items: start; }
+@media (max-width: 480px) { .row.has-shots { grid-template-columns: minmax(0, 1fr); } }
+.u-shots { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.u-shot { width: 150px; font-size: var(--fs-xs); color: var(--muted); text-align: center; }
+.u-shot img { display: block; width: 150px; height: auto; border: 1px solid var(--border); border-radius: 6px; background: #f4f5f7; margin-bottom: 3px; }
+.u-shot .alt { display: block; min-height: 60px; padding: var(--sp-2); border: 1px dashed var(--border); border-radius: 6px; overflow-wrap: anywhere; }
 .tools { display: flex; gap: var(--sp-1); }
 .btn-sm { min-height: 32px; padding: 0 var(--sp-2); font-size: var(--fs-xs); }
 /* Metrics: the Board's period switch and tables (parts/metrics-rates.js). */
@@ -119,8 +132,9 @@ button { font: inherit; color: inherit; }
   // data: the last good read (the units tool's structured content); failed: why the latest read failed, '' when it did not.
   // timer: the 30 s refresh; closed: the host tore the view down. period: the Metrics period (h24 or d7, 7 days at
   // first, as on the Board); back: the display mode Expand goes back to from full screen; theme: the Colours choice
-  // ('light' or 'dark'), null to follow the system.
-  const S = { data: null, failed: '', mode: 'inline', next: 1, pending: new Map(), timer: null, closed: false, period: 'd7', back: 'inline', theme: null };
+  // ('light' or 'dark'), null to follow the system. tab: the list shown, Needs you (needs) first, On the belt (belt) or
+  // Landed (landed).
+  const S = { data: null, failed: '', mode: 'inline', next: 1, pending: new Map(), timer: null, closed: false, period: 'd7', back: 'inline', theme: null, tab: 'needs' };
   const REFRESH_MS = 30000, INLINE_ROWS = 5;
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -218,6 +232,8 @@ button { font: inherit; color: inherit; }
       ready: all((s) => s.queue.next), waiting: all((s) => s.queue.waiting).filter((x) => x.forced !== true && Array.isArray(x.waitsFor) && x.waitsFor.length),
       spend: today === null ? 'partial' : `${est ? '~' : ''}$${today.toFixed(2)}${left ? '+' : ''}`,
       landed: recs.reduce((n, r) => n + Math.max(num(r.snapshot.landedCount) || 0, list(r.snapshot.landed).length), 0),
+      // Newest first across the projects, so the inline card's first rows are the latest landings of any project.
+      landedRows: all((s) => s.landed).sort((a, b) => (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0)),
     };
   }
 
@@ -241,8 +257,24 @@ button { font: inherit; color: inherit; }
     const chip = x.yes ? ['chip-warn', 'needs your yes'] : x.decide ? ['chip-warn', 'waits for your decision'] : ask ? ['chip-warn', 'waits for your answer'] : ['chip-bad', 'blocked'];
     const text = x.yes ? x.sentence || 'a visible change' : x.decide ? x.question || 'no question recorded' : ask ? x.foreman.note : x.reason || 'no reason recorded';
     const when = x.yes || x.decide ? `waiting ${ago(x.since)}` : `blocked ${ago(x.since)} ago`;
-    return `<li class="row${x.yes || x.decide ? ' is-new' : ''}"><div class="finding-head"><span class="issue">${esc(idOf(x))}</span><span class="title">${esc(x.title || '')}</span><span class="chip ${chip[0]}">${chip[1]}</span></div>`
-      + `<p class="finding-text finding-claim">${findingText(String(text))}</p><p class="finding-at">${esc(`${when} · ${x.card || ''}`)}</p>${pathsOf(x)}</li>`;
+    const body = `<div class="finding-head"><span class="issue">${esc(idOf(x))}</span><span class="title">${esc(x.title || '')}</span><span class="chip ${chip[0]}">${chip[1]}</span></div>`
+      + `<p class="finding-text finding-claim">${findingText(String(text))}</p><p class="finding-at">${esc(`${when} · ${x.card || ''}`)}</p>${pathsOf(x)}`;
+    // As the mockup's Chat card: the text and links in the left column, the pictures in the right one.
+    const pics = x.yes ? shotsOf(x) : '';
+    return `<li class="row${x.yes || x.decide ? ' is-new' : ''}${pics ? ' has-shots' : ''}">${pics ? `<div class="u-text">${body}</div>${pics}` : body}</li>`;
+  }
+  // A visible-change card's Before and After pictures, from its entry in the structured content's shots (server.py
+  // pictures): each a PNG with its name under it, or, where the server gives none (missing, not a PNG, over 400 KB),
+  // its alt in its place. None for a card with no entry.
+  function shotsOf(x) {
+    const e = x.card ? list(S.data.shots).find((y) => y.repo === x.repo && y.card === x.card) : null;
+    if (!e) return '';
+    const one = (p, name) => {
+      const alt = p && typeof p.alt === 'string' ? p.alt : name;
+      return `<figure class="u-shot">${p && typeof p.png === 'string' && p.png
+        ? `<img src="data:image/png;base64,${esc(p.png)}" alt="${esc(alt)}">${name}` : `<span class="alt">${esc(alt)}</span>`}</figure>`;
+    };
+    return `<div class="u-shots">${one(e.before, 'Before')}${one(e.after, 'After')}</div>`;
   }
   // A needs-you card's paths, from its entry in the structured content's paths (server.py need_paths): each as its
   // label, `<path>[:<line>]` in monospace and a Copy button that puts that text on the clipboard. The view opens no
@@ -279,6 +311,19 @@ button { font: inherit; color: inherit; }
     return `<div class="step${ran >= SLOW_STEP_MS ? ' is-slow' : ''}"><div class="step-bar" role="progressbar" aria-label="${esc(e.step)}" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${done}" aria-valuetext="${esc(text)}">`
       + `<i style="width:${Math.round((100 * Math.min(done, max)) / max)}%"></i></div><span class="step-text">${esc(`${e.step} · ${text}`)}</span></div>`;
   }
+  const beltRow = (x) => brief(x, `<span class="chip chip-info">${esc(x.step || 'step unknown')}</span>${num(x.usd) !== null ? `<span class="cost">$${x.usd.toFixed(2)}</span>` : ''}`, '', stepBar(x));
+  const landedRow = (x) => brief(x, `<span class="chip ${x.step === 'closed' ? 'chip-quiet">closed' : 'chip-ok">landed'}${Date.parse(x.time) ? ` ${clock(x.time)}` : ''}</span>`);
+  // The tabs over the list: Needs you (with its count), On the belt and Landed (today's), each with its list id, its
+  // rows and its text when it has none. The view only reads: no tab has an action.
+  const TABS = [
+    { key: 'needs', id: 'needs', name: 'Needs you', rows: (b) => b.needs, row, none: 'Needs you: nothing' },
+    { key: 'belt', id: 'belt-rows', name: 'On the belt', rows: (b) => b.belt, row: beltRow, none: 'On the belt: nothing' },
+    { key: 'landed', id: 'landed-rows', name: 'Landed', rows: (b) => b.landedRows, row: landedRow, none: 'Landed today: nothing' },
+  ];
+  function tabRow(b) {
+    const label = (t) => (t.key === 'needs' ? `${t.name}<span class="n">${b.needs.length}</span>` : `${t.name} ${t.key === 'landed' ? b.landed : b.belt.length}`);
+    return `<div class="u-tabs" role="tablist" aria-label="Lists">${TABS.map((t) => `<button type="button" role="tab" data-tab="${t.key}" aria-selected="${t.key === S.tab}" tabindex="${t.key === S.tab ? 0 : -1}">${label(t)}</button>`).join('')}</div>`;
+  }
   function foremanChip(f) {
     if (!Array.isArray(f)) return '';
     const state = f[7] || '';
@@ -297,7 +342,7 @@ button { font: inherit; color: inherit; }
     const group = (title, n, rows) => `<p class="group-title">${title} ${n}</p>${rows.length ? `<ul class="rows">${rows.join('')}</ul>` : ''}`;
     return [
       group('Foreman has it', b.foremanHas.length, b.foremanHas.map((x) => brief(x, `<span class="chip chip-info">${esc(x.foreman.note)}</span>`, ' is-foreman'))),
-      group('On the belt', b.belt.length, b.belt.map((x) => brief(x, `<span class="chip chip-info">${esc(x.step || 'step unknown')}</span>${num(x.usd) !== null ? `<span class="cost">$${x.usd.toFixed(2)}</span>` : ''}`, '', stepBar(x)))),
+      group('On the belt', b.belt.length, b.belt.map(beltRow)),
       group('Queue', b.ready.length, b.ready.map((x) => brief(x, `<span class="chip chip-quiet">${esc(x.priority || '')}</span>`))),
       group('Waiting', b.waiting.length, b.waiting.map((x) => brief(x, `<span class="chip chip-quiet">after ${esc(x.waitsFor.map((n) => `#${n}`).join(', '))}</span>`))),
     ].join('');
@@ -353,20 +398,36 @@ button { font: inherit; color: inherit; }
       + `<div class="tabs" role="tablist" aria-label="Period">${tabs}</div></div>`
       + `${have.map((r) => parts(r, k, have.length > 1)).join('')}<p class="group-title">By project</p>${projects}</section>`;
   }
+  // A row of tabs (sel, each with data-<attr> one of keys): a click or ArrowLeft, ArrowRight, Home or End picks one
+  // (set), draws again and keeps the focus on the tab picked.
+  function tablist(sel, attr, keys, set) {
+    const pick = (k) => { set(k); draw(); const t = document.querySelector(`${sel}[data-${attr}="${k}"]`); if (t) t.focus(); };
+    [...document.querySelectorAll(sel)].forEach((t, i) => {
+      t.addEventListener('click', () => pick(t.dataset[attr]));
+      t.addEventListener('keydown', (e) => {
+        const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: keys.length - 1 }[e.key];
+        if (to === undefined) return;
+        e.preventDefault();
+        pick(keys[(to + keys.length) % keys.length]);
+      });
+    });
+  }
   function draw() {
     const inline = S.mode === 'inline', b = S.data ? board(S.data) : null;
     document.body.classList.toggle('is-panel', !inline);
     document.body.classList.toggle('is-full', S.mode === 'fullscreen');
     const dark = theme() === 'dark';
     const host = S.data && S.data.host ? S.data.host.name : '';
-    const shown = b ? (inline ? b.needs.slice(0, INLINE_ROWS) : b.needs) : [];
-    const more = b ? b.needs.length - shown.length : 0;
+    const tab = TABS.find((t) => t.key === S.tab), all = b ? tab.rows(b) : [];
+    const shown = inline ? all.slice(0, INLINE_ROWS) : all;
+    const more = all.length - shown.length;
     document.getElementById('units').innerHTML = `<div class="ucard">
       <div class="ucard-head"><div class="brand"><span class="brand-label">/units</span><span>CONVEYOR</span>${host ? `<span class="brand-sub"><span class="dot"></span>${esc(host)}</span>` : ''}</div>
         <div class="chips">${S.data ? foremanChip(S.data.foreman) : ''}</div>
         <div class="tools"><button class="btn btn-sm" type="button" id="expand" aria-pressed="${S.mode === 'fullscreen'}">⤢ Expand</button><button class="btn btn-sm" type="button" id="colours" role="switch" aria-checked="${dark}">Colours: ${dark ? 'dark' : 'light'}</button></div></div>
       ${b ? `<div class="stats" aria-label="The count band">${stat(b.onBelt, 'On belt')}${stat(b.ready.length, 'Ready')}${stat(b.waiting.length, 'Waiting')}${stat(b.needs.length, 'Needs you', 'is-you')}${stat(b.spend, 'Day spend', 'cost')}</div>
-      ${shown.length ? `<ul class="rows" id="needs">${shown.map(row).join('')}</ul>` : '<p class="foot">Needs you: nothing</p>'}
+      ${tabRow(b)}
+      ${shown.length ? `<ul class="rows" id="${tab.id}">${shown.map(tab.row).join('')}</ul>` : `<p class="foot">${tab.none}</p>`}
       ${more > 0 ? `<p class="foot" id="more">and ${more} more</p>` : ''}
       ${inline ? '' : panelParts(b) + metricsPart(list(S.data.records))}` : ''}
       ${footLine(b)}
@@ -378,17 +439,8 @@ button { font: inherit; color: inherit; }
     document.getElementById('again').addEventListener('click', readAgain);
     document.getElementById('expand').addEventListener('click', expand);
     document.getElementById('colours').addEventListener('click', colours);
-    const tabs = [...document.querySelectorAll('#metrics .tab')], keys = Object.keys(PERIODS);
-    const pick = (p) => { S.period = p; draw(); const t = document.querySelector(`#metrics .tab[data-period="${p}"]`); if (t) t.focus(); };
-    tabs.forEach((t, i) => {
-      t.addEventListener('click', () => pick(t.dataset.period));
-      t.addEventListener('keydown', (e) => {
-        const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: keys.length - 1 }[e.key];
-        if (to === undefined) return;
-        e.preventDefault();
-        pick(keys[(to + keys.length) % keys.length]);
-      });
-    });
+    tablist('#metrics .tab', 'period', Object.keys(PERIODS), (p) => { S.period = p; });
+    tablist('.u-tabs [role=tab]', 'tab', TABS.map((t) => t.key), (k) => { S.tab = k; });
     // Inline there is no inner scroll: the host sizes the frame to the card.
     if (inline) notify('ui/notifications/size-changed', { height: document.documentElement.scrollHeight });
   }
