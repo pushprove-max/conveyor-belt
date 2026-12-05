@@ -113,7 +113,8 @@ export const tabsEl = (ui: { Box: El; Text: El; Button: El }, snap: Snap, cur: T
 // A row's lines, each a list of the parts after its lead (w: a part's columns; the first `buttons` parts are its
 // buttons, the rest its tail). The buttons go on the lead's line, a space before each, when they all fit there; else
 // the lead stands alone. Each part after them goes on the line before it when it fits, else on a new line after
-// INDENT. Below ONE_A_LINE columns, the lead and each part have a line of their own.
+// INDENT (actionsEl draws a part too wide for that with no INDENT). Below ONE_A_LINE columns, the lead and each part
+// have a line of their own.
 const INDENT = '  '
 const ONE_A_LINE = 30
 export const rowLines = <T extends { w: number }>(lead: number, items: T[], buttons: number, w: number): T[][] => {
@@ -144,15 +145,24 @@ export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; But
     // A lone lead (Row alone) is cut to the width, and no part goes on its line.
     const lead = r.alone ? plain(fitWidth([{ t: r.lead }], w)) : r.lead
     // The parts after the lead: each button, `[ label ]`, with its key in dim text after it, then the tail.
-    const items: { k: string; w: number; els: El[] }[] = []
+    // stack: a button with a key, as its button and its key, a line each, for a line too narrow for the two side by side.
+    const items: { k: string; w: number; els: El[]; stack?: El[] }[] = []
+    // again: what a second press does, when the armed button is too narrow to say it.
+    let again = ''
     if (!said?.sending) {
       for (const a of r.acts) {
         const def = defs.get(a.id)
         if (!def) continue
         const key = def.key && a.repo === own ? def.key : undefined
-        const label = p.armed?.addr === a.addr ? (key ? `Press ${key} again: ${a.again}` : `Click again: ${a.again}`) : a.label
+        // The label is cut so that its button, `[ label ]`, is no wider than the pane. An armed button too narrow
+        // for its whole prompt reads only `Press <key> again`, and what the second press does goes under the row.
+        const ask = key ? `Press ${key} again` : 'Click again'
+        const armed = p.armed?.addr === a.addr
+        if (armed && cols(`${ask}: ${a.again}`) + 4 > w) again = a.again
+        const label = plain(fitWidth([{ t: armed ? (again ? ask : `${ask}: ${a.again}`) : a.label }], w - 4))
         const b = <Button key={a.addr} label={label} {...(key ? { hotkey: key } : {})} onPress={() => void press($, ctx, a, line, def).catch(() => undefined)} />
-        items.push({ k: a.addr, w: cols(label) + 4 + (key ? 1 + cols(key) : 0), els: key ? [b, <Text key={`gap:${a.addr}`}> </Text>, <Text key={`key:${a.addr}`} dimColor>{key}</Text>] : [b] })
+        const k = key ? <Text key={`key:${a.addr}`} dimColor>{key}</Text> : null
+        items.push({ k: a.addr, w: cols(label) + 4 + (key ? 1 + cols(key) : 0), els: k ? [b, <Text key={`gap:${a.addr}`}> </Text>, k] : [b], ...(k ? { stack: [b, k] } : {}) })
       }
     }
     const buttons = items.length
@@ -161,12 +171,19 @@ export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; But
     const u = said?.undo
     return (
       <Box key={r.addr} flexDirection="column">
-        {lines.map((l, n) => (
-          <Box key={`line${n}`} flexDirection="row">
-            {n ? <Text key="indent">{INDENT}</Text> : <Text key="lead">{lead}</Text>}
-            {l.flatMap((i, m) => [...(n && !m ? [] : [<Text key={`sp:${i.k}`}> </Text>]), ...i.els])}
-          </Box>
-        ))}
+        {lines.map((l, n) => {
+          // A part too wide for its line after INDENT is alone on it (rowLines): it goes with no INDENT, and a button
+          // still too wide with its key beside it has the key under it, as a tab's key goes (tabsEl).
+          const lone = n && l[0] && INDENT.length + l[0].w > w ? l[0] : null
+          if (lone) return <Box key={`line${n}`} flexDirection={lone.w > w && lone.stack ? 'column' : 'row'}>{lone.w > w && lone.stack ? lone.stack : lone.els}</Box>
+          return (
+            <Box key={`line${n}`} flexDirection="row">
+              {n ? <Text key="indent">{INDENT}</Text> : <Text key="lead">{lead}</Text>}
+              {l.flatMap((i, m) => [...(n && !m ? [] : [<Text key={`sp:${i.k}`}> </Text>]), ...i.els])}
+            </Box>
+          )
+        })}
+        {again ? <Text key="again" color={C.you}>{again}</Text> : null}
         {said ? (
           <Box flexDirection={u && cols(said.text) + 12 <= w ? 'row' : 'column'}>
             <Text color={said.text.startsWith('Not done') ? C.bad : said.sending ? C.work : C.ok}>{said.text}</Text>

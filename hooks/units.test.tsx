@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { draw as drawLine, register as loadAgain } from './units'
 import { rowLines } from './units-actions'
-import { OLD_MAP_FETCH, boardOf, paneParts, parseFetch, rebuildingNote } from './sources'
+import { OLD_MAP_FETCH, boardOf, paneParts, parseFetch, rebuildingNote, tableText } from './sources'
 import { cols, onDesktop } from './elements'
 import type { State } from './sources'
 import { TWO_PROJECTS } from './fixtures/units-two-projects'
@@ -1869,6 +1869,36 @@ test('plugin problems the Foreman noted: "N plugin problems noted" with a link t
   expect(await draw($, 'Pane')).toContain('! 2 plugin problems')
 })
 
+// Bugs it catches (review follow-ups of #2877): in a 24-column dock the plugin problems' link was one row of 61
+// columns, in Machine details and in the pane with no snapshot (foremanModel); and a link broken over rows, whose only
+// URL was `file:///r/my%20main/co`, a wrong file. The terminal pane draws one Link to the whole URL, its label cut to the
+// pane; Desktop, which takes no file:// Link, and /units at 40 columns keep the whole URL as text.
+test('in a 24-column dock the plugin problems link fits the pane and opens the whole URL, in Machine details and with no snapshot', async ($, on) => {
+  const fetch = withForeman(['me', '4242', COMMIT_A, 'me', '1', COMMIT_A, UP]).replace('\nhost\t', '\npluginbugs\t2\t/r/my main/conveyor/state/foreman/plugin-bugs.md\nhost\t')
+  const link = 'file:///r/my%20main/conveyor/state/foreman/plugin-bugs.md'
+  await foremanWorld($, on, fetch)
+  await pressDetails($)
+  const drawn = async (surface: 'terminal' | 'desktop') => {
+    const ui = await ($ as any).ui.mount({ plugin: 'conveyor-belt', surface, component: 'Pane', requestId: 'units', props: { title: 'Conveyor', isFocused: false, bodyColumns: 24, placement: 'dock' } })
+    const links = ((await ui.findAll({ type: 'Link' })) as { props: Record<string, unknown> }[]).map(l => l.props as { href: string; label: string })
+    const texts = ((await ui.findAll({ type: 'Text' })) as { text: string }[]).map(t => t.text)
+    await ui.unmount()
+    return { links, texts }
+  }
+  const term = await drawn('terminal')
+  expect(term.links.map(l => [l.href, cols(`  ${l.label}`) <= 24]), 'the terminal Machine details links: the URL, and whether the row fits 24').toEqual([[link, true]])
+  const desk = await drawn('desktop')
+  expect([desk.links, desk.texts.includes(link)], 'Desktop: no Link, and the whole URL as text').toEqual([[], true])
+  // With no snapshot the pane's lines come from foremanModel: the same Link run, in the width.
+  const f = parseFetch(fetch)
+  const s: State = { now: NOW, ...boardOf(f), snap: null, pluginBugs: f?.pluginBugs ?? null, limit: null, fast: { state: 'unread' }, research: { state: 'none' } }
+  const row = paneParts(s, 24, 0).rest.find(l => l.some(x => x.u))
+  expect([row?.find(x => x.u)?.u, cols(row?.map(x => x.t).join('') ?? '') <= 24], 'the no-snapshot link row: its URL, and whether it fits 24').toEqual([link, true])
+  for (const [what, st] of [['no snapshot', s], ['a snapshot', { ...s, snap: boardOf(f).snap }]] as const) {
+    expect(tableText(st, 40).split('\n'), `/units at 40 columns with ${what}`).toContain(`  ${link}`)
+  }
+})
+
 // Issue 383: /units ran the plugin copy's fetch, an older one than the engine that wrote waiter.pid with four fields;
 // it read `<session's process> <session>` as the waiter's session, which never equals this one, so /units said the
 // Foreman was not listening while it was. Here the plugin copy's fetch answers that misread, and the fetch of the
@@ -2422,6 +2452,28 @@ test('the three tabs share a line at 58 columns and stack at 57, and at 24 a tab
   await key($, '2')
   expect(await tabLines(58), 'the tab lines on the Actions tab at 58 columns').toEqual(['[ Board ] 1  Actions · 2 need you  2 [ On the belt · 1 ] 3'])
   expect(await tabLines(24), 'the tab lines on the Actions tab at 24 columns').toEqual(['[ Board ] 1', ' Actions · 2 need you  2', '[ On the belt · 1 ] 3'])
+})
+
+// Bug it catches (review follow-up of #2877): at the 24-column dock a button and its key that did not fit after the
+// two-space indent still shared it, `  [ Pause after current ] p` (27 columns). The indent goes, and the key goes under
+// its button when the two do not fit side by side, as a tab's key does; a button wider than the pane alone,
+// `[ Merge the pull request ]` (26 columns), has its label cut.
+test('at the 24-column dock no Actions line is wider than the pane; a key that does not fit goes under its button', async ($, on) => {
+  await openActions($, on)
+  await key($, '2')
+  const all = await paneLines($, 24)
+  const lines = all.slice(all.indexOf('CONTROLS'))
+  // Only the lines that hold a button: a lead or a tail is a Text, which the terminal wraps at the pane's width.
+  expect(lines.filter(l => l.includes('[ ') && cols(l) > 24), 'the Actions button lines wider than 24 columns').toEqual([])
+  const at = lines.indexOf('[ Pause after current ]')
+  expect(lines.slice(at, at + 2), 'the Pause button and its key at 24 columns').toEqual(['[ Pause after current ]', 'p'])
+  expect(lines.filter(l => l.startsWith('[ Merge')), 'the Merge button at 24 columns').toEqual(['[ Merge the pull requ… ]'])
+  // Bug it catches (review): the armed prompt cut to `Press s again: stop…`, which hid what the second press does.
+  // The button reads `Press s again` and the whole of what it does goes on the line under the row.
+  expect(await key($, 's')).toBe(true)
+  const armed = await paneLines($, 24)
+  const at2 = armed.indexOf('  [ Press s again ] s')
+  expect(armed.slice(at2, at2 + 2), 'the armed Stop button with its key, then what a second press does, at 24 columns').toEqual(['  [ Press s again ] s', 'stop now and requeue 1 card'])
 })
 
 // Bug it catches: a button that shares the lead's line below 30 columns (`bakery  paused [ Resume ] p`, 28 columns, at

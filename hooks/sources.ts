@@ -1047,17 +1047,24 @@ const foremanDetail = (detail: string, w: number): Line[] => {
   out.push(cur.trimEnd())
   return out.map(t => fitWidth([{ t, d: true }], w))
 }
+// The plugin problems' file as a file:// URL, which the terminal opens, indented two. The URL itself is never cut or
+// broken, as a cut URL opens the wrong file: /units shows it whole; the pane (pane) draws a Link to it whose label, the
+// URL cut to the width, is all it shows.
+const bugsLink = (bugs: PluginBugs, w: number, pane: boolean): Line => {
+  const url = `file://${encodeURI(bugs.path)}`
+  return pane ? [{ t: '  ', d: true }, { t: plain(fitWidth([{ t: url }], w - 2)), u: url, d: true }] : [{ t: `  ${url}`, d: true }]
+}
 // The indicator and the lines under it. None where no Foreman is expected. The plugin problems the Foreman noted
-// follow, with a link to their file (a file:// URL, which the terminal opens; uncut, as a cut URL opens nothing): only
-// the owner can fix or file them in the plugin's repository.
-export const foremanModel = (s: State, w: number): Line[] => [
+// follow, with a link to their file (bugsLink): only the owner can fix or file them in the plugin's repository.
+// pane: the lines are the pane's.
+export const foremanModel = (s: State, w: number, pane = false): Line[] => [
   ...(s.foreman ? [
     [{ t: foremanText(s.foreman), c: s.foreman.ok ? C.ok : C.you, b: !s.foreman.ok }],
     ...foremanDetail(s.foreman.detail, w),
   ] : []),
   ...(s.pluginBugs ? [
     fitWidth([{ t: `${s.pluginBugs.n} plugin problem${s.pluginBugs.n === 1 ? '' : 's'} noted`, c: C.you, b: true }], w),
-    [{ t: `  file://${encodeURI(s.pluginBugs.path)}`, d: true }],
+    bugsLink(s.pluginBugs, w, pane),
   ] : []),
 ]
 
@@ -2118,7 +2125,7 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
     [{ t: '[ Machine details ]', k: 'details' }],
     ...(open ? [
       ...(s.foreman ? foremanDetail(s.foreman.detail, w) : []),
-      ...(s.pluginBugs ? [[{ t: `  file://${encodeURI(s.pluginBugs.path)}`, d: true }] as Line] : []),
+      ...(s.pluginBugs ? [bugsLink(s.pluginBugs, w, true)] : []),
       ...testMapModel(s, w), fitWidth(limitLine(s), w),
     ] : []),
     ...engineModel(s, w),
@@ -2143,7 +2150,7 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
 // rest: the Board tab under them; belt: the On the belt tab (paneBelt). With no snapshot there is no count band and no
 // tab: top and belt are empty, and rest is the note.
 export const paneParts = (s: State, w: number, frame: number, open = false): { top: Line[]; rest: Line[]; belt: Line[] } =>
-  (s.snap ? paneBoard(s, s.snap, w, frame, open) : { top: [], belt: [], rest: [...noteLines(s.note, w), ...foremanModel(s, w), ...engineModel(s, w), ...testMapModel(s, w)] })
+  (s.snap ? paneBoard(s, s.snap, w, frame, open) : { top: [], belt: [], rest: [...noteLines(s.note, w), ...foremanModel(s, w, true), ...engineModel(s, w), ...testMapModel(s, w)] })
 export const paneModel = (s: State, w: number, frame: number, open = false): Line[] => {
   const { top, rest } = paneParts(s, w, frame, open)
   return [...top, ...rest]

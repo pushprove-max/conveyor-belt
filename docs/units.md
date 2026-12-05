@@ -294,7 +294,8 @@ A word wider than the pane breaks between whole characters.
   the problem leaves the count. A line in the file that already has `filed as #<n>` is not counted.
 - **`[ Machine details ]`**: closed at first. Click it, or press `m` while the pane has the focus, to open or close it.
   It shows the session that has the Foreman role, the waiter and the watchers, the link to the plugin problems file,
-  the test map line and the weekly limit.
+  the test map line and the weekly limit. When the link is wider than the pane, the pane shows only its start, but
+  the link still opens the whole file. `/units` shows the whole link.
 - The old-engine line and the whole-suite line, when there is one (while it runs, a second line with its counts, or the progress of the pass that runs failed cases again, when it has some), and the cards that need you, one line each. Then `FOREMAN HAS IT`, one line for each card that the Foreman works on, with its note. `NEEDS YOU` in the count band does not count these cards.
 - **ON THE BELT**, in the On the belt tab: the same heading for each project as in `/units`, own project first and a
   blank line between two projects, with the dim line of each other project after the last heading. Under each
@@ -449,7 +450,8 @@ bookstore  running [ Pause after current ] p [ Stop now: requeue 1 ] s
 When the buttons do not fit after the text, they go together on the next line, indented. When they do not all fit
 there, the next buttons go on one more line. Dim text after the buttons, for example the last result of the full
 suite, goes on the next line, indented, when it does not fit; the buttons stay. In a pane under 30 columns wide, each
-button has a line of its own.
+button has a line of its own. When a button and its key do not fit there after the indent, the line has no indent, and
+when they still do not fit, the key goes on the line under the button. A button label wider than the pane is cut.
 
 Each press sends the same command as the Board's button. The pane does not show the buttons that a card has in On
 the belt on the Board: Skip tests, land, Skip tests, fix, Stop, keep work and Start over ([The Board](board.md)). The
@@ -457,7 +459,8 @@ file `.claude/dashboard/actions.json` sets which actions take two presses, the U
 
 - Stop now, Push landed, Push now, Run full test suite, Merge, Release without tests, Retry, Retry fresh, Fix,
   Close, Approve and Decline take two presses. After the first press the button reads `Press s again: stop now and requeue 3 cards`. A button
-  with no key reads `Click again: ...`. After 5 seconds with no second press, the button forgets the first press.
+  with no key reads `Click again: ...`. When the pane is too narrow for this, the button reads `Press s again`, and
+  the line under it says what the second press does. After 5 seconds with no second press, the button forgets the first press.
 - Pause, Resume, Pause all projects, Resume all projects, Hold and Queue take one press. The line that says it was
   done has `[ Undo ]`. The key `u` presses the newest Undo, when it is of the session's own project.
 - While the action is sent, the line shows `Sending…`. Then it shows what was done, or `Not done:` and the answer of
