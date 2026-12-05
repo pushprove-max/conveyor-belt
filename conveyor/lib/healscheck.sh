@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh heals check [stop]`, `heals check keep <id>...` and `heals fixed <id>...` (docs/commands.md): a check of each open entry of the self-heals list (SELFHEALS; not
+# `conveyor.sh heals check [stop [<run id>]]`, `heals check keep <id>...` and `heals fixed <id>...` (docs/commands.md): a check of each open entry of the self-heals list (SELFHEALS; not
 # the docs list) against main as it is now, in the background, one at a time for each project (HEALSCHECKLOCK, which
 # its runner holds). It reads the open entries (no batch card holds them) and a copy of main at its start: `git archive`
 # of main's head in a temp folder, with no .claude/settings*.json. Step 1: Haiku reads the entries in groups of
@@ -14,7 +14,8 @@
 # the check is skipped. A stopped or failed check drops nothing and marks nothing.
 # Its record, HEALSCHECK: {id, repo, sha (main's commit), started, ended, state: running | done | stopped | failed, pid
 # and pidStarted (p_started(), lib/portable.sh: a pid used again by another process is not the runner) while it runs, reason (failed: why), steps: [{name: haiku | sonnet | files, done, of}], usd, counts: {fixedDropped,
-# fixedUnchanged, open, unsure}, models: {haiku: {entries, usd}, sonnet: {entries, usd}}}, written at the start, after
+# fixedUnchanged, open, unsure}, models: {haiku: {entries, usd, open}, sonnet: {entries, usd, open}}} (open, the
+# entries each model marked open, once done), written at the start, after
 # each group and at the end; a new check replaces it. Each call's usage is priced at list price (stepsusd(),
 # lib/records.sh); a usd is null while one of its calls has no price.
 HEALSCHECKGROUP=10 HEALSCHECKAT=4 HEALSCHECKLIMIT=1800 HEALSCHECKHAIKU=claude-haiku-5-5 HEALSCHECKSONNET=claude-sonnet-5-5
@@ -30,12 +31,14 @@ HEALSCHECKJQ='[$e[].id] as $ids | [inputs | gsub("^([[:space:]`*-]|[0-9]+[.)])+"
   | .rest | capture("^[*_`]*(:|[[:space:]])[[:space:]]*:?[[:space:]]*(?<why>[^?[:space:]].*)$")
   | {id: $id, v: $v, why: (.why | sub("[[:space:]]+$"; ""))} | select(.why | test("[[:alpha:]]"))'
 
-healscheck() { # [stop | keep <id>...]
+healscheck() { # [stop [<run id>] | keep <id>...]
   case ${1:-}:$# in
     :0) healscheckstart ;;
     stop:1) healscheckstop ;;
+    stop:2) [[ $2 =~ ^[0-9a-f]{12}$ ]] || { echo "usage: conveyor.sh heals check stop [<run id: 12 hex digits>]" >&2; return 2; }
+      healscheckstop "$2" ;;
     keep:*) healscheckkeep "${@:2}" ;;
-    *) echo "usage: conveyor.sh heals check [stop] | heals check keep <id>..." >&2; return 2 ;;
+    *) echo "usage: conveyor.sh heals check [stop [<run id>]] | heals check keep <id>..." >&2; return 2 ;;
   esac
 }
 # The ids given that are not open entries of the self-heals list marked fixed-unchanged by a check, one line; empty
@@ -96,13 +99,16 @@ healscheckstart() {
   for ((i = 0; i < 100; i++)); do jq -e '.pid != null or .state != "running"' "$HEALSCHECK" > /dev/null 2>&1 && break; sleep 0.1; done
   echo "conveyor: started check $id of $n entries of the self-heals list against $BRANCH ${sha:0:12}"
 }
-# `heals check stop`: TERM to the runner, then waits (up to 60 s) for its lock, which it lets go only once it has
-# written its record. None running: refused (exit 2), nothing stopped.
-healscheckstop() {
+# `heals check stop [<run id>]`: TERM to the runner, then waits (up to 60 s) for its lock, which it lets go only once it
+# has written its record. None running, or with <run id> (the Board's Stop check: the run its owner confirmed) another
+# check running: refused (exit 2), nothing stopped.
+healscheckstop() { # [<run id>]
   local r p fd
   r=$(jq -ce 'objects' "$HEALSCHECK" 2>/dev/null) && [ "$(jq -r .state <<<"$r")" = running ] && p=$(jq -er '.pid | numbers' <<<"$r") \
     && p_alive "$p" "$(jq -r '.pidStarted | strings' <<<"$r")" \
     || { echo "conveyor: no self-heals check is running; nothing stopped" >&2; return 2; }
+  [ -z "${1:-}" ] || [ "$(jq -r '.id | strings' <<<"$r")" = "$1" ] \
+    || { echo "conveyor: the self-heals check that runs is $(jq -r '.id | strings' <<<"$r"), not $1; nothing stopped" >&2; return 2; }
   kill -TERM "$p" 2>/dev/null
   { exec {fd}>>"$HEALSCHECKLOCK"; } 2>/dev/null && flock -w 60 "$fd" || { echo "conveyor: the self-heals check did not end within 60 s of its stop" >&2; return 1; }
   exec {fd}>&-
@@ -248,7 +254,7 @@ healscheckmark() { # <w>
   local w=$1 t c d
   t=$(clock) || return 1
   c=$( exec 9>>"$SELFHEALS.lock" && flock -w 30 9 || exit 1 # opened in here: a redirection of an assignment alone is not open in its $( )
-    [ -e "$SELFHEALS" ] || { echo '{"fixedDropped": 0, "fixedUnchanged": 0, "open": 0, "unsure": 0}'; exit 0; } # no list: nothing to mark
+    [ -e "$SELFHEALS" ] || { echo '[{"fixedDropped": 0, "fixedUnchanged": 0, "open": 0, "unsure": 0}, {"haiku": 0, "sonnet": 0}]'; exit 0; } # no list: nothing to mark
     jq -c --slurpfile r "$w/result" --argjson x "$HCREC" --arg t "$t" '(reduce $r[] as $e ({}; .[$e.id] = $e)) as $m
       | if type == "object" and .batched == null and (.id | type) == "string" and $m[.id] != null then $m[.id] as $e
         | .check = (if $e.verdict == "fixed" then {run: $x.id, time: $t, why: $e.why}
@@ -256,8 +262,10 @@ healscheckmark() { # <w>
         else . end' "$SELFHEALS" > "$SELFHEALS.new" && mv -f "$SELFHEALS.new" "$SELFHEALS" || { rm -f "$SELFHEALS.new"; exit 1; }
     d=$(jq -cs --arg run "$(jq -r .id <<<"$HCREC")" '[.[] | objects | select(.check.run == $run and (.check | has("verdict") | not)) | .id]' "$SELFHEALS") || exit 1
     [ "$d" = '[]' ] || healsgone "$d" fixed || exit 1
-    jq -cs --arg run "$(jq -r .id <<<"$HCREC")" --argjson d "$d" '[.[] | objects | select(.check.run == $run) | .check.verdict] as $v
-      | {fixedDropped: ($d | length)} + ({fixedUnchanged: "fixed-unchanged", open: "open", unsure: "unsure"} | map_values(. as $k | $v | map(select(. == $k)) | length))' "$SELFHEALS"
+    jq -cs --arg run "$(jq -r .id <<<"$HCREC")" --argjson d "$d" '[.[] | objects | select(.check.run == $run) | .check] as $k | [$k[].verdict] as $v
+      | [{fixedDropped: ($d | length)} + ({fixedUnchanged: "fixed-unchanged", open: "open", unsure: "unsure"} | map_values(. as $w | $v | map(select(. == $w)) | length)),
+        ({haiku: "haiku", sonnet: "sonnet"} | map_values(. as $m | $k | map(select(.verdict == "open" and .by == $m)) | length))]' "$SELFHEALS"
   ) || { HCWHY="the self-heals list could not be written"; return 1; }
-  healscheckset --argjson c "$c" '.counts = $c'
+  # The open split by model is kept now, with the counts: an entry leaves the list later (a batch card, a landing).
+  healscheckset --argjson c "$c" '.counts = $c[0] | .models.haiku.open = $c[1].haiku | .models.sonnet.open = $c[1].sonnet'
 }

@@ -4,7 +4,7 @@
 // of it (the project's check: its record, and each entry's own check). Its parts:
 //   the title line's button, after Audit self-heal patterns: on a second click (twice(), app.js: a check costs model
 //     time) it posts control {action: heals-check}; its ask names the entries and the cost, the last done check's usd
-//     for each entry it read, else ESTIMATE an entry. While a check runs it is Stop check (heals-check-stop). With more
+//     for each entry it read, else ESTIMATE an entry. While a check runs it is Stop check (heals-check-stop of its run id). With more
 //     than one project shown it is disabled, as Audit is; under it, the last done check's line (sh-read);
 //   the check box under the tiles: a state chip, main's commit and the usd; three step cards while it is not done, its
 //     four result tiles and what each model read once done; not drawn with no check;
@@ -44,14 +44,15 @@
   // ---- the title line ----
   // A button for what the check is now (sig: the project, and start with its ask or stop with the run), made anew when
   // that changes, armed or not: twice() keeps the ask it was given, and the second click acts on the project and the
-  // run the first click confirmed (repo), never on another one shown since.
-  function make(sig, stop, ask, repo) {
+  // run the first click confirmed (repo; run, the id a stop names: `heals check stop <run id>` stops no other check,
+  // such as one started from the CLI since the Board last drew), never on another one shown since.
+  function make(sig, stop, ask, repo, run) {
     const b = S.ctx.text.fill(h('button', 'btn btn-quiet sh-check-btn'), stop ? 'Stop check' : 'Check which are fixed', null, new Set(), 'notes');
     b.type = 'button'; b.dataset.act = stop ? 'heals-check-stop' : 'heals-check'; b.dataset.focus = 'heals-check'; b.dataset.sig = sig;
     if (!sig) return b;
     const words = S.ctx.text.fill(document.createDocumentFragment(), stop ? 'Click again to stop the check' : ask, null, new Set(), 'notes');
     return S.ctx.twice(b, stop ? 'final' : 'spend', words, () => {
-      if (repo) post(stop ? 'heals-check-stop' : 'heals-check', [], repo, stop ? 'Not stopped' : 'Not started');
+      if (repo) post(stop ? 'heals-check-stop' : 'heals-check', stop ? [run] : [], repo, stop ? 'Not stopped' : 'Not started');
     });
   }
   const button = () => make('', false, '', null);
@@ -61,7 +62,7 @@
     const x = listOf(), rec = recOf(x), n = entriesOf(x).length, ask = `Click again to check ${plural(n, 'entry', 'entries')} (about ${estimate(rec, n)})`;
     const repo = x ? x.repo : null, stop = !!rec && rec.state === 'running', sig = JSON.stringify([repo, stop ? `stop|${rec.id}` : `start|${ask}`]);
     let b = head.querySelector('.sh-check-btn');
-    if (b.dataset.sig !== sig) { const f = make(sig, stop, ask, repo); b.replaceWith(f); b = f; }
+    if (b.dataset.sig !== sig) { const f = make(sig, stop, ask, repo, stop ? rec.id : null); b.replaceWith(f); b = f; }
     b.disabled = !x || S.busy;
     S.ctx.setAttr(b, 'title', x ? 'Checks each open entry against main. Drops the fixed entries whose file changed, and marks the others for you' : audit.ONE);
     const line = head.querySelector('.sh-check-read'), done = rec && rec.state === 'done';
@@ -84,7 +85,7 @@
     head.append(ctx.chip(`${ctx.money(rec.usd)}${rec.state === 'running' ? ' so far' : ''}`, 'quiet'));
     const out = [head];
     if (rec.state === 'failed' && rec.reason) out.push(said(h('p', 'sh-hint'), `Why it failed: ${rec.reason}`, x));
-    out.push(...(rec.state === 'done' ? doneEls(rec, x) : [stepsEl(rec)]));
+    out.push(...(rec.state === 'done' ? doneEls(rec) : [stepsEl(rec)]));
     patch(box, out);
   }
   function stepsEl(rec) {
@@ -102,13 +103,14 @@
     });
     return box;
   }
-  // Still open counts the entries on the list now that this check marked open, as its split by model does: the record
-  // gives no split, and its count stays the same after an entry leaves.
-  function doneEls(rec, x) {
-    const ctx = S.ctx, c = obj(rec.counts), mine = entriesOf(x).filter((e) => obj(e.check).run === rec.id && obj(e.check).verdict === 'open');
-    const by = (k) => mine.filter((e) => e.check.by === k).length, tiles = h('div', 'sh-tiles sh-chk-tiles');
+  // Still open is the check's own count and split by model, as its record keeps them (healscheckmark(),
+  // lib/healscheck.sh): an entry it marked open can leave the list since (a batch card takes it, a landing drops it),
+  // and the snapshot shows no batched entry. A record with no split (a check before the split was kept) shows none.
+  function doneEls(rec) {
+    const ctx = S.ctx, c = obj(rec.counts), open = (k) => num(obj(obj(rec.models)[k]).open);
+    const split = open('haiku') !== null && open('sonnet') !== null ? `${open('haiku')} Haiku · ${open('sonnet')} Sonnet` : '', tiles = h('div', 'sh-tiles sh-chk-tiles');
     [['dropped', 'Fixed on main, dropped', 'ok', c.fixedDropped, 'left the list as fixed'], ['unchanged', 'Fixed, file unchanged', 'warn', c.fixedUnchanged, 'on the list, marked for you'],
-      ['open', 'Still open', '', mine.length, `${by('haiku')} Haiku · ${by('sonnet')} Sonnet`], ['unsure', 'Unsure', '', c.unsure, 'Sonnet could not tell']].forEach(([k, label, tone, n, sub]) => {
+      ['open', 'Still open', '', c.open, split], ['unsure', 'Unsure', '', c.unsure, 'Sonnet could not tell']].forEach(([k, label, tone, n, sub]) => {
       const t = h('div', `sh-tile${tone ? ` is-${tone}` : ''}`);
       t.dataset.result = k;
       t.append(h('span', 'sh-tile-label', label), h('span', 'sh-tile-n', String(num(n) || 0)), h('span', 'sh-tile-sub', sub));
@@ -155,10 +157,13 @@
     }
     return [box];
   }
-  // A dropped entry the check found fixed: its chip in the row's meta line, and Sonnet's sentence as a line.
+  // A dropped entry the check found fixed: its chip in the row's meta line, and Sonnet's sentence as a line. Only the
+  // check's own drop (its check has no verdict) and Drop as fixed of its fixed-unchanged mark are; an entry a landing
+  // fixed (dropped.filed: its card) keeps whatever mark it had, Haiku's open one too, and is not the check's.
   function gone(e, meta) {
     const c = e.check;
-    if (!e.dropped || e.dropped.why !== 'fixed' || !c || typeof c !== 'object' || !c.run) return [];
+    if (!e.dropped || e.dropped.why !== 'fixed' || (e.dropped.filed ?? null) !== null || !c || typeof c !== 'object' || !c.run
+      || !(c.verdict === undefined || c.verdict === 'fixed-unchanged')) return [];
     meta.append(S.ctx.chip(`Fixed on main · check of ${day(c.time, false)}`, 'ok'));
     return c.why ? [said(h('p', 'sh-fix sh-check-why'), `Sonnet: ${c.why}`, e)] : [];
   }

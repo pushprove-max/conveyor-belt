@@ -279,6 +279,11 @@ test('All projects: a value typed while a Save is out stays in the field after t
   assert.match(flat(allP(w).querySelector('.board-note')), /^Saved: the all-projects daily limit is \$950\.00/);
   assert.equal(ctl('allp-usd').value, '1000', 'the value typed after Save');
   assert.equal(ctl('allp-save').disabled, false, 'once answered, Save is on for the value typed since');
+  // Bug it catches: Enter sent the limit but left Save on, so a click before the answer sent the same limit again.
+  ctl('allp-usd').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter' }));
+  assert.equal(ctl('allp-save').disabled, true, 'Enter sent the limit: Save is off until the answer');
+  ctl('allp-save').click();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'machine').map((p) => p.body.usd), [950, 1000], 'Enter then Save sent 1000 twice');
 });
 
 // Bug it catches: a spend refresh put focus back on the first Edit project limit (both rows share one act), so Enter

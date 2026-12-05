@@ -584,10 +584,13 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   `unsure`, with the reason of the model. A verdict with no reason counts as no verdict: when Sonnet gives none, the
   entry stays, marked `unsure`. An entry that a batch card holds is not checked, and the docs list is not
   checked. The check costs about $0.02 for each entry at list price. `healscheck.json` in the state folder gives
-  main's commit, the state, the progress of each step, the counts and the dollars of each model, failed calls included. One check runs at
+  main's commit, the state, the progress of each step, the counts, the dollars of each model, failed calls included,
+  and, once done, how many entries each model called open (`open` under `models`). One check runs at
   a time: a second `heals check` exits 2 and gives the start time of the check that runs.
 - `heals check stop` stops the check that runs. A stopped check drops nothing and marks nothing, and its record says
-  `stopped`. When no check runs, it exits 2.
+  `stopped`. When no check runs, it exits 2. `heals check stop <run id>` stops the check only when its `id` in
+  `healscheck.json` is `<run id>`. When another check runs, it exits 2 and stops nothing. The Board's Stop check
+  sends the id of the check that it shows.
 - `heals fixed <id>...` is for the entries that the check marked `fixed-unchanged`, when you agree that main fixed them.
   Each one leaves the list as fixed, and the dropped entries keep it with the check of the model.
 - `heals check keep <id>...` clears the `fixed-unchanged` mark of entries that you keep open. Each one stays on the list,

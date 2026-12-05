@@ -796,5 +796,5 @@
     get out() { return ctlOut > 0; },
   };
   window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, get overlay() { return overlay; },
-    get pack() { return pack; }, get tab() { return tab; }, get joined() { return joined; }, get text() { return findingText; } };
+    get pack() { return pack; }, get tab() { return tab; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

@@ -185,7 +185,7 @@ test('Needs you: an option of two sentences is one run of text in its button at 
   const b = needs(w).querySelector('li[data-key="decision:bookshop:q-two@2026-11-09T10:00:00Z"] .answer .btn-option');
   const items = Array.from(b.children);
   assert.deepEqual(items.map((x) => x.className), ['option-said', 'chip chip-info'], 'the button lays out the text as one item, then the Default chip');
-  const lines = Array.from(items[0].querySelectorAll('.why-line'));
+  const lines = Array.from(items[0].querySelectorAll('.why-said-line'));
   assert.equal(lines.length, 2, 'the two sentences are drawn');
   lines.forEach((l) => assert.equal(w.getComputedStyle(l).display, 'inline', `"${l.textContent}" runs on, so the text wraps between the names`));
   assert.equal(items[0].textContent, o, 'the text whole, its space between the sentences kept');

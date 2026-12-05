@@ -689,7 +689,7 @@ window.DASH_APP.panel({
       const ends = (s) => (s ? [h('span', 'option-space', s.replace(/\s/g, '␣'))] : []), part = (o) => /^(\s*)([\s\S]*?)(\s*)$/.exec(o);
       options.forEach((o, i) => { // The default has a chip: a text mark can be another option's own text.
         const b = h('button', 'btn btn-option'), mine = o === x.proposedDefault, [, lead, mid, tail] = part(o), said = h('span', 'option-said');
-        said.append(...ends(lead)); ctx.text.fill(said, mid, null, new Set(), 'why', true); said.append(...ends(tail)); b.append(said); b.type = 'button'; b.setAttribute('aria-label', `Option ${i + 1}: ${o}${mine ? ', the proposed default' : ''}`); if (mine) b.append(ctx.chip('Default', 'info'));
+        said.append(...ends(lead)); ctx.text.fill(said, mid, null, new Set(), 'why-said', true); said.append(...ends(tail)); b.append(said); b.type = 'button'; b.setAttribute('aria-label', `Option ${i + 1}: ${o}${mine ? ', the proposed default' : ''}`); if (mine) b.append(ctx.chip('Default', 'info'));
         b.addEventListener('click', () => send(x, o, note, controls)); form.append(b); controls.push(b);
       });
       typed.type = 'button';

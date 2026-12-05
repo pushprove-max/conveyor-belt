@@ -47,16 +47,20 @@ for args in (['harm'], ['drop'], ['harm', 'd0123456789ab'], ['harm', 'h0123;id']
     check('refuses_heals_%s_%s' % (args[0], len(args) - 1), not ok(args), args[:3])
 # The Self-heals tab's Check which are fixed, its Stop check, and the Last check's Drop as fixed and Keep (clear the
 # mark). Bug each catches: a button refused; an id that is shell text, of the docs list, or too many let through; a
-# start or a stop that takes words the engine would read as a keep; or the action run as another heals command.
+# start or a stop that takes words the engine would read as a keep; a stop with no run id (it stopped a check started
+# since from the CLI, not the run the owner confirmed), or with its id dropped from the command; or the action run as
+# another heals command.
 check_ok = lambda action, args: ds.control_ok({'action': action, 'args': args, 'repo': 'project'})
-for action, args in (('heals-check', []), ('heals-check-stop', []), ('heals', ['keep', H1]), ('heals', ['keep'] + ['h%012x' % i for i in range(400)]),
+RUN = 'a1b2c3d4e5f6'  # a check's run id, as healscheckstart() makes it: 12 hex digits
+for action, args in (('heals-check', []), ('heals-check-stop', [RUN]),('heals', ['keep', H1]), ('heals', ['keep'] + ['h%012x' % i for i in range(400)]),
                      ('heals', ['fixed', H1, H2]), ('heals', ['fixed'] + ['h%012x' % i for i in range(400)])):
     check('takes_%s_%s_%d' % (action, args[:1], len(args)), check_ok(action, args), (action, args[:3]))
 for action, args in (('heals-check', ['keep', H1]), ('heals-check', ['stop']), ('heals-check', [H1]), ('heals', ['keep']), ('heals', ['keep', 'h0123;id']), ('heals', ['keep', 'd0123456789ab']),
                      ('heals', ['keep'] + ['h%012x' % i for i in range(401)]), ('heals-check-stop', ['now']), ('heals-check-stop', ['keep', H1]),
+                     ('heals-check-stop', []), ('heals-check-stop', [RUN[:-1]]), ('heals-check-stop', [RUN + ';x']), ('heals-check-stop', [RUN, RUN]),
                      ('heals', ['fixed']), ('heals', ['fixed', 'h0123;id']), ('heals', ['fixed'] + ['h%012x' % i for i in range(401)])):
     check('refuses_%s_%s_%d' % (action, args[:1], len(args)), not check_ok(action, args), (action, args[:3]))
-for action, args, tail in (('heals-check', [], ' heals check'), ('heals-check-stop', [], ' heals check stop'),
+for action, args, tail in (('heals-check', [], ' heals check'), ('heals-check-stop', [RUN], ' heals check stop ' + RUN),
                            ('heals', ['keep', H1, H2], ' heals check keep %s %s' % (H1, H2)), ('heals', ['fixed', H1], ' heals fixed %s' % H1)):
     cmd = ds.control_script(action, args, '/m', '2026-11-23', '/r', 'u')
     check('runs_%s_%s_on_the_record' % (action, args[:1]), cmd.startswith('CONVEYOR_MAIN=/r ') and cmd.endswith(tail), cmd)

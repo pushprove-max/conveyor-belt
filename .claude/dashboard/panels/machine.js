@@ -216,10 +216,12 @@
     const field = h('input', 'field rules-field allp-usd'), save = h('button', 'btn btn-primary', 'Save'), money = h('span', 'allp-money');
     field.id = 'allp-usd'; field.type = 'text'; field.inputMode = 'decimal'; field.value = value; field.disabled = !on; field.dataset.act = 'allp-usd';
     field.addEventListener('input', () => { draft().value = field.value; save.disabled = !changed(); });
-    field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (changed()) apSave(ctx, again, AP.draft); } });
+    // Enter and Save send the same way: only a change, with no Save out, and Save goes off until the answer.
+    const send = () => { if (!changed()) return; save.disabled = true; apSave(ctx, again, AP.draft); };
+    field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
     money.append(h('span', 'board-from', '$'), field);
     save.type = 'button'; save.dataset.act = 'allp-save'; save.disabled = !changed();
-    save.addEventListener('click', () => { save.disabled = true; apSave(ctx, again, AP.draft || { on, value }); });
+    save.addEventListener('click', send);
     const line = h('div', 'allp-line'), label = h('label', 'board-label', 'All-projects daily dollar limit'), note = h('span', 'board-note', AP.note);
     line.append(seg, money, save);
     label.htmlFor = field.id; note.setAttribute('role', 'status');

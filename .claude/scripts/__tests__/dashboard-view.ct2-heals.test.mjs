@@ -564,7 +564,7 @@ const CHECKED = [chkEntry('u1', mark('fixed-unchanged', 'sonnet', { file: 'u1.js
 // The entry it dropped: fixed on main, its file changed.
 const CHECK_DROPPED = [chkEntry('d1', { dropped: { time: AT, why: 'fixed' }, check: { run: RUN, time: AT, why: 'the guard at `d1.js:9` stops it' } })];
 const DONE = { id: RUN, repo: 'sample', sha: SHA, started: iso(T0 - DAY - 3600000), ended: AT, state: 'done', usd: 3, steps: [{ name: 'haiku', done: 100, of: 100 }, { name: 'sonnet', done: 4, of: 4 }, { name: 'files', done: 2, of: 2 }],
-  counts: { fixedDropped: 1, fixedUnchanged: 1, open: 2, unsure: 1 }, models: { haiku: { entries: 100, usd: 1 }, sonnet: { entries: 4, usd: 2 } } };
+  counts: { fixedDropped: 1, fixedUnchanged: 1, open: 2, unsure: 1 }, models: { haiku: { entries: 100, usd: 1, open: 1 }, sonnet: { entries: 4, usd: 2, open: 1 } } };
 const RUNNING = { ...DONE, ended: null, state: 'running', started: iso(T0 - 5 * 60000), usd: 0.4, counts: null, steps: [{ name: 'haiku', done: 30, of: 100 }, { name: 'sonnet', done: 0, of: 0 }, { name: 'files', done: 0, of: 0 }] };
 // A project's list with check as its check record.
 const checked = (repo, check, entries = CHECKED) => ({ repo, repoUrl: REPO, sorted: null, days: 30, areas: [], entries: entries.map((e) => ({ ...e, repo })), dropped: CHECK_DROPPED, check });
@@ -634,7 +634,8 @@ test('v2 Check which are fixed: a running check shows the three step cards with 
   checkBtn(w).click();
   assert.equal(w.posts.length, 0, 'the first click of Stop check sends nothing');
   checkBtn(w).click();
-  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'heals-check-stop', args: [], repo: 'sample' }]);
+  // The stop names the run it confirmed: bug it guards, a stop of the project alone stopped a check started since from the CLI.
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'heals-check-stop', args: ['f0f0f0f0f0f0'], repo: 'sample' }]);
 });
 
 // A check whose runner ended with no record of how (the snapshot says failed), and a record of a state the Board does
@@ -701,16 +702,23 @@ test('v2 Check which are fixed: a done check shows its tiles, the Fixed, file un
 });
 
 // An entry marked open has a Last check with no buttons: bug it guards, Drop as fixed offered for an entry the check
-// did not call fixed. With o2 gone from the list since the check (its record still counts 2 open), Still open counts
-// what its split counts: bug it guards, the tile said 2 over "1 Haiku · 0 Sonnet".
+// did not call fixed. o2, marked open by Sonnet, left the list since for a batch card (the snapshot shows it nowhere),
+// and u1, marked fixed with its file unchanged, was dropped as fixed by a landing (#90). Bugs it guards: Still open
+// counted the entries the snapshot shows, 1 over "1 Haiku · 0 Sonnet" where the check's record says 2 (1 and 1); and
+// u1's dropped row credited the check ("Fixed on main · check of") for the landing's fix: its mark alone passes.
 test('v2 Check which are fixed: the Last check of an open entry has no Drop as fixed or Keep', () => {
-  const w = openLists(checked('sample', DONE, [CHECKED[1]]));
+  const u1 = { ...CHECKED[0], repo: 'sample', dropped: { time: AT, why: 'fixed', filed: 90 } };
+  const w = openLists({ ...checked('sample', DONE, [CHECKED[1]]), dropped: [...CHECK_DROPPED, u1] });
   const still = q(w, '.sh-chk-tiles [data-result="open"]');
-  assert.deepEqual([still.querySelector('.sh-tile-n').textContent, still.querySelector('.sh-tile-sub').textContent], ['1', '1 Haiku · 0 Sonnet']);
+  assert.deepEqual([still.querySelector('.sh-tile-n').textContent, still.querySelector('.sh-tile-sub').textContent], ['2', '1 Haiku · 1 Sonnet']);
   q(w, '.sh-entries .sh-row').click();
   assert.equal(words(q(w, '.sh-last-check dd')), 'Open');
   assert.equal(q(w, '.sh-last-check [data-act="heals-fixed"]'), null);
   assert.equal(q(w, '.sh-last-check [data-act="heals-keep"]'), null);
+  q(w, '.sh-dropped-link').click();
+  const rows = qa(w, '.sh-dropped li'), row = (x) => rows.find((li) => li.textContent.includes(`${x}.js:1`));
+  assert.deepEqual([row('u1').querySelectorAll('.chip').length, row('u1').querySelector('.sh-check-why')], [0, null], `a landing's fix is not the check's: ${words(row('u1'))}`);
+  assert.equal(words(row('d1').querySelector('.sh-check-why')), 'Sonnet: the guard at d1.js:9 stops it', 'the check\'s own drop is still credited');
 });
 
 // A stylesheet test: jsdom lays nothing out, so the width is set by the CSS the page gets (cssAt) and the computed

@@ -160,7 +160,9 @@ test('Queue forecast: a skip reason in backticks is a code span in Skipped and i
 test('Queue forecast: skipped by a rule counts and lists the issues All open issues shows as Skipped by a rule', () => {
   const d = rules([card(1, 'Docs sweep', { rule: 'follow-ups' })]), r = d.panels.rules.data;
   const o = (n, reasons) => ({ repo: 'sample', card: null, issue: n, title: `Issue ${n}`, url: `${P}/${n}`, priority: 'P2', labels: [], reasons });
-  Object.assign(r, { skipped: [{ issue: 23, title: 'Issue 23', url: `${P}/23`, rule: 'area:infra' }, { issue: 76, title: 'Issue 76', url: `${P}/76`, rule: 'P2' }],
+  // skipped holds each issue with a rule, as snapshot.sh gives it: #30's standing rule too.
+  Object.assign(r, { skipped: [{ issue: 23, title: 'Issue 23', url: `${P}/23`, rule: 'area:infra' }, { issue: 30, title: 'Issue 30', url: `${P}/30`, rule: 'no benefit' },
+    { issue: 76, title: 'Issue 76', url: `${P}/76`, rule: 'P2' }],
     control: { ...r.control, held: [76] } });
   r.open = { ...r.open, held: [o(23, [{ kind: 'rule', rule: 'area:infra' }]), o(30, [{ kind: 'standing', rule: 'no benefit' }]), o(76, [{ kind: 'you' }])],
     issues: [20, 22, 23, 30, 31, 76].map((n) => ({ repo: 'sample', issue: n, title: `Issue ${n}`, priority: 'P2', labels: [], created: '2026-11-01T00:00:00Z' })) };

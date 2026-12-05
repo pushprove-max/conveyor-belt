@@ -113,13 +113,14 @@ test('v2 Release notes: a version typed in the field keeps the #release-notes ad
   assert.equal(panel(w, 'release').querySelectorAll('#release-notes').length, 1, 'one part has the id');
 });
 
-// The /units pane's link: ?notesOf=<project>&notes=<version>#release-notes. Two projects, plugin then other, next 1.1.0 and
-// its draft each, and the draft 1.2.0 in the projects `has` names; the page boots on the link's address, and each
-// scroll is kept as the node scrolled to (jsdom has no scrollIntoView). The frames run once the data is drawn.
-function linkData(has) {
+// The /units pane's link: ?notesOf=<project>&notes=<version>#release-notes. The projects repos (plugin then other
+// unless named), next 1.1.0 and its draft each, and the draft 1.2.0 in the projects `has` names; the page boots on the
+// link's address, and each scroll is kept as the node scrolled to (jsdom has no scrollIntoView). The frames run once
+// the data is drawn.
+function linkData(has, repos = ['plugin', 'other']) {
   const d = data(true), rec = d.panels.release.data.records[0];
   const drafted = (repo) => ({ ...rec.release, drafts: has.includes(repo) ? ['1.1.0', '1.2.0'] : ['1.1.0'] });
-  d.panels.release.data.records = ['plugin', 'other'].map((repo) => ({ ...rec, repo, release: drafted(repo) }));
+  d.panels.release.data.records = repos.map((repo) => ({ ...rec, repo, release: drafted(repo) }));
   return d;
 }
 function linkBoot(query, feed = false) {
@@ -178,18 +179,13 @@ test('v2 Release notes: a /units pane\'s link to a project that first comes in a
 
 // Bug this guards: with no ?notesOf=, the link's version must go to each project whose draft it is, and never to a
 // project with no such draft in the state folder (a stale link), which keeps its next version. And (E2) the id went to
-// the first project's notes, of its own next version, not to the notes of the draft the link names.
-test('v2 Release notes: with no ?notesOf=, the link\'s version goes to each project that has its draft, and the id to its notes', async () => {
-  const w = await linkOpened('?tab=overview&notes=1.2.0#release-notes', linkData(['other']));
-  assert.deepEqual([fieldOf(w, 'plugin'), fieldOf(w, 'other')], ['1.1.0', '1.2.0']);
+// the first project's notes, of its own next version, not to the notes of the draft the link names. And with two
+// projects that have the link's draft, linked() filled only the first one's field. One page: plugin has no such
+// draft, other and third have it.
+test('v2 Release notes: with no ?notesOf=, the link\'s version goes to every project that has its draft, and the id to the first one\'s notes', async () => {
+  const w = await linkOpened('?tab=overview&notes=1.2.0#release-notes', linkData(['other', 'third'], ['plugin', 'other', 'third']));
+  assert.deepEqual([fieldOf(w, 'plugin'), fieldOf(w, 'other'), fieldOf(w, 'third')], ['1.1.0', '1.2.0', '1.2.0']);
   assert.ok(notesOf(w).closest('[data-project="other"]'), 'the id is on the notes of the draft 1.2.0, not on plugin\'s notes of 1.1.0');
-});
-
-// Bug this guards: with no ?notesOf= and two projects that have the link's draft, linked() filled only the first
-// one's field; the case above gives one project the draft, so it passed.
-test('v2 Release notes: with no ?notesOf=, the link\'s version goes to every project that has its draft, not the first only', async () => {
-  const w = await linkOpened('?tab=overview&notes=1.2.0#release-notes', linkData(['plugin', 'other']));
-  assert.deepEqual([fieldOf(w, 'plugin'), fieldOf(w, 'other')], ['1.2.0', '1.2.0']);
 });
 
 // Bug this guards: a Save the server refuses must keep the owner's text in the open box and say why.

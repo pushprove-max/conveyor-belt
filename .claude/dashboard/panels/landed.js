@@ -17,8 +17,8 @@ const FILING = new Map();
 const REVIEWS = window.DASH_APP.use('belt-reviews', {});  // a review line's fold (parts/belt-reviews.js)
 const INSPECT = window.DASH_APP.use('belt-inspect', {});  // the Card Inspector (parts/belt-inspect.js)
 // A row that is a landing, as the snapshot's landedCount (the head's Landed today tile) counts them: every row but the
-// card that split its issue (closed on its split line, result split: splitroot, lib/snapshot.sh), which landed nothing.
-const LANDING = (c) => !(c.step === 'closed' && Boolean(c.split) && c.split.result === 'split');
+// card that split its issue (DASH_APP.splitUmbrella, parts/app-track.js), which landed nothing.
+const LANDING = (c) => !window.DASH_APP.splitUmbrella(c);
 // The day's landings: the part's count, as the tile shows it, even while only the newest rows are read (the history
 // has not come); the landing rows only when the part gave no count.
 const DAY_COUNT = (d) => (typeof d.count === 'number' && Number.isFinite(d.count) ? d.count : d.cards.filter(LANDING).length);

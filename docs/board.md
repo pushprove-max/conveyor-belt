@@ -2764,7 +2764,8 @@ With no entry, the tab says what the list is for.
   file did not change stays on the list, marked for you to read. Click it, and it says "Click again
   to check N entries (about $X)". The cost is that of the last check for each entry it read, or $0.02 for each entry
   when no check ran yet. Click again to start the check. While a check runs, the button is **Stop check**: click it,
-  then click it again. A stopped check drops nothing and marks nothing. When the tab shows more than one project, the
+  then click it again. It stops only the check that the tab shows: when another check started since, it stops nothing
+  and the note says why. A stopped check drops nothing and marks nothing. When the tab shows more than one project, the
   button is off, as **Audit self-heal patterns** is. When the build machine refuses, the note above the rows says why.
   After a check, the line "last check <date> <time>, N fixed of M" shows under the button. Entries of
   kind harm (**Real bug**) do not expire: they stay on the list however long nobody sees them. Under them,
@@ -2789,7 +2790,8 @@ With no entry, the tab says what the list is for.
   while it runs). Until the check is done, three step cards show how far each step is, with "done / of" and a bar:
   **1. Haiku reads each entry**, **2. Sonnet reads again** (each entry that Haiku did not call open) and **3. Did the
   file change?** (for each fixed entry). When it is done, four tiles give the result: **Fixed on main, dropped**,
-  **Fixed, file unchanged**, **Still open** (how many Haiku and how many Sonnet called open) and **Unsure**. Under
+  **Fixed, file unchanged**, **Still open** (how many Haiku and how many Sonnet called open, also the entries that
+  left the list since or went to a batch card) and **Unsure**. Under
   them, the entries that Haiku and Sonnet read with their cost, and the cost for each entry.
 - **By area**: a card for each area, with the area's group and name, its count, and an age bar in three parts of the
   days. The legend gives each part's days. A screen reader reads the count of each part. The card also shows the
@@ -2810,6 +2812,7 @@ With no entry, the tab says what the list is for.
   and the sort use all the entries), "Showing N of M" (the N rows on the page, of the M entries) and **Dropped entries (M)**, which opens the M entries that left the list, each with its
   file and line, why it left (expired after the days unseen, dropped by you, or moved up to harm), the judge's reason
   and the proof. An entry that a check dropped shows "Fixed on main · check of <date>" and Sonnet's reason.
+  An entry that a landed card fixed does not, also when a check marked it before.
   Before the kind of a checked entry, a chip gives the check's mark: "Check: fixed, file unchanged", or "Check: open"
   or "Check: unsure" with the date of the check.
 - **Detail panel**: click a row to show it beside the list. In a wide window, it stays in view while you scroll the
