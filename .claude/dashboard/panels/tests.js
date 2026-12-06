@@ -771,7 +771,7 @@
     isEmpty: (d) => d.repo === null && !(Array.isArray(d.repos) && d.repos.length),
     empty(el, ctx) { el.append(ctx.state('empty', 'No tests to show', 'Conveyor did not run on this project on the build machine yet, so it has no test figures. Start Conveyor there, and they show here.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the tests', message)); },
-    render: render('tests'),
+    render: render('tests'), folded: shared.folded,
     // A value saved here waits for a snapshot begun after its answer, though the part be the same as the last.
     same(el, d, ctx) {
       const read = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
@@ -791,7 +791,7 @@
     isEmpty: (d) => d.repo === null && !(Array.isArray(d.repos) && d.repos.length),
     empty(el, ctx) { el.append(ctx.state('empty', 'No test settings to show', 'Conveyor did not run on this project on the build machine yet, so it has no test settings. Start Conveyor there, and they show here.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the test settings', message)); },
-    render: render('set'),
+    render: render('set'), folded: shared.folded,
     same(el, d, ctx) {
       const read = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
       if (S.pending.size && read !== S.read) render('set')(el, d, ctx);

@@ -234,10 +234,12 @@
   // snapshot's words: NIGHTLYOFF, lib/control.sh), in a link to that rule on the Rules tab (?rule=nightly); else none.
   // Opened in a new tab, the link keeps the project Show picked (?project= and ?repo=, as parts/heals-page.js writes
   // them), so it opens that project's rule, not the project choice.
-  function nightlyChip() {
-    const t = tests(), words = t && typeof t.nightlyOff === 'string' ? t.nightlyOff : '';
+  // t and ctx: the Tests data and a panel's ctx; by default the Tests part last drawn and its ctx (panels/tests.js folded
+  // gives a part that a collapsed panel did not draw).
+  function nightlyChip(t = tests(), ctx = S.ctx) {
+    const words = t && typeof t.nightlyOff === 'string' ? t.nightlyOff : '';
     if (!words) return null;
-    const ctx = S.ctx, a = ctx.h('a', 'tests-nightly'), only = ctx.param('project');
+    const a = ctx.h('a', 'tests-nightly'), only = ctx.param('project');
     const pick = only ? `&project=${encodeURIComponent(only)}&repo=${encodeURIComponent(only)}` : '';
     a.href = ctx.panelHref('rules').replace('#', `&view=rules&rule=nightly${pick}#`); a.dataset.act = 'nightly-rule';
     a.append(ctx.chip(words, 'warn'));
@@ -247,12 +249,15 @@
     });
     return a;
   }
+  // Each Tests panel's folded (panels/tests.js; parts/app-feed.js defer): collapsed, it is not drawn and draw() does not
+  // run, so its part gives Diff Scan its nightly chip here, and that chip never says what an older part said.
+  const folded = (d, ctx) => window.DASH_APP.use('release-scan').nightly(() => nightlyChip(obj(ctx.project(d).tests), ctx));
 
   window.DASH_APP.part('tests-suite', function (shared) {
     ({ S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
       clockTook, field, plural, NO_SEAT, TITLE_MAX, draw } = shared);
     NAME = shared.ACTS['suite-plan'];
     Object.assign(S, { spTarget: TARGET, spPick: null });
-    return { suitePart, editor, fileCards, filedOf, nightlyChip };
+    return { suitePart, editor, fileCards, filedOf, nightlyChip, folded };
   });
 })();
