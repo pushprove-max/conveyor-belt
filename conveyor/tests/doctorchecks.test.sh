@@ -161,7 +161,7 @@ t_doctorspine() {
 }
 # Issue 3010. Bugs caught: doctor said nothing of a Spine set with pipelineFiles empty, whose cards are not told they
 # need fewer tests (spinetext()); or it said one of the two Spine warnings for a project in order (the Spine set, the
-# rule Skip the Test step off, a core path in pipelineFiles). One fixture: the pack changes between the two runs.
+# rule Skip the Test step off, a core path in pipelineFiles). One fixture: the pack and a rule file change between runs.
 t_doctorspinecore() {
   local X out; doctordone
   jq '.test.cardSpine = ["a.test.sh"] | .pipelineFiles = []' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json" \
@@ -170,10 +170,18 @@ t_doctorspinecore() {
   grep -qx "warning: The Spine is set, but pipelineFiles names no core path: the rules for fewer tests are off; fix: .*" <<<"$out" \
     || fail "doctor did not say the Spine is set with pipelineFiles empty: $out"
   ! grep -q 'Skip the Test step is on' <<<"$out" || fail "doctor said the Test step is skipped with the rule off: $out"
-  jq '.pipelineFiles = ["src/"]' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json" \
-    || fail "pipelineFiles was not set"
+  mkdir -p "$S/rules" && printf '%s\n' '# Lib' 'This area keeps core state.' > "$S/rules/lib.md" && printf '%s\n' '# Docs' > "$S/rules/docs.md" \
+    && jq '.pipelineFiles = ["src/"] | .areas = {"lib/*": "rules/lib.md", "docs/*": "rules/docs.md"}' "$S/.conveyor/project.json" > "$T/$CASE/p" \
+    && mv "$T/$CASE/p" "$S/.conveyor/project.json" || fail "pipelineFiles and the areas were not set"
   out=$(cd "$S" && bash "$X" doctor 2>&1) || fail "doctor failed for a Spine in order: $out"
   ! grep -q 'the rules for fewer tests are off' <<<"$out" || fail "doctor warned of a Spine in order: $out"
+  # Issue 3012. Bug caught: doctor said nothing when no area rule file has the line `Core: yes` (the words "core state"
+  # are no mark), so a user did not know that only pipelineFiles are core; or it said the line once for each area.
+  [ "$(grep -cxF 'note: No area rule file is marked core (Core: yes): only pipelineFiles are core paths' <<<"$out")" = 1 ] \
+    || fail "doctor did not say once that no area rule file is marked core, for two areas with no mark: $out"
+  printf '%s\n' '# Lib' 'Core: yes' > "$S/rules/lib.md" || fail "the mark was not written"
+  out=$(cd "$S" && bash "$X" doctor 2>&1) || fail "doctor failed for a Spine with a marked area: $out"
+  ! grep -q 'No area rule file is marked core' <<<"$out" || fail "doctor said no area is marked core with rules/lib.md marked: $out"
 }
 
 # Bugs: doctor passes an OpenCode 2.x whose run has no --archived (2.0.3), so every OpenCode run then fails on it, or

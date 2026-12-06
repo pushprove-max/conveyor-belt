@@ -4,7 +4,7 @@
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
 import { deliver, next, cases, panel, TA } from './dashboard-view.helpers.mjs';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { v2, live } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { snap, tp } = TA;
@@ -53,3 +53,19 @@ test('Test Settings view: the nightly chip heads the settings panel', () => show
 // Bug it catches: Diff Scan shows the release-diffscan panel alone, drawn from the Release part, so it showed no chip,
 // or kept a stale one when only the Tests part changed.
 test('Diff Scan view: the nightly chip heads the Diff Scan panel', () => shownIn('diffscan', 'release-diffscan'));
+// Bug it catches: with both Tests panels collapsed, the live feed defers each Tests event (app-feed.js defer) and no
+// Tests panel draws, so Diff Scan kept the chip of a nightly rule that was turned on since.
+test('Diff Scan view: a Tests event takes the chip away while both Tests panels are collapsed', () => {
+  // Reduced motion: a collapse hides the body at once, with no fold timer to run.
+  const d = withWords(WORDS), w = live({ query: '?tab=tests&view=diffscan', reducedMotion: true }, d);
+  const p = panel(w, 'release-diffscan');
+  assert.ok(p.querySelector('a.tests-nightly'), `no nightly chip before the rule changed: ${p.outerHTML.slice(0, 600)}`);
+  for (const id of ['tests', 'tests-settings']) {
+    const t = panel(w, id);
+    t.querySelector('.tool.collapse').click();
+    assert.equal(t.querySelector('.panel-body').hidden, true, `${id} is not collapsed`);
+  }
+  const later = new Date(Date.parse(d.updatedAt) + 60000).toISOString();
+  w.sources[0].emit('panel', { id: 'tests', part: withWords(null).panels.tests, updatedAt: later });
+  assert.equal(p.querySelector('.tests-nightly'), null, 'Diff Scan kept the chip after a Tests event with no nightlyOff');
+});

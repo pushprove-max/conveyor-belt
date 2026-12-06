@@ -2449,6 +2449,11 @@ only": its test runner's report gives no CPU seconds, so its CPU columns are emp
 them is timed on its own. It shows "Runs other test files". It never shows Slower than usual or Waits, and you cannot
 optimize it or mark it slow on purpose.
 
+Each file of the Card Spine (the pack's `test.cardSpine`, see
+[The Card Spine](configuration.md#the-card-spine)) shows the chip "Spine". When the Spine has a file that the table
+lists, the filters get "Spine" with the number of those files. Click it to show the Spine files only. With no Spine
+set, the page shows no Spine chip and no Spine filter.
+
 The table shows its first 100 rows. Under them, **Show 100 more** adds 100 rows and **Show all (N)** shows all N
 files. The search, the filter chips and the sort use all the files, not only the rows on the page. The row of a file
 that you open stays in the table, also when it comes after the first rows.

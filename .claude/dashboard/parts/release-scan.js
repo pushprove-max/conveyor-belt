@@ -129,8 +129,9 @@
   const noScan = (ctx) => ctx.state('empty', 'No project releases with Conveyor, so no diff scan runs.');
   // The Diff Scan's nightly chip: chip() builds it from the Tests part, said is its words as drawn, ctx the panel's.
   const nightChip = { chip: () => null, said: '', ctx: null };
-  // Called by each draw of the Tests part (panels/tests.js draw()) with its chip: the live feed draws only the panels
-  // of the part that changed, so the Tests part itself draws Diff Scan again when the chip's words changed.
+  // Called by each draw of the Tests part (panels/tests.js draw()), and with both Tests panels collapsed by each Tests
+  // part they did not draw (parts/tests-suite.js folded), with its chip: the live feed draws only the panels of the part
+  // that changed, so the Tests part itself draws Diff Scan again when the chip's words changed.
   function nightly(chip) {
     nightChip.chip = chip;
     const night = chip(), said = night ? night.textContent : '';

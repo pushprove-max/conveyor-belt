@@ -103,11 +103,12 @@ spineshow() { # <spine json> <testskip> <pipelineFiles json>
 # for each file of the list that git does not track in main's checkout, as each card's Test step stops at it
 # (spinelist(), lib/cardlist.sh); a `warning:` line when the rule Skip the Test step is on, as no card runs the Spine
 # then; a `warning:` line when pipelineFiles is unset or [], as the rules for fewer tests are then off (spinetext());
-# and a `note:` line of SPINESLOW when its total is over 120 s. Fails when it prints a `missing:` line.
+# a `note:` line of SPINESLOW when its total is over 120 s; and one `note:` line when the pack's areas map a glob and
+# no area rule file is marked core (spinemarks()). Fails when it prints a `missing:` line.
 # With no Spine, after setup's answer later (the file SPINELATER of the state folder), one `note:` line that points
 # to `tests spine`, and the file goes, so the next doctor run says it no more.
 spinedoctor() {
-  local sj pf f s o rc=0
+  local sj pf f s o a rc=0
   packget test.cardSpine sj pipelineFiles pf || return 1
   if ! jq -e 'arrays | length > 0' <<<"${sj:-null}" >/dev/null 2>&1; then
     [ ! -e "${STATE%/*}/$SPINELATER" ] || { echo "note: No Card Spine is set: see tests spine"; rm -f "${STATE%/*}/$SPINELATER"; }
@@ -125,6 +126,9 @@ spinedoctor() {
   ! grep -qxF "$SPINENOCORE" <<<"$o" \
     || echo "warning: $SPINENOCORE; fix: name your core paths in pipelineFiles in .conveyor/project.json, or empty test.cardSpine"
   grep -F "${SPINESLOW%%<n>*}" <<<"$o" | sed 's/^/note: /'
+  a=$(spineareas) || return 1
+  [ -z "$a" ] || [ -n "$(spinemarks <<<"$a")" ] \
+    || echo "note: No area rule file is marked core (Core: yes): only pipelineFiles are core paths"
   return $rc
 }
 # The file of the state folder that setup's answer later to its Spine question writes, and that spinedoctor() reads
