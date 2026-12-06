@@ -459,6 +459,10 @@ Tests:
   no core path: the rules for fewer tests are off". When the total is over 120 seconds, it adds "The Spine takes <n>
   s: each card's Test step runs it". It changes no file. `conveyor doctor` shows the same two lines about the rules
   for fewer tests as warnings.
+- `tests spine core` shows the core paths of the Card Spine. It prints each path in `pipelineFiles` with the word
+  `pipelineFiles` beside it. Then it prints each glob in `areas` whose rule file has the line `Core: yes` in its
+  first 10 lines, with that rule file beside it. When no path is core, it prints "No core path: pipelineFiles is
+  empty, and no area rule file has the line Core: yes". It changes no file.
 - `tests spine add <test file>...` adds each file to the Card Spine and to `pipelineFiles`. It refuses a path that git
   does not track, a file that is not yet in a commit of the default branch, or a file that is not a test file by your
   test patterns. It names the path and changes nothing.

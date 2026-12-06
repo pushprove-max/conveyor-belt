@@ -30,15 +30,34 @@ spineareas() {
 }
 # Of the `<glob><tab><rule file>` lines on stdin (spineareas()), the globs whose rule file, read from main's checkout as
 # cardrules() reads it, has a line that is exactly `Core: yes` among its first 10 lines, one a line. A glob whose rule
-# file is missing or no plain file is not core. Starts no program, so names() can run it each turn.
-spinemarks() {
+# file is missing or no plain file is not core. Starts no program, so names() can run it each turn. With `file`, each
+# line is `<glob>  <rule file>`, as `tests spine core` (spinecoreshow()) prints it.
+spinemarks() { # [file]
   local g f l ls
   while IFS=$'\t' read -r g f; do
     [ -n "$f" ] && [ -f "$MAIN/$f" ] && mapfile -n 10 -t ls 2>/dev/null < "$MAIN/$f" || continue
-    for l in "${ls[@]}"; do [ "$l" != 'Core: yes' ] || { printf '%s\n' "$g"; break; }; done
+    for l in "${ls[@]}"; do
+      [ "$l" != 'Core: yes' ] || { if [ "${1:-}" = file ]; then printf '%s  %s\n' "$g" "$f"; else printf '%s\n' "$g"; fi; break; }
+    done
   done
   return 0
 }
+# `conveyor.sh tests spine core` (commands/tests.sh): the core paths, as spinetext() gives them to the cards. Each path
+# of pipelineFiles as `<path>  pipelineFiles`, then each glob of areas whose rule file has the mark as
+# `<glob>  <rule file>` (spinemarks()), in the pack's order; SPINENOPATH alone when there is none. With or without a
+# Spine. Fails when the pack cannot be read or pipelineFiles is not a list of strings.
+spinecoreshow() {
+  local pf a o
+  packget pipelineFiles pf || return 1
+  o=$(jq -r 'if . == null then empty elif type == "array" and all(.[]; type == "string") then .[] + "  pipelineFiles"
+    else error("pipelineFiles is not a list of paths") end' <<<"${pf:-null}") || return 1
+  a=$(spineareas) || return 1
+  [ -z "$a" ] || a=$(spinemarks file <<<"$a")
+  o=$(printf '%s\n%s' "$o" "$a" | sed '/^$/d')
+  printf '%s\n' "${o:-$SPINENOPATH}"
+}
+# The one line spinecoreshow() prints when no path is core.
+SPINENOPATH='No core path: pipelineFiles is empty, and no area rule file has the line Core: yes'
 # The core globs of the pack's areas (spinemarks() of spineareas()). Fails when the pack cannot be read.
 spinecore() {
   local a

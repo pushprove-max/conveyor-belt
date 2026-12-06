@@ -565,6 +565,9 @@ Use `conveyor.sh tests spine` to see and change the list:
 
 - `conveyor.sh tests spine` shows the list, the median run time of each file, the total time and whether cards run
   the Spine.
+- `conveyor.sh tests spine core` shows the core paths (below). Each path in `pipelineFiles` shows with the word
+  `pipelineFiles` beside it. Each glob in `areas` whose rule file has the line `Core: yes` shows with that rule file
+  beside it.
 - `conveyor.sh tests spine add <test file>...` adds files to the list and to `pipelineFiles`. It refuses a path that
   git does not track, a file that is not yet in a commit of the default branch, or a file that is not a test file by
   your test patterns, and changes nothing.
@@ -611,7 +614,9 @@ behaviour, as with no Spine. A card that starts after you change the rule follow
 without the line is not core, whatever its words say. A project with no `areas` has only `pipelineFiles` as its core.
 When the project has a Spine and `areas`, and no area rule file has the line, `conveyor doctor` shows the line "No
 area rule file is marked core (Core: yes): only pipelineFiles are core paths" one time.
-The card rules and the review list the core globs. This holds also when the issue does not name the path.
+The card rules and the review list the core globs. This holds also when the issue does not name the path. To make an
+area core, put the line `Core: yes` in the first 10 lines of its rule file. To see which paths are core, run
+`conveyor.sh tests spine core`.
 
 - A card that is not a bug and changes no core path does not need a new test. The review does not report a missing
   test on it.

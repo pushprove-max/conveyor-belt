@@ -202,3 +202,25 @@ t_cardspineremove() {
   jq -e '.test.cardSpine == [] and .pipelineFiles == ["s2.test.sh", "t/"] and (.test | has("spinePipelineFiles") | not)' "$R/.conveyor/project.json" > /dev/null \
     || fail "clear left t/x.test.sh's entry, or took out an entry from before add: $(jq -c "$p" "$R/.conveyor/project.json")"
 }
+
+# Bug it catches: `tests spine core` left out a path of pipelineFiles or a glob whose area rule file has `Core: yes` in
+# its first 10 lines, printed a marked glob without its rule file, listed a glob whose rule file says "core state" with
+# no mark, has the mark past line 10 or is missing, or printed nothing when no path is core.
+t_cardspinecorelist() {
+  local out
+  setup '[]'
+  mkdir -p "$R/rules" && printf '# State\n\nCore: yes\n' > "$R/rules/state.md" \
+    && printf '# Words\n\n- These paths keep core state.\n' > "$R/rules/words.md" \
+    && { printf '# Late\n'; printf -- '- line\n%.0s' 1 2 3 4 5 6 7 8 9; printf 'Core: yes\n'; } > "$R/rules/late.md" \
+    || fail "the area rule files could not be written"
+  tune '.pipelineFiles = ["engine/core.sh", "engine/lib/"]
+    | .areas = {"lib/state/*": "rules/state.md", "lib/words/*": "rules/words.md", "lib/late/*": "rules/late.md", "lib/gone/*": "rules/gone.md"}'
+  out=$(loop tests spine core 2>&1) || fail "tests spine core failed: $out"
+  [ "$out" = "engine/core.sh  pipelineFiles
+engine/lib/  pipelineFiles
+lib/state/*  rules/state.md" ] || fail "tests spine core with two pipelineFiles, one marked area, one with words only, one marked past line 10 and one with no rule file printed: $out"
+  tune '.pipelineFiles = [] | del(.areas)'
+  out=$(loop tests spine core 2>&1) || fail "tests spine core with no core path failed: $out"
+  [ "$out" = "No core path: pipelineFiles is empty, and no area rule file has the line Core: yes" ] \
+    || fail "tests spine core with pipelineFiles [] and no areas printed: $out"
+}

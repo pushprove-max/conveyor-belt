@@ -5,13 +5,13 @@
 # it was called from (CALLED, lib/records.sh), as conveyor.sh has moved to main's checkout. `conveyor.sh tests run
 # <test file>...`: runs those files of main one at a time on a test slot and records them (suiterun(), the same file).
 # `conveyor.sh tests spine`: prints each file of the Card Spine (test.cardSpine) with its median run time in the record
-# of suite runs ($SUITERUNS), the total, and whether cards run it; it writes nothing. `tests spine add | remove |
-# clear` change the list (below). Sourced by conveyor.sh.
+# of suite runs ($SUITERUNS), the total, and whether cards run it; it writes nothing. `tests spine core` prints the
+# core paths. `tests spine add | remove | clear` change the list (below). Sourced by conveyor.sh.
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/testlist.sh" || exit 1
 packget defaultBranch BRANCH || { echo "conveyor: tests: the project pack's defaultBranch could not be read" >&2; exit 1; }
-usage() { echo "usage: conveyor.sh tests record <results file> [--sha <commit>] [--note <text>] | tests run <test file>... | tests spine [add <test file>... | remove <test file>... | clear] [--commit yes|no]" >&2; exit 2; }
+usage() { echo "usage: conveyor.sh tests record <results file> [--sha <commit>] [--note <text>] | tests run <test file>... | tests spine [core | add <test file>... | remove <test file>... | clear] [--commit yes|no]" >&2; exit 2; }
 # `tests spine add <test file>...`, `tests spine remove <test file>...`, `tests spine clear` [--commit yes|no]: the one
 # writer of test.cardSpine. add refuses, writing nothing, a path main's checkout does not track or that is no test file
 # (spinebad(), lib/cardlist.sh, as a card's list reads the Spine), or that is not in a commit of the branch; remove refuses a path the list does not name. Each
@@ -68,6 +68,12 @@ if [ "${2:-}" = spine ] && [[ ${3:-} =~ ^(add|remove|clear)$ ]]; then
       end' || exit 1
   echo "conveyor: tests spine $op: test.cardSpine is now $(jq -c '.test.cardSpine' "$PACK")"
   packcommit "$commit"; exit
+fi
+# `tests spine core`: the core paths (spinecoreshow(), lib/spine.sh); it writes nothing.
+if [ "${2:-}" = spine ] && [ "${3:-}" = core ]; then
+  [ $# = 3 ] || usage
+  spinecoreshow || { echo "conveyor: tests spine core: the project pack's pipelineFiles or areas could not be read" >&2; exit 1; }
+  exit
 fi
 # The Spine's lines are spineshow()'s (lib/spine.sh), which doctor's spinedoctor() reads too; the rule Skip the Test
 # step is the live control record's (rules.testskip).
