@@ -230,30 +230,27 @@ t_tadebugkeep() {
 }
 
 # Bug it catches: `testaction debug conveyor/foreman/foreman-claims.test.sh session_claims claude:...` ran every case of
-# the file. Its run script named the case only in the run list, and this repository's one-file runner
-# (.conveyor/test-changed.sh --file, the pack's test.fileCommand) picks the cases of a file that selects its own
-# (SEL=${CONVEYOR_SHELL_TEST_CASE:-...}, as the Foreman's do) from CONVEYOR_TEST_CASES alone. The real runner runs here,
+# the file. Its run script named the case only in the run list, and this repository's one-file runner then picked the
+# cases of a file that selects its own (SEL=${CONVEYOR_SHELL_TEST_CASE:-...}, as the Foreman's do) from
+# CONVEYOR_TEST_CASES alone. Its runner now (.conveyor/test-file.sh, the pack's test.fileCommand) takes them from the
+# list's `fail` lines of the file, and from CONVEYOR_TEST_CASES only when none names a case. The real runner runs here,
 # not td-file: the fault was the two disagreeing on where the case is named, which a stand-in runner cannot show.
 t_tadebugone() {
-  tdsetup; local id f=conveyor/foreman/foreman-claims.test.sh c
-  local run=(test-changed.sh funcs.awk test-share.sh lint-shell.sh test-lint.sh no-browser-tests.sh no-records-split.sh)
-  mkdir -p "$R/.conveyor" "$R/conveyor/tests" "$R/conveyor/lib" "$R/${f%/*}" || fail "the runner's folders could not be made"
-  for c in "${run[@]}"; do cp "$SRC/../.conveyor/$c" "$R/.conveyor/" || fail "the one-file runner's $c could not be copied"; done
-  cp "$SRC/lib/code.awk" "$R/conveyor/lib/" || fail "the one-file runner's conveyor/lib/code.awk could not be copied"
-  printf '%s\n' '{"outside": "conveyor/lib/code.awk"}' '{"area": "a", "test": "x.test.sh"}' > "$R/.conveyor/engine-areas.json" && printf 't_x() { :; }\n' > "$R/conveyor/tests/x.test.sh" \
-    && printf '%s\n' 't_session_claims() { echo session_claims; }' 't_lock_turns() { echo lock_turns; }' 'cases=(session_claims lock_turns)' \
+  tdsetup; local id f=conveyor/foreman/foreman-claims.test.sh
+  mkdir -p "$R/.conveyor" "$R/${f%/*}" || fail "the runner's folders could not be made"
+  cp "$SRC/../.conveyor/test-file.sh" "$SRC/../.conveyor/test-share.sh" "$R/.conveyor/" || fail "the one-file runner .conveyor/test-file.sh and its test-share.sh could not be copied"
+  printf '%s\n' 't_session_claims() { echo session_claims; }' 't_lock_turns() { echo lock_turns; }' 'cases=(session_claims lock_turns)' \
       'SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }' 'for c in $SEL; do "t_$c" >> "$STUB/td-ran.${PWD##*/}"; done' > "$R/$f" \
-    && git -C "$R" add -f .conveyor/engine-areas.json "${run[@]/#/.conveyor/}" conveyor/tests/x.test.sh conveyor/lib/code.awk "$f" && git -C "$R" commit -qm 'the one-file runner and a Foreman file' || fail "the Foreman file and the runner could not be committed"
-  tune --arg c 'bash .conveyor/test-changed.sh --file' '.test.fileCommand = $c'
+    && git -C "$R" add -f .conveyor/test-file.sh .conveyor/test-share.sh "$f" && git -C "$R" commit -qm 'the one-file runner and a Foreman file' || fail "the Foreman file and the runner could not be committed"
+  tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
   : > "$STUB/td-go" || fail "the debugger could not be let end"
-  # The scratch checkout holds no pylib/: the runner's selector reads the engine's through CONVEYOR_TESTSEL_CODE.
-  id=$(CONVEYOR_TESTSEL_CODE=$SRC loop testaction debug "$f" session_claims claude:sonnet:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] \
+  id=$(loop testaction debug "$f" session_claims claude:sonnet:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] \
     || fail "testaction debug $f session_claims claude:sonnet:low did not start one debugger: $id"
   # Polled: the session runs in the background, apart from the ask; its record is the only sign it ended.
   wait_until "[ \"\$(tarec $id .state)\" = done ] || [ \"\$(tarec $id .state)\" = failed ]" "cat '$ST/testactions/$id.json' '$ST/testactions/$id.err'" \
     || fail "testaction debug $f session_claims: the debugger $id did not end"
   [ "$(cat "$STUB/td-ran.$id" 2>&1)" = session_claims ] \
-    || fail "testaction debug $f session_claims claude:sonnet:low: its run of the case alone through .conveyor/test-changed.sh --file ran: $(paste -sd' ' "$STUB/td-ran.$id" 2>&1)"
+    || fail "testaction debug $f session_claims claude:sonnet:low: its run of the case alone through .conveyor/test-file.sh ran: $(paste -sd' ' "$STUB/td-ran.$id" 2>&1)"
 }
 # Bugs it catches: the Board's Debug run box told "matches main" for an Evidence line main has changed since the run
 # (or the other way round), or for a path:line the run's commit does not have; a path:line out of the Evidence part

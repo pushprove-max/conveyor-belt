@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# This project's checks (the pack's test.checkCommand, .conveyor/project.json): static checks that run no test file.
+# The loop runs them after each session and at the start of each Test step. `bash .conveyor/checks.sh` runs them by
+# hand in the checkout. The change is what git shows against HEAD: the tracked files it changes and the new files git
+# does not ignore. Each check prints what it finds; the script exits 1 when one fails.
+# - conveyor/unit/unit.sh: the unit cases of the changed engine files (none when the change touches none).
+# - .conveyor/test-lint.sh: no test sleeps a set time and then checks.
+# - .conveyor/no-browser-tests.sh: no test starts a browser.
+# - .conveyor/no-records-split.sh: no engine code splits a whole records file in jq.
+# - conveyor/tools/fnclash.sh: no function name twice in the files the engine's test runner loads into one shell
+#   (conveyor/tests/lib.sh, each case file, each helper), nor in the engine's lib/, commands/ and foreman/ files.
+# - .conveyor/spdx.sh: the SPDX line in each source file the change adds or changes.
+# - .conveyor/checks/{readme,readme-pages,claude-md,no-actions}.sh: the pages against the code.
+# - `claude plugin validate`, when the change touches hooks/, types/ or .claude-plugin/ (below).
+# A scanner that HEAD has and the change removes fails its check: a change cannot pass a check by deleting it.
+set -u
+cd "$(dirname "$0")/.." || exit 2
+rc=0
+# -z: a path git would quote (a name of other than ASCII letters) is read as the file it names.
+mapfile -d '' -t changed < <({ git diff -z --name-only HEAD; git ls-files -z --others --exclude-standard; } | sort -zu)
+# here <path>: 0 when the scanner is here; 1 when it is not here and not at HEAD (no such check); 2, saying so, when
+# HEAD has it and the change removes it.
+here() {
+  [ ! -f "$1" ] || return 0
+  git cat-file -e "HEAD:$1" 2>/dev/null || return 1
+  echo "$1: the scanner of a check is at HEAD, but this change removes it, so the check cannot run"; return 2
+}
+# run <scanner> <command>...: the command when the scanner is here (here()).
+run() {
+  local s=$1; shift
+  here "$s"; case $? in 0) "$@" || rc=1 ;; 2) rc=1 ;; esac
+}
+[ ${#changed[@]} = 0 ] || run conveyor/unit/unit.sh bash conveyor/unit/unit.sh "${changed[@]}"
+run .conveyor/test-lint.sh bash .conveyor/test-lint.sh
+run .conveyor/no-browser-tests.sh bash .conveyor/no-browser-tests.sh
+run .conveyor/no-records-split.sh bash .conveyor/no-records-split.sh
+fnclash() {
+  local out tf=() r=0
+  local f all=()
+  mapfile -d '' -t all < <(git ls-files -z -co --exclude-standard conveyor/tests \
+    | grep -zE '^conveyor/tests/(lib\.sh|[^/]+\.test\.sh|helpers/[^/]+\.sh)$')
+  # A file the change deletes and has not staged as deleted is still in git's index: it loads into no shell.
+  for f in "${all[@]}"; do [ ! -f "$f" ] || tf+=("$f"); done
+  if [ ${#tf[@]} -gt 0 ] && ! out=$(bash conveyor/tools/fnclash.sh "${tf[@]}" 2>&1); then
+    echo "a function name defined twice in the files the engine's test runner loads (conveyor/tools/fnclash.sh):"; echo "$out"; r=1
+  fi
+  if ! out=$(bash conveyor/tools/fnclash.sh --production conveyor 2>&1); then
+    echo "a function name defined twice in the engine's lib/, commands/ and foreman/ files (conveyor/tools/fnclash.sh --production; a file that never shares a shell with the other marks its definition \`# fnclash: allow <name>: <why>\`):"
+    echo "$out"; r=1
+  fi
+  return $r
+}
+run conveyor/tools/fnclash.sh fnclash
+spdx() {
+  local ff=() f out
+  for f in "${changed[@]}"; do [ ! -f "$f" ] || ff+=("$f"); done
+  [ ${#ff[@]} -gt 0 ] && ! out=$(bash .conveyor/spdx.sh "${ff[@]}" 2>&1) || return 0
+  echo "a source file this change adds or changes does not start with the SPDX-License-Identifier: Apache-2.0 line in its comment form (.conveyor/spdx.sh):"
+  echo "$out"; return 1
+}
+run .conveyor/spdx.sh spdx
+for f in readme readme-pages claude-md no-actions; do run ".conveyor/checks/$f.sh" bash ".conveyor/checks/$f.sh"; done
+# Claude Code's own check of the plugin: a change to the mod (hooks/), its types (types/) or its manifest
+# (.claude-plugin/), on either side of a move, runs `claude plugin validate` on the checkout. An error fails, printed
+# with its error lines; a warning does not, but for a type error HEAD's copy of the plugin does not have (below). With
+# no `claude`, the check fails, so a change to the mod never lands unchecked.
+pv=
+mapfile -t moved < <(git diff --name-only --no-renames HEAD)
+for f in "${changed[@]}" "${moved[@]}"; do
+  case $f in hooks/*|types/*|.claude-plugin/*) pv=$f; break ;; esac
+done
+if [ -n "$pv" ] && ! command -v claude > /dev/null; then
+  echo "claude plugin validate: could not run, claude is not installed: $pv changed and the plugin is not checked"; rc=1
+elif [ -n "$pv" ]; then
+  if ! pvout=$(claude plugin validate . 2>&1) || grep -q '✘ Validation failed' <<<"$pvout"; then
+    echo "claude plugin validate: the plugin fails Claude Code's check ($pv changed):"
+    # Each `✘ Found <n> error(s)` block's lines, under the `Validating` line they are of, and the result line; when
+    # there is none (the command failed some other way), its last lines.
+    new=$(awk '/^Validating / { h = $0 } /^✘ Found [0-9]+ errors?:/ { print h; print; on = 1; s = 0; next }
+      on && /^  / { print; s = 1; next } on && s && /^$/ { on = 0 } /^✘ Validation failed/ { print }' <<<"$pvout")
+    if [ -n "$new" ]; then echo "$new"; else tail -n 20 <<<"$pvout"; fi
+    rc=1
+  fi
+  # The type errors validate reports as warnings: validate also runs on HEAD's whole tree (the mod imports files
+  # outside hooks/ and types/), and a type error the change has that HEAD's copy does not (or has more times) fails,
+  # named with its file, line and text. Errors are matched by file, TS code and message, not line and column, so moved
+  # lines are not new errors.
+  pvhead=$(mktemp -d)
+  if git archive HEAD | tar -x -C "$pvhead"; then
+    pvmain=$(claude plugin validate "$pvhead" 2>&1)
+    # tserrs <root> <root>: each `❯ line <l>, column <c>: error TS<n>: <text>` line as <file>\t<line>\t<TS<n>: text>,
+    # the file relative to the root validate ran on (given as it is and as its physical path).
+    tserrs() { awk -v a="$1/" -v b="$2/" '/^Validating / { f = $0; sub(/^Validating [^:]*: /, "", f)
+        if (index(f, a) == 1) f = substr(f, length(a) + 1); else if (index(f, b) == 1) f = substr(f, length(b) + 1) }
+      match($0, /^  ❯ line [0-9]+, column [0-9]+: error TS[0-9]+: /) { l = $0; sub(/^  ❯ line /, "", l); sub(/,.*/, "", l)
+        t = $0; sub(/^  ❯ line [0-9]+, column [0-9]+: error /, "", t); print f "\t" l "\t" t }'; }
+    new=$(awk -F'\t' 'NR == FNR { m[$1 "\t" $3]++; next } { k = $1 "\t" $3; c[k]++; line[k] = line[k] $1 ":" $2 ": error " $3 "\n" }
+        END { for (k in c) if (c[k] > m[k] + 0) { printf "%s", line[k]; if (m[k]) printf "  (%d of this error here, %d in HEAD'\''s copy)\n", c[k], m[k] } }' \
+      <(tserrs "$pvhead" "$(cd "$pvhead" && pwd -P)" <<<"$pvmain") <(tserrs "$PWD" "$(pwd -P)" <<<"$pvout"))
+    [ -z "$new" ] || { echo "claude plugin validate: a type error this change adds, that HEAD's copy of the plugin does not have:"; echo "$new"; rc=1; }
+  else
+    echo "claude plugin validate: could not copy HEAD's plugin to compare its type errors ($pv changed)"; rc=1
+  fi
+  rm -rf "$pvhead"
+fi
+exit $rc

@@ -47,15 +47,23 @@ REDTITLE='def redtitle: ((if .push then "Push blocked: \(.push.check) fails on m
 # the landing that broke it, when known), and what to do. Labelled as the P0 issue it stands in for was (labels.type and the first priority), so it is held to the bug-card check,
 # and with the area label of its first case's file (filearea(), lib/areas.sh: a push block with no case, the map's other; none with no map).
 # A push block's entry (pushred()) is titled by REDTITLE; its body names the check, the landing, the push's log and error.
+# True when the pack's test.cardSpine lists a file: then no test link adds a file to a card's list, so a main-red fix
+# card stages none (mainred.sh testlinks()) and its issue promises none (redissue()). False when unset, [] or unread.
+spineon() {
+  local sj
+  packget test.cardSpine sj 2>/dev/null && jq -e 'arrays | length > 0' <<<"${sj:-null}" > /dev/null 2>&1
+}
 # The entry is that of the card, or of main's commit for a card the record no longer names (healsred(), lib/heals.sh).
 # The owner's answers to a visible change of the entry's card (its yes: cardyes(), lib/testcardact.sh) end the body, a
 # paragraph each, so the entry's next fix card reads the approval as a card of an issue reads it from its issue. The
-# owner's decisions (decided: its `## Owner decisions` section, as carddecide() writes it) come after them.
+# owner's decisions (decided: its `## Owner decisions` section, as carddecide() writes it) come after them. With a
+# Card Spine (spineon()) the body does not say the card links the failed file: testlinks() stages no link then.
 redissue() { # <card, or main's commit>
   local a
   a=$(jq -r --arg c "$1" '[.reds[]? | select(.card == $c or .sha == $c) | .cases[]? | .files[0] // empty] | first // ""' "$MAINRED" 2>/dev/null) || a=''
   a=$(filearea "" "$a") || a=''
-  jq -ce --arg c "$1" --arg t "$TYPE" --argjson p "$PRIOS" --arg a "$a" "$REDTITLE"'.reds[]? | select(.card == $c or .sha == $c)
+  local sp=false; ! spineon || sp=true
+  jq -ce --arg c "$1" --arg t "$TYPE" --argjson p "$PRIOS" --arg a "$a" --argjson sp "$sp" "$REDTITLE"'.reds[]? | select(.card == $c or .sha == $c)
     | {number: 0, title: redtitle, milestone: null, labels: ([{name: $t}, {name: $p[0]}] + if $a == "" then [] else [{name: $a}] end),
        body: ((if .push == null then "" else "The push of main at \(.sha[0:12]) failed its check \(.push.check): the pre-push hook refused it, and it fails the same way on each try at that commit, so no landed card is pushed until a fix lands on main. The push was for card \(.push.card)\(if .push.issue > 0 then " (#\(.push.issue))" else "" end)."
            + (if .push.log then " The push'"'"'s whole output is in \(.push.log)." else "" end)
@@ -63,7 +71,7 @@ redissue() { # <card, or main's commit>
            + "\n\nMake the check \(.push.check) pass on main.\(if .cases == [] then "" else "\n\n" end)" end)
          + (if .cases == [] then "" else "These test cases fail on main at \(.sha[0:12]). A card'"'"'s test step failed each on its run and its run again, and it failed again when run on main, without the card'"'"'s change. A card that fails only cases that fail on main waits (no fix session, no block) until main changes, then tests again.\n\n"
          + ([.cases[] | "- `\(.case)`, found by card \(.by). The last commit that changed \(if .files == [] then "its file" else .files | join(", ") end): \(if .last == "" then "none found" else .last end)."
-           + if .landing == null then "" else " The landing that broke it: \(.landing.sha[0:12]) (card \(.landing.card), #\(.landing.issue)), whose test step did not run \(.files[0]). This card links \(.files[0]) to the files that landing changed, in .conveyor/test-links.json, so later cards that change them run it: \(.links | keys | join(", "))." end] | join("\n"))
+           + if .landing == null then "" else " The landing that broke it: \(.landing.sha[0:12]) (card \(.landing.card), #\(.landing.issue)), whose test step did not run \(.files[0])." + if $sp then "" else " This card links \(.files[0]) to the files that landing changed, in .conveyor/test-links.json, so later cards that change them run it: \(.links | keys | join(", "))." end end] | join("\n"))
          + "\n\nMake the cases pass on main." end)
          + "\n\nDone when: \([if .push then "the check \(.push.check) passes on main" else empty end, if .cases != [] then "the cases pass on main" else empty end] | join(", and "))."
          + ((.yes // []) | map("\n\n" + .) | join(""))

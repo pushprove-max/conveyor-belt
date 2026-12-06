@@ -54,9 +54,10 @@ again on main at `ee9e455cb`, with the two new cases added, and passed. The time
 - Card Spine: a file of the pack's `test.cardSpine`: the candidate list below and the pilot files of issue #3000. A
   card's Test step runs it, unless the rule Skip the Test step is on.
 - Release Tier: a kept file that the full test and `release-prep` run. A card runs it only when its change selects it.
-- Static check: a check under `.conveyor/checks/` that `bash .conveyor/test-changed.sh --checks` runs. No row of this
-  replay is caught by a check of this layer. A test file that the full test selects, such as
-  `.conveyor/test-changed-lines.test.sh`, is in the Release Tier, also when it tests a reader of a check.
+- Static check: a check under `.conveyor/checks/` that `bash .conveyor/checks.sh` runs. No row of this
+  replay is caught by a check of this layer. A test file that the full test selects is in the Release Tier, also when
+  it tests a reader of a check.
+- Retired: the test reset (issue #3001) removed the code that had the fault, and the test file of the row with it.
 - No fault: the commit fixed no fault, so no file can catch one. The section "Commits with no fault to catch" gives
   the reason.
 
@@ -95,7 +96,7 @@ again on main at `ee9e455cb`, with the two new cases added, and passed. The time
 | 27 | `590073a54` | One `--publish` ran jq 4 times, not at most 3: it read `update.json` in a jq run of its own (`.claude/scripts/dashboard_panels.sh`) | `.claude/scripts/__tests__/dashboard.test.sh` | whole file (its check that one `--publish` runs jq at most 3 times) | Release Tier | fails without the fix, passes with it | passes, 5 s |
 | 28 | `590073a54` | `watch-limit.sh` replaced the caller's `PYTHONPATH`, so the watcher's 429 answer was not asked once and kept (`conveyor/foreman/watch-limit.sh`) | `.claude/scripts/__tests__/dashboard-limit-wait.test.sh` | whole file (its check that the 429 is asked once and kept) | Release Tier | fails without the fix, passes with it | passes, 3 s |
 | 29 | `dc7ebb76d` | A decision on a card with no GitHub issue took the records lock twice and waited for ever (`conveyor/lib/decision.sh`) | `conveyor/tests/decisionkept.test.sh` | `decidekept` | Release Tier | hangs without the fix until its 200 s limit, passes with it | passes, 9 s |
-| 30 | `6bdcb1004` | A test map that jq could not read stopped the run with no line that named the break (`.conveyor/test-changed.sh`) | `.conveyor/test-changed-lines.test.sh` | whole file | Release Tier | fails without the fix, passes with it | passes, 71 s |
+| 30 | `6bdcb1004` | A test map that jq could not read stopped the run with no line that named the break (`.conveyor/test-changed.sh`) | `.conveyor/test-changed-lines.test.sh` | whole file | Retired | fails without the fix, passes with it | passes, 71 s |
 
 These code changes of `590073a54` are not regressions, so the table has no row for them:
 
@@ -235,6 +236,24 @@ rows above, so they are not redundant:
 - `.claude/scripts/__tests__/dashboard-view.ct2-rules-lanes.test.mjs`: the Lanes Undo and lane-edit cases of 4 `[P0]` rows (`4f6fdb2b2`, `4f1c8f093`, `ae8d96b3e`, `6712714fe`).
 - `.claude/scripts/__tests__/dashboard-view.ct2-onboard-rows.test.mjs`: the setup cases of `6712714fe`, `5196a6e5d` and `ccab13aab`.
 - `.claude/scripts/__tests__/dashboard-view.ct2-setup-preset.test.mjs`: the preset Lanes case of `50845fa81`.
+
+The owner kept these Release-Tier files too, after the replay: each one caught a failure on main in the day before
+the test reset (issue #3001).
+
+- `.claude/scripts/__tests__/dashboard-view.ct2-keep-place.test.mjs`
+- `.claude/scripts/__tests__/dashboard-view.ct2-measure.test.mjs`
+- `.claude/scripts/__tests__/dashboard-view.ct2-layout.test.mjs`
+- `.claude/scripts/__tests__/dashboard-view.ct2-page-panels.test.mjs`
+- `.claude/scripts/__tests__/dashboard-view.ct2-page-states.test.mjs`
+- `.claude/scripts/__tests__/dashboard-view.ct2-tests-phone-rows.test.mjs`
+- `.claude/scripts/__tests__/hostfile.test.sh`
+- `hooks/units-fetch-act.test.sh`
+- `conveyor/foreman/filing-cause.test.sh` (not its case `linked`, which checked the retired selection script and
+  test links)
+- `conveyor/foreman/filing-target.test.sh`
+- `conveyor/foreman/filing-hook.test.sh`
+- `conveyor/tests/rerunkept.test.sh`
+- `conveyor/tests/review.test.sh`
 
 ## Commits with no fault to catch
 

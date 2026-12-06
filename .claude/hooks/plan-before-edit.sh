@@ -16,8 +16,6 @@
 # block, inside which GitHub shows no heading), and a plan with a required heading twice. A heading counts only on its
 # own line outside a code fence and a quote; a heading of level 1 or 2 ends a section. A required heading may carry a
 # leading number (`## 1. Design`) and a trailing colon (`## Cause:`); any other word on its line makes it no match.
-#
-# Self-test: bash .claude/hooks/__tests__/plan-before-edit.test.sh
 set -uo pipefail
 
 INPUT=$(cat)

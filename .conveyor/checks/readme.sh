@@ -5,8 +5,7 @@
 # CODE_OF_CONDUCT.md and SECURITY.md there and linked (the engine reference and the issue forms from CONTRIBUTING.md);
 # the brand, badges, diagram and Belt 3D GIF shown, and each file the README links or shows in the repo. Its Install
 # part and Quick start's Set up and Start parts are the user's steps alone: Claude Code slash commands in their code
-# blocks, and no host file, terms file, CONVEYOR_MAIN, clone or conveyor.sh, which setup does
-# (conveyor/tests/setup.test.sh, setupfresh, runs it so). And what the pages hold (the README
+# blocks, and no host file, terms file, CONVEYOR_MAIN, clone or conveyor.sh, which setup does. And what the pages hold (the README
 # and docs/*.md, which the README links for the rest): each part of the belt, every command conveyor.sh takes, named,
 # and each slash command they name one of the plugin's commands.
 set -uo pipefail
@@ -100,8 +99,7 @@ shell=$(awk '/^```/ { code = !code; next } code' <<<"$steps" | grep -vE '^/(plug
 for s in host.json terms CONVEYOR_MAIN 'git clone' conveyor.sh; do
   ! grep -qF -- "$s" <<<"$steps" || fail "the README's Install, Set up and Start parts name $s"
 done
-# Bug (#635): the Board's page installed it by a clone of its own and four commands; `conveyor.sh board` does it
-# (conveyor/tests/install.test.sh, board, runs it on a fixture).
+# Bug (#635): the Board's page installed it by a clone of its own and four commands; `conveyor.sh board` does it.
 b=$(awk '/^## / { on = ($0 == "## Install the Board"); next } on' "$SRC/docs/board.md")
 grep -qF 'conveyor.sh board' <<<"$b" && ! grep -qF 'git clone' <<<"$b" || fail "docs/board.md does not install the Board by conveyor.sh board alone"
 # Each plugin command the pages name is one the plugin has.

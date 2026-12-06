@@ -1321,7 +1321,8 @@ failure gets a verdict:
   only those get a link. If none of them do, and the landing changed files in the test file's top folder, only those
   get a link. A document (`.md`) gets a link only if that last pass read it. An engine case file
   (`conveyor/tests/*.test.sh`) gets no link from a document or from a file in `hooks/`, `.claude/dashboard/` or `.claude/scripts/__tests__/`. The fix card stages those links
-  in `.conveyor/test-links.json` (`{"<changed file>": ["<test file>", ...]}`), so they land with its fix.
+  in `.conveyor/test-links.json` (`{"<changed file>": ["<test file>", ...]}`), so they land with its fix. With a Card
+  Spine (`test.cardSpine`), it stages none, as no link adds a file to a card's list.
   From then on, a card that changes a linked file runs its linked test files too (a whole-only file in its card
   mode), and its log says so (`TESTRUN linked<TAB><test file><TAB><changed file>`); a link to a test file that no
   longer exists is dropped. A key `main:<file>` in the same file names test files that a card's run again adds to its
@@ -1538,36 +1539,8 @@ tests it says cover a changed file are its tests, and a file more than half the 
 suite. A card's run never adds to the map; the whole test on main and
 `release-prep` make the map again when it is due (`test.mapAge`, or another test command), from the coverage that the
 run collects (Node and Python), with no second run of the suite.
-In this repository, `.conveyor/test-changed.sh` picks the tests for a change to the functions of an engine shell file.
-It uses three rules, in this order:
-
-1. The coverage map (`.conveyor/coverage.jsonl`): the cases that ran each changed function when the map was made.
-   For a function that more than 50 cases ran, the map also keeps the cases that ran each of its lines. A change to
-   such a function runs only the cases that ran a changed line (the rule `lines`). A case that ran the function from
-   a copy of its text, such as the text that `declare -f` or `eval` gives, counts as a case that ran each of its
-   lines. A changed line that ran in no
-   case, as `else` or `fi`, counts as the nearest line before it and after it in the function that ran. A comment
-   line or a blank line that changes is not a changed line, and a function in which only such lines change selects
-   no case. A changed
-   condition line (`if`, `elif`, `while`, `until`, `case`, or a line that ends in `&& {` or `|| {`) that more than
-   50 cases ran runs only the cases that ran the code it guards (the rule `branch`). When no case ran that code, it
-   runs the cases that ran the line. When main changed the function after the map was made, or the map has no line
-   data for it, the change runs the cases that ran the function; when main changed it, the callers rule (2)
-   runs too, unless that rule cannot read the function's callers: then the cases that ran the function run alone.
-   A function that the change adds counts as the functions of its file that call it (up to 3 calls away), and runs
-   the cases that ran them.
-2. The callers: the test files that name a changed function or a function that calls it. When one of these
-   functions is in a command script (`conveyor/commands/`), the tests that run that command also run. This rule
-   applies when there is no map, when the map does not have the function (for an added function: when no function
-   that calls it is in the map), and, with rule 1, when main changed the function after the map was made. It applies
-   however many functions call the changed one.
-3. The area: every case file of the file's area in `.conveyor/engine-areas.json`. This rule applies when the change
-   is outside every function, and when a changed function runs at start-up.
-
-The output has one `coverage map rule:` line for each changed function. The line names the rule that picked its tests.
-A change to texts, comments or blank lines alone has no such line. A change to texts runs the tests that hold those
-texts. A change to a text of under 6 characters, or to a file whose texts Conveyor cannot read, is picked as a change
-to code is, so it has such a line. A change to comments or blank lines alone runs only the parse check of the file.
+In this repository, the Card Spine (`test.cardSpine`) picks the tests of a card: each Spine file and the test files
+that the card's change adds or changes, each run alone by `.conveyor/test-file.sh` (`test.fileCommand`).
 
 ### When a full test run is allowed
 
@@ -2671,7 +2644,7 @@ time. A run on a remote machine (a box) also runs them one at a time. The verdic
   caused it (the case is run alone once more at the commit origin has: when it passes there, the newest landed commit
   that changed the case's file, else the newest landed commit). It gets a fix card. The confirmed cases of one run are
   grouped by the area of their test file: the first area that the pack's `test.map` names the file in, when that map
-  is a file of lines of areas (as `.conveyor/engine-areas.json`) that the engine can read, else the area label from
+  is a file of lines of areas that the engine can read, else the area label from
   the pack's `labels.areaPaths`, else `other`. Each area gets one issue for each 10 of its cases, at the pack's second priority
   (P1), titled "Full test suite fails: <n> cases in <area> at <commit>". The issue lists each case with its failure
   line, its rerun and that commit, then has one Done-when line for each case. While an issue that the judge filed

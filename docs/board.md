@@ -2640,8 +2640,7 @@ Foreman session it files no issue either, but the card starts held, and the comm
 yes: `conveyor.sh control release <card id>` releases it.
 
 Split it shows the issue first, with the title "Split the test file <file>". Its text asks for two or more test files
-of the same area, with each case kept once and unchanged, each new file under 600 lines, and
-`.conveyor/engine-areas.json` and the test map updated. When the newest verdict of Judge is split, the text also gives
+of the same area, with each case kept once and unchanged, each new file under 600 lines, and the test map updated. When the newest verdict of Judge is split, the text also gives
 the reason of Judge. Edit it, then click "File this issue". On a Whole suite only file, Split it is disabled: the file
 runs other test files, so split one of those. The reason shows under the menu, and the arrow keys still reach the item. When the newest verdict is split, Split it is a button of the row and
 not in More.

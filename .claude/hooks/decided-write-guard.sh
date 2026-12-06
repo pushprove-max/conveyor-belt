@@ -6,8 +6,6 @@
 # closed its issue on an answer no one gave. The name is matched with no regard to case (a macOS disk), on the path as
 # given: a link to such a file, or a shell write, needs the shell, which this hook does not read. A call that is not one
 # JSON object with a file_path string is refused.
-#
-# Self-test: bash .claude/hooks/__tests__/decided-write-guard.test.sh
 set -uo pipefail
 
 INPUT=$(cat)

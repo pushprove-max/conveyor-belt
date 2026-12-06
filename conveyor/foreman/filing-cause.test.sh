@@ -166,69 +166,6 @@ PATH=$T/bin:$PATH denied "gh issue create --title 'Fix it' --body-file $f" 'the 
 # The fence cases of unfenced() are one corpus with the benefit hold's, run in-process against its reader,
 # pylib/fences.py: conveyor/pylib/tests/test_fences.py.
 
-# The engine's selector and the project's both run this file for a change to filing_cause.py alone, the module the
-# wrapper filing-cause.sh runs, which no test is named for: only its link (.conveyor/test-links.json) selects this file.
-# Bug caught (#1293's follow-up): a card that changed filing-cause.sh ran its linked tests, but the list was cut to
-# five (CARDLINKED): the cap left it out. Bug caught: a change to the module alone ran no test of the hook. The case stages a change to filing_cause.py in a copy of the files of this checkout
-# that the list reads (below) and asks the engine for the card's list as its Test step does (testsel narrow, then testcap with CARDLINKED; neither runs a
-# test): the list comes from the links, the name lookup and the cap together, which the link text alone does not show.
-# It then asks the project's selector (.conveyor/test-changed.sh) for its list of the same change.
-t_linked() {
-CASE=linked
-local root W=$B/linked R=$B/linked/r f=conveyor/pylib/foreman/filing_cause.py p t
-root=$(cd "$SRC/../.." && pwd -P)
-grep -q 'pylib\.foreman\.filing_cause' "$root/conveyor/foreman/filing-cause.sh" || fail "filing-cause.sh no longer runs $f: name the file that does here"
-# The copy holds only the files the engine and the project's selector read for this change, not the whole checkout: a
-# test run traces what each test file reads (.conveyor/test-changed.sh inputsof), and a whole copy named every file of
-# the checkout an input, so a change to any file ran this one. A file the engine comes to read is added here; the
-# error the list then gives names it. The test files of the name lookup are only listed, never read: each is an empty
-# file of its name, so the copy reads none of them.
-for p in conveyor/conveyor.sh conveyor/commands/{run,state-dir}.sh conveyor/lib/{control-defaults.json,code.awk} .conveyor/funcs.awk \
-  conveyor/lib/{agy,archive,areas,attempts,benefit,bugproof,card,cardland,cardlanes,cardlist,claim,claudelast,contract}.sh \
-  conveyor/lib/{control,donewhen,dwwhy,failat,fileeach,flaky,followups,fufile,fullcache,fulltest,ghlimit,gitkeep,grow}.sh \
-  conveyor/lib/{heals,healsharmbatch,healslist,healspos,install,issueform,issues,lane,limitcut,lint,loadfactor,machine}.sh \
-  conveyor/lib/{mainred,modelpick,needsask,nofsmonitor,pack,packread,partwait,paths,pick,portable,privmode,prompts,push,pushrun,records}.sh \
-  conveyor/lib/{redfix,relfix,repeats,review,run,serena,session,slices,slots,speedproof,standing,suiterecord,survey,testaction}.sh \
-  conveyor/lib/{testcache,testfiles,testgit,testlines,testlist,testmap,testrules,testrun,testtmpfs,trust,views}.sh \
-  conveyor/jq/{agyread,codexread,linkslive,metrics,opencoderead,ranlines,sessionread,tryfold}.jq \
-  conveyor/schema/pack.schema.json conveyor/unit/unit.sh package.json \
-  conveyor/lib/{aliveshut,alreadyfix,blockrun,decision,declinedadd,dwgone,dwopen,excerpts,filerun,fulllimit,fullside,fullstop,fullyield,gonewt,healsrejudge,judgerun,lean,mockup}.sh \
-  conveyor/lib/{mutate,outsidehold,pickplan,qsplit,setgone,skiptests,testcardact,testmaphand,tuningdocs,turns,waits,waittext,willcheck}.sh \
-  conveyor/lib/{bugcase,cardgit,cardtrail,lintreport,patternscan,pitfalls,zerotests}.sh \
-  conveyor/pylib/__init__.py conveyor/pylib/testsel/{__init__,__main__,readers,rerun,select}.py \
-  conveyor/foreman/filing-cause.sh "$f" conveyor/pylib/fences.py \
-  .conveyor/{engine-areas.json,project.json,test-links.json} \
-  .conveyor/{lint-shell,no-browser-tests,no-records-split,test-changed,test-full,test-lint}.sh; do
-  mkdir -p "$R/${p%/*}" && cp -p "$root/$p" "$R/$p" || fail "$p was not copied from the checkout"
-done
-for t in "$root"/conveyor/foreman/filing-cause*.test.sh; do : > "$R/${t#"$root/"}" || fail "${t#"$root/"} was not made in the copy"; done
-mkdir -p "$W/home"
-git -C "$R" init -q && git -C "$R" add -A && git -C "$R" -c user.name=t -c user.email=t@example.com commit -qm base \
-  || fail "the copy was not committed"
-# A line of code: the project's selector runs no test for a change to comments alone.
-printf 'pass\n' >> "$R/$f" && git -C "$R" add -A || fail "$f was not changed"
-# The engine of the copy, on the copy as its main, with no host file, so its state folder is the copy's own.
-( unset "${!CONVEYOR_TEST_@}" CAPMAX
-  export HOME=$W/home XDG_CONFIG_HOME=$W/config CONVEYOR_MAIN=$R CONVEYOR_CARDS=$W/cards
-  . "$R/conveyor/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$R/conveyor/commands/run.sh")" || exit 1
-  s=$(testsel "$R" narrow) || exit 1; mapfile -t a < <(tail -n +2 <<<"$s")
-  CAPMAX=$CARDLINKED testcap "${a[@]}"; echo "$CAPLEFT"; printf '%s\n' "${CAPFILES[@]}" ) > "$W/list" 2> "$W/err" \
-  || fail "the card's list of tests was not made for a change to $f: $(tail -5 "$W/err")"
-grep -qxF conveyor/foreman/filing-cause.test.sh <(tail -n +2 "$W/list") \
-  || fail "a card that changes only $f does not run conveyor/foreman/filing-cause.test.sh; its list: $(tr '\n' ' ' < "$W/list")"
-# The copy has no test records, so the cap keeps the given order; a card's records put the files that failed last first
-# (testcap), and any of them can push this file out. Only a list the cap leaves whole runs it whatever the records say.
-[ "$(head -1 "$W/list")" = 0 ] \
-  || fail "the cap leaves files out of the list of a card that changes only $f, so its records can drop conveyor/foreman/filing-cause.test.sh; left out: $(head -1 "$W/list"), list: $(tail -n +2 "$W/list" | tr '\n' ' ')"
-# The project's own selector picks the tests the Test step runs. It finds a test by name only when the test's name
-# starts with the source's stem (`cause.sh` does not find `filing-cause.test.sh`, though the engine's lookup above does),
-# so a rename or a dropped link can leave this file out there alone. Its listing (CONVEYOR_TEST_LIST) runs no test.
-( unset "${!CONVEYOR_TEST_@}" CONVEYOR_SHELL_TEST_CASE BASH_ENV; cd "$R" && CONVEYOR_TEST_LIST=$W/plist bash .conveyor/test-changed.sh ) > "$W/pout" 2>&1 \
-  || fail "the project's selector made no list for a change to $f: $(tail -5 "$W/pout")"
-grep -qxF conveyor/foreman/filing-cause.test.sh "$W/plist" \
-  || fail "the project's selector (.conveyor/test-changed.sh) does not select conveyor/foreman/filing-cause.test.sh for a change to $f; its list: $(tr '\n' ' ' < "$W/plist")"
-}
-
 # Bug caught: the empty checkout this file and foreman-session.test.sh make once (tpl_init), before any case sets its
 # scratch HOME, read the build user's git config: its init.defaultBranch named the branch, its init.templateDir filled
 # .git. Planted as ~/.gitconfig and $XDG_CONFIG_HOME/git/config, and as the GIT_CONFIG_GLOBAL the test step sets.
@@ -245,7 +182,7 @@ for how in home global; do
 done
 }
 
-cases=(canon body unread testissue compound broken linked tplhome)
+cases=(canon body unread testissue compound broken tplhome)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

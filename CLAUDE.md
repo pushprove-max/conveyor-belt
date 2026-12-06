@@ -17,8 +17,8 @@ what the code does not tell you.
 - `commands/`: the plugin's slash commands. `hooks/`: its hooks (`hooks/hooks.json`) and its mod (the `/units` views
   and the auto band, `hooks/index.tsx`). `.claude/hooks/`: the guard hooks (`conveyor/card-settings.json` names a
   card's). `shim.sh` runs a plugin hook or command from the project's engine install, not from the plugin's own copy.
-- `.conveyor/`: this project's pack. `.conveyor/project.json` holds the test commands and the owner-approved files,
-  `.conveyor/engine-areas.json` maps each engine file to its case files, `.conveyor/card-rules.md` adds this
+- `.conveyor/`: this project's pack. `.conveyor/project.json` holds the test commands, the Card Spine and the
+  owner-approved files, `.conveyor/checks.sh` runs the project's checks, `.conveyor/card-rules.md` adds this
   project's rules to every card.
 
 ## Rules
@@ -36,7 +36,7 @@ These points cost the most when missed:
 - The engine is bash 5.1 and jq, on macOS and Linux. A reading of the host that differs by system (`date -d`,
   `stat -c`, files under /proc) goes through a helper in `conveyor/lib/portable.sh`. The Board is the Python 3
   standard library.
-- Each source file starts with the SPDX header; the check step (`bash .conveyor/test-changed.sh --checks`) names a file the change adds
+- Each source file starts with the SPDX header; the checks (`bash .conveyor/checks.sh`) name a file the change adds
   or changes without one.
 - A change to what a user sees changes its page in `docs/` or `README.md` in the same change. Those pages, the
   Board's texts and the engine's reason texts follow `conveyor/rules/ste80.md`; `.conveyor/checks/readme-pages.sh`
@@ -46,7 +46,7 @@ These points cost the most when missed:
 
 - Tests run on the build machine, by the loop or by hand there. A session on the owner's Mac does not run them.
 - Run only the tests your change touches: `bash conveyor/conveyor.test.sh <case>` for an engine case, a Board test by
-  its own file. `bash .conveyor/test-changed.sh` picks them for a change. Never run the whole engine test
+  its own file (`bash .conveyor/test-file.sh <file>` runs any test file alone). Never run the whole engine test
   (`conveyor/conveyor.test.sh` with no case) in a session: a card's Test step runs the card's own test files and the
   Card Spine (`test.cardSpine` in `.conveyor/project.json`) unless the rule Skip the Test step is on, and a release
   runs every test.
@@ -57,11 +57,10 @@ These points cost the most when missed:
   behaviour.
 - `node --test` needs `--max-old-space-size=4096`, or use `npm run test:files`.
 - A new engine case goes in its area's file under `conveyor/tests/` (600 lines at most per file), never in
-  `conveyor/conveyor.test.sh`. A new engine file gets one line in `.conveyor/engine-areas.json`, or the map check
-  fails.
-- Each area file is a test file of its own: `bash conveyor/tests/release.test.sh` runs one by hand. A card's Test
-  step runs each area file it selects in its own process and test slot, with only its chosen cases, as many side by
-  side as it holds slots (`conveyor/lib/fileeach.sh`). Its output prints each file whole, and its results, failures,
-  flaky entries and CPU time name the area file, not the case.
+  `conveyor/conveyor.test.sh`.
+- Each area file is a test file of its own: `bash conveyor/tests/control.test.sh` runs one by hand. A card's Test
+  step runs each file of its list in its own process and test slot, as many side by side as it holds slots
+  (`conveyor/lib/fileeach.sh`). Its output prints each file whole, and its results, failures, flaky entries and CPU
+  time name the area file, not the case.
 - No test starts a browser; Board tests use jsdom (`.conveyor/no-browser-tests.sh` fails a run that adds one). A card
   takes pictures only with `conveyor.sh shots`, whose file is the check's one exception.

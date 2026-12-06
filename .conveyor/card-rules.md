@@ -33,9 +33,6 @@
   every test file, not only the files that changed or failed (`conveyor/commands/release-prep.sh`). When the card must
   make one, its reply says why no other place works. The reviewer reports a change to one of them that the issue does
   not name as a P2 finding.
-- A new engine source file goes in exactly one area of `.conveyor/engine-areas.json` (each engine source file to its
-  case files), or the test run fails. The map is one fact a line (`{"area": "<area>", "file": "<path>"}`, or `"test":
-  "<case file>"`): add a line, never a list.
 - Board texts, engine reason texts, `README.md`, `conveyor/README.md` and the pages under `docs/` follow
   `conveyor/rules/ste80.md` (the pinned STE80 Humanizer, both passes, no AI tells), in place of the ASD-STE100 rules.
   Keep the form a line must have, and the names of files, commands and settings. The pages say what a user can see or
@@ -64,6 +61,6 @@
 Your own test runs, in a build or fix session:
 - Chosen engine cases: `timeout 240 bash conveyor/conveyor.test.sh <case> [<case> ...]` (the case is the name after
   `t_`); a Board test by its own file under `.claude/scripts/__tests__/` (`bash`, `node --test` or `python3` on it).
-- Run `.conveyor/test-changed.sh` at most once in a session, and only when the change touches code shared across areas
-  of the engine. Do not run the whole `conveyor/conveyor.test.sh`: the Test step
+- The project's checks: `bash .conveyor/checks.sh` (the loop runs them after each session too). Do not run the whole
+  `conveyor/conveyor.test.sh`: the Test step
   runs the card's own test files and the Card Spine before the card lands, unless the rule Skip the Test step is on.

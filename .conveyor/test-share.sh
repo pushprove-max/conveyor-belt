@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # shellcheck shell=bash
-# The share of the temp space each test file gets, for the suites that run test files: the full suite
-# (.conveyor/test-full.sh) and the card's test step (.conveyor/test-changed.sh), which source this file. A run with no
+# The share of the temp space each test file gets, for the runners of test files that source this file: the full
+# suite (.conveyor/test-full.sh) and the one-file runner (.conveyor/test-file.sh). A run with no
 # share filled a 31 GB /tmp, and 155 files failed with "Disk quota exceeded" (#1238). Each file runs with a TMPDIR of
 # its own, removed when it ends (share_run), and a file that writes past its share there (the host file's testTmpMB,
 # docs/setup.md) fails alone, with the reason: the other files and the belt keep their space. Writes in the checkout
@@ -9,6 +9,19 @@
 # the space holds a share for it beside the shares of the files that run there, in this run or in another one
 # (share_noroom, share_take), and it waits for one that runs to end, or for room up to the host file's testTmpWaitSec
 # when none runs, or fails.
+
+# share_tmpbase: the folder a run makes its temp folder in, printed: TMPDIR, else /tmp; /tmp too when TMPDIR is under
+# $HOME, as a test file's folder under $HOME is not removed when its run is killed (.conveyor/test-full.sh).
+share_tmpbase() {
+  local tb=${TMPDIR:-/tmp}
+  case $tb/ in "${HOME:-/nonexistent}"/*) tb=/tmp ;; esac
+  echo "$tb"
+}
+
+# casepat <case>: the pattern of node's --test-name-pattern or --test-skip-pattern that matches the case name <case>
+# whole, its special characters escaped; the full suite (.conveyor/test-full.sh) and the one-file runner
+# (.conveyor/test-file.sh) both use it.
+casepat() { printf '^%s$' "$(sed 's/[][\\.*+?^${}()|/]/\\&/g' <<<"$1")"; }
 
 # share_init <folder>: SHARE (the share in MB), LIMKB (in KB), SHARE_WAIT (the host file's testTmpWaitSec, 300 when
 # unset: share_take), SPACE (the mount point of the space <folder> is in) and SHARE_DIR (below); when the host file's
@@ -31,21 +44,6 @@ share_init() {
     SHARE_DIR=$(slot_pool > /dev/null 2>&1 && echo "$SLOT_DIR/shares")
   fi
   return 0
-}
-
-# share_base: the folder the card's test step (.conveyor/test-changed.sh) makes its temp folder in, printed: TMPDIR, else (unset, or under $HOME) the folder
-# the host file's testTmpfs picks (testtmpfs() of the engine's lib/testtmpfs.sh, beside the library
-# CONVEYOR_TEST_SLOTS names, else the checkout's): /dev/shm on Linux when it has room, else /tmp. A run under the
-# engine has its TMPDIR from the same setting already (testonce(), conveyor/lib/testrun.sh). /tmp when that library
-# cannot be read. When testtmpfs refuses the host file's settings, it prints why and fails.
-share_base() {
-  local l=${CONVEYOR_TEST_SLOTS:-conveyor/lib/slots.sh}
-  case ${TMPDIR:-}/ in /|"${HOME:-/nonexistent}"/*) ;; *) echo "$TMPDIR"; return 0 ;; esac
-  # shellcheck source=/dev/null
-  . "${l%/*}/testtmpfs.sh" 2>/dev/null || { echo /tmp; return 0; }
-  # shellcheck source=/dev/null
-  . "$l" 2>/dev/null
-  testtmpfs
 }
 
 # share_quota <folder>: the KB left of this user's block quota on the space <folder> is in, printed; fails when the

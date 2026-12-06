@@ -3,8 +3,8 @@
 # The test lint: no test sleeps a set time and then checks that something happened (on a busy machine it has not
 # happened yet, and the test fails), and no test the change adds runs the whole loop without saying why (a loop run
 # pays for the loop, its sessions and waits) or writes its own CLI stub without saying why (the shared stub answers in
-# the form the engine reads). test-changed.sh runs it on every run (in one-file mode in a test step, once
-# a tree); test-lint.test.sh is its own test.
+# the form the engine reads). The project's checks (.conveyor/checks.sh) run
+# it.
 # Usage: test-lint.sh [<file>...]   (default: every shell test file under conveyor/ and .claude/scripts/__tests__/:
 # each *.test.sh, and the shared files of conveyor/tests/; for the loop and stub checks below, also each *.test.sh
 # under .conveyor/ and hooks/, and each *.sh under .claude/hooks/__tests__/, its lib/ and fixtures/ too). Exit 1, naming each line, when a line calls sleep and the

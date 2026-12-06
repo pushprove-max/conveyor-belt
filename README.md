@@ -560,7 +560,7 @@ A default setup runs on macOS or Linux and needs bash 5.1 or newer, jq 1.8 or ne
 Conveyor works with any repository whose tests run from the shell. It also includes built-in runners and coverage test maps for these languages:
 
 - Single-file test runners (when `.conveyor/project.json` sets no `test.fileCommand`): JavaScript and TypeScript (`node --test`, Vitest, Jest, `bun test`), Python (`pytest`), Go (`go test`), Rust (`cargo test`), Ruby (`rspec`), Java, Kotlin and Groovy (Gradle or Maven, through `gradlew` or `mvnw`), C# (`dotnet test`), Swift (`swift test`), PHP (PHPUnit), Elixir (`mix test`), Dart and Flutter (`flutter test` or `dart test`), and C and C++ (CTest in a CMake `build/` folder) ([Which tests a card runs](docs/configuration.md#which-tests-a-card-runs)).
-- Coverage-based test maps: Node (V8 coverage), Python (coverage.py), Go (`go test -coverprofile`), Rust (`cargo llvm-cov`) and Ruby (SimpleCov). Other languages can use a custom `test.map` file (JSON or area lines like `.conveyor/engine-areas.json`), `.conveyor/test-links.json`, or file-name matching ([The test map](docs/configuration.md#the-test-map)).
+- Coverage-based test maps: Node (V8 coverage), Python (coverage.py), Go (`go test -coverprofile`), Rust (`cargo llvm-cov`) and Ruby (SimpleCov). Other languages can use a custom `test.map` file (JSON or lines of areas), `.conveyor/test-links.json`, or file-name matching ([The test map](docs/configuration.md#the-test-map)).
 
 ## Documentation
 

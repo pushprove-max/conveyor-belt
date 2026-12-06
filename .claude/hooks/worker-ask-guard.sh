@@ -4,8 +4,6 @@
 # owner. A card, worker or reviewer session runs in a linked worktree: its picker draws in that session alone, never
 # reaches the owner, and the session waits on nobody. Questions to the owner go through the main checkout, where
 # ruling-log.sh logs each answer with an id.
-#
-# Self-test: bash .claude/hooks/__tests__/worker-ask-guard.test.sh
 set -uo pipefail
 
 INPUT=$(cat)

@@ -2,20 +2,8 @@
 .claude/hooks/bash-guardrails.sh
 .claude/hooks/new-test-file-guard.sh	loadTypeScript
 .claude/hooks/new-test-file-guard.sh	main
-.claude/scripts/__tests__/dashboard-cards.test.sh
-.claude/scripts/__tests__/dashboard-server-feed.test.sh	feed.look
-.claude/scripts/__tests__/dashboard-server-feed.test.sh	started.clear
-.claude/scripts/__tests__/dashboard-server-feed.test.sh	t.start
-.claude/scripts/__tests__/dashboard-server.test.sh
-.claude/scripts/__tests__/dashboard-stream.test.sh	self.beat
-.conveyor/lint-funcs.test.sh	show
-.conveyor/test-changed.sh
-.conveyor/test-changed.sh	newcmd
-.conveyor/test-changed.sh	start
-.conveyor/test-changed.test.sh
 conveyor/bench/swe.sh
 conveyor/commands/release-prep.sh	release
-conveyor/foreman/foreman-session.test.sh	t_filing
 conveyor/lib/claim.sh
 conveyor/lib/claim.sh	settle
 conveyor/lib/control.sh
@@ -31,8 +19,4 @@ conveyor/lib/snapshot.sh	snapshot
 conveyor/lib/testfiles.sh	testspart
 conveyor/lib/views.sh	health
 conveyor/tests/helpers/swebench.sh	swemake
-conveyor/tests/kept.test.sh	t_keptgate
-conveyor/tests/viewstrack.test.sh	t_track
-hooks/sources.test.tsx
 hooks/sources.ts
-hooks/units.test.tsx

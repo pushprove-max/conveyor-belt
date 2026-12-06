@@ -11,8 +11,6 @@
 # answer closes it and no second open row is made; a repeat of an answered one gets its row under the picker's id with
 # --reask. Any other refused add (a same-day header reused for another question) is logged beside the decision log and
 # the question still goes out. ruling-log.sh closes the row.
-#
-# Self-test: bash .claude/hooks/__tests__/ruling-log.test.sh
 set -uo pipefail
 
 INPUT=$(cat)

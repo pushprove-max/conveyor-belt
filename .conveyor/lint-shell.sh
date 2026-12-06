@@ -4,8 +4,7 @@
 # or error (-S warning) printed as `<file>:<line>:<column>: <level>: <text> [SC<n>]` (-f gcc). A file with no #! line
 # is read as bash (-s bash), as the engine's sourced files are. Its exit is the lint command's (docs/configuration.md,
 # Lint): 0 no finding, 1 findings, 127 with `lint: missing shellcheck` when shellcheck is not installed, and 2 or more
-# when shellcheck could not check the files (its own exit 2 to 4, or another end). test-changed.sh reads its output
-# too, and keeps the findings on the lines a change made.
+# when shellcheck could not check the files (its own exit 2 to 4, or another end).
 if ! command -v shellcheck > /dev/null; then echo "lint: missing shellcheck"; exit 127; fi
 bang=() nobang=()
 for f in "$@"; do if [ "$(head -c 2 -- "$f" 2>/dev/null)" = '#!' ]; then bang+=("$f"); else nobang+=("$f"); fi; done

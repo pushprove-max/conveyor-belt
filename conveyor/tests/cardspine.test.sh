@@ -88,3 +88,22 @@ t_cardspinerelease() {
   fx_in ". \"$SRC/lib/reltests.sh\" || exit 9; pushfile() { echo \"\$2\" >> \"$T/$CASE/ran\"; }; reltests 1.1.0 \"\$(git -C \"$R\" rev-parse HEAD)\" \"$T/$CASE/draft.md\""
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/ran" 2>&1)" = a.test.sh ] || fail "release-prep's draft did not run its linked file alone: $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
 }
+# Bug it catches: with a Spine set, a main-red fix card still staged its entry's links in .conveyor/test-links.json
+# (card.sh redbrief(), mainred.sh testlinks()), a file no card's list reads then. With the Spine off the same entry
+# stages them: that run shows the fixture's links would land, so the first run proves the Spine kept them off.
+# Bug it catches too: with a Spine the fix card's issue (redfix.sh redissue()) still said the card links the failed
+# file to the landing's files, a link the card then never staged; with the Spine off it says so.
+t_cardspinelinks() {
+  local red='{reds: [{sha: "s", card: "c7", cases: [{case: "b", by: "c7", last: "", files: ["a.test.sh"], landing: {sha: "abcdef123456", card: "c6", issue: 5}, links: {"a.txt": ["a.test.sh"]}}]}]}' s
+  spinefx '["s1.test.sh"]'
+  for s in on off; do
+    [ $s = on ] || tune 'del(.test.cardSpine)'
+    fx_in "jq -n '$red' > \"\$MAINRED\" && wt=\"$FXWT\" issue=0 sprompt='' && redbrief c7 0 '' && redissue c7 > \"$T/$CASE/issue.$s\""
+    [ "$RC" = 0 ] || fail "redbrief() with the Spine $s failed: $(cat "$T/$CASE/run.out")"
+    git -C "$FXWT" diff --cached --name-only > "$T/$CASE/staged.$s"
+  done
+  ! grep -qx .conveyor/test-links.json "$T/$CASE/staged.on" || fail "with a Spine the main-red links were staged: $(cat "$T/$CASE/staged.on")"
+  grep -qx .conveyor/test-links.json "$T/$CASE/staged.off" || fail "with no Spine the main-red links were not staged: $(cat "$T/$CASE/staged.off" "$T/$CASE/run.out")"
+  ! grep -qF 'This card links a.test.sh' "$T/$CASE/issue.on" || fail "with a Spine the fix card's issue still promised links: $(cat "$T/$CASE/issue.on")"
+  grep -qF 'This card links a.test.sh' "$T/$CASE/issue.off" || fail "with no Spine the fix card's issue did not name its links: $(cat "$T/$CASE/issue.off" "$T/$CASE/run.out")"
+}

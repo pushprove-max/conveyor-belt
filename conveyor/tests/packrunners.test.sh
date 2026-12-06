@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases (#3001): this repository's pack runners, each run by the engine function that calls it: the checks,
+# .conveyor/checks.sh (test.checkCommand: donewhen.sh treecheck()); the one-file runner, .conveyor/test-file.sh
+# (test.fileCommand: testrun.sh tests()); and the suite runner's list mode, .conveyor/test-full.sh (test.command:
+# fulltest.sh suitereuse()). Each case copies the runner from this checkout into the case's main.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+# The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
+SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+
+# Main ($R) with this checkout's <path>... copied in and staged, from the checkout's root.
+packcopy() { # <path>...
+  local p
+  for p in "$@"; do mkdir -p "$R/${p%/*}" && cp "$SRC/../$p" "$R/$p" && git -C "$R" add -f "$p" || fail "$p could not be copied into main"; done
+}
+
+# Bug it catches: the function-name check read the case files from git's index, so a case file the change deletes but
+# has not yet staged as deleted made fnclash.sh fail with "cannot read", and the checks failed with no name defined
+# twice. Here the session deletes a.test.sh after the change is staged; the checks pass.
+t_packcheckunstaged() {
+  setup '[]'
+  packcopy .conveyor/checks.sh conveyor/tools/fnclash.sh
+  tune --arg c 'bash .conveyor/checks.sh' '.test.checkCommand = $c'
+  # The fixture's main ignores conveyor/ (its state folder): these are added with -f, as the engine's files are tracked.
+  mkdir -p "$R/conveyor/lib" "$R/conveyor/tests" && echo 'x_one() { :; }' > "$R/conveyor/lib/x.sh" && echo 'lib_one() { :; }' > "$R/conveyor/tests/lib.sh" \
+    && echo 't_a() { :; }' > "$R/conveyor/tests/a.test.sh" && git -C "$R" add -f conveyor/lib/x.sh conveyor/tests || fail "main's engine files could not be made"
+  fx_wt 'echo two >> a.txt'
+  rm "$FXWT/conveyor/tests/a.test.sh" || fail "a.test.sh could not be deleted"
+  fx_in "treecheck \"$FXWT\""
+  [ "$RC" = 0 ] || fail "the checks failed on a case file deleted and not staged: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a run of one case of a Python test file (a test action's debug, the run again of a failed case) ran
+# every case of the file: the one-file runner passed it no case. The `fail` line names case one alone; two must not run.
+t_packfilepycase() {
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
+  tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
+  pyfx
+  fx_in "tests \"$FXWT\" test.fileCommand alone"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/ran" 2>&1)" = one ] || fail "the run of case test_one alone ran other cases, or failed: $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
+}
+# Bug it catches: the one-file runner started a card's test file with no share of the temp space, so a file started
+# when the space could not hold its share (the host file's testTmpMB), and wrote into what the belt needs. Here the
+# share is larger than any space and the host file's testTmpWaitSec is 0: the file does not start.
+t_packfileshare() {
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
+  tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
+  pyfx
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && printf '{"testTmpMB": 9999999, "testTmpWaitSec": 0}\n' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    || fail "the host file could not be written"
+  fx_in "tests \"$FXWT\" test.fileCommand alone"
+  [ "$RC" != 0 ] && [ ! -e "$T/$CASE/ran" ] || fail "the file started with no room for its temp-space share: exit $RC, $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
+}
+# Bug it catches: the split check (speedproof.sh) times an engine case file's start-up by a `fail` line naming the case
+# conveyor-no-case, which no file has; the one-file runner passed that name on, the engine's runner refused it as an
+# unknown case (exit 2), and the check fell back to test.splitAllowance. The file must get a case list of one space,
+# with which the engine's runner runs no case (conveyor.test.sh SEL).
+t_packfilenocase() {
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
+  tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
+  # The fixture's main ignores conveyor/ (its state folder): the case file is added with -f, as the engine's are tracked.
+  mkdir -p "$R/conveyor/tests" && printf '%s\n' 't_real() { :; }' "printf '[%s]\\n' \"\$CONVEYOR_SHELL_TEST_CASE\" > '$T/$CASE/ran'" > "$R/conveyor/tests/b.test.sh" \
+    && git -C "$R" add -f conveyor/tests/b.test.sh || fail "main's case file could not be made"
+  fx_wt :
+  printf 'fail\tconveyor/tests/b.test.sh\tconveyor-no-case\n' > "$FXWT.rerun"
+  fx_in "tests \"$FXWT\" test.fileCommand alone"
+  [ "$(cat "$T/$CASE/ran" 2>&1)" = '[ ]' ] || fail "the start-up run did not get an empty case list: $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
+}
+# Card c7's worktree, whose main holds t/x.test.py, a Python file of two cases that each add their name to
+# $T/$CASE/ran, and whose run list names its case test_one as failed.
+pyfx() {
+  mkdir -p "$R/t" || fail "main's folder t could not be made"
+  fx_wt : t/x.test.py "import unittest
+class X(unittest.TestCase):
+    def ran(self, c):
+        open('$T/$CASE/ran', 'a').write(c + '\n')
+    def test_one(self): self.ran('one')
+    def test_two(self): self.ran('two')
+if __name__ == '__main__':
+    unittest.main()"
+  printf 'fail\tt/x.test.py\ttest_one\n' > "$FXWT.rerun"
+}
+# Bug it catches: the change deleted .conveyor/test-changed.sh while main's pack, which the loop reads, still named it
+# as test.checkCommand and test.fileCommand, so the card's checks and its one-file runs failed with "No such file".
+# With main's old commands, the checks and a one-case run go through the hand-over to the new runners.
+t_packoldpack() {
+  setup '[]'
+  packcopy .conveyor/test-changed.sh .conveyor/checks.sh .conveyor/test-file.sh .conveyor/test-share.sh
+  tune '.test.checkCommand = "bash .conveyor/test-changed.sh --checks" | .test.fileCommand = "bash .conveyor/test-changed.sh --file"'
+  pyfx
+  fx_in "treecheck \"$FXWT\" && tests \"$FXWT\" test.fileCommand alone"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/ran" 2>&1)" = one ] || fail "main's old pack commands did not reach the new runners: $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
+}
+# Bug it catches: release-prep's rerun of some files (suitereuse()) reran too little. Since the reused run, a change of a
+# test file alone reruns that file and the one that failed; a change of any other file makes the suite runner write no
+# list, so the whole suite runs (exit 1). Each run of the list mode is on its own commit.
+t_packfulllist() {
+  local b c1 c2 r
+  setup '[]'
+  packcopy .conveyor/test-full.sh
+  tune --arg c 'bash .conveyor/test-full.sh' '.test.command = $c | .test.full = $c'
+  printf 'one\n' > "$R/src.sh" && printf ':\n' > "$R/t1.test.sh" && printf ':\n' > "$R/t2.test.sh" && git -C "$R" add -A \
+    && git -C "$R" commit -qm base && b=$(git -C "$R" rev-parse HEAD) \
+    && printf ':;\n' > "$R/t1.test.sh" && git -C "$R" commit -qam 'a test file' && c1=$(git -C "$R" rev-parse HEAD) \
+    && printf 'two\n' > "$R/src.sh" && git -C "$R" commit -qam 'a source file' && c2=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" worktree add -q --detach "$T/$CASE/w1" "$c1" && git -C "$R" worktree add -q --detach "$T/$CASE/w2" "$c2" \
+    || fail "the commits could not be made"
+  r=$(jq -cn --arg s "$b" '{sha: $s, time: "2026-12-01T00:00:00Z", files: {"t1.test.sh": "ok", "t2.test.sh": "fail"}}')
+  fx_in "printf '%s\n' '$r' > \"\$SUITES\"; suitereuse \"$T/$CASE/w1\" $c1 > /dev/null; echo \"one \$?\"; suitereuse \"$T/$CASE/w2\" $c2 > /dev/null; echo \"two \$?\""
+  grep -qx 'one 0' "$T/$CASE/run.out" && [ "$(cat "$T/$CASE/w1.files" 2>&1)" = $'t1.test.sh\nt2.test.sh' ] \
+    || fail "a change of a test file alone did not rerun it and the failed file: $(cat "$T/$CASE/w1.files" "$T/$CASE/run.out" 2>&1)"
+  grep -qx 'two 1' "$T/$CASE/run.out" || fail "a change of a source file did not run the whole suite: $(cat "$T/$CASE/run.out")"
+}

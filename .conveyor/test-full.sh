@@ -39,6 +39,17 @@
 # suiteruns.jsonl: suiterec() of conveyor/lib/testlist.sh): each file's `sec` in the newest run of the record (its
 # last line that is a run), not in older runs. Files that run did not time start before every timed file, as their time is not known;
 # ties keep the suite's order, and so does every file when the record cannot be read. Serial mode keeps the suite's order.
+# List mode (the pack's test.command is this script): with CONVEYOR_TEST_LIST set, it runs no test. It writes to that
+# file the test files the change (the files git shows against HEAD, and new files) selects, one a line, and exits 0:
+# release-prep's run that reuses an earlier run's passes (suitereuse(), conveyor/lib/fulltest.sh) reruns those with
+# the files that failed or changed. The project keeps no test map, so only a change of test files alone selects some
+# files: those it changes. A change to any other file writes no list, and the whole suite runs.
+if [ -n "${CONVEYOR_TEST_LIST:-}" ]; then
+  mapfile -t ch < <({ git diff --name-only --no-renames HEAD && git ls-files --others --exclude-standard; } | sort -u) || exit 1
+  for f in "${ch[@]}"; do case $f in *.test.sh | *.test.mjs | *.test.py) ;; *) exit 0 ;; esac; done
+  printf '%s\n' "${ch[@]}" | grep . > "$CONVEYOR_TEST_LIST"
+  exit 0
+fi
 MODE=${CONVEYOR_SUITE_MODE:-serial}; unset CONVEYOR_SUITE_MODE
 RECORD=${CONVEYOR_SUITE_RECORD:-}; unset CONVEYOR_SUITE_RECORD
 case $MODE in serial | parallel) ;; *) echo "test-full: CONVEYOR_SUITE_MODE is '$MODE', not serial or parallel; nothing run" >&2; exit 2 ;; esac
@@ -89,15 +100,14 @@ YIELD=${CONVEYOR_TEST_YIELD:-}; unset CONVEYOR_TEST_YIELD
 # shellcheck source=.conveyor/test-share.sh
 . "${BASH_SOURCE[0]%/*}/test-share.sh" || { echo "test-full: ${BASH_SOURCE[0]%/*}/test-share.sh could not be read; nothing run" >&2; exit 2; }
 rc=0
-tb=${TMPDIR:-/tmp}; case $tb/ in "${HOME:-/nonexistent}"/*) tb=/tmp ;; esac
-tmp=$(mktemp -d "$tb/tmp.XXXXXXXXXX") || exit 1
+tmp=$(mktemp -d "$(share_tmpbase)/tmp.XXXXXXXXXX") || exit 1
 share_init "$tmp" > "$tmp/share.why" || { echo "test-full: $(cat "$tmp/share.why"); nothing run" >&2; rm -rf "$tmp"; exit 2; }
 # A run stopped before its files end (the test step's timeout, testTimeout: testlist.sh testclock(), stops the whole
 # process group) still names in the run's log the cases that ended in each file run in parallel that is still running
 # (casecopy, below): its own log folder is gone with $tmp. timeout sends its TERM twice (to the suite, then to its
 # process group): the first is caught and the next ignored, so a second one does not stop the copy, nor the copy's own
 # commands. Each such file's output is printed too, once it has ended: the TERM its process group gets makes a file
-# that traps it name its cases not yet passed (conveyor/foreman/waiter.test.sh report()), and that output was in a
+# that traps it name its cases not yet passed, and that output was in a
 # file of $tmp that the stop removed unread. A file that never ends on the TERM is ended by timeout's KILL.
 stopped=''
 trap 'trap "" TERM; stopped=1; exit 143' TERM
@@ -153,7 +163,7 @@ nodecases() { # <node test file>
   [ -s "$RERUN" ] || return 0
   while IFS=$'\t' read -r k f c; do
     [ "$k" = fail ] && [ "$f" = "$1" ] && [ -n "$c" ] || continue
-    echo "--test-name-pattern=^$(sed 's/[][\\.*+?^${}()|/]/\\&/g' <<<"$c")\$"
+    echo "--test-name-pattern=$(casepat "$c")"
   done < "$RERUN"
 }
 echo "TESTRUN cases=$((engine + other))"
