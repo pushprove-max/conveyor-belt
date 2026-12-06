@@ -75,12 +75,11 @@ First install the requirements, then sign in, before step 1:
   which CLI is not signed in, and go on.
 
 1. Run `"${CLAUDE_PLUGIN_ROOT}/conveyor/conveyor.sh" setup`.
-   - When it exits 2 naming what setup needs (`--owner`, `--product`, `--test`, `--survey`, `--test-patterns`, `--file-command`, `--test-map`, `--fast-lane`,
+   - When it exits 2 naming what setup needs (`--owner`, `--product`, `--test`, `--test-patterns`, `--file-command`, `--test-map`, `--fast-lane`,
      `--research-lane`, `--link`, `--lint-ready`, `--lint-shared`, `--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-proxy`,
      `--codex-proxy`, `--claude-key`, `--codex-key`, `--claude-proxy-key`, `--codex-proxy-key`, `--matt-skills`), ask
      the user for exactly those, and nothing else: whose yes a change customers or staff will
-     see needs; the path prefixes of product code; the command that runs a change's tests; "Run a first test-speed
-     survey now?" (yes / no); "Write these test-file patterns in the pack?" (yes / no), with the patterns and the count
+     see needs; the path prefixes of product code; the command that runs a change's tests; "Write these test-file patterns in the pack?" (yes / no), with the patterns and the count
      of tracked files that setup named; "Set the pack's test.fileCommand to the test command, so a card runs each of
      its test files alone through it?" (yes / no), with the runner that setup named; "Run the whole suite once under coverage to make the test map?" (yes / no), with
      the tool and the time that setup named; "Make a fast lane (your own worktree for changes made by hand)?" (yes / no); "Make a
@@ -100,7 +99,7 @@ First install the requirements, then sign in, before step 1:
      `mkdir -p -m 700 "${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/keys"`, write the key as the one line of the file
      `anthropic.key` (or `openai.key`, `claude-proxy.key`, `codex-proxy.key`) in it with the Write tool, then run `chmod 600` on that file. Never put the key
      in a command, and never show it. Then run it again
-     with the answers, each `--product` once per path, `--survey yes` or `--survey no`, `--test-patterns yes` or
+     with the answers, each `--product` once per path, `--test-patterns yes` or
      `--test-patterns no`, `--file-command yes` or `--file-command no`, `--test-map yes` or `--test-map no`, `--fast-lane yes` or
      `--fast-lane no`, `--research-lane yes` or `--research-lane no`, `--link yes`, `--link no` or
      `--worktree-setup <command>`, `--lint-ready yes` or `--lint-ready no`, `--lint-shared yes` or `--lint-shared no`,

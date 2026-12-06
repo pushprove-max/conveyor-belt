@@ -24,7 +24,9 @@ t_setup() {
   out=$(cd "$S" && bash "$X" setup 2>&1); [ $? = 2 ] || fail "setup with no pack and no answers did not exit 2: $out"
   grep -q -- '--owner' <<<"$out" && grep -q -- '--product' <<<"$out" && grep -q -- '--test' <<<"$out" \
     && grep -q -- '--fast-lane <yes or no' <<<"$out" && grep -q -- '--research-lane <yes or no' <<<"$out" \
-    && grep -qF -- '--survey <yes or no: run a first test-speed survey now?>' <<<"$out" || fail "setup did not name each answer it needs: $out"
+    || fail "setup did not name each answer it needs: $out"
+  # Bug (#2999): a new project was pushed into the first test-speed survey; only --survey asks for it.
+  ! grep -q -- '--survey' <<<"$out" || fail "setup with no pack asked the survey question without --survey: $out"
   ! grep -qE -- '--(remote|branch|label|model)' <<<"$out" || fail "setup asked for what has a safe default: $out"
   out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --survey no 2>&1); [ $? = 2 ] && grep -q -- '--test' <<<"$out" && ! grep -q -- '--owner' <<<"$out" \
     || fail "setup with the test command missing did not ask for it alone: $out"
@@ -34,7 +36,7 @@ t_setup() {
   out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --survey no 2>&1) && fail "setup went on with origin's default branch unread: $out"
   grep -q "origin's default branch could not be read" <<<"$out" && [ ! -e "$S/.conveyor" ] && [ ! -e "$V" ] || fail "setup with origin unread: $out"
   git -C "$S" remote set-url origin "$T/$CASE/origin.git"
-  out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --product 'web app/' --test 'npm test' --survey no 2>&1) || fail "setup from nothing exited non-zero: $out"
+  out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --product 'web app/' --test 'npm test' 2>&1) || fail "setup from nothing exited non-zero: $out"
   # Bug: a new install lands cards and pushes none (the push rule is off by default), and setup did not say so, so
   # the owner waited for pushes that never came. Its last line names Push landed and the Rules tab.
   [ "$(tail -n 1 <<<"$out")" = 'conveyor: landed cards wait for Push landed on the Board until push is turned on in the Rules tab' ] \
@@ -48,9 +50,13 @@ t_setup() {
     || fail "the pack is not the answers, the defaults and the plugin's releases followed: $(cat "$S/.conveyor/project.json")"
   # Bug: a new pack turned on a standing kind of routine yes the owner never chose; each is off until they turn it on.
   jq -e '.auto.standing == []' "$S/.conveyor/project.json" >/dev/null || fail "setup did not write auto.standing empty: $(jq -c .auto "$S/.conveyor/project.json")"
-  # No to the first test-speed survey: none filed, and the answer saved, so the rerun below is not asked again.
+  # Bug (#2999): a new pack turned on the test rules (they file test issues) or set a whole test on main the owner never chose.
+  jq -e '(.test.rules.on // false) == false and (.test | has("main") | not)' "$S/.conveyor/project.json" >/dev/null \
+    || fail "setup turned on test.rules or set test.main in a new pack: $(jq -c .test "$S/.conveyor/project.json")"
+  # Bug (#2999): a new project set up with no --survey was asked the survey question or filed a survey. It files none
+  # and saves no, so the rerun below is not asked either.
   [ ! -e "$G/filed" ] && jq -e '.test.firstSurvey == false' "$S/.conveyor/project.json" >/dev/null \
-    || fail "setup --survey no filed a survey issue, or did not save the answer: $(cat "$G/filed" 2>&1) $(jq -c .test "$S/.conveyor/project.json")"
+    || fail "setup with no --survey filed a survey issue, or did not save no: $(cat "$G/filed" 2>&1) $(jq -c .test "$S/.conveyor/project.json")"
   [ "$(jq -r '"\(.commit) \(.release)"' "$S/.git/conveyor-engine.json")" = "$B v1.0.0" ] || fail "setup did not take the plugin's release: $(cat "$S/.git/conveyor-engine.json")"
   [ "$(git -C "$V/$B" rev-parse HEAD)" = "$B" ] && [ -z "$(find "$V/$B" ! -type l -perm /222)" ] || fail "the commit taken, $B, is not installed read-only"
   [ "$(sort "$G/created" | tr '\n' ' ')" = 'P0 P1 P2 awaiting-deploy conveyor-followup ' ] || fail "the labels created: $(cat "$G/created")"
@@ -148,16 +154,16 @@ t_setupsurvey() {
   out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --survey yes 2>&1) && [ "$(wc -l < "$G/filed")" = 2 ] && grep -q 'filed #102' <<<"$out" \
     || fail "setup --survey yes run again did not file another survey: $out"
 }
-# A project set up before the question (its pack has no answer) is asked it, with nothing changed until it answers;
-# no then files none and saves the answer. An answer that is neither yes nor no is refused.
+# Bug (#2999): a project whose pack has no saved answer was stopped (exit 2) until the owner answered the survey
+# question. Only --survey asks for a survey: with no --survey, setup goes on, files none and saves no. An answer that
+# is neither yes nor no is refused.
 t_setupasked() {
-  local X out was; setupdone
-  jq 'del(.test.firstSurvey)' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json"; was=$(setupstate)
-  out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no 2>&1); [ $? = 2 ] && grep -qF 'setup needs: --survey <yes or no: run a first test-speed survey now?>' <<<"$out" \
-    && [ "$(setupstate)" = "$was" ] || fail "setup with no saved answer did not ask the question before changing anything: $out"
+  local X out; setupdone
+  jq 'del(.test.firstSurvey)' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json"
   out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --survey maybe 2>&1); [ $? = 2 ] && grep -q '^usage: .*--survey yes|no' <<<"$out" || fail "setup took --survey maybe: $out"
-  out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --survey no 2>&1) && [ ! -e "$G/filed" ] && jq -e '.test.firstSurvey == false' "$S/.conveyor/project.json" >/dev/null \
-    || fail "setup --survey no filed a survey issue, or did not save the answer: $out $(cat "$G/filed" 2>&1)"
+  out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no 2>&1) && ! grep -q -- '--survey' <<<"$out" && [ ! -e "$G/filed" ] \
+    && jq -e '.test.firstSurvey == false' "$S/.conveyor/project.json" >/dev/null \
+    || fail "setup with no --survey and no saved answer asked the question, filed a survey issue, or did not save no: $out $(cat "$G/filed" 2>&1)"
 }
 # #137. Bug: setup left a project whose test files the default misses (src/test-a.js, src/test-b.js) with no
 # tests.patterns, so its bug cards found no test file. It asks before changing anything, showing the globs and the

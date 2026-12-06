@@ -88,7 +88,9 @@ Some pack settings that this site names:
   of the Foreman). Setup writes the list empty, so each kind is off until you turn it on in the Rules tab
   ([Foreman](foreman.md#standing-yes)).
 - `test.full`: the full test suite, which "Push landed" runs. Setup sets it to your test command. `test.main`: the whole test on main. The loop runs it only while the control rule `rules.nightly` is on, and that rule is off by default ([The control record](#the-control-record)). `test.mainAt`: a time of day, `"HH:MM"` in the machine's local time, after which the whole test on main runs once a day; unset, it runs at most once an hour. `test.survey`: the test-speed survey, `"weekly"` or `"monthly"` (`true` is `"monthly"`); unset or `false`, it is off.
-  `test.firstSurvey`: the answer to setup's survey question.
+  `test.firstSurvey`: whether setup filed a first test-speed survey. Setup asks for a survey only when you give
+  `--survey`. Without it, setup files no survey. It keeps a saved answer, and writes `false` when there is none. Setup does not write `test.main` or `test.rules`,
+  so the whole test on main and the test rules stay off until you set them.
 - `test.cache`: `"off"` (the default) or `"manifest"`. `test.fullPerFile`: `true` or `false` (the default). With
   `"manifest"`, the full test suite does not run a test file whose inputs did not change. When `main` moves, a card's
   test run does not run again a file that it passed if `main` changed no file that the test read
@@ -582,6 +584,22 @@ These do not change:
   `release-prep` runs on its draft of the release notes are also as before.
 
 When `test.cardSpine` is not set, or is an empty list, a card chooses its test files as the sections above say.
+
+#### The recommended two-tier setup
+
+Use this setup for a new project, and for a project that moves from a large test suite:
+
+1. Put a small, fast set of test files in `test.cardSpine`: the tests of your core state and of the faults you must
+   never ship. Also put these files in `pipelineFiles`, so a change to them gets the pipeline review.
+2. Put the test for each other bug in the Release-Tier test file of the behaviour that it is about, not in a Spine
+   file and not in a new file for each bug. A card that adds the test still runs it, as the card changes that file.
+   Each release runs it with every other test file.
+3. Keep the control rule `rules.nightly` off ([The control record](#the-control-record)). It is off at first. Turn
+   it on only when you also want `serve` to run the whole test on main (`test.main`) by itself. While the rule is
+   on, `test.mainAt` sets the time of day of its daily run. Without `test.mainAt`, it can run once an hour.
+
+Setup does not file a test-speed survey or turn on the test rules. The large-suite features (the test cache, the
+flaky list, the suite host, the full test suite and the Tests page) work as before for a project that uses them.
 
 ### The load factor
 

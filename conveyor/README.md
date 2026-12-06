@@ -2568,13 +2568,12 @@ gets one survey whatever the loop's restarts; one GitHub did not take is filed a
 
 ### The first survey
 
-Setup asks "Run a first test-speed survey now?" (yes or no) while the pack has no saved answer, and saves the answer
-as the pack's `test.firstSurvey`. Yes files one issue, "Test-speed survey, first", of the same kind and picked only in
+Setup asks "Run a first test-speed survey now?" (yes or no) only when `--survey` is given, and saves the answer as
+the pack's `test.firstSurvey`. Without `--survey`, a pack with no saved answer gets no, and no survey is filed. Yes files one issue, "Test-speed survey, first", of the same kind and picked only in
 the same hour: its card measures every test file alone (clock and CPU seconds) and writes the report as above, and
 names in it, for the Foreman to file as cards, each shared helper the
 measurements point to (a slow library call many files repeat, a costly fixture, a runner setting). No files none.
-Either way the weekly or monthly survey runs only as `test.survey` sets it. Setup run again does not ask again; to run a
-survey later, run `/conveyor-belt:setup --survey`, or `conveyor.sh setup --survey yes` from a shell, which files
+Either way the weekly or monthly survey runs only as `test.survey` sets it. To run a survey later, run `/conveyor-belt:setup --survey`, or `conveyor.sh setup --survey yes` from a shell, which files
 another first-survey issue.
 
 ### The test-speed rules
