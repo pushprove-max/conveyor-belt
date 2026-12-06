@@ -199,17 +199,19 @@ resetplan() {
 # pylib/snapshot/testsreset.py): {at (the clock now), whole, need (RESETWHOLE), few (RESETFEW), days (RESETDAYS), tag
 # (RESETTAG), branch (RESETBRANCH), file (RESETPLAN from main's root), rows (resetrows()'s,
 # each with loadedBy: the tracked test files that load it, resetloadmap(), [] with none), plan (the plan file when it
-# has the plan's shape, RESETSHAPE, else null)}. It writes nothing else.
+# has the plan's shape, RESETSHAPE, else null), committed (the plan file as committed on $BRANCH, the one apply reads,
+# when it has the plan's shape, else null)}. It writes nothing else.
 resetboard() {
-  local o m pl t
+  local o m pl cm t
   o=$(resetrows) || return 1
   m=$(jq -r '.rows[].file' <<<"$o" | resetloadmap) || { echo "conveyor: tests reset report: the files the test files load could not be read" >&2; return 1; }
   pl=$(jq -ce "$RESETSHAPE" "$RESETPLAN" 2>/dev/null) || pl=null
+  cm=$(git -C "$MAIN" cat-file blob "refs/heads/$BRANCH:${RESETPLAN#"$MAIN"/}" 2>/dev/null | jq -ce "$RESETSHAPE" 2>/dev/null) || cm=null
   t=$(mktemp "$RESETBOARD.XXXXXX") || return 1
-  printf '%s\n' "$o" "$m" "$pl" | jq -s --arg at "$(clock)" --argjson need "$RESETWHOLE" --arg few "$RESETFEW" --argjson days "$RESETDAYS" \
+  printf '%s\n' "$o" "$m" "$pl" "$cm" | jq -s --arg at "$(clock)" --argjson need "$RESETWHOLE" --arg few "$RESETFEW" --argjson days "$RESETDAYS" \
     --arg tag "$RESETTAG" --arg branch "$RESETBRANCH" --arg file "${RESETPLAN#"$MAIN"/}" '
     .[1] as $m | {at: $at, whole: .[0].whole, need: $need, few: $few, days: $days, tag: $tag, branch: $branch, file: $file,
-      rows: [.[0].rows[] | .loadedBy = ($m[.file] // [])], plan: .[2]}' > "$t" \
+      rows: [.[0].rows[] | .loadedBy = ($m[.file] // [])], plan: .[2], committed: .[3]}' > "$t" \
     && mv "$t" "$RESETBOARD" || { rm -f "$t"; echo "conveyor: tests reset report: $RESETBOARD could not be written" >&2; return 1; }
   jq -r '"conveyor: tests reset report: wrote the Board'"'"'s report: \(.rows | length) test file(s), \(.whole) whole-suite run(s) on record"' "$RESETBOARD"
 }

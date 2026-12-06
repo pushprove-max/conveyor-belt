@@ -111,8 +111,8 @@ t_testsresetboard() {
     'rt.test.sh=. ./nfl.test.sh' nfl.test.sh nf.test.sh
   resetwhole 3 1 '{"k.test.sh": [1, [1]], "rt.test.sh": [2, []], "nf.test.sh": [1, []]}'
   out=$(CONVEYOR_NOW=$RESETNOW loop tests reset report --board 2>&1) || fail "tests reset report --board failed: $out"
-  b=$(jq -c '{at, whole, need, few, days, tag, branch, file, plan, loads: [.rows[] | {(.file): .loadedBy}] | add}' "$ST/testsreset.json")
-  [ "$b" = '{"at":"2026-12-06T00:00:00Z","whole":3,"need":3,"few":"not enough runs on record to judge the test files","days":90,"tag":"archive/pre-test-reset","branch":"tests-reset","file":".conveyor/tests-reset.plan.json","plan":null,"loads":{"a.test.sh":[],"helpers/deep.test.sh":["k.test.sh"],"k.test.sh":[],"nf.test.sh":[],"nfl.test.sh":["rt.test.sh"],"rt.test.sh":[]}}' ] \
+  b=$(jq -c '{at, whole, need, few, days, tag, branch, file, plan, committed, loads: [.rows[] | {(.file): .loadedBy}] | add}' "$ST/testsreset.json")
+  [ "$b" = '{"at":"2026-12-06T00:00:00Z","whole":3,"need":3,"few":"not enough runs on record to judge the test files","days":90,"tag":"archive/pre-test-reset","branch":"tests-reset","file":".conveyor/tests-reset.plan.json","plan":null,"committed":null,"loads":{"a.test.sh":[],"helpers/deep.test.sh":["k.test.sh"],"k.test.sh":[],"nf.test.sh":[],"nfl.test.sh":["rt.test.sh"],"rt.test.sh":[]}}' ] \
     || fail "the Board's report is $b"
   for bad in "$(jq -c '.remove += ["nfl.test.sh"] | .undecided -= ["nfl.test.sh"]' <<<"$plan")=nfl.test.sh is in remove, and a kept test file loads it" \
     "$(jq -c '.keep += ["nf.test.sh"]' <<<"$plan")=nf.test.sh is in two lists" "$(jq -c '.keep += ["gone.sh"]' <<<"$plan")=gone.sh is no tracked file" \
@@ -126,6 +126,14 @@ t_testsresetboard() {
   [ "$(jq -c . "$R/.conveyor/tests-reset.plan.json")" = "$plan" ] || fail "the saved plan file is $(cat "$R/.conveyor/tests-reset.plan.json")"
   out=$(CONVEYOR_NOW=$RESETNOW loop tests reset report --board 2>&1) || fail "tests reset report --board failed: $out"
   [ "$(jq -c .plan "$ST/testsreset.json")" = "$plan" ] || fail "the Board's report does not carry the saved plan: $(jq -c .plan "$ST/testsreset.json")"
+  # Bug it catches: the report gave the Board only the plan file in main's folder, so a plan saved after the commit
+  # (nf moved to keep) was reviewed while apply reads the committed one, which removes nf.
+  [ "$(jq -c .committed "$ST/testsreset.json")" = null ] || fail "the report has a committed plan before any commit: $(jq -c .committed "$ST/testsreset.json")"
+  resetplancommit "$plan"
+  out=$(loop tests reset save "$(jq -c '.keep += ["nf.test.sh"] | .remove = []' <<<"$plan")" 2>&1) || fail "tests reset save of nf moved to keep failed: $out"
+  out=$(CONVEYOR_NOW=$RESETNOW loop tests reset report --board 2>&1) || fail "tests reset report --board failed: $out"
+  [ "$(jq -c '[.plan.remove, .committed]' "$ST/testsreset.json")" = "[[],$plan]" ] \
+    || fail "the Board's report after a save not committed is $(jq -c '{plan, committed}' "$ST/testsreset.json"), not the saved plan and the committed $plan"
   # Bug it catches: Save plan took a remove file that the pack's test.control names, a plan apply then refuses.
   tune '.test.control = ["nf.test.sh"]'
   rm -f "$R/.conveyor/tests-reset.plan.json"

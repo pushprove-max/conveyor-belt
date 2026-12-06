@@ -42,9 +42,10 @@
     const rows = r.rows.filter((x) => isObj(x) && str(x.file) && str(x.class)).map((x) => ({ file: x.file, class: x.class,
       med: numOr(x.med), runs: numOr(x.runs) || 0, fails: numOr(x.fails) || 0, cards: numOr(x.cards) || 0, last: str(x.last) ? x.last : null,
       loadedBy: strs(x.loadedBy) }));
-    const p = isObj(r.plan) && LISTS.every((k) => Array.isArray(r.plan[k])) ? Object.fromEntries(LISTS.map((k) => [k, strs(r.plan[k])])) : null;
+    const lists = (x) => (isObj(x) && LISTS.every((k) => Array.isArray(x[k])) ? Object.fromEntries(LISTS.map((k) => [k, strs(x[k])])) : null);
     return { whole: r.whole, need: r.need, few: str(r.few) ? r.few : 'not enough runs on record to judge the test files', days: numOr(r.days),
-      tag: str(r.tag) ? r.tag : null, branch: str(r.branch) ? r.branch : null, file: str(r.file) ? r.file : null, rows, plan: p };
+      tag: str(r.tag) ? r.tag : null, branch: str(r.branch) ? r.branch : null, file: str(r.file) ? r.file : null, rows, plan: lists(r.plan),
+      committed: lists(r.committed) };
   }
   // The tiles of rows: [{key, label, rows, sec (the sum of their medians, null with none)}], in TILES' order.
   function tilesOf(rows) {
@@ -105,6 +106,14 @@
   function unsaved(d, plan) {
     const same = (a, b) => { const y = [...b].sort(); return a.length === y.length && [...a].sort().every((x, i) => x === y[i]); };
     return !plan || LISTS.some((k) => !same(d.lists[k], plan[k]));
+  }
+  // Why Review and apply is off for draft d of report rep, null when it is on. Apply reads the plan file as committed
+  // on main (rep.committed), not the file in main's folder (rep.plan): a draft saved and not committed would be
+  // reviewed with counts that the apply does not use.
+  function reviewWhy(d, rep) {
+    if (unsaved(d, rep.plan)) return 'Save the plan first: the apply reads the saved plan file.';
+    if (unsaved(d, rep.committed)) return `Commit the plan file ${rep.file || ''} on main first: the apply reads the plan as committed on main.`;
+    return null;
   }
 
   // ---- the view ----
@@ -232,14 +241,15 @@
       const more = S.ctx.more(`reset-${on}`, t.rows, (items) => { if (drawn) { draw(); return; } drawn = true; ul.replaceChildren(...items.map((r) => fileRow(r, rep, d))); }, PAGE, kept);
       el.append(ul, more === kept ? more.cloneNode(true) : more);
     } else if (t) el.append(h('p', 'tests-fact', 'No test file is in this class.'));
-    const dirty = unsaved(d, rep.plan);
-    el.append(totalsRow(d, tot, dirty));
-    if (armed && !dirty) el.append(review(rep, tot));
+    const off = reviewWhy(d, rep);
+    el.append(totalsRow(d, tot, off));
+    if (armed && !off) el.append(review(rep, tot));
     if (res) el.append(result(res));
     return el;
   }
-  // The plan's totals, Save plan and Review and apply: off, with its reason, while draft d is not the plan file (dirty).
-  function totalsRow(d, tot, dirty) {
+  // The plan's totals, Save plan and Review and apply: off, with its reason (off, from reviewWhy()), while draft d is not the
+  // plan file saved and committed on main.
+  function totalsRow(d, tot, off) {
     const sum = h('div', 'tests-act-row tests-reset-totals'), line = h('span', 'tests-fact');
     line.append('Plan: ', h('b', null, String(tot.spine)), ` Spine (${secs(tot.sec)}) · `, h('b', null, String(tot.keep)), ' keep · ',
       h('b', null, String(tot.remove)), ` remove (${tot.share}%)`);
@@ -250,9 +260,9 @@
       button('Save plan', 'btn-quiet', 'reset-save', 'Save plan: write the plan file', () => {
         send('tests-reset', ['plan', JSON.stringify(d.lists)], (a) => `Saved: ${a.split('\n')[0]}`);
       }), go);
-    if (dirty) {
-      // The apply reads the plan file: a review of changes not saved would describe a plan the apply does not apply.
-      const why = h('span', 'rules-what tests-reset-why', 'Save the plan first: the apply reads the saved plan file.');
+    if (off) {
+      // A review of a draft that is not the committed plan would describe a plan the apply does not apply.
+      const why = h('span', 'rules-what tests-reset-why', off);
       why.id = 'reset-review-why';
       go.disabled = true; go.title = why.textContent; go.setAttribute('aria-describedby', why.id);
       sum.append(why);
@@ -265,6 +275,6 @@
       h = (...a) => S.ctx.h(...a);
       Object.assign(S, { rsTile: new Map(), rsPicks: new Map(), rsArm: new Set(), rsResult: new Map() });
     }
-    return { resetPart, resetOf, tilesOf, draftOf, totalsOf, applyOf, unsaved };
+    return { resetPart, resetOf, tilesOf, draftOf, totalsOf, applyOf, unsaved, reviewWhy };
   });
 })();

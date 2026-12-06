@@ -2858,9 +2858,10 @@ removes a file a kept test file loads, that removes a file the pack names in `te
 
 **Review and apply** shows what the apply does: the tag `archive/pre-test-reset` on main's head, then a new branch
 `tests-reset` with the files to remove taken out and the Spine set. While the switches differ from the saved plan
-file, **Review and apply** is not active and the view says "Save the plan first". A second press, **Click again to make the branch**,
-starts `tests reset apply`. **Back** closes the review and does nothing. The apply reads the plan file as it is
-committed on main, so commit the plan file before you apply it. Only an admin can apply the plan. After the apply, the
+file, **Review and apply** is not active and the view says "Save the plan first". The apply reads the plan file as it
+is committed on main, so while the saved plan differs from the committed plan, **Review and apply** is not active and
+the view says "Commit the plan file". After you commit it, open the view again to get a new report. A second press,
+**Click again to make the branch**, starts `tests reset apply`. **Back** closes the review and does nothing. Only an admin can apply the plan. After the apply, the
 view shows the chip "Branch made", the branch, the number of files removed and the command that lands the branch.
 It also lists each line of the branch that still names a removed file, so that you can correct it on the branch. When
 the build machine refuses the apply, the view shows the reason. For example, the apply needs a replay of past bugs

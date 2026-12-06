@@ -97,7 +97,12 @@ test('Suite Reset: Save plan posts the four lists; Review and apply posts the ap
   // remove the plan file's files.
   const go = act(w, 'reset-review');
   assert.ok(go.disabled && w.document.getElementById(go.getAttribute('aria-describedby')).textContent.startsWith('Save the plan first'), 'Review before the plan file has the plan');
-  next(w, data({ ...REPORT, plan })); await settle(); w.posts.splice(0);
+  // Bug it catches: Review and apply on a plan saved and not committed: the apply reads the committed plan, so the
+  // review would show counts the apply does not use.
+  next(w, data({ ...REPORT, plan, committed: SAVED })); await settle(); w.posts.splice(0);
+  assert.ok(act(w, 'reset-review').disabled && w.document.getElementById(act(w, 'reset-review').getAttribute('aria-describedby')).textContent.startsWith('Commit the plan file'),
+    'Review before main has the plan committed');
+  next(w, data({ ...REPORT, plan, committed: plan })); await settle(); w.posts.splice(0);
   assert.deepEqual(await sent(w, () => act(w, 'reset-review').click()), [], 'the first press posts nothing');
   assert.ok(view(w).querySelector('.tests-reset-review').textContent.includes('archive/pre-test-reset'), 'the review says what the apply does');
   sw(w, 't/r.test.sh', 'keep').click();
@@ -109,7 +114,7 @@ test('Suite Reset: Save plan posts the four lists; Review and apply posts the ap
 // Bug it catches: after the apply the view shows no branch, the wrong count, or not the lines that still name a removed
 // file; a refusal shown as a branch made.
 test('Suite Reset: the result shows the branch, the files removed and the leftover lines; a refusal its reason', async () => {
-  const w = show({ ...REPORT, plan: SAVED });  // a saved plan: Review and apply is off for switches not saved
+  const w = show({ ...REPORT, plan: SAVED, committed: SAVED });  // a plan saved and committed: Review and apply is off for any other
   await settle();
   w.replies = { control: TA.reply(['conveyor: tests reset apply: made the branch tests-reset: 149 test file(s) removed, the Card Spine kept as it was',
     'Lines of the branch that still name a removed file (2): correct each on the branch', 'docs/a.md:3:run n001.test.sh', 'run.sh:9:. t/n002.test.sh',
