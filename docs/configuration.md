@@ -553,6 +553,36 @@ A test file's run can report more test files than it was given. Then Conveyor st
 process that the run started. The card stops at its test step, and the reason names the file that ran the others.
 The check of a bug card on main's code follows the same rule. The full suite of a release has no such limit.
 
+### The Card Spine
+
+The setting `test.cardSpine` in `.conveyor/project.json` splits your tests in two tiers. The Card Tier is the list
+of test files in the setting: the tests of your core state and the faults you must never ship. The Release Tier is
+every other test file in the repository. Keep the Card Tier small, so that a card's Test step stays fast. The setting
+is a list of paths, one string for each test file.
+
+When the setting lists a file, the Test step of each card runs these files and no others:
+
+- each file in `test.cardSpine`
+- the test files that the card's change adds or changes
+- each file of a case that failed in the card's last run
+
+This is the same for a card alone, a batch, and a run after a session changed the card. The test map, the links in
+`.conveyor/test-links.json`, the last passes and `test.changed` do not add a file to the list. They also do not
+remove a Spine file from it. The list's reasons show `spine` for each Spine file.
+
+Each path is from the repository root, and it must be a test file that the repository tracks. When a path is missing,
+is not tracked, or is not a test file by your test patterns, the card stops at its Test step. The reason names the
+path.
+
+These do not change:
+
+- The run before the first review runs only the test files that the card's change adds or changes.
+- The check of a bug card on main's code runs the test files that it ran before.
+- Run full test suite, Push landed and `release-prep` run every test file of both tiers. The tests that
+  `release-prep` runs on its draft of the release notes are also as before.
+
+When `test.cardSpine` is not set, or is an empty list, a card chooses its test files as the sections above say.
+
 ### The load factor
 
 A busy machine runs tests more slowly, so a file can fail only because it ran out of time. To prevent this,

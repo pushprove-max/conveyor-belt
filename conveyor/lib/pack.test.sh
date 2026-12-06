@@ -39,6 +39,21 @@ t_mismatch() {
   :
 }
 
+# Bug (#2992): test.cardSpine, the Card Spine, took a value the card's list cannot read (a string, an item that is no
+# path, an empty path), or the test settings took an unknown key beside it; a list of paths, or none, is a pack.
+t_cardspine() {
+  local e
+  for e in '.test.cardSpine = ["a.test.sh", "b/c.test.sh"]' '.test.cardSpine = []'; do
+    out=$(pk check "$(edited "$e")" 2>&1) || fail "a pack with $e failed: $out"
+  done
+  [ "$(pk get test.cardSpine "$(edited '.test.cardSpine = ["a.test.sh"]')")" = '["a.test.sh"]' ] || fail "get does not print the Spine as JSON"
+  for e in '.test.cardSpine = "a.test.sh"|.test.cardSpine: ' '.test.cardSpine = [1]|.test.cardSpine[0]: ' \
+           '.test.cardSpine = [""]|.test.cardSpine[0]: shorter than 1' '.test.cardSpines = ["a.test.sh"]|.test.cardSpines: not a field of the schema'; do
+    out=$(pk check "$(edited "${e%%|*}")" 2>&1) && fail "a pack with ${e%%|*} passed"
+    grep -qF "${e#*|}" <<<"$out" || fail "the failure for ${e%%|*} does not name ${e#*|}: $out"
+  done
+}
+
 # Bug: get prints the wrong thing: a string quoted, a list not as JSON, no default for a field left out, or a value
 # for a field the schema does not name.
 t_get() {
@@ -153,7 +168,7 @@ t_screenshots() {
   done
 }
 
-ALL="required mismatch get keyword pattern effort lintsize shellaccel poolcommand screenshots"
+ALL="required mismatch cardspine get keyword pattern effort lintsize shellaccel poolcommand screenshots"
 SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }
 for CASE in $SEL; do case " $ALL " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac; done
 for CASE in $SEL; do ( "t_$CASE" ) || exit 1; echo "ok $CASE"; done

@@ -1514,9 +1514,10 @@ gives an error that names the line, and then no file gets a function as its reas
 Then the files that failed most recently run. A change with no linked test file runs nothing and passes, its list
 `{"mode": "changed", "files": 0, ..., "why": "..."}`. When linked files are left out, the list has `left` (how many did not run) and a `why` that
 says the run before the push runs them all, except each one that passed before with the same inputs. The Board shows this note with the step. The live record and the test
-line hold `list`: `{"mode": "changed", "files": <count>, "by": "own", "map" or "name", "age": <commits>}` (`age`, the
+line hold `list`: `{"mode": "changed", "files": <count>, "by": "own", "map", "name" or "spine", "age": <commits>}` (`spine`: the pack sets
+`test.cardSpine`, [docs/configuration.md](../docs/configuration.md#the-card-spine); `age`, the
 commits the made test map is behind, only with one). A list with files also has `reasons`: for each test file, one
-reason it is on the list. The reason is `own` (a test file of the change), `link:<key>` (the key in
+reason it is on the list. The reason is `own` (a test file of the change), `spine` (a file of `test.cardSpine`), `link:<key>` (the key in
 `.conveyor/test-links.json` that links the file, or one of its cases, to the change, or `main:<file>`),
 `reader:<src>` (its last pass read `<src>`, a file of the change), `also` (`test.command` named it), `cov:<function>`
 (`test.command` wrote in the file `CONVEYOR_TEST_WHY` that this function of the change selected it), `cov:<src>`

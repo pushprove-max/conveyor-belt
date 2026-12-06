@@ -694,6 +694,7 @@
 {"area": "testrun", "test": "mutidle.test.sh"}
 {"area": "testrun", "test": "testpaths.test.sh"}
 {"area": "testrun", "test": "testlist.test.sh"}
+{"area": "testrun", "test": "cardspine.test.sh"}
 {"area": "testrun", "test": "testmap.test.sh"}
 {"area": "testrun", "test": "testreport.test.sh"}
 {"area": "testrun", "test": "inheritedfds.test.sh"}

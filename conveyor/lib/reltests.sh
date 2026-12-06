@@ -25,14 +25,16 @@ relrewrite() { # <prompt> <heading> <findings> <kind> <file> [<raw> <issues> <co
   jq -e 'length > 0' "${f%.md}.sources.json" > /dev/null || { echo "the model gave no notes in its $k rewrite: $first"; return 2; }
   printf '%s' "$why"
 }
-# The tests a change of docs/releases/<version>.md alone selects, as the card's Test step selects them (listcmd(),
-# lib/cardlist.sh), run on the draft <file>: in release-prep's worktree of <commit> ($CARDS/release/wt, which
+# The tests a change of docs/releases/<version>.md alone selects, as the card's Test step selects them with no
+# test.cardSpine (listcmd(), lib/cardlist.sh), run on the draft <file>: in release-prep's worktree of <commit> ($CARDS/release/wt, which
 # relsuite() makes again for the suite), the draft staged at that path, each file alone on a test slot, as the run
 # before a push runs one (pushfile(), lib/pushrun.sh). Prints, of each file that fails, a "## <file>" line and the last
 # 40 lines of its output, and fails (1). Fails (2), with why on stdout, when the worktree, the list or the test slots
 # cannot be had. A change that selects no test passes.
 reltests() { # <version> <commit> <file>
-  local wt=$CARDS/release/wt p=docs/releases/$1.md f n out='' rc=0 LISTNONE='' TEST_FILES='' # listcmd()'s, for this list alone
+  # NOSPINE: test.cardSpine narrows a card's list, never this one (cardlist.sh listcmd()).
+  # shellcheck disable=SC2034 # TEST_SPINE and NOSPINE are read by listcmd()
+  local wt=$CARDS/release/wt p=docs/releases/$1.md f n out='' rc=0 LISTNONE='' TEST_FILES='' TEST_SPINE='' NOSPINE=1 # listcmd()'s, for this list alone
   rm -f "$wt.log" "$wt.stop" "$wt.test"
   if ! { pushwt "$wt" "$2" && mkdir -p "$wt/${p%/*}" && cp "$3" "$wt/$p" && git -C "$wt" add -- "$p"; }; then
     out="the worktree of ${2:0:12} with the draft as $p could not be made"; rc=2
